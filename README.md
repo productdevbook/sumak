@@ -2369,3 +2369,5 @@ sumak wouldn't exist without the incredible work of these projects:
 ## License
 
 [MIT](./LICENSE)
+
+<a href="https://namespace.so/github-actions/?utm_source=oss&utm_campaign=productdevbook_sumak"><img alt="CI powered by Namespace" src="https://namespace.so/oss/badge.svg" height="28" /></a>
