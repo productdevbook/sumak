@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest"
 
 import type { AlterTableNode, CreateTableNode, DropTableNode } from "../../src/ast/ddl-nodes.ts"
+import { sql } from "../../src/builder/sql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { DestructiveMigrationError, diffSchemas } from "../../src/migrate/diff.ts"
-import { integer, serial, text } from "../../src/schema/index.ts"
+import { boolean, integer, serial, text } from "../../src/schema/index.ts"
+import { defineTable } from "../../src/schema/table.ts"
 import { sumak } from "../../src/sumak.ts"
 
 // Running the DDL through db.compileDDL is the easiest way to confirm
@@ -68,6 +70,98 @@ describe("diffSchemas", () => {
       const alter = nodes[0] as AlterTableNode
       const kinds = alter.actions.map((a) => (a.kind === "alter_column" ? a.set.type : a.kind))
       expect(kinds).toContain("set_not_null")
+    })
+  })
+
+  describe("column defaults", () => {
+    function alterSets(nodes: unknown[]) {
+      const alter = nodes[0] as AlterTableNode
+      return alter.actions.flatMap((a) => (a.kind === "alter_column" ? [a.set] : []))
+    }
+
+    it("emits set_default when a column gains a literal default", () => {
+      const nodes = diffSchemas(
+        { users: { active: boolean() } },
+        { users: { active: boolean().defaultTo(true) } },
+      )
+      expect(alterSets(nodes)).toEqual([
+        { type: "set_default", value: { type: "literal", value: true } },
+      ])
+      expect(compile(nodes)[0]).toContain('ALTER COLUMN "active" SET DEFAULT')
+    })
+
+    it("emits set_default when a column gains an expression default", () => {
+      const nodes = diffSchemas(
+        { users: { createdAt: text() } },
+        { users: { createdAt: text().defaultTo(sql`now()`) } },
+      )
+      const sets = alterSets(nodes)
+      expect(sets).toHaveLength(1)
+      expect(sets[0]!.type).toBe("set_default")
+      expect(compile(nodes)[0]).toContain("SET DEFAULT now()")
+    })
+
+    it("emits set_default when the default value changes", () => {
+      const nodes = diffSchemas(
+        { users: { role: text().defaultTo("member") } },
+        { users: { role: text().defaultTo("admin") } },
+      )
+      expect(alterSets(nodes)).toEqual([
+        { type: "set_default", value: { type: "literal", value: "admin" } },
+      ])
+    })
+
+    it("emits nothing when the default is unchanged", () => {
+      const mk = () => ({
+        users: { role: text().defaultTo("member"), at: text().defaultTo(sql`now()`) },
+      })
+      expect(diffSchemas(mk(), mk())).toEqual([])
+    })
+
+    it("still emits drop_default when the default is removed", () => {
+      const nodes = diffSchemas(
+        { users: { role: text().defaultTo("member") } },
+        { users: { role: text() } },
+      )
+      expect(alterSets(nodes)).toEqual([{ type: "drop_default" }])
+    })
+  })
+
+  describe("unnamed constraint drop", () => {
+    it("throws naming the table and the constraint body", () => {
+      const before = {
+        members: defineTable(
+          "members",
+          { orgId: integer().notNull(), userId: integer().notNull() },
+          { constraints: { uniques: [{ columns: ["orgId", "userId"] }] } },
+        ),
+      }
+      const after = {
+        members: defineTable("members", {
+          orgId: integer().notNull(),
+          userId: integer().notNull(),
+        }),
+      }
+      expect(() => diffSchemas(before, after, { allowDestructive: true })).toThrow(
+        /unnamed constraint on table "members" \(unique:orgId,userId\).*name/,
+      )
+    })
+
+    it('is skipped like every other drop under allowDestructive: "ignore"', () => {
+      const before = {
+        members: defineTable(
+          "members",
+          { orgId: integer().notNull(), userId: integer().notNull() },
+          { constraints: { uniques: [{ columns: ["orgId", "userId"] }] } },
+        ),
+      }
+      const after = {
+        members: defineTable("members", {
+          orgId: integer().notNull(),
+          userId: integer().notNull(),
+        }),
+      }
+      expect(diffSchemas(before, after, { allowDestructive: "ignore" })).toEqual([])
     })
   })
 
