@@ -601,8 +601,13 @@ function alterActionsForColumn(
       kind: "alter_column",
       column: name,
       set: typeMigration
-        ? { type: "set_data_type", dataType: after.dataType, using: typeMigration }
-        : { type: "set_data_type", dataType: after.dataType },
+        ? {
+            type: "set_data_type",
+            dataType: after.dataType,
+            using: typeMigration,
+            notNull: after.isNotNull,
+          }
+        : { type: "set_data_type", dataType: after.dataType, notNull: after.isNotNull },
     })
   }
   if (before.isNotNull !== after.isNotNull) {

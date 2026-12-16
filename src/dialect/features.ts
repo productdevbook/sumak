@@ -534,6 +534,12 @@ export const FEATURES = {
    */
   EXTENSIONS: { label: "CREATE/DROP EXTENSION", dialects: ["pg"] },
   /**
+   * `ALTER TABLE … ALTER COLUMN` actions. SQLite has no ALTER COLUMN
+   * at all; the others differ per action and the printer refuses the
+   * unrepresentable ones.
+   */
+  ALTER_COLUMN: { label: "ALTER COLUMN", dialects: ["pg", "mysql", "mssql"] },
+  /**
    * `CREATE TYPE … AS ENUM`, `DROP TYPE`, `CREATE DOMAIN`, `DROP
    * DOMAIN` — named user-defined enum and domain types. PostgreSQL-only.
    */
