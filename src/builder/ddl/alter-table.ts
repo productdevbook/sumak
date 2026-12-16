@@ -2,6 +2,7 @@ import type {
   AlterColumnSet,
   AlterTableAction,
   AlterTableNode,
+  ColumnDefinitionNode,
   ForeignKeyAction,
   ForeignKeyConstraintNode,
   PrimaryKeyConstraintNode,
@@ -50,8 +51,16 @@ export class AlterTableBuilder {
     return this.withAction({ kind: "rename_table", to: newName })
   }
 
-  alterColumn(column: string, set: AlterColumnSet): AlterTableBuilder {
-    return this.withAction({ kind: "alter_column", column, set })
+  alterColumn(
+    column: string,
+    set: AlterColumnSet,
+    definition?: ColumnDefinitionNode,
+  ): AlterTableBuilder {
+    return this.withAction(
+      definition
+        ? { kind: "alter_column", column, set, definition }
+        : { kind: "alter_column", column, set },
+    )
   }
 
   addPrimaryKeyConstraint(name: string | undefined, columns: string[]): AlterTableBuilder {

@@ -1,17 +1,38 @@
 import { describe, expect, it } from "vitest"
 
-import type { AlterColumnSet } from "../../src/ast/ddl-nodes.ts"
+import type { AlterColumnSet, ColumnDefinitionNode } from "../../src/ast/ddl-nodes.ts"
 import { lit } from "../../src/ast/expression.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { DDLPrinter } from "../../src/printer/ddl.ts"
 import type { SQLDialect } from "../../src/types.ts"
 
-function alter(dialect: SQLDialect, set: AlterColumnSet): string {
+function alter(
+  dialect: SQLDialect,
+  set: AlterColumnSet,
+  definition?: ColumnDefinitionNode,
+): string {
   return new DDLPrinter(dialect).print({
     type: "alter_table",
     table: { type: "table_ref", name: "users" },
-    actions: [{ kind: "alter_column", column: "age", set }],
+    actions: [
+      definition
+        ? { kind: "alter_column", column: "age", set, definition }
+        : { kind: "alter_column", column: "age", set },
+    ],
   }).sql
+}
+
+const def: ColumnDefinitionNode = {
+  type: "column_definition",
+  name: "age",
+  dataType: "bigint",
+  notNull: true,
+  defaultTo: lit(0),
+  comment: "years",
+  primaryKey: true,
+  unique: true,
+  references: { table: "other", column: "id" },
+  check: lit(true),
 }
 
 const setDefault: AlterColumnSet = { type: "set_default", value: lit(0) }
@@ -55,13 +76,53 @@ describe("ALTER COLUMN per dialect", () => {
         "ALTER TABLE `users` ALTER COLUMN `age` DROP DEFAULT",
       )
     })
+    it("set_not_null prints MODIFY COLUMN with the full definition, minus key and constraint clauses", () => {
+      expect(alter("mysql", { type: "set_not_null" }, def)).toBe(
+        "ALTER TABLE `users` MODIFY COLUMN `age` bigint NOT NULL DEFAULT 0 COMMENT 'years'",
+      )
+    })
+    it("drop_not_null prints MODIFY COLUMN without NOT NULL", () => {
+      expect(alter("mysql", { type: "drop_not_null" }, def)).toBe(
+        "ALTER TABLE `users` MODIFY COLUMN `age` bigint DEFAULT 0 COMMENT 'years'",
+      )
+    })
+    it("set_data_type prints MODIFY COLUMN with the new type", () => {
+      expect(alter("mysql", { type: "set_data_type", dataType: "int", notNull: false }, def)).toBe(
+        "ALTER TABLE `users` MODIFY COLUMN `age` int DEFAULT 0 COMMENT 'years'",
+      )
+    })
     it.each<AlterColumnSet>([
       { type: "set_not_null" },
       { type: "drop_not_null" },
       { type: "set_data_type", dataType: "bigint" },
-    ])("$type throws, naming MODIFY COLUMN", (set) => {
+    ])("$type without a definition throws, naming MODIFY COLUMN", (set) => {
       expect(() => alter("mysql", set)).toThrow(UnsupportedDialectFeatureError)
       expect(() => alter("mysql", set)).toThrow(/MODIFY COLUMN/)
+    })
+    it("collapses several actions on one column into a single MODIFY", () => {
+      const sql = new DDLPrinter("mysql").print({
+        type: "alter_table",
+        table: { type: "table_ref", name: "users" },
+        actions: [
+          {
+            kind: "alter_column",
+            column: "age",
+            set: { type: "set_data_type", dataType: "int" },
+            definition: def,
+          },
+          { kind: "alter_column", column: "age", set: { type: "drop_not_null" }, definition: def },
+          {
+            kind: "alter_column",
+            column: "name",
+            set: { type: "set_not_null" },
+            definition: { ...def, name: "name", dataType: "text" },
+          },
+          { kind: "alter_column", column: "age", set: { type: "drop_default" }, definition: def },
+        ],
+      }).sql
+      expect(sql).toBe(
+        "ALTER TABLE `users` MODIFY COLUMN `age` int DEFAULT 0 COMMENT 'years', MODIFY COLUMN `name` text NOT NULL DEFAULT 0 COMMENT 'years', ALTER COLUMN `age` DROP DEFAULT",
+      )
     })
   })
 
@@ -82,16 +143,45 @@ describe("ALTER COLUMN per dialect", () => {
     it("set_default adds an unnamed default constraint", () => {
       expect(alter("mssql", setDefault)).toBe("ALTER TABLE [users] ADD DEFAULT 0 FOR [age]")
     })
+    it("set_data_type without notNull falls back to the definition", () => {
+      expect(alter("mssql", { type: "set_data_type", dataType: "int" }, def)).toBe(
+        "ALTER TABLE [users] ALTER COLUMN [age] int NOT NULL",
+      )
+    })
+    it("set_not_null restates the type from the definition", () => {
+      expect(alter("mssql", { type: "set_not_null" }, def)).toBe(
+        "ALTER TABLE [users] ALTER COLUMN [age] bigint NOT NULL",
+      )
+    })
+    it("drop_not_null restates the type from the definition", () => {
+      expect(alter("mssql", { type: "drop_not_null" }, def)).toBe(
+        "ALTER TABLE [users] ALTER COLUMN [age] bigint NULL",
+      )
+    })
     it.each<AlterColumnSet>([{ type: "set_not_null" }, { type: "drop_not_null" }])(
-      "$type throws, asking for the type",
+      "$type without a definition throws, asking for the type",
       (set) => {
         expect(() => alter("mssql", set)).toThrow(UnsupportedDialectFeatureError)
         expect(() => alter("mssql", set)).toThrow(/type restated/)
       },
     )
-    it("drop_default throws, naming the constraint", () => {
-      expect(() => alter("mssql", { type: "drop_default" })).toThrow(UnsupportedDialectFeatureError)
-      expect(() => alter("mssql", { type: "drop_default" })).toThrow(/named constraints/)
+    it("drop_default looks the constraint up in sys.default_constraints and drops it dynamically", () => {
+      expect(alter("mssql", { type: "drop_default" })).toBe(
+        "DECLARE @sumak_drop_default_0 nvarchar(max) = (SELECT N'ALTER TABLE ' + QUOTENAME(OBJECT_SCHEMA_NAME(dc.parent_object_id)) + N'.' + QUOTENAME(OBJECT_NAME(dc.parent_object_id)) + N' DROP CONSTRAINT ' + QUOTENAME(dc.name) FROM sys.default_constraints AS dc JOIN sys.columns AS c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id WHERE dc.parent_object_id = OBJECT_ID(N'[users]') AND c.name = N'age'); IF @sumak_drop_default_0 IS NOT NULL EXEC sp_executesql @sumak_drop_default_0",
+      )
+    })
+    it("drop_default binds table and column as escaped literals", () => {
+      const sql = new DDLPrinter("mssql").print({
+        type: "alter_table",
+        table: { type: "table_ref", name: "u'sers", schema: "s]x" },
+        actions: [
+          { kind: "alter_column", column: "a'; DROP TABLE t; --", set: { type: "drop_default" } },
+          { kind: "alter_column", column: "b", set: { type: "drop_default" } },
+        ],
+      }).sql
+      expect(sql).toContain("OBJECT_ID(N'[s]]x].[u''sers]')")
+      expect(sql).toContain("c.name = N'a''; DROP TABLE t; --'")
+      expect(sql).toContain("@sumak_drop_default_1")
     })
   })
 

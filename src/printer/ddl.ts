@@ -49,7 +49,7 @@ import type {
   VacuumNode,
 } from "../ast/ddl-nodes.ts"
 import { isStatementBlock } from "../ast/ddl-nodes.ts"
-import type { ASTNode, ExpressionNode, SelectNode } from "../ast/nodes.ts"
+import type { ASTNode, ExpressionNode, SelectNode, TableRefNode } from "../ast/nodes.ts"
 import { assertFeature } from "../dialect/features.ts"
 import { UnsupportedDialectFeatureError } from "../errors.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
@@ -70,6 +70,10 @@ import {
  * through `db.generateDDL()` will always have it wired up.
  */
 export type SelectPrinter = (node: SelectNode) => CompiledQuery
+
+function isMysqlModifySet(set: AlterColumnSet): boolean {
+  return set.type === "set_not_null" || set.type === "drop_not_null" || set.type === "set_data_type"
+}
 
 export class DDLPrinter {
   private dialect: SQLDialect
@@ -612,6 +616,12 @@ export class DDLPrinter {
     // require separate statements.
     const clauses: string[] = []
     const standalone: string[] = []
+    const verbatim = new Set<number>()
+    const modifies = new Map<
+      string,
+      { index: number; sets: AlterColumnSet[]; definition?: ColumnDefinitionNode }
+    >()
+    let dropDefaults = 0
 
     for (const action of node.actions) {
       switch (action.kind) {
@@ -661,9 +671,31 @@ export class DDLPrinter {
           }
           break
         }
-        case "alter_column":
-          clauses.push(this.printAlterColumn(action.column, action.set))
+        case "alter_column": {
+          if (this.dialect === "mysql" && isMysqlModifySet(action.set)) {
+            const pending = modifies.get(action.column)
+            if (pending) {
+              pending.sets.push(action.set)
+              pending.definition ??= action.definition
+            } else {
+              modifies.set(action.column, {
+                index: clauses.length,
+                sets: [action.set],
+                definition: action.definition,
+              })
+              clauses.push("")
+            }
+            break
+          }
+          if (this.dialect === "mssql" && action.set.type === "drop_default") {
+            assertFeature(this.dialect, "ALTER_COLUMN")
+            verbatim.add(clauses.length)
+            clauses.push(this.printMssqlDropDefault(node.table, action.column, dropDefaults++))
+            break
+          }
+          clauses.push(this.printAlterColumn(action.column, action.set, action.definition))
           break
+        }
         case "add_constraint":
           clauses.push(`ADD ${this.printConstraint(action.constraint)}`)
           break
@@ -695,6 +727,10 @@ export class DDLPrinter {
       }
     }
 
+    for (const [column, pending] of modifies) {
+      clauses[pending.index] = this.printMysqlModify(column, pending.sets, pending.definition)
+    }
+
     const statements: string[] = []
     if (clauses.length > 0) {
       // pg and MySQL both accept comma-separated multi-action ALTER TABLE
@@ -705,14 +741,70 @@ export class DDLPrinter {
       if (canBatch) {
         statements.push(`ALTER TABLE ${tableName} ${clauses.join(", ")}`)
       } else {
-        for (const c of clauses) statements.push(`ALTER TABLE ${tableName} ${c}`)
+        clauses.forEach((c, i) => {
+          statements.push(verbatim.has(i) ? c : `ALTER TABLE ${tableName} ${c}`)
+        })
       }
     }
     for (const s of standalone) statements.push(s)
     return statements.join("; ")
   }
 
-  private printAlterColumn(column: string, set: AlterColumnSet): string {
+  private printMysqlModify(
+    column: string,
+    sets: AlterColumnSet[],
+    definition: ColumnDefinitionNode | undefined,
+  ): string {
+    if (!definition) {
+      throw new UnsupportedDialectFeatureError(
+        "mysql",
+        `ALTER COLUMN ${sets[0]!.type} (MySQL needs MODIFY COLUMN with the full column definition; set \`definition\` on the alter_column action)`,
+      )
+    }
+    const {
+      primaryKey: _pk,
+      unique: _unique,
+      uniqueNullsNotDistinct: _nnd,
+      check: _check,
+      references: _references,
+      ...kept
+    } = definition
+    const target: ColumnDefinitionNode = { ...kept, name: column }
+    for (const set of sets) {
+      switch (set.type) {
+        case "set_not_null":
+          target.notNull = true
+          break
+        case "drop_not_null":
+          delete target.notNull
+          break
+        case "set_data_type":
+          target.dataType = set.dataType
+          if (set.notNull === true) target.notNull = true
+          else if (set.notNull === false) delete target.notNull
+          break
+      }
+    }
+    return `MODIFY COLUMN ${this.printColumnDef(target)}`
+  }
+
+  private printMssqlDropDefault(table: TableRefNode, column: string, n: number): string {
+    const variable = `@sumak_drop_default_${n}`
+    const literal = (s: string) => `N'${s.replaceAll("'", "''")}'`
+    const target = quoteTableRef(table.name, "mssql", table.schema)
+    return (
+      `DECLARE ${variable} nvarchar(max) = (SELECT N'ALTER TABLE ' + QUOTENAME(OBJECT_SCHEMA_NAME(dc.parent_object_id)) + N'.' + QUOTENAME(OBJECT_NAME(dc.parent_object_id)) + N' DROP CONSTRAINT ' + QUOTENAME(dc.name) ` +
+      `FROM sys.default_constraints AS dc JOIN sys.columns AS c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id ` +
+      `WHERE dc.parent_object_id = OBJECT_ID(${literal(target)}) AND c.name = ${literal(column)}); ` +
+      `IF ${variable} IS NOT NULL EXEC sp_executesql ${variable}`
+    )
+  }
+
+  private printAlterColumn(
+    column: string,
+    set: AlterColumnSet,
+    definition?: ColumnDefinitionNode,
+  ): string {
     assertFeature(this.dialect, "ALTER_COLUMN")
     const col = quoteIdentifier(column, this.dialect)
 
@@ -734,27 +826,33 @@ export class DDLPrinter {
 
     if (this.dialect === "mssql") {
       switch (set.type) {
-        case "set_data_type":
+        case "set_data_type": {
           validateDataType(set.dataType)
-          if (set.notNull === undefined) {
+          const notNull = set.notNull ?? (definition ? definition.notNull === true : undefined)
+          if (notNull === undefined) {
             throw new UnsupportedDialectFeatureError(
               "mssql",
               "ALTER COLUMN set_data_type without notNull (SQL Server would reset the column to nullable)",
             )
           }
-          return `ALTER COLUMN ${col} ${set.dataType} ${set.notNull ? "NOT NULL" : "NULL"}`
+          return `ALTER COLUMN ${col} ${set.dataType} ${notNull ? "NOT NULL" : "NULL"}`
+        }
         case "set_default":
           return `ADD DEFAULT ${this.printExpr(set.value)} FOR ${col}`
         case "set_not_null":
         case "drop_not_null":
-          throw new UnsupportedDialectFeatureError(
-            "mssql",
-            `ALTER COLUMN ${set.type} (SQL Server needs the column type restated: ALTER COLUMN <type> [NOT] NULL)`,
-          )
+          if (!definition) {
+            throw new UnsupportedDialectFeatureError(
+              "mssql",
+              `ALTER COLUMN ${set.type} (SQL Server needs the column type restated: ALTER COLUMN <type> [NOT] NULL; set \`definition\` on the alter_column action)`,
+            )
+          }
+          validateDataType(definition.dataType)
+          return `ALTER COLUMN ${col} ${definition.dataType} ${set.type === "set_not_null" ? "NOT NULL" : "NULL"}`
         case "drop_default":
           throw new UnsupportedDialectFeatureError(
             "mssql",
-            "ALTER COLUMN drop_default (SQL Server defaults are named constraints; use drop_constraint with the constraint name)",
+            "ALTER COLUMN drop_default must go through ALTER TABLE printing",
           )
       }
     }
