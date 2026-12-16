@@ -5,14 +5,17 @@ import type {
   DropFunctionNode,
   DropTriggerNode,
 } from "../ast/ddl-nodes.ts"
-import { canonicalJson, topoOrder } from "./schema-objects.ts"
+import { callNames, canonicalJson, topoOrder } from "./schema-objects.ts"
 
 export type FunctionsList = readonly CreateFunctionNode[]
 export type TriggersList = readonly CreateTriggerNode[]
 
 export interface RoutineDiff {
-  dropFirst: DDLNode[]
-  create: DDLNode[]
+  dropTriggers: DDLNode[]
+  dropFunctions: DDLNode[]
+  createFunctions: DDLNode[]
+  createTriggers: DDLNode[]
+  droppedNames: Set<string>
 }
 
 export interface RoutineDiffOptions {
@@ -77,21 +80,7 @@ function dropTriggerNode(node: CreateTriggerNode): DropTriggerNode {
   return out
 }
 
-function callees(node: CreateFunctionNode): Set<string> {
-  const names = new Set<string>()
-  const walk = (value: unknown): void => {
-    if (value === null || typeof value !== "object") return
-    if (Array.isArray(value)) {
-      for (const v of value) walk(v)
-      return
-    }
-    const obj = value as Record<string, unknown>
-    if (obj["type"] === "function_call" && typeof obj["name"] === "string") names.add(obj["name"])
-    for (const v of Object.values(obj)) walk(v)
-  }
-  walk(node.body)
-  return names
-}
+const callees = (node: CreateFunctionNode): Set<string> => callNames(node.body)
 
 function functionDeps(nodes: Map<string, CreateFunctionNode>): Map<string, Set<string>> {
   const byName = new Map<string, string[]>()
@@ -133,6 +122,22 @@ export function diffRoutines(
     else if (!sameNode(b, a)) (needsRebuild(b, a) ? rebuilt : replaced).add(key)
   }
 
+  const callDeps = functionDeps(bFns)
+  for (let grew = true; grew;) {
+    grew = false
+    for (const key of bFns.keys()) {
+      if (!aFns.has(key) || rebuilt.has(key)) continue
+      const hit = [...callDeps.get(key)!].some(
+        (d) => rebuilt.has(d) || (removedFns.has(d) && !opts.ignoreRemovals),
+      )
+      if (hit) {
+        replaced.delete(key)
+        rebuilt.add(key)
+        grew = true
+      }
+    }
+  }
+
   const droppedFns = new Set<string>(rebuilt)
   if (!opts.ignoreRemovals) for (const k of removedFns) droppedFns.add(k)
   const droppedFnNodes = [...droppedFns].map((k) => bFns.get(k)!)
@@ -153,25 +158,32 @@ export function diffRoutines(
   }
   for (const key of aTrg.keys()) if (!bTrg.has(key)) createTriggers.add(key)
 
-  const dropFirst: DDLNode[] = []
-  for (const key of dropTriggers) dropFirst.push(dropTriggerNode(bTrg.get(key)!))
+  const dropTriggerNodes: DDLNode[] = []
+  for (const key of dropTriggers) dropTriggerNodes.push(dropTriggerNode(bTrg.get(key)!))
   const dropOrder = topoOrder([...droppedFns], functionDeps(bFns)).reverse()
-  for (const key of dropOrder) dropFirst.push(dropFunctionNode(bFns.get(key)!))
+  const dropFunctionNodes: DDLNode[] = dropOrder.map((key) => dropFunctionNode(bFns.get(key)!))
 
-  const create: DDLNode[] = []
+  const createFunctions: DDLNode[] = []
   const toCreate = [...aFns.keys()].filter(
     (k) => !bFns.has(k) || droppedFns.has(k) || replaced.has(k),
   )
   for (const key of topoOrder(toCreate, functionDeps(aFns))) {
     const node = aFns.get(key)!
-    if (replaced.has(key)) create.push({ ...node, orReplace: true })
-    else if (droppedFns.has(key)) create.push(withoutReplace(node))
-    else create.push({ ...node })
+    if (replaced.has(key)) createFunctions.push({ ...node, orReplace: true })
+    else if (droppedFns.has(key)) createFunctions.push(withoutReplace(node))
+    else createFunctions.push({ ...node })
   }
+  const createTriggerNodes: DDLNode[] = []
   for (const key of aTrg.keys()) {
     if (!createTriggers.has(key)) continue
     const node = aTrg.get(key)!
-    create.push(dropTriggers.has(key) ? withoutReplace(node) : { ...node })
+    createTriggerNodes.push(dropTriggers.has(key) ? withoutReplace(node) : { ...node })
   }
-  return { dropFirst, create }
+  return {
+    dropTriggers: dropTriggerNodes,
+    dropFunctions: dropFunctionNodes,
+    createFunctions,
+    createTriggers: createTriggerNodes,
+    droppedNames: new Set(droppedFnNodes.map((n) => n.name)),
+  }
 }
