@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { typedEq, typedLit } from "../../src/ast/typed-expression.ts"
@@ -7,6 +7,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { jsonb, serial, text } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
+import { sharedPglite } from "./shared-pglite.ts"
 
 // Real-PG evidence that JSON_VALUE — both the bare form and the
 // `RETURNING <type>` casting variant — compile through the sumak
@@ -18,7 +19,7 @@ import { pgliteDriver } from "./pglite-driver.ts"
 let pg: PGlite
 
 beforeAll(async () => {
-  pg = new PGlite()
+  pg = await sharedPglite()
   await pg.exec(`
     DROP TABLE IF EXISTS jv_events CASCADE;
     CREATE TABLE jv_events (

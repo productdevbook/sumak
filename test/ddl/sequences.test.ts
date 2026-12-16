@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { currval, nextval, setval } from "../../src/builder/eb.ts"
@@ -9,6 +9,7 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 describe("CREATE SEQUENCE — PG", () => {
   const db = sumak({ dialect: pgDialect(), tables: {} })
@@ -294,7 +295,7 @@ describe("PGlite roundtrip — create sequence, call nextval, verify values", ()
   let pg: PGlite
 
   beforeAll(async () => {
-    pg = new PGlite()
+    pg = await sharedPglite()
   })
 
   afterAll(async () => {

@@ -1,10 +1,11 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sumak } from "../../src/index.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 // `db.mergeInto(...)` was a public entry point producing a query nobody could
 // run: the builder carried no executor, so there was no `.run()`, no `.many()`,
@@ -27,7 +28,7 @@ function make(engine: PGlite) {
 }
 
 beforeEach(async () => {
-  pg = new PGlite()
+  pg = await sharedPglite()
   await pg.exec(`
     CREATE TABLE users (id integer primary key, name text not null, score integer not null);
     CREATE TABLE staging (id integer primary key, name text not null, score integer not null);

@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { CopyFromBuilder, CopyToBuilder } from "../../src/builder/ddl/copy.ts"
@@ -11,6 +11,7 @@ import { copyFrom, copyTo } from "../../src/index.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 const pg = sumak({
   dialect: pgDialect(),
@@ -472,7 +473,7 @@ describe("COPY — PGlite roundtrip", () => {
   let pgdb: PGlite
 
   beforeAll(async () => {
-    pgdb = new PGlite()
+    pgdb = await sharedPglite()
     await pgdb.waitReady
     await pgdb.exec(`CREATE TABLE copy_test (id serial PRIMARY KEY, val text)`)
   })

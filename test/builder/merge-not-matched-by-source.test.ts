@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { col, eq, gt, param } from "../../src/ast/expression.ts"
@@ -8,6 +8,7 @@ import { MssqlPrinter } from "../../src/printer/mssql.ts"
 import { PgPrinter } from "../../src/printer/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 function pgPrinter() {
   return new PgPrinter()
@@ -206,7 +207,7 @@ describe("TypedMergeBuilder — WHEN NOT MATCHED BY SOURCE", () => {
 let pg: PGlite
 
 beforeAll(async () => {
-  pg = new PGlite()
+  pg = await sharedPglite()
   await pg.exec(`
     CREATE TABLE target_t (
       id INTEGER PRIMARY KEY,

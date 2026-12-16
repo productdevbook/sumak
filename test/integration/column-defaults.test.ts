@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { sql } from "../../src/builder/sql.ts"
@@ -7,6 +7,7 @@ import { applyMigration } from "../../src/migrate/runner.ts"
 import { boolean, integer, text, timestamp } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
+import { sharedPglite } from "./shared-pglite.ts"
 
 // Real-PG roundtrip for the three default / generated paths:
 //   - literal default:     `.defaultTo(true)`.
@@ -16,7 +17,7 @@ import { pgliteDriver } from "./pglite-driver.ts"
 let pg: PGlite
 
 beforeAll(async () => {
-  pg = new PGlite()
+  pg = await sharedPglite()
 })
 
 afterAll(async () => {

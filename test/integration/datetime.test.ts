@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { typedCol } from "../../src/ast/typed-expression.ts"
@@ -7,6 +7,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { serial, text, timestamp } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
+import { sharedPglite } from "./shared-pglite.ts"
 
 // Real-PG evidence that EXTRACT / DATE_TRUNC / AGE compile through the
 // sumak printer and return the values you'd expect from PG. Schema
@@ -16,7 +17,7 @@ import { pgliteDriver } from "./pglite-driver.ts"
 let pg: PGlite
 
 beforeAll(async () => {
-  pg = new PGlite()
+  pg = await sharedPglite()
   await pg.exec(`
     DROP TABLE IF EXISTS dt_events CASCADE;
     CREATE TABLE dt_events (

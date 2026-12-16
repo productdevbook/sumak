@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
@@ -9,6 +9,7 @@ import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { truncate } from "../../src/index.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 describe("TRUNCATE TABLE — builder shape", () => {
   it("truncate(string) wraps a single-table node", () => {
@@ -254,7 +255,7 @@ describe("TRUNCATE TABLE — PGlite roundtrip", () => {
   let pg: PGlite
 
   beforeAll(async () => {
-    pg = new PGlite()
+    pg = await sharedPglite()
   })
 
   afterAll(async () => {

@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { unsafeRawExpr } from "../../src/builder/eb.ts"
@@ -10,6 +10,7 @@ import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 const schema = {
   users: {
@@ -257,7 +258,7 @@ describe("PGlite roundtrip — create + select from + refresh", () => {
   let pg: PGlite
 
   beforeAll(async () => {
-    pg = new PGlite()
+    pg = await sharedPglite()
     await pg.exec(`
       DROP TABLE IF EXISTS view_users CASCADE;
       CREATE TABLE view_users (

@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { and, case_, cast, count, exists, not, or, val } from "../../src/builder/eb.ts"
@@ -6,6 +6,7 @@ import { select } from "../../src/builder/select.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { boolean, integer, jsonb, serial, text, timestamp } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
+import { sharedPglite } from "./shared-pglite.ts"
 
 const db = sumak({
   dialect: pgDialect(),
@@ -33,7 +34,7 @@ const printer = db.printer()
 let pg: PGlite
 
 beforeAll(async () => {
-  pg = new PGlite()
+  pg = await sharedPglite()
 
   await pg.exec(`
     CREATE TABLE users (

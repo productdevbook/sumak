@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
@@ -13,6 +13,7 @@ import type { OtelSpan, OtelTracer } from "../../src/otel.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 // A hand-rolled Tracer mock that records every span's lifecycle. Using
 // the structural `OtelTracer` shim means we don't need @opentelemetry/api
@@ -60,7 +61,7 @@ function mockTracer() {
 let pg: PGlite
 
 beforeAll(async () => {
-  pg = new PGlite()
+  pg = await sharedPglite()
   await pg.exec(`
     DROP TABLE IF EXISTS ot_users;
     CREATE TABLE ot_users (id SERIAL PRIMARY KEY, name TEXT NOT NULL);

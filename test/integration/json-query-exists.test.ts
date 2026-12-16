@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { Col, jsonExists, jsonQuery } from "../../src/builder/eb.ts"
@@ -6,6 +6,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { jsonb, serial, text } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
+import { sharedPglite } from "./shared-pglite.ts"
 
 // Real-PG evidence that JSON_QUERY and JSON_EXISTS compile through the
 // sumak printer and return values from PG 17 (the version shipped with
@@ -15,7 +16,7 @@ import { pgliteDriver } from "./pglite-driver.ts"
 let pg: PGlite
 
 beforeAll(async () => {
-  pg = new PGlite()
+  pg = await sharedPglite()
   await pg.exec(`
     DROP TABLE IF EXISTS jq_events CASCADE;
     CREATE TABLE jq_events (

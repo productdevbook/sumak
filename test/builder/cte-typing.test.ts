@@ -1,10 +1,11 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { beforeAll, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sumak } from "../../src/index.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 // `.with()` used to return the same builder type it was called on, so the CTE
 // name was not a table anyone could join. `bench/src/scenarios.ts` reached for
@@ -30,7 +31,7 @@ function make(engine: PGlite) {
 }
 
 beforeAll(async () => {
-  pg = new PGlite()
+  pg = await sharedPglite()
   await pg.exec(`
     CREATE TABLE users (id integer primary key, name text not null);
     CREATE TABLE posts (id integer primary key, "authorId" integer not null, published integer not null);

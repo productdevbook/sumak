@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import type {
@@ -19,6 +19,7 @@ import { defineTable } from "../../src/schema/table.ts"
 import { sumak } from "../../src/sumak.ts"
 import type { SQLDialect } from "../../src/types.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 // PostgreSQL EXCLUDE constraint — a table-level generalisation of
 // UNIQUE where each element pairs a column/expression with a
@@ -535,7 +536,7 @@ describe("EXCLUDE constraint — pglite roundtrip", () => {
   let pg: PGlite
 
   beforeAll(async () => {
-    pg = new PGlite()
+    pg = await sharedPglite()
   })
 
   afterAll(async () => {

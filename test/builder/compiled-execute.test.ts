@@ -1,10 +1,11 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { beforeAll, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { compileQuery, placeholder, sumak } from "../../src/index.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 // A compiled query is the fast path, and until it could reach the driver it was
 // also the inconvenient one — the caller had to hold `{ sql, params }` and drive
@@ -23,7 +24,7 @@ function make(pg: PGlite) {
 }
 
 beforeAll(async () => {
-  const pg = new PGlite()
+  const pg = await sharedPglite()
   await pg.exec(`
     CREATE TABLE users (id serial primary key, name text not null, age integer not null);
     INSERT INTO users (name, age) VALUES ('ada', 36), ('grace', 45), ('alan', 41);

@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { LockTableBuilder } from "../../src/builder/ddl/lock-table.ts"
@@ -10,6 +10,7 @@ import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { lockTable } from "../../src/index.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 const pg = sumak({ dialect: pgDialect(), tables: {} })
 const my = sumak({ dialect: mysqlDialect(), tables: {} })
@@ -266,7 +267,7 @@ describe("LOCK TABLE — PGlite roundtrip", () => {
   let pgdb: PGlite
 
   beforeAll(async () => {
-    pgdb = new PGlite()
+    pgdb = await sharedPglite()
     await pgdb.waitReady
     await pgdb.exec(`CREATE TABLE lock_test (id serial PRIMARY KEY, val text)`)
     await pgdb.exec(`INSERT INTO lock_test (val) VALUES ('a'), ('b'), ('c')`)
