@@ -245,7 +245,7 @@ db.update("users")
   .toSQL()
 
 // ORDER BY + LIMIT (MySQL)
-db.update("users").set({ active: false }).orderBy("id").limit(ast.lit(10)).toSQL()
+db.update("users").set({ active: false }).orderBy("id").limit(10).toSQL()
 ```
 
 ---
