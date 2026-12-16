@@ -161,4 +161,197 @@ describe("generateSchemaCode", () => {
     const sorted = [...names].sort()
     expect(names).toEqual(sorted)
   })
+
+  describe("DEFAULT", () => {
+    type Dialect = IntrospectedSchema["dialect"]
+    const render = (
+      dialect: Dialect,
+      dataType: string,
+      defaultExpression: string,
+      nullable = false,
+    ): string => {
+      const schema: IntrospectedSchema = {
+        dialect,
+        tables: [
+          {
+            name: "t",
+            columns: [
+              {
+                name: "c",
+                dataType,
+                nullable,
+                isPrimaryKey: false,
+                isUnique: false,
+                defaultExpression,
+              },
+            ],
+          },
+        ],
+      }
+      return generateSchemaCode(schema)
+    }
+
+    it.each([
+      ["pg", "integer", "42", ".defaultTo(42)"],
+      ["pg", "integer", "'-1'::integer", ".defaultTo(-1)"],
+      ["pg", "doublePrecision", "0.5", ".defaultTo(0.5)"],
+      ["pg", "boolean", "true", ".defaultTo(true)"],
+      ["pg", "boolean", "false", ".defaultTo(false)"],
+      ["pg", "text", "'x'::text", '.defaultTo("x")'],
+      ["pg", "text", "'it''s'::text", '.defaultTo("it\'s")'],
+      ["pg", "varchar", "'x'::character varying", '.defaultTo("x")'],
+      ["pg", "char", "'x'::bpchar", '.defaultTo("x")'],
+      ["pg", "date", "'2020-01-01'::date", '.defaultTo("2020-01-01")'],
+      ["pg", "text", "''::text", '.defaultTo("")'],
+      ["sqlite", "text", "'abc'", '.defaultTo("abc")'],
+      ["sqlite", "integer", "0", ".defaultTo(0)"],
+      ["sqlite", "boolean", "1", ".defaultTo(true)"],
+      ["mysql", "integer", "7", ".defaultTo(7)"],
+      ["mysql", "text", "hello", '.defaultTo("hello")'],
+      ["mysql", "varchar", "", null],
+      ["mssql", "integer", "((0))", ".defaultTo(0)"],
+      ["mssql", "boolean", "((1))", ".defaultTo(true)"],
+      ["mssql", "varchar", "('a(b')", '.defaultTo("a(b")'],
+      ["mssql", "varchar", "(N'abc')", '.defaultTo("abc")'],
+    ] as const)("%s %s %s literal", (dialect, type, raw, expected) => {
+      const code = render(dialect, type, raw)
+      if (expected === null) {
+        expect(code).toContain("// TODO: DEFAULT")
+      } else {
+        expect(code).toContain(`c: ${type}().notNull()${expected},`)
+        expect(code).not.toContain("TODO")
+      }
+    })
+
+    it("maps NULL to defaultTo(null) on a nullable column", () => {
+      expect(render("pg", "text", "NULL::text", true)).toContain(
+        "text().nullable().defaultTo(null),",
+      )
+      expect(render("mssql", "integer", "(NULL)", true)).toContain(
+        "integer().nullable().defaultTo(null),",
+      )
+    })
+
+    it("keeps the TODO for NULL on a NOT NULL column", () => {
+      expect(render("pg", "text", "NULL::text")).toContain("// TODO: DEFAULT NULL::text")
+    })
+
+    it.each([
+      ["pg", "timestamptz", "now()"],
+      ["pg", "timestamp", "CURRENT_TIMESTAMP"],
+      ["pg", "timestamp", "CURRENT_TIMESTAMP(3)"],
+      ["pg", "date", "CURRENT_DATE"],
+      ["pg", "uuid", "gen_random_uuid()"],
+      ["sqlite", "text", "CURRENT_TIMESTAMP"],
+      ["sqlite", "text", "(CURRENT_TIMESTAMP)"],
+      ["mysql", "timestamp", "CURRENT_TIMESTAMP"],
+      ["mysql", "timestamp", "current_timestamp(6)"],
+      ["mssql", "timestamp", "(getdate())"],
+      ["mssql", "uuid", "(newid())"],
+    ] as const)("%s %s %s becomes a sql expression default", (dialect, type, raw) => {
+      const code = render(dialect, type, raw)
+      const text = raw.replace(/^\((.*)\)$/, "$1")
+      expect(code).toContain(`c: ${type}().notNull().defaultTo(sql\`${text}\`),`)
+      expect(code).toContain(`import { sql } from "sumak"`)
+      expect(code).not.toContain("TODO")
+    })
+
+    it("does not import sql when no expression default is used", () => {
+      expect(render("pg", "integer", "1")).not.toContain('from "sumak"\n')
+    })
+
+    it.each([
+      ["pg", "timestamptz", "timezone('utc'::text, now())"],
+      ["pg", "jsonb", "'{}'::jsonb"],
+      ["pg", "text", "'a'::text || 'b'::text"],
+      ["pg", "status_enum", "'active'::status_enum"],
+      ["pg", "integer", "(1 + 1)"],
+      ["sqlite", "text", "datetime('now')"],
+      ["mysql", "text", "'quoted'"],
+      ["mysql", "text", "CURRENT_TIMESTAMP"],
+      ["mssql", "integer", "(abs((1)))"],
+    ] as const)("%s %s %s stays a TODO", (dialect, type, raw) => {
+      const code = render(dialect, type, raw)
+      expect(code).toContain(`c: ${type}().notNull(), // TODO: DEFAULT ${raw}`)
+      expect(code).not.toContain("defaultTo")
+    })
+
+    it("skips the default on serial columns without a TODO", () => {
+      const code = render("pg", "serial", "nextval('t_id_seq'::regclass)")
+      expect(code).not.toContain("TODO")
+      expect(code).not.toContain("defaultTo")
+    })
+  })
+
+  describe("table-level constraints", () => {
+    const col = (name: string, dataType: string, isPrimaryKey = false) => ({
+      name,
+      dataType,
+      nullable: false,
+      isPrimaryKey,
+      isUnique: false,
+    })
+
+    it("emits a composite primary key and checks through defineTable", () => {
+      const schema: IntrospectedSchema = {
+        dialect: "pg",
+        tables: [
+          {
+            name: "order_items",
+            columns: [
+              col("order_id", "integer", true),
+              col("sku", "text", true),
+              col("qty", "integer"),
+            ],
+            constraints: {
+              primaryKey: { name: "order_items_pkey", columns: ["order_id", "sku"] },
+              checks: [{ name: "ck_qty", expression: "qty > 0" }, { expression: "sku <> ''" }],
+            },
+          },
+        ],
+      }
+      const code = generateSchemaCode(schema)
+      expect(code).toContain(`import { defineTable, integer, text } from "sumak/schema"`)
+      expect(code).toContain(`order_items: defineTable("order_items", {`)
+      expect(code).toContain("order_id: integer().notNull(),")
+      expect(code).not.toContain(".primaryKey()")
+      expect(code).toContain(
+        `primaryKey: { name: "order_items_pkey", columns: ["order_id", "sku"] },`,
+      )
+      expect(code).toContain(`{ name: "ck_qty", expression: "qty > 0" },`)
+      expect(code).toContain(`{ expression: "sku <> ''" },`)
+      expect(code).not.toContain("TODO")
+    })
+
+    it("emits an unnamed composite primary key as a bare column list", () => {
+      const schema: IntrospectedSchema = {
+        dialect: "sqlite",
+        tables: [
+          {
+            name: "t",
+            columns: [col("a", "integer"), col("b", "integer")],
+            constraints: { primaryKey: { columns: ["a", "b"] } },
+          },
+        ],
+      }
+      expect(generateSchemaCode(schema)).toContain('primaryKey: ["a", "b"],')
+    })
+
+    it("keeps the plain object form when a single-column PK is the only constraint", () => {
+      const schema: IntrospectedSchema = {
+        dialect: "pg",
+        tables: [
+          {
+            name: "t",
+            columns: [col("id", "serial", true)],
+            constraints: { primaryKey: { columns: ["id"] } },
+          },
+        ],
+      }
+      const code = generateSchemaCode(schema)
+      expect(code).toContain("t: {")
+      expect(code).toContain("id: serial().primaryKey()")
+      expect(code).not.toContain("defineTable")
+    })
+  })
 })
