@@ -3,8 +3,10 @@ import type {
   AlterTableNode,
   ColumnDefinitionNode,
   CommentNode,
+  CreateFunctionNode,
   CreateIndexNode,
   CreateTableNode,
+  CreateTriggerNode,
   CreateViewNode,
   DDLNode,
   DropIndexNode,
@@ -37,6 +39,7 @@ import type {
   UniqueDef,
 } from "../schema/table.ts"
 import { canonicalJson, diffEnums, diffViews, enumsInUse } from "./schema-objects.ts"
+import { diffRoutines } from "./schema-routines.ts"
 
 /**
  * Schema shape — the same `tables` object you'd hand to `sumak({ tables })`.
@@ -205,6 +208,10 @@ export function diffSchemas(
   }
   additive.push(...enumDiff.create)
   const viewDiff = diffViews(before.views, after.views, opts.allowDestructive === "ignore")
+  const routineDiff = diffRoutines(before, after, {
+    ignoreRemovals: opts.allowDestructive === "ignore",
+    removedTables: new Set(opts.allowDestructive === "ignore" ? [] : removed),
+  })
 
   // ── DROP INDEXES on removed tables ────────────────────────────
   // Indexes belong to tables; dropping an index before its owning
@@ -288,18 +295,19 @@ export function diffSchemas(
   // throw unless the caller is explicit. The "ignore" mode just drops
   // them — handy for seed / dev flows where stale tables don't matter.
   destructive.push(...enumDiff.drop)
-  additive.push(...viewDiff.create)
+  additive.push(...viewDiff.create, ...routineDiff.create)
+  const dropFirst = [...routineDiff.dropFirst, ...viewDiff.dropFirst]
   if (destructive.length > 0) {
     if (opts.allowDestructive === true) {
       // OK, merge.
     } else if (opts.allowDestructive === "ignore") {
-      return [...viewDiff.dropFirst, ...additive]
+      return [...dropFirst, ...additive]
     } else {
       throw new DestructiveMigrationError(describeDestructive(destructive))
     }
   }
 
-  return [...viewDiff.dropFirst, ...destructive, ...additive]
+  return [...dropFirst, ...destructive, ...additive]
 }
 
 /**
@@ -910,11 +918,19 @@ function splitSchema(input: SchemaLike): {
   tables: SchemaDef
   enums: Readonly<Record<string, readonly string[]>>
   views: Readonly<Record<string, CreateViewNode>>
+  functions: readonly CreateFunctionNode[]
+  triggers: readonly CreateTriggerNode[]
 } {
   if (isSchema(input)) {
-    return { tables: input.tables as SchemaDef, enums: input.enums, views: input.views }
+    return {
+      tables: input.tables as SchemaDef,
+      enums: input.enums,
+      views: input.views,
+      functions: input.functions,
+      triggers: input.triggers,
+    }
   }
-  return { tables: input as SchemaDef, enums: {}, views: {} }
+  return { tables: input as SchemaDef, enums: {}, views: {}, functions: [], triggers: [] }
 }
 
 /**
