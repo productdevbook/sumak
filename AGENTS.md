@@ -167,7 +167,7 @@ test/
 - **`caslAuthz` ability factory** — `caslAuthz({ ability: () => …, … })` for per-request authz (AsyncLocalStorage pattern). Static-instance form unchanged.
 - **Better callback-returns-undefined diagnostic** — names the missing-`return` footgun directly.
 - **Identity-preserving `recurse` in normalize** — `normalizeExpression(normalize(x))` is now strictly idempotent (the property fuzzer enforces it). See ADR 003.
-- **Vitest `maxWorkers: 4`** — fixes the PGlite parallel-flake in `pnpm vitest run`.
+- **Vitest `maxWorkers: 4`** — fixes the PGlite parallel-flake in `bunx vitest run`.
 
 ### Setup (single step)
 
@@ -241,14 +241,15 @@ db.hook("result:transform", (rows) => {
 ## Build & Scripts
 
 ```bash
-pnpm build          # obuild (rolldown)
-pnpm dev            # vitest watch
-pnpm lint           # oxlint + oxfmt --check
-pnpm lint:fix       # oxlint --fix + oxfmt
-pnpm fmt            # oxfmt
-pnpm test           # pnpm lint && pnpm typecheck && vitest run
-pnpm typecheck      # tsgo --noEmit
-pnpm release        # pnpm test && pnpm build && bumpp && npm publish && git push --follow-tags
+bun install            # package manager: bun (bun.lock)
+bun run build          # obuild (rolldown)
+bun run dev            # vitest watch
+bun run lint           # oxlint + oxfmt --check
+bun run lint:fix       # oxlint --fix + oxfmt
+bun run fmt            # oxfmt
+bun run test           # lint && typecheck && vitest run
+bun run typecheck      # tsc --noEmit
+bun run release        # test && build && bumpp (tag push triggers npm publish in CI)
 ```
 
 ## Code Conventions
@@ -281,6 +282,6 @@ pnpm release        # pnpm test && pnpm build && bumpp && npm publish && git pus
 - **Plugin testing:** each plugin tested in isolation and in combination
 - **Hook testing:** lifecycle hooks tested with mock handlers
 - **No code without tests** — PR must include tests for all new/changed code
-- Run all: `pnpm test`
-- Run single: `pnpm vitest run test/<path>.test.ts`
+- Run all: `bun run test`
+- Run single: `bunx vitest run test/<path>.test.ts`
 - **Current:** 142 test files, 1356 tests, 0 lint errors, 0 tsgo errors

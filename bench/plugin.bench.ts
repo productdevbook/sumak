@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest"
+import { test } from "vitest"
 
 import { pgDialect } from "../src/dialect/pg.ts"
 import { audit } from "../src/plugin/factories.ts"
@@ -30,7 +30,7 @@ import { sumak } from "../src/sumak.ts"
  * gap to baseline is the plugin's compile-time cost.
  *
  * Run with:
- *   pnpm vitest bench --run bench/plugin.bench.ts
+ *   bunx vitest bench --run bench/plugin.bench.ts
  */
 
 const tables = {
@@ -97,32 +97,28 @@ function selectQuery(db: typeof baseline): { sql: string; params: readonly unkno
     .toSQL()
 }
 
-describe("plugin compile overhead", () => {
-  bench("baseline (no plugins)", () => {
-    selectQuery(baseline)
-  })
-
-  bench("+ softDelete", () => {
-    selectQuery(withSoftDelete)
-  })
-
-  bench("+ multiTenant", () => {
-    selectQuery(withMultiTenant)
-  })
-
-  bench("+ audit", () => {
-    selectQuery(withAudit)
-  })
-
-  bench("+ camelCase", () => {
-    selectQuery(withCamelCase)
-  })
-
-  bench("+ subjectType (result-only)", () => {
-    selectQuery(withSubjectType)
-  })
-
-  bench("+ ALL FIVE plugins", () => {
-    selectQuery(withAll)
-  })
+test("plugin compile overhead", async ({ bench }) => {
+  await bench.compare(
+    bench("baseline (no plugins)", () => {
+      selectQuery(baseline)
+    }),
+    bench("+ softDelete", () => {
+      selectQuery(withSoftDelete)
+    }),
+    bench("+ multiTenant", () => {
+      selectQuery(withMultiTenant)
+    }),
+    bench("+ audit", () => {
+      selectQuery(withAudit)
+    }),
+    bench("+ camelCase", () => {
+      selectQuery(withCamelCase)
+    }),
+    bench("+ subjectType (result-only)", () => {
+      selectQuery(withSubjectType)
+    }),
+    bench("+ ALL FIVE plugins", () => {
+      selectQuery(withAll)
+    }),
+  )
 })

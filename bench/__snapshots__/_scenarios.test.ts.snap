@@ -1931,7 +1931,7 @@ exports[`bench scenarios produce equivalent SQL > select-union > snapshot of gen
 {
   "drizzle": {
     "params": [],
-    "sql": "select "id", "name" from ((select "id", "name" from "users") union (select "id", "name" from "users")) "drizzle_union"",
+    "sql": "(select "id", "name" from "users") union (select "id", "name" from "users")",
   },
   "kysely": {
     "params": [],
@@ -1948,7 +1948,7 @@ exports[`bench scenarios produce equivalent SQL > select-union-all > snapshot of
 {
   "drizzle": {
     "params": [],
-    "sql": "select "id", "name" from ((select "id", "name" from "users") union all (select "id", "name" from "users")) "drizzle_union"",
+    "sql": "(select "id", "name" from "users") union all (select "id", "name" from "users")",
   },
   "kysely": {
     "params": [],

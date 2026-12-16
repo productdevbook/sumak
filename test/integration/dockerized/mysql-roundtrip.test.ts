@@ -29,14 +29,12 @@ let pool: any
 
 beforeAll(async () => {
   if (!enabled) return
-  // Dynamic import so the absence of mysql2 doesn't fail `pnpm test`.
+  // Dynamic import so the absence of mysql2 doesn't fail `bun run test`.
   const mysql2 = (await import("mysql2/promise" as string).catch(() => null)) as {
     createPool: (cfg: unknown) => unknown
   } | null
   if (!mysql2) {
-    throw new Error(
-      "mysql2 is not installed. Run `pnpm add -D mysql2` to enable integration tests.",
-    )
+    throw new Error("mysql2 is not installed. Run `bun add -d mysql2` to enable integration tests.")
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   pool = mysql2.createPool({

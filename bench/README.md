@@ -9,9 +9,9 @@ Prisma is intentionally **not** included: Prisma is a code-gen + engine layer ra
 ## Run
 
 ```bash
-pnpm install
-pnpm vitest bench --run bench/compile.bench.ts   # sumak vs kysely vs drizzle
-pnpm vitest bench --run bench/prepared.bench.ts  # the two paths within sumak
+bun install
+bunx vitest bench --run bench/compile.bench.ts   # sumak vs kysely vs drizzle
+bunx vitest bench --run bench/prepared.bench.ts  # the two paths within sumak
 ```
 
 ## Smoke test
@@ -19,7 +19,7 @@ pnpm vitest bench --run bench/prepared.bench.ts  # the two paths within sumak
 Before changing or adding a scenario, run the smoke test:
 
 ```bash
-pnpm vitest run bench/_scenarios.test.ts
+bunx vitest run bench/_scenarios.test.ts
 ```
 
 It snapshots every scenario's compiled SQL across all three libraries and asserts that WHERE-bearing queries actually carry their parameters through. It exists because for >7 months the bench was running with a silent-no-op bug where sumak's typed builder accepted `.where("col", "=", val)` (kysely's three-arg form) at runtime, dropped the operator and value, and produced SQL **without a WHERE clause** — making every WHERE scenario unfairly favorable to sumak. The smoke test would have caught that the moment it landed.

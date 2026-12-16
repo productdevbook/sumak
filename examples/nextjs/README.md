@@ -26,9 +26,9 @@ src/
 
 ```bash
 export DATABASE_URL="postgres://postgres:pg@localhost:5432/postgres"
-pnpm install
-pnpm migrate
-pnpm dev
+bun install
+bun run migrate
+bun run dev
 ```
 
 Set a `tid` cookie (`tid=1`) in the browser to scope to tenant 1.

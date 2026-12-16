@@ -1897,10 +1897,10 @@ off()
 ```
 
 ```ts
-import { pgDialect } from "sumak/pg"
-import { mysqlDialect } from "sumak/mysql"
-import { sqliteDialect } from "sumak/sqlite"
 import { mssqlDialect } from "sumak/mssql"
+import { mysqlDialect } from "sumak/mysql"
+import { pgDialect } from "sumak/pg"
+import { sqliteDialect } from "sumak/sqlite"
 ```
 
 ### Tree Shaking
@@ -2170,8 +2170,9 @@ new-table creates (topologically sorted by FK dependencies) → ADD COLUMN
 Read a live database's schema and generate matching sumak TypeScript code.
 
 ```ts
-import { sumak, pgDialect, introspect, generateSchemaCode } from "sumak"
 import { writeFileSync } from "node:fs"
+
+import { sumak, pgDialect, introspect, generateSchemaCode } from "sumak"
 
 const db = sumak({ dialect: pgDialect(), driver, tables: {} })
 const schema = await introspect(db.driver(), "pg") // IntrospectedSchema
@@ -2262,10 +2263,10 @@ the list of what it loses and why, and per-compile wall time in
 Run locally:
 
 ```bash
-pnpm vitest bench --run bench/compile.bench.ts
+bunx vitest bench --run bench/compile.bench.ts
 ```
 
-A regression guard (`PERF_GUARD=1 pnpm vitest run bench/regression.test.ts`)
+A regression guard (`PERF_GUARD=1 bunx vitest run bench/regression.test.ts`)
 holds a loose floor per scenario so accidental 2× slowdowns show
 up in CI; see [`bench/baseline.json`](./bench/baseline.json).
 
@@ -2279,7 +2280,7 @@ category error.
 
 Six runnable integration recipes in [`examples/`](./examples). All
 target **Node 24+**. Each directory has a `sumak.config.ts` wired
-to the CLI (`pnpm migrate`) and a README calling out the
+to the CLI (`bun run migrate`) and a README calling out the
 runtime-specific gotchas.
 
 | directory                              | stack                      |

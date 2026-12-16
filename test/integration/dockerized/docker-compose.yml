@@ -1,10 +1,10 @@
 # Docker services for integration tests against real MySQL + MSSQL.
 #
-# Not used by the default test suite — `pnpm test` doesn't spin up
+# Not used by the default test suite — `bun run test` doesn't spin up
 # containers. To run the dockerized suite:
 #
 #   docker compose -f test/integration/dockerized/docker-compose.yml up -d
-#   INTEGRATION_DB=1 pnpm vitest run test/integration/dockerized/
+#   INTEGRATION_DB=1 bunx vitest run test/integration/dockerized/
 #   docker compose -f test/integration/dockerized/docker-compose.yml down
 #
 # The containers bind to localhost-only ports (not 0.0.0.0) so

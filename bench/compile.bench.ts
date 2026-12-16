@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest"
+import { test } from "vitest"
 
 import { scenarios } from "./src/scenarios.ts"
 
@@ -9,23 +9,25 @@ import { scenarios } from "./src/scenarios.ts"
  * reflect query-compile overhead only.
  *
  * Run with:
- *   pnpm vitest bench --run
- *   pnpm vitest bench --run --reporter=verbose
+ *   bunx vitest bench --run
+ *   bunx vitest bench --run --reporter=verbose
  *
  * Prisma is intentionally absent: it's a code-gen + engine layer, so
  * a compile-time comparison with pure query builders would be a
  * category error.
  */
 for (const sc of scenarios) {
-  describe(sc.name, () => {
-    bench("sumak", () => {
-      sc.sumak()
-    })
-    bench("drizzle", () => {
-      sc.drizzle()
-    })
-    bench("kysely", () => {
-      sc.kysely()
-    })
+  test(sc.name, async ({ bench }) => {
+    await bench.compare(
+      bench("sumak", () => {
+        sc.sumak()
+      }),
+      bench("drizzle", () => {
+        sc.drizzle()
+      }),
+      bench("kysely", () => {
+        sc.kysely()
+      }),
+    )
   })
 }

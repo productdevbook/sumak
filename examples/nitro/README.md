@@ -29,9 +29,9 @@ routes/
 
 ```bash
 export DATABASE_URL="postgres://postgres:pg@localhost:5432/postgres"
-pnpm install
-pnpm migrate
-pnpm dev
+bun install
+bun run migrate
+bun run dev
 ```
 
 ```bash
@@ -45,14 +45,14 @@ curl http://localhost:3000/api/events?limit=10
 
 ```bash
 # Node (default preset)
-pnpm build
+bun run build
 node .output/server/index.mjs
 
 # Cloudflare Workers
-NITRO_PRESET=cloudflare_module pnpm build
+NITRO_PRESET=cloudflare_module bun run build
 
 # AWS Lambda
-NITRO_PRESET=aws-lambda pnpm build
+NITRO_PRESET=aws-lambda bun run build
 ```
 
 Pick the preset that matches your target. sumak's pg driver runs on any of them; on edge runtimes you may want to swap to an HTTP-based driver (e.g. Neon's serverless driver) since long-lived pg connections don't fit the Workers connection model — but that's your call, not sumak's.
