@@ -73,9 +73,7 @@ export function planMigration<DB>(
   const hasDestructiveSteps = nodes.some(
     (n) =>
       n.type === "drop_table" ||
-      n.type === "drop_index" ||
       n.type === "drop_type" ||
-      n.type === "drop_view" ||
       n.type === "drop_schema" ||
       n.type === "truncate_table" ||
       (n.type === "alter_table" && n.actions.some((a) => a.kind === "drop_column")),

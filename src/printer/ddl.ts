@@ -271,9 +271,15 @@ export class DDLPrinter {
     // (alphanumerics + underscore, no hyphens) since enum type names
     // don't have the legacy hyphen carve-out that `validateExtensionName`
     // does. Anything outside the regex is rejected as injection.
-    validateFunctionName(node.name)
     const escaped = node.values.map((v) => `'${escapeStringLiteral(v)}'`).join(", ")
-    return `CREATE TYPE ${quoteIdentifier(node.name, this.dialect)} AS ENUM (${escaped})`
+    return `CREATE TYPE ${this.quoteTypeName(node.name)} AS ENUM (${escaped})`
+  }
+
+  private quoteTypeName(name: string): string {
+    const parts = name.split(".")
+    if (parts.length > 2) validateFunctionName(name)
+    for (const p of parts) validateFunctionName(p)
+    return parts.map((p) => quoteIdentifier(p, this.dialect)).join(".")
   }
 
   private printDropType(node: DropTypeNode): string {
@@ -284,10 +290,9 @@ export class DDLPrinter {
     if (node.cascade && node.restrict) {
       throw new Error("DROP TYPE: CASCADE and RESTRICT are mutually exclusive.")
     }
-    for (const n of node.names) validateFunctionName(n)
     const parts: string[] = ["DROP TYPE"]
     if (node.ifExists) parts.push("IF EXISTS")
-    parts.push(node.names.map((n) => quoteIdentifier(n, this.dialect)).join(", "))
+    parts.push(node.names.map((n) => this.quoteTypeName(n)).join(", "))
     if (node.cascade) parts.push("CASCADE")
     if (node.restrict) parts.push("RESTRICT")
     return parts.join(" ")
@@ -353,8 +358,7 @@ export class DDLPrinter {
         `ALTER TYPE "${node.name}" ADD VALUE requires a non-empty value — call .value(...) before compiling.`,
       )
     }
-    validateFunctionName(node.name)
-    const parts: string[] = ["ALTER TYPE", quoteIdentifier(node.name, this.dialect), "ADD VALUE"]
+    const parts: string[] = ["ALTER TYPE", this.quoteTypeName(node.name), "ADD VALUE"]
     if (node.ifNotExists) parts.push("IF NOT EXISTS")
     parts.push(`'${escapeStringLiteral(node.value)}'`)
     if (node.position) {

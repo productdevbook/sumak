@@ -47,6 +47,8 @@ export type { ColumnDef } from "./column.ts"
 // Table
 export { defineTable } from "./table.ts"
 export { defineSchema } from "./define-schema.ts"
+export { namedEnum } from "./named-enum.ts"
+export type { NamedEnum } from "./named-enum.ts"
 export type { Schema } from "./define-schema.ts"
 export type {
   CheckDef,
