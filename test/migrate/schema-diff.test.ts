@@ -5,6 +5,7 @@ import { createView } from "../../src/builder/ddl/create-view.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { EnumMigrationError } from "../../src/index.ts"
 import { DestructiveMigrationError, diffSchemas } from "../../src/migrate/diff.ts"
 import { planMigration } from "../../src/migrate/runner.ts"
 import { ColumnBuilder, integer, serial, text } from "../../src/schema/column.ts"
@@ -165,6 +166,15 @@ describe("enums", () => {
         defineSchema({ tables: {}, enums: { r: ["b", "a"] } }),
       ),
     ).toThrow(/cannot reorder/)
+  })
+
+  it("is exported as EnumMigrationError", () => {
+    expect(() =>
+      diffSchemas(
+        defineSchema({ tables: {}, enums: { r: ["a", "b"] } }),
+        defineSchema({ tables: {}, enums: { r: ["b", "a"] } }),
+      ),
+    ).toThrow(EnumMigrationError)
   })
 
   it("throws UnsupportedDialectFeatureError when planning on a non-PG dialect", () => {
