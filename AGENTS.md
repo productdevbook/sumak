@@ -242,7 +242,7 @@ db.hook("result:transform", (rows) => {
 
 ```bash
 bun install            # package manager: bun (bun.lock)
-bun run build          # obuild (rolldown)
+bun run build          # tsdown (rolldown), unbundled ESM + .d.mts per src file
 bun run dev            # vitest watch
 bun run lint           # oxlint + oxfmt --check
 bun run lint:fix       # oxlint --fix + oxfmt
