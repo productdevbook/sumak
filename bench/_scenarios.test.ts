@@ -16,7 +16,7 @@ import { scenarios } from "./src/scenarios.ts"
  * Snapshotting full SQL + params catches divergence without a brittle
  * structural assertion.
  *
- * Run with: pnpm vitest run bench/_scenarios.test.ts
+ * Run with: bunx vitest run bench/_scenarios.test.ts
  */
 describe("bench scenarios produce equivalent SQL", () => {
   for (const sc of scenarios) {

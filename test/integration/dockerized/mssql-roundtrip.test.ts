@@ -32,7 +32,7 @@ beforeAll(async () => {
     ConnectionPool: new (cfg: unknown) => any
   } | null
   if (!mssql) {
-    throw new Error("mssql is not installed. Run `pnpm add -D mssql` to enable integration tests.")
+    throw new Error("mssql is not installed. Run `bun add -d mssql` to enable integration tests.")
   }
   pool = new mssql.ConnectionPool({
     server: "127.0.0.1",

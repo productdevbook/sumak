@@ -1,4 +1,4 @@
-import { bench, describe } from "vitest"
+import { test } from "vitest"
 
 import { placeholder } from "../src/builder/compiled.ts"
 import { and } from "../src/builder/eb.ts"
@@ -16,7 +16,7 @@ import { tables } from "./src/schema-sumak.ts"
  * file existed, nothing measured that at all.
  *
  * Run with:
- *   pnpm vitest bench --run bench/prepared.bench.ts
+ *   bunx vitest bench --run bench/prepared.bench.ts
  */
 
 const db = sumak({ dialect: pgDialect(), tables })
@@ -110,12 +110,14 @@ const scenarios = [
 ] as const
 
 for (const sc of scenarios) {
-  describe(sc.name, () => {
-    bench("toSQL — recompiled per call", () => {
-      sc.live()
-    })
-    bench("toCompiled — parameters only", () => {
-      ;(sc.prepared as (args: unknown) => unknown)(sc.args)
-    })
+  test(sc.name, async ({ bench }) => {
+    await bench.compare(
+      bench("toSQL — recompiled per call", () => {
+        sc.live()
+      }),
+      bench("toCompiled — parameters only", () => {
+        ;(sc.prepared as (args: unknown) => unknown)(sc.args)
+      }),
+    )
   })
 }

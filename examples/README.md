@@ -26,11 +26,11 @@ export DATABASE_URL="postgres://postgres:pg@localhost:5432/postgres"
 Then inside the example directory:
 
 ```bash
-pnpm install
-pnpm dev
+bun install
+bun run dev
 ```
 
-Each example's README explains the minimal schema it needs and includes a `pnpm migrate` shortcut that uses the sumak CLI to create tables from the shared schema module.
+Each example's README explains the minimal schema it needs and includes a `bun run migrate` shortcut that uses the sumak CLI to create tables from the shared schema module.
 
 ## Why not Prisma-style code generation?
 

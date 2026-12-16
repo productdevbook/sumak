@@ -15,7 +15,7 @@ export default defineConfig({
     // `beforeAll`. On the 12-thread default pool, ~12 PGlite spins
     // land simultaneously and contend for the same WASM compiler /
     // file descriptors. The slowest ones blow past `testTimeout` and
-    // `pnpm vitest run` goes red even though `--no-file-parallelism`
+    // `bunx vitest run` goes red even though `--no-file-parallelism`
     // (which serialises by file) passes cleanly. Capping max workers
     // to 4 matches what each PGlite instance can comfortably fit
     // without contending — small enough to be reliable, large enough

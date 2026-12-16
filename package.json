@@ -94,25 +94,29 @@
     "lint": "oxlint . && oxfmt --check .",
     "lint:fix": "oxlint . --fix && oxfmt .",
     "fmt": "oxfmt .",
-    "test": "pnpm lint && pnpm typecheck && vitest run",
+    "test": "bun run lint && bun run typecheck && vitest run",
     "typecheck": "tsc --noEmit",
-    "release": "pnpm test && pnpm build && bumpp --commit --tag --push --all",
-    "prepack": "pnpm build"
+    "release": "bun run test && bun run build && bumpp --commit --tag --push --all",
+    "prepack": "bun run build"
   },
   "devDependencies": {
-    "@casl/ability": "^7.0.1",
-    "@electric-sql/pglite": "^0.5.5",
-    "@vitest/coverage-v8": "^4.1.11",
-    "better-sqlite3": "^13.0.3",
-    "bumpp": "^12.2.1",
-    "drizzle-orm": "1.0.0-rc.4",
-    "fast-check": "^4.9.0",
-    "kysely": "^0.29.5",
+    "@casl/ability": "^7.1.4",
+    "@electric-sql/pglite": "^0.6.3",
+    "@vitest/coverage-v8": "^5.1.2",
+    "better-sqlite3": "^13.2.0",
+    "bumpp": "^12.3.0",
+    "drizzle-orm": "1.0.0-rc.6",
+    "fast-check": "^4.11.0",
+    "kysely": "^0.29.9",
     "mitata": "^1.0.34",
-    "obuild": "^0.4.38",
-    "oxfmt": "^0.64.0",
-    "oxlint": "^1.79.0",
+    "obuild": "^0.4.45",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
     "typescript": "^7.0.2",
-    "vitest": "^4.1.11"
-  }
+    "vitest": "^5.1.2"
+  },
+  "packageManager": "bun@1.4.5",
+  "trustedDependencies": [
+    "better-sqlite3"
+  ]
 }

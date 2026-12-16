@@ -1,6 +1,6 @@
 # Dockerized integration tests
 
-End-to-end tests against **real** MySQL and MSSQL servers running in docker. The default `pnpm test` run skips them — spinning up containers on every save loop is too slow and too flaky. These exist for:
+End-to-end tests against **real** MySQL and MSSQL servers running in docker. The default `bun run test` run skips them — spinning up containers on every save loop is too slow and too flaky. These exist for:
 
 1. CI workflows that can afford a ~45-second setup.
 2. Local verification before a release.
@@ -16,10 +16,10 @@ docker compose -f test/integration/dockerized/docker-compose.yml up -d
 # 2. Install the driver deps. They're NOT in the main devDependencies —
 #    they're optional, and the default test suite must work without
 #    them (zero-dep stance).
-pnpm add -D mysql2 mssql
+bun add -d mysql2 mssql
 
 # 3. Run the suite.
-INTEGRATION_DB=1 pnpm vitest run test/integration/dockerized/
+INTEGRATION_DB=1 bunx vitest run test/integration/dockerized/
 
 # 4. Tear down when done.
 docker compose -f test/integration/dockerized/docker-compose.yml down -v

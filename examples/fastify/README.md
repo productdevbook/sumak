@@ -12,9 +12,9 @@ Fastify 5 + JSON schema validation + sumak types.
 
 ```bash
 export DATABASE_URL="postgres://postgres:pg@localhost:5432/postgres"
-pnpm install
-pnpm migrate
-pnpm dev
+bun install
+bun run migrate
+bun run dev
 ```
 
 ```bash

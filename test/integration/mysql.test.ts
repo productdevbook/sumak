@@ -11,7 +11,7 @@ import { sumak } from "../../src/sumak.ts"
  * but speaks MySQL syntax. Wakes up only when `MYSQL_URL` points at a
  * reachable server, e.g.:
  *
- *   MYSQL_URL='mysql://root:pass@127.0.0.1:3306/sumak_test' pnpm vitest run test/integration/mysql.test.ts
+ *   MYSQL_URL='mysql://root:pass@127.0.0.1:3306/sumak_test' bunx vitest run test/integration/mysql.test.ts
  *
  * The user must have created the database and granted DROP / CREATE
  * privileges on it. No MySQL-equivalent of PGlite exists, so we lean
