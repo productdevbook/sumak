@@ -229,6 +229,19 @@ export class TypedUpdateBuilder<DB, TB extends keyof DB> {
     )
   }
 
+  /** ORDER BY — column of the target table. Compiles on MySQL and SQLite only. */
+  orderBy(
+    col: keyof DB[TB] & string,
+    direction: "ASC" | "DESC" = "ASC",
+  ): TypedUpdateBuilder<DB, TB> {
+    return this._with(this._builder.orderBy(col, direction))
+  }
+
+  /** LIMIT — compiles on MySQL and SQLite only. */
+  limit(n: number): TypedUpdateBuilder<DB, TB> {
+    return this._with(this._builder.limit({ type: "literal", value: n }))
+  }
+
   /** INNER JOIN for UPDATE (MySQL pattern) */
   innerJoin(table: string, on: Expression<boolean>): TypedUpdateBuilder<DB, TB> {
     return this._with(this._builder.innerJoin(table, unwrap(on)))

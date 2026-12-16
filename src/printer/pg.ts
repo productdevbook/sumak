@@ -1,4 +1,4 @@
-import type { DeleteNode, FunctionCallNode, InsertNode } from "../ast/nodes.ts"
+import type { DeleteNode, FunctionCallNode, InsertNode, UpdateNode } from "../ast/nodes.ts"
 import { assertFeature } from "../dialect/features.ts"
 import { UnsupportedDialectFeatureError } from "../errors.ts"
 import { BasePrinter } from "./base.ts"
@@ -18,6 +18,13 @@ export class PgPrinter extends BasePrinter {
       )
     }
     return super.printInsert(node)
+  }
+
+  protected override printUpdate(node: UpdateNode): string {
+    if (node.limit || (node.orderBy && node.orderBy.length > 0)) {
+      assertFeature("pg", "UPDATE_ORDER_LIMIT")
+    }
+    return super.printUpdate(node)
   }
 
   /**

@@ -84,6 +84,12 @@ export class MysqlPrinter extends BasePrinter {
         `FOR ${node.lock.mode} — MySQL supports only FOR UPDATE and FOR SHARE; use .forUpdate() or .forShare()`,
       )
     }
+    if (node.offset && !node.limit) {
+      return super.printSelect({
+        ...node,
+        limit: { type: "raw", sql: "18446744073709551615", params: [] },
+      })
+    }
     return super.printSelect(node)
   }
 

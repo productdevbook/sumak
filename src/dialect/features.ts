@@ -33,6 +33,7 @@ export const FEATURES = {
   RETURNING: { label: "RETURNING", dialects: ["pg", "sqlite"] },
   RETURNING_UPDATE: { label: "RETURNING on UPDATE", dialects: ["pg", "sqlite"] },
   RETURNING_DELETE: { label: "RETURNING on DELETE", dialects: ["pg", "sqlite"] },
+  UPDATE_ORDER_LIMIT: { label: "UPDATE with ORDER BY / LIMIT", dialects: ["mysql", "sqlite"] },
   DISTINCT_ON: { label: "DISTINCT ON", dialects: ["pg"] },
   BETWEEN_SYMMETRIC: { label: "BETWEEN SYMMETRIC", dialects: ["pg"] },
   IS_DISTINCT_FROM: { label: "IS DISTINCT FROM", dialects: ["pg", "sqlite"] },
