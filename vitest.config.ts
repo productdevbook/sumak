@@ -1,34 +1,49 @@
+import { readdirSync, readFileSync } from "node:fs"
+
 import { defineConfig } from "vitest/config"
+
+const testFiles = ["test", "bench"]
+  .flatMap((dir) =>
+    readdirSync(dir, { recursive: true, encoding: "utf8" }).map((f) => `${dir}/${f}`),
+  )
+  .filter((f) => f.endsWith(".test.ts"))
+  .sort()
+
+const usesPglite = /pglite|@electric-sql/i
+// A file that touches process, globals, vi, the unsafe-SQL handler or node I/O may leave state
+// behind, so it keeps a fresh module graph; everything else shares one per worker.
+const touchesGlobalState =
+  /\bvi\b|\bprocess\b|globalThis|setUnsafeWarnHandler|Symbol\.for|from "node:|\brequire\(/
+
+const pglite: string[] = []
+const isolated: string[] = []
+const unit: string[] = []
+for (const file of testFiles) {
+  const source = readFileSync(file, "utf8")
+  if (usesPglite.test(source)) pglite.push(file)
+  else if (file.startsWith("bench/") || touchesGlobalState.test(source)) isolated.push(file)
+  else unit.push(file)
+}
 
 export default defineConfig({
   test: {
-    // pglite's WASM engine has a cold-start cost that's noticeable
-    // under full-suite parallel load — a handful of integration tests
-    // time out at the 5s default when every pglite-backed file is
-    // instantiating at once. 15s is generous enough for the slowest
-    // pglite spin-up we've seen on CI (~8s) while still catching
-    // genuine hangs.
     testTimeout: 15000,
-    // Concurrency cap.
-    //
-    // ~20 of our tests instantiate their own PGlite WASM engine in
-    // `beforeAll`. On the 12-thread default pool, ~12 PGlite spins
-    // land simultaneously and contend for the same WASM compiler /
-    // file descriptors. The slowest ones blow past `testTimeout` and
-    // `bunx vitest run` goes red even though `--no-file-parallelism`
-    // (which serialises by file) passes cleanly. Capping max workers
-    // to 4 matches what each PGlite instance can comfortably fit
-    // without contending — small enough to be reliable, large enough
-    // that unit-test files (which don't touch pglite) still
-    // parallelise hard. End-to-end suite time drops from ~24s (flaky)
-    // to ~28s (reliable) on a 12-core machine.
-    //
-    // Top-level `maxWorkers` applies to whichever pool is active
-    // (threads or forks). If the suite grows past a few hundred unit
-    // files and the cap becomes a bottleneck, split pglite tests into
-    // a `projects` config with their own (smaller) limit instead of
-    // raising this number — the WASM contention is real.
-    maxWorkers: 4,
-    minWorkers: 1,
+    projects: [
+      {
+        extends: true,
+        test: { name: "unit", include: unit, isolate: false },
+      },
+      {
+        extends: true,
+        test: { name: "isolated", include: isolated },
+      },
+      {
+        // Each file boots its own PGlite WASM engine in beforeAll; more than ~4 at once contend
+        // and blow the timeout. A different maxWorkers needs its own groupOrder, so this
+        // project runs after the other two.
+        extends: true,
+        test: { name: "pglite", include: pglite, maxWorkers: 4, sequence: { groupOrder: 1 } },
+      },
+    ],
   },
 })
