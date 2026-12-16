@@ -113,7 +113,7 @@ function renderTableOptions(
     }
     lines.push(`${indent}      ],`)
   }
-  lines.push(`${indent}    },`, `${indent}  }`)
+  lines.push(`${indent}    },`)
   return lines
 }
 

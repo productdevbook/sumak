@@ -49,7 +49,7 @@ afterAll(async () => {
 })
 
 function evaluate(code: string): Record<string, unknown> {
-  const body = code.replace(/^export const \w+ = /m, "return ").replace(/ as const\n$/, "")
+  const body = code.replace(/^export const \w+ = /m, "return ").replace(/ as const\s*$/, "")
   const names = Object.keys(schemaFactories)
   return new Function(...names, "sql", body)(...names.map((n) => (schemaFactories as any)[n]), sql)
 }
