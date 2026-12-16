@@ -47,6 +47,8 @@ src/
   types.ts                  # Shared types (CompiledQuery, SQLDialect, etc.)
   schema/
     types.ts                # ColumnType<S,I,U>, Selectable, Insertable, Updateable
+    define-schema.ts        # defineSchema() — validates and freezes a Schema (tables, enums, views, functions, triggers, rls, policies)
+    named-enum.ts           # namedEnum(name, values) — enum with a typed .column()
     column.ts               # ColumnBuilder<S,I,U>, 22 column factories (serial, text, etc.)
     table.ts                # defineTable(), InferTable
     type-utils.ts           # Nullable, ResolveColumnType, SelectResult, etc.
@@ -112,6 +114,9 @@ src/
   migrate/
     diff.ts                 # diffSchemas — DDL steps from before/after, topologically sorted
     runner.ts               # planMigration / applyMigration / runPlan — with transaction wrapping
+    schema-objects.ts       # enum and view diffs, shared canonicalJson / topoOrder / callNames
+    schema-routines.ts      # function and trigger diffs (OR REPLACE vs DROP + CREATE, dependents)
+    schema-policies.ts      # RLS mode and policy diffs (ALTER vs DROP + CREATE)
   introspect/
     types.ts                # IntrospectedSchema / Table / Column
     pg.ts / mysql.ts        # per-dialect catalog queries
@@ -168,6 +173,15 @@ test/
 - **Better callback-returns-undefined diagnostic** — names the missing-`return` footgun directly.
 - **Identity-preserving `recurse` in normalize** — `normalizeExpression(normalize(x))` is now strictly idempotent (the property fuzzer enforces it). See ADR 003.
 - **Vitest `maxWorkers: 4`** — fixes the PGlite parallel-flake in `bunx vitest run`.
+
+**v0.1.x additions (schema as code, #91):**
+
+- **`defineSchema({ tables, enums?, views?, functions?, triggers?, rls?, policies? })`** returns a frozen `Schema`. `diffSchemas` / `planMigration` / `applyMigration` take a `Schema` or a plain tables record on either side.
+- **`sumak({ dialect, schema })`** is an alternative to `tables`, typed the same.
+- **`namedEnum(name, values)`** — `.column()` is typed as the union of the values; `defineSchema({ enums: [e] })` or the record form.
+- Removing a view, function, trigger, policy or RLS entry is not gated by `allowDestructive`; `DROP TABLE` / `DROP COLUMN` / `DROP TYPE` are. Enums, functions, triggers, RLS and policies are PG only.
+- **Build** is tsdown (unbundled ESM + `.d.mts`).
+- Exports: `defineSchema`, `namedEnum`, types `Schema`, `NamedEnum`. See README "Schema as code".
 
 ### Setup (single step)
 

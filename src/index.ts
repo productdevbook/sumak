@@ -498,6 +498,7 @@ export type {
 // Structural schema-diff → DDL. Feed your current `tables` shape plus
 // the desired shape; get back a list of DDL nodes to apply.
 export { DestructiveMigrationError, diffSchemas } from "./migrate/diff.ts"
+export { EnumMigrationError } from "./migrate/schema-objects.ts"
 export type { DiffOptions, SchemaDef } from "./migrate/diff.ts"
 export {
   applyMigration,
