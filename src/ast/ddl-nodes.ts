@@ -160,7 +160,20 @@ export type AlterTableAction =
   | { kind: "drop_column"; column: string }
   | { kind: "rename_column"; from: string; to: string }
   | { kind: "rename_table"; to: string }
-  | { kind: "alter_column"; column: string; set: AlterColumnSet }
+  | {
+      kind: "alter_column"
+      column: string
+      set: AlterColumnSet
+      /**
+       * The column's full target definition. MySQL (`MODIFY COLUMN`) and
+       * MSSQL (`ALTER COLUMN <type> [NOT] NULL`) cannot change nullability
+       * or type without restating the column, so their printers read the
+       * type, default, generated expression and comment from here. The diff
+       * engine always sets it; PG ignores it. Printers that need it throw
+       * when it is missing.
+       */
+      definition?: ColumnDefinitionNode
+    }
   | { kind: "add_constraint"; constraint: TableConstraintNode }
   | { kind: "drop_constraint"; name: string }
   /**
@@ -194,8 +207,8 @@ export type AlterColumnSet =
        * cast (e.g. `text` → `int` needs `USING col::int`). MSSQL
        * and MySQL accept a best-effort convert without the clause
        * but may fail on bad data; we emit the clause on PG and
-       * silently drop it on MSSQL (the syntax is PG-only). MySQL refuses
-       * set_data_type, SQLite refuses every alter_column.
+       * silently drop it on MSSQL (the syntax is PG-only). MySQL needs
+       * the action's `definition`, SQLite refuses every alter_column.
        */
       using?: ExpressionNode
       /**

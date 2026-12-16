@@ -73,6 +73,45 @@ describe("diffSchemas", () => {
     })
   })
 
+  describe("alter_column carries the full target definition", () => {
+    it("every alter_column action holds the after-column definition", () => {
+      const nodes = diffSchemas(
+        { users: { age: integer().nullable().defaultTo(1) } },
+        { users: { age: text().notNull().defaultTo("x") } },
+      )
+      const alter = nodes[0] as AlterTableNode
+      const actions = alter.actions.filter((a) => a.kind === "alter_column")
+      expect(actions.map((a) => a.set.type)).toEqual([
+        "set_data_type",
+        "set_not_null",
+        "set_default",
+      ])
+      for (const a of actions) {
+        expect(a.definition).toEqual({
+          type: "column_definition",
+          name: "age",
+          dataType: "text",
+          notNull: true,
+          defaultTo: { type: "literal", value: "x" },
+        })
+      }
+    })
+
+    it("drop_default carries a definition without a default", () => {
+      const nodes = diffSchemas(
+        { users: { active: boolean().defaultTo(true) } },
+        { users: { active: boolean() } },
+      )
+      const a = (nodes[0] as AlterTableNode).actions[0]!
+      expect(a).toMatchObject({
+        kind: "alter_column",
+        set: { type: "drop_default" },
+        definition: { type: "column_definition", name: "active" },
+      })
+      expect((a as { definition: { defaultTo?: unknown } }).definition.defaultTo).toBeUndefined()
+    })
+  })
+
   describe("column defaults", () => {
     function alterSets(nodes: unknown[]) {
       const alter = nodes[0] as AlterTableNode

@@ -596,6 +596,7 @@ function alterActionsForColumn(
   typeMigration?: ExpressionNode,
 ): AlterTableAction[] {
   const actions: AlterTableAction[] = []
+  const definition = columnDefinitionFromDef(name, after)
   if (before.dataType !== after.dataType) {
     actions.push({
       kind: "alter_column",
@@ -608,6 +609,7 @@ function alterActionsForColumn(
             notNull: after.isNotNull,
           }
         : { type: "set_data_type", dataType: after.dataType, notNull: after.isNotNull },
+      definition,
     })
   }
   if (before.isNotNull !== after.isNotNull) {
@@ -615,10 +617,11 @@ function alterActionsForColumn(
       kind: "alter_column",
       column: name,
       set: after.isNotNull ? { type: "set_not_null" } : { type: "drop_not_null" },
+      definition,
     })
   }
   if (before.hasDefault && !after.hasDefault) {
-    actions.push({ kind: "alter_column", column: name, set: { type: "drop_default" } })
+    actions.push({ kind: "alter_column", column: name, set: { type: "drop_default" }, definition })
   } else if (after.hasDefault) {
     const next = defaultNodeFromDef(after)
     if (next !== undefined && canonicalJson(next) !== canonicalJson(defaultNodeFromDef(before))) {
@@ -626,6 +629,7 @@ function alterActionsForColumn(
         kind: "alter_column",
         column: name,
         set: { type: "set_default", value: next },
+        definition,
       })
     }
   }
@@ -658,7 +662,10 @@ function columnDefinitionFromBuilder(
   name: string,
   builder: ColumnBuilder<any, any, any>,
 ): ColumnDefinitionNode {
-  const def = builder._def
+  return columnDefinitionFromDef(name, builder._def)
+}
+
+function columnDefinitionFromDef(name: string, def: ColumnDef): ColumnDefinitionNode {
   const node: ColumnDefinitionNode = {
     type: "column_definition",
     name,
