@@ -54,6 +54,7 @@
 - [Transactions](#transactions)
 - [Executing Queries (Driver)](#executing-queries-driver)
 - [Migrations](#migrations)
+- [Schema as code](#schema-as-code)
 - [Introspection](#introspection)
 - [CLI](#cli)
 - [Benchmarks](#benchmarks)
@@ -2183,6 +2184,152 @@ Dropping a constraint that has no `name` in the "before" schema throws, because
 The diff output is safe to run as a single transaction on PG: drops →
 new-table creates (topologically sorted by FK dependencies) → ADD COLUMN
 / ALTER COLUMN on survivors.
+
+---
+
+## Schema as code
+
+`defineSchema` holds everything the database has, not only tables, so one value
+describes it and the migration diff compares two of them
+([#91](https://github.com/productdevbook/sumak/issues/91)).
+
+```ts
+import {
+  ast,
+  applyMigration,
+  createFunction,
+  createPolicy,
+  createTrigger,
+  defineSchema,
+  integer,
+  namedEnum,
+  pgDialect,
+  serial,
+  sumak,
+  text,
+  triggerScope,
+} from "sumak"
+
+const role = namedEnum("user_role", ["admin", "member"])
+
+const tables = {
+  users: { id: serial().primaryKey(), name: text().notNull(), role: role.column().notNull() },
+  orders: { id: serial().primaryKey(), owner: text().notNull(), price: integer().notNull() },
+}
+const probe = sumak({ dialect: pgDialect(), tables })
+
+const row = triggerScope<{ price: number }>(["price"])
+const guardPrice = createFunction("guard_price")
+  .returns("trigger")
+  .plpgsql((b) => {
+    b.if(ast.lte(row.new.price.node, ast.lit(0)), (t) =>
+      t.raise("exception", "price must be positive"),
+    )
+    b.return(ast.col("new"))
+  })
+  .buildNode()
+
+const schema = defineSchema({
+  tables,
+  enums: [role],
+  views: {
+    member_names: probe.schema
+      .createView("member_names")
+      .asSelect(probe.selectFrom("users").select("id", "name").build())
+      .build(),
+  },
+  functions: [guardPrice],
+  triggers: [
+    createTrigger("orders_guard")
+      .on("orders")
+      .before("INSERT")
+      .forEachRow()
+      .executeFunction("guard_price")
+      .build(),
+  ],
+  rls: { orders: "enable" },
+  policies: [
+    createPolicy("orders_owner")
+      .on("orders")
+      .for("SELECT")
+      .using(ast.eq(ast.col("owner"), ast.fn("current_setting", [ast.lit("app.user")])))
+      .build(),
+  ],
+})
+
+const db = sumak({ dialect: pgDialect(), driver, schema }) // typed like `tables`
+await applyMigration(db, {}, schema) // from nothing to `schema`
+```
+
+`diffSchemas`, `planMigration` and `applyMigration` take a `Schema` or a plain
+`tables` record on either side. Later changes are the same call with the old
+and the new schema.
+
+### Keys
+
+| Key         | Value                                                            |
+| ----------- | ---------------------------------------------------------------- |
+| `tables`    | Same as `sumak({ tables })`. Required.                           |
+| `enums`     | `namedEnum(...)[]`, or `{ name: ["a", "b"] }`.                   |
+| `views`     | `{ name: db.schema.createView(name).asSelect(select).build() }`. |
+| `functions` | `createFunction(...).build()` or `.buildNode()` results.         |
+| `triggers`  | `createTrigger(...).on(table).executeFunction(name).build()`.    |
+| `rls`       | `{ table: "enable" \| "force" }`.                                |
+| `policies`  | `createPolicy(name).on(table)...build()` results.                |
+
+`namedEnum(name, values).column()` is typed as the union of its values on select
+and insert. The name is an identifier or `schema.identifier`. A column from an
+enum that `enums` does not list throws.
+
+`defineSchema` throws for: an enum listed twice or with duplicate values; a view
+key that differs from its node name, or a view without a SELECT; a duplicate
+function (same schema, name and input argument types — overloads differ), trigger
+(table and name) or policy (table and name); an `rls` table not in `tables`; a
+policy on a table without an `rls` entry (it would have no effect).
+
+### What a diff does
+
+- **Enums.** New values become `ALTER TYPE … ADD VALUE`, in position. Removing or
+  reordering a value throws `EnumMigrationError`: PostgreSQL cannot do it without
+  rebuilding the type. A removed enum is dropped, and refused while a column of the
+  target schema still uses it.
+- **Views.** A changed view is `DROP` + `CREATE`, with the views that read it
+  rebuilt too.
+- **Functions.** A body, volatility, language, `strict`, security or parallel
+  change is `CREATE OR REPLACE`. A changed return type, or argument name, mode or
+  default, is `DROP` + `CREATE`; a removal is `DROP`. Everything that calls a
+  dropped function (views, functions, policies) is dropped and recreated with it,
+  and so are the triggers that execute it. Removing a function the target schema
+  still calls throws.
+- **Triggers.** A changed trigger is `DROP` + `CREATE`.
+- **RLS.** `enable`, `force`, back to `enable` (`NO FORCE`), or removed
+  (`DISABLE`, after `NO FORCE` when it was forced).
+- **Policies.** A changed role list, `USING` or `WITH CHECK` is `ALTER POLICY`.
+  A changed command, permissive or restrictive kind, or a removed role list,
+  `USING` or `WITH CHECK` is `DROP` + `CREATE`.
+
+Order, so one transaction works. Drops: policies, RLS, triggers, views,
+functions, then tables and columns. Creates: enums, tables, functions, views,
+triggers, RLS, policies. Functions and views are each ordered by what they call
+or read.
+
+### What `allowDestructive` gates
+
+Only data loss: `DROP TABLE`, `DROP COLUMN` and `DROP TYPE` throw
+`DestructiveMigrationError` unless `allowDestructive` is set, and are the steps
+`plan.hasDestructiveSteps` counts. Removing a view, function, trigger, policy or
+RLS entry is not gated. `allowDestructive: "ignore"` keeps all removed objects;
+changed ones are still rebuilt.
+
+Limits: function calls are matched by name, so overloads and schema-qualified
+calls are not told apart; a function body that reads a view created in the same
+plan is created too early.
+
+### Other dialects
+
+Enums, functions, triggers, RLS and policies are PostgreSQL only. On MySQL, MSSQL
+and SQLite a schema that uses them throws `UnsupportedDialectFeatureError` when
+the plan compiles. Tables and views work everywhere.
 
 ---
 
