@@ -213,7 +213,7 @@ describe("function dependents", () => {
       probe
         .selectFrom("orders")
         .select("id")
-        .where(isMine().call({ o: col("owner") as never }) as never)
+        .where(({ owner }) => isMine().call({ o: owner }) as never)
         .build(),
     )
     .build()

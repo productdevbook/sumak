@@ -2,13 +2,14 @@ import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { typedCol } from "../../src/ast/typed-expression.ts"
-import { add, mul } from "../../src/builder/eb.ts"
+import { add, Col, mul } from "../../src/builder/eb.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { arg, createFunction, dropFunction, sumak, val } from "../../src/index.ts"
+import { integer } from "../../src/schema/column.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
 
@@ -292,6 +293,21 @@ describe("CREATE FUNCTION — call-site type inference", () => {
       type: "function_call",
       name: "inc",
     })
+  })
+
+  it("the call accepts a Col from a where callback", () => {
+    const inc = createFunction("inc")
+      .args({ x: arg("integer") })
+      .returns("integer")
+      .languageSql()
+      .body(({ x }) => add(x, val(1)))
+      .build()
+    const db = sumak({ dialect: pgDialect(), tables: { t: { n: integer() } } })
+    const q = db
+      .selectFrom("t")
+      .select({ m: inc.call({ x: new Col<number>("n") }) })
+      .toSQL()
+    expect(q.sql).toContain('inc("n")')
   })
 
   it("cross-function call — function A's body calls function B", () => {
