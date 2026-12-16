@@ -1,5 +1,5 @@
 import type { PGlite } from "@electric-sql/pglite"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 
 import { createView } from "../../src/builder/ddl/create-view.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
@@ -12,12 +12,8 @@ import { sharedPglite } from "./shared-pglite.ts"
 
 let pg: PGlite
 
-beforeAll(async () => {
+beforeEach(async () => {
   pg = await sharedPglite()
-})
-
-afterAll(async () => {
-  await pg?.close()
 })
 
 const members = {
