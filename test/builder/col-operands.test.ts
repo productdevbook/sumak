@@ -57,6 +57,6 @@ describe("Col as an operand of eb helpers", () => {
       .selectFrom("users")
       .select({ n: sqlFn("lower", new Col("name")) })
       .toSQL()
-    expect(q.sql).toContain('lower("name")')
+    expect(q.sql).toContain('LOWER("name")')
   })
 })

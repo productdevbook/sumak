@@ -5,6 +5,7 @@ import { DeleteBuilder } from "../../src/builder/delete.ts"
 import { UpdateBuilder } from "../../src/builder/update.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 
@@ -67,7 +68,7 @@ describe("DELETE with ORDER BY and LIMIT (MySQL)", () => {
   })
 })
 
-describe("PG UPDATE/DELETE ignores ORDER BY/LIMIT", () => {
+describe("PG UPDATE rejects ORDER BY/LIMIT", () => {
   const db = sumak({
     dialect: pgDialect(),
     tables: {
@@ -76,15 +77,13 @@ describe("PG UPDATE/DELETE ignores ORDER BY/LIMIT", () => {
   })
   const p = db.printer()
 
-  it("PG UPDATE with ORDER BY still prints (PG would reject at runtime)", () => {
+  it("PG UPDATE with ORDER BY/LIMIT throws instead of printing SQL PG rejects", () => {
     const node = new UpdateBuilder()
       .table("users")
       .set("name", lit("Bob"))
       .orderBy("id")
       .limit(lit(1))
       .build()
-    const q = p.print(node)
-    expect(q.sql).toContain("ORDER BY")
-    expect(q.sql).toContain("LIMIT")
+    expect(() => p.print(node)).toThrow(UnsupportedDialectFeatureError)
   })
 })
