@@ -250,6 +250,7 @@ export function diffSchemas(
       afterNorm[t]!,
       columnRenames,
       typeMigrations,
+      opts.allowDestructive === "ignore",
     )
     for (const n of tableDiff.destructive) destructive.push(n)
     for (const n of tableDiff.additive) additive.push(n)
@@ -315,6 +316,7 @@ function diffTable(
   after: NormalizedTable,
   columnRenames: Record<string, string> = {},
   typeMigrations: Record<string, ExpressionNode> = {},
+  skipDestructive = false,
 ): TableDiff {
   // Pull out renames that target this table. The keys are
   // "table.col" — entries whose table prefix doesn't match get
@@ -391,6 +393,7 @@ function diffTable(
   const { dropped, addedConstraints } = diffConstraints(before.constraints, after.constraints)
   for (const c of dropped) {
     if (c.name === undefined) {
+      if (skipDestructive) continue
       throw new Error(
         `cannot drop unnamed constraint on table "${name}" (${signConstraint(c)}): ` +
           `DROP CONSTRAINT needs a name — give the constraint a \`name\` in the "before" schema`,

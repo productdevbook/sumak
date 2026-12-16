@@ -146,6 +146,23 @@ describe("diffSchemas", () => {
         /unnamed constraint on table "members" \(unique:orgId,userId\).*name/,
       )
     })
+
+    it('is skipped like every other drop under allowDestructive: "ignore"', () => {
+      const before = {
+        members: defineTable(
+          "members",
+          { orgId: integer().notNull(), userId: integer().notNull() },
+          { constraints: { uniques: [{ columns: ["orgId", "userId"] }] } },
+        ),
+      }
+      const after = {
+        members: defineTable("members", {
+          orgId: integer().notNull(),
+          userId: integer().notNull(),
+        }),
+      }
+      expect(diffSchemas(before, after, { allowDestructive: "ignore" })).toEqual([])
+    })
   })
 
   describe("destructive changes", () => {
