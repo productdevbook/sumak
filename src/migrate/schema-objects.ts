@@ -168,7 +168,7 @@ function collectTableRefs(value: unknown, into: Set<string>): void {
   for (const v of Object.values(obj)) collectTableRefs(v, into)
 }
 
-function topoOrder(names: string[], deps: Map<string, Set<string>>): string[] {
+export function topoOrder(names: string[], deps: Map<string, Set<string>>): string[] {
   const inSet = new Set(names)
   const ordered: string[] = []
   const visited = new Set<string>()
