@@ -2162,7 +2162,7 @@ const { applied, statements } = await applyMigration(db, before, after)
 
 A default that is added or changed on an existing column becomes a
 `SET DEFAULT` step. A removed default becomes `DROP DEFAULT`. Literal defaults
-and `` defaultTo(sql`…`) `` expressions are compared by value, so an unchanged
+and ``defaultTo(sql`…`)`` expressions are compared by value, so an unchanged
 default emits nothing.
 
 ### Destructive-change guard
@@ -2231,7 +2231,7 @@ care which engine produced it.
   `.defaultTo(<literal>)`. PG `'x'::text` casts are accepted.
 - The `now()` / `CURRENT_TIMESTAMP` / `CURRENT_DATE` / `CURRENT_TIME` family and
   `gen_random_uuid()` (PG), `getdate()` / `newid()` and friends (MSSQL) become
-  `` .defaultTo(sql`…`) ``. The output then starts with `import { sql } from "sumak"`
+  ``.defaultTo(sql`…`)``. The output then starts with `import { sql } from "sumak"`
   next to the schema import.
 - `serial` / `bigserial` defaults are implied by the column factory.
 - A composite primary key or any CHECK constraint makes the table print as
