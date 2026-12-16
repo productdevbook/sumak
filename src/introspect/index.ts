@@ -36,4 +36,14 @@ export async function introspect(
 
 export { generateSchemaCode, introspectMssql, introspectMysql, introspectPg, introspectSqlite }
 export type { GenerateOptions } from "./generate.ts"
-export type { IntrospectedColumn, IntrospectedSchema, IntrospectedTable } from "./types.ts"
+export type {
+  IntrospectedColumn,
+  IntrospectedEnum,
+  IntrospectedFunction,
+  IntrospectedFunctionArg,
+  IntrospectedPolicy,
+  IntrospectedSchema,
+  IntrospectedTable,
+  IntrospectedTrigger,
+  IntrospectedView,
+} from "./types.ts"

@@ -17,6 +17,8 @@ export interface IntrospectedColumn {
    */
   readonly dataType: string
   readonly nullable: boolean
+  /** Set when the column's type is one of {@link IntrospectedSchema.enums}; `dataType` then holds the enum's name. */
+  readonly enumName?: string
   readonly isPrimaryKey: boolean
   readonly isUnique: boolean
   readonly defaultExpression?: string
@@ -70,7 +72,80 @@ export interface IntrospectedTable {
   readonly indexes?: readonly IntrospectedIndex[]
 }
 
+export interface IntrospectedEnum {
+  /** `schema.name` when the type lives outside the introspected schema. */
+  readonly name: string
+  readonly values: readonly string[]
+}
+
+export interface IntrospectedView {
+  readonly name: string
+  readonly schema?: string
+  /** The SELECT as `pg_get_viewdef` prints it, without the trailing semicolon. */
+  readonly definition: string
+}
+
+export interface IntrospectedFunctionArg {
+  readonly name: string
+  readonly type: string
+  readonly mode?: "OUT" | "INOUT" | "VARIADIC"
+  /** SQL text of the DEFAULT expression. */
+  readonly default?: string
+}
+
+export interface IntrospectedFunction {
+  readonly name: string
+  readonly schema?: string
+  readonly args: readonly IntrospectedFunctionArg[]
+  readonly returns: string
+  readonly language: "sql" | "plpgsql"
+  /** `prosrc` verbatim. */
+  readonly body: string
+  readonly volatility?: "immutable" | "stable"
+  readonly strict?: boolean
+  readonly security?: "definer"
+  readonly parallel?: "safe" | "restricted"
+}
+
+export interface IntrospectedTrigger {
+  readonly name: string
+  readonly table: string
+  readonly schema?: string
+  readonly timing: "BEFORE" | "AFTER" | "INSTEAD OF"
+  readonly events: readonly ("INSERT" | "UPDATE" | "DELETE" | "TRUNCATE")[]
+  readonly updateOf?: readonly string[]
+  readonly forEach: "ROW" | "STATEMENT"
+  /** SQL text of the WHEN condition, without the outer parentheses. */
+  readonly when?: string
+  readonly functionName: string
+  readonly functionSchema?: string
+  readonly functionArgs?: readonly string[]
+  readonly constraint?: { readonly initiallyDeferred: boolean }
+}
+
+export interface IntrospectedPolicy {
+  readonly name: string
+  readonly table: string
+  readonly schema?: string
+  readonly command: "ALL" | "SELECT" | "INSERT" | "UPDATE" | "DELETE"
+  readonly permissive: boolean
+  /** Empty means PUBLIC. */
+  readonly roles: readonly string[]
+  readonly using?: string
+  readonly withCheck?: string
+}
+
 export interface IntrospectedSchema {
   readonly dialect: "pg" | "mysql" | "sqlite" | "mssql"
   readonly tables: readonly IntrospectedTable[]
+  /** PostgreSQL only; the other dialects leave the schema objects below out. */
+  readonly enums?: readonly IntrospectedEnum[]
+  /** In dependency order: a view comes after the views it selects from. */
+  readonly views?: readonly IntrospectedView[]
+  /** In dependency order: a function comes after the functions its body names. */
+  readonly functions?: readonly IntrospectedFunction[]
+  readonly triggers?: readonly IntrospectedTrigger[]
+  /** Table name to `enable` or `force`, for tables with row level security on. */
+  readonly rls?: Readonly<Record<string, "enable" | "force">>
+  readonly policies?: readonly IntrospectedPolicy[]
 }

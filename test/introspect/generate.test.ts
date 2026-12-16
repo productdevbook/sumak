@@ -355,3 +355,116 @@ describe("generateSchemaCode", () => {
     })
   })
 })
+
+describe("generateSchemaCode — schema objects", () => {
+  const col = (name: string, dataType: string, extra: object = {}) => ({
+    name,
+    dataType,
+    nullable: false,
+    isPrimaryKey: false,
+    isUnique: false,
+    ...extra,
+  })
+  const schema: IntrospectedSchema = {
+    dialect: "pg",
+    tables: [
+      {
+        name: "orders",
+        columns: [
+          col("id", "serial", { isPrimaryKey: true }),
+          col("status", "order_status", {
+            enumName: "order_status",
+            defaultExpression: "'new'::order_status",
+          }),
+          col("owner", "text"),
+        ],
+      },
+    ],
+    enums: [{ name: "order_status", values: ["new", "done"] }],
+    views: [{ name: "open_orders", definition: "SELECT id FROM orders" }],
+    functions: [
+      {
+        name: "me",
+        args: [{ name: "a", type: "integer", default: "1", mode: "INOUT" }],
+        returns: "text",
+        language: "plpgsql",
+        body: "BEGIN RETURN `x${1}\\n`; END",
+        volatility: "stable",
+        security: "definer",
+      },
+    ],
+    triggers: [
+      {
+        name: "trg",
+        table: "orders",
+        timing: "BEFORE",
+        events: ["INSERT", "UPDATE"],
+        updateOf: ["owner"],
+        forEach: "ROW",
+        when: "new.owner IS NOT NULL",
+        functionName: "me",
+        functionArgs: ["a"],
+      },
+    ],
+    rls: { orders: "force" },
+    policies: [
+      {
+        name: "p",
+        table: "orders",
+        command: "SELECT",
+        permissive: false,
+        roles: ["app"],
+        using: "owner = current_user",
+        withCheck: "true",
+      },
+      { name: "q", table: "nope", command: "ALL", permissive: true, roles: [] },
+    ],
+  }
+
+  it("emits a defineSchema module with enums as namedEnum constants", () => {
+    const code = generateSchemaCode(schema)
+    expect(code).toContain('import { defineSchema, namedEnum, serial, text } from "sumak/schema"')
+    expect(code).toContain(
+      'import { CreateViewBuilder, arg, createFunction, createPolicy, createTrigger, sql } from "sumak"',
+    )
+    expect(code).toContain('const order_statusEnum = namedEnum("order_status", ["new","done"])')
+    expect(code).toContain("export const schema = defineSchema({")
+    expect(code).toContain('status: order_statusEnum.column().notNull().defaultTo("new"),')
+    expect(code).toContain("enums: [order_statusEnum],")
+    expect(code).toContain('rls: { orders: "force" },')
+  })
+
+  it("emits catalog SQL through sql templates and rawBody, escaping template syntax", () => {
+    const code = generateSchemaCode(schema)
+    expect(code).toContain(
+      'open_orders: new CreateViewBuilder("open_orders").asSql(sql`SELECT id FROM orders`).build(),',
+    )
+    expect(code).toContain('.args({ a: arg("integer", { default: sql`1`, mode: "INOUT" }) })')
+    expect(code).toContain(".languagePlpgsql()")
+    expect(code).toContain(".stable()")
+    expect(code).toContain('.security("definer")')
+    expect(code).toContain(".rawBody(`BEGIN RETURN \\`x\\${1}\\\\n\\`; END`)")
+    expect(code).toContain('.withEvents(["INSERT","UPDATE"], { updateOf: ["owner"] })')
+    expect(code).toContain(".when(sql`new.owner IS NOT NULL`)")
+    expect(code).toContain('.executeFunction("me", "a")')
+    expect(code).toContain(".restrictive()")
+    expect(code).toContain('.for("SELECT")')
+    expect(code).toContain('.to("app")')
+    expect(code).toContain(".using(sql`owner = current_user`)")
+    expect(code).toContain(".withCheck(sql`true`)")
+  })
+
+  it("leaves out a policy whose table has no row level security and says so", () => {
+    const code = generateSchemaCode(schema)
+    expect(code).not.toContain('createPolicy("q")')
+    expect(code).toContain(
+      '// TODO: policy "q" on "nope" left out: row level security is not enabled on the table',
+    )
+  })
+
+  it("keeps the plain tables output when there are no schema objects", () => {
+    const code = generateSchemaCode({ dialect: "pg", tables: schema.tables, enums: [], views: [] })
+    expect(code).toContain("export const tables = {")
+    expect(code).not.toContain("defineSchema")
+  })
+})

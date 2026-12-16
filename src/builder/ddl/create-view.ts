@@ -1,5 +1,6 @@
 import type { CreateViewNode, RefreshMaterializedViewNode } from "../../ast/ddl-nodes.ts"
-import type { SelectNode } from "../../ast/nodes.ts"
+import type { RawNode, SelectNode } from "../../ast/nodes.ts"
+import type { Expression } from "../../ast/typed-expression.ts"
 
 /**
  * Immutable builder for {@link CreateViewNode}. Every mutator returns a
@@ -23,8 +24,8 @@ import type { SelectNode } from "../../ast/nodes.ts"
  *   `WITH NO DATA`. Default behavior (when never set) is `WITH DATA`.
  * - `.temporary()` — PG / MySQL / SQLite session-scoped view.
  * - `.columns(...)` — explicit column rename list.
- * - `.asSelect(query)` — required. Builders without this set fail at
- *   print time.
+ * - `.asSelect(query)` — required, or `.asSql(sql\`...\`)` for raw SQL.
+ *   Builders with neither fail at print time.
  */
 export class CreateViewBuilder {
   private readonly node: CreateViewNode
@@ -88,6 +89,18 @@ export class CreateViewBuilder {
 
   asSelect(query: SelectNode): CreateViewBuilder {
     return new CreateViewBuilder({ ...this.node, asSelect: query })
+  }
+
+  /**
+   * The query as raw SQL (`sql\`...\``), printed as written. For definitions
+   * read from a database; write new views with `.asSelect()`.
+   */
+  asSql(query: Expression<unknown> | RawNode): CreateViewBuilder {
+    const node = "node" in query ? query.node : query
+    if (node.type !== "raw") {
+      throw new TypeError("CREATE VIEW: .asSql() takes a sql`...` template")
+    }
+    return new CreateViewBuilder({ ...this.node, asRaw: node })
   }
 
   build(): CreateViewNode {
