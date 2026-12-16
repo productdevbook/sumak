@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
@@ -6,6 +6,7 @@ import { applyMigration } from "../../src/migrate/runner.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
+import { sharedPglite } from "./shared-pglite.ts"
 
 // Real-PG proof that column-level CHECK constraints make it through the
 // migration pipeline: the DDL compiles, the CHECK is enforced by the
@@ -14,7 +15,7 @@ import { pgliteDriver } from "./pglite-driver.ts"
 let pg: PGlite
 
 beforeAll(async () => {
-  pg = new PGlite()
+  pg = await sharedPglite()
 })
 
 afterAll(async () => {

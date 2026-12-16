@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import {
@@ -28,6 +28,7 @@ import {
 import { DDLPrinter } from "../../src/printer/ddl.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 const pg = sumak({ dialect: pgDialect(), tables: {} })
 const my = sumak({ dialect: mysqlDialect(), tables: {} })
@@ -912,7 +913,7 @@ describe("PGlite roundtrip — CREATE TYPE AS ENUM + CREATE DOMAIN", () => {
   let db: ReturnType<typeof sumak<{}>>
 
   beforeAll(async () => {
-    pgdb = new PGlite()
+    pgdb = await sharedPglite()
     await pgdb.waitReady
     db = sumak({ dialect: pgDialect(), tables: {}, driver: pgliteDriver(pgdb) })
   })

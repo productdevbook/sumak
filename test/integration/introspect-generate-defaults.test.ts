@@ -8,6 +8,7 @@ import { applyMigration } from "../../src/migrate/runner.ts"
 import * as schemaFactories from "../../src/schema/index.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
+import { sharedPglite } from "./shared-pglite.ts"
 
 // introspect → generate → evaluate the generated code → apply it to a
 // fresh database → introspect again: defaults and constraints must match.
@@ -16,7 +17,7 @@ let source: PGlite
 let target: PGlite
 
 beforeAll(async () => {
-  source = new PGlite()
+  source = await sharedPglite()
   target = new PGlite()
   await source.exec(`
     CREATE TABLE gd_items (

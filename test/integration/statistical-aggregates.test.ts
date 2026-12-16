@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { typedCol } from "../../src/ast/typed-expression.ts"
@@ -19,6 +19,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { real, serial, text } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
+import { sharedPglite } from "./shared-pglite.ts"
 
 // Real-PG evidence that the statistical-aggregate builders compile and
 // return the values you'd expect on a deterministic dataset.
@@ -26,7 +27,7 @@ import { pgliteDriver } from "./pglite-driver.ts"
 let pg: PGlite
 
 beforeAll(async () => {
-  pg = new PGlite()
+  pg = await sharedPglite()
   // Dataset:
   //   x = 1..5, y = 2*x (perfect linear relationship, no noise)
   //   so:

@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
@@ -6,6 +6,7 @@ import { isAbortError } from "../../src/driver/types.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 // Builders forward `{ signal }` from `.many()` / `.one()` / `.first()`
 // / `.exec()` into the driver. With an already-aborted signal the
@@ -15,7 +16,7 @@ import { pgliteDriver } from "../integration/pglite-driver.ts"
 let pg: PGlite
 
 beforeAll(async () => {
-  pg = new PGlite()
+  pg = await sharedPglite()
   await pg.exec(`
     DROP TABLE IF EXISTS ab_users;
     CREATE TABLE ab_users (id SERIAL PRIMARY KEY, name TEXT NOT NULL);

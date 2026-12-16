@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { beforeAll, describe, expect, it } from "vitest"
 
 import {
@@ -16,6 +16,7 @@ import { createTrigger } from "../../src/builder/ddl/trigger.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { arg, sumak, val } from "../../src/index.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 // Issue #91 asks for database infrastructure to live in the codebase as typed
 // code rather than in `.sql` files run by a deploy script. Phase 1 gave
@@ -42,7 +43,7 @@ async function define(node: Parameters<typeof db.compileDDL>[0]): Promise<void> 
 }
 
 beforeAll(async () => {
-  pg = new PGlite()
+  pg = await sharedPglite()
   await pg.exec(`
     CREATE TABLE products (id serial primary key, name text not null, price integer not null);
     CREATE TABLE audit (id serial primary key, action text not null, product text not null);

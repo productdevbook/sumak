@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { typedCol } from "../../src/ast/typed-expression.ts"
@@ -10,6 +10,7 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { arg, createFunction, dropFunction, sumak, val } from "../../src/index.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 const pg = sumak({ dialect: pgDialect(), tables: {} })
 
@@ -394,7 +395,7 @@ describe("CREATE FUNCTION — PGlite roundtrip", () => {
   let pglite: PGlite
 
   beforeAll(async () => {
-    pglite = new PGlite()
+    pglite = await sharedPglite()
     await pglite.waitReady
   })
 

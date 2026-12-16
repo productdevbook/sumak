@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { val, valuesClause } from "../../src/builder/eb.ts"
@@ -6,11 +6,12 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
+import { sharedPglite } from "./shared-pglite.ts"
 
 let pg: PGlite
 
 beforeAll(async () => {
-  pg = new PGlite()
+  pg = await sharedPglite()
   await pg.exec(`
     DROP TABLE IF EXISTS vc_scores CASCADE;
     CREATE TABLE vc_scores (id SERIAL PRIMARY KEY, name TEXT NOT NULL, points INT NOT NULL);

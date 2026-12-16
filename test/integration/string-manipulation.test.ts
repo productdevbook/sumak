@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { typedCol } from "../../src/ast/typed-expression.ts"
@@ -7,6 +7,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
+import { sharedPglite } from "./shared-pglite.ts"
 
 // Real-PG evidence that the string-manipulation builders compile through
 // the sumak printer and that PG evaluates them with the semantics we
@@ -15,7 +16,7 @@ import { pgliteDriver } from "./pglite-driver.ts"
 let pg: PGlite
 
 beforeAll(async () => {
-  pg = new PGlite()
+  pg = await sharedPglite()
   await pg.exec(`
     DROP TABLE IF EXISTS sm_rows CASCADE;
     CREATE TABLE sm_rows (

@@ -1,9 +1,9 @@
-import { PGlite } from "@electric-sql/pglite"
 import { describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
+import { sharedPglite } from "./shared-pglite.ts"
 
 // The unit test pins the string; this asks Postgres whether it accepts it.
 // That question is what caught the defect: `SELECT "posts.id"` parses fine and
@@ -23,7 +23,7 @@ const db = sumak({
 
 describe("postgres accepts the SQL we emit for qualified columns", () => {
   it("runs a join that selects qualified columns", async () => {
-    const pg = new PGlite()
+    const pg = await sharedPglite()
     await pg.exec(`
       CREATE TABLE users (id serial primary key, name text not null);
       CREATE TABLE posts (

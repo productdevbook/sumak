@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { ListenBuilder, NotifyBuilder, UnlistenBuilder } from "../../src/builder/ddl/pubsub.ts"
@@ -9,6 +9,7 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { SecurityError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { listen, notify, unlisten } from "../../src/index.ts"
 import { sumak } from "../../src/sumak.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 const pg = sumak({ dialect: pgDialect(), tables: {} })
 const my = sumak({ dialect: mysqlDialect(), tables: {} })
@@ -284,7 +285,7 @@ describe("LISTEN / NOTIFY / UNLISTEN — PGlite roundtrip", () => {
   let pgdb: PGlite
 
   beforeAll(async () => {
-    pgdb = new PGlite()
+    pgdb = await sharedPglite()
     await pgdb.waitReady
   })
 

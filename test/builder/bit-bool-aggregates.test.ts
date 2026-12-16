@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { typedCol } from "../../src/ast/typed-expression.ts"
@@ -10,6 +10,7 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { boolean, integer, serial, text } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 const tables = {
   flags: {
@@ -316,7 +317,7 @@ describe("BIT/BOOL aggregates — PGlite roundtrip", () => {
   let pglite: PGlite
 
   beforeAll(async () => {
-    pglite = new PGlite()
+    pglite = await sharedPglite()
     await pglite.exec(`
       CREATE TABLE flags (
         id SERIAL PRIMARY KEY,

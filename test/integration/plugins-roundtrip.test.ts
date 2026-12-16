@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
@@ -10,6 +10,7 @@ import { subjectType } from "../../src/plugin/factories.ts"
 import { integer, serial, text, timestamp } from "../../src/schema/index.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
+import { sharedPglite } from "./shared-pglite.ts"
 
 // Plugin behaviour against a real Postgres. These tests catch the
 // class of bug where the generated SQL looks right to a string match
@@ -20,7 +21,7 @@ import { pgliteDriver } from "./pglite-driver.ts"
 let pg: PGlite
 
 beforeAll(async () => {
-  pg = new PGlite()
+  pg = await sharedPglite()
 })
 
 afterAll(async () => {

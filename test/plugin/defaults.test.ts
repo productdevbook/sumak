@@ -1,4 +1,3 @@
-import { PGlite } from "@electric-sql/pglite"
 import { describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
@@ -6,6 +5,7 @@ import { defaults } from "../../src/plugin/defaults.ts"
 import { integer, serial, text, uuid } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 describe("defaults plugin", () => {
   describe("INSERT — single row", () => {
@@ -393,7 +393,7 @@ describe("defaults plugin", () => {
 
   describe("PGlite roundtrip", () => {
     it("INSERT with auto-injected default round-trips end-to-end", async () => {
-      const pg = new PGlite()
+      const pg = await sharedPglite()
       try {
         await pg.exec(`
           DROP TABLE IF EXISTS def_users CASCADE;
@@ -445,7 +445,7 @@ describe("defaults plugin", () => {
     })
 
     it("multi-row INSERT with mixed null thunk results round-trips", async () => {
-      const pg = new PGlite()
+      const pg = await sharedPglite()
       try {
         await pg.exec(`
           DROP TABLE IF EXISTS def_multi CASCADE;

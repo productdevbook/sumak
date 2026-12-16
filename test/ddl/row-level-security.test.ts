@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { alterTable } from "../../src/builder/ddl/alter-table.ts"
@@ -11,6 +11,7 @@ import { alterPolicy, createPolicy, dropPolicy } from "../../src/index.ts"
 import { sql } from "../../src/index.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 const pg = sumak({ dialect: pgDialect(), tables: {} })
 
@@ -511,7 +512,7 @@ describe("PGlite roundtrip — RLS filters rows by tenant_id", () => {
   let pgInstance: PGlite
 
   beforeAll(async () => {
-    pgInstance = new PGlite()
+    pgInstance = await sharedPglite()
   })
 
   afterAll(async () => {

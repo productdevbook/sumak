@@ -1,4 +1,3 @@
-import { PGlite } from "@electric-sql/pglite"
 import { describe, expect, it } from "vitest"
 
 import { now } from "../../src/builder/eb.ts"
@@ -8,6 +7,7 @@ import { validators } from "../../src/plugin/validators.ts"
 import { integer, serial, text, timestamptz } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 
 describe("validators plugin", () => {
   describe("INSERT", () => {
@@ -526,7 +526,7 @@ describe("validators plugin", () => {
 
   describe("PGlite roundtrip", () => {
     it("rejects invalid input before the query reaches the DB", async () => {
-      const pg = new PGlite()
+      const pg = await sharedPglite()
       try {
         await pg.exec(`
           DROP TABLE IF EXISTS val_users CASCADE;
