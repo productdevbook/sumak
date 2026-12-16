@@ -57,7 +57,7 @@ describe("defineSchema with namedEnum", () => {
     expect(s.enums["user_role"]).toEqual(["admin", "member"])
     expect(createSql(s)).toEqual([
       `CREATE TYPE "user_role" AS ENUM ('admin', 'member')`,
-      `CREATE TABLE "users" ("id" SERIAL PRIMARY KEY, "role" user_role NOT NULL)`,
+      `CREATE TABLE "users" ("id" serial PRIMARY KEY NOT NULL, "role" user_role NOT NULL)`,
     ])
   })
 
