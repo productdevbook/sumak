@@ -273,7 +273,9 @@ bun run release        # test && build && bumpp (tag push triggers npm publish i
 
 ## Testing
 
-- **Framework:** vitest
+- **Framework:** vitest, in three projects (see `vitest.config.ts`): `unit` (shared module graph), `isolated` (files that touch globals, `process`, `vi` or node I/O, plus `bench/`) and `pglite` (files that boot PGlite, max 4 workers, runs last)
+- **Where checks run:** in the PR's CI workflow, not on the dev server. Agents run only `bun run lint`
+- **Project agents:** `.claude/agents/` holds `core-engineer` (src, test, bench) and `docs-engineer` (README, AGENTS.md, examples)
 - **Location:** `test/` directory (mirrors `src/` structure)
 - **Coverage:** `@vitest/coverage-v8`
 - **Snapshot testing:** SQL output verified with inline assertions
@@ -284,4 +286,4 @@ bun run release        # test && build && bumpp (tag push triggers npm publish i
 - **No code without tests** — PR must include tests for all new/changed code
 - Run all: `bun run test`
 - Run single: `bunx vitest run test/<path>.test.ts`
-- **Current:** 142 test files, 1356 tests, 0 lint errors, 0 tsgo errors
+- **Current:** 268 test files, 3465 tests (3400 passed, 65 env-gated skips), 0 lint errors, 0 tsgo errors
