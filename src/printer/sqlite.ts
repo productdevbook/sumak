@@ -28,6 +28,9 @@ export class SqlitePrinter extends BasePrinter {
     if (node.lock) {
       assertFeature("sqlite", "FOR_UPDATE")
     }
+    if (node.offset && !node.limit) {
+      return super.printSelect({ ...node, limit: { type: "raw", sql: "-1", params: [] } })
+    }
     return super.printSelect(node)
   }
 
