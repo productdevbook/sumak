@@ -1,0 +1,272 @@
+import { describe, expect, it } from "vitest"
+
+import type { DDLNode } from "../../src/ast/ddl-nodes.ts"
+import { createView } from "../../src/builder/ddl/create-view.ts"
+import { mysqlDialect } from "../../src/dialect/mysql.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
+import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { DestructiveMigrationError, diffSchemas } from "../../src/migrate/diff.ts"
+import { planMigration } from "../../src/migrate/runner.ts"
+import { ColumnBuilder, integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
+
+const tables = {
+  users: { id: serial().primaryKey(), name: text().notNull(), active: integer() },
+  active_users: { id: integer(), name: text() },
+  top_users: { id: integer() },
+}
+const probe = sumak({ dialect: pgDialect(), tables })
+
+const activeUsers = (name = "active_users") =>
+  createView(name).asSelect(probe.selectFrom("users").select("id", "name").build()).build()
+const topUsers = () =>
+  createView("top_users").asSelect(probe.selectFrom("active_users").select("id").build()).build()
+
+function sqls(nodes: readonly DDLNode[]): string[] {
+  const db = sumak({ dialect: pgDialect(), tables })
+  return nodes.map((n) => db.compileDDL(n).sql)
+}
+
+describe("defineSchema", () => {
+  it("returns a frozen branded object", () => {
+    const s = defineSchema({ tables: { users: tables.users }, enums: { role: ["a", "b"] } })
+    expect(Object.isFrozen(s)).toBe(true)
+    expect(Object.isFrozen(s.enums)).toBe(true)
+    expect(Object.isFrozen(s.enums["role"])).toBe(true)
+    expect(s.__brand).toBe("sumak.schema")
+  })
+
+  it("rejects duplicate enum values", () => {
+    expect(() => defineSchema({ tables: {}, enums: { role: ["a", "a"] } })).toThrow(/duplicate/)
+  })
+
+  it("rejects a view whose key differs from its node name", () => {
+    expect(() => defineSchema({ tables: {}, views: { other: activeUsers() } })).toThrow(
+      /does not match/,
+    )
+  })
+
+  it("rejects a view without a SELECT", () => {
+    expect(() => defineSchema({ tables: {}, views: { v: createView("v").build() } })).toThrow(
+      /must be a create_view node with a SELECT/,
+    )
+  })
+
+  it("feeds sumak({ schema }) with the same table typing", () => {
+    const s = defineSchema({ tables: { users: tables.users } })
+    const db = sumak({ dialect: pgDialect(), schema: s })
+    expect(db.selectFrom("users").select("id").build().type).toBe("select")
+  })
+})
+
+describe("diffSchemas with a Schema", () => {
+  it("treats a plain tables record as a schema with only tables", () => {
+    const withSchema = diffSchemas(
+      defineSchema({ tables: {} }),
+      defineSchema({ tables: { users: tables.users } }),
+    )
+    const plain = diffSchemas({}, { users: tables.users })
+    expect(sqls(withSchema)).toEqual(sqls(plain))
+  })
+
+  it("accepts a Schema on one side and a record on the other", () => {
+    const nodes = diffSchemas({}, defineSchema({ tables: { users: tables.users } }))
+    expect(nodes.map((n) => n.type)).toEqual(["create_table"])
+  })
+
+  it("emits nothing when nothing changed", () => {
+    const s = () =>
+      defineSchema({
+        tables: { users: tables.users, active_users: tables.active_users },
+        enums: { role: ["a", "b"] },
+        views: { active_users: activeUsers() },
+      })
+    expect(diffSchemas(s(), s())).toEqual([])
+  })
+})
+
+describe("enums", () => {
+  it("creates an added enum before the tables that use it", () => {
+    const after = defineSchema({
+      tables: {
+        accounts: { id: serial().primaryKey(), role: new ColumnBuilder<string>("user_role") },
+      },
+      enums: { user_role: ["admin", "member"] },
+    })
+    const out = sqls(diffSchemas({}, after))
+    expect(out[0]).toBe(`CREATE TYPE "user_role" AS ENUM ('admin', 'member')`)
+    expect(out[1]).toContain('CREATE TABLE "accounts"')
+  })
+
+  it("drops a removed enum after the tables are dropped, gated as destructive", () => {
+    const before = defineSchema({
+      tables: {
+        accounts: { id: serial().primaryKey(), role: new ColumnBuilder<string>("user_role") },
+      },
+      enums: { user_role: ["admin"] },
+    })
+    const after = defineSchema({ tables: {} })
+    expect(() => diffSchemas(before, after)).toThrow(DestructiveMigrationError)
+    const out = sqls(diffSchemas(before, after, { allowDestructive: true }))
+    expect(out).toEqual(['DROP TABLE IF EXISTS "accounts"', 'DROP TYPE IF EXISTS "user_role"'])
+  })
+
+  it("skips enum drops with allowDestructive ignore", () => {
+    const before = defineSchema({ tables: {}, enums: { user_role: ["admin"] } })
+    expect(
+      diffSchemas(before, defineSchema({ tables: {} }), { allowDestructive: "ignore" }),
+    ).toEqual([])
+  })
+
+  it("refuses to drop an enum a surviving column still uses", () => {
+    const t = { accounts: { id: serial(), role: new ColumnBuilder<string>("user_role") } }
+    const before = defineSchema({ tables: t, enums: { user_role: ["a"] } })
+    const after = defineSchema({ tables: t })
+    expect(() => diffSchemas(before, after, { allowDestructive: true })).toThrow(/still uses it/)
+  })
+
+  it("appends new values with a plain ADD VALUE", () => {
+    const out = sqls(
+      diffSchemas(
+        defineSchema({ tables: {}, enums: { r: ["a", "b"] } }),
+        defineSchema({ tables: {}, enums: { r: ["a", "b", "c", "d"] } }),
+      ),
+    )
+    expect(out).toEqual([`ALTER TYPE "r" ADD VALUE 'c'`, `ALTER TYPE "r" ADD VALUE 'd'`])
+  })
+
+  it("positions inserted values with BEFORE / AFTER", () => {
+    const out = sqls(
+      diffSchemas(
+        defineSchema({ tables: {}, enums: { r: ["b", "d"] } }),
+        defineSchema({ tables: {}, enums: { r: ["a", "b", "c", "d"] } }),
+      ),
+    )
+    expect(out).toEqual([
+      `ALTER TYPE "r" ADD VALUE 'a' BEFORE 'b'`,
+      `ALTER TYPE "r" ADD VALUE 'c' AFTER 'b'`,
+    ])
+  })
+
+  it("throws a clear error when a value is removed", () => {
+    expect(() =>
+      diffSchemas(
+        defineSchema({ tables: {}, enums: { r: ["a", "b"] } }),
+        defineSchema({ tables: {}, enums: { r: ["a"] } }),
+      ),
+    ).toThrow(/cannot remove value\(s\) 'b'.*rebuilding the type/)
+  })
+
+  it("throws a clear error when values are reordered", () => {
+    expect(() =>
+      diffSchemas(
+        defineSchema({ tables: {}, enums: { r: ["a", "b"] } }),
+        defineSchema({ tables: {}, enums: { r: ["b", "a"] } }),
+      ),
+    ).toThrow(/cannot reorder/)
+  })
+
+  it("throws UnsupportedDialectFeatureError when planning on a non-PG dialect", () => {
+    const db = sumak({ dialect: mysqlDialect(), tables: {} })
+    expect(() =>
+      planMigration(
+        db,
+        defineSchema({ tables: {} }),
+        defineSchema({ tables: {}, enums: { r: ["a"] } }),
+      ),
+    ).toThrow(UnsupportedDialectFeatureError)
+  })
+})
+
+describe("views", () => {
+  const base = {
+    users: tables.users,
+    active_users: tables.active_users,
+    top_users: tables.top_users,
+  }
+
+  it("creates an added view after the tables", () => {
+    const out = sqls(
+      diffSchemas(
+        {},
+        defineSchema({ tables: { users: tables.users }, views: { active_users: activeUsers() } }),
+      ),
+    )
+    expect(out[0]).toContain('CREATE TABLE "users"')
+    expect(out[1]).toMatch(/^CREATE VIEW "active_users" AS SELECT/)
+  })
+
+  it("drops a removed view before dropping tables, without the destructive gate", () => {
+    const before = defineSchema({
+      tables: { users: tables.users },
+      views: { active_users: activeUsers() },
+    })
+    const out = sqls(diffSchemas(before, defineSchema({ tables: {} }), { allowDestructive: true }))
+    expect(out).toEqual(['DROP VIEW IF EXISTS "active_users"', 'DROP TABLE IF EXISTS "users"'])
+    const viewOnly = diffSchemas(before, defineSchema({ tables: { users: tables.users } }))
+    expect(sqls(viewOnly)).toEqual(['DROP VIEW IF EXISTS "active_users"'])
+  })
+
+  it("recreates a changed view with DROP + CREATE", () => {
+    const changed = createView("active_users")
+      .asSelect(probe.selectFrom("users").select("id").build())
+      .build()
+    const out = sqls(
+      diffSchemas(
+        defineSchema({ tables: { users: tables.users }, views: { active_users: activeUsers() } }),
+        defineSchema({ tables: { users: tables.users }, views: { active_users: changed } }),
+      ),
+    )
+    expect(out).toHaveLength(2)
+    expect(out[0]).toBe('DROP VIEW IF EXISTS "active_users"')
+    expect(out[1]).toMatch(/^CREATE VIEW "active_users" AS SELECT/)
+  })
+
+  it("orders a view selecting from another view after it on create", () => {
+    const out = sqls(
+      diffSchemas(
+        {},
+        defineSchema({
+          tables: base,
+          views: { top_users: topUsers(), active_users: activeUsers() },
+        }),
+      ),
+    )
+    const iActive = out.findIndex((s) => s.includes('CREATE VIEW "active_users"'))
+    const iTop = out.findIndex((s) => s.includes('CREATE VIEW "top_users"'))
+    expect(iActive).toBeGreaterThan(-1)
+    expect(iTop).toBeGreaterThan(iActive)
+  })
+
+  it("drops dependent views first and rebuilds them when a base view changes", () => {
+    const v2 = createView("active_users")
+      .asSelect(probe.selectFrom("users").select("name", "id").build())
+      .build()
+    const out = sqls(
+      diffSchemas(
+        defineSchema({
+          tables: base,
+          views: { active_users: activeUsers(), top_users: topUsers() },
+        }),
+        defineSchema({ tables: base, views: { active_users: v2, top_users: topUsers() } }),
+      ),
+    )
+    expect(out.map((s) => s.split(" AS ")[0])).toEqual([
+      'DROP VIEW IF EXISTS "top_users"',
+      'DROP VIEW IF EXISTS "active_users"',
+      'CREATE VIEW "active_users"',
+      'CREATE VIEW "top_users"',
+    ])
+  })
+
+  it("keeps views working on MySQL", () => {
+    const db = sumak({ dialect: mysqlDialect(), tables })
+    const plan = planMigration(
+      db,
+      defineSchema({ tables: { users: tables.users } }),
+      defineSchema({ tables: { users: tables.users }, views: { active_users: activeUsers() } }),
+    )
+    expect(plan.steps[0]!.sql).toMatch(/^CREATE VIEW `active_users` AS SELECT/)
+  })
+})
