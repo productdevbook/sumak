@@ -1,9 +1,9 @@
-import { existsSync, readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
-const root = resolve(import.meta.dirname, "../..")
+const root = resolve(".")
 const readme = readFileSync(resolve(root, "README.md"), "utf8")
 const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")) as {
   exports: Record<string, { default: string }>
@@ -15,7 +15,9 @@ function sourceFor(specifier: string): string {
   if (!entry) throw new Error(`README imports "${specifier}" which package.json does not export`)
   const base = entry.default.replace(/^\.\/dist\//, "src/").replace(/\.mjs$/, "")
   const file = resolve(root, base + ".ts")
-  if (!existsSync(file)) throw new Error(`${specifier} maps to missing ${file}`)
+  if (!readdirSync(resolve(file, "..")).includes(file.split("/").pop()!)) {
+    throw new Error(`${specifier} maps to missing ${file}`)
+  }
   return file
 }
 
