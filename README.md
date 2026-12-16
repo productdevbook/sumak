@@ -168,6 +168,10 @@ db.selectFrom("users")
   .offset(20)
   .toSQL()
 
+// OFFSET without LIMIT is valid on every dialect. MySQL and SQLite print a
+// maximum LIMIT (18446744073709551615 and -1) in front of it.
+db.selectFrom("users").select("id").offset(20).toSQL()
+
 // DISTINCT
 db.selectFrom("users").select("name").distinct().toSQL()
 
@@ -244,7 +248,7 @@ db.update("users")
   .returningAll()
   .toSQL()
 
-// ORDER BY + LIMIT (MySQL)
+// ORDER BY + LIMIT (MySQL and SQLite only; PostgreSQL and MSSQL throw)
 db.update("users").set({ active: false }).orderBy("id").limit(10).toSQL()
 ```
 
@@ -2154,6 +2158,13 @@ console.log("destructive:", plan.hasDestructiveSteps)
 const { applied, statements } = await applyMigration(db, before, after)
 ```
 
+### Column defaults
+
+A default that is added or changed on an existing column becomes a
+`SET DEFAULT` step. A removed default becomes `DROP DEFAULT`. Literal defaults
+and `` defaultTo(sql`…`) `` expressions are compared by value, so an unchanged
+default emits nothing.
+
 ### Destructive-change guard
 
 Drops are opt-in — the diff throws `DestructiveMigrationError` unless you ask for them:
@@ -2162,6 +2173,10 @@ Drops are opt-in — the diff throws `DestructiveMigrationError` unless you ask 
 diffSchemas(before, after, { allowDestructive: true }) // OK, emits DROPs
 diffSchemas(before, after, { allowDestructive: "ignore" }) // skip DROPs, keep adds
 ```
+
+Dropping a constraint that has no `name` in the "before" schema throws, because
+`DROP CONSTRAINT` needs a name. Give the constraint a `name`, or pass
+`allowDestructive: "ignore"` to skip that drop.
 
 ### Ordering
 
@@ -2210,12 +2225,24 @@ care which engine produced it.
   tell: `nextval(…)` default on PG, `auto_increment` on MySQL,
   `is_identity` on MSSQL, pragma info on SQLite).
 
+### What `generateSchemaCode` emits
+
+- `DEFAULT` literals (number, string, boolean, `NULL`) become
+  `.defaultTo(<literal>)`. PG `'x'::text` casts are accepted.
+- The `now()` / `CURRENT_TIMESTAMP` / `CURRENT_DATE` / `CURRENT_TIME` family and
+  `gen_random_uuid()` (PG), `getdate()` / `newid()` and friends (MSSQL) become
+  `` .defaultTo(sql`…`) ``. The output then starts with `import { sql } from "sumak"`
+  next to the schema import.
+- `serial` / `bigserial` defaults are implied by the column factory.
+- A composite primary key or any CHECK constraint makes the table print as
+  `defineTable(name, columns, { constraints })`, with `primaryKey` and `checks`.
+  Check bodies are the raw SQL the catalog reports.
+
 ### What's not yet recovered
 
-- Custom `DEFAULT` expressions (the raw SQL is captured in
-  `defaultExpression` but `generateSchemaCode` emits it as a
-  `// TODO:` comment — mapping arbitrary server expressions back to
-  typed sumak builders isn't on this path yet).
+- Any other `DEFAULT` expression. The raw SQL is kept in `defaultExpression`,
+  but `generateSchemaCode` leaves the default out and writes a
+  `// TODO: DEFAULT <expr>` comment after the column.
 
 ---
 
