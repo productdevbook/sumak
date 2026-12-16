@@ -1,4 +1,12 @@
-import type { IntrospectedColumn, IntrospectedSchema, IntrospectedTable } from "./types.ts"
+import type {
+  IntrospectedColumn,
+  IntrospectedEnum,
+  IntrospectedFunction,
+  IntrospectedPolicy,
+  IntrospectedSchema,
+  IntrospectedTable,
+  IntrospectedTrigger,
+} from "./types.ts"
 
 type Dialect = IntrospectedSchema["dialect"]
 
@@ -33,20 +41,143 @@ export interface GenerateOptions {
  *    `defineTable(name, columns, { constraints })` with `primaryKey` and
  *    `checks` (raw SQL expressions as the catalog reports them).
  *
+ *  - When the schema carries enums, views, functions, triggers, row level
+ *    security or policies, the output is a `defineSchema({ tables, enums, views,
+ *    functions, triggers, rls, policies })` module instead. Enums become
+ *    `namedEnum(...)` constants and their columns `<enum>.column()`. Views,
+ *    function bodies, trigger WHEN and policy USING / WITH CHECK are the SQL text
+ *    the catalog reports, emitted as `sql\`…\`` or `.rawBody(…)` — plpgsql is
+ *    never turned back into the typed builder.
+ *
  * Not supported:
  *  - A DEFAULT that is not one of the forms above is left out and a
  *    `// TODO: DEFAULT <expr>` comment follows the column.
  *  - Composite UNIQUE and composite foreign keys are not emitted.
  */
 export function generateSchemaCode(schema: IntrospectedSchema, opts: GenerateOptions = {}): string {
-  const varName = opts.varName ?? "tables"
   const indent = " ".repeat(opts.indent ?? 0)
   const includeImport = opts.includeImport ?? true
+  const hasObjects =
+    (schema.enums?.length ?? 0) > 0 ||
+    (schema.views?.length ?? 0) > 0 ||
+    (schema.functions?.length ?? 0) > 0 ||
+    (schema.triggers?.length ?? 0) > 0 ||
+    Object.keys(schema.rls ?? {}).length > 0 ||
+    (schema.policies?.length ?? 0) > 0
+  const varName = opts.varName ?? (hasObjects ? "schema" : "tables")
 
   const usedFactories = new Set<string>()
-  const usage = { sql: false }
-  const tableBlocks: string[] = []
+  const usage: Usage = { sql: false, sumak: new Set() }
+  const enumConsts = enumConstNames(schema.enums ?? [])
 
+  if (!hasObjects) {
+    const tableBlocks = renderTables(schema, indent, usedFactories, usage, enumConsts)
+    const importLine = includeImport ? renderImports(usedFactories, usage) : ""
+    return (
+      `${importLine}${indent}export const ${varName} = {\n` +
+      `${tableBlocks.join("\n")}\n` +
+      `${indent}} as const\n`
+    )
+  }
+
+  usedFactories.add("defineSchema")
+  const tableBlocks = renderTables(schema, indent + "  ", usedFactories, usage, enumConsts)
+  const body: string[] = [`${indent}  tables: {`, ...tableBlocks, `${indent}  },`]
+
+  const enums = schema.enums ?? []
+  const preamble: string[] = []
+  if (enums.length > 0) {
+    usedFactories.add("namedEnum")
+    for (const e of enums) {
+      preamble.push(
+        `${indent}const ${enumConsts.get(e.name)!} = namedEnum(${JSON.stringify(e.name)}, ${JSON.stringify(e.values)})`,
+      )
+    }
+    preamble.push("")
+    body.push(`${indent}  enums: [${enums.map((e) => enumConsts.get(e.name)!).join(", ")}],`)
+  }
+  const views = schema.views ?? []
+  if (views.length > 0) {
+    usage.sumak.add("CreateViewBuilder")
+    body.push(`${indent}  views: {`)
+    for (const v of views) {
+      const args = v.schema
+        ? `${JSON.stringify(v.name)}, ${JSON.stringify(v.schema)}`
+        : JSON.stringify(v.name)
+      body.push(
+        `${indent}    ${identifier(v.name)}: new CreateViewBuilder(${args}).asSql(${sqlTemplate(v.definition, usage)}).build(),`,
+      )
+    }
+    body.push(`${indent}  },`)
+  }
+  const functions = schema.functions ?? []
+  if (functions.length > 0) {
+    body.push(`${indent}  functions: [`)
+    for (const f of functions) body.push(...renderFunction(f, indent + "    ", usage))
+    body.push(`${indent}  ],`)
+  }
+  const triggers = schema.triggers ?? []
+  if (triggers.length > 0) {
+    usage.sumak.add("createTrigger")
+    body.push(`${indent}  triggers: [`)
+    for (const t of triggers) body.push(...renderTrigger(t, indent + "    ", usage))
+    body.push(`${indent}  ],`)
+  }
+  const tableNames = new Set(schema.tables.map((t) => t.name))
+  const rls = Object.entries(schema.rls ?? {}).filter(([table]) => tableNames.has(table))
+  if (rls.length > 0) {
+    body.push(
+      `${indent}  rls: { ${rls.map(([table, mode]) => `${identifier(table)}: "${mode}"`).join(", ")} },`,
+    )
+  }
+  const rlsTables = new Set(rls.map(([table]) => table))
+  const policies = schema.policies ?? []
+  const kept = policies.filter((p) => rlsTables.has(p.table))
+  if (kept.length > 0) {
+    usage.sumak.add("createPolicy")
+    body.push(`${indent}  policies: [`)
+    for (const p of kept) body.push(...renderPolicy(p, indent + "    ", usage))
+    body.push(`${indent}  ],`)
+  }
+  for (const p of policies) {
+    if (!rlsTables.has(p.table)) {
+      body.push(
+        `${indent}  // TODO: policy ${JSON.stringify(p.name)} on ${JSON.stringify(p.table)} left out: row level security is not enabled on the table`,
+      )
+    }
+  }
+
+  const importLine = includeImport ? renderImports(usedFactories, usage) : ""
+  const pre = preamble.length > 0 ? `${preamble.join("\n")}\n` : ""
+  return (
+    `${importLine}${pre}${indent}export const ${varName} = defineSchema({\n` +
+    `${body.join("\n")}\n` +
+    `${indent}})\n`
+  )
+}
+
+interface Usage {
+  sql: boolean
+  sumak: Set<string>
+}
+
+function renderImports(factories: ReadonlySet<string>, usage: Usage): string {
+  const sumak = [...usage.sumak, ...(usage.sql ? ["sql"] : [])].sort()
+  return (
+    `import { ${[...factories].sort().join(", ")} } from "sumak/schema"\n` +
+    (sumak.length > 0 ? `import { ${sumak.join(", ")} } from "sumak"\n` : "") +
+    "\n"
+  )
+}
+
+function renderTables(
+  schema: IntrospectedSchema,
+  indent: string,
+  usedFactories: Set<string>,
+  usage: Usage,
+  enumConsts: ReadonlyMap<string, string>,
+): string[] {
+  const tableBlocks: string[] = []
   for (const t of schema.tables) {
     const lines: string[] = []
     const compositePk =
@@ -63,8 +194,14 @@ export function generateSchemaCode(schema: IntrospectedSchema, opts: GenerateOpt
     }
     for (const c of t.columns) {
       const inCompositePk = compositePk?.columns.includes(c.name) ?? false
-      const { code, factory, todo } = renderColumn(c, schema.dialect, inCompositePk, usage)
-      usedFactories.add(factory)
+      const { code, factory, todo } = renderColumn(
+        c,
+        schema.dialect,
+        inCompositePk,
+        usage,
+        enumConsts,
+      )
+      if (factory !== undefined) usedFactories.add(factory)
       lines.push(`${indent}    ${identifier(c.name)}: ${code},${todo ? ` // TODO: ${todo}` : ""}`)
     }
     if (wrapped) {
@@ -75,19 +212,106 @@ export function generateSchemaCode(schema: IntrospectedSchema, opts: GenerateOpt
     }
     tableBlocks.push(lines.join("\n"))
   }
+  return tableBlocks
+}
 
-  const factories = [...usedFactories].sort()
-  const importLine = includeImport
-    ? `import { ${factories.join(", ")} } from "sumak/schema"\n` +
-      (usage.sql ? `import { sql } from "sumak"\n` : "") +
-      "\n"
-    : ""
+function enumConstNames(enums: readonly IntrospectedEnum[]): Map<string, string> {
+  const out = new Map<string, string>()
+  const taken = new Set<string>()
+  for (const e of enums) {
+    let name = `${e.name.replace(/[^A-Za-z0-9_]/g, "_").replace(/^(\d)/, "_$1")}Enum`
+    while (taken.has(name)) name += "_"
+    taken.add(name)
+    out.set(e.name, name)
+  }
+  return out
+}
 
-  return (
-    `${importLine}${indent}export const ${varName} = {\n` +
-    `${tableBlocks.join("\n")}\n` +
-    `${indent}} as const\n`
-  )
+function templateText(text: string): string {
+  return text.replaceAll("\\", "\\\\").replaceAll("`", "\\`").replaceAll("${", "\\${")
+}
+
+function sqlTemplate(text: string, usage: Usage): string {
+  usage.sql = true
+  return `sql\`${templateText(text)}\``
+}
+
+function renderFunction(f: IntrospectedFunction, indent: string, usage: Usage): string[] {
+  usage.sumak.add("createFunction")
+  const head = f.schema
+    ? `createFunction(${JSON.stringify(f.name)}, ${JSON.stringify(f.schema)})`
+    : `createFunction(${JSON.stringify(f.name)})`
+  const lines = [`${indent}${head}`]
+  if (f.args.length > 0) {
+    usage.sumak.add("arg")
+    const args = f.args.map((a) => {
+      const options = [
+        ...(a.default === undefined ? [] : [`default: ${sqlTemplate(a.default, usage)}`]),
+        ...(a.mode === undefined ? [] : [`mode: "${a.mode}"`]),
+      ]
+      const opt = options.length > 0 ? `, { ${options.join(", ")} }` : ""
+      return `${identifier(a.name)}: arg(${JSON.stringify(a.type)}${opt})`
+    })
+    lines.push(`${indent}  .args({ ${args.join(", ")} })`)
+  }
+  lines.push(`${indent}  .returns(${JSON.stringify(f.returns)})`)
+  lines.push(`${indent}  .${f.language === "sql" ? "languageSql" : "languagePlpgsql"}()`)
+  if (f.volatility) lines.push(`${indent}  .${f.volatility}()`)
+  if (f.strict) lines.push(`${indent}  .strict()`)
+  if (f.parallel) lines.push(`${indent}  .parallel("${f.parallel}")`)
+  if (f.security) lines.push(`${indent}  .security("${f.security}")`)
+  lines.push(`${indent}  .rawBody(\`${templateText(f.body)}\`)`)
+  lines.push(`${indent}  .build(),`)
+  return lines
+}
+
+const TIMING_METHOD = { BEFORE: "before", AFTER: "after", "INSTEAD OF": "insteadOf" } as const
+
+function renderTrigger(t: IntrospectedTrigger, indent: string, usage: Usage): string[] {
+  const on = t.schema
+    ? `${JSON.stringify(t.table)}, ${JSON.stringify(t.schema)}`
+    : JSON.stringify(t.table)
+  const lines = [
+    `${indent}createTrigger(${JSON.stringify(t.name)})`,
+    `${indent}  .on(${on})`,
+    `${indent}  .${TIMING_METHOD[t.timing]}(${JSON.stringify(t.events[0])})`,
+  ]
+  if (t.events.length > 1 || t.updateOf) {
+    const updateOf = t.updateOf ? `, { updateOf: ${JSON.stringify(t.updateOf)} }` : ""
+    lines.push(`${indent}  .withEvents(${JSON.stringify(t.events)}${updateOf})`)
+  }
+  lines.push(`${indent}  .${t.forEach === "ROW" ? "forEachRow" : "forEachStatement"}()`)
+  if (t.when !== undefined) lines.push(`${indent}  .when(${sqlTemplate(t.when, usage)})`)
+  const fn = t.functionSchema
+    ? `{ name: ${JSON.stringify(t.functionName)}, schema: ${JSON.stringify(t.functionSchema)} }`
+    : JSON.stringify(t.functionName)
+  const fnArgs = (t.functionArgs ?? []).map((a) => `, ${JSON.stringify(a)}`).join("")
+  lines.push(`${indent}  .executeFunction(${fn}${fnArgs})`)
+  if (t.constraint) {
+    lines.push(
+      t.constraint.initiallyDeferred
+        ? `${indent}  .deferrable({ initiallyDeferred: true })`
+        : `${indent}  .deferrable()`,
+    )
+  }
+  lines.push(`${indent}  .build(),`)
+  return lines
+}
+
+function renderPolicy(p: IntrospectedPolicy, indent: string, usage: Usage): string[] {
+  const on = p.schema
+    ? `${JSON.stringify(p.table)}, ${JSON.stringify(p.schema)}`
+    : JSON.stringify(p.table)
+  const lines = [`${indent}createPolicy(${JSON.stringify(p.name)})`, `${indent}  .on(${on})`]
+  if (!p.permissive) lines.push(`${indent}  .restrictive()`)
+  if (p.command !== "ALL") lines.push(`${indent}  .for("${p.command}")`)
+  if (p.roles.length > 0)
+    lines.push(`${indent}  .to(${p.roles.map((r) => JSON.stringify(r)).join(", ")})`)
+  if (p.using !== undefined) lines.push(`${indent}  .using(${sqlTemplate(p.using, usage)})`)
+  if (p.withCheck !== undefined)
+    lines.push(`${indent}  .withCheck(${sqlTemplate(p.withCheck, usage)})`)
+  lines.push(`${indent}  .build(),`)
+  return lines
 }
 
 function renderTableOptions(
@@ -121,11 +345,13 @@ function renderColumn(
   c: IntrospectedColumn,
   dialect: Dialect,
   inCompositePk: boolean,
-  usage: { sql: boolean },
-): { code: string; factory: string; todo?: string } {
-  const factory = c.dataType
+  usage: Usage,
+  enumConsts: ReadonlyMap<string, string>,
+): { code: string; factory?: string; todo?: string } {
+  const enumConst = c.enumName === undefined ? undefined : enumConsts.get(c.enumName)
+  const factory = enumConst === undefined ? c.dataType : undefined
   const isPrimaryKey = c.isPrimaryKey && !inCompositePk
-  const parts: string[] = [`${factory}()`]
+  const parts: string[] = [enumConst === undefined ? `${c.dataType}()` : `${enumConst}.column()`]
   if (isPrimaryKey) parts.push(".primaryKey()")
   if (c.isUnique && !isPrimaryKey) parts.push(".unique()")
   if (c.nullable) {
@@ -147,9 +373,10 @@ function renderColumn(
       parts.push(`.onDelete("${c.references.onDelete}")`)
     }
   }
-  return todo === undefined
-    ? { code: parts.join(""), factory }
-    : { code: parts.join(""), factory, todo }
+  const out: { code: string; factory?: string; todo?: string } = { code: parts.join("") }
+  if (factory !== undefined) out.factory = factory
+  if (todo !== undefined) out.todo = todo
+  return out
 }
 
 type DefaultRender =
@@ -188,7 +415,8 @@ const SQL_DEFAULTS: Record<Dialect, RegExp> = {
 
 const QUOTED = /^(?:N)?'((?:[^']|'')*)'$/
 const NUMBER = /^-?\d+(?:\.\d+)?$/
-const PG_CAST = /^('(?:[^']|'')*')::[a-z_][a-z0-9_ ]*(?:\([\d, ]+\))?$/i
+const PG_CAST =
+  /^('(?:[^']|'')*')::(?:"[^"]+"|[a-z_][a-z0-9_ ]*)(?:\.(?:"[^"]+"|[a-z_][a-z0-9_]*))?(?:\([\d, ]+\))?$/i
 
 function renderDefault(c: IntrospectedColumn, dialect: Dialect): DefaultRender {
   const raw = c.defaultExpression
@@ -235,7 +463,7 @@ function parseLiteral(
     if (!m) return undefined
     const value = m[1]!.replaceAll("''", "'")
     if (NUMERIC_TYPES.has(type)) return NUMBER.test(value) && cast ? numberCode(value) : undefined
-    if (TEXTUAL_TYPES.has(type)) return JSON.stringify(value)
+    if (TEXTUAL_TYPES.has(type) || c.enumName !== undefined) return JSON.stringify(value)
     return undefined
   }
 

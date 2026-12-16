@@ -2,7 +2,7 @@ import type {
   CreateFunctionNode,
   DropFunctionNode,
   FunctionArg,
-  StatementBlockNode,
+  FunctionBodyNode,
 } from "../../ast/ddl-nodes.ts"
 import type { ExpressionNode } from "../../ast/nodes.ts"
 import type { Expression } from "../../ast/typed-expression.ts"
@@ -228,7 +228,7 @@ export class CreateFunctionBuilder<
   private readonly _args: Args
   private readonly _returns?: string
   private readonly _language?: "sql" | "plpgsql"
-  private readonly _body?: ExpressionNode | StatementBlockNode
+  private readonly _body?: FunctionBodyNode
   private readonly _immutable?: boolean
   private readonly _stable?: boolean
   private readonly _strict?: boolean
@@ -243,7 +243,7 @@ export class CreateFunctionBuilder<
     args: Args
     returns?: string
     language?: "sql" | "plpgsql"
-    body?: ExpressionNode | StatementBlockNode
+    body?: FunctionBodyNode
     immutable?: boolean
     stable?: boolean
     strict?: boolean
@@ -260,7 +260,7 @@ export class CreateFunctionBuilder<
           args: Args
           returns?: string
           language?: "sql" | "plpgsql"
-          body?: ExpressionNode | StatementBlockNode | StatementBlockNode
+          body?: FunctionBodyNode
           immutable?: boolean
           stable?: boolean
           strict?: boolean
@@ -295,7 +295,7 @@ export class CreateFunctionBuilder<
       args: A2
       returns: string
       language: "sql" | "plpgsql"
-      body: ExpressionNode | StatementBlockNode
+      body: FunctionBodyNode
       orReplace: boolean
       immutable: boolean
       stable: boolean
@@ -429,6 +429,15 @@ export class CreateFunctionBuilder<
    * exists for round-trip with the AST node and explicit emission. */
   security(mode: "definer" | "invoker"): CreateFunctionBuilder<Args, Ret> {
     return this.cloneWith({ security: mode })
+  }
+
+  /**
+   * The body as SQL text, printed verbatim between dollar quotes. For bodies
+   * read from a database; write new functions with `.body()` or `.plpgsql()`.
+   * Set the language first.
+   */
+  rawBody(text: string): CreateFunctionBuilder<Args, Ret> {
+    return this.cloneWith({ body: { type: "raw_function_body", text } })
   }
 
   /**

@@ -1,4 +1,4 @@
-import type { ASTNode, ExpressionNode, SelectNode, TableRefNode } from "./nodes.ts"
+import type { ASTNode, ExpressionNode, RawNode, SelectNode, TableRefNode } from "./nodes.ts"
 
 // ── Column Definition ──
 
@@ -282,6 +282,8 @@ export interface CreateViewNode {
   columns?: string[]
   /** Required at print time. Builder returns a node without it set; `.asSelect(...)` populates it. */
   asSelect?: SelectNode
+  /** The view's query as raw SQL, for definitions read back from a catalog. Used when {@link asSelect} is absent. */
+  asRaw?: RawNode
   /**
    * `CREATE OR REPLACE VIEW` — PG / MySQL. Mutually exclusive with
    * {@link ifNotExists}. MSSQL has no `OR REPLACE` keyword (use
@@ -1620,9 +1622,15 @@ export interface StatementBlockNode {
   label?: string
 }
 
-export function isStatementBlock(
-  node: ExpressionNode | StatementBlockNode,
-): node is StatementBlockNode {
+/** A function body printed verbatim between dollar quotes, for bodies read back from a catalog. */
+export interface RawFunctionBodyNode {
+  type: "raw_function_body"
+  text: string
+}
+
+export type FunctionBodyNode = ExpressionNode | StatementBlockNode | RawFunctionBodyNode
+
+export function isStatementBlock(node: FunctionBodyNode): node is StatementBlockNode {
   return (node as StatementBlockNode).type === "statement_block"
 }
 
@@ -1640,7 +1648,7 @@ export interface CreateFunctionNode {
   args: FunctionArg[]
   returns: string
   language: "sql" | "plpgsql"
-  body: ExpressionNode | StatementBlockNode
+  body: FunctionBodyNode
   immutable?: boolean
   stable?: boolean
   strict?: boolean

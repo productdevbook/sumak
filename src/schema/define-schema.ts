@@ -64,7 +64,7 @@ export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Sch
   }
   const views: Record<string, CreateViewNode> = {}
   for (const [name, node] of Object.entries(input.views ?? {})) {
-    if (node.type !== "create_view" || !node.asSelect) {
+    if (node.type !== "create_view" || (!node.asSelect && !node.asRaw)) {
       throw new Error(
         `defineSchema: view "${name}" must be a create_view node with a SELECT — use db.schema.createView("${name}").asSelect(select).build()`,
       )

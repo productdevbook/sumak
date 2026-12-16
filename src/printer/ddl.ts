@@ -71,6 +71,12 @@ import {
  */
 export type SelectPrinter = (node: SelectNode) => CompiledQuery
 
+function dollarQuote(text: string): string {
+  let tag = "$$"
+  for (let i = 0; text.includes(tag); i++) tag = `$sumak${i}$`
+  return `${tag}${text}${tag}`
+}
+
 function isMysqlModifySet(set: AlterColumnSet): boolean {
   return set.type === "set_not_null" || set.type === "drop_not_null" || set.type === "set_data_type"
 }
@@ -1040,14 +1046,14 @@ export class DDLPrinter {
       parts.push(`(${node.columns.map((c) => quoteIdentifier(c, this.dialect)).join(", ")})`)
     }
 
-    if (!node.asSelect) {
+    if (!node.asSelect && !node.asRaw) {
       throw new Error(
         `CREATE VIEW "${node.name}" requires an AS SELECT clause. ` +
           "Call .asSelect(query) on the view builder before compiling.",
       )
     }
     parts.push("AS")
-    parts.push(this.renderSelect(node.asSelect))
+    parts.push(node.asSelect ? this.renderSelect(node.asSelect) : this.printExpr(node.asRaw!))
 
     // `WITH [NO] DATA` — PG MATERIALIZED VIEW only. The default at PG
     // is `WITH DATA` (populate at creation); we only emit the explicit
@@ -2183,6 +2189,11 @@ export class DDLPrinter {
         throw new Error(`CREATE FUNCTION "${node.name}": security must be "definer" or "invoker".`)
       }
       parts.push("SECURITY", node.security === "definer" ? "DEFINER" : "INVOKER")
+    }
+
+    if (node.body.type === "raw_function_body") {
+      parts.push(`AS ${dollarQuote(node.body.text)}`)
+      return parts.join(" ")
     }
 
     if (isStatementBlock(node.body)) {

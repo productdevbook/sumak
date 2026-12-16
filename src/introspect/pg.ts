@@ -1,4 +1,5 @@
 import type { Driver } from "../driver/types.ts"
+import { introspectPgObjects } from "./pg-objects.ts"
 import type {
   IntrospectedColumn,
   IntrospectedConstraints,
@@ -18,6 +19,9 @@ import type {
  *   primary keys and unique constraints.
  * - `information_schema.referential_constraints` +
  *   `key_column_usage`: foreign keys with ON DELETE / ON UPDATE.
+ * - `pg_type` / `pg_enum`, `pg_class`, `pg_proc`, `pg_trigger`, `pg_policies`: enums,
+ *   views, functions, triggers, row level security and policies, skipping
+ *   objects that belong to an extension.
  *
  * `schema` defaults to `public`. To introspect a different schema,
  * pass `{ schema: "app" }`. System schemas (`pg_catalog`,
@@ -43,6 +47,7 @@ export async function introspectPg(
        c.is_nullable,
        c.data_type,
        c.udt_name,
+       c.udt_schema,
        c.column_default,
        c.character_maximum_length,
        c.numeric_precision,
@@ -57,6 +62,7 @@ export async function introspectPg(
     is_nullable: "YES" | "NO"
     data_type: string
     udt_name: string
+    udt_schema: string
     column_default: string | null
     character_maximum_length: number | null
     numeric_precision: number | null
@@ -266,14 +272,19 @@ export async function introspectPg(
     g.to_columns.push(r.to_column)
   }
 
+  const objects = await introspectPgObjects(driver, schema)
+  const enumNames = new Set(objects.enums.map((e) => e.name))
+
   const byTable = new Map<string, IntrospectedColumn[]>()
   for (const row of columns) {
+    const isEnum = row.udt_schema === schema && enumNames.has(row.udt_name)
     const key = row.table_name
     const pkKey = `${row.table_name}.${row.column_name}`
     const fk = fkMap.get(pkKey)
     const col: IntrospectedColumn = {
       name: row.column_name,
-      dataType: mapPgType(row.udt_name, row.column_default),
+      dataType: isEnum ? row.udt_name : mapPgType(row.udt_name, row.column_default),
+      ...(isEnum ? { enumName: row.udt_name } : {}),
       nullable: row.is_nullable === "YES",
       isPrimaryKey: pkSet.has(pkKey),
       isUnique: uqSet.has(pkKey),
@@ -313,7 +324,7 @@ export async function introspectPg(
     return entry
   })
 
-  return { dialect: "pg", tables: out }
+  return { dialect: "pg", tables: out, ...objects }
 }
 
 /**
