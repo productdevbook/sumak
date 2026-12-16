@@ -245,7 +245,7 @@ db.update("users")
   .toSQL()
 
 // ORDER BY + LIMIT (MySQL)
-db.update("users").set({ active: false }).orderBy("id").limit(lit(10)).toSQL()
+db.update("users").set({ active: false }).orderBy("id").limit(ast.lit(10)).toSQL()
 ```
 
 ---
@@ -291,7 +291,7 @@ db.deleteFrom("orders")
 .where("deleted_at", "is", null)
 
 // 3. Raw Expression
-.where(typedEq(typedCol<number>("age"), typedParam(0, 25)))
+.where(new Col<number>("age").eq(25))
 ```
 
 Operators in the three-arg form: `=` `==` `!=` `<>` `<` `<=` `>` `>=` `like` `not like` `ilike` `not ilike` `in` `not in` `is` `is not`. The RHS type is narrowed per operator — `like` only accepts a string, `in` only an array, `is`/`is not` only `null`. The runtime guard turns the pre-v0.0.15 silent-drop case (`.where("col")` with a typo'd RHS) into a `TypeError` pointing at the callback form.
@@ -596,7 +596,9 @@ db.selectFrom("users")
 ## Window Functions
 
 ```ts
-import { over, rowNumber, rank, denseRank, lag, lead, ntile, count, sum } from "sumak"
+import { over, win, count, sum } from "sumak"
+
+const { rowNumber, rank, denseRank, lag, lead, ntile } = win
 
 // ROW_NUMBER — number rows within each dept, highest salary first
 db.selectFrom("employees")
@@ -739,7 +741,7 @@ db.selectFromSubquery(sub, "adults").selectAll().toSQL()
 const deptIds = db.selectFrom("departments").select("id").build()
 
 db.selectFrom("users")
-  .where(({ dept_id }) => dept_id.inSubquery(deptIds))
+  .where(({ dept_id }) => dept_id.in(deptIds))
   .toSQL()
 ```
 
@@ -1042,7 +1044,7 @@ db.schema
   .addColumn("id", "serial", (c) => c.primaryKey())
   .addColumn("name", "varchar(255)", (c) => c.notNull())
   .addColumn("email", "varchar", (c) => c.unique().notNull())
-  .addColumn("active", "boolean", (c) => c.defaultTo(lit(true)))
+  .addColumn("active", "boolean", (c) => c.defaultTo(ast.lit(true)))
   .build()
 
 // Foreign key with ON DELETE CASCADE
@@ -1181,12 +1183,12 @@ db.selectFrom("users")
 ```ts
 // Point-in-time query
 db.selectFrom("users")
-  .forSystemTime({ kind: "as_of", timestamp: lit("2024-01-01") })
+  .forSystemTime({ kind: "as_of", timestamp: ast.lit("2024-01-01") })
   .toSQL()
 
 // Time range
 db.selectFrom("users")
-  .forSystemTime({ kind: "between", start: lit("2024-01-01"), end: lit("2024-12-31") })
+  .forSystemTime({ kind: "between", start: ast.lit("2024-01-01"), end: ast.lit("2024-12-31") })
   .toSQL()
 
 // Full history
@@ -1361,12 +1363,12 @@ An expression body is one `RETURN`:
 
 ```ts
 import { arg, createFunction, val } from "sumak"
-import { add, mul } from "sumak"
+import { op } from "sumak"
 
 const computeTaxes = createFunction("compute_taxes")
   .args({ price: arg("numeric"), tax: arg("numeric", { default: val(0.2) }) })
   .returns("numeric")
-  .body(({ price, tax }) => mul(price, add(val(1), tax)))
+  .body(({ price, tax }) => op.mul(price, op.add(val(1), tax)))
   .build()
 
 // CREATE FUNCTION "compute_taxes"("price" numeric, "tax" numeric DEFAULT 0.2)
@@ -1378,15 +1380,17 @@ db.selectFrom("orders").select({ total: computeTaxes.call({ price: col.amount })
 `.plpgsql()` gives the body branches, loops and variables:
 
 ```ts
-import { typedAdd, typedGte, typedLte, typedMul } from "sumak"
+import { ast, op } from "sumak"
 
 const computeTotal = createFunction("compute_total")
   .args({ price: arg("integer"), quantity: arg("integer") })
   .returns("integer")
   .orReplace()
   .plpgsql((b, { price, quantity }) => {
-    b.if(typedLte(quantity, val(0)), (t) => t.raise("exception", "quantity must be positive"))
-    b.return(typedMul(price, quantity))
+    b.if(ast.lte(quantity.node, ast.lit(0)), (t) =>
+      t.raise("exception", "quantity must be positive"),
+    )
+    b.return(op.mul(price, quantity))
   })
 ```
 
@@ -1406,8 +1410,10 @@ const guardPrice = createFunction("guard_price")
   .returns("trigger")
   .orReplace()
   .plpgsql((b) => {
-    b.if(typedLte(t.new.price, val(0)), (x) => x.raise("exception", "price must be positive"))
-    b.return(typedCol("new"))
+    b.if(ast.lte(t.new.price.node, ast.lit(0)), (x) =>
+      x.raise("exception", "price must be positive"),
+    )
+    b.return(ast.col("new"))
   })
 
 const trigger = createTrigger("products_guard")
