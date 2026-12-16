@@ -96,7 +96,7 @@ function enumValueChanges(
 export function enumsInUse(dataTypes: Iterable<string>, names: readonly string[]): Set<string> {
   const used = new Set<string>()
   for (const raw of dataTypes) {
-    const base = raw.replace(/\[\]$/, "").replace(/^"|"$/g, "")
+    const base = raw.replace(/\[\]$/, "").replaceAll('"', "")
     if (names.includes(base)) used.add(base)
   }
   return used

@@ -223,6 +223,39 @@ describe("views", () => {
     expect(out[1]).toMatch(/^CREATE VIEW "active_users" AS SELECT/)
   })
 
+  it("does not mark a view recreation or removal as destructive", () => {
+    const changed = createView("active_users")
+      .asSelect(probe.selectFrom("users").select("id").build())
+      .build()
+    const withView = defineSchema({
+      tables: { users: tables.users },
+      views: { active_users: activeUsers() },
+    })
+    const recreate = planMigration(
+      probe,
+      withView,
+      defineSchema({ tables: { users: tables.users }, views: { active_users: changed } }),
+    )
+    expect(recreate.nodes.map((n) => n.type)).toEqual(["drop_view", "create_view"])
+    expect(recreate.hasDestructiveSteps).toBe(false)
+    expect(
+      planMigration(probe, withView, defineSchema({ tables: { users: tables.users } }))
+        .hasDestructiveSteps,
+    ).toBe(false)
+  })
+
+  it("still marks table, column and type drops as destructive", () => {
+    const withEnum = defineSchema({ tables: {}, enums: { role: ["a"] } })
+    expect(
+      planMigration(probe, withEnum, defineSchema({ tables: {} }), { allowDestructive: true })
+        .hasDestructiveSteps,
+    ).toBe(true)
+    expect(
+      planMigration(probe, { users: tables.users }, {}, { allowDestructive: true })
+        .hasDestructiveSteps,
+    ).toBe(true)
+  })
+
   it("orders a view selecting from another view after it on create", () => {
     const out = sqls(
       diffSchemas(

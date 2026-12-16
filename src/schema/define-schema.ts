@@ -1,9 +1,12 @@
 import type { CreateViewNode } from "../ast/ddl-nodes.ts"
 import type { TablesConfig } from "../sumak.ts"
+import type { ColumnBuilder } from "./column.ts"
+import type { NamedEnum } from "./named-enum.ts"
+import { isTableDefinition } from "./table.ts"
 
 export interface SchemaInput<T extends TablesConfig = TablesConfig> {
   tables: T
-  enums?: Readonly<Record<string, readonly string[]>>
+  enums?: Readonly<Record<string, readonly string[]>> | readonly NamedEnum<string, any>[]
   views?: Readonly<Record<string, CreateViewNode>>
 }
 
@@ -16,11 +19,31 @@ export interface Schema<T extends TablesConfig = TablesConfig> {
 
 export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Schema<T> {
   const enums: Record<string, readonly string[]> = {}
-  for (const [name, values] of Object.entries(input.enums ?? {})) {
+  const enumEntries: [string, readonly string[]][] = Array.isArray(input.enums)
+    ? (input.enums as readonly NamedEnum<string, any>[]).map((e) => [e.name, e.values])
+    : Object.entries(input.enums ?? {})
+  for (const [name, values] of enumEntries) {
+    if (name in enums) {
+      throw new Error(`defineSchema: enum "${name}" is listed twice`)
+    }
     if (new Set(values).size !== values.length) {
       throw new Error(`defineSchema: enum "${name}" has duplicate values`)
     }
     enums[name] = Object.freeze([...values])
+  }
+  for (const [tableName, table] of Object.entries(input.tables)) {
+    const columns = (isTableDefinition(table) ? table.columns : table) as Record<
+      string,
+      ColumnBuilder<any, any, any>
+    >
+    for (const [colName, col] of Object.entries(columns)) {
+      const enumName = col._def.enumName
+      if (enumName !== undefined && !(enumName in enums)) {
+        throw new Error(
+          `defineSchema: column "${tableName}.${colName}" uses enum "${enumName}" which is not listed in enums`,
+        )
+      }
+    }
   }
   const views: Record<string, CreateViewNode> = {}
   for (const [name, node] of Object.entries(input.views ?? {})) {

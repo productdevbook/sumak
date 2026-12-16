@@ -91,8 +91,11 @@ const SAFE_DATA_TYPE_RE =
  */
 const SAFE_ENUM_TYPE_RE = /^enum\((?:'(?:''|\\\\|[^'\\])*'(?:,(?:'(?:''|\\\\|[^'\\])*'))*)?\)$/i
 
+const SAFE_QUOTED_TYPE_RE = /^"[A-Za-z_][A-Za-z0-9_]*"(?:\."[A-Za-z_][A-Za-z0-9_]*")?(?:\[\])?$/
+
 export function validateDataType(dataType: string): void {
   if (SAFE_DATA_TYPE_RE.test(dataType)) return
+  if (SAFE_QUOTED_TYPE_RE.test(dataType)) return
   if (SAFE_ENUM_TYPE_RE.test(dataType)) return
   throw new SecurityError(
     `Unsafe CAST data type: "${dataType}". Data types must be standard SQL type identifiers.`,

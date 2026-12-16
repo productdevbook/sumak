@@ -60,6 +60,8 @@ export interface ColumnDef {
    */
   readonly uniqueNullsNotDistinct?: boolean
   readonly isGenerated: boolean
+  /** Set by `namedEnum().column()`; `defineSchema` requires the enum to be listed. */
+  readonly enumName?: string
   /**
    * `GENERATED ALWAYS AS (<expr>) [STORED]` descriptor. When set, the
    * column's value is computed from the expression and cannot be
