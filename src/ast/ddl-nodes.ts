@@ -194,9 +194,16 @@ export type AlterColumnSet =
        * cast (e.g. `text` → `int` needs `USING col::int`). MSSQL
        * and MySQL accept a best-effort convert without the clause
        * but may fail on bad data; we emit the clause on PG and
-       * silently drop it elsewhere (since the syntax is PG-only).
+       * silently drop it on MSSQL (the syntax is PG-only). MySQL refuses
+       * set_data_type, SQLite refuses every alter_column.
        */
       using?: ExpressionNode
+      /**
+       * The column's nullability after the change. SQL Server resets an
+       * ALTER COLUMN without NULL / NOT NULL to nullable, so MSSQL needs it
+       * restated and refuses the action when it is missing.
+       */
+      notNull?: boolean
     }
 
 export interface AlterTableNode {

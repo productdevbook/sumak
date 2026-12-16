@@ -1,6 +1,7 @@
 import type {
   AlterPolicyNode,
   AlterSequenceNode,
+  AlterColumnSet,
   AlterTableNode,
   AlterTypeAddValueNode,
   AlterTypeRenameNode,
@@ -660,42 +661,9 @@ export class DDLPrinter {
           }
           break
         }
-        case "alter_column": {
-          // NOTE: PG-only syntax. MySQL/MSSQL need MODIFY/ALTER COLUMN
-          // with full type; SQLite doesn't support any of these. Those
-          // dialect rewrites are tracked separately (see audit #22).
-          const sub: string[] = ["ALTER COLUMN", quoteIdentifier(action.column, this.dialect)]
-          switch (action.set.type) {
-            case "set_not_null":
-              sub.push("SET NOT NULL")
-              break
-            case "drop_not_null":
-              sub.push("DROP NOT NULL")
-              break
-            case "set_default":
-              sub.push("SET DEFAULT", this.printExpr(action.set.value))
-              break
-            case "drop_default":
-              sub.push("DROP DEFAULT")
-              break
-            case "set_data_type":
-              validateDataType(action.set.dataType)
-              sub.push("SET DATA TYPE", action.set.dataType)
-              if (action.set.using) {
-                // `USING <expr>` — PG-only. On other dialects we
-                // silently drop the clause (MSSQL / MySQL accept a
-                // bare ALTER COLUMN TYPE and either succeed with
-                // implicit cast or fail on bad data). Emitting
-                // `USING` on MSSQL would be a parse error.
-                if (this.dialect === "pg") {
-                  sub.push("USING", this.printExpr(action.set.using))
-                }
-              }
-              break
-          }
-          clauses.push(sub.join(" "))
+        case "alter_column":
+          clauses.push(this.printAlterColumn(action.column, action.set))
           break
-        }
         case "add_constraint":
           clauses.push(`ADD ${this.printConstraint(action.constraint)}`)
           break
@@ -742,6 +710,76 @@ export class DDLPrinter {
     }
     for (const s of standalone) statements.push(s)
     return statements.join("; ")
+  }
+
+  private printAlterColumn(column: string, set: AlterColumnSet): string {
+    assertFeature(this.dialect, "ALTER_COLUMN")
+    const col = quoteIdentifier(column, this.dialect)
+
+    if (this.dialect === "mysql") {
+      switch (set.type) {
+        case "set_default":
+          return `ALTER COLUMN ${col} SET DEFAULT ${this.printExpr(set.value)}`
+        case "drop_default":
+          return `ALTER COLUMN ${col} DROP DEFAULT`
+        case "set_not_null":
+        case "drop_not_null":
+        case "set_data_type":
+          throw new UnsupportedDialectFeatureError(
+            "mysql",
+            `ALTER COLUMN ${set.type} (MySQL needs MODIFY COLUMN with the full column definition, which this action does not carry)`,
+          )
+      }
+    }
+
+    if (this.dialect === "mssql") {
+      switch (set.type) {
+        case "set_data_type":
+          validateDataType(set.dataType)
+          if (set.notNull === undefined) {
+            throw new UnsupportedDialectFeatureError(
+              "mssql",
+              "ALTER COLUMN set_data_type without notNull (SQL Server would reset the column to nullable)",
+            )
+          }
+          return `ALTER COLUMN ${col} ${set.dataType} ${set.notNull ? "NOT NULL" : "NULL"}`
+        case "set_default":
+          return `ADD DEFAULT ${this.printExpr(set.value)} FOR ${col}`
+        case "set_not_null":
+        case "drop_not_null":
+          throw new UnsupportedDialectFeatureError(
+            "mssql",
+            `ALTER COLUMN ${set.type} (SQL Server needs the column type restated: ALTER COLUMN <type> [NOT] NULL)`,
+          )
+        case "drop_default":
+          throw new UnsupportedDialectFeatureError(
+            "mssql",
+            "ALTER COLUMN drop_default (SQL Server defaults are named constraints; use drop_constraint with the constraint name)",
+          )
+      }
+    }
+
+    const sub: string[] = ["ALTER COLUMN", col]
+    switch (set.type) {
+      case "set_not_null":
+        sub.push("SET NOT NULL")
+        break
+      case "drop_not_null":
+        sub.push("DROP NOT NULL")
+        break
+      case "set_default":
+        sub.push("SET DEFAULT", this.printExpr(set.value))
+        break
+      case "drop_default":
+        sub.push("DROP DEFAULT")
+        break
+      case "set_data_type":
+        validateDataType(set.dataType)
+        sub.push("SET DATA TYPE", set.dataType)
+        if (set.using) sub.push("USING", this.printExpr(set.using))
+        break
+    }
+    return sub.join(" ")
   }
 
   private printDropTable(node: DropTableNode): string {
