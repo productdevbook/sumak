@@ -2,7 +2,7 @@ import type { DDLNode } from "../ast/ddl-nodes.ts"
 import { SumakError } from "../errors.ts"
 import type { Sumak } from "../sumak.ts"
 import type { CompiledQuery } from "../types.ts"
-import type { DiffOptions, SchemaDef } from "./diff.ts"
+import type { DiffOptions, SchemaLike } from "./diff.ts"
 import { diffSchemas } from "./diff.ts"
 
 /**
@@ -64,8 +64,8 @@ export interface MigrationOptions extends DiffOptions {
  */
 export function planMigration<DB>(
   db: Sumak<DB>,
-  before: SchemaDef,
-  after: SchemaDef,
+  before: SchemaLike,
+  after: SchemaLike,
   opts: MigrationOptions = {},
 ): MigrationPlan {
   const nodes = diffSchemas(before, after, opts)
@@ -74,6 +74,7 @@ export function planMigration<DB>(
     (n) =>
       n.type === "drop_table" ||
       n.type === "drop_index" ||
+      n.type === "drop_type" ||
       n.type === "drop_view" ||
       n.type === "drop_schema" ||
       n.type === "truncate_table" ||
@@ -92,8 +93,8 @@ export function planMigration<DB>(
  */
 export async function applyMigration<DB>(
   db: Sumak<DB>,
-  before: SchemaDef,
-  after: SchemaDef,
+  before: SchemaLike,
+  after: SchemaLike,
   opts: MigrationOptions = {},
 ): Promise<ApplyResult> {
   const plan = planMigration(db, before, after, opts)

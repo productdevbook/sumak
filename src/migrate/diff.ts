@@ -5,6 +5,7 @@ import type {
   CommentNode,
   CreateIndexNode,
   CreateTableNode,
+  CreateViewNode,
   DDLNode,
   DropIndexNode,
   DropTableNode,
@@ -15,6 +16,8 @@ import type {
 import type { ExpressionNode } from "../ast/nodes.ts"
 import { tableRef } from "../ast/nodes.ts"
 import type { ColumnBuilder, ColumnDef } from "../schema/column.ts"
+import { isSchema } from "../schema/define-schema.ts"
+import type { Schema } from "../schema/define-schema.ts"
 import {
   isTableDefinition,
   normalizeExcludeDef,
@@ -33,6 +36,7 @@ import type {
   TableDefinition,
   UniqueDef,
 } from "../schema/table.ts"
+import { canonicalJson, diffEnums, diffViews, enumsInUse } from "./schema-objects.ts"
 
 /**
  * Schema shape — the same `tables` object you'd hand to `sumak({ tables })`.
@@ -48,6 +52,12 @@ export type SchemaDef = Record<
   | TableDefinition<string, Record<string, ColumnBuilder<any, any, any>>>
   | NormalizedTable
 >
+
+/**
+ * What the diff entry points accept on either side: a {@link Schema}
+ * from `defineSchema()` or the plain tables record.
+ */
+export type SchemaLike = SchemaDef | Schema<any>
 
 /**
  * Options for {@link diffSchemas}.
@@ -139,12 +149,14 @@ export interface DiffOptions {
  * table that references another new table comes after it.
  */
 export function diffSchemas(
-  before: SchemaDef,
-  after: SchemaDef,
+  beforeInput: SchemaLike,
+  afterInput: SchemaLike,
   opts: DiffOptions = {},
 ): DDLNode[] {
-  const beforeNorm = normalizeSchema(before)
-  const afterNorm = normalizeSchema(after)
+  const before = splitSchema(beforeInput)
+  const after = splitSchema(afterInput)
+  const beforeNorm = normalizeSchema(before.tables)
+  const afterNorm = normalizeSchema(after.tables)
 
   // Resolve explicit table renames up-front. An entry like
   // `{ tables: { posts: "articles" } }` takes the "posts" key in the
@@ -178,6 +190,21 @@ export function diffSchemas(
 
   const destructive: DDLNode[] = []
   const additive: DDLNode[] = [...renameTableNodes]
+
+  const enumDiff = diffEnums(before.enums, after.enums)
+  if (enumDiff.removed.length > 0) {
+    const stillUsed = enumsInUse(
+      Object.values(afterNorm).flatMap((t) => Object.values(t.columns).map((c) => c._def.dataType)),
+      enumDiff.removed,
+    )
+    if (stillUsed.size > 0) {
+      throw new Error(
+        `cannot drop enum ${[...stillUsed].map((n) => `"${n}"`).join(", ")}: a column in the target schema still uses it`,
+      )
+    }
+  }
+  additive.push(...enumDiff.create)
+  const viewDiff = diffViews(before.views, after.views, opts.allowDestructive === "ignore")
 
   // ── DROP INDEXES on removed tables ────────────────────────────
   // Indexes belong to tables; dropping an index before its owning
@@ -260,17 +287,19 @@ export function diffSchemas(
   // we still emit the DDL (so the caller can inspect a plan) but
   // throw unless the caller is explicit. The "ignore" mode just drops
   // them — handy for seed / dev flows where stale tables don't matter.
+  destructive.push(...enumDiff.drop)
+  additive.push(...viewDiff.create)
   if (destructive.length > 0) {
     if (opts.allowDestructive === true) {
       // OK, merge.
     } else if (opts.allowDestructive === "ignore") {
-      return additive
+      return [...viewDiff.dropFirst, ...additive]
     } else {
       throw new DestructiveMigrationError(describeDestructive(destructive))
     }
   }
 
-  return [...destructive, ...additive]
+  return [...viewDiff.dropFirst, ...destructive, ...additive]
 }
 
 /**
@@ -292,6 +321,7 @@ function describeDestructive(nodes: DDLNode[]): string {
   return nodes
     .map((n) => {
       if (n.type === "drop_table") return `DROP TABLE ${n.table.name}`
+      if (n.type === "drop_type") return `DROP TYPE ${n.names.join(", ")}`
       if (n.type === "alter_table") {
         const drops = n.actions
           .filter((a) => a.kind === "drop_column")
@@ -647,15 +677,6 @@ function defaultNodeFromDef(def: ColumnDef): ExpressionNode | undefined {
   return undefined
 }
 
-function canonicalJson(value: unknown): string {
-  if (value === undefined) return ""
-  return JSON.stringify(value, (_k, v) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-      : v,
-  )
-}
-
 // ── Column builder → AST ──
 
 function columnDefinitionFromBuilder(
@@ -884,6 +905,17 @@ function signExcludeBody(node: ExcludeConstraintNode): string {
 }
 
 // ── Input normalization ────────────────────────────────────────────────
+
+function splitSchema(input: SchemaLike): {
+  tables: SchemaDef
+  enums: Readonly<Record<string, readonly string[]>>
+  views: Readonly<Record<string, CreateViewNode>>
+} {
+  if (isSchema(input)) {
+    return { tables: input.tables as SchemaDef, enums: input.enums, views: input.views }
+  }
+  return { tables: input as SchemaDef, enums: {}, views: {} }
+}
 
 /**
  * Lower a {@link SchemaDef} to the internal `{ [table]: NormalizedTable }`

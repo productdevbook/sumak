@@ -5,6 +5,7 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { sumak } from "../../src/sumak.ts"
+import type { TablesConfig } from "../../src/sumak.ts"
 import type { CompiledQuery, SQLDialect } from "../../src/types.ts"
 
 /**
@@ -44,7 +45,7 @@ export type ParityExpectation =
 
 export type ParityMatrix = Partial<Record<SQLDialect, ParityExpectation>>
 
-type TablesShape = Parameters<typeof sumak>[0]["tables"]
+type TablesShape = TablesConfig
 
 const DIALECT_FACTORIES = {
   pg: pgDialect,

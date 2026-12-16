@@ -1,0 +1,183 @@
+import type {
+  AlterTypeAddValueNode,
+  CreateTypeEnumNode,
+  CreateViewNode,
+  DDLNode,
+  DropTypeNode,
+  DropViewNode,
+} from "../ast/ddl-nodes.ts"
+
+export class EnumMigrationError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "EnumMigrationError"
+  }
+}
+
+export function canonicalJson(value: unknown): string {
+  if (value === undefined) return ""
+  return JSON.stringify(value, (_k, v) =>
+    v !== null && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : v,
+  )
+}
+
+export type EnumsMap = Readonly<Record<string, readonly string[]>>
+export type ViewsMap = Readonly<Record<string, CreateViewNode>>
+
+export interface EnumDiff {
+  create: DDLNode[]
+  drop: DDLNode[]
+  removed: string[]
+}
+
+export function diffEnums(before: EnumsMap, after: EnumsMap): EnumDiff {
+  const create: DDLNode[] = []
+  const drop: DDLNode[] = []
+  const removed: string[] = []
+  for (const [name, values] of Object.entries(after)) {
+    const old = before[name]
+    if (!old) {
+      create.push({
+        type: "create_type_enum",
+        name,
+        values: [...values],
+      } satisfies CreateTypeEnumNode)
+      continue
+    }
+    create.push(...enumValueChanges(name, old, values))
+  }
+  for (const name of Object.keys(before)) {
+    if (after[name]) continue
+    removed.push(name)
+    drop.push({ type: "drop_type", names: [name], ifExists: true } satisfies DropTypeNode)
+  }
+  return { create, drop, removed }
+}
+
+function enumValueChanges(
+  name: string,
+  before: readonly string[],
+  after: readonly string[],
+): AlterTypeAddValueNode[] {
+  const afterSet = new Set(after)
+  const gone = before.filter((v) => !afterSet.has(v))
+  if (gone.length > 0) {
+    throw new EnumMigrationError(
+      `enum "${name}": cannot remove value(s) ${gone.map((v) => `'${v}'`).join(", ")} — ` +
+        "PostgreSQL cannot drop an enum value without rebuilding the type " +
+        "(create a new enum, migrate the columns with a USING cast, drop the old one)",
+    )
+  }
+  const beforeSet = new Set(before)
+  const surviving = after.filter((v) => beforeSet.has(v))
+  if (surviving.some((v, i) => v !== before[i])) {
+    throw new EnumMigrationError(
+      `enum "${name}": cannot reorder existing values — PostgreSQL fixes enum sort order at ` +
+        "creation; rebuild the type to change it",
+    )
+  }
+  const out: AlterTypeAddValueNode[] = []
+  after.forEach((value, i) => {
+    if (beforeSet.has(value)) return
+    const node: AlterTypeAddValueNode = { type: "alter_type_add_value", name, value }
+    const hasOldAfter = after.slice(i + 1).some((v) => beforeSet.has(v))
+    if (i > 0) {
+      if (hasOldAfter) node.position = { kind: "AFTER", existing: after[i - 1]! }
+    } else if (hasOldAfter) {
+      node.position = { kind: "BEFORE", existing: after.find((v) => beforeSet.has(v))! }
+    }
+    out.push(node)
+  })
+  return out
+}
+
+export function enumsInUse(dataTypes: Iterable<string>, names: readonly string[]): Set<string> {
+  const used = new Set<string>()
+  for (const raw of dataTypes) {
+    const base = raw.replace(/\[\]$/, "").replace(/^"|"$/g, "")
+    if (names.includes(base)) used.add(base)
+  }
+  return used
+}
+
+export interface ViewDiff {
+  dropFirst: DDLNode[]
+  create: DDLNode[]
+}
+
+export function diffViews(before: ViewsMap, after: ViewsMap, ignoreRemovals: boolean): ViewDiff {
+  const beforeDeps = viewDeps(before)
+  const afterDeps = viewDeps(after)
+
+  const rebuild = new Set<string>()
+  const removed = new Set<string>()
+  for (const name of Object.keys(before)) {
+    if (!after[name]) removed.add(name)
+    else if (canonicalJson(before[name]) !== canonicalJson(after[name])) rebuild.add(name)
+  }
+
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const [name, deps] of beforeDeps) {
+      if (!after[name] || rebuild.has(name)) continue
+      if ([...deps].some((d) => rebuild.has(d) || removed.has(d))) {
+        rebuild.add(name)
+        grew = true
+      }
+    }
+  }
+
+  const toDrop = [...removed, ...rebuild]
+  const dropFirst: DDLNode[] = topoOrder(toDrop, beforeDeps)
+    .reverse()
+    .filter((n) => !(removed.has(n) && ignoreRemovals))
+    .map((n) => dropViewNode(before[n]!))
+
+  const toCreate = Object.keys(after).filter((n) => !before[n] || rebuild.has(n))
+  const create: DDLNode[] = topoOrder(toCreate, afterDeps).map((n) => ({ ...after[n]! }))
+  return { dropFirst, create }
+}
+
+function dropViewNode(node: CreateViewNode): DropViewNode {
+  const out: DropViewNode = { type: "drop_view", name: node.name, ifExists: true }
+  if (node.materialized) out.materialized = true
+  return out
+}
+
+function viewDeps(views: ViewsMap): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>()
+  for (const [name, node] of Object.entries(views)) {
+    const refs = new Set<string>()
+    collectTableRefs(node.asSelect, refs)
+    out.set(name, new Set([...refs].filter((r) => r !== name && views[r] !== undefined)))
+  }
+  return out
+}
+
+function collectTableRefs(value: unknown, into: Set<string>): void {
+  if (value === null || typeof value !== "object") return
+  if (Array.isArray(value)) {
+    for (const v of value) collectTableRefs(v, into)
+    return
+  }
+  const obj = value as Record<string, unknown>
+  if (obj["type"] === "table_ref" && typeof obj["name"] === "string") into.add(obj["name"])
+  for (const v of Object.values(obj)) collectTableRefs(v, into)
+}
+
+function topoOrder(names: string[], deps: Map<string, Set<string>>): string[] {
+  const inSet = new Set(names)
+  const ordered: string[] = []
+  const visited = new Set<string>()
+  const visit = (n: string): void => {
+    if (visited.has(n)) return
+    visited.add(n)
+    for (const d of deps.get(n) ?? []) if (inSet.has(d)) visit(d)
+    ordered.push(n)
+  }
+  for (const n of names) visit(n)
+  return ordered
+}

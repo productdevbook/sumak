@@ -64,6 +64,7 @@ import { DDLPrinter } from "./printer/ddl.ts"
 import { TclPrinter } from "./printer/tcl.ts"
 import type { Printer } from "./printer/types.ts"
 import type { ColumnBuilder } from "./schema/column.ts"
+import type { Schema } from "./schema/define-schema.ts"
 import { normalizeTableEntry } from "./schema/table.ts"
 import type { NormalizedTable, TableConstraints, TableDefinition } from "./schema/table.ts"
 import type { SelectRow } from "./schema/types.ts"
@@ -79,7 +80,7 @@ type TableInput =
   | Record<string, ColumnBuilder<any, any, any>>
   | TableDefinition<string, Record<string, ColumnBuilder<any, any, any>>>
 
-type TablesConfig = Record<string, TableInput>
+export type TablesConfig = Record<string, TableInput>
 
 /**
  * Resolve a {@link TableInput} to the columns-map shape that the rest
@@ -128,6 +129,10 @@ export interface SumakConfig<T extends TablesConfig> {
   rules?: RewriteRule[]
 }
 
+export interface SumakSchemaConfig<T extends TablesConfig> extends Omit<SumakConfig<T>, "tables"> {
+  schema: Schema<T>
+}
+
 /**
  * Create a fully typed sumak instance.
  *
@@ -147,8 +152,13 @@ export interface SumakConfig<T extends TablesConfig> {
  * db.selectFrom("users").select("id", "name")...
  * ```
  */
-export function sumak<T extends TablesConfig>(config: SumakConfig<T>): Sumak<DBFromConfig<T>> {
-  const normalized = normalizeTablesInput(config.tables)
+export function sumak<T extends TablesConfig>(config: SumakConfig<T>): Sumak<DBFromConfig<T>>
+export function sumak<T extends TablesConfig>(config: SumakSchemaConfig<T>): Sumak<DBFromConfig<T>>
+export function sumak<T extends TablesConfig>(
+  config: SumakConfig<T> | SumakSchemaConfig<T>,
+): Sumak<DBFromConfig<T>> {
+  const tables = "schema" in config ? config.schema.tables : config.tables
+  const normalized = normalizeTablesInput(tables)
   return new Sumak<DBFromConfig<T>>(config.dialect, config.plugins ?? [], normalized, {
     normalize: config.normalize,
     optimizeQueries: config.optimizeQueries,
