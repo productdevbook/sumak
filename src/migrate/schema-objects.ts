@@ -107,7 +107,12 @@ export interface ViewDiff {
   create: DDLNode[]
 }
 
-export function diffViews(before: ViewsMap, after: ViewsMap, ignoreRemovals: boolean): ViewDiff {
+export function diffViews(
+  before: ViewsMap,
+  after: ViewsMap,
+  ignoreRemovals: boolean,
+  droppedFunctions: ReadonlySet<string> = new Set(),
+): ViewDiff {
   const beforeDeps = viewDeps(before)
   const afterDeps = viewDeps(after)
 
@@ -115,7 +120,12 @@ export function diffViews(before: ViewsMap, after: ViewsMap, ignoreRemovals: boo
   const removed = new Set<string>()
   for (const name of Object.keys(before)) {
     if (!after[name]) removed.add(name)
-    else if (canonicalJson(before[name]) !== canonicalJson(after[name])) rebuild.add(name)
+    else if (
+      canonicalJson(before[name]) !== canonicalJson(after[name]) ||
+      [...callNames(before[name]!.asSelect)].some((f) => droppedFunctions.has(f))
+    ) {
+      rebuild.add(name)
+    }
   }
 
   let grew = true
@@ -166,6 +176,18 @@ function collectTableRefs(value: unknown, into: Set<string>): void {
   const obj = value as Record<string, unknown>
   if (obj["type"] === "table_ref" && typeof obj["name"] === "string") into.add(obj["name"])
   for (const v of Object.values(obj)) collectTableRefs(v, into)
+}
+
+export function callNames(value: unknown, into: Set<string> = new Set()): Set<string> {
+  if (value === null || typeof value !== "object") return into
+  if (Array.isArray(value)) {
+    for (const v of value) callNames(v, into)
+    return into
+  }
+  const obj = value as Record<string, unknown>
+  if (obj["type"] === "function_call" && typeof obj["name"] === "string") into.add(obj["name"])
+  for (const v of Object.values(obj)) callNames(v, into)
+  return into
 }
 
 export function topoOrder(names: string[], deps: Map<string, Set<string>>): string[] {

@@ -1,5 +1,12 @@
-import type { CreateFunctionNode, CreateTriggerNode, CreateViewNode } from "../ast/ddl-nodes.ts"
+import type {
+  CreateFunctionNode,
+  CreatePolicyNode,
+  CreateTriggerNode,
+  CreateViewNode,
+} from "../ast/ddl-nodes.ts"
 import type { TypedFunction } from "../builder/ddl/function.ts"
+import { policyKey } from "../migrate/schema-policies.ts"
+import type { RlsMap, RlsMode } from "../migrate/schema-policies.ts"
 import { functionKey, triggerKey } from "../migrate/schema-routines.ts"
 import type { TablesConfig } from "../sumak.ts"
 import type { ColumnBuilder } from "./column.ts"
@@ -12,6 +19,8 @@ export interface SchemaInput<T extends TablesConfig = TablesConfig> {
   views?: Readonly<Record<string, CreateViewNode>>
   functions?: readonly (TypedFunction<any, any> | CreateFunctionNode)[]
   triggers?: readonly CreateTriggerNode[]
+  rls?: Readonly<Record<string, RlsMode>>
+  policies?: readonly CreatePolicyNode[]
 }
 
 export interface Schema<T extends TablesConfig = TablesConfig> {
@@ -21,6 +30,8 @@ export interface Schema<T extends TablesConfig = TablesConfig> {
   readonly views: Readonly<Record<string, CreateViewNode>>
   readonly functions: readonly CreateFunctionNode[]
   readonly triggers: readonly CreateTriggerNode[]
+  readonly rls: RlsMap
+  readonly policies: readonly CreatePolicyNode[]
 }
 
 export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Schema<T> {
@@ -94,6 +105,36 @@ export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Sch
     seenTriggers.add(key)
     triggers.push(Object.freeze({ ...node }))
   }
+  const rls: Record<string, RlsMode> = {}
+  for (const [table, mode] of Object.entries(input.rls ?? {})) {
+    if (!(table in input.tables)) {
+      throw new Error(`defineSchema: rls table "${table}" is not listed in tables`)
+    }
+    if (mode !== "enable" && mode !== "force") {
+      throw new Error(`defineSchema: rls mode for "${table}" must be "enable" or "force"`)
+    }
+    rls[table] = mode
+  }
+  const policies: CreatePolicyNode[] = []
+  const seenPolicies = new Set<string>()
+  for (const node of input.policies ?? []) {
+    if (node.type !== "create_policy" || !node.table || !node.name) {
+      throw new Error(
+        "defineSchema: policies must be createPolicy(name).on(table)...build() results",
+      )
+    }
+    if (!(node.table in rls)) {
+      throw new Error(
+        `defineSchema: policy "${node.name}" is on "${node.table}" but rls is not enabled for it — add rls: { ${node.table}: "enable" } or the policy has no effect`,
+      )
+    }
+    const key = policyKey(node)
+    if (seenPolicies.has(key)) {
+      throw new Error(`defineSchema: policy "${node.name}" on "${node.table}" is defined twice`)
+    }
+    seenPolicies.add(key)
+    policies.push(Object.freeze({ ...node }))
+  }
   return Object.freeze({
     __brand: "sumak.schema" as const,
     tables: input.tables,
@@ -101,6 +142,8 @@ export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Sch
     views: Object.freeze(views),
     functions: Object.freeze(functions),
     triggers: Object.freeze(triggers),
+    rls: Object.freeze(rls),
+    policies: Object.freeze(policies),
   })
 }
 

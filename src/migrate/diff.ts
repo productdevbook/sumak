@@ -38,7 +38,9 @@ import type {
   TableDefinition,
   UniqueDef,
 } from "../schema/table.ts"
-import { canonicalJson, diffEnums, diffViews, enumsInUse } from "./schema-objects.ts"
+import { callNames, canonicalJson, diffEnums, diffViews, enumsInUse } from "./schema-objects.ts"
+import { diffPolicies } from "./schema-policies.ts"
+import type { PoliciesList, RlsMap } from "./schema-policies.ts"
 import { diffRoutines } from "./schema-routines.ts"
 
 /**
@@ -207,10 +209,15 @@ export function diffSchemas(
     }
   }
   additive.push(...enumDiff.create)
-  const viewDiff = diffViews(before.views, after.views, opts.allowDestructive === "ignore")
-  const routineDiff = diffRoutines(before, after, {
-    ignoreRemovals: opts.allowDestructive === "ignore",
-    removedTables: new Set(opts.allowDestructive === "ignore" ? [] : removed),
+  const ignoreRemovals = opts.allowDestructive === "ignore"
+  const removedTables = new Set(ignoreRemovals ? [] : removed)
+  const routineDiff = diffRoutines(before, after, { ignoreRemovals, removedTables })
+  if (!ignoreRemovals) assertNoDanglingCalls(before, after)
+  const viewDiff = diffViews(before.views, after.views, ignoreRemovals, routineDiff.droppedNames)
+  const policyDiff = diffPolicies(before, after, {
+    ignoreRemovals,
+    removedTables,
+    droppedFunctions: routineDiff.droppedNames,
   })
 
   // ── DROP INDEXES on removed tables ────────────────────────────
@@ -295,8 +302,20 @@ export function diffSchemas(
   // throw unless the caller is explicit. The "ignore" mode just drops
   // them — handy for seed / dev flows where stale tables don't matter.
   destructive.push(...enumDiff.drop)
-  additive.push(...viewDiff.create, ...routineDiff.create)
-  const dropFirst = [...routineDiff.dropFirst, ...viewDiff.dropFirst]
+  additive.push(
+    ...routineDiff.createFunctions,
+    ...viewDiff.create,
+    ...routineDiff.createTriggers,
+    ...policyDiff.createRls,
+    ...policyDiff.createPolicies,
+  )
+  const dropFirst = [
+    ...policyDiff.dropPolicies,
+    ...policyDiff.dropRls,
+    ...routineDiff.dropTriggers,
+    ...viewDiff.dropFirst,
+    ...routineDiff.dropFunctions,
+  ]
   if (destructive.length > 0) {
     if (opts.allowDestructive === true) {
       // OK, merge.
@@ -920,6 +939,8 @@ function splitSchema(input: SchemaLike): {
   views: Readonly<Record<string, CreateViewNode>>
   functions: readonly CreateFunctionNode[]
   triggers: readonly CreateTriggerNode[]
+  rls: RlsMap
+  policies: PoliciesList
 } {
   if (isSchema(input)) {
     return {
@@ -928,9 +949,45 @@ function splitSchema(input: SchemaLike): {
       views: input.views,
       functions: input.functions,
       triggers: input.triggers,
+      rls: input.rls,
+      policies: input.policies,
     }
   }
-  return { tables: input as SchemaDef, enums: {}, views: {}, functions: [], triggers: [] }
+  return {
+    tables: input as SchemaDef,
+    enums: {},
+    views: {},
+    functions: [],
+    triggers: [],
+    rls: {},
+    policies: [],
+  }
+}
+
+function assertNoDanglingCalls(
+  before: ReturnType<typeof splitSchema>,
+  after: ReturnType<typeof splitSchema>,
+): void {
+  const keptNames = new Set(after.functions.map((f) => f.name))
+  const removed = new Set(before.functions.map((f) => f.name).filter((n) => !keptNames.has(n)))
+  if (removed.size === 0) return
+  const referrers: [string, unknown][] = [
+    ...after.functions.map((f): [string, unknown] => [`function "${f.name}"`, f.body]),
+    ...Object.entries(after.views).map(([n, v]): [string, unknown] => [`view "${n}"`, v.asSelect]),
+    ...after.policies.map((p): [string, unknown] => [
+      `policy "${p.name}" on "${p.table}"`,
+      [p.using, p.withCheck],
+    ]),
+  ]
+  for (const [label, node] of referrers) {
+    for (const name of callNames(node)) {
+      if (removed.has(name)) {
+        throw new Error(
+          `cannot remove function "${name}": ${label} in the target schema still calls it`,
+        )
+      }
+    }
+  }
 }
 
 /**
