@@ -391,12 +391,10 @@ function diffTable(
   const { dropped, addedConstraints } = diffConstraints(before.constraints, after.constraints)
   for (const c of dropped) {
     if (c.name === undefined) {
-      // An unnamed constraint's drop is "best effort" — most dialects
-      // need a name. We emit a placeholder so planners / tests can see
-      // the intent and either supply a name via DiffOptions (future) or
-      // reject it. Today we simply skip: dropping an unnamed-in-schema
-      // constraint is not supported and would require introspection.
-      continue
+      throw new Error(
+        `cannot drop unnamed constraint on table "${name}" (${signConstraint(c)}): ` +
+          `DROP CONSTRAINT needs a name — give the constraint a \`name\` in the "before" schema`,
+      )
     }
     destructiveActions.push({ kind: "drop_constraint", name: c.name })
   }
@@ -611,18 +609,39 @@ function alterActionsForColumn(
       set: after.isNotNull ? { type: "set_not_null" } : { type: "drop_not_null" },
     })
   }
-  // `defaultTo` is captured as `hasDefault + defaultValue`; we treat a
-  // change in either as a "set default" unless the new side dropped it.
   if (before.hasDefault && !after.hasDefault) {
     actions.push({ kind: "alter_column", column: name, set: { type: "drop_default" } })
-  } else if (after.hasDefault && !before.hasDefault) {
-    // The default's AST form lives on the column def when we render it.
-    // For diff we can't reconstruct the expression here without the
-    // builder's original input. Leave the default unchanged at diff
-    // time — users who need to add defaults in an ALTER should do so
-    // via a manual migration step. (A TODO for a follow-up.)
+  } else if (after.hasDefault) {
+    const next = defaultNodeFromDef(after)
+    if (next !== undefined && canonicalJson(next) !== canonicalJson(defaultNodeFromDef(before))) {
+      actions.push({
+        kind: "alter_column",
+        column: name,
+        set: { type: "set_default", value: next },
+      })
+    }
   }
   return actions
+}
+
+function defaultNodeFromDef(def: ColumnDef): ExpressionNode | undefined {
+  if (def.defaultExpression !== undefined) return def.defaultExpression
+  if (def.hasDefault && def.defaultValue !== undefined) {
+    const v = def.defaultValue
+    if (v === null || typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+      return { type: "literal", value: v }
+    }
+  }
+  return undefined
+}
+
+function canonicalJson(value: unknown): string {
+  if (value === undefined) return ""
+  return JSON.stringify(value, (_k, v) =>
+    v !== null && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : v,
+  )
 }
 
 // ── Column builder → AST ──
@@ -659,17 +678,8 @@ function columnDefinitionFromBuilder(
   // for value expressions elsewhere; `LiteralNode.value` is narrow
   // (string | number | boolean | null) so anything else falls
   // through to a parameterised expression default.
-  if (def.defaultExpression !== undefined) {
-    node.defaultTo = def.defaultExpression
-  } else if (def.hasDefault && def.defaultValue !== undefined) {
-    const v = def.defaultValue
-    if (v === null || typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
-      node.defaultTo = { type: "literal", value: v }
-    }
-    // Other value shapes (Date, objects) aren't currently supported
-    // as column defaults — callers with those needs should pass an
-    // expression via `.defaultTo(sql`...`)`.
-  }
+  const defaultNode = defaultNodeFromDef(def)
+  if (defaultNode !== undefined) node.defaultTo = defaultNode
   // Generated column: carry the expression node + stored flag through.
   if (def.generated) {
     node.generatedAs =
