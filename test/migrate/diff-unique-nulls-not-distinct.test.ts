@@ -11,7 +11,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
-import { integer, text } from "../../src/schema/column.ts"
+import { integer, text, varchar } from "../../src/schema/column.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import { sumak } from "../../src/sumak.ts"
 import type { SQLDialect } from "../../src/types.ts"
@@ -302,7 +302,7 @@ describe("UNIQUE NULLS NOT DISTINCT — DDL printer", () => {
       const after = {
         users: defineTable("users", {
           id: integer().primaryKey(),
-          email: text().notNull().unique(),
+          email: varchar(100).notNull().unique(),
         }),
       }
       const [sql] = compileWith(name, diffSchemas({}, after))

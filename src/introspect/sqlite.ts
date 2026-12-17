@@ -132,7 +132,10 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
       const fk = fkSingle.get(c.name)
       return {
         name: c.name,
-        dataType: mapSqliteType(c.type),
+        dataType:
+          pkCols.length === 1 && c.pk === 1 && c.type.trim().toLowerCase() === "integer"
+            ? "serial"
+            : mapSqliteType(c.type),
         nullable: c.notnull === 0,
         isPrimaryKey: pkCols.length === 1 && c.pk === 1,
         isUnique: uniqueSet.has(c.name),

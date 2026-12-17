@@ -204,6 +204,11 @@ function compose(
       const lc = l.columns.find((c) => c.name === cname)
       if (!lc) continue
       const sc = s?.columns.find((c) => c.name === cname)
+      if (sc && lc.type !== sc.type && lc.type === builder._def.dataType.toLowerCase()) {
+        out.warnings.push(
+          `${name}.${cname}: declared as ${lc.type}, which SQLite reads with a different affinity than the ${sc.type} the schema now creates; SQLite cannot alter a column type, recreate the table to change it`,
+        )
+      }
       columns[cname] = sc ? mergedColumn(builder, lc, sc) : builder
     }
     for (const lc of l.columns) {

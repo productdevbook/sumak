@@ -77,7 +77,7 @@ export function validateExtensionVersion(version: string): void {
  * an injection path (no semicolons, no quotes, no parens after).
  */
 const SAFE_DATA_TYPE_RE =
-  /^[A-Za-z][A-Za-z0-9_ ]*(?:\([0-9, ]*\))?(?:\s+[A-Za-z][A-Za-z0-9_ ]*)?(?:\[\])?$/
+  /^[A-Za-z][A-Za-z0-9_ ]*(?:\((?:[0-9, ]*|[Mm][Aa][Xx])\))?(?:\s+[A-Za-z][A-Za-z0-9_ ]*)?(?:\[\])?$/
 
 /**
  * Matches an `enum(...)` type where each value is a single-quoted

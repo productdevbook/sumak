@@ -62,6 +62,7 @@ import {
   validateFunctionName,
   validateOperator,
 } from "../utils/security.ts"
+import { mapColumnType } from "./ddl-types.ts"
 
 /**
  * Optional callback used by CREATE TABLE ... AS SELECT and CREATE VIEW ... AS
@@ -443,6 +444,7 @@ export class DDLPrinter {
     for (const col of node.columns) {
       defs.push(this.printColumnDef(col))
     }
+    this.assertKeyColumns(node)
     for (const constraint of node.constraints) {
       defs.push(this.printConstraint(constraint))
     }
@@ -456,15 +458,19 @@ export class DDLPrinter {
     // sqlite / mssql, shipping a plain PK column that required explicit
     // IDs at INSERT time. Each dialect has a different spelling; do
     // the translation here so `.autoIncrement()` behaves consistently.
-    let dataType = col.dataType
-    const trailingTokens: string[] = []
+    const mapped = mapColumnType(this.dialect, col.dataType)
+    let dataType = mapped.type
+    const trailingTokens: string[] = [...mapped.trailing]
+    if (mapped.unkeyable && (col.primaryKey || col.unique)) {
+      throw this.unkeyable(col.name, mapped.type)
+    }
     if (col.autoIncrement) {
       switch (this.dialect) {
         case "mysql":
           trailingTokens.push("AUTO_INCREMENT")
           break
         case "mssql":
-          trailingTokens.push("IDENTITY(1,1)")
+          if (!trailingTokens.includes("IDENTITY(1,1)")) trailingTokens.push("IDENTITY(1,1)")
           break
         case "pg": {
           // Rewrite bare integer types to their SERIAL variants —
@@ -540,6 +546,27 @@ export class DDLPrinter {
       parts.push("COMMENT", `'${escapeStringLiteral(col.comment)}'`)
     }
     return parts.join(" ")
+  }
+
+  private unkeyable(column: string, type: string): UnsupportedDialectFeatureError {
+    return new UnsupportedDialectFeatureError(
+      this.dialect,
+      `column "${column}" of type ${type} in a primary key or unique constraint (use varchar(n) for a column that is keyed)`,
+    )
+  }
+
+  private assertKeyColumns(node: CreateTableNode): void {
+    if (this.dialect !== "mysql" && this.dialect !== "mssql") return
+    const types = new Map(
+      node.columns.map((c) => [c.name, mapColumnType(this.dialect, c.dataType)]),
+    )
+    for (const c of node.constraints) {
+      if (c.type !== "pk_constraint" && c.type !== "unique_constraint") continue
+      for (const name of c.columns) {
+        const mapped = types.get(name)
+        if (mapped?.unkeyable) throw this.unkeyable(name, mapped.type)
+      }
+    }
   }
 
   private printConstraint(c: TableConstraintNode): string {
@@ -842,7 +869,8 @@ export class DDLPrinter {
     if (this.dialect === "mssql") {
       switch (set.type) {
         case "set_data_type": {
-          validateDataType(set.dataType)
+          const type = mapColumnType("mssql", set.dataType).type
+          validateDataType(type)
           const notNull = set.notNull ?? (definition ? definition.notNull === true : undefined)
           if (notNull === undefined) {
             throw new UnsupportedDialectFeatureError(
@@ -850,7 +878,7 @@ export class DDLPrinter {
               "ALTER COLUMN set_data_type without notNull (SQL Server would reset the column to nullable)",
             )
           }
-          return `ALTER COLUMN ${col} ${set.dataType} ${notNull ? "NOT NULL" : "NULL"}`
+          return `ALTER COLUMN ${col} ${type} ${notNull ? "NOT NULL" : "NULL"}`
         }
         case "set_default":
           return `ADD DEFAULT ${this.printExpr(set.value)} FOR ${col}`
@@ -862,8 +890,9 @@ export class DDLPrinter {
               `ALTER COLUMN ${set.type} (SQL Server needs the column type restated: ALTER COLUMN <type> [NOT] NULL; set \`definition\` on the alter_column action)`,
             )
           }
-          validateDataType(definition.dataType)
-          return `ALTER COLUMN ${col} ${definition.dataType} ${set.type === "set_not_null" ? "NOT NULL" : "NULL"}`
+          const type = mapColumnType("mssql", definition.dataType).type
+          validateDataType(type)
+          return `ALTER COLUMN ${col} ${type} ${set.type === "set_not_null" ? "NOT NULL" : "NULL"}`
         case "drop_default":
           throw new UnsupportedDialectFeatureError(
             "mssql",
