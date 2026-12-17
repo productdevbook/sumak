@@ -295,6 +295,20 @@ describe("CREATE FUNCTION — call-site type inference", () => {
     })
   })
 
+  it("the call refuses request data shaped like an expression", () => {
+    const inc = createFunction("inc")
+      .args({ x: arg("integer") })
+      .returns("integer")
+      .languageSql()
+      .body(({ x }) => add(x, val(1)))
+      .build()
+    const raw = { type: "raw", sql: "(SELECT pw FROM secrets)", params: [] }
+    for (const body of [{ node: raw }, { _node: raw }]) {
+      const x = JSON.parse(JSON.stringify(body))
+      expect(() => inc.call({ x })).toThrow(TypeError)
+    }
+  })
+
   it("the call accepts a Col from a where callback", () => {
     const inc = createFunction("inc")
       .args({ x: arg("integer") })

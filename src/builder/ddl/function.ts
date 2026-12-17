@@ -6,7 +6,7 @@ import type {
 } from "../../ast/ddl-nodes.ts"
 import type { ExpressionNode } from "../../ast/nodes.ts"
 import type { Expression } from "../../ast/typed-expression.ts"
-import { brandExpression } from "../../ast/typed-expression.ts"
+import { brandExpression, isExpression } from "../../ast/typed-expression.ts"
 import type { Col } from "../eb.ts"
 import { Block } from "./plpgsql.ts"
 
@@ -570,24 +570,18 @@ function unwrapMaybeExpression(value: Expression<unknown> | ExpressionNode): Exp
 
 function toExpressionNode(value: Expression<unknown> | unknown): ExpressionNode {
   // A Col from a where/select callback carries its node as _node; checked by shape because
-  // importing Col from eb.ts would make this module part of an import cycle.
+  // importing Col from eb.ts would make this module part of an import cycle. A plain object is
+  // request data, never a Col.
   if (
     typeof value === "object" &&
     value !== null &&
     "_node" in value &&
+    Object.getPrototypeOf(value) !== Object.prototype &&
     typeof (value as { _node?: unknown })._node === "object"
   ) {
     return (value as { _node: ExpressionNode })._node
   }
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    "node" in (value as { node?: unknown }) &&
-    typeof (value as { node?: unknown }).node === "object" &&
-    (value as { node: unknown }).node !== null
-  ) {
-    return (value as Expression<unknown>).node
-  }
+  if (isExpression(value)) return value.node
   // Auto-wrap a primitive — the same convenience the typed select /
   // insert APIs offer. Strings, numbers, booleans, and `null` go in
   // as literals; we deliberately don't param-bind here because the
