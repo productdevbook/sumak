@@ -2341,6 +2341,78 @@ tag is chosen so the body cannot close it); set the language first. For new code
 `.asSelect()`, `.body()` or `.plpgsql()`. A dependency that exists only inside raw text
 is not ordered by the diff.
 
+### What `allowDestructive` gates
+
+Only data loss: `DROP TABLE`, `DROP COLUMN` and `DROP TYPE` throw
+`DestructiveMigrationError` unless `allowDestructive` is set, and are the steps
+`plan.hasDestructiveSteps` counts. Removing a view, function, trigger, policy or
+RLS entry is not gated. `allowDestructive: "ignore"` keeps all removed objects;
+changed ones are still rebuilt.
+
+Limits: function calls are matched by name, so overloads and schema-qualified
+calls are not told apart; a function body that reads a view created in the same
+plan is created too early.
+
+### Other dialects
+
+Enums, functions, triggers, RLS and policies are PostgreSQL only. On MySQL, MSSQL
+and SQLite a schema that uses them throws `UnsupportedDialectFeatureError` when
+the plan compiles. Tables and views work everywhere.
+
+---
+
+## Introspection
+
+Read a live database's schema and generate matching sumak TypeScript code.
+
+```ts
+import { writeFileSync } from "node:fs"
+
+import { sumak, pgDialect, introspect, generateSchemaCode } from "sumak"
+
+const db = sumak({ dialect: pgDialect(), driver, tables: {} })
+const schema = await introspect(db.driver(), "pg") // IntrospectedSchema
+
+// Emit a file you can commit next to your app:
+writeFileSync("schema.ts", generateSchemaCode(schema))
+```
+
+Per-dialect entry points: `introspectPg`, `introspectMysql`,
+`introspectSqlite`, `introspectMssql`. They all normalise to the same
+`IntrospectedSchema` shape, so the generator and migration diff don't
+care which engine produced it.
+
+### What's recovered
+
+- Table + column names.
+- Data types (mapped back to sumak column factories).
+- `notNull` / `nullable`, single- and multi-column `primaryKey`,
+  `unique`, foreign keys (including composite) with `ON DELETE` /
+  `ON UPDATE` actions.
+- CHECK constraint bodies — parsed from `pg_get_constraintdef` on
+  PG, `information_schema.check_constraints` on MySQL ≥ 8.0.16,
+  `sys.check_constraints` on MSSQL, and `sqlite_master.sql` on
+  SQLite.
+- Named indexes — non-PK / non-UNIQUE indexes round-trip with their
+  column order, `UNIQUE` flag, `USING` method (PG / MySQL), and
+  partial `WHERE` predicate preserved.
+- SERIAL / AUTOINCREMENT / IDENTITY detection (via each dialect's
+  tell: `nextval(…)` default on PG, `auto_increment` on MySQL,
+  `is_identity` on MSSQL, pragma info on SQLite).
+
+### What `generateSchemaCode` emits
+
+- `DEFAULT` literals (number, string, boolean, `NULL`) become
+  `.defaultTo(<literal>)`. PG `'x'::text` casts are accepted.
+- The `now()` / `CURRENT_TIMESTAMP` / `CURRENT_DATE` / `CURRENT_TIME` family and
+  `gen_random_uuid()` (PG), `getdate()` / `newid()` and friends (MSSQL) become
+  ``.defaultTo(sql`…`)``. The output then starts with `import { sql } from "sumak"`
+  next to the schema import.
+- `serial` / `bigserial` defaults are implied by the column factory.
+- A composite primary key or any CHECK constraint makes the table print as
+  `defineTable(name, columns, { constraints })`, with `primaryKey` and `checks`.
+  Check bodies are the raw SQL the catalog reports.
+
 ### Enums, views, functions, triggers, RLS and policies (PostgreSQL)
 
 `introspectPg` also returns `enums`, `views`, `functions`, `triggers`, `rls` and
