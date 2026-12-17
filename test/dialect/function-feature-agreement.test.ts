@@ -7,8 +7,8 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { FUNCTION_FEATURES } from "../../src/printer/function-tables.ts"
-import { sumak } from "../../src/sumak.ts"
 import { FN_CASES, FN_TABLES, compileCase } from "../helpers/function-catalog.ts"
+import { sumak } from "../legacy.ts"
 
 const dialects = {
   pg: pgDialect(),
