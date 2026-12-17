@@ -1,6 +1,6 @@
 import type { CreateFunctionNode, CreatePolicyNode, CreateTriggerNode } from "../ast/ddl-nodes.ts"
 import type { ExpressionNode, RawNode } from "../ast/nodes.ts"
-import type { Expression as LegacyExpression } from "../ast/typed-expression.ts"
+import type { Expression as BrandedExpression } from "../ast/typed-expression.ts"
 import { CreatePolicyBuilder } from "../builder/ddl/policy.ts"
 import { CreateTriggerBuilder } from "../builder/ddl/trigger.ts"
 import type { ExpressionLike, RowSource } from "../query/expression.ts"
@@ -29,7 +29,7 @@ export class RawView<R> {
 
 type TriggerEvent = "INSERT" | "UPDATE" | "DELETE" | "TRUNCATE"
 
-type Predicate = ExpressionNode | LegacyExpression<boolean> | ExpressionLike<unknown>
+type Predicate = ExpressionNode | BrandedExpression<boolean> | ExpressionLike<unknown>
 
 type FunctionTarget<Keys extends string> =
   | Keys
@@ -96,7 +96,7 @@ export class TypedTrigger<DB, FnKeys extends string, T extends string = never> {
 
   executeFunction(
     fn: FunctionTarget<FnKeys>,
-    ...args: (ExpressionNode | LegacyExpression<unknown> | string | number | boolean | null)[]
+    ...args: (ExpressionNode | BrandedExpression<unknown> | string | number | boolean | null)[]
   ): TypedTrigger<DB, FnKeys, T> {
     let target: { name: string; schema?: string }
     if (typeof fn === "string") {

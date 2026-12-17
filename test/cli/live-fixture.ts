@@ -6,7 +6,6 @@ import { triggerScope } from "../../src/builder/ddl/plpgsql.ts"
 import { createPolicy } from "../../src/builder/ddl/policy.ts"
 import { createTrigger } from "../../src/builder/ddl/trigger.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { val } from "../../src/query/expression.ts"
 import { sqlFn } from "../../src/query/functions.ts"
 import { sql } from "../../src/query/sql.ts"
 import { integer, serial, text, timestamp } from "../../src/schema/column.ts"
@@ -89,14 +88,14 @@ export function buildSchema(v: Variant = {}) {
     .returns("text")
     .languageSql()
     .stable()
-    .body(() => sqlFn("current_setting", val(v.settingKey ?? "app.user")))
+    .body(() => sqlFn("current_setting", sql.lit(v.settingKey ?? "app.user")))
     .build()
 
   const audit = createFunction("lcl_audit_user")
     .returns("trigger")
     .plpgsql((b) => {
       if (v.rejectBlank) {
-        b.if(typedEq(scope.new.name, val("")), (t) =>
+        b.if(typedEq(scope.new.name, sql.lit("")), (t) =>
           t.raise("exception", "name must not be blank"),
         )
       }

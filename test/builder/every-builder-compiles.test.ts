@@ -30,7 +30,7 @@ interface Builder {
 
 function builders(): Builder[] {
   const found: Builder[] = []
-  for (const file of sourceFiles("src/builder")) {
+  for (const file of sourceFiles("src/query")) {
     const source = readFileSync(file, "utf8")
     const classes = [...source.matchAll(/export class (\w+)/g)]
     for (const [index, match] of classes.entries()) {
@@ -42,23 +42,27 @@ function builders(): Builder[] {
         file,
         name: match[1] as string,
         compiles: /\n {2}toCompiled/.test(body),
-        runs: /\n {2}async (many|one|first|run|exec)\(/.test(body),
+        runs: /\n {2}(async )?(many|one|first|run|exec)\(/.test(body),
       })
     }
   }
   return found
 }
 
+// A raw statement has no placeholder to fill and a soft delete is a fixed UPDATE: neither has a
+// query worth compiling ahead of time.
+const NO_PLACEHOLDERS: ReadonlySet<string> = new Set(["RawStatement", "SoftDeleteBuilder"])
+
 describe("every builder that emits SQL can be compiled", () => {
   it("finds the builders to check", () => {
     const all = builders()
-    expect(all.length).toBeGreaterThanOrEqual(10)
-    expect(all.map((b) => b.name)).toContain("TypedSelectBuilder")
+    expect(all.length).toBeGreaterThanOrEqual(8)
+    expect(all.map((b) => b.name)).toContain("SelectBuilder")
   })
 
   it("leaves none of them on the recompile-per-call path", () => {
     const missing = builders()
-      .filter((b) => !b.compiles)
+      .filter((b) => !b.compiles && !NO_PLACEHOLDERS.has(b.name))
       .map((b) => `${b.name} (${b.file})`)
 
     expect(missing).toEqual([])

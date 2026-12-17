@@ -63,9 +63,9 @@ src/
     named-enum.ts           # namedEnum(name, values)
     column.ts               # column factories; nullable unless .notNull() / .primaryKey(); serial() is not a primary key
     table.ts typed-ddl.ts schema-types.ts type-utils.ts types.ts index.ts
-  ast/                      # AST nodes (frozen), DDL and TCL nodes, visitor, transformer (internal)
-  builder/                  # Older builders kept for the AST layer, DDL builders (builder/ddl/), compiled queries, runners
-  printer/                  # BasePrinter + per-dialect printers, DDL printer, TCL printer, formatter
+  ast/                      # AST nodes (frozen), DDL and TCL nodes, walker (internal)
+  builder/                  # DDL builders (builder/ddl/), compiled queries, runners, explain, graph table
+  printer/                  # BasePrinter + per-dialect printers, DDL printer, TCL printer
   plugin/                   # Plugin factories (softDelete, audit, multiTenant, caslAuthz, ...), PluginManager, hooks, row-scope.ts, validate-targets.ts
   casl/                     # ucast-to-ast, caslToSumakWhere
   driver/                   # Driver interface, execute, transaction
@@ -74,11 +74,10 @@ src/
   introspect/               # catalog readers per dialect, generateSchemaCode
   cli/                      # sumak migrate / generate / introspect; defineConfig (sumak/cli)
   normalize/ optimize/      # NbE normalization and rewrite rules
-  ns/                       # internal namespaces (ast, win, str, num, arr, op); only tx is public
-  legacy/                   # the old core, reachable only from test/legacy.ts; kept out of every public entry
+  ns/tx.ts                  # tx: TCL node factories (public)
   utils/
 test/
-  legacy.ts                 # old API for tests not yet migrated; MIGRATION-NOTES.md lists the forms
+  helpers/nodes.ts          # hand-built select/insert/update/delete nodes for printer and plugin tests
   docs/readme-exports.test.ts   # every README import and called name must be exported or declared
   (mirrors src/: query, builder, printer, dialect, plugin, schema, migrate, introspect, cli, drivers, ...)
   integration/              # PGlite round trips; mysql.test.ts is env-gated (MYSQL_URL)
@@ -88,7 +87,7 @@ test/
 
 ## Public API
 
-The public API is the new core in `src/query`. Internals (AST factories, visitor, document algebra, printer classes, DDL builder classes, normalize and optimize internals, plugin classes, the old core) are not exported. The breaking changes from 0.2.x are in [MIGRATION.md](./MIGRATION.md).
+The public API is the new core in `src/query`. Internals (AST factories, printer classes, DDL builder classes, normalize and optimize internals, plugin classes) are not exported. The breaking changes from 0.2.x are in [MIGRATION.md](./MIGRATION.md).
 
 - `sumak({ dialect, schema, driver?, plugins?, hooks?, onQuery?, normalize?, optimizeQueries?, rules? })` returns `Sumak<S, D>`. `tables` is gone: the schema is `defineSchema({ tables, enums? })` with the chained `.views()`, `.functions()`, `.triggers()`, `.rls()` and `.policies()`.
 - The dialect is in the type. `Dialect<D>` and `Supports<D, F>` gate statements (RETURNING, ON CONFLICT, MERGE, UPDATE ... FROM, ...) at compile time; functions a database lacks are not exported from its entry. Anything else that is unsupported throws `UnsupportedDialectFeatureError` at compile.

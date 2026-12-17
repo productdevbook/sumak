@@ -15,7 +15,7 @@ export type DateIntervalUnit = "year" | "month" | "week" | "day" | "hour" | "min
 
 /**
  * The expression nodes of the SQL functions: one place that knows how each is spelled and which
- * arguments it refuses, shared by the typed builders in `query/` and the older ones in `builder/`.
+ * arguments it refuses, used by the typed builders in `query/`.
  */
 
 export function assertMinArity(name: string, args: readonly unknown[], min: number): void {
