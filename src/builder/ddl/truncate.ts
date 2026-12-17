@@ -27,15 +27,15 @@ export type TruncateTableArg = string | { name: string; schema?: string }
  *
  * ```ts
  * // Single table, default behaviour:
- * db.compileDDL(truncate("users").build())
+ * compileDDL(db, truncate("users").build())
  *   // PG: TRUNCATE TABLE "users"
  *
  * // Multiple tables in one statement (PG only):
- * db.compileDDL(truncate(["users", "orders"]).cascade().build())
+ * compileDDL(db, truncate(["users", "orders"]).cascade().build())
  *   // PG: TRUNCATE TABLE "users", "orders" CASCADE
  *
  * // Skip inheritance children, restart sequences (PG only):
- * db.compileDDL(truncate("events").only().restartIdentity().build())
+ * compileDDL(db, truncate("events").only().restartIdentity().build())
  *   // PG: TRUNCATE TABLE ONLY "events" RESTART IDENTITY
  * ```
  */

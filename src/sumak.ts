@@ -1,9 +1,7 @@
-import type { DDLNode } from "./ast/ddl-nodes.ts"
 import type { ASTNode, ExpressionNode } from "./ast/nodes.ts"
 import type { TclNode } from "./ast/tcl-nodes.ts"
 import type { CompiledQueryFn } from "./builder/compiled.ts"
 import { compileQuery } from "./builder/compiled.ts"
-import { SchemaBuilder } from "./builder/ddl/schema-builder.ts"
 import { runnersFor } from "./builder/runners.ts"
 import type { Dialect } from "./dialect/types.ts"
 import { MissingDriverError, runExecute, runQuery } from "./driver/execute.ts"
@@ -11,7 +9,7 @@ import type { SumakExecutor } from "./driver/execute.ts"
 import { runInTransaction } from "./driver/transaction.ts"
 import type { TransactionOptions } from "./driver/transaction.ts"
 import type { Driver, ExecuteResult, OnQueryListener, Row } from "./driver/types.ts"
-import { createIndexFromDef, createTableFromSchema } from "./migrate/diff.ts"
+import { SumakError } from "./errors.ts"
 import { normalizeQuery } from "./normalize/query.ts"
 import type { NormalizeOptions } from "./normalize/types.ts"
 import { optimize } from "./optimize/optimizer.ts"
@@ -24,7 +22,6 @@ import { SoftDeletePlugin } from "./plugin/soft-delete.ts"
 import type { ResultContext, SumakPlugin } from "./plugin/types.ts"
 import { adoptPlugins } from "./plugin/validate-targets.ts"
 import { WithSchemaPlugin } from "./plugin/with-schema.ts"
-import { DDLPrinter } from "./printer/ddl.ts"
 import { TclPrinter } from "./printer/tcl.ts"
 import type { QueryContext } from "./query/context.ts"
 import type { DeleteBuilder } from "./query/delete.ts"
@@ -290,35 +287,8 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   }
 
   /** Compile an AST node through plugins, hooks, normalize, optimize and the printer. */
-  compile(node: ASTNode | DDLNode | TclNode): CompiledQuery {
+  compile(node: ASTNode | TclNode): CompiledQuery {
     return compileWith(this.#core, node)
-  }
-
-  /** Compile a DDL node to SQL. */
-  compileDDL(node: DDLNode): CompiledQuery {
-    return new DDLPrinter(this.#core.dialect.name, (sel) => this.compile(sel)).print(node)
-  }
-
-  /** Builders for CREATE / ALTER / DROP statements. */
-  get schema(): SchemaBuilder {
-    return new SchemaBuilder(this.#core.dialect.name)
-  }
-
-  /** CREATE TABLE and CREATE INDEX statements for every table of the schema. */
-  generateDDL(options?: { ifNotExists?: boolean }): CompiledQuery[] {
-    const results: CompiledQuery[] = []
-    const printer = new DDLPrinter(this.#core.dialect.name, (sel) => this.compile(sel))
-    for (const [tableName, table] of Object.entries(this.#core.schema.normalized)) {
-      const node = createTableFromSchema(tableName, table)
-      results.push(printer.print(options?.ifNotExists ? { ...node, ifNotExists: true } : node))
-      for (const idx of table.indexes ?? []) {
-        const indexNode = createIndexFromDef(tableName, idx)
-        results.push(
-          printer.print(options?.ifNotExists ? { ...indexNode, ifNotExists: true } : indexNode),
-        )
-      }
-    }
-    return results
   }
 
   driver(): Driver {
@@ -391,14 +361,14 @@ function resolveSoftDelete(core: Core, table: string) {
   return { column: cfg.column, flag: cfg.flag }
 }
 
-function compileWith(core: Core, node: ASTNode | DDLNode | TclNode): CompiledQuery {
+function compileWith(core: Core, node: ASTNode | TclNode): CompiledQuery {
+  if (DDL_NODE_TYPES.has(node.type)) {
+    throw new SumakError(
+      `db.compile() takes query and transaction nodes; compile a "${node.type}" node with compileDDL(db, node) from "sumak/ddl".`,
+    )
+  }
   if (typeof node.type === "string" && node.type.startsWith("tcl_")) {
     return new TclPrinter(core.dialect.name).print(node as TclNode)
-  }
-  // DDL is not subject to plugins, but the SELECT inside CREATE VIEW / CREATE TABLE AS must be:
-  // otherwise a view over a multi-tenant table captures every tenant's rows.
-  if (DDL_NODE_TYPES.has(node.type)) {
-    return new DDLPrinter(core.dialect.name, (sel) => compileWith(core, sel)).print(node as DDLNode)
   }
 
   let ast = core.manager.transformNode(node as ASTNode)

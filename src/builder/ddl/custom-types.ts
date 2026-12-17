@@ -33,12 +33,12 @@ function unwrapExpression<T>(expr: ExpressionNode | Expression<T>): ExpressionNo
  * enum's declared sequence, not lexicographic text.
  *
  * ```ts
- * db.schema.createTypeEnum("order_status").values("pending", "paid", "shipped").build()
+ * ddl(db).createTypeEnum("order_status").values("pending", "paid", "shipped").build()
  * // CREATE TYPE "order_status" AS ENUM ('pending', 'paid', 'shipped')
  *
  * // The values can also be passed as an array — useful when sourcing
  * // them from a const tuple typed in TS.
- * db.schema.createTypeEnum("mood").values(["happy", "sad", "ok"]).build()
+ * ddl(db).createTypeEnum("mood").values(["happy", "sad", "ok"]).build()
  * ```
  *
  * PostgreSQL-only. MySQL only has the inline column shape; SQLite has
@@ -106,10 +106,10 @@ export function createTypeEnum(name: string): CreateTypeEnumBuilder {
  * about it — last call wins).
  *
  * ```ts
- * db.schema.dropType("order_status").ifExists().build()
+ * ddl(db).dropType("order_status").ifExists().build()
  * // DROP TYPE IF EXISTS "order_status"
  *
- * db.schema.dropType(["mood", "status"]).cascade().build()
+ * ddl(db).dropType(["mood", "status"]).cascade().build()
  * // DROP TYPE "mood", "status" CASCADE
  * ```
  *
@@ -282,7 +282,7 @@ export function createDomain(name: string, dataType?: string): CreateDomainBuild
  * "last call wins" way.
  *
  * ```ts
- * db.schema.dropDomain("positive_int").ifExists().build()
+ * ddl(db).dropDomain("positive_int").ifExists().build()
  * // DROP DOMAIN IF EXISTS "positive_int"
  * ```
  *
@@ -342,7 +342,7 @@ export function dropDomain(name: string | string[]): DropDomainBuilder {
  * almost always the right default for new states added over time).
  *
  * ```ts
- * db.schema.alterTypeAddValue("order_status").value("refunded").build()
+ * ddl(db).alterTypeAddValue("order_status").value("refunded").build()
  * // ALTER TYPE "order_status" ADD VALUE 'refunded'
  *
  * db.schema
@@ -453,12 +453,12 @@ export function alterTypeAddValue(name: string): AlterTypeAddValueBuilder {
  * single tuple update on `pg_type`) and fully transactional.
  *
  * ```ts
- * db.schema.alterTypeRename("order_status", "order_state").build()
+ * ddl(db).alterTypeRename("order_status", "order_state").build()
  * // ALTER TYPE "order_status" RENAME TO "order_state"
  *
  * // Or the chained form — `.to()` overrides the constructor-supplied
  * // target so a caller can stage the rename target separately.
- * db.schema.alterTypeRename("order_status").to("order_state").build()
+ * ddl(db).alterTypeRename("order_status").to("order_state").build()
  * ```
  *
  * Both names go through `validateFunctionName` at print time — any
@@ -532,7 +532,7 @@ export function alterTypeRename(name: string, newName?: string): AlterTypeRename
  * operation with no table rewrite.
  *
  * ```ts
- * db.schema.alterTypeRenameValue("order_status").from("paid").to("captured").build()
+ * ddl(db).alterTypeRenameValue("order_status").from("paid").to("captured").build()
  * // ALTER TYPE "order_status" RENAME VALUE 'paid' TO 'captured'
  * ```
  *

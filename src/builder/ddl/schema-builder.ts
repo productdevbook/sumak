@@ -37,9 +37,9 @@ import type { TruncateTableArg } from "./truncate.ts"
  * Schema builder — entry point for DDL operations.
  *
  * ```ts
- * db.schema.createTable("users").addColumn("id", "serial", c => c.primaryKey()).build()
- * db.schema.alterTable("users").addColumn("age", "integer").build()
- * db.schema.dropTable("users").ifExists().build()
+ * ddl(db).createTable("users").addColumn("id", "serial", c => c.primaryKey()).build()
+ * ddl(db).alterTable("users").addColumn("age", "integer").build()
+ * ddl(db).dropTable("users").ifExists().build()
  * ```
  */
 export class SchemaBuilder {
@@ -86,7 +86,7 @@ export class SchemaBuilder {
    *
    * ```ts
    * // Rebuild in the background — readers see old data until done.
-   * db.compileDDL(db.schema.refreshMaterializedView("daily_stats").concurrently().build())
+   * compileDDL(db, ddl(db).refreshMaterializedView("daily_stats").concurrently().build())
    * ```
    */
   refreshMaterializedView(name: string, schema?: string): RefreshMaterializedViewBuilder {
@@ -110,10 +110,10 @@ export class SchemaBuilder {
    * to truncate several tables atomically (PG only).
    *
    * ```ts
-   * db.compileDDL(db.schema.truncate("users").build())
+   * compileDDL(db, ddl(db).truncate("users").build())
    *   // PG / MySQL / MSSQL: TRUNCATE TABLE "users"
    *
-   * db.compileDDL(db.schema.truncate(["users", "orders"]).cascade().build())
+   * compileDDL(db, ddl(db).truncate(["users", "orders"]).cascade().build())
    *   // PG only: TRUNCATE TABLE "users", "orders" CASCADE
    * ```
    */
@@ -135,8 +135,8 @@ export class SchemaBuilder {
    * the DDL printer refuses on those dialects.
    *
    * ```ts
-   * db.compileDDL(
-   *   db.schema.createSequence("order_no").start(1000).increment(1).build()
+   * compileDDL(db,
+   *   ddl(db).createSequence("order_no").start(1000).increment(1).build()
    * )
    * // PG/MSSQL: CREATE SEQUENCE "order_no" INCREMENT BY 1 START WITH 1000
    * ```
@@ -163,12 +163,12 @@ export class SchemaBuilder {
    *
    * ```ts
    * // Reset a counter back to 1 without dropping & recreating.
-   * db.compileDDL(db.schema.alterSequence("order_no").restartWith(1).build())
+   * compileDDL(db, ddl(db).alterSequence("order_no").restartWith(1).build())
    * // PG/MSSQL: ALTER SEQUENCE "order_no" RESTART WITH 1
    *
    * // Retune the cache and the step.
-   * db.compileDDL(
-   *   db.schema.alterSequence("order_no").cache(100).increment(2).build()
+   * compileDDL(db,
+   *   ddl(db).alterSequence("order_no").cache(100).increment(2).build()
    * )
    * // PG/MSSQL: ALTER SEQUENCE "order_no" INCREMENT BY 2 CACHE 100
    * ```
@@ -189,7 +189,7 @@ export class SchemaBuilder {
    * (the bare `VACUUM` form).
    *
    * ```ts
-   * db.compileDDL(db.schema.vacuum().table("users").analyze().build())
+   * compileDDL(db, ddl(db).vacuum().table("users").analyze().build())
    * // PG: VACUUM (ANALYZE) "users"
    * ```
    *
@@ -207,7 +207,7 @@ export class SchemaBuilder {
    * the planner's row statistics. PG only.
    *
    * ```ts
-   * db.compileDDL(db.schema.analyze().table("users").build())
+   * compileDDL(db, ddl(db).analyze().table("users").build())
    * // PG: ANALYZE "users"
    * ```
    */
@@ -220,7 +220,7 @@ export class SchemaBuilder {
    * [CONCURRENTLY] <name>` — rebuild the named indexes. PG only.
    *
    * ```ts
-   * db.compileDDL(db.schema.reindex("TABLE", "users").concurrently().build())
+   * compileDDL(db, ddl(db).reindex("TABLE", "users").concurrently().build())
    * // PG: REINDEX TABLE CONCURRENTLY "users"
    * ```
    *
@@ -239,14 +239,14 @@ export class SchemaBuilder {
    * CHECK (…)]`. PG only — the DDL printer refuses on every non-PG
    * dialect via the `ROW_LEVEL_SECURITY` feature gate.
    *
-   * Pair with `db.schema.alterTable(...).enableRowLevelSecurity()` to
+   * Pair with `ddl(db).alterTable(...).enableRowLevelSecurity()` to
    * turn the per-row machinery on before any policy can take effect.
    *
    * ```ts
-   * db.compileDDL(
-   *   db.schema.alterTable("orders").enableRowLevelSecurity().build(),
+   * compileDDL(db,
+   *   ddl(db).alterTable("orders").enableRowLevelSecurity().build(),
    * )
-   * db.compileDDL(
+   * compileDDL(db,
    *   db.schema
    *     .createPolicy("tenant_isolation")
    *     .on("orders")
@@ -287,7 +287,7 @@ export class SchemaBuilder {
    * you have to DROP + CREATE the policy.
    *
    * ```ts
-   * db.compileDDL(
+   * compileDDL(db,
    *   db.schema
    *     .alterPolicy("tenant_isolation")
    *     .on("orders")
@@ -308,7 +308,7 @@ export class SchemaBuilder {
    *   [SCHEMA schema] [VERSION 'v'] [CASCADE]`.
    *
    * ```ts
-   * db.schema.createExtension("btree_gist").ifNotExists().build()
+   * ddl(db).createExtension("btree_gist").ifNotExists().build()
    * // CREATE EXTENSION IF NOT EXISTS "btree_gist"
    * ```
    *
@@ -325,7 +325,7 @@ export class SchemaBuilder {
    * comma-separated list, so the builder preserves that.
    *
    * ```ts
-   * db.schema.dropExtension(["uuid-ossp", "pgcrypto"]).ifExists().build()
+   * ddl(db).dropExtension(["uuid-ossp", "pgcrypto"]).ifExists().build()
    * // DROP EXTENSION IF EXISTS "uuid-ossp", "pgcrypto"
    * ```
    *
@@ -374,8 +374,8 @@ export class SchemaBuilder {
    * sort order too).
    *
    * ```ts
-   * db.compileDDL(
-   *   db.schema.alterTypeAddValue("order_status").value("refunded").build(),
+   * compileDDL(db,
+   *   ddl(db).alterTypeAddValue("order_status").value("refunded").build(),
    * )
    * // ALTER TYPE "order_status" ADD VALUE 'refunded'
    * ```
@@ -399,11 +399,11 @@ export class SchemaBuilder {
    * update and is fully transactional, unlike `ADD VALUE`.
    *
    * ```ts
-   * db.compileDDL(db.schema.alterTypeRename("order_status", "order_state").build())
+   * compileDDL(db, ddl(db).alterTypeRename("order_status", "order_state").build())
    * // ALTER TYPE "order_status" RENAME TO "order_state"
    *
    * // Or stage the target name separately:
-   * db.compileDDL(db.schema.alterTypeRename("order_status").to("order_state").build())
+   * compileDDL(db, ddl(db).alterTypeRename("order_status").to("order_state").build())
    * ```
    *
    * The new name must not collide with any other type, table, view, or
@@ -424,8 +424,8 @@ export class SchemaBuilder {
    * no table rewrite, and is fully transactional.
    *
    * ```ts
-   * db.compileDDL(
-   *   db.schema.alterTypeRenameValue("order_status").from("paid").to("captured").build(),
+   * compileDDL(db,
+   *   ddl(db).alterTypeRenameValue("order_status").from("paid").to("captured").build(),
    * )
    * // ALTER TYPE "order_status" RENAME VALUE 'paid' TO 'captured'
    * ```
@@ -458,7 +458,7 @@ export class SchemaBuilder {
    * `.import` / `BULK INSERT`).
    *
    * ```ts
-   * db.compileDDL(db.schema.copyFrom("users").csv().header().build())
+   * compileDDL(db, ddl(db).copyFrom("users").csv().header().build())
    *   // COPY "users" FROM STDIN WITH (FORMAT csv, HEADER true)
    * ```
    */
@@ -478,10 +478,10 @@ export class SchemaBuilder {
    * `CREATE VIEW AS SELECT`.
    *
    * ```ts
-   * db.compileDDL(db.schema.copyTo("users").csv().header().build())
+   * compileDDL(db, ddl(db).copyTo("users").csv().header().build())
    *   // COPY "users" TO STDOUT WITH (FORMAT csv, HEADER true)
    *
-   * db.compileDDL(
+   * compileDDL(db,
    *   db.schema
    *     .copyTo("users")
    *     .query(db.selectFrom("users").select("id", "email").where(...))
@@ -501,7 +501,7 @@ export class SchemaBuilder {
    * arrive through the driver's async notification callback.
    *
    * ```ts
-   * db.compileDDL(db.schema.listen("cache_invalidation").build())
+   * compileDDL(db, ddl(db).listen("cache_invalidation").build())
    * // PG: LISTEN "cache_invalidation"
    * ```
    *
@@ -518,10 +518,10 @@ export class SchemaBuilder {
    * statement (useful from a pool's connection-release hook).
    *
    * ```ts
-   * db.compileDDL(db.schema.unlisten("cache_invalidation").build())
+   * compileDDL(db, ddl(db).unlisten("cache_invalidation").build())
    * // PG: UNLISTEN "cache_invalidation"
    *
-   * db.compileDDL(db.schema.unlisten("*").build())
+   * compileDDL(db, ddl(db).unlisten("*").build())
    * // PG: UNLISTEN *
    * ```
    */
@@ -536,7 +536,7 @@ export class SchemaBuilder {
    * is safe to splice through.
    *
    * ```ts
-   * db.compileDDL(db.schema.notify("orders_changed").payload("123").build())
+   * compileDDL(db, ddl(db).notify("orders_changed").payload("123").build())
    * // PG: NOTIFY "orders_changed", '123'
    * ```
    *
@@ -554,14 +554,14 @@ export class SchemaBuilder {
    * single typed source of truth.
    *
    * ```ts
-   * const taxes = db.schema.createFunction("compute_taxes")
+   * const taxes = ddl(db).createFunction("compute_taxes")
    *   .args({ price: arg("numeric"), tax: arg("numeric", { default: val(0.2) }) })
    *   .returns("numeric")
    *   .languageSql()
    *   .body(({ price, tax }) => mul(price, add(val(1), tax)))
    *   .build()
    *
-   * db.compileDDL(taxes.node) // CREATE FUNCTION "compute_taxes"(...)
+   * compileDDL(db, taxes.node) // CREATE FUNCTION "compute_taxes"(...)
    * db.selectFrom("products").select({
    *   withTax: taxes.call({ price: typedCol("price"), tax: val(0.18) }),
    * })
@@ -592,7 +592,7 @@ export class SchemaBuilder {
    * and constraint-trigger DEFERRABLE / INITIALLY DEFERRED.
    *
    * ```ts
-   * db.schema.createTrigger("audit_users_updated")
+   * ddl(db).createTrigger("audit_users_updated")
    *   .on("users")
    *   .after("UPDATE", "email", "phone")
    *   .forEachRow()

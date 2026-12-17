@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import type { SumakConfig } from "../../src/cli/config.ts"
 import { CliError } from "../../src/cli/errors.ts"
 import { resolveSchema } from "../../src/cli/schema-source.ts"
+import { compileDDL } from "../../src/ddl.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import type { Driver } from "../../src/driver/types.ts"
 import { serial, text } from "../../src/schema/column.ts"
@@ -29,7 +30,7 @@ describe("resolveSchema", () => {
     const { desired, db } = await resolve(() => schema)
     expect(desired).toBe(schema)
     expect(
-      db.compileDDL({ type: "create_type_enum", name: "ss_role", values: ["a"] }).sql,
+      compileDDL(db, { type: "create_type_enum", name: "ss_role", values: ["a"] }).sql,
     ).toContain("CREATE TYPE")
     expect(db.dialectName()).toBe("pg")
     expect(db.driverOrNull()).toBe(driver)

@@ -5,6 +5,7 @@ import type {
   CreateViewNode,
   FunctionArg,
 } from "../ast/ddl-nodes.ts"
+import { compileDDL } from "../builder/ddl/db.ts"
 import { runInTransaction } from "../driver/transaction.ts"
 import type { Driver } from "../driver/types.ts"
 import { introspectPgObjects } from "../introspect/pg-objects.ts"
@@ -508,7 +509,7 @@ export async function readLivePg(
       await tx.execute(`CREATE SCHEMA ${q(scratchName)}`, [])
       await tx.execute(`SET LOCAL search_path TO ${q(scratchName)}, ${q(namespace)}`, [])
       for (const node of diffSchemas({}, scratchDesired)) {
-        const step = db.compileDDL(node)
+        const step = compileDDL(db, node)
         await tx.execute(step.sql, step.params)
       }
       const scratch = await readState(tx, scratchName)

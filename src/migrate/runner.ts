@@ -1,4 +1,5 @@
 import type { DDLNode } from "../ast/ddl-nodes.ts"
+import { compileDDL } from "../builder/ddl/db.ts"
 import { SumakError, UnsupportedDialectFeatureError } from "../errors.ts"
 import { mapColumnType } from "../printer/ddl-types.ts"
 import type { CompiledQuery } from "../types.ts"
@@ -81,7 +82,7 @@ export function planMigration(
   const nodes = diffSchemas(before, after, { ...opts, columnConstraints: dialect !== "sqlite" })
   assertIndexableColumns(dialect, after)
   assertTypeChangesUnblocked(dialect, nodes, before)
-  const steps = nodes.map((n) => db.compileDDL(n))
+  const steps = nodes.map((n) => compileDDL(db, n))
   const hasDestructiveSteps = nodes.some(
     (n) =>
       n.type === "drop_table" ||

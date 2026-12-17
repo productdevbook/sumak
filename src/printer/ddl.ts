@@ -70,7 +70,7 @@ import { mapColumnType } from "./ddl-types.ts"
  * Optional callback used by CREATE TABLE ... AS SELECT and CREATE VIEW ... AS
  * to render the embedded SELECT using the dialect's BasePrinter. Without it
  * the SELECT body falls back to a placeholder; callers using DDLPrinter
- * through `db.generateDDL()` will always have it wired up.
+ * through `generateDDL(db)` will always have it wired up.
  */
 export type SelectPrinter = (node: SelectNode) => CompiledQuery
 
@@ -1224,7 +1224,7 @@ export class DDLPrinter {
     if (!this.selectPrinter) {
       throw new Error(
         "DDLPrinter: CREATE TABLE ... AS SELECT / CREATE VIEW AS requires a SELECT printer. " +
-          "Use db.compileDDL()/db.generateDDL() so the dialect's printer is wired up.",
+          "Use compileDDL(db, node) or generateDDL(db) from sumak/ddl so the dialect's printer is wired up.",
       )
     }
     const rendered = this.selectPrinter(node)
@@ -2452,7 +2452,7 @@ export class DDLPrinter {
     if (!this.selectPrinter) {
       throw new Error(
         "DDLPrinter: a statement inside a function body requires a SELECT printer. " +
-          "Use db.compileDDL()/db.generateDDL() so the dialect's printer is wired up.",
+          "Use compileDDL(db, node) or generateDDL(db) from sumak/ddl so the dialect's printer is wired up.",
       )
     }
     const rendered = this.selectPrinter(node as SelectNode)

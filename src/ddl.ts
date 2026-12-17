@@ -1,6 +1,8 @@
-// DDL builders, DDL node types and the schema builder behind `db.schema`.
+// DDL builders, DDL node types and the functions that compile them for a sumak() instance.
 // Kept out of the main entry so importing "sumak" does not bundle them.
 
+export { compileDDL, ddl, generateDDL } from "./builder/ddl/db.ts"
+export type { DdlDb } from "./builder/ddl/db.ts"
 export { SchemaBuilder } from "./builder/ddl/schema-builder.ts"
 export { CreateTableBuilder } from "./builder/ddl/create-table.ts"
 export { AlterTableBuilder } from "./builder/ddl/alter-table.ts"

@@ -7,14 +7,13 @@ import type {
 import type { ExpressionNode, SelectNode } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
 import type { TypedFunction } from "../builder/ddl/function.ts"
-import { policyKey } from "../migrate/schema-policies.ts"
 import type { RlsMap, RlsMode } from "../migrate/schema-policies.ts"
-import { functionKey, triggerKey } from "../migrate/schema-routines.ts"
 import type { QueryContext } from "../query/context.ts"
 import type { ExpressionLike, RowSource } from "../query/expression.ts"
 import { SchemaRoot } from "../query/schema-root.ts"
 import type { ColumnBuilder } from "./column.ts"
 import type { NamedEnum } from "./named-enum.ts"
+import { functionKey, policyKey, triggerKey } from "./object-keys.ts"
 import type { TablesConfig } from "./schema-types.ts"
 import type { CheckReferences, DbOf } from "./schema-types.ts"
 import { markNormalized, normalizeTableEntry } from "./table.ts"
@@ -499,7 +498,7 @@ export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Sch
   for (const [name, node] of Object.entries(input.views ?? {})) {
     if (node.type !== "create_view" || (!node.asSelect && !node.asRaw)) {
       throw new Error(
-        `defineSchema: view "${name}" must be a create_view node with a SELECT — use db.schema.createView("${name}").asSelect(select).build()`,
+        `defineSchema: view "${name}" must be a create_view node with a SELECT — use ddl(db).createView("${name}").asSelect(select).build()`,
       )
     }
     if (node.name !== name) {

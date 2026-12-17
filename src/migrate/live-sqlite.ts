@@ -1,3 +1,4 @@
+import { compileDDL } from "../builder/ddl/db.ts"
 import { runInTransaction } from "../driver/transaction.ts"
 import type { Driver } from "../driver/types.ts"
 import { introspectSqlite } from "../introspect/sqlite.ts"
@@ -157,7 +158,7 @@ export async function readLiveSqlite(db: MigrationDb, desired: SchemaLike): Prom
         throw new RolledBack()
       }
       for (const node of diffSchemas({}, scratchTables(desiredTables))) {
-        const step = db.compileDDL(node)
+        const step = compileDDL(db, node)
         await tx.execute(step.sql, step.params)
       }
       const both = await readState(tx)

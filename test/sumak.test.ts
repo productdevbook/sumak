@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
 
+import { compileDDL, ddl, generateDDL } from "../src/ddl.ts"
 import { mssqlDialect } from "../src/dialect/mssql.ts"
 import { mysqlDialect } from "../src/dialect/mysql.ts"
 import { pgDialect } from "../src/dialect/pg.ts"
@@ -106,14 +107,14 @@ describe("sumak()", () => {
   })
 
   it("generateDDL creates the tables", () => {
-    expect(db.generateDDL().map((q) => q.sql)).toEqual([
+    expect(generateDDL(db).map((q) => q.sql)).toEqual([
       'CREATE TABLE "users" ("id" serial PRIMARY KEY NOT NULL, "name" text NOT NULL, "email" text NOT NULL, "active" boolean DEFAULT TRUE, "createdAt" timestamp DEFAULT \'now()\')',
       'CREATE TABLE "posts" ("id" serial PRIMARY KEY NOT NULL, "title" text NOT NULL, "body" text, "userId" integer REFERENCES "users"("id"))',
     ])
   })
 
-  it("compileDDL and db.schema build DDL", () => {
-    expect(db.compileDDL(db.schema.dropTable("posts").ifExists().build()).sql).toBe(
+  it("ddl(db) builds DDL and compileDDL(db, node) prints it", () => {
+    expect(compileDDL(db, ddl(db).dropTable("posts").ifExists().build()).sql).toBe(
       'DROP TABLE IF EXISTS "posts"',
     )
   })

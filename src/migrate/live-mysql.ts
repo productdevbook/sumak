@@ -1,4 +1,5 @@
 import type { CreateViewNode } from "../ast/ddl-nodes.ts"
+import { compileDDL } from "../builder/ddl/db.ts"
 import { runInTransaction } from "../driver/transaction.ts"
 import type { Driver } from "../driver/types.ts"
 import { isSchema, managedKinds } from "../schema/define-schema.ts"
@@ -289,7 +290,8 @@ export async function readLiveMysql(
         created.push(temp)
         await tx.execute(`DROP TEMPORARY TABLE IF EXISTS ${q(temp)}`, [])
         for (const node of diffSchemas({}, { [temp]: source })) {
-          const step = db.compileDDL(
+          const step = compileDDL(
+            db,
             node.type === "create_table" ? { ...node, temporary: true } : node,
           )
           await tx.execute(step.sql, step.params)

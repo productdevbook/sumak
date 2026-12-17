@@ -1,4 +1,5 @@
 import type { CreateViewNode } from "../ast/ddl-nodes.ts"
+import { compileDDL } from "../builder/ddl/db.ts"
 import { runInTransaction } from "../driver/transaction.ts"
 import type { Driver } from "../driver/types.ts"
 import { isSchema, managedKinds } from "../schema/define-schema.ts"
@@ -310,7 +311,7 @@ export async function readLiveMssql(
         throw new RolledBack()
       }
       for (const node of diffSchemas({}, scratchTables)) {
-        const step = db.compileDDL(node)
+        const step = compileDDL(db, node)
         await tx.execute(step.sql, step.params)
       }
       const both = await readState(tx, schema)
@@ -329,7 +330,7 @@ export async function readLiveMssql(
       if (wantsViews) {
         for (const [name, definition] of live.views) {
           const user = spec.views[name]
-          const printed = user ? db.compileDDL({ ...user }) : undefined
+          const printed = user ? compileDDL(db, { ...user }) : undefined
           if (
             user &&
             printed &&
