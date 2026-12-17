@@ -367,6 +367,16 @@ export function isExpressionValue(value: unknown): value is ExpressionLike<unkno
   return isBrandedExpression(value)
 }
 
+export function assertOrderColumn(column: string): void {
+  if (!/\s/.test(column)) return
+  const words = column.split(/\s+/)
+  throw new Error(
+    `orderBy(${JSON.stringify(column)}) — column names may not contain spaces. ` +
+      "Pass the direction as the second argument: " +
+      `orderBy(${JSON.stringify(words[0])}, "${words[words.length - 1]?.toUpperCase() || "ASC"}")`,
+  )
+}
+
 export function isExpressionLike(value: unknown): value is ExpressionLike<unknown> {
   return (
     typeof value === "object" &&

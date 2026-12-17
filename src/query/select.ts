@@ -38,6 +38,7 @@ import {
   Aliased,
   OrderTerm,
   and,
+  assertOrderColumn,
   expr,
   isExpressionLike,
   or,
@@ -393,6 +394,7 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     nulls?: "FIRST" | "LAST",
   ): SelectBuilder<S, O, D>
   orderBy(by: unknown, direction: "ASC" | "DESC" = "ASC", nulls?: "FIRST" | "LAST"): unknown {
+    if (typeof by === "string") assertOrderColumn(by)
     const terms =
       typeof by === "function"
         ? orderingsOf(by(this.#tables()()), direction, nulls)
