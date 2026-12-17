@@ -352,6 +352,11 @@ export function orderNode(term: OrderTerm<unknown> | ExpressionLike<unknown>): O
   return frozen({ expr: term.node, direction: "ASC" })
 }
 
+/** A value that is an expression, by the brand and not by shape: a JSON value may have a `node` key. */
+export function isExpressionValue(value: unknown): value is ExpressionLike<unknown> {
+  return isBrandedExpression(value)
+}
+
 export function isExpressionLike(value: unknown): value is ExpressionLike<unknown> {
   return (
     typeof value === "object" &&

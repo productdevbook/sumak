@@ -32,7 +32,14 @@ import type { CompiledQuery } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { QueryContext } from "./context.ts"
 import type { ExpressionLike } from "./expression.ts"
-import { Aliased, OrderTerm, isExpressionLike, orderNode, withAlias } from "./expression.ts"
+import {
+  Aliased,
+  OrderTerm,
+  isExpressionLike,
+  isExpressionValue,
+  orderNode,
+  withAlias,
+} from "./expression.ts"
 import { deepFreeze } from "./freeze.ts"
 import type { Tables } from "./scope.ts"
 
@@ -154,7 +161,7 @@ export function and(
 
 /** A value of a write as an AST node: an expression goes in as itself, anything else is bound. */
 export function valueNode(value: unknown): ExpressionNode {
-  if (isExpressionLike(value)) return value.node
+  if (isExpressionValue(value)) return value.node
   return Object.freeze(rawParam(0, value))
 }
 

@@ -2,7 +2,7 @@ import { param as rawParam } from "../ast/expression.ts"
 import * as nodes from "../ast/function-nodes.ts"
 import type { DateIntervalUnit } from "../ast/function-nodes.ts"
 import type { ExpressionNode, FullTextSearchMode } from "../ast/nodes.ts"
-import { Expression, isExpressionLike, scalar } from "./expression.ts"
+import { Expression, isExpressionValue, scalar } from "./expression.ts"
 import type { ExpressionLike, RowSource, SingleColumn } from "./expression.ts"
 
 type Widen<A> = A extends string
@@ -28,7 +28,7 @@ type Time = Date | string | null
 type Element<V> = NonNullable<V> extends readonly (infer E)[] ? E : never
 
 function node(value: unknown): ExpressionNode {
-  if (isExpressionLike(value)) return value.node
+  if (isExpressionValue(value)) return value.node
   return Object.freeze(rawParam(0, value))
 }
 

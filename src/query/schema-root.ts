@@ -6,7 +6,7 @@ import type { AnySchema } from "../schema/define-schema.ts"
 import { functionKeys } from "../schema/define-schema.ts"
 import type { ReadableDb } from "../schema/schema-types.ts"
 import type { QueryContext } from "./context.ts"
-import { Expression, isExpressionLike } from "./expression.ts"
+import { Expression, isExpressionValue } from "./expression.ts"
 import type { ExpressionLike } from "./expression.ts"
 import { QueryRoot } from "./select.ts"
 
@@ -24,7 +24,7 @@ function callNode(fn: CreateFunctionNode, args: Readonly<Record<string, unknown>
   for (const spec of fn.args) {
     const value = args[spec.name]
     if (value === undefined) continue
-    nodes.push(isExpressionLike(value) ? value.node : Object.freeze(rawParam(0, value)))
+    nodes.push(isExpressionValue(value) ? value.node : Object.freeze(rawParam(0, value)))
   }
   const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`
   return Object.freeze({
