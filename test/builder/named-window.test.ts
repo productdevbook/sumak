@@ -1,37 +1,42 @@
 import type { PGlite } from "@electric-sql/pglite"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 
-import { typedCol } from "../../src/ast/typed-expression.ts"
-import { over, rank, rowNumber, sum } from "../../src/builder/eb.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import { rank, rowNumber, sum } from "../../src/query/functions.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
-import { sumak } from "../legacy.ts"
 
-const tables = {
-  sales: {
-    id: serial().primaryKey(),
-    region: text().notNull(),
-    sale_date: text().notNull(),
-    amount: integer().notNull(),
+const schema = defineSchema({
+  tables: {
+    sales: {
+      id: serial().primaryKey(),
+      region: text().notNull(),
+      sale_date: text().notNull(),
+      amount: integer().notNull(),
+    },
   },
-}
+})
 
-const pg = sumak({ dialect: pgDialect(), tables })
-const my = sumak({ dialect: mysqlDialect(), tables })
-const sl = sumak({ dialect: sqliteDialect(), tables })
-const ms = sumak({ dialect: mssqlDialect(), tables })
+const pg = sumak({ dialect: pgDialect(), schema })
+const my = sumak({ dialect: mysqlDialect(), schema })
+const sl = sumak({ dialect: sqliteDialect(), schema })
+const ms = sumak({ dialect: mssqlDialect(), schema })
 
 describe("Named WINDOW clause — SQL output", () => {
   it("single named window referenced once (PG)", () => {
     const q = pg
       .selectFrom("sales")
-      .window("w", (b) => b.partitionBy("region").orderBy("sale_date"))
-      .select({ rn: over(rowNumber(), "w") })
-      .compile(pg.printer())
+      .window("w", ({ sales }) => ({
+        partitionBy: [sales.region],
+        orderBy: [sales.sale_date.asc()],
+      }))
+      .select({ rn: rowNumber().over("w") })
+      .toSQL()
     expect(q.sql).toContain('ROW_NUMBER() OVER "w"')
     expect(q.sql).toContain('WINDOW "w" AS (PARTITION BY "region" ORDER BY "sale_date" ASC)')
   })
@@ -39,12 +44,15 @@ describe("Named WINDOW clause — SQL output", () => {
   it("two functions share one named window (the main use case) — PG", () => {
     const q = pg
       .selectFrom("sales")
-      .window("w", (b) => b.partitionBy("region").orderBy("sale_date"))
-      .select({
-        rn: over(rowNumber(), "w"),
-        running: over(sum(typedCol<number>("amount")), "w"),
-      })
-      .compile(pg.printer())
+      .window("w", ({ sales }) => ({
+        partitionBy: [sales.region],
+        orderBy: [sales.sale_date.asc()],
+      }))
+      .select(({ sales }) => ({
+        rn: rowNumber().over("w"),
+        running: sum(sales.amount).over("w"),
+      }))
+      .toSQL()
     expect(q.sql).toContain('ROW_NUMBER() OVER "w"')
     expect(q.sql).toContain('SUM("amount") OVER "w"')
     // The WINDOW clause must appear exactly once even though two
@@ -56,12 +64,12 @@ describe("Named WINDOW clause — SQL output", () => {
   it("window inheritance — w2 AS (w ORDER BY y)", () => {
     const q = pg
       .selectFrom("sales")
-      .window("w", (b) => b.partitionBy("region"))
-      .window("w2", (b) => b.orderBy("sale_date"), { from: "w" })
+      .window("w", ({ sales }) => ({ partitionBy: [sales.region] }))
+      .window("w2", ({ sales }) => ({ orderBy: [sales.sale_date.asc()] }), { from: "w" })
       .select({
-        r: over(rank(), "w2"),
+        r: rank().over("w2"),
       })
-      .compile(pg.printer())
+      .toSQL()
     expect(q.sql).toContain('WINDOW "w" AS (PARTITION BY "region")')
     // `w2 AS (w ORDER BY ...)` — base name first, then the added layer
     expect(q.sql).toContain('"w2" AS ("w" ORDER BY "sale_date" ASC)')
@@ -71,14 +79,17 @@ describe("Named WINDOW clause — SQL output", () => {
   it("named window with frame", () => {
     const q = pg
       .selectFrom("sales")
-      .window("w", (b) =>
-        b
-          .partitionBy("region")
-          .orderBy("sale_date")
-          .rows({ type: "unbounded_preceding" }, { type: "current_row" }),
-      )
-      .select({ run: over(sum(typedCol<number>("amount")), "w") })
-      .compile(pg.printer())
+      .window("w", ({ sales }) => ({
+        partitionBy: [sales.region],
+        orderBy: [sales.sale_date.asc()],
+        frame: {
+          kind: "ROWS",
+          start: { type: "unbounded_preceding" },
+          end: { type: "current_row" },
+        },
+      }))
+      .select(({ sales }) => ({ run: sum(sales.amount).over("w") }))
+      .toSQL()
     expect(q.sql).toContain(
       'WINDOW "w" AS (PARTITION BY "region" ORDER BY "sale_date" ASC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)',
     )
@@ -87,12 +98,15 @@ describe("Named WINDOW clause — SQL output", () => {
   it("MySQL emits the same WINDOW clause shape", () => {
     const q = my
       .selectFrom("sales")
-      .window("w", (b) => b.partitionBy("region").orderBy("sale_date"))
-      .select({
-        rn: over(rowNumber(), "w"),
-        running: over(sum(typedCol<number>("amount")), "w"),
-      })
-      .compile(my.printer())
+      .window("w", ({ sales }) => ({
+        partitionBy: [sales.region],
+        orderBy: [sales.sale_date.asc()],
+      }))
+      .select(({ sales }) => ({
+        rn: rowNumber().over("w"),
+        running: sum(sales.amount).over("w"),
+      }))
+      .toSQL()
     // MySQL uses backticks for identifiers.
     expect(q.sql).toContain("ROW_NUMBER() OVER `w`")
     expect(q.sql).toContain("SUM(`amount`) OVER `w`")
@@ -102,9 +116,12 @@ describe("Named WINDOW clause — SQL output", () => {
   it("SQLite emits WINDOW clause", () => {
     const q = sl
       .selectFrom("sales")
-      .window("w", (b) => b.partitionBy("region").orderBy("sale_date"))
-      .select({ rn: over(rowNumber(), "w") })
-      .compile(sl.printer())
+      .window("w", ({ sales }) => ({
+        partitionBy: [sales.region],
+        orderBy: [sales.sale_date.asc()],
+      }))
+      .select({ rn: rowNumber().over("w") })
+      .toSQL()
     expect(q.sql).toContain('ROW_NUMBER() OVER "w"')
     expect(q.sql).toContain('WINDOW "w" AS (PARTITION BY "region" ORDER BY "sale_date" ASC)')
   })
@@ -112,26 +129,30 @@ describe("Named WINDOW clause — SQL output", () => {
   it("MSSQL rejects WINDOW clause with UnsupportedDialectFeatureError", () => {
     const q = ms
       .selectFrom("sales")
-      .window("w", (b) => b.partitionBy("region").orderBy("sale_date"))
-      .select({ rn: over(rowNumber(), "w") })
-    expect(() => q.compile(ms.printer())).toThrow(/named WINDOW clause/)
+      .window("w", ({ sales }) => ({
+        partitionBy: [sales.region],
+        orderBy: [sales.sale_date.asc()],
+      }))
+      .select({ rn: rowNumber().over("w") })
+    expect(() => q.toSQL()).toThrow(/named WINDOW clause/)
   })
 
   it("MSSQL rejects bare `OVER name` even when no WINDOW clause is present", () => {
-    // Reach through the builder by hand: simulate a stray windowName reference
-    // (e.g. via raw AST construction or after a buggy plugin transform).
-    const q = ms.selectFrom("sales").select({ rn: over(rowNumber(), "w") })
-    expect(() => q.compile(ms.printer())).toThrow(/named WINDOW reference/)
+    const q = ms.selectFrom("sales").select({ rn: rowNumber().over("w") })
+    expect(() => q.toSQL()).toThrow(/named WINDOW reference/)
   })
 
   it("placed after HAVING and before ORDER BY in the canonical grammar", () => {
     const q = pg
       .selectFrom("sales")
-      .window("w", (b) => b.partitionBy("region").orderBy("sale_date"))
-      .select({ rn: over(rowNumber(), "w") })
+      .window("w", ({ sales }) => ({
+        partitionBy: [sales.region],
+        orderBy: [sales.sale_date.asc()],
+      }))
+      .select({ rn: rowNumber().over("w") })
       .orderBy("id")
       .limit(10)
-      .compile(pg.printer())
+      .toSQL()
     const windowAt = q.sql.indexOf("WINDOW ")
     const orderAt = q.sql.indexOf("ORDER BY")
     const limitAt = q.sql.indexOf("LIMIT")
@@ -143,8 +164,8 @@ describe("Named WINDOW clause — SQL output", () => {
   it("no WINDOW clause when never registered (regression: empty list is skipped)", () => {
     const q = pg
       .selectFrom("sales")
-      .select({ rn: over(rowNumber(), (w) => w.orderBy("id")) })
-      .compile(pg.printer())
+      .select(({ sales }) => ({ rn: rowNumber().over({ orderBy: [sales.id.asc()] }) }))
+      .toSQL()
     expect(q.sql).not.toContain("WINDOW")
   })
 })
@@ -152,7 +173,7 @@ describe("Named WINDOW clause — SQL output", () => {
 describe("Named WINDOW clause — PGlite roundtrip", () => {
   let pglite: PGlite
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     pglite = await sharedPglite()
     await pglite.exec(`
       CREATE TABLE sales (
@@ -172,22 +193,21 @@ describe("Named WINDOW clause — PGlite roundtrip", () => {
     `)
   })
 
-  afterAll(async () => {
-    await pglite.close()
-  })
-
   it("two OVERs sharing a named window produce correct results", async () => {
     const q = pg
       .selectFrom("sales")
-      .window("w", (b) => b.partitionBy("region").orderBy("sale_date"))
+      .window("w", ({ sales }) => ({
+        partitionBy: [sales.region],
+        orderBy: [sales.sale_date.asc()],
+      }))
       .select("region", "sale_date", "amount")
-      .select({
-        rn: over(rowNumber(), "w"),
-        running: over(sum(typedCol<number>("amount")), "w"),
-      })
+      .select(({ sales }) => ({
+        rn: rowNumber().over("w"),
+        running: sum(sales.amount).over("w"),
+      }))
       .orderBy("region")
       .orderBy("sale_date")
-      .compile(pg.printer())
+      .toSQL()
 
     const result = await pglite.query<{
       region: string
@@ -214,13 +234,13 @@ describe("Named WINDOW clause — PGlite roundtrip", () => {
   it("window inheritance roundtrips against PGlite", async () => {
     const q = pg
       .selectFrom("sales")
-      .window("w", (b) => b.partitionBy("region"))
-      .window("w2", (b) => b.orderBy("sale_date"), { from: "w" })
+      .window("w", ({ sales }) => ({ partitionBy: [sales.region] }))
+      .window("w2", ({ sales }) => ({ orderBy: [sales.sale_date.asc()] }), { from: "w" })
       .select("region", "sale_date")
-      .select({ r: over(rank(), "w2") })
+      .select({ r: rank().over("w2") })
       .orderBy("region")
       .orderBy("sale_date")
-      .compile(pg.printer())
+      .toSQL()
 
     const result = await pglite.query<{ region: string; sale_date: string; r: number }>(
       q.sql,

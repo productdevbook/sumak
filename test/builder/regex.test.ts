@@ -1,38 +1,45 @@
 import { describe, expect, it } from "vitest"
 
-import { typedCol } from "../../src/ast/typed-expression.ts"
-import { regexpLike, regexpMatches, regexpReplace, regexpSubstr } from "../../src/builder/eb.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { column } from "../../src/query/expression.ts"
+import {
+  regexpLike,
+  regexpMatches,
+  regexpReplace,
+  regexpSubstr,
+} from "../../src/query/functions.ts"
 import { serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
-const tables = {
-  posts: {
-    id: serial().primaryKey(),
-    title: text().notNull(),
-    body: text().notNull(),
-    email: text().notNull(),
+const schema = defineSchema({
+  tables: {
+    posts: {
+      id: serial().primaryKey(),
+      title: text().notNull(),
+      body: text().notNull(),
+      email: text().notNull(),
+    },
   },
-}
+})
 
-const body = typedCol<string>("body")
-const email = typedCol<string>("email")
+const body = column<string>("body")
+const email = column<string>("email")
 
 // ─── regexpReplace ──────────────────────────────────────────────────────
 
 describe("regexpReplace — PG", () => {
-  const db = sumak({ dialect: pgDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: pgDialect(), schema })
 
   it("emits REGEXP_REPLACE(col, pattern, repl) with inline string literals", () => {
     const q = db
       .selectFrom("posts")
       .select({ stripped: regexpReplace(body, "[^a-z]", "") })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain(`REGEXP_REPLACE("body", '[^a-z]', '')`)
     expect(q.sql).toContain('AS "stripped"')
     // Pattern + replacement are emitted inline, not parameterised.
@@ -43,7 +50,7 @@ describe("regexpReplace — PG", () => {
     const q = db
       .selectFrom("posts")
       .select({ x: regexpReplace(body, "foo", "BAR", "gi") })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain(`REGEXP_REPLACE("body", 'foo', 'BAR', 'gi')`)
     expect(q.params).toEqual([])
   })
@@ -52,7 +59,7 @@ describe("regexpReplace — PG", () => {
     const q = db
       .selectFrom("posts")
       .select({ x: regexpReplace(body, "a'b", "z") })
-      .compile(p)
+      .toSQL()
     // We trust `rawLit` to do the escape — assert the output contains
     // the doubled-quote form, not the raw single quote.
     expect(q.sql).toContain(`'a''b'`)
@@ -62,7 +69,7 @@ describe("regexpReplace — PG", () => {
     const q = db
       .selectFrom("posts")
       .select({ x: regexpReplace(body, "a", "b") })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toMatch(/REGEXP_REPLACE\(/)
     expect(q.sql).not.toMatch(/regexp_replace\(/)
   })
@@ -70,31 +77,31 @@ describe("regexpReplace — PG", () => {
 
 describe("regexpReplace — cross-dialect", () => {
   it("MySQL emits REGEXP_REPLACE with backtick identifiers", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables })
+    const db = sumak({ dialect: mysqlDialect(), schema })
     const q = db
       .selectFrom("posts")
       .select({ x: regexpReplace(body, "x", "y") })
-      .compile(db.printer())
+      .toSQL()
     expect(q.sql).toContain("REGEXP_REPLACE(`body`, 'x', 'y')")
   })
 
   it("SQLite throws — it has no REGEXP_REPLACE", () => {
-    const db = sumak({ dialect: sqliteDialect(), tables })
+    const db = sumak({ dialect: sqliteDialect(), schema })
     expect(() =>
       db
         .selectFrom("posts")
         .select({ x: regexpReplace(body, "x", "y") })
-        .compile(db.printer()),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("MSSQL throws — no native regex replace", () => {
-    const db = sumak({ dialect: mssqlDialect(), tables })
+    const db = sumak({ dialect: mssqlDialect(), schema })
     expect(() =>
       db
         .selectFrom("posts")
         .select({ x: regexpReplace(body, "x", "y") })
-        .compile(db.printer()),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 })
@@ -102,14 +109,13 @@ describe("regexpReplace — cross-dialect", () => {
 // ─── regexpLike ─────────────────────────────────────────────────────────
 
 describe("regexpLike — PG", () => {
-  const db = sumak({ dialect: pgDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: pgDialect(), schema })
 
   it("emits REGEXP_LIKE(col, pattern) as a boolean expression", () => {
     const q = db
       .selectFrom("posts")
       .where(() => regexpLike(email, "^[^@]+@[^@]+$"))
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain(`REGEXP_LIKE("email", '^[^@]+@[^@]+$')`)
     expect(q.sql).toContain("WHERE")
     expect(q.params).toEqual([])
@@ -119,38 +125,38 @@ describe("regexpLike — PG", () => {
     const q = db
       .selectFrom("posts")
       .where(() => regexpLike(body, "foo", "i"))
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain(`REGEXP_LIKE("body", 'foo', 'i')`)
   })
 })
 
 describe("regexpLike — cross-dialect", () => {
   it("MySQL emits REGEXP_LIKE", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables })
+    const db = sumak({ dialect: mysqlDialect(), schema })
     const q = db
       .selectFrom("posts")
       .where(() => regexpLike(body, "x"))
-      .compile(db.printer())
+      .toSQL()
     expect(q.sql).toContain("REGEXP_LIKE(`body`, 'x')")
   })
 
   it("SQLite throws — no REGEXP_LIKE function (use the REGEXP operator)", () => {
-    const db = sumak({ dialect: sqliteDialect(), tables })
+    const db = sumak({ dialect: sqliteDialect(), schema })
     expect(() =>
       db
         .selectFrom("posts")
         .where(() => regexpLike(body, "x"))
-        .compile(db.printer()),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("MSSQL throws — no regex at all", () => {
-    const db = sumak({ dialect: mssqlDialect(), tables })
+    const db = sumak({ dialect: mssqlDialect(), schema })
     expect(() =>
       db
         .selectFrom("posts")
         .where(() => regexpLike(body, "x"))
-        .compile(db.printer()),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 })
@@ -158,14 +164,13 @@ describe("regexpLike — cross-dialect", () => {
 // ─── regexpMatches (PG-only) ────────────────────────────────────────────
 
 describe("regexpMatches — PG", () => {
-  const db = sumak({ dialect: pgDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: pgDialect(), schema })
 
   it("emits REGEXP_MATCHES(col, pattern)", () => {
     const q = db
       .selectFrom("posts")
       .select({ urls: regexpMatches(body, "https?://[^ ]+") })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain(`REGEXP_MATCHES("body", 'https?://[^ ]+')`)
     expect(q.params).toEqual([])
   })
@@ -174,7 +179,7 @@ describe("regexpMatches — PG", () => {
     const q = db
       .selectFrom("posts")
       .select({ urls: regexpMatches(body, "https?://[^ ]+", "g") })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain(`REGEXP_MATCHES("body", 'https?://[^ ]+', 'g')`)
   })
 
@@ -186,7 +191,7 @@ describe("regexpMatches — PG", () => {
     const q = db
       .selectFrom("posts")
       .select({ urls: regexpMatches(body, "\\d") })
-      .compile(p)
+      .toSQL()
     // The actual SQL emit has two literal backslashes:
     expect(q.sql).toContain(`REGEXP_MATCHES("body", '\\\\d')`)
   })
@@ -198,12 +203,12 @@ describe("regexpMatches — non-PG dialects throw", () => {
     ["sqlite", sqliteDialect()] as const,
     ["mssql", mssqlDialect()] as const,
   ])("throws UnsupportedDialectFeatureError on %s", (_name, dialect) => {
-    const db = sumak({ dialect, tables })
+    const db = sumak({ dialect, schema })
     expect(() =>
       db
         .selectFrom("posts")
         .select({ x: regexpMatches(body, "x") })
-        .compile(db.printer()),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 })
@@ -211,14 +216,13 @@ describe("regexpMatches — non-PG dialects throw", () => {
 // ─── regexpSubstr ───────────────────────────────────────────────────────
 
 describe("regexpSubstr — PG", () => {
-  const db = sumak({ dialect: pgDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: pgDialect(), schema })
 
   it("emits REGEXP_SUBSTR(col, pattern) for the bare form", () => {
     const q = db
       .selectFrom("posts")
       .select({ first: regexpSubstr(body, "[0-9]+") })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain(`REGEXP_SUBSTR("body", '[0-9]+')`)
     expect(q.params).toEqual([])
   })
@@ -227,7 +231,7 @@ describe("regexpSubstr — PG", () => {
     const q = db
       .selectFrom("posts")
       .select({ x: regexpSubstr(body, "[0-9]+", 1, 2) })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain(`REGEXP_SUBSTR("body", '[0-9]+', 1, 2)`)
   })
 
@@ -235,7 +239,7 @@ describe("regexpSubstr — PG", () => {
     const q = db
       .selectFrom("posts")
       .select({ x: regexpSubstr(body, "abc", 1, 1, "i") })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain(`REGEXP_SUBSTR("body", 'abc', 1, 1, 'i')`)
   })
 
@@ -253,31 +257,31 @@ describe("regexpSubstr — PG", () => {
 
 describe("regexpSubstr — cross-dialect", () => {
   it("MySQL emits REGEXP_SUBSTR", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables })
+    const db = sumak({ dialect: mysqlDialect(), schema })
     const q = db
       .selectFrom("posts")
       .select({ x: regexpSubstr(body, "x") })
-      .compile(db.printer())
+      .toSQL()
     expect(q.sql).toContain("REGEXP_SUBSTR(`body`, 'x')")
   })
 
   it("SQLite throws — no REGEXP_SUBSTR function", () => {
-    const db = sumak({ dialect: sqliteDialect(), tables })
+    const db = sumak({ dialect: sqliteDialect(), schema })
     expect(() =>
       db
         .selectFrom("posts")
         .select({ x: regexpSubstr(body, "x") })
-        .compile(db.printer()),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("MSSQL throws — no regex at all", () => {
-    const db = sumak({ dialect: mssqlDialect(), tables })
+    const db = sumak({ dialect: mssqlDialect(), schema })
     expect(() =>
       db
         .selectFrom("posts")
         .select({ x: regexpSubstr(body, "x") })
-        .compile(db.printer()),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 })
@@ -285,8 +289,7 @@ describe("regexpSubstr — cross-dialect", () => {
 // ─── Composition ────────────────────────────────────────────────────────
 
 describe("regex builders compose with other builder pieces", () => {
-  const db = sumak({ dialect: pgDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: pgDialect(), schema })
 
   it("regexpReplace nests inside a WHERE comparison", () => {
     // Just an emit-level check that the regex function shows up where
@@ -294,7 +297,7 @@ describe("regex builders compose with other builder pieces", () => {
     const q = db
       .selectFrom("posts")
       .where(() => regexpLike(body, "foo|bar"))
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain("REGEXP_LIKE")
     expect(q.sql).toContain("foo|bar")
   })
@@ -304,7 +307,7 @@ describe("regex builders compose with other builder pieces", () => {
       .selectFrom("posts")
       .select("title")
       .select({ scrubbed: regexpReplace(body, "[0-9]+", "###") })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain('"title"')
     expect(q.sql).toContain("REGEXP_REPLACE")
     expect(q.sql).toContain("'[0-9]+'")

@@ -2,29 +2,30 @@ import { describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    users: {
-      id: serial().primaryKey(),
-      name: text().notNull(),
-      email: text().notNull(),
-      age: integer(),
+  schema: defineSchema({
+    tables: {
+      users: {
+        id: serial().primaryKey(),
+        name: text().notNull(),
+        email: text().notNull(),
+        age: integer(),
+      },
     },
-  },
+  }),
 })
-
-const p = db.printer()
 
 describe("Pattern matching operators", () => {
   it("LIKE", () => {
     const q = db
       .selectFrom("users")
       .select("id")
-      .where(({ name }) => name.like("%alice%"))
-      .compile(p)
+      .where(({ users }) => users.name.like("%alice%"))
+      .toSQL()
     expect(q.sql).toContain("LIKE")
   })
 
@@ -32,8 +33,8 @@ describe("Pattern matching operators", () => {
     const q = db
       .selectFrom("users")
       .select("id")
-      .where(({ name }) => name.like("%bob%", { negate: true }))
-      .compile(p)
+      .where(({ users }) => users.name.like("%bob%", { negate: true }))
+      .toSQL()
     expect(q.sql).toContain("NOT LIKE")
   })
 
@@ -41,8 +42,8 @@ describe("Pattern matching operators", () => {
     const q = db
       .selectFrom("users")
       .select("id")
-      .where(({ name }) => name.like("%alice%", { insensitive: true }))
-      .compile(p)
+      .where(({ users }) => users.name.like("%alice%", { insensitive: true }))
+      .toSQL()
     expect(q.sql).toContain("ILIKE")
   })
 
@@ -50,8 +51,8 @@ describe("Pattern matching operators", () => {
     const q = db
       .selectFrom("users")
       .select("id")
-      .where(({ email }) => email.like("%spam%", { negate: true, insensitive: true }))
-      .compile(p)
+      .where(({ users }) => users.email.like("%spam%", { negate: true, insensitive: true }))
+      .toSQL()
     expect(q.sql).toContain("NOT ILIKE")
   })
 })
@@ -61,8 +62,8 @@ describe("NOT BETWEEN", () => {
     const q = db
       .selectFrom("users")
       .select("id")
-      .where(({ age }) => age.between(18, 65, { negate: true }))
-      .compile(p)
+      .where(({ users }) => users.age.between(18, 65, { negate: true }))
+      .toSQL()
     expect(q.sql).toContain("NOT BETWEEN")
   })
 })
@@ -72,8 +73,8 @@ describe("BETWEEN SYMMETRIC", () => {
     const q = db
       .selectFrom("users")
       .select("id")
-      .where(({ age }) => age.between(65, 18, { symmetric: true }))
-      .compile(p)
+      .where(({ users }) => users.age.between(65, 18, { symmetric: true }))
+      .toSQL()
     expect(q.sql).toContain("BETWEEN SYMMETRIC")
   })
 })
