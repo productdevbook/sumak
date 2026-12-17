@@ -3,11 +3,6 @@ import { describe, expect, it } from "vitest"
 import { AuditTimestampPlugin } from "../../src/plugin/audit-timestamp.ts"
 import { CamelCasePlugin } from "../../src/plugin/camel-case.ts"
 import { DataMaskingPlugin } from "../../src/plugin/data-masking.ts"
-import { MultiTenantPlugin } from "../../src/plugin/multi-tenant.ts"
-import { OptimisticLockPlugin } from "../../src/plugin/optimistic-lock.ts"
-import { QueryLimitPlugin } from "../../src/plugin/query-limit.ts"
-import { SoftDeletePlugin } from "../../src/plugin/soft-delete.ts"
-import { WithSchemaPlugin } from "../../src/plugin/with-schema.ts"
 import {
   audit,
   camelCase,
@@ -17,7 +12,12 @@ import {
   queryLimit,
   softDelete,
   withSchema,
-} from "../legacy.ts"
+} from "../../src/plugin/factories.ts"
+import { MultiTenantPlugin } from "../../src/plugin/multi-tenant.ts"
+import { OptimisticLockPlugin } from "../../src/plugin/optimistic-lock.ts"
+import { QueryLimitPlugin } from "../../src/plugin/query-limit.ts"
+import { SoftDeletePlugin } from "../../src/plugin/soft-delete.ts"
+import { WithSchemaPlugin } from "../../src/plugin/with-schema.ts"
 
 describe("plugin factories — v0.1 API", () => {
   it("softDelete() returns a SoftDeletePlugin-shaped instance", () => {

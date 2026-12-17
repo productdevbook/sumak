@@ -3,16 +3,19 @@ import { describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { QueryLimitPlugin } from "../../src/plugin/query-limit.ts"
 import { serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 describe("QueryLimitPlugin", () => {
   it("adds default LIMIT 1000 to SELECT without LIMIT", () => {
     const db = sumak({
       dialect: pgDialect(),
       plugins: [new QueryLimitPlugin()],
-      tables: {
-        users: { id: serial().primaryKey(), name: text().notNull() },
-      },
+      schema: defineSchema({
+        tables: {
+          users: { id: serial().primaryKey(), name: text().notNull() },
+        },
+      }),
     })
     const q = db.selectFrom("users").select("id").toSQL()
     expect(q.sql).toContain("LIMIT 1000")
@@ -22,9 +25,11 @@ describe("QueryLimitPlugin", () => {
     const db = sumak({
       dialect: pgDialect(),
       plugins: [new QueryLimitPlugin({ maxRows: 100 })],
-      tables: {
-        users: { id: serial().primaryKey(), name: text().notNull() },
-      },
+      schema: defineSchema({
+        tables: {
+          users: { id: serial().primaryKey(), name: text().notNull() },
+        },
+      }),
     })
     const q = db.selectFrom("users").select("id").toSQL()
     expect(q.sql).toContain("LIMIT 100")
@@ -34,9 +39,11 @@ describe("QueryLimitPlugin", () => {
     const db = sumak({
       dialect: pgDialect(),
       plugins: [new QueryLimitPlugin({ maxRows: 1000 })],
-      tables: {
-        users: { id: serial().primaryKey(), name: text().notNull() },
-      },
+      schema: defineSchema({
+        tables: {
+          users: { id: serial().primaryKey(), name: text().notNull() },
+        },
+      }),
     })
     const q = db.selectFrom("users").select("id").limit(5).toSQL()
     expect(q.sql).toContain("LIMIT 5")
@@ -47,9 +54,11 @@ describe("QueryLimitPlugin", () => {
     const db = sumak({
       dialect: pgDialect(),
       plugins: [new QueryLimitPlugin()],
-      tables: {
-        users: { id: serial().primaryKey(), name: text().notNull() },
-      },
+      schema: defineSchema({
+        tables: {
+          users: { id: serial().primaryKey(), name: text().notNull() },
+        },
+      }),
     })
     const q = db.insertInto("users").values({ name: "Alice" }).toSQL()
     expect(q.sql).not.toContain("LIMIT")
@@ -59,14 +68,16 @@ describe("QueryLimitPlugin", () => {
     const db = sumak({
       dialect: pgDialect(),
       plugins: [new QueryLimitPlugin()],
-      tables: {
-        users: { id: serial().primaryKey(), name: text().notNull() },
-      },
+      schema: defineSchema({
+        tables: {
+          users: { id: serial().primaryKey(), name: text().notNull() },
+        },
+      }),
     })
     const q = db
       .update("users")
       .set({ name: "Bob" })
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     expect(q.sql).not.toContain("LIMIT 1000")
   })

@@ -4,8 +4,9 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import type { Driver } from "../../src/driver/types.ts"
 import { deriveResultContext } from "../../src/plugin/result-context.ts"
 import { subjectType } from "../../src/plugin/subject-type.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { integer, serial, text } from "../../src/schema/index.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 
 function canned(rows: Record<string, unknown>[]): Driver {
   return {
@@ -43,7 +44,7 @@ describe("subjectType plugin (issue #90 / CASL)", () => {
         { id: 2, body: "world" },
       ]),
       plugins: [subjectType({ tables: { messages: "Message" } })],
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
     })
 
     const rows = await db.selectFrom("messages").many()
@@ -57,7 +58,7 @@ describe("subjectType plugin (issue #90 / CASL)", () => {
       dialect: pgDialect(),
       driver: canned([{ id: 1, title: "post" }]),
       plugins: [subjectType({ tables: { messages: "Message" } })],
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
     })
 
     const rows = await db.selectFrom("posts").many()
@@ -69,7 +70,7 @@ describe("subjectType plugin (issue #90 / CASL)", () => {
       dialect: pgDialect(),
       driver: canned([{ id: 1, name: "Alice" }]),
       plugins: [subjectType({ tables: { users: "User" }, field: "_subject" })],
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
     })
 
     const row = await db.selectFrom("users").first()
@@ -81,7 +82,7 @@ describe("subjectType plugin (issue #90 / CASL)", () => {
       dialect: pgDialect(),
       driver: canned([{ id: 1, body: "hi" }]),
       plugins: [subjectType({ tables: { messages: "Message" } })],
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
     })
 
     const rows = await db.insertInto("messages").values({ body: "hi" }).returningAll().many()
@@ -93,13 +94,13 @@ describe("subjectType plugin (issue #90 / CASL)", () => {
       dialect: pgDialect(),
       driver: canned([{ id: 1, body: "hi" }]),
       plugins: [subjectType({ tables: { messages: "Message" } })],
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
     })
 
     const rows = await db
       .update("messages")
       .set({ body: "hi" })
-      .where(({ id }) => id.eq(1))
+      .where(({ messages }) => messages.id.eq(1))
       .returningAll()
       .many()
     expect((rows[0] as unknown as { __typename: string }).__typename).toBe("Message")
@@ -113,12 +114,12 @@ describe("subjectType plugin (issue #90 / CASL)", () => {
         { id: 2, body: "b" },
       ]),
       plugins: [subjectType({ tables: { messages: "Message" } })],
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
     })
 
     const rows = await db
       .deleteFrom("messages")
-      .where(({ id }) => id.gt(0))
+      .where(({ messages }) => messages.id.gt(0))
       .returningAll()
       .many()
     expect(rows).toHaveLength(2)
@@ -132,13 +133,13 @@ describe("subjectType plugin (issue #90 / CASL)", () => {
       dialect: pgDialect(),
       driver: canned([{ id: 1 }]),
       plugins: [subjectType({ tables: { messages: "Message" } })],
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
     })
 
     const rows = await db
       .update("messages")
       .set({ body: "x" })
-      .where(({ id }) => id.eq(1))
+      .where(({ messages }) => messages.id.eq(1))
       .returning("id")
       .many()
     // __typename is stamped at the DML target level regardless of which
@@ -152,7 +153,7 @@ describe("subjectType plugin (issue #90 / CASL)", () => {
       dialect: pgDialect(),
       driver: canned([{ id: 1, body: "hi", __typename: "AlreadySet" }]),
       plugins: [subjectType({ tables: { messages: "Message" } })],
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
     })
 
     const row = await db.selectFrom("messages").first()
@@ -165,7 +166,7 @@ describe("subjectType plugin (issue #90 / CASL)", () => {
       dialect: pgDialect(),
       driver: canned([{ id: 1, body: "hi" }]),
       plugins: [subjectType({ tables: {} })],
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
     })
 
     const row = await db.selectFrom("messages").first()
@@ -175,7 +176,7 @@ describe("subjectType plugin (issue #90 / CASL)", () => {
 
 describe("deriveResultContext", () => {
   it("picks up table from SELECT FROM", () => {
-    const db = sumak({ dialect: pgDialect(), tables: TABLES })
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: TABLES }) })
     const sel = db.selectFrom("users").select("id", "name").build()
     const ctx = deriveResultContext(sel)
     expect(ctx.table).toBe("users")
@@ -183,7 +184,7 @@ describe("deriveResultContext", () => {
   })
 
   it("picks up table from INSERT RETURNING", () => {
-    const db = sumak({ dialect: pgDialect(), tables: TABLES })
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: TABLES }) })
     const ins = db.insertInto("messages").values({ body: "x" }).returningAll().build()
     const ctx = deriveResultContext(ins)
     expect(ctx.table).toBe("messages")
@@ -192,11 +193,11 @@ describe("deriveResultContext", () => {
   it("tracks aliased expressions back to their source column's table", () => {
     // Build a SELECT with aliased column refs; deriveResultContext
     // should attribute the aliases to the correct source table.
-    const db = sumak({ dialect: pgDialect(), tables: TABLES })
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: TABLES }) })
     const node = db
       .selectFrom("users")
       .innerJoin("posts", ({ users, posts }) => users.id.eq(posts.userId))
-      .select("id")
+      .select(({ users }) => ({ id: users.id }))
       .build()
     const ctx = deriveResultContext(node)
     expect(ctx.columnSources).toBeDefined()

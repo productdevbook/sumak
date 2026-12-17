@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest"
 
-import { cast, sqlFn, unsafeSqlFn, val } from "../../src/builder/eb.ts"
-import { sql } from "../../src/builder/sql.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
@@ -9,21 +7,25 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { Dialect } from "../../src/dialect/types.ts"
 import { SecurityError } from "../../src/errors.ts"
 import { PgPrinter } from "../../src/printer/pg.ts"
+import { val } from "../../src/query/expression.ts"
+import { sqlFn, unsafeSqlFn } from "../../src/query/functions.ts"
+import { sql } from "../../src/query/sql.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    users: {
-      id: serial().primaryKey(),
-      name: text().notNull(),
-      age: integer(),
+  schema: defineSchema({
+    tables: {
+      users: {
+        id: serial().primaryKey(),
+        name: text().notNull(),
+        age: integer(),
+      },
     },
-  },
+  }),
 })
-
-const p = db.printer()
 
 describe("SQL Injection Prevention", () => {
   describe("LIKE pattern parameterization", () => {
@@ -31,8 +33,8 @@ describe("SQL Injection Prevention", () => {
       const q = db
         .selectFrom("users")
         .select("id")
-        .where(({ name }) => name.like("%alice%"))
-        .compile(p)
+        .where(({ users }) => users.name.like("%alice%"))
+        .toSQL()
       expect(q.params).toContain("%alice%")
       expect(q.sql).toContain("LIKE $1")
       expect(q.sql).not.toContain("'%alice%'")
@@ -42,8 +44,8 @@ describe("SQL Injection Prevention", () => {
       const q = db
         .selectFrom("users")
         .select("id")
-        .where(({ name }) => name.like("%Alice%", { insensitive: true }))
-        .compile(p)
+        .where(({ users }) => users.name.like("%Alice%", { insensitive: true }))
+        .toSQL()
       expect(q.params).toContain("%Alice%")
       expect(q.sql).not.toContain("'%Alice%'")
     })
@@ -52,8 +54,8 @@ describe("SQL Injection Prevention", () => {
       const q = db
         .selectFrom("users")
         .select("id")
-        .where(({ name }) => name.like("%bob%", { negate: true }))
-        .compile(p)
+        .where(({ users }) => users.name.like("%bob%", { negate: true }))
+        .toSQL()
       expect(q.params).toContain("%bob%")
     })
 
@@ -61,8 +63,8 @@ describe("SQL Injection Prevention", () => {
       const q = db
         .selectFrom("users")
         .select("id")
-        .where(({ name }) => name.like("%Spam%", { negate: true, insensitive: true }))
-        .compile(p)
+        .where(({ users }) => users.name.like("%Spam%", { negate: true, insensitive: true }))
+        .toSQL()
       expect(q.params).toContain("%Spam%")
     })
   })
@@ -80,7 +82,7 @@ describe("SQL Injection Prevention", () => {
         new PgPrinter().print({
           type: "select",
           distinct: false,
-          columns: [(expr as any).node],
+          columns: [expr.node],
           joins: [],
           groupBy: [],
           orderBy: [],
@@ -95,7 +97,7 @@ describe("SQL Injection Prevention", () => {
         new PgPrinter().print({
           type: "select",
           distinct: false,
-          columns: [(expr as any).node],
+          columns: [expr.node],
           joins: [],
           groupBy: [],
           orderBy: [],
@@ -113,53 +115,56 @@ describe("SQL Injection Prevention", () => {
     it("allows standard SQL types", () => {
       const q1 = db
         .selectFrom("users")
-        .select({ t: cast(val(42), "text") })
-        .compile(p)
+        .select({ t: val(42).cast("text") })
+        .toSQL()
       expect(q1.sql).toContain("CAST")
 
       const q2 = db
         .selectFrom("users")
-        .select({ t: cast(val(42), "INTEGER") })
-        .compile(p)
+        .select({ t: val(42).cast("INTEGER") })
+        .toSQL()
       expect(q2.sql).toContain("AS INTEGER")
 
       const q3 = db
         .selectFrom("users")
-        .select({ t: cast(val(42), "VARCHAR(255)") })
-        .compile(p)
+        .select({ t: val(42).cast("VARCHAR(255)") })
+        .toSQL()
       expect(q3.sql).toContain("AS VARCHAR(255)")
 
       const q4 = db
         .selectFrom("users")
-        .select({ t: cast(val(42), "DOUBLE PRECISION") })
-        .compile(p)
+        .select({ t: val(42).cast("DOUBLE PRECISION") })
+        .toSQL()
       expect(q4.sql).toContain("AS DOUBLE PRECISION")
     })
 
     it("rejects malicious dataType strings", () => {
       expect(() => {
         db.selectFrom("users")
-          .select({ t: cast(val(42), "INTEGER); DROP TABLE users --") })
-          .compile(p)
+          .select({ t: val(42).cast("INTEGER); DROP TABLE users --") })
+          .toSQL()
       }).toThrow(SecurityError)
     })
 
     it("rejects dataType with quotes", () => {
       expect(() => {
         db.selectFrom("users")
-          .select({ t: cast(val(42), "INT'EGER") })
-          .compile(p)
+          .select({ t: val(42).cast("INT'EGER") })
+          .toSQL()
       }).toThrow(SecurityError)
     })
   })
 
   describe("sql.table() identifier escaping", () => {
     const render = (expr: unknown, dialect: Dialect) => {
-      const d = sumak({ dialect, tables: { users: { id: serial().primaryKey() } } })
+      const d = sumak({
+        dialect,
+        schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
+      })
       return d
         .selectFrom("users")
         .select({ v: expr as never })
-        .compile(d.printer()).sql
+        .toSQL().sql
     }
 
     it("escapes double quotes in table names", () => {
@@ -180,11 +185,14 @@ describe("SQL Injection Prevention", () => {
 
   describe("sql.ref() identifier escaping", () => {
     it("escapes double quotes in column names", () => {
-      const d = sumak({ dialect: pgDialect(), tables: { users: { id: serial().primaryKey() } } })
+      const d = sumak({
+        dialect: pgDialect(),
+        schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
+      })
       const out = d
         .selectFrom("users")
         .select({ v: sql`SELECT ${sql.ref('col"--injection')}` })
-        .compile(d.printer()).sql
+        .toSQL().sql
       expect(out).toContain('"col""--injection"')
     })
   })
@@ -201,8 +209,8 @@ describe("SQL Injection Prevention", () => {
     it("escapes backslashes in string literals via printer", () => {
       const q = db
         .selectFrom("users")
-        .select({ v: val("a\\b") })
-        .compile(p)
+        .select({ v: sql.lit("a\\b") })
+        .toSQL()
       // Backslash should be doubled: a\b → a\\b
       expect(q.sql).toContain("'a\\\\b'")
     })
@@ -210,17 +218,20 @@ describe("SQL Injection Prevention", () => {
     it("escapes single quotes in string literals via printer", () => {
       const q = db
         .selectFrom("users")
-        .select({ v: val("it's") })
-        .compile(p)
+        .select({ v: sql.lit("it's") })
+        .toSQL()
       // Single quote should be doubled: it's → it''s
       expect(q.sql).toContain("it''s")
     })
 
     it("escapes backslashes in sql tagged template literals", () => {
       for (const dialect of [pgDialect(), mysqlDialect(), sqliteDialect(), mssqlDialect()]) {
-        const q = sumak({ dialect, tables: { users: { id: serial().primaryKey() } } })
+        const q = sumak({
+          dialect,
+          schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
+        })
           .selectFrom("users")
-          .select({ v: sql`${val("test\\' OR 1=1 --")}` })
+          .select({ v: sql`${sql.lit("test\\' OR 1=1 --")}` })
           .toSQL()
         expect(q.sql).toContain("'test\\\\'' OR 1=1 --'")
         expect(q.params).toEqual([])
@@ -231,7 +242,7 @@ describe("SQL Injection Prevention", () => {
       const printed = (value: unknown) =>
         db
           .selectFrom("users")
-          .select({ v: sql`${val(value as number)}` })
+          .select({ v: sql`${sql.lit(value as number)}` })
           .toSQL().sql
       expect(printed(Number.NaN)).toContain("SELECT NaN AS")
       expect(printed(Number.POSITIVE_INFINITY)).toContain("SELECT Infinity AS")
@@ -245,10 +256,10 @@ describe("SQL Injection Prevention", () => {
       const q = db
         .selectFrom("users")
         .select("id")
-        .where(({ id, name, age }) => {
-          return sqlFn("COALESCE", id.eq(1), name.eq("Alice"), age.gt(18)) as any
+        .where(({ users }) => {
+          return sqlFn("COALESCE", users.id.eq(1), users.name.eq("Alice"), users.age.gt(18)) as any
         })
-        .compile(p)
+        .toSQL()
       expect(q.params).toEqual([1, "Alice", 18])
     })
   })

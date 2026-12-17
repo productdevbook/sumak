@@ -30,7 +30,8 @@ import { multiTenant } from "../../src/plugin/factories.ts"
 import { PluginManager } from "../../src/plugin/plugin-manager.ts"
 import { PgPrinter } from "../../src/printer/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 const dialects = {
   pg: pgDialect,
@@ -59,7 +60,7 @@ function run(dialect: keyof typeof dialects, node: ASTNode, strict = false) {
   const db = sumak({
     dialect: dialects[dialect](),
     plugins: [multiTenant({ tables: ["orders", "lines"], tenantId: () => 1, strict })],
-    tables,
+    schema: defineSchema({ tables: tables }),
   })
   return db.compile(node)
 }

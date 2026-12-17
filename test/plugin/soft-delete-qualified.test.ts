@@ -6,16 +6,19 @@ import type { TableRefNode } from "../../src/ast/nodes.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { softDelete } from "../../src/plugin/factories.ts"
 import { integer, serial, text, timestamp } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 const db = sumak({
   dialect: pgDialect(),
   plugins: [softDelete({ tables: ["users", "posts"] })],
-  tables: {
-    users: { id: serial().primaryKey(), name: text(), deleted_at: timestamp() },
-    posts: { id: serial().primaryKey(), user_id: integer().notNull(), deleted_at: timestamp() },
-    plans: { id: serial().primaryKey(), user_id: integer().notNull() },
-  },
+  schema: defineSchema({
+    tables: {
+      users: { id: serial().primaryKey(), name: text(), deleted_at: timestamp() },
+      posts: { id: serial().primaryKey(), user_id: integer().notNull(), deleted_at: timestamp() },
+      plans: { id: serial().primaryKey(), user_id: integer().notNull() },
+    },
+  }),
 })
 
 const t = (name: string, alias?: string): TableRefNode => ({ type: "table_ref", name, alias })
@@ -30,10 +33,10 @@ describe("softDelete qualifies its predicate once more than one table is in scop
     const q = db
       .selectFrom("users")
       .innerJoin("posts", ({ users, posts }) => users.id.eq(posts.user_id))
-      .selectAll()
+      .selectAll("users")
       .toSQL()
     expect(q.sql).toBe(
-      'SELECT * FROM "users" INNER JOIN "posts" ON (("users"."id" = "posts"."user_id") AND ("posts"."deleted_at" IS NULL)) WHERE ("users"."deleted_at" IS NULL)',
+      'SELECT "users".* FROM "users" INNER JOIN "posts" ON (("users"."id" = "posts"."user_id") AND ("posts"."deleted_at" IS NULL)) WHERE ("users"."deleted_at" IS NULL)',
     )
   })
 
@@ -41,10 +44,10 @@ describe("softDelete qualifies its predicate once more than one table is in scop
     const q = db
       .selectFrom("users")
       .innerJoin("plans", ({ users, plans }) => users.id.eq(plans.user_id))
-      .selectAll()
+      .selectAll("users")
       .toSQL()
     expect(q.sql).toBe(
-      'SELECT * FROM "users" INNER JOIN "plans" ON ("users"."id" = "plans"."user_id") WHERE ("users"."deleted_at" IS NULL)',
+      'SELECT "users".* FROM "users" INNER JOIN "plans" ON ("users"."id" = "plans"."user_id") WHERE ("users"."deleted_at" IS NULL)',
     )
   })
 
@@ -52,10 +55,10 @@ describe("softDelete qualifies its predicate once more than one table is in scop
     const q = db
       .selectFrom("plans")
       .innerJoin("users", ({ users, plans }) => users.id.eq(plans.user_id))
-      .selectAll()
+      .selectAll("plans")
       .toSQL()
     expect(q.sql).toBe(
-      'SELECT * FROM "plans" INNER JOIN "users" ON (("users"."id" = "plans"."user_id") AND ("users"."deleted_at" IS NULL))',
+      'SELECT "plans".* FROM "plans" INNER JOIN "users" ON (("users"."id" = "plans"."user_id") AND ("users"."deleted_at" IS NULL))',
     )
   })
 
@@ -64,7 +67,7 @@ describe("softDelete qualifies its predicate once more than one table is in scop
       .selectFrom("users")
       .innerJoin("posts", ({ users, posts }) => users.id.eq(posts.user_id))
       .onlyDeleted()
-      .selectAll()
+      .selectAll("users")
       .toSQL()
     expect(q.sql).toContain('WHERE ("users"."deleted_at" IS NOT NULL)')
   })
@@ -73,10 +76,10 @@ describe("softDelete qualifies its predicate once more than one table is in scop
     const q = db
       .selectFrom("users")
       .leftJoin("posts", ({ users, posts }) => users.id.eq(posts.user_id))
-      .selectAll()
+      .selectAll("users")
       .toSQL()
     expect(q.sql).toBe(
-      'SELECT * FROM "users" LEFT JOIN "posts" ON ("users"."id" = "posts"."user_id") WHERE ("users"."deleted_at" IS NULL)',
+      'SELECT "users".* FROM "users" LEFT JOIN "posts" ON ("users"."id" = "posts"."user_id") WHERE ("users"."deleted_at" IS NULL)',
     )
   })
 

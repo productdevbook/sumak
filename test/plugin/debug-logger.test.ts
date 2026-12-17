@@ -9,7 +9,8 @@ import {
 } from "../../src/plugin/debug-logger.ts"
 import { audit } from "../../src/plugin/factories.ts"
 import { serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 // A lightweight in-memory Driver for tests that need to drive
 // `onQuery` events without pulling a real database in. Each method
@@ -39,13 +40,13 @@ describe("debugLogger — compile-phase logging", () => {
     const entries: DebugLogEntry[] = []
     const db = sumak({
       dialect: pgDialect(),
-      tables,
+      schema: defineSchema({ tables: tables }),
       plugins: [debugLogger({ sink: (e) => entries.push(e), color: false })],
     })
 
     db.selectFrom("users")
       .select("id", "name")
-      .where(({ id }) => id.eq(7))
+      .where(({ users }) => users.id.eq(7))
       .toSQL()
 
     expect(entries).toHaveLength(1)
@@ -60,16 +61,16 @@ describe("debugLogger — compile-phase logging", () => {
     const entries: DebugLogEntry[] = []
     const db = sumak({
       dialect: pgDialect(),
-      tables,
+      schema: defineSchema({ tables: tables }),
       plugins: [debugLogger({ sink: (e) => entries.push(e), color: false })],
     })
     db.insertInto("users").values({ name: "Alice" }).toSQL()
     db.update("users")
       .set({ name: "Bob" })
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     db.deleteFrom("users")
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     expect(entries.map((e) => e.phase)).toEqual(["compile", "compile", "compile"])
     expect(entries[0]?.sql).toMatch(/^INSERT/)
@@ -79,10 +80,10 @@ describe("debugLogger — compile-phase logging", () => {
 
   it("does not interfere with the produced SQL/params (observer-only)", () => {
     const entries: DebugLogEntry[] = []
-    const dbA = sumak({ dialect: pgDialect(), tables })
+    const dbA = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: tables }) })
     const dbB = sumak({
       dialect: pgDialect(),
-      tables,
+      schema: defineSchema({ tables: tables }),
       plugins: [debugLogger({ sink: (e) => entries.push(e), color: false })],
     })
     const queryA = dbA.insertInto("users").values({ name: "Ada" }).toSQL()
@@ -100,7 +101,7 @@ describe("debugLogger — filter", () => {
     const entries: DebugLogEntry[] = []
     const db = sumak({
       dialect: pgDialect(),
-      tables,
+      schema: defineSchema({ tables: tables }),
       plugins: [
         debugLogger({
           sink: (e) => entries.push(e),
@@ -215,7 +216,7 @@ describe("debugLogger — custom sink + colour", () => {
     const sink = vi.fn()
     const db = sumak({
       dialect: pgDialect(),
-      tables,
+      schema: defineSchema({ tables: tables }),
       plugins: [debugLogger({ sink })],
     })
     db.selectFrom("users").select("id").toSQL()
@@ -229,7 +230,7 @@ describe("debugLogger — custom sink + colour", () => {
     try {
       const dbColor = sumak({
         dialect: pgDialect(),
-        tables,
+        schema: defineSchema({ tables: tables }),
         plugins: [debugLogger({ color: true })],
       })
       dbColor.selectFrom("users").select("id").toSQL()
@@ -240,7 +241,7 @@ describe("debugLogger — custom sink + colour", () => {
 
       const dbPlain = sumak({
         dialect: pgDialect(),
-        tables,
+        schema: defineSchema({ tables: tables }),
         plugins: [debugLogger({ color: false })],
       })
       dbPlain.selectFrom("users").select("id").toSQL()
@@ -258,7 +259,7 @@ describe("debugLogger — exec phase via driver path", () => {
     const entries: DebugLogEntry[] = []
     const db = sumak({
       dialect: pgDialect(),
-      tables,
+      schema: defineSchema({ tables: tables }),
       driver: makeDriver({ rows: [{ id: 1, name: "Alice" }] }),
       plugins: [debugLogger({ sink: (e) => entries.push(e), color: false })],
     })
@@ -275,7 +276,7 @@ describe("debugLogger — exec phase via driver path", () => {
     const entries: DebugLogEntry[] = []
     const db = sumak({
       dialect: pgDialect(),
-      tables,
+      schema: defineSchema({ tables: tables }),
       driver: makeDriver({ shouldThrow: () => new Error("boom") }),
       plugins: [debugLogger({ sink: (e) => entries.push(e), color: false })],
     })
@@ -293,7 +294,7 @@ describe("debugLogger — exec phase via driver path", () => {
     const listener: OnQueryListener = (e) => userEvents.push(e)
     const db = sumak({
       dialect: pgDialect(),
-      tables,
+      schema: defineSchema({ tables: tables }),
       driver: makeDriver({ rows: [] }),
       onQuery: listener,
       plugins: [debugLogger({ sink: (e) => pluginEntries.push(e), color: false })],
@@ -310,7 +311,7 @@ describe("debugLogger — exec phase via driver path", () => {
     const listener: OnQueryListener = (e) => userEvents.push(e)
     const db = sumak({
       dialect: pgDialect(),
-      tables,
+      schema: defineSchema({ tables: tables }),
       driver: makeDriver({ rows: [] }),
       onQuery: listener,
       plugins: [
@@ -332,12 +333,14 @@ describe("debugLogger — plays nicely with other plugins", () => {
     const entries: DebugLogEntry[] = []
     const db = sumak({
       dialect: pgDialect(),
-      tables: {
-        users: {
-          id: serial().primaryKey(),
-          name: text().notNull(),
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            name: text().notNull(),
+          },
         },
-      },
+      }),
       plugins: [
         audit({ tables: ["users"] }),
         debugLogger({ sink: (e) => entries.push(e), color: false }),
@@ -356,7 +359,7 @@ describe("debugLogger — plays nicely with other plugins", () => {
     const entries: DebugLogEntry[] = []
     const db = sumak({
       dialect: pgDialect(),
-      tables,
+      schema: defineSchema({ tables: tables }),
       driver: makeDriver({ rows: [] }),
       plugins: [debugLogger({ sink: (e) => entries.push(e), color: false })],
     })

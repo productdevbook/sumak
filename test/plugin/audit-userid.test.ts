@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { audit } from "../../src/plugin/factories.ts"
 import { integer, serial, text, timestamp } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 // audit() grew `userId: () => unknown` alongside the existing
 // timestamp columns. When set, every INSERT/UPDATE on a configured
@@ -16,16 +17,18 @@ function build(userId?: () => unknown) {
   return sumak({
     dialect: pgDialect(),
     plugins: [audit({ tables: ["posts"], userId })],
-    tables: {
-      posts: {
-        id: serial().primaryKey(),
-        title: text().notNull(),
-        created_at: timestamp(),
-        updated_at: timestamp(),
-        created_by: integer(),
-        updated_by: integer(),
+    schema: defineSchema({
+      tables: {
+        posts: {
+          id: serial().primaryKey(),
+          title: text().notNull(),
+          created_at: timestamp(),
+          updated_at: timestamp(),
+          created_by: integer(),
+          updated_by: integer(),
+        },
       },
-    },
+    }),
   })
 }
 
@@ -57,7 +60,7 @@ describe("audit — userId injection", () => {
     const { sql, params } = db
       .update("posts")
       .set({ title: "new" })
-      .where(({ id }) => id.eq(1))
+      .where(({ posts }) => posts.id.eq(1))
       .toSQL()
     expect(sql).toMatch(/"updated_at"/)
     expect(sql).toMatch(/"updated_by"/)
@@ -82,14 +85,16 @@ describe("audit — userId injection", () => {
           updatedBy: "last_editor_id",
         }),
       ],
-      tables: {
-        posts: {
-          id: serial().primaryKey(),
-          title: text().notNull(),
-          author_id: integer(),
-          last_editor_id: integer(),
+      schema: defineSchema({
+        tables: {
+          posts: {
+            id: serial().primaryKey(),
+            title: text().notNull(),
+            author_id: integer(),
+            last_editor_id: integer(),
+          },
         },
-      },
+      }),
     })
     const { sql } = db.insertInto("posts").values({ title: "hi" }).toSQL()
     expect(sql).toMatch(/"author_id"/)

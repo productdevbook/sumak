@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { normalizeStrings } from "../../src/plugin/normalize-strings.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 describe("normalizeStrings", () => {
   describe("INSERT", () => {
@@ -18,14 +19,16 @@ describe("normalizeStrings", () => {
           },
         }),
       ],
-      tables: {
-        users: {
-          id: serial().primaryKey(),
-          email: text().notNull(),
-          name: text().notNull(),
-          bio: text(),
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            email: text().notNull(),
+            name: text().notNull(),
+            bio: text(),
+          },
         },
-      },
+      }),
     })
 
     it("applies chained transforms in order (trim then lower)", () => {
@@ -103,10 +106,12 @@ describe("normalizeStrings", () => {
       const db2 = sumak({
         dialect: pgDialect(),
         plugins: [normalizeStrings({ users: { email: "lower" } })],
-        tables: {
-          users: { id: serial().primaryKey(), email: text().notNull() },
-          posts: { id: serial().primaryKey(), title: text().notNull() },
-        },
+        schema: defineSchema({
+          tables: {
+            users: { id: serial().primaryKey(), email: text().notNull() },
+            posts: { id: serial().primaryKey(), title: text().notNull() },
+          },
+        }),
       })
       const q = db2.insertInto("posts").values({ title: "TITLE" }).toSQL()
       expect(q.params).toContain("TITLE")
@@ -119,9 +124,11 @@ describe("normalizeStrings", () => {
       const db2 = sumak({
         dialect: pgDialect(),
         plugins: [normalizeStrings({ orders: { code: "lower" } })],
-        tables: {
-          orders: { id: serial().primaryKey(), code: integer().notNull() },
-        },
+        schema: defineSchema({
+          tables: {
+            orders: { id: serial().primaryKey(), code: integer().notNull() },
+          },
+        }),
       })
       const q = db2
         .insertInto("orders")
@@ -138,9 +145,11 @@ describe("normalizeStrings", () => {
             users: { handle: (v: string) => "@" + v.replaceAll(" ", "_") },
           }),
         ],
-        tables: {
-          users: { id: serial().primaryKey(), handle: text().notNull() },
-        },
+        schema: defineSchema({
+          tables: {
+            users: { id: serial().primaryKey(), handle: text().notNull() },
+          },
+        }),
       })
       const q = db2.insertInto("users").values({ handle: "alice in chains" }).toSQL()
       expect(q.params).toContain("@alice_in_chains")
@@ -154,9 +163,11 @@ describe("normalizeStrings", () => {
             users: { nick: (v: string) => (v.startsWith("anon") ? null : v) },
           }),
         ],
-        tables: {
-          users: { id: serial().primaryKey(), nick: text() },
-        },
+        schema: defineSchema({
+          tables: {
+            users: { id: serial().primaryKey(), nick: text() },
+          },
+        }),
       })
       const q = db2.insertInto("users").values({ nick: "anonymous" }).toSQL()
       expect(q.params).toContain(null)
@@ -175,15 +186,17 @@ describe("normalizeStrings", () => {
             },
           }),
         ],
-        tables: {
-          t: {
-            id: serial().primaryKey(),
-            shouty: text().notNull(),
-            ls: text().notNull(),
-            rs: text().notNull(),
-            ws: text().notNull(),
+        schema: defineSchema({
+          tables: {
+            t: {
+              id: serial().primaryKey(),
+              shouty: text().notNull(),
+              ls: text().notNull(),
+              rs: text().notNull(),
+              ws: text().notNull(),
+            },
           },
-        },
+        }),
       })
       const q = db2
         .insertInto("t")
@@ -203,7 +216,7 @@ describe("normalizeStrings", () => {
     it("bulk INSERT (valuesMany) normalises every row", () => {
       const q = db
         .insertInto("users")
-        .valuesMany([
+        .values([
           { email: "  A@A  ", name: "n1", bio: "x" },
           { email: "  B@B  ", name: "n2", bio: "y" },
         ])
@@ -224,21 +237,23 @@ describe("normalizeStrings", () => {
           },
         }),
       ],
-      tables: {
-        users: {
-          id: serial().primaryKey(),
-          email: text().notNull(),
-          name: text().notNull(),
-          bio: text(),
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            email: text().notNull(),
+            name: text().notNull(),
+            bio: text(),
+          },
         },
-      },
+      }),
     })
 
     it("applies transforms to SET values", () => {
       const q = db
         .update("users")
         .set({ email: "  Bob@EX.com  " })
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL()
       expect(q.params).toContain("bob@ex.com")
     })
@@ -247,7 +262,7 @@ describe("normalizeStrings", () => {
       const q = db
         .update("users")
         .set({ bio: "   " })
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL()
       expect(q.params).toContain(null)
     })
@@ -256,7 +271,7 @@ describe("normalizeStrings", () => {
       const q = db
         .update("users")
         .set({ name: "  Spaced  " })
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL()
       expect(q.params).toContain("  Spaced  ")
     })
@@ -265,15 +280,17 @@ describe("normalizeStrings", () => {
       const db2 = sumak({
         dialect: pgDialect(),
         plugins: [normalizeStrings({ users: { email: "lower" } })],
-        tables: {
-          users: { id: serial().primaryKey(), email: text().notNull() },
-          posts: { id: serial().primaryKey(), title: text().notNull() },
-        },
+        schema: defineSchema({
+          tables: {
+            users: { id: serial().primaryKey(), email: text().notNull() },
+            posts: { id: serial().primaryKey(), title: text().notNull() },
+          },
+        }),
       })
       const q = db2
         .update("posts")
         .set({ title: "Hi" })
-        .where(({ id }) => id.eq(1))
+        .where(({ posts }) => posts.id.eq(1))
         .toSQL()
       expect(q.params).toContain("Hi")
     })
@@ -289,38 +306,36 @@ describe("normalizeStrings", () => {
           },
         }),
       ],
-      tables: {
-        users: {
-          id: serial().primaryKey(),
-          email: text().notNull(),
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            email: text().notNull(),
+          },
+          staging: {
+            id: serial().primaryKey(),
+            email: text().notNull(),
+          },
         },
-        staging: {
-          id: serial().primaryKey(),
-          email: text().notNull(),
-        },
-      },
+      }),
     })
 
     it("WHEN NOT MATCHED INSERT normalises tuple values", () => {
       const q = db
-        .mergeInto("users", {
-          source: "staging",
-          alias: "s",
-          on: ({ target, source }) => target.id.eq(source.id),
-        })
-        .whenNotMatchedThenInsert({ email: "  X@Y.Z  " })
+        .mergeInto("users")
+        .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+        .whenNotMatched()
+        .insert({ email: "  X@Y.Z  " })
         .toSQL()
       expect(q.params).toContain("x@y.z")
     })
 
     it("WHEN MATCHED UPDATE normalises SET values", () => {
       const q = db
-        .mergeInto("users", {
-          source: "staging",
-          alias: "s",
-          on: ({ target, source }) => target.id.eq(source.id),
-        })
-        .whenMatchedThenUpdate({ email: "  Q@Q.Q  " })
+        .mergeInto("users")
+        .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+        .whenMatched()
+        .update({ email: "  Q@Q.Q  " })
         .toSQL()
       expect(q.params).toContain("q@q.q")
     })
@@ -330,12 +345,14 @@ describe("normalizeStrings", () => {
     const db = sumak({
       dialect: pgDialect(),
       plugins: [normalizeStrings({ users: { email: "lower" } })],
-      tables: {
-        users: {
-          id: serial().primaryKey(),
-          email: text().notNull(),
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            email: text().notNull(),
+          },
         },
-      },
+      }),
     })
 
     it("SELECT WHERE value is not normalised", () => {
@@ -347,7 +364,7 @@ describe("normalizeStrings", () => {
       const q = db
         .selectFrom("users")
         .select("id")
-        .where(({ email }) => email.eq("ALICE@X"))
+        .where(({ users }) => users.email.eq("ALICE@X"))
         .toSQL()
       expect(q.params).toContain("ALICE@X")
     })
@@ -355,7 +372,7 @@ describe("normalizeStrings", () => {
     it("DELETE WHERE value is not normalised", () => {
       const q = db
         .deleteFrom("users")
-        .where(({ email }) => email.eq("BOB@X"))
+        .where(({ users }) => users.email.eq("BOB@X"))
         .toSQL()
       expect(q.params).toContain("BOB@X")
     })
@@ -366,9 +383,11 @@ describe("normalizeStrings", () => {
       const db = sumak({
         dialect: pgDialect(),
         plugins: [normalizeStrings({})],
-        tables: {
-          users: { id: serial().primaryKey(), email: text().notNull() },
-        },
+        schema: defineSchema({
+          tables: {
+            users: { id: serial().primaryKey(), email: text().notNull() },
+          },
+        }),
       })
       const q = db.insertInto("users").values({ email: "X@X" }).toSQL()
       expect(q.params).toContain("X@X")
@@ -378,9 +397,11 @@ describe("normalizeStrings", () => {
       const db = sumak({
         dialect: pgDialect(),
         plugins: [normalizeStrings({ users: { nick: "emptyToNull" } })],
-        tables: {
-          users: { id: serial().primaryKey(), nick: text() },
-        },
+        schema: defineSchema({
+          tables: {
+            users: { id: serial().primaryKey(), nick: text() },
+          },
+        }),
       })
       const q = db.insertInto("users").values({ nick: " " }).toSQL()
       // " " is non-empty, so emptyToNull doesn't fire.
@@ -404,9 +425,11 @@ describe("normalizeStrings", () => {
             },
           }),
         ],
-        tables: {
-          users: { id: serial().primaryKey(), nick: text() },
-        },
+        schema: defineSchema({
+          tables: {
+            users: { id: serial().primaryKey(), nick: text() },
+          },
+        }),
       })
       const q = db.insertInto("users").values({ nick: "" }).toSQL()
       expect(q.params).toContain(null)
