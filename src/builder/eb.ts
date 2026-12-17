@@ -533,7 +533,7 @@ export function val<T extends string | number | boolean | null>(value: T): Expre
  * ```
  */
 export function excluded<T = unknown>(column: string): Expression<T> {
-  return wrap<T>({ type: "column_ref", table: "EXCLUDED", column })
+  return wrap<T>({ type: "column_ref", table: "excluded", column })
 }
 
 /**

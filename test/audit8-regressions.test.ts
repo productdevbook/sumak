@@ -31,10 +31,10 @@ describe("Audit #8 regressions", () => {
           do: { update: [{ column: "name", value: excluded("name") }] },
         })
         .toSQL()
-      // Correct form: "EXCLUDED"."name" (two quoted identifiers).
+      // Correct form: "excluded"."name" (two quoted identifiers; quoted upper case is another name on PG).
       // Bug form:     "EXCLUDED.name"    (one identifier with a literal dot).
-      expect(q.sql).toContain('"EXCLUDED"."name"')
-      expect(q.sql).not.toContain('"EXCLUDED.name"')
+      expect(q.sql).toContain('"excluded"."name"')
+      expect(q.sql).not.toMatch(/"excluded\.name"/i)
     })
   })
 
