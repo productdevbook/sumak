@@ -7,8 +7,9 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { FUNCTION_FEATURES } from "../../src/printer/function-tables.ts"
-import { FN_CASES, FN_TABLES, compileCase } from "../helpers/function-catalog.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
+import { FN_CASES, FN_TABLES, compileCase } from "../helpers/function-cases.ts"
 
 const dialects = {
   pg: pgDialect(),
@@ -34,7 +35,10 @@ describe("features.ts and the printers agree", () => {
   for (const c of FN_CASES.filter((x) => x.feature !== undefined)) {
     describe(c.id, () => {
       it.each(Object.keys(dialects) as (keyof typeof dialects)[])("%s", (dialect) => {
-        const db = sumak({ dialect: dialects[dialect], tables: FN_TABLES })
+        const db = sumak({
+          dialect: dialects[dialect],
+          schema: defineSchema({ tables: FN_TABLES }),
+        })
         const supported = supportsFeature(dialect, c.feature!)
         if (supported) expect(() => compileCase(db, c)).not.toThrow()
         else expect(() => compileCase(db, c)).toThrow(UnsupportedDialectFeatureError)

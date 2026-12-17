@@ -1,0 +1,296 @@
+import type { FeatureKey } from "../../src/dialect/features.ts"
+import { column } from "../../src/query/expression.ts"
+import type { Expression } from "../../src/query/expression.ts"
+import * as f from "../../src/query/functions.ts"
+import { sql } from "../../src/query/sql.ts"
+import {
+  boolean,
+  doublePrecision,
+  integer,
+  jsonb,
+  text,
+  timestamp,
+} from "../../src/schema/column.ts"
+import type { SQLDialect } from "../../src/types.ts"
+
+export type FnShape = "scalar" | "predicate" | "aggregate" | "window"
+
+export interface FnCase {
+  readonly id: string
+  readonly shape: FnShape
+  readonly build: () => Expression<any>
+  readonly feature?: FeatureKey
+  readonly table?: "fn_rows" | "fn_docs"
+  readonly grouped?: boolean
+  readonly kind?: "timestamp" | "opaque"
+  readonly liveSkip?: readonly SQLDialect[]
+}
+
+const s = column<string>("s")
+const pad = column<string>("pad")
+const n = column<number>("n")
+const x = column<number>("x")
+const d = column<Date>("d")
+const j = column<unknown>("j")
+const b = column<boolean>("b")
+const tags = column<string[]>("tags")
+const v = sql.lit
+
+const scalar = (id: string, build: () => Expression<any>, extra: Partial<FnCase> = {}): FnCase => ({
+  id,
+  shape: "scalar",
+  build,
+  ...extra,
+})
+const aggregate = (
+  id: string,
+  build: () => Expression<any>,
+  extra: Partial<FnCase> = {},
+): FnCase => ({ id, shape: "aggregate", build, ...extra })
+const predicate = (
+  id: string,
+  build: () => Expression<any>,
+  extra: Partial<FnCase> = {},
+): FnCase => ({ id, shape: "predicate", build, ...extra })
+const windowed = (
+  id: string,
+  build: () => Expression<any>,
+  extra: Partial<FnCase> = {},
+): FnCase => ({ id, shape: "window", build, ...extra })
+
+const stamp: Partial<FnCase> = { kind: "timestamp" }
+
+export const FN_CASES: readonly FnCase[] = [
+  scalar("upper", () => f.upper(s)),
+  scalar("lower", () => f.lower(s)),
+  scalar("concat", () => f.concat(s, v("-"), s)),
+  scalar("substring", () => f.substring(s, 2, 3)),
+  scalar("substring/no-length", () => f.substring(s, 2)),
+  scalar("trim", () => f.trim(pad)),
+  scalar("ltrim", () => f.ltrim(pad)),
+  scalar("rtrim", () => f.rtrim(pad)),
+  scalar("ltrim/chars", () => f.ltrim(s, v("hé")), { feature: "TRIM_CHARS_ARG" }),
+  scalar("rtrim/chars", () => f.rtrim(s, v("dl")), { feature: "TRIM_CHARS_ARG" }),
+  scalar("length", () => f.length(s)),
+  scalar("length/trailing-spaces", () => f.length(pad)),
+  scalar("replace", () => f.replace(s, v("l"), v("L"))),
+  scalar("position", () => f.position(v("w"), s)),
+  scalar("position/missing", () => f.position(v("z"), s)),
+  scalar("overlay", () => f.overlay(s, v("***"), 2, 3), { feature: "OVERLAY_FN" }),
+  scalar("reverse", () => f.reverse(s), { feature: "REVERSE_FN" }),
+  scalar("regexpReplace", () => f.regexpReplace(s, "[aeiou]", "_"), {
+    feature: "REGEXP_REPLACE_FN",
+  }),
+  predicate("regexpLike", () => f.regexpLike(s, "^h"), { feature: "REGEXP_LIKE_FN" }),
+  scalar("regexpMatches", () => f.regexpMatches(s, "l+"), { feature: "REGEXP_MATCHES_FN" }),
+  scalar("regexpSubstr", () => f.regexpSubstr(s, "w.r"), { feature: "REGEXP_SUBSTR_FN" }),
+  scalar("abs", () => f.abs(n)),
+  scalar("round", () => f.round(x)),
+  scalar("round/precision", () => f.round(n, 1)),
+  scalar("ceil", () => f.ceil(x)),
+  scalar("floor", () => f.floor(x)),
+  scalar("greatest", () => f.greatest(n, v(3), v(-9))),
+  scalar("least", () => f.least(n, v(3), v(-9))),
+  scalar("power", () => f.power(x, v(2))),
+  scalar("sqrt", () => f.sqrt(v(16))),
+  scalar("ln", () => f.ln(v(1))),
+  scalar("log", () => f.log(v(1000))),
+  scalar("exp", () => f.exp(v(0))),
+  scalar("sign", () => f.sign(n)),
+  scalar("pi", () => f.floor(f.pi().mul(v(1000))), { feature: "PI_FN" }),
+  scalar("degrees", () => f.degrees(v(0)), { feature: "TRIGONOMETRY_FNS" }),
+  scalar("radians", () => f.radians(v(0)), { feature: "TRIGONOMETRY_FNS" }),
+  scalar("sin", () => f.sin(v(0)), { feature: "TRIGONOMETRY_FNS" }),
+  scalar("cos", () => f.cos(v(0)), { feature: "TRIGONOMETRY_FNS" }),
+  scalar("tan", () => f.tan(v(0)), { feature: "TRIGONOMETRY_FNS" }),
+  scalar("op.add", () => n.add(v(1))),
+  scalar("op.sub", () => n.sub(v(1))),
+  scalar("op.mul", () => n.mul(v(2))),
+  scalar("op.mod", () => n.mod(v(3))),
+  scalar("op.neg", () => n.neg()),
+  scalar("coalesce", () => f.coalesce(column<string>("nul"), s)),
+  scalar("nullif", () => f.nullif(s, v("abc"))),
+  scalar("cast/integer", () => n.cast("integer")),
+  scalar("cast/text", () => n.cast("text")),
+  scalar("cast/varchar", () => n.cast("varchar(10)")),
+  scalar("cast/numeric", () => n.cast("numeric(10, 2)")),
+  scalar("cast/double", () => n.cast("double precision")),
+  scalar("cast/timestamp", () => v("2024-03-15 10:30:45").cast("timestamp"), stamp),
+  scalar("now", () => f.now(), { kind: "opaque" }),
+  scalar("currentTimestamp", () => f.currentTimestamp(), { kind: "opaque" }),
+  scalar("extract/year", () => f.extract("year", d), { feature: "EXTRACT_FN" }),
+  scalar("extract/quarter", () => f.extract("quarter", d)),
+  scalar("extract/month", () => f.extract("month", d)),
+  scalar("extract/day", () => f.extract("day", d)),
+  scalar("extract/hour", () => f.extract("hour", d)),
+  scalar("extract/minute", () => f.extract("minute", d)),
+  scalar("extract/second", () => f.extract("second", d)),
+  scalar("extract/dow", () => f.extract("dow", d)),
+  scalar("extract/doy", () => f.extract("doy", d)),
+  scalar("extract/week", () => f.extract("week", d)),
+  scalar("extract/isodow", () => f.extract("isodow", d)),
+  scalar("extract/isoyear", () => f.extract("isoyear", d)),
+  scalar("extract/epoch", () => f.extract("epoch", d)),
+  scalar("extract/century", () => f.extract("century", d)),
+  scalar("dateTrunc/month", () => f.dateTrunc("month", d), { feature: "DATE_TRUNC_FN", ...stamp }),
+  scalar("dateTrunc/week", () => f.dateTrunc("week", d), stamp),
+  scalar("dateTrunc/decade", () => f.dateTrunc("decade", d), stamp),
+  scalar("age", () => f.age(d, d), { feature: "AGE_FN" }),
+  scalar("dateAdd", () => f.dateAdd(d, 2, "day"), stamp),
+  scalar("dateSub", () => f.dateSub(d, 2, "month"), stamp),
+  scalar("jsonValue", () => f.jsonValue(j, "$.name"), { feature: "JSON_VALUE_FN" }),
+  scalar("jsonQuery", () => f.jsonQuery(j, "$.a"), { feature: "JSON_QUERY_FN" }),
+  predicate("jsonExists", () => f.jsonExists(j, "$.name"), { feature: "JSON_EXISTS_FN" }),
+  predicate("isJson", () => j.isJson(), { feature: "IS_JSON_PREDICATE" }),
+  predicate("isJson/negated", () => s.isJson({ negate: true })),
+  predicate("isJson/object", () => j.isJson({ kind: "object" }), { feature: "IS_JSON_KIND" }),
+  scalar("jsonRef/->", () => j.at("a"), { feature: "JSON_ARROW" }),
+  scalar("jsonRef/->>", () => j.text("name"), { feature: "JSON_ARROW" }),
+  scalar("jsonRef/#>", () => j.atPath("a.b"), { feature: "JSON_PATH_ARROW" }),
+  scalar("jsonRef/#>>", () => j.textPath("a.b"), { feature: "JSON_PATH_ARROW" }),
+  scalar("jsonBuildObject", () => f.jsonBuildObject({ k: s, n }), {
+    feature: "JSON_BUILD_OBJECT_FN",
+  }),
+  scalar("toJson", () => f.toJson(s), { feature: "TO_JSON_FN" }),
+  scalar("jsonCol.atPath", () => j.atPath("a.b"), {
+    feature: "JSON_PATH_ARROW",
+  }),
+  scalar("jsonCol.textPath", () => j.textPath("a.b"), {
+    feature: "JSON_PATH_ARROW",
+  }),
+  predicate("textSearch", () => f.textSearch([s], v("hello")), {
+    table: "fn_docs",
+    liveSkip: ["sqlite", "mssql"],
+  }),
+  predicate("arrayContains", () => f.arrayContains(tags, tags), { feature: "ARRAY_CONTAINS_OPS" }),
+  predicate("arrayContainedBy", () => f.arrayContainedBy(tags, tags), {
+    feature: "ARRAY_CONTAINS_OPS",
+  }),
+  predicate("arrayOverlaps", () => f.arrayOverlaps(tags, tags), { feature: "ARRAY_CONTAINS_OPS" }),
+  scalar("arrayLiteral", () => f.array([v(1), v(2)]), { feature: "ARRAY_LITERALS" }),
+  scalar("arrayAppend", () => f.arrayAppend(tags, v("c")), { feature: "PG_ARRAY_FNS" }),
+  scalar("arrayPrepend", () => f.arrayPrepend(v("c"), tags), { feature: "PG_ARRAY_FNS" }),
+  scalar("arrayCat", () => f.arrayCat(tags, tags), { feature: "PG_ARRAY_FNS" }),
+  scalar("arrayLength", () => f.arrayLength(tags), { feature: "PG_ARRAY_FNS" }),
+  scalar("arrayPositions", () => f.arrayPositions(tags, v("a")), { feature: "PG_ARRAY_FNS" }),
+  scalar("arrayPosition", () => f.arrayPosition(tags, v("a")), { feature: "PG_ARRAY_FNS" }),
+  scalar("arrayRemove", () => f.arrayRemove(tags, v("a")), { feature: "PG_ARRAY_FNS" }),
+  scalar("arrayReplace", () => f.arrayReplace(tags, v("a"), v("z")), { feature: "PG_ARRAY_FNS" }),
+  scalar("arrayToString", () => f.arrayToString(tags, v(",")), { feature: "PG_ARRAY_FNS" }),
+  scalar("unnest", () => f.unnest(tags), { feature: "PG_ARRAY_FNS" }),
+  scalar("nextval", () => f.nextval("fn_seq"), { feature: "SEQUENCE_FNS" }),
+  scalar("currval", () => f.currval("fn_seq"), { feature: "SEQUENCE_FNS" }),
+  scalar("setval", () => f.setval("fn_seq", 10), { feature: "SEQUENCE_FNS" }),
+  aggregate("count", () => f.count()),
+  aggregate("count/expr", () => f.count(n)),
+  aggregate("countDistinct", () => f.count(s, { distinct: true })),
+  aggregate("sum", () => f.sum(n)),
+  aggregate("sumDistinct", () => f.sum(n, { distinct: true })),
+  aggregate("avg", () => f.avg(n)),
+  aggregate("avgDistinct", () => f.avg(n, { distinct: true })),
+  aggregate("min", () => f.min(n)),
+  aggregate("max", () => f.max(n)),
+  aggregate("anyValue", () => f.anyValue(column<number>("id")), {
+    feature: "ANY_VALUE_FN",
+    grouped: true,
+  }),
+  aggregate("stringAgg", () => f.stringAgg(s, ",").orderBy(column("id")), {
+    feature: "STRING_AGG",
+  }),
+  aggregate("stringAgg/desc", () => f.stringAgg(s, ",").orderBy(column("id").desc())),
+  aggregate("arrayAgg", () => f.arrayAgg(n), { feature: "ARRAY_AGG" }),
+  aggregate("jsonAgg", () => f.jsonAgg(n), { feature: "JSON_AGG_FN" }),
+  aggregate("filter", () => f.count().filter(b), { feature: "FILTER_WHERE" }),
+  aggregate("percentileCont", () => f.percentileCont(0.5).withinGroup(n), {
+    feature: "ORDERED_SET_AGGREGATES",
+  }),
+  aggregate("percentileDisc", () => f.percentileDisc(0.5).withinGroup(n), {
+    feature: "ORDERED_SET_AGGREGATES",
+  }),
+  aggregate("stddev", () => f.stddev(n), { feature: "STDDEV_FN" }),
+  aggregate("stddevSamp", () => f.stddevSamp(n), { feature: "STDDEV_FN" }),
+  aggregate("stddevPop", () => f.stddevPop(n), { feature: "STDDEV_FN" }),
+  aggregate("variance", () => f.variance(n), { feature: "VARIANCE_FN" }),
+  aggregate("varianceSamp", () => f.varianceSamp(n), { feature: "VARIANCE_FN" }),
+  aggregate("variancePop", () => f.variancePop(n), { feature: "VARIANCE_FN" }),
+  aggregate("corr", () => f.corr(n, x), { feature: "LINEAR_REGRESSION_AGG" }),
+  aggregate("covarPop", () => f.covarPop(n, x), { feature: "LINEAR_REGRESSION_AGG" }),
+  aggregate("covarSamp", () => f.covarSamp(n, x), { feature: "LINEAR_REGRESSION_AGG" }),
+  aggregate("regrSlope", () => f.regrSlope(n, x), { feature: "LINEAR_REGRESSION_AGG" }),
+  aggregate("regrIntercept", () => f.regrIntercept(n, x), { feature: "LINEAR_REGRESSION_AGG" }),
+  aggregate("regrR2", () => f.regrR2(n, x), { feature: "LINEAR_REGRESSION_AGG" }),
+  aggregate("bitAnd", () => f.bitAnd(column<number>("id")), { feature: "BIT_AGGREGATES" }),
+  aggregate("bitOr", () => f.bitOr(column<number>("id")), { feature: "BIT_AGGREGATES" }),
+  aggregate("bitXor", () => f.bitXor(column<number>("id")), { feature: "BIT_XOR_AGG" }),
+  aggregate("boolAnd", () => f.boolAnd(b), { feature: "BOOL_AGGREGATES" }),
+  aggregate("boolOr", () => f.boolOr(b), { feature: "BOOL_AGGREGATES" }),
+  windowed("rowNumber", () => f.rowNumber().over({ orderBy: [column("id").asc()] })),
+  windowed("rank", () => f.rank().over({ orderBy: [column("s").asc()] })),
+  windowed("denseRank", () => f.denseRank().over({ orderBy: [column("s").asc()] })),
+  windowed("lag", () => f.lag(n, 1).over({ orderBy: [column("id").asc()] })),
+  windowed("lead", () => f.lead(n, 1, v(0)).over({ orderBy: [column("id").asc()] })),
+  windowed("ntile", () => f.ntile(2).over({ orderBy: [column("id").asc()] })),
+  windowed("firstValue", () => f.firstValue(n).over({ orderBy: [column("id").asc()] })),
+  windowed("lastValue", () => f.lastValue(n).over({ orderBy: [column("id").asc()] })),
+  windowed("nthValue", () => f.nthValue(n, 2).over({ orderBy: [column("id").asc()] }), {
+    feature: "NTH_VALUE_FN",
+  }),
+  scalar("sqlFn/CURRENT_DATE", () => f.sqlFn("CURRENT_DATE"), { kind: "opaque" }),
+  scalar("sqlFn/CURRENT_USER", () => f.sqlFn("CURRENT_USER"), {
+    feature: "USER_FNS",
+    kind: "opaque",
+  }),
+  scalar("sqlFn/SESSION_USER", () => f.sqlFn("SESSION_USER"), {
+    feature: "USER_FNS",
+    kind: "opaque",
+  }),
+  scalar("sqlFn/LOCALTIMESTAMP", () => f.sqlFn("LOCALTIMESTAMP"), {
+    feature: "LOCAL_TIME_FNS",
+    kind: "opaque",
+  }),
+  scalar("sql/column", () => sql`upper(${column("s")})`),
+  scalar("sql/ref", () => sql`upper(${sql.ref("s")})`),
+  scalar("sql/ref-table", () => sql`${sql.ref("s", "fn_rows")}`),
+  scalar("sql/value", () => sql`${v("it's")}`),
+  scalar("sql/param", () => sql`upper(${"it's"})`),
+  scalar("sql/number", () => sql`${sql.lit(7)} + ${column("n")}`),
+  scalar("sql/boolean-literal", () => sql`${sql.lit(true)}`),
+  scalar("sql/nested-param", () => sql`upper(${sql`lower(${column("s")}) || ${"!"}`})`, {
+    table: "fn_rows",
+    liveSkip: ["pg", "mysql", "sqlite", "mssql"],
+  }),
+  scalar(
+    "sql/nested",
+    () => sql`upper(${sql`substring(lower(${column("s")}), ${sql.lit(2)}, ${sql.lit(3)})`})`,
+  ),
+]
+
+export const FN_TABLES = {
+  fn_rows: {
+    id: integer().primaryKey(),
+    s: text(),
+    pad: text(),
+    nul: text(),
+    n: integer(),
+    x: doublePrecision(),
+    d: timestamp(),
+    j: jsonb(),
+    b: boolean(),
+    tags: text(),
+  },
+  fn_docs: { id: integer().primaryKey(), s: text() },
+}
+
+type AnyDb = { selectFrom(table: string): any }
+
+export function compileCase(db: AnyDb, c: FnCase): { sql: string; params: readonly unknown[] } {
+  const table = c.table ?? "fn_rows"
+  let e: Expression<any> = c.build()
+  if (c.shape === "predicate") e = f.case_().when(e, v(1)).else_(v(0)).end()
+  if (c.kind === "timestamp") e = e.cast("text")
+  let q = db.selectFrom(table).select({ v: e })
+  if (c.shape === "scalar") q = q.where((t: any) => t[table].id.eq(1))
+  if (c.shape === "window" || c.shape === "predicate") q = q.orderBy("id")
+  if (c.grouped) q = q.groupBy("id").orderBy("id")
+  return q.toSQL()
+}
