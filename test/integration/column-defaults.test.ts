@@ -5,7 +5,7 @@ import { sql } from "../../src/builder/sql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
 import { boolean, integer, text, timestamp } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 

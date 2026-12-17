@@ -8,7 +8,7 @@ import type { Schema } from "../../src/schema/define-schema.ts"
 import type { InferSelectModel } from "../../src/schema/index.ts"
 import { namedEnum } from "../../src/schema/named-enum.ts"
 import { defineTable } from "../../src/schema/table.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 const userRole = namedEnum("user_role", ["admin", "member"])
 

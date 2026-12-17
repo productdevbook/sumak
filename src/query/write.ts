@@ -27,7 +27,6 @@ import {
 import type { SumakExecutor } from "../driver/execute.ts"
 import type { ExecuteResult } from "../driver/types.ts"
 import { deriveResultContext } from "../plugin/result-context.ts"
-import type { SoftDeleteFlag } from "../plugin/soft-delete.ts"
 import type { InsertType, UpdateType } from "../schema/types.ts"
 import type { CompiledQuery } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
@@ -37,16 +36,10 @@ import { Aliased, OrderTerm, isExpressionLike, orderNode, withAlias } from "./ex
 import { deepFreeze } from "./freeze.ts"
 import type { Tables } from "./scope.ts"
 
-export interface SoftDeleteConfig {
-  readonly column: string
-  readonly flag: SoftDeleteFlag
-}
+export type { SoftDeleteConfig } from "./context.ts"
 
-/** The context every write builder carries. */
-export interface WriteContext extends QueryContext {
-  /** Resolves the soft-delete column of a table, or throws when the plugin is not configured for it. */
-  readonly softDelete?: (table: string) => SoftDeleteConfig
-}
+/** The context every write builder carries: the one `QueryContext`. */
+export type WriteContext = QueryContext
 
 export type WriteNode = InsertNode | UpdateNode | DeleteNode | MergeNode
 

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { QueryLimitPlugin } from "../../src/plugin/query-limit.ts"
 import { serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 describe("QueryLimitPlugin", () => {
   it("adds default LIMIT 1000 to SELECT without LIMIT", () => {

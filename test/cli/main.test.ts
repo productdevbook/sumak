@@ -66,6 +66,7 @@ describe("runCli — migrate plan", () => {
       import { defineConfig } from "${process.cwd()}/src/cli/index.ts"
       import { pgDialect } from "${process.cwd()}/src/dialect/pg.ts"
       import { serial, text } from "${process.cwd()}/src/schema/column.ts"
+      import { defineSchema } from "${process.cwd()}/src/schema/define-schema.ts"
 
       const mockDriver = {
         async query() { return [] },
@@ -75,7 +76,7 @@ describe("runCli — migrate plan", () => {
       export default defineConfig({
         dialect: "pg",
         driver: () => mockDriver,
-        schema: () => ({
+        schema: () => defineSchema({
           tables: {
             users: { id: serial().primaryKey(), name: text().notNull() },
           },
@@ -92,10 +93,11 @@ describe("runCli — migrate plan", () => {
   it("reports no-op when before == after (only possible here because before is {})", async () => {
     const path = await writeConfig(`
       import { defineConfig } from "${process.cwd()}/src/cli/index.ts"
+      import { defineSchema } from "${process.cwd()}/src/schema/define-schema.ts"
       export default defineConfig({
         dialect: "pg",
         driver: () => ({ async query(){return []}, async execute(){return {affected:0}} }),
-        schema: () => ({ tables: {} }),
+        schema: () => defineSchema({ tables: {} }),
       })
     `)
 
@@ -109,10 +111,11 @@ describe("runCli — unknown command", () => {
   it("exits 1 with a helpful error", async () => {
     const path = await writeConfig(`
       import { defineConfig } from "${process.cwd()}/src/cli/index.ts"
+      import { defineSchema } from "${process.cwd()}/src/schema/define-schema.ts"
       export default defineConfig({
         dialect: "pg",
         driver: () => ({ async query(){return []}, async execute(){return {affected:0}} }),
-        schema: () => ({ tables: {} }),
+        schema: () => defineSchema({ tables: {} }),
       })
     `)
 

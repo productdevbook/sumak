@@ -2,26 +2,25 @@ import {
   col as rawCol,
   lit as rawLit,
   param as rawParam,
-  fn as rawFn,
   exists as rawExists,
   cast as rawCast,
   not as rawNot,
 } from "../ast/expression.ts"
+import * as nodes from "../ast/function-nodes.ts"
+import type { DateIntervalUnit } from "../ast/function-nodes.ts"
+import { MSSQL_ACTION_FUNCTION_NAME } from "../ast/mssql-action.ts"
 import type {
-  CaseNode,
   ExpressionNode,
   FrameBound,
   FrameExclude,
   FrameKind,
   FrameSpec,
   FullTextSearchMode,
-  FullTextSearchNode,
   FunctionCallNode,
   JsonAccessNode,
   LiteralNode,
   OrderByNode,
   SelectNode,
-  TupleNode,
   ValuesClauseNode,
   WindowFunctionNode,
 } from "../ast/nodes.ts"
@@ -30,7 +29,6 @@ import { brandExpression, isExpression } from "../ast/typed-expression.ts"
 import { InvalidExpressionError } from "../errors.ts"
 import type { SelectType } from "../schema/types.ts"
 import { notifyUnsafeUsage } from "../security.ts"
-import { validateFunctionName } from "../utils/security.ts"
 
 /**
  * Assert that a variadic builder received at least `min` arguments. Use
@@ -39,15 +37,6 @@ import { validateFunctionName } from "../utils/security.ts"
  * error points at the caller instead of surfacing as a driver-level
  * parse failure at execution time.
  */
-function assertMinArity(name: string, args: readonly unknown[], min: number): void {
-  if (args.length < min) {
-    const words = ["zero", "one", "two", "three"]
-    const count = min < words.length ? words[min] : String(min)
-    throw new InvalidExpressionError(
-      `${name}() requires at least ${count} argument${min === 1 ? "" : "s"}, got ${args.length}`,
-    )
-  }
-}
 
 /**
  * A typed column reference that exposes comparison methods.
@@ -556,13 +545,7 @@ export function unsafeRawExpr<T = unknown>(sql: string, params: unknown[] = []):
  * For non-standard function names, use `unsafeSqlFn()` with caution.
  */
 export function sqlFn(name: string, ...args: ExprArg<any>[]): Expression<any> {
-  validateFunctionName(name)
-  return wrap(
-    rawFn(
-      name,
-      args.map((a) => nodeOf(a)),
-    ),
-  )
+  return wrap(nodes.sqlFn(name, ...args.map((a) => nodeOf(a))))
 }
 
 /**
@@ -574,13 +557,7 @@ export function sqlFn(name: string, ...args: ExprArg<any>[]): Expression<any> {
  * Dev-mode audit: same opt-in hook as {@link unsafeRawExpr}.
  */
 export function unsafeSqlFn(name: string, ...args: ExprArg<any>[]): Expression<any> {
-  notifyUnsafeUsage("unsafeSqlFn", name)
-  return wrap(
-    rawFn(
-      name,
-      args.map((a) => nodeOf(a)),
-    ),
-  )
+  return wrap(nodes.unsafeSqlFn(name, ...args.map((a) => nodeOf(a))))
 }
 
 /**
@@ -605,7 +582,7 @@ export function unsafeSqlFn(name: string, ...args: ExprArg<any>[]): Expression<a
  * intentionally separate so the dialect choice is explicit.
  */
 export function mergeAction(): Expression<string> {
-  return wrap(rawFn("MERGE_ACTION", []))
+  return wrap(nodes.mergeAction())
 }
 
 /**
@@ -639,7 +616,7 @@ export function mergeAction(): Expression<string> {
  * call site).
  */
 export function mergeActionMssql(): Expression<string> {
-  return wrap(rawFn(MSSQL_ACTION_FUNCTION_NAME, []))
+  return wrap(nodes.mergeActionMssql())
 }
 
 /**
@@ -648,7 +625,7 @@ export function mergeActionMssql(): Expression<string> {
  * column inside MERGE OUTPUT. Exported for the printer; not intended
  * for direct user use.
  */
-export const MSSQL_ACTION_FUNCTION_NAME = "__SUMAK_MSSQL_ACTION__"
+export { MSSQL_ACTION_FUNCTION_NAME }
 
 // Aggregate helpers live in `./aggregate.ts` so this file can stay
 // focused on the typed-expression core. The re-export here preserves
@@ -696,15 +673,7 @@ export {
 
 /** COALESCE(a, b, c, ...) — returns first non-null value */
 export function coalesce<T>(...args: ExprArg<T | null>[]): Expression<T> {
-  // Every dialect rejects `COALESCE()`. Catch at build time so the error
-  // points at the caller, not at the driver's eventual parse failure.
-  assertMinArity("coalesce", args, 1)
-  return wrap(
-    rawFn(
-      "COALESCE",
-      args.map((a) => nodeOf(a)),
-    ),
-  )
+  return wrap(nodes.coalesce(...args.map((a) => nodeOf(a))))
 }
 
 /** NOT expr */
@@ -865,16 +834,7 @@ export function jsonValue<T = unknown>(
   path: string,
   opts?: { returning?: string },
 ): Expression<T> {
-  const node = nodeOf(jsonExpr)
-  const fnNode: FunctionCallNode = {
-    type: "function_call",
-    name: "JSON_VALUE",
-    args: [node, rawLit(path)],
-  }
-  if (opts?.returning !== undefined) {
-    fnNode.returningType = opts.returning
-  }
-  return wrap<T>(fnNode)
+  return wrap(nodes.jsonValue(nodeOf(jsonExpr), path, opts))
 }
 
 /**
@@ -909,16 +869,7 @@ export function jsonQuery<T = unknown>(
   path: string,
   opts?: { returning?: string },
 ): Expression<T> {
-  const node = nodeOf(jsonExpr)
-  const fnNode: FunctionCallNode = {
-    type: "function_call",
-    name: "JSON_QUERY",
-    args: [node, rawLit(path)],
-  }
-  if (opts?.returning !== undefined) {
-    fnNode.returningType = opts.returning
-  }
-  return wrap<T>(fnNode)
+  return wrap(nodes.jsonQuery(nodeOf(jsonExpr), path, opts))
 }
 
 /**
@@ -944,12 +895,7 @@ export function jsonExists(
   jsonExpr: Expression<any> | Col<any>,
   path: string,
 ): Expression<boolean> {
-  const node = nodeOf(jsonExpr)
-  return wrap<boolean>({
-    type: "function_call",
-    name: "JSON_EXISTS",
-    args: [node, rawLit(path)],
-  })
+  return wrap(nodes.jsonExists(nodeOf(jsonExpr), path))
 }
 
 /**
@@ -992,14 +938,13 @@ export function textSearch(
   query: ExprArg<any>,
   options?: { mode?: FullTextSearchMode; language?: string },
 ): Expression<boolean> {
-  const node: FullTextSearchNode = {
-    type: "full_text_search",
-    columns: columns.map((c) => nodeOf(c)),
-    query: nodeOf(query),
-    mode: options?.mode,
-    language: options?.language,
-  }
-  return wrap<boolean>(node)
+  return wrap(
+    nodes.textSearch(
+      columns.map((a) => nodeOf(a)),
+      nodeOf(query),
+      options,
+    ),
+  )
 }
 
 /**
@@ -1048,22 +993,7 @@ export class CaseBuilder<T> {
   }
 
   end(): Expression<T> {
-    if (this._whens.length === 0) {
-      // Every SQL dialect requires at least one WHEN in a CASE
-      // expression — `CASE END` and `CASE ELSE … END` are both syntax
-      // errors. Surface the bug at the builder call rather than at
-      // `toSQL()` time where the stack trace points at the printer.
-      throw new InvalidExpressionError(
-        "case_().end() — CASE requires at least one .when(cond, result) before .end().",
-      )
-    }
-    const node: CaseNode = {
-      type: "case",
-      operand: this._operand,
-      whens: this._whens,
-      else_: this._else,
-    }
-    return wrap<T>(node)
+    return wrap<T>(nodes.caseExpression(this._operand, this._whens, this._else))
   }
 }
 
@@ -1279,7 +1209,7 @@ export class WindowBuilder {
  * ```
  */
 export function rowNumber(): Expression<number> {
-  return wrap(rawFn("ROW_NUMBER", []))
+  return wrap(nodes.rowNumber())
 }
 
 /**
@@ -1288,7 +1218,7 @@ export function rowNumber(): Expression<number> {
  * you want no gaps. Must be wrapped in `over(...)`.
  */
 export function rank(): Expression<number> {
-  return wrap(rawFn("RANK", []))
+  return wrap(nodes.rank())
 }
 
 /**
@@ -1297,7 +1227,7 @@ export function rank(): Expression<number> {
  * `over(...)`.
  */
 export function denseRank(): Expression<number> {
-  return wrap(rawFn("DENSE_RANK", []))
+  return wrap(nodes.denseRank())
 }
 
 /**
@@ -1316,10 +1246,9 @@ export function lag<T>(
   offset?: number,
   defaultValue?: ExprArg<T>,
 ): Expression<T> {
-  const args: ExpressionNode[] = [nodeOf(expr)]
-  if (offset !== undefined) args.push(rawLit(offset))
-  if (defaultValue !== undefined) args.push(nodeOf(defaultValue))
-  return wrap(rawFn("LAG", args))
+  return wrap(
+    nodes.lag(nodeOf(expr), offset, defaultValue === undefined ? undefined : nodeOf(defaultValue)),
+  )
 }
 
 /**
@@ -1332,10 +1261,9 @@ export function lead<T>(
   offset?: number,
   defaultValue?: ExprArg<T>,
 ): Expression<T> {
-  const args: ExpressionNode[] = [nodeOf(expr)]
-  if (offset !== undefined) args.push(rawLit(offset))
-  if (defaultValue !== undefined) args.push(nodeOf(defaultValue))
-  return wrap(rawFn("LEAD", args))
+  return wrap(
+    nodes.lead(nodeOf(expr), offset, defaultValue === undefined ? undefined : nodeOf(defaultValue)),
+  )
 }
 
 /**
@@ -1348,7 +1276,7 @@ export function lead<T>(
  * ```
  */
 export function ntile(n: number): Expression<number> {
-  return wrap(rawFn("NTILE", [rawLit(n)]))
+  return wrap(nodes.ntile(n))
 }
 
 // ── Common SQL functions ──
@@ -1358,7 +1286,7 @@ export function ntile(n: number): Expression<number> {
  * all four dialects. NULL input produces NULL output.
  */
 export function upper(expr: ExprArg<string>): Expression<string> {
-  return wrap(rawFn("UPPER", [nodeOf(expr)]))
+  return wrap(nodes.upper(nodeOf(expr)))
 }
 
 /**
@@ -1366,7 +1294,7 @@ export function upper(expr: ExprArg<string>): Expression<string> {
  * all four dialects. NULL input produces NULL output.
  */
 export function lower(expr: ExprArg<string>): Expression<string> {
-  return wrap(rawFn("LOWER", [nodeOf(expr)]))
+  return wrap(nodes.lower(nodeOf(expr)))
 }
 
 /**
@@ -1383,13 +1311,7 @@ export function lower(expr: ExprArg<string>): Expression<string> {
  * portable behavior.
  */
 export function concat(...args: ExprArg<string>[]): Expression<string> {
-  assertMinArity("concat", args, 1)
-  return wrap(
-    rawFn(
-      "CONCAT",
-      args.map((a) => nodeOf(a)),
-    ),
-  )
+  return wrap(nodes.concat(...args.map((a) => nodeOf(a))))
 }
 
 /**
@@ -1406,9 +1328,7 @@ export function substring(
   start: number,
   length?: number,
 ): Expression<string> {
-  const args: ExpressionNode[] = [nodeOf(expr), rawLit(start)]
-  if (length !== undefined) args.push(rawLit(length))
-  return wrap(rawFn("SUBSTRING", args))
+  return wrap(nodes.substring(nodeOf(expr), start, length))
 }
 
 /**
@@ -1418,7 +1338,7 @@ export function substring(
  * known-function allowlist).
  */
 export function trim(expr: ExprArg<string>): Expression<string> {
-  return wrap(rawFn("TRIM", [nodeOf(expr)]))
+  return wrap(nodes.trim(nodeOf(expr)))
 }
 
 /**
@@ -1428,7 +1348,7 @@ export function trim(expr: ExprArg<string>): Expression<string> {
  * length see `sqlFn("OCTET_LENGTH", expr)` or dialect-specific variants.
  */
 export function length(expr: ExprArg<string>): Expression<number> {
-  return wrap(rawFn("LENGTH", [nodeOf(expr)]))
+  return wrap(nodes.length(nodeOf(expr)))
 }
 
 /**
@@ -1452,7 +1372,7 @@ export function replace(
   needle: ExprArg<string>,
   replacement: ExprArg<string>,
 ): Expression<string> {
-  return wrap(rawFn("REPLACE", [nodeOf(haystack), nodeOf(needle), nodeOf(replacement)]))
+  return wrap(nodes.replace(nodeOf(haystack), nodeOf(needle), nodeOf(replacement)))
 }
 
 /**
@@ -1478,13 +1398,7 @@ export function replace(
  * ```
  */
 export function position(needle: ExprArg<string>, haystack: ExprArg<string>): Expression<number> {
-  const fnNode: FunctionCallNode = {
-    type: "function_call",
-    name: "POSITION",
-    args: [nodeOf(needle), nodeOf(haystack)],
-    isPositionCall: true,
-  }
-  return wrap<number>(fnNode)
+  return wrap(nodes.position(nodeOf(needle), nodeOf(haystack)))
 }
 
 /**
@@ -1515,15 +1429,7 @@ export function overlay(
   from: number,
   count?: number,
 ): Expression<string> {
-  const args: ExpressionNode[] = [nodeOf(target), nodeOf(replacement), rawLit(from)]
-  if (count !== undefined) args.push(rawLit(count))
-  const fnNode: FunctionCallNode = {
-    type: "function_call",
-    name: "OVERLAY",
-    args,
-    isOverlayCall: true,
-  }
-  return wrap(fnNode)
+  return wrap(nodes.overlay(nodeOf(target), nodeOf(replacement), from, count))
 }
 
 /**
@@ -1546,9 +1452,7 @@ export function overlay(
  * mismatch on the 2-arg form surfaces at execution.
  */
 export function ltrim(expr: ExprArg<string>, chars?: ExprArg<string>): Expression<string> {
-  const args: ExpressionNode[] = [nodeOf(expr)]
-  if (chars !== undefined) args.push(nodeOf(chars))
-  return wrap(rawFn("LTRIM", args))
+  return wrap(nodes.ltrim(nodeOf(expr), chars === undefined ? undefined : nodeOf(chars)))
 }
 
 /**
@@ -1561,9 +1465,7 @@ export function ltrim(expr: ExprArg<string>, chars?: ExprArg<string>): Expressio
  * ```
  */
 export function rtrim(expr: ExprArg<string>, chars?: ExprArg<string>): Expression<string> {
-  const args: ExpressionNode[] = [nodeOf(expr)]
-  if (chars !== undefined) args.push(nodeOf(chars))
-  return wrap(rawFn("RTRIM", args))
+  return wrap(nodes.rtrim(nodeOf(expr), chars === undefined ? undefined : nodeOf(chars)))
 }
 
 /**
@@ -1576,7 +1478,7 @@ export function rtrim(expr: ExprArg<string>, chars?: ExprArg<string>): Expressio
  * ```
  */
 export function reverse(expr: ExprArg<string>): Expression<string> {
-  return wrap(rawFn("REVERSE", [nodeOf(expr)]))
+  return wrap(nodes.reverse(nodeOf(expr)))
 }
 
 /**
@@ -1608,9 +1510,7 @@ export function regexpReplace(
   replacement: string,
   flags?: string,
 ): Expression<string> {
-  const args: ExpressionNode[] = [nodeOf(haystack), rawLit(pattern), rawLit(replacement)]
-  if (flags !== undefined) args.push(rawLit(flags))
-  return wrap(rawFn("REGEXP_REPLACE", args))
+  return wrap(nodes.regexpReplace(nodeOf(haystack), pattern, replacement, flags))
 }
 
 /**
@@ -1637,9 +1537,7 @@ export function regexpLike(
   pattern: string,
   flags?: string,
 ): Expression<boolean> {
-  const args: ExpressionNode[] = [nodeOf(haystack), rawLit(pattern)]
-  if (flags !== undefined) args.push(rawLit(flags))
-  return wrap<boolean>(rawFn("REGEXP_LIKE", args))
+  return wrap(nodes.regexpLike(nodeOf(haystack), pattern, flags))
 }
 
 /**
@@ -1663,9 +1561,7 @@ export function regexpMatches(
   pattern: string,
   flags?: string,
 ): Expression<string[]> {
-  const args: ExpressionNode[] = [nodeOf(haystack), rawLit(pattern)]
-  if (flags !== undefined) args.push(rawLit(flags))
-  return wrap<string[]>(rawFn("REGEXP_MATCHES", args))
+  return wrap(nodes.regexpMatches(nodeOf(haystack), pattern, flags))
 }
 
 /**
@@ -1699,25 +1595,7 @@ export function regexpSubstr(
   occurrence?: number,
   flags?: string,
 ): Expression<string> {
-  const args: ExpressionNode[] = [nodeOf(haystack), rawLit(pattern)]
-  if (position !== undefined) {
-    args.push(rawLit(position))
-    if (occurrence !== undefined) {
-      args.push(rawLit(occurrence))
-      if (flags !== undefined) {
-        args.push(rawLit(flags))
-      }
-    } else if (flags !== undefined) {
-      throw new InvalidExpressionError(
-        "regexpSubstr(): flags requires occurrence to be set (pass an explicit occurrence index, e.g. 1).",
-      )
-    }
-  } else if (occurrence !== undefined || flags !== undefined) {
-    throw new InvalidExpressionError(
-      "regexpSubstr(): position must be set when passing occurrence or flags.",
-    )
-  }
-  return wrap(rawFn("REGEXP_SUBSTR", args))
+  return wrap(nodes.regexpSubstr(nodeOf(haystack), pattern, position, occurrence, flags))
 }
 
 /**
@@ -1728,7 +1606,7 @@ export function regexpSubstr(
  * every call — it's the *transaction* start time on PG.
  */
 export function now(): Expression<Date> {
-  return wrap(rawFn("NOW", []))
+  return wrap(nodes.now())
 }
 
 /**
@@ -1737,7 +1615,7 @@ export function now(): Expression<Date> {
  * Reach for this in cross-dialect code.
  */
 export function currentTimestamp(): Expression<Date> {
-  return wrap(rawFn("CURRENT_TIMESTAMP", []))
+  return wrap(nodes.currentTimestamp())
 }
 
 /**
@@ -1751,17 +1629,6 @@ export function currentTimestamp(): Expression<Date> {
  * SQL identifier (optionally with a `schema.name` prefix) — the
  * common case is a single identifier per sequence anyway.
  */
-const SEQUENCE_NAME_RE = /^[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)?$/
-
-function validateSequenceName(name: string): void {
-  if (typeof name !== "string" || !SEQUENCE_NAME_RE.test(name)) {
-    throw new InvalidExpressionError(
-      `Sequence name "${String(name)}" is invalid — must be a SQL identifier ` +
-        `(optionally schema-qualified as "schema.seq"). Reach for unsafeRawExpr() ` +
-        "if your sequence name is genuinely exotic.",
-    )
-  }
-}
 
 /**
  * `nextval('seq')` — PG runtime function that advances the sequence by
@@ -1784,8 +1651,7 @@ function validateSequenceName(name: string): void {
  * isn't a SQL identifier to keep injection out of the literal slot.
  */
 export function nextval(seqName: string): Expression<number> {
-  validateSequenceName(seqName)
-  return wrap<number>(rawFn("NEXTVAL", [rawLit(seqName)]))
+  return wrap(nodes.nextval(seqName))
 }
 
 /**
@@ -1803,8 +1669,7 @@ export function nextval(seqName: string): Expression<number> {
  * PG only — same refusal path as {@link nextval}.
  */
 export function currval(seqName: string): Expression<number> {
-  validateSequenceName(seqName)
-  return wrap<number>(rawFn("CURRVAL", [rawLit(seqName)]))
+  return wrap(nodes.currval(seqName))
 }
 
 /**
@@ -1827,17 +1692,7 @@ export function currval(seqName: string): Expression<number> {
  * non-finite-integer `value` to keep the numeric literal slot safe.
  */
 export function setval(seqName: string, value: number, isCalled?: boolean): Expression<number> {
-  validateSequenceName(seqName)
-  if (!Number.isFinite(value) || !Number.isInteger(value)) {
-    throw new InvalidExpressionError(
-      `setval(): value must be a finite integer, got ${String(value)}.`,
-    )
-  }
-  const args: ExpressionNode[] = [rawLit(seqName), rawLit(value)]
-  if (isCalled !== undefined) {
-    args.push(rawLit(isCalled))
-  }
-  return wrap<number>(rawFn("SETVAL", args))
+  return wrap(nodes.setval(seqName, value, isCalled))
 }
 
 /**
@@ -1854,31 +1709,6 @@ export function setval(seqName: string, value: number, isCalled?: boolean): Expr
  * caller's signal that they reached for something portable they
  * shouldn't have.
  */
-const EXTRACT_FIELDS: ReadonlySet<string> = new Set([
-  "YEAR",
-  "MONTH",
-  "DAY",
-  "HOUR",
-  "MINUTE",
-  "SECOND",
-  "DOW",
-  "DOY",
-  "WEEK",
-  "QUARTER",
-  "EPOCH",
-  "ISOYEAR",
-  "ISODOW",
-  "MILLISECOND",
-  "MILLISECONDS",
-  "MICROSECOND",
-  "MICROSECONDS",
-  "CENTURY",
-  "DECADE",
-  "MILLENNIUM",
-  "TIMEZONE",
-  "TIMEZONE_HOUR",
-  "TIMEZONE_MINUTE",
-])
 
 /**
  * `EXTRACT(<field> FROM <expr>)` — pull a calendar / clock component
@@ -1901,21 +1731,7 @@ const EXTRACT_FIELDS: ReadonlySet<string> = new Set([
  * haven't catalogued (PG accepts a handful of extras like `JULIAN`).
  */
 export function extract(field: string, expr: Expression<any> | Col<any>): Expression<number> {
-  const upper = field.toUpperCase()
-  if (!EXTRACT_FIELDS.has(upper)) {
-    throw new InvalidExpressionError(
-      `extract(): unknown field "${field}". Allowed: ${Array.from(EXTRACT_FIELDS).join(", ")}. ` +
-        "Reach for unsafeRawExpr() if your dialect supports a field that isn't catalogued.",
-    )
-  }
-  const exprNode = nodeOf(expr)
-  const fnNode: FunctionCallNode = {
-    type: "function_call",
-    name: "EXTRACT",
-    args: [exprNode],
-    extractField: upper,
-  }
-  return wrap<number>(fnNode)
+  return wrap(nodes.extract(field, nodeOf(expr)))
 }
 
 /**
@@ -1935,18 +1751,7 @@ export function extract(field: string, expr: Expression<any> | Col<any>): Expres
  * equivalent — their printers throw via `DATE_TRUNC_FN`.
  */
 export function dateTrunc(unit: string, expr: Expression<any> | Col<any>): Expression<Date> {
-  // Validate the unit looks like a SQL identifier — PG accepts a fixed
-  // list (microseconds … millennium) and rejects anything else at
-  // execution time, but we keep the rule loose here so PG-version-
-  // specific extras still go through. The injection-relevant check is
-  // that there's no `'` or `\\` that would break out of the literal.
-  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(unit)) {
-    throw new InvalidExpressionError(
-      `dateTrunc(): unit must be a SQL identifier (letters/digits/underscores), got "${unit}".`,
-    )
-  }
-  const exprNode = nodeOf(expr)
-  return wrap<Date>(rawFn("DATE_TRUNC", [rawLit(unit.toLowerCase()), exprNode]))
+  return wrap(nodes.dateTrunc(unit, nodeOf(expr)))
 }
 
 /**
@@ -1972,12 +1777,7 @@ export function age(
   end: Expression<any> | Col<any>,
   start?: Expression<any> | Col<any>,
 ): Expression<unknown> {
-  const endNode = nodeOf(end)
-  const args: ExpressionNode[] = [endNode]
-  if (start !== undefined) {
-    args.push(nodeOf(start))
-  }
-  return wrap<unknown>(rawFn("AGE", args))
+  return wrap(nodes.age(nodeOf(end), start === undefined ? undefined : nodeOf(start)))
 }
 
 /**
@@ -1985,17 +1785,7 @@ export function age(
  * The closed enum prevents typos and injection — every dialect's printer
  * maps the union member to its native unit keyword.
  */
-export type DateIntervalUnit = "year" | "month" | "week" | "day" | "hour" | "minute" | "second"
-
-const DATE_INTERVAL_UNITS: ReadonlySet<DateIntervalUnit> = new Set([
-  "year",
-  "month",
-  "week",
-  "day",
-  "hour",
-  "minute",
-  "second",
-])
+export type { DateIntervalUnit }
 
 function buildDateInterval(
   fnName: "dateAdd" | "dateSub",
@@ -2003,24 +1793,7 @@ function buildDateInterval(
   amount: number,
   unit: DateIntervalUnit,
 ): Expression<Date> {
-  if (!Number.isFinite(amount) || !Number.isInteger(amount)) {
-    throw new InvalidExpressionError(
-      `${fnName}(): amount must be a finite integer, got ${String(amount)}.`,
-    )
-  }
-  if (!DATE_INTERVAL_UNITS.has(unit)) {
-    throw new InvalidExpressionError(
-      `${fnName}(): unknown unit "${String(unit)}". Allowed: ${Array.from(DATE_INTERVAL_UNITS).join(", ")}.`,
-    )
-  }
-  const exprNode = nodeOf(expr)
-  const signedAmount = fnName === "dateSub" ? -amount : amount
-  return wrap<Date>({
-    type: "date_interval",
-    expr: exprNode,
-    amount: signedAmount,
-    unit,
-  })
+  return wrap<Date>(nodes.dateInterval(fnName, nodeOf(expr), amount, unit))
 }
 
 /**
@@ -2092,7 +1865,7 @@ export function dateSub(
  * ```
  */
 export function nullif<T>(a: ExprArg<T>, b: ExprArg<T>): Expression<T | null> {
-  return wrap(rawFn("NULLIF", [nodeOf(a), nodeOf(b)]))
+  return wrap(nodes.nullif(nodeOf(a), nodeOf(b)))
 }
 
 /**
@@ -2109,15 +1882,7 @@ export function nullif<T>(a: ExprArg<T>, b: ExprArg<T>): Expression<T | null> {
  * Use `coalesce(x, val(0))` to neutralize NULLs portably.
  */
 export function greatest<T>(...args: ExprArg<T>[]): Expression<T> {
-  // Each dialect that supports GREATEST rejects the zero-arg form;
-  // one-arg is technically legal on some but nonsensical.
-  assertMinArity("greatest", args, 2)
-  return wrap(
-    rawFn(
-      "GREATEST",
-      args.map((a) => nodeOf(a)),
-    ),
-  )
+  return wrap(nodes.greatest(...args.map((a) => nodeOf(a))))
 }
 
 /**
@@ -2125,13 +1890,7 @@ export function greatest<T>(...args: ExprArg<T>[]): Expression<T> {
  * NULL caveats apply per-dialect.
  */
 export function least<T>(...args: ExprArg<T>[]): Expression<T> {
-  assertMinArity("least", args, 2)
-  return wrap(
-    rawFn(
-      "LEAST",
-      args.map((a) => nodeOf(a)),
-    ),
-  )
+  return wrap(nodes.least(...args.map((a) => nodeOf(a))))
 }
 
 /**
@@ -2139,7 +1898,7 @@ export function least<T>(...args: ExprArg<T>[]): Expression<T> {
  * dialects. NULL input produces NULL output.
  */
 export function abs(expr: ExprArg<number>): Expression<number> {
-  return wrap(rawFn("ABS", [nodeOf(expr)]))
+  return wrap(nodes.abs(nodeOf(expr)))
 }
 
 /**
@@ -2153,9 +1912,7 @@ export function abs(expr: ExprArg<number>): Expression<number> {
  * negative → tens / hundreds place).
  */
 export function round(expr: ExprArg<number>, precision?: number): Expression<number> {
-  const args: ExpressionNode[] = [nodeOf(expr)]
-  if (precision !== undefined) args.push(rawLit(precision))
-  return wrap(rawFn("ROUND", args))
+  return wrap(nodes.round(nodeOf(expr), precision))
 }
 
 /**
@@ -2164,7 +1921,7 @@ export function round(expr: ExprArg<number>, precision?: number): Expression<num
  * `CEILING`, which is what its printer emits.
  */
 export function ceil(expr: ExprArg<number>): Expression<number> {
-  return wrap(rawFn("CEIL", [nodeOf(expr)]))
+  return wrap(nodes.ceil(nodeOf(expr)))
 }
 
 /**
@@ -2173,41 +1930,35 @@ export function ceil(expr: ExprArg<number>): Expression<number> {
  * the printer refuses.
  */
 export function toJson<T>(expr: ExprArg<T>): Expression<unknown> {
-  return wrap(rawFn("TO_JSON", [nodeOf(expr)]))
+  return wrap(nodes.toJson(nodeOf(expr)))
 }
 
 /** JSON_BUILD_OBJECT(key, value, ...) — build JSON object (PG) */
 export function jsonBuildObject(
   ...pairs: [string, ExprArg<any>][]
 ): Expression<Record<string, unknown>> {
-  // `JSON_BUILD_OBJECT()` with no args emits `'{}'::json` on PG — but
-  // a builder call with zero pairs is almost always a logic bug (the
-  // caller meant to populate it). Refuse at build time; the user can
-  // always write `val('{}' as any)` if they really want an empty object.
-  assertMinArity("jsonBuildObject", pairs, 1)
-  const args: ExpressionNode[] = []
-  for (const [key, val] of pairs) {
-    args.push(rawLit(key))
-    args.push(nodeOf(val))
-  }
-  return wrap(rawFn("JSON_BUILD_OBJECT", args))
+  return wrap(
+    nodes.jsonBuildObject(
+      ...pairs.map(([key, value]): [string, ExpressionNode] => [key, nodeOf(value)]),
+    ),
+  )
 }
 
 // ── PostgreSQL array operators ──
 
 /** @> (array contains) */
 export function arrayContains(arr: ExprArg<any>, values: ExprArg<any>): Expression<boolean> {
-  return wrap(binOp("@>", nodeOf(arr), nodeOf(values)))
+  return wrap(nodes.arrayContains(nodeOf(arr), nodeOf(values)))
 }
 
 /** <@ (array contained by) */
 export function arrayContainedBy(arr: ExprArg<any>, values: ExprArg<any>): Expression<boolean> {
-  return wrap(binOp("<@", nodeOf(arr), nodeOf(values)))
+  return wrap(nodes.arrayContainedBy(nodeOf(arr), nodeOf(values)))
 }
 
 /** && (array overlaps) */
 export function arrayOverlaps(arr: ExprArg<any>, values: ExprArg<any>): Expression<boolean> {
-  return wrap(binOp("&&", nodeOf(arr), nodeOf(values)))
+  return wrap(nodes.arrayOverlaps(nodeOf(arr), nodeOf(values)))
 }
 
 /**
@@ -2222,10 +1973,9 @@ export function arrayOverlaps(arr: ExprArg<any>, values: ExprArg<any>): Expressi
  * ```
  */
 export function arrayLiteral<T>(elements: Expression<T>[]): Expression<T[]> {
-  return wrap({
-    type: "array_expr",
-    elements: elements.map((e) => (e as unknown as { node: ExpressionNode }).node),
-  })
+  return wrap(
+    nodes.arrayLiteral(elements.map((e) => (e as unknown as { node: ExpressionNode }).node)),
+  )
 }
 
 // ── PostgreSQL array functions ──
@@ -2250,7 +2000,7 @@ export function arrayLiteral<T>(elements: Expression<T>[]): Expression<T[]> {
  * ```
  */
 export function arrayAppend<T>(arr: ExprArg<T[]>, element: ExprArg<T>): Expression<T[]> {
-  return wrap<T[]>(rawFn("ARRAY_APPEND", [nodeOf(arr), nodeOf(element)]))
+  return wrap(nodes.arrayAppend(nodeOf(arr), nodeOf(element)))
 }
 
 /**
@@ -2265,7 +2015,7 @@ export function arrayAppend<T>(arr: ExprArg<T[]>, element: ExprArg<T>): Expressi
  * ```
  */
 export function arrayPrepend<T>(element: ExprArg<T>, arr: ExprArg<T[]>): Expression<T[]> {
-  return wrap<T[]>(rawFn("ARRAY_PREPEND", [nodeOf(element), nodeOf(arr)]))
+  return wrap(nodes.arrayPrepend(nodeOf(element), nodeOf(arr)))
 }
 
 /**
@@ -2280,7 +2030,7 @@ export function arrayPrepend<T>(element: ExprArg<T>, arr: ExprArg<T[]>): Express
  * ```
  */
 export function arrayCat<T>(arr1: ExprArg<T[]>, arr2: ExprArg<T[]>): Expression<T[]> {
-  return wrap<T[]>(rawFn("ARRAY_CAT", [nodeOf(arr1), nodeOf(arr2)]))
+  return wrap(nodes.arrayCat(nodeOf(arr1), nodeOf(arr2)))
 }
 
 /**
@@ -2297,7 +2047,7 @@ export function arrayCat<T>(arr1: ExprArg<T[]>, arr2: ExprArg<T[]>): Expression<
  * ```
  */
 export function arrayLength<T>(arr: ExprArg<T[]>, dim: number = 1): Expression<number> {
-  return wrap<number>(rawFn("ARRAY_LENGTH", [nodeOf(arr), rawLit(dim)]))
+  return wrap(nodes.arrayLength(nodeOf(arr), dim))
 }
 
 /**
@@ -2311,7 +2061,7 @@ export function arrayLength<T>(arr: ExprArg<T[]>, dim: number = 1): Expression<n
  * ```
  */
 export function arrayPositions<T>(arr: ExprArg<T[]>, element: ExprArg<T>): Expression<number[]> {
-  return wrap<number[]>(rawFn("ARRAY_POSITIONS", [nodeOf(arr), nodeOf(element)]))
+  return wrap(nodes.arrayPositions(nodeOf(arr), nodeOf(element)))
 }
 
 /**
@@ -2325,7 +2075,7 @@ export function arrayPositions<T>(arr: ExprArg<T[]>, element: ExprArg<T>): Expre
  * ```
  */
 export function arrayPosition<T>(arr: ExprArg<T[]>, element: ExprArg<T>): Expression<number> {
-  return wrap<number>(rawFn("ARRAY_POSITION", [nodeOf(arr), nodeOf(element)]))
+  return wrap(nodes.arrayPosition(nodeOf(arr), nodeOf(element)))
 }
 
 /**
@@ -2339,7 +2089,7 @@ export function arrayPosition<T>(arr: ExprArg<T[]>, element: ExprArg<T>): Expres
  * ```
  */
 export function arrayRemove<T>(arr: ExprArg<T[]>, element: ExprArg<T>): Expression<T[]> {
-  return wrap<T[]>(rawFn("ARRAY_REMOVE", [nodeOf(arr), nodeOf(element)]))
+  return wrap(nodes.arrayRemove(nodeOf(arr), nodeOf(element)))
 }
 
 /**
@@ -2356,7 +2106,7 @@ export function arrayReplace<T>(
   find: ExprArg<T>,
   replacement: ExprArg<T>,
 ): Expression<T[]> {
-  return wrap<T[]>(rawFn("ARRAY_REPLACE", [nodeOf(arr), nodeOf(find), nodeOf(replacement)]))
+  return wrap(nodes.arrayReplace(nodeOf(arr), nodeOf(find), nodeOf(replacement)))
 }
 
 /**
@@ -2378,11 +2128,13 @@ export function arrayToString<T>(
   separator: ExprArg<string>,
   nullString?: ExprArg<string>,
 ): Expression<string> {
-  const args: ExpressionNode[] = [nodeOf(arr), nodeOf(separator)]
-  if (nullString !== undefined) {
-    args.push(nodeOf(nullString))
-  }
-  return wrap<string>(rawFn("ARRAY_TO_STRING", args))
+  return wrap(
+    nodes.arrayToString(
+      nodeOf(arr),
+      nodeOf(separator),
+      nullString === undefined ? undefined : nodeOf(nullString),
+    ),
+  )
 }
 
 /**
@@ -2402,7 +2154,7 @@ export function arrayToString<T>(
  * ```
  */
 export function unnest<T>(arr: ExprArg<T[]>): Expression<T> {
-  return wrap<T>(rawFn("UNNEST", [nodeOf(arr)]))
+  return wrap(nodes.unnest(nodeOf(arr)))
 }
 
 /**
@@ -2541,46 +2293,21 @@ function buildGrouping(
   kind: "grouping_sets" | "cube" | "rollup",
   sets: ReadonlyArray<ReadonlyArray<GroupingItem>>,
 ): Expression<any> {
-  if (sets.length === 0) {
-    throw new InvalidExpressionError(
-      `${kind === "grouping_sets" ? "groupingSets" : kind}() requires at least one group.`,
-    )
-  }
-  if (kind !== "grouping_sets") {
-    // CUBE / ROLLUP take a single flat list — the builder only
-    // exposes variadic arg surfaces so this shouldn't hit authored
-    // code. The guard catches hand-crafted AST misuse.
-    if (sets[0]!.length === 0) {
-      throw new InvalidExpressionError(`${kind}() requires at least one grouping expression.`)
-    }
-  }
-  return wrap({
-    type: "grouping",
-    kind,
-    sets: sets.map((s) => s.map(groupingItemToNode)),
-  })
+  return wrap(
+    nodes.grouping(
+      kind,
+      sets.map((s) => s.map(groupingItemToNode)),
+    ),
+  )
 }
 
 function buildQuantified<T>(
   quantifier: "ANY" | "ALL" | "SOME",
   operand: Expression<T[]> | Expression<T>,
 ): Expression<T> {
-  const node = (operand as unknown as { node: ExpressionNode }).node
-  // The AST constrains the operand to subquery | array_expr | param
-  // | raw. Accept anything expression-shaped here; the printer
-  // enforces the valid subset.
-  if (
-    node.type !== "subquery" &&
-    node.type !== "array_expr" &&
-    node.type !== "param" &&
-    node.type !== "literal" &&
-    node.type !== "raw"
-  ) {
-    throw new InvalidExpressionError(
-      `${quantifier}(…) operand must be a subquery, array literal, or array param; got ${node.type}.`,
-    )
-  }
-  return wrap<T>({ type: "quantified", quantifier, operand: node })
+  return wrap<T>(
+    nodes.quantified(quantifier, (operand as unknown as { node: ExpressionNode }).node),
+  )
 }
 
 /**
@@ -2588,7 +2315,7 @@ function buildQuantified<T>(
  * on all four dialects. NULL input produces NULL output.
  */
 export function floor(expr: ExprArg<number>): Expression<number> {
-  return wrap(rawFn("FLOOR", [nodeOf(expr)]))
+  return wrap(nodes.floor(nodeOf(expr)))
 }
 
 // ─── Math helpers ──────────────────────────────────────────────────────────
@@ -2618,7 +2345,7 @@ export function floor(expr: ExprArg<number>): Expression<number> {
  * portable behaviour should guard the base with a CASE expression.
  */
 export function power(base: ExprArg<number>, exponent: ExprArg<number>): Expression<number> {
-  return wrap(rawFn("POWER", [nodeOf(base), nodeOf(exponent)]))
+  return wrap(nodes.power(nodeOf(base), nodeOf(exponent)))
 }
 
 /**
@@ -2630,7 +2357,7 @@ export function power(base: ExprArg<number>, exponent: ExprArg<number>): Express
  * you need portable handling.
  */
 export function sqrt(expr: ExprArg<number>): Expression<number> {
-  return wrap(rawFn("SQRT", [nodeOf(expr)]))
+  return wrap(nodes.sqrt(nodeOf(expr)))
 }
 
 /**
@@ -2648,7 +2375,7 @@ export function sqrt(expr: ExprArg<number>): Expression<number> {
  * own error. Guard with `CASE WHEN x > 0 ...` for portable handling.
  */
 export function ln(expr: ExprArg<number>): Expression<number> {
-  return wrap(rawFn("LN", [nodeOf(expr)]))
+  return wrap(nodes.ln(nodeOf(expr)))
 }
 
 /**
@@ -2676,7 +2403,7 @@ export function ln(expr: ExprArg<number>): Expression<number> {
  * handling.
  */
 export function log(expr: ExprArg<number>): Expression<number> {
-  return wrap(rawFn("LOG", [nodeOf(expr)]))
+  return wrap(nodes.log(nodeOf(expr)))
 }
 
 /**
@@ -2684,7 +2411,7 @@ export function log(expr: ExprArg<number>): Expression<number> {
  * support `EXP`. Inverse of {@link ln}. NULL in → NULL out.
  */
 export function exp(expr: ExprArg<number>): Expression<number> {
-  return wrap(rawFn("EXP", [nodeOf(expr)]))
+  return wrap(nodes.exp(nodeOf(expr)))
 }
 
 /**
@@ -2694,7 +2421,7 @@ export function exp(expr: ExprArg<number>): Expression<number> {
  * range comparisons).
  */
 export function sign(expr: ExprArg<number>): Expression<number> {
-  return wrap(rawFn("SIGN", [nodeOf(expr)]))
+  return wrap(nodes.sign(nodeOf(expr)))
 }
 
 /**
@@ -2710,7 +2437,7 @@ export function sign(expr: ExprArg<number>): Expression<number> {
  * ```
  */
 export function pi(): Expression<number> {
-  return wrap(rawFn("PI", []))
+  return wrap(nodes.pi())
 }
 
 /**
@@ -2718,7 +2445,7 @@ export function pi(): Expression<number> {
  * (3.35+) / MSSQL all support it. NULL in → NULL out.
  */
 export function degrees(expr: ExprArg<number>): Expression<number> {
-  return wrap(rawFn("DEGREES", [nodeOf(expr)]))
+  return wrap(nodes.degrees(nodeOf(expr)))
 }
 
 /**
@@ -2726,7 +2453,7 @@ export function degrees(expr: ExprArg<number>): Expression<number> {
  * (3.35+) / MSSQL all support it. NULL in → NULL out.
  */
 export function radians(expr: ExprArg<number>): Expression<number> {
-  return wrap(rawFn("RADIANS", [nodeOf(expr)]))
+  return wrap(nodes.radians(nodeOf(expr)))
 }
 
 /**
@@ -2735,7 +2462,7 @@ export function radians(expr: ExprArg<number>): Expression<number> {
  * / MSSQL all support it. NULL in → NULL out.
  */
 export function sin(expr: ExprArg<number>): Expression<number> {
-  return wrap(rawFn("SIN", [nodeOf(expr)]))
+  return wrap(nodes.sin(nodeOf(expr)))
 }
 
 /**
@@ -2743,7 +2470,7 @@ export function sin(expr: ExprArg<number>): Expression<number> {
  * SQLite (3.35+) / MSSQL. NULL in → NULL out.
  */
 export function cos(expr: ExprArg<number>): Expression<number> {
-  return wrap(rawFn("COS", [nodeOf(expr)]))
+  return wrap(nodes.cos(nodeOf(expr)))
 }
 
 /**
@@ -2752,7 +2479,7 @@ export function cos(expr: ExprArg<number>): Expression<number> {
  * `pi/2 + k*pi`; engines raise per-dialect arithmetic errors.
  */
 export function tan(expr: ExprArg<number>): Expression<number> {
-  return wrap(rawFn("TAN", [nodeOf(expr)]))
+  return wrap(nodes.tan(nodeOf(expr)))
 }
 
 /**
@@ -2764,13 +2491,5 @@ export function tan(expr: ExprArg<number>): Expression<number> {
  * ```
  */
 export function tuple(...exprs: ExprArg<any>[]): Expression<any> {
-  // `()` is a syntax error across PG / MySQL / SQLite / MSSQL. A single-
-  // element tuple emits `(x)` — equivalent to a parenthesized expression
-  // and legal, so we allow it.
-  assertMinArity("tuple", exprs, 1)
-  const node: TupleNode = {
-    type: "tuple",
-    elements: exprs.map((e) => nodeOf(e)),
-  }
-  return wrap(node)
+  return wrap(nodes.tuple(...exprs.map((a) => nodeOf(a))))
 }

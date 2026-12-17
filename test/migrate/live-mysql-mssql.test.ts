@@ -5,7 +5,7 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import type { Driver, Row } from "../../src/driver/types.ts"
 import { readLiveSchema } from "../../src/migrate/live.ts"
 import { ColumnBuilder } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 const tables = { t: { id: new ColumnBuilder("int", { isPrimaryKey: true, isNotNull: true }) } }
 

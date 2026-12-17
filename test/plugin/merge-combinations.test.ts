@@ -5,7 +5,7 @@ import { AuditTimestampPlugin } from "../../src/plugin/audit-timestamp.ts"
 import { softDelete } from "../../src/plugin/factories.ts"
 import { MultiTenantPlugin } from "../../src/plugin/multi-tenant.ts"
 import { integer, serial, text, timestamptz } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 const usersTable = {
   id: serial().primaryKey(),

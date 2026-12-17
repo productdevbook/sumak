@@ -3,7 +3,7 @@ import { sumak } from "sumak"
 import { pgDriver } from "sumak/drivers/pg"
 import { pgDialect } from "sumak/pg"
 
-import { tables } from "./schema.ts"
+import { schema } from "./schema.ts"
 
 /**
  * One pool per process; one sumak instance per pool. Express routes
@@ -16,7 +16,7 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL })
 export const db = sumak({
   dialect: pgDialect(),
   driver: pgDriver(pool),
-  tables,
+  schema,
   onQuery: (ev) => {
     if (ev.phase === "error") {
       console.error(`sql error: ${ev.sql}`, ev.error)

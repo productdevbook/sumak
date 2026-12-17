@@ -15,7 +15,7 @@ import { introspectSqlite } from "../../src/introspect/sqlite.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
 import { integer, text } from "../../src/schema/column.ts"
 import { defineTable } from "../../src/schema/table.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 // End-to-end: apply a sumak schema against an in-memory SQLite, read
 // the catalogs back with `introspectSqlite`, and check the recovered

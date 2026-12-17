@@ -6,8 +6,8 @@ import { pgDialect } from "../src/dialect/pg.ts"
 import { sqliteDialect } from "../src/dialect/sqlite.ts"
 import { SecurityError, UnsupportedDialectFeatureError } from "../src/errors.ts"
 import { tx } from "../src/ns/tx.ts"
-import { sumak } from "../src/sumak.ts"
 import { validateDataType } from "../src/utils/security.ts"
+import { sumak } from "./legacy.ts"
 
 describe("Audit #9 regressions", () => {
   describe("validateDataType — accepts compound precision+suffix types", () => {

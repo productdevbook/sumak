@@ -10,7 +10,7 @@ import { MysqlPrinter } from "../src/printer/mysql.ts"
 import { PgPrinter } from "../src/printer/pg.ts"
 import { SqlitePrinter } from "../src/printer/sqlite.ts"
 import { integer, serial } from "../src/schema/column.ts"
-import { sumak } from "../src/sumak.ts"
+import { sumak } from "./legacy.ts"
 
 describe("Audit #19 regressions", () => {
   describe("INSERT column / value dimension check", () => {

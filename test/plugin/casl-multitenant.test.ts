@@ -5,7 +5,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { caslAuthz } from "../../src/plugin/casl.ts"
 import { multiTenant } from "../../src/plugin/factories.ts"
 import { integer, serial, text } from "../../src/schema/index.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 // The two plugins both inject WHERE predicates via transformNode.
 // Registration order matters for readability (authz → tenancy is

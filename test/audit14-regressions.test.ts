@@ -8,7 +8,7 @@ import { UnsupportedDialectFeatureError } from "../src/errors.ts"
 import { MssqlPrinter } from "../src/printer/mssql.ts"
 import { PgPrinter } from "../src/printer/pg.ts"
 import { serial, text } from "../src/schema/column.ts"
-import { sumak } from "../src/sumak.ts"
+import { sumak } from "./legacy.ts"
 
 describe("Audit #14 regressions", () => {
   describe("MSSQL UPDATE/DELETE with LIMIT/ORDER BY is rejected", () => {

@@ -95,7 +95,10 @@ const tablesFor = (v: Variant, dialect: "mysql" | "mssql") => ({
 
 export function buildSchema(dialect: "mysql" | "mssql", v: Variant = {}) {
   const tables = tablesFor(v, dialect)
-  const probe = sumak({ dialect: dialect === "mysql" ? mysqlDialect() : mssqlDialect(), tables })
+  const probe = sumak({
+    dialect: dialect === "mysql" ? mysqlDialect() : mssqlDialect(),
+    schema: defineSchema({ tables }),
+  })
   const view = createView("lcs_big_orders")
     .asSelect(
       probe
@@ -275,11 +278,11 @@ export function describeLiveCli(target: LiveTarget): void {
         }
       })
 
-      it("leaves live views alone when the schema is only { tables }", async () => {
+      it("leaves live views alone when the schema declares only tables", async () => {
         await migrate(config(), "up")
         await conn.exec("CREATE VIEW hand_view AS SELECT 1 AS x")
         const { tables } = buildSchema(dialect)
-        const tablesOnly = config({}, { schema: () => ({ tables }) })
+        const tablesOnly = config({}, { schema: () => defineSchema({ tables }) })
         expect(await migrate(tablesOnly, "plan")).toBe("-- no changes\n")
         await migrate(tablesOnly, "up", { "allow-destructive": true })
         expect(await conn.views()).toEqual(expect.arrayContaining(["hand_view", "lcs_big_orders"]))

@@ -5,6 +5,7 @@ import type {
   DropFunctionNode,
   DropTriggerNode,
 } from "../ast/ddl-nodes.ts"
+import { functionKey, inputArgTypes, triggerKey } from "../schema/object-keys.ts"
 import { callNames, canonicalJson, topoOrder } from "./schema-objects.ts"
 
 export type FunctionsList = readonly CreateFunctionNode[]
@@ -25,17 +26,7 @@ export interface RoutineDiffOptions {
 
 const norm = (s: string): string => s.trim().replace(/\s+/g, " ").toLowerCase()
 
-export function inputArgTypes(node: CreateFunctionNode): string[] {
-  return node.args.filter((a) => a.mode !== "OUT").map((a) => a.type.trim())
-}
-
-export function functionKey(node: CreateFunctionNode): string {
-  return `${node.schema ?? ""}.${node.name}(${inputArgTypes(node).map(norm).join(",")})`
-}
-
-export function triggerKey(node: CreateTriggerNode): string {
-  return `${node.schema ?? ""}.${node.table}.${node.name}`
-}
+export { functionKey, inputArgTypes, triggerKey }
 
 function withoutReplace<T extends { orReplace?: boolean }>(node: T): T {
   const copy: { orReplace?: boolean } = { ...node }

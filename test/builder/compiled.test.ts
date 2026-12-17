@@ -158,7 +158,7 @@ describe("collectPlaceholders", () => {
 
 describe("builder.toCompiled() — chainable compile-query entry point", () => {
   it("SELECT builder exposes .toCompiled()", async () => {
-    const { sumak } = await import("../../src/sumak.ts")
+    const { sumak } = await import("../legacy.ts")
     const { pgDialect } = await import("../../src/dialect/pg.ts")
     const { serial, text } = await import("../../src/schema/column.ts")
 
@@ -185,7 +185,7 @@ describe("builder.toCompiled() — chainable compile-query entry point", () => {
   })
 
   it("UPDATE builder exposes .toCompiled()", async () => {
-    const { sumak } = await import("../../src/sumak.ts")
+    const { sumak } = await import("../legacy.ts")
     const { pgDialect } = await import("../../src/dialect/pg.ts")
     const { serial, text } = await import("../../src/schema/column.ts")
 

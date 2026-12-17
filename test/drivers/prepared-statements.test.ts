@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { pgDriver } from "../../src/drivers/pg.ts"
 import type { PgStatement } from "../../src/drivers/pg.ts"
-import { placeholder, sumak } from "../../src/index.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { placeholder, sumak } from "../legacy.ts"
 
 // A compiled query's SQL text is fixed, which is the condition a server-side
 // prepared statement needs. PostgreSQL then parses and plans once per

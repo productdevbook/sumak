@@ -4,9 +4,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { isAbortError } from "../../src/driver/types.ts"
 import { serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
+import { sumak } from "../legacy.ts"
 
 // Builders forward `{ signal }` from `.many()` / `.one()` / `.first()`
 // / `.exec()` into the driver. With an already-aborted signal the

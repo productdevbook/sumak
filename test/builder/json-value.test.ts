@@ -10,7 +10,7 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { normalizeExpression } from "../../src/normalize/expression.ts"
 import { jsonb, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 const tables = {
   events: {

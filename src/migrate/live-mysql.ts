@@ -1,11 +1,12 @@
 import type { CreateViewNode } from "../ast/ddl-nodes.ts"
+import { compileDDL } from "../builder/ddl/db.ts"
 import { runInTransaction } from "../driver/transaction.ts"
 import type { Driver } from "../driver/types.ts"
 import { isSchema, managedKinds } from "../schema/define-schema.ts"
 import type { SchemaKind } from "../schema/define-schema.ts"
 import type { NormalizedTable } from "../schema/table.ts"
-import type { Sumak } from "../sumak.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
+import type { MigrationDb } from "./db.ts"
 import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
 import type { SchemaLike } from "./diff.ts"
 import type { LiveColumn, Outcome } from "./live-shared.ts"
@@ -211,8 +212,8 @@ async function readForeignKeys(
 const names = async (driver: Driver, sql: string, params: unknown[]): Promise<string[]> =>
   ((await driver.query(sql, params)) as { name: unknown }[]).map((r) => text(r.name))
 
-export async function readLiveMysql<DB>(
-  db: Sumak<DB>,
+export async function readLiveMysql(
+  db: MigrationDb,
   desired: SchemaLike,
   namespace: string | undefined,
 ): Promise<LiveSchema> {
@@ -289,7 +290,8 @@ export async function readLiveMysql<DB>(
         created.push(temp)
         await tx.execute(`DROP TEMPORARY TABLE IF EXISTS ${q(temp)}`, [])
         for (const node of diffSchemas({}, { [temp]: source })) {
-          const step = db.compileDDL(
+          const step = compileDDL(
+            db,
             node.type === "create_table" ? { ...node, temporary: true } : node,
           )
           await tx.execute(step.sql, step.params)

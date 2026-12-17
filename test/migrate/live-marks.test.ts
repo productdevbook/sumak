@@ -8,7 +8,7 @@ import { planMigration, runPlan, withMigrationLock } from "../../src/migrate/run
 import { integer } from "../../src/schema/column.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import type { CheckDef, IndexDef } from "../../src/schema/table.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 const withCheck = (c: CheckDef) => ({
   lm_t: defineTable("lm_t", { id: integer() }, { constraints: { checks: [c] } }),

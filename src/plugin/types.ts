@@ -1,3 +1,4 @@
+import type { CreateViewNode } from "../ast/ddl-nodes.ts"
 import type { ASTNode } from "../ast/nodes.ts"
 import type { OnQueryListener } from "../driver/types.ts"
 import type { HookName, SumakHooks } from "./hooks.ts"
@@ -48,6 +49,16 @@ export interface SumakPluginSetupContext {
   addOnQuery(listener: OnQueryListener): void
 }
 
+/** The views the schema defines, which a row-scoping plugin must know to refuse the ones that bypass it. */
+export type PluginViews = Readonly<Record<string, CreateViewNode>>
+
+/** The tables and columns a plugin's options name, so `sumak()` can reject names the schema does not have. */
+export interface PluginTargets {
+  readonly tables?: readonly string[]
+  readonly views?: readonly string[]
+  readonly columns?: readonly { readonly table?: string; readonly column: string }[]
+}
+
 /**
  * Plugin interface for sumak.
  *
@@ -64,8 +75,20 @@ export interface SumakPluginSetupContext {
 export interface SumakPlugin {
   readonly name: string
 
+  /** Names this plugin's options refer to; a name missing from the schema makes `sumak()` throw. */
+  readonly targets?: PluginTargets
+
+  /** Called with the schema's views when the plugin joins a `Sumak`; returns the plugin to use. */
+  forViews?(views: PluginViews): SumakPlugin
+
   /** Transform AST before compilation. Return a new node (never mutate). */
   transformNode?(node: ASTNode): ASTNode
+
+  /**
+   * Transform the whole statement once, after every plugin's `transformNode` has run on it and on
+   * the statements nested in it. For a rewrite that needs to see the enclosing statements.
+   */
+  transformTree?(node: ASTNode): ASTNode
 
   /**
    * Transform result rows after execution. The second parameter carries

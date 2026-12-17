@@ -5,7 +5,7 @@ import { ForbiddenByCaslError } from "../../src/casl/where.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { caslAuthz } from "../../src/plugin/casl.ts"
 import { integer, serial, text } from "../../src/schema/index.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 // Real `@casl/ability` backs every test — the point of the plugin
 // is transparent WHERE injection against a live ability, so mocking

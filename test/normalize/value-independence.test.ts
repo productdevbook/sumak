@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest"
 import { and, or } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 // The compile pipeline must be a pure function of query *shape*. A parameter's
 // runtime value may only reach `params`, never the SQL string.

@@ -14,9 +14,9 @@ import { createFunction } from "../../src/builder/ddl/function.ts"
 import { triggerScope } from "../../src/builder/ddl/plpgsql.ts"
 import { createTrigger } from "../../src/builder/ddl/trigger.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { arg, sumak, val } from "../../src/index.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
+import { arg, sumak, val } from "../legacy.ts"
 
 // Issue #91 asks for database infrastructure to live in the codebase as typed
 // code rather than in `.sql` files run by a deploy script. Phase 1 gave

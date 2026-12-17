@@ -4,7 +4,7 @@ import { sql } from "../../src/builder/sql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { boolean, integer, text, timestamp, uuid } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 // Expression defaults + literal defaults + GENERATED columns: three
 // separate paths through ColumnDef → ColumnDefinitionNode. Every path

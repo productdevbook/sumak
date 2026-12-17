@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 describe("CREATE TABLE", () => {
   const db = sumak({ dialect: pgDialect(), tables: {} })

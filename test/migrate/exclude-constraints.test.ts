@@ -16,10 +16,10 @@ import { diffSchemas } from "../../src/migrate/diff.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
 import { ColumnBuilder, integer, serial, text } from "../../src/schema/column.ts"
 import { defineTable } from "../../src/schema/table.ts"
-import { sumak } from "../../src/sumak.ts"
 import type { SQLDialect } from "../../src/types.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
+import { sumak } from "../legacy.ts"
 
 // PostgreSQL EXCLUDE constraint — a table-level generalisation of
 // UNIQUE where each element pairs a column/expression with a

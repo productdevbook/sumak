@@ -101,7 +101,7 @@ export class DropViewBuilder {
 // The richer multi-table / `ONLY` / `CONTINUE IDENTITY` / `RESTRICT`
 // surface lives in {@link ../truncate.ts}'s `TruncateBuilder`. The
 // thin builder kept here is the legacy single-table entry point exposed
-// via `db.schema.truncateTable(name)` — it stays for backwards
+// via `ddl(db).truncateTable(name)` — it stays for backwards
 // compatibility, and forwards to the same AST node shape (`tables` is
 // always a single-element array).
 

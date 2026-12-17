@@ -11,9 +11,9 @@ import {
 } from "../../src/otel.ts"
 import type { OtelSpan, OtelTracer } from "../../src/otel.ts"
 import { serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
+import { sumak } from "../legacy.ts"
 
 // A hand-rolled Tracer mock that records every span's lifecycle. Using
 // the structural `OtelTracer` shim means we don't need @opentelemetry/api

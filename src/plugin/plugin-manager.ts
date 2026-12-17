@@ -38,7 +38,7 @@ export class PluginManager extends ASTWalker {
     this.plugins = Object.freeze([...plugins])
     let hasTransformNode = false
     for (const p of plugins) {
-      if (p.transformNode) {
+      if (p.transformNode || p.transformTree) {
         hasTransformNode = true
         break
       }
@@ -64,7 +64,11 @@ export class PluginManager extends ASTWalker {
     // Dispatching through visitNode already applies the plugin chain at
     // every SelectNode / DML node it reaches (see the visit* overrides).
     // Top-level chain application is done inside those overrides too.
-    return this.visitNode(node)
+    let result = this.visitNode(node)
+    for (const plugin of this.plugins) {
+      if (plugin.transformTree) result = plugin.transformTree(result)
+    }
+    return result
   }
 
   private applyPluginChain(node: ASTNode): ASTNode {

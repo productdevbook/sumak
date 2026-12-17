@@ -1,10 +1,9 @@
 import { Pool } from "pg"
-import { sumak } from "sumak"
+import { multiTenant, sumak } from "sumak"
 import { pgDriver } from "sumak/drivers/pg"
 import { pgDialect } from "sumak/pg"
-import { multiTenant } from "sumak/plugin"
 
-import { tables } from "./schema.ts"
+import { schema } from "./schema.ts"
 
 // Nuxt's Nitro server bundles `server/utils/` into every route via
 // auto-imports. We cache the pool on globalThis so HMR doesn't
@@ -15,7 +14,7 @@ const pool =
   globalForPool.__pgPool ?? new Pool({ connectionString: useRuntimeConfig().databaseUrl, max: 10 })
 if (process.env.NODE_ENV !== "production") globalForPool.__pgPool = pool
 
-const baseDb = sumak({ dialect: pgDialect(), driver: pgDriver(pool), tables })
+const baseDb = sumak({ dialect: pgDialect(), driver: pgDriver(pool), schema })
 
 /**
  * Request-scoped DB handle. Every route handler calls `dbFor(tid)`
@@ -25,6 +24,6 @@ const baseDb = sumak({ dialect: pgDialect(), driver: pgDriver(pool), tables })
  */
 export function dbFor(tenantId: number) {
   return baseDb.use(
-    multiTenant({ tables: Object.keys(tables), column: "tenantId", tenantId, strict: true }),
+    multiTenant({ tables: Object.keys(schema.tables), column: "tenantId", tenantId, strict: true }),
   )
 }

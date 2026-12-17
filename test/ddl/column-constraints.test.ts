@@ -6,8 +6,8 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { integer, serial, varchar } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
 import { columnConstraintName } from "../../src/utils/constraint-name.ts"
+import { sumak } from "../legacy.ts"
 
 const dialects = {
   pg: pgDialect,

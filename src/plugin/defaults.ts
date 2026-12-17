@@ -196,6 +196,12 @@ export function defaults(config: DefaultsConfig): SumakPlugin {
 
   return {
     name: "defaults",
+    targets: {
+      tables: [...tables.keys()],
+      columns: [...tables].flatMap(([table, cols]) =>
+        [...cols.keys()].map((column) => ({ table, column })),
+      ),
+    },
     transformNode(node: ASTNode): ASTNode {
       if (node.type === "insert") return transformInsert(node)
       return node

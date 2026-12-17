@@ -1,6 +1,8 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
+import { sql } from "sumak"
+import { case_ } from "sumak/pg"
 
 import { currentTenantId } from "@/lib/auth"
 import { dbFor } from "@/lib/db"
@@ -22,13 +24,13 @@ export async function toggleTask(formData: FormData) {
   // won't touch someone else's row.
   await db
     .update("tasks")
-    .set({
-      doneAt: ({ doneAt }) =>
-        // sumak's raw expression helper — typed as Expression<Date|null>
-        // so the assignment typechecks.
-        doneAt.isNull().then(new Date()).else(null),
-    } as never)
-    .where(({ id: col }) => col.eq(id))
+    .set(({ tasks }) => ({
+      doneAt: case_()
+        .when(tasks.doneAt.isNull(), sql<Date>`CURRENT_TIMESTAMP`)
+        .else_(sql<Date | null>`NULL`)
+        .end(),
+    }))
+    .where(({ tasks }) => tasks.id.eq(id))
     .exec()
 
   revalidatePath("/")

@@ -1,4 +1,4 @@
-import type { Sumak } from "../sumak.ts"
+import type { MigrationDb } from "./db.ts"
 import type { SchemaLike } from "./diff.ts"
 import { readLiveMssql } from "./live-mssql.ts"
 import { readLiveMysql } from "./live-mysql.ts"
@@ -42,8 +42,8 @@ export interface LiveSchema {
  * are compared from their definitions, and an existing view is not compared. The `sumak`
  * instance needs a driver; on MySQL one with `transaction()`.
  */
-export async function readLiveSchema<DB>(
-  db: Sumak<DB>,
+export async function readLiveSchema(
+  db: MigrationDb,
   desired: SchemaLike,
   options: LiveSchemaOptions = {},
 ): Promise<LiveSchema> {

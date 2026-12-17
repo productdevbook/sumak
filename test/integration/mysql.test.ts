@@ -4,7 +4,7 @@ import { and, count, val } from "../../src/builder/eb.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import type { Mysql2Pool } from "../../src/drivers/mysql2.ts"
 import { boolean, integer, jsonb, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 /**
  * Opt-in MySQL roundtrip suite. Mirrors a subset of the PGlite test

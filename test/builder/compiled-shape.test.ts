@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { placeholder, sumak } from "../../src/index.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { placeholder, sumak } from "../legacy.ts"
 
 // A compiled query exists so that a request does nothing but fill parameters.
 // These pin the properties that make that true; the timing itself belongs in

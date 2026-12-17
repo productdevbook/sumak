@@ -8,7 +8,7 @@ import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { bigserial, serial } from "../../src/schema/column.ts"
 import { defineTable } from "../../src/schema/table.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 const dialects = {
   pg: pgDialect,

@@ -10,8 +10,8 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { win } from "../../src/ns/win.ts"
 import { integer, real, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
+import { sumak } from "../legacy.ts"
 
 const tables = {
   ticks: {

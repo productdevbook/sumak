@@ -1,3 +1,4 @@
+import { MSSQL_ACTION_FUNCTION_NAME } from "../ast/mssql-action.ts"
 import type {
   ArrayExprNode,
   BinaryOpNode,
@@ -21,7 +22,6 @@ import type {
   UpdateNode,
   WindowFunctionNode,
 } from "../ast/nodes.ts"
-import { MSSQL_ACTION_FUNCTION_NAME } from "../builder/eb.ts"
 import { assertFeature } from "../dialect/features.ts"
 import { UnsupportedDialectFeatureError } from "../errors.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"

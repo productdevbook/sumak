@@ -8,7 +8,7 @@ import { applyMigration, planMigration } from "../../../src/migrate/runner.ts"
 import { integer, serial, text, varchar } from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { defineTable } from "../../../src/schema/table.ts"
-import { sumak } from "../../../src/sumak.ts"
+import { sumak } from "../../legacy.ts"
 
 // Real-MSSQL roundtrip. Skipped unless INTEGRATION_DB=1 is set.
 // Start with:

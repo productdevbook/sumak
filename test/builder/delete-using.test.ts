@@ -6,7 +6,7 @@ import { UpdateBuilder } from "../../src/builder/update.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 describe("DELETE ... USING (PG)", () => {
   it("untyped DELETE USING", () => {

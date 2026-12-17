@@ -5,9 +5,9 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
-import { sumak } from "../../src/sumak.ts"
 import { FN_CASES, FN_TABLES, compileCase } from "../helpers/function-catalog.ts"
 import { FN_EXPECTED } from "../helpers/function-expected.ts"
+import { sumak } from "../legacy.ts"
 
 const dbs = {
   pg: sumak({ dialect: pgDialect(), tables: FN_TABLES }),

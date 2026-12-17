@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { mssqlDialect } from "../../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../../src/dialect/mysql.ts"
-import { sumak } from "../../../src/sumak.ts"
 import {
   FN_CASES,
   FN_FIXTURES,
@@ -11,6 +10,7 @@ import {
   normalizeRows,
 } from "../../helpers/function-catalog.ts"
 import { FN_EXPECTED } from "../../helpers/function-expected.ts"
+import { sumak } from "../../legacy.ts"
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
 const enabled = env?.INTEGRATION_DB === "1"

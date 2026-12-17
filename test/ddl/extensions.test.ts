@@ -9,8 +9,8 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { SecurityError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { DDLPrinter } from "../../src/printer/ddl.ts"
-import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
+import { sumak } from "../legacy.ts"
 
 const pg = sumak({ dialect: pgDialect(), tables: {} })
 const my = sumak({ dialect: mysqlDialect(), tables: {} })

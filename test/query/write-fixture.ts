@@ -16,9 +16,9 @@ import { writeRoot } from "../../src/query/write-root.ts"
 import type { WriteRoot } from "../../src/query/write-root.ts"
 import type { WriteContext } from "../../src/query/write.ts"
 import { boolean, integer, serial, text, timestamp } from "../../src/schema/column.ts"
-import type { Sumak } from "../../src/sumak.ts"
-import { sumak } from "../../src/sumak.ts"
 import type { SQLDialect } from "../../src/types.ts"
+import type { Sumak } from "../legacy.ts"
+import { sumak } from "../legacy.ts"
 
 export const wtables = {
   users: {

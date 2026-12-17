@@ -5,9 +5,9 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { ValidationError } from "../../src/errors.ts"
 import { validators } from "../../src/plugin/validators.ts"
 import { integer, serial, text, timestamptz } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
+import { sumak } from "../legacy.ts"
 
 describe("validators plugin", () => {
   describe("INSERT", () => {

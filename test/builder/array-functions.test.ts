@@ -22,7 +22,7 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { arr } from "../../src/ns/arr.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 // Schema only carries scalar columns — PG arrays have no first-class
 // schema-side builder yet. The builder API takes plain `Expression<T[]>`,

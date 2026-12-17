@@ -4,7 +4,7 @@ import { and, exists, unsafeRawExpr, unsafeSqlFn, val } from "../../src/builder/
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { findRawNodes, hasRawNodes, setUnsafeWarnHandler } from "../../src/security.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 afterEach(() => {
   setUnsafeWarnHandler(undefined)

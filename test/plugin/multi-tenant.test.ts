@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { MultiTenantPlugin } from "../../src/plugin/multi-tenant.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 describe("MultiTenantPlugin", () => {
   it("refuses a config that would filter nothing", () => {

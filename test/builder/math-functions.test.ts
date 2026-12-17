@@ -22,7 +22,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { num } from "../../src/ns/num.ts"
 import { numeric, real, serial } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 const tables = {
   measurements: {

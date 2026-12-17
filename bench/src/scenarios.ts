@@ -22,23 +22,25 @@ import {
   sql as kSql,
 } from "kysely"
 
-import { typedCol, typedGt, typedLit } from "../../src/ast/typed-expression.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
 import {
   and as sand,
+  column,
+  exists as sexists,
+  or as sor,
+  scalar as sscalar,
+} from "../../src/query/expression.ts"
+import {
   anyValue as sanyValue,
   arrayLength as sarrayLength,
   avg as savg,
   case_ as scase,
   coalesce as scoalesce,
   count as scount,
-  countDistinct as scountDistinct,
   dateTrunc as sdateTrunc,
-  exists as sexists,
   extract as sextract,
   jsonValue as sjsonValue,
   max as smax,
-  or as sor,
-  over as sover,
   percentileCont as spercentileCont,
   position as sposition,
   power as spower,
@@ -46,11 +48,9 @@ import {
   regexpReplace as sregexpReplace,
   rowNumber as srowNumber,
   stddev as sstddev,
-  subqueryExpr as ssubqueryExpr,
-  val as sval,
-  withinGroup as swithinGroup,
-} from "../../src/builder/eb.ts"
-import { pgDialect } from "../../src/dialect/pg.ts"
+} from "../../src/query/functions-pg.ts"
+import { sql } from "../../src/query/sql.ts"
+import { defineSchema } from "../../src/schema/index.ts"
 import { sumak } from "../../src/sumak.ts"
 import { comments as dComments, posts as dPosts, users as dUsers } from "./schema-drizzle.ts"
 import type { BenchDatabase } from "./schema-kysely.ts"
@@ -62,7 +62,7 @@ import { tables } from "./schema-sumak.ts"
  * we leave `driver` off. The same instance is reused across benchmark
  * iterations; each `.toSQL()` call builds a fresh AST.
  */
-const s = sumak({ dialect: pgDialect(), tables })
+const s = sumak({ dialect: pgDialect(), schema: defineSchema({ tables }) })
 
 /**
  * Drizzle's compile path requires a drizzle instance. We use the
@@ -133,7 +133,7 @@ export const scenarios: Scenario[] = [
       s
         .selectFrom("users")
         .select("id", "name")
-        .where(({ id }) => id.eq(42))
+        .where(({ users }) => users.id.eq(42))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -152,7 +152,7 @@ export const scenarios: Scenario[] = [
       s
         .selectFrom("posts")
         .selectAll()
-        .where(({ authorId, published }) => sand(authorId.eq(7), published.gt(0)))
+        .where(({ posts }) => sand(posts.authorId.eq(7), posts.published.gt(0)))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -178,7 +178,7 @@ export const scenarios: Scenario[] = [
       s
         .selectFrom("posts")
         .innerJoin("users", ({ posts, users }) => posts.authorId.eq(users.id))
-        .select("posts.id", "posts.title", "users.name")
+        .select(({ posts, users }) => ({ id: posts.id, title: posts.title, name: users.name }))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -225,7 +225,7 @@ export const scenarios: Scenario[] = [
       s
         .update("users")
         .set({ name: "x" })
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(d.update(dUsers).set({ name: "x" }).where(eq(dUsers.id, 1)).toSQL()),
@@ -237,7 +237,7 @@ export const scenarios: Scenario[] = [
     sumak: () =>
       s
         .deleteFrom("users")
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL(),
     drizzle: () => drizzleToResult(d.delete(dUsers).where(eq(dUsers.id, 1)).toSQL()),
     kysely: () => kyselyToResult(k.deleteFrom("users").where("id", "=", 1).compile()),
@@ -255,7 +255,7 @@ export const scenarios: Scenario[] = [
       s
         .selectFrom("users")
         .select("id", "name")
-        .where(({ id, name }) => sor(id.eq(1), name.eq("ada")))
+        .where(({ users }) => sor(users.id.eq(1), users.name.eq("ada")))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -280,7 +280,7 @@ export const scenarios: Scenario[] = [
       s
         .selectFrom("users")
         .selectAll()
-        .where(({ id }) => id.in([1, 2, 3, 4, 5]))
+        .where(({ users }) => users.id.in([1, 2, 3, 4, 5]))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -301,7 +301,7 @@ export const scenarios: Scenario[] = [
       s
         .selectFrom("users")
         .selectAll()
-        .where(({ id }) => id.in(IDS_100))
+        .where(({ users }) => users.id.in(IDS_100))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(d.select().from(dUsers).where(inArray(dUsers.id, IDS_100)).toSQL()),
@@ -324,11 +324,11 @@ export const scenarios: Scenario[] = [
     sumak: () =>
       s
         .selectFrom("users")
-        .select({
+        .select(({ users }) => ({
           total: scount(),
-          highestId: smax(typedCol<number>("id")),
-          avgId: savg(typedCol<number>("id")),
-        })
+          highestId: smax(users.id),
+          avgId: savg(users.id),
+        }))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -357,7 +357,7 @@ export const scenarios: Scenario[] = [
         .select("authorId")
         .select({ total: scount() })
         .groupBy("authorId")
-        .having(({ authorId }) => authorId.gt(0))
+        .having(({ posts }) => posts.authorId.gt(0))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -391,7 +391,11 @@ export const scenarios: Scenario[] = [
         .selectFrom("comments")
         .leftJoin("posts", ({ comments, posts }) => comments.postId.eq(posts.id))
         .leftJoin("users", ({ comments, users }) => comments.authorId.eq(users.id))
-        .select("comments.id", "posts.title", "users.name")
+        .select(({ comments, posts, users }) => ({
+          id: comments.id,
+          title: posts.title,
+          name: users.name,
+        }))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -418,12 +422,11 @@ export const scenarios: Scenario[] = [
       const active = s
         .selectFrom("users")
         .select("id")
-        .where(({ id }) => id.gt(0))
-        .build()
+        .where(({ users }) => users.id.gt(0))
       return s
         .selectFrom("posts")
         .selectAll()
-        .where(({ authorId }) => authorId.in(active))
+        .where(({ posts }) => posts.authorId.in(active))
         .toSQL()
     },
     drizzle: () =>
@@ -450,7 +453,7 @@ export const scenarios: Scenario[] = [
   },
   {
     name: "insert-many-100",
-    sumak: () => s.insertInto("users").valuesMany(INSERT_MANY_ROWS).toSQL(),
+    sumak: () => s.insertInto("users").values(INSERT_MANY_ROWS).toSQL(),
     drizzle: () => drizzleToResult(d.insert(dUsers).values(INSERT_MANY_ROWS).toSQL()),
     kysely: () => kyselyToResult(k.insertInto("users").values(INSERT_MANY_ROWS).compile()),
   },
@@ -460,8 +463,14 @@ export const scenarios: Scenario[] = [
       s
         .selectFrom("posts")
         .selectAll()
-        .where(({ authorId, published, title, body, id }) =>
-          sand(authorId.eq(1), published.gt(0), title.neq(""), body.neq(""), id.gt(0)),
+        .where(({ posts }) =>
+          sand(
+            posts.authorId.eq(1),
+            posts.published.gt(0),
+            posts.title.neq(""),
+            posts.body.neq(""),
+            posts.id.gt(0),
+          ),
         )
         .toSQL(),
     drizzle: () =>
@@ -509,9 +518,8 @@ export const scenarios: Scenario[] = [
       const active = s
         .selectFrom("users")
         .select("id", "name")
-        .where(({ id }) => id.gt(0))
-        .build()
-      return s.selectFrom("users").with("active", active).selectAll().toSQL()
+        .where(({ users }) => users.id.gt(0))
+      return s.with("active", active).selectFrom("users").selectAll().toSQL()
     },
     drizzle: () => {
       const active = d.$with("active").as(d.select().from(dUsers).where(gt(dUsers.id, 0)))
@@ -573,21 +581,13 @@ export const scenarios: Scenario[] = [
       const recent = s
         .selectFrom("posts")
         .select("id", "authorId")
-        .where(({ published }) => published.gt(0))
-        .build()
-      return (
-        s
-          .selectFrom("users")
-          .with("recent_posts", recent)
-          // Joining a CTE is not yet in the type — `.with()` does not add the
-          // name to the tables in scope — so the scenario reaches for the
-          // escape hatch to measure the compile path anyway.
-          .innerJoin("recent_posts" as never, ({ users, recent_posts }: any) =>
-            users.id.eq(recent_posts.authorId),
-          )
-          .select("users.id", "users.name")
-          .toSQL()
-      )
+        .where(({ posts }) => posts.published.gt(0))
+      return s
+        .with("recent_posts", recent)
+        .selectFrom("users")
+        .innerJoin("recent_posts", ({ users, recent_posts }) => users.id.eq(recent_posts.authorId))
+        .select(({ users }) => ({ id: users.id, name: users.name }))
+        .toSQL()
     },
     drizzle: () => {
       const recent = d
@@ -635,8 +635,8 @@ export const scenarios: Scenario[] = [
       const sub = s
         .selectFrom("users")
         .select("id", "name")
-        .where(({ id }) => id.gt(0))
-      return s.selectFromSubquery(sub, "u").selectAll().toSQL()
+        .where(({ users }) => users.id.gt(0))
+      return s.selectFrom(sub.as("u")).selectAll().toSQL()
     },
     drizzle: () => {
       const sub = d
@@ -662,8 +662,8 @@ export const scenarios: Scenario[] = [
     // `db.insert(t).select(qb)` vs kysely's
     // `.insertInto(...).columns(...).expression(...)`.
     sumak: () => {
-      const src = s.selectFrom("users").select("id", "name", "email", "createdAt").build()
-      return s.insertInto("users").fromSelect(src).toSQL()
+      const src = s.selectFrom("users").select("id", "name", "email", "createdAt")
+      return s.insertInto("users").fromSelect(["id", "name", "email", "createdAt"], src).toSQL()
     },
     drizzle: () => {
       const src = d
@@ -694,7 +694,7 @@ export const scenarios: Scenario[] = [
       s
         .selectFrom("users")
         .select("id")
-        .select({ displayName: scoalesce(typedCol<string | null>("name"), typedLit("unknown")) })
+        .select(({ users }) => ({ displayName: scoalesce(users.name, sql.lit("unknown")) }))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -752,11 +752,11 @@ export const scenarios: Scenario[] = [
     // — non-correlated scalar subquery as a SELECT column. Common
     // "include a top-level aggregate in every row" pattern.
     sumak: () => {
-      const inner = s.selectFrom("posts").select({ c: scount() }).build()
+      const inner = s.selectFrom("posts").select({ c: scount() })
       return s
         .selectFrom("users")
         .select("id", "name")
-        .select({ totalPosts: ssubqueryExpr<number>(inner) })
+        .select({ totalPosts: sscalar(inner) })
         .toSQL()
     },
     drizzle: () => {
@@ -790,8 +790,7 @@ export const scenarios: Scenario[] = [
       const inner = s
         .selectFrom("posts")
         .selectAll()
-        .where(({ authorId }) => authorId.gt(0))
-        .build()
+        .where(({ posts }) => posts.authorId.gt(0))
       return s
         .selectFrom("users")
         .selectAll()
@@ -829,12 +828,12 @@ export const scenarios: Scenario[] = [
       s
         .selectFrom("posts")
         .select("id")
-        .select({
+        .select(({ posts }) => ({
           status: scase()
-            .when(typedGt(typedCol<number>("published"), typedLit(0)), typedLit("published"))
-            .else_(typedLit("draft"))
+            .when(posts.published.gt(sql<number>`0`), sql.lit("published"))
+            .else_(sql.lit("draft"))
             .end(),
-        })
+        }))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -876,7 +875,8 @@ export const scenarios: Scenario[] = [
       s
         .insertInto("users")
         .values({ id: 1, name: "ada", email: "ada@x.io", createdAt: new Date(0) })
-        .onConflict({ columns: ["email"], do: { update: { name: "ada" } } })
+        .onConflict(["email"])
+        .doUpdate({ name: "ada" })
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -930,9 +930,9 @@ export const scenarios: Scenario[] = [
       s
         .selectFrom("posts")
         .select("id", "authorId")
-        .select({
-          rn: sover(srowNumber(), (w) => w.partitionBy("authorId").orderBy("id")),
-        })
+        .select(({ posts }) => ({
+          rn: srowNumber().over({ partitionBy: [posts.authorId], orderBy: [posts.id] }),
+        }))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -970,7 +970,7 @@ export const scenarios: Scenario[] = [
     sumak: () =>
       s
         .selectFrom("posts")
-        .select({ uniqueAuthors: scountDistinct(typedCol<number>("authorId")) })
+        .select(({ posts }) => ({ uniqueAuthors: scount(posts.authorId, { distinct: true }) }))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -1010,9 +1010,9 @@ export const scenarios: Scenario[] = [
       s
         .selectFrom("posts")
         .select("id", "authorId")
-        .select({
-          rk: sover(srank(), (w) => w.partitionBy("authorId").orderBy("id")),
-        })
+        .select(({ posts }) => ({
+          rk: srank().over({ partitionBy: [posts.authorId], orderBy: [posts.id] }),
+        }))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -1050,9 +1050,7 @@ export const scenarios: Scenario[] = [
     sumak: () =>
       s
         .selectFrom("posts")
-        .select({
-          p50: swithinGroup(spercentileCont(0.5), [{ expr: typedCol<number>("published") }]),
-        })
+        .select(({ posts }) => ({ p50: spercentileCont(0.5).withinGroup(posts.published.asc()) }))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -1089,11 +1087,11 @@ export const scenarios: Scenario[] = [
     sumak: () =>
       s
         .selectFrom("posts")
-        .window("w", (b) => b.partitionBy("authorId").orderBy("id"))
+        .window("w", ({ posts }) => ({ partitionBy: [posts.authorId], orderBy: [posts.id] }))
         .select("id", "authorId")
         .select({
-          rn: sover(srowNumber(), "w"),
-          rk: sover(srank(), "w"),
+          rn: srowNumber().over("w"),
+          rk: srank().over("w"),
         })
         .toSQL(),
     drizzle: () =>
@@ -1128,9 +1126,7 @@ export const scenarios: Scenario[] = [
     sumak: () =>
       s
         .selectFrom("posts")
-        .select({
-          name: sjsonValue(typedCol<unknown>("body"), "$.name") as never,
-        })
+        .select(({ posts }) => ({ name: sjsonValue(posts.body, "$.name") }))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -1159,7 +1155,7 @@ export const scenarios: Scenario[] = [
       s
         .selectFrom("posts")
         .selectAll()
-        .where(({ body }) => body.isJson())
+        .where(({ posts }) => posts.body.isJson())
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -1190,7 +1186,7 @@ export const scenarios: Scenario[] = [
       s
         .selectFrom("posts")
         .select("authorId")
-        .select({ sampleTitle: sanyValue(typedCol<string>("title")) })
+        .select(({ posts }) => ({ sampleTitle: sanyValue(posts.title) }))
         .groupBy("authorId")
         .toSQL(),
     drizzle: () =>
@@ -1233,14 +1229,14 @@ export const scenarios: Scenario[] = [
     // for simpler scenarios.
     sumak: () =>
       s
-        .mergeInto("users", {
-          source: "comments",
-          alias: "c",
-          on: ({ target, source }) => target.id.eq(source.authorId),
-        })
-        .whenMatchedThenUpdate({ name: "updated" })
-        .whenNotMatchedThenInsert({ id: 1, name: "new", email: "new@x.io", createdAt: new Date(0) })
-        .whenNotMatchedBySourceThenDelete()
+        .mergeInto("users")
+        .using("comments", "c", ({ users, c }) => users.id.eq(c.authorId))
+        .whenMatched()
+        .update({ name: "updated" })
+        .whenNotMatched()
+        .insert({ id: 1, name: "new", email: "new@x.io", createdAt: new Date(0) })
+        .whenNotMatchedBySource()
+        .delete()
         .toSQL(),
     drizzle: () => {
       // Drizzle has no MERGE — we emit the SQL via the package's
@@ -1289,9 +1285,7 @@ export const scenarios: Scenario[] = [
     sumak: () =>
       s
         .selectFrom("users")
-        .select({
-          clean: sregexpReplace(typedCol<string>("name"), "[^a-z]", "", "g"),
-        })
+        .select(({ users }) => ({ clean: sregexpReplace(users.name, "[^a-z]", "", "g") }))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -1319,7 +1313,7 @@ export const scenarios: Scenario[] = [
     sumak: () =>
       s
         .selectFrom("users")
-        .select({ m: sextract("month", typedCol<Date>("createdAt")) })
+        .select(({ users }) => ({ m: sextract("month", users.createdAt) }))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -1345,7 +1339,7 @@ export const scenarios: Scenario[] = [
     sumak: () =>
       s
         .selectFrom("users")
-        .select({ bucket: sdateTrunc("day", typedCol<Date>("createdAt")) })
+        .select(({ users }) => ({ bucket: sdateTrunc("day", users.createdAt) }))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -1375,7 +1369,7 @@ export const scenarios: Scenario[] = [
       s
         .selectFrom("posts")
         .select("authorId")
-        .select({ jitter: sstddev(typedCol<number>("published")) })
+        .select(({ posts }) => ({ jitter: sstddev(posts.published) }))
         .groupBy("authorId")
         .toSQL(),
     drizzle: () =>
@@ -1410,7 +1404,7 @@ export const scenarios: Scenario[] = [
     sumak: () =>
       s
         .selectFrom("users")
-        .select({ atIdx: sposition(sval("@"), typedCol<string>("email")) })
+        .select(({ users }) => ({ atIdx: sposition(sql<string>`'@'`, users.email) }))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -1438,7 +1432,7 @@ export const scenarios: Scenario[] = [
     sumak: () =>
       s
         .selectFrom("posts")
-        .select({ tagCount: sarrayLength(typedCol<string[]>("body")) })
+        .select({ tagCount: sarrayLength(column<string[]>("body")) })
         .toSQL(),
     drizzle: () =>
       drizzleToResult(
@@ -1465,7 +1459,7 @@ export const scenarios: Scenario[] = [
     sumak: () =>
       s
         .selectFrom("posts")
-        .select({ sq: spower(typedCol<number>("published"), sval(2)) })
+        .select(({ posts }) => ({ sq: spower(posts.published, sql<number>`2`) }))
         .toSQL(),
     drizzle: () =>
       drizzleToResult(

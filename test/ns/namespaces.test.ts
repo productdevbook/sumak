@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { arr, ast, num, pgDialect, str, sumak, val, win } from "../../src/index.ts"
+import { arr, ast, num, pgDialect, str, sumak, val, win } from "../legacy.ts"
 
 describe("namespaces — win", () => {
   it("exposes window functions", () => {

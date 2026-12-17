@@ -1,10 +1,11 @@
 import type { DDLNode } from "../ast/ddl-nodes.ts"
+import { compileDDL } from "../builder/ddl/db.ts"
 import { SumakError, UnsupportedDialectFeatureError } from "../errors.ts"
 import { mapColumnType } from "../printer/ddl-types.ts"
-import type { Sumak } from "../sumak.ts"
 import type { CompiledQuery } from "../types.ts"
 import { columnConstraintName } from "../utils/constraint-name.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
+import type { MigrationDb } from "./db.ts"
 import type { DiffOptions, SchemaLike } from "./diff.ts"
 import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
 
@@ -71,8 +72,8 @@ export interface MigrationOptions extends DiffOptions {
  * Compute a migration plan: run the diff, compile every step to SQL,
  * return both so the caller can preview. No driver calls happen here.
  */
-export function planMigration<DB>(
-  db: Sumak<DB>,
+export function planMigration(
+  db: MigrationDb,
   before: SchemaLike,
   after: SchemaLike,
   opts: MigrationOptions = {},
@@ -81,7 +82,7 @@ export function planMigration<DB>(
   const nodes = diffSchemas(before, after, { ...opts, columnConstraints: dialect !== "sqlite" })
   assertIndexableColumns(dialect, after)
   assertTypeChangesUnblocked(dialect, nodes, before)
-  const steps = nodes.map((n) => db.compileDDL(n))
+  const steps = nodes.map((n) => compileDDL(db, n))
   const hasDestructiveSteps = nodes.some(
     (n) =>
       n.type === "drop_table" ||
@@ -175,8 +176,8 @@ function assertIndexableColumns(dialect: string, after: SchemaLike): void {
  * (e.g. MySQL auto-commits most DDL), pass `transaction: false` and
  * handle rollback at the application level.
  */
-export async function applyMigration<DB>(
-  db: Sumak<DB>,
+export async function applyMigration(
+  db: MigrationDb,
   before: SchemaLike,
   after: SchemaLike,
   opts: MigrationOptions = {},
@@ -190,8 +191,8 @@ export async function applyMigration<DB>(
  * want to confirm a destructive plan with the user before running can
  * do so between `planMigration` and `runPlan`.
  */
-export async function runPlan<DB>(
-  db: Sumak<DB>,
+export async function runPlan(
+  db: MigrationDb,
   plan: MigrationPlan,
   opts: MigrationOptions = {},
 ): Promise<ApplyResult> {
@@ -228,7 +229,7 @@ export async function runPlan<DB>(
  * session is best-effort — if the lock release fails the session's
  * termination will drop it anyway on all four dialects.
  */
-export async function withMigrationLock<DB, T>(db: Sumak<DB>, fn: () => Promise<T>): Promise<T> {
+export async function withMigrationLock<T>(db: MigrationDb, fn: () => Promise<T>): Promise<T> {
   const dialect = db.dialectName()
   const key = "sumak-migrate"
   const acquire = acquireLockSql(dialect, key)
@@ -251,7 +252,7 @@ export async function withMigrationLock<DB, T>(db: Sumak<DB>, fn: () => Promise<
   }
 }
 
-function searchPathStep<DB>(db: Sumak<DB>, opts: MigrationOptions): CompiledQuery | undefined {
+function searchPathStep(db: MigrationDb, opts: MigrationOptions): CompiledQuery | undefined {
   if (db.dialectName() !== "pg" || opts.searchPath === undefined || opts.searchPath === "public") {
     return undefined
   }
@@ -296,8 +297,8 @@ function escapeSqlString(s: string): string {
   return `'${s.replace(/'/g, "''")}'`
 }
 
-async function executeSteps<DB>(
-  db: Sumak<DB>,
+async function executeSteps(
+  db: MigrationDb,
   steps: readonly CompiledQuery[],
 ): Promise<ApplyResult> {
   const statements: string[] = []

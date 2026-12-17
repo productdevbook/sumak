@@ -10,7 +10,7 @@ import { MssqlPrinter } from "../src/printer/mssql.ts"
 import { MysqlPrinter } from "../src/printer/mysql.ts"
 import { SqlitePrinter } from "../src/printer/sqlite.ts"
 import { integer, serial, text } from "../src/schema/column.ts"
-import { sumak } from "../src/sumak.ts"
+import { sumak } from "./legacy.ts"
 
 describe("Audit #4 regressions", () => {
   describe("sql`` template — __PARAM_N__ substitution", () => {

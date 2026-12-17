@@ -6,7 +6,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { DestructiveMigrationError, diffSchemas } from "../../src/migrate/diff.ts"
 import { boolean, integer, serial, text } from "../../src/schema/index.ts"
 import { defineTable } from "../../src/schema/table.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 // Running the DDL through db.compileDDL is the easiest way to confirm
 // the generated nodes print to valid SQL — no in-memory driver needed.

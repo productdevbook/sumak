@@ -24,7 +24,7 @@ import {
   uuid,
   varchar,
 } from "../../../src/schema/column.ts"
-import { sumak } from "../../../src/sumak.ts"
+import { sumak } from "../../legacy.ts"
 
 export const typeTables = {
   st_serial: { id: serial().primaryKey(), label: varchar(20).notNull() },

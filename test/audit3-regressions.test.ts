@@ -4,7 +4,7 @@ import { jsonCol } from "../src/builder/json-optics.ts"
 import { pgDialect } from "../src/dialect/pg.ts"
 import { MultiTenantPlugin } from "../src/plugin/multi-tenant.ts"
 import { integer, jsonb, serial, text } from "../src/schema/column.ts"
-import { sumak } from "../src/sumak.ts"
+import { sumak } from "./legacy.ts"
 
 describe("Audit #3 regressions", () => {
   describe("valuesMany empty input", () => {

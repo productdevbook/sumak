@@ -13,8 +13,8 @@ import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { integer, text, varchar } from "../../src/schema/column.ts"
 import { defineTable } from "../../src/schema/table.ts"
-import { sumak } from "../../src/sumak.ts"
 import type { SQLDialect } from "../../src/types.ts"
+import { sumak } from "../legacy.ts"
 
 // `UNIQUE NULLS NOT DISTINCT` — PG 15+ only. The modifier flips the
 // default NULL-comparison rule (NULLs are distinct → multiple rows can

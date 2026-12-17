@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
 import { parseColumnRef } from "../../src/utils/column-ref.ts"
+import { sumak } from "../legacy.ts"
 
 // `select("posts.id")` used to emit `SELECT "posts.id"` — one identifier, a
 // column no table has. Postgres answers `column "posts.id" does not exist`.

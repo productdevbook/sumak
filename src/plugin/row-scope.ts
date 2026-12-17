@@ -1,6 +1,7 @@
 import { and } from "../ast/expression.ts"
 import { createSelectNode } from "../ast/nodes.ts"
 import type {
+  ASTNode,
   ExpressionNode,
   JoinNode,
   SelectNode,
@@ -9,6 +10,7 @@ import type {
 } from "../ast/nodes.ts"
 import { ASTWalker, mapPreserve } from "../ast/walker.ts"
 import { RowScopeError } from "../errors.ts"
+import type { PluginViews } from "./types.ts"
 
 export type ScopeAction = "read" | "update" | "delete"
 
@@ -168,4 +170,87 @@ export function scopeDmlSources(args: {
     }
   }
   return { joins: scopeJoins(scope, joins, "read"), where }
+}
+
+function referencedTables(node: unknown, into: Set<string>): void {
+  if (Array.isArray(node)) {
+    for (const item of node) referencedTables(item, into)
+    return
+  }
+  if (typeof node !== "object" || node === null) return
+  const record = node as Record<string, unknown>
+  if (record.type === "table_ref" && typeof record.name === "string") into.add(record.name)
+  for (const value of Object.values(record)) referencedTables(value, into)
+}
+
+function directSources(node: ASTNode): TableRefNode[] {
+  const refs: (TableRefNode | { type: string } | undefined)[] = []
+  const joinTables = (joins: readonly JoinNode[]) => joins.map((j) => j.table)
+  switch (node.type) {
+    case "select":
+      refs.push(node.from, ...joinTables(node.joins))
+      break
+    case "update":
+      refs.push(node.table, node.from, ...joinTables(node.joins))
+      break
+    case "delete":
+      refs.push(node.table, node.using, ...joinTables(node.joins))
+      break
+    case "merge":
+      refs.push(node.target, node.source)
+      break
+    default:
+      break
+  }
+  return refs.filter((r): r is TableRefNode => r?.type === "table_ref")
+}
+
+/**
+ * A view is read from the database, not through the plugin, so a view over a scoped table returns
+ * every row of it. Returns the check a plugin runs on each node: a source that is such a view
+ * throws unless the view is itself scoped (listed) or accepted by name.
+ */
+export function viewGuard(args: {
+  plugin: string
+  option: string
+  scoped: (name: string) => boolean
+  scopedNames: readonly string[]
+  accepted: readonly string[]
+  views: PluginViews
+}): (node: ASTNode) => void {
+  const { plugin, option, views } = args
+  const accepted = new Set(args.accepted)
+  const memo = new Map<string, boolean>()
+
+  const leaks = (name: string, path: ReadonlySet<string>): boolean => {
+    const known = memo.get(name)
+    if (known !== undefined) return known
+    const view = views[name]
+    if (view === undefined || path.has(name)) return false
+    let result: boolean
+    if (view.asSelect === undefined) {
+      result = args.scopedNames.length > 0
+    } else {
+      const refs = new Set<string>()
+      referencedTables(view.asSelect, refs)
+      const next = new Set(path).add(name)
+      result = [...refs].some((r) => args.scoped(r) || leaks(r, next))
+    }
+    memo.set(name, result)
+    return result
+  }
+
+  return (node) => {
+    for (const ref of directSources(node)) {
+      const name = ref.name
+      if (views[name] === undefined || args.scoped(name) || accepted.has(name)) continue
+      if (leaks(name, new Set())) {
+        throw new RowScopeError({
+          plugin,
+          table: name,
+          reason: `it is a view over a table this plugin scopes, so it returns every row of it; list the view in ${option} (it needs the scoping column) or name it in unscopedViews to accept it`,
+        })
+      }
+    }
+  }
 }

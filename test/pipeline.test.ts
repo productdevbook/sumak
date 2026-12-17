@@ -4,7 +4,7 @@ import { typedAnd, typedCol, typedEq, typedLit } from "../src/ast/typed-expressi
 import { pgDialect } from "../src/dialect/pg.ts"
 import { createRule, optimize } from "../src/optimize/optimizer.ts"
 import { integer, serial, text } from "../src/schema/column.ts"
-import { sumak } from "../src/sumak.ts"
+import { sumak } from "./legacy.ts"
 
 describe("7-layer pipeline integration", () => {
   const db = sumak({

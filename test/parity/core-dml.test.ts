@@ -2,7 +2,7 @@ import { describe, it } from "vitest"
 
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { boolean, integer, serial, text } from "../../src/schema/index.ts"
-import { assertParity } from "../helpers/parity.ts"
+import { assertParity } from "../helpers/parity-legacy.ts"
 
 // Dialect parity for core DML — the smallest build chain that exercises
 // identifier quoting + param placeholder style + basic clause ordering.

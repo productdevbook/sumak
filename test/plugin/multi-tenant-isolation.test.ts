@@ -30,7 +30,7 @@ import { multiTenant } from "../../src/plugin/factories.ts"
 import { PluginManager } from "../../src/plugin/plugin-manager.ts"
 import { PgPrinter } from "../../src/printer/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 const dialects = {
   pg: pgDialect,

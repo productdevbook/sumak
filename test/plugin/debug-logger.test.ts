@@ -9,7 +9,7 @@ import {
 } from "../../src/plugin/debug-logger.ts"
 import { audit } from "../../src/plugin/factories.ts"
 import { serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 // A lightweight in-memory Driver for tests that need to drive
 // `onQuery` events without pulling a real database in. Each method

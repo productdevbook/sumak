@@ -1,127 +1,111 @@
 import { describe, expectTypeOf, it } from "vitest"
 
-import { sql } from "../../src/builder/sql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import type { ExecuteResult } from "../../src/driver/types.ts"
+import { sql } from "../../src/query/sql.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
-// Typed builders carry the full row shape through the chain. These
-// tests pin down where the shape narrows (select pick, returning) and
-// where optional/nullable-ness must survive the inference.
+// Builders carry the row shape through the chain. These tests pin down where the shape narrows
+// (select, returning) and where nullability must survive the inference.
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    users: {
-      id: serial().primaryKey(),
-      name: text().notNull(),
-      email: text().notNull(),
-      age: integer(),
+  schema: defineSchema({
+    tables: {
+      users: {
+        id: serial().primaryKey(),
+        name: text().notNull(),
+        email: text().notNull(),
+        age: integer(),
+      },
     },
-  },
+  }),
 })
 
-describe("TypedSelectBuilder — .select()", () => {
-  it("full row when no select() is called", async () => {
-    // Runtime would require a driver; we're only asserting types here.
+describe("SelectBuilder: .select()", () => {
+  it("selectAll() gives the full row", () => {
+    const q = db.selectFrom("users").selectAll()
+    expectTypeOf<Awaited<ReturnType<typeof q.many>>>().toEqualTypeOf<
+      { id: number; name: string; email: string; age: number | null }[]
+    >()
+  })
+
+  it("the row starts empty: nothing is selected until select() says so", () => {
     const q = db.selectFrom("users")
-    type Row = Awaited<ReturnType<typeof q.many>>[number]
-    // `toMatchTypeOf<Expected>()` asserts the actual row is assignable
-    // to Expected — i.e. it has at least these columns with these
-    // types. Using it with the exact column list pins the row shape.
-    expectTypeOf<{
-      id: number
-      name: string
-      email: string
-      age: number | null
-    }>().toMatchTypeOf<Row>()
+    expectTypeOf<Awaited<ReturnType<typeof q.many>>>().toEqualTypeOf<{}[]>()
   })
 
   it(".select('id', 'name') narrows to the picked columns", () => {
     const q = db.selectFrom("users").select("id", "name")
-    type Row = Awaited<ReturnType<typeof q.many>>[number]
-    expectTypeOf<Row>().toMatchTypeOf<{ id: number; name: string }>()
-    // @ts-expect-error — email was not selected.
-    type _MustNotHaveEmail = Row["email"]
+    expectTypeOf<Awaited<ReturnType<typeof q.many>>>().toEqualTypeOf<
+      { id: number; name: string }[]
+    >()
   })
 
-  it(".select({ alias: expr }) extends the row with the aliased key", () => {
+  it(".select({ alias: expr }) adds the aliased key", () => {
     const q = db.selectFrom("users").select({ upper_name: sql<string>`UPPER(name)` })
-    type Row = Awaited<ReturnType<typeof q.many>>[number]
-    // The aliased object form extends the full row with the new key.
-    expectTypeOf<Row["upper_name"]>().toEqualTypeOf<string>()
+    expectTypeOf<Awaited<ReturnType<typeof q.many>>>().toEqualTypeOf<{ upper_name: string }[]>()
   })
 
-  it("nullable column — .age is `number | null` not `number`", () => {
+  it("a nullable column is number | null, not number", () => {
     const q = db.selectFrom("users").select("age")
-    type Row = Awaited<ReturnType<typeof q.many>>[number]
-    expectTypeOf<Row["age"]>().toEqualTypeOf<number | null>()
+    expectTypeOf<Awaited<ReturnType<typeof q.many>>[number]["age"]>().toEqualTypeOf<number | null>()
   })
 })
 
-describe("TypedInsertBuilder — .values() + .returning()", () => {
-  it(".values expects non-nullable columns (except those with defaults)", () => {
-    db.insertInto("users").values({
-      name: "a",
-      email: "a@x",
-    })
-    // age is nullable → allowed to omit.
-    db.insertInto("users").values({
-      name: "a",
-      email: "a@x",
-      age: null,
-    })
-    // @ts-expect-error — `name` is required.
+describe("InsertBuilder: .values() and .returning()", () => {
+  it(".values requires the not-null columns without a default", () => {
+    db.insertInto("users").values({ name: "a", email: "a@x" })
+    db.insertInto("users").values({ name: "a", email: "a@x", age: null })
+    // @ts-expect-error name is required.
     db.insertInto("users").values({ email: "a@x" })
   })
 
-  it(".exec() returns { affected: number }", () => {
-    type ExecReturn = Awaited<ReturnType<ReturnType<(typeof db)["insertInto"]>["exec"]>>
-    expectTypeOf<ExecReturn>().toEqualTypeOf<ExecuteResult>()
+  it(".exec() returns ExecuteResult", () => {
+    const q = db.insertInto("users").values({ name: "a", email: "a@x" })
+    expectTypeOf<Awaited<ReturnType<typeof q.exec>>>().toEqualTypeOf<ExecuteResult>()
   })
 
-  it(".returning('id', 'name').many() narrows to those keys", () => {
+  it(".returning('id', 'name') narrows to those keys", () => {
     const q = db.insertInto("users").values({ name: "a", email: "a@x" }).returning("id", "name")
-    type Row = Awaited<ReturnType<typeof q.many>>[number]
-    expectTypeOf<Row>().toMatchTypeOf<{ id: number; name: string }>()
-    // @ts-expect-error — email not in returning list.
-    type _NoEmail = Row["email"]
+    expectTypeOf<Awaited<ReturnType<typeof q.many>>>().toEqualTypeOf<
+      { id: number; name: string }[]
+    >()
+  })
+
+  it("many() needs returning() first", () => {
+    const q = db.insertInto("users").values({ name: "a", email: "a@x" })
+    // @ts-expect-error nothing was returned
+    void (() => q.many())
   })
 })
 
-describe("TypedUpdateBuilder — .set()", () => {
-  it(".set accepts partial update shape, column types must match", () => {
+describe("UpdateBuilder: .set()", () => {
+  it(".set accepts a partial row and checks each column's type", () => {
     db.update("users")
       .set({ name: "new" })
-      .where(({ id }) => id.eq(1))
-
-    // age is nullable → `null` is a valid update.
+      .where(({ users }) => users.id.eq(1))
     db.update("users")
       .set({ age: null })
-      .where(({ id }) => id.eq(1))
-
+      .where(({ users }) => users.id.eq(1))
     db.update("users")
-      // @ts-expect-error — name can't be a number.
+      // @ts-expect-error name can't be a number.
       .set({ name: 42 })
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
   })
 })
 
-describe("TypedDeleteBuilder — .where required", () => {
-  it("deleteFrom with .where + .exec returns Promise<ExecuteResult>", () => {
-    // We assert the type without touching runtime: no driver is
-    // configured on `db`, so `.exec()` would throw if we awaited it.
-    const builder = db.deleteFrom("users").where(({ id }) => id.eq(1))
-    type ExecReturn = Awaited<ReturnType<typeof builder.exec>>
-    expectTypeOf<ExecReturn>().toEqualTypeOf<ExecuteResult>()
+describe("DeleteBuilder", () => {
+  it(".where() then .exec() returns ExecuteResult", () => {
+    const builder = db.deleteFrom("users").where(({ users }) => users.id.eq(1))
+    expectTypeOf<Awaited<ReturnType<typeof builder.exec>>>().toEqualTypeOf<ExecuteResult>()
   })
 })
 
-describe("Execute methods — signal accepted on each", () => {
-  const ctrl = new AbortController()
-
-  it("many / one / first / exec all take optional { signal }", () => {
+describe("execute methods: signal accepted on each", () => {
+  it("many / one / first / exec all take an optional { signal }", () => {
     expectTypeOf(db.selectFrom("users").many)
       .parameter(0)
       .toEqualTypeOf<{ signal?: AbortSignal } | undefined>()
@@ -135,10 +119,9 @@ describe("Execute methods — signal accepted on each", () => {
       db
         .update("users")
         .set({ name: "x" })
-        .where(({ id }) => id.eq(1)).exec,
+        .where(({ users }) => users.id.eq(1)).exec,
     )
       .parameter(0)
       .toEqualTypeOf<{ signal?: AbortSignal } | undefined>()
-    void ctrl // silence unused
   })
 })

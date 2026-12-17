@@ -1,6 +1,6 @@
 # sumak examples
 
-Minimal integration recipes — not tutorials. Each example is a single directory you can copy into a new project and adapt. They're small on purpose: the point is to show how sumak plugs into a given runtime, not to ship a production app.
+Minimal integration recipes for the next major release of sumak (`"sumak": "next"` in each `package.json`) — not tutorials. Each example is a single directory you can copy into a new project and adapt. They're small on purpose: the point is to show how sumak plugs into a given runtime, not to ship a production app.
 
 All examples target **Node 24+**.
 
@@ -34,4 +34,4 @@ Each example's README explains the minimal schema it needs and includes a `bun r
 
 ## Why not Prisma-style code generation?
 
-None of these examples require a build step. `import { tables } from "./schema"` gives you the typed query builder directly; no `prisma generate`, no `drizzle-kit` before first run. If you want generated files (e.g. for introspection round-trips), `sumak introspect --out src/schema.generated.ts` handles that — but it's opt-in.
+None of these examples require a build step. `import { schema } from "./schema"` (a `defineSchema` value) gives you the typed query builder directly; no `prisma generate`, no `drizzle-kit` before first run. If you want generated files (e.g. for introspection round-trips), `sumak introspect --out src/schema.generated.ts` handles that — but it's opt-in.

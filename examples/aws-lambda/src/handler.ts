@@ -3,7 +3,7 @@ import { sumak } from "sumak"
 import { pgDriver } from "sumak/drivers/pg"
 import { pgDialect } from "sumak/pg"
 
-import { tables } from "./schema.ts"
+import { schema } from "./schema.ts"
 
 // Module-level initialisation — this runs once per Lambda container
 // (the "cold start" path) and is reused across warm invocations. Do
@@ -19,7 +19,7 @@ const pool = new Pool({
   idleTimeoutMillis: 10_000,
 })
 
-const db = sumak({ dialect: pgDialect(), driver: pgDriver(pool), tables })
+const db = sumak({ dialect: pgDialect(), driver: pgDriver(pool), schema })
 
 interface LambdaEvent {
   userId: string

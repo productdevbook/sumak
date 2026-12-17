@@ -5,12 +5,12 @@ import { createView } from "../../src/builder/ddl/create-view.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
-import { EnumMigrationError } from "../../src/index.ts"
 import { DestructiveMigrationError, diffSchemas } from "../../src/migrate/diff.ts"
 import { planMigration } from "../../src/migrate/runner.ts"
 import { ColumnBuilder, integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
-import { sumak } from "../../src/sumak.ts"
+import { EnumMigrationError } from "../legacy.ts"
+import { sumak } from "../legacy.ts"
 
 const tables = {
   users: { id: serial().primaryKey(), name: text().notNull(), active: integer() },

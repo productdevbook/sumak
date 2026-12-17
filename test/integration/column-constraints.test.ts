@@ -6,7 +6,7 @@ import { readLiveSchema } from "../../src/migrate/live.ts"
 import { applyMigration, planMigration } from "../../src/migrate/runner.ts"
 import { integer, serial, varchar } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 

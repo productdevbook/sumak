@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { placeholder, sumak } from "../../src/index.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { placeholder, sumak } from "../legacy.ts"
 
 // A compiled query fills its placeholders without printing anything, so the
 // conversion the printer does on the way past never ran for those values. A

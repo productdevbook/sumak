@@ -8,7 +8,7 @@
  * this file has no dependency on `eb.ts`, breaking what would
  * otherwise be a circular import.
  */
-import { fn as rawFn, lit as rawLit, star as rawStar } from "../ast/expression.ts"
+import * as nodes from "../ast/function-nodes.ts"
 import type { ExpressionNode, FunctionCallNode } from "../ast/nodes.ts"
 import type { Expression } from "../ast/typed-expression.ts"
 import { brandExpression, isExpression } from "../ast/typed-expression.ts"
@@ -37,6 +37,12 @@ function exprNode(value: unknown): ExpressionNode {
   )
 }
 
+function orderedNodes(
+  orderBy: { expr: Expression<any>; direction?: "ASC" | "DESC" }[] | undefined,
+) {
+  return orderBy?.map((o) => ({ expr: exprNode(o.expr), direction: o.direction }))
+}
+
 /**
  * `COUNT(*)` (no argument) or `COUNT(expr)` (one argument).
  *
@@ -47,8 +53,7 @@ function exprNode(value: unknown): ExpressionNode {
 export function count(): Expression<number>
 export function count<T>(expr: Expression<T> | { _node: ExpressionNode }): Expression<number>
 export function count<T>(expr?: Expression<T> | { _node: ExpressionNode }): Expression<number> {
-  if (expr === undefined) return wrap(rawFn("COUNT", [rawStar()]))
-  return wrap(rawFn("COUNT", [exprNode(expr)]))
+  return wrap(nodes.count(expr === undefined ? undefined : exprNode(expr)))
 }
 
 /**
@@ -62,13 +67,7 @@ export function count<T>(expr?: Expression<T> | { _node: ExpressionNode }): Expr
  * ```
  */
 export function countDistinct(expr: Expression<any>): Expression<number> {
-  const node: FunctionCallNode = {
-    type: "function_call",
-    name: "COUNT",
-    args: [(expr as any).node],
-    distinct: true,
-  }
-  return wrap(node)
+  return wrap(nodes.countDistinct(exprNode(expr)))
 }
 
 /**
@@ -84,7 +83,7 @@ export function countDistinct(expr: Expression<any>): Expression<number> {
  * ```
  */
 export function sum(expr: Expression<number>): Expression<number> {
-  return wrap(rawFn("SUM", [(expr as any).node]))
+  return wrap(nodes.sum(exprNode(expr)))
 }
 
 /**
@@ -93,13 +92,7 @@ export function sum(expr: Expression<number>): Expression<number> {
  * contribute one to the total.
  */
 export function sumDistinct(expr: Expression<number>): Expression<number> {
-  const node: FunctionCallNode = {
-    type: "function_call",
-    name: "SUM",
-    args: [(expr as any).node],
-    distinct: true,
-  }
-  return wrap(node)
+  return wrap(nodes.sumDistinct(exprNode(expr)))
 }
 
 /**
@@ -111,18 +104,12 @@ export function sumDistinct(expr: Expression<number>): Expression<number> {
  * cross-dialect-stable output.
  */
 export function avg(expr: Expression<number>): Expression<number> {
-  return wrap(rawFn("AVG", [(expr as any).node]))
+  return wrap(nodes.avg(exprNode(expr)))
 }
 
 /** `AVG(DISTINCT expr)` — only averages each distinct value once. */
 export function avgDistinct(expr: Expression<number>): Expression<number> {
-  const node: FunctionCallNode = {
-    type: "function_call",
-    name: "AVG",
-    args: [(expr as any).node],
-    distinct: true,
-  }
-  return wrap(node)
+  return wrap(nodes.avgDistinct(exprNode(expr)))
 }
 
 /**
@@ -131,7 +118,7 @@ export function avgDistinct(expr: Expression<number>): Expression<number> {
  * numeric, text, timestamp, date.
  */
 export function min<T>(expr: Expression<T>): Expression<T> {
-  return wrap(rawFn("MIN", [(expr as any).node]))
+  return wrap(nodes.min(exprNode(expr)))
 }
 
 /**
@@ -140,7 +127,7 @@ export function min<T>(expr: Expression<T>): Expression<T> {
  * note.
  */
 export function max<T>(expr: Expression<T>): Expression<T> {
-  return wrap(rawFn("MAX", [(expr as any).node]))
+  return wrap(nodes.max(exprNode(expr)))
 }
 
 /**
@@ -161,7 +148,7 @@ export function max<T>(expr: Expression<T>): Expression<T> {
  * runs. Use `min()` / `max()` if you need a deterministic value.
  */
 export function anyValue<T>(expr: Expression<T>): Expression<T> {
-  return wrap(rawFn("ANY_VALUE", [exprNode(expr)]))
+  return wrap(nodes.anyValue(exprNode(expr)))
 }
 
 /** STRING_AGG(expr, delimiter) — aggregate strings with separator */
@@ -170,16 +157,7 @@ export function stringAgg(
   delimiter: string,
   orderBy?: { expr: Expression<any>; direction?: "ASC" | "DESC" }[],
 ): Expression<string> {
-  const node: FunctionCallNode = {
-    type: "function_call",
-    name: "STRING_AGG",
-    args: [(expr as any).node, rawLit(delimiter)],
-    orderBy: orderBy?.map((o) => ({
-      expr: (o.expr as any).node,
-      direction: o.direction ?? "ASC",
-    })),
-  }
-  return wrap(node)
+  return wrap(nodes.stringAgg(exprNode(expr), delimiter, orderedNodes(orderBy)))
 }
 
 /** ARRAY_AGG(expr) — aggregate values into array */
@@ -187,16 +165,7 @@ export function arrayAgg<T>(
   expr: Expression<T>,
   orderBy?: { expr: Expression<any>; direction?: "ASC" | "DESC" }[],
 ): Expression<T[]> {
-  const node: FunctionCallNode = {
-    type: "function_call",
-    name: "ARRAY_AGG",
-    args: [(expr as any).node],
-    orderBy: orderBy?.map((o) => ({
-      expr: (o.expr as any).node,
-      direction: o.direction ?? "ASC",
-    })),
-  }
-  return wrap(node)
+  return wrap(nodes.arrayAgg(exprNode(expr), orderedNodes(orderBy)))
 }
 
 /**
@@ -209,7 +178,7 @@ export function arrayAgg<T>(
  * `groupBy` for row-grouping.
  */
 export function jsonAgg<T>(expr: Expression<T>): Expression<T[]> {
-  return wrap(rawFn("JSON_AGG", [(expr as any).node]))
+  return wrap(nodes.jsonAgg(exprNode(expr)))
 }
 
 /** Attach ORDER BY to an existing aggregate expression. */
@@ -256,7 +225,7 @@ export function filter<T>(agg: Expression<T>, condition: Expression<boolean>): E
  * `PERCENTILE_CONT` is a window function that needs `OVER`.
  */
 export function percentileCont(fraction: number): Expression<number> {
-  return wrap(rawFn("PERCENTILE_CONT", [rawLit(fraction)]))
+  return wrap(nodes.percentileCont(fraction))
 }
 
 /**
@@ -265,7 +234,7 @@ export function percentileCont(fraction: number): Expression<number> {
  * for the surrounding `WITHIN GROUP` pattern.
  */
 export function percentileDisc(fraction: number): Expression<number> {
-  return wrap(rawFn("PERCENTILE_DISC", [rawLit(fraction)]))
+  return wrap(nodes.percentileDisc(fraction))
 }
 
 /**
@@ -326,7 +295,7 @@ export function withinGroup<T>(
  * ```
  */
 export function stddev(expr: Expression<number>): Expression<number> {
-  return wrap(rawFn("STDDEV", [exprNode(expr)]))
+  return wrap(nodes.stddev(exprNode(expr)))
 }
 
 /**
@@ -336,7 +305,7 @@ export function stddev(expr: Expression<number>): Expression<number> {
  * PG, MySQL, and SQLite accept the spelling; MSSQL's T-SQL has no `STDDEV_*` / `VARIANCE_*` aliases (it uses `STDEV` / `STDEVP` / `VAR` / `VARP`) so the printer refuses on MSSQL — reach for `sqlFn(...)` with the T-SQL names.
  */
 export function stddevSamp(expr: Expression<number>): Expression<number> {
-  return wrap(rawFn("STDDEV_SAMP", [exprNode(expr)]))
+  return wrap(nodes.stddevSamp(exprNode(expr)))
 }
 
 /**
@@ -345,7 +314,7 @@ export function stddevSamp(expr: Expression<number>): Expression<number> {
  * (not a sample). PG, MySQL, and SQLite accept the spelling; MSSQL's T-SQL has no `STDDEV_*` / `VARIANCE_*` aliases (it uses `STDEV` / `STDEVP` / `VAR` / `VARP`) so the printer refuses on MSSQL — reach for `sqlFn(...)` with the T-SQL names.
  */
 export function stddevPop(expr: Expression<number>): Expression<number> {
-  return wrap(rawFn("STDDEV_POP", [exprNode(expr)]))
+  return wrap(nodes.stddevPop(exprNode(expr)))
 }
 
 /**
@@ -361,7 +330,7 @@ export function stddevPop(expr: Expression<number>): Expression<number> {
  * ```
  */
 export function variance(expr: Expression<number>): Expression<number> {
-  return wrap(rawFn("VARIANCE", [exprNode(expr)]))
+  return wrap(nodes.variance(exprNode(expr)))
 }
 
 /**
@@ -370,7 +339,7 @@ export function variance(expr: Expression<number>): Expression<number> {
  * spelling. PG, MySQL, and SQLite accept the spelling; MSSQL's T-SQL has no `STDDEV_*` / `VARIANCE_*` aliases (it uses `STDEV` / `STDEVP` / `VAR` / `VARP`) so the printer refuses on MSSQL — reach for `sqlFn(...)` with the T-SQL names.
  */
 export function varianceSamp(expr: Expression<number>): Expression<number> {
-  return wrap(rawFn("VAR_SAMP", [exprNode(expr)]))
+  return wrap(nodes.varianceSamp(exprNode(expr)))
 }
 
 /**
@@ -379,7 +348,7 @@ export function varianceSamp(expr: Expression<number>): Expression<number> {
  * SQLite, MSSQL accept the spelling.
  */
 export function variancePop(expr: Expression<number>): Expression<number> {
-  return wrap(rawFn("VAR_POP", [exprNode(expr)]))
+  return wrap(nodes.variancePop(exprNode(expr)))
 }
 
 /**
@@ -400,7 +369,7 @@ export function variancePop(expr: Expression<number>): Expression<number> {
  * ```
  */
 export function corr(y: Expression<number>, x: Expression<number>): Expression<number> {
-  return wrap(rawFn("CORR", [exprNode(y), exprNode(x)]))
+  return wrap(nodes.corr(exprNode(y), exprNode(x)))
 }
 
 /**
@@ -408,14 +377,14 @@ export function corr(y: Expression<number>, x: Expression<number>): Expression<n
  * ordering.
  */
 export function covarPop(y: Expression<number>, x: Expression<number>): Expression<number> {
-  return wrap(rawFn("COVAR_POP", [exprNode(y), exprNode(x)]))
+  return wrap(nodes.covarPop(exprNode(y), exprNode(x)))
 }
 
 /**
  * `COVAR_SAMP(y, x)` — sample covariance. Divides by `n − 1`. **PG only**; refuses on MSSQL/MySQL/SQLite.
  */
 export function covarSamp(y: Expression<number>, x: Expression<number>): Expression<number> {
-  return wrap(rawFn("COVAR_SAMP", [exprNode(y), exprNode(x)]))
+  return wrap(nodes.covarSamp(exprNode(y), exprNode(x)))
 }
 
 /**
@@ -427,7 +396,7 @@ export function covarSamp(y: Expression<number>, x: Expression<number>): Express
  * grammar `REGR_SLOPE(<y>, <x>)`.
  */
 export function regrSlope(y: Expression<number>, x: Expression<number>): Expression<number> {
-  return wrap(rawFn("REGR_SLOPE", [exprNode(y), exprNode(x)]))
+  return wrap(nodes.regrSlope(exprNode(y), exprNode(x)))
 }
 
 /**
@@ -435,7 +404,7 @@ export function regrSlope(y: Expression<number>, x: Expression<number>): Express
  * line. **PG only**; refuses on MSSQL/MySQL/SQLite.
  */
 export function regrIntercept(y: Expression<number>, x: Expression<number>): Expression<number> {
-  return wrap(rawFn("REGR_INTERCEPT", [exprNode(y), exprNode(x)]))
+  return wrap(nodes.regrIntercept(exprNode(y), exprNode(x)))
 }
 
 /**
@@ -443,7 +412,7 @@ export function regrIntercept(y: Expression<number>, x: Expression<number>): Exp
  * least-squares regression. Returns a value in `[0, 1]`. **PG only**; refuses on MSSQL/MySQL/SQLite.
  */
 export function regrR2(y: Expression<number>, x: Expression<number>): Expression<number> {
-  return wrap(rawFn("REGR_R2", [exprNode(y), exprNode(x)]))
+  return wrap(nodes.regrR2(exprNode(y), exprNode(x)))
 }
 
 // ─── Bitwise aggregate functions ──────────────────────────────────────
@@ -472,7 +441,7 @@ export function regrR2(y: Expression<number>, x: Expression<number>): Expression
  * ```
  */
 export function bitAnd(expr: Expression<number>): Expression<number> {
-  return wrap(rawFn("BIT_AND", [exprNode(expr)]))
+  return wrap(nodes.bitAnd(exprNode(expr)))
 }
 
 /**
@@ -486,7 +455,7 @@ export function bitAnd(expr: Expression<number>): Expression<number> {
  * ```
  */
 export function bitOr(expr: Expression<number>): Expression<number> {
-  return wrap(rawFn("BIT_OR", [exprNode(expr)]))
+  return wrap(nodes.bitOr(exprNode(expr)))
 }
 
 /**
@@ -496,7 +465,7 @@ export function bitOr(expr: Expression<number>): Expression<number> {
  * equivalent and the printer refuses via the `BIT_XOR_AGG` flag.
  */
 export function bitXor(expr: Expression<number>): Expression<number> {
-  return wrap(rawFn("BIT_XOR", [exprNode(expr)]))
+  return wrap(nodes.bitXor(exprNode(expr)))
 }
 
 // ─── Boolean aggregate functions ──────────────────────────────────────
@@ -523,7 +492,7 @@ export function bitXor(expr: Expression<number>): Expression<number> {
  * ```
  */
 export function boolAnd(expr: Expression<boolean>): Expression<boolean> {
-  return wrap(rawFn("BOOL_AND", [exprNode(expr)]))
+  return wrap(nodes.boolAnd(exprNode(expr)))
 }
 
 /**
@@ -539,7 +508,7 @@ export function boolAnd(expr: Expression<boolean>): Expression<boolean> {
  * ```
  */
 export function boolOr(expr: Expression<boolean>): Expression<boolean> {
-  return wrap(rawFn("BOOL_OR", [exprNode(expr)]))
+  return wrap(nodes.boolOr(exprNode(expr)))
 }
 
 // ─── Window-value functions ───────────────────────────────────────────
@@ -576,7 +545,7 @@ export function boolOr(expr: Expression<boolean>): Expression<boolean> {
  * ```
  */
 export function firstValue<T>(expr: Expression<T>): Expression<T> {
-  return wrap(rawFn("FIRST_VALUE", [exprNode(expr)]))
+  return wrap(nodes.firstValue(exprNode(expr)))
 }
 
 /**
@@ -600,7 +569,7 @@ export function firstValue<T>(expr: Expression<T>): Expression<T> {
  * ```
  */
 export function lastValue<T>(expr: Expression<T>): Expression<T> {
-  return wrap(rawFn("LAST_VALUE", [exprNode(expr)]))
+  return wrap(nodes.lastValue(exprNode(expr)))
 }
 
 /**
@@ -619,5 +588,5 @@ export function lastValue<T>(expr: Expression<T>): Expression<T> {
  * ```
  */
 export function nthValue<T>(expr: Expression<T>, n: number): Expression<T> {
-  return wrap(rawFn("NTH_VALUE", [exprNode(expr), rawLit(n)]))
+  return wrap(nodes.nthValue(exprNode(expr), n))
 }

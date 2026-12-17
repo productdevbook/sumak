@@ -4,7 +4,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import type { Driver } from "../../src/driver/types.ts"
 import { softDelete } from "../../src/plugin/factories.ts"
 import { integer, serial, text, timestamptz } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 function fakeDriver(rows: Record<string, unknown>[] = []) {
   const calls: { kind: "query" | "execute"; sql: string; params: readonly unknown[] }[] = []

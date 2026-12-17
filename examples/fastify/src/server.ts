@@ -4,10 +4,10 @@ import { sumak } from "sumak"
 import { pgDriver } from "sumak/drivers/pg"
 import { pgDialect } from "sumak/pg"
 
-import { tables } from "./schema.ts"
+import { schema } from "./schema.ts"
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL })
-const db = sumak({ dialect: pgDialect(), driver: pgDriver(pool), tables })
+const db = sumak({ dialect: pgDialect(), driver: pgDriver(pool), schema })
 
 const app = Fastify({ logger: true })
 
@@ -44,7 +44,7 @@ app.get<{ Params: { sku: string } }>("/products/:sku", async (req, reply) => {
   const [product] = await db
     .selectFrom("products")
     .selectAll()
-    .where(({ sku }) => sku.eq(req.params.sku))
+    .where(({ products }) => products.sku.eq(req.params.sku))
     .limit(1)
     .many()
   if (!product) {

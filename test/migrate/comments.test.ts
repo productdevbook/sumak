@@ -9,8 +9,8 @@ import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { integer, text } from "../../src/schema/column.ts"
 import { defineTable } from "../../src/schema/table.ts"
-import { sumak } from "../../src/sumak.ts"
 import type { SQLDialect } from "../../src/types.ts"
+import { sumak } from "../legacy.ts"
 
 // Object comments — PG and MySQL only. The PG surface is two statements
 // (`COMMENT ON TABLE` and `COMMENT ON COLUMN`); MySQL has an inline

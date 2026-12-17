@@ -8,10 +8,10 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
-import { arg, createFunction, dropFunction, sumak, val } from "../../src/index.ts"
 import { integer } from "../../src/schema/column.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
+import { arg, createFunction, dropFunction, sumak, val } from "../legacy.ts"
 
 const pg = sumak({ dialect: pgDialect(), tables: {} })
 

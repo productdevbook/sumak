@@ -22,7 +22,7 @@ async function main() {
   const matching = await db
     .selectFrom("posts")
     .select("id", "title")
-    .where(({ title }) => title.like("%draft%"))
+    .where(({ posts }) => posts.title.like("%draft%"))
     .many()
   console.log("matching drafts:", matching.length)
 
@@ -32,7 +32,7 @@ async function main() {
   const updated = await db
     .update("posts")
     .set({ title: "renamed" })
-    .where(({ id }) => id.eq(7))
+    .where(({ posts }) => posts.id.eq(7))
     .exec()
   console.log("rows updated:", updated.affected)
 
@@ -42,7 +42,7 @@ async function main() {
   try {
     await db
       .deleteFrom("posts")
-      .where(({ id }) => id.eq(1))
+      .where(({ posts }) => posts.id.eq(1))
       .exec()
   } catch (err) {
     if (err instanceof Error && err.name === "ForbiddenByCaslError") {

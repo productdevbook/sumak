@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
-import { sumak } from "../../src/sumak.ts"
 import {
   FN_CASES,
   FN_FIXTURES,
@@ -12,6 +11,7 @@ import {
   normalizeRows,
 } from "../helpers/function-catalog.ts"
 import { FN_EXPECTED } from "../helpers/function-expected.ts"
+import { sumak } from "../legacy.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
 const pgDb = sumak({ dialect: pgDialect(), tables: FN_TABLES })

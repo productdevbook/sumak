@@ -11,7 +11,7 @@ import { UnsupportedDialectFeatureError } from "../src/errors.ts"
 import { MssqlPrinter } from "../src/printer/mssql.ts"
 import { MysqlPrinter } from "../src/printer/mysql.ts"
 import { serial, text } from "../src/schema/column.ts"
-import { sumak } from "../src/sumak.ts"
+import { sumak } from "./legacy.ts"
 
 describe("Audit #7 regressions", () => {
   describe("sql`` template sentinel collision", () => {

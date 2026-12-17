@@ -1,7 +1,13 @@
-import type { TablesConfig } from "../sumak.ts"
 import type { ColumnBuilder } from "./column.ts"
 import type { AnySchema } from "./define-schema.ts"
 import type { TableDefinition } from "./table.ts"
+
+/** A table entry of a schema: a columns map, or a `defineTable()` when the table needs composite keys, CHECKs or named foreign keys. */
+export type TableInput =
+  | Record<string, ColumnBuilder<any, any, any>>
+  | TableDefinition<string, Record<string, ColumnBuilder<any, any, any>>>
+
+export type TablesConfig = Record<string, TableInput>
 
 /** The columns map of a table entry: a raw map, or the `columns` of a `defineTable()`. */
 export type TableColumns<T> =

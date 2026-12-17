@@ -7,11 +7,11 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
-import { alterPolicy, createPolicy, dropPolicy } from "../../src/index.ts"
-import { sql } from "../../src/index.ts"
-import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
+import { alterPolicy, createPolicy, dropPolicy } from "../legacy.ts"
+import { sql } from "../legacy.ts"
+import { sumak } from "../legacy.ts"
 
 const pg = sumak({ dialect: pgDialect(), tables: {} })
 

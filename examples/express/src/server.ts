@@ -14,7 +14,7 @@ app.get("/posts", async (req, res) => {
   const stream = db
     .selectFrom("posts")
     .select("id", "title", "publishedAt")
-    .where(({ publishedAt }) => publishedAt.isNotNull())
+    .where(({ posts }) => posts.publishedAt.isNull({ negate: true }))
     .orderBy("publishedAt", "DESC")
     .limit(limit)
     .stream()
@@ -35,16 +35,16 @@ app.post("/posts", async (req, res) => {
   }
 
   try {
-    const created = await db.transaction(async (tx) => {
-      const [author] = await tx
+    const created = await db.transaction(async (trx) => {
+      const [author] = await trx
         .selectFrom("users")
         .select("id")
-        .where(({ email }) => email.eq(authorEmail))
+        .where(({ users }) => users.email.eq(authorEmail))
         .limit(1)
         .many()
       if (!author) throw new Error(`Unknown author: ${authorEmail}`)
 
-      const [inserted] = await tx
+      const [inserted] = await trx
         .insertInto("posts")
         .values({ authorId: author.id, title, body, publishedAt: new Date() })
         .returningAll()
@@ -65,7 +65,7 @@ app.delete("/posts/:id", async (req, res) => {
 
   const { affected } = await db
     .deleteFrom("posts")
-    .where(({ id }) => id.eq(Number(req.params.id)))
+    .where(({ posts }) => posts.id.eq(Number(req.params.id)))
     .exec({ signal: ac.signal })
 
   res.json({ deleted: affected })

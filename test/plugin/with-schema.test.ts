@@ -13,7 +13,7 @@ const pg = new PgPrinter()
 const plugin = new WithSchemaPlugin("public")
 
 function compile(node: ASTNode): string {
-  const transformed = plugin.transformNode(node)
+  const transformed = plugin.transformTree(node)
   return pg.print(transformed).sql
 }
 

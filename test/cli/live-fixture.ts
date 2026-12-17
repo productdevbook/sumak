@@ -81,7 +81,7 @@ const tablesFor = (v: Variant) => {
 
 export function buildSchema(v: Variant = {}) {
   const { role, tables } = tablesFor(v)
-  const probe = sumak({ dialect: pgDialect(), tables })
+  const probe = sumak({ dialect: pgDialect(), schema: defineSchema({ tables, enums: [role] }) })
   const scope = triggerScope<{ id: number; name: string }>(["id", "name"])
 
   const me = createFunction("lcl_me")

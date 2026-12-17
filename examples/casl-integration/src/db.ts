@@ -1,9 +1,10 @@
-import { caslAuthz, pgDialect, subjectType, sumak } from "sumak"
-// Driver import elided — use sumak/pg, sumak/mysql, etc. per your
+import { caslAuthz, subjectType, sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
+// Driver import elided — use sumak/drivers/pg, sumak/drivers/mysql2, etc. per your
 // stack. The plugin wiring is driver-agnostic.
 
 import type { AppAbility } from "./abilities.ts"
-import { tables } from "./schema.ts"
+import { schema } from "./schema.ts"
 
 /**
  * Build a request-scoped sumak instance for the given ability.
@@ -22,12 +23,12 @@ export function makeDb(ability: AppAbility /*, driver: Driver */) {
   return sumak({
     dialect: pgDialect(),
     // driver,                    // plug in your pg / mysql2 / … driver
-    tables,
+    schema,
     plugins: [
       // Register caslAuthz FIRST: authz filters run before any other
       // plugin rewrites the WHERE. The README explains the ordering
       // rationale in more detail.
-      caslAuthz<typeof tables>({
+      caslAuthz({
         ability,
         subjects: { posts: "Post", users: "User" },
         // Throw on forbidden (default). Switch to "empty" if you
@@ -37,7 +38,7 @@ export function makeDb(ability: AppAbility /*, driver: Driver */) {
       // Optional: stamp __typename on returned rows so other CASL
       // call sites (e.g. ability.can("update", row) after a fetch)
       // match without a manual subject() wrapper.
-      subjectType<typeof tables>({ tables: { posts: "Post", users: "User" } }),
+      subjectType({ tables: { posts: "Post", users: "User" } }),
     ],
   })
 }

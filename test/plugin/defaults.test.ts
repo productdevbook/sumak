@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { defaults } from "../../src/plugin/defaults.ts"
 import { integer, serial, text, uuid } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
+import { sumak } from "../legacy.ts"
 
 describe("defaults plugin", () => {
   describe("INSERT — single row", () => {

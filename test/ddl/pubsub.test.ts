@@ -7,9 +7,9 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { SecurityError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
-import { listen, notify, unlisten } from "../../src/index.ts"
-import { sumak } from "../../src/sumak.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
+import { listen, notify, unlisten } from "../legacy.ts"
+import { sumak } from "../legacy.ts"
 
 const pg = sumak({ dialect: pgDialect(), tables: {} })
 const my = sumak({ dialect: mysqlDialect(), tables: {} })
