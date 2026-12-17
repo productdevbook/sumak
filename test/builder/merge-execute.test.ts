@@ -3,9 +3,17 @@ import { beforeEach, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
-import { sumak } from "../legacy.ts"
+
+const schema = defineSchema({
+  tables: {
+    users: { id: serial().primaryKey(), name: text().notNull(), score: integer().notNull() },
+    staging: { id: serial().primaryKey(), name: text().notNull(), score: integer().notNull() },
+  },
+})
 
 // `db.mergeInto(...)` was a public entry point producing a query nobody could
 // run: the builder carried no executor, so there was no `.run()`, no `.many()`,
@@ -20,10 +28,7 @@ function make(engine: PGlite) {
   return sumak({
     dialect: pgDialect(),
     driver: pgliteDriver(engine),
-    tables: {
-      users: { id: serial().primaryKey(), name: text().notNull(), score: integer().notNull() },
-      staging: { id: serial().primaryKey(), name: text().notNull(), score: integer().notNull() },
-    },
+    schema,
   })
 }
 
@@ -40,36 +45,34 @@ beforeEach(async () => {
 
 function merge() {
   return db
-    .mergeInto("users", {
-      source: "staging",
-      on: ({ target, source }) => target.id.eq(source.id),
-    })
-    .whenMatchedThenUpdate({ score: 0 })
-    .whenNotMatchedThenInsert({ id: 0, name: "", score: 0 })
+    .mergeInto("users")
+    .using("staging", ({ users, staging }) => users.id.eq(staging.id))
+    .whenMatched()
+    .update({ score: 0 })
+    .whenNotMatched()
+    .insert({ id: 0, name: "", score: 0 })
 }
 
 describe("MERGE runs", () => {
   it("reports how many rows it touched", async () => {
-    const affected = await db
-      .mergeInto("users", {
-        source: "staging",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenMatchedThenUpdate({ score: 1 })
-      .run()
+    const result = await db
+      .mergeInto("users")
+      .using("staging", ({ users, staging }) => users.id.eq(staging.id))
+      .whenMatched()
+      .update({ score: 1 })
+      .exec()
 
-    expect(affected).toBe(1)
+    expect(result.affected).toBe(1)
     const rows = await pg.query<{ score: number }>("SELECT score FROM users WHERE id = 1")
     expect(rows.rows[0]?.score).toBe(1)
   })
 
   it("returns the rows a RETURNING clause produces", async () => {
     const rows = await db
-      .mergeInto("users", {
-        source: "staging",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenMatchedThenUpdate({ score: 7 })
+      .mergeInto("users")
+      .using("staging", ({ users, staging }) => users.id.eq(staging.id))
+      .whenMatched()
+      .update({ score: 7 })
       .returningAll()
       .many()
 
@@ -79,11 +82,10 @@ describe("MERGE runs", () => {
 
   it("compiles once and runs", async () => {
     const compiled = db
-      .mergeInto("users", {
-        source: "staging",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenMatchedThenUpdate({ score: 3 })
+      .mergeInto("users")
+      .using("staging", ({ users, staging }) => users.id.eq(staging.id))
+      .whenMatched()
+      .update({ score: 3 })
       .toCompiled()
 
     expect(await compiled.run({})).toBe(1)
@@ -96,18 +98,14 @@ describe("MERGE runs", () => {
   it("says what is missing when there is no driver", async () => {
     const detached = sumak({
       dialect: pgDialect(),
-      tables: {
-        users: { id: serial().primaryKey(), name: text().notNull(), score: integer().notNull() },
-        staging: { id: serial().primaryKey(), name: text().notNull(), score: integer().notNull() },
-      },
+      schema,
     })
-      .mergeInto("users", {
-        source: "staging",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenMatchedThenUpdate({ score: 1 })
+      .mergeInto("users")
+      .using("staging", ({ users, staging }) => users.id.eq(staging.id))
+      .whenMatched()
+      .update({ score: 1 })
 
-    await expect(detached.run()).rejects.toThrow(/No driver configured/)
+    await expect(detached.exec()).rejects.toThrow(/No driver configured/)
     expect(merge().build().type).toBe("merge")
   })
 })
@@ -123,7 +121,9 @@ describe("EXPLAIN reads its plan", () => {
   it("still compiles without a driver, and says so when run", async () => {
     const detached = sumak({
       dialect: pgDialect(),
-      tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      schema: defineSchema({
+        tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      }),
     })
       .selectFrom("users")
       .selectAll()

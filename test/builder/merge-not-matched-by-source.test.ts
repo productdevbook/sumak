@@ -1,141 +1,20 @@
 import type { PGlite } from "@electric-sql/pglite"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeEach, describe, expect, it } from "vitest"
 
-import { col, eq, gt, param } from "../../src/ast/expression.ts"
-import { MergeBuilder } from "../../src/builder/merge.ts"
+import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { MssqlPrinter } from "../../src/printer/mssql.ts"
-import { PgPrinter } from "../../src/printer/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
-import { sumak } from "../legacy.ts"
 
-function pgPrinter() {
-  return new PgPrinter()
-}
-
-function mssqlPrinter() {
-  return new MssqlPrinter()
-}
-
-// ─── AST + printer surface ───────────────────────────────────────────
-
-describe("MergeBuilder — WHEN NOT MATCHED BY SOURCE (printer surface)", () => {
-  it("PG: WHEN NOT MATCHED BY SOURCE THEN DELETE", () => {
-    const node = new MergeBuilder()
-      .into("users")
-      .using("staging", "s")
-      .on(eq(col("id", "users"), col("id", "s")))
-      .whenNotMatchedBySourceDelete()
-      .build()
-
-    const r = pgPrinter().print(node)
-    expect(r.sql).toContain("WHEN NOT MATCHED BY SOURCE THEN DELETE")
-    expect(r.sql).not.toContain("BY TARGET")
-  })
-
-  it("PG: WHEN NOT MATCHED BY SOURCE THEN UPDATE SET …", () => {
-    const node = new MergeBuilder()
-      .into("users")
-      .using("staging", "s")
-      .on(eq(col("id", "users"), col("id", "s")))
-      .whenNotMatchedBySourceUpdate([{ column: "status", value: param(0, "archived") }])
-      .build()
-
-    const r = pgPrinter().print(node)
-    expect(r.sql).toContain("WHEN NOT MATCHED BY SOURCE THEN UPDATE SET")
-    expect(r.sql).toContain('"status" = $1')
-    expect(r.params).toEqual(["archived"])
-  })
-
-  it("PG: WHEN NOT MATCHED BY SOURCE AND <cond> THEN UPDATE / DELETE", () => {
-    const node = new MergeBuilder()
-      .into("users")
-      .using("staging", "s")
-      .on(eq(col("id", "users"), col("id", "s")))
-      .whenNotMatchedBySourceUpdate(
-        [{ column: "status", value: param(0, "archived") }],
-        eq(col("status", "users"), param(1, "active")),
-      )
-      .whenNotMatchedBySourceDelete(gt(col("score", "users"), param(2, 100)))
-      .build()
-
-    const r = pgPrinter().print(node)
-    // PG printer renumbers params in emission order; conditions are
-    // emitted before the SET clause so they get the lower numbers.
-    expect(r.sql).toContain(
-      'WHEN NOT MATCHED BY SOURCE AND ("users"."status" = $1) THEN UPDATE SET "status" = $2',
-    )
-    expect(r.sql).toContain('WHEN NOT MATCHED BY SOURCE AND ("users"."score" > $3) THEN DELETE')
-    // Param order in the wire: condition for UPDATE (active), set value
-    // (archived), condition for DELETE (100).
-    expect(r.params).toEqual(["active", "archived", 100])
-  })
-
-  it("PG: all three branches (matched / not_matched / not_matched_by_source) compose", () => {
-    const node = new MergeBuilder()
-      .into("users")
-      .using("staging", "s")
-      .on(eq(col("id", "users"), col("id", "s")))
-      .whenMatchedUpdate([{ column: "name", value: col("name", "s") }])
-      .whenNotMatchedInsert(["id", "name"], [col("id", "s"), col("name", "s")])
-      .whenNotMatchedBySourceDelete()
-      .build()
-
-    const r = pgPrinter().print(node)
-    // Order matters: emit in builder order so the SQL author can reason
-    // about which branch wins on overlap (PG/MSSQL both pick the first
-    // matching branch top-to-bottom).
-    expect(r.sql).toMatch(
-      /WHEN MATCHED THEN UPDATE SET.*WHEN NOT MATCHED THEN INSERT.*WHEN NOT MATCHED BY SOURCE THEN DELETE/s,
-    )
-  })
-
-  it("MSSQL: WHEN NOT MATCHED BY SOURCE THEN DELETE (same surface)", () => {
-    const node = new MergeBuilder()
-      .into("users")
-      .using("staging", "s")
-      .on(eq(col("id", "users"), col("id", "s")))
-      .whenMatchedUpdate([{ column: "name", value: param(0, "Bob") }])
-      .whenNotMatchedBySourceDelete()
-      .build()
-
-    const r = mssqlPrinter().print(node)
-    expect(r.sql).toContain("[users]")
-    expect(r.sql).toContain("[staging]")
-    expect(r.sql).toContain("WHEN NOT MATCHED BY SOURCE THEN DELETE")
-    expect(r.params).toEqual(["Bob"])
-  })
-
-  it("MSSQL: WHEN NOT MATCHED BY SOURCE AND … THEN UPDATE SET …", () => {
-    const node = new MergeBuilder()
-      .into("users")
-      .using("staging", "s")
-      .on(eq(col("id", "users"), col("id", "s")))
-      .whenNotMatchedBySourceUpdate(
-        [{ column: "status", value: param(0, "archived") }],
-        eq(col("status", "users"), param(1, "active")),
-      )
-      .build()
-
-    const r = mssqlPrinter().print(node)
-    expect(r.sql).toContain("WHEN NOT MATCHED BY SOURCE AND")
-    // MSSQL prints with [brackets]; params are emitted in walk order
-    // (condition first, then SET value).
-    expect(r.sql).toContain("THEN UPDATE SET [status] = @p1")
-    expect(r.params).toEqual(["active", "archived"])
-  })
-})
-
-// ─── Typed builder surface ────────────────────────────────────────────
-
-const dbForTyped = sumak({
-  dialect: pgDialect(),
+const schema = defineSchema({
   tables: {
     users: {
       id: serial().primaryKey(),
       name: text().notNull(),
       status: text().notNull(),
+      score: integer(),
     },
     staging: {
       id: serial().primaryKey(),
@@ -145,43 +24,133 @@ const dbForTyped = sumak({
   },
 })
 
-describe("TypedMergeBuilder — WHEN NOT MATCHED BY SOURCE", () => {
-  it("whenNotMatchedBySourceThenDelete", () => {
-    const q = dbForTyped
-      .mergeInto("users", {
-        source: "staging",
-        alias: "s",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenMatchedThenUpdate({ name: "updated" })
-      .whenNotMatchedBySourceThenDelete()
+const pgDb = sumak({ dialect: pgDialect(), schema })
+const mssqlDb = sumak({ dialect: mssqlDialect(), schema })
+
+// ─── SQL surface ─────────────────────────────────────────────────────
+
+describe("MergeBuilder — WHEN NOT MATCHED BY SOURCE (printer surface)", () => {
+  it("PG: WHEN NOT MATCHED BY SOURCE THEN DELETE", () => {
+    const r = pgDb
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenNotMatchedBySource()
+      .delete()
+      .toSQL()
+    expect(r.sql).toContain("WHEN NOT MATCHED BY SOURCE THEN DELETE")
+    expect(r.sql).not.toContain("BY TARGET")
+  })
+
+  it("PG: WHEN NOT MATCHED BY SOURCE THEN UPDATE SET …", () => {
+    const r = pgDb
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenNotMatchedBySource()
+      .update({ status: "archived" })
+      .toSQL()
+    expect(r.sql).toContain("WHEN NOT MATCHED BY SOURCE THEN UPDATE SET")
+    expect(r.sql).toContain('"status" = $1')
+    expect(r.params).toEqual(["archived"])
+  })
+
+  it("PG: WHEN NOT MATCHED BY SOURCE AND <cond> THEN UPDATE / DELETE", () => {
+    const r = pgDb
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenNotMatchedBySource(({ users }) => users.status.eq("active"))
+      .update({ status: "archived" })
+      .whenNotMatchedBySource(({ users }) => users.score.gt(100))
+      .delete()
+      .toSQL()
+    // Conditions are emitted before the SET clause so they get the lower numbers.
+    expect(r.sql).toContain(
+      'WHEN NOT MATCHED BY SOURCE AND ("users"."status" = $1) THEN UPDATE SET "status" = $2',
+    )
+    expect(r.sql).toContain('WHEN NOT MATCHED BY SOURCE AND ("users"."score" > $3) THEN DELETE')
+    expect(r.params).toEqual(["active", "archived", 100])
+  })
+
+  it("PG: all three branches (matched / not_matched / not_matched_by_source) compose", () => {
+    const r = pgDb
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenMatched()
+      .update(({ s }) => ({ name: s.name }))
+      .whenNotMatched()
+      .insert(({ s }) => ({ name: s.name, status: s.status }))
+      .whenNotMatchedBySource()
+      .delete()
+      .toSQL()
+    // Order matters: emit in builder order so the SQL author can reason
+    // about which branch wins on overlap (PG/MSSQL both pick the first
+    // matching branch top-to-bottom).
+    expect(r.sql).toMatch(
+      /WHEN MATCHED THEN UPDATE SET.*WHEN NOT MATCHED THEN INSERT.*WHEN NOT MATCHED BY SOURCE THEN DELETE/s,
+    )
+  })
+
+  it("MSSQL: WHEN NOT MATCHED BY SOURCE THEN DELETE (same surface)", () => {
+    const r = mssqlDb
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenMatched()
+      .update({ name: "Bob" })
+      .whenNotMatchedBySource()
+      .delete()
+      .toSQL()
+    expect(r.sql).toContain("[users]")
+    expect(r.sql).toContain("[staging]")
+    expect(r.sql).toContain("WHEN NOT MATCHED BY SOURCE THEN DELETE")
+    expect(r.params).toEqual(["Bob"])
+  })
+
+  it("MSSQL: WHEN NOT MATCHED BY SOURCE AND … THEN UPDATE SET …", () => {
+    const r = mssqlDb
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenNotMatchedBySource(({ users }) => users.status.eq("active"))
+      .update({ status: "archived" })
+      .toSQL()
+    expect(r.sql).toContain("WHEN NOT MATCHED BY SOURCE AND")
+    // MSSQL prints with [brackets]; params are emitted in walk order
+    // (condition first, then SET value).
+    expect(r.sql).toContain("THEN UPDATE SET [status] = @p1")
+    expect(r.params).toEqual(["active", "archived"])
+  })
+})
+
+// ─── Builder surface ──────────────────────────────────────────────────
+
+describe("MergeBuilder — WHEN NOT MATCHED BY SOURCE", () => {
+  it("whenNotMatchedBySource().delete()", () => {
+    const q = pgDb
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenMatched()
+      .update({ name: "updated" })
+      .whenNotMatchedBySource()
+      .delete()
       .toSQL()
     expect(q.sql).toContain("WHEN NOT MATCHED BY SOURCE THEN DELETE")
   })
 
-  it("whenNotMatchedBySourceThenUpdate", () => {
-    const q = dbForTyped
-      .mergeInto("users", {
-        source: "staging",
-        alias: "s",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenNotMatchedBySourceThenUpdate({ status: "archived" })
+  it("whenNotMatchedBySource().update()", () => {
+    const q = pgDb
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenNotMatchedBySource()
+      .update({ status: "archived" })
       .toSQL()
     expect(q.sql).toContain('WHEN NOT MATCHED BY SOURCE THEN UPDATE SET "status" = $')
     expect(q.params).toEqual(["archived"])
   })
 
-  it("whenNotMatchedBySourceThenUpdate with condition (proxy)", () => {
-    const q = dbForTyped
-      .mergeInto("users", {
-        source: "staging",
-        alias: "s",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenNotMatchedBySourceThenUpdate({ status: "archived" }, ({ target }) =>
-        target.status.eq("active"),
-      )
+  it("whenNotMatchedBySource(condition).update()", () => {
+    const q = pgDb
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenNotMatchedBySource(({ users }) => users.status.eq("active"))
+      .update({ status: "archived" })
       .toSQL()
     expect(q.sql).toContain("WHEN NOT MATCHED BY SOURCE AND")
     expect(q.sql).toContain("THEN UPDATE SET")
@@ -191,13 +160,11 @@ describe("TypedMergeBuilder — WHEN NOT MATCHED BY SOURCE", () => {
 
   it("rejects empty update object (would emit invalid SQL)", () => {
     expect(() =>
-      dbForTyped
-        .mergeInto("users", {
-          source: "staging",
-          alias: "s",
-          on: ({ target, source }) => target.id.eq(source.id),
-        })
-        .whenNotMatchedBySourceThenUpdate({}),
+      pgDb
+        .mergeInto("users")
+        .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+        .whenNotMatchedBySource()
+        .update({}),
     ).toThrow(/at least one column/i)
   })
 })
@@ -206,7 +173,7 @@ describe("TypedMergeBuilder — WHEN NOT MATCHED BY SOURCE", () => {
 
 let pg: PGlite
 
-beforeAll(async () => {
+beforeEach(async () => {
   pg = await sharedPglite()
   await pg.exec(`
     CREATE TABLE target_t (
@@ -227,17 +194,19 @@ afterAll(async () => {
 
 const rtDb = sumak({
   dialect: pgDialect(),
-  tables: {
-    target_t: {
-      id: integer().primaryKey(),
-      name: text().notNull(),
-      status: text().notNull(),
+  schema: defineSchema({
+    tables: {
+      target_t: {
+        id: integer().primaryKey(),
+        name: text().notNull(),
+        status: text().notNull(),
+      },
+      source_t: {
+        id: integer().primaryKey(),
+        name: text().notNull(),
+      },
     },
-    source_t: {
-      id: integer().primaryKey(),
-      name: text().notNull(),
-    },
-  },
+  }),
 })
 
 describe("PGlite roundtrip — full-sync MERGE with all three WHEN branches", () => {
@@ -253,8 +222,6 @@ describe("PGlite roundtrip — full-sync MERGE with all three WHEN branches", ()
       return
     }
 
-    // Reset tables.
-    await pg.exec(`TRUNCATE target_t, source_t;`)
     await pg.exec(`
       INSERT INTO target_t (id, name, status) VALUES
         (1, 'Alice', 'active'),
@@ -266,14 +233,14 @@ describe("PGlite roundtrip — full-sync MERGE with all three WHEN branches", ()
     `)
 
     const q = rtDb
-      .mergeInto("target_t", {
-        source: "source_t",
-        alias: "s",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenMatchedThenUpdate({ name: "merged" })
-      .whenNotMatchedThenInsert({ id: 99, name: "from-not-matched", status: "active" })
-      .whenNotMatchedBySourceThenDelete()
+      .mergeInto("target_t")
+      .using("source_t", "s", ({ target_t, s }) => target_t.id.eq(s.id))
+      .whenMatched()
+      .update({ name: "merged" })
+      .whenNotMatched()
+      .insert({ id: 99, name: "from-not-matched", status: "active" })
+      .whenNotMatchedBySource()
+      .delete()
       .toSQL()
 
     await pg.query(q.sql, q.params as any[])
@@ -302,7 +269,6 @@ describe("PGlite roundtrip — full-sync MERGE with all three WHEN branches", ()
       return
     }
 
-    await pg.exec(`TRUNCATE target_t, source_t;`)
     await pg.exec(`
       INSERT INTO target_t (id, name, status) VALUES
         (1, 'Alice', 'active'),
@@ -312,14 +278,10 @@ describe("PGlite roundtrip — full-sync MERGE with all three WHEN branches", ()
     `)
 
     const q = rtDb
-      .mergeInto("target_t", {
-        source: "source_t",
-        alias: "s",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenNotMatchedBySourceThenUpdate({ status: "archived" }, ({ target }) =>
-        target.status.eq("active"),
-      )
+      .mergeInto("target_t")
+      .using("source_t", "s", ({ target_t, s }) => target_t.id.eq(s.id))
+      .whenNotMatchedBySource(({ target_t }) => target_t.status.eq("active"))
+      .update({ status: "archived" })
       .toSQL()
 
     await pg.query(q.sql, q.params as any[])

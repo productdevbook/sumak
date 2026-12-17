@@ -1,36 +1,37 @@
 import { describe, expect, it } from "vitest"
 
-import { typedCol } from "../../src/ast/typed-expression.ts"
-import { Col, jsonQuery, val } from "../../src/builder/eb.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { jsonQuery } from "../../src/pg.ts"
+import { column, val } from "../../src/query/expression.ts"
 import { jsonb, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
-const tables = {
-  events: {
-    id: serial().primaryKey(),
-    body: jsonb(),
-    raw: text().notNull(),
+const schema = defineSchema({
+  tables: {
+    events: {
+      id: serial().primaryKey(),
+      body: jsonb(),
+      raw: text().notNull(),
+    },
   },
-}
+})
 
-const bodyCol = new Col("body")
-const rawCol = new Col("raw")
-const bodyExpr = typedCol<unknown>("body")
+const bodyCol = column<unknown>("body")
+const rawCol = column<string>("raw")
 
 describe("JSON_QUERY — PG", () => {
-  const db = sumak({ dialect: pgDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: pgDialect(), schema })
 
   it("basic shape: JSON_QUERY(col, '$.path')", () => {
     const q = db
       .selectFrom("events")
-      .select({ addr: jsonQuery(bodyCol, "$.address") as any })
-      .compile(p)
+      .select({ addr: jsonQuery(bodyCol, "$.address") })
+      .toSQL()
     expect(q.sql).toContain(`JSON_QUERY("body", '$.address')`)
     // Path is inlined as a string literal, not parameterised — the
     // SQL standard expects an inline jsonpath here, not a parameter.
@@ -40,73 +41,63 @@ describe("JSON_QUERY — PG", () => {
   it("nested path emits doubled-dot form unchanged", () => {
     const q = db
       .selectFrom("events")
-      .select({ city: jsonQuery(bodyCol, "$.address.city") as any })
-      .compile(p)
+      .select({ city: jsonQuery(bodyCol, "$.address.city") })
+      .toSQL()
     expect(q.sql).toContain(`JSON_QUERY("body", '$.address.city')`)
   })
 
   it("array element path (bracket notation)", () => {
     const q = db
       .selectFrom("events")
-      .select({ first: jsonQuery(bodyCol, "$.tags[0]") as any })
-      .compile(p)
+      .select({ first: jsonQuery(bodyCol, "$.tags[0]") })
+      .toSQL()
     expect(q.sql).toContain(`JSON_QUERY("body", '$.tags[0]')`)
   })
 
   it("RETURNING jsonb appends inside the parens", () => {
     const q = db
       .selectFrom("events")
-      .select({ addr: jsonQuery(bodyCol, "$.address", { returning: "jsonb" }) as any })
-      .compile(p)
+      .select({ addr: jsonQuery(bodyCol, "$.address", { returning: "jsonb" }) })
+      .toSQL()
     expect(q.sql).toContain(`JSON_QUERY("body", '$.address' RETURNING jsonb)`)
   })
 
   it("RETURNING json — alternative JSON type", () => {
     const q = db
       .selectFrom("events")
-      .select({ tags: jsonQuery(bodyCol, "$.tags", { returning: "json" }) as any })
-      .compile(p)
+      .select({ tags: jsonQuery(bodyCol, "$.tags", { returning: "json" }) })
+      .toSQL()
     expect(q.sql).toContain(`RETURNING json`)
   })
 
   it("works against a TEXT column carrying JSON-as-string", () => {
     const q = db
       .selectFrom("events")
-      .select({ addr: jsonQuery(rawCol, "$.address") as any })
-      .compile(p)
+      .select({ addr: jsonQuery(rawCol, "$.address") })
+      .toSQL()
     expect(q.sql).toContain(`JSON_QUERY("raw", '$.address')`)
-  })
-
-  it("accepts a wrapped Expression (typedCol) as the json operand", () => {
-    const q = db
-      .selectFrom("events")
-      .select({ addr: jsonQuery(bodyExpr, "$.address") as any })
-      .compile(p)
-    expect(q.sql).toContain(`JSON_QUERY("body", '$.address')`)
   })
 
   it("accepts a wrapped scalar literal as the json operand", () => {
     const q = db
       .selectFrom("events")
-      .select({ k: jsonQuery(val('{"a":{"b":1}}'), "$.a") as any })
-      .compile(p)
-    // `val()` inlines string literals (no parameter), so both args
-    // end up inside the JSON_QUERY() call as inline quoted strings.
+      .select({ k: jsonQuery(val('{"a":{"b":1}}'), "$.a") })
+      .toSQL()
+    // The document is a bound parameter; the jsonpath stays inline.
     expect(q.sql).toContain("JSON_QUERY(")
     expect(q.sql).toContain(`'$.a'`)
-    expect(q.params).toEqual([])
+    expect(q.params).toEqual(['{"a":{"b":1}}'])
   })
 })
 
 describe("JSON_QUERY — MSSQL", () => {
-  const db = sumak({ dialect: mssqlDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: mssqlDialect(), schema })
 
   it("emits JSON_QUERY on MSSQL with [bracket] quoting", () => {
     const q = db
       .selectFrom("events")
-      .select({ addr: jsonQuery(bodyCol, "$.address") as any })
-      .compile(p)
+      .select({ addr: jsonQuery(bodyCol, "$.address") })
+      .toSQL()
     expect(q.sql).toContain("JSON_QUERY([body], '$.address')")
   })
 
@@ -114,16 +105,16 @@ describe("JSON_QUERY — MSSQL", () => {
     expect(() =>
       db
         .selectFrom("events")
-        .select({ addr: jsonQuery(bodyCol, "$.address", { returning: "nvarchar(max)" }) as any })
-        .compile(p),
+        .select({ addr: jsonQuery(bodyCol, "$.address", { returning: "nvarchar(max)" }) })
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("MSSQL error message points at the CAST workaround", () => {
     try {
       db.selectFrom("events")
-        .select({ addr: jsonQuery(bodyCol, "$.address", { returning: "nvarchar(max)" }) as any })
-        .compile(p)
+        .select({ addr: jsonQuery(bodyCol, "$.address", { returning: "nvarchar(max)" }) })
+        .toSQL()
       expect.fail("should have thrown")
     } catch (e) {
       const err = e as Error
@@ -137,23 +128,22 @@ describe("JSON_QUERY — MSSQL", () => {
 })
 
 describe("JSON_QUERY — MySQL refuses", () => {
-  const db = sumak({ dialect: mysqlDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: mysqlDialect(), schema })
 
   it("throws UnsupportedDialectFeatureError on MySQL", () => {
     expect(() =>
       db
         .selectFrom("events")
-        .select({ addr: jsonQuery(bodyCol, "$.address") as any })
-        .compile(p),
+        .select({ addr: jsonQuery(bodyCol, "$.address") })
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("error mentions JSON_QUERY so callers can grep the feature matrix", () => {
     try {
       db.selectFrom("events")
-        .select({ addr: jsonQuery(bodyCol, "$.address") as any })
-        .compile(p)
+        .select({ addr: jsonQuery(bodyCol, "$.address") })
+        .toSQL()
       expect.fail("should have thrown")
     } catch (e) {
       const err = e as Error
@@ -163,23 +153,22 @@ describe("JSON_QUERY — MySQL refuses", () => {
 })
 
 describe("JSON_QUERY — SQLite refuses", () => {
-  const db = sumak({ dialect: sqliteDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: sqliteDialect(), schema })
 
   it("throws UnsupportedDialectFeatureError on SQLite", () => {
     expect(() =>
       db
         .selectFrom("events")
-        .select({ addr: jsonQuery(bodyCol, "$.address") as any })
-        .compile(p),
+        .select({ addr: jsonQuery(bodyCol, "$.address") })
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("error mentions JSON_QUERY so callers can grep the feature matrix", () => {
     try {
       db.selectFrom("events")
-        .select({ addr: jsonQuery(bodyCol, "$.address") as any })
-        .compile(p)
+        .select({ addr: jsonQuery(bodyCol, "$.address") })
+        .toSQL()
       expect.fail("should have thrown")
     } catch (e) {
       const err = e as Error
@@ -191,24 +180,23 @@ describe("JSON_QUERY — SQLite refuses", () => {
     expect(() =>
       db
         .selectFrom("events")
-        .select({ addr: jsonQuery(bodyCol, "$.address", { returning: "jsonb" }) as any })
-        .compile(p),
+        .select({ addr: jsonQuery(bodyCol, "$.address", { returning: "jsonb" }) })
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 })
 
 describe("JSON_QUERY — security guards", () => {
-  const db = sumak({ dialect: pgDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: pgDialect(), schema })
 
   it("rejects an injection-shaped RETURNING type at print time", () => {
     expect(() =>
       db
         .selectFrom("events")
         .select({
-          x: jsonQuery(bodyCol, "$.x", { returning: "jsonb); DROP TABLE users; --" }) as any,
+          x: jsonQuery(bodyCol, "$.x", { returning: "jsonb); DROP TABLE users; --" }),
         })
-        .compile(p),
+        .toSQL(),
     ).toThrow()
   })
 
@@ -216,8 +204,8 @@ describe("JSON_QUERY — security guards", () => {
     expect(() =>
       db
         .selectFrom("events")
-        .select({ x: jsonQuery(bodyCol, "$.x", { returning: "jsonb'" }) as any })
-        .compile(p),
+        .select({ x: jsonQuery(bodyCol, "$.x", { returning: "jsonb'" }) })
+        .toSQL(),
     ).toThrow()
   })
 })
