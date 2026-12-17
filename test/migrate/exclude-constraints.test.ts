@@ -6,7 +6,7 @@ import type {
   CreateTableNode,
   ExcludeConstraintNode,
 } from "../../src/ast/ddl-nodes.ts"
-import { sql } from "../../src/builder/sql.ts"
+import { compileDDL } from "../../src/ddl.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
@@ -14,12 +14,14 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { SecurityError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
+import { sql } from "../../src/query/sql.ts"
 import { ColumnBuilder, integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
+import { sumak } from "../../src/sumak.ts"
 import type { SQLDialect } from "../../src/types.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
-import { sumak } from "../legacy.ts"
 
 // PostgreSQL EXCLUDE constraint — a table-level generalisation of
 // UNIQUE where each element pairs a column/expression with a
@@ -47,9 +49,9 @@ function dialectFor(name: SQLDialect) {
 }
 
 function compileWith(dialect: SQLDialect, nodes: { type: string }[]): string[] {
-  const db = sumak({ dialect: dialectFor(dialect), tables: {} })
+  const db = sumak({ dialect: dialectFor(dialect), schema: defineSchema({ tables: {} }) })
   return nodes.map(
-    (n) => (db.compileDDL(n as Parameters<typeof db.compileDDL>[0]) as { sql: string }).sql,
+    (n) => (compileDDL(db, n as Parameters<typeof compileDDL>[1]) as { sql: string }).sql,
   )
 }
 
@@ -572,7 +574,7 @@ describe("EXCLUDE constraint — pglite roundtrip", () => {
         },
       ),
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: schema })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: schema }) })
     await applyMigration(db, {}, schema)
 
     // Insert a baseline reservation from 10:00 to 12:00.

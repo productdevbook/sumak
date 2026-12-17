@@ -1,15 +1,17 @@
 import { describe, expect, it } from "vitest"
 
-import { sql } from "../../src/builder/sql.ts"
+import { compileDDL } from "../../src/ddl.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
+import { sql } from "../../src/query/sql.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 function compile(nodes: { type: string }[], dialect = pgDialect()) {
-  const db = sumak({ dialect, tables: {} })
+  const db = sumak({ dialect, schema: defineSchema({ tables: {} }) })
   return nodes.map(
-    (n) => (db.compileDDL(n as Parameters<typeof db.compileDDL>[0]) as { sql: string }).sql,
+    (n) => (compileDDL(db, n as Parameters<typeof compileDDL>[1]) as { sql: string }).sql,
   )
 }
 

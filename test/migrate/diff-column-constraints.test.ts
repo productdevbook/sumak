@@ -7,8 +7,9 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { DestructiveMigrationError, diffSchemas } from "../../src/migrate/diff.ts"
 import { planMigration } from "../../src/migrate/runner.ts"
 import { ColumnBuilder, integer, serial, varchar } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 
 const dialects = {
   pg: pgDialect,
@@ -20,7 +21,7 @@ const dialects = {
 type Name = keyof typeof dialects
 
 function plan(name: Name, from: Record<string, any>, to: Record<string, any>): string[] {
-  const db = sumak({ dialect: dialects[name](), tables: to })
+  const db = sumak({ dialect: dialects[name](), schema: defineSchema({ tables: to }) })
   return planMigration(db, from, to, { allowDestructive: true }).steps.map((s) => s.sql)
 }
 
@@ -282,7 +283,7 @@ describe("a MySQL database created by 0.2.x", () => {
         },
       ),
     }
-    const db = sumak({ dialect: mysqlDialect(), tables: desired })
+    const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: desired }) })
     expect(() => planMigration(db, withKey, desired)).toThrow(
       /cannot change the type of "users"\."id" on mysql: foreign key "posts_author" on "posts" \(authorId\)/,
     )
@@ -296,7 +297,7 @@ describe("a MySQL database created by 0.2.x", () => {
         authorId: new ColumnBuilder("bigint unsigned").references("users", "id"),
       },
     }
-    const db = sumak({ dialect: mysqlDialect(), tables: desired })
+    const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: desired }) })
     expect(() => planMigration(db, withKey, desired)).toThrow(/posts_authorId_fkey/)
     const withoutKey = { ...desired, posts: { ...desired.posts, authorId: integer() } }
     expect(
@@ -309,7 +310,7 @@ describe("a MySQL database created by 0.2.x", () => {
   })
 
   it("lets postgres change the type of a referenced column", () => {
-    const db = sumak({ dialect: pgDialect(), tables: desired })
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: desired }) })
     const referenced = {
       users: live.users,
       posts: { id: serial().primaryKey(), authorId: integer().references("users", "id") },

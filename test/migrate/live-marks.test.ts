@@ -6,9 +6,10 @@ import type { Driver } from "../../src/driver/types.ts"
 import { diffSchemas, markLive } from "../../src/migrate/diff.ts"
 import { planMigration, runPlan, withMigrationLock } from "../../src/migrate/runner.ts"
 import { integer } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import type { CheckDef, IndexDef } from "../../src/schema/table.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 
 const withCheck = (c: CheckDef) => ({
   lm_t: defineTable("lm_t", { id: integer() }, { constraints: { checks: [c] } }),
@@ -68,7 +69,11 @@ describe("runPlan searchPath", () => {
 
   it("sets the search_path inside the transaction before the first step and does not count it", async () => {
     const { driver, sql } = recorder()
-    const db = sumak({ dialect: pgDialect(), driver, tables: { lm_t: { id: integer() } } })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver,
+      schema: defineSchema({ tables: { lm_t: { id: integer() } } }),
+    })
     const plan = planMigration(db, {}, { lm_t: { id: integer() } })
     const result = await runPlan(db, plan, { lock: false, searchPath: "app" })
     expect(result.applied).toBe(1)
@@ -83,7 +88,11 @@ describe("runPlan searchPath", () => {
   it("leaves the search_path alone for public or when none is given", async () => {
     for (const searchPath of [undefined, "public"]) {
       const { driver, sql } = recorder()
-      const db = sumak({ dialect: pgDialect(), driver, tables: { lm_t: { id: integer() } } })
+      const db = sumak({
+        dialect: pgDialect(),
+        driver,
+        schema: defineSchema({ tables: { lm_t: { id: integer() } } }),
+      })
       await runPlan(db, planMigration(db, {}, { lm_t: { id: integer() } }), {
         lock: false,
         searchPath,
@@ -105,7 +114,7 @@ describe("withMigrationLock", () => {
         return { affected: 0 }
       },
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: {} })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: {} }) })
     await withMigrationLock(db, async () => {
       sql.push("work")
     })

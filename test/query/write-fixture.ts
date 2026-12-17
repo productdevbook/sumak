@@ -1,6 +1,5 @@
 import { expect } from "vitest"
 
-import { sql } from "../../src/builder/sql.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
@@ -12,13 +11,15 @@ import { SoftDeletePlugin } from "../../src/plugin/soft-delete.ts"
 import type { SumakPlugin } from "../../src/plugin/types.ts"
 import { queryRoot } from "../../src/query/select.ts"
 import type { QueryRoot } from "../../src/query/select.ts"
+import { sql } from "../../src/query/sql.ts"
 import { writeRoot } from "../../src/query/write-root.ts"
 import type { WriteRoot } from "../../src/query/write-root.ts"
 import type { WriteContext } from "../../src/query/write.ts"
 import { boolean, integer, serial, text, timestamp } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import type { ReadableDb } from "../../src/schema/schema-types.ts"
+import { sumak } from "../../src/sumak.ts"
 import type { SQLDialect } from "../../src/types.ts"
-import type { Sumak } from "../legacy.ts"
-import { sumak } from "../legacy.ts"
 
 export const wtables = {
   users: {
@@ -57,15 +58,17 @@ export const wtables = {
   },
 }
 
+const wschema = defineSchema({ tables: wtables })
+
 export function makeDb<D extends SQLDialect>(
   dialect: Dialect<D>,
   plugins: SumakPlugin[] = [],
   driver?: Driver,
 ) {
-  return sumak({ dialect, tables: wtables, plugins, ...(driver ? { driver } : {}) })
+  return sumak({ dialect, schema: wschema, plugins, ...(driver ? { driver } : {}) })
 }
 
-export type WDB = ReturnType<typeof makeDb> extends Sumak<infer D> ? D : never
+export type WDB = ReadableDb<typeof wschema>
 
 function softDeleteResolver(plugins: SumakPlugin[]): WriteContext["softDelete"] {
   const plugin = plugins.find((p): p is SoftDeletePlugin => p instanceof SoftDeletePlugin)

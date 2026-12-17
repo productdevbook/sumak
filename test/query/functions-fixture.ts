@@ -8,8 +8,9 @@ import type { Dialect } from "../../src/dialect/types.ts"
 import type { QueryRoot } from "../../src/query/select.ts"
 import { queryRoot } from "../../src/query/select.ts"
 import { boolean, integer, jsonb, serial, text, timestamp } from "../../src/schema/column.ts"
-import type { Sumak } from "../legacy.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import type { ReadableDb } from "../../src/schema/schema-types.ts"
+import { sumak } from "../../src/sumak.ts"
 
 export const tables = {
   events: {
@@ -29,11 +30,13 @@ export const tables = {
   },
 }
 
+const schema = defineSchema({ tables })
+
 export function makeDb(dialect: Dialect) {
-  return sumak({ dialect, tables })
+  return sumak({ dialect, schema })
 }
 
-export type DB = ReturnType<typeof makeDb> extends Sumak<infer D> ? D : never
+export type DB = ReadableDb<typeof schema>
 
 export function makeRoot(dialect: Dialect): QueryRoot<DB> {
   const db = makeDb(dialect)

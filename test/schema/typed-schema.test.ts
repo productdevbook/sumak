@@ -1,7 +1,8 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
 
+import { typedAdd, typedLit } from "../../src/ast/typed-expression.ts"
 import { arg, createFunction } from "../../src/builder/ddl/function.ts"
-import { add } from "../../src/builder/eb.ts"
+import { compileDDL } from "../../src/ddl.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { diffSchemas, normalizeSchema } from "../../src/migrate/diff.ts"
 import type { Expression } from "../../src/query/expression.ts"
@@ -19,8 +20,7 @@ import type {
   WritableDb,
 } from "../../src/schema/schema-types.ts"
 import { defineTable } from "../../src/schema/table.ts"
-import { val } from "../legacy.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 
 function typeOnly(_check: () => void): void {}
 
@@ -50,7 +50,7 @@ const priceWithTax = () =>
     .args({ net: arg("integer") })
     .returns("integer")
     .languageSql()
-    .body(({ net }) => add(net, val(1)))
+    .body(({ net }) => typedAdd(net, typedLit(1)))
     .build()
 
 const logChange = () =>
@@ -402,16 +402,16 @@ describe("one normalised form", () => {
       onDelete: "CASCADE",
     })
     expect(normalizeSchema(schema.normalized)).toBe(schema.normalized)
-    expect(db._schema).toBe(schema.normalized)
+    expect(db.definition.normalized).toBe(schema.normalized)
     expect(base.views(() => ({})).normalized).toBe(base.normalized)
   })
 
   it("the tables option and a plain record still work behind the same adapter", () => {
     const tables = { users: { id: serial().primaryKey() } }
-    const viaTables = sumak({ dialect: pgDialect(), tables })
-    expect(Object.keys(viaTables._schema)).toEqual(["users"])
-    const plain = diffSchemas({}, tables).map((n) => db.compileDDL(n).sql)
-    const viaSchema = diffSchemas({}, defineSchema({ tables })).map((n) => db.compileDDL(n).sql)
+    const viaTables = sumak({ dialect: pgDialect(), schema: defineSchema({ tables }) })
+    expect(Object.keys(viaTables.definition.normalized)).toEqual(["users"])
+    const plain = diffSchemas({}, tables).map((n) => compileDDL(db, n).sql)
+    const viaSchema = diffSchemas({}, defineSchema({ tables })).map((n) => compileDDL(db, n).sql)
     expect(plain).toEqual(viaSchema)
   })
 })
@@ -421,7 +421,10 @@ describe("migration of the chained form equals the legacy form", () => {
     const { createView } = await import("../../src/builder/ddl/create-view.ts")
     const { createTrigger } = await import("../../src/builder/ddl/trigger.ts")
     const { createPolicy } = await import("../../src/builder/ddl/policy.ts")
-    const probe = sumak({ dialect: pgDialect(), tables: base.tables })
+    const probe = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({ enums: [userRole], tables: base.tables }),
+    })
     const legacy = defineSchema({
       enums: [userRole],
       tables: base.tables,
@@ -469,7 +472,7 @@ describe("migration of the chained form equals the legacy form", () => {
           .using(sql`"userId" = 1`)
           .build(),
       ])
-    const statements = (s: typeof legacy) => diffSchemas({}, s).map((n) => db.compileDDL(n).sql)
+    const statements = (s: typeof legacy) => diffSchemas({}, s).map((n) => compileDDL(db, n).sql)
     expect(statements(chained)).toEqual(statements(legacy))
     expect(statements(chained)).toContain(
       'CREATE VIEW "activeUsers" AS SELECT "id", "name", "email" FROM "users"',
@@ -477,7 +480,7 @@ describe("migration of the chained form equals the legacy form", () => {
   })
 
   it("writes a value of a view's WHERE into the statement", () => {
-    const sqls = diffSchemas({}, schema).map((n) => db.compileDDL(n))
+    const sqls = diffSchemas({}, schema).map((n) => compileDDL(db, n))
     const view = sqls.find((s) => s.sql.startsWith('CREATE VIEW "activeUsers"'))!
     expect(view).toEqual({
       sql: 'CREATE VIEW "activeUsers" AS SELECT "id", "name", "email" FROM "users" WHERE ("active" = TRUE)',
@@ -494,7 +497,7 @@ describe("migration of the chained form equals the legacy form", () => {
       totals: materialized(root.selectFrom("posts").select("userId")),
       empty: materialized(root.selectFrom("posts").select("id"), { withData: false }),
     }))
-    const out = diffSchemas({}, m).map((n) => db.compileDDL(n).sql)
+    const out = diffSchemas({}, m).map((n) => compileDDL(db, n).sql)
     expect(out).toContain('CREATE MATERIALIZED VIEW "totals" AS SELECT "userId" FROM "posts"')
     expect(out).toContain(
       'CREATE MATERIALIZED VIEW "empty" AS SELECT "id" FROM "posts" WITH NO DATA',
@@ -507,7 +510,7 @@ describe("migration of the chained form equals the legacy form", () => {
 
   it("a view written as SQL has untyped rows", () => {
     const raw = base.views(({ fromSql }) => ({ legacy: fromSql(sql`SELECT 1 AS a`) }))
-    const out = diffSchemas({}, raw).map((n) => db.compileDDL(n).sql)
+    const out = diffSchemas({}, raw).map((n) => compileDDL(db, n).sql)
     expect(out).toContain('CREATE VIEW "legacy" AS SELECT 1 AS a')
     const query = schemaRoot(raw, { dialect: pgDialect(), compile: (n) => db.compile(n) })
       .selectFrom("legacy")
