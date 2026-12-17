@@ -81,6 +81,7 @@ src/
     mysql.ts                # MysqlPrinter (? params, backtick identifiers)
     sqlite.ts               # SqlitePrinter (? params, double-quote identifiers)
     ddl.ts                  # DDLPrinter — CREATE/ALTER/DROP → SQL
+    ddl-types.ts            # column type names per dialect
     tcl.ts                  # TclPrinter — BEGIN/COMMIT/SAVEPOINT → SQL
     formatter.ts            # SQL pretty-printer (keyword-aware)
     document.ts             # Wadler-style document algebra (text/line/nest/group/render) — internal
@@ -117,9 +118,11 @@ src/
     schema-objects.ts       # enum and view diffs, shared canonicalJson / topoOrder / callNames
     schema-routines.ts      # function and trigger diffs (OR REPLACE vs DROP + CREATE, dependents)
     schema-policies.ts      # RLS mode and policy diffs (ALTER vs DROP + CREATE)
-    live.ts                 # readLiveSchema() — live DB as the diff's before side + removals + warnings (PG, SQLite)
+    live.ts                 # readLiveSchema() — live DB as the diff's before side + removals + warnings
     live-pg.ts              # PG reader: desired schema built in a rolled-back scratch schema, both sides compared via the catalog
     live-sqlite.ts          # SQLite reader: same, with prefixed scratch tables
+    live-mysql.ts           # MySQL reader: prefixed TEMPORARY tables on one connection
+    live-mssql.ts           # SQL Server reader: prefixed scratch tables, rolled back
     live-shared.ts          # shared helpers for the live readers
   introspect/
     types.ts                # IntrospectedSchema / Table / Column
@@ -185,7 +188,7 @@ test/
 - **`sumak({ dialect, schema })`** is an alternative to `tables`, typed the same.
 - **`namedEnum(name, values)`** — `.column()` is typed as the union of the values; `defineSchema({ enums: [e] })` or the record form.
 - Removing a view, function, trigger, policy or RLS entry is not gated by `allowDestructive`; `DROP TABLE` / `DROP COLUMN` / `DROP TYPE` are. Enums, functions, triggers, RLS and policies are PG only.
-- **CLI** (`sumak migrate` / `generate`) reads the live PG or SQLite database through `readLiveSchema()`, manages only the kinds `defineSchema` declares, and needs `--allow-destructive` to drop live objects the schema lacks. MySQL / MSSQL migrate only an empty database. `sumak introspect` emits a `defineSchema` module on PG when enums, views, functions, triggers, RLS or policies exist; `CreateViewBuilder.asSql` and `createFunction(…).rawBody` carry the catalog text.
+- **CLI** (`sumak migrate` / `generate`) reads the live database through `readLiveSchema()`, manages only the kinds `defineSchema` declares, and needs `--allow-destructive` to drop live objects the schema lacks. `sumak introspect` emits a `defineSchema` module on PG when enums, views, functions, triggers, RLS or policies exist; `CreateViewBuilder.asSql` and `createFunction(…).rawBody` carry the catalog text.
 - **Build** is tsdown (unbundled ESM + `.d.mts`).
 - Exports: `defineSchema`, `namedEnum`, types `Schema`, `NamedEnum`. See README "Schema as code".
 

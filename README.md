@@ -1164,6 +1164,25 @@ const safeDDL = db.generateDDL({ ifNotExists: true })
 defaults, and returns a `CREATE INDEX` statement after each table for the indexes it
 declares.
 
+**Column types per dialect.** DDL prints each database's own type. PostgreSQL uses the
+factory's name; where another database needs something else:
+
+| Factory                | SQLite    | MySQL                 | SQL Server                       |
+| ---------------------- | --------- | --------------------- | -------------------------------- |
+| `serial` / `bigserial` | `integer` | `serial`              | `int` / `bigint` `IDENTITY(1,1)` |
+| `boolean`              | as is     | as is                 | `bit`                            |
+| `text`                 | as is     | as is, not as a key   | `nvarchar(max)`, not as a key    |
+| `varchar(n)`           | as is     | as is                 | `nvarchar(n)`                    |
+| `timestamp`            | as is     | as is                 | `datetime2`                      |
+| `timestamptz`          | as is     | `timestamp` (to 2038) | `datetimeoffset`                 |
+| `uuid`                 | `text`    | `char(36)`            | `uniqueidentifier`               |
+| `json` / `jsonb`       | `text`    | `json`                | `nvarchar(max)`                  |
+| `bytea`                | `blob`    | `longblob`            | `varbinary(max)`                 |
+| `interval`             | throws    | throws                | throws                           |
+
+A unique, primary key or indexed `text` column throws on MySQL and SQL Server: use
+`varchar(n)`. A type name that no factory produces is printed as written.
+
 > Compile any DDL node: `db.compileDDL(node)` returns `{ sql, params }`.
 
 ---
@@ -2522,9 +2541,8 @@ sumak introspect --out src/schema.generated.ts
 
 `migrate` and `generate` read the live database and diff it against `schema()`,
 so `migrate plan` right after `migrate up` prints `-- no changes`. `migrate up`
-reads it inside the migration lock. Reading a non-empty database works on PostgreSQL
-and SQLite. MySQL and MSSQL are not supported yet: they refuse a database that
-already has tables and only migrate an empty one.
+reads it inside the migration lock. This works on all four dialects. On MySQL the
+driver needs `transaction()`, because the read has to stay on one connection.
 
 **What is managed.** Tables and columns always. Enums, views, functions, triggers,
 `rls` and `policies` only when `schema()` is a `defineSchema` that has that key:
@@ -2543,11 +2561,15 @@ with the live database:
   created;
 - a column-level `.unique()`, `.references()` or `.check()` missing on an existing
   column is reported, not added; declare it in the table constraints to migrate it;
-- on SQLite, constraints and defaults of an existing table cannot be altered.
+- on SQLite, constraints, defaults and column types of an existing table cannot be
+  altered;
+- on MySQL, an existing view is not compared with the schema, so a changed view
+  definition is not migrated.
 
 Views, policies, checks and defaults are compared as the database prints them. On
 PostgreSQL the schema is created in a scratch schema inside a transaction that is
-always rolled back; SQLite does the same with prefixed scratch tables.
+always rolled back; SQLite and SQL Server do the same with prefixed scratch tables,
+and MySQL uses temporary tables.
 
 Flags: `--config <path>`, `--out <path>`, `--print`, `--allow-destructive`,
 `--no-transaction`, `--no-lock` (skip advisory lock). The argv parser is ~40 lines
@@ -2568,8 +2590,7 @@ const nodes = diffSchemas(live.before, schema, { allowDestructive: true })
 ```
 
 `live.before` is the `before` side of the diff, `live.removals` lists the live
-objects the diff would drop, `live.warnings` is the list above. PostgreSQL and SQLite
-only; other dialects throw.
+objects the diff would drop, `live.warnings` is the list above.
 
 ---
 

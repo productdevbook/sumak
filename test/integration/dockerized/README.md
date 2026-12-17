@@ -44,6 +44,8 @@ The `live-servers` job in `.github/workflows/ci.yml` starts MySQL 8.4 and SQL Se
 
 `cli-live-mysql.test.ts` and `cli-live-mssql.test.ts` drive `sumak migrate` and `sumak generate` against a database that already has tables (shared scenarios in `live-cli.ts`). They create their own database `sumak_live_cli`. `LIVE_MYSQL_PORT` and `LIVE_MSSQL_PORT` override the ports.
 
+`types-roundtrip.test.ts` creates a table with every column factory, inserts, reads back and plans to no changes.
+
 The roundtrip suites give each dialect a small test: apply a two-table schema (users + posts with a FK and a UNIQUE), introspect it back, run a SELECT that forces a real plan, then drop. The goal isn't comprehensive coverage — that's what the mocked catalog tests in `test/introspect/` do — but to catch cases where the mock was too forgiving.
 
 If you add a new feature that interacts with dialect-specific catalog quirks (index definitions, CHECK-constraint wrapping, computed columns), consider adding an integration case here alongside the mock test.
