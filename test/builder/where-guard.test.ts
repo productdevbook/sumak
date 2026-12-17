@@ -14,14 +14,9 @@ import { sumak } from "../../src/sumak.ts"
  * without a WHERE clause — a row-scoped DELETE silently turning
  * into a table wipe.
  *
- * Two safeguards remain after PR #95 + this PR:
- *
- * 1. The three-arg form is now a real overload (handled by
- *    `where-3-arg.ts`); calls like `.where("id", "=", 1)` produce
- *    valid SQL.
- * 2. Any other shape — bare string, number, undefined, etc. —
- *    still throws through `unwrapPredicate` because the original
- *    silent path (just `unwrap(arg).node` on whatever) is gone.
+ * The three-arg form is gone (see MIGRATION.md), and any non-expression shape — bare string,
+ * number, undefined, etc. — throws through `unwrapPredicate` because the original silent path
+ * (just `unwrap(arg).node` on whatever) is gone.
  */
 describe("predicate guard — silent .where() bug", () => {
   const db = sumak({
@@ -89,11 +84,7 @@ describe("predicate guard — silent .where() bug", () => {
   })
 
   describe("typed-select .where() — string-only / wrong-arity cases still throw", () => {
-    // The three-arg `.where("col", "=", val)` form IS supported now
-    // (see the kysely-style overload tests). But the original silent
-    // failures — one-arg string, two-arg string — must keep throwing.
-    // They're not valid kysely overloads either, so we don't lose
-    // anything by being strict.
+    // The one-arg and two-arg string forms were the original silent failures: they must throw.
 
     it(".where('id') — single string arg throws (no silent WHERE drop)", () => {
       const sel = db.selectFrom("users")

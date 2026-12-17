@@ -15,7 +15,7 @@ export type DateIntervalUnit = "year" | "month" | "week" | "day" | "hour" | "min
 
 /**
  * The expression nodes of the SQL functions: one place that knows how each is spelled and which
- * arguments it refuses, shared by the typed builders in `query/` and the older ones in `builder/`.
+ * arguments it refuses, used by the typed builders in `query/`.
  */
 
 export function assertMinArity(name: string, args: readonly unknown[], min: number): void {
@@ -70,7 +70,7 @@ function validateSequenceName(name: string): void {
   if (typeof name !== "string" || !SEQUENCE_NAME_RE.test(name)) {
     throw new InvalidExpressionError(
       `Sequence name "${String(name)}" is invalid — must be a SQL identifier ` +
-        `(optionally schema-qualified as "schema.seq"). Reach for unsafeRawExpr() ` +
+        `(optionally schema-qualified as "schema.seq"). Reach for sql.unsafe() ` +
         "if your sequence name is genuinely exotic.",
     )
   }
@@ -503,7 +503,7 @@ export function extract(field: string, expr: ExpressionNode): ExpressionNode {
   if (!EXTRACT_FIELDS.has(upper)) {
     throw new InvalidExpressionError(
       `extract(): unknown field "${field}". Allowed: ${Array.from(EXTRACT_FIELDS).join(", ")}. ` +
-        "Reach for unsafeRawExpr() if your dialect supports a field that isn't catalogued.",
+        "Reach for sql.unsafe() if your dialect supports a field that isn't catalogued.",
     )
   }
   const exprNode = expr

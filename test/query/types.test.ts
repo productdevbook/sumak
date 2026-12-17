@@ -1,8 +1,8 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
 
-import { count } from "../../src/builder/aggregate.ts"
 import type { Expression } from "../../src/query/expression.ts"
-import { expr, scalar } from "../../src/query/expression.ts"
+import { scalar } from "../../src/query/expression.ts"
+import { count } from "../../src/query/functions.ts"
 import type { RowOf } from "../../src/query/select.ts"
 import { dialects, makeRoot } from "./fixture.ts"
 
@@ -72,7 +72,7 @@ describe("output rows", () => {
   })
 
   it("as() builds an aliased item", () => {
-    const query = q.selectFrom("users").select(expr(count()).as("n"))
+    const query = q.selectFrom("users").select(count().as("n"))
     expectTypeOf<RowOf<typeof query>>().toEqualTypeOf<{ n: number }>()
   })
 })
@@ -228,7 +228,7 @@ describe("mistakes the types stop", () => {
       // @ts-expect-error no such table
       q.selectFrom("nope")
       // @ts-expect-error no such table
-      q.selectFrom("users").innerJoin("nope", () => expr(count()).gt(1))
+      q.selectFrom("users").innerJoin("nope", () => count().gt(1))
     })
   })
 

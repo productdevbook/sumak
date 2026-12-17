@@ -43,7 +43,7 @@ export interface Expression<T> {
 
 /**
  * Wrap a raw AST node as a typed, branded Expression. Exported so other
- * internal builders (`eb.ts`, etc.) can produce Expressions that pass the
+ * internal builders (`query/expression.ts`, etc.) can produce Expressions that pass the
  * `isExpression()` runtime check.
  *
  * @internal

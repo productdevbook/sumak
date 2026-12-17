@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 //  sumak — security audit helpers
 //
-//  Opt-in dev-mode hooks around the `unsafeRawExpr` / `unsafeSqlFn`
+//  Opt-in dev-mode hooks around the `sql.unsafe` / `unsafeSqlFn`
 //  escape hatches + static AST auditors for CI / production use.
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -9,9 +9,9 @@ import type { ASTNode, ExpressionNode } from "./ast/nodes.ts"
 
 export interface UnsafeUsageEvent {
   /** Which escape hatch was called. */
-  readonly kind: "unsafeRawExpr" | "unsafeSqlFn"
+  readonly kind: "sql.unsafe" | "unsafeSqlFn"
   /**
-   * For `unsafeRawExpr` — the SQL fragment passed in. For
+   * For `sql.unsafe` — the SQL fragment passed in. For
    * `unsafeSqlFn` — the function name. Truncated to 200 chars so a
    * giant fragment doesn't flood the log.
    */
@@ -25,7 +25,7 @@ export type UnsafeUsageHandler = (event: UnsafeUsageEvent) => void
 let handler: UnsafeUsageHandler | undefined
 
 /**
- * Install a listener that fires every time `unsafeRawExpr` or
+ * Install a listener that fires every time `sql.unsafe` or
  * `unsafeSqlFn` runs. Pass `undefined` to clear. Useful in dev /
  * staging for tracking how much raw SQL leaks into the codebase and
  * where from — production loggers typically leave it off.
@@ -40,7 +40,7 @@ export function setUnsafeWarnHandler(fn: UnsafeUsageHandler | undefined): void {
 }
 
 /**
- * Fire the audit hook. Called from inside `unsafeRawExpr` /
+ * Fire the audit hook. Called from inside `sql.unsafe` /
  * `unsafeSqlFn`. Kept internal because it's an implementation detail
  * of those factories; public observers use {@link setUnsafeWarnHandler}.
  *
@@ -80,7 +80,7 @@ function captureStack(): string {
   const err = new Error("stack")
   const lines = (err.stack ?? "").split("\n")
   // Drop the first two frames (Error ctor + captureStack itself) so
-  // the trace starts at the caller of unsafeRawExpr / unsafeSqlFn.
+  // the trace starts at the caller of sql.unsafe / unsafeSqlFn.
   return lines.slice(3).join("\n")
 }
 
@@ -102,7 +102,7 @@ export interface RawOccurrence {
 /**
  * Walk an AST and collect every `raw` node it finds. Audit scripts
  * use this in CI to fail a build that accidentally introduced new
- * unsafeRawExpr call sites, or to count the number of escape-hatch
+ * sql.unsafe call sites, or to count the number of escape-hatch
  * uses per service.
  *
  * Identity-preserving: never mutates the input.

@@ -22,10 +22,6 @@ export function col(column: string, table?: string): ColumnRefNode {
   return { type: "column_ref", column, table }
 }
 
-export function colAs(column: string, alias: string, table?: string): ColumnRefNode {
-  return { type: "column_ref", column, table, alias }
-}
-
 export function lit(value: string | number | boolean | null): LiteralNode {
   return { type: "literal", value }
 }
@@ -54,7 +50,7 @@ export function binOp(op: string, left: ExpressionNode, right: ExpressionNode): 
   return { type: "binary_op", op, left, right }
 }
 
-export function unaryOp(
+function unaryOp(
   op: string,
   operand: ExpressionNode,
   position: "prefix" | "postfix" = "prefix",

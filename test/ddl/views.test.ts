@@ -294,7 +294,7 @@ describe("PGlite roundtrip — create + select from + refresh", () => {
       }),
     })
     // PostgreSQL does NOT accept bound parameters in DDL statements,
-    // so the view body must be self-contained. Use `unsafeRawExpr` for
+    // so the view body must be self-contained. Use `sql.unsafe` for
     // the predicate so the value is inlined as a SQL literal rather
     // than bound. This mirrors what migration files do — never
     // parametrize DDL.

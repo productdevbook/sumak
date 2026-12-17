@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest"
 
 import type { ExpressionNode, IsJsonNode } from "../../src/ast/nodes.ts"
-import { ASTTransformer } from "../../src/ast/transformer.ts"
-import { visitNode, type ASTVisitor } from "../../src/ast/visitor.ts"
 import { ASTWalker } from "../../src/ast/walker.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
@@ -147,7 +145,7 @@ describe("IS JSON predicate — SQLite", () => {
   })
 })
 
-describe("AST traversal — walker / transformer / visitor", () => {
+describe("AST traversal — walker", () => {
   const baseNode: IsJsonNode = {
     type: "is_json",
     expr: { type: "column_ref", column: "payload" },
@@ -175,38 +173,6 @@ describe("AST traversal — walker / transformer / visitor", () => {
     expect(out.negated).toBe(false)
     expect(out.expr.type).toBe("column_ref")
     expect((out.expr as { column: string }).column).toBe("renamed")
-  })
-
-  it("transformer descends into is_json children", () => {
-    class Track extends ASTTransformer {
-      seen: string[] = []
-      override transformExpression(expr: ExpressionNode): ExpressionNode {
-        if (expr.type === "column_ref") this.seen.push(expr.column)
-        return super.transformExpression(expr)
-      }
-    }
-    const t = new Track()
-    t.transformExpression(baseNode)
-    expect(t.seen).toContain("payload")
-  })
-
-  it("visitor dispatches is_json to visitExpression", () => {
-    let seen: string | undefined
-    const visitor: ASTVisitor<void> = {
-      visitSelect: () => undefined,
-      visitInsert: () => undefined,
-      visitUpdate: () => undefined,
-      visitDelete: () => undefined,
-      visitMerge: () => undefined,
-      visitExpression: (n) => {
-        seen = n.type
-      },
-      visitJoin: () => undefined,
-      visitOrderBy: () => undefined,
-      visitCTE: () => undefined,
-    }
-    visitNode(baseNode, visitor)
-    expect(seen).toBe("is_json")
   })
 })
 

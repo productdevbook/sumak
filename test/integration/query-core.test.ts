@@ -120,7 +120,7 @@ describe("INSERT against PostgreSQL", () => {
 
   it("a value expression is sent as SQL, not bound", async () => {
     const { w, q } = setup()
-    const { sql } = await import("../../src/builder/sql.ts")
+    const { sql } = await import("../../src/query/sql.ts")
     const { expr } = await import("../../src/query/expression.ts")
     await w
       .insertInto("users")

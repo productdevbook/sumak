@@ -1,35 +1,28 @@
 import { describe, expect, it } from "vitest"
 
 import { col, eq, param, star } from "../../src/ast/expression.ts"
-import { insert } from "../../src/builder/insert.ts"
-import { select } from "../../src/builder/select.ts"
 import { PgPrinter } from "../../src/printer/pg.ts"
+import { insertNode, selectNode } from "../helpers/nodes.ts"
 
 describe("PgPrinter", () => {
   const printer = new PgPrinter()
 
   it("uses $N parameter style", () => {
-    const node = select("id")
-      .from("users")
-      .where(eq(col("id"), param(0, 42)))
-      .build()
+    const node = { ...selectNode("users", "id"), where: eq(col("id"), param(0, 42)) }
     const result = printer.print(node)
     expect(result.sql).toContain("$1")
     expect(result.params).toEqual([42])
   })
 
   it("uses double-quote identifiers", () => {
-    const node = select("user name").from("my table").build()
+    const node = selectNode("my table", "user name")
     const result = printer.print(node)
     expect(result.sql).toContain('"user name"')
     expect(result.sql).toContain('"my table"')
   })
 
   it("handles multiple params with correct numbering", () => {
-    const node = insert("users")
-      .columns("name", "email", "age")
-      .values("Alice", "alice@example.com", 30)
-      .build()
+    const node = insertNode("users", ["name", "email", "age"], "Alice", "alice@example.com", 30)
     const result = printer.print(node)
     expect(result.sql).toContain("$1")
     expect(result.sql).toContain("$2")
@@ -38,13 +31,13 @@ describe("PgPrinter", () => {
   })
 
   it("supports RETURNING", () => {
-    const node = insert("users").columns("name").values("Alice").returning(star()).build()
+    const node = { ...insertNode("users", ["name"], "Alice"), returning: [star()] }
     const result = printer.print(node)
     expect(result.sql).toContain("RETURNING *")
   })
 
   it("escapes double quotes in identifiers", () => {
-    const node = select('col"name').from("users").build()
+    const node = selectNode("users", 'col"name')
     const result = printer.print(node)
     expect(result.sql).toContain('"col""name"')
   })

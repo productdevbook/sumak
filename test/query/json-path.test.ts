@@ -37,6 +37,32 @@ describe("JSON path operators", () => {
     expect(q.sql).toContain("->'a'#>>'{b,c}'")
   })
 
+  it("a numeric key is an array index, a string key an object key", () => {
+    const index = pg
+      .selectFrom("docs")
+      .select(({ docs }) => ({ v: docs.data.at("0") }))
+      .toSQL()
+    expect(index.sql).toBe('SELECT "data"->0 AS "v" FROM "docs"')
+    const key = pg
+      .selectFrom("docs")
+      .select(({ docs }) => ({ v: docs.data.at("name") }))
+      .toSQL()
+    expect(key.sql).toBe('SELECT "data"->\'name\' AS "v" FROM "docs"')
+  })
+
+  it("chains key steps and reads text with ->>", () => {
+    const nested = pg
+      .selectFrom("docs")
+      .select(({ docs }) => ({ v: docs.data.at("address").at("city") }))
+      .toSQL()
+    expect(nested.sql).toBe('SELECT "data"->\'address\'->\'city\' AS "v" FROM "docs"')
+    const text = pg
+      .selectFrom("docs")
+      .select(({ docs }) => ({ v: docs.data.text("name") }))
+      .toSQL()
+    expect(text.sql).toBe('SELECT "data"->>\'name\' AS "v" FROM "docs"')
+  })
+
   it("MySQL refuses the path operators", () => {
     const my = sumak({ dialect: mysqlDialect(), schema })
     expect(() =>

@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest"
 
 import { QueryFlags } from "../../src/ast/nodes.ts"
-import { count, sum } from "../../src/builder/aggregate.ts"
-import { rowNumber } from "../../src/builder/eb.ts"
 import { multiTenant, softDelete } from "../../src/plugin/factories.ts"
 import { and, exists, expr, not, notExists, or, scalar, val } from "../../src/query/expression.ts"
+import { count, rowNumber, sum } from "../../src/query/functions.ts"
 import { dialects, expectSql, makeRoot, roots } from "./fixture.ts"
 
 describe("SELECT SQL on every dialect", () => {
@@ -25,20 +24,12 @@ describe("SELECT SQL on every dialect", () => {
   })
 
   it("repeated select adds columns", () => {
-    expectSql(
-      (q) =>
-        q
-          .selectFrom("users")
-          .select("id")
-          .select("name")
-          .select({ n: expr(count()) }),
-      {
-        pg: ['SELECT "id", "name", COUNT(*) AS "n" FROM "users"'],
-        mysql: ["SELECT `id`, `name`, COUNT(*) AS `n` FROM `users`"],
-        sqlite: ['SELECT "id", "name", COUNT(*) AS "n" FROM "users"'],
-        mssql: ["SELECT [id], [name], COUNT(*) AS [n] FROM [users]"],
-      },
-    )
+    expectSql((q) => q.selectFrom("users").select("id").select("name").select({ n: count() }), {
+      pg: ['SELECT "id", "name", COUNT(*) AS "n" FROM "users"'],
+      mysql: ["SELECT `id`, `name`, COUNT(*) AS `n` FROM `users`"],
+      sqlite: ['SELECT "id", "name", COUNT(*) AS "n" FROM "users"'],
+      mssql: ["SELECT [id], [name], COUNT(*) AS [n] FROM [users]"],
+    })
   })
 
   it("selectAll on one table", () => {
@@ -244,9 +235,9 @@ describe("SELECT SQL on every dialect", () => {
       (q) =>
         q
           .selectFrom("posts")
-          .select(({ posts }) => ({ userId: posts.userId, total: expr(count()) }))
+          .select(({ posts }) => ({ userId: posts.userId, total: count() }))
           .groupBy("userId")
-          .having(({ posts }) => expr(count(posts.id)).gt(2))
+          .having(({ posts }) => count(posts.id).gt(2))
           .orderBy(({ posts }) => posts.userId.desc()),
       {
         pg: [
@@ -339,8 +330,8 @@ describe("SELECT SQL on every dialect", () => {
             orderBy: [posts.views.desc()],
           }))
           .select(({ posts }) => ({
-            rn: expr(rowNumber()).over("w"),
-            total: expr(sum(posts.views)).over({ partitionBy: [posts.userId] }),
+            rn: rowNumber().over("w"),
+            total: sum(posts.views).over({ partitionBy: [posts.userId] }),
           })),
       {
         pg: [
@@ -794,7 +785,7 @@ describe("SELECT SQL on every dialect", () => {
   })
 
   it("filter on an aggregate", () => {
-    expectSql((q) => q.selectFrom("users").select({ n: expr(count()).filter(and(val(true))) }), {
+    expectSql((q) => q.selectFrom("users").select({ n: count().filter(and(val(true))) }), {
       pg: ['SELECT COUNT(*) FILTER (WHERE $1) AS "n" FROM "users"', [true]],
       mysql: {
         throws:
@@ -1044,7 +1035,7 @@ describe("odds and ends", () => {
     expect(
       q
         .selectFrom("posts")
-        .select(({ posts }) => ({ s: expr(sum(posts.views)).filter(posts.views.gt(0)) }))
+        .select(({ posts }) => ({ s: sum(posts.views).filter(posts.views.gt(0)) }))
         .toSQL().sql,
     ).toBe('SELECT SUM("views") FILTER (WHERE ("views" > $1)) AS "s" FROM "posts"')
     expect(rowNumber().node.type).toBe("function_call")
