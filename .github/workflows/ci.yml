@@ -87,4 +87,5 @@ jobs:
           test/integration/dockerized/mysql-roundtrip.test.ts
           test/integration/dockerized/mssql-roundtrip.test.ts
           test/integration/dockerized/types-roundtrip.test.ts
+          test/integration/dockerized/function-roundtrip.test.ts
           test/integration/mysql.test.ts

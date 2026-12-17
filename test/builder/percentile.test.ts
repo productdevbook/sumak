@@ -114,15 +114,24 @@ describe("PERCENTILE_CONT / PERCENTILE_DISC — MySQL", () => {
   const db = sumak({ dialect: mysqlDialect(), tables })
   const p = db.printer()
 
-  it("emits standard syntax on MySQL", () => {
-    const q = db
-      .selectFrom("requests")
-      .select({
-        p50: withinGroup(percentileCont(0.5), [{ expr: responseMs }]),
-      })
-      .compile(p)
-    expect(q.sql).toContain("PERCENTILE_CONT(0.5)")
-    expect(q.sql).toContain("WITHIN GROUP (ORDER BY `response_ms` ASC)")
+  it("throws on MySQL, which has no ordered-set aggregates", () => {
+    expect(() =>
+      db
+        .selectFrom("requests")
+        .select({
+          p50: withinGroup(percentileCont(0.5), [{ expr: responseMs }]),
+        })
+        .compile(p),
+    ).toThrow(UnsupportedDialectFeatureError)
+  })
+
+  it("throws on a bare PERCENTILE_CONT on MySQL", () => {
+    expect(() =>
+      db
+        .selectFrom("requests")
+        .select({ p: percentileCont(0.5) as any })
+        .compile(p),
+    ).toThrow(UnsupportedDialectFeatureError)
   })
 })
 
@@ -130,15 +139,15 @@ describe("PERCENTILE_CONT / PERCENTILE_DISC — MSSQL", () => {
   const db = sumak({ dialect: mssqlDialect(), tables })
   const p = db.printer()
 
-  it("emits standard syntax on MSSQL", () => {
-    const q = db
-      .selectFrom("requests")
-      .select({
-        p50: withinGroup(percentileDisc(0.5), [{ expr: responseMs }]),
-      })
-      .compile(p)
-    expect(q.sql).toContain("PERCENTILE_DISC(0.5)")
-    expect(q.sql).toContain("WITHIN GROUP (ORDER BY [response_ms] ASC)")
+  it("throws on MSSQL, whose PERCENTILE_DISC is a window function that needs OVER", () => {
+    expect(() =>
+      db
+        .selectFrom("requests")
+        .select({
+          p50: withinGroup(percentileDisc(0.5), [{ expr: responseMs }]),
+        })
+        .compile(p),
+    ).toThrow(UnsupportedDialectFeatureError)
   })
 })
 
@@ -171,15 +180,13 @@ describe("PERCENTILE_CONT / PERCENTILE_DISC — SQLite", () => {
     }
   })
 
-  it("bare PERCENTILE_CONT (no withinGroup) does not trigger the feature guard", () => {
-    // SQLite's printer only refuses the WITHIN GROUP clause. A bare
-    // PERCENTILE_CONT(0.5) is allowed through (SQLite will reject at
-    // runtime as an unknown function — that's the caller's signal).
-    const q = db
-      .selectFrom("requests")
-      .select({ p: percentileCont(0.5) as any })
-      .compile(p)
-    expect(q.sql).toContain("PERCENTILE_CONT(0.5)")
+  it("a bare PERCENTILE_CONT (no withinGroup) throws too", () => {
+    expect(() =>
+      db
+        .selectFrom("requests")
+        .select({ p: percentileCont(0.5) as any })
+        .compile(p),
+    ).toThrow(UnsupportedDialectFeatureError)
   })
 })
 

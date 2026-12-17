@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest"
 
 import { val } from "../../src/builder/eb.ts"
 import { sql } from "../../src/builder/sql.ts"
+import { mssqlDialect } from "../../src/dialect/mssql.ts"
+import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 
@@ -49,59 +52,10 @@ describe("sql tagged template literal", () => {
     expect(node.sql).toContain("\x00SUMAK_PARAM_1\x00")
   })
 
-  it("inlines literal expressions", () => {
-    const expr = sql`SELECT * FROM users WHERE active = ${val(true)}`
-    const node = (expr as any).node
-    expect(node.sql).toContain("TRUE")
-  })
-
-  it("inlines string literal expressions", () => {
-    const expr = sql`SELECT * FROM users WHERE name = ${val("Alice")}`
-    const node = (expr as any).node
-    expect(node.sql).toContain("'Alice'")
-  })
-
-  it("inlines numeric literal expressions", () => {
-    const expr = sql`SELECT * FROM users WHERE id = ${val(42)}`
-    const node = (expr as any).node
-    expect(node.sql).toContain("42")
-  })
-
-  it("sql.ref creates column reference", () => {
-    const expr = sql`SELECT ${sql.ref("id")} FROM users`
-    const node = (expr as any).node
-    expect(node.sql).toContain('"id"')
-  })
-
-  it("sql.ref with table", () => {
-    const expr = sql`SELECT ${sql.ref("id", "users")} FROM users`
-    const node = (expr as any).node
-    expect(node.sql).toContain('"users"."id"')
-  })
-
-  it("sql.table creates table reference", () => {
-    const expr = sql`SELECT * FROM ${sql.table("users")}`
-    const node = (expr as any).node
-    expect(node.sql).toContain('"users"')
-  })
-
-  it("sql.table with schema", () => {
-    const expr = sql`SELECT * FROM ${sql.table("users", "public")}`
-    const node = (expr as any).node
-    expect(node.sql).toContain('"public"."users"')
-  })
-
   it("sql.unsafe for unsafe SQL", () => {
     const expr = sql`SELECT * FROM ${sql.unsafe("users")} WHERE 1=1`
     const node = (expr as any).node
     expect(node.sql).toContain("users")
-  })
-
-  it("sql.lit for literal values", () => {
-    const expr = sql`SELECT * FROM users LIMIT ${sql.lit(10)}`
-    const node = (expr as any).node
-    expect(node.sql).toContain("10")
-    expect(node.params).toEqual([])
   })
 
   it("can be used in selectExpr", () => {
@@ -113,9 +67,120 @@ describe("sql tagged template literal", () => {
     expect(q.sql).toContain('"today"')
   })
 
-  it("escapes single quotes in string literals", () => {
-    const expr = sql`SELECT ${val("it's")}`
-    const node = (expr as any).node
-    expect(node.sql).toContain("'it''s'")
+  it("keeps the plain-text SQL of unsafe and literal pieces", () => {
+    const node = (sql`SELECT * FROM ${sql.unsafe("users")} WHERE 1=1` as any).node
+    expect(node.sql).toContain("users")
+  })
+})
+
+const dialects = {
+  pg: pgDialect(),
+  mysql: mysqlDialect(),
+  sqlite: sqliteDialect(),
+  mssql: mssqlDialect(),
+}
+
+const render = (dialect: keyof typeof dialects, build: () => ReturnType<typeof sql>) => {
+  const d = sumak({
+    dialect: dialects[dialect],
+    tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+  })
+  const q = d.selectFrom("users").select({ v: build() }).compile(d.printer())
+  return { sql: q.sql.replace(/^SELECT /, "").replace(/ AS \S+ FROM .*$/, ""), params: q.params }
+}
+
+type Row = Record<keyof typeof dialects, string>
+
+describe("sql template pieces print per dialect", () => {
+  const cases: [string, () => ReturnType<typeof sql>, Row][] = [
+    [
+      "sql.ref",
+      () => sql`${sql.ref("id")}`,
+      { pg: '"id"', sqlite: '"id"', mysql: "`id`", mssql: "[id]" },
+    ],
+    [
+      "sql.ref with table",
+      () => sql`${sql.ref("id", "users")}`,
+      { pg: '"users"."id"', sqlite: '"users"."id"', mysql: "`users`.`id`", mssql: "[users].[id]" },
+    ],
+    [
+      "sql.table",
+      () => sql`FROM ${sql.table("users")}`,
+      { pg: 'FROM "users"', sqlite: 'FROM "users"', mysql: "FROM `users`", mssql: "FROM [users]" },
+    ],
+    [
+      "sql.table with schema",
+      () => sql`FROM ${sql.table("users", "public")}`,
+      {
+        pg: 'FROM "public"."users"',
+        sqlite: 'FROM "public"."users"',
+        mysql: "FROM `public`.`users`",
+        mssql: "FROM [public].[users]",
+      },
+    ],
+    [
+      "sql.lit number",
+      () => sql`LIMIT ${sql.lit(10)}`,
+      { pg: "LIMIT 10", sqlite: "LIMIT 10", mysql: "LIMIT 10", mssql: "LIMIT 10" },
+    ],
+    [
+      "sql.lit boolean, string and null",
+      () => sql`${sql.lit(true)} ${sql.lit("it's")} ${sql.lit(null)}`,
+      {
+        pg: "TRUE 'it''s' NULL",
+        sqlite: "TRUE 'it''s' NULL",
+        mysql: "TRUE 'it''s' NULL",
+        mssql: "1 'it''s' NULL",
+      },
+    ],
+    [
+      "val() expressions",
+      () => sql`${val("it's")} ${val(true)} ${val(42)}`,
+      {
+        pg: "'it''s' TRUE 42",
+        sqlite: "'it''s' TRUE 42",
+        mysql: "'it''s' TRUE 42",
+        mssql: "'it''s' 1 42",
+      },
+    ],
+    [
+      "embedded quote characters in sql.ref",
+      () => sql`${sql.ref('a"b`c]d')}`,
+      {
+        pg: '"a""b`c]d"',
+        sqlite: '"a""b`c]d"',
+        mysql: '`a"b``c]d`',
+        mssql: '[a"b`c]]d]',
+      },
+    ],
+    [
+      "embedded quote characters in sql.table with schema",
+      () => sql`${sql.table('a"b`c]d', 'sch"e]ma')}`,
+      {
+        pg: '"sch""e]ma"."a""b`c]d"',
+        sqlite: '"sch""e]ma"."a""b`c]d"',
+        mysql: '`sch"e]ma`.`a"b``c]d`',
+        mssql: '[sch"e]]ma].[a"b`c]]d]',
+      },
+    ],
+  ]
+
+  for (const [name, build, expected] of cases) {
+    it.each(Object.keys(dialects) as (keyof typeof dialects)[])(`${name}: %s`, (dialect) => {
+      const out = render(dialect, build)
+      expect(out.sql).toBe(expected[dialect])
+      expect(out.params).toEqual([])
+    })
+  }
+
+  it.each([
+    ["pg", "$1 x = $2 AND y = $3 $4"],
+    ["mysql", "? x = ? AND y = ? ?"],
+    ["sqlite", "? x = ? AND y = ? ?"],
+    ["mssql", "@p0 x = @p1 AND y = @p2 @p3"],
+  ] as const)("nested templates renumber parameters: %s", (dialect, expected) => {
+    const out = render(dialect, () => sql`${"a"} ${sql`x = ${"b"} AND y = ${1}`} ${"c"}`)
+    expect(out.sql).toBe(expected)
+    expect(out.params).toEqual(["a", "b", 1, "c"])
   })
 })

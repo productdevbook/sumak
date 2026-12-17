@@ -92,41 +92,56 @@ export const FEATURES = {
 
   // ── Aggregates ────────────────────────────────────────────────────
   FILTER_WHERE: { label: "aggregate FILTER (WHERE …)", dialects: ["pg", "sqlite"] },
-  STRING_AGG: { label: "STRING_AGG", dialects: ["pg", "mssql"] },
+  /**
+   * `STRING_AGG(expr, sep [ORDER BY …])`. PG and SQLite (3.44+) have it
+   * natively; MySQL prints `GROUP_CONCAT(expr [ORDER BY …] SEPARATOR 'sep')`
+   * (the separator must be a literal; its `group_concat_max_len` still
+   * truncates long results); MSSQL prints `STRING_AGG(expr, sep) WITHIN GROUP
+   * (ORDER BY …)` and has no `DISTINCT`.
+   */
+  STRING_AGG: { label: "STRING_AGG", dialects: ["pg", "mysql", "sqlite", "mssql"] },
   GROUP_CONCAT: { label: "GROUP_CONCAT", dialects: ["mysql", "sqlite"] },
   ARRAY_AGG: { label: "ARRAY_AGG", dialects: ["pg"] },
   /**
+   * `JSON_AGG(expr)` — rows into a JSON array. PG has `JSON_AGG`; MySQL
+   * prints `JSON_ARRAYAGG`, SQLite `json_group_array`. MSSQL has no aggregate
+   * that builds a JSON array.
+   */
+  JSON_AGG_FN: { label: "JSON_AGG", dialects: ["pg", "mysql", "sqlite"] },
+  /**
+   * `ANY_VALUE(expr)` — PG 16+ and MySQL 8. SQLite and MSSQL have no such
+   * function. MySQL's is not an aggregate itself: without a `GROUP BY` it
+   * returns one value per row.
+   */
+  ANY_VALUE_FN: { label: "ANY_VALUE", dialects: ["pg", "mysql"] },
+  /**
    * SQL standard ordered-set aggregates — `PERCENTILE_CONT`,
    * `PERCENTILE_DISC`, `MODE` etc. with the `WITHIN GROUP (ORDER BY
-   * …)` clause. PG, MySQL 8 (`PERCENTILE_*` only), MSSQL accept the
-   * standard form. SQLite has no equivalent.
+   * …)` clause. PG only: MySQL has none, and MSSQL's `PERCENTILE_*` are
+   * window functions that need `OVER` and do not collapse rows.
    */
   ORDERED_SET_AGGREGATES: {
     label: "ordered-set aggregates (WITHIN GROUP)",
-    dialects: ["pg", "mysql", "mssql"],
+    dialects: ["pg"],
   },
   /**
    * Univariate statistical aggregates under the **standard names**
-   * `STDDEV`, `STDDEV_POP`, `STDDEV_SAMP`. PG, MySQL, and SQLite (3.41+
-   * via the math extension) accept these spellings. MSSQL is excluded
-   * — its native T-SQL spellings are `STDEV` (sample) and `STDEVP`
-   * (population) with no `STDDEV_*` aliases at all; a literal `STDDEV`
-   * is a parse error. If you need MSSQL std-dev today, use
-   * `sqlFn("STDEV", expr)` / `sqlFn("STDEVP", expr)`.
+   * `STDDEV`, `STDDEV_POP`, `STDDEV_SAMP`. PG and MySQL have them; MSSQL
+   * prints `STDEV` / `STDEVP`. SQLite has no statistical aggregates.
+   * `STDDEV` is the sample deviation everywhere: MySQL's own `STDDEV` is
+   * the population one, so it prints `STDDEV_SAMP` there.
    */
   STDDEV_FN: {
     label: "STDDEV / STDDEV_POP / STDDEV_SAMP",
-    dialects: ["pg", "mysql", "sqlite"],
+    dialects: ["pg", "mysql", "mssql"],
   },
   /**
-   * See {@link STDDEV_FN}. Same MSSQL caveat applies — T-SQL has
-   * `VAR` / `VARP` (no `VARIANCE_*` aliases), so MSSQL is excluded
-   * from this flag; reach for `sqlFn("VAR", expr)` / `sqlFn("VARP",
-   * expr)` instead.
+   * See {@link STDDEV_FN}. MSSQL prints `VAR` / `VARP`; MySQL's own
+   * `VARIANCE` is the population variance, so it prints `VAR_SAMP` there.
    */
   VARIANCE_FN: {
     label: "VARIANCE / VAR_POP / VAR_SAMP",
-    dialects: ["pg", "mysql", "sqlite"],
+    dialects: ["pg", "mysql", "mssql"],
   },
   /**
    * Bivariate linear-regression aggregates — `CORR`, `COVAR_POP`,
@@ -144,31 +159,23 @@ export const FEATURES = {
   /**
    * Bitwise aggregates `BIT_AND(int)` / `BIT_OR(int)` — reduce a column
    * of integers via the matching bitwise operator. PG and MySQL ship
-   * both natively; SQLite added them in 3.44 (via the math extension
-   * build, which sumak's supported version line includes). **MSSQL has
-   * no built-in equivalent** — the printer refuses on MSSQL.
+   * both natively (MySQL returns an unsigned 64-bit result). SQLite and
+   * MSSQL have no built-in equivalent.
    */
-  BIT_AGGREGATES: { label: "BIT_AND / BIT_OR aggregates", dialects: ["pg", "mysql", "sqlite"] },
+  BIT_AGGREGATES: { label: "BIT_AND / BIT_OR aggregates", dialects: ["pg", "mysql"] },
   /**
-   * `BIT_XOR(int)` aggregate — bitwise XOR fold. MySQL ships it
-   * natively. PG 14+ has the same function but the matrix lists only
-   * MySQL because older PG versions don't parse the name (and sumak
-   * has no per-version gating); PG 14+ users who want the built-in can
-   * reach for `sqlFn("BIT_XOR", expr)` directly. SQLite and MSSQL have
-   * no equivalent.
+   * `BIT_XOR(int)` aggregate — bitwise XOR fold. PG 14+ and MySQL ship
+   * it natively. SQLite and MSSQL have no equivalent.
    */
-  BIT_XOR_AGG: { label: "BIT_XOR aggregate", dialects: ["mysql"] },
+  BIT_XOR_AGG: { label: "BIT_XOR aggregate", dialects: ["pg", "mysql"] },
   /**
    * Boolean aggregates `BOOL_AND(bool)` / `BOOL_OR(bool)` — reduce a
    * column of booleans to a single boolean. PG ships both under the
-   * standard names (with `EVERY` as a synonym for `BOOL_AND`); SQLite
-   * added them in 3.45. **MySQL and MSSQL have no equivalent
-   * built-in** — MySQL's `BIT_AND` / `BIT_OR` are bitwise, not boolean,
-   * and silently coerce booleans to 0/1 with no nicely-typed boolean
-   * fold. The portable workaround is `MIN(CAST(b AS int))` /
-   * `MAX(CAST(b AS int))`.
+   * standard names (with `EVERY` as a synonym for `BOOL_AND`). **MySQL,
+   * SQLite and MSSQL have no equivalent built-in** — the portable
+   * workaround is `MIN(CAST(b AS int))` / `MAX(CAST(b AS int))`.
    */
-  BOOL_AGGREGATES: { label: "BOOL_AND / BOOL_OR aggregates", dialects: ["pg", "sqlite"] },
+  BOOL_AGGREGATES: { label: "BOOL_AND / BOOL_OR aggregates", dialects: ["pg"] },
   /**
    * `NTH_VALUE(expr, n)` window function — the Nth value in the window
    * frame (1-indexed). Supported on PG, MySQL 8, SQLite 3.25+. **MSSQL
@@ -228,17 +235,23 @@ export const FEATURES = {
    * builder switch is a follow-up.
    */
   GROUPING_ROLLUP: { label: "ROLLUP", dialects: ["pg", "mssql", "sqlite"] },
-  JSON_ARROW: { label: "-> / ->> JSON operators", dialects: ["pg"] },
+  JSON_ARROW: { label: "-> / ->> JSON operators", dialects: ["pg", "mysql", "sqlite"] },
   JSON_PATH_ARROW: { label: "#> / #>> JSON path operators", dialects: ["pg"] },
   JSONB: { label: "JSONB", dialects: ["pg"] },
   /**
-   * `expr IS [NOT] JSON [VALUE|SCALAR|ARRAY|OBJECT]` — SQL:2016
-   * predicate. PG 16+, MySQL 8 (uses JSON_VALID under the hood for
-   * the same effect, but the literal predicate parses), MSSQL all
-   * accept the standard form. SQLite has no equivalent and the
-   * printer refuses.
+   * `expr IS [NOT] JSON` — SQL:2016 predicate. PG 16+ has it natively; MySQL
+   * prints `JSON_VALID(expr)`, SQLite `json_valid(expr)`, MSSQL
+   * `ISJSON(expr) = 1`.
    */
-  IS_JSON_PREDICATE: { label: "IS JSON predicate", dialects: ["pg", "mysql", "mssql"] },
+  IS_JSON_PREDICATE: {
+    label: "IS JSON predicate",
+    dialects: ["pg", "mysql", "sqlite", "mssql"],
+  },
+  /**
+   * The `SCALAR` / `ARRAY` / `OBJECT` kind of `IS JSON`. PG 16+ and MSSQL 2022
+   * (`ISJSON(expr, OBJECT)`); `JSON_VALID` / `json_valid` take no kind.
+   */
+  IS_JSON_KIND: { label: "IS JSON SCALAR / ARRAY / OBJECT", dialects: ["pg", "mssql"] },
   /**
    * `JSON_VALUE(json_expr, '$.path' [RETURNING type])` — SQL:2016
    * scalar JSON extraction. PG 17+, MySQL 8, MSSQL accept the bare
@@ -261,12 +274,27 @@ export const FEATURES = {
   /**
    * `JSON_EXISTS(json_expr, '$.path')` — SQL:2016 boolean predicate
    * that returns TRUE when the path resolves to a value in the JSON
-   * document. PG 17+, MSSQL accept the standard syntax. MySQL has
-   * `JSON_CONTAINS_PATH` with different argument shape (no native
-   * `JSON_EXISTS`), and SQLite has nothing equivalent — both refuse
-   * via this flag.
+   * document. PG 17+ has it natively; MySQL prints
+   * `JSON_CONTAINS_PATH(doc, 'one', path)`, MSSQL 2022
+   * `JSON_PATH_EXISTS(doc, path) = 1`, SQLite `json_type(doc, path) IS NOT NULL`.
    */
-  JSON_EXISTS_FN: { label: "JSON_EXISTS function", dialects: ["pg", "mssql"] },
+  JSON_EXISTS_FN: {
+    label: "JSON_EXISTS function",
+    dialects: ["pg", "mysql", "sqlite", "mssql"],
+  },
+  /**
+   * `JSON_BUILD_OBJECT(k, v, …)` — PG. MySQL prints `JSON_OBJECT(k, v, …)`,
+   * SQLite `json_object(k, v, …)`, MSSQL 2022 `JSON_OBJECT(k: v, …)`.
+   */
+  JSON_BUILD_OBJECT_FN: {
+    label: "JSON_BUILD_OBJECT",
+    dialects: ["pg", "mysql", "sqlite", "mssql"],
+  },
+  /**
+   * `TO_JSON(expr)` — PG. SQLite prints `json_quote(expr)`. MySQL's
+   * `JSON_QUOTE` takes only strings and MSSQL has nothing equivalent.
+   */
+  TO_JSON_FN: { label: "TO_JSON", dialects: ["pg", "sqlite"] },
 
   // ── Full-text search ──────────────────────────────────────────────
   FTS_TSVECTOR: { label: "to_tsvector / to_tsquery", dialects: ["pg"] },
@@ -287,7 +315,7 @@ export const FEATURES = {
    * built-in (`STRING_AGG` does not regex-replace and `LIKE` is a
    * glob, not a regex); the printer refuses.
    */
-  REGEXP_REPLACE_FN: { label: "REGEXP_REPLACE", dialects: ["pg", "mysql", "sqlite"] },
+  REGEXP_REPLACE_FN: { label: "REGEXP_REPLACE", dialects: ["pg", "mysql"] },
   /**
    * `REGEXP_LIKE(haystack, pattern[, flags])` — boolean regex test.
    * PG 15+ ships the standard function name (`regexp_like(text,
@@ -320,32 +348,48 @@ export const FEATURES = {
   // ── String functions ──────────────────────────────────────────────
   /**
    * SQL standard `OVERLAY(<target> PLACING <repl> FROM <from> [FOR
-   * <count>])` — substring replace by position. PG, MSSQL (2017+), and
-   * MySQL 8 (8.0.4+) accept the standard form natively. SQLite has no
-   * equivalent — the SQLite printer refuses. The MSSQL printer emits
-   * the standard keyword form (MSSQL parses it 1:1 since 2017).
+   * <count>])` — substring replace by position. PG only. MySQL's `INSERT()`
+   * and MSSQL's `STUFF()` differ when `from` lies outside the string, so
+   * they are not printed as equivalents.
    */
-  OVERLAY_FN: { label: "OVERLAY", dialects: ["pg", "mysql", "mssql"] },
+  OVERLAY_FN: { label: "OVERLAY", dialects: ["pg"] },
+  /** `REVERSE(str)`. SQLite has no such function. */
+  REVERSE_FN: { label: "REVERSE", dialects: ["pg", "mysql", "mssql"] },
+  /**
+   * `LTRIM(str, chars)` / `RTRIM(str, chars)` with a character-set argument.
+   * MySQL's `LTRIM` takes one argument; its `TRIM(LEADING chars FROM …)`
+   * strips a substring, not a character set.
+   */
+  TRIM_CHARS_ARG: {
+    label: "LTRIM / RTRIM with a character set",
+    dialects: ["pg", "sqlite", "mssql"],
+  },
+  /** `CURRENT_USER` / `SESSION_USER` / `SYSTEM_USER`. SQLite has none. */
+  USER_FNS: {
+    label: "CURRENT_USER / SESSION_USER / SYSTEM_USER",
+    dialects: ["pg", "mysql", "mssql"],
+  },
+  /** `LOCALTIME` / `LOCALTIMESTAMP`. SQLite has neither. */
+  LOCAL_TIME_FNS: { label: "LOCALTIME / LOCALTIMESTAMP", dialects: ["pg", "mysql", "mssql"] },
 
   // ── Date/time functions ───────────────────────────────────────────
   /**
    * SQL standard `EXTRACT(<field> FROM <expr>)`. All four dialects
    * accept the standard form for the common fields (YEAR, MONTH, DAY,
    * HOUR, MINUTE, SECOND), but the *recognized* field set differs:
-   * PG has the richest list (DOW, DOY, EPOCH, ISOYEAR, ISODOW, etc.);
-   * SQLite implements EXTRACT via strftime-equivalents and accepts a
-   * narrower subset; MSSQL maps it to DATEPART; MySQL accepts the
-   * standard fields. Unrecognised fields fail at parse — the printer
-   * does not gate per-field, only per-presence.
+   * PG has the richest list (DOW, DOY, EPOCH, ISOYEAR, ISODOW, etc.).
+   * MySQL, SQLite (strftime) and MSSQL (DATEPART) print the fields they
+   * have an exact equivalent for (the printers keep the table) and
+   * refuse the rest with the field named in the error.
    */
   EXTRACT_FN: { label: "EXTRACT", dialects: ["pg", "mysql", "sqlite", "mssql"] },
   /**
    * PG `DATE_TRUNC(unit, ts)` — round a timestamp down to the named
-   * unit ('year', 'month', 'day', …). PG only; MSSQL has `DATETRUNC`
-   * with a different shape and reversed argument types (identifier
-   * field, not a string literal). MySQL/SQLite have no equivalent.
+   * unit ('year', 'month', 'day', …). MSSQL 2022 prints `DATETRUNC(unit, ts)`
+   * for the units both have (year, quarter, month, week, day, hour, minute,
+   * second, millisecond, microsecond). MySQL/SQLite have no equivalent.
    */
-  DATE_TRUNC_FN: { label: "DATE_TRUNC", dialects: ["pg"] },
+  DATE_TRUNC_FN: { label: "DATE_TRUNC", dialects: ["pg", "mssql"] },
   /**
    * PG `AGE(end, start)` / `AGE(now, start)` — returns an interval
    * difference between two timestamps. PG only — no portable
@@ -356,13 +400,11 @@ export const FEATURES = {
 
   // ── Math ──────────────────────────────────────────────────────────
   /**
-   * `PI()` — the niladic constant function. PG / MySQL / MSSQL all
-   * ship it natively. **SQLite has no built-in `PI`** — the constant
-   * needs to be written as a literal (`3.141592653589793`) or computed
-   * via `acos(-1)` (which requires SQLite 3.35+). The printer refuses
-   * rather than emit a call SQLite will reject as "no such function".
+   * `PI()` — the niladic constant function. PG / MySQL / MSSQL ship it
+   * natively; SQLite has it in the math functions (3.35+, compiled in
+   * by better-sqlite3 like `LN` / `SIN`).
    */
-  PI_FN: { label: "PI()", dialects: ["pg", "mysql", "mssql"] },
+  PI_FN: { label: "PI()", dialects: ["pg", "mysql", "sqlite", "mssql"] },
   /**
    * Trigonometric and angle-unit-conversion built-ins — `SIN`, `COS`,
    * `TAN`, `DEGREES`, `RADIANS`. PG / MySQL / MSSQL ship them

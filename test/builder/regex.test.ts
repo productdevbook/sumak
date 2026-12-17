@@ -78,13 +78,14 @@ describe("regexpReplace — cross-dialect", () => {
     expect(q.sql).toContain("REGEXP_REPLACE(`body`, 'x', 'y')")
   })
 
-  it("SQLite emits REGEXP_REPLACE (requires the regexp extension at runtime)", () => {
+  it("SQLite throws — it has no REGEXP_REPLACE", () => {
     const db = sumak({ dialect: sqliteDialect(), tables })
-    const q = db
-      .selectFrom("posts")
-      .select({ x: regexpReplace(body, "x", "y") })
-      .compile(db.printer())
-    expect(q.sql).toContain(`REGEXP_REPLACE("body", 'x', 'y')`)
+    expect(() =>
+      db
+        .selectFrom("posts")
+        .select({ x: regexpReplace(body, "x", "y") })
+        .compile(db.printer()),
+    ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("MSSQL throws — no native regex replace", () => {

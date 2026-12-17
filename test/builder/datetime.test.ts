@@ -109,12 +109,21 @@ describe("extract — SQLite", () => {
   const db = sumak({ dialect: sqliteDialect(), tables })
   const p = db.printer()
 
-  it('emits EXTRACT(YEAR FROM "col") on SQLite', () => {
+  it("rewrites EXTRACT(YEAR FROM col) to strftime on SQLite", () => {
     const q = db
       .selectFrom("events")
       .select({ yr: extract("year", typedCol<Date>("created_at")) })
       .compile(p)
-    expect(q.sql).toContain('EXTRACT(YEAR FROM "created_at")')
+    expect(q.sql).toContain(`CAST(strftime('%Y', "created_at") AS INTEGER)`)
+  })
+
+  it("throws for a field strftime cannot express", () => {
+    expect(() =>
+      db
+        .selectFrom("events")
+        .select({ x: extract("epoch", typedCol<Date>("created_at")) })
+        .compile(p),
+    ).toThrow(UnsupportedDialectFeatureError)
   })
 })
 
@@ -122,12 +131,21 @@ describe("extract — MSSQL", () => {
   const db = sumak({ dialect: mssqlDialect(), tables })
   const p = db.printer()
 
-  it("emits EXTRACT(YEAR FROM [col]) on MSSQL", () => {
+  it("rewrites EXTRACT(YEAR FROM col) to DATEPART on MSSQL", () => {
     const q = db
       .selectFrom("events")
       .select({ yr: extract("year", typedCol<Date>("created_at")) })
       .compile(p)
-    expect(q.sql).toContain("EXTRACT(YEAR FROM [created_at])")
+    expect(q.sql).toContain("DATEPART(year, [created_at])")
+  })
+
+  it("throws for a field DATEPART cannot express", () => {
+    expect(() =>
+      db
+        .selectFrom("events")
+        .select({ x: extract("epoch", typedCol<Date>("created_at")) })
+        .compile(p),
+    ).toThrow(UnsupportedDialectFeatureError)
   })
 })
 
@@ -175,21 +193,50 @@ describe("dateTrunc — PG", () => {
   })
 })
 
-describe("dateTrunc — non-PG dialects throw", () => {
-  it.each([
-    ["mysql", mysqlDialect()] as const,
-    ["sqlite", sqliteDialect()] as const,
-    ["mssql", mssqlDialect()] as const,
-  ])("throws UnsupportedDialectFeatureError on %s", (_name, dialect) => {
-    const db = sumak({ dialect, tables })
-    const p = db.printer()
+describe("dateTrunc — MSSQL", () => {
+  const db = sumak({ dialect: mssqlDialect(), tables })
+  const p = db.printer()
+
+  it("emits DATETRUNC(unit, col)", () => {
+    const q = db
+      .selectFrom("events")
+      .select({ b: dateTrunc("month", typedCol<Date>("created_at")) })
+      .compile(p)
+    expect(q.sql).toContain("DATETRUNC(month, [created_at])")
+  })
+
+  it("maps week to iso_week", () => {
+    const q = db
+      .selectFrom("events")
+      .select({ b: dateTrunc("week", typedCol<Date>("created_at")) })
+      .compile(p)
+    expect(q.sql).toContain("DATETRUNC(iso_week, [created_at])")
+  })
+
+  it("throws for a unit T-SQL does not have", () => {
     expect(() =>
       db
         .selectFrom("events")
-        .select({ b: dateTrunc("month", typedCol<Date>("created_at")) })
+        .select({ b: dateTrunc("decade", typedCol<Date>("created_at")) })
         .compile(p),
     ).toThrow(UnsupportedDialectFeatureError)
   })
+})
+
+describe("dateTrunc — MySQL and SQLite throw", () => {
+  it.each([["mysql", mysqlDialect()] as const, ["sqlite", sqliteDialect()] as const])(
+    "throws UnsupportedDialectFeatureError on %s",
+    (_name, dialect) => {
+      const db = sumak({ dialect, tables })
+      const p = db.printer()
+      expect(() =>
+        db
+          .selectFrom("events")
+          .select({ b: dateTrunc("month", typedCol<Date>("created_at")) })
+          .compile(p),
+      ).toThrow(UnsupportedDialectFeatureError)
+    },
+  )
 
   it("the error message names DATE_TRUNC so callers can grep the matrix", () => {
     const db = sumak({ dialect: mysqlDialect(), tables })
