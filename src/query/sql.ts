@@ -1,0 +1,41 @@
+import type { Expression as LegacyExpression } from "../ast/typed-expression.ts"
+import { sql as legacySql } from "../builder/sql.ts"
+import { Expression, isExpressionLike } from "./expression.ts"
+import type { ExpressionLike } from "./expression.ts"
+
+type Interpolated = ExpressionLike<unknown> | string | number | boolean | Date | null
+
+function lift(value: Interpolated): LegacyExpression<never> | string | number | boolean | null {
+  if (isExpressionLike(value)) return value as unknown as LegacyExpression<never>
+  return value as string | number | boolean | null
+}
+
+/**
+ * Raw SQL with every interpolated value bound as a parameter; an interpolated expression is
+ * embedded where it stands.
+ */
+export function sql<T = unknown>(
+  strings: TemplateStringsArray,
+  ...values: Interpolated[]
+): Expression<T> {
+  return new Expression<T>(legacySql<T>(strings, ...values.map(lift)).node)
+}
+
+export namespace sql {
+  export function ref(name: string, table?: string): Expression<unknown> {
+    return new Expression(legacySql.ref(name, table).node)
+  }
+
+  export function table(name: string, schema?: string): Expression<unknown> {
+    return new Expression(legacySql.table(name, schema).node)
+  }
+
+  /** Raw SQL text with no escaping: never pass user input. */
+  export function unsafe(text: string): Expression<unknown> {
+    return new Expression(legacySql.unsafe(text).node)
+  }
+
+  export function lit(value: string | number | boolean | null): Expression<unknown> {
+    return new Expression(legacySql.lit(value).node)
+  }
+}
