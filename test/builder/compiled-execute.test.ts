@@ -1,11 +1,13 @@
 import type { PGlite } from "@electric-sql/pglite"
-import { beforeAll, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 
+import { compileQuery, placeholder } from "../../src/builder/compiled.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
-import { compileQuery, placeholder, sumak } from "../legacy.ts"
 
 // A compiled query is the fast path, and until it could reach the driver it was
 // also the inconvenient one — the caller had to hold `{ sql, params }` and drive
@@ -17,13 +19,15 @@ function make(pg: PGlite) {
   return sumak({
     dialect: pgDialect(),
     driver: pgliteDriver(pg),
-    tables: {
-      users: { id: serial().primaryKey(), name: text().notNull(), age: integer().notNull() },
-    },
+    schema: defineSchema({
+      tables: {
+        users: { id: serial().primaryKey(), name: text().notNull(), age: integer().notNull() },
+      },
+    }),
   })
 }
 
-beforeAll(async () => {
+beforeEach(async () => {
   const pg = await sharedPglite()
   await pg.exec(`
     CREATE TABLE users (id serial primary key, name text not null, age integer not null);
@@ -37,7 +41,7 @@ describe("a compiled query runs", () => {
     const olderThan = db
       .selectFrom("users")
       .select("name", "age")
-      .where(({ age }) => age.gt(placeholder("age") as never))
+      .where(({ users }) => users.age.gt(placeholder("age")))
       .toCompiled<{ age: number }>()
 
     const rows = await olderThan.many({ age: 40 })
@@ -51,7 +55,7 @@ describe("a compiled query runs", () => {
     const byName = db
       .selectFrom("users")
       .select("id", "name")
-      .where(({ name }) => name.eq(placeholder("name") as never))
+      .where(({ users }) => users.name.eq(placeholder("name")))
       .toCompiled<{ name: string }>()
 
     expect((await byName.one({ name: "ada" })).name).toBe("ada")
@@ -62,7 +66,7 @@ describe("a compiled query runs", () => {
     const byName = db
       .selectFrom("users")
       .select("name")
-      .where(({ name }) => name.eq(placeholder("name") as never))
+      .where(({ users }) => users.name.eq(placeholder("name")))
       .toCompiled<{ name: string }>()
 
     expect(await byName.first({ name: "grace" })).toEqual({ name: "grace" })
@@ -81,7 +85,9 @@ describe("a compiled query runs", () => {
   it("still compiles without a driver, and says so when run", async () => {
     const detached = sumak({
       dialect: pgDialect(),
-      tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      schema: defineSchema({
+        tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      }),
     })
       .selectFrom("users")
       .select("id")
@@ -94,11 +100,13 @@ describe("a compiled query runs", () => {
   it("says what is missing when compiled from a bare AST", async () => {
     const detached = sumak({
       dialect: pgDialect(),
-      tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      schema: defineSchema({
+        tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      }),
     })
     const compiled = compileQuery(
       detached.selectFrom("users").select("id").build(),
-      detached.printer(),
+      detached.dialect.createPrinter(),
     )
 
     expect(compiled.sql).toContain("SELECT")
@@ -108,22 +116,22 @@ describe("a compiled query runs", () => {
   it("runs a compiled INSERT, UPDATE and DELETE", async () => {
     const add = db
       .insertInto("users")
-      .values({ name: placeholder("name") as never, age: placeholder("age") as never })
+      .values({ name: placeholder("name"), age: placeholder("age") })
       .toCompiled<{ name: string; age: number }>()
 
     expect(await add.run({ name: "linus", age: 30 })).toBe(1)
 
     const birthday = db
       .update("users")
-      .set({ age: placeholder("age") as never })
-      .where(({ name }) => name.eq(placeholder("name") as never))
+      .set({ age: placeholder("age") })
+      .where(({ users }) => users.name.eq(placeholder("name")))
       .toCompiled<{ name: string; age: number }>()
 
     expect(await birthday.run({ name: "linus", age: 31 })).toBe(1)
 
     const remove = db
       .deleteFrom("users")
-      .where(({ name }) => name.eq(placeholder("name") as never))
+      .where(({ users }) => users.name.eq(placeholder("name")))
       .toCompiled<{ name: string }>()
 
     expect(await remove.run({ name: "linus" })).toBe(1)
@@ -133,7 +141,7 @@ describe("a compiled query runs", () => {
   it("compiles the write once, whatever the values", async () => {
     const add = db
       .insertInto("users")
-      .values({ name: placeholder("name") as never, age: placeholder("age") as never })
+      .values({ name: placeholder("name"), age: placeholder("age") })
       .toCompiled<{ name: string; age: number }>()
 
     const first = add({ name: "a", age: 1 })

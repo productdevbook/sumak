@@ -1,61 +1,53 @@
 import { describe, expect, it } from "vitest"
 
-import { add, coalesce, Col, mul, sqlFn, val } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { op } from "../../src/ns/op.ts"
+import { coalesce, lower } from "../../src/pg.ts"
+import { column, val } from "../../src/query/expression.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    orders: { id: serial().primaryKey(), price: integer().notNull(), qty: integer().notNull() },
-    users: { id: serial().primaryKey(), name: text() },
-  },
+  schema: defineSchema({
+    tables: {
+      orders: { id: serial().primaryKey(), price: integer().notNull(), qty: integer().notNull() },
+      users: { id: serial().primaryKey(), name: text() },
+    },
+  }),
 })
 
-describe("Col as an operand of eb helpers", () => {
-  it("op.mul(Col, Col)", () => {
+describe("a column expression as an operand", () => {
+  it("mul(column, column)", () => {
     const q = db
       .selectFrom("orders")
-      .select({ total: op.mul(new Col("price"), new Col("qty")) })
+      .select({ total: column<number>("price").mul(column<number>("qty")) })
       .toSQL()
     expect(q.sql).toBe('SELECT ("price" * "qty") AS "total" FROM "orders"')
   })
 
-  it("op.add(Col, val)", () => {
+  it("add(column, val)", () => {
     const q = db
       .selectFrom("orders")
-      .select({ adjusted: op.add(new Col("price"), val(10)) })
+      .select({ adjusted: column<number>("price").add(10) })
       .toSQL()
-    expect(q.sql).toBe('SELECT ("price" + 10) AS "adjusted" FROM "orders"')
+    expect(q.sql).toBe('SELECT ("price" + $1) AS "adjusted" FROM "orders"')
+    expect(q.params).toEqual([10])
   })
 
-  it("coalesce(Col, val)", () => {
-    const q = db
-      .selectFrom("users")
-      .select({ displayName: coalesce(new Col("name"), val("x")) })
-      .toSQL()
-    expect(q.sql).toBe('SELECT COALESCE("name", \'x\') AS "displayName" FROM "users"')
-  })
-
-  it("the free functions agree with op.*", () => {
-    const a = db
-      .selectFrom("orders")
-      .select({ t: mul(new Col("price"), new Col("qty")) })
-      .toSQL()
-    const b = db
-      .selectFrom("orders")
-      .select({ t: add(new Col("price"), new Col("qty")) })
-      .toSQL()
-    expect(a.sql).toContain('("price" * "qty")')
-    expect(b.sql).toContain('("price" + "qty")')
-  })
-
-  it("sqlFn accepts a Col", () => {
+  it("coalesce(column, val)", () => {
     const q = db
       .selectFrom("users")
-      .select({ n: sqlFn("lower", new Col("name")) })
+      .select({ displayName: coalesce(column<string | null>("name"), val("x")) })
+      .toSQL()
+    expect(q.sql).toBe('SELECT COALESCE("name", $1) AS "displayName" FROM "users"')
+    expect(q.params).toEqual(["x"])
+  })
+
+  it("a function accepts a column", () => {
+    const q = db
+      .selectFrom("users")
+      .select({ n: lower(column<string>("name")) })
       .toSQL()
     expect(q.sql).toContain('LOWER("name")')
   })
