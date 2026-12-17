@@ -1,0 +1,424 @@
+import { param as rawParam } from "../ast/expression.ts"
+import type {
+  ASTNode,
+  DeleteNode,
+  ExplainNode,
+  ExpressionNode,
+  InsertNode,
+  JoinNode,
+  MergeNode,
+  SelectNode,
+  UpdateNode,
+} from "../ast/nodes.ts"
+import { ASTWalker } from "../ast/walker.ts"
+import type { PlaceholderMarker } from "../builder/compiled.ts"
+import type { CompiledQueryFn } from "../builder/compiled.ts"
+import { ExplainBuilder } from "../builder/explain.ts"
+import { compiledFor } from "../builder/runners.ts"
+import {
+  listenerFor,
+  resultTransformer,
+  runExecute,
+  runFirst,
+  runOne,
+  runQuery,
+} from "../driver/execute.ts"
+import type { SumakExecutor } from "../driver/execute.ts"
+import type { ExecuteResult } from "../driver/types.ts"
+import { deriveResultContext } from "../plugin/result-context.ts"
+import type { SoftDeleteFlag } from "../plugin/soft-delete.ts"
+import type { InsertType, UpdateType } from "../schema/types.ts"
+import type { CompiledQuery } from "../types.ts"
+import { parseTableRef } from "../utils/table-ref.ts"
+import type { QueryContext } from "./context.ts"
+import type { ExpressionLike } from "./expression.ts"
+import { Aliased, isExpressionLike, withAlias } from "./expression.ts"
+import type { Tables } from "./scope.ts"
+
+export interface SoftDeleteConfig {
+  readonly column: string
+  readonly flag: SoftDeleteFlag
+}
+
+/** The context every write builder carries. */
+export interface WriteContext extends QueryContext {
+  /** Resolves the soft-delete column of a table, or throws when the plugin is not configured for it. */
+  readonly softDelete?: (table: string) => SoftDeleteConfig
+}
+
+export type WriteNode = InsertNode | UpdateNode | DeleteNode | MergeNode
+
+/** What `returning()` holds before it is called. */
+export type NoReturning = never
+
+export type Base<O> = [O] extends [never] ? {} : O
+
+type ReturnsRows<O> = [O] extends [never]
+  ? { readonly "many(), one() and first() need .returning(...) first": never }
+  : unknown
+
+export type Returned<O> = ReturnsRows<O>
+
+export type FieldTypes<R> = {
+  [K in keyof R]: R[K] extends { readonly __type: infer T } ? T : never
+}
+
+export type AliasedFields<A extends readonly Aliased<unknown, string>[]> = {
+  [I in A[number] as I["alias"]]: I["__type"]
+}
+
+export type Predicate<S> =
+  | ((tables: Tables<S>) => ExpressionLike<boolean>)
+  | ExpressionLike<boolean>
+
+/** A value a write accepts: the column's own type, an expression of it, or a compiled-query placeholder. */
+export type Val<T> = T | ExpressionLike<T> | PlaceholderMarker
+
+type Defined<T> = Exclude<T, undefined>
+
+type RequiredKeys<Tbl> = {
+  [K in keyof Tbl]: [InsertType<Tbl[K]>] extends [never]
+    ? never
+    : undefined extends InsertType<Tbl[K]>
+      ? never
+      : K
+}[keyof Tbl]
+
+type OptionalKeys<Tbl> = {
+  [K in keyof Tbl]: [InsertType<Tbl[K]>] extends [never]
+    ? never
+    : undefined extends InsertType<Tbl[K]>
+      ? K
+      : never
+}[keyof Tbl]
+
+type WritableKeys<Tbl> = {
+  [K in keyof Tbl]: [UpdateType<Tbl[K]>] extends [never] ? never : K
+}[keyof Tbl]
+
+export type InsertColumns<Tbl> = (RequiredKeys<Tbl> | OptionalKeys<Tbl>) & string
+
+/** A row for INSERT: required columns must be there, generated columns cannot be. */
+export type InsertRow<Tbl> = {
+  [K in RequiredKeys<Tbl>]: Val<InsertType<Tbl[K]>>
+} & {
+  [K in OptionalKeys<Tbl>]?: Val<Defined<InsertType<Tbl[K]>>>
+}
+
+/** The assignments of an UPDATE: any writable column. */
+export type UpdateRow<Tbl> = {
+  [K in WritableKeys<Tbl>]?: Val<Defined<UpdateType<Tbl[K]>>>
+}
+
+/** The row type of a query that feeds `INSERT ... SELECT`: the same columns the list names, each of a fitting type. */
+export type FitsInsert<Tbl, K extends string, R> = [Exclude<keyof R & string, K>] extends [never]
+  ? [Exclude<RequiredKeys<Tbl> & string, K>] extends [never]
+    ? [Exclude<K, keyof R & string>] extends [never]
+      ? [BadColumns<Tbl, K, R>] extends [never]
+        ? unknown
+        : {
+            readonly [
+              P in `the query's column "${BadColumns<Tbl, K, R>}" does not fit the table`
+            ]: never
+          }
+      : { readonly [P in `the query does not select "${Exclude<K, keyof R & string>}"`]: never }
+    : {
+        readonly [
+          P in `the column list is missing the required "${Exclude<RequiredKeys<Tbl> & string, K>}"`
+        ]: never
+      }
+  : {
+      readonly [
+        P in `the query selects "${Exclude<keyof R & string, K>}", which is not in the column list`
+      ]: never
+    }
+
+type BadColumns<Tbl, K extends string, R> = {
+  [P in K]: P extends keyof Tbl
+    ? P extends keyof R
+      ? [R[P]] extends [Defined<InsertType<Tbl[P]>>]
+        ? never
+        : P
+      : P
+    : P
+}[K]
+
+const done = new WeakSet<object>()
+
+export function deepFreeze<N>(node: N): N {
+  if (typeof node !== "object" || node === null || done.has(node)) return node
+  done.add(node)
+  Object.freeze(node)
+  const type = (node as { type?: unknown }).type
+  for (const [key, value] of Object.entries(node)) {
+    if (type === "param" && key === "value") continue
+    if (type === "raw" && key === "params") continue
+    deepFreeze(value)
+  }
+  return node
+}
+
+export function nameNode(name: string): ExpressionNode {
+  return Object.freeze({ type: "column_ref", column: name, table: undefined })
+}
+
+export function and(
+  left: ExpressionNode | undefined,
+  op: "AND" | "OR",
+  right: ExpressionNode,
+): ExpressionNode {
+  return left ? Object.freeze({ type: "binary_op", op, left, right }) : right
+}
+
+/** A value of a write as an AST node: an expression goes in as itself, anything else is bound. */
+export function valueNode(value: unknown): ExpressionNode {
+  if (isExpressionLike(value)) return value.node
+  return Object.freeze(rawParam(0, value))
+}
+
+export const DEFAULT_NODE: ExpressionNode = Object.freeze({
+  type: "raw",
+  sql: "DEFAULT",
+  params: [],
+})
+
+export function predicateOf(
+  arg: unknown,
+  method: string,
+  tables: () => unknown,
+  unwrap: (value: unknown, method: string) => ExpressionNode,
+): ExpressionNode {
+  const result = typeof arg === "function" ? (arg as (t: unknown) => unknown)(tables()) : arg
+  return unwrap(result, `${method}${typeof arg === "function" ? "(callback)" : "()"}`)
+}
+
+export function assignments(
+  input: unknown,
+  tables: () => unknown,
+  method: string,
+): { column: string; value: ExpressionNode }[] {
+  const resolved =
+    typeof input === "function" ? (input as (t: unknown) => unknown)(tables()) : input
+  if (typeof resolved !== "object" || resolved === null || Array.isArray(resolved)) {
+    throw new TypeError(
+      `${method}() takes an object of column values (or a callback that returns one); got ${resolved === undefined ? "undefined: is a return missing?" : typeof resolved}.`,
+    )
+  }
+  const out: { column: string; value: ExpressionNode }[] = []
+  for (const [column, value] of Object.entries(resolved)) {
+    if (value === undefined) continue
+    out.push({ column, value: valueNode(value) })
+  }
+  if (out.length === 0) {
+    throw new Error(
+      `${method}() needs at least one column: an empty object would produce invalid SQL.`,
+    )
+  }
+  return out
+}
+
+export function mergeAssignments(
+  current: readonly { column: string; value: ExpressionNode }[],
+  added: readonly { column: string; value: ExpressionNode }[],
+): { column: string; value: ExpressionNode }[] {
+  const out = current.filter((c) => !added.some((a) => a.column === c.column))
+  return [...out, ...added]
+}
+
+/** The four forms `select()` takes, resolved to column nodes. Shared by every `returning()`. */
+export function fieldNodes(
+  args: unknown[],
+  method: string,
+  tables: () => unknown,
+): ExpressionNode[] {
+  if (args.length === 0) throw new Error(`.${method}() requires at least one column or expression.`)
+  const first = args[0]
+  const out: ExpressionNode[] = []
+  if (typeof first === "string") {
+    for (const name of args) out.push(nameNode(name as string))
+    return out
+  }
+  if (first instanceof Aliased) {
+    for (const item of args as Aliased<unknown, string>[])
+      out.push(withAlias(item.node, item.alias))
+    return out
+  }
+  const fields = typeof first === "function" ? (first as (t: unknown) => unknown)(tables()) : first
+  if (typeof fields !== "object" || fields === null) {
+    throw new TypeError(`.${method}() callback must return an object of aliased expressions.`)
+  }
+  const entries = Object.entries(fields)
+  if (entries.length === 0) {
+    throw new Error(
+      `.${method}({}) requires at least one aliased expression: an empty object is invalid.`,
+    )
+  }
+  for (const [alias, value] of entries) {
+    if (!isExpressionLike(value))
+      throw new TypeError(`.${method}(): "${alias}" is not an expression.`)
+    out.push(withAlias(value.node, alias))
+  }
+  return out
+}
+
+export function starNode(table?: string): ExpressionNode {
+  return Object.freeze({ type: "star", table })
+}
+
+/** Strips the qualifier `alias` from the columns of one statement; SELECTs inside it keep theirs. */
+class StripAlias extends ASTWalker {
+  #alias: string
+  #stars: boolean
+
+  constructor(alias: string, stars: boolean) {
+    super()
+    this.#alias = alias
+    this.#stars = stars
+  }
+
+  override visitSelect(node: SelectNode): SelectNode {
+    return node
+  }
+
+  override visitExpression(expr: ExpressionNode): ExpressionNode {
+    if (expr.type === "column_ref" && expr.table === this.#alias) {
+      return Object.freeze({ ...expr, table: undefined })
+    }
+    if (this.#stars && expr.type === "star" && expr.table === this.#alias) {
+      return Object.freeze({ type: "star" as const, table: undefined })
+    }
+    return super.visitExpression(expr)
+  }
+}
+
+export function stripAlias(node: ExpressionNode, alias: string): ExpressionNode {
+  return new StripAlias(alias, false).visitExpression(node)
+}
+
+export function unqualifyStatement<N extends InsertNode | UpdateNode | DeleteNode | MergeNode>(
+  node: N,
+  alias: string,
+): N {
+  return new StripAlias(alias, true).visitNode(node) as N
+}
+
+export function joinOf(
+  type: "INNER" | "LEFT",
+  args: unknown[],
+  aliases: readonly string[],
+  tablesFor: (extra: string) => () => unknown,
+  unwrap: (value: unknown, method: string) => ExpressionNode,
+): { join: JoinNode; alias: string } {
+  const [table, second, third] = args
+  const given = typeof second === "string" ? second : undefined
+  const on = given === undefined ? second : third
+  const ref = parseTableRef(table as string, given)
+  const alias = ref.alias ?? ref.name
+  if (aliases.includes(alias)) {
+    throw new Error(
+      `"${alias}" is already in this statement. Join the same table twice under another name: .${type.toLowerCase()}Join("table", "other", ...).`,
+    )
+  }
+  const onNode = predicateOf(on, `.${type.toLowerCase()}Join`, tablesFor(alias), unwrap)
+  return {
+    join: Object.freeze({ type: "join", joinType: type, table: Object.freeze(ref), on: onNode }),
+    alias,
+  }
+}
+
+/** What the run methods of a write builder need from its context. */
+export class Runner<O> {
+  readonly #ctx: QueryContext
+  readonly #build: () => ASTNode
+
+  constructor(ctx: QueryContext, build: () => ASTNode) {
+    this.#ctx = ctx
+    this.#build = build
+  }
+
+  toSQL(): CompiledQuery {
+    return this.#ctx.compile(this.#build())
+  }
+
+  #executor(): SumakExecutor {
+    const exec = this.#ctx.executor
+    if (!exec) {
+      throw new Error(
+        "exec()/many()/one()/first() need an executor: build the query from an instance created with sumak({ driver }).",
+      )
+    }
+    return exec
+  }
+
+  async exec(options?: { signal?: AbortSignal }): Promise<ExecuteResult> {
+    const exec = this.#executor()
+    return runExecute(exec.driver(), this.toSQL(), options, listenerFor(exec))
+  }
+
+  async many(options?: { signal?: AbortSignal }): Promise<O[]> {
+    const exec = this.#executor()
+    const ast = this.#build()
+    const rows = await runQuery(
+      exec.driver(),
+      this.#ctx.compile(ast),
+      resultTransformer(exec, deriveResultContext(ast)),
+      options,
+      listenerFor(exec),
+    )
+    return rows as unknown as O[]
+  }
+
+  async one(options?: { signal?: AbortSignal }): Promise<O> {
+    const exec = this.#executor()
+    const ast = this.#build()
+    const row = await runOne(
+      exec.driver(),
+      this.#ctx.compile(ast),
+      resultTransformer(exec, deriveResultContext(ast)),
+      options,
+      listenerFor(exec),
+    )
+    return row as unknown as O
+  }
+
+  async first(options?: { signal?: AbortSignal }): Promise<O | null> {
+    const exec = this.#executor()
+    const ast = this.#build()
+    const row = await runFirst(
+      exec.driver(),
+      this.#ctx.compile(ast),
+      resultTransformer(exec, deriveResultContext(ast)),
+      options,
+      listenerFor(exec),
+    )
+    return row as unknown as O | null
+  }
+
+  explain(options?: {
+    analyze?: boolean
+    format?: "TEXT" | "JSON" | "YAML" | "XML"
+  }): ExplainBuilder {
+    const node: ExplainNode = {
+      type: "explain",
+      statement: this.#build() as ExplainNode["statement"],
+      analyze: options?.analyze,
+      format: options?.format,
+    }
+    return new ExplainBuilder(
+      node,
+      this.#ctx.dialect.createPrinter(),
+      (n: ASTNode) => this.#ctx.compile(n),
+      this.#ctx.executor,
+    )
+  }
+
+  toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P, O> {
+    return compiledFor<P, O>(
+      this.#build(),
+      "the write root",
+      this.#ctx.dialect.createPrinter(),
+      this.#ctx.compile,
+      this.#ctx.executor,
+    )
+  }
+}
