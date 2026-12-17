@@ -27,7 +27,7 @@ import {
 import { sumak } from "../../../src/sumak.ts"
 
 export const typeTables = {
-  st_serial: { id: serial(), label: varchar(20).notNull() },
+  st_serial: { id: serial().primaryKey(), label: varchar(20).notNull() },
   st_bigserial: { id: bigserial().primaryKey(), label: varchar(20).notNull() },
   st_types: {
     id: integer().primaryKey(),

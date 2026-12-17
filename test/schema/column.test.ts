@@ -41,12 +41,13 @@ describe("Column builders", () => {
     expect(col._def.dataType).toBe("boolean")
   })
 
-  it("serial creates auto-increment column", () => {
+  it("serial creates auto-increment column that is not a primary key until asked", () => {
     const col = serial()
     expect(col._def.dataType).toBe("serial")
     expect(col._def.hasDefault).toBe(true)
     expect(col._def.isNotNull).toBe(true)
-    expect(col._def.isPrimaryKey).toBe(true)
+    expect(col._def.isPrimaryKey).toBe(false)
+    expect(serial().primaryKey()._def.isPrimaryKey).toBe(true)
   })
 
   it("varchar with length", () => {
@@ -119,6 +120,7 @@ describe("Column builders", () => {
     const col = bigserial()
     expect(col._def.dataType).toBe("bigserial")
     expect(col._def.hasDefault).toBe(true)
+    expect(col._def.isPrimaryKey).toBe(false)
   })
 
   it("real creates real column", () => {

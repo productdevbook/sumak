@@ -924,7 +924,7 @@ export class Sumak<DB, D extends SQLDialect = SQLDialect> {
    * and produces CREATE TABLE statements.
    *
    * ```ts
-   * const db = sumak({ dialect: pgDialect(), tables: { users: { id: serial(), name: text().notNull() } } })
+   * const db = sumak({ dialect: pgDialect(), tables: { users: { id: serial().primaryKey(), name: text().notNull() } } })
    * const ddl = db.generateDDL()
    * // [{ sql: 'CREATE TABLE "users" ("id" serial PRIMARY KEY NOT NULL, "name" text NOT NULL)', params: [] }]
    * ```

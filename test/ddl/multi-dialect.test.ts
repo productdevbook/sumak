@@ -134,7 +134,9 @@ describe("CREATE TABLE with constraints — multi-dialect", () => {
       .addColumn("user_id", "integer", (c) => c.references("users", "id"))
       .build()
     const q = compile("mysql", node)
-    expect(q.sql).toContain("REFERENCES `users`(`id`)")
+    expect(q.sql).toBe(
+      "CREATE TABLE `posts` (`user_id` integer, CONSTRAINT `posts_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`))",
+    )
   })
 
   it("UNIQUE constraint", () => {
