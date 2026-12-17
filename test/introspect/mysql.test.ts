@@ -399,3 +399,70 @@ describe("introspectMysql — constraints + indexes", () => {
     expect(schema.tables[0]!.columns[0]!.dataType).toBe("serial")
   })
 })
+
+describe("introspectMysql — column types", () => {
+  const column = (name: string, data_type: string, column_type: string, extra = "") => ({
+    table_name: "t",
+    column_name: name,
+    is_nullable: "NO",
+    data_type,
+    column_type,
+    column_default: null,
+    column_key: "",
+    extra,
+  })
+
+  it("reads tinyint(1) as boolean and other tinyint as integer", async () => {
+    const { driver } = mockDriver([
+      { matches: (s) => /FROM information_schema\.tables/i.test(s), rows: [{ table_name: "t" }] },
+      {
+        matches: (s) => /FROM information_schema\.columns/i.test(s),
+        rows: [column("flag", "tinyint", "tinyint(1)"), column("small", "tinyint", "tinyint(4)")],
+      },
+    ])
+    const schema = await introspectMysql(driver)
+    expect(schema.tables[0]!.columns.map((c) => [c.name, c.dataType])).toEqual([
+      ["flag", "boolean"],
+      ["small", "integer"],
+    ])
+  })
+
+  it("reads a bigint auto_increment as bigserial", async () => {
+    const { driver } = mockDriver([
+      { matches: (s) => /FROM information_schema\.tables/i.test(s), rows: [{ table_name: "t" }] },
+      {
+        matches: (s) => /FROM information_schema\.columns/i.test(s),
+        rows: [column("id", "bigint", "bigint unsigned", "auto_increment")],
+      },
+    ])
+    const schema = await introspectMysql(driver)
+    expect(schema.tables[0]!.columns[0]!.dataType).toBe("bigserial")
+  })
+
+  it("accepts the upper-case column labels MySQL 8 returns for information_schema", async () => {
+    const { driver } = mockDriver([
+      { matches: (s) => /FROM information_schema\.tables/i.test(s), rows: [{ TABLE_NAME: "t" }] },
+      {
+        matches: (s) => /FROM information_schema\.columns/i.test(s),
+        rows: [
+          {
+            TABLE_NAME: "t",
+            COLUMN_NAME: "id",
+            IS_NULLABLE: "NO",
+            DATA_TYPE: "int",
+            COLUMN_TYPE: "int",
+            COLUMN_DEFAULT: null,
+            COLUMN_KEY: "PRI",
+            EXTRA: "",
+          },
+        ],
+      },
+    ])
+    const schema = await introspectMysql(driver)
+    expect(schema.tables[0]!.columns[0]).toMatchObject({
+      name: "id",
+      dataType: "integer",
+      isPrimaryKey: true,
+    })
+  })
+})

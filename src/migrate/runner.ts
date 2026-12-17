@@ -1,10 +1,11 @@
 import type { DDLNode } from "../ast/ddl-nodes.ts"
-import { SumakError } from "../errors.ts"
+import { SumakError, UnsupportedDialectFeatureError } from "../errors.ts"
+import { mapColumnType } from "../printer/ddl-types.ts"
 import type { Sumak } from "../sumak.ts"
 import type { CompiledQuery } from "../types.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import type { DiffOptions, SchemaLike } from "./diff.ts"
-import { diffSchemas } from "./diff.ts"
+import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
 
 /**
  * A planned migration — the diff output, each DDL node compiled to
@@ -76,6 +77,7 @@ export function planMigration<DB>(
   opts: MigrationOptions = {},
 ): MigrationPlan {
   const nodes = diffSchemas(before, after, opts)
+  assertIndexableColumns(db.dialectName(), after)
   const steps = nodes.map((n) => db.compileDDL(n))
   const hasDestructiveSteps = nodes.some(
     (n) =>
@@ -86,6 +88,27 @@ export function planMigration<DB>(
       (n.type === "alter_table" && n.actions.some((a) => a.kind === "drop_column")),
   )
   return Object.freeze({ nodes, steps, hasDestructiveSteps })
+}
+
+function assertIndexableColumns(dialect: string, after: SchemaLike): void {
+  if (dialect !== "mysql" && dialect !== "mssql") return
+  const tables = normalizeSchema(splitSchema(after).tables)
+  for (const [tableName, table] of Object.entries(tables)) {
+    for (const index of table.indexes ?? []) {
+      for (const entry of index.columns) {
+        const name = typeof entry === "string" ? entry : entry.column
+        const builder = table.columns[name]
+        if (!builder) continue
+        const mapped = mapColumnType(dialect, builder._def.dataType)
+        if (mapped.unkeyable) {
+          throw new UnsupportedDialectFeatureError(
+            dialect,
+            `index "${index.name}" on "${tableName}"."${name}" of type ${mapped.type} (use varchar(n) for a column that is indexed)`,
+          )
+        }
+      }
+    }
+  }
 }
 
 /**

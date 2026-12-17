@@ -21,11 +21,13 @@ const baseDb = sumak({ dialect: pgDialect(), driver: pgDriver(pool), tables })
 /**
  * Per-request DB handle scoped to a tenant. Server actions / route
  * handlers call `dbFor(tenantId)` at the top of the request — every
- * subsequent query is automatically filtered by `tenantId`, with
- * strict mode refusing inserts that try to set a different value.
+ * subsequent query is automatically filtered by `tenantId`, and
+ * a write of another tenant's id throws RowScopeError.
  */
 export function dbFor(tenantId: number) {
-  return baseDb.use(multiTenant({ tenantId, strict: true }))
+  return baseDb.use(
+    multiTenant({ tables: Object.keys(tables), column: "tenantId", tenantId, strict: true }),
+  )
 }
 
 export type TenantDb = ReturnType<typeof dbFor>

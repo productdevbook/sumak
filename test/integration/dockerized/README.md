@@ -36,8 +36,16 @@ testcontainers is a fine library but it brings 30+ transitive deps and a signifi
 
 Both bind to `127.0.0.1` explicitly, not `0.0.0.0`, so shared dev machines don't accidentally expose the test databases.
 
+## CI
+
+The `live-servers` job in `.github/workflows/ci.yml` starts MySQL 8.4 and SQL Server 2022 as service containers on ports 3307 and 1434, installs `mysql2` and `mssql` without saving them, and runs the suites below. The passwords are the throwaway values from `docker-compose.yml`.
+
 ## What's covered
 
-Each dialect gets a small roundtrip test: apply a two-table schema (users + posts with a FK and a UNIQUE), introspect it back, run a SELECT that forces a real plan, then drop. The goal isn't comprehensive coverage — that's what the mocked catalog tests in `test/introspect/` do — but to catch cases where the mock was too forgiving.
+`cli-live-mysql.test.ts` and `cli-live-mssql.test.ts` drive `sumak migrate` and `sumak generate` against a database that already has tables (shared scenarios in `live-cli.ts`). They create their own database `sumak_live_cli`. `LIVE_MYSQL_PORT` and `LIVE_MSSQL_PORT` override the ports.
+
+`types-roundtrip.test.ts` creates a table with every column factory, inserts, reads back and plans to no changes.
+
+The roundtrip suites give each dialect a small test: apply a two-table schema (users + posts with a FK and a UNIQUE), introspect it back, run a SELECT that forces a real plan, then drop. The goal isn't comprehensive coverage — that's what the mocked catalog tests in `test/introspect/` do — but to catch cases where the mock was too forgiving.
 
 If you add a new feature that interacts with dialect-specific catalog quirks (index definitions, CHECK-constraint wrapping, computed columns), consider adding an integration case here alongside the mock test.

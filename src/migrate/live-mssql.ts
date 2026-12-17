@@ -1,0 +1,357 @@
+import type { CreateViewNode } from "../ast/ddl-nodes.ts"
+import { runInTransaction } from "../driver/transaction.ts"
+import type { Driver } from "../driver/types.ts"
+import { isSchema, managedKinds } from "../schema/define-schema.ts"
+import type { SchemaKind } from "../schema/define-schema.ts"
+import type { NormalizedTable } from "../schema/table.ts"
+import type { Sumak } from "../sumak.ts"
+import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
+import type { SchemaLike } from "./diff.ts"
+import type { LiveColumn, Outcome } from "./live-shared.ts"
+import {
+  brandedSchema,
+  composeTables,
+  foreignKeyDef,
+  renameConstraints,
+  renameReferences,
+  viewNode,
+} from "./live-sql.ts"
+import { nameConstraints } from "./live-tables.ts"
+import type { Entry, LiveConstraint, LiveIndex, LiveTable } from "./live-tables.ts"
+import type { LiveSchema } from "./live.ts"
+
+const PREFIX = "__sumak_t_"
+
+class RolledBack extends Error {}
+
+interface MssqlState {
+  tables: Map<string, LiveTable>
+  views: Map<string, string>
+}
+
+const text = (v: unknown): string => (v === null || v === undefined ? "" : String(v))
+
+function typeText(r: {
+  type_name: unknown
+  max_length: unknown
+  precision: unknown
+  scale: unknown
+  is_identity: unknown
+}): string {
+  const t = text(r.type_name)
+  const length = Number(r.max_length)
+  let out: string
+  switch (t) {
+    case "varchar":
+    case "char":
+    case "varbinary":
+    case "binary":
+      out = `${t}(${length === -1 ? "max" : length})`
+      break
+    case "nvarchar":
+    case "nchar":
+      out = `${t}(${length === -1 ? "max" : length / 2})`
+      break
+    case "decimal":
+    case "numeric":
+      out = `${t}(${r.precision},${r.scale})`
+      break
+    case "datetime2":
+    case "datetimeoffset":
+    case "time":
+      out = `${t}(${r.scale})`
+      break
+    default:
+      out = t
+  }
+  return r.is_identity ? `${out} identity` : out
+}
+
+async function inOrder(
+  driver: Driver,
+  queries: [string, unknown[]][],
+): Promise<Record<string, unknown>[][]> {
+  const out: Record<string, unknown>[][] = []
+  for (const [sql, params] of queries) out.push(await driver.query(sql, params))
+  return out
+}
+
+async function readState(driver: Driver, schema: string): Promise<MssqlState> {
+  const own = `s.name = @p0 AND t.is_ms_shipped = 0`
+  const [columnRows, keyRows, checkRows, fkRows, indexRows, viewRows] = await inOrder(driver, [
+    [
+      `SELECT t.name AS tbl, c.name AS name, ty.name AS type_name, c.max_length, c.precision, c.scale,
+              c.is_nullable, c.is_identity, dc.definition AS dflt
+         FROM sys.tables t
+         JOIN sys.schemas s ON s.schema_id = t.schema_id
+         JOIN sys.columns c ON c.object_id = t.object_id
+         JOIN sys.types ty ON ty.user_type_id = c.user_type_id
+         LEFT JOIN sys.default_constraints dc
+           ON dc.parent_object_id = c.object_id AND dc.parent_column_id = c.column_id
+        WHERE ${own}
+        ORDER BY t.name, c.column_id`,
+      [schema],
+    ],
+    [
+      `SELECT t.name AS tbl, kc.name AS name, kc.type AS kind, col.name AS col, ic.key_ordinal AS ord
+         FROM sys.key_constraints kc
+         JOIN sys.tables t ON t.object_id = kc.parent_object_id
+         JOIN sys.schemas s ON s.schema_id = t.schema_id
+         JOIN sys.index_columns ic
+           ON ic.object_id = kc.parent_object_id AND ic.index_id = kc.unique_index_id
+          AND ic.is_included_column = 0
+         JOIN sys.columns col ON col.object_id = ic.object_id AND col.column_id = ic.column_id
+        WHERE ${own}
+        ORDER BY t.name, kc.name, ic.key_ordinal`,
+      [schema],
+    ],
+    [
+      `SELECT t.name AS tbl, cc.name AS name, cc.definition AS def
+         FROM sys.check_constraints cc
+         JOIN sys.tables t ON t.object_id = cc.parent_object_id
+         JOIN sys.schemas s ON s.schema_id = t.schema_id
+        WHERE ${own}
+        ORDER BY t.name, cc.name`,
+      [schema],
+    ],
+    [
+      `SELECT t.name AS tbl, fk.name AS name, rt.name AS ref_table,
+              fk.delete_referential_action_desc AS on_delete,
+              fk.update_referential_action_desc AS on_update,
+              pc.name AS col, rc.name AS ref_col
+         FROM sys.foreign_keys fk
+         JOIN sys.tables t ON t.object_id = fk.parent_object_id
+         JOIN sys.schemas s ON s.schema_id = t.schema_id
+         JOIN sys.tables rt ON rt.object_id = fk.referenced_object_id
+         JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id
+         JOIN sys.columns pc
+           ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id
+         JOIN sys.columns rc
+           ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
+        WHERE ${own}
+        ORDER BY t.name, fk.name, fkc.constraint_column_id`,
+      [schema],
+    ],
+    [
+      `SELECT t.name AS tbl, i.name AS name, i.is_unique, i.type_desc, i.filter_definition AS pred,
+              col.name AS col, ic.is_descending_key AS descending
+         FROM sys.indexes i
+         JOIN sys.tables t ON t.object_id = i.object_id
+         JOIN sys.schemas s ON s.schema_id = t.schema_id
+         JOIN sys.index_columns ic
+           ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
+         JOIN sys.columns col ON col.object_id = ic.object_id AND col.column_id = ic.column_id
+        WHERE ${own} AND i.is_primary_key = 0 AND i.is_unique_constraint = 0 AND i.type > 0
+        ORDER BY t.name, i.name, ic.key_ordinal`,
+      [schema],
+    ],
+    [
+      `SELECT v.name AS name, m.definition AS def
+         FROM sys.views v
+         JOIN sys.schemas s ON s.schema_id = v.schema_id
+         JOIN sys.sql_modules m ON m.object_id = v.object_id
+        WHERE s.name = @p0 AND v.is_ms_shipped = 0
+        ORDER BY v.name`,
+      [schema],
+    ],
+  ])
+
+  const tables = new Map<string, LiveTable>()
+  const get = (name: string): LiveTable => {
+    let t = tables.get(name)
+    if (!t) {
+      t = { name, columns: [], constraints: [], indexes: [] }
+      tables.set(name, t)
+    }
+    return t
+  }
+  for (const r of columnRows as Record<string, unknown>[]) {
+    const column: LiveColumn = {
+      name: text(r.name),
+      type: typeText(r as Parameters<typeof typeText>[0]),
+      notNull: !r.is_nullable,
+      ...(r.dflt === null || r.dflt === undefined ? {} : { default: text(r.dflt) }),
+    }
+    get(text(r.tbl)).columns.push(column)
+  }
+  const grouped = new Map<string, LiveConstraint>()
+  for (const r of keyRows as Record<string, unknown>[]) {
+    const key = `${text(r.tbl)}\u0000${text(r.name)}`
+    let c = grouped.get(key)
+    if (!c) {
+      c = {
+        name: text(r.name),
+        kind: text(r.kind) === "PK" ? "p" : "u",
+        def: "",
+        columns: [],
+        refColumns: [],
+      }
+      grouped.set(key, c)
+      get(text(r.tbl)).constraints.push(c)
+    }
+    c.columns.push(text(r.col))
+    c.def = `${c.kind === "p" ? "PRIMARY KEY" : "UNIQUE"} (${c.columns.join(",")})`
+  }
+  for (const r of checkRows as Record<string, unknown>[]) {
+    get(text(r.tbl)).constraints.push({
+      name: text(r.name),
+      kind: "c",
+      def: `CHECK ${text(r.def)}`,
+      columns: [],
+      refColumns: [],
+    })
+  }
+  const fkRules = new Map<LiveConstraint, [string, string]>()
+  for (const r of fkRows as Record<string, unknown>[]) {
+    const key = `fk\u0000${text(r.tbl)}\u0000${text(r.name)}`
+    let c = grouped.get(key)
+    if (!c) {
+      c = {
+        name: text(r.name),
+        kind: "f",
+        def: "",
+        columns: [],
+        refTable: text(r.ref_table),
+        refColumns: [],
+      }
+      grouped.set(key, c)
+      fkRules.set(c, [text(r.on_delete), text(r.on_update)])
+      get(text(r.tbl)).constraints.push(c)
+    }
+    c.columns.push(text(r.col))
+    c.refColumns.push(text(r.ref_col))
+    const [onDelete, onUpdate] = fkRules.get(c)!
+    c.def = foreignKeyDef(c.columns, c.refTable!, c.refColumns, onDelete, onUpdate)
+  }
+  const indexes = new Map<string, LiveIndex & { parts: string[][] }>()
+  for (const r of indexRows as Record<string, unknown>[]) {
+    const key = `${text(r.tbl)}\u0000${text(r.name)}`
+    let i = indexes.get(key)
+    if (!i) {
+      const method = text(r.type_desc).toLowerCase()
+      i = {
+        name: text(r.name),
+        unique: Boolean(r.is_unique),
+        method: method === "nonclustered" ? "btree" : method,
+        tail: "",
+        ...(r.pred === null || r.pred === undefined ? {} : { predicate: text(r.pred) }),
+        columns: [],
+        parts: [],
+      }
+      indexes.set(key, i)
+      get(text(r.tbl)).indexes.push(i)
+    }
+    i.columns.push(text(r.col))
+    i.parts.push([text(r.col), r.descending ? "desc" : "asc"])
+    i.tail = JSON.stringify([i.method, i.parts, i.predicate ?? ""])
+  }
+  return {
+    tables,
+    views: new Map((viewRows as Record<string, unknown>[]).map((r) => [text(r.name), text(r.def)])),
+  }
+}
+
+const unprefix = (s: string): string => s.replaceAll(PREFIX, "")
+
+function strip(t: LiveTable, name: string): LiveTable {
+  return {
+    name,
+    columns: t.columns,
+    constraints: t.constraints.map((c) => ({
+      ...c,
+      name: unprefix(c.name),
+      def: unprefix(c.def),
+      ...(c.refTable === undefined ? {} : { refTable: unprefix(c.refTable) }),
+    })),
+    indexes: t.indexes,
+  }
+}
+
+const flat = (sql: string): string =>
+  sql
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^CREATE (?:OR ALTER )?VIEW /i, "CREATE VIEW ")
+
+export async function readLiveMssql<DB>(
+  db: Sumak<DB>,
+  desired: SchemaLike,
+  schema: string,
+): Promise<LiveSchema> {
+  const driver = db.driverOrNull()
+  if (!driver)
+    throw new Error("readLiveSchema needs a driver — pass `driver` to `sumak({ … , driver })`")
+  const spec = splitSchema(desired)
+  const managed: ReadonlySet<SchemaKind> = isSchema(desired) ? managedKinds(desired) : new Set()
+  const desiredTables = normalizeSchema(spec.tables)
+
+  let counter = 0
+  const nextId = (): string => `__sumak_${counter++}`
+  const entriesByTable = new Map<string, Entry[]>()
+  const scratchTables: Record<string, NormalizedTable> = {}
+  const prefixed = (name: string): string => (name in desiredTables ? PREFIX + name : name)
+  for (const [name, t] of Object.entries(desiredTables)) {
+    const { scratch, entries } = nameConstraints(t.constraints, nextId)
+    entriesByTable.set(name, entries)
+    scratchTables[PREFIX + name] = {
+      ...t,
+      columns: renameReferences(t.columns, prefixed),
+      ...(scratch ? { constraints: renameConstraints(scratch, (n) => PREFIX + n, prefixed) } : {}),
+    }
+  }
+
+  let result: LiveSchema | undefined
+  try {
+    await runInTransaction(driver, "mssql", async (tx) => {
+      const live = await readState(tx, schema)
+      const wantsViews = managed.has("views")
+      if (live.tables.size === 0 && (!wantsViews || live.views.size === 0)) {
+        result = { before: {}, removals: [], warnings: [] }
+        throw new RolledBack()
+      }
+      for (const node of diffSchemas({}, scratchTables)) {
+        const step = db.compileDDL(node)
+        await tx.execute(step.sql, step.params)
+      }
+      const both = await readState(tx, schema)
+      const liveTables = new Map<string, LiveTable>()
+      const scratch = new Map<string, LiveTable>()
+      for (const [name, t] of both.tables) {
+        if (name.startsWith(PREFIX))
+          scratch.set(name.slice(PREFIX.length), strip(t, name.slice(PREFIX.length)))
+        else liveTables.set(name, t)
+      }
+
+      const out: Outcome = { removals: [], warnings: [] }
+      const tables = composeTables(desiredTables, entriesByTable, liveTables, scratch, out)
+
+      const views: Record<string, CreateViewNode> = {}
+      if (wantsViews) {
+        for (const [name, definition] of live.views) {
+          const user = spec.views[name]
+          const printed = user ? db.compileDDL({ ...user }) : undefined
+          if (
+            user &&
+            printed &&
+            printed.params.length === 0 &&
+            flat(printed.sql) === flat(definition)
+          ) {
+            views[name] = user
+          } else {
+            views[name] = viewNode(name, definition, user)
+            if (!user) out.removals.push(`view ${name}`)
+          }
+        }
+      }
+      result = {
+        before: brandedSchema(tables, views),
+        removals: out.removals,
+        warnings: out.warnings,
+      }
+      throw new RolledBack()
+    })
+  } catch (err) {
+    if (!(err instanceof RolledBack)) throw err
+  }
+  return result!
+}

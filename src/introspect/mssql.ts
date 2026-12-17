@@ -30,7 +30,7 @@ export async function introspectMssql(
   const columns = (await driver.query(
     `SELECT
        c.TABLE_NAME, c.COLUMN_NAME, c.IS_NULLABLE, c.DATA_TYPE,
-       c.COLUMN_DEFAULT,
+       c.COLUMN_DEFAULT, c.CHARACTER_MAXIMUM_LENGTH,
        sc.is_identity
      FROM INFORMATION_SCHEMA.COLUMNS c
      JOIN sys.columns sc
@@ -45,6 +45,7 @@ export async function introspectMssql(
     IS_NULLABLE: "YES" | "NO"
     DATA_TYPE: string
     COLUMN_DEFAULT: string | null
+    CHARACTER_MAXIMUM_LENGTH?: number | null
     is_identity: 0 | 1
   }[]
 
@@ -253,7 +254,7 @@ export async function introspectMssql(
     const fk = fkMap.get(pkKey)
     const col: IntrospectedColumn = {
       name: row.COLUMN_NAME,
-      dataType: mapMssqlType(row.DATA_TYPE, row.is_identity === 1),
+      dataType: mapMssqlType(row.DATA_TYPE, Boolean(row.is_identity), row.CHARACTER_MAXIMUM_LENGTH),
       nullable: row.IS_NULLABLE === "YES",
       isPrimaryKey: pkSet.has(pkKey) && (pkByTable.get(row.TABLE_NAME)?.columns.length ?? 0) === 1,
       isUnique: uqSingle.has(pkKey),
@@ -393,8 +394,9 @@ function stripOuterParens(expr: string): string {
   return e
 }
 
-function mapMssqlType(dataType: string, isIdentity: boolean): string {
+function mapMssqlType(dataType: string, isIdentity: boolean, maxLength?: number | null): string {
   const t = dataType.toLowerCase()
+  if (maxLength === -1 && (t === "nvarchar" || t === "varchar")) return "text"
   if (isIdentity && (t === "int" || t === "integer")) return "serial"
   if (isIdentity && t === "bigint") return "bigserial"
   switch (t) {

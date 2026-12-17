@@ -1,0 +1,357 @@
+import type { CreateViewNode } from "../ast/ddl-nodes.ts"
+import { runInTransaction } from "../driver/transaction.ts"
+import type { Driver } from "../driver/types.ts"
+import { isSchema, managedKinds } from "../schema/define-schema.ts"
+import type { SchemaKind } from "../schema/define-schema.ts"
+import type { NormalizedTable } from "../schema/table.ts"
+import type { Sumak } from "../sumak.ts"
+import { quoteIdentifier } from "../utils/identifier.ts"
+import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
+import type { SchemaLike } from "./diff.ts"
+import type { LiveColumn, Outcome } from "./live-shared.ts"
+import {
+  brandedSchema,
+  composeTables,
+  declaredForeignKeys,
+  foreignKeyDef,
+  viewNode,
+  withoutForeignKeys,
+} from "./live-sql.ts"
+import { nameConstraints } from "./live-tables.ts"
+import type { Entry, LiveConstraint, LiveIndex, LiveTable } from "./live-tables.ts"
+import type { LiveSchema } from "./live.ts"
+
+const PREFIX = "__sumak_t_"
+
+const q = (name: string): string => quoteIdentifier(name, "mysql")
+
+const text = (v: unknown): string => (v === null || v === undefined ? "" : String(v))
+
+interface ShowColumn {
+  Field: unknown
+  Type: unknown
+  Null: unknown
+  Default: unknown
+  Extra: unknown
+}
+
+interface ShowIndex {
+  Non_unique: unknown
+  Key_name: unknown
+  Seq_in_index: unknown
+  Column_name: unknown
+  Collation: unknown
+  Sub_part: unknown
+  Index_type: unknown
+  Expression: unknown
+}
+
+function liveColumn(r: ShowColumn): LiveColumn {
+  const extra = text(r.Extra)
+    .replace(/DEFAULT_GENERATED/gi, "")
+    .replace(/^NULL$/, "")
+    .trim()
+  const generated = /DEFAULT_GENERATED/i.test(text(r.Extra))
+  const dflt = r.Default === null || r.Default === undefined ? undefined : text(r.Default)
+  return {
+    name: text(r.Field),
+    type: [text(r.Type), extra].filter(Boolean).join(" "),
+    notNull: text(r.Null).toUpperCase() === "NO",
+    ...(dflt === undefined
+      ? {}
+      : { default: generated ? dflt : `'${dflt.replaceAll("'", "''")}'` }),
+  }
+}
+
+const CHECK_LINE = /^CONSTRAINT `((?:[^`]|``)*)` CHECK (.*)$/
+
+function readKeys(
+  rows: ShowIndex[],
+  indexNames: ReadonlySet<string>,
+): { constraints: LiveConstraint[]; indexes: LiveIndex[] } {
+  const byName = new Map<string, ShowIndex[]>()
+  for (const r of rows) {
+    const key = text(r.Key_name)
+    if (!byName.has(key)) byName.set(key, [])
+    byName.get(key)!.push(r)
+  }
+  const constraints: LiveConstraint[] = []
+  const indexes: LiveIndex[] = []
+  for (const [name, parts] of byName) {
+    parts.sort((a, b) => Number(a.Seq_in_index) - Number(b.Seq_in_index))
+    const columns = parts.map((p) => text(p.Column_name) || text(p.Expression))
+    const unique = Number(parts[0]!.Non_unique) === 0
+    if (name === "PRIMARY") {
+      constraints.push({
+        name,
+        kind: "p",
+        def: `PRIMARY KEY (${columns.join(",")})`,
+        columns,
+        refColumns: [],
+      })
+    } else if (unique && !indexNames.has(name)) {
+      constraints.push({
+        name,
+        kind: "u",
+        def: `UNIQUE (${columns.join(",")})`,
+        columns,
+        refColumns: [],
+      })
+    } else {
+      const method = text(parts[0]!.Index_type).toLowerCase()
+      indexes.push({
+        name,
+        unique,
+        method,
+        tail: JSON.stringify([
+          method,
+          parts.map((p) => [
+            text(p.Column_name),
+            text(p.Collation),
+            text(p.Sub_part),
+            text(p.Expression),
+          ]),
+        ]),
+        columns,
+      })
+    }
+  }
+  return { constraints, indexes }
+}
+
+async function readTable(
+  driver: Driver,
+  ref: string,
+  name: string,
+  indexNames: ReadonlySet<string>,
+): Promise<LiveTable> {
+  const [columnRows, indexRows, createRows] = await Promise.all([
+    driver.query(`SHOW COLUMNS FROM ${ref}`, []),
+    driver.query(`SHOW INDEX FROM ${ref}`, []),
+    driver.query(`SHOW CREATE TABLE ${ref}`, []),
+  ])
+  const { constraints, indexes } = readKeys(indexRows as unknown as ShowIndex[], indexNames)
+  const create = text((createRows[0] as Record<string, unknown> | undefined)?.["Create Table"])
+  for (const line of create.split("\n")) {
+    const m = CHECK_LINE.exec(line.trim().replace(/,$/, ""))
+    if (m) {
+      constraints.push({
+        name: m[1]!.replaceAll("``", "`"),
+        kind: "c",
+        def: `CHECK ${m[2]!}`,
+        columns: [],
+        refColumns: [],
+      })
+    }
+  }
+  return {
+    name,
+    columns: (columnRows as unknown as ShowColumn[]).map(liveColumn),
+    constraints,
+    indexes,
+  }
+}
+
+async function readForeignKeys(
+  driver: Driver,
+  database: string,
+): Promise<Map<string, LiveConstraint[]>> {
+  const rows = (await driver.query(
+    `SELECT kcu.table_name AS tbl, kcu.constraint_name AS name, kcu.column_name AS col,
+            kcu.referenced_table_name AS ref_table, kcu.referenced_column_name AS ref_col,
+            rc.delete_rule AS on_delete, rc.update_rule AS on_update
+       FROM information_schema.key_column_usage kcu
+       JOIN information_schema.referential_constraints rc
+         ON rc.constraint_schema = kcu.constraint_schema
+        AND rc.constraint_name = kcu.constraint_name
+        AND rc.table_name = kcu.table_name
+      WHERE kcu.table_schema = ? AND kcu.referenced_table_name IS NOT NULL
+      ORDER BY kcu.table_name, kcu.constraint_name, kcu.ordinal_position`,
+    [database],
+  )) as {
+    tbl: unknown
+    name: unknown
+    col: unknown
+    ref_table: unknown
+    ref_col: unknown
+    on_delete: unknown
+    on_update: unknown
+  }[]
+  const out = new Map<string, LiveConstraint[]>()
+  const byKey = new Map<string, LiveConstraint>()
+  const rules = new Map<string, [string, string]>()
+  for (const r of rows) {
+    const table = text(r.tbl)
+    const key = `${table}\u0000${text(r.name)}`
+    let c = byKey.get(key)
+    if (!c) {
+      c = {
+        name: text(r.name),
+        kind: "f",
+        def: "",
+        columns: [],
+        refTable: text(r.ref_table),
+        refColumns: [],
+      }
+      byKey.set(key, c)
+      rules.set(key, [text(r.on_delete), text(r.on_update)])
+      if (!out.has(table)) out.set(table, [])
+      out.get(table)!.push(c)
+    }
+    c.columns.push(text(r.col))
+    c.refColumns.push(text(r.ref_col))
+  }
+  for (const [key, c] of byKey) {
+    const [onDelete, onUpdate] = rules.get(key)!
+    c.def = foreignKeyDef(c.columns, c.refTable!, c.refColumns, onDelete, onUpdate)
+  }
+  return out
+}
+
+const names = async (driver: Driver, sql: string, params: unknown[]): Promise<string[]> =>
+  ((await driver.query(sql, params)) as { name: unknown }[]).map((r) => text(r.name))
+
+export async function readLiveMysql<DB>(
+  db: Sumak<DB>,
+  desired: SchemaLike,
+  namespace: string | undefined,
+): Promise<LiveSchema> {
+  const driver = db.driverOrNull()
+  if (!driver)
+    throw new Error("readLiveSchema needs a driver — pass `driver` to `sumak({ … , driver })`")
+  const spec = splitSchema(desired)
+  const managed: ReadonlySet<SchemaKind> = isSchema(desired) ? managedKinds(desired) : new Set()
+  const desiredTables = normalizeSchema(spec.tables)
+
+  const database =
+    namespace ??
+    text(((await driver.query("SELECT DATABASE() AS db", [])) as { db: unknown }[])[0]?.db)
+  if (!database) {
+    throw new Error(
+      "readLiveSchema: no database is selected on the mysql connection; select one or set `namespace`",
+    )
+  }
+  const liveNames = await names(
+    driver,
+    `SELECT table_name AS name FROM information_schema.tables
+      WHERE table_schema = ? AND table_type = 'BASE TABLE' ORDER BY table_name`,
+    [database],
+  )
+  const liveViews = managed.has("views")
+    ? (
+        (await driver.query(
+          `SELECT table_name AS name, view_definition AS def FROM information_schema.views
+          WHERE table_schema = ? ORDER BY table_name`,
+          [database],
+        )) as { name: unknown; def: unknown }[]
+      ).map((r) => ({ name: text(r.name), def: text(r.def) }))
+    : []
+  if (liveNames.length === 0 && liveViews.length === 0) {
+    return { before: {}, removals: [], warnings: [] }
+  }
+
+  if (!driver.transaction) {
+    throw new Error(
+      "readLiveSchema on mysql needs a driver with `transaction()`: the scratch tables exist on one connection only, and a pool gives each call a different one",
+    )
+  }
+
+  let counter = 0
+  const nextId = (): string => `__sumak_${counter++}`
+  const entriesByTable = new Map<string, Entry[]>()
+  const scratchSources = new Map<string, NormalizedTable>()
+  const sources = new Map<string, NormalizedTable>()
+  for (const [name, t] of Object.entries(desiredTables)) {
+    const { scratch, entries } = nameConstraints(t.constraints, nextId)
+    entriesByTable.set(name, entries)
+    sources.set(name, t)
+    if (liveNames.includes(name)) {
+      scratchSources.set(name, withoutForeignKeys(t, scratch))
+    }
+  }
+
+  const fks =
+    liveNames.length > 0
+      ? await readForeignKeys(driver, database)
+      : new Map<string, LiveConstraint[]>()
+  const indexNamesOf = (name: string): Set<string> =>
+    new Set((desiredTables[name]?.indexes ?? []).map((i) => i.name))
+
+  const live = new Map<string, LiveTable>()
+  const scratch = new Map<string, LiveTable>()
+  const created: string[] = []
+  let failure: { error: unknown } | undefined
+  let cleanupFailure: { error: unknown } | undefined
+  await runInTransaction(driver, "mysql", async (tx) => {
+    try {
+      for (const [name, source] of scratchSources) {
+        const temp = PREFIX + name
+        created.push(temp)
+        await tx.execute(`DROP TEMPORARY TABLE IF EXISTS ${q(temp)}`, [])
+        for (const node of diffSchemas({}, { [temp]: source })) {
+          const step = db.compileDDL(
+            node.type === "create_table" ? { ...node, temporary: true } : node,
+          )
+          await tx.execute(step.sql, step.params)
+        }
+      }
+      for (const name of liveNames) {
+        const table = await readTable(tx, `${q(database)}.${q(name)}`, name, indexNamesOf(name))
+        const keys = fks.get(name) ?? []
+        table.constraints.push(...keys)
+        const declared = indexNamesOf(name)
+        table.indexes = table.indexes.filter(
+          (i) =>
+            declared.has(i.name) ||
+            i.unique ||
+            !keys.some((k) => k.columns.join(",") === i.columns.join(",")),
+        )
+        live.set(name, table)
+      }
+      for (const name of scratchSources.keys()) {
+        const entries = entriesByTable.get(name) ?? []
+        const table = await readTable(tx, q(PREFIX + name), name, indexNamesOf(name))
+        const pk = entries.find((e) => e.kind === "p")
+        for (const c of table.constraints) if (c.kind === "p" && pk) c.name = pk.name
+        table.constraints.push(...declaredForeignKeys(sources.get(name)!, entries))
+        scratch.set(name, table)
+      }
+    } catch (error) {
+      failure = { error }
+    }
+    for (const temp of created) {
+      try {
+        await tx.execute(`DROP TEMPORARY TABLE IF EXISTS ${q(temp)}`, [])
+      } catch (error) {
+        cleanupFailure ??= { error }
+      }
+    }
+  })
+  if (failure) throw failure.error
+  if (cleanupFailure) throw cleanupFailure.error
+
+  const out: Outcome = { removals: [], warnings: [] }
+  const tables = composeTables(desiredTables, entriesByTable, live, scratch, out)
+
+  const views: Record<string, CreateViewNode> = {}
+  if (managed.has("views")) {
+    for (const l of liveViews) {
+      const user = spec.views[l.name]
+      if (user) views[l.name] = user
+      else {
+        views[l.name] = viewNode(l.name, l.def)
+        out.removals.push(`view ${l.name}`)
+      }
+    }
+    if (liveViews.some((l) => spec.views[l.name])) {
+      out.warnings.push(
+        "views that already exist are not compared with the schema on mysql: the server rewrites a view's query, so a changed view is not detected",
+      )
+    }
+  }
+  return {
+    before: brandedSchema(tables, views),
+    removals: out.removals,
+    warnings: out.warnings,
+  }
+}
