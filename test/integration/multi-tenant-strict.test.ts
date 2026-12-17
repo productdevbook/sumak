@@ -5,7 +5,8 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { CrossTenantJoinError } from "../../src/errors.ts"
 import { multiTenant } from "../../src/plugin/factories.ts"
 import { integer, serial } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -71,12 +72,12 @@ describe("multiTenant strict-mode — pglite roundtrip", () => {
           strict: true,
         }),
       ],
-      tables: schema,
+      schema: defineSchema({ tables: schema }),
     })
     const rows = await db
       .selectFrom("mts_orders")
       .innerJoin("mts_lines", ({ mts_orders, mts_lines }) => mts_orders.id.eq(mts_lines.order_id))
-      .selectAll()
+      .selectAll("mts_lines")
       .many()
     // Only tenant 1's two order lines come back — tenant 2's row is
     // filtered out by the JOIN guard even though the order_id would
@@ -91,13 +92,13 @@ describe("multiTenant strict-mode — pglite roundtrip", () => {
       driver: pgliteDriver(pg),
       // Deliberately leave mts_lines off the tenant-aware list.
       plugins: [multiTenant({ tables: ["mts_orders"], tenantId: () => 1, strict: true })],
-      tables: schema,
+      schema: defineSchema({ tables: schema }),
     })
     expect(() =>
       db
         .selectFrom("mts_orders")
         .innerJoin("mts_lines", ({ mts_orders, mts_lines }) => mts_orders.id.eq(mts_lines.order_id))
-        .selectAll()
+        .selectAll("mts_lines")
         .toSQL(),
     ).toThrow(CrossTenantJoinError)
   })
@@ -108,13 +109,13 @@ describe("multiTenant strict-mode — pglite roundtrip", () => {
       dialect: pgDialect(),
       driver,
       plugins: [multiTenant({ tables: ["mts_orders"], tenantId: () => 1, strict: true })],
-      tables: schema,
+      schema: defineSchema({ tables: schema }),
     })
     const rows = await db
       .selectFrom("mts_orders")
       .innerJoin("mts_lines", ({ mts_orders, mts_lines }) => mts_orders.id.eq(mts_lines.order_id))
       .crossTenant({ reason: "lines are scoped by order_id and audited elsewhere" })
-      .selectAll()
+      .selectAll("mts_lines")
       .many()
     // Without the per-join guard, both tenants' lines that share an
     // order_id come through — that's the legacy behaviour strict

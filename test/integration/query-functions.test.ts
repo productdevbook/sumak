@@ -6,7 +6,8 @@ import * as f from "../../src/query/functions.ts"
 import { queryRoot } from "../../src/query/select.ts"
 import type { QueryRoot } from "../../src/query/select.ts"
 import { values } from "../../src/query/sources.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { tables } from "../query/functions-fixture.ts"
 import type { DB } from "../query/functions-fixture.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
@@ -28,7 +29,11 @@ beforeEach(async () => {
       ('gamma', 'g', 7, 30, true, NULL, NULL),
       ('delta', NULL, 9, 40, true, '2024-01-01', '{"a": 4}');
   `)
-  const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables })
+  const db = sumak({
+    dialect: pgDialect(),
+    driver: pgliteDriver(pg),
+    schema: defineSchema({ tables }),
+  })
   q = queryRoot<DB>({ dialect: pgDialect(), compile: (node) => db.compile(node), executor: db })
 })
 

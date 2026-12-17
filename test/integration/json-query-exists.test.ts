@@ -1,10 +1,12 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { Col, jsonExists, jsonQuery } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { jsonExists, jsonQuery } from "../../src/pg.ts"
+import { column } from "../../src/query/expression.ts"
 import { jsonb, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -43,68 +45,88 @@ const schema = {
   },
 }
 
-const bodyCol = new Col("body")
+const bodyCol = column<object>("body")
 
 describe("JSON_QUERY roundtrip via PGlite (PG 17)", () => {
   it("bare JSON_QUERY returns the sub-document as JSON", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("jq_events")
-      .select({ addr: jsonQuery<{ city: string; zip: string }>(bodyCol, "$.address") as any })
+      .select({ addr: jsonQuery<{ city: string; zip: string }>(bodyCol, "$.address") })
       .orderBy("id")
       .many()
     // PG 17's JSON_QUERY default returns jsonb; pglite decodes to JS
     // object. Rows 1 and 2 have addresses, row 3 doesn't (NULL).
-    expect((rows[0] as any).addr).toMatchObject({ city: "NYC", zip: "10001" })
-    expect((rows[1] as any).addr).toMatchObject({ city: "SF", zip: "94101" })
-    expect((rows[2] as any).addr).toBeNull()
+    expect(rows[0].addr).toMatchObject({ city: "NYC", zip: "10001" })
+    expect(rows[1].addr).toMatchObject({ city: "SF", zip: "94101" })
+    expect(rows[2].addr).toBeNull()
   })
 
   it("RETURNING jsonb is explicit and round-trips identically", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("jq_events")
       .select({
-        addr: jsonQuery<{ city: string }>(bodyCol, "$.address", { returning: "jsonb" }) as any,
+        addr: jsonQuery<{ city: string }>(bodyCol, "$.address", { returning: "jsonb" }),
       })
       .orderBy("id")
       .many()
-    expect((rows[0] as any).addr).toMatchObject({ city: "NYC" })
-    expect((rows[1] as any).addr).toMatchObject({ city: "SF" })
+    expect(rows[0].addr).toMatchObject({ city: "NYC" })
+    expect(rows[1].addr).toMatchObject({ city: "SF" })
   })
 
   it("array path extraction", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("jq_events")
-      .select({ tags: jsonQuery<unknown[]>(bodyCol, "$.tags") as any })
+      .select({ tags: jsonQuery<unknown[]>(bodyCol, "$.tags") })
       .orderBy("id")
       .many()
     // The full tags array is returned (not coerced to text).
-    expect((rows[0] as any).tags).toEqual(["a", "b"])
-    expect((rows[1] as any).tags).toEqual(["c"])
+    expect(rows[0].tags).toEqual(["a", "b"])
+    expect(rows[1].tags).toEqual(["c"])
     // No tags on row 3 → NULL.
-    expect((rows[2] as any).tags).toBeNull()
+    expect(rows[2].tags).toBeNull()
   })
 })
 
 describe("JSON_EXISTS roundtrip via PGlite (PG 17)", () => {
   it("returns boolean — true when path resolves, false otherwise", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("jq_events")
       .select({
-        hasAddr: jsonExists(bodyCol, "$.address") as any,
+        hasAddr: jsonExists(bodyCol, "$.address"),
       })
       .orderBy("id")
       .many()
-    expect((rows[0] as any).hasAddr).toBe(true)
-    expect((rows[1] as any).hasAddr).toBe(true)
-    expect((rows[2] as any).hasAddr).toBe(false)
+    expect(rows[0].hasAddr).toBe(true)
+    expect(rows[1].hasAddr).toBe(true)
+    expect(rows[2].hasAddr).toBe(false)
   })
 
   it("works in WHERE — JSON_EXISTS narrows rows", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("jq_events")
       .select("id")
@@ -116,10 +138,14 @@ describe("JSON_EXISTS roundtrip via PGlite (PG 17)", () => {
   })
 
   it("missing path returns false", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("jq_events")
-      .select({ has: jsonExists(bodyCol, "$.nope") as any })
+      .select({ has: jsonExists(bodyCol, "$.nope") })
       .orderBy("id")
       .many()
     expect(rows.map((r: any) => r.has)).toEqual([false, false, false])

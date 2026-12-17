@@ -1,10 +1,11 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { any, arrayLiteral, val } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { anyOf, array } from "../../src/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -36,21 +37,29 @@ const schema = {
 
 describe("ANY/ALL against pglite", () => {
   it("WHERE role = ANY(ARRAY['admin','editor'])", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("q_users")
-      .where(({ role }) => role.eq(any<string>(arrayLiteral([val("admin"), val("editor")]))))
+      .where(({ q_users }) => q_users.role.eq(anyOf(array(["admin", "editor"]))))
       .selectAll()
       .many()
     expect(rows.map((r) => r.role).sort()).toEqual(["admin", "editor"])
   })
 
   it("WHERE id = ANY(SELECT user_id FROM q_admins)", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
-    const admins = db.selectFrom("q_admins").select("user_id").build()
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
+    const admins = db.selectFrom("q_admins").select("user_id")
     const rows = await db
       .selectFrom("q_users")
-      .where(({ id }) => id.eq(any({ node: { type: "subquery", query: admins } } as any)))
+      .where(({ q_users }) => q_users.id.eq(anyOf(admins)))
       .selectAll()
       .many()
     expect(rows.map((r) => r.id).sort()).toEqual([1, 2])

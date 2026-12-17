@@ -5,13 +5,14 @@ import { CreateViewBuilder } from "../../src/builder/ddl/create-view.ts"
 import { arg, createFunction } from "../../src/builder/ddl/function.ts"
 import { createPolicy } from "../../src/builder/ddl/policy.ts"
 import { createTrigger } from "../../src/builder/ddl/trigger.ts"
-import { sql } from "../../src/builder/sql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { generateSchemaCode, introspectPg } from "../../src/introspect/index.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
+import { sql } from "../../src/query/sql.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import * as schemaFactories from "../../src/schema/index.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -200,7 +201,11 @@ describe("introspect schema objects — pglite", () => {
     target = new PGlite()
     await target.exec("CREATE ROLE iso_tester")
     const targetDriver = pgliteDriver(target)
-    const db = sumak({ dialect: pgDialect(), driver: targetDriver, tables: {} })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: targetDriver,
+      schema: defineSchema({ tables: {} }),
+    })
     await applyMigration(db, {}, evaluate(code))
 
     const fromGenerated = await introspectPg(targetDriver)

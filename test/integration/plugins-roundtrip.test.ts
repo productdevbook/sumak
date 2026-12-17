@@ -7,8 +7,9 @@ import { multiTenant } from "../../src/plugin/factories.ts"
 import { normalizeStrings } from "../../src/plugin/factories.ts"
 import { softDelete } from "../../src/plugin/factories.ts"
 import { subjectType } from "../../src/plugin/factories.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { integer, serial, text, timestamp } from "../../src/schema/index.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -52,13 +53,15 @@ describe("softDelete plugin against pglite", () => {
       dialect: pgDialect(),
       driver,
       plugins: [softDelete({ tables: ["sd_users"] })],
-      tables: {
-        sd_users: {
-          id: serial().primaryKey(),
-          name: text().notNull(),
-          deleted_at: timestamp(),
+      schema: defineSchema({
+        tables: {
+          sd_users: {
+            id: serial().primaryKey(),
+            name: text().notNull(),
+            deleted_at: timestamp(),
+          },
         },
-      },
+      }),
     })
     const rows = await db.selectFrom("sd_users").select("name").many()
     expect(rows.map((r) => r.name).sort()).toEqual(["Alice", "Charlie"])
@@ -70,13 +73,15 @@ describe("softDelete plugin against pglite", () => {
       dialect: pgDialect(),
       driver,
       plugins: [softDelete({ tables: ["sd_users"] })],
-      tables: {
-        sd_users: {
-          id: serial().primaryKey(),
-          name: text().notNull(),
-          deleted_at: timestamp(),
+      schema: defineSchema({
+        tables: {
+          sd_users: {
+            id: serial().primaryKey(),
+            name: text().notNull(),
+            deleted_at: timestamp(),
+          },
         },
-      },
+      }),
     })
     const rows = await db.selectFrom("sd_users").includeDeleted().select("name").many()
     expect(rows).toHaveLength(3)
@@ -104,13 +109,15 @@ describe("multiTenant plugin against pglite", () => {
       dialect: pgDialect(),
       driver,
       plugins: [multiTenant({ tables: ["mt_orders"], tenantId: () => currentTenant })],
-      tables: {
-        mt_orders: {
-          id: serial().primaryKey(),
-          tenant_id: integer().notNull(),
-          total: integer().notNull(),
+      schema: defineSchema({
+        tables: {
+          mt_orders: {
+            id: serial().primaryKey(),
+            tenant_id: integer().notNull(),
+            total: integer().notNull(),
+          },
         },
-      },
+      }),
     })
 
     const t1 = await db.selectFrom("mt_orders").select("total").many()
@@ -141,14 +148,16 @@ describe("audit (created_at / updated_at) plugin against pglite", () => {
       dialect: pgDialect(),
       driver,
       plugins: [audit({ tables: ["au_posts"] })],
-      tables: {
-        au_posts: {
-          id: serial().primaryKey(),
-          title: text().notNull(),
-          created_at: timestamp(),
-          updated_at: timestamp(),
+      schema: defineSchema({
+        tables: {
+          au_posts: {
+            id: serial().primaryKey(),
+            title: text().notNull(),
+            created_at: timestamp(),
+            updated_at: timestamp(),
+          },
         },
-      },
+      }),
     })
     const row = await db.insertInto("au_posts").values({ title: "hi" }).returningAll().one()
     expect(row.created_at).toBeTruthy()
@@ -174,7 +183,9 @@ describe("subjectType plugin against pglite", () => {
       dialect: pgDialect(),
       driver,
       plugins: [subjectType({ tables: { st_messages: "Message" } })],
-      tables: { st_messages: { id: serial().primaryKey(), body: text().notNull() } },
+      schema: defineSchema({
+        tables: { st_messages: { id: serial().primaryKey(), body: text().notNull() } },
+      }),
     })
 
     const rows = await db.selectFrom("st_messages").many()
@@ -212,14 +223,16 @@ describe("normalizeStrings plugin against pglite", () => {
           },
         }),
       ],
-      tables: {
-        ns_users: {
-          id: serial().primaryKey(),
-          email: text().notNull(),
-          name: text().notNull(),
-          bio: text(),
+      schema: defineSchema({
+        tables: {
+          ns_users: {
+            id: serial().primaryKey(),
+            email: text().notNull(),
+            name: text().notNull(),
+            bio: text(),
+          },
         },
-      },
+      }),
     })
 
     const row = await db
@@ -238,14 +251,16 @@ describe("normalizeStrings plugin against pglite", () => {
       dialect: pgDialect(),
       driver,
       plugins: [normalizeStrings({ ns_users: { email: ["trim", "lower"] } })],
-      tables: {
-        ns_users: {
-          id: serial().primaryKey(),
-          email: text().notNull(),
-          name: text().notNull(),
-          bio: text(),
+      schema: defineSchema({
+        tables: {
+          ns_users: {
+            id: serial().primaryKey(),
+            email: text().notNull(),
+            name: text().notNull(),
+            bio: text(),
+          },
         },
-      },
+      }),
     })
 
     // Seed a row directly (bypassing the plugin) and then update via
@@ -254,7 +269,7 @@ describe("normalizeStrings plugin against pglite", () => {
     const updated = await db
       .update("ns_users")
       .set({ email: "  Bob@EX.COM  " })
-      .where(({ name }) => name.eq("Seed"))
+      .where(({ ns_users }) => ns_users.name.eq("Seed"))
       .returningAll()
       .one()
     expect(updated.email).toBe("bob@ex.com")
@@ -281,13 +296,15 @@ describe("CTE + window fn + MERGE surface against pglite", () => {
     const db = sumak({
       dialect: pgDialect(),
       driver,
-      tables: {
-        wnd_sales: {
-          id: serial().primaryKey(),
-          region: text().notNull(),
-          amount: integer().notNull(),
+      schema: defineSchema({
+        tables: {
+          wnd_sales: {
+            id: serial().primaryKey(),
+            region: text().notNull(),
+            amount: integer().notNull(),
+          },
         },
-      },
+      }),
     })
     // Rank amounts per region, highest first — just proves the window
     // SQL we emit parses and executes on PG.
@@ -309,15 +326,17 @@ describe("CTE + window fn + MERGE surface against pglite", () => {
     const db = sumak({
       dialect: pgDialect(),
       driver,
-      tables: {
-        wnd_sales: {
-          id: serial().primaryKey(),
-          region: text().notNull(),
-          amount: integer().notNull(),
+      schema: defineSchema({
+        tables: {
+          wnd_sales: {
+            id: serial().primaryKey(),
+            region: text().notNull(),
+            amount: integer().notNull(),
+          },
         },
-      },
+      }),
     })
-    const big = db.selectFrom("wnd_sales").where(({ amount }) => amount.gt(50))
+    const big = db.selectFrom("wnd_sales").where(({ wnd_sales }) => wnd_sales.amount.gt(50))
     const rows = await db.selectFrom("wnd_sales").with("big", big).selectAll().many()
     expect(rows.length).toBeGreaterThan(0)
   })

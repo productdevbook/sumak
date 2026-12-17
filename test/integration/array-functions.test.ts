@@ -1,12 +1,12 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { typedCol } from "../../src/ast/typed-expression.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
 import {
+  array,
   arrayAppend,
   arrayCat,
   arrayLength,
-  arrayLiteral,
   arrayPosition,
   arrayPositions,
   arrayPrepend,
@@ -14,11 +14,11 @@ import {
   arrayReplace,
   arrayToString,
   unnest,
-  val,
-} from "../../src/builder/eb.ts"
-import { pgDialect } from "../../src/dialect/pg.ts"
+} from "../../src/pg.ts"
+import { column, val } from "../../src/query/expression.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -26,7 +26,7 @@ import { sharedPglite } from "./shared-pglite.ts"
 // the sumak printer and that PG evaluates them with the documented
 // semantics. The sumak schema-side has only scalar column factories
 // today, so the array columns are created with raw `CREATE TABLE` DDL
-// and reached via `typedCol<T[]>(...)`. The select shape returns rows
+// and reached via `column<T[]>(...)`. The select shape returns rows
 // keyed by the alias the builder emits.
 
 let pg: PGlite
@@ -63,15 +63,19 @@ const schema = {
   },
 }
 
-const tags = typedCol<string[]>("tags")
-const nums = typedCol<number[]>("nums")
+const tags = column<string[]>("tags")
+const nums = column<number[]>("nums")
 
 describe("arrayAppend roundtrip via PGlite", () => {
   it("ARRAY_APPEND appends an element to the tail", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("af_posts")
-      .select({ updated: arrayAppend(tags, val("new")) as never })
+      .select({ updated: arrayAppend(tags, val("new")) })
       .orderBy("id")
       .many()
     // Row 1: ['sql','pg'] → ['sql','pg','new']
@@ -86,11 +90,15 @@ describe("arrayAppend roundtrip via PGlite", () => {
 
 describe("arrayPrepend roundtrip via PGlite", () => {
   it("ARRAY_PREPEND inserts an element at the head", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("af_posts")
-      .select({ updated: arrayPrepend(val("first"), tags) as never })
-      .where(({ id }) => id.eq(1))
+      .select({ updated: arrayPrepend(val("first"), tags) })
+      .where(({ af_posts }) => af_posts.id.eq(1))
       .many()
     expect(rows[0].updated).toEqual(["first", "sql", "pg"])
   })
@@ -98,11 +106,15 @@ describe("arrayPrepend roundtrip via PGlite", () => {
 
 describe("arrayCat roundtrip via PGlite", () => {
   it("ARRAY_CAT concatenates two arrays in order", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("af_posts")
-      .select({ merged: arrayCat(tags, arrayLiteral([val("x"), val("y")])) as never })
-      .where(({ id }) => id.eq(1))
+      .select({ merged: arrayCat(tags, array([val("x"), val("y")])) })
+      .where(({ af_posts }) => af_posts.id.eq(1))
       .many()
     expect(rows[0].merged).toEqual(["sql", "pg", "x", "y"])
   })
@@ -110,10 +122,14 @@ describe("arrayCat roundtrip via PGlite", () => {
 
 describe("arrayLength roundtrip via PGlite", () => {
   it("ARRAY_LENGTH(arr, 1) returns the size of dimension 1", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("af_posts")
-      .select({ n: arrayLength(tags) as never })
+      .select({ n: arrayLength(tags) })
       .orderBy("id")
       .many()
     expect(rows).toHaveLength(3)
@@ -126,10 +142,14 @@ describe("arrayLength roundtrip via PGlite", () => {
 
 describe("arrayPositions roundtrip via PGlite", () => {
   it("ARRAY_POSITIONS returns every 1-based index that matches", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("af_posts")
-      .select({ hits: arrayPositions(tags, val("sql")) as never })
+      .select({ hits: arrayPositions(tags, val("sql")) })
       .orderBy("id")
       .many()
     expect(rows).toHaveLength(3)
@@ -144,10 +164,14 @@ describe("arrayPositions roundtrip via PGlite", () => {
 
 describe("arrayPosition roundtrip via PGlite", () => {
   it("ARRAY_POSITION returns the FIRST 1-based match or NULL", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("af_posts")
-      .select({ idx: arrayPosition(tags, val("sql")) as never })
+      .select({ idx: arrayPosition(tags, val("sql")) })
       .orderBy("id")
       .many()
     expect(rows[0].idx).toBe(1)
@@ -156,11 +180,15 @@ describe("arrayPosition roundtrip via PGlite", () => {
   })
 
   it("returns NULL when the element is not present", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("af_posts")
-      .select({ idx: arrayPosition(tags, val("does-not-exist")) as never })
-      .where(({ id }) => id.eq(1))
+      .select({ idx: arrayPosition(tags, val("does-not-exist")) })
+      .where(({ af_posts }) => af_posts.id.eq(1))
       .many()
     expect(rows[0].idx).toBeNull()
   })
@@ -168,10 +196,14 @@ describe("arrayPosition roundtrip via PGlite", () => {
 
 describe("arrayRemove roundtrip via PGlite", () => {
   it("ARRAY_REMOVE strips every occurrence", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("af_posts")
-      .select({ cleaned: arrayRemove(tags, val("sql")) as never })
+      .select({ cleaned: arrayRemove(tags, val("sql")) })
       .orderBy("id")
       .many()
     expect(rows[0].cleaned).toEqual(["pg"])
@@ -182,10 +214,14 @@ describe("arrayRemove roundtrip via PGlite", () => {
 
 describe("arrayReplace roundtrip via PGlite", () => {
   it("ARRAY_REPLACE swaps every occurrence", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("af_posts")
-      .select({ x: arrayReplace(tags, val("sql"), val("postgres")) as never })
+      .select({ x: arrayReplace(tags, val("sql"), val("postgres")) })
       .orderBy("id")
       .many()
     expect(rows[0].x).toEqual(["postgres", "pg"])
@@ -196,10 +232,14 @@ describe("arrayReplace roundtrip via PGlite", () => {
 
 describe("arrayToString roundtrip via PGlite", () => {
   it("ARRAY_TO_STRING joins with the separator", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("af_posts")
-      .select({ csv: arrayToString(tags, val(",")) as never })
+      .select({ csv: arrayToString(tags, val(",")) })
       .orderBy("id")
       .many()
     expect(rows[0].csv).toBe("sql,pg")
@@ -210,22 +250,30 @@ describe("arrayToString roundtrip via PGlite", () => {
 
 describe("unnest roundtrip via PGlite", () => {
   it("UNNEST expands an array into a set (one row per element)", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("af_posts")
-      .select({ tag: unnest(tags) as never })
-      .where(({ id }) => id.eq(1))
+      .select({ tag: unnest(tags) })
+      .where(({ af_posts }) => af_posts.id.eq(1))
       .many()
     // ['sql','pg'] → two rows.
     expect(rows.map((r) => r.tag)).toEqual(["sql", "pg"])
   })
 
   it("UNNEST on an empty array yields zero rows for that input", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("af_posts")
-      .select({ n: unnest(nums) as never })
-      .where(({ id }) => id.eq(3))
+      .select({ n: unnest(nums) })
+      .where(({ af_posts }) => af_posts.id.eq(3))
       .many()
     expect(rows).toHaveLength(0)
   })

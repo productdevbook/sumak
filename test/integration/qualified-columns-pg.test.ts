@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
 // The unit test pins the string; this asks Postgres whether it accepts it.
@@ -11,14 +12,16 @@ import { sharedPglite } from "./shared-pglite.ts"
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    users: { id: serial().primaryKey(), name: text().notNull() },
-    posts: {
-      id: serial().primaryKey(),
-      authorId: integer().notNull(),
-      title: text().notNull(),
+  schema: defineSchema({
+    tables: {
+      users: { id: serial().primaryKey(), name: text().notNull() },
+      posts: {
+        id: serial().primaryKey(),
+        authorId: integer().notNull(),
+        title: text().notNull(),
+      },
     },
-  },
+  }),
 })
 
 describe("postgres accepts the SQL we emit for qualified columns", () => {
@@ -38,7 +41,7 @@ describe("postgres accepts the SQL we emit for qualified columns", () => {
     const q = db
       .selectFrom("posts")
       .innerJoin("users", ({ posts, users }) => posts.authorId.eq(users.id))
-      .select("posts.id", "posts.title", "users.name")
+      .select(({ posts, users }) => ({ id: posts.id, title: posts.title, name: users.name }))
       .toSQL()
 
     const result = await pg.query(q.sql, q.params as unknown[])

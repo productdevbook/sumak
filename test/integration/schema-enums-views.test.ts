@@ -6,7 +6,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
 import { ColumnBuilder, integer, serial } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -21,7 +21,10 @@ const members = {
   role: new ColumnBuilder<string>("sev_role").notNull(),
   score: integer(),
 }
-const probe = sumak({ dialect: pgDialect(), tables: { sev_members: members } })
+const probe = sumak({
+  dialect: pgDialect(),
+  schema: defineSchema({ tables: { sev_members: members } }),
+})
 
 const schemaA = defineSchema({
   tables: { sev_members: members },
