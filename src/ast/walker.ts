@@ -169,9 +169,30 @@ export class ASTWalker {
       const rows = mapPreserve(from.rows, (row) => mapPreserve(row, (e) => this.visitExpression(e)))
       return rows === from.rows ? from : { ...from, rows }
     }
-    // table_ref and graph_table have no child expressions / selects in
-    // the common path — subclasses override if they need to descend.
-    return from
+    if (from.type === "graph_table") {
+      const where = from.where ? this.visitExpression(from.where) : from.where
+      return where === from.where ? from : { ...from, where }
+    }
+    return this.visitTemporal(from)
+  }
+
+  /**
+   * A table reference can carry `FOR SYSTEM_TIME …` expressions, and those can
+   * hold subqueries like any other expression.
+   */
+  protected visitTemporal(table: TableRefNode): TableRefNode {
+    const temporal = table.temporal
+    if (!temporal || temporal.kind === "all") return table
+    if (temporal.kind === "as_of") {
+      const timestamp = this.visitExpression(temporal.timestamp)
+      return timestamp === temporal.timestamp
+        ? table
+        : { ...table, temporal: { ...temporal, timestamp } }
+    }
+    const start = this.visitExpression(temporal.start)
+    const end = this.visitExpression(temporal.end)
+    if (start === temporal.start && end === temporal.end) return table
+    return { ...table, temporal: { ...temporal, start, end } }
   }
 
   protected visitSelectSetOp(
@@ -332,7 +353,12 @@ export class ASTWalker {
   }
 
   visitJoin(join: JoinNode): JoinNode {
-    const table = join.table.type === "subquery" ? this.visitSubquery(join.table) : join.table
+    const table =
+      join.table.type === "subquery"
+        ? this.visitSubquery(join.table)
+        : join.table.type === "table_ref"
+          ? this.visitTemporal(join.table)
+          : join.table
     const on = join.on ? this.visitExpression(join.on) : join.on
     if (table === join.table && on === join.on) return join
     return { ...join, table, on }
@@ -376,8 +402,21 @@ export class ASTWalker {
       case "function_call": {
         const args = mapPreserve(expr.args, (a) => this.visitExpression(a))
         const filter = expr.filter ? this.visitExpression(expr.filter) : expr.filter
-        if (args === expr.args && filter === expr.filter) return expr
-        return { ...expr, args, filter }
+        const orderBy = expr.orderBy
+          ? mapPreserve(expr.orderBy, (o) => this.visitOrderBy(o))
+          : expr.orderBy
+        const withinGroup = expr.withinGroup
+          ? mapPreserve(expr.withinGroup, (o) => this.visitOrderBy(o))
+          : expr.withinGroup
+        if (
+          args === expr.args &&
+          filter === expr.filter &&
+          orderBy === expr.orderBy &&
+          withinGroup === expr.withinGroup
+        ) {
+          return expr
+        }
+        return { ...expr, args, filter, orderBy, withinGroup }
       }
       case "subquery":
         return this.visitSubquery(expr)

@@ -1,8 +1,25 @@
-import { and } from "../ast/expression.ts"
-import type { ASTNode, DeleteNode, ExpressionNode, SelectNode, UpdateNode } from "../ast/nodes.ts"
+import { col } from "../ast/expression.ts"
+import type {
+  ASTNode,
+  DeleteNode,
+  ExpressionNode,
+  InsertNode,
+  MergeNode,
+  SelectNode,
+  UpdateNode,
+} from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
 import { buildWhereNode, ForbiddenByCaslError } from "../casl/where.ts"
 import type { AbilityLike } from "../casl/where.ts"
+import {
+  andInto,
+  deriveTable,
+  qualifyColumns,
+  scopeDmlSources,
+  scopeSelectSources,
+  sourceName,
+} from "./row-scope.ts"
+import type { RowScope, ScopeAction } from "./row-scope.ts"
 import type { SumakPlugin } from "./types.ts"
 
 /**
@@ -16,8 +33,8 @@ import type { SumakPlugin } from "./types.ts"
  *
  * ## What it does
  *
- * At AST-transform time, for every SELECT / UPDATE / DELETE whose
- * target table appears in {@link subjects}:
+ * At AST-transform time, for every table in {@link subjects} in every position
+ * it can occur (FROM, JOINs, UPDATE ... FROM, DELETE ... USING, MERGE source):
  *
  *   1. Look up the subject string (`posts` → `"Post"`).
  *   2. Walk `ability.rulesFor(mappedAction, subject)` and compose a
@@ -27,7 +44,15 @@ import type { SumakPlugin } from "./types.ts"
  *      {@link ForbiddenByCaslError} unless `onForbidden: "empty"` is
  *      set — then inject `WHERE FALSE` instead.
  *   4. Otherwise, convert the ucast tree to a sumak
- *      {@link ExpressionNode} and AND it into the existing WHERE.
+ *      {@link ExpressionNode}, qualify its columns when more than one table is
+ *      in scope, and AND it into the existing WHERE (or a join's ON). Where
+ *      that is not exactly "filter the table first" (RIGHT/FULL/CROSS joins) the
+ *      table is replaced by a derived `(SELECT * FROM t WHERE …) AS t`.
+ *
+ * The statement's own table uses its action (`select` → read, `update`,
+ * `delete`); every other table that is only read (joins, FROM / USING, a MERGE
+ * source) uses the read action. DO UPDATE / ON DUPLICATE KEY UPDATE and MERGE
+ * matched/not-matched-by-source branches use the update or delete action.
  *
  * No CASL import required at the sumak side — we depend on the
  * structural `ability.rulesFor(...)` contract, which is stable across
@@ -37,7 +62,7 @@ import type { SumakPlugin } from "./types.ts"
  *
  * ## What it deliberately does NOT do
  *
- *   - **INSERT.** Validating an INSERT's `values` against CASL's
+ *   - **INSERT values.** Validating an INSERT's `values` against CASL's
  *     conditions is a footgun: conditions can reference columns the
  *     caller didn't set (server-generated defaults, trigger-set
  *     values), leading to false positives (block a valid insert) or
@@ -175,82 +200,122 @@ export function caslAuthz<DB = Record<string, unknown>>(config: CaslAuthzConfig<
       ? (abilityFactory as () => AbilityLike)
       : () => abilityFactory
 
-  // Resolve the CASL-derived WHERE for a table + action. Returns
-  // `undefined` when the table isn't in `subjects` (pass-through) or
-  // when the rule tree collapses to TRUE (unconditional can — also
-  // pass-through, no need to AND `TRUE`). For forbidden we either
-  // throw (default) or inject `literal(false)` depending on
-  // `onForbidden`.
-  function whereFor(table: string, action: string): ExpressionNode | undefined {
+  const actionNames: Record<ScopeAction, string> = {
+    read: selectAction,
+    update: updateAction,
+    delete: deleteAction,
+  }
+
+  // The CASL-derived predicate for a table + action. `undefined` when the
+  // table isn't in `subjects` (pass-through) or when the rule tree collapses
+  // to TRUE (unconditional can). Forbidden throws, or becomes `FALSE` under
+  // `onForbidden: "empty"`.
+  function whereFor(table: string, action: ScopeAction): ExpressionNode | undefined {
     const subject = subjects[table]
     if (subject === undefined) return undefined
-    const node = buildWhereNode(resolveAbility(), action, subject)
+    const node = buildWhereNode(resolveAbility(), actionNames[action], subject)
     if (node === null) {
-      if (onForbidden === "empty") {
-        // WHERE FALSE — the executor runs a real query that returns
-        // zero rows. Matches Postgres RLS; authorized callers
-        // opt into this explicitly via the config flag.
-        return { type: "literal", value: false }
-      }
-      throw new ForbiddenByCaslError(action, subject)
+      if (onForbidden === "empty") return { type: "literal", value: false }
+      throw new ForbiddenByCaslError(actionNames[action], subject)
     }
-    // Tautological TRUE (unconditional `can`) → pass-through. The
-    // optimizer would strip `AND TRUE` anyway but keeping it out of
-    // the AST keeps debug output clean.
     if (node.type === "literal" && node.value === true) return undefined
     return node
   }
 
-  function andInto(existing: ExpressionNode | undefined, extra: ExpressionNode): ExpressionNode {
-    return existing ? and(existing, extra) : extra
+  const scope: RowScope = {
+    plugin: "caslAuthz",
+    flag: QueryFlags.CaslAuthzApplied,
+    predicate(table, qualifier, action) {
+      const predicate = whereFor(table.name, action)
+      return predicate && qualifyColumns(predicate, qualifier)
+    },
+  }
+
+  function scoped<N extends { flags?: number }>(node: N): N {
+    return { ...node, flags: (node.flags ?? 0) | QueryFlags.CaslAuthzApplied }
   }
 
   function transformSelect(node: SelectNode): SelectNode {
-    const flags = node.flags ?? 0
-    if (flags & QueryFlags.CaslAuthzApplied) return node
-    // Only direct table FROMs are authz-targeted. Subqueries route
-    // through the PluginManager's recursive walk, so their inner
-    // SELECT gets its own chain pass.
-    if (!node.from || node.from.type !== "table_ref") {
-      return { ...node, flags: flags | QueryFlags.CaslAuthzApplied }
-    }
-    const caslWhere = whereFor(node.from.name, selectAction)
-    if (!caslWhere) {
-      return { ...node, flags: flags | QueryFlags.CaslAuthzApplied }
-    }
-    return {
-      ...node,
-      where: andInto(node.where, caslWhere),
-      flags: flags | QueryFlags.CaslAuthzApplied,
-    }
+    if ((node.flags ?? 0) & QueryFlags.CaslAuthzApplied) return node
+    return scoped({ ...node, ...scopeSelectSources(node, scope) })
   }
 
   function transformUpdate(node: UpdateNode): UpdateNode {
-    const flags = node.flags ?? 0
-    if (flags & QueryFlags.CaslAuthzApplied) return node
-    const caslWhere = whereFor(node.table.name, updateAction)
-    if (!caslWhere) {
-      return { ...node, flags: flags | QueryFlags.CaslAuthzApplied }
-    }
-    return {
+    if ((node.flags ?? 0) & QueryFlags.CaslAuthzApplied) return node
+    return scoped({
       ...node,
-      where: andInto(node.where, caslWhere),
-      flags: flags | QueryFlags.CaslAuthzApplied,
-    }
+      ...scopeDmlSources({
+        scope,
+        target: node.table,
+        extra: node.from,
+        joins: node.joins,
+        where: node.where,
+        targetAction: "update",
+      }),
+    })
   }
 
   function transformDelete(node: DeleteNode): DeleteNode {
-    const flags = node.flags ?? 0
-    if (flags & QueryFlags.CaslAuthzApplied) return node
-    const caslWhere = whereFor(node.table.name, deleteAction)
-    if (!caslWhere) {
-      return { ...node, flags: flags | QueryFlags.CaslAuthzApplied }
-    }
-    return {
+    if ((node.flags ?? 0) & QueryFlags.CaslAuthzApplied) return node
+    return scoped({
       ...node,
-      where: andInto(node.where, caslWhere),
-      flags: flags | QueryFlags.CaslAuthzApplied,
+      ...scopeDmlSources({
+        scope,
+        target: node.table,
+        extra: node.using,
+        joins: node.joins,
+        where: node.where,
+        targetAction: "delete",
+      }),
+    })
+  }
+
+  // Plain INSERT is untouched; only the branches that rewrite an existing row
+  // (DO UPDATE, ON DUPLICATE KEY UPDATE) are authorised as an UPDATE.
+  function transformInsert(node: InsertNode): InsertNode {
+    if ((node.flags ?? 0) & QueryFlags.CaslAuthzApplied) return node
+    const qualifier = sourceName(node.table)
+    let onConflict = node.onConflict
+    if (onConflict && onConflict.action !== "nothing") {
+      const predicate = scope.predicate(node.table, qualifier, "update")
+      if (predicate) {
+        onConflict = { ...onConflict, where: andInto(onConflict.where, predicate) }
+      }
     }
+    let onDuplicateKeyUpdate = node.onDuplicateKeyUpdate
+    if (onDuplicateKeyUpdate && onDuplicateKeyUpdate.length > 0) {
+      const predicate = scope.predicate(node.table, node.source ? qualifier : undefined, "update")
+      if (predicate) {
+        onDuplicateKeyUpdate = onDuplicateKeyUpdate.map((u) => ({
+          column: u.column,
+          value: {
+            type: "case",
+            whens: [{ condition: predicate, result: u.value }],
+            else_: col(u.column, node.source ? qualifier : undefined),
+          },
+        }))
+      }
+    }
+    return scoped({ ...node, onConflict, onDuplicateKeyUpdate })
+  }
+
+  function transformMerge(node: MergeNode): MergeNode {
+    if ((node.flags ?? 0) & QueryFlags.CaslAuthzApplied) return node
+    const source =
+      node.source.type === "table_ref"
+        ? (deriveTable(scope, node.source, "read") ?? node.source)
+        : node.source
+    const qualifier = sourceName(node.target)
+    const whens = node.whens.map((w) => {
+      if (w.type === "not_matched") return w
+      const predicate = scope.predicate(
+        node.target,
+        qualifier,
+        w.action === "delete" ? "delete" : "update",
+      )
+      return predicate ? { ...w, condition: andInto(w.condition, predicate) } : w
+    })
+    return scoped({ ...node, source, whens })
   }
 
   return {
@@ -263,8 +328,10 @@ export function caslAuthz<DB = Record<string, unknown>>(config: CaslAuthzConfig<
           return transformUpdate(node)
         case "delete":
           return transformDelete(node)
-        // INSERT and MERGE are intentionally untouched. See the
-        // CaslAuthzConfig docstring for the rationale.
+        case "insert":
+          return transformInsert(node)
+        case "merge":
+          return transformMerge(node)
         default:
           return node
       }

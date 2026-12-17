@@ -887,8 +887,21 @@ export class Sumak<DB> {
     return result
   }
 
+  /**
+   * The printer to hand to `builder.compile(...)`. When the instance has
+   * plugins or compile-time hooks, `print()` runs the full {@link compile}
+   * pipeline, so `query.compile(db.printer())` is filtered exactly like
+   * `query.toSQL()`. Without them it is the dialect's bare printer.
+   */
   printer(): Printer {
-    return this._dialect.createPrinter()
+    const bare = this._dialect.createPrinter()
+    return {
+      print: (node) =>
+        this._pluginsList.length > 0 || this._hooks.hasCompileHooks()
+          ? this.compile(node)
+          : bare.print(node),
+      coerceParam: (value) => bare.coerceParam(value),
+    }
   }
 
   /** Schema builder for DDL operations (CREATE TABLE, ALTER TABLE, etc.) */

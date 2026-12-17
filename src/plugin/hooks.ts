@@ -123,6 +123,17 @@ export class Hookable {
   }
 
   /**
+   * True when a handler is registered for any hook that runs while a query is
+   * compiled (everything except `result:transform`).
+   */
+  hasCompileHooks(): boolean {
+    for (const [name, handlers] of this._hooks) {
+      if (name !== "result:transform" && handlers.length > 0) return true
+    }
+    return false
+  }
+
+  /**
    * Remove all handlers for a hook.
    */
   removeHook(name: HookName): void {

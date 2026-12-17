@@ -61,6 +61,25 @@ export class CrossTenantJoinError extends SecurityError {
 }
 
 /**
+ * Thrown by the row-scoping plugins ({@link multiTenant}, {@link caslAuthz}) when a
+ * query would leave a configured table unfiltered, or would write a tenant
+ * value other than the current one. Compilation refuses instead of emitting
+ * SQL that silently reads or changes rows outside the caller's scope.
+ */
+export class RowScopeError extends SecurityError {
+  readonly plugin: string
+  readonly table: string
+  readonly reason: string
+  constructor(args: { plugin: string; table: string; reason: string }) {
+    super(`${args.plugin}: cannot scope "${args.table}" — ${args.reason}`)
+    this.name = "RowScopeError"
+    this.plugin = args.plugin
+    this.table = args.table
+    this.reason = args.reason
+  }
+}
+
+/**
  * Thrown by the {@link validators} plugin when a value supplied to an
  * INSERT or UPDATE fails one of its per-column validator predicates.
  *

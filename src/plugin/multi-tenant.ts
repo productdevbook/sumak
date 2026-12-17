@@ -4,21 +4,42 @@ import type {
   DeleteNode,
   ExpressionNode,
   InsertNode,
-  JoinNode,
   MergeNode,
   MergeWhenNotMatched,
+  OnConflictNode,
   SelectNode,
   UpdateNode,
 } from "../ast/nodes.ts"
-import { QueryFlags } from "../ast/nodes.ts"
-import { CrossTenantJoinError } from "../errors.ts"
+import { createSelectNode, QueryFlags } from "../ast/nodes.ts"
+import { CrossTenantJoinError, RowScopeError } from "../errors.ts"
+import { deriveTable, scopeDmlSources, scopeSelectSources, sourceName } from "./row-scope.ts"
+import type { RowScope } from "./row-scope.ts"
 import type { SumakPlugin } from "./types.ts"
+
+function sameTenant(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  return a instanceof Date && b instanceof Date && a.getTime() === b.getTime()
+}
 
 /**
  * Plugin that auto-injects tenant_id filtering on all queries for configured tables.
  *
- * - SELECT/UPDATE/DELETE: adds `WHERE tenant_id = ?` (ANDed with existing WHERE)
- * - INSERT: adds tenant_id column and value to each row
+ * A configured table is filtered in every position it can occur in, or
+ * compilation throws:
+ *
+ * - SELECT: FROM and every JOIN, independently. A predicate in ON or WHERE that
+ *   is not exactly "filter the table first" (RIGHT/FULL joins, CROSS joins,
+ *   a FROM that a later RIGHT/FULL join preserves) uses a derived table
+ *   `(SELECT * FROM t WHERE t.tenant_id = ?) AS t` instead.
+ * - UPDATE ... FROM / joins and DELETE ... USING / joins: the target and every
+ *   other listed table.
+ * - INSERT: adds the tenant column (also to INSERT ... SELECT and DEFAULT
+ *   VALUES). A value written to the tenant column anywhere (INSERT, UPDATE SET,
+ *   DO UPDATE SET, MERGE) must be the current tenant id, or a
+ *   {@link RowScopeError} is thrown. Upserts only update the tenant's own rows;
+ *   `INSERT OR REPLACE` is refused.
+ * - MERGE: a listed source is filtered before matching; the target predicate
+ *   stays in ON and also guards WHEN NOT MATCHED BY SOURCE.
  *
  * `tenantId` accepts a value OR a function that returns the value per-query.
  * Use a function for per-request tenant resolution (JWT, session, etc.):
@@ -42,18 +63,15 @@ export class MultiTenantPlugin implements SumakPlugin {
     column?: string
     tenantId: unknown | (() => unknown)
     /**
-     * Strict mode (default: false). When true, every JOIN on a
-     * tenant-aware table is validated:
-     *   - The joined table must either be in the `tables` allow-list
-     *     (in which case its ON clause gets a `tenant_id = ?` guard
-     *     too) or the query must opt out via `.crossTenant({ reason })`.
-     *   - A JOIN to a table outside the allow-list without the opt-out
-     *     flag throws {@link CrossTenantJoinError} at compile time.
+     * Strict mode (default: false). When true, a SELECT that combines a
+     * tenant-aware table with a table outside the `tables` allow-list
+     * (FROM or JOIN, either side) throws {@link CrossTenantJoinError} at
+     * compile time unless the query opts out via `.crossTenant({ reason })`.
+     * The opt-out skips only the throw; listed tables stay filtered.
      *
-     * Non-strict mode (the legacy behaviour) keeps the main `from`
-     * table filtered but leaves JOINed tables alone — adequate only
-     * when every joined table is tenant-partitioned some other way
-     * (RLS, column-level predicates, etc.).
+     * Listed tables are filtered either way; an unlisted table in the same
+     * SELECT is left alone in non-strict mode — adequate only when it is
+     * tenant-partitioned some other way (RLS, global reference data).
      */
     strict?: boolean
   }) {
@@ -87,178 +105,310 @@ export class MultiTenantPlugin implements SumakPlugin {
     return this.tables.has(tableName)
   }
 
+  private readonly scope: RowScope = {
+    plugin: "multiTenant",
+    flag: QueryFlags.MultiTenantApplied,
+    predicate: (table, qualifier) =>
+      this.isTargetTable(table.name) ? this.tenantCondition(qualifier) : undefined,
+  }
+
   /**
-   * Build the `<qualifier?>.tenant_id = ?` predicate. When the query
-   * has JOINs the qualifier is required — without it, an unqualified
-   * `tenant_id` reference is ambiguous across the FROM table and the
-   * joined tables. When there are no JOINs we omit the qualifier so
-   * the generated SQL stays readable in the common single-table
-   * case.
+   * Build the `<qualifier?>.tenant_id = ?` predicate. The qualifier is given
+   * whenever more than one table is in scope — an unqualified `tenant_id`
+   * would be ambiguous across them — and omitted for a single table so the
+   * common case stays readable.
    */
-  private tenantCondition(qualifier?: string): ExpressionNode {
+  private tenantCondition(
+    qualifier?: string,
+    tenantId: unknown = this.getTenantId(),
+  ): ExpressionNode {
     const ref: ExpressionNode = qualifier
       ? { type: "column_ref", table: qualifier, column: this.column }
       : col(this.column)
-    return eq(ref, param(0, this.getTenantId()))
+    return eq(ref, param(0, tenantId))
   }
 
-  private addCondition(existing: ExpressionNode | undefined, qualifier?: string): ExpressionNode {
-    const condition = this.tenantCondition(qualifier)
-    return existing ? and(existing, condition) : condition
+  private isCurrentTenant(expr: ExpressionNode, tenantId: unknown): boolean {
+    return (expr.type === "param" || expr.type === "literal") && sameTenant(expr.value, tenantId)
+  }
+
+  private refuse(table: string, reason: string): never {
+    throw new RowScopeError({ plugin: "multiTenant", table, reason })
+  }
+
+  private assertWritesCurrentTenant(
+    table: string,
+    set: { column: string; value: ExpressionNode }[],
+    tenantId: unknown,
+  ): void {
+    for (const s of set) {
+      if (s.column === this.column && !this.isCurrentTenant(s.value, tenantId)) {
+        this.refuse(
+          table,
+          `it writes ${this.column} with something other than the current tenant id`,
+        )
+      }
+    }
   }
 
   private transformSelect(node: SelectNode): SelectNode {
-    // Idempotent: PluginManager walks child SELECTs (CTEs, subqueries)
-    // and re-dispatches through every plugin. Without this flag a
-    // SelectNode that was already filtered would get `AND tenant_id=?`
-    // appended a second time on every recursion level.
     const flags = node.flags ?? 0
     if (flags & QueryFlags.MultiTenantApplied) return node
-    if (!node.from || node.from.type !== "table_ref" || !this.isTargetTable(node.from.name)) {
+    if (this.strict && !(flags & QueryFlags.CrossTenantOptOut)) this.assertNoCrossTenantJoin(node)
+
+    const scoped = scopeSelectSources(node, this.scope)
+    if (scoped.from === node.from && scoped.joins === node.joins && scoped.where === node.where) {
       return node
     }
+    return { ...node, ...scoped, flags: flags | QueryFlags.MultiTenantApplied }
+  }
 
-    const optOut = (flags & QueryFlags.CrossTenantOptOut) !== 0
-
-    // Strict-mode JOIN validation. Every JOIN on a TableRefNode must
-    // either hit a tenant-aware table (filter is injected below) or
-    // the query must carry the CrossTenantOptOut flag. JOINs to
-    // subqueries are left alone — the inner SELECT gets its own
-    // tenant filter via transformSelect recursion.
-    const fromTable = node.from.name
-    const newJoins: JoinNode[] = []
-    for (const j of node.joins) {
-      if (j.table.type !== "table_ref") {
-        newJoins.push(j)
-        continue
-      }
-      const joined = j.table.name
-      if (this.isTargetTable(joined)) {
-        // Add `joined.tenant_id = ?` to the join's ON.
-        const qualified: ExpressionNode = {
-          type: "column_ref",
-          table: j.table.alias ?? joined,
-          column: this.column,
-        }
-        const guard = eq(qualified, param(0, this.getTenantId()))
-        newJoins.push({ ...j, on: j.on ? and(j.on, guard) : guard })
-      } else if (this.strict && !optOut) {
-        throw new CrossTenantJoinError({ table: fromTable, joinedTable: joined })
-      } else {
-        newJoins.push(j)
-      }
-    }
-
-    // When the query has JOINs, disambiguate the main WHERE filter by
-    // qualifying with the FROM table (or its alias). Multi-table
-    // queries would otherwise hit PG's "column reference is ambiguous"
-    // if the joined table also has a `tenant_id` column — which is
-    // common when both sides are tenant-aware.
-    const mainQualifier = node.joins.length > 0 ? (node.from.alias ?? fromTable) : undefined
-
-    return {
-      ...node,
-      where: this.addCondition(node.where, mainQualifier),
-      joins: newJoins,
-      flags: flags | QueryFlags.MultiTenantApplied,
+  private assertNoCrossTenantJoin(node: SelectNode): void {
+    const names: string[] = []
+    if (node.from?.type === "table_ref") names.push(node.from.name)
+    for (const j of node.joins) if (j.table.type === "table_ref") names.push(j.table.name)
+    const listed = names.find((n) => this.isTargetTable(n))
+    const unlisted = names.find((n) => !this.isTargetTable(n))
+    if (listed !== undefined && unlisted !== undefined) {
+      throw new CrossTenantJoinError({ table: listed, joinedTable: unlisted })
     }
   }
 
   private transformUpdate(node: UpdateNode): UpdateNode {
     const flags = node.flags ?? 0
     if (flags & QueryFlags.MultiTenantApplied) return node
-    if (!this.isTargetTable(node.table.name)) return node
-    return {
-      ...node,
-      where: this.addCondition(node.where),
-      flags: flags | QueryFlags.MultiTenantApplied,
+    if (this.isTargetTable(node.table.name)) {
+      this.assertWritesCurrentTenant(node.table.name, node.set, this.getTenantId())
     }
+    const scoped = scopeDmlSources({
+      scope: this.scope,
+      target: node.table,
+      extra: node.from,
+      joins: node.joins,
+      where: node.where,
+      targetAction: "update",
+    })
+    if (scoped.joins === node.joins && scoped.where === node.where) return node
+    return { ...node, ...scoped, flags: flags | QueryFlags.MultiTenantApplied }
   }
 
   private transformDelete(node: DeleteNode): DeleteNode {
     const flags = node.flags ?? 0
     if (flags & QueryFlags.MultiTenantApplied) return node
-    if (!this.isTargetTable(node.table.name)) return node
-    return {
-      ...node,
-      where: this.addCondition(node.where),
-      flags: flags | QueryFlags.MultiTenantApplied,
-    }
+    const scoped = scopeDmlSources({
+      scope: this.scope,
+      target: node.table,
+      extra: node.using,
+      joins: node.joins,
+      where: node.where,
+      targetAction: "delete",
+    })
+    if (scoped.joins === node.joins && scoped.where === node.where) return node
+    return { ...node, ...scoped, flags: flags | QueryFlags.MultiTenantApplied }
   }
 
   private transformInsert(node: InsertNode): InsertNode {
     const flags = node.flags ?? 0
     if (flags & QueryFlags.MultiTenantApplied) return node
-    if (!this.isTargetTable(node.table.name)) return node
+    const table = node.table.name
+    if (!this.isTargetTable(table)) return node
+    if (node.insertMode === "INSERT OR REPLACE") {
+      this.refuse(table, "INSERT OR REPLACE deletes the conflicting row whichever tenant owns it")
+    }
+
     const tenantId = this.getTenantId()
-    const columns = [...node.columns, this.column]
-    const values = node.values.map((row) => [...row, param(0, tenantId)])
-    return { ...node, columns, values, flags: flags | QueryFlags.MultiTenantApplied }
+    const tenantParam = (): ExpressionNode => param(0, tenantId)
+    let columns = node.columns
+    let values = node.values
+    let source = node.source
+    let defaultValues = node.defaultValues
+    const at = columns.indexOf(this.column)
+
+    if (defaultValues) {
+      columns = [this.column]
+      values = [[tenantParam()]]
+      defaultValues = false
+    } else if (source) {
+      source = this.projectTenant(table, source, columns, at, tenantId)
+      if (at === -1) columns = [...columns, this.column]
+    } else {
+      if (columns.length === 0 && values.length > 0) {
+        this.refuse(table, "INSERT without a column list cannot be given a tenant column")
+      }
+      if (at === -1) {
+        columns = [...columns, this.column]
+        values = values.map((row) => [...row, tenantParam()])
+      } else {
+        for (const row of values) {
+          if (!this.isCurrentTenant(row[at]!, tenantId)) {
+            this.refuse(
+              table,
+              `it writes ${this.column} with something other than the current tenant id`,
+            )
+          }
+        }
+      }
+    }
+
+    const qualifier = sourceName(node.table)
+    const onConflict = node.onConflict
+      ? this.scopeConflict(table, node.onConflict, qualifier, tenantId)
+      : node.onConflict
+    const onDuplicateKeyUpdate = node.onDuplicateKeyUpdate
+      ? this.scopeDuplicateKey(
+          table,
+          node.onDuplicateKeyUpdate,
+          source ? qualifier : undefined,
+          tenantId,
+        )
+      : node.onDuplicateKeyUpdate
+
+    return {
+      ...node,
+      columns,
+      values,
+      source,
+      defaultValues,
+      onConflict,
+      onDuplicateKeyUpdate,
+      flags: flags | QueryFlags.MultiTenantApplied,
+    }
+  }
+
+  /**
+   * INSERT ... SELECT: the tenant value rides in the projection. A projection
+   * that cannot be matched to the column list (`*`, a different arity, in any
+   * branch) cannot take it. A set operation is wrapped as
+   * `SELECT src.*, ? FROM (...) AS src`: PG resolves an untyped parameter in
+   * each branch of a UNION to text, which the target column then rejects.
+   */
+  private projectTenant(
+    table: string,
+    select: SelectNode,
+    columns: string[],
+    at: number,
+    tenantId: unknown,
+  ): SelectNode {
+    if (columns.length === 0) {
+      this.refuse(table, "INSERT ... SELECT without a column list cannot be given a tenant column")
+    }
+    this.checkBranches(table, select, columns, at, tenantId)
+    if (at !== -1) return select
+    if (!select.setOp) return { ...select, columns: [...select.columns, param(0, tenantId)] }
+    return {
+      ...createSelectNode(),
+      columns: [{ type: "star", table: "src" }, param(0, tenantId)],
+      from: { type: "subquery", query: { ...select, ctes: [] }, alias: "src" },
+      ctes: select.ctes,
+    }
+  }
+
+  private checkBranches(
+    table: string,
+    select: SelectNode,
+    columns: string[],
+    at: number,
+    tenantId: unknown,
+  ): void {
+    if (select.columns.length === 0 || select.columns.some((c) => c.type === "star")) {
+      this.refuse(table, "INSERT ... SELECT * cannot be given a tenant column; list the columns")
+    }
+    if (select.columns.length !== columns.length) {
+      this.refuse(
+        table,
+        `the SELECT projects ${select.columns.length} columns for ${columns.length} insert columns`,
+      )
+    }
+    if (at !== -1 && !this.isCurrentTenant(select.columns[at]!, tenantId)) {
+      this.refuse(table, `it writes ${this.column} with something other than the current tenant id`)
+    }
+    if (select.setOp) this.checkBranches(table, select.setOp.query, columns, at, tenantId)
+  }
+
+  private scopeConflict(
+    table: string,
+    onConflict: OnConflictNode,
+    qualifier: string,
+    tenantId: unknown,
+  ): OnConflictNode {
+    if (onConflict.action === "nothing") return onConflict
+    this.assertWritesCurrentTenant(table, onConflict.action.set, tenantId)
+    const guard = this.tenantCondition(qualifier, tenantId)
+    return { ...onConflict, where: onConflict.where ? and(onConflict.where, guard) : guard }
+  }
+
+  private scopeDuplicateKey(
+    table: string,
+    updates: { column: string; value: ExpressionNode }[],
+    qualifier: string | undefined,
+    tenantId: unknown,
+  ): { column: string; value: ExpressionNode }[] {
+    this.assertWritesCurrentTenant(table, updates, tenantId)
+    return updates.map((u) =>
+      u.column === this.column
+        ? u
+        : {
+            column: u.column,
+            value: {
+              type: "case",
+              whens: [{ condition: this.tenantCondition(qualifier, tenantId), result: u.value }],
+              else_: col(u.column, qualifier),
+            },
+          },
+    )
   }
 
   /**
    * MERGE tenant isolation — **SECURITY CRITICAL**.
    *
-   * Without this transform, a `MERGE INTO users USING staging ON
-   * target.id = source.id` with a multi-tenant schema can match rows
-   * across tenants: a source row from tenant A could update a target
-   * row belonging to tenant B, or a WHEN NOT MATCHED INSERT can write
-   * a row with no tenant_id set (or the source's tenant_id).
-   *
-   * We:
-   *  1. Qualify the ON predicate with `target.tenant_id = ?` so only
-   *     rows in the current tenant can match.
-   *  2. Inject `tenant_id` into every WHEN NOT MATCHED INSERT column
-   *     list and values tuple, so new rows always carry the current
-   *     tenant's id regardless of what the source table looks like.
+   *  1. A listed source is replaced by `(SELECT * FROM src WHERE tenant_id = ?)`
+   *     so it is filtered before matching — a predicate in ON would still let
+   *     another tenant's source row reach WHEN NOT MATCHED. This holds whether
+   *     or not the target is listed.
+   *  2. A listed target gets `target.tenant_id = ?` in ON, so only its own
+   *     tenant's rows can match.
+   *  3. Rows that no source row matches (`WHEN NOT MATCHED BY SOURCE`) would
+   *     include every other tenant's rows once ON excludes them, so those
+   *     branches carry the same predicate.
+   *  4. Every write of the tenant column must be the current tenant id, and a
+   *     WHEN NOT MATCHED INSERT gets the column when it does not name it.
    */
   private transformMerge(node: MergeNode): MergeNode {
     const flags = node.flags ?? 0
-    // Idempotent — a second pass (double-registered plugin, cached AST)
-    // would otherwise duplicate `tenant_id = ?` on ON and raise a
-    // "duplicate column" error from the INSERT branch.
-    //
-    // Note: the flag implies "this plugin already walked this *node*".
-    // The `source` / target / alias on a MergeNode is immutable once it
-    // leaves the builder, so skipping is safe — there is no valid path
-    // where re-entry would see a different `source` than the first run.
     if (flags & QueryFlags.MultiTenantApplied) return node
-    if (!this.isTargetTable(node.target.name)) return node
+    const targetListed = this.isTargetTable(node.target.name)
+    const source =
+      node.source.type === "table_ref" && this.isTargetTable(node.source.name)
+        ? (deriveTable(this.scope, node.source, "read") ?? node.source)
+        : node.source
+    if (!targetListed && source === node.source) return node
+    if (!targetListed) {
+      return { ...node, source, flags: flags | QueryFlags.MultiTenantApplied }
+    }
+
     const tenantId = this.getTenantId()
-    let onExpr = node.on
-
-    // Target isolation: `target.tenant_id = ?`.
-    const targetQualified: ExpressionNode = {
-      type: "column_ref",
-      table: node.target.alias ?? node.target.name,
-      column: this.column,
-    }
-    onExpr = and(onExpr, eq(targetQualified, param(0, tenantId)))
-
-    // Source isolation: if the source is also a tenant-aware table, match
-    // only same-tenant rows so a WHEN MATCHED UPDATE cannot copy payload
-    // from a cross-tenant source into our tenant's row.
-    if (node.source.type === "table_ref" && this.isTargetTable(node.source.name)) {
-      const sourceQualified: ExpressionNode = {
-        type: "column_ref",
-        table: node.sourceAlias,
-        column: this.column,
-      }
-      onExpr = and(onExpr, eq(sourceQualified, param(0, tenantId)))
-    } else if (node.source.type === "subquery") {
-      // Subquery source — we can't inspect its tenant handling statically.
-      // The subquery itself should have been transformed by this same
-      // plugin's `transformSelect`, which adds the tenant_id filter to
-      // its WHERE. That makes subquery sources safe *as long as the
-      // inner select is over a tenant-aware table*. We don't guard
-      // against other shapes (CTE, raw), so the author remains
-      // responsible for those.
-    }
+    const target = node.target.name
+    const guard = (): ExpressionNode => this.tenantCondition(sourceName(node.target), tenantId)
 
     const whens = node.whens.map((w) => {
-      if (w.type !== "not_matched") return w
-      // INSERT branch — add tenant column + value if not already present.
-      if (w.columns.includes(this.column)) return w
+      if (w.type === "matched") {
+        if (w.action === "update" && w.set) this.assertWritesCurrentTenant(target, w.set, tenantId)
+        return w
+      }
+      if (w.type === "not_matched_by_source") {
+        if (w.action === "update" && w.set) this.assertWritesCurrentTenant(target, w.set, tenantId)
+        return { ...w, condition: w.condition ? and(w.condition, guard()) : guard() }
+      }
+      const at = w.columns.indexOf(this.column)
+      if (at !== -1) {
+        if (!this.isCurrentTenant(w.values[at]!, tenantId)) {
+          this.refuse(
+            target,
+            `it writes ${this.column} with something other than the current tenant id`,
+          )
+        }
+        return w
+      }
       const patched: MergeWhenNotMatched = {
         ...w,
         columns: [...w.columns, this.column],
@@ -268,7 +418,8 @@ export class MultiTenantPlugin implements SumakPlugin {
     })
     return {
       ...node,
-      on: onExpr,
+      source,
+      on: and(node.on, guard()),
       whens,
       flags: flags | QueryFlags.MultiTenantApplied,
     }

@@ -1,5 +1,12 @@
 import { and, binOp, col, isNull, lit } from "../ast/expression.ts"
-import type { ASTNode, ExpressionNode, MergeNode, SelectNode, UpdateNode } from "../ast/nodes.ts"
+import type {
+  ASTNode,
+  ExpressionNode,
+  MergeNode,
+  SelectNode,
+  TableRefNode,
+  UpdateNode,
+} from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
 import type { SumakPlugin } from "./types.ts"
 
@@ -103,15 +110,15 @@ export class SoftDeletePlugin implements SumakPlugin {
    *   timestamp: deleted_at IS NULL
    *   boolean:   deleted = FALSE
    */
-  private _aliveCondition(): ExpressionNode {
-    if (this.#flag === "timestamp") return isNull(col(this.#column))
-    return binOp("=", col(this.#column), lit(false))
+  private _aliveCondition(table?: string): ExpressionNode {
+    if (this.#flag === "timestamp") return isNull(col(this.#column, table))
+    return binOp("=", col(this.#column, table), lit(false))
   }
 
   /** Inverse — "row is deleted". */
-  private _deletedCondition(): ExpressionNode {
-    if (this.#flag === "timestamp") return isNull(col(this.#column), true)
-    return binOp("=", col(this.#column), lit(true))
+  private _deletedCondition(table?: string): ExpressionNode {
+    if (this.#flag === "timestamp") return isNull(col(this.#column, table), true)
+    return binOp("=", col(this.#column, table), lit(true))
   }
 
   private _addCondition(
@@ -138,7 +145,13 @@ export class SoftDeletePlugin implements SumakPlugin {
 
     if (!fromIsTarget && !changedJoins) return node
 
-    const cond = node.softDeleteMode === "only" ? this._deletedCondition() : this._aliveCondition()
+    const fromTable = node.from as TableRefNode
+    const qualifier =
+      fromIsTarget && node.joins.length > 0 ? (fromTable.alias ?? fromTable.name) : undefined
+    const cond =
+      node.softDeleteMode === "only"
+        ? this._deletedCondition(qualifier)
+        : this._aliveCondition(qualifier)
 
     return {
       ...node,
@@ -153,7 +166,12 @@ export class SoftDeletePlugin implements SumakPlugin {
     if (flags & QueryFlags.SoftDeleteApplied) return node
     if (node.softDeleteMode === "include") return node
     if (!this._isTargetTable(node.table.name)) return node
-    const cond = node.softDeleteMode === "only" ? this._deletedCondition() : this._aliveCondition()
+    const qualifier =
+      node.from || node.joins.length > 0 ? (node.table.alias ?? node.table.name) : undefined
+    const cond =
+      node.softDeleteMode === "only"
+        ? this._deletedCondition(qualifier)
+        : this._aliveCondition(qualifier)
     return {
       ...node,
       where: this._addCondition(node.where, cond),
@@ -230,7 +248,7 @@ export class SoftDeletePlugin implements SumakPlugin {
       // LEFT/RIGHT/FULL JOIN's ON changes semantics in a confusing way.
       if (j.joinType !== "INNER") return j
       changed = true
-      const cond = this._aliveCondition()
+      const cond = this._aliveCondition(t.alias ?? t.name)
       const on = j.on ? and(j.on, cond) : cond
       return { ...j, on }
     })
