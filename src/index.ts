@@ -450,6 +450,7 @@ export {
   CrossTenantJoinError,
   EmptyQueryError,
   InvalidExpressionError,
+  RowScopeError,
   SecurityError,
   SumakError,
   UnreachableNodeError,

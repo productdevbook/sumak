@@ -112,9 +112,9 @@ describe("MultiTenantPlugin", () => {
   })
 
   it("MERGE isolates source too when source is a tenant-aware table", () => {
-    // Both target and source are `users`, both tenant-aware.
-    // ON must now include BOTH target.tenant_id = ? AND source.tenant_id = ?
-    // otherwise a cross-tenant source row could update a same-tenant target.
+    // Both target and source are `users`, both tenant-aware. The source is
+    // filtered before matching, as a derived table, so a cross-tenant source
+    // row can neither update a same-tenant target nor reach WHEN NOT MATCHED.
     const q = db
       .mergeInto("users", {
         source: "users",
@@ -124,7 +124,7 @@ describe("MultiTenantPlugin", () => {
       .whenMatchedThenUpdate({ name: "x" })
       .toSQL()
     expect(q.sql).toContain('"users"."tenant_id" = $')
-    expect(q.sql).toContain('"s"."tenant_id" = $')
+    expect(q.sql).toContain('USING (SELECT * FROM "users" WHERE ("users"."tenant_id" = $1)) AS "s"')
     // Both guards reference the configured tenant value (42).
     expect(q.params.filter((p) => p === 42).length).toBeGreaterThanOrEqual(2)
   })
