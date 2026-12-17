@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest"
 
-import { typedCol } from "../../src/ast/typed-expression.ts"
+import { mssqlDialect } from "../../src/dialect/mssql.ts"
+import { mysqlDialect } from "../../src/dialect/mysql.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
+import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { column } from "../../src/query/expression.ts"
 import {
   corr,
   covarPop,
@@ -14,38 +19,35 @@ import {
   variance,
   variancePop,
   varianceSamp,
-} from "../../src/builder/eb.ts"
-import { mssqlDialect } from "../../src/dialect/mssql.ts"
-import { mysqlDialect } from "../../src/dialect/mysql.ts"
-import { pgDialect } from "../../src/dialect/pg.ts"
-import { sqliteDialect } from "../../src/dialect/sqlite.ts"
-import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+} from "../../src/query/functions.ts"
 import { integer, real, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
-const tables = {
-  metrics: {
-    id: serial().primaryKey(),
-    region: text().notNull(),
-    latency_ms: integer().notNull(),
-    spend: real().notNull(),
-    ctr: real().notNull(),
+const schema = defineSchema({
+  tables: {
+    metrics: {
+      id: serial().primaryKey(),
+      region: text().notNull(),
+      latency_ms: integer().notNull(),
+      spend: real().notNull(),
+      ctr: real().notNull(),
+    },
   },
-}
+})
 
-const latency = typedCol<number>("latency_ms")
-const ctr = typedCol<number>("ctr")
-const spend = typedCol<number>("spend")
+const latency = column<number>("latency_ms")
+const ctr = column<number>("ctr")
+const spend = column<number>("spend")
 
 describe("Univariate statistical aggregates — PG", () => {
-  const db = sumak({ dialect: pgDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: pgDialect(), schema })
 
   it("stddev(expr) → STDDEV(expr)", () => {
     const q = db
       .selectFrom("metrics")
       .select({ s: stddev(latency) })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain('STDDEV("latency_ms")')
     expect(q.sql).toContain('AS "s"')
     expect(q.params).toEqual([])
@@ -55,7 +57,7 @@ describe("Univariate statistical aggregates — PG", () => {
     const q = db
       .selectFrom("metrics")
       .select({ s: stddevSamp(latency) })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain('STDDEV_SAMP("latency_ms")')
   })
 
@@ -63,7 +65,7 @@ describe("Univariate statistical aggregates — PG", () => {
     const q = db
       .selectFrom("metrics")
       .select({ s: stddevPop(latency) })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain('STDDEV_POP("latency_ms")')
   })
 
@@ -71,7 +73,7 @@ describe("Univariate statistical aggregates — PG", () => {
     const q = db
       .selectFrom("metrics")
       .select({ v: variance(latency) })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain('VARIANCE("latency_ms")')
   })
 
@@ -79,7 +81,7 @@ describe("Univariate statistical aggregates — PG", () => {
     const q = db
       .selectFrom("metrics")
       .select({ v: varianceSamp(latency) })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain('VAR_SAMP("latency_ms")')
   })
 
@@ -87,7 +89,7 @@ describe("Univariate statistical aggregates — PG", () => {
     const q = db
       .selectFrom("metrics")
       .select({ v: variancePop(latency) })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain('VAR_POP("latency_ms")')
   })
 
@@ -95,14 +97,19 @@ describe("Univariate statistical aggregates — PG", () => {
     const q = db
       .selectFrom("metrics")
       .select({ s: stddev(latency) })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toMatch(/STDDEV\(/)
     expect(q.sql).not.toMatch(/stddev\(/)
   })
 
-  it("rejects raw JS values — must wrap in val()/typedCol()", () => {
-    expect(() => stddev(42 as any)).toThrow(TypeError)
-    expect(() => variance(42 as any)).toThrow(TypeError)
+  it("binds a raw JS value as a parameter", () => {
+    const q = db
+      .selectFrom("metrics")
+      .select({ s: stddev(42), v: variance(7) })
+      .toSQL()
+    expect(q.sql).toContain("STDDEV($1)")
+    expect(q.sql).toContain("VARIANCE($2)")
+    expect(q.params).toEqual([42, 7])
   })
 
   it("composes with GROUP BY for per-region dispersion", () => {
@@ -114,7 +121,7 @@ describe("Univariate statistical aggregates — PG", () => {
         spread: variance(latency),
       })
       .groupBy("region")
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain('GROUP BY "region"')
     expect(q.sql).toContain('STDDEV("latency_ms")')
     expect(q.sql).toContain('VARIANCE("latency_ms")')
@@ -123,33 +130,33 @@ describe("Univariate statistical aggregates — PG", () => {
 
 describe("Univariate statistical aggregates — cross-dialect", () => {
   it("MySQL emits STDDEV_SAMP(expr), since its STDDEV is the population form", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables })
+    const db = sumak({ dialect: mysqlDialect(), schema })
     const q = db
       .selectFrom("metrics")
       .select({ s: stddev(latency), v: variance(latency) })
-      .compile(db.printer())
+      .toSQL()
     expect(q.sql).toContain("STDDEV_SAMP(`latency_ms`)")
     expect(q.sql).toContain("VAR_SAMP(`latency_ms`)")
   })
 
   it("SQLite throws on STDDEV and VARIANCE, which it does not have", () => {
-    const db = sumak({ dialect: sqliteDialect(), tables })
+    const db = sumak({ dialect: sqliteDialect(), schema })
     expect(() =>
       db
         .selectFrom("metrics")
         .select({ s: stddev(latency) })
-        .compile(db.printer()),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
     expect(() =>
       db
         .selectFrom("metrics")
         .select({ v: variancePop(latency) })
-        .compile(db.printer()),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("MSSQL spells them STDEV / STDEVP / VAR / VARP", () => {
-    const db = sumak({ dialect: mssqlDialect(), tables })
+    const db = sumak({ dialect: mssqlDialect(), schema })
     const q = db
       .selectFrom("metrics")
       .select({
@@ -160,7 +167,7 @@ describe("Univariate statistical aggregates — cross-dialect", () => {
         e: varianceSamp(latency),
         f: variancePop(latency),
       })
-      .compile(db.printer())
+      .toSQL()
     expect(q.sql).toContain("STDEV([latency_ms]) AS [a]")
     expect(q.sql).toContain("STDEV([latency_ms]) AS [b]")
     expect(q.sql).toContain("STDEVP([latency_ms]) AS [c]")
@@ -170,24 +177,23 @@ describe("Univariate statistical aggregates — cross-dialect", () => {
   })
 
   it("MySQL emits VAR_POP(expr) with backtick quoting", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables })
+    const db = sumak({ dialect: mysqlDialect(), schema })
     const q = db
       .selectFrom("metrics")
       .select({ v: variancePop(latency) })
-      .compile(db.printer())
+      .toSQL()
     expect(q.sql).toContain("VAR_POP(`latency_ms`)")
   })
 })
 
 describe("Linear-regression aggregates — PG", () => {
-  const db = sumak({ dialect: pgDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: pgDialect(), schema })
 
   it("corr(y, x) → CORR(y, x)", () => {
     const q = db
       .selectFrom("metrics")
       .select({ r: corr(ctr, spend) })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain('CORR("ctr", "spend")')
     expect(q.sql).toContain('AS "r"')
   })
@@ -196,7 +202,7 @@ describe("Linear-regression aggregates — PG", () => {
     const q = db
       .selectFrom("metrics")
       .select({ c: covarPop(ctr, spend) })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain('COVAR_POP("ctr", "spend")')
   })
 
@@ -204,7 +210,7 @@ describe("Linear-regression aggregates — PG", () => {
     const q = db
       .selectFrom("metrics")
       .select({ c: covarSamp(ctr, spend) })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain('COVAR_SAMP("ctr", "spend")')
   })
 
@@ -212,7 +218,7 @@ describe("Linear-regression aggregates — PG", () => {
     const q = db
       .selectFrom("metrics")
       .select({ m: regrSlope(ctr, spend) })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain('REGR_SLOPE("ctr", "spend")')
   })
 
@@ -220,7 +226,7 @@ describe("Linear-regression aggregates — PG", () => {
     const q = db
       .selectFrom("metrics")
       .select({ b: regrIntercept(ctr, spend) })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain('REGR_INTERCEPT("ctr", "spend")')
   })
 
@@ -228,7 +234,7 @@ describe("Linear-regression aggregates — PG", () => {
     const q = db
       .selectFrom("metrics")
       .select({ r2: regrR2(ctr, spend) })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain('REGR_R2("ctr", "spend")')
   })
 
@@ -238,12 +244,12 @@ describe("Linear-regression aggregates — PG", () => {
     const ySpend = db
       .selectFrom("metrics")
       .select({ m: regrSlope(spend, ctr) })
-      .compile(p)
+      .toSQL()
     expect(ySpend.sql).toContain('REGR_SLOPE("spend", "ctr")')
     const yCtr = db
       .selectFrom("metrics")
       .select({ m: regrSlope(ctr, spend) })
-      .compile(p)
+      .toSQL()
     expect(yCtr.sql).toContain('REGR_SLOPE("ctr", "spend")')
   })
 
@@ -253,7 +259,7 @@ describe("Linear-regression aggregates — PG", () => {
       .select("region")
       .select({ slope: regrSlope(ctr, spend), r2: regrR2(ctr, spend) })
       .groupBy("region")
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain('GROUP BY "region"')
     expect(q.sql).toContain('REGR_SLOPE("ctr", "spend")')
     expect(q.sql).toContain('REGR_R2("ctr", "spend")')
@@ -267,15 +273,14 @@ describe("Linear-regression aggregates — MSSQL refusal", () => {
   // hand-rolled via SUM/AVG with the variance/covariance identities.
   // The printer refuses rather than emit SQL the engine will reject
   // at parse time.
-  const db = sumak({ dialect: mssqlDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: mssqlDialect(), schema })
 
   it("CORR throws UnsupportedDialectFeatureError on MSSQL", () => {
     expect(() =>
       db
         .selectFrom("metrics")
         .select({ r: corr(ctr, spend) })
-        .compile(p),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
@@ -284,13 +289,13 @@ describe("Linear-regression aggregates — MSSQL refusal", () => {
       db
         .selectFrom("metrics")
         .select({ c: covarPop(ctr, spend) })
-        .compile(p),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
     expect(() =>
       db
         .selectFrom("metrics")
         .select({ c: covarSamp(ctr, spend) })
-        .compile(p),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
@@ -299,33 +304,32 @@ describe("Linear-regression aggregates — MSSQL refusal", () => {
       db
         .selectFrom("metrics")
         .select({ m: regrSlope(ctr, spend) })
-        .compile(p),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
     expect(() =>
       db
         .selectFrom("metrics")
         .select({ b: regrIntercept(ctr, spend) })
-        .compile(p),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
     expect(() =>
       db
         .selectFrom("metrics")
         .select({ r2: regrR2(ctr, spend) })
-        .compile(p),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 })
 
 describe("Linear-regression aggregates — MySQL refusal", () => {
-  const db = sumak({ dialect: mysqlDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: mysqlDialect(), schema })
 
   it("CORR throws UnsupportedDialectFeatureError on MySQL", () => {
     expect(() =>
       db
         .selectFrom("metrics")
         .select({ r: corr(ctr, spend) })
-        .compile(p),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
@@ -334,7 +338,7 @@ describe("Linear-regression aggregates — MySQL refusal", () => {
       db
         .selectFrom("metrics")
         .select({ c: covarPop(ctr, spend) })
-        .compile(p),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
@@ -343,7 +347,7 @@ describe("Linear-regression aggregates — MySQL refusal", () => {
       db
         .selectFrom("metrics")
         .select({ c: covarSamp(ctr, spend) })
-        .compile(p),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
@@ -352,7 +356,7 @@ describe("Linear-regression aggregates — MySQL refusal", () => {
       db
         .selectFrom("metrics")
         .select({ m: regrSlope(ctr, spend) })
-        .compile(p),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
@@ -361,7 +365,7 @@ describe("Linear-regression aggregates — MySQL refusal", () => {
       db
         .selectFrom("metrics")
         .select({ b: regrIntercept(ctr, spend) })
-        .compile(p),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
@@ -370,7 +374,7 @@ describe("Linear-regression aggregates — MySQL refusal", () => {
       db
         .selectFrom("metrics")
         .select({ r2: regrR2(ctr, spend) })
-        .compile(p),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
@@ -378,7 +382,7 @@ describe("Linear-regression aggregates — MySQL refusal", () => {
     try {
       db.selectFrom("metrics")
         .select({ r: corr(ctr, spend) })
-        .compile(p)
+        .toSQL()
       expect.fail("should have thrown")
     } catch (e) {
       const err = e as Error
@@ -390,22 +394,21 @@ describe("Linear-regression aggregates — MySQL refusal", () => {
     const q = db
       .selectFrom("metrics")
       .select({ s: stddev(latency), v: variance(latency) })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain("STDDEV_SAMP(")
     expect(q.sql).toContain("VAR_SAMP(")
   })
 })
 
 describe("Linear-regression aggregates — SQLite refusal", () => {
-  const db = sumak({ dialect: sqliteDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: sqliteDialect(), schema })
 
   it("CORR throws UnsupportedDialectFeatureError on SQLite", () => {
     expect(() =>
       db
         .selectFrom("metrics")
         .select({ r: corr(ctr, spend) })
-        .compile(p),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
@@ -414,7 +417,7 @@ describe("Linear-regression aggregates — SQLite refusal", () => {
       db
         .selectFrom("metrics")
         .select({ c: covarPop(ctr, spend) })
-        .compile(p),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
@@ -423,7 +426,7 @@ describe("Linear-regression aggregates — SQLite refusal", () => {
       db
         .selectFrom("metrics")
         .select({ m: regrSlope(ctr, spend) })
-        .compile(p),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
@@ -432,7 +435,7 @@ describe("Linear-regression aggregates — SQLite refusal", () => {
       db
         .selectFrom("metrics")
         .select({ r2: regrR2(ctr, spend) })
-        .compile(p),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 })
