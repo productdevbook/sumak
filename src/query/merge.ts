@@ -111,6 +111,11 @@ export class MergeTarget<DB, T extends keyof DB & string, Dia extends SQLDialect
     let sourceAlias: string
     let on: unknown
     if (first instanceof DerivedTable) {
+      if (first.node.type === "values_clause") {
+        throw new Error(
+          "MERGE ... USING (VALUES ...) is not supported: use a table or a derived SELECT.",
+        )
+      }
       source = first.node
       sourceAlias = first.alias
       on = second
