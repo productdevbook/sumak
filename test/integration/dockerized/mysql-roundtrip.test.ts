@@ -4,7 +4,7 @@ import { mysqlDialect } from "../../../src/dialect/mysql.ts"
 import type { Driver } from "../../../src/driver/types.ts"
 import { introspectMysql } from "../../../src/introspect/mysql.ts"
 import { applyMigration } from "../../../src/migrate/runner.ts"
-import { integer, serial, text } from "../../../src/schema/column.ts"
+import { integer, serial, text, varchar } from "../../../src/schema/column.ts"
 import { defineTable } from "../../../src/schema/table.ts"
 import { sumak } from "../../../src/sumak.ts"
 
@@ -62,7 +62,7 @@ describe.skipIf(!enabled)("mysql — real server roundtrip", () => {
         "it_mysql_users",
         {
           id: serial().primaryKey(),
-          email: text().notNull().unique(),
+          email: varchar(100).notNull().unique(),
           name: text().notNull(),
         },
         {},

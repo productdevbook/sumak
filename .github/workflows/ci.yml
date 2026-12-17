@@ -81,10 +81,10 @@ jobs:
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/cli-live-mysql.test.ts
           test/integration/dockerized/cli-live-mssql.test.ts
-      - name: 🧪 Roundtrip tests that were skipped until now
-        continue-on-error: true
+      - name: 🧪 Roundtrip tests
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/mysql-roundtrip.test.ts
           test/integration/dockerized/mssql-roundtrip.test.ts
+          test/integration/dockerized/types-roundtrip.test.ts
           test/integration/mysql.test.ts

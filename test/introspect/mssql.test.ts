@@ -243,3 +243,76 @@ describe("introspectMssql — constraints + indexes", () => {
     expect(fk?.onDelete).toBe("CASCADE")
   })
 })
+
+describe("introspectMssql — column types", () => {
+  const column = (
+    name: string,
+    DATA_TYPE: string,
+    extra: { CHARACTER_MAXIMUM_LENGTH?: number | null; is_identity?: 0 | 1 | boolean } = {},
+  ) => ({
+    TABLE_NAME: "t",
+    COLUMN_NAME: name,
+    IS_NULLABLE: "NO",
+    DATA_TYPE,
+    COLUMN_DEFAULT: null,
+    is_identity: 0,
+    ...extra,
+  })
+
+  async function read(rows: unknown[]) {
+    const { driver } = mockDriver([
+      { matches: (s) => /FROM INFORMATION_SCHEMA\.TABLES/i.test(s), rows: [{ TABLE_NAME: "t" }] },
+      { matches: (s) => /FROM INFORMATION_SCHEMA\.COLUMNS/i.test(s), rows },
+    ])
+    const schema = await introspectMssql(driver)
+    return schema.tables[0]!.columns.map((c) => [c.name, c.dataType])
+  }
+
+  it("reads nvarchar(max) and varchar(max) as text and sized strings as varchar", async () => {
+    expect(
+      await read([
+        column("a", "nvarchar", { CHARACTER_MAXIMUM_LENGTH: -1 }),
+        column("b", "varchar", { CHARACTER_MAXIMUM_LENGTH: -1 }),
+        column("c", "nvarchar", { CHARACTER_MAXIMUM_LENGTH: 50 }),
+      ]),
+    ).toEqual([
+      ["a", "text"],
+      ["b", "text"],
+      ["c", "varchar"],
+    ])
+  })
+
+  it("reads the types the printer produces back as the factories", async () => {
+    expect(
+      await read([
+        column("a", "bit"),
+        column("b", "datetime2"),
+        column("c", "datetimeoffset"),
+        column("d", "uniqueidentifier"),
+        column("e", "varbinary", { CHARACTER_MAXIMUM_LENGTH: -1 }),
+        column("f", "float"),
+      ]),
+    ).toEqual([
+      ["a", "boolean"],
+      ["b", "timestamp"],
+      ["c", "timestamptz"],
+      ["d", "uuid"],
+      ["e", "bytea"],
+      ["f", "doublePrecision"],
+    ])
+  })
+
+  it("reads an identity column as serial whether the driver returns 1 or true", async () => {
+    expect(
+      await read([
+        column("a", "int", { is_identity: 1 }),
+        column("b", "int", { is_identity: true }),
+        column("c", "bigint", { is_identity: true }),
+      ]),
+    ).toEqual([
+      ["a", "serial"],
+      ["b", "serial"],
+      ["c", "bigserial"],
+    ])
+  })
+})

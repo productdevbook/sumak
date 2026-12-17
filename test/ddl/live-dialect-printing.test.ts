@@ -14,7 +14,7 @@ describe("DDL the live schema migration depends on", () => {
         },
       ],
     }).sql
-    expect(sql).toBe("ALTER TABLE [users] ADD [nickname] varchar(50)")
+    expect(sql).toBe("ALTER TABLE [users] ADD [nickname] nvarchar(50)")
   })
 
   it("keeps ADD COLUMN on the other dialects", () => {

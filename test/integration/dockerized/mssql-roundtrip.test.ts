@@ -4,7 +4,7 @@ import { mssqlDialect } from "../../../src/dialect/mssql.ts"
 import type { Driver } from "../../../src/driver/types.ts"
 import { introspectMssql } from "../../../src/introspect/mssql.ts"
 import { applyMigration } from "../../../src/migrate/runner.ts"
-import { integer, serial, text } from "../../../src/schema/column.ts"
+import { integer, serial, text, varchar } from "../../../src/schema/column.ts"
 import { defineTable } from "../../../src/schema/table.ts"
 import { sumak } from "../../../src/sumak.ts"
 
@@ -59,7 +59,7 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
         "it_mssql_users",
         {
           id: serial().primaryKey(),
-          email: text().notNull().unique(),
+          email: varchar(100).notNull().unique(),
           name: text().notNull(),
         },
         {},
@@ -93,6 +93,7 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
     const usersTable = introspected.tables.find((t) => t.name === "it_mssql_users")
     expect(usersTable).toBeDefined()
     expect(usersTable?.columns.find((c) => c.name === "email")?.isUnique).toBe(true)
+    expect(usersTable?.columns.find((c) => c.name === "id")?.dataType).toBe("serial")
 
     const postsTable = introspected.tables.find((t) => t.name === "it_mssql_posts")
     const fk = postsTable?.columns.find((c) => c.name === "authorId")?.references
@@ -101,15 +102,16 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
 
     await db
       .insertInto("it_mssql_users")
-      .values({ id: 1, email: "ada@x.io", name: "Ada" } as never)
+      .values({ email: "ada@x.io", name: "Ada" } as never)
       .exec()
 
     const [row] = await db
       .selectFrom("it_mssql_users")
       .select("id", "email", "name")
-      .where(({ id }) => id.eq(1))
+      .where(({ email }) => email.eq("ada@x.io"))
       .many()
     expect(row?.email).toBe("ada@x.io")
+    expect(Number(row?.id)).toBe(1)
 
     await driver.execute("DROP TABLE it_mssql_posts", [])
     await driver.execute("DROP TABLE it_mssql_users", [])
