@@ -286,6 +286,16 @@ export class Expression<T> implements ExpressionLike<T> {
     return new Expression(frozen({ ...fn, filter: condition.node }))
   }
 
+  orderBy(...terms: (OrderTerm<unknown> | ExpressionLike<unknown>)[]): Expression<T> {
+    const fn = this.#aggregate("orderBy")
+    return new Expression(frozen({ ...fn, orderBy: terms.map(orderNode) }))
+  }
+
+  withinGroup(...terms: (OrderTerm<unknown> | ExpressionLike<unknown>)[]): Expression<T> {
+    const fn = this.#aggregate("withinGroup")
+    return new Expression(frozen({ ...fn, withinGroup: terms.map(orderNode) }))
+  }
+
   over(spec: WindowSpec | string): Expression<T> {
     const fn = this.#aggregate("over")
     if (typeof spec === "string") {

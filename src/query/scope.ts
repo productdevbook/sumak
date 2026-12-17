@@ -30,10 +30,27 @@ export type OwnerOf<S, K extends string> = {
   [A in keyof S]: K extends keyof S[A] ? A : never
 }[keyof S]
 
+/** Every column name some table in scope has. */
+export type ColumnName<S> = ColumnNames<S>
+
 /** Column names that exactly one table in scope has: the ones `select("id")` may use. */
-export type UniqueName<S> = {
-  [K in ColumnNames<S>]: IsUnion<OwnerOf<S, K>> extends true ? never : K
-}[ColumnNames<S>]
+export type UniqueName<S> =
+  IsUnion<keyof S> extends false
+    ? ColumnNames<S>
+    : { [K in ColumnNames<S>]: IsUnion<OwnerOf<S, K>> extends true ? never : K }[ColumnNames<S>]
+
+/**
+ * Checks one named column instead of computing every unambiguous name: a name that more than one
+ * table has is refused unless it is an output alias.
+ */
+export type Unambiguous<S, O, K extends string> =
+  IsUnion<keyof S> extends false
+    ? unknown
+    : K extends keyof O
+      ? unknown
+      : IsUnion<OwnerOf<S, K>> extends true
+        ? { readonly "ambiguous column: name the table with a callback": never }
+        : unknown
 
 /** Column names that more than one table in scope has. */
 export type AmbiguousName<S> = Exclude<ColumnNames<S>, UniqueName<S>>
