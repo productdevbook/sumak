@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { col, eq, param } from "../../src/ast/expression.ts"
 import { star } from "../../src/ast/expression.ts"
+import { createInsertNode } from "../../src/ast/nodes.ts"
 import { insert } from "../../src/builder/insert.ts"
 import { select } from "../../src/builder/select.ts"
 import { UpdateBuilder } from "../../src/builder/update.ts"
@@ -10,6 +11,11 @@ import { MysqlPrinter } from "../../src/printer/mysql.ts"
 
 describe("MysqlPrinter", () => {
   const printer = new MysqlPrinter()
+
+  it("prints INSERT ... DEFAULT VALUES as an empty row", () => {
+    const node = { ...createInsertNode({ type: "table_ref", name: "users" }), defaultValues: true }
+    expect(printer.print(node).sql).toBe("INSERT INTO `users` () VALUES ()")
+  })
 
   it("uses ? parameter style", () => {
     const node = select("id")

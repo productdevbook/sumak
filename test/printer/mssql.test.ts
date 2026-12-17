@@ -283,4 +283,82 @@ describe("MssqlPrinter", () => {
       expect(r.sql).not.toContain("DELETED.[DELETED]")
     })
   })
+
+  describe("OUTPUT — column refs inside expressions", () => {
+    const sum = {
+      type: "binary_op" as const,
+      op: "+",
+      left: col("age"),
+      right: param(1, 1),
+    }
+
+    it("prefixes the column ref, not the expression; params get no prefix", () => {
+      const node: UpdateNode = {
+        ...createUpdateNode({ type: "table_ref", name: "users" }),
+        set: [{ column: "name", value: param(0, "Bob") }],
+        returning: [{ type: "aliased_expr", expr: sum, alias: "next" }],
+        where: eq(col("id"), param(2, 1)),
+      }
+      expect(printer().print(node).sql).toBe(
+        "UPDATE [users] SET [name] = @p0 OUTPUT (INSERTED.[age] + @p1) AS [next] WHERE ([id] = @p2)",
+      )
+    })
+
+    it("DELETE uses DELETED, a literal gets no prefix", () => {
+      const node: DeleteNode = {
+        ...createDeleteNode({ type: "table_ref", name: "users" }),
+        returning: [sum, lit(7)],
+        where: eq(col("id"), param(0, 1)),
+      }
+      expect(printer().print(node).sql).toBe(
+        "DELETE FROM [users] OUTPUT (DELETED.[age] + @p0), 7 WHERE ([id] = @p1)",
+      )
+    })
+
+    it("drops the target qualifier, keeps the qualifier of a joined table", () => {
+      const node: UpdateNode = {
+        ...createUpdateNode({ type: "table_ref", name: "users" }),
+        set: [{ column: "name", value: param(0, "Bob") }],
+        returning: [col("id", "users"), col("title", "p")],
+        from: { type: "table_ref", name: "posts", alias: "p" },
+        where: eq(col("id", "users"), col("user_id", "p")),
+      }
+      expect(printer().print(node).sql).toBe(
+        "UPDATE [users] SET [name] = @p0 OUTPUT INSERTED.[id], [p].[title] FROM [posts] AS [p] WHERE ([users].[id] = [p].[user_id])",
+      )
+    })
+
+    it("a subquery inside OUTPUT keeps its own columns unprefixed", () => {
+      const inner: SelectNode = {
+        ...createSelectNode(),
+        columns: [col("id")],
+        from: { type: "table_ref", name: "posts" },
+      }
+      const node: InsertNode = {
+        ...createInsertNode({ type: "table_ref", name: "users" }),
+        columns: ["name"],
+        values: [[param(0, "Alice")]],
+        returning: [{ type: "subquery", query: inner }],
+      }
+      expect(printer().print(node).sql).toBe(
+        "INSERT INTO [users] ([name]) OUTPUT (SELECT [id] FROM [posts]) VALUES (@p0)",
+      )
+    })
+
+    it("MERGE OUTPUT prefixes the target and leaves the source alias", () => {
+      const node = {
+        type: "merge" as const,
+        target: { type: "table_ref" as const, name: "users" },
+        source: { type: "table_ref" as const, name: "staging" },
+        sourceAlias: "s",
+        on: eq(col("email", "s"), col("email", "users")),
+        whens: [{ type: "matched" as const, action: "delete" as const }],
+        returning: [col("id", "users"), { ...sum, right: col("age", "s") }],
+        ctes: [],
+      }
+      expect(printer().print(node).sql).toBe(
+        "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE OUTPUT INSERTED.[id], (INSERTED.[age] + [s].[age])",
+      )
+    })
+  })
 })
