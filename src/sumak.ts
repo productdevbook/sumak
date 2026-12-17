@@ -22,7 +22,7 @@ import type { HookName, SumakHooks } from "./plugin/hooks.ts"
 import { PluginManager } from "./plugin/plugin-manager.ts"
 import { SoftDeletePlugin } from "./plugin/soft-delete.ts"
 import type { ResultContext, SumakPlugin } from "./plugin/types.ts"
-import { validatePluginTargets } from "./plugin/validate-targets.ts"
+import { adoptPlugins } from "./plugin/validate-targets.ts"
 import { WithSchemaPlugin } from "./plugin/with-schema.ts"
 import { DDLPrinter } from "./printer/ddl.ts"
 import { TclPrinter } from "./printer/tcl.ts"
@@ -98,8 +98,7 @@ interface Core {
 export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
   config: SumakConfig<S, D>,
 ): Sumak<S, D> {
-  const plugins = [...(config.plugins ?? [])]
-  validatePluginTargets(config.schema, plugins)
+  const plugins = adoptPlugins(config.schema, config.plugins ?? [])
   const core: Core = {
     dialect: config.dialect as Dialect<SQLDialect>,
     schema: config.schema,
@@ -254,9 +253,9 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
 
   /** A new instance with more plugins; this one is unchanged. */
   use(...plugins: SumakPlugin[]): Sumak<S, D> {
-    validatePluginTargets(this.#core.schema, plugins)
-    const core = rebuild(this.#core, [...this.#core.plugins, ...plugins], this.#core.hooks.fork())
-    runSetup(core, plugins)
+    const adopted = adoptPlugins(this.#core.schema, plugins)
+    const core = rebuild(this.#core, [...this.#core.plugins, ...adopted], this.#core.hooks.fork())
+    runSetup(core, adopted)
     return new Sumak<S, D>(core, this.#driver)
   }
 

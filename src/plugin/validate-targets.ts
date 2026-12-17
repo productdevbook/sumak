@@ -25,6 +25,13 @@ export function validatePluginTargets(schema: AnySchema, plugins: readonly Sumak
         )
       }
     }
+    for (const view of targets.views ?? []) {
+      if (!views.has(view)) {
+        throw new SumakError(
+          `Plugin "${plugin.name}" names the view "${view}", which is not a view of the schema. Views: [${[...views].join(", ")}].`,
+        )
+      }
+    }
     for (const { table, column } of targets.columns ?? []) {
       if (table !== undefined && views.has(table)) continue
       const known = table === undefined ? anyColumn : columnsOf.get(table)
@@ -42,4 +49,11 @@ export function validatePluginTargets(schema: AnySchema, plugins: readonly Sumak
       }
     }
   }
+}
+
+/** Validates the plugins against the schema and hands each its views. */
+export function adoptPlugins(schema: AnySchema, plugins: readonly SumakPlugin[]): SumakPlugin[] {
+  validatePluginTargets(schema, plugins)
+  const views = schema.objects.views
+  return plugins.map((p) => p.forViews?.(views) ?? p)
 }

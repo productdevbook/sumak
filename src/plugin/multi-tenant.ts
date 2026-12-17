@@ -12,9 +12,39 @@ import type {
 } from "../ast/nodes.ts"
 import { createSelectNode, QueryFlags } from "../ast/nodes.ts"
 import { CrossTenantJoinError, RowScopeError } from "../errors.ts"
-import { deriveTable, scopeDmlSources, scopeSelectSources, sourceName } from "./row-scope.ts"
+import {
+  deriveTable,
+  scopeDmlSources,
+  scopeSelectSources,
+  sourceName,
+  viewGuard,
+} from "./row-scope.ts"
 import type { RowScope } from "./row-scope.ts"
-import type { PluginTargets, SumakPlugin } from "./types.ts"
+import type { PluginTargets, PluginViews, SumakPlugin } from "./types.ts"
+
+export interface MultiTenantConfig {
+  tables: string[]
+  column?: string
+  tenantId: unknown | (() => unknown)
+  /**
+   * Strict mode (default: false). When true, a SELECT that combines a
+   * tenant-aware table with a table outside the `tables` allow-list
+   * (FROM or JOIN, either side) throws {@link CrossTenantJoinError} at
+   * compile time unless the query opts out via `.crossTenant({ reason })`.
+   * The opt-out skips only the throw; listed tables stay filtered.
+   *
+   * Listed tables are filtered either way; an unlisted table in the same
+   * SELECT is left alone in non-strict mode — adequate only when it is
+   * tenant-partitioned some other way (RLS, global reference data).
+   */
+  strict?: boolean
+  /**
+   * Views over a listed table return every tenant's rows, so using one throws
+   * {@link RowScopeError}. List a view in `tables` to filter it like a table (it needs the
+   * tenant column), or name it here to accept it.
+   */
+  unscopedViews?: string[]
+}
 
 function sameTenant(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true
@@ -59,31 +89,30 @@ export class MultiTenantPlugin implements SumakPlugin {
   private strict: boolean
   readonly targets: PluginTargets
 
-  constructor(config: {
-    tables: string[]
-    column?: string
-    tenantId: unknown | (() => unknown)
-    /**
-     * Strict mode (default: false). When true, a SELECT that combines a
-     * tenant-aware table with a table outside the `tables` allow-list
-     * (FROM or JOIN, either side) throws {@link CrossTenantJoinError} at
-     * compile time unless the query opts out via `.crossTenant({ reason })`.
-     * The opt-out skips only the throw; listed tables stay filtered.
-     *
-     * Listed tables are filtered either way; an unlisted table in the same
-     * SELECT is left alone in non-strict mode — adequate only when it is
-     * tenant-partitioned some other way (RLS, global reference data).
-     */
-    strict?: boolean
-  }) {
+  private readonly config: MultiTenantConfig
+  private readonly guard: ((node: ASTNode) => void) | undefined
+
+  constructor(config: MultiTenantConfig, views?: PluginViews) {
     if (!Array.isArray(config.tables) || config.tables.length === 0) {
       throw new TypeError(
         "multiTenant: `tables` must list at least one table — without it no query is filtered.",
       )
     }
+    this.config = config
     this.tables = new Set(config.tables)
+    this.guard =
+      views &&
+      viewGuard({
+        plugin: "multiTenant",
+        option: "`tables`",
+        scoped: (name) => this.tables.has(name),
+        scopedNames: config.tables,
+        accepted: config.unscopedViews ?? [],
+        views,
+      })
     this.targets = {
       tables: [...config.tables],
+      views: [...(config.unscopedViews ?? [])],
       columns:
         config.column === undefined
           ? []
@@ -97,7 +126,12 @@ export class MultiTenantPlugin implements SumakPlugin {
     this.strict = config.strict ?? false
   }
 
+  forViews(views: PluginViews): SumakPlugin {
+    return new MultiTenantPlugin(this.config, views)
+  }
+
   transformNode(node: ASTNode): ASTNode {
+    this.guard?.(node)
     switch (node.type) {
       case "select":
         return this.transformSelect(node)

@@ -4,6 +4,7 @@ import { DataMaskingPlugin } from "./data-masking.ts"
 import { debugLogger as debugLoggerImpl } from "./debug-logger.ts"
 import { defaults as defaultsImpl } from "./defaults.ts"
 import { MultiTenantPlugin } from "./multi-tenant.ts"
+import type { MultiTenantConfig } from "./multi-tenant.ts"
 import { normalizeStrings as normalizeStringsImpl } from "./normalize-strings.ts"
 import { OptimisticLockPlugin } from "./optimistic-lock.ts"
 import { QueryLimitPlugin } from "./query-limit.ts"
@@ -41,9 +42,7 @@ export function audit(config: ConstructorParameters<typeof AuditTimestampPlugin>
   return new AuditTimestampPlugin(config)
 }
 
-export function multiTenant(
-  config: ConstructorParameters<typeof MultiTenantPlugin>[0],
-): SumakPlugin {
+export function multiTenant(config: MultiTenantConfig): SumakPlugin {
   return new MultiTenantPlugin(config)
 }
 
