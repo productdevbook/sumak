@@ -37,7 +37,7 @@ export namespace sql {
     return new Expression<T>(legacySql.unsafe(text).node)
   }
 
-  export function lit(value: string | number | boolean | null): Expression<unknown> {
-    return new Expression(legacySql.lit(value).node)
+  export function lit<T extends string | number | boolean | null>(value: T): Expression<T> {
+    return new Expression<T>(legacySql.lit(value).node)
   }
 }
