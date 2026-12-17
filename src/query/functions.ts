@@ -1,9 +1,7 @@
 import { param as rawParam } from "../ast/expression.ts"
-import type { FullTextSearchMode } from "../ast/nodes.ts"
-import type { Expression as LegacyExpression } from "../ast/typed-expression.ts"
-import * as legacyAgg from "../builder/aggregate.ts"
-import * as legacy from "../builder/eb.ts"
-import type { DateIntervalUnit } from "../builder/eb.ts"
+import * as nodes from "../ast/function-nodes.ts"
+import type { DateIntervalUnit } from "../ast/function-nodes.ts"
+import type { ExpressionNode, FullTextSearchMode } from "../ast/nodes.ts"
 import { Expression, isExpressionLike, scalar } from "./expression.ts"
 import type { ExpressionLike, RowSource, SingleColumn } from "./expression.ts"
 
@@ -29,17 +27,13 @@ type Num = number | null
 type Time = Date | string | null
 type Element<V> = NonNullable<V> extends readonly (infer E)[] ? E : never
 
-function lift(e: ExpressionLike<unknown>): LegacyExpression<never> {
-  return e as unknown as LegacyExpression<never>
+function node(value: unknown): ExpressionNode {
+  if (isExpressionLike(value)) return value.node
+  return Object.freeze(rawParam(0, value))
 }
 
-function node(value: unknown): LegacyExpression<never> {
-  if (isExpressionLike(value)) return lift(value)
-  return lift(new Expression(Object.freeze(rawParam(0, value))))
-}
-
-function wrap<R>(legacyResult: { readonly node: ExpressionLike<unknown>["node"] }): Expression<R> {
-  return new Expression<R>(legacyResult.node)
+function wrap<R>(expression: ExpressionNode): Expression<R> {
+  return new Expression<R>(expression)
 }
 
 // ── Conditional ───────────────────────────────────────────────────────────
@@ -54,81 +48,90 @@ type CoalesceResult<A extends readonly unknown[]> = true extends {
 export function coalesce<const A extends readonly [Arg<unknown>, ...Arg<unknown>[]]>(
   ...args: A
 ): Expression<CoalesceResult<A>> {
-  return wrap(legacy.coalesce(...args.map(node)))
+  return wrap(nodes.coalesce(...args.map(node)))
 }
 
 /** NULL when the two are equal, else the first. */
 export function nullif<A extends Arg<unknown>>(a: A, b: Arg<Of<A>>): Expression<Of<A> | null> {
-  return wrap(legacy.nullif(node(a), node(b)))
+  return wrap(nodes.nullif(node(a), node(b)))
 }
 
 /** The largest argument. Null if any argument can be null, because MySQL returns NULL for one NULL. */
 export function greatest<const A extends readonly [Arg<unknown>, Arg<unknown>, ...Arg<unknown>[]]>(
   ...args: A
 ): Expression<Maybe<A[number], Of<A[number]> & {}>> {
-  return wrap(legacy.greatest(...args.map(node)))
+  return wrap(nodes.greatest(...args.map(node)))
 }
 
 export function least<const A extends readonly [Arg<unknown>, Arg<unknown>, ...Arg<unknown>[]]>(
   ...args: A
 ): Expression<Maybe<A[number], Of<A[number]> & {}>> {
-  return wrap(legacy.least(...args.map(node)))
+  return wrap(nodes.least(...args.map(node)))
 }
 
 /** CASE WHEN: without an else branch the result can be null. */
-export class CaseBuilder<T, N extends null | never> {
-  readonly #inner: legacy.CaseBuilder<unknown>
+interface CaseState {
+  readonly operand: ExpressionNode | undefined
+  readonly whens: readonly { condition: ExpressionNode; result: ExpressionNode }[]
+  readonly else_: ExpressionNode | undefined
+}
 
-  constructor(inner: legacy.CaseBuilder<unknown>) {
-    this.#inner = inner
+const endCase = (state: CaseState) =>
+  nodes.caseExpression(state.operand, [...state.whens], state.else_)
+
+export class CaseBuilder<T, N extends null | never> {
+  readonly #state: CaseState
+
+  constructor(state: CaseState) {
+    this.#state = state
   }
 
   when<R extends Arg<unknown>>(
     condition: ExpressionLike<boolean>,
     result: R,
   ): CaseBuilder<T | Of<R>, N> {
-    return new CaseBuilder(this.#inner.when(condition as LegacyExpression<boolean>, node(result)))
+    const when = { condition: condition.node, result: node(result) }
+    return new CaseBuilder({ ...this.#state, whens: [...this.#state.whens, when] })
   }
 
   else_<R extends Arg<unknown>>(result: R): CaseBuilder<T | Of<R>, never> {
-    return new CaseBuilder(this.#inner.else_(node(result)))
+    return new CaseBuilder({ ...this.#state, else_: node(result) })
   }
 
   end(): Expression<T | N> {
-    return wrap(this.#inner.end())
+    return wrap(endCase(this.#state))
   }
 }
 
 /** CASE WHEN condition THEN result ... END */
 export function case_(): CaseBuilder<never, null> {
-  return new CaseBuilder(legacy.case_())
+  return new CaseBuilder({ operand: undefined, whens: [], else_: undefined })
 }
 
 export class CaseOnBuilder<V, T, N extends null | never> {
-  readonly #inner: legacy.CaseBuilder<unknown>
+  readonly #state: CaseState
 
-  constructor(inner: legacy.CaseBuilder<unknown>) {
-    this.#inner = inner
+  constructor(state: CaseState) {
+    this.#state = state
   }
 
   when<R extends Arg<unknown>>(value: Arg<V>, result: R): CaseOnBuilder<V, T | Of<R>, N> {
-    return new CaseOnBuilder(
-      this.#inner.when(node(value) as LegacyExpression<boolean>, node(result)),
-    )
+    const when = { condition: node(value), result: node(result) }
+    return new CaseOnBuilder({ ...this.#state, whens: [...this.#state.whens, when] })
   }
 
   else_<R extends Arg<unknown>>(result: R): CaseOnBuilder<V, T | Of<R>, never> {
-    return new CaseOnBuilder(this.#inner.else_(node(result)))
+    return new CaseOnBuilder({ ...this.#state, else_: node(result) })
   }
 
   end(): Expression<T | N> {
-    return wrap(this.#inner.end())
+    return wrap(endCase(this.#state))
   }
 }
 
 /** CASE operand WHEN value THEN result ... END */
 export function caseOn<A extends Arg<unknown>>(operand: A): CaseOnBuilder<Of<A>, never, null> {
-  return new CaseOnBuilder(legacy.case_(node(operand)))
+  return new CaseOnBuilder({ operand: node(operand), whens: [], else_: undefined })
 }
 
 // ── Aggregates ────────────────────────────────────────────────────────────
@@ -137,138 +140,138 @@ export function caseOn<A extends Arg<unknown>>(operand: A): CaseOnBuilder<Of<A>,
 export function count(): Expression<number>
 export function count(x: Arg<unknown>, options?: { distinct?: boolean }): Expression<number>
 export function count(x?: Arg<unknown>, options?: { distinct?: boolean }): Expression<number> {
-  if (x === undefined) return wrap(legacyAgg.count())
-  return wrap(options?.distinct ? legacyAgg.countDistinct(node(x)) : legacyAgg.count(node(x)))
+  if (x === undefined) return wrap(nodes.count())
+  return wrap(options?.distinct ? nodes.countDistinct(node(x)) : nodes.count(node(x)))
 }
 
 /** SUM over a group: null when the group has no non-null value. */
 export function sum(x: Arg<Num>, options?: { distinct?: boolean }): Expression<number | null> {
-  return wrap(options?.distinct ? legacyAgg.sumDistinct(node(x)) : legacyAgg.sum(node(x)))
+  return wrap(options?.distinct ? nodes.sumDistinct(node(x)) : nodes.sum(node(x)))
 }
 
 export function avg(x: Arg<Num>, options?: { distinct?: boolean }): Expression<number | null> {
-  return wrap(options?.distinct ? legacyAgg.avgDistinct(node(x)) : legacyAgg.avg(node(x)))
+  return wrap(options?.distinct ? nodes.avgDistinct(node(x)) : nodes.avg(node(x)))
 }
 
 export function min<A extends Arg<unknown>>(x: A): Expression<Of<A> | null> {
-  return wrap(legacyAgg.min(node(x)))
+  return wrap(nodes.min(node(x)))
 }
 
 export function max<A extends Arg<unknown>>(x: A): Expression<Of<A> | null> {
-  return wrap(legacyAgg.max(node(x)))
+  return wrap(nodes.max(node(x)))
 }
 
 export function anyValue<A extends Arg<unknown>>(x: A): Expression<Of<A> | null> {
-  return wrap(legacyAgg.anyValue(node(x)))
+  return wrap(nodes.anyValue(node(x)))
 }
 
 /** Concatenates the group's strings. Order them with .orderBy(). */
 export function stringAgg(x: Arg<Str>, delimiter: string): Expression<string | null> {
-  return wrap(legacyAgg.stringAgg(node(x), delimiter))
+  return wrap(nodes.stringAgg(node(x), delimiter))
 }
 
 export function arrayAgg<A extends Arg<unknown>>(x: A): Expression<Of<A>[] | null> {
-  return wrap(legacyAgg.arrayAgg(node(x)))
+  return wrap(nodes.arrayAgg(node(x)))
 }
 
 export function jsonAgg<A extends Arg<unknown>>(x: A): Expression<Of<A>[] | null> {
-  return wrap(legacyAgg.jsonAgg(node(x)))
+  return wrap(nodes.jsonAgg(node(x)))
 }
 
 /** Pair with .withinGroup(). */
 export function percentileCont(fraction: number): Expression<number | null> {
-  return wrap(legacyAgg.percentileCont(fraction))
+  return wrap(nodes.percentileCont(fraction))
 }
 
 export function percentileDisc(fraction: number): Expression<number | null> {
-  return wrap(legacyAgg.percentileDisc(fraction))
+  return wrap(nodes.percentileDisc(fraction))
 }
 
 export function stddev(x: Arg<Num>): Expression<number | null> {
-  return wrap(legacyAgg.stddev(node(x)))
+  return wrap(nodes.stddev(node(x)))
 }
 
 export function stddevSamp(x: Arg<Num>): Expression<number | null> {
-  return wrap(legacyAgg.stddevSamp(node(x)))
+  return wrap(nodes.stddevSamp(node(x)))
 }
 
 export function stddevPop(x: Arg<Num>): Expression<number | null> {
-  return wrap(legacyAgg.stddevPop(node(x)))
+  return wrap(nodes.stddevPop(node(x)))
 }
 
 export function variance(x: Arg<Num>): Expression<number | null> {
-  return wrap(legacyAgg.variance(node(x)))
+  return wrap(nodes.variance(node(x)))
 }
 
 export function varianceSamp(x: Arg<Num>): Expression<number | null> {
-  return wrap(legacyAgg.varianceSamp(node(x)))
+  return wrap(nodes.varianceSamp(node(x)))
 }
 
 export function variancePop(x: Arg<Num>): Expression<number | null> {
-  return wrap(legacyAgg.variancePop(node(x)))
+  return wrap(nodes.variancePop(node(x)))
 }
 
 /** Bivariate aggregates take the dependent variable first, as the SQL standard does. */
 export function corr(y: Arg<Num>, x: Arg<Num>): Expression<number | null> {
-  return wrap(legacyAgg.corr(node(y), node(x)))
+  return wrap(nodes.corr(node(y), node(x)))
 }
 
 export function covarPop(y: Arg<Num>, x: Arg<Num>): Expression<number | null> {
-  return wrap(legacyAgg.covarPop(node(y), node(x)))
+  return wrap(nodes.covarPop(node(y), node(x)))
 }
 
 export function covarSamp(y: Arg<Num>, x: Arg<Num>): Expression<number | null> {
-  return wrap(legacyAgg.covarSamp(node(y), node(x)))
+  return wrap(nodes.covarSamp(node(y), node(x)))
 }
 
 export function regrSlope(y: Arg<Num>, x: Arg<Num>): Expression<number | null> {
-  return wrap(legacyAgg.regrSlope(node(y), node(x)))
+  return wrap(nodes.regrSlope(node(y), node(x)))
 }
 
 export function regrIntercept(y: Arg<Num>, x: Arg<Num>): Expression<number | null> {
-  return wrap(legacyAgg.regrIntercept(node(y), node(x)))
+  return wrap(nodes.regrIntercept(node(y), node(x)))
 }
 
 export function regrR2(y: Arg<Num>, x: Arg<Num>): Expression<number | null> {
-  return wrap(legacyAgg.regrR2(node(y), node(x)))
+  return wrap(nodes.regrR2(node(y), node(x)))
 }
 
 export function bitAnd(x: Arg<Num>): Expression<number | null> {
-  return wrap(legacyAgg.bitAnd(node(x)))
+  return wrap(nodes.bitAnd(node(x)))
 }
 
 export function bitOr(x: Arg<Num>): Expression<number | null> {
-  return wrap(legacyAgg.bitOr(node(x)))
+  return wrap(nodes.bitOr(node(x)))
 }
 
 export function bitXor(x: Arg<Num>): Expression<number | null> {
-  return wrap(legacyAgg.bitXor(node(x)))
+  return wrap(nodes.bitXor(node(x)))
 }
 
 export function boolAnd(x: Arg<boolean | null>): Expression<boolean | null> {
-  return wrap(legacyAgg.boolAnd(node(x)))
+  return wrap(nodes.boolAnd(node(x)))
 }
 
 export function boolOr(x: Arg<boolean | null>): Expression<boolean | null> {
-  return wrap(legacyAgg.boolOr(node(x)))
+  return wrap(nodes.boolOr(node(x)))
 }
 
 // ── Window functions (finish with .over()) ────────────────────────────────
 
 export function rowNumber(): Expression<number> {
-  return wrap(legacy.rowNumber())
+  return wrap(nodes.rowNumber())
 }
 
 export function rank(): Expression<number> {
-  return wrap(legacy.rank())
+  return wrap(nodes.rank())
 }
 
 export function denseRank(): Expression<number> {
-  return wrap(legacy.denseRank())
+  return wrap(nodes.denseRank())
 }
 
 export function ntile(buckets: number): Expression<number> {
-  return wrap(legacy.ntile(buckets))
+  return wrap(nodes.ntile(buckets))
 }
 
 /** The value offset rows back: null before the first row, unless a default is given. */
@@ -283,7 +286,7 @@ export function lag(
   offset?: number,
   fallback?: Arg<unknown>,
 ): Expression<unknown> {
-  return wrap(legacy.lag(node(x), offset, fallback === undefined ? undefined : node(fallback)))
+  return wrap(nodes.lag(node(x), offset, fallback === undefined ? undefined : node(fallback)))
 }
 
 export function lead<A extends Arg<unknown>>(x: A, offset?: number): Expression<Of<A> | null>
@@ -297,37 +300,37 @@ export function lead(
   offset?: number,
   fallback?: Arg<unknown>,
 ): Expression<unknown> {
-  return wrap(legacy.lead(node(x), offset, fallback === undefined ? undefined : node(fallback)))
+  return wrap(nodes.lead(node(x), offset, fallback === undefined ? undefined : node(fallback)))
 }
 
 export function firstValue<A extends Arg<unknown>>(x: A): Expression<Of<A>> {
-  return wrap(legacyAgg.firstValue(node(x)))
+  return wrap(nodes.firstValue(node(x)))
 }
 
 export function lastValue<A extends Arg<unknown>>(x: A): Expression<Of<A>> {
-  return wrap(legacyAgg.lastValue(node(x)))
+  return wrap(nodes.lastValue(node(x)))
 }
 
 /** Null when the frame has fewer than n rows. */
 export function nthValue<A extends Arg<unknown>>(x: A, n: number): Expression<Of<A> | null> {
-  return wrap(legacyAgg.nthValue(node(x), n))
+  return wrap(nodes.nthValue(node(x), n))
 }
 
 // ── Strings ───────────────────────────────────────────────────────────────
 
 export function upper<A extends Arg<Str>>(s: A): Expression<Maybe<A, string>> {
-  return wrap(legacy.upper(node(s)))
+  return wrap(nodes.upper(node(s)))
 }
 
 export function lower<A extends Arg<Str>>(s: A): Expression<Maybe<A, string>> {
-  return wrap(legacy.lower(node(s)))
+  return wrap(nodes.lower(node(s)))
 }
 
 /** Null when any argument can be null: MySQL returns NULL for one NULL argument. */
 export function concat<const A extends readonly [Arg<Str>, ...Arg<Str>[]]>(
   ...args: A
 ): Expression<Maybe<A[number], string>> {
-  return wrap(legacy.concat(...args.map(node)))
+  return wrap(nodes.concat(...args.map(node)))
 }
 
 /** 1-based start, as in SQL. */
@@ -336,23 +339,23 @@ export function substring<A extends Arg<Str>>(
   start: number,
   length?: number,
 ): Expression<Maybe<A, string>> {
-  return wrap(legacy.substring(node(s), start, length))
+  return wrap(nodes.substring(node(s), start, length))
 }
 
 export function trim<A extends Arg<Str>>(s: A): Expression<Maybe<A, string>> {
-  return wrap(legacy.trim(node(s)))
+  return wrap(nodes.trim(node(s)))
 }
 
 export function ltrim<A extends Arg<Str>>(s: A, chars?: Arg<string>): Expression<Maybe<A, string>> {
-  return wrap(legacy.ltrim(node(s), chars === undefined ? undefined : node(chars)))
+  return wrap(nodes.ltrim(node(s), chars === undefined ? undefined : node(chars)))
 }
 
 export function rtrim<A extends Arg<Str>>(s: A, chars?: Arg<string>): Expression<Maybe<A, string>> {
-  return wrap(legacy.rtrim(node(s), chars === undefined ? undefined : node(chars)))
+  return wrap(nodes.rtrim(node(s), chars === undefined ? undefined : node(chars)))
 }
 
 export function length<A extends Arg<Str>>(s: A): Expression<Maybe<A, number>> {
-  return wrap(legacy.length(node(s)))
+  return wrap(nodes.length(node(s)))
 }
 
 export function replace<A extends Arg<Str>>(
@@ -360,7 +363,7 @@ export function replace<A extends Arg<Str>>(
   needle: Arg<Str>,
   replacement: Arg<Str>,
 ): Expression<Maybe<A, string>> {
-  return wrap(legacy.replace(node(s), node(needle), node(replacement)))
+  return wrap(nodes.replace(node(s), node(needle), node(replacement)))
 }
 
 /** 1-based index of the first match, 0 when absent. */
@@ -368,7 +371,7 @@ export function position<A extends Arg<Str>, B extends Arg<Str>>(
   needle: A,
   haystack: B,
 ): Expression<Maybe<A | B, number>> {
-  return wrap(legacy.position(node(needle), node(haystack)))
+  return wrap(nodes.position(node(needle), node(haystack)))
 }
 
 export function overlay<A extends Arg<Str>>(
@@ -377,11 +380,11 @@ export function overlay<A extends Arg<Str>>(
   from: number,
   count?: number,
 ): Expression<Maybe<A, string>> {
-  return wrap(legacy.overlay(node(s), node(replacement), from, count))
+  return wrap(nodes.overlay(node(s), node(replacement), from, count))
 }
 
 export function reverse<A extends Arg<Str>>(s: A): Expression<Maybe<A, string>> {
-  return wrap(legacy.reverse(node(s)))
+  return wrap(nodes.reverse(node(s)))
 }
 
 export function regexpReplace<A extends Arg<Str>>(
@@ -390,7 +393,7 @@ export function regexpReplace<A extends Arg<Str>>(
   replacement: string,
   flags?: string,
 ): Expression<Maybe<A, string>> {
-  return wrap(legacy.regexpReplace(node(s), pattern, replacement, flags))
+  return wrap(nodes.regexpReplace(node(s), pattern, replacement, flags))
 }
 
 export function regexpLike<A extends Arg<Str>>(
@@ -398,7 +401,7 @@ export function regexpLike<A extends Arg<Str>>(
   pattern: string,
   flags?: string,
 ): Expression<Maybe<A, boolean>> {
-  return wrap(legacy.regexpLike(node(s), pattern, flags))
+  return wrap(nodes.regexpLike(node(s), pattern, flags))
 }
 
 /** The captured groups of the first match: null when nothing matches. */
@@ -407,7 +410,7 @@ export function regexpMatches(
   pattern: string,
   flags?: string,
 ): Expression<string[] | null> {
-  return wrap(legacy.regexpMatches(node(s), pattern, flags))
+  return wrap(nodes.regexpMatches(node(s), pattern, flags))
 }
 
 export function regexpSubstr(
@@ -417,88 +420,88 @@ export function regexpSubstr(
   occurrence?: number,
   flags?: string,
 ): Expression<string | null> {
-  return wrap(legacy.regexpSubstr(node(s), pattern, position, occurrence, flags))
+  return wrap(nodes.regexpSubstr(node(s), pattern, position, occurrence, flags))
 }
 
 // ── Numbers ───────────────────────────────────────────────────────────────
 
 export function abs<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>> {
-  return wrap(legacy.abs(node(x)))
+  return wrap(nodes.abs(node(x)))
 }
 
 export function round<A extends Arg<Num>>(x: A, precision?: number): Expression<Maybe<A, number>> {
-  return wrap(legacy.round(node(x), precision))
+  return wrap(nodes.round(node(x), precision))
 }
 
 export function ceil<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>> {
-  return wrap(legacy.ceil(node(x)))
+  return wrap(nodes.ceil(node(x)))
 }
 
 export function floor<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>> {
-  return wrap(legacy.floor(node(x)))
+  return wrap(nodes.floor(node(x)))
 }
 
 export function power<A extends Arg<Num>, B extends Arg<Num>>(
   base: A,
   exponent: B,
 ): Expression<Maybe<A | B, number>> {
-  return wrap(legacy.power(node(base), node(exponent)))
+  return wrap(nodes.power(node(base), node(exponent)))
 }
 
 export function sqrt<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>> {
-  return wrap(legacy.sqrt(node(x)))
+  return wrap(nodes.sqrt(node(x)))
 }
 
 export function ln<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>> {
-  return wrap(legacy.ln(node(x)))
+  return wrap(nodes.ln(node(x)))
 }
 
 /** Base-10 logarithm on every dialect. */
 export function log<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>> {
-  return wrap(legacy.log(node(x)))
+  return wrap(nodes.log(node(x)))
 }
 
 export function exp<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>> {
-  return wrap(legacy.exp(node(x)))
+  return wrap(nodes.exp(node(x)))
 }
 
 export function sign<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>> {
-  return wrap(legacy.sign(node(x)))
+  return wrap(nodes.sign(node(x)))
 }
 
 export function pi(): Expression<number> {
-  return wrap(legacy.pi())
+  return wrap(nodes.pi())
 }
 
 export function degrees<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>> {
-  return wrap(legacy.degrees(node(x)))
+  return wrap(nodes.degrees(node(x)))
 }
 
 export function radians<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>> {
-  return wrap(legacy.radians(node(x)))
+  return wrap(nodes.radians(node(x)))
 }
 
 export function sin<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>> {
-  return wrap(legacy.sin(node(x)))
+  return wrap(nodes.sin(node(x)))
 }
 
 export function cos<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>> {
-  return wrap(legacy.cos(node(x)))
+  return wrap(nodes.cos(node(x)))
 }
 
 export function tan<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>> {
-  return wrap(legacy.tan(node(x)))
+  return wrap(nodes.tan(node(x)))
 }
 
 // ── Dates ─────────────────────────────────────────────────────────────────
 
 /** NOW(): PG and MySQL. currentTimestamp() is the portable keyword. */
 export function now(): Expression<Date> {
-  return wrap(legacy.now())
+  return wrap(nodes.now())
 }
 
 export function currentTimestamp(): Expression<Date> {
-  return wrap(legacy.currentTimestamp())
+  return wrap(nodes.currentTimestamp())
 }
 
 export type ExtractField =
@@ -530,16 +533,16 @@ export function extract<A extends Arg<Time>>(
   field: ExtractField | Uppercase<ExtractField>,
   x: A,
 ): Expression<Maybe<A, number>> {
-  return wrap(legacy.extract(field, node(x)))
+  return wrap(nodes.extract(field, node(x)))
 }
 
 export function dateTrunc<A extends Arg<Time>>(unit: string, x: A): Expression<Maybe<A, Date>> {
-  return wrap(legacy.dateTrunc(unit, node(x)))
+  return wrap(nodes.dateTrunc(unit, node(x)))
 }
 
 /** The interval between two timestamps (the driver decides how it reads one). */
 export function age(end: Arg<Time>, start?: Arg<Time>): Expression<unknown> {
-  return wrap(legacy.age(node(end), start === undefined ? undefined : node(start)))
+  return wrap(nodes.age(node(end), start === undefined ? undefined : node(start)))
 }
 
 export function dateAdd<A extends Arg<Time>>(
@@ -547,7 +550,7 @@ export function dateAdd<A extends Arg<Time>>(
   amount: number,
   unit: DateIntervalUnit,
 ): Expression<Maybe<A, Date>> {
-  return wrap(legacy.dateAdd(node(x), amount, unit))
+  return wrap(nodes.dateAdd(node(x), amount, unit))
 }
 
 export function dateSub<A extends Arg<Time>>(
@@ -555,21 +558,21 @@ export function dateSub<A extends Arg<Time>>(
   amount: number,
   unit: DateIntervalUnit,
 ): Expression<Maybe<A, Date>> {
-  return wrap(legacy.dateSub(node(x), amount, unit))
+  return wrap(nodes.dateSub(node(x), amount, unit))
 }
 
 // ── Sequences ─────────────────────────────────────────────────────────────
 
 export function nextval(sequence: string): Expression<number> {
-  return wrap(legacy.nextval(sequence))
+  return wrap(nodes.nextval(sequence))
 }
 
 export function currval(sequence: string): Expression<number> {
-  return wrap(legacy.currval(sequence))
+  return wrap(nodes.currval(sequence))
 }
 
 export function setval(sequence: string, value: number, isCalled?: boolean): Expression<number> {
-  return wrap(legacy.setval(sequence, value, isCalled))
+  return wrap(nodes.setval(sequence, value, isCalled))
 }
 
 // ── JSON ──────────────────────────────────────────────────────────────────
@@ -580,7 +583,7 @@ export function jsonValue<T = unknown>(
   path: string,
   options?: { returning?: string },
 ): Expression<T | null> {
-  return wrap(legacy.jsonValue(node(json), path, options))
+  return wrap(nodes.jsonValue(node(json), path, options))
 }
 
 export function jsonQuery<T = unknown>(
@@ -588,18 +591,18 @@ export function jsonQuery<T = unknown>(
   path: string,
   options?: { returning?: string },
 ): Expression<T | null> {
-  return wrap(legacy.jsonQuery(node(json), path, options))
+  return wrap(nodes.jsonQuery(node(json), path, options))
 }
 
 export function jsonExists<A extends Arg<unknown>>(
   json: A,
   path: string,
 ): Expression<Maybe<A, boolean>> {
-  return wrap(legacy.jsonExists(node(json), path))
+  return wrap(nodes.jsonExists(node(json), path))
 }
 
 export function toJson(x: Arg<unknown>): Expression<unknown> {
-  return wrap(legacy.toJson(node(x)))
+  return wrap(nodes.toJson(node(x)))
 }
 
 /** JSON_BUILD_OBJECT / JSON_OBJECT with the keys of the object. */
@@ -607,8 +610,8 @@ export function jsonBuildObject<R extends Readonly<Record<string, Arg<unknown>>>
   fields: R,
 ): Expression<{ [K in keyof R]: Of<R[K]> }> {
   return wrap(
-    legacy.jsonBuildObject(
-      ...Object.entries(fields).map(([k, v]): [string, LegacyExpression<never>] => [k, node(v)]),
+    nodes.jsonBuildObject(
+      ...Object.entries(fields).map(([k, v]): [string, ExpressionNode] => [k, node(v)]),
     ),
   )
 }
@@ -618,66 +621,66 @@ export function jsonBuildObject<R extends Readonly<Record<string, Arg<unknown>>>
 type ArrayArg = Arg<readonly unknown[] | null>
 
 export function array<A extends Arg<unknown>>(elements: readonly A[]): Expression<Of<A>[]> {
-  return wrap(legacy.arrayLiteral(elements.map(node)))
+  return wrap(nodes.arrayLiteral(elements.map(node)))
 }
 
 export function arrayContains(arr: ArrayArg, values: ArrayArg): Expression<boolean> {
-  return wrap(legacy.arrayContains(node(arr), node(values)))
+  return wrap(nodes.arrayContains(node(arr), node(values)))
 }
 
 export function arrayContainedBy(arr: ArrayArg, values: ArrayArg): Expression<boolean> {
-  return wrap(legacy.arrayContainedBy(node(arr), node(values)))
+  return wrap(nodes.arrayContainedBy(node(arr), node(values)))
 }
 
 export function arrayOverlaps(arr: ArrayArg, values: ArrayArg): Expression<boolean> {
-  return wrap(legacy.arrayOverlaps(node(arr), node(values)))
+  return wrap(nodes.arrayOverlaps(node(arr), node(values)))
 }
 
 export function arrayAppend<A extends ArrayArg>(
   arr: A,
   element: Arg<Element<Of<A>>>,
 ): Expression<Maybe<A, Element<Of<A>>[]>> {
-  return wrap(legacy.arrayAppend(node(arr), node(element)))
+  return wrap(nodes.arrayAppend(node(arr), node(element)))
 }
 
 export function arrayPrepend<A extends ArrayArg>(
   element: Arg<Element<Of<A>>>,
   arr: A,
 ): Expression<Maybe<A, Element<Of<A>>[]>> {
-  return wrap(legacy.arrayPrepend(node(element), node(arr)))
+  return wrap(nodes.arrayPrepend(node(element), node(arr)))
 }
 
 export function arrayCat<A extends ArrayArg>(
   a: A,
   b: ArrayArg,
 ): Expression<Maybe<A, Element<Of<A>>[]>> {
-  return wrap(legacy.arrayCat(node(a), node(b)))
+  return wrap(nodes.arrayCat(node(a), node(b)))
 }
 
 /** NULL for an empty array, as in PostgreSQL. */
 export function arrayLength(arr: ArrayArg, dimension?: number): Expression<number | null> {
-  return wrap(legacy.arrayLength(node(arr), dimension))
+  return wrap(nodes.arrayLength(node(arr), dimension))
 }
 
 export function arrayPositions<A extends ArrayArg>(
   arr: A,
   element: Arg<Element<Of<A>>>,
 ): Expression<Maybe<A, number[]>> {
-  return wrap(legacy.arrayPositions(node(arr), node(element)))
+  return wrap(nodes.arrayPositions(node(arr), node(element)))
 }
 
 export function arrayPosition<A extends ArrayArg>(
   arr: A,
   element: Arg<Element<Of<A>>>,
 ): Expression<number | null> {
-  return wrap(legacy.arrayPosition(node(arr), node(element)))
+  return wrap(nodes.arrayPosition(node(arr), node(element)))
 }
 
 export function arrayRemove<A extends ArrayArg>(
   arr: A,
   element: Arg<Element<Of<A>>>,
 ): Expression<Maybe<A, Element<Of<A>>[]>> {
-  return wrap(legacy.arrayRemove(node(arr), node(element)))
+  return wrap(nodes.arrayRemove(node(arr), node(element)))
 }
 
 export function arrayReplace<A extends ArrayArg>(
@@ -685,7 +688,7 @@ export function arrayReplace<A extends ArrayArg>(
   find: Arg<Element<Of<A>>>,
   replacement: Arg<Element<Of<A>>>,
 ): Expression<Maybe<A, Element<Of<A>>[]>> {
-  return wrap(legacy.arrayReplace(node(arr), node(find), node(replacement)))
+  return wrap(nodes.arrayReplace(node(arr), node(find), node(replacement)))
 }
 
 export function arrayToString<A extends ArrayArg>(
@@ -694,7 +697,7 @@ export function arrayToString<A extends ArrayArg>(
   nullString?: Arg<string>,
 ): Expression<Maybe<A, string>> {
   return wrap(
-    legacy.arrayToString(
+    nodes.arrayToString(
       node(arr),
       node(separator),
       nullString === undefined ? undefined : node(nullString),
@@ -704,7 +707,7 @@ export function arrayToString<A extends ArrayArg>(
 
 /** A set-returning function: use it in a select list or a lateral source. */
 export function unnest<A extends ArrayArg>(arr: A): Expression<Element<Of<A>>> {
-  return wrap(legacy.unnest(node(arr)))
+  return wrap(nodes.unnest(node(arr)))
 }
 
 /**
@@ -714,18 +717,18 @@ export function unnest<A extends ArrayArg>(arr: A): Expression<Element<Of<A>>> {
 export function anyOf<A extends ArrayArg>(arr: A): Expression<Element<Of<A>>>
 export function anyOf<R>(query: RowSource<R>): Expression<SingleColumn<R>>
 export function anyOf(operand: unknown): Expression<unknown> {
-  return wrap(legacy.any(quantifiedOperand(operand)))
+  return wrap(nodes.any(quantifiedOperand(operand)))
 }
 
 /** x = ALL(array). */
 export function allOf<A extends ArrayArg>(arr: A): Expression<Element<Of<A>>>
 export function allOf<R>(query: RowSource<R>): Expression<SingleColumn<R>>
 export function allOf(operand: unknown): Expression<unknown> {
-  return wrap(legacy.all(quantifiedOperand(operand)))
+  return wrap(nodes.all(quantifiedOperand(operand)))
 }
 
-function quantifiedOperand(operand: unknown): LegacyExpression<never> {
-  if (isRowSource(operand)) return lift(scalar(operand))
+function quantifiedOperand(operand: unknown): ExpressionNode {
+  if (isRowSource(operand)) return scalar(operand).node
   return node(operand)
 }
 
@@ -740,15 +743,15 @@ type GroupingItem = ExpressionLike<unknown>
 export function groupingSets(
   sets: ReadonlyArray<ReadonlyArray<GroupingItem>>,
 ): Expression<unknown> {
-  return wrap(legacy.groupingSets(sets.map((s) => s.map((e) => e.node))))
+  return wrap(nodes.groupingSets(sets.map((s) => s.map((e) => e.node))))
 }
 
 export function cube(...columns: GroupingItem[]): Expression<unknown> {
-  return wrap(legacy.cube(...columns.map((e) => e.node)))
+  return wrap(nodes.cube(...columns.map((e) => e.node)))
 }
 
 export function rollup(...columns: GroupingItem[]): Expression<unknown> {
-  return wrap(legacy.rollup(...columns.map((e) => e.node)))
+  return wrap(nodes.rollup(...columns.map((e) => e.node)))
 }
 
 // ── Other ─────────────────────────────────────────────────────────────────
@@ -757,7 +760,7 @@ export function rollup(...columns: GroupingItem[]): Expression<unknown> {
 export function tuple<const A extends readonly Arg<unknown>[]>(
   ...items: A
 ): Expression<{ [I in keyof A]: Of<A[I]> }> {
-  return wrap(legacy.tuple(...items.map(node)))
+  return wrap(nodes.tuple(...items.map(node)))
 }
 
 /** Full-text search over columns: the printer picks the dialect's syntax. */
@@ -766,25 +769,25 @@ export function textSearch(
   query: Arg<string>,
   options?: { mode?: FullTextSearchMode; language?: string },
 ): Expression<boolean> {
-  return wrap(legacy.textSearch(columns.map(node), node(query), options))
+  return wrap(nodes.textSearch(columns.map(node), node(query), options))
 }
 
 /** A call to a named SQL function. The name must be a plain identifier. */
 export function sqlFn<T = unknown>(name: string, ...args: Arg<unknown>[]): Expression<T> {
-  return wrap(legacy.sqlFn(name, ...args.map(node)))
+  return wrap(nodes.sqlFn(name, ...args.map(node)))
 }
 
 /** Like sqlFn, without checking the name: never pass user input. */
 export function unsafeSqlFn<T = unknown>(name: string, ...args: Arg<unknown>[]): Expression<T> {
-  return wrap(legacy.unsafeSqlFn(name, ...args.map(node)))
+  return wrap(nodes.unsafeSqlFn(name, ...args.map(node)))
 }
 
 /** PostgreSQL merge_action(), for RETURNING on MERGE. */
 export function mergeAction(): Expression<string> {
-  return wrap(legacy.mergeAction())
+  return wrap(nodes.mergeAction())
 }
 
 /** SQL Server $action, for OUTPUT on MERGE. */
 export function mergeActionMssql(): Expression<string> {
-  return wrap(legacy.mergeActionMssql())
+  return wrap(nodes.mergeActionMssql())
 }
