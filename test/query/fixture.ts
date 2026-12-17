@@ -9,8 +9,8 @@ import type { SumakPlugin } from "../../src/plugin/types.ts"
 import type { QueryRoot } from "../../src/query/select.ts"
 import { queryRoot } from "../../src/query/select.ts"
 import { boolean, integer, serial, text } from "../../src/schema/column.ts"
-import type { Sumak } from "../../src/sumak.ts"
-import { sumak } from "../../src/sumak.ts"
+import type { Sumak } from "../legacy.ts"
+import { sumak } from "../legacy.ts"
 
 export const tables = {
   users: {

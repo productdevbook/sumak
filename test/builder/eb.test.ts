@@ -22,7 +22,7 @@ import {
 import { select } from "../../src/builder/select.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { serial, text, integer, boolean, jsonb } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 const db = sumak({
   dialect: pgDialect(),

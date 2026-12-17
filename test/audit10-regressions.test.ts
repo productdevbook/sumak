@@ -9,7 +9,7 @@ import { sqliteDialect } from "../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../src/errors.ts"
 import { PgPrinter } from "../src/printer/pg.ts"
 import { integer, serial, text } from "../src/schema/column.ts"
-import { sumak } from "../src/sumak.ts"
+import { sumak } from "./legacy.ts"
 
 describe("Audit #10 regressions", () => {
   describe("INSERT values() row-shape mismatch throws", () => {

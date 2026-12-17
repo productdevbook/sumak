@@ -10,7 +10,7 @@ import { MssqlPrinter } from "../src/printer/mssql.ts"
 import { MysqlPrinter } from "../src/printer/mysql.ts"
 import { PgPrinter } from "../src/printer/pg.ts"
 import { serial, text } from "../src/schema/column.ts"
-import { sumak } from "../src/sumak.ts"
+import { sumak } from "./legacy.ts"
 
 describe("Audit #5 regressions", () => {
   describe("MSSQL OUTPUT clause handles qualified star", () => {

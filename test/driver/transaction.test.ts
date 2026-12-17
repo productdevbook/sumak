@@ -4,7 +4,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { MissingDriverError } from "../../src/driver/execute.ts"
 import type { Driver } from "../../src/driver/types.ts"
 import { integer, serial, text } from "../../src/schema/index.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 // Records every call and can optionally fail on demand.
 function recordingDriver(

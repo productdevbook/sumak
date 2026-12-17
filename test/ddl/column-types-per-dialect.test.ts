@@ -32,8 +32,8 @@ import {
   varchar,
 } from "../../src/schema/column.ts"
 import { defineTable } from "../../src/schema/table.ts"
-import { sumak } from "../../src/sumak.ts"
 import { validateDataType } from "../../src/utils/security.ts"
+import { sumak } from "../legacy.ts"
 
 const dialects = {
   pg: pgDialect,

@@ -9,7 +9,7 @@ import {
   runPlan,
 } from "../../src/migrate/runner.ts"
 import { serial, text } from "../../src/schema/index.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 function recordingDriver(): Driver & {
   calls: { kind: "query" | "execute"; sql: string; params: readonly unknown[] }[]

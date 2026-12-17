@@ -242,6 +242,12 @@ export function normalizeStrings(config: NormalizeStringsConfig): SumakPlugin {
 
   return {
     name: "normalize-strings",
+    targets: {
+      tables: [...tables.keys()],
+      columns: [...tables].flatMap(([table, cols]) =>
+        [...cols.keys()].map((column) => ({ table, column })),
+      ),
+    },
     transformNode(node: ASTNode): ASTNode {
       switch (node.type) {
         case "insert":

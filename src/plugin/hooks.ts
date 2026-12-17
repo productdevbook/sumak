@@ -114,6 +114,13 @@ export class Hookable {
     return result
   }
 
+  /** A new registry holding the same handlers; registering on one does not touch the other. */
+  fork(): Hookable {
+    const copy = new Hookable()
+    for (const [name, handlers] of this._hooks) copy._hooks.set(name, [...handlers])
+    return copy
+  }
+
   /**
    * Check if any handlers are registered for a hook.
    */

@@ -4,7 +4,7 @@ import { introspectSqlite } from "../introspect/sqlite.ts"
 import type { IntrospectedTable } from "../introspect/types.ts"
 import { ColumnBuilder } from "../schema/column.ts"
 import type { IndexDef, NormalizedTable, TableConstraints } from "../schema/table.ts"
-import type { Sumak } from "../sumak.ts"
+import type { MigrationDb } from "./db.ts"
 import { diffSchemas, markLive, normalizeSchema, splitSchema } from "./diff.ts"
 import type { SchemaLike } from "./diff.ts"
 import { liveBuilder, mergedColumn, same } from "./live-shared.ts"
@@ -140,7 +140,7 @@ function liveIndex(name: string, intro: IntrospectedTable): IndexDef {
   })
 }
 
-export async function readLiveSqlite<DB>(db: Sumak<DB>, desired: SchemaLike): Promise<LiveSchema> {
+export async function readLiveSqlite(db: MigrationDb, desired: SchemaLike): Promise<LiveSchema> {
   const driver = db.driverOrNull()
   if (!driver)
     throw new Error("readLiveSchema needs a driver — pass `driver` to `sumak({ … , driver })`")

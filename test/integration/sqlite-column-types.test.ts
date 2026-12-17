@@ -28,7 +28,7 @@ import {
   uuid,
   varchar,
 } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const Database = (await import("better-sqlite3" as any)).default as new (

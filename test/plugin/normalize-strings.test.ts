@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { normalizeStrings } from "../../src/plugin/normalize-strings.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 describe("normalizeStrings", () => {
   describe("INSERT", () => {

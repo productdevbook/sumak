@@ -5,7 +5,7 @@ import { typedCol } from "../../src/ast/typed-expression.ts"
 import { age, dateTrunc, extract } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { serial, text, timestamp } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 

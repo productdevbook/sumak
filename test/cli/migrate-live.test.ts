@@ -8,6 +8,7 @@ import { CliError } from "../../src/cli/errors.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import type { Driver } from "../../src/driver/types.ts"
 import { serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
@@ -153,7 +154,7 @@ describe("sumak migrate against a live PostgreSQL database", () => {
     expect(stepTypes(await migrate(viaInstance, "plan"))).toEqual(["drop_view", "create_view"])
   })
 
-  it("leaves live views, functions, triggers and policies alone when the schema is only { tables }", async () => {
+  it("leaves live views, functions, triggers and policies alone when the schema declares only tables", async () => {
     await migrate(forSchema(), "up")
     await pg.exec(`
       CREATE VIEW hand_view AS SELECT 1 AS x;
@@ -161,7 +162,7 @@ describe("sumak migrate against a live PostgreSQL database", () => {
       CREATE TYPE hand_enum AS ENUM ('a');
     `)
     const { tables } = buildSchema()
-    const tablesOnly = config(() => ({ tables }))
+    const tablesOnly = config(() => defineSchema({ tables }))
     expect(await migrate(tablesOnly, "plan")).toBe("-- no changes\n")
     await migrate(tablesOnly, "up", { "allow-destructive": true })
     expect(await exists("hand_view")).toBe(true)
@@ -316,11 +317,16 @@ describe("sumak migrate against a live PostgreSQL database", () => {
   })
 
   it("warns about declarations it cannot compare with the live database", async () => {
-    const withComment = config(() => ({
-      tables: {
-        lcl_note: { id: serial().primaryKey(), item: text().notNull().comment("what was audited") },
-      },
-    }))
+    const withComment = config(() =>
+      defineSchema({
+        tables: {
+          lcl_note: {
+            id: serial().primaryKey(),
+            item: text().notNull().comment("what was audited"),
+          },
+        },
+      }),
+    )
     await migrate(withComment, "up")
     expect(stderr).not.toContain("comments")
     await migrate(withComment, "plan")

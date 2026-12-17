@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { add, div, mod, mul, sub, val } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { integer, serial } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 const db = sumak({
   dialect: pgDialect(),

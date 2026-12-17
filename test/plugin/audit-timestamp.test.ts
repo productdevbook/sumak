@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { AuditTimestampPlugin } from "../../src/plugin/audit-timestamp.ts"
 import { serial, text, timestamptz } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 describe("AuditTimestampPlugin", () => {
   const db = sumak({

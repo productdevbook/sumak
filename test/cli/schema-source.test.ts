@@ -31,11 +31,6 @@ describe("resolveSchema", () => {
     expect(
       db.compileDDL({ type: "create_type_enum", name: "ss_role", values: ["a"] }).sql,
     ).toContain("CREATE TYPE")
-  })
-
-  it("takes the tables of a { tables } object", async () => {
-    const { desired, db } = await resolve(() => ({ tables }))
-    expect(desired).toBe(tables)
     expect(db.dialectName()).toBe("pg")
     expect(db.driverOrNull()).toBe(driver)
   })
@@ -43,20 +38,20 @@ describe("resolveSchema", () => {
   it("keeps the schema a sumak({ schema }) instance was built from", async () => {
     const schema = defineSchema({ tables, enums: { ss_role: ["a", "b"] } })
     const instance = sumak({ dialect: pgDialect(), schema })
-    const { desired } = await resolve(() => instance)
-    expect(desired).toBe(schema)
-  })
-
-  it("takes the tables of a sumak({ tables }) instance", async () => {
-    const instance = sumak({ dialect: pgDialect(), tables })
     const { desired, db } = await resolve(() => instance)
-    expect(Object.keys(desired)).toEqual(["ss_users"])
+    expect(desired).toBe(schema)
+    expect(db.definition).toBe(schema)
     expect(db.driverOrNull()).toBe(driver)
   })
 
   it("accepts a promise", async () => {
-    const { desired } = await resolve(async () => ({ tables }))
-    expect(desired).toBe(tables)
+    const schema = defineSchema({ tables })
+    const { desired } = await resolve(async () => schema)
+    expect(desired).toBe(schema)
+  })
+
+  it("rejects a bare { tables } object: the schema is a defineSchema() value", async () => {
+    await expect(resolve(() => ({ tables }) as never)).rejects.toBeInstanceOf(CliError)
   })
 
   it("rejects anything else with a CliError", async () => {

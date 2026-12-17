@@ -4,7 +4,7 @@ import type { Driver } from "../driver/types.ts"
 import { isSchema, managedKinds } from "../schema/define-schema.ts"
 import type { SchemaKind } from "../schema/define-schema.ts"
 import type { NormalizedTable } from "../schema/table.ts"
-import type { Sumak } from "../sumak.ts"
+import type { MigrationDb } from "./db.ts"
 import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
 import type { SchemaLike } from "./diff.ts"
 import type { LiveColumn, Outcome } from "./live-shared.ts"
@@ -273,8 +273,8 @@ const flat = (sql: string): string =>
     .trim()
     .replace(/^CREATE (?:OR ALTER )?VIEW /i, "CREATE VIEW ")
 
-export async function readLiveMssql<DB>(
-  db: Sumak<DB>,
+export async function readLiveMssql(
+  db: MigrationDb,
   desired: SchemaLike,
   schema: string,
 ): Promise<LiveSchema> {

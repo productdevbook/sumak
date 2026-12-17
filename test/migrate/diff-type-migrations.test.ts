@@ -4,7 +4,7 @@ import { sql } from "../../src/builder/sql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 function compile(nodes: { type: string }[], dialect = pgDialect()) {
   const db = sumak({ dialect, tables: {} })

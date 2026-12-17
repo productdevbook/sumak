@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { boolean, integer, interval, serial, text, varchar } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 describe("ColumnBuilder enhancements", () => {
   it("stores default value", () => {

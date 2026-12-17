@@ -4,7 +4,7 @@ import { sql } from "../../src/builder/sql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { integer, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 // Column-level CHECK constraints. The builder captures the expression
 // on `ColumnDef.check` — either as a raw SQL fragment (schema-design

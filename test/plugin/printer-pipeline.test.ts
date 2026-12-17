@@ -4,7 +4,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { multiTenant } from "../../src/plugin/factories.ts"
 import { PgPrinter } from "../../src/printer/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 const tables = {
   orders: { id: serial().primaryKey(), tenant_id: integer().defaultTo(0), note: text() },

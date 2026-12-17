@@ -6,6 +6,8 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { pgliteDriver } from "../integration/pglite-driver.ts"
+import { sharedPglite } from "../integration/shared-pglite.ts"
 import {
   arg,
   createFunction,
@@ -15,9 +17,7 @@ import {
   sql,
   sumak,
   val,
-} from "../../src/index.ts"
-import { pgliteDriver } from "../integration/pglite-driver.ts"
-import { sharedPglite } from "../integration/shared-pglite.ts"
+} from "../legacy.ts"
 
 const pg = sumak({ dialect: pgDialect(), tables: {} })
 

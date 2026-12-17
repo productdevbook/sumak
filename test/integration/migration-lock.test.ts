@@ -5,7 +5,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import type { QueryEvent } from "../../src/driver/types.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
 import { serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 

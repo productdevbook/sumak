@@ -8,7 +8,7 @@ import { CliError } from "../errors.ts"
 /** Read the live database for `migrate` and `generate`. */
 export async function readLive(
   config: SumakConfig,
-  db: Sumak<any>,
+  db: Sumak<any, any>,
   desired: SchemaLike,
 ): Promise<LiveSchema> {
   return readLiveSchema(db, desired, { namespace: config.namespace })

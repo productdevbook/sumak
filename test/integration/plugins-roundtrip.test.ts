@@ -8,7 +8,7 @@ import { normalizeStrings } from "../../src/plugin/factories.ts"
 import { softDelete } from "../../src/plugin/factories.ts"
 import { subjectType } from "../../src/plugin/factories.ts"
 import { integer, serial, text, timestamp } from "../../src/schema/index.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 

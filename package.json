@@ -64,6 +64,18 @@
       "types": "./dist/schema.d.mts",
       "default": "./dist/schema.mjs"
     },
+    "./ddl": {
+      "types": "./dist/ddl.d.mts",
+      "default": "./dist/ddl.mjs"
+    },
+    "./migrate": {
+      "types": "./dist/migrate.d.mts",
+      "default": "./dist/migrate.mjs"
+    },
+    "./introspect": {
+      "types": "./dist/introspect.d.mts",
+      "default": "./dist/introspect.mjs"
+    },
     "./otel": {
       "types": "./dist/otel.d.mts",
       "default": "./dist/otel.mjs"

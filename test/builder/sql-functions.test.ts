@@ -20,7 +20,7 @@ import {
 } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { serial, text, integer } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 const db = sumak({
   dialect: pgDialect(),

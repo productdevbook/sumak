@@ -1,7 +1,7 @@
 import { describe, it } from "vitest"
 
 import { integer, serial, text } from "../../src/schema/index.ts"
-import { assertParity } from "../helpers/parity.ts"
+import { assertParity } from "../helpers/parity-legacy.ts"
 
 const TABLES = {
   users: { id: serial().primaryKey(), name: text().notNull() },

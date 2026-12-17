@@ -8,7 +8,7 @@ import { DestructiveMigrationError, diffSchemas } from "../../src/migrate/diff.t
 import { planMigration } from "../../src/migrate/runner.ts"
 import { ColumnBuilder, integer, serial, varchar } from "../../src/schema/column.ts"
 import { defineTable } from "../../src/schema/table.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 const dialects = {
   pg: pgDialect,

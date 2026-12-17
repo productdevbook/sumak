@@ -9,8 +9,8 @@ import { AuditTimestampPlugin } from "../src/plugin/audit-timestamp.ts"
 import { MssqlPrinter } from "../src/printer/mssql.ts"
 import { PgPrinter } from "../src/printer/pg.ts"
 import { serial, text, timestamptz } from "../src/schema/column.ts"
-import { sumak } from "../src/sumak.ts"
 import { parseTableRef } from "../src/utils/table-ref.ts"
+import { sumak } from "./legacy.ts"
 
 describe("Audit #15 regressions", () => {
   describe("MSSQL boolean literal emits 1/0", () => {

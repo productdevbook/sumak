@@ -5,7 +5,7 @@ import { and, case_, cast, count, exists, not, or, val } from "../../src/builder
 import { select } from "../../src/builder/select.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { boolean, integer, jsonb, serial, text, timestamp } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
 const db = sumak({

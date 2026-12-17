@@ -8,7 +8,7 @@ import { optimize } from "../src/optimize/optimizer.ts"
 import { MultiTenantPlugin } from "../src/plugin/multi-tenant.ts"
 import { PgPrinter } from "../src/printer/pg.ts"
 import { enumType, integer, serial, text } from "../src/schema/column.ts"
-import { sumak } from "../src/sumak.ts"
+import { sumak } from "./legacy.ts"
 
 describe("Audit #13 regressions", () => {
   describe("nested sql`` template sentinel renumbering", () => {

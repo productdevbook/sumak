@@ -12,6 +12,7 @@ import { resolveSchema } from "../../src/cli/schema-source.ts"
 import type { Driver } from "../../src/driver/types.ts"
 import type { LiveSchema } from "../../src/migrate/live.ts"
 import { serial } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 
 const live = (removals: string[], warnings: string[] = []): LiveSchema => ({
   before: {},
@@ -73,7 +74,7 @@ describe("readLive", () => {
     const config: SumakConfig = {
       dialect,
       driver: () => driver,
-      schema: () => ({ tables: { t: { id: serial().primaryKey() } } }),
+      schema: () => defineSchema({ tables: { t: { id: serial().primaryKey() } } }),
     }
     const { db, desired } = await resolveSchema(config, driver)
     return readLive(config, db, desired)

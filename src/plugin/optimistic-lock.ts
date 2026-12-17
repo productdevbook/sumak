@@ -1,7 +1,7 @@
 import { and, binOp, col, eq, param } from "../ast/expression.ts"
 import type { ASTNode, InsertNode, UpdateNode } from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
-import type { SumakPlugin } from "./types.ts"
+import type { PluginTargets, SumakPlugin } from "./types.ts"
 
 /**
  * Plugin that implements optimistic locking for configured tables.
@@ -32,6 +32,7 @@ export class OptimisticLockPlugin implements SumakPlugin {
   private column: string
   private getVersion: () => number
   private initialVersion: number
+  readonly targets: PluginTargets
 
   constructor(config: {
     tables: string[]
@@ -41,6 +42,13 @@ export class OptimisticLockPlugin implements SumakPlugin {
     initialVersion?: number
   }) {
     this.tables = new Set(config.tables)
+    this.targets = {
+      tables: [...config.tables],
+      columns:
+        config.column === undefined
+          ? []
+          : config.tables.map((table) => ({ table, column: config.column! })),
+    }
     this.column = config.column ?? "version"
     const curr = config.currentVersion ?? 1
     this.getVersion = typeof curr === "function" ? curr : () => curr as number

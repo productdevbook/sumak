@@ -7,6 +7,7 @@ import {
   cast as rawCast,
   not as rawNot,
 } from "../ast/expression.ts"
+import { MSSQL_ACTION_FUNCTION_NAME } from "../ast/mssql-action.ts"
 import type {
   CaseNode,
   ExpressionNode,
@@ -648,7 +649,7 @@ export function mergeActionMssql(): Expression<string> {
  * column inside MERGE OUTPUT. Exported for the printer; not intended
  * for direct user use.
  */
-export const MSSQL_ACTION_FUNCTION_NAME = "__SUMAK_MSSQL_ACTION__"
+export { MSSQL_ACTION_FUNCTION_NAME }
 
 // Aggregate helpers live in `./aggregate.ts` so this file can stay
 // focused on the typed-expression core. The re-export here preserves

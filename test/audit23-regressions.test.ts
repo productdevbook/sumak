@@ -7,7 +7,7 @@ import { pgDialect } from "../src/dialect/pg.ts"
 import { MultiTenantPlugin } from "../src/plugin/multi-tenant.ts"
 import { SoftDeletePlugin } from "../src/plugin/soft-delete.ts"
 import { integer, serial, text, timestamptz } from "../src/schema/column.ts"
-import { sumak } from "../src/sumak.ts"
+import { sumak } from "./legacy.ts"
 
 describe("Audit #23 regressions", () => {
   describe("DDL AS SELECT is plugin-walked (CREATE TABLE AS SELECT)", () => {

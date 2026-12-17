@@ -4,8 +4,8 @@ import type { Driver } from "../driver/types.ts"
 import { isSchema, managedKinds } from "../schema/define-schema.ts"
 import type { SchemaKind } from "../schema/define-schema.ts"
 import type { NormalizedTable } from "../schema/table.ts"
-import type { Sumak } from "../sumak.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
+import type { MigrationDb } from "./db.ts"
 import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
 import type { SchemaLike } from "./diff.ts"
 import type { LiveColumn, Outcome } from "./live-shared.ts"
@@ -211,8 +211,8 @@ async function readForeignKeys(
 const names = async (driver: Driver, sql: string, params: unknown[]): Promise<string[]> =>
   ((await driver.query(sql, params)) as { name: unknown }[]).map((r) => text(r.name))
 
-export async function readLiveMysql<DB>(
-  db: Sumak<DB>,
+export async function readLiveMysql(
+  db: MigrationDb,
   desired: SchemaLike,
   namespace: string | undefined,
 ): Promise<LiveSchema> {

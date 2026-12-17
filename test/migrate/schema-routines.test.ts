@@ -7,12 +7,12 @@ import { add } from "../../src/builder/eb.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
-import { val } from "../../src/index.ts"
 import { DestructiveMigrationError, diffSchemas } from "../../src/migrate/diff.ts"
 import { planMigration } from "../../src/migrate/runner.ts"
 import { integer, serial } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
-import { sumak } from "../../src/sumak.ts"
+import { val } from "../legacy.ts"
+import { sumak } from "../legacy.ts"
 
 const tables = { items: { id: serial().primaryKey(), qty: integer() } }
 

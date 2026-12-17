@@ -5,7 +5,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { integer, text } from "../../src/schema/column.ts"
 import { defineTable } from "../../src/schema/table.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 function compile(nodes: { type: string }[]): string[] {
   const db = sumak({ dialect: pgDialect(), tables: {} })

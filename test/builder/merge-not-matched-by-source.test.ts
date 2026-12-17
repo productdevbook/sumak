@@ -7,8 +7,8 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { MssqlPrinter } from "../../src/printer/mssql.ts"
 import { PgPrinter } from "../../src/printer/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
+import { sumak } from "../legacy.ts"
 
 function pgPrinter() {
   return new PgPrinter()

@@ -8,7 +8,7 @@ import { mysql2Driver } from "../../../src/drivers/mysql2.ts"
 import { UnsupportedDialectFeatureError } from "../../../src/errors.ts"
 import { applyMigration, planMigration } from "../../../src/migrate/runner.ts"
 import { interval, text } from "../../../src/schema/column.ts"
-import { sumak } from "../../../src/sumak.ts"
+import { sumak } from "../../legacy.ts"
 import { expectedRow, runAllTypes } from "./all-types.ts"
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env

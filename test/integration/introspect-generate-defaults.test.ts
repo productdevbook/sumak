@@ -6,7 +6,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { generateSchemaCode, introspectPg } from "../../src/introspect/index.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
 import * as schemaFactories from "../../src/schema/index.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 

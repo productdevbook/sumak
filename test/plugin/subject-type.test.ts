@@ -5,7 +5,7 @@ import type { Driver } from "../../src/driver/types.ts"
 import { deriveResultContext } from "../../src/plugin/result-context.ts"
 import { subjectType } from "../../src/plugin/subject-type.ts"
 import { integer, serial, text } from "../../src/schema/index.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 function canned(rows: Record<string, unknown>[]): Driver {
   return {

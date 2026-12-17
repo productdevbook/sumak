@@ -3,7 +3,6 @@ import { describe, expect, expectTypeOf, it } from "vitest"
 import { arg, createFunction } from "../../src/builder/ddl/function.ts"
 import { add } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { val } from "../../src/index.ts"
 import { diffSchemas, normalizeSchema } from "../../src/migrate/diff.ts"
 import type { Expression } from "../../src/query/expression.ts"
 import { schemaRoot } from "../../src/query/schema-root.ts"
@@ -20,7 +19,8 @@ import type {
   WritableDb,
 } from "../../src/schema/schema-types.ts"
 import { defineTable } from "../../src/schema/table.ts"
-import { sumak } from "../../src/sumak.ts"
+import { val } from "../legacy.ts"
+import { sumak } from "../legacy.ts"
 
 function typeOnly(_check: () => void): void {}
 

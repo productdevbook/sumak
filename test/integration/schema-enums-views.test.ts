@@ -6,7 +6,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
 import { ColumnBuilder, integer, serial } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 

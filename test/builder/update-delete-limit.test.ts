@@ -7,7 +7,7 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 describe("UPDATE with ORDER BY and LIMIT (MySQL)", () => {
   const db = sumak({

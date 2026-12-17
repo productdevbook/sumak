@@ -7,7 +7,7 @@ import type {
   MergeWhenNotMatched,
   UpdateNode,
 } from "../ast/nodes.ts"
-import type { SumakPlugin } from "./types.ts"
+import type { PluginTargets, SumakPlugin } from "./types.ts"
 
 interface AuditTimestampConfig {
   tables: string[]
@@ -61,9 +61,18 @@ export class AuditTimestampPlugin implements SumakPlugin {
   private getUserId: (() => unknown) | undefined
   private createdBy: string
   private updatedBy: string
+  readonly targets: PluginTargets
 
   constructor(config: AuditTimestampConfig) {
     this.tables = new Set(config.tables)
+    this.targets = {
+      tables: [...config.tables],
+      columns: config.tables.flatMap((table) =>
+        [config.createdAt, config.updatedAt, config.createdBy, config.updatedBy]
+          .filter((column): column is string => column !== undefined)
+          .map((column) => ({ table, column })),
+      ),
+    }
     this.createdAt = config.createdAt ?? "created_at"
     this.updatedAt = config.updatedAt ?? "updated_at"
     this.getUserId = config.userId

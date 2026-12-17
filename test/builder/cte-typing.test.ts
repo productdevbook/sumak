@@ -2,10 +2,10 @@ import type { PGlite } from "@electric-sql/pglite"
 import { beforeAll, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { sumak } from "../../src/index.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
+import { sumak } from "../legacy.ts"
 
 // `.with()` used to return the same builder type it was called on, so the CTE
 // name was not a table anyone could join. `bench/src/scenarios.ts` reached for

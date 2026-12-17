@@ -10,7 +10,7 @@ import type { Dialect } from "../../src/dialect/types.ts"
 import { SecurityError } from "../../src/errors.ts"
 import { PgPrinter } from "../../src/printer/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 const db = sumak({
   dialect: pgDialect(),

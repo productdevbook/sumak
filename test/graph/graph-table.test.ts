@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { serial } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 // Minimal db — graph tables don't rely on the `tables` map today.
 const db = sumak({

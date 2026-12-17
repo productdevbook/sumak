@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { audit } from "../../src/plugin/factories.ts"
 import { integer, serial, text, timestamp } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 // audit() grew `userId: () => unknown` alongside the existing
 // timestamp columns. When set, every INSERT/UPDATE on a configured

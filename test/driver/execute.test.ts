@@ -4,7 +4,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { MissingDriverError, UnexpectedRowCountError } from "../../src/driver/execute.ts"
 import type { Driver } from "../../src/driver/types.ts"
 import { integer, serial, text } from "../../src/schema/index.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 // ── Fake driver ───────────────────────────────────────────────────
 // Records every (sql, params) pair and returns canned rows. No real

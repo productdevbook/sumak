@@ -1,6 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
 
-import { sql } from "../../src/index.ts"
 import {
   bigserial,
   boolean,
@@ -18,6 +17,7 @@ import type {
   InferSelectModel,
   InferUpdateModel,
 } from "../../src/schema/types.ts"
+import { sql } from "../legacy.ts"
 
 describe("column factories are nullable", () => {
   it("types a bare column as nullable and optional on write", () => {
@@ -128,9 +128,7 @@ describe("row models", () => {
 
   it("InferInsertModel requires only not-null columns without a default", () => {
     type Ins = InferInsertModel<Cols>
-    expectTypeOf<Ins["name"]>().toEqualTypeOf<
-      string | import("../../src/index.ts").Expression<string>
-    >()
+    expectTypeOf<Ins["name"]>().toEqualTypeOf<string | import("../legacy.ts").Expression<string>>()
     const ok: Ins = { name: "ada" }
     // @ts-expect-error name is not null and has no default
     const missing: Ins = { bio: "x" }

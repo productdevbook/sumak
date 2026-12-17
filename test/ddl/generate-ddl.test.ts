@@ -6,7 +6,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { boolean, integer, serial, text, timestamp } from "../../src/schema/column.ts"
 import { defineTable } from "../../src/schema/table.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 describe("generateDDL — auto CREATE TABLE from schema", () => {
   it("generates CREATE TABLE for single table", () => {

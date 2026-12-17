@@ -1,13 +1,18 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, expectTypeOf, it } from "vitest"
 
+import { mssqlDialect } from "../src/dialect/mssql.ts"
+import { mysqlDialect } from "../src/dialect/mysql.ts"
 import { pgDialect } from "../src/dialect/pg.ts"
-import { SoftDeletePlugin } from "../src/plugin/soft-delete.ts"
-import { WithSchemaPlugin } from "../src/plugin/with-schema.ts"
+import { MissingDriverError } from "../src/driver/execute.ts"
+import type { Driver } from "../src/driver/types.ts"
+import { SumakError } from "../src/errors.ts"
+import { tx } from "../src/ns/tx.ts"
+import { audit, multiTenant, softDelete, withSchema } from "../src/plugin/factories.ts"
 import { boolean, integer, serial, text, timestamp } from "../src/schema/column.ts"
-import { sumak } from "../src/sumak.ts"
+import { defineSchema } from "../src/schema/define-schema.ts"
+import { Sumak, sumak } from "../src/sumak.ts"
 
-const db = sumak({
-  dialect: pgDialect(),
+const schema = defineSchema({
   tables: {
     users: {
       id: serial().primaryKey(),
@@ -23,77 +28,279 @@ const db = sumak({
       userId: integer().references("users", "id"),
     },
   },
-})
+}).views(({ db }) => ({
+  userNames: db.selectFrom("users").select("name"),
+}))
 
-describe("sumak() — clean API", () => {
+const db = sumak({ dialect: pgDialect(), schema })
+
+function recordingDriver(): { driver: Driver; log: string[] } {
+  const log: string[] = []
+  const driver: Driver = {
+    async query(sql, params) {
+      log.push(`query ${sql} ${JSON.stringify(params)}`)
+      return [{ id: 1, name: "a" }]
+    },
+    async execute(sql, params) {
+      log.push(`execute ${sql} ${JSON.stringify(params)}`)
+      return { affected: 1 }
+    },
+  }
+  return { driver, log }
+}
+
+describe("sumak()", () => {
   it("selectFrom infers table names", () => {
-    expect(db.selectFrom("users").compile(db.printer()).sql).toBe('SELECT * FROM "users"')
+    expect(db.selectFrom("users").toSQL().sql).toBe('SELECT * FROM "users"')
   })
 
   it("select narrows columns", () => {
-    const q = db.selectFrom("users").select("id", "name")
-    expect(q.compile(db.printer()).sql).toBe('SELECT "id", "name" FROM "users"')
+    expect(db.selectFrom("users").select("id", "name").toSQL().sql).toBe(
+      'SELECT "id", "name" FROM "users"',
+    )
   })
 
-  it("where with callback", () => {
+  it("where takes a callback that receives the tables by name", () => {
     const q = db
       .selectFrom("users")
       .select("id", "name")
-      .where(({ id }) => id.eq(42))
-    const result = q.compile(db.printer())
-    expect(result.sql).toContain("WHERE")
-    expect(result.params).toEqual([42])
+      .where(({ users }) => users.id.eq(42))
+      .toSQL()
+    expect(q).toEqual({ sql: 'SELECT "id", "name" FROM "users" WHERE ("id" = $1)', params: [42] })
   })
 
-  it("insertInto with type-safe values", () => {
-    const q = db.insertInto("users").values({ name: "Alice", email: "alice@example.com" })
-    const result = q.compile(db.printer())
-    expect(result.sql).toContain("INSERT INTO")
-    expect(result.params).toContain("Alice")
+  it("insertInto binds the values", () => {
+    const q = db.insertInto("users").values({ name: "Alice", email: "a@x.com" }).toSQL()
+    expect(q).toEqual({
+      sql: 'INSERT INTO "users" ("name", "email") VALUES ($1, $2)',
+      params: ["Alice", "a@x.com"],
+    })
   })
 
-  it("insertInto posts", () => {
-    const q = db.insertInto("posts").values({ title: "Hello World", userId: 1 })
-    const result = q.compile(db.printer())
-    expect(result.sql).toContain('"posts"')
-    expect(result.params).toContain("Hello World")
+  it("update and deleteFrom", () => {
+    expect(
+      db
+        .update("users")
+        .set({ name: "Bob" })
+        .where(({ users }) => users.id.eq(1))
+        .toSQL(),
+    ).toEqual({ sql: 'UPDATE "users" SET "name" = $1 WHERE ("id" = $2)', params: ["Bob", 1] })
+    expect(
+      db
+        .deleteFrom("users")
+        .where(({ users }) => users.id.eq(1))
+        .toSQL(),
+    ).toEqual({ sql: 'DELETE FROM "users" WHERE ("id" = $1)', params: [1] })
   })
 
-  it("update with callback where", () => {
-    const q = db
-      .update("users")
-      .set({ name: "Bob" })
-      .where(({ id }) => id.eq(1))
-    const result = q.compile(db.printer())
-    expect(result.sql).toContain("UPDATE")
-    expect(result.sql).toContain("SET")
+  it("views are read like tables and never written", () => {
+    expect(db.selectFrom("userNames").selectAll().toSQL().sql).toBe('SELECT * FROM "userNames"')
+    // @ts-expect-error a view is not a writable table
+    expect(() => db.insertInto("userNames")).not.toThrow()
   })
 
-  it("deleteFrom with callback where", () => {
-    const q = db.deleteFrom("users").where(({ id }) => id.eq(1))
-    const result = q.compile(db.printer())
-    expect(result.sql).toContain("DELETE FROM")
-    expect(result.params).toEqual([1])
+  it("exposes the schema it was built from and the dialect name", () => {
+    expect(db.definition).toBe(schema)
+    expect(db.dialectName()).toBe("pg")
+    expectTypeOf(db).toEqualTypeOf<Sumak<typeof schema, "pg">>()
   })
 
-  it("compile runs plugin pipeline", () => {
+  it("generateDDL creates the tables", () => {
+    expect(db.generateDDL().map((q) => q.sql)).toEqual([
+      'CREATE TABLE "users" ("id" serial PRIMARY KEY NOT NULL, "name" text NOT NULL, "email" text NOT NULL, "active" boolean DEFAULT TRUE, "createdAt" timestamp DEFAULT \'now()\')',
+      'CREATE TABLE "posts" ("id" serial PRIMARY KEY NOT NULL, "title" text NOT NULL, "body" text, "userId" integer REFERENCES "users"("id"))',
+    ])
+  })
+
+  it("compileDDL and db.schema build DDL", () => {
+    expect(db.compileDDL(db.schema.dropTable("posts").ifExists().build()).sql).toBe(
+      'DROP TABLE IF EXISTS "posts"',
+    )
+  })
+
+  it("compiles transaction control", () => {
+    expect(db.compile(tx.begin({ isolation: "SERIALIZABLE" })).sql).toBe(
+      "BEGIN ISOLATION LEVEL SERIALIZABLE",
+    )
+  })
+
+  it("mergeInto is not available where the dialect has no MERGE", () => {
+    const my = sumak({ dialect: mysqlDialect(), schema })
+    const ms = sumak({ dialect: mssqlDialect(), schema })
+    // @ts-expect-error MERGE is not available on mysql
+    my.mergeInto("users")
+    expect(ms.mergeInto("users")).toBeDefined()
+  })
+})
+
+describe("plugins", () => {
+  it("compile runs the plugin pipeline", () => {
+    const dbP = sumak({ dialect: pgDialect(), schema, plugins: [withSchema("public")] })
+    expect(dbP.compile(dbP.selectFrom("users").build()).sql).toBe('SELECT * FROM "public"."users"')
+  })
+
+  it("several plugins compose", () => {
     const dbP = sumak({
       dialect: pgDialect(),
-      plugins: [new WithSchemaPlugin("public")],
-      tables: { users: { id: serial(), name: text().notNull() } },
+      schema,
+      plugins: [
+        withSchema("app"),
+        softDelete({ tables: ["users"], column: "active", flag: "boolean" }),
+      ],
     })
-    const result = dbP.compile(dbP.selectFrom("users").build())
-    expect(result.sql).toContain('"public"."users"')
+    expect(dbP.compile(dbP.selectFrom("users").build()).sql).toBe(
+      'SELECT * FROM "app"."users" WHERE ("active" = FALSE)',
+    )
   })
 
-  it("compile runs multiple plugins", () => {
-    const dbP = sumak({
+  it("use() returns a new instance and leaves the first alone", () => {
+    const audited = db.use(audit({ tables: ["users"] }))
+    const row = { name: "A", email: "b" }
+    expect(audited.insertInto("users").values(row).toSQL().sql).toContain("CURRENT_TIMESTAMP")
+    expect(db.insertInto("users").values(row).toSQL().sql).not.toContain("CURRENT_TIMESTAMP")
+    expectTypeOf(audited).toEqualTypeOf(db)
+  })
+
+  it("use() rejects a plugin that names a table the schema does not have", () => {
+    expect(() => db.use(multiTenant({ tables: ["usrs"], tenantId: 1 }))).toThrow(SumakError)
+  })
+
+  it("a table the schema does not have is an error at construction", () => {
+    expect(() =>
+      sumak({
+        dialect: pgDialect(),
+        schema,
+        plugins: [multiTenant({ tables: ["usrs"], tenantId: 1 })],
+      }),
+    ).toThrow(/names the table "usrs", which is not in the schema/)
+  })
+
+  it("a column the schema does not have is an error at construction", () => {
+    expect(() =>
+      sumak({
+        dialect: pgDialect(),
+        schema,
+        plugins: [softDelete({ tables: ["users"], column: "gone_at" })],
+      }),
+    ).toThrow(/names the column "users.gone_at"/)
+  })
+
+  it("withSchema returns the same typed object, qualifying every table of the statement", () => {
+    const scoped = db.withSchema("tenant_42")
+    expectTypeOf(scoped).toEqualTypeOf(db)
+    expect(
+      scoped
+        .selectFrom("users")
+        .innerJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+        .select("title")
+        .toSQL().sql,
+    ).toBe(
+      'SELECT "title" FROM "tenant_42"."users" INNER JOIN "tenant_42"."posts" ON ("posts"."userId" = "users"."id")',
+    )
+    expect(db.selectFrom("users").select("id").toSQL().sql).toBe('SELECT "id" FROM "users"')
+  })
+})
+
+describe("hooks", () => {
+  it("hooks given to sumak() and db.hook() both see the compiled query", () => {
+    const seen: string[] = []
+    const hooked = sumak({
       dialect: pgDialect(),
-      plugins: [new WithSchemaPlugin("app"), new SoftDeletePlugin({ tables: ["users"] })],
-      tables: { users: { id: serial(), name: text().notNull() } },
+      schema,
+      hooks: { "query:after": (ctx) => void seen.push(`config ${ctx.query.sql}`) },
     })
-    const result = dbP.compile(dbP.selectFrom("users").build())
-    expect(result.sql).toContain('"app"."users"')
-    expect(result.sql).toContain("IS NULL")
+    const off = hooked.hook("query:after", (ctx) => void seen.push(`late ${ctx.query.sql}`))
+    hooked.selectFrom("users").select("id").toSQL()
+    off()
+    hooked.selectFrom("users").select("id").toSQL()
+    expect(seen).toEqual([
+      'config SELECT "id" FROM "users"',
+      'late SELECT "id" FROM "users"',
+      'config SELECT "id" FROM "users"',
+    ])
+  })
+})
+
+describe("execution", () => {
+  it("many() without a driver throws MissingDriverError", async () => {
+    await expect(db.selectFrom("users").many()).rejects.toBeInstanceOf(MissingDriverError)
+  })
+
+  it("raw runs an sql template through the driver", async () => {
+    const { driver, log } = recordingDriver()
+    const live = sumak({ dialect: pgDialect(), schema, driver })
+    expect(live.raw`SELECT ${1} AS x`.toSQL()).toEqual({ sql: "SELECT $1 AS x", params: [1] })
+    expect(await live.raw<{ id: number }>`SELECT ${7}`.many()).toEqual([{ id: 1, name: "a" }])
+    expect(log).toEqual(["query SELECT $1 [7]"])
+  })
+
+  it("transaction hands the callback the same typed object and commits", async () => {
+    const { driver, log } = recordingDriver()
+    const live = sumak({ dialect: pgDialect(), schema, driver })
+    const row = await live.transaction(async (t) => {
+      expectTypeOf(t).toEqualTypeOf(live)
+      const inserted = await t
+        .insertInto("users")
+        .values({ name: "x", email: "e" })
+        .returning("id")
+        .one()
+      await t
+        .deleteFrom("users")
+        .where(({ users }) => users.id.eq(inserted.id))
+        .exec()
+      return inserted
+    })
+    expect(row).toEqual({ id: 1, name: "a" })
+    expect(log).toEqual([
+      "execute BEGIN []",
+      'query INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING "id" ["x","e"]',
+      'execute DELETE FROM "users" WHERE ("id" = $1) [1]',
+      "execute COMMIT []",
+    ])
+  })
+
+  it("transaction rolls back when the callback throws", async () => {
+    const { driver, log } = recordingDriver()
+    const live = sumak({ dialect: pgDialect(), schema, driver })
+    await expect(
+      live.transaction(async (t) => {
+        await t.insertInto("users").values({ name: "x", email: "e" }).exec()
+        throw new Error("boom")
+      }),
+    ).rejects.toThrow("boom")
+    expect(log.at(-1)).toBe("execute ROLLBACK []")
+    expect(log).not.toContain("execute COMMIT []")
+  })
+
+  it("softDelete needs the plugin", () => {
+    expect(() => db.softDelete("users")).toThrow(/requires the softDelete plugin/)
+    const soft = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({
+        tables: { items: { id: serial().primaryKey(), deleted_at: timestamp() } },
+      }),
+      plugins: [softDelete({ tables: ["items"] })],
+    })
+    expect(
+      soft
+        .softDelete("items")
+        .where(({ items }) => items.id.eq(1))
+        .toSQL(),
+    ).toEqual({
+      sql: 'UPDATE "items" SET "deleted_at" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND ("deleted_at" IS NULL))',
+      params: [1],
+    })
+  })
+
+  it("values() is a source for selectFrom", () => {
+    expect(
+      db
+        .selectFrom(db.values("v", [{ a: 1, b: "x" }]))
+        .selectAll()
+        .toSQL(),
+    ).toEqual({
+      sql: 'SELECT * FROM (VALUES ($1, $2)) AS "v" ("a", "b")',
+      params: [1, "x"],
+    })
   })
 })

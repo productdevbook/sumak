@@ -10,7 +10,7 @@ import { UnsupportedDialectFeatureError } from "../src/errors.ts"
 import { flattenLogical } from "../src/normalize/expression.ts"
 import { SqlitePrinter } from "../src/printer/sqlite.ts"
 import { serial, text } from "../src/schema/column.ts"
-import { sumak } from "../src/sumak.ts"
+import { sumak } from "./legacy.ts"
 
 describe("Audit #6 regressions", () => {
   describe("BigInt params coerced to string for driver safety", () => {

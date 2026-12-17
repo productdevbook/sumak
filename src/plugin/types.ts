@@ -48,6 +48,12 @@ export interface SumakPluginSetupContext {
   addOnQuery(listener: OnQueryListener): void
 }
 
+/** The tables and columns a plugin's options name, so `sumak()` can reject names the schema does not have. */
+export interface PluginTargets {
+  readonly tables?: readonly string[]
+  readonly columns?: readonly { readonly table?: string; readonly column: string }[]
+}
+
 /**
  * Plugin interface for sumak.
  *
@@ -63,6 +69,9 @@ export interface SumakPluginSetupContext {
  */
 export interface SumakPlugin {
   readonly name: string
+
+  /** Names this plugin's options refer to; a name missing from the schema makes `sumak()` throw. */
+  readonly targets?: PluginTargets
 
   /** Transform AST before compilation. Return a new node (never mutate). */
   transformNode?(node: ASTNode): ASTNode

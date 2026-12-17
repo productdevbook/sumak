@@ -6,7 +6,7 @@ import type { TableRefNode } from "../../src/ast/nodes.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { softDelete } from "../../src/plugin/factories.ts"
 import { integer, serial, text, timestamp } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 const db = sumak({
   dialect: pgDialect(),

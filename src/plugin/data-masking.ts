@@ -1,4 +1,4 @@
-import type { SumakPlugin } from "./types.ts"
+import type { PluginTargets, SumakPlugin } from "./types.ts"
 
 type MaskFunction = (value: unknown) => unknown
 
@@ -56,8 +56,10 @@ const builtinMasks: Record<string, MaskFunction> = {
 export class DataMaskingPlugin implements SumakPlugin {
   readonly name = "data-masking"
   private rules: Map<string, MaskFunction>
+  readonly targets: PluginTargets
 
   constructor(config: DataMaskingConfig) {
+    this.targets = { columns: config.rules.map((r) => ({ column: r.column })) }
     this.rules = new Map()
     for (const rule of config.rules) {
       const fn = typeof rule.mask === "string" ? builtinMasks[rule.mask] : rule.mask

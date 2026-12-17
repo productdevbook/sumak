@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest"
 import { ForbiddenByCaslError, caslToSumakWhere } from "../../src/casl/where.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { serial, text } from "../../src/schema/index.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 // Real CASL abilities back these tests. The point is to pin the
 // contract against `@casl/ability`'s actual `rulesToAST` output, not

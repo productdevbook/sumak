@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { pgDriver } from "../../src/drivers/pg.ts"
 import type { PgStatement } from "../../src/drivers/pg.ts"
-import { placeholder, sumak } from "../../src/index.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { placeholder, sumak } from "../legacy.ts"
 
 // A compiled query captures the instance it was built from — that is what lets
 // it run itself. Inside a transaction that is the wrong instance: the

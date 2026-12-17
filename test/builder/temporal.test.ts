@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { lit, param } from "../../src/ast/expression.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { serial, text, timestamp } from "../../src/schema/column.ts"
-import { sumak } from "../../src/sumak.ts"
+import { sumak } from "../legacy.ts"
 
 const db = sumak({
   dialect: mssqlDialect(),

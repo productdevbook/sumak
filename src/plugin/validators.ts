@@ -202,6 +202,12 @@ export function validators(config: ValidatorsConfig): SumakPlugin {
 
   return {
     name: "validators",
+    targets: {
+      tables: [...tables.keys()],
+      columns: [...tables].flatMap(([table, cols]) =>
+        [...cols.keys()].map((column) => ({ table, column })),
+      ),
+    },
     transformNode(node: ASTNode): ASTNode {
       switch (node.type) {
         case "insert":

@@ -6,7 +6,7 @@ import { pgDialect } from "../src/dialect/pg.ts"
 import { sqliteDialect } from "../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../src/errors.ts"
 import { serial, text, integer } from "../src/schema/column.ts"
-import { sumak } from "../src/sumak.ts"
+import { sumak } from "./legacy.ts"
 
 describe("Audit #11 regressions", () => {
   describe("MySQL UPDATE RETURNING throws", () => {

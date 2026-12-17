@@ -8,9 +8,9 @@ import {
   sumak,
   FEATURES,
   serial,
-} from "../../src/index.ts"
-import type { Dialect, FeatureName, Supports } from "../../src/index.ts"
-import type { Sumak } from "../../src/sumak.ts"
+} from "../legacy.ts"
+import type { Dialect, FeatureName, Supports } from "../legacy.ts"
+import type { Sumak } from "../legacy.ts"
 
 describe("Dialect<D>", () => {
   it("each factory names its dialect in the type", () => {

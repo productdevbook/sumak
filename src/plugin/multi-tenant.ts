@@ -14,7 +14,7 @@ import { createSelectNode, QueryFlags } from "../ast/nodes.ts"
 import { CrossTenantJoinError, RowScopeError } from "../errors.ts"
 import { deriveTable, scopeDmlSources, scopeSelectSources, sourceName } from "./row-scope.ts"
 import type { RowScope } from "./row-scope.ts"
-import type { SumakPlugin } from "./types.ts"
+import type { PluginTargets, SumakPlugin } from "./types.ts"
 
 function sameTenant(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true
@@ -57,6 +57,7 @@ export class MultiTenantPlugin implements SumakPlugin {
   private column: string
   private getTenantId: () => unknown
   private strict: boolean
+  readonly targets: PluginTargets
 
   constructor(config: {
     tables: string[]
@@ -81,6 +82,13 @@ export class MultiTenantPlugin implements SumakPlugin {
       )
     }
     this.tables = new Set(config.tables)
+    this.targets = {
+      tables: [...config.tables],
+      columns:
+        config.column === undefined
+          ? []
+          : config.tables.map((table) => ({ table, column: config.column! })),
+    }
     this.column = config.column ?? "tenant_id"
     this.getTenantId =
       typeof config.tenantId === "function"

@@ -17,8 +17,8 @@ import type {
 import { isSchema, managedKinds } from "../schema/define-schema.ts"
 import type { SchemaKind } from "../schema/define-schema.ts"
 import type { NormalizedTable } from "../schema/table.ts"
-import type { Sumak } from "../sumak.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
+import type { MigrationDb } from "./db.ts"
 import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
 import type { SchemaLike } from "./diff.ts"
 import { raw, same } from "./live-shared.ts"
@@ -461,8 +461,8 @@ function compose(
   }
 }
 
-export async function readLivePg<DB>(
-  db: Sumak<DB>,
+export async function readLivePg(
+  db: MigrationDb,
   desired: SchemaLike,
   namespace: string,
 ): Promise<LiveSchema> {
