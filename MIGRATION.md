@@ -481,4 +481,5 @@ Selecting from or joining a `defineSchema` view whose query reads a table that `
 - `.defaultTo(v)` makes a column optional on insert. `generatedAlwaysAs` removes the column from insert and update.
 - `Dialect<D>` and `Supports<D, F>` carry the dialect in the type of `Sumak<S, D>`. Code that is generic over the dialect still compiles; a method a dialect lacks has a `this` parameter whose error message reads, for example, `RETURNING is not available on mysql`.
 - `InferSelectModel<T>`, `InferInsertModel<T>` and `InferUpdateModel<T>` are unchanged. A table of a schema is `InferSelectModel<typeof schema.tables.users>`.
+- `setUnsafeWarnHandler` reports `sql.unsafe()` with `kind: "sql.unsafe"` (was `"unsafeRawExpr"`).
 - The untyped AST factories (`col`, `lit`, `eq`, `and` as node builders, …) are no longer public. Build expressions with the methods above, `sql` and `expr(value)`; `.node` of an expression is its AST node where an API takes a node (for example `createTable` column defaults: `c.defaultTo(sql.lit(true).node)`).

@@ -9,7 +9,7 @@ import { escapeStringLiteral } from "../utils/security.ts"
  * engine (or directly by DDL emitters that walk {@link ColumnDef}).
  *
  * The expression may be:
- * - a raw SQL fragment (will flow through `unsafeRawExpr` — caller is
+ * - a raw SQL fragment (will flow through `sql.unsafe` — caller is
  *   responsible for the content; CHECK expressions are defined at
  *   schema-design time, not accepted from user input);
  * - a sumak {@link Expression} produced via `sql\`...\`` or builder

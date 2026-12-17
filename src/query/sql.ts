@@ -77,7 +77,7 @@ export namespace sql {
 
   /** Raw SQL text with no escaping: never pass user input. */
   export function unsafe<T = unknown>(text: string): Expression<T> {
-    notifyUnsafeUsage("unsafeRawExpr", text)
+    notifyUnsafeUsage("sql.unsafe", text)
     return new Expression<T>({ type: "raw", sql: text, params: [] })
   }
 

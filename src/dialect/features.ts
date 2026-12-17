@@ -231,7 +231,7 @@ export const FEATURES = {
    * the same semantics under a different syntax (`GROUP BY a, b WITH
    * ROLLUP`) — not surfaced via `GROUPING_ROLLUP` because emitting
    * the standard form on MySQL would fail at parse. MySQL users can
-   * write `WITH ROLLUP` via `unsafeRawExpr` today; a dedicated
+   * write `WITH ROLLUP` via `sql.unsafe` today; a dedicated
    * builder switch is a follow-up.
    */
   GROUPING_ROLLUP: { label: "ROLLUP", dialects: ["pg", "mssql", "sqlite"] },

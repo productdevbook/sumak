@@ -14,12 +14,12 @@ afterEach(() => {
 })
 
 describe("setUnsafeWarnHandler", () => {
-  it("fires on unsafeRawExpr with kind + argument + stack", () => {
+  it("fires on sql.unsafe with kind + argument + stack", () => {
     const events: Array<{ kind: string; argument: string; stack: string }> = []
     setUnsafeWarnHandler((e) => events.push(e))
     sql.unsafe("age > 18")
     expect(events).toHaveLength(1)
-    expect(events[0]!.kind).toBe("unsafeRawExpr")
+    expect(events[0]!.kind).toBe("sql.unsafe")
     expect(events[0]!.argument).toBe("age > 18")
     expect(typeof events[0]!.stack).toBe("string")
   })
@@ -78,7 +78,7 @@ describe("findRawNodes / hasRawNodes", () => {
     expect(hasRawNodes(ast)).toBe(false)
   })
 
-  it("surfaces a single unsafeRawExpr inside a WHERE clause", () => {
+  it("surfaces a single sql.unsafe inside a WHERE clause", () => {
     setUnsafeWarnHandler(() => {}) // silence warnings during the test
     const ast = db
       .selectFrom("users")
@@ -104,7 +104,7 @@ describe("findRawNodes / hasRawNodes", () => {
       .selectAll()
       .build()
     const raws = findRawNodes(ast)
-    // Two explicit unsafeRawExpr + any raw that leaks via the EXISTS
+    // Two explicit sql.unsafe + any raw that leaks via the EXISTS
     // subquery's WHERE. Expect ≥ 2.
     expect(raws.length).toBeGreaterThanOrEqual(2)
   })

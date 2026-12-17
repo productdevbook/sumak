@@ -13,7 +13,7 @@ describe("sql.unsafe is audited like the other escape hatches", () => {
     setUnsafeWarnHandler((e) => events.push(e))
     sql.unsafe("age > 18")
     expect(events).toHaveLength(1)
-    expect(events[0]).toMatchObject({ kind: "unsafeRawExpr", argument: "age > 18" })
+    expect(events[0]).toMatchObject({ kind: "sql.unsafe", argument: "age > 18" })
     expect(typeof events[0]!.stack).toBe("string")
   })
 
