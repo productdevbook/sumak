@@ -89,7 +89,7 @@ export interface ColumnDef {
   readonly comment?: string
 }
 
-export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean> {
+export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R extends string = never> {
   /** @internal */
   readonly _def: ColumnDef
 
@@ -102,6 +102,8 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean> {
   declare readonly __insert: I
   declare readonly __update: U
   declare readonly __hasDefault: D
+  /** The `table.column` this column references. A function type so a column with a reference still fits `ColumnBuilder<any, any, any>`. */
+  declare readonly __ref: (ref: R) => void
 
   constructor(dataType: string, def?: Partial<ColumnDef>) {
     this._def = {
@@ -119,7 +121,8 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean> {
     Exclude<S, null>,
     [D] extends [true] ? Exclude<I, null> : Exclude<I, null | undefined>,
     Exclude<U, null>,
-    D
+    D,
+    R
   > {
     return new ColumnBuilder(this._def.dataType, { ...this._def, isNotNull: true })
   }
@@ -145,7 +148,7 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean> {
    */
   defaultTo(
     value: Exclude<I, undefined> | Expression<Exclude<I, undefined>>,
-  ): ColumnBuilder<S, I | undefined, U, true> {
+  ): ColumnBuilder<S, I | undefined, U, true, R> {
     const isExpr =
       value !== null &&
       typeof value === "object" &&
@@ -180,7 +183,7 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean> {
   generatedAlwaysAs(
     expression: Expression<S> | Expression<NonNullable<S>>,
     options?: { stored?: boolean },
-  ): ColumnBuilder<S, never, never, true> {
+  ): ColumnBuilder<S, never, never, true, R> {
     const node = (expression as unknown as { node: ExpressionNode }).node
     const generated: GeneratedDef =
       options?.stored === undefined
@@ -197,7 +200,8 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean> {
     Exclude<S, null>,
     [D] extends [true] ? Exclude<I, null> : Exclude<I, null | undefined>,
     Exclude<U, null>,
-    D
+    D,
+    R
   > {
     return new ColumnBuilder(this._def.dataType, {
       ...this._def,
@@ -220,7 +224,7 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean> {
    * text().unique({ nullsNotDistinct: true })   // at most one NULL row
    * ```
    */
-  unique(opts?: { nullsNotDistinct?: boolean }): ColumnBuilder<S, I, U, D> {
+  unique(opts?: { nullsNotDistinct?: boolean }): ColumnBuilder<S, I, U, D, R> {
     if (opts?.nullsNotDistinct) {
       return new ColumnBuilder(this._def.dataType, {
         ...this._def,
@@ -231,14 +235,17 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean> {
     return new ColumnBuilder(this._def.dataType, { ...this._def, isUnique: true })
   }
 
-  references(table: string, column: string): ColumnBuilder<S, I, U, D> {
+  references<const T extends string, const C extends string>(
+    table: T,
+    column: C,
+  ): ColumnBuilder<S, I, U, D, `${T}.${C}`> {
     return new ColumnBuilder(this._def.dataType, {
       ...this._def,
       references: { table, column },
     })
   }
 
-  onDelete(action: ForeignKeyAction): ColumnBuilder<S, I, U, D> {
+  onDelete(action: ForeignKeyAction): ColumnBuilder<S, I, U, D, R> {
     if (!this._def.references) return this as any
     return new ColumnBuilder(this._def.dataType, {
       ...this._def,
@@ -246,7 +253,7 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean> {
     })
   }
 
-  onUpdate(action: ForeignKeyAction): ColumnBuilder<S, I, U, D> {
+  onUpdate(action: ForeignKeyAction): ColumnBuilder<S, I, U, D, R> {
     if (!this._def.references) return this as any
     return new ColumnBuilder(this._def.dataType, {
       ...this._def,
@@ -269,7 +276,10 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean> {
    * schema. Expression-form values are preserved as AST nodes so they
    * retain parameters through the printer pipeline.
    */
-  check(expr: Expression<boolean> | string, opts?: { name?: string }): ColumnBuilder<S, I, U, D> {
+  check(
+    expr: Expression<boolean> | string,
+    opts?: { name?: string },
+  ): ColumnBuilder<S, I, U, D, R> {
     const check = normalizeCheck(expr, opts?.name)
     return new ColumnBuilder(this._def.dataType, { ...this._def, check })
   }
@@ -291,7 +301,7 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean> {
    * treats comment changes as additive (no destructive flag) so adding
    * or editing a comment never trips the destructive-gate.
    */
-  comment(text: string): ColumnBuilder<S, I, U, D> {
+  comment(text: string): ColumnBuilder<S, I, U, D, R> {
     return new ColumnBuilder(this._def.dataType, { ...this._def, comment: text })
   }
 }

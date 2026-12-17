@@ -4,6 +4,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { serial } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
+import type { Schema } from "../../src/schema/define-schema.ts"
 import type { InferSelectModel } from "../../src/schema/index.ts"
 import { namedEnum } from "../../src/schema/named-enum.ts"
 import { defineTable } from "../../src/schema/table.ts"
@@ -11,7 +12,7 @@ import { sumak } from "../../src/sumak.ts"
 
 const userRole = namedEnum("user_role", ["admin", "member"])
 
-function createSql(schema: ReturnType<typeof defineSchema>): string[] {
+function createSql(schema: Schema): string[] {
   const db = sumak({ dialect: pgDialect(), tables: {} })
   return diffSchemas({}, schema).map((n) => db.compileDDL(n).sql)
 }
@@ -53,7 +54,7 @@ describe("defineSchema with namedEnum", () => {
       enums: [userRole],
       tables: { users: { id: serial().primaryKey(), role: userRole.column().notNull() } },
     })
-    expect(s.enums["user_role"]).toEqual(["admin", "member"])
+    expect(s.objects.enums["user_role"]).toEqual(["admin", "member"])
     expect(createSql(s)).toEqual([
       `CREATE TYPE "user_role" AS ENUM ('admin', 'member')`,
       `CREATE TABLE "users" ("id" serial PRIMARY KEY NOT NULL, "role" user_role NOT NULL)`,
@@ -65,7 +66,7 @@ describe("defineSchema with namedEnum", () => {
       enums: { user_role: ["admin", "member"] },
       tables: { users: { role: userRole.column() } },
     })
-    expect(s.enums["user_role"]).toEqual(["admin", "member"])
+    expect(s.objects.enums["user_role"]).toEqual(["admin", "member"])
   })
 
   it("throws naming the column and the enum when the enum is not listed", () => {

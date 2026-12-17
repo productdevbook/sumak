@@ -455,7 +455,7 @@ function compose(
   }
   const objects = mergeObjects(spec, managed, live, scratch, removed, out)
   return {
-    before: { __brand: "sumak.schema", tables, ...objects } as unknown as SchemaLike,
+    before: { __brand: "sumak.schema", tables, objects } as unknown as SchemaLike,
     removals: out.removals,
     warnings: out.warnings,
   }
@@ -483,9 +483,16 @@ export async function readLivePg<DB>(
     scratchTables[name] = { ...t, ...(scratch ? { constraints: scratch } : {}) }
   }
   const scratchDesired = {
-    ...spec,
-    tables: scratchTables,
     __brand: "sumak.schema",
+    tables: scratchTables,
+    objects: {
+      enums: spec.enums,
+      views: spec.views,
+      functions: spec.functions,
+      triggers: spec.triggers,
+      rls: spec.rls,
+      policies: spec.policies,
+    },
   } as unknown as SchemaLike
 
   let result: LiveSchema | undefined

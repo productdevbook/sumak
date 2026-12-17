@@ -33,8 +33,8 @@ describe("defineSchema", () => {
   it("returns a frozen branded object", () => {
     const s = defineSchema({ tables: { users: tables.users }, enums: { role: ["a", "b"] } })
     expect(Object.isFrozen(s)).toBe(true)
-    expect(Object.isFrozen(s.enums)).toBe(true)
-    expect(Object.isFrozen(s.enums["role"])).toBe(true)
+    expect(Object.isFrozen(s.objects.enums)).toBe(true)
+    expect(Object.isFrozen(s.objects.enums["role"])).toBe(true)
     expect(s.__brand).toBe("sumak.schema")
   })
 

@@ -21,6 +21,7 @@ import type { ColumnBuilder, ColumnDef } from "../schema/column.ts"
 import { isSchema } from "../schema/define-schema.ts"
 import type { Schema } from "../schema/define-schema.ts"
 import {
+  isNormalizedRecord,
   isTableDefinition,
   normalizeExcludeDef,
   normalizeKeyDef,
@@ -1071,13 +1072,13 @@ export function splitSchema(input: SchemaLike): {
 } {
   if (isSchema(input)) {
     return {
-      tables: input.tables as SchemaDef,
-      enums: input.enums,
-      views: input.views,
-      functions: input.functions,
-      triggers: input.triggers,
-      rls: input.rls,
-      policies: input.policies,
+      tables: (input.normalized ?? input.tables) as SchemaDef,
+      enums: input.objects.enums,
+      views: input.objects.views,
+      functions: input.objects.functions,
+      triggers: input.objects.triggers,
+      rls: input.objects.rls,
+      policies: input.objects.policies,
     }
   }
   return {
@@ -1123,6 +1124,7 @@ function assertNoDanglingCalls(
  * pre-normalized entries interchangeably.
  */
 export function normalizeSchema(schema: SchemaDef): Record<string, NormalizedTable> {
+  if (isNormalizedRecord(schema)) return schema as Record<string, NormalizedTable>
   const out: Record<string, NormalizedTable> = {}
   for (const [name, entry] of Object.entries(schema)) {
     if (isTableDefinition(entry)) {

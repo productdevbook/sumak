@@ -46,10 +46,10 @@ const empty = defineSchema({ tables })
 describe("defineSchema functions and triggers", () => {
   it("freezes the nodes and accepts a TypedFunction or a bare node", () => {
     const s = defineSchema({ tables, functions: [bump(), guard().buildNode()], triggers: [trig()] })
-    expect(Object.isFrozen(s.functions)).toBe(true)
-    expect(Object.isFrozen(s.functions[0])).toBe(true)
-    expect(s.functions.map((f) => f.name)).toEqual(["bump", "guard"])
-    expect(Object.isFrozen(s.triggers[0])).toBe(true)
+    expect(Object.isFrozen(s.objects.functions)).toBe(true)
+    expect(Object.isFrozen(s.objects.functions[0])).toBe(true)
+    expect(s.objects.functions.map((f) => f.name)).toEqual(["bump", "guard"])
+    expect(Object.isFrozen(s.objects.triggers[0])).toBe(true)
   })
 
   it("rejects the same function signature twice but allows overloads", () => {
@@ -60,7 +60,7 @@ describe("defineSchema functions and triggers", () => {
       .languageSql()
       .body(({ x }) => x)
       .build()
-    expect(defineSchema({ tables, functions: [bump(), two] }).functions).toHaveLength(2)
+    expect(defineSchema({ tables, functions: [bump(), two] }).objects.functions).toHaveLength(2)
   })
 
   it("rejects a duplicate trigger and a half-built trigger", () => {
