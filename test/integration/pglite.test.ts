@@ -15,7 +15,7 @@ const db = sumak({
       id: serial().primaryKey(),
       name: text().notNull(),
       email: text().notNull(),
-      age: integer().nullable(),
+      age: integer(),
       active: boolean().defaultTo(true),
       meta: jsonb(),
       createdAt: timestamp().defaultTo("now()"),
@@ -24,7 +24,7 @@ const db = sumak({
       id: serial().primaryKey(),
       title: text().notNull(),
       body: text(),
-      userId: integer(),
+      userId: integer().notNull(),
     },
   },
 })

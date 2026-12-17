@@ -45,10 +45,10 @@ describe("audit plugin — userId injection against pglite", () => {
         au_posts: {
           id: serial().primaryKey(),
           title: text().notNull(),
-          created_at: timestamp().nullable(),
-          updated_at: timestamp().nullable(),
-          created_by: integer().nullable(),
-          updated_by: integer().nullable(),
+          created_at: timestamp(),
+          updated_at: timestamp(),
+          created_by: integer(),
+          updated_by: integer(),
         },
       },
     })

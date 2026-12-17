@@ -47,7 +47,7 @@ describe("Audit #3 regressions", () => {
     it(".values(...).defaultValues() emits DEFAULT VALUES without the values row", async () => {
       const db = sumak({
         dialect: pgDialect(),
-        tables: { users: { id: serial().primaryKey(), name: text().nullable() } },
+        tables: { users: { id: serial().primaryKey(), name: text() } },
       })
       const { InsertBuilder } = await import("../src/builder/insert.ts")
       const node = new InsertBuilder().into("users").columns("name").defaultValues().build()
@@ -62,7 +62,7 @@ describe("Audit #3 regressions", () => {
     it(".fromSelect(q).defaultValues() clears the INSERT...SELECT source too", async () => {
       const db = sumak({
         dialect: pgDialect(),
-        tables: { users: { id: serial().primaryKey(), name: text().nullable() } },
+        tables: { users: { id: serial().primaryKey(), name: text() } },
       })
       const { InsertBuilder } = await import("../src/builder/insert.ts")
       const source = db.selectFrom("users").select("id", "name").build()

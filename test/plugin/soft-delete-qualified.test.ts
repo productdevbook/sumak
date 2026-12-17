@@ -12,9 +12,9 @@ const db = sumak({
   dialect: pgDialect(),
   plugins: [softDelete({ tables: ["users", "posts"] })],
   tables: {
-    users: { id: serial().primaryKey(), name: text(), deleted_at: timestamp().nullable() },
-    posts: { id: serial().primaryKey(), user_id: integer(), deleted_at: timestamp().nullable() },
-    plans: { id: serial().primaryKey(), user_id: integer() },
+    users: { id: serial().primaryKey(), name: text(), deleted_at: timestamp() },
+    posts: { id: serial().primaryKey(), user_id: integer().notNull(), deleted_at: timestamp() },
+    plans: { id: serial().primaryKey(), user_id: integer().notNull() },
   },
 })
 

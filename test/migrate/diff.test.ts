@@ -52,7 +52,7 @@ describe("diffSchemas", () => {
         users: {
           id: serial().primaryKey(),
           name: text().notNull(),
-          age: integer().nullable(),
+          age: integer(),
         },
       }
       const nodes = diffSchemas(before, after)
@@ -64,7 +64,7 @@ describe("diffSchemas", () => {
     })
 
     it("type / NOT-NULL changes produce alter_column actions", () => {
-      const before = { users: { name: text().nullable() } }
+      const before = { users: { name: text() } }
       const after = { users: { name: text().notNull() } }
       const nodes = diffSchemas(before, after)
       const alter = nodes[0] as AlterTableNode
@@ -76,7 +76,7 @@ describe("diffSchemas", () => {
   describe("alter_column carries the full target definition", () => {
     it("every alter_column action holds the after-column definition", () => {
       const nodes = diffSchemas(
-        { users: { age: integer().nullable().defaultTo(1) } },
+        { users: { age: integer().defaultTo(1) } },
         { users: { age: text().notNull().defaultTo("x") } },
       )
       const alter = nodes[0] as AlterTableNode

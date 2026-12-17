@@ -30,7 +30,7 @@ export interface GenerateOptions {
  *
  * Supported in the output:
  *  - Column factory per known data type (`serial()`, `text()`, …).
- *  - Modifiers: `.primaryKey()`, `.notNull()`, `.nullable()`, `.unique()`,
+ *  - Modifiers: `.primaryKey()`, `.notNull()` (a nullable column has no modifier), `.unique()`,
  *    `.references(table, column)`.
  *  - DEFAULT: number, string (PG `'x'::text` casts included), boolean and
  *    NULL literals become `.defaultTo(<literal>)`. The now() /
@@ -354,9 +354,7 @@ function renderColumn(
   const parts: string[] = [enumConst === undefined ? `${c.dataType}()` : `${enumConst}.column()`]
   if (isPrimaryKey) parts.push(".primaryKey()")
   if (c.isUnique && !isPrimaryKey) parts.push(".unique()")
-  if (c.nullable) {
-    parts.push(".nullable()")
-  } else if (!isPrimaryKey) {
+  if (!c.nullable && !isPrimaryKey) {
     parts.push(".notNull()")
   }
   let todo: string | undefined

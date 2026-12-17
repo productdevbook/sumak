@@ -40,7 +40,7 @@ describe("generateSchemaCode", () => {
     expect(code).toContain(`import { serial, text } from "sumak/schema"`)
     expect(code).toContain(`id: serial().primaryKey()`)
     expect(code).toContain(`name: text().notNull()`)
-    expect(code).toContain(`email: text().unique().nullable()`)
+    expect(code).toContain(`email: text().unique()`)
     expect(code).toContain("export const tables")
   })
 
@@ -224,12 +224,8 @@ describe("generateSchemaCode", () => {
     })
 
     it("maps NULL to defaultTo(null) on a nullable column", () => {
-      expect(render("pg", "text", "NULL::text", true)).toContain(
-        "text().nullable().defaultTo(null),",
-      )
-      expect(render("mssql", "integer", "(NULL)", true)).toContain(
-        "integer().nullable().defaultTo(null),",
-      )
+      expect(render("pg", "text", "NULL::text", true)).toContain("text().defaultTo(null),")
+      expect(render("mssql", "integer", "(NULL)", true)).toContain("integer().defaultTo(null),")
     })
 
     it("keeps the TODO for NULL on a NOT NULL column", () => {

@@ -23,7 +23,7 @@ import type { Dialect } from "./types.ts"
  * Pair with `better-sqlite3` via the `sumak/drivers/better-sqlite3`
  * adapter for end-to-end execution.
  */
-export function sqliteDialect(): Dialect {
+export function sqliteDialect(): Dialect<"sqlite"> {
   return {
     name: "sqlite",
     createPrinter() {

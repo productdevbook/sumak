@@ -17,7 +17,7 @@ const tables = {
     id: serial().primaryKey(),
     region: text().notNull(),
     created_at: timestamp().notNull(),
-    expires_at: timestamp().nullable(),
+    expires_at: timestamp(),
   },
 }
 

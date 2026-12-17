@@ -55,19 +55,19 @@ function compileWith(dialect: SQLDialect, nodes: { type: string }[]): string[] {
 
 describe("UNIQUE NULLS NOT DISTINCT — schema DSL", () => {
   it("column-level .unique({ nullsNotDistinct: true }) sets the flag", () => {
-    const col = text().nullable().unique({ nullsNotDistinct: true })
+    const col = text().unique({ nullsNotDistinct: true })
     expect(col._def.isUnique).toBe(true)
     expect(col._def.uniqueNullsNotDistinct).toBe(true)
   })
 
   it("column-level .unique() without opts leaves the flag unset", () => {
-    const col = text().nullable().unique()
+    const col = text().unique()
     expect(col._def.isUnique).toBe(true)
     expect(col._def.uniqueNullsNotDistinct).toBeUndefined()
   })
 
   it("column-level .unique({ nullsNotDistinct: false }) does not set the flag", () => {
-    const col = text().nullable().unique({ nullsNotDistinct: false })
+    const col = text().unique({ nullsNotDistinct: false })
     expect(col._def.isUnique).toBe(true)
     expect(col._def.uniqueNullsNotDistinct).toBeUndefined()
   })
@@ -75,7 +75,7 @@ describe("UNIQUE NULLS NOT DISTINCT — schema DSL", () => {
   it("table-level uniques entry accepts nullsNotDistinct", () => {
     const t = defineTable(
       "members",
-      { orgId: integer().notNull(), userId: integer().nullable() },
+      { orgId: integer().notNull(), userId: integer() },
       {
         constraints: {
           uniques: [
@@ -95,7 +95,7 @@ describe("UNIQUE NULLS NOT DISTINCT — diff materializes the flag", () => {
     const after = {
       users: defineTable("users", {
         id: integer().primaryKey(),
-        email: text().nullable().unique({ nullsNotDistinct: true }),
+        email: text().unique({ nullsNotDistinct: true }),
       }),
     }
     const nodes = diffSchemas({}, after)
@@ -123,7 +123,7 @@ describe("UNIQUE NULLS NOT DISTINCT — diff materializes the flag", () => {
     const after = {
       members: defineTable(
         "members",
-        { orgId: integer().notNull(), userId: integer().nullable() },
+        { orgId: integer().notNull(), userId: integer() },
         {
           constraints: {
             uniques: [
@@ -172,7 +172,7 @@ describe("UNIQUE NULLS NOT DISTINCT — diff materializes the flag", () => {
     const before = {
       members: defineTable(
         "members",
-        { orgId: integer().notNull(), userId: integer().nullable() },
+        { orgId: integer().notNull(), userId: integer() },
         {
           constraints: {
             uniques: [{ name: "uq_members", columns: ["orgId", "userId"] }],
@@ -183,7 +183,7 @@ describe("UNIQUE NULLS NOT DISTINCT — diff materializes the flag", () => {
     const after = {
       members: defineTable(
         "members",
-        { orgId: integer().notNull(), userId: integer().nullable() },
+        { orgId: integer().notNull(), userId: integer() },
         {
           constraints: {
             uniques: [{ name: "uq_members", columns: ["orgId", "userId"], nullsNotDistinct: true }],
@@ -205,7 +205,7 @@ describe("UNIQUE NULLS NOT DISTINCT — diff materializes the flag", () => {
     const schema = {
       users: defineTable("users", {
         id: integer().primaryKey(),
-        email: text().nullable().unique({ nullsNotDistinct: true }),
+        email: text().unique({ nullsNotDistinct: true }),
       }),
     }
     expect(diffSchemas(schema, schema)).toEqual([])
@@ -217,7 +217,7 @@ describe("UNIQUE NULLS NOT DISTINCT — DDL printer", () => {
     const after = {
       users: defineTable("users", {
         id: integer().primaryKey(),
-        email: text().nullable().unique({ nullsNotDistinct: true }),
+        email: text().unique({ nullsNotDistinct: true }),
       }),
     }
     const [sql] = compileWith("pg", diffSchemas({}, after))
@@ -232,7 +232,7 @@ describe("UNIQUE NULLS NOT DISTINCT — DDL printer", () => {
     const after = {
       members: defineTable(
         "members",
-        { orgId: integer().notNull(), userId: integer().nullable() },
+        { orgId: integer().notNull(), userId: integer() },
         {
           constraints: {
             uniques: [
@@ -269,7 +269,7 @@ describe("UNIQUE NULLS NOT DISTINCT — DDL printer", () => {
       const after = {
         users: defineTable("users", {
           id: integer().primaryKey(),
-          email: text().nullable().unique({ nullsNotDistinct: true }),
+          email: text().unique({ nullsNotDistinct: true }),
         }),
       }
       const nodes = diffSchemas({}, after)
@@ -280,7 +280,7 @@ describe("UNIQUE NULLS NOT DISTINCT — DDL printer", () => {
       const after = {
         members: defineTable(
           "members",
-          { orgId: integer().notNull(), userId: integer().nullable() },
+          { orgId: integer().notNull(), userId: integer() },
           {
             constraints: {
               uniques: [

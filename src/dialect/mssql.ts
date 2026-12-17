@@ -25,7 +25,7 @@ import type { Dialect } from "./types.ts"
  * Pair with the `mssql` (`node-mssql`) package via the
  * `sumak/drivers/mssql` adapter for end-to-end execution.
  */
-export function mssqlDialect(): Dialect {
+export function mssqlDialect(): Dialect<"mssql"> {
   return {
     name: "mssql",
     createPrinter() {

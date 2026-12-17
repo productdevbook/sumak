@@ -10,9 +10,9 @@ const usersTable = defineTable("users", {
   id: serial().primaryKey(),
   name: text().notNull(),
   email: text().notNull(),
-  bio: text().nullable(),
-  active: boolean().defaultTo(true),
-  createdAt: timestamp().defaultTo("now()"),
+  bio: text(),
+  active: boolean().notNull().defaultTo(true),
+  createdAt: timestamp().notNull().defaultTo("now()"),
 })
 
 type UsersColumns = InferTable<typeof usersTable>

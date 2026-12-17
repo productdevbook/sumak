@@ -65,7 +65,7 @@ describe("Audit #7 regressions", () => {
   describe("IN with null value split into (IN … OR IS NULL) for 3VL safety", () => {
     const db = sumak({
       dialect: pgDialect(),
-      tables: { users: { id: serial().primaryKey(), name: text().nullable() } },
+      tables: { users: { id: serial().primaryKey(), name: text() } },
     })
 
     it("col.in([1, null, 2]) matches both values AND nulls", () => {

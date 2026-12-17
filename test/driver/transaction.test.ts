@@ -34,7 +34,7 @@ function recordingDriver(
 }
 
 const TABLES = {
-  users: { id: serial().primaryKey(), name: text().notNull(), age: integer().nullable() },
+  users: { id: serial().primaryKey(), name: text().notNull(), age: integer() },
 }
 
 describe("db.transaction (manual BEGIN/COMMIT path)", () => {

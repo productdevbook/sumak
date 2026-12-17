@@ -42,7 +42,7 @@ describe("defineTable — constraints option", () => {
   it("round-trips a unique with PG 15+ nullsNotDistinct flag", () => {
     const t = defineTable(
       "members",
-      { orgId: integer().notNull(), userId: integer().nullable() },
+      { orgId: integer().notNull(), userId: integer() },
       {
         constraints: {
           uniques: [

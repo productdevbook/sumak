@@ -23,8 +23,8 @@ const userColumns = {
   id: serial().primaryKey(),
   name: text().notNull(),
   email: text().notNull().unique(),
-  active: boolean().defaultTo(true),
-  ageHint: integer().nullable(),
+  active: boolean().notNull().defaultTo(true),
+  ageHint: integer(),
 }
 
 describe("InferSelectModel<T>", () => {

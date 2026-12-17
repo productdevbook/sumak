@@ -99,7 +99,7 @@ describe("introspectPg — recovers table-level constraints and indexes", () => 
         {
           id: integer().primaryKey(),
           title: text().notNull(),
-          deletedAt: integer().nullable(),
+          deletedAt: integer(),
         },
         {
           indexes: [

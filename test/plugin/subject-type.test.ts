@@ -30,7 +30,7 @@ const TABLES = {
   posts: {
     id: serial().primaryKey(),
     title: text().notNull(),
-    userId: integer(),
+    userId: integer().notNull(),
   },
 }
 

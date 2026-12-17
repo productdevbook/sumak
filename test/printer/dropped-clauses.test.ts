@@ -11,7 +11,7 @@ import { integer, serial, text } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 
 const tables = {
-  users: { id: serial().primaryKey(), name: text().notNull(), age: integer().nullable() },
+  users: { id: serial().primaryKey(), name: text().notNull(), age: integer() },
 }
 
 const upsert = [{ column: "name" as const, value: typedLit("x") }]

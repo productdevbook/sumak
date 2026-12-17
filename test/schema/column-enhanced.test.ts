@@ -28,13 +28,13 @@ describe("ColumnBuilder enhancements", () => {
   })
 
   it("unique({ nullsNotDistinct: true }) sets the PG 15+ modifier flag", () => {
-    const col = text().nullable().unique({ nullsNotDistinct: true })
+    const col = text().unique({ nullsNotDistinct: true })
     expect(col._def.isUnique).toBe(true)
     expect(col._def.uniqueNullsNotDistinct).toBe(true)
   })
 
   it("unique({ nullsNotDistinct: false }) does NOT set the modifier flag", () => {
-    const col = text().nullable().unique({ nullsNotDistinct: false })
+    const col = text().unique({ nullsNotDistinct: false })
     expect(col._def.isUnique).toBe(true)
     expect(col._def.uniqueNullsNotDistinct).toBeUndefined()
   })

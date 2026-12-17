@@ -31,7 +31,7 @@ const SCHEMA = {
     id: serial().primaryKey(),
     name: text().notNull(),
     email: text().unique().notNull(),
-    age: integer().nullable(),
+    age: integer(),
   },
   posts: {
     id: serial().primaryKey(),

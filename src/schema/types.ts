@@ -64,12 +64,12 @@ export type Selectable<T> = {
 /**
  * Infer an INSERT row type from a column map.
  * Required columns: non-nullable without default.
- * Optional columns: nullable, has default, or generated.
+ * Optional columns: nullable or has a default. Generated-always columns are left out.
  */
 export type Insertable<T> = {
   [K in keyof T as IsRequired<T[K]> extends true ? K : never]: Writable<InsertType<T[K]>>
 } & {
-  [K in keyof T as IsRequired<T[K]> extends true ? never : K]?: Writable<InsertType<T[K]>>
+  [K in keyof T as IsOptional<T[K]> extends true ? K : never]?: Writable<InsertType<T[K]>>
 }
 
 /**
@@ -86,7 +86,7 @@ export type Writable<T> = T | import("../ast/typed-expression.ts").Expression<T>
  * Infer an UPDATE row type. All columns optional.
  */
 export type Updateable<T> = {
-  [K in keyof T]?: Writable<UpdateType<T[K]>>
+  [K in keyof T as [UpdateType<T[K]>] extends [never] ? never : K]?: Writable<UpdateType<T[K]>>
 }
 
 // ── Drizzle-style aliases ────────────────────────────────────────────
@@ -111,7 +111,7 @@ export type InferSelectModel<T> = Selectable<T>
 
 /**
  * Infer an INSERT row type from a column map. Drizzle-compatible name.
- * Generated / default / nullable columns become optional.
+ * Default and nullable columns become optional; generated-always columns are left out.
  *
  * ```ts
  * type NewUser = InferInsertModel<typeof tables.users>
@@ -122,7 +122,7 @@ export type InferInsertModel<T> = Insertable<T>
 
 /**
  * Infer an UPDATE row type from a column map. Drizzle-compatible name.
- * Every column becomes optional.
+ * Every column becomes optional; generated-always columns are left out.
  *
  * ```ts
  * type UserUpdate = InferUpdateModel<typeof tables.users>
@@ -134,5 +134,14 @@ export type InferUpdateModel<T> = Updateable<T>
 /**
  * A column is required on INSERT if its InsertType does NOT include undefined or never.
  */
-type IsRequired<C> =
-  InsertType<C> extends never ? false : undefined extends InsertType<C> ? false : true
+type IsRequired<C> = [InsertType<C>] extends [never]
+  ? false
+  : undefined extends InsertType<C>
+    ? false
+    : true
+
+type IsOptional<C> = [InsertType<C>] extends [never]
+  ? false
+  : IsRequired<C> extends true
+    ? false
+    : true

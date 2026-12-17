@@ -1,4 +1,5 @@
 import { ColumnBuilder } from "./column.ts"
+import type { NullableColumn } from "./column.ts"
 
 export interface NamedEnum<
   N extends string = string,
@@ -6,7 +7,7 @@ export interface NamedEnum<
 > {
   readonly name: N
   readonly values: V
-  column(): ColumnBuilder<V[number], V[number], V[number]>
+  column(): NullableColumn<V[number]>
 }
 
 const SAFE_PART_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -36,6 +37,7 @@ export function namedEnum<const N extends string, const V extends readonly [stri
   return Object.freeze({
     name,
     values: frozen,
-    column: () => new ColumnBuilder<V[number]>(dataType, { enumName: name }),
+    column: () =>
+      new ColumnBuilder(dataType, { enumName: name }) as unknown as NullableColumn<V[number]>,
   })
 }

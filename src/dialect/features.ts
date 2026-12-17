@@ -616,7 +616,14 @@ export const FEATURES = {
   EXPLAIN_TREE: { label: "EXPLAIN TREE", dialects: ["mysql"] },
 } as const satisfies Record<string, FeatureDef>
 
-export type FeatureKey = keyof typeof FEATURES
+export type FeatureName = keyof typeof FEATURES
+export type FeatureKey = FeatureName
+
+/** True when feature `F` is supported by dialect `D`, resolved at the type level. */
+export type Supports<
+  D extends SQLDialect,
+  F extends FeatureName,
+> = D extends (typeof FEATURES)[F]["dialects"][number] ? true : false
 
 /** True iff `dialect` appears in the feature's supported list. */
 export function supportsFeature(dialect: SQLDialect, feature: FeatureKey): boolean {

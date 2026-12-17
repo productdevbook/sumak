@@ -8,7 +8,7 @@ const TABLES = {
   posts: {
     id: serial().primaryKey(),
     title: text().notNull(),
-    userId: integer().references("users", "id"),
+    userId: integer().notNull().references("users", "id"),
   },
 }
 

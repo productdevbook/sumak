@@ -19,7 +19,7 @@ const db = sumak({
     posts: {
       id: serial().primaryKey(),
       title: text().notNull(),
-      body: text().nullable(),
+      body: text(),
       userId: integer().references("users", "id"),
     },
   },

@@ -23,7 +23,7 @@ describe("normalizeStrings", () => {
           id: serial().primaryKey(),
           email: text().notNull(),
           name: text().notNull(),
-          bio: text().nullable(),
+          bio: text(),
         },
       },
     })
@@ -155,7 +155,7 @@ describe("normalizeStrings", () => {
           }),
         ],
         tables: {
-          users: { id: serial().primaryKey(), nick: text().nullable() },
+          users: { id: serial().primaryKey(), nick: text() },
         },
       })
       const q = db2.insertInto("users").values({ nick: "anonymous" }).toSQL()
@@ -229,7 +229,7 @@ describe("normalizeStrings", () => {
           id: serial().primaryKey(),
           email: text().notNull(),
           name: text().notNull(),
-          bio: text().nullable(),
+          bio: text(),
         },
       },
     })
@@ -379,7 +379,7 @@ describe("normalizeStrings", () => {
         dialect: pgDialect(),
         plugins: [normalizeStrings({ users: { nick: "emptyToNull" } })],
         tables: {
-          users: { id: serial().primaryKey(), nick: text().nullable() },
+          users: { id: serial().primaryKey(), nick: text() },
         },
       })
       const q = db.insertInto("users").values({ nick: " " }).toSQL()
@@ -405,7 +405,7 @@ describe("normalizeStrings", () => {
           }),
         ],
         tables: {
-          users: { id: serial().primaryKey(), nick: text().nullable() },
+          users: { id: serial().primaryKey(), nick: text() },
         },
       })
       const q = db.insertInto("users").values({ nick: "" }).toSQL()

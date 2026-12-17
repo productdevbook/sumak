@@ -47,7 +47,7 @@ describe("partial index — schema DSL", () => {
   it("preserves the where predicate on the table definition (raw SQL form)", () => {
     const t = defineTable(
       "posts",
-      { id: integer().primaryKey(), deletedAt: integer().nullable() },
+      { id: integer().primaryKey(), deletedAt: integer() },
       {
         indexes: [
           {
@@ -86,7 +86,7 @@ describe("partial index — diff materializes the predicate", () => {
     const after = {
       posts: defineTable(
         "posts",
-        { id: integer().primaryKey(), title: text().notNull(), deletedAt: integer().nullable() },
+        { id: integer().primaryKey(), title: text().notNull(), deletedAt: integer() },
         {
           indexes: [
             {
@@ -110,7 +110,7 @@ describe("partial index — diff materializes the predicate", () => {
     const schema = {
       posts: defineTable(
         "posts",
-        { id: integer().primaryKey(), deletedAt: integer().nullable() },
+        { id: integer().primaryKey(), deletedAt: integer() },
         {
           indexes: [
             {
@@ -178,7 +178,7 @@ describe("partial index — diff materializes the predicate", () => {
     const after = {
       users: defineTable(
         "users",
-        { id: integer().primaryKey(), email: text().notNull(), deletedAt: integer().nullable() },
+        { id: integer().primaryKey(), email: text().notNull(), deletedAt: integer() },
         {
           indexes: [
             {
@@ -200,7 +200,7 @@ describe("partial index — diff materializes the predicate", () => {
     const before = {
       users: defineTable(
         "users",
-        { id: integer().primaryKey(), email: text().notNull(), deletedAt: integer().nullable() },
+        { id: integer().primaryKey(), email: text().notNull(), deletedAt: integer() },
         {
           indexes: [
             {
@@ -215,7 +215,7 @@ describe("partial index — diff materializes the predicate", () => {
     const after = {
       users: defineTable(
         "users",
-        { id: integer().primaryKey(), email: text().notNull(), deletedAt: integer().nullable() },
+        { id: integer().primaryKey(), email: text().notNull(), deletedAt: integer() },
         { indexes: [{ name: "idx_users_email", columns: ["email"] }] },
       ),
     }
@@ -231,7 +231,7 @@ describe("partial index — DDL printer", () => {
     const after = {
       users: defineTable(
         "users",
-        { id: integer().primaryKey(), email: text().notNull(), deletedAt: integer().nullable() },
+        { id: integer().primaryKey(), email: text().notNull(), deletedAt: integer() },
         {
           indexes: [
             {
