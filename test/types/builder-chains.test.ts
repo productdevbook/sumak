@@ -78,7 +78,7 @@ describe("InsertBuilder: .values() and .returning()", () => {
   it("many() needs returning() first", () => {
     const q = db.insertInto("users").values({ name: "a", email: "a@x" })
     // @ts-expect-error nothing was returned
-    q.many()
+    void (() => q.many())
   })
 })
 
