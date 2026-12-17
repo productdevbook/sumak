@@ -71,7 +71,7 @@ describe("predicate guard — silent .where() bug", () => {
 
     it("error message points at callback form", () => {
       expect(() => unwrapPredicate("id", ".where()")).toThrow(
-        /callback form: \.where\(\(\{ col \}\) => col\.eq\(value\)\)/,
+        /callback form: \.where\(\(\{ users \}\) => users\.id\.eq\(value\)\)/,
       )
     })
 

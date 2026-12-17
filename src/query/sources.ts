@@ -70,7 +70,7 @@ export class GraphTable<Row extends GraphRow> {
     return new GraphTable(this.#builder.match(strings, ...values))
   }
 
-  where(predicate: ExpressionLike<boolean>): GraphTable<Row> {
+  where(predicate: ExpressionLike<boolean | null>): GraphTable<Row> {
     return new GraphTable(this.#builder.where(predicate as unknown as LegacyExpression<boolean>))
   }
 

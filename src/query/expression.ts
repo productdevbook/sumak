@@ -256,15 +256,18 @@ export class Expression<T> implements ExpressionLike<T> {
     )
   }
 
-  and(this: Expression<boolean>, other: ExpressionLike<boolean>): Expression<boolean> {
+  and(
+    this: Expression<boolean | null>,
+    other: ExpressionLike<boolean | null>,
+  ): Expression<boolean> {
     return boolean(binary("AND", this.node, expressionNode(other, ".and()")))
   }
 
-  or(this: Expression<boolean>, other: ExpressionLike<boolean>): Expression<boolean> {
+  or(this: Expression<boolean | null>, other: ExpressionLike<boolean | null>): Expression<boolean> {
     return boolean(binary("OR", this.node, expressionNode(other, ".or()")))
   }
 
-  not(this: Expression<boolean>): Expression<boolean> {
+  not(this: Expression<boolean | null>): Expression<boolean> {
     return boolean(frozen(rawNot(this.node)))
   }
 
@@ -302,7 +305,7 @@ export class Expression<T> implements ExpressionLike<T> {
     return new Aliased<T, A>(this.node, alias)
   }
 
-  filter(condition: ExpressionLike<boolean>): Expression<T> {
+  filter(condition: ExpressionLike<boolean | null>): Expression<T> {
     const fn = this.#aggregate("filter")
     return new Expression(frozen({ ...fn, filter: expressionNode(condition, ".filter()") }))
   }
@@ -399,22 +402,22 @@ export function column<T = unknown>(name: string, table?: string): Expression<T>
   return new Expression<T>(frozen(rawCol(name, table)))
 }
 
-export function and(...predicates: readonly ExpressionLike<boolean>[]): Expression<boolean> {
+export function and(...predicates: readonly ExpressionLike<boolean | null>[]): Expression<boolean> {
   return fold("AND", true, predicates)
 }
 
-export function or(...predicates: readonly ExpressionLike<boolean>[]): Expression<boolean> {
+export function or(...predicates: readonly ExpressionLike<boolean | null>[]): Expression<boolean> {
   return fold("OR", false, predicates)
 }
 
-export function not(predicate: ExpressionLike<boolean>): Expression<boolean> {
+export function not(predicate: ExpressionLike<boolean | null>): Expression<boolean> {
   return boolean(frozen(rawNot(expressionNode(predicate, "not()"))))
 }
 
 function fold(
   op: "AND" | "OR",
   empty: boolean,
-  predicates: readonly ExpressionLike<boolean>[],
+  predicates: readonly ExpressionLike<boolean | null>[],
 ): Expression<boolean> {
   if (predicates.length === 0) return boolean(frozen(rawLit(empty)))
   let node = expressionNode(predicates[0], op)

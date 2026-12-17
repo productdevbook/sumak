@@ -321,6 +321,13 @@ export class InsertBuilder<
     return fn(this)
   }
 
+  $if(
+    condition: boolean,
+    apply: (query: InsertBuilder<DB, T, Dia, O>) => InsertBuilder<DB, T, Dia, O>,
+  ): InsertBuilder<DB, T, Dia, O> {
+    return condition ? apply(this) : this
+  }
+
   build(): InsertNode {
     if (this.#built) return this.#built
     const st = this.#state

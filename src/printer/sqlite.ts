@@ -3,6 +3,7 @@ import type {
   BinaryOpNode,
   DateIntervalNode,
   DeleteNode,
+  ExpressionNode,
   FullTextSearchNode,
   FunctionCallNode,
   InsertNode,
@@ -34,6 +35,13 @@ export class SqlitePrinter extends BasePrinter {
       return super.printSelect({ ...node, limit: { type: "raw", sql: "-1", params: [] } })
     }
     return super.printSelect(node)
+  }
+
+  /** SQLite rejects `"t".*` in RETURNING; its bare `*` already means the target's columns only. */
+  protected override printReturning(returning: readonly ExpressionNode[]): string {
+    return super.printReturning(
+      returning.map((r) => (r.type === "star" ? { type: "star" as const } : r)),
+    )
   }
 
   /**

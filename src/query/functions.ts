@@ -87,7 +87,7 @@ export class CaseBuilder<T, N extends null | never> {
   }
 
   when<R extends Arg<unknown>>(
-    condition: ExpressionLike<boolean>,
+    condition: ExpressionLike<boolean | null>,
     result: R,
   ): CaseBuilder<T | Of<R>, N> {
     const when = { condition: expressionNode(condition, ".when()"), result: node(result) }

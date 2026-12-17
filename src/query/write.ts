@@ -63,8 +63,8 @@ export type AliasedFields<A extends readonly Aliased<unknown, string>[]> = {
 }
 
 export type Predicate<S> =
-  | ((tables: Tables<S>) => ExpressionLike<boolean>)
-  | ExpressionLike<boolean>
+  | ((tables: Tables<S>) => ExpressionLike<boolean | null>)
+  | ExpressionLike<boolean | null>
 
 /** A value a write accepts: the column's own type, an expression of it, or a compiled-query placeholder. */
 export type Val<T> = T | ExpressionLike<T> | PlaceholderMarker

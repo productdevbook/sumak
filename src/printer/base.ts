@@ -298,7 +298,7 @@ export class BasePrinter implements Printer {
     }
 
     if (node.returning.length > 0) {
-      parts.push("RETURNING", node.returning.map((r) => this.printExpression(r)).join(", "))
+      parts.push("RETURNING", this.printReturning(node.returning))
     }
 
     return parts.join(" ")
@@ -368,7 +368,7 @@ export class BasePrinter implements Printer {
     }
 
     if (node.returning.length > 0) {
-      parts.push("RETURNING", node.returning.map((r) => this.printExpression(r)).join(", "))
+      parts.push("RETURNING", this.printReturning(node.returning))
     }
 
     return parts.join(" ")
@@ -404,7 +404,7 @@ export class BasePrinter implements Printer {
     }
 
     if (node.returning.length > 0) {
-      parts.push("RETURNING", node.returning.map((r) => this.printExpression(r)).join(", "))
+      parts.push("RETURNING", this.printReturning(node.returning))
     }
 
     return parts.join(" ")
@@ -975,6 +975,10 @@ export class BasePrinter implements Printer {
     }
   }
 
+  protected printReturning(returning: readonly ExpressionNode[]): string {
+    return returning.map((r) => this.printExpression(r)).join(", ")
+  }
+
   protected printJoin(node: JoinNode): string {
     if (!node.on && node.joinType !== "CROSS") {
       // Without ON the join silently degrades to a cross product —
@@ -1223,7 +1227,7 @@ export class BasePrinter implements Printer {
       // PG 17+ accepts `RETURNING …` at the tail of a MERGE; the MSSQL
       // override throws because its equivalent uses the `OUTPUT` clause
       // with different positioning and semantics.
-      parts.push("RETURNING", node.returning.map((r) => this.printExpression(r)).join(", "))
+      parts.push("RETURNING", this.printReturning(node.returning))
     }
 
     return parts.join(" ")
