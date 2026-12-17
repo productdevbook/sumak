@@ -253,8 +253,8 @@ describe("SQL functions per dialect", () => {
         {
           pg: ['SELECT ANY_VALUE("name") AS "x" FROM "events"'],
           mysql: ["SELECT ANY_VALUE(`name`) AS `x` FROM `events`"],
-          sqlite: ['SELECT ANY_VALUE("name") AS "x" FROM "events"'],
-          mssql: ["SELECT ANY_VALUE([name]) AS [x] FROM [events]"],
+          sqlite: { throws: "ANY_VALUE is not supported in sqlite" },
+          mssql: { throws: "ANY_VALUE is not supported in mssql" },
         },
       )
     })
@@ -277,7 +277,9 @@ describe("SQL functions per dialect", () => {
             .select(({ events: e }) => ({ x: f.stringAgg(e.name, ", ").orderBy(e.name.desc()) })),
         {
           pg: ['SELECT STRING_AGG("name", \', \' ORDER BY "name" DESC) AS "x" FROM "events"'],
-          mssql: ["SELECT STRING_AGG([name], ', ' ORDER BY [name] DESC) AS [x] FROM [events]"],
+          mssql: [
+            "SELECT STRING_AGG([name], ', ') WITHIN GROUP (ORDER BY [name] DESC) AS [x] FROM [events]",
+          ],
         },
       )
     })
@@ -325,13 +327,9 @@ describe("SQL functions per dialect", () => {
           pg: [
             'SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY "points" ASC) AS "x" FROM "events"',
           ],
-          mysql: [
-            "SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY `points` ASC) AS `x` FROM `events`",
-          ],
+          mysql: { throws: "ordered-set aggregates (WITHIN GROUP) is not supported in mysql" },
           sqlite: { throws: "ordered-set aggregates (WITHIN GROUP) is not supported in sq" },
-          mssql: [
-            "SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY [points] ASC) AS [x] FROM [events]",
-          ],
+          mssql: { throws: "ordered-set aggregates (WITHIN GROUP) is not supported in mssql" },
         },
       )
     })
@@ -346,13 +344,9 @@ describe("SQL functions per dialect", () => {
           pg: [
             'SELECT PERCENTILE_DISC(0.9) WITHIN GROUP (ORDER BY "points" ASC) AS "x" FROM "events"',
           ],
-          mysql: [
-            "SELECT PERCENTILE_DISC(0.9) WITHIN GROUP (ORDER BY `points` ASC) AS `x` FROM `events`",
-          ],
+          mysql: { throws: "ordered-set aggregates (WITHIN GROUP) is not supported in mysql" },
           sqlite: { throws: "ordered-set aggregates (WITHIN GROUP) is not supported in sq" },
-          mssql: [
-            "SELECT PERCENTILE_DISC(0.9) WITHIN GROUP (ORDER BY [points] ASC) AS [x] FROM [events]",
-          ],
+          mssql: { throws: "ordered-set aggregates (WITHIN GROUP) is not supported in mssql" },
         },
       )
     })
@@ -364,9 +358,9 @@ describe("SQL functions per dialect", () => {
         (q) => q.selectFrom("events").select(({ events: e }) => ({ x: f.stddev(e.points) })),
         {
           pg: ['SELECT STDDEV("points") AS "x" FROM "events"'],
-          mysql: ["SELECT STDDEV(`points`) AS `x` FROM `events`"],
-          sqlite: ['SELECT STDDEV("points") AS "x" FROM "events"'],
-          mssql: { throws: "STDDEV / STDDEV_POP / STDDEV_SAMP is not supported in mssql" },
+          mysql: ["SELECT STDDEV_SAMP(`points`) AS `x` FROM `events`"],
+          sqlite: { throws: "STDDEV / STDDEV_POP / STDDEV_SAMP is not supported in sqlite" },
+          mssql: ["SELECT STDEV([points]) AS [x] FROM [events]"],
         },
       )
     })
@@ -377,8 +371,8 @@ describe("SQL functions per dialect", () => {
         {
           pg: ['SELECT STDDEV_SAMP("points") AS "x" FROM "events"'],
           mysql: ["SELECT STDDEV_SAMP(`points`) AS `x` FROM `events`"],
-          sqlite: ['SELECT STDDEV_SAMP("points") AS "x" FROM "events"'],
-          mssql: { throws: "STDDEV / STDDEV_POP / STDDEV_SAMP is not supported in mssql" },
+          sqlite: { throws: "STDDEV / STDDEV_POP / STDDEV_SAMP is not supported in sqlite" },
+          mssql: ["SELECT STDEV([points]) AS [x] FROM [events]"],
         },
       )
     })
@@ -389,8 +383,8 @@ describe("SQL functions per dialect", () => {
         {
           pg: ['SELECT STDDEV_POP("points") AS "x" FROM "events"'],
           mysql: ["SELECT STDDEV_POP(`points`) AS `x` FROM `events`"],
-          sqlite: ['SELECT STDDEV_POP("points") AS "x" FROM "events"'],
-          mssql: { throws: "STDDEV / STDDEV_POP / STDDEV_SAMP is not supported in mssql" },
+          sqlite: { throws: "STDDEV / STDDEV_POP / STDDEV_SAMP is not supported in sqlite" },
+          mssql: ["SELECT STDEVP([points]) AS [x] FROM [events]"],
         },
       )
     })
@@ -400,9 +394,9 @@ describe("SQL functions per dialect", () => {
         (q) => q.selectFrom("events").select(({ events: e }) => ({ x: f.variance(e.points) })),
         {
           pg: ['SELECT VARIANCE("points") AS "x" FROM "events"'],
-          mysql: ["SELECT VARIANCE(`points`) AS `x` FROM `events`"],
-          sqlite: ['SELECT VARIANCE("points") AS "x" FROM "events"'],
-          mssql: { throws: "VARIANCE / VAR_POP / VAR_SAMP is not supported in mssql" },
+          mysql: ["SELECT VAR_SAMP(`points`) AS `x` FROM `events`"],
+          sqlite: { throws: "VARIANCE / VAR_POP / VAR_SAMP is not supported in sqlite" },
+          mssql: ["SELECT VAR([points]) AS [x] FROM [events]"],
         },
       )
     })
@@ -413,8 +407,8 @@ describe("SQL functions per dialect", () => {
         {
           pg: ['SELECT VAR_SAMP("points") AS "x" FROM "events"'],
           mysql: ["SELECT VAR_SAMP(`points`) AS `x` FROM `events`"],
-          sqlite: ['SELECT VAR_SAMP("points") AS "x" FROM "events"'],
-          mssql: { throws: "VARIANCE / VAR_POP / VAR_SAMP is not supported in mssql" },
+          sqlite: { throws: "VARIANCE / VAR_POP / VAR_SAMP is not supported in sqlite" },
+          mssql: ["SELECT VAR([points]) AS [x] FROM [events]"],
         },
       )
     })
@@ -425,8 +419,8 @@ describe("SQL functions per dialect", () => {
         {
           pg: ['SELECT VAR_POP("points") AS "x" FROM "events"'],
           mysql: ["SELECT VAR_POP(`points`) AS `x` FROM `events`"],
-          sqlite: ['SELECT VAR_POP("points") AS "x" FROM "events"'],
-          mssql: { throws: "VARIANCE / VAR_POP / VAR_SAMP is not supported in mssql" },
+          sqlite: { throws: "VARIANCE / VAR_POP / VAR_SAMP is not supported in sqlite" },
+          mssql: ["SELECT VARP([points]) AS [x] FROM [events]"],
         },
       )
     })
@@ -516,7 +510,7 @@ describe("SQL functions per dialect", () => {
         {
           pg: ['SELECT BIT_AND("points") AS "x" FROM "events"'],
           mysql: ["SELECT BIT_AND(`points`) AS `x` FROM `events`"],
-          sqlite: ['SELECT BIT_AND("points") AS "x" FROM "events"'],
+          sqlite: { throws: "BIT_AND / BIT_OR aggregates is not supported in sqlite" },
           mssql: { throws: "BIT_AND / BIT_OR aggregates is not supported in mssql" },
         },
       )
@@ -528,7 +522,7 @@ describe("SQL functions per dialect", () => {
         {
           pg: ['SELECT BIT_OR("points") AS "x" FROM "events"'],
           mysql: ["SELECT BIT_OR(`points`) AS `x` FROM `events`"],
-          sqlite: ['SELECT BIT_OR("points") AS "x" FROM "events"'],
+          sqlite: { throws: "BIT_AND / BIT_OR aggregates is not supported in sqlite" },
           mssql: { throws: "BIT_AND / BIT_OR aggregates is not supported in mssql" },
         },
       )
@@ -538,7 +532,7 @@ describe("SQL functions per dialect", () => {
       expectSql(
         (q) => q.selectFrom("events").select(({ events: e }) => ({ x: f.bitXor(e.points) })),
         {
-          pg: { throws: "BIT_XOR aggregate is not supported in pg" },
+          pg: ['SELECT BIT_XOR("points") AS "x" FROM "events"'],
           mysql: ["SELECT BIT_XOR(`points`) AS `x` FROM `events`"],
           sqlite: { throws: "BIT_XOR aggregate is not supported in sqlite" },
           mssql: { throws: "BIT_XOR aggregate is not supported in mssql" },
@@ -552,7 +546,7 @@ describe("SQL functions per dialect", () => {
         {
           pg: ['SELECT BOOL_AND("active") AS "x" FROM "events"'],
           mysql: { throws: "BOOL_AND / BOOL_OR aggregates is not supported in mysql" },
-          sqlite: ['SELECT BOOL_AND("active") AS "x" FROM "events"'],
+          sqlite: { throws: "BOOL_AND / BOOL_OR aggregates is not supported in sqlite" },
           mssql: { throws: "BOOL_AND / BOOL_OR aggregates is not supported in mssql" },
         },
       )
@@ -564,7 +558,7 @@ describe("SQL functions per dialect", () => {
         {
           pg: ['SELECT BOOL_OR("active") AS "x" FROM "events"'],
           mysql: { throws: "BOOL_AND / BOOL_OR aggregates is not supported in mysql" },
-          sqlite: ['SELECT BOOL_OR("active") AS "x" FROM "events"'],
+          sqlite: { throws: "BOOL_AND / BOOL_OR aggregates is not supported in sqlite" },
           mssql: { throws: "BOOL_AND / BOOL_OR aggregates is not supported in mssql" },
         },
       )
@@ -832,7 +826,7 @@ describe("SQL functions per dialect", () => {
         (q) => q.selectFrom("events").select(({ events: e }) => ({ x: f.rtrim(e.name, "x") })),
         {
           pg: ['SELECT RTRIM("name", $1) AS "x" FROM "events"', ["x"]],
-          mysql: ["SELECT RTRIM(`name`, ?) AS `x` FROM `events`", ["x"]],
+          mysql: { throws: "LTRIM / RTRIM with a character set is not supported in mysql" },
           sqlite: ['SELECT RTRIM("name", ?) AS "x" FROM "events"', ["x"]],
           mssql: ["SELECT RTRIM([name], @p0) AS [x] FROM [events]", ["x"]],
         },
@@ -844,9 +838,9 @@ describe("SQL functions per dialect", () => {
         (q) => q.selectFrom("events").select(({ events: e }) => ({ x: f.length(e.name) })),
         {
           pg: ['SELECT LENGTH("name") AS "x" FROM "events"'],
-          mysql: ["SELECT LENGTH(`name`) AS `x` FROM `events`"],
+          mysql: ["SELECT CHAR_LENGTH(`name`) AS `x` FROM `events`"],
           sqlite: ['SELECT LENGTH("name") AS "x" FROM "events"'],
-          mssql: ["SELECT LENGTH([name]) AS [x] FROM [events]"],
+          mssql: ["SELECT LEN([name]) AS [x] FROM [events]"],
         },
       )
     })
@@ -870,7 +864,7 @@ describe("SQL functions per dialect", () => {
         {
           pg: ['SELECT POSITION($1 IN "name") AS "x" FROM "events"', ["a"]],
           mysql: ["SELECT POSITION(? IN `name`) AS `x` FROM `events`", ["a"]],
-          sqlite: ['SELECT POSITION(? IN "name") AS "x" FROM "events"', ["a"]],
+          sqlite: ['SELECT INSTR("name", ?) AS "x" FROM "events"', ["a"]],
           mssql: ["SELECT CHARINDEX(@p0, [name]) AS [x] FROM [events]", ["a"]],
         },
       )
@@ -882,9 +876,9 @@ describe("SQL functions per dialect", () => {
           q.selectFrom("events").select(({ events: e }) => ({ x: f.overlay(e.name, "***", 2, 3) })),
         {
           pg: ['SELECT OVERLAY("name" PLACING $1 FROM 2 FOR 3) AS "x" FROM "events"', ["***"]],
-          mysql: ["SELECT OVERLAY(`name` PLACING ? FROM 2 FOR 3) AS `x` FROM `events`", ["***"]],
+          mysql: { throws: "OVERLAY is not supported in mysql" },
           sqlite: { throws: "OVERLAY is not supported in sqlite" },
-          mssql: ["SELECT OVERLAY([name] PLACING @p0 FROM 2 FOR 3) AS [x] FROM [events]", ["***"]],
+          mssql: { throws: "OVERLAY is not supported in mssql" },
         },
       )
     })
@@ -895,7 +889,7 @@ describe("SQL functions per dialect", () => {
         {
           pg: ['SELECT REVERSE("name") AS "x" FROM "events"'],
           mysql: ["SELECT REVERSE(`name`) AS `x` FROM `events`"],
-          sqlite: ['SELECT REVERSE("name") AS "x" FROM "events"'],
+          sqlite: { throws: "REVERSE is not supported in sqlite" },
           mssql: ["SELECT REVERSE([name]) AS [x] FROM [events]"],
         },
       )
@@ -910,7 +904,7 @@ describe("SQL functions per dialect", () => {
         {
           pg: ['SELECT REGEXP_REPLACE("name", \'[0-9]+\', \'#\') AS "x" FROM "events"'],
           mysql: ["SELECT REGEXP_REPLACE(`name`, '[0-9]+', '#') AS `x` FROM `events`"],
-          sqlite: ['SELECT REGEXP_REPLACE("name", \'[0-9]+\', \'#\') AS "x" FROM "events"'],
+          sqlite: { throws: "REGEXP_REPLACE is not supported in sqlite" },
           mssql: { throws: "REGEXP_REPLACE is not supported in mssql" },
         },
       )
@@ -987,7 +981,7 @@ describe("SQL functions per dialect", () => {
         pg: ['SELECT CEIL("score") AS "x" FROM "events"'],
         mysql: ["SELECT CEIL(`score`) AS `x` FROM `events`"],
         sqlite: ['SELECT CEIL("score") AS "x" FROM "events"'],
-        mssql: ["SELECT CEIL([score]) AS [x] FROM [events]"],
+        mssql: ["SELECT CEILING([score]) AS [x] FROM [events]"],
       })
     })
 
@@ -1067,7 +1061,7 @@ describe("SQL functions per dialect", () => {
       expectSql((q) => q.selectFrom("events").select(() => ({ x: f.pi() })), {
         pg: ['SELECT PI() AS "x" FROM "events"'],
         mysql: ["SELECT PI() AS `x` FROM `events`"],
-        sqlite: { throws: "PI() is not supported in sqlite" },
+        sqlite: ['SELECT PI() AS "x" FROM "events"'],
         mssql: ["SELECT PI() AS [x] FROM [events]"],
       })
     })
@@ -1147,8 +1141,8 @@ describe("SQL functions per dialect", () => {
         {
           pg: ['SELECT EXTRACT(YEAR FROM "at") AS "x" FROM "events"'],
           mysql: ["SELECT EXTRACT(YEAR FROM `at`) AS `x` FROM `events`"],
-          sqlite: ['SELECT EXTRACT(YEAR FROM "at") AS "x" FROM "events"'],
-          mssql: ["SELECT EXTRACT(YEAR FROM [at]) AS [x] FROM [events]"],
+          sqlite: ['SELECT CAST(strftime(\'%Y\', "at") AS INTEGER) AS "x" FROM "events"'],
+          mssql: ["SELECT DATEPART(year, [at]) AS [x] FROM [events]"],
         },
       )
     })
@@ -1160,7 +1154,7 @@ describe("SQL functions per dialect", () => {
           pg: ['SELECT DATE_TRUNC(\'day\', "at") AS "x" FROM "events"'],
           mysql: { throws: "DATE_TRUNC is not supported in mysql" },
           sqlite: { throws: "DATE_TRUNC is not supported in sqlite" },
-          mssql: { throws: "DATE_TRUNC is not supported in mssql" },
+          mssql: ["SELECT DATETRUNC(day, [at]) AS [x] FROM [events]"],
         },
       )
     })
@@ -1265,9 +1259,9 @@ describe("SQL functions per dialect", () => {
           q.selectFrom("events").select(({ events: e }) => ({ x: f.jsonExists(e.doc, "$.name") })),
         {
           pg: ['SELECT JSON_EXISTS("doc", \'$.name\') AS "x" FROM "events"'],
-          mysql: { throws: "JSON_EXISTS function is not supported in mysql" },
-          sqlite: { throws: "JSON_EXISTS function is not supported in sqlite" },
-          mssql: ["SELECT JSON_EXISTS([doc], '$.name') AS [x] FROM [events]"],
+          mysql: ["SELECT JSON_CONTAINS_PATH(`doc`, 'one', '$.name') AS `x` FROM `events`"],
+          sqlite: ['SELECT (json_type("doc", \'$.name\') IS NOT NULL) AS "x" FROM "events"'],
+          mssql: ["SELECT (JSON_PATH_EXISTS([doc], '$.name') = 1) AS [x] FROM [events]"],
         },
       )
     })

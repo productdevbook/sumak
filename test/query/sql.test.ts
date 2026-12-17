@@ -69,19 +69,19 @@ describe("sql template", () => {
         })),
       {
         pg: [
-          'SELECT "events"."name" || \'abc\' || "label" || $1 AS "x", (select count(*) from "public"."items") AS "y" FROM "events"',
+          'SELECT "events"."name" || \'abc\' || "events"."label" || $1 AS "x", (select count(*) from "public"."items") AS "y" FROM "events"',
           ["p"],
         ],
         mysql: [
-          "SELECT `events`.`name` || 'abc' || `label` || ? AS `x`, (select count(*) from `public`.`items`) AS `y` FROM `events`",
+          "SELECT `events`.`name` || 'abc' || `events`.`label` || ? AS `x`, (select count(*) from `public`.`items`) AS `y` FROM `events`",
           ["p"],
         ],
         sqlite: [
-          'SELECT "events"."name" || \'abc\' || "label" || ? AS "x", (select count(*) from "public"."items") AS "y" FROM "events"',
+          'SELECT "events"."name" || \'abc\' || "events"."label" || ? AS "x", (select count(*) from "public"."items") AS "y" FROM "events"',
           ["p"],
         ],
         mssql: [
-          "SELECT [events].[name] || 'abc' || [label] || @p0 AS [x], (select count(*) from [public].[items]) AS [y] FROM [events]",
+          "SELECT [events].[name] || 'abc' || [events].[label] || @p0 AS [x], (select count(*) from [public].[items]) AS [y] FROM [events]",
           ["p"],
         ],
       },
