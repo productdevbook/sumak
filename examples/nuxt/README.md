@@ -8,7 +8,7 @@ Nuxt 4's App Router layout with a multi-tenant API and typed server routes.
 - **`server/plugins/close-pool.ts` releases the Pool on shutdown / HMR.** Without it, every dev-server reload (and every production graceful shutdown) orphans the old module's Pool rather than closing it — Postgres eventually refuses new connections with _too many clients_. The plugin hooks Nitro's `close` event and ends the shared Pool.
 - **File-system-routed method handlers.** `tasks.get.ts`, `tasks.post.ts`, `tasks/[id].patch.ts` — Nitro picks the method up from the suffix, no `if (event.method === ...)` boilerplate. Each handler gets a fully typed event.
 - **AbortSignal pass-through.** The PATCH handler grabs `event.node.req.signal` and forwards it to sumak's `exec({ signal })` — a client disconnect cancels the UPDATE server-side instead of silently running against nothing.
-- **`multiTenant({ strict: true })`.** Every query on `dbFor(tid)` has `WHERE tenantId = $tid` injected, and inserts that try to set a different `tenantId` are rejected at compile time. No way to leak a row across tenants from a typo.
+- **`multiTenant({ strict: true })`.** Every query on `dbFor(tid)` has `WHERE tenantId = $tid` injected, and a write that sets a different `tenantId` throws `RowScopeError` at compile time. No way to leak a row across tenants from a typo.
 - **`useRuntimeConfig()` for secrets.** `DATABASE_URL` is read at runtime from env, not baked into the bundle.
 
 ## Structure

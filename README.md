@@ -1598,6 +1598,9 @@ softDelete({ tables: ["users"], flag: "boolean", column: "deleted" })
   ```
 - `db.softDelete()` / `db.restore()` also run: with a driver they have `exec()`, `many()`, `one()` and `first()` (use `.returningAll()` for rows).
 - `softDelete` / `restore` require the plugin to be registered for the table — they throw an explicit error otherwise.
+- The predicate is qualified (`"users"."deleted_at"`) when several tables are in scope.
+- Only INNER joins of a soft-delete table get the filter; LEFT, RIGHT and FULL joins are left alone (filter them in `WHERE`).
+- **Not covered:** the extra table of `UPDATE … FROM`. `softDelete` is not a security boundary; use `multiTenant` or `caslAuthz` for that.
 
 ### audit
 
@@ -1617,8 +1620,9 @@ db.update("users").set({ name: "Bob" }).where(({ id }) => id.eq(1)).toSQL()
 
 ### multiTenant
 
+A listed table is filtered wherever it occurs in a statement, or compilation throws.
+
 ```ts
-// Auto-inject tenant_id on all queries
 // Use a callback for per-request tenant resolution:
 const db = sumak({
   plugins: [
@@ -1636,6 +1640,46 @@ db.selectFrom("users").select("id").toSQL()
 db.insertInto("users").values({ name: "Alice" }).toSQL()
 // INSERT INTO "users" ("name", "tenant_id") VALUES ($1, $2)
 ```
+
+Options: `column` (default `"tenant_id"`) and `strict` (default `false`).
+
+**Where the filter goes**
+
+- **FROM and every JOIN, independently.** A listed table is scoped even when it is joined to an unlisted one. INNER and LEFT joins get the predicate in `ON`. RIGHT, FULL and CROSS joins, and a FROM that a RIGHT or FULL join preserves, use a derived table: `(SELECT * FROM "t" WHERE "t"."tenant_id" = $1) AS "t"`.
+- **UPDATE … FROM / joins, DELETE … USING / joins.** The target and every listed table are filtered.
+- **INSERT.** The tenant column is added, also to `INSERT … SELECT` and `DEFAULT VALUES`. `INSERT … SELECT` needs a column list.
+- **Upsert.** `ON CONFLICT DO UPDATE` and `ON DUPLICATE KEY UPDATE` change only the tenant's own rows.
+- **MERGE.** A listed source is filtered before matching. A listed target gets the predicate in `ON`, and `WHEN NOT MATCHED BY SOURCE` branches carry it too.
+
+**`RowScopeError`** is thrown at compile time when:
+
+- a value written to the tenant column (INSERT, `UPDATE SET`, `DO UPDATE SET`, MERGE) is not the current tenant id;
+- the statement is `INSERT OR REPLACE` on a listed table;
+- `INSERT … SELECT *`, or a SELECT whose column count differs from the insert columns, targets a listed table;
+- an INSERT has no column list;
+- a listed `UPDATE … FROM` / `DELETE … USING` table is followed by a RIGHT or FULL join.
+
+It has `plugin`, `table` and `reason` fields and extends `SecurityError`.
+
+**Strict mode.** With `strict: true`, a SELECT that mixes a listed table and an unlisted one throws `CrossTenantJoinError`, whichever of the two is in FROM and whichever is joined. Opt out for one query with `.crossTenant({ reason })`; the listed tables stay filtered. Without `strict`, an unlisted table in the same query is not filtered, so leave it unlisted only if it holds shared data.
+
+```ts
+const db = sumak({
+  plugins: [multiTenant({ tables: ["orders"], tenantId: () => tid, strict: true })],
+  ...
+})
+
+db.selectFrom("orders")
+  .leftJoin("currency_rates", ({ orders, currency_rates }) =>
+    orders.currency.eq(currency_rates.code),
+  )
+  .crossTenant({ reason: "currency_rates is global reference data" })
+  .toSQL()
+```
+
+**`db.printer()`** runs the whole pipeline (plugins and hooks) when the instance has any, so `query.compile(db.printer())` is filtered like `query.toSQL()`.
+
+**Not covered:** raw SQL, and graph-table sources. A table reached through them is not filtered.
 
 ### queryLimit
 
@@ -1736,7 +1780,8 @@ overwrites a field already present on the row. Fires on `.many()` /
 
 Turn a CASL `Ability` into SQL. The plugin rewrites every
 `SELECT` / `UPDATE` / `DELETE` on a mapped table to `AND` in the
-CASL-derived predicate, the same way `@casl/prisma`'s `accessibleBy`
+CASL-derived predicate, wherever the table occurs (FROM, joins,
+`UPDATE … FROM`, `DELETE … USING`, upserts, MERGE), the same way `@casl/prisma`'s `accessibleBy`
 rewrites Prisma queries — but we inject straight into sumak's AST,
 so EXPLAIN, `onQuery`, rewrite rules, and normalized statement
 caches all see the filtered query.
@@ -1806,7 +1851,9 @@ caslAuthz({
 
 **Scope (v1).**
 
-- Fires on `SELECT`, `UPDATE`, `DELETE` (plus `RETURNING` rows).
+- Fires on `SELECT`, `UPDATE`, `DELETE` (plus `RETURNING` rows), upserts and MERGE.
+- A table that is only read (a join, `FROM` / `USING`, a MERGE source) uses the read action. `DO UPDATE` and MERGE branches use the update or delete action. RIGHT, FULL and CROSS joins use a derived table, as in `multiTenant`.
+- Raw SQL and graph-table sources are not covered.
 - **INSERT is not touched**: CASL conditions can reference columns the
   caller didn't set (server defaults, triggers), producing false
   positives and false negatives. Check inserts application-side with
@@ -2130,6 +2177,10 @@ Without a driver, `.many()` / `.one()` / `.first()` / `.exec()` throw
 
 - `MissingDriverError` — a builder was asked to execute but no driver is configured.
 - `UnexpectedRowCountError` — `.one()` saw 0 or >1 rows.
+- `SecurityError` — base class of the errors below.
+- `RowScopeError` — `multiTenant` or `caslAuthz` could not scope a listed table, or a statement writes another tenant's id. Fields: `plugin`, `table`, `reason`. See [`multiTenant`](#multitenant).
+- `CrossTenantJoinError` — `multiTenant({ strict: true })` saw a listed and an unlisted table in one SELECT.
+- `ForbiddenByCaslError` — no CASL rule allows the action. See [`caslAuthz`](#caslauthz-casl-rules--ast-where-injection).
 
 Driver errors (connection loss, constraint violations, etc.) surface unchanged
 so retry/observability wrappers keep working.

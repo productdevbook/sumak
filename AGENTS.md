@@ -205,10 +205,10 @@ const db = sumak({
 ### Queries
 
 ```typescript
-db.selectFrom("users").select("id", "name").where(...).compile(db.printer())
-db.insertInto("users").values({ name: "Alice" }).returningAll().compile(db.printer())
-db.update("users").set({ active: false }).where(...).compile(db.printer())
-db.deleteFrom("users").where(...).compile(db.printer())
+db.selectFrom("users").select("id", "name").where(...).toSQL()
+db.insertInto("users").values({ name: "Alice" }).returningAll().toSQL()
+db.update("users").set({ active: false }).where(...).toSQL()
+db.deleteFrom("users").where(...).toSQL()
 ```
 
 ### Transactions
@@ -239,6 +239,15 @@ sumak({
   ...
 })
 ```
+
+### Row scoping (#221)
+
+`multiTenant` and `caslAuthz` filter a listed table in every position it can occur (FROM, each JOIN, `UPDATE … FROM`, `DELETE … USING`, upsert `DO UPDATE`, MERGE source and branches, `INSERT … SELECT`) or compilation throws. Shared logic is in `src/plugin/row-scope.ts`. RIGHT/FULL/CROSS joins become a derived table `(SELECT * FROM t WHERE …) AS t`.
+
+- `RowScopeError` (`plugin`, `table`, `reason`; extends `SecurityError`): another tenant's id written, `INSERT OR REPLACE`, `INSERT … SELECT *`, no column list, or a RIGHT/FULL join after a listed `UPDATE … FROM` / `DELETE … USING` table.
+- `multiTenant({ strict: true })` throws `CrossTenantJoinError` when a listed and an unlisted table meet in one SELECT, on either side; `.crossTenant({ reason })` opts out.
+- `db.printer()` runs the full pipeline when the instance has plugins or hooks, so `query.compile(db.printer())` is filtered like `query.toSQL()`.
+- Not covered: raw SQL, graph-table sources, `softDelete` on `UPDATE … FROM` (and on outer joins).
 
 ### Hooks
 
