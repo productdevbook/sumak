@@ -153,13 +153,13 @@ export class UpdateBuilder<
   innerJoin<N extends Exclude<keyof DB & string, keyof S>>(
     this: JoinGate<Dia, HasFrom>,
     table: N,
-    on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean>,
+    on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>,
   ): UpdateBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O, HasFrom>
   innerJoin<N extends keyof DB & string, A extends string>(
     this: JoinGate<Dia, HasFrom>,
     table: N,
     alias: Exclude<A, keyof S>,
-    on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean>,
+    on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>,
   ): UpdateBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O, HasFrom>
   innerJoin(this: unknown, ...args: unknown[]): unknown {
     return (this as UpdateBuilder<DB, T, S, Dia, O, HasFrom>).#join("INNER", args)
@@ -168,13 +168,13 @@ export class UpdateBuilder<
   leftJoin<N extends Exclude<keyof DB & string, keyof S>>(
     this: JoinGate<Dia, HasFrom>,
     table: N,
-    on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean>,
+    on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>,
   ): UpdateBuilder<DB, T, Joined<S, TableAlias<N>, NullRow<Row<DB, N>>>, Dia, O, HasFrom>
   leftJoin<N extends keyof DB & string, A extends string>(
     this: JoinGate<Dia, HasFrom>,
     table: N,
     alias: Exclude<A, keyof S>,
-    on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean>,
+    on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>,
   ): UpdateBuilder<DB, T, Joined<S, A, NullRow<Row<DB, N>>>, Dia, O, HasFrom>
   leftJoin(this: unknown, ...args: unknown[]): unknown {
     return (this as UpdateBuilder<DB, T, S, Dia, O, HasFrom>).#join("LEFT", args)
@@ -287,6 +287,15 @@ export class UpdateBuilder<
 
   $call<R>(fn: (query: UpdateBuilder<DB, T, S, Dia, O, HasFrom>) => R): R {
     return fn(this)
+  }
+
+  $if(
+    condition: boolean,
+    apply: (
+      query: UpdateBuilder<DB, T, S, Dia, O, HasFrom>,
+    ) => UpdateBuilder<DB, T, S, Dia, O, HasFrom>,
+  ): UpdateBuilder<DB, T, S, Dia, O, HasFrom> {
+    return condition ? apply(this) : this
   }
 
   build(): UpdateNode {

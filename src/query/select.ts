@@ -72,7 +72,9 @@ type Fresh<S, T extends string> =
 
 type Joined<S, A extends string, R> = Merge<S, { [K in A]: R }>
 
-type Predicate<S> = ((tables: Tables<S>) => ExpressionLike<boolean>) | ExpressionLike<boolean>
+type Predicate<S> =
+  | ((tables: Tables<S>) => ExpressionLike<boolean | null>)
+  | ExpressionLike<boolean | null>
 
 type Ordering = OrderTerm<unknown> | ExpressionLike<unknown>
 
@@ -498,16 +500,18 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
 
   innerJoin<T extends keyof D & string>(
     table: T & Fresh<S, T>,
-    on: (tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>) => ExpressionLike<boolean>,
+    on: (
+      tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>,
+    ) => ExpressionLike<boolean | null>,
   ): SelectBuilder<Joined<S, TableAlias<T>, SelectRow<D, T>>, O, D>
   innerJoin<T extends keyof D & string, A extends string>(
     table: T,
     alias: Exclude<A, keyof S>,
-    on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean>,
+    on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>,
   ): SelectBuilder<Joined<S, A, SelectRow<D, T>>, O, D>
   innerJoin<A extends string, R>(
     source: DerivedTable<Exclude<A, keyof S>, R>,
-    on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean>,
+    on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
   ): SelectBuilder<Joined<S, A, R>, O, D>
   innerJoin(...args: unknown[]): unknown {
     return this.#join("INNER", args)
@@ -515,16 +519,18 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
 
   leftJoin<T extends keyof D & string>(
     table: T & Fresh<S, T>,
-    on: (tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>) => ExpressionLike<boolean>,
+    on: (
+      tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>,
+    ) => ExpressionLike<boolean | null>,
   ): SelectBuilder<Joined<S, TableAlias<T>, NullRow<SelectRow<D, T>>>, O, D>
   leftJoin<T extends keyof D & string, A extends string>(
     table: T,
     alias: Exclude<A, keyof S>,
-    on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean>,
+    on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>,
   ): SelectBuilder<Joined<S, A, NullRow<SelectRow<D, T>>>, O, D>
   leftJoin<A extends string, R>(
     source: DerivedTable<Exclude<A, keyof S>, R>,
-    on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean>,
+    on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
   ): SelectBuilder<Joined<S, A, NullRow<R>>, O, D>
   leftJoin(...args: unknown[]): unknown {
     return this.#join("LEFT", args)
@@ -532,16 +538,18 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
 
   rightJoin<T extends keyof D & string>(
     table: T & Fresh<S, T>,
-    on: (tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>) => ExpressionLike<boolean>,
+    on: (
+      tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>,
+    ) => ExpressionLike<boolean | null>,
   ): SelectBuilder<Joined<NullScope<S>, TableAlias<T>, SelectRow<D, T>>, O, D>
   rightJoin<T extends keyof D & string, A extends string>(
     table: T,
     alias: Exclude<A, keyof S>,
-    on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean>,
+    on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>,
   ): SelectBuilder<Joined<NullScope<S>, A, SelectRow<D, T>>, O, D>
   rightJoin<A extends string, R>(
     source: DerivedTable<Exclude<A, keyof S>, R>,
-    on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean>,
+    on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
   ): SelectBuilder<Joined<NullScope<S>, A, R>, O, D>
   rightJoin(...args: unknown[]): unknown {
     return this.#join("RIGHT", args)
@@ -549,16 +557,18 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
 
   fullJoin<T extends keyof D & string>(
     table: T & Fresh<S, T>,
-    on: (tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>) => ExpressionLike<boolean>,
+    on: (
+      tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>,
+    ) => ExpressionLike<boolean | null>,
   ): SelectBuilder<Joined<NullScope<S>, TableAlias<T>, NullRow<SelectRow<D, T>>>, O, D>
   fullJoin<T extends keyof D & string, A extends string>(
     table: T,
     alias: Exclude<A, keyof S>,
-    on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean>,
+    on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>,
   ): SelectBuilder<Joined<NullScope<S>, A, NullRow<SelectRow<D, T>>>, O, D>
   fullJoin<A extends string, R>(
     source: DerivedTable<Exclude<A, keyof S>, R>,
-    on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean>,
+    on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
   ): SelectBuilder<Joined<NullScope<S>, A, NullRow<R>>, O, D>
   fullJoin(...args: unknown[]): unknown {
     return this.#join("FULL", args)
@@ -580,14 +590,14 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
 
   innerJoinLateral<A extends string, R>(
     source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>,
-    on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean>,
+    on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
   ): SelectBuilder<Joined<S, A, R>, O, D> {
     return this.#join("INNER", [source, on], true) as SelectBuilder<Joined<S, A, R>, O, D>
   }
 
   leftJoinLateral<A extends string, R>(
     source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>,
-    on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean>,
+    on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
   ): SelectBuilder<Joined<S, A, NullRow<R>>, O, D> {
     return this.#join("LEFT", [source, on], true) as SelectBuilder<Joined<S, A, NullRow<R>>, O, D>
   }

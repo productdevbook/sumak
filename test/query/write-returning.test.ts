@@ -97,7 +97,7 @@ describe("RETURNING / OUTPUT over several tables", () => {
         ],
         mysql: { throws: "RETURNING on UPDATE is not supported in mysql" },
         sqlite: [
-          'UPDATE "users" SET "name" = ? FROM "posts" AS "p" WHERE ("p"."user_id" = "users"."id") RETURNING "users".*',
+          'UPDATE "users" SET "name" = ? FROM "posts" AS "p" WHERE ("p"."user_id" = "users"."id") RETURNING *',
           ["x"],
         ],
         mssql: [

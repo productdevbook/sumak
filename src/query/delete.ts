@@ -123,13 +123,13 @@ export class DeleteBuilder<
   innerJoin<N extends Exclude<keyof DB & string, keyof S>>(
     this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">,
     table: N,
-    on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean>,
+    on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>,
   ): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O>
   innerJoin<N extends keyof DB & string, A extends string>(
     this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">,
     table: N,
     alias: Exclude<A, keyof S>,
-    on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean>,
+    on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>,
   ): DeleteBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O>
   innerJoin(this: unknown, ...args: unknown[]): unknown {
     return (this as DeleteBuilder<DB, T, S, Dia, O>).#join("INNER", args)
@@ -138,13 +138,13 @@ export class DeleteBuilder<
   leftJoin<N extends Exclude<keyof DB & string, keyof S>>(
     this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">,
     table: N,
-    on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean>,
+    on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>,
   ): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, NullRow<Row<DB, N>>>, Dia, O>
   leftJoin<N extends keyof DB & string, A extends string>(
     this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">,
     table: N,
     alias: Exclude<A, keyof S>,
-    on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean>,
+    on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>,
   ): DeleteBuilder<DB, T, Joined<S, A, NullRow<Row<DB, N>>>, Dia, O>
   leftJoin(this: unknown, ...args: unknown[]): unknown {
     return (this as DeleteBuilder<DB, T, S, Dia, O>).#join("LEFT", args)
@@ -256,6 +256,13 @@ export class DeleteBuilder<
 
   $call<R>(fn: (query: DeleteBuilder<DB, T, S, Dia, O>) => R): R {
     return fn(this)
+  }
+
+  $if(
+    condition: boolean,
+    apply: (query: DeleteBuilder<DB, T, S, Dia, O>) => DeleteBuilder<DB, T, S, Dia, O>,
+  ): DeleteBuilder<DB, T, S, Dia, O> {
+    return condition ? apply(this) : this
   }
 
   build(): DeleteNode {

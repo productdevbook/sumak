@@ -84,7 +84,7 @@ export class MergeTarget<DB, T extends keyof DB & string, Dia extends SQLDialect
       tables: Tables<
         Merge<{ [K in TableAlias<T>]: Row<DB, T> }, { [K in TableAlias<N>]: Row<DB, N> }>
       >,
-    ) => ExpressionLike<boolean>,
+    ) => ExpressionLike<boolean | null>,
   ): MergeBuilder<
     DB,
     T,
@@ -97,13 +97,13 @@ export class MergeTarget<DB, T extends keyof DB & string, Dia extends SQLDialect
     alias: Exclude<A, TableAlias<T>>,
     on: (
       tables: Tables<Merge<{ [K in TableAlias<T>]: Row<DB, T> }, { [K in A]: Row<DB, N> }>>,
-    ) => ExpressionLike<boolean>,
+    ) => ExpressionLike<boolean | null>,
   ): MergeBuilder<DB, T, { [K in TableAlias<T>]: Row<DB, T> }, { [K in A]: Row<DB, N> }, Dia>
   using<A extends string, R>(
     source: DerivedTable<Exclude<A, TableAlias<T>>, R>,
     on: (
       tables: Tables<Merge<{ [K in TableAlias<T>]: Row<DB, T> }, { [K in A]: R }>>,
-    ) => ExpressionLike<boolean>,
+    ) => ExpressionLike<boolean | null>,
   ): MergeBuilder<DB, T, { [K in TableAlias<T>]: Row<DB, T> }, { [K in A]: R }, Dia>
   using(...args: unknown[]): unknown {
     const [first, second, third] = args
@@ -252,6 +252,13 @@ export class MergeBuilder<
 
   $call<R>(fn: (query: MergeBuilder<DB, T, TS, SS, Dia, O>) => R): R {
     return fn(this)
+  }
+
+  $if(
+    condition: boolean,
+    apply: (query: MergeBuilder<DB, T, TS, SS, Dia, O>) => MergeBuilder<DB, T, TS, SS, Dia, O>,
+  ): MergeBuilder<DB, T, TS, SS, Dia, O> {
+    return condition ? apply(this) : this
   }
 
   build(): MergeNode {

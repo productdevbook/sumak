@@ -443,6 +443,8 @@ db.selectFrom("users")
 
 `Expression<T>` is the one expression class. A column from the scope is one, so are the results of functions, `val()` and `sql`. Everywhere an expression is expected you may pass a plain value instead, and it is bound as a parameter.
 
+`val(x)` is a bound parameter. `sql.lit(x)` writes the value into the statement, which is what DDL needs: column defaults, function bodies and trigger arguments cannot hold parameters.
+
 ### Computed columns and arithmetic
 
 ```ts
@@ -769,7 +771,7 @@ db.withRecursive(
 
 ### `$if()` — conditional clause
 
-`$if(condition, apply)` applies the change only when the condition holds. Columns it adds to the row are optional, because the condition may be false. A change that adds a source (a join) is a type error, since callbacks after it could not know the scope.
+`$if(condition, apply)` applies the change only when the condition holds. Columns it adds to the row are optional, because the condition may be false. A change that adds a source (a join) is a type error, since callbacks after it could not know the scope. `insertInto`, `update`, `deleteFrom` and `mergeInto` have `$if` too; there the change must keep the returned row, so call `returning()` outside it.
 
 ```ts
 function listUsers(filter: { active?: boolean; minAge?: number }) {
