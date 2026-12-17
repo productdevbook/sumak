@@ -39,7 +39,7 @@ const tables = {
     name: text().notNull(),
     email: text().notNull(),
     tenantId: integer().notNull(),
-    deletedAt: timestamp().nullable(),
+    deletedAt: timestamp(),
     createdAt: timestamp().notNull(),
     updatedAt: timestamp().notNull(),
   },

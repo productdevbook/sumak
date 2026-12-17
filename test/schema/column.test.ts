@@ -145,9 +145,8 @@ describe("Column builder modifiers", () => {
     expect(col._def.isNotNull).toBe(true)
   })
 
-  it("nullable sets isNotNull to false", () => {
-    const col = text().notNull().nullable()
-    expect(col._def.isNotNull).toBe(false)
+  it("a factory column leaves isNotNull false", () => {
+    expect(text()._def.isNotNull).toBe(false)
   })
 
   it("defaultTo sets hasDefault", () => {

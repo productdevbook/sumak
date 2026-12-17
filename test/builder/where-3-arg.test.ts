@@ -22,8 +22,8 @@ describe(".where(col, op, val) — kysely-style three-arg overload", () => {
       users: {
         id: serial().primaryKey(),
         name: text().notNull(),
-        age: integer().nullable(),
-        deleted_at: timestamp().nullable(),
+        age: integer(),
+        deleted_at: timestamp(),
       },
     },
   })

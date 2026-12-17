@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest"
 
 import { mssqlDialect, mysqlDialect, pgDialect, sqliteDialect, sumak, tx } from "../../src/index.ts"
+import type { Dialect } from "../../src/index.ts"
 
-function makeDb(d: ReturnType<typeof pgDialect>) {
+function makeDb(d: Dialect) {
   return sumak({ dialect: d, tables: { _unused: {} as any } })
 }
 

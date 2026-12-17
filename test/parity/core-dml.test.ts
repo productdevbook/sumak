@@ -12,8 +12,8 @@ const TABLES = {
   users: {
     id: serial().primaryKey(),
     name: text().notNull(),
-    age: integer().nullable(),
-    active: boolean().nullable(),
+    age: integer(),
+    active: boolean(),
   },
 }
 

@@ -108,7 +108,7 @@ describe("table-level constraints — pglite roundtrip", () => {
     const schema = {
       tc_nnd_col: defineTable("tc_nnd_col", {
         id: integer().primaryKey(),
-        email: text().nullable().unique({ nullsNotDistinct: true }),
+        email: text().unique({ nullsNotDistinct: true }),
       }),
     }
     const db = sumak({ dialect: pgDialect(), driver, tables: schema })
@@ -130,7 +130,7 @@ describe("table-level constraints — pglite roundtrip", () => {
     const schema = {
       tc_nnd_tbl: defineTable(
         "tc_nnd_tbl",
-        { orgId: integer().notNull(), userId: integer().nullable() },
+        { orgId: integer().notNull(), userId: integer() },
         {
           constraints: {
             uniques: [

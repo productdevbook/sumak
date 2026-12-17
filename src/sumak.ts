@@ -104,8 +104,8 @@ type TableColumns<T> =
  */
 type DBFromConfig<T extends TablesConfig> = { [K in keyof T]: TableColumns<T[K]> }
 
-export interface SumakConfig<T extends TablesConfig> {
-  dialect: Dialect
+export interface SumakConfig<T extends TablesConfig, D extends SQLDialect = SQLDialect> {
+  dialect: Dialect<D>
   tables: T
   plugins?: SumakPlugin[]
   /**
@@ -131,7 +131,10 @@ export interface SumakConfig<T extends TablesConfig> {
   rules?: RewriteRule[]
 }
 
-export interface SumakSchemaConfig<T extends TablesConfig> extends Omit<SumakConfig<T>, "tables"> {
+export interface SumakSchemaConfig<
+  T extends TablesConfig,
+  D extends SQLDialect = SQLDialect,
+> extends Omit<SumakConfig<T, D>, "tables"> {
   schema: Schema<T>
 }
 
@@ -154,14 +157,18 @@ export interface SumakSchemaConfig<T extends TablesConfig> extends Omit<SumakCon
  * db.selectFrom("users").select("id", "name")...
  * ```
  */
-export function sumak<T extends TablesConfig>(config: SumakConfig<T>): Sumak<DBFromConfig<T>>
-export function sumak<T extends TablesConfig>(config: SumakSchemaConfig<T>): Sumak<DBFromConfig<T>>
-export function sumak<T extends TablesConfig>(
-  config: SumakConfig<T> | SumakSchemaConfig<T>,
-): Sumak<DBFromConfig<T>> {
+export function sumak<T extends TablesConfig, D extends SQLDialect = SQLDialect>(
+  config: SumakConfig<T, D>,
+): Sumak<DBFromConfig<T>, D>
+export function sumak<T extends TablesConfig, D extends SQLDialect = SQLDialect>(
+  config: SumakSchemaConfig<T, D>,
+): Sumak<DBFromConfig<T>, D>
+export function sumak<T extends TablesConfig, D extends SQLDialect = SQLDialect>(
+  config: SumakConfig<T, D> | SumakSchemaConfig<T, D>,
+): Sumak<DBFromConfig<T>, D> {
   const tables = "schema" in config ? config.schema.tables : config.tables
   const normalized = normalizeTablesInput(tables)
-  const instance = new Sumak<DBFromConfig<T>>(config.dialect, config.plugins ?? [], normalized, {
+  const instance = new Sumak<DBFromConfig<T>, D>(config.dialect, config.plugins ?? [], normalized, {
     normalize: config.normalize,
     optimizeQueries: config.optimizeQueries,
     rules: config.rules,
@@ -183,8 +190,8 @@ function normalizeTablesInput(tables: TablesConfig): Record<string, NormalizedTa
 /**
  * Core sumak instance with hook system.
  */
-export class Sumak<DB> {
-  private _dialect: Dialect
+export class Sumak<DB, D extends SQLDialect = SQLDialect> {
+  private _dialect: Dialect<D>
   private _plugins: PluginManager
   private _pluginsList: SumakPlugin[]
   private _hooks: Hookable
@@ -225,7 +232,7 @@ export class Sumak<DB> {
   _declaredSchema?: Schema
 
   constructor(
-    dialect: Dialect,
+    dialect: Dialect<D>,
     plugins: SumakPlugin[] = [],
     tables:
       | Record<string, Record<string, ColumnBuilder<any, any, any>>>
@@ -434,7 +441,7 @@ export class Sumak<DB> {
   }
 
   async transaction<T>(
-    fn: (tx: Sumak<DB>) => Promise<T>,
+    fn: (tx: Sumak<DB, D>) => Promise<T>,
     opts: TransactionOptions = {},
   ): Promise<T> {
     const driver = this.driver()
@@ -443,7 +450,7 @@ export class Sumak<DB> {
       driver,
       this._dialect.name,
       async (scoped) => {
-        const scopedDb = new Sumak<DB>(this._dialect, this._pluginsArray(), this._tables, {
+        const scopedDb = new Sumak<DB, D>(this._dialect, this._pluginsArray(), this._tables, {
           normalize: this._normalizeOpts === false ? false : this._normalizeOpts,
           optimizeQueries: this._optimizeOpts === false ? false : this._optimizeOpts,
           rules: this._customRules,

@@ -92,8 +92,8 @@ describe("Audit #15 regressions", () => {
           users: {
             id: serial().primaryKey(),
             name: text(),
-            created_at: timestamptz().nullable(),
-            updated_at: timestamptz().nullable(),
+            created_at: timestamptz(),
+            updated_at: timestamptz(),
           },
         },
       })
@@ -113,7 +113,7 @@ describe("Audit #15 regressions", () => {
           users: {
             id: serial().primaryKey(),
             name: text(),
-            updated_at: timestamptz().nullable(),
+            updated_at: timestamptz(),
           },
         },
       })

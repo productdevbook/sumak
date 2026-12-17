@@ -11,9 +11,9 @@ const usersTable = {
   id: serial().primaryKey(),
   name: text().notNull(),
   tenant_id: integer().defaultTo(0),
-  deleted_at: timestamptz().nullable(),
-  created_at: timestamptz().nullable(),
-  updated_at: timestamptz().nullable(),
+  deleted_at: timestamptz(),
+  created_at: timestamptz(),
+  updated_at: timestamptz(),
 }
 
 describe("MERGE × plugin combinations", () => {

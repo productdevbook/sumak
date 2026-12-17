@@ -56,7 +56,7 @@ describe("softDelete plugin against pglite", () => {
         sd_users: {
           id: serial().primaryKey(),
           name: text().notNull(),
-          deleted_at: timestamp().nullable(),
+          deleted_at: timestamp(),
         },
       },
     })
@@ -74,7 +74,7 @@ describe("softDelete plugin against pglite", () => {
         sd_users: {
           id: serial().primaryKey(),
           name: text().notNull(),
-          deleted_at: timestamp().nullable(),
+          deleted_at: timestamp(),
         },
       },
     })
@@ -145,8 +145,8 @@ describe("audit (created_at / updated_at) plugin against pglite", () => {
         au_posts: {
           id: serial().primaryKey(),
           title: text().notNull(),
-          created_at: timestamp().nullable(),
-          updated_at: timestamp().nullable(),
+          created_at: timestamp(),
+          updated_at: timestamp(),
         },
       },
     })
@@ -217,7 +217,7 @@ describe("normalizeStrings plugin against pglite", () => {
           id: serial().primaryKey(),
           email: text().notNull(),
           name: text().notNull(),
-          bio: text().nullable(),
+          bio: text(),
         },
       },
     })
@@ -243,7 +243,7 @@ describe("normalizeStrings plugin against pglite", () => {
           id: serial().primaryKey(),
           email: text().notNull(),
           name: text().notNull(),
-          bio: text().nullable(),
+          bio: text(),
         },
       },
     })

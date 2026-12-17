@@ -17,7 +17,7 @@ const db = sumak({
       id: serial().primaryKey(),
       name: text().notNull(),
       email: text().notNull(),
-      age: integer().nullable(),
+      age: integer(),
     },
   },
 })

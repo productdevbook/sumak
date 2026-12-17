@@ -33,7 +33,7 @@ describe("Audit #23 regressions", () => {
         tables: {
           orders: {
             id: serial().primaryKey(),
-            deleted_at: timestamptz().nullable(),
+            deleted_at: timestamptz(),
           },
         },
       })

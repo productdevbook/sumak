@@ -486,7 +486,7 @@ describe("validators plugin", () => {
         tables: {
           users: {
             id: serial().primaryKey(),
-            nick: text().nullable(),
+            nick: text(),
           },
         },
       })
@@ -511,7 +511,7 @@ describe("validators plugin", () => {
         tables: {
           users: {
             id: serial().primaryKey(),
-            nick: text().nullable(),
+            nick: text(),
           },
         },
       })
@@ -553,7 +553,7 @@ describe("validators plugin", () => {
             val_users: {
               id: serial().primaryKey(),
               email: text().notNull(),
-              age: integer().nullable(),
+              age: integer(),
             },
           },
         })

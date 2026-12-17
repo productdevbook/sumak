@@ -8,7 +8,7 @@ import { sumak } from "../../src/sumak.ts"
 const db = sumak({
   dialect: pgDialect(),
   tables: {
-    users: { id: serial().primaryKey(), name: text().notNull(), age: integer().nullable() },
+    users: { id: serial().primaryKey(), name: text().notNull(), age: integer() },
   },
 })
 

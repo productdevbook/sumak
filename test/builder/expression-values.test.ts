@@ -8,8 +8,8 @@ import { integer, serial, text } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 
 const tables = {
-  users: { id: serial().primaryKey(), name: text().notNull(), age: integer().nullable() },
-  staging: { id: integer(), name: text().notNull(), age: integer().nullable() },
+  users: { id: serial().primaryKey(), name: text().notNull(), age: integer() },
+  staging: { id: integer(), name: text().notNull(), age: integer() },
 }
 
 describe("Expression values in onConflict DO UPDATE", () => {

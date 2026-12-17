@@ -37,11 +37,10 @@ describe("namedEnum", () => {
       tables: { users: { id: serial(), role: userRole.column().notNull() } },
     })
     expectTypeOf(userRole.values).toEqualTypeOf<readonly ["admin", "member"]>()
-    expectTypeOf(userRole.column().__select).toEqualTypeOf<"admin" | "member">()
     type Row = InferSelectModel<{ role: ReturnType<ReturnType<typeof userRole.column>["notNull"]> }>
     expectTypeOf<Row["role"]>().toEqualTypeOf<"admin" | "member">()
     expectTypeOf(userRole.column().notNull().__insert).toEqualTypeOf<"admin" | "member">()
-    expectTypeOf(userRole.column().nullable().__select).toEqualTypeOf<"admin" | "member" | null>()
+    expectTypeOf(userRole.column().__select).toEqualTypeOf<"admin" | "member" | null>()
     db.insertInto("users").values({ role: "admin" })
     // @ts-expect-error not a member of the enum
     db.insertInto("users").values({ role: "owner" })

@@ -24,8 +24,8 @@ describe("defaults plugin", () => {
           users: {
             id: serial().primaryKey(),
             name: text().notNull(),
-            tenant_id: integer().nullable(),
-            created_by: integer().nullable(),
+            tenant_id: integer(),
+            created_by: integer(),
           },
         },
       })
@@ -52,7 +52,7 @@ describe("defaults plugin", () => {
           users: {
             id: serial().primaryKey(),
             name: text().notNull(),
-            tenant_id: integer().nullable(),
+            tenant_id: integer(),
           },
         },
       })
@@ -77,8 +77,8 @@ describe("defaults plugin", () => {
           users: {
             id: serial().primaryKey(),
             name: text().notNull(),
-            tenant_id: integer().nullable(),
-            created_by: integer().nullable(),
+            tenant_id: integer(),
+            created_by: integer(),
           },
         },
       })
@@ -103,7 +103,7 @@ describe("defaults plugin", () => {
           users: {
             id: serial().primaryKey(),
             name: text().notNull(),
-            tenant_id: integer().nullable(),
+            tenant_id: integer(),
           },
         },
       })
@@ -129,7 +129,7 @@ describe("defaults plugin", () => {
           users: {
             id: serial().primaryKey(),
             name: text().notNull(),
-            external_id: integer().nullable(),
+            external_id: integer(),
           },
         },
       })
@@ -157,7 +157,7 @@ describe("defaults plugin", () => {
           t: {
             id: serial().primaryKey(),
             name: text().notNull(),
-            version: integer().nullable(),
+            version: integer(),
           },
         },
       })
@@ -191,7 +191,7 @@ describe("defaults plugin", () => {
           t: {
             id: serial().primaryKey(),
             name: text().notNull(),
-            tenant_id: integer().nullable(),
+            tenant_id: integer(),
           },
         },
       })
@@ -224,7 +224,7 @@ describe("defaults plugin", () => {
           t: {
             id: serial().primaryKey(),
             name: text().notNull(),
-            maybe: integer().nullable(),
+            maybe: integer(),
           },
         },
       })
@@ -252,7 +252,7 @@ describe("defaults plugin", () => {
           t: {
             id: serial().primaryKey(),
             name: text().notNull(),
-            opt: integer().nullable(),
+            opt: integer(),
           },
         },
       })
@@ -271,7 +271,7 @@ describe("defaults plugin", () => {
         dialect: pgDialect(),
         plugins: [defaults({ users: { tenant_id: () => 1 } })],
         tables: {
-          users: { id: serial().primaryKey(), tenant_id: integer().nullable() },
+          users: { id: serial().primaryKey(), tenant_id: integer() },
           posts: { id: serial().primaryKey(), title: text().notNull() },
         },
       })
@@ -288,8 +288,8 @@ describe("defaults plugin", () => {
           users: {
             id: serial().primaryKey(),
             name: text().notNull(),
-            tenant_id: integer().nullable(),
-            other: integer().nullable(),
+            tenant_id: integer(),
+            other: integer(),
           },
         },
       })
@@ -340,12 +340,12 @@ describe("defaults plugin", () => {
           users: {
             id: serial().primaryKey(),
             name: text().notNull(),
-            tenant_id: integer().nullable(),
+            tenant_id: integer(),
           },
           staging: {
             id: serial().primaryKey(),
             name: text().notNull(),
-            tenant_id: integer().nullable(),
+            tenant_id: integer(),
           },
         },
       })
@@ -420,8 +420,8 @@ describe("defaults plugin", () => {
             def_users: {
               id: serial().primaryKey(),
               name: text().notNull(),
-              tenant_id: integer().nullable(),
-              external_id: text().nullable(),
+              tenant_id: integer(),
+              external_id: text(),
             },
           },
         })
@@ -470,7 +470,7 @@ describe("defaults plugin", () => {
             def_multi: {
               id: serial().primaryKey(),
               name: text().notNull(),
-              opt: integer().nullable(),
+              opt: integer(),
             },
           },
         })
@@ -505,7 +505,7 @@ describe("defaults plugin", () => {
           things: {
             id: serial().primaryKey(),
             label: text().notNull(),
-            uuid: uuid().nullable(),
+            uuid: uuid(),
           },
         },
       })
@@ -533,14 +533,14 @@ describe("defaults plugin", () => {
           users: {
             id: serial().primaryKey(),
             name: text().notNull(),
-            tenantId: text().nullable(),
-            createdBy: text().nullable(),
+            tenantId: text(),
+            createdBy: text(),
           },
           posts: {
             id: serial().primaryKey(),
             title: text().notNull(),
-            tenantId: text().nullable(),
-            authorId: text().nullable(),
+            tenantId: text(),
+            authorId: text(),
           },
         },
       })

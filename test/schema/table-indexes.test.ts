@@ -35,7 +35,7 @@ describe("defineTable — indexes option", () => {
   it("carries a partial index predicate (raw SQL)", () => {
     const t = defineTable(
       "posts",
-      { id: integer().primaryKey(), deletedAt: integer().nullable() },
+      { id: integer().primaryKey(), deletedAt: integer() },
       {
         indexes: [
           {

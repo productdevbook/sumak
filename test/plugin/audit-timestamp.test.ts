@@ -13,8 +13,8 @@ describe("AuditTimestampPlugin", () => {
       users: {
         id: serial().primaryKey(),
         name: text().notNull(),
-        created_at: timestamptz().nullable(),
-        updated_at: timestamptz().nullable(),
+        created_at: timestamptz(),
+        updated_at: timestamptz(),
       },
     },
   })
@@ -80,8 +80,8 @@ describe("AuditTimestampPlugin", () => {
         users: {
           id: serial().primaryKey(),
           name: text().notNull(),
-          created_at: timestamptz().nullable(),
-          updated_at: timestamptz().nullable(),
+          created_at: timestamptz(),
+          updated_at: timestamptz(),
         },
         staging: { id: serial().primaryKey(), name: text().notNull() },
       },

@@ -35,7 +35,7 @@ const schema = {
   oq_users: {
     id: serial().primaryKey(),
     name: text().notNull(),
-    age: integer().nullable(),
+    age: integer(),
   },
 }
 

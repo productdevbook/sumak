@@ -22,7 +22,7 @@ import type { Dialect } from "./types.ts"
  * Pair with a `pg` (`node-postgres`) or `postgres` (`postgres.js`) driver
  * via the `sumak/drivers/pg` adapter for end-to-end execution.
  */
-export function pgDialect(): Dialect {
+export function pgDialect(): Dialect<"pg"> {
   return {
     name: "pg",
     createPrinter() {

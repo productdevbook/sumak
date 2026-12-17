@@ -48,7 +48,7 @@ describe("table indexes — pglite roundtrip", () => {
         {
           id: integer().primaryKey(),
           title: text().notNull(),
-          deletedAt: integer().nullable(),
+          deletedAt: integer(),
         },
         {
           indexes: [
