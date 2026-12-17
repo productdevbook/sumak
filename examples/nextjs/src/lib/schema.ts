@@ -1,11 +1,15 @@
-import { integer, serial, text, timestamp } from "sumak/schema"
+import { defineSchema, integer, serial, sql, text, timestamp } from "sumak"
 
-export const tables = {
-  tasks: {
-    id: serial().primaryKey(),
-    tenantId: integer().notNull(),
-    title: text().notNull(),
-    doneAt: timestamp().nullable(),
-    createdAt: timestamp().notNull().defaultTo("now()"),
+export const schema = defineSchema({
+  tables: {
+    tasks: {
+      id: serial().primaryKey(),
+      tenantId: integer().notNull(),
+      title: text().notNull(),
+      doneAt: timestamp(),
+      createdAt: timestamp()
+        .notNull()
+        .defaultTo(sql`CURRENT_TIMESTAMP`),
+    },
   },
-} as const
+})

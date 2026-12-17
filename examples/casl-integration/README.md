@@ -29,7 +29,7 @@ const ability = defineAbilityFor(currentUser)
 const db = sumak({
   dialect: pgDialect(),
   driver: pgDriver(pool),
-  tables,
+  schema,
   plugins: [
     caslAuthz({ ability, subjects: { posts: "Post" } }),
     subjectType({ tables: { posts: "Post" } }),
@@ -45,7 +45,7 @@ const visiblePosts = await db.selectFrom("posts").select("id", "title").many()
 await db
   .update("posts")
   .set({ title: "updated" })
-  .where(({ id }) => id.eq(7))
+  .where(({ posts }) => posts.id.eq(7))
   .exec()
 // UPDATE "posts" SET "title" = $1
 // WHERE ("id" = $2) AND ("authorId" = $3)

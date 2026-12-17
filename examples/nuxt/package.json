@@ -13,7 +13,7 @@
   "dependencies": {
     "nuxt": "^4.4.5",
     "pg": "^8.20.0",
-    "sumak": "^0.0.14"
+    "sumak": "next"
   },
   "engines": {
     "node": ">=24"

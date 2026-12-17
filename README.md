@@ -22,35 +22,34 @@
 
 - [Install](#install)
 - [Quick Start](#quick-start)
-- [Migrating from kysely or drizzle?](#migrating-from-kysely-or-drizzle)
+- [Schema](#schema)
 - [SELECT](#select)
-- [INSERT](#insert)
-- [UPDATE](#update)
-- [DELETE](#delete)
 - [WHERE Conditions](#where-conditions)
 - [Joins](#joins)
 - [Expressions](#expressions)
-- [Aggregates](#aggregates)
-- [Window Functions](#window-functions)
-- [SQL Functions](#sql-functions)
+- [Functions](#functions)
 - [Subqueries](#subqueries)
 - [Set Operations](#set-operations)
 - [CTEs (WITH)](#ctes-with)
-- [Conditional / Dynamic Queries](#conditional--dynamic-queries)
+- [Conditional / Dynamic Queries](#conditional-dynamic-queries)
+- [Cursor Pagination](#cursor-pagination)
 - [Raw SQL](#raw-sql)
-- [ON CONFLICT / Upsert](#on-conflict--upsert)
-- [MERGE](#merge-sql2003)
+- [INSERT](#insert)
+- [UPDATE](#update)
+- [DELETE](#delete)
+- [ON CONFLICT / Upsert](#on-conflict-upsert)
+- [MERGE (SQL:2003)](#merge-sql2003)
 - [Row Locking](#row-locking)
+- [EXPLAIN](#explain)
+- [Dialects](#dialects)
 - [Schema Builder (DDL)](#schema-builder-ddl)
 - [Full-Text Search](#full-text-search)
-- [Temporal Tables](#temporal-tables-sql2011)
-- [JSON Optics](#json-optics)
+- [Temporal Tables (SQL:2011)](#temporal-tables-sql2011)
 - [Compiled Queries](#compiled-queries)
+- [Functions and Triggers](#functions-and-triggers)
 - [Query Optimization](#query-optimization)
 - [Plugins](#plugins)
 - [Hooks](#hooks)
-- [Dialects](#dialects)
-- [Namespaces](#namespaces)
 - [Transactions](#transactions)
 - [Executing Queries (Driver)](#executing-queries-driver)
 - [Migrations](#migrations)
@@ -60,6 +59,8 @@
 - [Benchmarks](#benchmarks)
 - [Examples](#examples)
 - [Architecture](#architecture)
+- [Acknowledgments](#acknowledgments)
+- [License](#license)
 
 ---
 
@@ -71,643 +72,563 @@ npm install sumak
 
 ## Quick Start
 
-Define your tables and create a typed instance:
+Describe the database with `defineSchema`, create an instance with `sumak`, and write queries. Every table, column and type comes from the schema; there is no code generation step.
 
 ```ts
-import { sumak, pgDialect, serial, text, boolean, integer, jsonb } from "sumak"
+import { defineSchema, serial, text, integer, boolean, jsonb, sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
 
-const db = sumak({
-  dialect: pgDialect(),
+const schema = defineSchema({
   tables: {
     users: {
       id: serial().primaryKey(),
       name: text().notNull(),
-      email: text().notNull(),
+      email: text().notNull().unique(),
       age: integer(),
-      active: boolean().defaultTo(true),
-      meta: jsonb(),
+      active: boolean().notNull().defaultTo(true),
+      managerId: integer(),
+      meta: jsonb<{ plan: string; tags: string[] }>(),
     },
     posts: {
       id: serial().primaryKey(),
+      userId: integer().notNull().references("users", "id"),
       title: text().notNull(),
-      userId: integer().references("users", "id"),
+      views: integer().notNull().defaultTo(0),
+      published: boolean().notNull().defaultTo(false),
+    },
+  },
+})
+
+const db = sumak({ dialect: pgDialect(), schema })
+```
+
+Select. Every callback gets the tables by name, also when there is only one:
+
+```ts
+db.selectFrom("users")
+  .select("id", "name")
+  .where(({ users }) => users.age.gte(18))
+  .toSQL()
+// SELECT "id", "name" FROM "users" WHERE ("age" >= $1)
+// params: [18]
+```
+
+Insert:
+
+```ts
+db.insertInto("users").values({ name: "Alice", email: "alice@example.com" }).returning("id").toSQL()
+// INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING "id"
+// params: ["Alice","alice@example.com"]
+```
+
+`.toSQL()` returns `{ sql, params }`; values are always bound as parameters. To run a query, give `sumak()` a `driver` and end the chain with `.many()`, `.one()`, `.first()` or `.exec()` (see [Executing Queries](#executing-queries-driver)):
+
+```ts norun
+const adults = await db
+  .selectFrom("users")
+  .select("id", "name")
+  .where(({ users }) => users.age.gte(18))
+  .many()
+// adults: { id: number; name: string }[]
+```
+
+> [!NOTE]
+> Coming from sumak 0.2.x? The API changed in the next major. See [MIGRATION.md](./MIGRATION.md) for every breaking change with before and after code.
+
+The examples below use the schema above, the PostgreSQL dialect, and `db` as defined here, unless a section says otherwise.
+
+## Schema
+
+`defineSchema` takes the tables and, optionally, enums, views, functions, triggers, row level security and policies. It returns one frozen value that `sumak()`, the migration diff, the CLI and `generateSchemaCode` all read.
+
+### Columns
+
+A column is **nullable unless you say otherwise**: `.notNull()` or `.primaryKey()` makes it required. The types follow the database.
+
+```ts
+import { defineSchema, integer, serial, text, timestamp, uuid, varchar } from "sumak"
+
+const schema = defineSchema({
+  tables: {
+    accounts: {
+      id: serial().primaryKey(), // number, set by the database
+      uuid: uuid().notNull().unique(),
+      handle: varchar(40).notNull(),
+      bio: text(), // string | null
+      score: integer().notNull().defaultTo(0), // optional on insert
+      createdAt: timestamp().notNull(),
     },
   },
 })
 ```
 
-That's it. `db` now knows every table, column, and type. All queries are fully type-checked.
+- `serial()` and `bigserial()` are auto-increment integers. They are **not** a primary key: write `serial().primaryKey()`.
+- `.defaultTo(value)` makes the column optional on insert. `.generatedAlwaysAs(expression)` leaves it out of insert and update.
+- `.references("table", "column")` is a foreign key. Both names are checked against the schema.
+- Also: `.unique()`, `.check()`, `.onDelete()`, `.onUpdate()`, `.comment()`. Table level constraints, composite keys and indexes go through `defineTable(name, columns, { constraints, indexes })`.
 
-### README conventions
+The factories are `integer`, `bigint`, `smallint`, `serial`, `bigserial`, `text`, `varchar`, `char`, `boolean`, `timestamp`, `timestamptz`, `date`, `time`, `interval`, `uuid`, `json`, `jsonb`, `numeric`, `real`, `doublePrecision`, `bytea` and `enumType`. They are also exported from `sumak/schema`.
 
-Many examples below use `col.name`, `col.price`, etc. as shorthand for a
-column reference. This is **documentation shorthand**, not an actual
-import — the real ways to produce a column expression are:
+### Row types (`InferSelectModel`, etc.)
 
-- **Callback form (recommended):** `.where(({ name, price }) => ...)` —
-  the proxy object exposes a typed `Col<T>` per column. Most examples
-  can be rewritten this way.
-- **`new Col("name")`:** when you need a column outside a `.where()`
-  callback (e.g. building an expression for `select({ total: op.mul(...) })`),
-  construct a `Col` directly: `new Col("price")`.
-
-Where the example uses a bare `col.X`, mentally replace it with one of
-the two idioms above.
-
-### Row Types (`InferSelectModel`, etc.)
-
-Three top-level helpers infer row shapes from a column map — useful for
-typing function arguments, API responses, and form payloads without
-hand-rolling matching interfaces. The names match drizzle's so users
-coming from there find the same API; the underlying mechanics are
-sumak's existing `Selectable<T>` / `Insertable<T>` / `Updateable<T>`.
+Three helpers give the row shapes of one table, for function arguments, API responses and form payloads:
 
 ```ts
-import { InferSelectModel, InferInsertModel, InferUpdateModel } from "sumak"
+import { defineSchema, serial, text, boolean, integer } from "sumak"
+import type { InferSelectModel, InferInsertModel, InferUpdateModel } from "sumak"
 
-const tables = {
-  users: {
-    id: serial().primaryKey(),
-    name: text().notNull(),
-    active: boolean().defaultTo(true),
-    age: integer().nullable(),
+const schema = defineSchema({
+  tables: {
+    users: {
+      id: serial().primaryKey(),
+      name: text().notNull(),
+      active: boolean().notNull().defaultTo(true),
+      age: integer(),
+    },
   },
-}
+})
 
-type User = InferSelectModel<typeof tables.users>
+type User = InferSelectModel<typeof schema.tables.users>
 //   { id: number; name: string; active: boolean; age: number | null }
 
-type NewUser = InferInsertModel<typeof tables.users>
-//   { name: string; id?: number; active?: boolean | undefined; age?: number | null }
+type NewUser = InferInsertModel<typeof schema.tables.users>
+//   { name: string; id?: number; active?: boolean; age?: number | null }
 
-type UserUpdate = InferUpdateModel<typeof tables.users>
+type UserUpdate = InferUpdateModel<typeof schema.tables.users>
 //   { id?: number; name?: string; active?: boolean; age?: number | null }
 ```
 
-`InferSelectModel` keeps every column required and respects column
-nullability (`T | null`, never `T | undefined`). `InferInsertModel`
-makes generated / default / nullable columns optional.
-`InferUpdateModel` is the partial form — every column optional, matching
-sumak's `.update(...).set(...)` semantics.
+`InferSelectModel` keeps every column required and nullable columns as `T | null`. `InferInsertModel` makes generated, defaulted and nullable columns optional. `InferUpdateModel` makes every column optional.
+
+### Enums, views, functions
+
+`namedEnum(name, values)` is a PostgreSQL enum whose `.column()` is typed as the union of its values. Views are written as queries on the tables and the views before them; a view's row type is the row of its query, and a view can be selected from and joined but not written. See [Schema as code](#schema-as-code).
 
 ## SELECT
 
 ```ts
-// Basic select
+// Columns by name
 db.selectFrom("users").select("id", "name").toSQL()
 // SELECT "id", "name" FROM "users"
 
-// Select all columns
+// Every column
 db.selectFrom("users").selectAll().toSQL()
+// SELECT * FROM "users"
 
-// With WHERE, ORDER BY, LIMIT, OFFSET
+// Output names, computed columns and functions: an object, with or without the tables
 db.selectFrom("users")
-  .select("id", "name")
-  .where(({ age }) => age.gte(18))
-  .orderBy("name")
-  .limit(10)
-  .offset(20)
+  .select(({ users }) => ({ id: users.id, shout: upper(users.name) }))
   .toSQL()
+// SELECT "id" AS "id", UPPER("name") AS "shout" FROM "users"
 
-// OFFSET without LIMIT is valid on every dialect. MySQL and SQLite print a
-// maximum LIMIT (18446744073709551615 and -1) in front of it.
-db.selectFrom("users").select("id").offset(20).toSQL()
+// DISTINCT, ORDER BY, LIMIT, OFFSET
+db.selectFrom("users").select("name").distinct().orderBy("name").limit(10).offset(20).toSQL()
+// SELECT DISTINCT "name" FROM "users" ORDER BY "name" ASC LIMIT 10 OFFSET 20
+```
 
-// DISTINCT
-db.selectFrom("users").select("name").distinct().toSQL()
+### The scope
 
-// DISTINCT ON (PostgreSQL)
+Every callback (`where`, `select`, `orderBy`, `having`, the `on` of a join) receives the tables in the query as an object, keyed by name or alias. This holds for one table as well, so a query keeps its shape when a join is added later.
+
+```ts
+db.selectFrom("users", "u")
+  .select(({ u }) => ({ id: u.id, name: u.name }))
+  .where(({ u }) => u.active.eq(true))
+  .orderBy(({ u }) => u.name)
+  .toSQL()
+// SELECT "id" AS "id", "name" AS "name" FROM "users" AS "u" WHERE ("active" = $1) ORDER BY "name" ASC
+// params: [true]
+```
+
+The row starts empty and holds exactly what you select. Names given to `select("a", "b")` must be unique in scope; `selectAll()` over tables that share a column name is a type error, so use `selectAll("posts")` or name the columns. A bare column name in a query with several tables is qualified for you when the query is built, also for a `where` written before the join.
+
+```ts
+const query = db
+  .selectFrom("users")
+  .innerJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+  .select(({ users, posts }) => ({ author: users.name, title: posts.title }))
+// rows: { author: string; title: string }[]
+query.toSQL()
+// SELECT "users"."name" AS "author", "posts"."title" AS "title" FROM "users" INNER JOIN "posts" ON ("posts"."userId" = "users"."id")
+```
+
+`select("id")` in that query would be a type error: `id` exists in both tables. Name the table instead.
+
+### WHERE and HAVING
+
+`where`, `orWhere` and `having` take a callback or an expression. Several `where` calls are joined with AND. A `where` callback that returns nothing throws a `TypeError` that names the missing `return`.
+
+```ts
 db.selectFrom("users")
-  .selectAll()
-  .distinctOn("dept")
-  .orderBy("dept")
-  .orderBy("salary", "DESC")
+  .select("id")
+  .where(({ users }) => users.age.gt(18))
+  .where(({ users }) => users.active.eq(true))
+  .orWhere(({ users }) => users.name.like("a%"))
+  .toSQL()
+// SELECT "id" FROM "users" WHERE ((("age" > $1) AND ("active" = $2)) OR ("name" LIKE $3))
+// params: [18,true,"a%"]
+```
+
+Comparing with `null` never matches in SQL, so `eq(null)` is a type error and throws at runtime. Use `isNull()`:
+
+```ts norun
+db.selectFrom("users")
+  .select("id")
+  // @ts-expect-error eq() does not take null
+  .where(({ users }) => users.age.eq(null))
   .toSQL()
 ```
 
----
-
-## INSERT
+### GROUP BY, ORDER BY
 
 ```ts
-// Single row
-db.insertInto("users").values({ name: "Alice", email: "alice@example.com" }).toSQL()
-
-// Multiple rows
-db.insertInto("users")
-  .valuesMany([
-    { name: "Alice", email: "a@b.com" },
-    { name: "Bob", email: "b@b.com" },
-  ])
+db.selectFrom("posts")
+  .select(({ posts }) => ({ userId: posts.userId, n: count(), views: sum(posts.views) }))
+  .groupBy("userId")
+  .having(() => count().gt(1))
+  .orderBy("n", "DESC")
   .toSQL()
+// SELECT "userId" AS "userId", COUNT(*) AS "n", SUM("views") AS "views" FROM "posts" GROUP BY "userId" HAVING (COUNT(*) > $1) ORDER BY "n" DESC
+// params: [1]
 
-// RETURNING
-db.insertInto("users").values({ name: "Alice", email: "a@b.com" }).returningAll().toSQL()
-
-// INSERT ... SELECT
-const source = db.selectFrom("users").select("name", "email").build()
-db.insertInto("archive").fromSelect(source).toSQL()
-
-// DEFAULT VALUES
-db.insertInto("users").defaultValues().toSQL()
-
-// SQLite: INSERT OR IGNORE / INSERT OR REPLACE
-db.insertInto("users").values({ name: "Alice" }).orIgnore().toSQL()
+// Expressions, several keys, NULLS FIRST / LAST
+db.selectFrom("users")
+  .select("id")
+  .orderBy(({ users }) => [users.age.desc().nullsLast(), users.id])
+  .toSQL()
+// SELECT "id" FROM "users" ORDER BY "age" DESC NULLS LAST, "id" ASC
 ```
-
----
-
-## UPDATE
-
-```ts
-// Basic update
-db.update("users")
-  .set({ active: false })
-  .where(({ id }) => id.eq(1))
-  .toSQL()
-
-// SET with expression (mix values and expressions freely)
-db.update("users")
-  .set({ name: val("Anonymous") })
-  .where(({ active }) => active.eq(false))
-  .toSQL()
-
-// UPDATE ... FROM (PostgreSQL)
-db.update("users")
-  .set({ name: "Bob" })
-  .from("posts")
-  .where(({ id }) => id.eq(1))
-  .toSQL()
-
-// UPDATE with JOIN (MySQL)
-db.update("orders").set({ total: 0 }).innerJoin("users", onExpr).toSQL()
-
-// RETURNING
-db.update("users")
-  .set({ active: false })
-  .where(({ id }) => id.eq(1))
-  .returningAll()
-  .toSQL()
-
-// ORDER BY + LIMIT (MySQL and SQLite only; PostgreSQL and MSSQL throw)
-db.update("users").set({ active: false }).orderBy("id").limit(10).toSQL()
-```
-
----
-
-## DELETE
-
-```ts
-db.deleteFrom("users")
-  .where(({ id }) => id.eq(1))
-  .toSQL()
-
-// RETURNING
-db.deleteFrom("users")
-  .where(({ id }) => id.eq(1))
-  .returning("id")
-  .toSQL()
-
-// DELETE ... USING (PostgreSQL)
-db.deleteFrom("orders").using("users").where(onExpr).toSQL()
-
-// DELETE with JOIN (MySQL)
-db.deleteFrom("orders")
-  .innerJoin("users", onExpr)
-  .where(({ id }) => id.eq(1))
-  .toSQL()
-```
-
----
 
 ## WHERE Conditions
 
-`.where()` accepts three shapes:
-
-```ts
-// 1. Callback with typed column proxies (the original form)
-.where(({ age }) => age.eq(25))
-
-// 2. Three-arg kysely-style — same operator strings, same AST
-//    (added in v0.0.15)
-.where("age", "=", 25)
-.where("name", "ilike", "%alice%")
-.where("id", "in", [1, 2, 3])
-.where("deleted_at", "is", null)
-
-// 3. Raw Expression
-.where(new Col<number>("age").eq(25))
-```
-
-Operators in the three-arg form: `=` `==` `!=` `<>` `<` `<=` `>` `>=` `like` `not like` `ilike` `not ilike` `in` `not in` `is` `is not`. The RHS type is narrowed per operator — `like` only accepts a string, `in` only an array, `is`/`is not` only `null`. The runtime guard turns the pre-v0.0.15 silent-drop case (`.where("col")` with a typo'd RHS) into a `TypeError` pointing at the callback form.
+Every expression has the comparison methods. The right side is a value of the column's type, bound as a parameter, or another expression.
 
 ### Comparisons
 
 ```ts
-.where(({ age }) => age.eq(25))        // = 25
-.where(({ age }) => age.neq(0))        // != 0
-.where(({ age }) => age.gt(18))        // > 18
-.where(({ age }) => age.gte(18))       // >= 18
-.where(({ age }) => age.lt(65))        // < 65
-.where(({ age }) => age.lte(65))       // <= 65
-```
-
-### Pattern Matching
-
-One `.like()` method — opts flip it to `NOT LIKE` / `ILIKE` / `NOT ILIKE`:
-
-```ts
-.where(({ name }) => name.like("%ali%"))                                // LIKE
-.where(({ name }) => name.like("%bob%", { negate: true }))              // NOT LIKE
-.where(({ name }) => name.like("%alice%", { insensitive: true }))       // ILIKE (PG)
-.where(({ email }) => email.like("%spam%", { negate: true, insensitive: true }))  // NOT ILIKE
-```
-
-### Range & Lists
-
-```ts
-.where(({ age }) => age.between(18, 65))                              // BETWEEN
-.where(({ age }) => age.between(0, 17, { negate: true }))             // NOT BETWEEN
-.where(({ age }) => age.between(65, 18, { symmetric: true }))         // BETWEEN SYMMETRIC (PG)
-.where(({ id }) => id.in([1, 2, 3]))                                  // IN
-.where(({ id }) => id.in([99, 100], { negate: true }))                // NOT IN
-```
-
-### Null Checks
-
-```ts
-.where(({ bio }) => bio.isNull())                       // IS NULL
-.where(({ email }) => email.isNull({ negate: true }))   // IS NOT NULL
-```
-
-### Null-Safe Comparisons
-
-```ts
-.where(({ age }) => age.distinctFrom(null))                     // IS DISTINCT FROM
-.where(({ age }) => age.distinctFrom(25, { negate: true }))     // IS NOT DISTINCT FROM
-```
-
-### IN Subquery
-
-```ts
-const deptIds = db
-  .selectFrom("departments")
-  .select("id")
-  .build()
-
-  .where(({ dept_id }) => dept_id.in(deptIds)) // IN (SELECT ...)
-  .where(({ dept_id }) => dept_id.in(deptIds, { negate: true })) // NOT IN (SELECT ...)
-```
-
-### Logical Combinators
-
-```ts
-// AND (variadic — 2 or more args)
-.where(({ age, active }) =>
-  and(age.gt(18), active.eq(true)),
-)
-
-// AND with 3+ conditions
-.where(({ id, age, active }) =>
-  and(id.gt(0), age.gt(18), active.eq(true)),
-)
-
-// OR (variadic)
-.where(({ name, email }) =>
-  or(name.like("%alice%"), email.like("%alice%")),
-)
-
-// NOT
-.where(({ active }) => not(active.eq(true)))
-```
-
-### Multiple WHERE (implicit AND)
-
-```ts
-// Calling .where() multiple times ANDs conditions together
 db.selectFrom("users")
   .select("id")
-  .where(({ age }) => age.gt(18))
-  .where(({ active }) => active.eq(true))
+  .where(({ users }) => users.age.eq(30)) // =
+  .where(({ users }) => users.age.neq(30)) // !=
+  .where(({ users }) => users.age.gt(30)) // >
+  .where(({ users }) => users.age.gte(30)) // >=
+  .where(({ users }) => users.age.lt(30)) // <
+  .where(({ users }) => users.age.lte(30)) // <=
   .toSQL()
-// WHERE ("age" > $1) AND ("active" = $2)
+// SELECT "id" FROM "users" WHERE (((((("age" = $1) AND ("age" != $2)) AND ("age" > $3)) AND ("age" >= $4)) AND ("age" < $5)) AND ("age" <= $6))
+// params: [30,30,30,30,30,30]
 ```
 
-### Column-to-Column Comparisons
-
-Column comparisons collapse into the same `.eq` / `.gt` / `.lt` methods — pass another `Col` instead of a value:
+### Pattern matching
 
 ```ts
-.where(({ price, cost }) => price.gt(cost))       // "price" > "cost"
-.where(({ a, b }) => a.eq(b))                     // "a" = "b"
-.where(({ a, b }) => a.neq(b))                    // "a" != "b"
-.where(({ a, b }) => a.gte(b))                    // "a" >= "b"
-.where(({ a, b }) => a.lt(b))                     // "a" < "b"
-.where(({ a, b }) => a.lte(b))                    // "a" <= "b"
+db.selectFrom("users")
+  .select("id")
+  .where(({ users }) => users.name.like("A%"))
+  .where(({ users }) => users.email.like("%@spam.test", { negate: true }))
+  .where(({ users }) => users.name.like("a%", { insensitive: true })) // ILIKE
+  .toSQL()
+// SELECT "id" FROM "users" WHERE ((("name" LIKE $1) AND ("email" NOT LIKE $2)) AND ("name" ILIKE $3))
+// params: ["A%","%@spam.test","a%"]
 ```
 
----
+### Range and lists
+
+```ts
+db.selectFrom("users")
+  .select("id")
+  .where(({ users }) => users.age.between(18, 65))
+  .where(({ users }) => users.id.in([1, 2, 3]))
+  .where(({ users }) => users.id.in([4, 5], { negate: true })) // NOT IN
+  .toSQL()
+// SELECT "id" FROM "users" WHERE ((("age" BETWEEN $1 AND $2) AND ("id" IN ($3, $4, $5))) AND ("id" NOT IN ($6, $7)))
+// params: [18,65,1,2,3,4,5]
+```
+
+### Null checks
+
+```ts
+db.selectFrom("users")
+  .select("id")
+  .where(({ users }) => users.age.isNull())
+  .toSQL()
+// SELECT "id" FROM "users" WHERE ("age" IS NULL)
+
+db.selectFrom("users")
+  .select("id")
+  .where(({ users }) => users.age.isNull({ negate: true }))
+  .toSQL()
+// SELECT "id" FROM "users" WHERE ("age" IS NOT NULL)
+```
+
+### Null-safe comparison
+
+```ts
+db.selectFrom("users")
+  .select("id")
+  .where(({ users }) => users.age.distinctFrom(30)) // IS DISTINCT FROM, null-safe
+  .toSQL()
+// SELECT "id" FROM "users" WHERE ("age" IS DISTINCT FROM $1)
+// params: [30]
+```
+
+### Logical combinators
+
+`and`, `or` and `not` take any number of boolean expressions. `.and()`, `.or()` and `.not()` are also methods.
+
+```ts
+import { and, or, not } from "sumak"
+
+db.selectFrom("users")
+  .select("id")
+  .where(({ users }) =>
+    and(users.active.eq(true), or(users.age.gte(18), not(users.email.like("%@kids.test")))),
+  )
+  .toSQL()
+// SELECT "id" FROM "users" WHERE (("active" = $1) AND (("age" >= $2) OR (NOT ("email" LIKE $3))))
+// params: [true,18,"%@kids.test"]
+```
+
+### Column to column
+
+```ts
+db.selectFrom("users")
+  .select("id")
+  .where(({ users }) => users.id.eq(users.managerId))
+  .toSQL()
+// SELECT "id" FROM "users" WHERE ("id" = "managerId")
+```
 
 ## Joins
 
+The `on` callback sees the tables so far plus the one being joined. `innerJoin`, `leftJoin`, `rightJoin`, `fullJoin` and `crossJoin` exist. **The table on the null-extended side of an outer join is typed nullable** in everything after it.
+
 ```ts
-// INNER JOIN
+// LEFT JOIN: posts.title is string | null afterwards
 db.selectFrom("users")
-  .innerJoin("posts", ({ users, posts }) => users.id.eq(posts.userId))
-  .select("id", "title")
+  .leftJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+  .select(({ users, posts }) => ({ name: users.name, title: posts.title }))
   .toSQL()
-
-// LEFT JOIN — joined columns become nullable
-db.selectFrom("users")
-  .leftJoin("posts", ({ users, posts }) => users.id.eq(posts.userId))
-  .toSQL()
-
-// RIGHT JOIN
-db.selectFrom("users")
-  .rightJoin("posts", ({ users, posts }) => users.id.eq(posts.userId))
-  .toSQL()
-
-// FULL JOIN — both sides nullable
-db.selectFrom("users")
-  .fullJoin("posts", ({ users, posts }) => users.id.eq(posts.userId))
-  .toSQL()
-
-// CROSS JOIN
-db.selectFrom("users").crossJoin("posts").toSQL()
-
-// LATERAL JOINs (correlated subqueries)
-db.selectFrom("users").innerJoinLateral(subquery, "recent_posts", onExpr).toSQL()
-
-db.selectFrom("users").leftJoinLateral(subquery, "recent_posts", onExpr).toSQL()
-
-db.selectFrom("users").crossJoinLateral(subquery, "latest").toSQL()
+// SELECT "users"."name" AS "name", "posts"."title" AS "title" FROM "users" LEFT JOIN "posts" ON ("posts"."userId" = "users"."id")
 ```
 
----
+An alias is a second argument. Joining a table twice (a self join) needs one:
+
+```ts
+db.selectFrom("users", "employee")
+  .leftJoin("users", "manager", ({ employee, manager }) => manager.id.eq(employee.managerId))
+  .select(({ employee, manager }) => ({ employee: employee.name, manager: manager.name }))
+  .toSQL()
+// SELECT "employee"."name" AS "employee", "manager"."name" AS "manager" FROM "users" AS "employee" LEFT JOIN "users" AS "manager" ON ("manager"."id" = "employee"."managerId")
+```
+
+Joining a name that is already in the query throws and says to pass an alias. A derived table, a `values()` source or a CTE is joined like a table; `innerJoinLateral`, `leftJoinLateral` and `crossJoinLateral` take a callback that returns the derived table and may read the tables before it.
+
+```ts
+const recent = db
+  .selectFrom("posts")
+  .select("userId", "title")
+  .where(({ posts }) => posts.published.eq(true))
+  .as("recent")
+
+db.selectFrom("users")
+  .innerJoin(recent, ({ users, recent }) => recent.userId.eq(users.id))
+  .select(({ users, recent }) => ({ name: users.name, title: recent.title }))
+  .toSQL()
+// SELECT "users"."name" AS "name", "recent"."title" AS "title" FROM "users" INNER JOIN (SELECT "userId", "title" FROM "posts" WHERE ("published" = $1)) AS "recent" ON ("recent"."userId" = "users"."id")
+// params: [true]
+```
 
 ## Expressions
 
-### Computed Columns
+`Expression<T>` is the one expression class. A column from the scope is one, so are the results of functions, `val()` and `sql`. Everywhere an expression is expected you may pass a plain value instead, and it is bound as a parameter.
+
+### Computed columns and arithmetic
 
 ```ts
-import { val, cast, unsafeRawExpr } from "sumak"
-
-// Add a computed column with alias
-db.selectFrom("users")
-  .select({ greeting: val("hello") })
+db.selectFrom("posts")
+  .select(({ posts }) => ({
+    id: posts.id,
+    doubled: posts.views.mul(2),
+    shifted: posts.views.add(1).sub(posts.id),
+  }))
   .toSQL()
-
-// Multiple expressions at once
-db.selectFrom("users")
-  .select({
-    total: count(),
-    greeting: val("hello"),
-  })
-  .toSQL()
-
-// CAST
-db.selectFrom("users")
-  .select({ idAsText: cast(val(42), "text") })
-  .toSQL()
+// SELECT "id" AS "id", ("views" * $1) AS "doubled", (("views" + $2) - "id") AS "shifted" FROM "posts"
+// params: [2,1]
 ```
 
-### Arithmetic
-
-Arithmetic combinators live under the `op` namespace. Use `Col` to reference
-columns, or `val()` for literal operands:
-
-```ts
-import { Col, op, val } from "sumak"
-
-db.selectFrom("orders")
-  .select({ total: op.mul(new Col("price"), new Col("qty")) })
-  .toSQL()
-// ("price" * "qty") AS "total"
-
-db.selectFrom("orders")
-  .select({ adjusted: op.add(new Col("price"), val(10)) })
-  .toSQL()
-
-// op.add, op.sub, op.mul, op.div, op.mod, op.neg
-```
+`add`, `sub`, `mul`, `div`, `mod` and `neg` are methods on a numeric expression. The result is `number | null` when either side can be null. `.cast<R>(dataType)` is `CAST(x AS type)` with the result type you give.
 
 ### CASE / WHEN
 
 ```ts
-import { case_, val } from "sumak"
+import { case_, caseOn } from "sumak/pg"
 
 db.selectFrom("users")
-  .select({
-    status: case_()
-      .when(col.active.eq(true), val("active"))
-      .when(col.active.eq(false), val("inactive"))
-      .else_(val("unknown"))
+  .select(({ users }) => ({
+    label: case_()
+      .when(users.age.lt(18), "minor")
+      .when(users.age.lt(65), "adult")
+      .else_("senior")
       .end(),
-  })
+    plan: caseOn(users.active).when(true, "enabled").else_("disabled").end(),
+  }))
   .toSQL()
+// SELECT CASE WHEN ("age" < $1) THEN $2 WHEN ("age" < $3) THEN $4 ELSE $5 END AS "label", CASE "active" WHEN $6 THEN $7 ELSE $8 END AS "plan" FROM "users"
+// params: [18,"minor",65,"adult","senior",true,"enabled","disabled"]
 ```
 
-### JSON Operations
+Without `else_` the result type includes `null`.
+
+### JSON
+
+On a `json` / `jsonb` column, `.at(key)` is `->` (typed from the column's type) and `.text(key)` is `->>`:
 
 ```ts
-import { jsonRef, jsonAgg, toJson, jsonBuildObject } from "sumak"
-
-// Access: ->  (JSON object), ->> (text value)
 db.selectFrom("users")
-  .select({ metaName: jsonRef(col.meta, "name", "->>") })
+  .select(({ users }) => ({ plan: users.meta.at("plan"), planText: users.meta.text("plan") }))
+  .where(({ users }) => users.meta.text("plan").eq("pro"))
   .toSQL()
-
-// JSON_AGG / TO_JSON
-db.selectFrom("users")
-  .select({ namesJson: jsonAgg(col.name) })
-  .toSQL()
-
-// JSON_BUILD_OBJECT
-db.selectFrom("users")
-  .select({ obj: jsonBuildObject(["name", col.name], ["age", col.age]) })
-  .toSQL()
+// SELECT "meta"->'plan' AS "plan", "meta"->>'plan' AS "planText" FROM "users" WHERE ("meta"->>'plan' = $1)
+// params: ["pro"]
 ```
 
-> For composable, type-tracked JSON navigation, see [JSON Optics](#json-optics).
+`jsonValue` (PostgreSQL, MySQL, SQL Server), `jsonQuery` and `jsonExists` (PostgreSQL, SQL Server), `jsonBuildObject` and `toJson` (PostgreSQL) are functions; see [Functions](#functions).
 
-### PostgreSQL Array Operators
-
-Array operators live under the `arr` namespace. The left-hand side is a
-column reference (via the callback proxy); only the array literal needs
-`unsafeRawExpr`:
+### Arrays (PostgreSQL)
 
 ```ts
-import { arr, unsafeRawExpr } from "sumak"
+import { array, anyOf } from "sumak/pg"
 
-.where(({ tags }) => arr.contains(tags, unsafeRawExpr("ARRAY['sql']")))    // @>
-.where(({ tags }) => arr.containedBy(tags, unsafeRawExpr("ARRAY[...]")))   // <@
-.where(({ tags }) => arr.overlaps(tags, unsafeRawExpr("ARRAY['sql']")))    // &&
+db.selectFrom("users")
+  .select("id")
+  .where(({ users }) => users.id.eq(anyOf(array([1, 2, 3]))))
+  .toSQL()
+// SELECT "id" FROM "users" WHERE ("id" = ANY (ARRAY[$1, $2, $3]))
+// params: [1,2,3]
 ```
 
----
+`array`, `arrayContains`, `arrayContainedBy`, `arrayOverlaps`, `arrayAppend`, `arrayPrepend`, `arrayCat`, `arrayLength`, `arrayPosition`, `arrayPositions`, `arrayRemove`, `arrayReplace`, `arrayToString`, `unnest`, `anyOf` and `allOf` are exported from `sumak/pg` only.
 
-## Aggregates
+## Functions
+
+About 115 SQL functions, each defined once. They accept an expression or a plain value (bound as a parameter) and return an `Expression` with a null-aware type: `sum` is `number | null`, `count` is `number`, `upper(x)` is null only when `x` can be.
+
+**Functions are exported per dialect**, from `sumak/pg`, `sumak/mysql`, `sumak/sqlite` and `sumak/mssql`. A function a database lacks is not exported from its entry, so using it is an import error; where a function exists but a form of it does not, the printer throws `UnsupportedDialectFeatureError` when the query is compiled. Nothing is printed that the database cannot run.
 
 ```ts
-import { count, countDistinct, sum, sumDistinct, avg, avgDistinct, min, max, coalesce } from "sumak"
+import { count, sum, avg, min, max } from "sumak/pg"
 
-db.selectFrom("users").select({ total: count() }).toSQL()
-db.selectFrom("users")
-  .select({ uniqueDepts: countDistinct(col.dept) })
+db.selectFrom("posts")
+  .select(({ posts }) => ({ n: count(), total: sum(posts.views), best: max(posts.views) }))
   .toSQL()
-db.selectFrom("orders")
-  .select({ uniqueSum: sumDistinct(col.amount) })
-  .toSQL()
-db.selectFrom("orders")
-  .select({ avgAmount: avg(col.amount) })
-  .toSQL()
-
-// COALESCE (variadic)
-db.selectFrom("users")
-  .select({ displayName: coalesce(col.nick, col.name, val("Anonymous")) })
-  .toSQL()
+// SELECT COUNT(*) AS "n", SUM("views") AS "total", MAX("views") AS "best" FROM "posts"
 ```
 
-### Aggregate with FILTER (PostgreSQL)
+### Aggregates
+
+`count`, `sum`, `avg`, `min`, `max`, `anyValue`, `stringAgg`, `arrayAgg`, `jsonAgg`, `percentileCont`, `percentileDisc`, `stddev`, `variance` (and the `Samp` / `Pop` forms), `corr`, `covarPop`, `covarSamp`, `regr*`, `bitAnd`, `bitOr`, `boolAnd`, `boolOr`. `stddev` and `variance` are the **sample** forms on every database.
+
+Aggregate options are methods: `count(x, { distinct: true })`, `.filter(condition)`, `.orderBy(...)` and `.withinGroup(...)`.
 
 ```ts
-import { filter, count } from "sumak"
+import { count, stringAgg, percentileCont } from "sumak/pg"
 
 db.selectFrom("users")
-  .select({ activeCount: filter(count(), activeExpr) })
+  .select(({ users }) => ({
+    distinctAges: count(users.age, { distinct: true }),
+    adults: count().filter(users.age.gte(18)),
+    names: stringAgg(users.name, ", ").orderBy(users.name.asc()),
+    medianAge: percentileCont(0.5).withinGroup(users.age.asc()),
+  }))
   .toSQL()
-// COUNT(*) FILTER (WHERE ...)
+// SELECT COUNT(DISTINCT "age") AS "distinctAges", COUNT(*) FILTER (WHERE ("age" >= $1)) AS "adults", STRING_AGG("name", ', ' ORDER BY "name" ASC) AS "names", PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY "age" ASC) AS "medianAge" FROM "users"
+// params: [18]
 ```
 
-### Aggregate with ORDER BY
+### Window functions
+
+`rowNumber`, `rank`, `denseRank`, `ntile`, `lag`, `lead`, `firstValue`, `lastValue`, `nthValue`, and every aggregate, become window functions with `.over(...)`. A window is `{ partitionBy, orderBy, frame }`, or the name of one declared with `.window(name, spec)`.
 
 ```ts
-import { stringAgg, arrayAgg } from "sumak"
+import { rowNumber, rank, lag, sum } from "sumak/pg"
 
-// STRING_AGG with ORDER BY
-db.selectFrom("users")
-  .select({ names: stringAgg(col.name, ", ", [{ expr: col.name, direction: "ASC" }]) })
+db.selectFrom("posts")
+  .select(({ posts }) => ({
+    id: posts.id,
+    rn: rowNumber().over({ partitionBy: [posts.userId], orderBy: [posts.views.desc()] }),
+    previous: lag(posts.views, 1).over({ orderBy: [posts.id] }),
+    running: sum(posts.views).over("w"),
+  }))
+  .window("w", ({ posts }) => ({ orderBy: [posts.id] }))
   .toSQL()
-// STRING_AGG("name", ', ' ORDER BY "name" ASC)
-
-// ARRAY_AGG
-db.selectFrom("users")
-  .select({ ids: arrayAgg(col.id) })
-  .toSQL()
+// SELECT "id" AS "id", ROW_NUMBER() OVER (PARTITION BY "userId" ORDER BY "views" DESC) AS "rn", LAG("views", 1) OVER (ORDER BY "id" ASC) AS "previous", SUM("views") OVER "w" AS "running" FROM "posts" WINDOW "w" AS (ORDER BY "id" ASC)
 ```
-
----
-
-## Window Functions
-
-```ts
-import { over, win, count, sum } from "sumak"
-
-const { rowNumber, rank, denseRank, lag, lead, ntile } = win
-
-// ROW_NUMBER — number rows within each dept, highest salary first
-db.selectFrom("employees")
-  .select({
-    rn: over(rowNumber(), (w) => w.partitionBy("dept").orderBy("salary", "DESC")),
-  })
-  .toSQL()
-
-// RANK / DENSE_RANK
-over(rank(), (w) => w.orderBy("score", "DESC"))
-over(denseRank(), (w) => w.orderBy("score", "DESC"))
-
-// Running total with frame
-over(sum(col.amount), (w) =>
-  w
-    .partitionBy("userId")
-    .orderBy("createdAt")
-    .rows({ type: "unbounded_preceding" }, { type: "current_row" }),
-)
-
-// RANGE / GROUPS frames
-over(count(), (w) =>
-  w.orderBy("salary").range({ type: "preceding", value: 100 }, { type: "following", value: 100 }),
-)
-
-// LAG / LEAD / NTILE
-over(lag(col.price, 1), (w) => w.orderBy("date"))
-over(lead(col.price, 1), (w) => w.orderBy("date"))
-over(ntile(4), (w) => w.orderBy("salary", "DESC"))
-
-// Named WINDOW — register a spec once on the SELECT, reference it from
-// multiple OVER calls. SQL:2003 idiom; supported on PG / MySQL / SQLite.
-// MSSQL has no `WINDOW` clause and throws at compile time.
-db.selectFrom("sales")
-  .window("w", (b) => b.partitionBy("region").orderBy("date"))
-  .select({
-    rn: over(rowNumber(), "w"),
-    running: over(sum(col.amount), "w"),
-  })
-// → SELECT ROW_NUMBER() OVER "w", SUM("amount") OVER "w" FROM "sales"
-//   WINDOW "w" AS (PARTITION BY "region" ORDER BY "date" ASC)
-
-// Window inheritance: w2 extends w
-db.selectFrom("sales")
-  .window("w", (b) => b.partitionBy("region"))
-  .window("w2", (b) => b.orderBy("date"), { from: "w" })
-  .select({ r: over(rank(), "w2") })
-// → WINDOW "w" AS (PARTITION BY "region"),
-//   "w2" AS ("w" ORDER BY "date" ASC)
-```
-
----
-
-## SQL Functions
 
 ### String
 
-String functions live under the `str` namespace:
+`upper`, `lower`, `concat`, `substring`, `trim`, `ltrim`, `rtrim`, `length`, `replace`, `position`, `overlay`, `reverse`, `regexpReplace`, `regexpLike`, `regexpMatches`, `regexpSubstr`. `length()` counts characters on every database (SQL Server's `LEN` ignores trailing spaces).
 
 ```ts
-import { str, val } from "sumak"
+import { upper, concat, substring, length } from "sumak/pg"
 
-str.upper(col.name) // UPPER("name")
-str.lower(col.email) // LOWER("email")
-str.concat(col.first, val(" "), col.last) // CONCAT(...)
-str.substring(col.name, 1, 3) // SUBSTRING("name", 1, 3)
-str.trim(col.name) // TRIM("name")
-str.length(col.name) // LENGTH("name")
+db.selectFrom("users")
+  .select(({ users }) => ({
+    shout: upper(users.name),
+    full: concat(users.name, " <", users.email, ">"),
+    initial: substring(users.name, 1, 1),
+    size: length(users.email),
+  }))
+  .toSQL()
+// SELECT UPPER("name") AS "shout", CONCAT("name", $1, "email", $2) AS "full", SUBSTRING("name", 1, 1) AS "initial", LENGTH("email") AS "size" FROM "users"
+// params: [" <",">"]
 ```
 
 ### Numeric
 
-Numeric/math functions live under the `num` namespace:
+`abs`, `round`, `ceil`, `floor`, `power`, `sqrt`, `ln`, `log` (base 10), `exp`, `sign`, `pi`, `degrees`, `radians`, `sin`, `cos`, `tan`, `greatest`, `least`.
 
 ```ts
-import { num } from "sumak"
+import { round, greatest } from "sumak/pg"
 
-num.abs(col.balance) // ABS("balance")
-num.round(col.price, 2) // ROUND("price", 2)
-num.ceil(col.amount) // CEIL("amount")
-num.floor(col.amount) // FLOOR("amount")
-num.greatest(col.a, col.b) // GREATEST("a", "b")
-num.least(col.a, col.b) // LEAST("a", "b")
+db.selectFrom("posts")
+  .select(({ posts }) => ({ avgViews: round(posts.views, 1), top: greatest(posts.views, 10) }))
+  .toSQL()
+// SELECT ROUND("views", 1) AS "avgViews", GREATEST("views", $1) AS "top" FROM "posts"
+// params: [10]
 ```
 
 ### Conditional
 
 ```ts
-import { nullif, coalesce } from "sumak"
+import { coalesce, nullif } from "sumak/pg"
 
-nullif(col.age, val(0)) // NULLIF("age", 0)
-coalesce(col.nick, col.name, val("Anonymous")) // COALESCE(...)
+db.selectFrom("users")
+  .select(({ users }) => ({
+    age: coalesce(users.age, 0), // number: one argument cannot be null
+    other: nullif(users.name, "unknown"),
+  }))
+  .toSQL()
+// SELECT COALESCE("age", $1) AS "age", NULLIF("name", $2) AS "other" FROM "users"
+// params: [0,"unknown"]
 ```
 
-### Date/Time
+### Date and time
+
+`now`, `currentTimestamp`, `extract`, `dateTrunc`, `age`, `dateAdd`, `dateSub`.
 
 ```ts
-import { now, currentTimestamp } from "sumak"
+import { extract, dateAdd, now } from "sumak/pg"
 
-now() // NOW()
-currentTimestamp() // CURRENT_TIMESTAMP()
+db.selectFrom("users")
+  .select({ year: extract("year", now()), tomorrow: dateAdd(now(), 1, "day") })
+  .toSQL()
+// SELECT EXTRACT(YEAR FROM NOW()) AS "year", (NOW() + INTERVAL '1 days') AS "tomorrow" FROM "users"
 ```
 
----
+### Your own function call
+
+`sqlFn(name, ...args)` calls a function by name with parameterized arguments; the name must be a plain identifier. `unsafeSqlFn` skips that check: never pass user input. A function that a `defineSchema` declares is typed: `db.fn.priceWithTax({ net: posts.price })` (see [Functions and Triggers](#functions-and-triggers)).
 
 ## Subqueries
 
@@ -717,309 +638,435 @@ currentTimestamp() // CURRENT_TIMESTAMP()
 import { exists, notExists } from "sumak"
 
 db.selectFrom("users")
-  .where(() =>
+  .select("id")
+  .where(({ users }) =>
     exists(
       db
         .selectFrom("posts")
-        .where(({ userId }) => userId.eq(1))
-        .build(),
+        .select("id")
+        .where(({ posts }) => posts.userId.eq(users.id)),
     ),
   )
   .toSQL()
-```
-
-### Derived Tables (Subquery in FROM)
-
-```ts
-const sub = db
-  .selectFrom("users")
-  .select("id", "name")
-  .where(({ age }) => age.gt(18))
-
-db.selectFromSubquery(sub, "adults").selectAll().toSQL()
-// SELECT * FROM (SELECT ...) AS "adults"
-```
-
-### IN Subquery
-
-```ts
-const deptIds = db.selectFrom("departments").select("id").build()
+// SELECT "id" FROM "users" WHERE (EXISTS (SELECT "id" FROM "posts" WHERE ("userId" = "users"."id")))
 
 db.selectFrom("users")
-  .where(({ dept_id }) => dept_id.in(deptIds))
+  .select("id")
+  .where(({ users }) =>
+    notExists(
+      db
+        .selectFrom("posts")
+        .select("id")
+        .where(({ posts }) => posts.userId.eq(users.id)),
+    ),
+  )
   .toSQL()
+// SELECT "id" FROM "users" WHERE (NOT EXISTS (SELECT "id" FROM "posts" WHERE ("userId" = "users"."id")))
 ```
 
----
+An inner query may read the tables of the outer one, as `users` above.
+
+### IN subquery
+
+The subquery selects one column of the same type.
+
+```ts
+db.selectFrom("users")
+  .select("id")
+  .where(({ users }) => users.id.in(db.selectFrom("posts").select("userId")))
+  .toSQL()
+// SELECT "id" FROM "users" WHERE ("id" IN (SELECT "userId" FROM "posts"))
+```
+
+### Scalar subquery
+
+`scalar(query)` is a one-column SELECT used as a value. It is nullable.
+
+```ts
+import { scalar } from "sumak"
+import { count } from "sumak/pg"
+
+db.selectFrom("users")
+  .select(({ users }) => ({
+    id: users.id,
+    posts: scalar(
+      db
+        .selectFrom("posts")
+        .select({ n: count() })
+        .where(({ posts }) => posts.userId.eq(users.id)),
+    ),
+  }))
+  .toSQL()
+// SELECT "id" AS "id", (SELECT COUNT(*) AS "n" FROM "posts" WHERE ("userId" = "users"."id")) AS "posts" FROM "users"
+```
+
+### Derived tables (subquery in FROM)
+
+`.as(alias)` turns a query into a source for `selectFrom` and the joins.
+
+```ts
+const popular = db
+  .selectFrom("posts")
+  .select("userId", "views")
+  .where(({ posts }) => posts.views.gt(100))
+  .as("popular")
+
+db.selectFrom(popular).select("userId").toSQL()
+// SELECT "userId" FROM (SELECT "userId", "views" FROM "posts" WHERE ("views" > $1)) AS "popular"
+// params: [100]
+```
 
 ## Set Operations
 
+`union`, `unionAll`, `intersect`, `intersectAll`, `except`, `exceptAll`. The two queries must select the same columns; a mismatch is a type error.
+
 ```ts
-const active = db
-  .selectFrom("users")
+db.selectFrom("users")
   .select("id")
-  .where(({ active }) => active.eq(true))
-const premium = db
-  .selectFrom("users")
-  .select("id")
-  .where(({ tier }) => tier.eq("premium"))
-
-active.union(premium).toSQL() // UNION
-active.unionAll(premium).toSQL() // UNION ALL
-active.intersect(premium).toSQL() // INTERSECT
-active.intersectAll(premium).toSQL() // INTERSECT ALL
-active.except(premium).toSQL() // EXCEPT
-active.exceptAll(premium).toSQL() // EXCEPT ALL
+  .union(db.selectFrom("posts").select(({ posts }) => ({ id: posts.userId })))
+  .toSQL()
+// SELECT "id" FROM "users" UNION SELECT "userId" AS "id" FROM "posts"
 ```
-
----
 
 ## CTEs (WITH)
 
-`.with()` accepts either a raw `SelectNode` or a builder directly — no manual
-`.build()` at the call site:
+`db.with(name, query)` makes the CTE a typed source. `withRecursive(name, seed, step)` takes the seed query and a step that selects from the CTE itself.
 
 ```ts
-const activeUsers = db.selectFrom("users").where(({ active }) => active.eq(true))
+db.with(
+  "active",
+  db
+    .selectFrom("users")
+    .select("id", "name")
+    .where(({ users }) => users.active.eq(true)),
+)
+  .selectFrom("active")
+  .select("name")
+  .toSQL()
+// WITH "active" AS (SELECT "id", "name" FROM "users" WHERE ("active" = $1)) SELECT "name" FROM "active"
+// params: [true]
 
-// Builder form (preferred)
-db.selectFrom("users").with("active_users", activeUsers).toSQL()
-
-// Raw SelectNode form also works
-db.selectFrom("users").with("active_users", activeUsers.build()).toSQL()
-
-// Recursive CTE
-db.selectFrom("categories").with("tree", recursiveQuery, { recursive: true }).toSQL()
+db.withRecursive(
+  "chain",
+  db
+    .selectFrom("users")
+    .select(({ users }) => ({ id: users.id }))
+    .where(({ users }) => users.id.eq(1)),
+  (q) =>
+    q
+      .selectFrom("users")
+      .innerJoin("chain", ({ users, chain }) => users.managerId.eq(chain.id))
+      .select(({ users }) => ({ id: users.id })),
+)
+  .selectFrom("chain")
+  .select("id")
+  .toSQL()
+// WITH RECURSIVE "chain" AS (SELECT "id" AS "id" FROM "users" WHERE ("id" = $1) UNION ALL SELECT "users"."id" AS "id" FROM "users" INNER JOIN "chain" ON ("users"."managerId" = "chain"."id")) SELECT "id" FROM "chain"
+// params: [1]
 ```
-
-Available on every DML builder: `selectFrom`, `insertInto`, `update`,
-`deleteFrom`, `mergeInto`.
-
----
 
 ## Conditional / Dynamic Queries
 
 ### `$if()` — conditional clause
 
-```ts
-const withFilter = true
-const withOrder = false
+`$if(condition, apply)` applies the change only when the condition holds. Columns it adds to the row are optional, because the condition may be false. A change that adds a source (a join) is a type error, since callbacks after it could not know the scope.
 
-db.selectFrom("users")
-  .select("id", "name")
-  .$if(withFilter, (qb) => qb.where(({ age }) => age.gt(18)))
-  .$if(withOrder, (qb) => qb.orderBy("name"))
-  .toSQL()
-// WHERE applied, ORDER BY skipped
+```ts
+function listUsers(filter: { active?: boolean; minAge?: number }) {
+  return db
+    .selectFrom("users")
+    .select("id", "name")
+    .$if(filter.active !== undefined, (q) =>
+      q.where(({ users }) => users.active.eq(filter.active!)),
+    )
+    .$if(filter.minAge !== undefined, (q) => q.where(({ users }) => users.age.gte(filter.minAge!)))
+}
+
+listUsers({ active: true }).toSQL()
+// SELECT "id", "name" FROM "users" WHERE ("active" = $1)
+// params: [true]
 ```
 
 ### `$call()` — reusable query fragments
 
 ```ts
-const withPagination = (qb) => qb.limit(10).offset(20)
-const onlyActive = (qb) => qb.where(({ active }) => active.eq(true))
+const base = db.selectFrom("posts").select("id", "title")
+const published = (q: typeof base) => q.where(({ posts }) => posts.published.eq(true))
 
-db.selectFrom("users").select("id", "name").$call(onlyActive).$call(withPagination).toSQL()
+base.$call(published).toSQL()
+// SELECT "id", "title" FROM "posts" WHERE ("published" = $1)
+// params: [true]
 ```
 
 ### `clear*()` — reset clauses
 
+`clearWhere()`, `clearOrderBy()`, `clearLimit()`, `clearOffset()`, `clearGroupBy()`, `clearHaving()` and `clearSelect()` remove a clause so a base query can be reused.
+
 ```ts
 db.selectFrom("users")
   .select("id")
-  .orderBy("name")
-  .clearOrderBy() // removes ORDER BY
-  .orderBy("id", "DESC") // re-add different order
+  .where(({ users }) => users.active.eq(true))
+  .orderBy("id")
+  .clearWhere()
   .toSQL()
+// SELECT "id" FROM "users" ORDER BY "id" ASC
 ```
-
-Available: `clearWhere()`, `clearOrderBy()`, `clearLimit()`, `clearOffset()`, `clearGroupBy()`, `clearHaving()`, `clearSelect()`.
-
----
 
 ## Cursor Pagination
 
+`cursor(by, { after | before, limit })` pages on the ordering keys. It adds the keyset condition, the ordering and the limit. Several keys expand to `a > ? OR (a = ? AND b > ?)`, which every database accepts. The values are typed by the keys and cannot be null.
+
 ```ts
-// Forward pagination (after cursor)
+// First page
 db.selectFrom("users")
   .select("id", "name")
-  .cursorPaginate({ column: "id", after: 42, pageSize: 20 })
+  .cursor(({ users }) => users.id, { limit: 20 })
   .toSQL()
-// SELECT "id", "name" FROM "users" WHERE ("id" > $1) ORDER BY "id" ASC LIMIT 21
-// params: [42] — pageSize + 1 for hasNextPage detection
+// SELECT "id", "name" FROM "users" ORDER BY "id" ASC LIMIT 20
 
-// Backward pagination (before cursor)
+// Next page, after the last id seen
 db.selectFrom("users")
   .select("id", "name")
-  .cursorPaginate({ column: "id", before: 100, pageSize: 20 })
+  .where(({ users }) => users.active.eq(true))
+  .cursor(({ users }) => users.id, { after: 41, limit: 20 })
   .toSQL()
-// WHERE ("id" < $1) ORDER BY "id" DESC LIMIT 21
+// SELECT "id", "name" FROM "users" WHERE (("active" = $1) AND ("id" > $2)) ORDER BY "id" ASC LIMIT 20
+// params: [true,41]
 
-// First page (no cursor)
-db.selectFrom("users").select("id", "name").cursorPaginate({ column: "id", pageSize: 20 }).toSQL()
-// LIMIT 21
-
-// With existing WHERE — ANDs together
-db.selectFrom("users")
-  .select("id", "name")
-  .where(({ active }) => active.eq(true))
-  .cursorPaginate({ column: "id", after: lastId, pageSize: 20 })
+// Two keys: descending views, then id
+db.selectFrom("posts")
+  .select("id", "title")
+  .cursor(({ posts }) => [posts.views.desc(), posts.id], { after: [100, 7], limit: 20 })
   .toSQL()
+// SELECT "id", "title" FROM "posts" WHERE (("views" < $1) OR (("views" = $2) AND ("id" > $3))) ORDER BY "views" DESC, "id" ASC LIMIT 20
+// params: [100,100,7]
 ```
-
----
 
 ## Raw SQL
 
 ### `sql` tagged template
 
+An interpolated value is bound as a parameter. An interpolated expression is embedded where it stands. `sql` returns an `Expression`, so it works in `select`, `where` and everywhere else. The type argument is the type you claim for the result.
+
 ```ts
 import { sql } from "sumak"
 
-// Primitives are parameterized
-sql`SELECT * FROM users WHERE name = ${"Alice"}`
-// params: ["Alice"]
-
-// Expressions are inlined
-sql`SELECT * FROM users WHERE active = ${val(true)}`
-// → ... WHERE active = TRUE
-
-// Helpers
-sql`SELECT ${sql.ref("id")} FROM ${sql.table("users", "public")}`
-// → SELECT "id" FROM "public"."users"
-
-// In queries
 db.selectFrom("users")
-  .select({ today: sql`CURRENT_DATE` })
+  .select(({ users }) => ({ id: users.id, today: sql<string>`CURRENT_DATE` }))
+  .where(({ users }) => sql<boolean>`lower(${users.name}) = ${"alice"}`)
   .toSQL()
+// SELECT "id" AS "id", CURRENT_DATE AS "today" FROM "users" WHERE lower("users"."name") = $1
+// params: ["alice"]
+
+// Identifiers and tables, quoted for the dialect
+db.selectFrom("users")
+  .select({ id: sql<number>`${sql.ref("id")}` })
+  .toSQL()
+// SELECT "id" AS "id" FROM "users"
 ```
 
-### `unsafeRawExpr()` escape hatch
+`sql.ref(name, table?)` and `sql.table(name, schema?)` are quoted identifiers, `sql.lit(value)` writes a literal into the text.
 
-> ⚠️ **Warning:** `unsafeRawExpr` embeds its string argument directly into
-> the emitted SQL with **no validation or parameterization**. Never pass
-> user input — doing so opens a SQL injection vector. Reserve this for
-> constant strings (column names, SQL keywords, `ARRAY[...]` literals).
-> For a dynamic function call with parameterized arguments, prefer
-> `unsafeSqlFn(name, ...args)` which only lets you pick the function
-> name while still parameterizing the args.
+### A whole statement: `db.raw`
+
+`db.raw` takes a template for a complete statement. Values are parameters, and it runs through the same plugins and hooks. It has `toSQL`, `many`, `one`, `first` and `exec`.
 
 ```ts
-import { unsafeRawExpr } from "sumak"
-
-// In WHERE
-db.selectFrom("users")
-  .where(() => unsafeRawExpr<boolean>("age > 18"))
-  .toSQL()
-
-// In SELECT
-db.selectFrom("users")
-  .select({ year: unsafeRawExpr<number>("EXTRACT(YEAR FROM created_at)") })
-  .toSQL()
+db.raw`SELECT * FROM users WHERE id = ${1}`.toSQL()
+// SELECT * FROM users WHERE id = $1
+// params: [1]
 ```
 
----
+### `sql.unsafe()` and `unsafeSqlFn()` escape hatches
+
+> [!WARNING]
+> `sql.unsafe(text)` puts its argument into the SQL with **no validation and no parameterization**. Never pass user input: it is a SQL injection vector. Use it for constant text (SQL keywords, column lists, `ARRAY[...]` literals). For a function call with parameterized arguments, `sqlFn(name, ...args)` only lets you choose the function name, and `unsafeSqlFn` skips even the name check.
+
+```ts
+import { sql } from "sumak"
+
+const ordering = "created_at DESC" // constant text only
+
+db.selectFrom("users")
+  .select("id")
+  .orderBy(() => sql.unsafe(ordering))
+  .toSQL()
+// SELECT "id" FROM "users" ORDER BY created_at DESC ASC
+```
+
+To find every place raw SQL enters a codebase, scan the AST in CI with `findRawNodes(node)` / `hasRawNodes(node)` (both take the node from `.build()`), or install `setUnsafeWarnHandler(handler)` in development to be told when `unsafeSqlFn` runs.
+
+## INSERT
+
+`values` takes one row or an array of rows. Columns that are generated, have a default or are nullable may be left out; the others are required by the type. Rows in one call may omit different optional columns: the gap is filled with `DEFAULT`.
+
+```ts
+// One row
+db.insertInto("users").values({ name: "Alice", email: "alice@example.com" }).toSQL()
+// INSERT INTO "users" ("name", "email") VALUES ($1, $2)
+// params: ["Alice","alice@example.com"]
+
+// Several rows
+db.insertInto("users")
+  .values([
+    { name: "Alice", email: "alice@example.com", age: 30 },
+    { name: "Bob", email: "bob@example.com" },
+  ])
+  .toSQL()
+// INSERT INTO "users" ("name", "email", "age") VALUES ($1, $2, $3), ($4, $5, DEFAULT)
+// params: ["Alice","alice@example.com",30,"Bob","bob@example.com"]
+
+// RETURNING: the row type is what you name
+db.insertInto("users")
+  .values({ name: "Alice", email: "alice@example.com" })
+  .returning("id", "name")
+  .toSQL()
+// INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING "id", "name"
+// params: ["Alice","alice@example.com"]
+
+db.insertInto("users").values({ name: "Alice", email: "alice@example.com" }).returningAll().toSQL()
+// INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING *
+// params: ["Alice","alice@example.com"]
+
+// INSERT ... SELECT: the columns are checked against the query's row type
+db.insertInto("posts")
+  .fromSelect(
+    ["userId", "title"],
+    db.selectFrom("users").select(({ users }) => ({ userId: users.id, title: users.name })),
+  )
+  .toSQL()
+// INSERT INTO "posts" ("userId", "title") SELECT "id" AS "userId", "name" AS "title" FROM "users"
+```
+
+`.defaultValues()`, `.orIgnore()` and `.orReplace()` (SQLite), `.overridingSystemValue()` and `.overridingUserValue()` (PostgreSQL) cover the remaining forms. `returning`, `returningAll` and the row-returning `many` / `one` / `first` exist where the database has `RETURNING` (PostgreSQL, SQLite) or `OUTPUT` (SQL Server, printed for you). On MySQL they do not compile.
+
+## UPDATE
+
+`set` takes values or a callback that sees the tables. `update` and `deleteFrom` **need `.where()` or `.allRows()`**: without either, `toSQL()` throws, so a forgotten filter cannot touch every row.
+
+```ts
+db.update("users")
+  .set({ active: false })
+  .where(({ users }) => users.id.eq(1))
+  .toSQL()
+// UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+// params: [false,1]
+
+// Reference the row itself
+db.update("posts")
+  .set(({ posts }) => ({ views: posts.views.add(1) }))
+  .where(({ posts }) => posts.id.eq(1))
+  .returning("views")
+  .toSQL()
+// UPDATE "posts" SET "views" = ("views" + $1) WHERE ("id" = $2) RETURNING "views"
+// params: [1,1]
+
+// Every row, on purpose
+db.update("posts").set({ published: false }).allRows().toSQL()
+// UPDATE "posts" SET "published" = $1
+// params: [false]
+```
+
+### UPDATE ... FROM
+
+`from` exists on PostgreSQL, SQLite and SQL Server; on MySQL, join instead (`innerJoin`). Name the extra table first; then the callbacks see it.
+
+```ts
+db.update("posts")
+  .from("users")
+  .set(({ users }) => ({ title: users.name }))
+  .where(({ posts, users }) => posts.userId.eq(users.id))
+  .toSQL()
+// UPDATE "posts" SET "title" = "users"."name" FROM "users" WHERE ("posts"."userId" = "users"."id")
+```
+
+## DELETE
+
+```ts
+db.deleteFrom("users")
+  .where(({ users }) => users.id.eq(1))
+  .toSQL()
+// DELETE FROM "users" WHERE ("id" = $1)
+// params: [1]
+
+// DELETE ... USING (PostgreSQL; MySQL and SQL Server join instead)
+db.deleteFrom("posts")
+  .using("users")
+  .where(({ posts, users }) => posts.userId.eq(users.id).and(users.active.eq(false)))
+  .toSQL()
+// DELETE FROM "posts" USING "users" WHERE (("posts"."userId" = "users"."id") AND ("users"."active" = $1))
+// params: [false]
+
+// Every row, on purpose
+db.deleteFrom("posts").allRows().toSQL()
+// DELETE FROM "posts"
+```
 
 ## ON CONFLICT / Upsert
 
-A single `.onConflict({ ... })` method handles every PostgreSQL conflict scenario. Exactly one of `columns` or `constraint` is required; `do` picks the action.
+One method for every database: `onConflict(columns)` then `doNothing()` or `doUpdate(set, where?)`. It prints `ON CONFLICT` on PostgreSQL and SQLite and `ON DUPLICATE KEY UPDATE` on MySQL; on SQL Server it does not compile (use MERGE). `{ constraint }` is PostgreSQL only. The callback of `doUpdate` sees the table and `excluded`, the row that was not inserted.
 
 ```ts
-// ON CONFLICT (email) DO NOTHING
 db.insertInto("users")
-  .values({ name: "Alice", email: "a@b.com" })
-  .onConflict({ columns: ["email"], do: "nothing" })
+  .values({ name: "Alice", email: "alice@example.com" })
+  .onConflict(["email"])
+  .doUpdate(({ excluded }) => ({ name: excluded.name }))
   .toSQL()
+// INSERT INTO "users" ("name", "email") VALUES ($1, $2) ON CONFLICT ("email") DO UPDATE SET "name" = "excluded"."name"
+// params: ["Alice","alice@example.com"]
 
-// ON CONFLICT (email) DO UPDATE — with Expression values
 db.insertInto("users")
-  .values({ name: "Alice", email: "a@b.com" })
-  .onConflict({
-    columns: ["email"],
-    do: { update: [{ column: "name", value: val("Updated") }] },
-  })
+  .values({ name: "Alice", email: "alice@example.com" })
+  .onConflict(["email"])
+  .doNothing()
   .toSQL()
+// INSERT INTO "users" ("name", "email") VALUES ($1, $2) ON CONFLICT ("email") DO NOTHING
+// params: ["Alice","alice@example.com"]
 
-// ON CONFLICT (email) DO UPDATE — with plain object (auto-parameterized)
+// Name a constraint instead of columns (PostgreSQL), and update only some rows
 db.insertInto("users")
-  .values({ name: "Alice", email: "a@b.com" })
-  .onConflict({ columns: ["email"], do: { update: { name: "Alice Updated" } } })
+  .values({ name: "Alice", email: "alice@example.com" })
+  .onConflict({ constraint: "users_email_key" })
+  .doUpdate(
+    ({ excluded }) => ({ name: excluded.name }),
+    ({ users }) => users.active.eq(true),
+  )
   .toSQL()
-
-// ON CONFLICT ON CONSTRAINT name DO NOTHING
-db.insertInto("users")
-  .values({ name: "Alice", email: "a@b.com" })
-  .onConflict({ constraint: "users_email_key", do: "nothing" })
-  .toSQL()
-
-// MySQL: ON DUPLICATE KEY UPDATE
-db.insertInto("users")
-  .values({ name: "Alice" })
-  .onDuplicateKeyUpdate([{ column: "name", value: val("Alice") }])
-  .toSQL()
+// INSERT INTO "users" ("name", "email") VALUES ($1, $2) ON CONFLICT ON CONSTRAINT "users_email_key" DO UPDATE SET "name" = "excluded"."name" WHERE ("users"."active" = $3)
+// params: ["Alice","alice@example.com",true]
 ```
-
----
 
 ## MERGE (SQL:2003)
 
-```ts
-db.mergeInto("users", {
-  source: "staging",
-  alias: "s", // optional; defaults to source name
-  on: ({ target, source }) => target.id.eq(source.id),
-})
-  .whenMatchedThenUpdate({ name: "updated" })
-  .whenNotMatchedThenInsert({ name: "Alice", email: "a@b.com" })
-  .toSQL()
+`mergeInto(target).using(source, on)`, then any of `whenMatched()`, `whenNotMatched()` and `whenNotMatchedBySource()` (SQL Server). Both sides are typed.
 
-// Conditional delete
-db.mergeInto("users", {
-  source: "staging",
-  on: ({ target, source }) => target.id.eq(source.id),
-})
-  .whenMatchedThenDelete()
+```ts
+db.mergeInto("users")
+  .using("posts", ({ users, posts }) => users.id.eq(posts.userId))
+  .whenMatched()
+  .update({ active: true })
+  .whenNotMatched()
+  .insert(({ posts }) => ({ name: posts.title, email: posts.title }))
   .toSQL()
+// MERGE INTO "users" USING "posts" AS "posts" ON ("users"."id" = "posts"."userId") WHEN MATCHED THEN UPDATE SET "active" = $1 WHEN NOT MATCHED THEN INSERT ("name", "email") VALUES ("posts"."title", "posts"."title")
+// params: [true]
 ```
 
----
+MERGE exists on PostgreSQL (15+) and SQL Server. `mergeInto` does not compile on MySQL and SQLite. `returning` on MERGE needs `MERGE_RETURNING` (both).
 
 ## Row Locking
 
-One `.lock({ ... })` method handles every row-lock combination.
-
 ```ts
-db.selectFrom("users").select("id").lock({ mode: "update" }).toSQL() // FOR UPDATE
-db.selectFrom("users").select("id").lock({ mode: "share" }).toSQL() // FOR SHARE
-db.selectFrom("users").select("id").lock({ mode: "no_key_update" }).toSQL() // FOR NO KEY UPDATE (PG)
-db.selectFrom("users").select("id").lock({ mode: "key_share" }).toSQL() // FOR KEY SHARE (PG)
-
-// Modifiers (mutually exclusive — both at once throws)
-db.selectFrom("users").select("id").lock({ mode: "update", skipLocked: true }).toSQL() // SKIP LOCKED
-db.selectFrom("users").select("id").lock({ mode: "update", noWait: true }).toSQL() // NOWAIT
-
-// Restrict the lock to specific tables in a join (PG `FOR UPDATE OF`)
 db.selectFrom("users")
-  .innerJoin("posts", ({ users, posts }) => users.id.eq(posts.userId))
   .select("id")
-  .lock({ mode: "update", of: ["users"] })
+  .where(({ users }) => users.id.eq(1))
+  .lock({ mode: "update", skipLocked: true })
   .toSQL()
-// FOR UPDATE OF "users"
+// SELECT "id" FROM "users" WHERE ("id" = $1) FOR UPDATE SKIP LOCKED
+// params: [1]
 ```
 
-**Dialect support**
-
-| Feature                                 | PG  |  MySQL  | SQLite | MSSQL |
-| --------------------------------------- | :-: | :-----: | :----: | :---: |
-| `mode: "update"` / `"share"`            | ✅  |   ✅    |   ❌   |  ❌   |
-| `mode: "no_key_update"` / `"key_share"` | ✅  |   ❌    |   ❌   |  ❌   |
-| `skipLocked` / `noWait`                 | ✅  | ✅ (8+) |   ❌   |  ❌   |
-| `of: [...]` (PG `FOR UPDATE OF`)        | ✅  |   ❌    |   ❌   |  ❌   |
-
-SQLite and MSSQL throw `UnsupportedDialectFeatureError` on any `.lock({...})`.
-On MSSQL, use table hints (e.g. `WITH (UPDLOCK)`) instead.
-
----
+`mode` is `"update"`, `"share"`, `"no_key_update"` or `"key_share"`. `skipLocked` and `noWait` are exclusive; `of` names the tables to lock.
 
 ## EXPLAIN
 
@@ -1028,248 +1075,366 @@ db.selectFrom("users").select("id").explain().toSQL()
 // EXPLAIN SELECT "id" FROM "users"
 
 db.selectFrom("users").select("id").explain({ analyze: true }).toSQL()
-// EXPLAIN ANALYZE SELECT ...
+// EXPLAIN ANALYZE SELECT "id" FROM "users"
 
 db.selectFrom("users").select("id").explain({ format: "JSON" }).toSQL()
-// EXPLAIN (FORMAT JSON) SELECT ...
+// EXPLAIN (FORMAT JSON) SELECT "id" FROM "users"
 ```
 
----
+`explain` is on SELECT, INSERT, UPDATE, DELETE and MERGE builders.
+
+## Dialects
+
+Four databases: PostgreSQL, MySQL, SQLite and SQL Server. The instance is typed by its dialect, and the same query prints that database's SQL.
+
+```ts
+import { sumak } from "sumak"
+import { mssqlDialect } from "sumak/mssql"
+import { mysqlDialect } from "sumak/mysql"
+import { sqliteDialect } from "sumak/sqlite"
+
+const mysqlDb = sumak({ dialect: mysqlDialect(), schema })
+const sqliteDb = sumak({ dialect: sqliteDialect(), schema })
+const mssqlDb = sumak({ dialect: mssqlDialect(), schema })
+
+db.selectFrom("users")
+  .select("id")
+  .where(({ users }) => users.id.eq(1))
+  .toSQL()
+// SELECT "id" FROM "users" WHERE ("id" = $1)
+// params: [1]
+mysqlDb
+  .selectFrom("users")
+  .select("id")
+  .where(({ users }) => users.id.eq(1))
+  .toSQL()
+// SELECT `id` FROM `users` WHERE (`id` = ?)
+// params: [1]
+sqliteDb
+  .selectFrom("users")
+  .select("id")
+  .where(({ users }) => users.id.eq(1))
+  .toSQL()
+// SELECT "id" FROM "users" WHERE ("id" = ?)
+// params: [1]
+mssqlDb
+  .selectFrom("users")
+  .select("id")
+  .where(({ users }) => users.id.eq(1))
+  .toSQL()
+// SELECT [id] FROM [users] WHERE ([id] = @p0)
+// params: [1]
+```
+
+Each dialect, and the SQL functions that exist on it, is imported from its own entry (`sumak/pg`, `sumak/mysql`, `sumak/sqlite`, `sumak/mssql`), so a bundle holds only the dialect it uses. The later examples that print another database's SQL use `mysqlDb`, `sqliteDb` and `mssqlDb` as defined here.
+
+### What a dialect does not support
+
+The dialect is in the type of the instance, so what a database lacks does not compile there:
+
+- **Statements.** `returning` on MySQL, `onConflict` on SQL Server, `mergeInto` on MySQL and SQLite, `update().from()` on MySQL, `deleteFrom().using()` outside PostgreSQL are type errors. The message names the feature and the dialect, for example `RETURNING is not available on mysql`.
+- **Functions.** A function a database lacks is not exported from its entry: `import { arrayAgg } from "sumak/mysql"` is an import error.
+- **Clauses and forms.** The rest (a `FULL JOIN` on MySQL, `lock()` on SQLite, `distinctOn` outside PostgreSQL, `forSystemTime` outside SQL Server) throws `UnsupportedDialectFeatureError` when the query is compiled. Nothing is printed that the database cannot run.
+
+The feature matrix behind this is public: `FEATURES`, `supportsFeature(dialect, feature)`, `assertFeature(dialect, feature)` and `dialectsForFeature(feature)`.
+
+```ts
+import { FEATURES, assertFeature, dialectsForFeature, supportsFeature } from "sumak"
+
+supportsFeature("pg", "RETURNING") // true
+dialectsForFeature("MERGE_STATEMENT") // ["pg", "mssql"]
+assertFeature("mysql", "RETURNING") // throws UnsupportedDialectFeatureError
+```
+
+### Where the functions exist
+
+| Function                                                                                                                                   | PostgreSQL | MySQL | SQLite | SQL Server |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | :--------: | :---: | :----: | :--------: |
+| aggregates, window functions, `coalesce`, `case_`, string, math, `extract`, `dateAdd`, `dateSub`, `textSearch`                             |    yes     |  yes  |  yes   |    yes     |
+| `now`                                                                                                                                      |    yes     |  yes  |   no   |     no     |
+| `stddev` / `variance` family, `bitAnd`, `bitOr`, `nthValue`, `regexpReplace`                                                               |    yes     |  yes  |  yes   |     no     |
+| `stringAgg`                                                                                                                                |    yes     |  no   |   no   |    yes     |
+| `percentileCont`, `percentileDisc`, `overlay`, `pi`                                                                                        |    yes     |  yes  |   no   |    yes     |
+| `jsonValue`                                                                                                                                |    yes     |  yes  |   no   |    yes     |
+| `jsonQuery`, `jsonExists`                                                                                                                  |    yes     |  no   |   no   |    yes     |
+| `cube`, `rollup`                                                                                                                           |    yes     |  no   |  yes   |    yes     |
+| `groupingSets`                                                                                                                             |    yes     |  no   |   no   |    yes     |
+| `boolAnd`, `boolOr`                                                                                                                        |    yes     |  no   |  yes   |     no     |
+| `regexpLike`, `regexpSubstr`                                                                                                               |    yes     |  yes  |   no   |     no     |
+| `bitXor`                                                                                                                                   |     no     |  yes  |   no   |     no     |
+| `mergeActionMssql`                                                                                                                         |     no     |  no   |   no   |    yes     |
+| arrays, `arrayAgg`, `jsonAgg`, `jsonBuildObject`, `toJson`, `dateTrunc`, `age`, `regexpMatches`, `corr`, `regr*`, sequences, `mergeAction` |    yes     |  no   |   no   |     no     |
 
 ## Schema Builder (DDL)
 
-The schema builder generates DDL SQL (CREATE, ALTER, DROP). It is separate from the query builder — you use `db.compileDDL(node)` to compile DDL nodes.
+The DDL builders live in `sumak/ddl`, so importing `sumak` does not bundle them. `ddl(db)` returns the schema builder for the instance's dialect, `compileDDL(db, node)` prints a DDL node, and `generateDDL(db)` prints `CREATE TABLE` and `CREATE INDEX` for every table of the schema. The instance supplies the dialect and the schema.
 
 ### CREATE TABLE
 
 ```ts
-db.schema
-  .createTable("users")
-  .ifNotExists()
-  .addColumn("id", "serial", (c) => c.primaryKey())
-  .addColumn("name", "varchar(255)", (c) => c.notNull())
-  .addColumn("email", "varchar", (c) => c.unique().notNull())
-  .addColumn("active", "boolean", (c) => c.defaultTo(ast.lit(true)))
-  .build()
+import { sql } from "sumak"
+import { compileDDL, ddl } from "sumak/ddl"
+
+const schemaBuilder = ddl(db)
+
+compileDDL(
+  db,
+  schemaBuilder
+    .createTable("accounts")
+    .ifNotExists()
+    .addColumn("id", "serial", (c) => c.primaryKey())
+    .addColumn("name", "varchar(255)", (c) => c.notNull())
+    .addColumn("email", "varchar", (c) => c.unique().notNull())
+    .addColumn("active", "boolean", (c) => c.defaultTo(sql.lit(true).node))
+    .build(),
+)
+// CREATE TABLE IF NOT EXISTS "accounts" ("id" serial PRIMARY KEY, "name" varchar(255) NOT NULL, "email" varchar NOT NULL UNIQUE, "active" boolean DEFAULT TRUE)
 
 // Foreign key with ON DELETE CASCADE
-db.schema
-  .createTable("posts")
-  .addColumn("id", "serial", (c) => c.primaryKey())
-  .addColumn("user_id", "integer", (c) => c.notNull().references("users", "id").onDelete("CASCADE"))
-  .build()
+compileDDL(
+  db,
+  schemaBuilder
+    .createTable("items")
+    .addColumn("id", "serial", (c) => c.primaryKey())
+    .addColumn("account_id", "integer", (c) =>
+      c.notNull().references("accounts", "id").onDelete("CASCADE"),
+    )
+    .build(),
+)
+// CREATE TABLE "items" ("id" serial PRIMARY KEY, "account_id" integer NOT NULL REFERENCES "accounts"("id") ON DELETE CASCADE)
 
 // Composite primary key
-db.schema
-  .createTable("order_items")
-  .addColumn("order_id", "integer")
-  .addColumn("product_id", "integer")
-  .addPrimaryKeyConstraint("pk_order_items", ["order_id", "product_id"])
-  .build()
+compileDDL(
+  db,
+  schemaBuilder
+    .createTable("order_items")
+    .addColumn("order_id", "integer")
+    .addColumn("product_id", "integer")
+    .addPrimaryKeyConstraint("pk_order_items", ["order_id", "product_id"])
+    .build(),
+)
+// CREATE TABLE "order_items" ("order_id" integer, "product_id" integer, CONSTRAINT "pk_order_items" PRIMARY KEY ("order_id", "product_id"))
 ```
 
 ### ALTER TABLE
 
 ```ts
-db.schema
-  .alterTable("users")
-  .addColumn("age", "integer", (c) => c.notNull())
-  .build()
+import { compileDDL, ddl } from "sumak/ddl"
 
-db.schema.alterTable("users").dropColumn("age").build()
-db.schema.alterTable("users").renameColumn("name", "full_name").build()
-db.schema.alterTable("users").renameTo("people").build()
+const schemaBuilder = ddl(db)
 
-db.schema
-  .alterTable("users")
-  .alterColumn("age", { type: "set_data_type", dataType: "bigint" })
-  .build()
-db.schema.alterTable("users").alterColumn("name", { type: "set_not_null" }).build()
+compileDDL(
+  db,
+  schemaBuilder
+    .alterTable("users")
+    .addColumn("nick", "text", (c) => c.notNull())
+    .build(),
+)
+// ALTER TABLE "users" ADD COLUMN "nick" text NOT NULL
+compileDDL(db, schemaBuilder.alterTable("users").dropColumn("age").build())
+// ALTER TABLE "users" DROP COLUMN "age"
+compileDDL(db, schemaBuilder.alterTable("users").renameColumn("name", "full_name").build())
+// ALTER TABLE "users" RENAME COLUMN "name" TO "full_name"
+compileDDL(db, schemaBuilder.alterTable("users").renameTo("people").build())
+// ALTER TABLE "users" RENAME TO "people"
+compileDDL(
+  db,
+  schemaBuilder
+    .alterTable("users")
+    .alterColumn("age", { type: "set_data_type", dataType: "bigint" })
+    .build(),
+)
+// ALTER TABLE "users" ALTER COLUMN "age" SET DATA TYPE bigint
+compileDDL(
+  db,
+  schemaBuilder.alterTable("users").alterColumn("name", { type: "set_not_null" }).build(),
+)
+// ALTER TABLE "users" ALTER COLUMN "name" SET NOT NULL
 ```
 
 ### CREATE INDEX
 
 ```ts
-db.schema.createIndex("idx_users_name").on("users").column("name").build()
-db.schema.createIndex("uq_email").unique().on("users").column("email").build()
+import { sql } from "sumak"
+import { compileDDL, ddl } from "sumak/ddl"
+
+const schemaBuilder = ddl(db)
+
+compileDDL(db, schemaBuilder.createIndex("idx_users_name").on("users").column("name").build())
+// CREATE INDEX "idx_users_name" ON "users" ("name")
+compileDDL(db, schemaBuilder.createIndex("uq_email").unique().on("users").column("email").build())
+// CREATE UNIQUE INDEX "uq_email" ON "users" ("email")
 
 // Multi-column with direction
-db.schema
-  .createIndex("idx_multi")
-  .on("users")
-  .column("last_name", "ASC")
-  .column("age", "DESC")
-  .build()
+compileDDL(
+  db,
+  schemaBuilder
+    .createIndex("idx_multi")
+    .on("users")
+    .column("name", "ASC")
+    .column("age", "DESC")
+    .build(),
+)
+// CREATE INDEX "idx_multi" ON "users" ("name" ASC, "age" DESC)
 
-// GIN index (PG)
-db.schema.createIndex("idx_tags").on("posts").column("tags").using("gin").build()
+// GIN index (PostgreSQL)
+compileDDL(
+  db,
+  schemaBuilder.createIndex("idx_title").on("posts").column("title").using("gin").build(),
+)
+// CREATE INDEX "idx_title" ON "posts" USING gin ("title")
 
 // Partial index
-db.schema
-  .createIndex("idx_active")
-  .on("users")
-  .column("email")
-  .where(unsafeRawExpr("active = true"))
-  .build()
+compileDDL(
+  db,
+  schemaBuilder
+    .createIndex("idx_active")
+    .on("users")
+    .column("email")
+    .where(sql<boolean>`active = true`)
+    .build(),
+)
+// CREATE INDEX "idx_active" ON "users" ("email") WHERE active = true
 ```
 
-### CREATE VIEW
+### CREATE VIEW and DROP
 
 ```ts
-db.schema.createView("active_users").asSelect(selectQuery).build()
-db.schema.createView("stats").materialized().asSelect(selectQuery).build()
-db.schema.createView("my_view").orReplace().columns("id", "name").asSelect(selectQuery).build()
+import { compileDDL, ddl } from "sumak/ddl"
+
+const schemaBuilder = ddl(db)
+const activeUsers = db.selectFrom("users").select("id", "name").build()
+
+compileDDL(db, schemaBuilder.createView("active_users").asSelect(activeUsers).build())
+// CREATE VIEW "active_users" AS SELECT "id", "name" FROM "users"
+compileDDL(db, schemaBuilder.createView("stats").materialized().asSelect(activeUsers).build())
+// CREATE MATERIALIZED VIEW "stats" AS SELECT "id", "name" FROM "users"
+compileDDL(
+  db,
+  schemaBuilder
+    .createView("my_view")
+    .orReplace()
+    .columns("id", "name")
+    .asSelect(activeUsers)
+    .build(),
+)
+// CREATE OR REPLACE VIEW "my_view" ("id", "name") AS SELECT "id", "name" FROM "users"
+
+compileDDL(db, schemaBuilder.dropTable("users").ifExists().cascade().build())
+// DROP TABLE IF EXISTS "users" CASCADE
+compileDDL(db, schemaBuilder.dropIndex("idx_name").ifExists().build())
+// DROP INDEX IF EXISTS "idx_name"
+compileDDL(db, schemaBuilder.dropView("my_view").materialized().ifExists().build())
+// DROP MATERIALIZED VIEW IF EXISTS "my_view"
 ```
 
-### DROP
+The query of a `CREATE VIEW` goes through the plugins, so a view over a `multiTenant` table does not capture every tenant's rows.
+
+### Generate from the schema
 
 ```ts
-db.schema.dropTable("users").ifExists().cascade().build()
-db.schema.dropIndex("idx_name").ifExists().build()
-db.schema.dropView("my_view").materialized().ifExists().build()
+import { generateDDL } from "sumak/ddl"
+
+const statements = generateDDL(db) // CompiledQuery[]
+const safe = generateDDL(db, { ifNotExists: true })
 ```
 
-### Auto-Generate from Schema
+`generateDDL` keeps composite keys, checks, generated columns and expression defaults, and returns a `CREATE INDEX` statement after each table for the indexes it declares. For the schema at the top:
 
-The schema you pass to `sumak({ tables })` can auto-generate CREATE TABLE SQL:
-
-```ts
-const db = sumak({
-  dialect: pgDialect(),
-  tables: {
-    users: {
-      id: serial().primaryKey(),
-      name: text().notNull(),
-      email: text().notNull(),
-    },
-    posts: {
-      id: serial().primaryKey(),
-      title: text().notNull(),
-      userId: integer().references("users", "id"),
-    },
-  },
-})
-
-const ddl = db.generateDDL()
-// [
-//   { sql: 'CREATE TABLE "users" ("id" serial PRIMARY KEY NOT NULL, "name" text NOT NULL, "email" text NOT NULL)', params: [] },
-//   { sql: 'CREATE TABLE "posts" ("id" serial PRIMARY KEY NOT NULL, "title" text NOT NULL, "userId" integer REFERENCES "users"("id"))', params: [] },
-// ]
-
-// With IF NOT EXISTS
-const safeDDL = db.generateDDL({ ifNotExists: true })
+```sql
+CREATE TABLE "users" ("id" serial PRIMARY KEY NOT NULL, "name" text NOT NULL, "email" text NOT NULL UNIQUE, "age" integer, "active" boolean NOT NULL DEFAULT TRUE, "managerId" integer, "meta" jsonb)
+CREATE TABLE "posts" ("id" serial PRIMARY KEY NOT NULL, "userId" integer NOT NULL REFERENCES "users"("id"), "title" text NOT NULL, "views" integer NOT NULL DEFAULT 0, "published" boolean NOT NULL DEFAULT FALSE)
 ```
 
-`generateDDL()` also keeps composite keys, checks, generated columns and expression
-defaults, and returns a `CREATE INDEX` statement after each table for the indexes it
-declares.
+**Column types per dialect.** DDL prints each database's own type. PostgreSQL uses the factory's name; where another database needs something else:
 
-**Column types per dialect.** DDL prints each database's own type. PostgreSQL uses the
-factory's name; where another database needs something else:
+| Factory                | SQLite    | MySQL                             | SQL Server                       |
+| ---------------------- | --------- | --------------------------------- | -------------------------------- |
+| `serial` / `bigserial` | `integer` | `int` / `bigint` `AUTO_INCREMENT` | `int` / `bigint` `IDENTITY(1,1)` |
+| `boolean`              | as is     | as is                             | `bit`                            |
+| `text`                 | as is     | as is, not as a key               | `nvarchar(max)`, not as a key    |
+| `varchar(n)`           | as is     | as is                             | `nvarchar(n)`                    |
+| `char(n)`              | as is     | as is                             | `nchar(n)`                       |
+| `timestamp`            | as is     | as is                             | `datetime2`                      |
+| `timestamptz`          | as is     | `timestamp` (to 2038)             | `datetimeoffset`                 |
+| `doublePrecision`      | as is     | as is                             | `float`                          |
+| `uuid`                 | `text`    | `char(36)`                        | `uniqueidentifier`               |
+| `json` / `jsonb`       | `text`    | `json`                            | `nvarchar(max)`                  |
+| `bytea`                | `blob`    | `longblob`                        | `varbinary(max)`                 |
+| `interval`             | throws    | throws                            | throws                           |
 
-| Factory                | SQLite    | MySQL                 | SQL Server                       |
-| ---------------------- | --------- | --------------------- | -------------------------------- |
-| `serial` / `bigserial` | `integer` | `serial`              | `int` / `bigint` `IDENTITY(1,1)` |
-| `boolean`              | as is     | as is                 | `bit`                            |
-| `text`                 | as is     | as is, not as a key   | `nvarchar(max)`, not as a key    |
-| `varchar(n)`           | as is     | as is                 | `nvarchar(n)`                    |
-| `timestamp`            | as is     | as is                 | `datetime2`                      |
-| `timestamptz`          | as is     | `timestamp` (to 2038) | `datetimeoffset`                 |
-| `uuid`                 | `text`    | `char(36)`            | `uniqueidentifier`               |
-| `json` / `jsonb`       | `text`    | `json`                | `nvarchar(max)`                  |
-| `bytea`                | `blob`    | `longblob`            | `varbinary(max)`                 |
-| `interval`             | throws    | throws                | throws                           |
-
-A unique, primary key or indexed `text` column throws on MySQL and SQL Server: use
-`varchar(n)`. A type name that no factory produces is printed as written.
-
-> Compile any DDL node: `db.compileDDL(node)` returns `{ sql, params }`.
-
----
+A unique, primary key or indexed `text` column throws on MySQL and SQL Server: use `varchar(n)`. A type name that no factory produces is printed as written. An auto-increment column that is not a key throws on SQLite and MySQL. SQL Server names its constraints `<table>_<column>_key`, `_check` and `_fkey`, as PostgreSQL does.
 
 ## Full-Text Search
 
-Dialect-aware — same API, different SQL per dialect:
+`textSearch(columns, query, options?)`. Same call, the dialect's syntax:
 
 ```ts
-import { textSearch, val } from "sumak"
+import { textSearch } from "sumak/pg"
 
-// PostgreSQL: to_tsvector("name") @@ to_tsquery('alice')
-db.selectFrom("users")
-  .where(({ name }) => textSearch([name.toExpr()], val("alice")))
+db.selectFrom("posts")
+  .select("id")
+  .where(({ posts }) => textSearch([posts.title], "alice"))
   .toSQL()
+// SELECT "id" FROM "posts" WHERE (to_tsvector("title") @@ to_tsquery($1))
+// params: ["alice"]
 
-// MySQL: MATCH(`name`) AGAINST(? IN BOOLEAN MODE)
-// SQLite: ("name" MATCH ?)
-// MSSQL: CONTAINS(([name]), @p0)
+mysqlDb
+  .selectFrom("posts")
+  .select("id")
+  .where(({ posts }) => textSearch([posts.title], "alice"))
+  .toSQL()
+// SELECT `id` FROM `posts` WHERE MATCH(`title`) AGAINST(?)
+// params: ["alice"]
+
+sqliteDb
+  .selectFrom("posts")
+  .select("id")
+  .where(({ posts }) => textSearch([posts.title], "alice"))
+  .toSQL()
+// SELECT "id" FROM "posts" WHERE ("title" MATCH ?)
+// params: ["alice"]
+
+mssqlDb
+  .selectFrom("posts")
+  .select("id")
+  .where(({ posts }) => textSearch([posts.title], "alice"))
+  .toSQL()
+// SELECT [id] FROM [posts] WHERE CONTAINS(([title]), @p0)
+// params: ["alice"]
 ```
-
----
 
 ## Temporal Tables (SQL:2011)
 
+SQL Server only (`FOR SYSTEM_TIME`). The clause takes expression nodes; `.node` of `val(...)` is a bound parameter.
+
 ```ts
+import { val } from "sumak"
+
 // Point-in-time query
-db.selectFrom("users")
-  .forSystemTime({ kind: "as_of", timestamp: ast.lit("2024-01-01") })
+mssqlDb
+  .selectFrom("users")
+  .select("id")
+  .forSystemTime({ kind: "as_of", timestamp: val("2024-01-01").node })
   .toSQL()
+// SELECT [id] FROM [users] FOR SYSTEM_TIME AS OF @p0
+// params: ["2024-01-01"]
 
 // Time range
-db.selectFrom("users")
-  .forSystemTime({ kind: "between", start: ast.lit("2024-01-01"), end: ast.lit("2024-12-31") })
+mssqlDb
+  .selectFrom("users")
+  .select("id")
+  .forSystemTime({ kind: "between", start: val("2024-01-01").node, end: val("2024-12-31").node })
   .toSQL()
+// SELECT [id] FROM [users] FOR SYSTEM_TIME BETWEEN @p0 AND @p1
+// params: ["2024-01-01","2024-12-31"]
 
 // Full history
-db.selectFrom("users").forSystemTime({ kind: "all" }).toSQL()
+mssqlDb.selectFrom("users").select("id").forSystemTime({ kind: "all" }).toSQL()
+// SELECT [id] FROM [users] FOR SYSTEM_TIME ALL
 ```
 
 Modes: `as_of`, `from_to`, `between`, `contained_in`, `all`.
-
----
-
-## JSON Optics
-
-Composable, type-tracked JSON column navigation. Each `.at()` step tracks the type at that level.
-
-```ts
-import { jsonCol } from "sumak"
-
-// Navigate into JSON: -> (returns JSON), ->> (returns text)
-db.selectFrom("users")
-  .select({ city: jsonCol("data").at("address").at("city").asText() })
-  .toSQL()
-// SELECT "data"->'address'->>'city' AS "city" FROM "users"
-
-// Text extraction: ->> (returns text)
-db.selectFrom("users")
-  .select({ metaName: jsonCol("meta").text("name") })
-  .toSQL()
-// SELECT "meta"->>'name' AS "metaName" FROM "users"
-
-// PG path operators: #> and #>>
-jsonCol("data").atPath("address.city") // #>  (returns JSON)
-jsonCol("data").textPath("address.city") // #>> (returns text)
-
-// With table prefix
-jsonCol("data", "users").at("settings").asText()
-```
-
-Type-safe with generics:
-
-```ts
-interface UserProfile {
-  address: { city: string; zip: string }
-  preferences: { theme: string }
-}
-
-// Type narrows at each level
-jsonCol<UserProfile>("profile")
-  .at("address") // JsonOptic<{ city: string; zip: string }>
-  .at("city") // JsonOptic<string>
-  .asText() // JsonExpr<string>
-```
-
----
 
 ## Compiled Queries
 
@@ -1306,10 +1471,10 @@ pays on a cold start, under CPU pressure, and through the plan reuse above.
 Reach for `.toSQL()` when the query's shape genuinely varies per request, and
 for `.toCompiled()` everywhere else.
 
-### `.toCompiled()` — chainable form (preferred)
+### `.toCompiled()`
 
 Every builder has a `.toCompiled<P>()` method that ends the chain and returns
-a reusable query function:
+a reusable query function. `placeholder(name)` marks a value that comes later:
 
 ```ts
 import { placeholder } from "sumak"
@@ -1317,29 +1482,38 @@ import { placeholder } from "sumak"
 const findUser = db
   .selectFrom("users")
   .select("id", "name")
-  .where(({ id }) => id.eq(placeholder("userId")))
+  .where(({ users }) => users.id.eq(placeholder("userId")))
   .toCompiled<{ userId: number }>()
 
 findUser({ userId: 42 })
-// → { sql: 'SELECT "id", "name" FROM "users" WHERE "id" = $1', params: [42] }
-
-findUser({ userId: 99 })
-// → { sql: 'SELECT "id", "name" FROM "users" WHERE "id" = $1', params: [99] }
+// { sql: 'SELECT "id", "name" FROM "users" WHERE ("id" = $1)', params: [42] }
 
 findUser.sql // pre-baked SQL string
+```
 
-// It runs, too — the fast path is not the inconvenient one:
-await findUser.many({ userId: 42 }) // rows
-await findUser.one({ userId: 42 }) // one row, or throws
-await findUser.first({ userId: 42 }) // one row, or null
-await renameUser.run({ id: 1, newName: "ada" }) // rows affected
+It runs, too — the fast path is not the inconvenient one. The rows are typed like the query's:
 
-// Also works on UPDATE / INSERT / DELETE:
+```ts norun
+import { placeholder } from "sumak"
+
+const findUser = db
+  .selectFrom("users")
+  .select("id", "name")
+  .where(({ users }) => users.id.eq(placeholder("userId")))
+  .toCompiled<{ userId: number }>()
+
+const rows = await findUser.many({ userId: 42 }) // { id: number; name: string }[]
+const row = await findUser.one({ userId: 42 }) // one row, or throws
+const maybe = await findUser.first({ userId: 42 }) // one row, or null
+
+// Also works on UPDATE / INSERT / DELETE; run() returns the rows touched
 const renameUser = db
   .update("users")
   .set({ name: placeholder("newName") })
-  .where(({ id }) => id.eq(placeholder("id")))
+  .where(({ users }) => users.id.eq(placeholder("id")))
   .toCompiled<{ id: number; newName: string }>()
+
+await renameUser.run({ id: 1, newName: "ada" })
 ```
 
 ### Inside a transaction
@@ -1349,11 +1523,14 @@ run itself. A transaction holds its own connection, so a query compiled outside
 one would send its statement down the pool and commit while the transaction
 around it rolls back. Bind it first:
 
-```ts
-const addUser = db.insertInto("users").values({ … }).toCompiled<Args>()
+```ts norun
+const addUser = db
+  .insertInto("users")
+  .values({ name: placeholder("name"), email: placeholder("email") })
+  .toCompiled<{ name: string; email: string }>()
 
 await db.transaction(async (tx) => {
-  await tx.prepared(addUser).run({ … }) // on the transaction's connection
+  await tx.prepared(addUser).run({ name: "Ada", email: "ada@example.com" }) // on the transaction's connection
 })
 ```
 
@@ -1362,64 +1539,55 @@ call — and leaves the original untouched. Compiling inside the transaction
 block works too; `prepared` exists so a query defined at module load can be
 reused there.
 
-### `compileQuery()` — functional form
-
-For working with raw AST nodes:
-
-```ts
-import { compileQuery, placeholder } from "sumak"
-
-const findUser = compileQuery<{ userId: number }>(
-  db
-    .selectFrom("users")
-    .select("id", "name")
-    .where(({ id }) => id.eq(placeholder("userId")))
-    .build(),
-  db.printer(),
-)
-```
-
----
-
 ## Functions and Triggers
 
 Database infrastructure written as typed code, so it lives in the repository
 with everything else instead of in `.sql` files a deploy script has to remember
-to run ([#91](https://github.com/productdevbook/sumak/issues/91)).
+to run ([#91](https://github.com/productdevbook/sumak/issues/91)). The builders
+come from `sumak/ddl`.
 
-An expression body is one `RETURN`:
+An expression body is one `RETURN`. The arguments arrive as expressions; `expr(x)` gives them the methods.
 
 ```ts
-import { arg, createFunction, val } from "sumak"
-import { op } from "sumak"
+import { expr, sql } from "sumak"
+import { arg, compileDDL, createFunction } from "sumak/ddl"
 
 const computeTaxes = createFunction("compute_taxes")
-  .args({ price: arg("numeric"), tax: arg("numeric", { default: val(0.2) }) })
+  .args({ price: arg("numeric"), tax: arg("numeric", { default: sql.lit(0.2) }) })
   .returns("numeric")
-  .body(({ price, tax }) => op.mul(price, op.add(val(1), tax)))
+  .languageSql()
+  .body(({ price, tax }) => expr(price).mul(expr(tax).add(sql<number>`1`)))
   .build()
 
-// CREATE FUNCTION "compute_taxes"("price" numeric, "tax" numeric DEFAULT 0.2)
-//   RETURNS numeric LANGUAGE sql AS $$ SELECT ("price" * (1 + "tax")) $$
+compileDDL(db, computeTaxes.node)
+// CREATE FUNCTION "compute_taxes"("price" numeric, "tax" numeric DEFAULT 0.2) RETURNS numeric LANGUAGE sql AS $$ SELECT ("price" * ("tax" + 1)) $$
 
-db.selectFrom("orders").select({ total: computeTaxes.call({ price: col.amount }) })
+// Call it in a query
+db.selectFrom("posts")
+  .select(({ posts }) => ({ total: computeTaxes.call({ price: posts.views, tax: 0.18 }) }))
+  .toSQL()
+// SELECT compute_taxes("views", 0.18) AS "total" FROM "posts"
 ```
 
 `.plpgsql()` gives the body branches, loops and variables:
 
 ```ts
-import { ast, op } from "sumak"
+import { expr, sql } from "sumak"
+import { arg, compileDDL, createFunction } from "sumak/ddl"
 
 const computeTotal = createFunction("compute_total")
   .args({ price: arg("integer"), quantity: arg("integer") })
   .returns("integer")
   .orReplace()
   .plpgsql((b, { price, quantity }) => {
-    b.if(ast.lte(quantity.node, ast.lit(0)), (t) =>
+    b.if(expr(quantity).lte(sql<number>`0`), (t) =>
       t.raise("exception", "quantity must be positive"),
     )
-    b.return(op.mul(price, quantity))
+    b.return(expr(price).mul(quantity))
   })
+
+compileDDL(db, computeTotal.buildNode())
+// CREATE OR REPLACE FUNCTION "compute_total"("price" integer, "quantity" integer) RETURNS integer LANGUAGE plpgsql AS $$ BEGIN IF ("quantity" <= 0) THEN RAISE EXCEPTION 'quantity must be positive'; END IF; RETURN ("price" * "quantity"); END $$
 ```
 
 The block covers `DECLARE`, assignment, `IF` / `ELSIF` / `ELSE`, `WHILE`, `FOR`
@@ -1430,18 +1598,19 @@ with `USING`, `PERFORM`, embedded statements, nested blocks, and `RETURN` /
 A trigger function gets the row plpgsql puts in scope:
 
 ```ts
-import { createTrigger, triggerScope } from "sumak"
+import { column, expr, sql } from "sumak"
+import { compileDDL, createFunction, createTrigger, triggerScope } from "sumak/ddl"
 
-const t = triggerScope<{ id: number; name: string; price: number }>(["id", "name", "price"])
+const row = triggerScope<{ id: number; name: string; price: number }>(["id", "name", "price"])
 
 const guardPrice = createFunction("guard_price")
   .returns("trigger")
   .orReplace()
   .plpgsql((b) => {
-    b.if(ast.lte(t.new.price.node, ast.lit(0)), (x) =>
+    b.if(expr(row.new.price).lte(sql<number>`0`), (x) =>
       x.raise("exception", "price must be positive"),
     )
-    b.return(ast.col("new"))
+    b.return(column("new"))
   })
 
 const trigger = createTrigger("products_guard")
@@ -1449,29 +1618,34 @@ const trigger = createTrigger("products_guard")
   .before("INSERT")
   .forEachRow()
   .executeFunction("guard_price")
+
+compileDDL(db, guardPrice.buildNode())
+// CREATE OR REPLACE FUNCTION "guard_price"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF ("new"."price" <= 0) THEN RAISE EXCEPTION 'price must be positive'; END IF; RETURN "new"; END $$
+compileDDL(db, trigger.build())
+// CREATE TRIGGER "products_guard" BEFORE INSERT ON "products" FOR EACH ROW EXECUTE FUNCTION "guard_price"()
 ```
 
-`t.new` / `t.old` are the row before and after, `t.op` is `TG_OP`, and `t.table`
-/ `t.schema` are `TG_TABLE_NAME` / `TG_TABLE_SCHEMA`. They are emitted in lower
+`row.new` / `row.old` are the row before and after, `row.op` is `TG_OP`, and `row.table`
+/ `row.schema` are `TG_TABLE_NAME` / `TG_TABLE_SCHEMA`. They are emitted in lower
 case because plpgsql folds unquoted identifiers down — a quoted `"NEW"` is a
 different name and resolves to nothing.
 
-Two things worth knowing:
+In `defineSchema` the same builders become typed calls: `.functions(() => ({ priceWithTax: ... }))` gives `db.fn.priceWithTax({ net: posts.views })`, and `.triggers(...)` takes the function by its key. See [Schema as code](#schema-as-code).
 
-- A statement embedded in a body may not carry parameters. Inside `$$ … $$` a
-  placeholder names one of the function's own arguments, so a bound value would
-  point at the wrong thing; reference the argument or a declared variable by
-  name instead. sumak refuses at compile time rather than emitting it.
+Things worth knowing:
+
+- **Write literals as `sql<number>`0``, not `.lte(0)`.** A plain value is bound as a parameter, and inside `$$ … $$` a placeholder names one of the function's own arguments, so `quantity <= $1` would compare with the first argument. sumak refuses a parameter in an embedded _statement_; a parameter in an expression such as the `IF` condition above is **not** caught: use a `sql` literal there.
 - A plpgsql body is a string literal to the outer parser, so a malformed body
   creates the function and fails when it is called. sumak's own tests run every
   function against a real engine for that reason, and yours should too.
+- `.call()` takes every argument, also those that have a default.
 
 PostgreSQL only. MySQL and MSSQL have functions with divergent grammar; SQLite
 has none.
 
 ## Query Optimization
 
-sumak automatically normalizes and optimizes queries through two new pipeline layers.
+sumak normalizes and optimizes every query before it prints it.
 
 ### Normalization (NbE)
 
@@ -1499,32 +1673,36 @@ Built-in rules applied after normalization:
 ### Configuration
 
 ```ts
+import { sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
+
 // Default: both enabled
-const db = sumak({ dialect: pgDialect(), tables: { ... } })
+const normalized = sumak({ dialect: pgDialect(), schema })
 
 // Disable normalization
-const db = sumak({ dialect: pgDialect(), normalize: false, tables: { ... } })
+const withoutNbe = sumak({ dialect: pgDialect(), schema, normalize: false })
 
 // Disable optimization
-const db = sumak({ dialect: pgDialect(), optimizeQueries: false, tables: { ... } })
+const withoutRules = sumak({ dialect: pgDialect(), schema, optimizeQueries: false })
 ```
 
 ### Custom Rewrite Rules
 
 ```ts
-import { createRule } from "sumak"
+import { createRule, sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
 
 const defaultLimit = createRule({
   name: "default-limit",
   match: (node) => node.type === "select" && !node.limit,
-  apply: (node) => ({ ...node, limit: { type: "literal", value: 1000 } }),
+  apply: (node) =>
+    node.type === "select" ? { ...node, limit: { type: "literal", value: 1000 } } : node,
 })
 
-const db = sumak({
-  dialect: pgDialect(),
-  rules: [defaultLimit],
-  tables: { ... },
-})
+const limited = sumak({ dialect: pgDialect(), schema, rules: [defaultLimit] })
+
+limited.selectFrom("users").select("id").toSQL()
+// SELECT "id" FROM "users" LIMIT 1000
 ```
 
 `rules` run in addition to the built-in ones, and only while `optimizeQueries` is not `false`. Rules are applied bottom-up until a fixpoint (no more changes). Max 10 iterations by default.
@@ -1533,73 +1711,146 @@ const db = sumak({
 
 ## Plugins
 
-Plugins are plain factory functions — no `new`, no class imports.
+Plugins are plain factory functions — no `new`, no class imports. They rewrite the AST of every statement, so a plugin cannot be skipped: there is no way to print a query without them. A plugin option that names a table or column the schema does not have throws when the instance is created (and in `db.use()`):
+
+```text
+Plugin "soft-delete" names the table "user", which is not in the schema. Tables: [users, posts, ...].
+```
+
+The examples in this chapter use this schema; the plugin default column names (`deleted_at`, `tenant_id`, `created_at`, `updated_at`, `version`) are the ones it has.
+
+```ts
+import { boolean, defineSchema, integer, serial, text, timestamp } from "sumak"
+
+const schema = defineSchema({
+  tables: {
+    users: {
+      id: serial().primaryKey(),
+      name: text().notNull(),
+      email: text(),
+      tenant_id: integer().notNull(),
+      version: integer().notNull().defaultTo(1),
+      deleted_at: timestamp(),
+      created_at: timestamp(),
+      updated_at: timestamp(),
+    },
+    posts: {
+      id: serial().primaryKey(),
+      title: text().notNull(),
+      tenant_id: integer().notNull(),
+      authorId: integer().notNull(),
+      published: boolean().notNull().defaultTo(false),
+      status: text().notNull().defaultTo("draft"),
+    },
+    orders: {
+      id: serial().primaryKey(),
+      currency: text().notNull(),
+      tenant_id: integer().notNull(),
+    },
+    currency_rates: {
+      code: text().primaryKey(),
+      rate: integer().notNull(),
+    },
+  },
+})
+```
 
 ### withSchema
 
+Prefixes every table that has no schema of its own. A dotted name (`"audit.logs"`) is left alone.
+
 ```ts
-const db = sumak({
-  plugins: [withSchema("public")],
-  ...
-})
-// SELECT * FROM "public"."users"
+import { sumak, withSchema } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const db = sumak({ dialect: pgDialect(), schema, plugins: [withSchema("public")] })
+
+db.selectFrom("users").select("id").toSQL()
+// SELECT "id" FROM "public"."users"
 ```
+
+`db.withSchema("tenant_42")` returns a new instance with the same plugins plus that prefix.
 
 ### softDelete
 
-The plugin is **filter-only** — it adds `WHERE deleted_at IS NULL` to every SELECT and UPDATE on configured tables. **DELETE is left untouched**: calling `db.deleteFrom()` still performs a hard DELETE. For soft delete writes, use the explicit `db.softDelete(table)` / `db.restore(table)` builders below.
+The plugin is **filter-only** — it adds `deleted_at IS NULL` to every SELECT and UPDATE on configured tables. **DELETE is left untouched**: calling `db.deleteFrom()` still performs a hard DELETE. For soft delete writes, use the explicit `db.softDelete(table)` / `db.restore(table)` builders below.
 
 ```ts
-const db = sumak({
-  plugins: [softDelete({ tables: ["users"] })],
-  ...
-})
+import { sumak, softDelete } from "sumak"
+import { pgDialect } from "sumak/pg"
 
-db.selectFrom("users").toSQL()
-// SELECT * FROM "users" WHERE "deleted_at" IS NULL
+const db = sumak({ dialect: pgDialect(), schema, plugins: [softDelete({ tables: ["users"] })] })
 
-db.update("users").set({ name: "Bob" }).where(({ id }) => id.eq(1)).toSQL()
-// UPDATE "users" SET "name" = $1 WHERE ("id" = $2) AND "deleted_at" IS NULL
+db.selectFrom("users").select("id").toSQL()
+// SELECT "id" FROM "users" WHERE ("deleted_at" IS NULL)
+
+db.update("users")
+  .set({ name: "Bob" })
+  .where(({ users }) => users.id.eq(1))
+  .toSQL()
+// UPDATE "users" SET "name" = $1 WHERE (("id" = $2) AND ("deleted_at" IS NULL))
+// params: ["Bob",1]
 
 // Hard delete still works — no silent rewrite:
-db.deleteFrom("users").where(({ id }) => id.eq(1)).toSQL()
+db.deleteFrom("users")
+  .where(({ users }) => users.id.eq(1))
+  .toSQL()
 // DELETE FROM "users" WHERE ("id" = $1)
+// params: [1]
 ```
 
 #### Explicit soft delete / restore
 
 ```ts
+import { sumak, softDelete } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const db = sumak({ dialect: pgDialect(), schema, plugins: [softDelete({ tables: ["users"] })] })
+
 // Soft delete — race-safe (AND deleted_at IS NULL prevents double-toggle):
 db.softDelete("users")
-  .where(({ id }) => id.eq(1))
+  .where(({ users }) => users.id.eq(1))
   .toSQL()
-// UPDATE "users" SET "deleted_at" = CURRENT_TIMESTAMP
-// WHERE ("id" = $1) AND "deleted_at" IS NULL
+// UPDATE "users" SET "deleted_at" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND ("deleted_at" IS NULL))
+// params: [1]
 
 // Restore — only affects currently-deleted rows:
 db.restore("users")
-  .where(({ id }) => id.eq(1))
+  .where(({ users }) => users.id.eq(1))
   .toSQL()
-// UPDATE "users" SET "deleted_at" = NULL
-// WHERE ("id" = $1) AND "deleted_at" IS NOT NULL
+// UPDATE "users" SET "deleted_at" = NULL WHERE (("id" = $1) AND ("deleted_at" IS NOT NULL))
+// params: [1]
 ```
 
 #### Bypass with `.includeDeleted()` / `.onlyDeleted()`
 
 ```ts
-db.selectFrom("users").includeDeleted().toSQL()
-// SELECT * FROM "users"   — no filter
+import { sumak, softDelete } from "sumak"
+import { pgDialect } from "sumak/pg"
 
-db.selectFrom("users").onlyDeleted().toSQL()
-// SELECT * FROM "users" WHERE "deleted_at" IS NOT NULL
+const db = sumak({ dialect: pgDialect(), schema, plugins: [softDelete({ tables: ["users"] })] })
 
-db.update("users").set({ ... }).includeDeleted().toSQL()
-// Targets deleted rows too (admin operations).
+db.selectFrom("users").select("id").includeDeleted().toSQL()
+// SELECT "id" FROM "users"
+
+db.selectFrom("users").select("id").onlyDeleted().toSQL()
+// SELECT "id" FROM "users" WHERE ("deleted_at" IS NOT NULL)
+
+// Admin operations: target deleted rows too
+db.update("users")
+  .set({ name: "x" })
+  .where(({ users }) => users.id.eq(1))
+  .includeDeleted()
+  .toSQL()
+// UPDATE "users" SET "name" = $1 WHERE ("id" = $2)
+// params: ["x",1]
 ```
 
-#### Column name & boolean flag
+#### Column name and boolean flag
 
 ```ts
+import { softDelete } from "sumak"
+
 // Custom column:
 softDelete({ tables: ["users"], column: "removed_at" })
 
@@ -1623,44 +1874,53 @@ softDelete({ tables: ["users"], flag: "boolean", column: "deleted" })
 
 ### audit
 
+Fills `created_at` and `updated_at` (options `createdAt`, `updatedAt`, and `createdBy`, `updatedBy` with `userId`).
+
 ```ts
-// Auto-inject created_at/updated_at timestamps
-const db = sumak({
-  plugins: [audit({ tables: ["users"] })],
-  ...
-})
+import { sumak, audit } from "sumak"
+import { pgDialect } from "sumak/pg"
 
-db.insertInto("users").values({ name: "Alice" }).toSQL()
-// INSERT INTO "users" ("name", "created_at", "updated_at") VALUES ($1, NOW(), NOW())
+const db = sumak({ dialect: pgDialect(), schema, plugins: [audit({ tables: ["users"] })] })
 
-db.update("users").set({ name: "Bob" }).where(({ id }) => id.eq(1)).toSQL()
-// UPDATE "users" SET "name" = $1, "updated_at" = NOW() WHERE ...
+db.insertInto("users").values({ name: "Alice", tenant_id: 1 }).toSQL()
+// INSERT INTO "users" ("name", "tenant_id", "created_at", "updated_at") VALUES ($1, $2, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+// params: ["Alice",1]
+
+db.update("users")
+  .set({ name: "Bob" })
+  .where(({ users }) => users.id.eq(1))
+  .toSQL()
+// UPDATE "users" SET "name" = $1, "updated_at" = CURRENT_TIMESTAMP WHERE ("id" = $2)
+// params: ["Bob",1]
 ```
 
 ### multiTenant
 
-A listed table is filtered wherever it occurs in a statement, or compilation throws.
+A listed table is filtered wherever it occurs in a statement, or compilation throws. `tenantId` is a value or a function called for every query: use a function for per-request resolution.
 
 ```ts
-// Use a callback for per-request tenant resolution:
+import { sumak, multiTenant } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+let currentTenantId = 7
+
 const db = sumak({
-  plugins: [
-    multiTenant({
-      tables: ["users", "posts"],
-      tenantId: () => getCurrentTenantId(),  // called per query
-    }),
-  ],
-  ...
+  dialect: pgDialect(),
+  schema,
+  plugins: [multiTenant({ tables: ["users", "posts"], tenantId: () => currentTenantId })],
 })
 
 db.selectFrom("users").select("id").toSQL()
 // SELECT "id" FROM "users" WHERE ("tenant_id" = $1)
+// params: [7]
 
-db.insertInto("users").values({ name: "Alice" }).toSQL()
+// The type asks for tenant_id (the column is NOT NULL); it must be the current tenant.
+db.insertInto("users").values({ name: "Alice", tenant_id: 7 }).toSQL()
 // INSERT INTO "users" ("name", "tenant_id") VALUES ($1, $2)
+// params: ["Alice",7]
 ```
 
-Options: `column` (default `"tenant_id"`) and `strict` (default `false`).
+An insert that leaves the column out gets it added, which is what you want when the column has a default and so is optional in the type. Options: `column` (default `"tenant_id"`) and `strict` (default `false`).
 
 **Where the filter goes**
 
@@ -1670,144 +1930,211 @@ Options: `column` (default `"tenant_id"`) and `strict` (default `false`).
 - **Upsert.** `ON CONFLICT DO UPDATE` and `ON DUPLICATE KEY UPDATE` change only the tenant's own rows.
 - **MERGE.** A listed source is filtered before matching. A listed target gets the predicate in `ON`, and `WHEN NOT MATCHED BY SOURCE` branches carry it too.
 
+```ts
+import { sumak, multiTenant } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const db = sumak({
+  dialect: pgDialect(),
+  schema,
+  plugins: [multiTenant({ tables: ["users", "posts"], tenantId: 7 })],
+})
+
+// RIGHT JOIN: both sides become filtered derived tables
+db.selectFrom("users")
+  .rightJoin("posts", ({ users, posts }) => posts.authorId.eq(users.id))
+  .select(({ users, posts }) => ({ name: users.name, title: posts.title }))
+  .toSQL()
+// SELECT "users"."name" AS "name", "posts"."title" AS "title" FROM (SELECT * FROM "users" WHERE ("users"."tenant_id" = $1)) AS "users" RIGHT JOIN (SELECT * FROM "posts" WHERE ("posts"."tenant_id" = $2)) AS "posts" ON ("posts"."authorId" = "users"."id")
+// params: [7,7]
+```
+
 **`RowScopeError`** is thrown at compile time when:
 
 - a value written to the tenant column (INSERT, `UPDATE SET`, `DO UPDATE SET`, MERGE) is not the current tenant id;
 - the statement is `INSERT OR REPLACE` on a listed table;
 - `INSERT … SELECT *`, or a SELECT whose column count differs from the insert columns, targets a listed table;
 - an INSERT has no column list;
-- a listed `UPDATE … FROM` / `DELETE … USING` table is followed by a RIGHT or FULL join.
+- a listed `UPDATE … FROM` / `DELETE … USING` table is followed by a RIGHT or FULL join;
+- the query selects from or joins a [view](#views-and-row-scoping) that reads a listed table and is itself neither listed nor accepted.
 
 It has `plugin`, `table` and `reason` fields and extends `SecurityError`.
+
+```ts norun
+import { RowScopeError } from "sumak"
+
+try {
+  db.insertInto("users").values({ name: "Mallory", tenant_id: 8 }).toSQL() // another tenant's id
+} catch (error) {
+  if (error instanceof RowScopeError) console.error(error.plugin, error.table, error.reason)
+}
+```
 
 **Strict mode.** With `strict: true`, a SELECT that mixes a listed table and an unlisted one throws `CrossTenantJoinError`, whichever of the two is in FROM and whichever is joined. Opt out for one query with `.crossTenant({ reason })`; the listed tables stay filtered. Without `strict`, an unlisted table in the same query is not filtered, so leave it unlisted only if it holds shared data.
 
 ```ts
+import { sumak, multiTenant } from "sumak"
+import { pgDialect } from "sumak/pg"
+
 const db = sumak({
-  plugins: [multiTenant({ tables: ["orders"], tenantId: () => tid, strict: true })],
-  ...
+  dialect: pgDialect(),
+  schema,
+  plugins: [multiTenant({ tables: ["orders"], tenantId: 1, strict: true })],
 })
 
 db.selectFrom("orders")
   .leftJoin("currency_rates", ({ orders, currency_rates }) =>
     orders.currency.eq(currency_rates.code),
   )
+  .select("id")
   .crossTenant({ reason: "currency_rates is global reference data" })
   .toSQL()
+// SELECT "id" FROM "orders" LEFT JOIN "currency_rates" ON ("orders"."currency" = "currency_rates"."code") WHERE ("orders"."tenant_id" = $1)
+// params: [1]
 ```
 
-**`db.printer()`** runs the whole pipeline (plugins and hooks) when the instance has any, so `query.compile(db.printer())` is filtered like `query.toSQL()`.
+Without `.crossTenant(...)` that query throws `CrossTenantJoinError`.
 
-**Not covered:** raw SQL, and graph-table sources. A table reached through them is not filtered.
+**Not covered:** raw SQL (`db.raw`, `sql`), and graph-table sources. A table reached through them is not filtered.
+
+#### Views and row scoping
+
+A view is a stored query, and the database runs it without the plugin. When a query selects from or joins a `defineSchema` view whose query reads a scoped table (directly, or through other views), the view would return every tenant's rows, so compilation throws `RowScopeError`. Decide per view:
+
+- **List the view in `tables`.** It must have the tenant column; it is then filtered like a table.
+- **Accept it with `unscopedViews`** when it holds data that is not tenant data, or you filter it yourself.
+
+```ts unverified
+const db = sumak({
+  dialect: pgDialect(),
+  schema,
+  plugins: [
+    multiTenant({
+      tables: ["users", "activeUsers"], // the view has a tenant_id column
+      tenantId: () => currentTenantId,
+      unscopedViews: ["publicStats"], // reads users, but only aggregates
+    }),
+  ],
+})
+```
+
+The same applies to `caslAuthz`: list the view where you list its tables (`subjects`), or name it in `unscopedViews`.
 
 ### queryLimit
 
 ```ts
-// Auto-inject LIMIT on unbounded SELECTs
-const db = sumak({
-  plugins: [queryLimit({ maxRows: 1000 })],
-  ...
-})
+import { sumak, queryLimit } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const db = sumak({ dialect: pgDialect(), schema, plugins: [queryLimit({ maxRows: 1000 })] })
 
 db.selectFrom("users").select("id").toSQL()
 // SELECT "id" FROM "users" LIMIT 1000
 
+// An explicit limit is kept
 db.selectFrom("users").select("id").limit(5).toSQL()
-// SELECT "id" FROM "users" LIMIT 5  — explicit limit preserved
+// SELECT "id" FROM "users" LIMIT 5
 ```
 
 ### camelCase
 
+Transforms the snake_case columns of result rows to camelCase. It acts on results, so you see it when you execute a query.
+
 ```ts
-// Transform snake_case result columns to camelCase
-const db = sumak({
-  plugins: [camelCase()],
-  ...
-})
+import { sumak, camelCase } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const db = sumak({ dialect: pgDialect(), schema, plugins: [camelCase()] })
 ```
 
 ### optimisticLock
 
+Adds `WHERE version = N` and `SET version = version + 1` to every UPDATE on the listed tables. `currentVersion` is a value or a function called for every query.
+
 ```ts
-// Auto-inject WHERE version = N and SET version = version + 1 on UPDATE
-// Use a callback for per-row version:
+import { sumak, optimisticLock } from "sumak"
+import { pgDialect } from "sumak/pg"
+
 let rowVersion = 3
+
 const db = sumak({
-  plugins: [
-    optimisticLock({
-      tables: ["users"],
-      currentVersion: () => rowVersion,  // called per query
-    }),
-  ],
-  ...
+  dialect: pgDialect(),
+  schema,
+  plugins: [optimisticLock({ tables: ["users"], currentVersion: () => rowVersion })],
 })
 
-rowVersion = fetchedRow.version  // set before each update
-db.update("users").set({ name: "Bob" }).where(({ id }) => id.eq(1)).toSQL()
-// UPDATE "users" SET "name" = $1, "version" = ("version" + 1)
-//   WHERE ("id" = $2) AND ("version" = $3)
+// rowVersion = fetchedRow.version, before each update
+db.update("users")
+  .set({ name: "Bob" })
+  .where(({ users }) => users.id.eq(1))
+  .toSQL()
+// UPDATE "users" SET "name" = $1, "version" = ("version" + 1) WHERE (("id" = $2) AND ("version" = $3))
+// params: ["Bob",1,3]
 ```
 
 ### dataMasking
 
+Masks sensitive columns in query results.
+
 ```ts
-// Mask sensitive data in query results
+import { sumak, dataMasking } from "sumak"
+import { pgDialect } from "sumak/pg"
+
 const db = sumak({
+  dialect: pgDialect(),
+  schema,
   plugins: [
     dataMasking({
       rules: [
-        { column: "email", mask: "email" },    // "alice@example.com" → "al***@example.com"
-        { column: "phone", mask: "phone" },    // "+1234567890" → "***7890"
-        { column: "name", mask: "partial" },   // "John Doe" → "Jo***"
-        { column: "ssn", mask: (v) => `***-**-${String(v).slice(-4)}` },  // custom
+        { column: "email", mask: "email" }, // "alice@example.com" → "al***@example.com"
+        { column: "name", mask: "partial" }, // "John Doe" → "Jo***"
+        { column: "email", mask: (v) => `***-${String(v).slice(-4)}` }, // custom
       ],
     }),
   ],
-  ...
 })
 ```
 
+Built-in masks: `"email"`, `"phone"` (`"+1234567890"` → `"***7890"`), `"partial"`.
+
 ### subjectType (CASL / authorization)
 
-Stamp every row coming back from a mapped table with a stable
-subject-type string. Authorization libraries like CASL can then match
-rules against the row directly, without the caller having to wrap
-results in `as(row, "Message")`.
+Stamp every row coming back from a mapped table with a stable subject-type string. Authorization libraries like CASL can then match rules against the row directly, without the caller having to wrap results in `as(row, "Message")`.
 
-```ts
-import { sumak, pgDialect, subjectType } from "sumak"
+```ts norun
+import { sumak, subjectType } from "sumak"
+import { pgDialect } from "sumak/pg"
 
 const db = sumak({
   dialect: pgDialect(),
   driver,
-  plugins: [subjectType({ tables: { messages: "Message", users: "User" } })],
-  tables: { messages: { ... }, users: { ... } },
+  schema,
+  plugins: [subjectType({ tables: { posts: "Post", users: "User" } })],
 })
 
-const msg = await db.selectFrom("messages").where(({ id }) => id.eq(1)).one()
-// msg.__typename === "Message"
+const post = await db
+  .selectFrom("posts")
+  .select("id", "title")
+  .where(({ posts }) => posts.id.eq(1))
+  .one()
+// post.__typename === "Post"
 
-// CASL — rule referencing "Message" matches without a manual cast.
-ability.can("update", msg)
+// CASL — a rule referencing "Post" matches without a manual cast.
+ability.can("update", post)
 ```
 
-Customise the field name with `field: "_subject"`. The plugin never
-overwrites a field already present on the row. Fires on `.many()` /
-`.one()` / `.first()` — driverless `toSQL()` flows return unchanged SQL.
+Customise the field name with `field: "_subject"`. The plugin never overwrites a field already present on the row. It fires on `.many()` / `.one()` / `.first()` — driverless `toSQL()` flows return unchanged SQL.
 
 ### caslAuthz (CASL rules → AST WHERE injection)
 
-Turn a CASL `Ability` into SQL. The plugin rewrites every
-`SELECT` / `UPDATE` / `DELETE` on a mapped table to `AND` in the
-CASL-derived predicate, wherever the table occurs (FROM, joins,
-`UPDATE … FROM`, `DELETE … USING`, upserts, MERGE), the same way `@casl/prisma`'s `accessibleBy`
-rewrites Prisma queries — but we inject straight into sumak's AST,
-so EXPLAIN, `onQuery`, rewrite rules, and normalized statement
-caches all see the filtered query.
+Turn a CASL `Ability` into SQL. The plugin rewrites every `SELECT` / `UPDATE` / `DELETE` on a mapped table to `AND` in the CASL-derived predicate, wherever the table occurs (FROM, joins, `UPDATE … FROM`, `DELETE … USING`, upserts, MERGE), the same way `@casl/prisma`'s `accessibleBy` rewrites Prisma queries — but we inject straight into sumak's AST, so EXPLAIN, `onQuery`, rewrite rules, and normalized statement caches all see the filtered query.
 
 ```ts
 import { AbilityBuilder, createMongoAbility } from "@casl/ability"
-import { sumak, pgDialect, caslAuthz } from "sumak"
+import { caslAuthz, sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const currentUserId = 7
 
 const { can, cannot, build } = new AbilityBuilder(createMongoAbility)
 can("read", "Post", { authorId: currentUserId })
@@ -1818,39 +2145,34 @@ const ability = build()
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    posts: {/* ... */},
-  },
+  schema,
   plugins: [
     caslAuthz({
       ability,
-      subjects: { posts: "Post" }, // keyof DB → CASL subject string
+      subjects: { posts: "Post" }, // table → CASL subject string
     }),
   ],
 })
 
 db.selectFrom("posts").select("id", "title").toSQL()
-// SELECT "id", "title" FROM "posts"
-// WHERE (("authorId" = $1 OR "published" = $2) AND NOT ("status" = $3))
+// SELECT "id", "title" FROM "posts" WHERE ((("published" = $1) OR ("authorId" = $2)) AND (NOT ("status" = $3)))
+// params: [true,7,"archived"]
 
 db.update("posts")
   .set({ title: "x" })
-  .where(({ id }) => id.eq(7))
+  .where(({ posts }) => posts.id.eq(7))
   .toSQL()
-// UPDATE "posts" SET "title" = $1
-// WHERE ("id" = $2) AND ("authorId" = $3)
+// UPDATE "posts" SET "title" = $1 WHERE (("id" = $2) AND ("authorId" = $3))
+// params: ["x",7,7]
 ```
 
-No CASL import is needed on the sumak side — the plugin depends on the
-structural `ability.rulesFor(...)` contract (stable across `@casl/ability`
-5.x and 6.x), so sumak stays CASL-peer-dep-free.
+No CASL import is needed on the sumak side — the plugin depends on the structural `ability.rulesFor(...)` contract (stable across `@casl/ability` 5.x and 6.x), so sumak stays CASL-peer-dep-free.
 
-**Forbidden (no matching rule).** By default the plugin throws
-`ForbiddenByCaslError` at compile time — fail-loud matches the
-`@casl/prisma` default. For Postgres-RLS-style silent zero rows use
-`onForbidden: "empty"`, which injects `WHERE FALSE` instead:
+**Forbidden (no matching rule).** By default the plugin throws `ForbiddenByCaslError` at compile time — fail-loud matches the `@casl/prisma` default. For Postgres-RLS-style silent zero rows use `onForbidden: "empty"`, which injects `WHERE FALSE` instead:
 
 ```ts
+import { caslAuthz } from "sumak"
+
 caslAuthz({
   ability,
   subjects: { posts: "Post" },
@@ -1861,6 +2183,8 @@ caslAuthz({
 **Custom action names.** Remap sumak verbs to your ability actions:
 
 ```ts
+import { caslAuthz } from "sumak"
+
 caslAuthz({
   ability,
   subjects: { posts: "Post" },
@@ -1868,178 +2192,124 @@ caslAuthz({
 })
 ```
 
-**Scope (v1).**
+**Scope.**
 
 - Fires on `SELECT`, `UPDATE`, `DELETE` (plus `RETURNING` rows), upserts and MERGE.
 - A table that is only read (a join, `FROM` / `USING`, a MERGE source) uses the read action. `DO UPDATE` and MERGE branches use the update or delete action. RIGHT, FULL and CROSS joins use a derived table, as in `multiTenant`.
 - Raw SQL and graph-table sources are not covered.
-- **INSERT is not touched**: CASL conditions can reference columns the
-  caller didn't set (server defaults, triggers), producing false
-  positives and false negatives. Check inserts application-side with
-  `ability.can("create", subject(...))` or use `multiTenant` for
-  tenant-column injection.
-- **Field-level permit/forbid** (`permittedFieldsOf` → prune SELECT
-  columns / UPDATE SET keys) is not in v1 — it needs schema awareness
-  the plugin layer doesn't carry today. On the roadmap.
-- **Supported ucast operators:** `eq`, `ne`, `in`, `nin`, `gt`, `gte`,
-  `lt`, `lte`, `and`, `or`, `not`. Rules using `regex`, `exists`,
-  `elemMatch`, `all`, or `size` throw `UnsupportedCaslOperatorError`
-  at compile time rather than silently skipping.
+- **INSERT is not touched**: CASL conditions can reference columns the caller didn't set (server defaults, triggers), producing false positives and false negatives. Check inserts application-side with `ability.can("create", subject(...))` or use `multiTenant` for tenant-column injection.
+- **Field-level permit/forbid** (`permittedFieldsOf` → prune SELECT columns / UPDATE SET keys) is not supported: it needs schema awareness the plugin layer doesn't carry.
+- **Supported ucast operators:** `eq`, `ne`, `in`, `nin`, `gt`, `gte`, `lt`, `lte`, `and`, `or`, `not`. Rules using `regex`, `exists`, `elemMatch`, `all`, or `size` throw `UnsupportedCaslOperatorError` at compile time rather than silently skipping.
+- A view that reads a table in `subjects` is handled as for `multiTenant` (see [Views and row scoping](#views-and-row-scoping)).
 
 #### Without the plugin — utility path
 
-If you'd rather opt in per-query, `caslToSumakWhere` converts the
-current `Ability` into an `Expression<boolean>` you can drop straight
-into `.where(...)`:
+If you'd rather opt in per query, `caslToSumakWhere` converts the current `Ability` into an `Expression<boolean>` you can drop straight into `.where(...)`:
 
 ```ts
 import { caslToSumakWhere } from "sumak"
 
-const where = caslToSumakWhere({ ability, action: "read", subject: "Post" })
-const rows = await db
-  .selectFrom("posts")
-  .where(() => where)
-  .many()
+const readable = caslToSumakWhere({ ability, action: "read", subject: "Post" })
+
+db.selectFrom("posts")
+  .select("id")
+  .where(() => readable)
+  .toSQL()
+// SELECT "id" FROM "posts" WHERE ("published" = $1)
+// params: [true]
 ```
 
-Same converter under the hood, no plugin state, nothing to register —
-useful for ad-hoc admin queries or when you want an explicit
-authz-on/authz-off split.
+Same converter under the hood, no plugin state, nothing to register — useful for ad-hoc admin queries or when you want an explicit authz-on/authz-off split.
 
 #### Ordering with `multiTenant`
 
-Register `caslAuthz` **before** `multiTenant`. The resulting SQL is
-`WHERE casl_where AND tenant_id = ?` — authz filters rows first,
-tenancy narrows further. Reversing the order still produces
-semantically equivalent SQL (AND commutes), but the intuitive
-layering is lost. The two plugins use independent idempotency flags
-so neither blocks the other on the recursive subquery pass.
+Register `caslAuthz` **before** `multiTenant`. The resulting SQL is `WHERE casl_where AND tenant_id = ?` — authz filters rows first, tenancy narrows further. Reversing the order still produces semantically equivalent SQL (AND commutes), but the intuitive layering is lost. The two plugins use independent idempotency flags so neither blocks the other on the recursive subquery pass.
 
-### Combining plugins
+### Other plugins
+
+`defaults({ table: { column: () => value } })` fills a column a `values()` call left out; `validators({ table: { column: (value) => true | "message" } })` throws `ValidationError` for a bad value; `normalizeStrings({ table: { column: ["trim", "lower"] } })` rewrites string values (`lower`, `upper`, `trim`, `trimStart`, `trimEnd`, `emptyToNull`, `collapseWhitespace`, or a function); `debugLogger({ sink, filter, slowQueryMs })` logs compiled and executed queries.
 
 ```ts
-import {
-  sumak, pgDialect,
-  withSchema, softDelete, audit, multiTenant, queryLimit, subjectType, caslAuthz,
-} from "sumak"
+import { defaults, normalizeStrings, sumak, validators } from "sumak"
+import { pgDialect } from "sumak/pg"
 
 const db = sumak({
   dialect: pgDialect(),
+  schema,
+  plugins: [
+    defaults({ users: { tenant_id: () => 5 } }),
+    normalizeStrings({ users: { email: ["trim", "lower"] } }),
+    validators({
+      users: { name: (v) => (typeof v === "string" && v.length > 0) || "name is required" },
+    }),
+  ],
+})
+
+db.insertInto("users")
+  .values({ name: "Alice", tenant_id: 5, email: "  ALICE@Example.com " })
+  .toSQL()
+// INSERT INTO "users" ("name", "tenant_id", "email") VALUES ($1, $2, $3)
+// params: ["Alice",5,"alice@example.com"]
+```
+
+### Combining plugins
+
+```ts norun
+import {
+  audit,
+  caslAuthz,
+  multiTenant,
+  queryLimit,
+  softDelete,
+  subjectType,
+  sumak,
+  withSchema,
+} from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const db = sumak({
+  dialect: pgDialect(),
+  schema,
   plugins: [
     withSchema("public"),
     softDelete({ tables: ["users"] }),
-    audit({ tables: ["users", "posts"] }),
+    audit({ tables: ["users"] }),
     caslAuthz({ ability, subjects: { users: "User", posts: "Post" } }),
     multiTenant({ tables: ["users", "posts"], tenantId: () => currentTenantId }),
     subjectType({ tables: { users: "User", posts: "Post" } }),
     queryLimit({ maxRows: 5000 }),
   ],
-  tables: { ... },
 })
 ```
 
-> Plugins are plain factory functions (`softDelete(...)`, `audit(...)`, …) — no `new` keyword, no class imports. The previous `SoftDeletePlugin`, `AuditTimestampPlugin`, etc. classes are now internal.
-
----
+> Plugins are plain factory functions (`softDelete(...)`, `audit(...)`, …) — no `new` keyword, no class imports. The plugin classes are internal. `db.use(...plugins)` returns a new instance with more plugins and leaves the original untouched.
 
 ## Hooks
 
-```ts
+```ts norun
 // Query logging
 db.hook("query:after", (ctx) => {
   console.log(`[SQL] ${ctx.query.sql}`)
 })
 
-// Modify AST before compilation
+// Modify the AST before compilation
 db.hook("select:before", (ctx) => {
   // Inspect or adjust the root query: tags, logging, tracing.
 })
 
 // Transform results
 db.hook("result:transform", (rows) => {
-  return rows.map(toCamelCase)
+  return rows.map((row) => ({ ...row, seenAt: Date.now() }))
 })
 
 // Unregister
-const off = db.hook("query:before", handler)
+const off = db.hook("query:before", (ctx) => undefined)
 off()
 ```
 
-Hooks fire once, for the root statement. Subqueries, CTEs and the embedded SELECT of a
-`CREATE VIEW` are not passed to them, so do not use a hook for tenant isolation: use
-[`multiTenant`](#multitenant), a plugin, which rewrites every level.
+Hooks can also be given at construction: `sumak({ hooks: { "query:after": handler } })`.
 
----
-
-## Dialects
-
-4 dialects supported. Same query, different SQL:
-
-```ts
-// PostgreSQL  → SELECT "id" FROM "users" WHERE ("id" = $1)
-// MySQL       → SELECT `id` FROM `users` WHERE (`id` = ?)
-// SQLite      → SELECT "id" FROM "users" WHERE ("id" = ?)
-// MSSQL       → SELECT [id] FROM [users] WHERE ([id] = @p0)
-```
-
-```ts
-import { mssqlDialect } from "sumak/mssql"
-import { mysqlDialect } from "sumak/mysql"
-import { pgDialect } from "sumak/pg"
-import { sqliteDialect } from "sumak/sqlite"
-```
-
-### Tree Shaking
-
-Import only the dialect you need — unused dialects are eliminated:
-
-```ts
-import { sumak } from "sumak"
-import { pgDialect } from "sumak/pg"
-import { serial, text } from "sumak/schema"
-```
-
----
-
-## Namespaces
-
-Grouped helpers live under short namespaces instead of polluting the top-level import. Everything in a namespace tree-shakes identically to a flat export.
-
-```ts
-import { win, str, num, arr, ast, tx, over, val } from "sumak"
-
-// Window functions
-over(win.rowNumber(), (w) => w.partitionBy("dept").orderBy("salary", "DESC"))
-over(win.rank(), (w) => w.orderBy("score", "DESC"))
-over(win.lag(col.price, 1), (w) => w.orderBy("date"))
-
-// String functions
-str.upper(col.name)
-str.concat(col.first, val(" "), col.last)
-str.length(col.email)
-
-// Math
-num.abs(col.balance)
-num.round(col.price, 2)
-num.greatest(col.a, col.b)
-
-// PostgreSQL array operators
-arr.contains(col.tags, unsafeRawExpr("ARRAY['sql']")) // @>
-arr.overlaps(col.tags, unsafeRawExpr("ARRAY['sql','ts']")) // &&
-
-// Low-level AST (plugin authors, advanced use)
-ast.binOp("=", ast.col("id"), ast.lit(1))
-ast.visit(node, visitor)
-```
-
-| Namespace | What it covers                                                                                   |
-| --------- | ------------------------------------------------------------------------------------------------ |
-| `win`     | Window fns: `rowNumber`, `rank`, `denseRank`, `lag`, `lead`, `ntile`, `over`, `filter`           |
-| `str`     | String fns: `upper`, `lower`, `concat`, `substring`, `trim`, `length`                            |
-| `num`     | Math fns: `abs`, `round`, `ceil`, `floor`, `greatest`, `least`                                   |
-| `arr`     | Array ops (PG): `contains`, `containedBy`, `overlaps`                                            |
-| `tx`      | Transactions: `begin`, `commit`, `rollback`, `savepoint`, …                                      |
-| `ast`     | Node factories & traversal: `col`, `lit`, `binOp`, `visit`, `Transformer`, `select`, `insert`, … |
+Hooks fire once, for the root statement. Subqueries, CTEs and the embedded SELECT of a `CREATE VIEW` are not passed to them, so do not use a hook for tenant isolation: use [`multiTenant`](#multitenant), a plugin, which rewrites every level.
 
 ---
 
@@ -2047,43 +2317,39 @@ ast.visit(node, visitor)
 
 ### `db.transaction()` — scoped execution (needs a driver)
 
-When a `Driver` is configured (see [Executing Queries](#executing-queries-driver)),
-wrap a block of work in a real transaction. Commits on resolve, rolls back on throw:
+When a `Driver` is configured (see [Executing Queries](#executing-queries-driver)), wrap a block of work in a real transaction. It commits when the callback resolves and rolls back when it throws. The callback gets the same typed object, bound to the transaction's connection:
 
-```ts
-const user = await db.transaction(async (tx) => {
-  const u = await tx.insertInto("users").values({ name: "Alice" }).returningAll().one()
-  await tx.insertInto("audit_log").values({ userId: u.id, action: "signup" }).exec()
-  return u
+```ts norun
+const user = await db.transaction(async (trx) => {
+  const created = await trx
+    .insertInto("users")
+    .values({ name: "Alice", email: "alice@example.com" })
+    .returning("id")
+    .one()
+  await trx.insertInto("posts").values({ userId: created.id, title: "Hello" }).exec()
+  return created
 })
 ```
 
-Pass isolation / read-only / dialect-specific options as the second argument:
+Pass isolation, read-only and dialect-specific options as the second argument:
 
-```ts
+```ts norun
 await db.transaction(
-  async (tx) => {
-    /* ... */
+  async (trx) => {
+    await trx.selectFrom("users").select("id").many()
   },
-  {
-    isolation: "SERIALIZABLE",
-    readOnly: true,
-  },
+  { isolation: "SERIALIZABLE", readOnly: true },
 )
 ```
 
-If your `Driver` implements `transaction(fn)`, sumak delegates to it — the driver
-owns connection pinning. Otherwise sumak emits `BEGIN` / `COMMIT` / `ROLLBACK`
-via `driver.execute`, which is safe for drivers with sticky connections.
+If your `Driver` implements `transaction(fn)`, sumak delegates to it, and the driver owns connection pinning. Otherwise sumak emits `BEGIN` / `COMMIT` / `ROLLBACK` through `driver.execute`, which is safe only for drivers with a sticky connection. The four drivers that ship in `sumak/drivers/*` implement `transaction`. A compiled query built outside the block must go through `trx.prepared(query)` (see [Compiled Queries](#compiled-queries)).
 
 ### Lower-level TCL builders
 
-Generate dialect-aware TCL SQL — `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, and isolation levels. Same philosophy as DDL: sumak builds the SQL, your driver executes it.
+The `tx` builders create transaction-control statements for the dialect. Same idea as DDL: sumak builds the SQL and your driver runs it. `db.compile(node)` takes these nodes and query nodes.
 
 ```ts
-import { sumak, pgDialect, tx } from "sumak"
-
-const db = sumak({ dialect: pgDialect(), tables: { ... } })
+import { tx } from "sumak"
 
 db.compile(tx.begin())
 // { sql: "BEGIN", params: [] }
@@ -2094,15 +2360,15 @@ db.compile(tx.begin({ isolation: "SERIALIZABLE", readOnly: true }))
 db.compile(tx.begin({ isolation: "SERIALIZABLE", readOnly: true, deferrable: true }))
 // { sql: "BEGIN ISOLATION LEVEL SERIALIZABLE READ ONLY DEFERRABLE", params: [] }
 
-db.compile(tx.commit())                    // COMMIT
-db.compile(tx.rollback())                  // ROLLBACK
-db.compile(tx.commit({ chain: true }))     // COMMIT AND CHAIN
+db.compile(tx.commit()) // COMMIT
+db.compile(tx.rollback()) // ROLLBACK
+db.compile(tx.commit({ chain: true })) // COMMIT AND CHAIN
 
-db.compile(tx.savepoint("sp1"))            // SAVEPOINT "sp1"
-db.compile(tx.releaseSavepoint("sp1"))     // RELEASE SAVEPOINT "sp1"
-db.compile(tx.rollbackTo("sp1"))           // ROLLBACK TO SAVEPOINT "sp1"
+db.compile(tx.savepoint("sp1")) // SAVEPOINT "sp1"
+db.compile(tx.releaseSavepoint("sp1")) // RELEASE SAVEPOINT "sp1"
+db.compile(tx.rollbackTo("sp1")) // ROLLBACK TO SAVEPOINT "sp1"
 
-// MySQL/MSSQL-style explicit SET TRANSACTION
+// MySQL and SQL Server style explicit SET TRANSACTION
 db.compile(tx.setTransaction({ isolation: "READ COMMITTED" }))
 // SET TRANSACTION ISOLATION LEVEL READ COMMITTED
 ```
@@ -2110,22 +2376,21 @@ db.compile(tx.setTransaction({ isolation: "READ COMMITTED" }))
 ### Dialect-specific options
 
 ```ts
-// MySQL: START TRANSACTION WITH CONSISTENT SNAPSHOT
-tx.begin({ consistentSnapshot: true, readOnly: true })
-// START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY
+import { tx } from "sumak"
 
-// SQLite: BEGIN DEFERRED / IMMEDIATE / EXCLUSIVE
-tx.begin({ locking: "IMMEDIATE" })
-// BEGIN IMMEDIATE
+// MySQL: START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY
+mysqlDb.compile(tx.begin({ consistentSnapshot: true, readOnly: true }))
 
-// MSSQL: SNAPSHOT isolation
-tx.setTransaction({ isolation: "SNAPSHOT" })
-// SET TRANSACTION ISOLATION LEVEL SNAPSHOT
+// SQLite: BEGIN IMMEDIATE (or DEFERRED / EXCLUSIVE)
+sqliteDb.compile(tx.begin({ locking: "IMMEDIATE" }))
+
+// SQL Server: SNAPSHOT isolation
+mssqlDb.compile(tx.setTransaction({ isolation: "SNAPSHOT" }))
 ```
 
 ### Dialect differences
 
-|                   | PostgreSQL            | MySQL                       | SQLite                                   | MSSQL                |
+|                   | PostgreSQL            | MySQL                       | SQLite                                   | SQL Server           |
 | ----------------- | --------------------- | --------------------------- | ---------------------------------------- | -------------------- |
 | Begin             | `BEGIN`               | `START TRANSACTION`         | `BEGIN`                                  | `BEGIN TRANSACTION`  |
 | Isolation level   | Inline in BEGIN       | `SET TRANSACTION`           | Not supported                            | `SET TRANSACTION`    |
@@ -2139,377 +2404,352 @@ tx.setTransaction({ isolation: "SNAPSHOT" })
 
 ## Executing Queries (Driver)
 
-By default, sumak just builds SQL — you execute it. Pass a `Driver` to
-`sumak({ …, driver })` and every builder gets async execute methods:
+By default, sumak just builds SQL and you execute it. Pass a `Driver` to `sumak({ …, driver })` and every builder gets async execute methods. The `sumak/drivers/*` entries adapt the common clients (`pgDriver`, `mysql2Driver`, `betterSqlite3Driver`, `mssqlDriver`):
 
 ```ts
-import { sumak, pgDialect, type Driver } from "sumak"
 import { Pool } from "pg"
+import { sumak } from "sumak"
+import { pgDriver } from "sumak/drivers/pg"
+import { pgDialect } from "sumak/pg"
 
-// 10-line adapter — user-provided so sumak has zero runtime deps.
 const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const live = sumak({ dialect: pgDialect(), schema, driver: pgDriver(pool) })
+```
+
+Any object with `query(sql, params)` and `execute(sql, params)` is a driver, so a ten-line adapter works as well:
+
+```ts
+import { Pool } from "pg"
+import type { Driver } from "sumak"
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+
 const driver: Driver = {
   async query(sql, params) {
-    const r = await pool.query(sql, [...params])
-    return r.rows
+    const result = await pool.query(sql, [...params])
+    return result.rows
   },
   async execute(sql, params) {
-    const r = await pool.query(sql, [...params])
-    return { affected: r.rowCount ?? 0 }
+    const result = await pool.query(sql, [...params])
+    return { affected: result.rowCount ?? 0 }
   },
 }
-
-const db = sumak({ dialect: pgDialect(), driver, tables: { ... } })
 ```
 
 ### Execute methods
 
-```ts
+```ts norun
 // SELECT
-const users = await db.selectFrom("users").many() // Row[]
+const users = await db.selectFrom("users").select("id", "name").many() // Row[]
 const user = await db
   .selectFrom("users")
-  .where(({ id }) => id.eq(1))
-  .one() // Row (throws on ≠1)
+  .select("id", "name")
+  .where(({ users }) => users.id.eq(1))
+  .one() // Row; throws unless exactly one row came back
 const found = await db
   .selectFrom("users")
-  .where(({ id }) => id.eq(1))
+  .select("id", "name")
+  .where(({ users }) => users.id.eq(1))
   .first() // Row | null
 
 // INSERT / UPDATE / DELETE without RETURNING
-const r = await db.insertInto("users").values({ name: "Alice" }).exec() // { affected }
+const result = await db
+  .insertInto("users")
+  .values({ name: "Alice", email: "alice@example.com" })
+  .exec() // { affected }
 
-// INSERT / UPDATE / DELETE with RETURNING
-const rows = await db.insertInto("users").values({ name: "Alice" }).returningAll().many()
-const row = await db
-  .update("users")
-  .set({ active: false })
-  .where(({ id }) => id.eq(1))
+// With RETURNING (PostgreSQL, SQLite; SQL Server prints OUTPUT)
+const rows = await db
+  .insertInto("users")
+  .values({ name: "Alice", email: "alice@example.com" })
   .returningAll()
-  .one()
+  .many()
+
+// Stream rows without holding them all in memory
+for await (const row of db.selectFrom("users").select("id").stream()) {
+  console.log(row.id)
+}
 ```
 
-Without a driver, `.many()` / `.one()` / `.first()` / `.exec()` throw
-`MissingDriverError`; `.toSQL()` still works.
+Every execute method takes `{ signal }` to cancel the query with an `AbortSignal` (`AbortError` is thrown, and `withSignal` is exported for drivers). Without a driver, `.many()` / `.one()` / `.first()` / `.exec()` throw `MissingDriverError`; `.toSQL()` still works.
+
+`onQuery` is called around every driver call with `{ phase: "start" | "end" | "error", sql, params, durationMs?, rowCount?, error? }`. The `sumak/otel` entry has `createOtelListener` to turn these events into spans.
 
 ### Error model
 
 - `MissingDriverError` — a builder was asked to execute but no driver is configured.
-- `UnexpectedRowCountError` — `.one()` saw 0 or >1 rows.
+- `UnexpectedRowCountError` — `.one()` saw 0 or more than 1 rows.
+- `UnsupportedDialectFeatureError` — the query uses something the dialect lacks.
 - `SecurityError` — base class of the errors below.
 - `RowScopeError` — `multiTenant` or `caslAuthz` could not scope a listed table, or a statement writes another tenant's id. Fields: `plugin`, `table`, `reason`. See [`multiTenant`](#multitenant).
 - `CrossTenantJoinError` — `multiTenant({ strict: true })` saw a listed and an unlisted table in one SELECT.
 - `ForbiddenByCaslError` — no CASL rule allows the action. See [`caslAuthz`](#caslauthz-casl-rules--ast-where-injection).
 
-Driver errors (connection loss, constraint violations, etc.) surface unchanged
-so retry/observability wrappers keep working.
+Driver errors (connection loss, constraint violations, etc.) surface unchanged so retry and observability wrappers keep working.
 
 ---
 
 ## Migrations
 
-Sumak ships a structural schema-diff engine: feed it two `tables` shapes, get
-back the DDL steps to go from one to the other.
+sumak ships a structural schema-diff engine: give it two schemas and it returns the DDL steps to go from one to the other. The migration functions are in `sumak/migrate`.
 
 ```ts
-import { sumak, pgDialect, serial, text, diffSchemas, applyMigration } from "sumak"
+import { integer, defineSchema, serial, text } from "sumak"
+import { diffSchemas } from "sumak/migrate"
 
-const before = {
-  users: { id: serial().primaryKey(), name: text().notNull() },
-}
-const after = {
-  users: { id: serial().primaryKey(), name: text().notNull(), email: text() },
-  posts: { id: serial().primaryKey(), title: text().notNull() },
-}
+const before = defineSchema({
+  tables: { accounts: { id: serial().primaryKey(), name: text().notNull() } },
+})
+const after = defineSchema({
+  tables: {
+    accounts: { id: serial().primaryKey(), name: text().notNull(), email: text() },
+    notes: { id: serial().primaryKey(), accountId: integer().notNull(), body: text() },
+  },
+})
 
-// Pure — no driver needed. Returns DDLNode[].
+// Pure, no driver needed. Returns DDLNode[].
 const nodes = diffSchemas(before, after)
 ```
 
-### Plan + apply
+### Plan and apply
 
 ```ts
-// Returns the plan (compiled SQL per step) without touching the database.
-const plan = planMigration(db, before, after)
-console.log(plan.steps.map((s) => s.sql))
-console.log("destructive:", plan.hasDestructiveSteps)
+import { applyMigration, planMigration } from "sumak/migrate"
 
-// Plan + execute in a single transaction (rolls back on any failure).
-const { applied, statements } = await applyMigration(db, before, after)
+// The plan: compiled SQL per step, nothing touches the database.
+const plan = planMigration(db, before, after)
+console.log(plan.steps.map((step) => step.sql))
+console.log("destructive:", plan.hasDestructiveSteps)
 ```
+
+`applyMigration(db, before, after)` plans and runs the steps in one transaction (it rolls back on any failure) and returns `{ applied, statements }`. It needs a driver, takes the advisory lock so two deploys cannot interleave (`lock: false` skips it), and throws `MigrationRequiresDriverError` without one.
+
+```ts norun
+import { applyMigration } from "sumak/migrate"
+
+const { applied, statements } = await applyMigration(live, before, after)
+```
+
+`diffSchemas`, `planMigration` and `applyMigration` take a `defineSchema()` value or a plain tables record on either side. `runPlan(db, plan)` runs a plan you made earlier.
 
 ### Column defaults
 
-A default that is added or changed on an existing column becomes a
-`SET DEFAULT` step. A removed default becomes `DROP DEFAULT`. Literal defaults
-and ``defaultTo(sql`…`)`` expressions are compared by value, so an unchanged
-default emits nothing.
+A default that is added or changed on an existing column becomes a `SET DEFAULT` step. A removed default becomes `DROP DEFAULT`. Literal defaults and `defaultTo(sql`…`)` expressions are compared by value, so an unchanged default emits nothing.
 
 ### Destructive-change guard
 
-Drops are opt-in — the diff throws `DestructiveMigrationError` unless you ask for them:
+Drops are opt-in: the diff throws `DestructiveMigrationError` unless you ask for them.
 
 ```ts
-diffSchemas(before, after, { allowDestructive: true }) // OK, emits DROPs
-diffSchemas(before, after, { allowDestructive: "ignore" }) // skip DROPs, keep adds
+import { diffSchemas } from "sumak/migrate"
+
+diffSchemas(after, before, { allowDestructive: true }) // OK, emits the DROPs
+diffSchemas(after, before, { allowDestructive: "ignore" }) // skips DROPs, keeps adds
 ```
 
-Dropping a constraint that has no `name` in the "before" schema throws, because
-`DROP CONSTRAINT` needs a name. Give the constraint a `name`, or pass
-`allowDestructive: "ignore"` to skip that drop.
+Dropping a constraint that has no `name` in the "before" schema throws, because `DROP CONSTRAINT` needs a name. Give the constraint a `name`, or pass `allowDestructive: "ignore"` to skip that drop.
 
 ### Ordering
 
-The diff output is safe to run as a single transaction on PG: drops →
-new-table creates (topologically sorted by FK dependencies) → ADD COLUMN
-/ ALTER COLUMN on survivors.
+The diff is safe to run as one transaction on PostgreSQL: drops, then new tables (sorted by foreign-key dependency), then `ADD COLUMN` / `ALTER COLUMN` on the tables that stay.
+
+### Foreign keys, MySQL types and existing databases
+
+A column-level `.references()` creates a real, named foreign key on every dialect, MySQL included (<table>_<column>_fkey). A `serial()` column on MySQL is `int AUTO_INCREMENT` (`bigserial()`: `bigint AUTO_INCREMENT`), so the referencing column is a plain `integer()` / `bigint()`. When the diff meets a database built with the old types or without the keys, it plans a column type change and an `ADD CONSTRAINT`; a type change that a foreign key blocks throws and names the key. [MIGRATION.md](./MIGRATION.md#ddl-and-migrations) lists the steps.
 
 ---
 
 ## Schema as code
 
-`defineSchema` holds everything the database has, not only tables, so one value
-describes it and the migration diff compares two of them
-([#91](https://github.com/productdevbook/sumak/issues/91)).
+`defineSchema` holds everything the database has, not only tables, so one value describes it and the migration diff compares two of them ([#91](https://github.com/productdevbook/sumak/issues/91)). The objects are typed calls chained on the schema, so a view's rows and a function's arguments are known to `sumak`:
 
 ```ts
-import {
-  ast,
-  applyMigration,
-  createFunction,
-  createPolicy,
-  createTrigger,
-  defineSchema,
-  integer,
-  namedEnum,
-  pgDialect,
-  serial,
-  sumak,
-  text,
-  triggerScope,
-} from "sumak"
+import { expr, defineSchema, integer, namedEnum, serial, sql, text } from "sumak"
+import { arg, createFunction } from "sumak/ddl"
 
 const role = namedEnum("user_role", ["admin", "member"])
 
-const tables = {
-  users: { id: serial().primaryKey(), name: text().notNull(), role: role.column().notNull() },
-  orders: { id: serial().primaryKey(), owner: text().notNull(), price: integer().notNull() },
-}
-const probe = sumak({ dialect: pgDialect(), tables })
-
-const row = triggerScope<{ price: number }>(["price"])
-const guardPrice = createFunction("guard_price")
-  .returns("trigger")
-  .plpgsql((b) => {
-    b.if(ast.lte(row.new.price.node, ast.lit(0)), (t) =>
-      t.raise("exception", "price must be positive"),
-    )
-    b.return(ast.col("new"))
-  })
-  .buildNode()
-
-const schema = defineSchema({
-  tables,
+const catalog = defineSchema({
   enums: [role],
-  views: {
-    member_names: probe.schema
-      .createView("member_names")
-      .asSelect(probe.selectFrom("users").select("id", "name").build())
-      .build(),
+  tables: {
+    members: { id: serial().primaryKey(), name: text().notNull(), role: role.column().notNull() },
+    orders: {
+      id: serial().primaryKey(),
+      owner: text().notNull(),
+      price: integer().notNull(),
+    },
   },
-  functions: [guardPrice],
-  triggers: [
+})
+  .functions(() => ({
+    withTax: createFunction("with_tax")
+      .args({ net: arg("integer") })
+      .returns("integer")
+      .languageSql()
+      .body(({ net }) => expr(net).mul(sql<number>`2`))
+      .build(),
+    guard: createFunction("guard_price")
+      .returns("trigger")
+      .languagePlpgsql()
+      .rawBody(
+        "BEGIN IF NEW.price <= 0 THEN RAISE EXCEPTION 'price must be positive'; END IF; RETURN NEW; END",
+      )
+      .build(),
+  }))
+  .views(({ db }) => ({
+    admins: db
+      .selectFrom("members")
+      .where(({ members }) => members.role.eq("admin"))
+      .select("id", "name"),
+  }))
+  .rls({ orders: "enable" })
+  .triggers(({ createTrigger }) => [
     createTrigger("orders_guard")
       .on("orders")
       .before("INSERT")
       .forEachRow()
-      .executeFunction("guard_price")
+      .executeFunction("guard")
       .build(),
-  ],
-  rls: { orders: "enable" },
-  policies: [
+  ])
+  .policies(({ createPolicy }) => [
     createPolicy("orders_owner")
       .on("orders")
       .for("SELECT")
-      .using(ast.eq(ast.col("owner"), ast.fn("current_setting", [ast.lit("app.user")])))
+      .using(sql`owner = current_setting('app.user')`)
       .build(),
-  ],
-})
-
-const db = sumak({ dialect: pgDialect(), driver, schema }) // typed like `tables`
-await applyMigration(db, {}, schema) // from nothing to `schema`
+  ])
 ```
 
-`diffSchemas`, `planMigration` and `applyMigration` take a `Schema` or a plain
-`tables` record on either side. Later changes are the same call with the old
-and the new schema.
+Build the instance from it. Views are read like tables and functions are `db.fn.<key>(args)`, typed by their arguments and return type:
+
+```ts
+import { sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const shop = sumak({ dialect: pgDialect(), schema: catalog })
+
+shop.selectFrom("admins").select("id", "name").toSQL()
+// SELECT "id", "name" FROM "admins"
+
+shop
+  .selectFrom("orders")
+  .select(({ orders }) => ({ gross: shop.fn.withTax({ net: orders.price }) }))
+  .toSQL()
+// SELECT with_tax("price") AS "gross" FROM "orders"
+```
+
+From nothing to the schema, and later changes, are the same call:
+
+```ts norun
+import { applyMigration } from "sumak/migrate"
+
+await applyMigration(shopLive, {}, catalog) // create everything
+```
 
 ### Keys
 
-| Key         | Value                                                            |
-| ----------- | ---------------------------------------------------------------- |
-| `tables`    | Same as `sumak({ tables })`. Required.                           |
-| `enums`     | `namedEnum(...)[]`, or `{ name: ["a", "b"] }`.                   |
-| `views`     | `{ name: db.schema.createView(name).asSelect(select).build() }`. |
-| `functions` | `createFunction(...).build()` or `.buildNode()` results.         |
-| `triggers`  | `createTrigger(...).on(table).executeFunction(name).build()`.    |
-| `rls`       | `{ table: "enable" \| "force" }`.                                |
-| `policies`  | `createPolicy(name).on(table)...build()` results.                |
+| Call or key                                              | Value                                                       |
+| -------------------------------------------------------- | ----------------------------------------------------------- |
+| `tables`                                                 | Required. The columns of every table.                       |
+| `enums`                                                  | `namedEnum(...)[]`, or `{ name: ["a", "b"] }`.              |
+| `.views(({ db, materialized, fromSql }) => ({ … }))`     | Each view is a query on the tables and the views before it. |
+| `.functions(() => ({ key: createFunction(…).build() }))` | Called as `db.fn.key(args)`.                                |
+| `.triggers(({ createTrigger }) => [ … ])`                | `.executeFunction(key)` takes a function key defined above. |
+| `.rls({ table: "enable" \| "force" })`                   | Row-level security mode per table.                          |
+| `.policies(({ createPolicy }) => [ … ])`                 | `createPolicy(name).on(table)…build()`.                     |
 
-`namedEnum(name, values).column()` is typed as the union of its values on select
-and insert. The name is an identifier or `schema.identifier`. A column from an
-enum that `enums` does not list throws.
+`namedEnum(name, values).column()` is typed as the union of its values on select and insert. The name is an identifier or `schema.identifier`. A column from an enum that `enums` does not list throws.
 
-`defineSchema` throws for: an enum listed twice or with duplicate values; a view
-key that differs from its node name, or a view without a SELECT; a duplicate
-function (same schema, name and input argument types — overloads differ), trigger
-(table and name) or policy (table and name); an `rls` table not in `tables`; a
-policy on a table without an `rls` entry (it would have no effect).
+`defineSchema` throws for: an enum listed twice or with duplicate values; a view with the name of a table; a duplicate function (same schema, name and input argument types; overloads differ), trigger (table and name) or policy (table and name); an `rls` table not in `tables`; a policy on a table without an `rls` entry (it would have no effect). A view's query cannot hold a bound value: use literals through `sql`.
 
 ### What a diff does
 
-- **Enums.** New values become `ALTER TYPE … ADD VALUE`, in position. Removing or
-  reordering a value throws `EnumMigrationError`: PostgreSQL cannot do it without
-  rebuilding the type. A removed enum is dropped, and refused while a column of the
-  target schema still uses it.
-- **Views.** A changed view is `DROP` + `CREATE`, with the views that read it
-  rebuilt too.
-- **Functions.** A body, volatility, language, `strict`, security or parallel
-  change is `CREATE OR REPLACE`. A changed return type, or argument name, mode or
-  default, is `DROP` + `CREATE`; a removal is `DROP`. Everything that calls a
-  dropped function (views, functions, policies) is dropped and recreated with it,
-  and so are the triggers that execute it. Removing a function the target schema
-  still calls throws.
+- **Enums.** New values become `ALTER TYPE … ADD VALUE`, in position. Removing or reordering a value throws `EnumMigrationError`: PostgreSQL cannot do it without rebuilding the type. A removed enum is dropped, and refused while a column of the target schema still uses it.
+- **Views.** A changed view is `DROP` + `CREATE`, with the views that read it rebuilt too.
+- **Functions.** A body, volatility, language, `strict`, security or parallel change is `CREATE OR REPLACE`. A changed return type, or argument name, mode or default, is `DROP` + `CREATE`; a removal is `DROP`. Everything that calls a dropped function (views, functions, policies) is dropped and recreated with it, and so are the triggers that execute it. Removing a function the target schema still calls throws.
 - **Triggers.** A changed trigger is `DROP` + `CREATE`.
-- **RLS.** `enable`, `force`, back to `enable` (`NO FORCE`), or removed
-  (`DISABLE`, after `NO FORCE` when it was forced).
-- **Policies.** A changed role list, `USING` or `WITH CHECK` is `ALTER POLICY`.
-  A changed command, permissive or restrictive kind, or a removed role list,
-  `USING` or `WITH CHECK` is `DROP` + `CREATE`.
+- **RLS.** `enable`, `force`, back to `enable` (`NO FORCE`), or removed (`DISABLE`, after `NO FORCE` when it was forced).
+- **Policies.** A changed role list, `USING` or `WITH CHECK` is `ALTER POLICY`. A changed command, permissive or restrictive kind, or a removed role list, `USING` or `WITH CHECK` is `DROP` + `CREATE`.
 
-Order, so one transaction works. Drops: policies, RLS, triggers, views,
-functions, then tables and columns. Creates: enums, tables, functions, views,
-triggers, RLS, policies. Functions and views are each ordered by what they call
-or read.
+Order, so one transaction works. Drops: policies, RLS, triggers, views, functions, then tables and columns. Creates: enums, tables, functions, views, triggers, RLS, policies. Functions and views are each ordered by what they call or read.
 
 ### Raw SQL entries
 
-Definitions read from a catalog are text, not builder calls. Two builders take
-that text:
+Definitions read from a catalog are text, not builder calls. The typed form has a place for that text:
 
 ```ts
-import { createFunction, CreateViewBuilder, sql } from "sumak"
+import { defineSchema, serial, text } from "sumak"
+import { sql } from "sumak"
+import { createFunction } from "sumak/ddl"
 
-const view = new CreateViewBuilder("member_names").asSql(sql`SELECT id, name FROM users`).build()
-
-const fn = createFunction("one").returns("integer").languageSql().rawBody("SELECT 1").buildNode()
+const imported = defineSchema({
+  tables: { members: { id: serial().primaryKey(), name: text().notNull() } },
+})
+  .functions(() => ({
+    one: createFunction("one").returns("integer").languageSql().rawBody("SELECT 1").build(),
+  }))
+  .views((view) => ({
+    memberNames: view.fromSql<{ id: number; name: string }>(sql`SELECT id, name FROM members`),
+  }))
 ```
 
-The view's `.asSql()` takes a `sql` template and prints the query as written.
-`createFunction(…).rawBody(text)` prints the body verbatim between dollar quotes (the
-tag is chosen so the body cannot close it); set the language first. For new code use
-`.asSelect()`, `.body()` or `.plpgsql()`. A dependency that exists only inside raw text
-is not ordered by the diff.
+`fromSql` prints the query as written, and `rawBody(text)` prints the body verbatim between dollar quotes (the tag is chosen so the body cannot close it); set the language first. Their types are the ones you give. For new code use a typed view query, `.body()` or `.plpgsql()`. A dependency that exists only inside raw text is not ordered by the diff.
 
 ### What `allowDestructive` gates
 
-Only data loss: `DROP TABLE`, `DROP COLUMN` and `DROP TYPE` throw
-`DestructiveMigrationError` unless `allowDestructive` is set, and are the steps
-`plan.hasDestructiveSteps` counts. Removing a view, function, trigger, policy or
-RLS entry is not gated. `allowDestructive: "ignore"` keeps all removed objects;
-changed ones are still rebuilt.
+Only data loss: `DROP TABLE`, `DROP COLUMN` and `DROP TYPE` throw `DestructiveMigrationError` unless `allowDestructive` is set, and are the steps `plan.hasDestructiveSteps` counts. Removing a view, function, trigger, policy or RLS entry is not gated. `allowDestructive: "ignore"` keeps all removed objects; changed ones are still rebuilt.
 
-Limits: function calls are matched by name, so overloads and schema-qualified
-calls are not told apart; a function body that reads a view created in the same
-plan is created too early.
+Limits: function calls are matched by name, so overloads and schema-qualified calls are not told apart; a function body that reads a view created in the same plan is created too early.
 
 ### Other dialects
 
-Enums, functions, triggers, RLS and policies are PostgreSQL only. On MySQL, MSSQL
-and SQLite a schema that uses them throws `UnsupportedDialectFeatureError` when
-the plan compiles. Tables and views work everywhere.
+Enums, functions, triggers, RLS and policies are PostgreSQL only. On MySQL, SQL Server and SQLite a schema that uses them throws `UnsupportedDialectFeatureError` when the plan compiles. Tables and views work everywhere.
 
 ---
 
 ## Introspection
 
-Read a live database's schema and generate matching sumak TypeScript code.
+Read a live database's schema and generate matching sumak TypeScript code. The functions are in `sumak/introspect`.
 
-```ts
+```ts norun
 import { writeFileSync } from "node:fs"
 
-import { sumak, pgDialect, introspect, generateSchemaCode } from "sumak"
+import { generateSchemaCode, introspect } from "sumak/introspect"
 
-const db = sumak({ dialect: pgDialect(), driver, tables: {} })
-const schema = await introspect(db.driver(), "pg") // IntrospectedSchema
+const found = await introspect(live.driver(), "pg") // IntrospectedSchema
 
 // Emit a file you can commit next to your app:
-writeFileSync("schema.ts", generateSchemaCode(schema))
+writeFileSync("schema.ts", generateSchemaCode(found))
 ```
 
-Per-dialect entry points: `introspectPg`, `introspectMysql`,
-`introspectSqlite`, `introspectMssql`. They all normalise to the same
-`IntrospectedSchema` shape, so the generator and migration diff don't
-care which engine produced it.
+Per-dialect entry points: `introspectPg`, `introspectMysql`, `introspectSqlite`, `introspectMssql`. They all normalize to the same `IntrospectedSchema` shape, so the generator and the migration diff do not care which engine produced it.
 
 ### What's recovered
 
-- Table + column names.
-- Data types (mapped back to sumak column factories).
-- `notNull` / `nullable`, single- and multi-column `primaryKey`,
-  `unique`, foreign keys (including composite) with `ON DELETE` /
-  `ON UPDATE` actions.
-- CHECK constraint bodies — parsed from `pg_get_constraintdef` on
-  PG, `information_schema.check_constraints` on MySQL ≥ 8.0.16,
-  `sys.check_constraints` on MSSQL, and `sqlite_master.sql` on
-  SQLite.
-- Named indexes — non-PK / non-UNIQUE indexes round-trip with their
-  column order, `UNIQUE` flag, `USING` method (PG / MySQL), and
-  partial `WHERE` predicate preserved.
-- SERIAL / AUTOINCREMENT / IDENTITY detection (via each dialect's
-  tell: `nextval(…)` default on PG, `auto_increment` on MySQL,
-  `is_identity` on MSSQL, pragma info on SQLite).
+- Table and column names.
+- Data types, mapped back to sumak column factories.
+- `notNull` / nullable, single- and multi-column `primaryKey`, `unique`, foreign keys (including composite) with `ON DELETE` / `ON UPDATE` actions.
+- CHECK constraint bodies, from `pg_get_constraintdef` on PostgreSQL, `information_schema.check_constraints` on MySQL 8.0.16 and later, `sys.check_constraints` on SQL Server and `sqlite_master.sql` on SQLite.
+- Named indexes: non-PK, non-UNIQUE indexes round-trip with their column order, `UNIQUE` flag, `USING` method (PostgreSQL, MySQL) and partial `WHERE` predicate.
+- `SERIAL` / `AUTOINCREMENT` / `IDENTITY` detection: a `nextval(…)` default on PostgreSQL, `auto_increment` on MySQL, `is_identity` on SQL Server, pragma info on SQLite.
 
 ### What `generateSchemaCode` emits
 
-- `DEFAULT` literals (number, string, boolean, `NULL`) become
-  `.defaultTo(<literal>)`. PG `'x'::text` casts are accepted.
-- The `now()` / `CURRENT_TIMESTAMP` / `CURRENT_DATE` / `CURRENT_TIME` family and
-  `gen_random_uuid()` (PG), `getdate()` / `newid()` and friends (MSSQL) become
-  ``.defaultTo(sql`…`)``. The output then starts with `import { sql } from "sumak"`
-  next to the schema import.
+- `DEFAULT` literals (number, string, boolean, `NULL`) become `.defaultTo(<literal>)`. PostgreSQL `'x'::text` casts are accepted.
+- The `now()` / `CURRENT_TIMESTAMP` / `CURRENT_DATE` / `CURRENT_TIME` family and `gen_random_uuid()` (PostgreSQL), `getdate()` / `newid()` and friends (SQL Server) become `.defaultTo(sql`…`)`. The output then starts with `import { sql } from "sumak"` next to the schema import.
 - `serial` / `bigserial` defaults are implied by the column factory.
-- A composite primary key or any CHECK constraint makes the table print as
-  `defineTable(name, columns, { constraints })`, with `primaryKey` and `checks`.
-  Check bodies are the raw SQL the catalog reports.
+- A composite primary key or any CHECK constraint makes the table print with a `constraints` object holding `primaryKey` and `checks`. Check bodies are the raw SQL the catalog reports.
 
 ### Enums, views, functions, triggers, RLS and policies (PostgreSQL)
 
-`introspectPg` also returns `enums`, `views`, `functions`, `triggers`, `rls` and
-`policies` (objects owned by an extension are skipped, views come in dependency
-order). When any exist, `generateSchemaCode` emits a `defineSchema({ … })` module
-instead of a `tables` object, and enum columns become `<enum>.column()`. Tables-only
-output is unchanged. View queries, function bodies, trigger `WHEN` and policy
-`USING` / `WITH CHECK` are the SQL text the catalog reports, written with
-`.asSql()`, `.rawBody()` and `sql` templates; plpgsql is not turned back into the typed builder.
+`introspectPg` also returns `enums`, `views`, `functions`, `triggers`, `rls` and `policies` (objects owned by an extension are skipped, views come in dependency order). When any exist, `generateSchemaCode` emits a `defineSchema({ … })` module with the chained `.functions()`, `.views()`, `.triggers()`, `.rls()` and `.policies()` calls, and enum columns become `<enum>.column()`. Tables-only output stays a plain schema. View queries, function bodies, trigger `WHEN` and policy `USING` / `WITH CHECK` are the SQL text the catalog reports, written with `fromSql`, `.rawBody()` and `sql` templates; plpgsql is not turned back into the typed builder.
 
-Not recovered: materialized views and view options, languages other than `sql` and
-`plpgsql`, procedures, aggregates, `RETURNS TABLE`, function `SET` / cost / leakproof,
-trigger enabled state, constraint triggers, enums outside the schema, roles and
-grants. A policy on a table without RLS is emitted as a TODO comment.
-
-### What's not yet recovered
-
-- Any other `DEFAULT` expression. The raw SQL is kept in `defaultExpression`,
-  but `generateSchemaCode` leaves the default out and writes a
-  `// TODO: DEFAULT <expr>` comment after the column.
+Not recovered: materialized views and view options, languages other than `sql` and `plpgsql`, procedures, aggregates, `RETURNS TABLE`, function `SET` / cost / leakproof, trigger enabled state, constraint triggers, enums outside the schema, roles and grants. A policy on a table without RLS is emitted as a TODO comment. Any other `DEFAULT` expression is kept as raw SQL in `defaultExpression`, and `generateSchemaCode` leaves the default out with a `// TODO: DEFAULT <expr>` comment after the column.
 
 ---
 
 ## CLI
 
-A zero-dep `sumak` command migrates a live database, generates migration SQL and
-introspects. Drop a `sumak.config.ts` at the repo root:
+A zero-dependency `sumak` command migrates a live database, generates migration SQL and introspects. Put a `sumak.config.ts` at the repo root:
 
 ```ts
 // sumak.config.ts
@@ -2517,19 +2757,16 @@ import { Pool } from "pg"
 import { defineConfig } from "sumak/cli"
 import { pgDriver } from "sumak/drivers/pg"
 
-import { schema } from "./src/schema.ts" // defineSchema({ ... })
+import { catalog } from "./src/schema.ts" // defineSchema({ ... })
 
 export default defineConfig({
   dialect: "pg",
   driver: () => pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
-  schema: () => schema,
+  schema: () => catalog,
 })
 ```
 
-`schema()` may return a `defineSchema()` value, a `{ tables }` object, or a
-`sumak()` instance (built with `schema` it keeps its enums, views and the rest).
-`namespace` picks the PostgreSQL schema (default `public`); `migrate` and
-`generate` read and write only that schema.
+`schema()` returns a `defineSchema()` value, or a `sumak()` instance built from one. A plain `{ tables }` object is no longer accepted: wrap it in `defineSchema`. `namespace` picks the PostgreSQL schema (default `public`); `outFile` is where `generate` and `introspect` write by default. `migrate` and `generate` read and write only the chosen namespace.
 
 ```bash
 sumak migrate plan           # print the DDL that would run; changes nothing
@@ -2539,73 +2776,41 @@ sumak introspect             # read the database, print a TypeScript schema
 sumak introspect --out src/schema.generated.ts
 ```
 
-`migrate` and `generate` read the live database and diff it against `schema()`,
-so `migrate plan` right after `migrate up` prints `-- no changes`. `migrate up`
-reads it inside the migration lock. This works on all four dialects. On MySQL the
-driver needs `transaction()`, because the read has to stay on one connection.
+`migrate` and `generate` read the live database and diff it against `schema()`, so `migrate plan` right after `migrate up` prints `-- no changes`. `migrate up` reads it inside the migration lock. This works on all four dialects. On MySQL the driver needs `transaction()`, because the read has to stay on one connection.
 
-**What is managed.** Tables and columns always. Enums, views, functions, triggers,
-`rls` and `policies` only when `schema()` is a `defineSchema` that has that key:
-a key that is absent leaves the live objects of that kind untouched, an empty one
-(`views: {}`) drops them all. A `{ tables }` schema never touches views.
+**What is managed.** Tables and columns always. Enums, views, functions, triggers, `rls` and `policies` only when `schema()` declares that kind: a kind that is absent leaves the live objects of that kind untouched, an empty one (`.views(() => ({}))`) drops them all. A schema with only `tables` never touches views.
 
-**`--allow-destructive`.** A live object the schema does not contain (table,
-column, view, function, trigger, policy, enum, RLS setting) is dropped by the diff.
-Without the flag `up` and `generate` change nothing, list what would be dropped,
-and exit with an error. `plan` always prints the full plan and warns on stderr.
+**`--allow-destructive`.** A live object the schema does not contain (table, column, view, function, trigger, policy, enum, RLS setting) is dropped by the diff. Without the flag `up` and `generate` change nothing, list what would be dropped, and exit with an error. `plan` always prints the full plan and warns on stderr.
 
-**Warnings.** Printed to stderr as `warning: …`. They name what cannot be compared
-with the live database:
+**Warnings.** Printed to stderr as `warning: …`. They name what cannot be compared with the live database:
 
-- table and column comments, and materialized view definitions, are set only when
-  created;
-- a column-level `.unique()`, `.references()` or `.check()` missing on an existing
-  column is reported, not added; declare it in the table constraints to migrate it;
-- on SQLite, constraints, defaults and column types of an existing table cannot be
-  altered;
-- MySQL 8 ignores a column-level `.references()`: no foreign key is created. Declare it
-  in the table's `foreignKeys` constraints, with the referencing column typed
-  `bigint unsigned` when it points at a `serial()`;
-- on MySQL, an existing view is not compared with the schema, so a changed view
-  definition is not migrated.
+- table and column comments, and materialized view definitions, are set only when created;
+- on SQLite, constraints, defaults and column types of an existing table cannot be altered, and a column-level `.unique()`, `.references()` or `.check()` missing on an existing column is reported, not added (PostgreSQL, MySQL and SQL Server add it);
+- on MySQL, an existing view is not compared with the schema, so a changed view definition is not migrated.
 
-Views, policies, checks and defaults are compared as the database prints them. On
-PostgreSQL the schema is created in a scratch schema inside a transaction that is
-always rolled back; SQLite and SQL Server do the same with prefixed scratch tables,
-and MySQL uses temporary tables.
+Views, policies, checks and defaults are compared as the database prints them. On PostgreSQL the schema is created in a scratch schema inside a transaction that is always rolled back; SQLite and SQL Server do the same with prefixed scratch tables, and MySQL uses temporary tables.
 
-Flags: `--config <path>`, `--out <path>`, `--print`, `--allow-destructive`,
-`--no-transaction`, `--no-lock` (skip advisory lock). The argv parser is ~40 lines
-of TypeScript — no `commander` / `yargs` / `tsx` runtime deps.
+Flags: `--config <path>`, `--out <path>`, `--print`, `--allow-destructive`, `--no-transaction`, `--no-lock` (skip the advisory lock). The argv parser is about 40 lines of TypeScript: no `commander` / `yargs` / `tsx` runtime deps.
 
-`sumak introspect` writes a `defineSchema` module on PostgreSQL when the database
-has enums, views, functions, triggers, RLS or policies (see
-[Introspection](#introspection)); otherwise the `tables` object.
+`sumak introspect` writes a `defineSchema` module on PostgreSQL when the database has enums, views, functions, triggers, RLS or policies (see [Introspection](#introspection)).
 
 ### Reading the live schema from code
 
-```ts
-import { diffSchemas, readLiveSchema } from "sumak"
+```ts norun
+import { diffSchemas, readLiveSchema } from "sumak/migrate"
 
-const live = await readLiveSchema(db, schema, { namespace: "public" }) // db has a driver
+const live = await readLiveSchema(shopLive, catalog, { namespace: "public" }) // the instance has a driver
 console.log(live.warnings, live.removals)
-const nodes = diffSchemas(live.before, schema, { allowDestructive: true })
+const nodes = diffSchemas(live.before, catalog, { allowDestructive: true })
 ```
 
-`live.before` is the `before` side of the diff, `live.removals` lists the live
-objects the diff would drop, `live.warnings` is the list above.
+`live.before` is the `before` side of the diff, `live.removals` lists the live objects the diff would drop, `live.warnings` is the list above.
 
 ---
 
 ## Benchmarks
 
-`bench/compile.bench.ts` pits sumak's query compiler against
-**kysely 0.29.5** and **drizzle-orm 1.0.0-rc.4** on 48 shapes.
-sumak wins 32 of them; it is faster than drizzle on all 48, by
-2.2×–14.7×, and trades with kysely — up to 2.5× ahead, up to
-1.9× behind on WHERE chains and scalar functions. Full numbers,
-the list of what it loses and why, and per-compile wall time in
-[`bench/README.md`](./bench/README.md).
+`bench/compile.bench.ts` pits sumak's query compiler against **kysely 0.29.5** and **drizzle-orm 1.0.0-rc.4** on 48 shapes. sumak wins 32 of them; it is faster than drizzle on all 48, by 2.2×–14.7×, and trades with kysely — up to 2.5× ahead, up to 1.9× behind on WHERE chains and scalar functions. Full numbers, the list of what it loses and why, and per-compile wall time in [`bench/README.md`](./bench/README.md).
 
 Run locally:
 
@@ -2613,37 +2818,27 @@ Run locally:
 bunx vitest bench --run bench/compile.bench.ts
 ```
 
-A regression guard (`PERF_GUARD=1 bunx vitest run bench/regression.test.ts`)
-holds a loose floor per scenario so accidental 2× slowdowns show
-up in CI; see [`bench/baseline.json`](./bench/baseline.json).
+A regression guard (`PERF_GUARD=1 bunx vitest run bench/regression.test.ts`) holds a loose floor per scenario so accidental 2× slowdowns show up in CI; see [`bench/baseline.json`](./bench/baseline.json).
 
-Prisma is intentionally excluded — it's a code-gen + engine layer,
-not a pure query builder, so a compile-time comparison would be a
-category error.
+Prisma is intentionally excluded — it is a code-gen + engine layer, not a pure query builder, so a compile-time comparison would be a category error.
 
 ---
 
 ## Examples
 
-Six runnable integration recipes in [`examples/`](./examples). All
-target **Node 24+**. Each directory has a `sumak.config.ts` wired
-to the CLI (`bun run migrate`) and a README calling out the
-runtime-specific gotchas.
+Seven runnable integration recipes in [`examples/`](./examples). All target **Node 24+**. Each directory has a `sumak.config.ts` wired to the CLI (`bun run migrate`) and a README calling out the runtime-specific gotchas.
 
-| directory                              | stack                      |
-| -------------------------------------- | -------------------------- |
-| [`express/`](./examples/express)       | Express 5 + pg             |
-| [`fastify/`](./examples/fastify)       | Fastify 5 + pg             |
-| [`aws-lambda/`](./examples/aws-lambda) | AWS Lambda + pg            |
-| [`nextjs/`](./examples/nextjs)         | Next.js 16 App Router + pg |
-| [`nuxt/`](./examples/nuxt)             | Nuxt 4 + Nitro + pg        |
-| [`nitro/`](./examples/nitro)           | Nitro 3 standalone + pg    |
+| directory                                          | stack                      |
+| -------------------------------------------------- | -------------------------- |
+| [`express/`](./examples/express)                   | Express 5 + pg             |
+| [`fastify/`](./examples/fastify)                   | Fastify 5 + pg             |
+| [`aws-lambda/`](./examples/aws-lambda)             | AWS Lambda + pg            |
+| [`nextjs/`](./examples/nextjs)                     | Next.js 16 App Router + pg |
+| [`nuxt/`](./examples/nuxt)                         | Nuxt 4 + Nitro + pg        |
+| [`nitro/`](./examples/nitro)                       | Nitro 3 standalone + pg    |
+| [`casl-integration/`](./examples/casl-integration) | CASL rules as SQL + pg     |
 
-Highlights: per-request tenant scopes via `multiTenant({ strict: true })`,
-streaming NDJSON responses backed by pg cursors, `AbortSignal`
-propagation from client disconnects down to driver cancellation,
-HMR-safe `Pool` reuse via Nitro's `close` hook, and Lambda timeout
-handling via `getRemainingTimeInMillis()`.
+Highlights: per-request tenant scopes via `multiTenant({ strict: true })`, streaming NDJSON responses backed by pg cursors, `AbortSignal` propagation from client disconnects down to driver cancellation, HMR-safe `Pool` reuse via Nitro's `close` hook, and Lambda timeout handling via `getRemainingTimeInMillis()`.
 
 ---
 
@@ -2654,7 +2849,7 @@ sumak uses a 7-layer pipeline. Your code never touches SQL strings — everythin
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │  1. SCHEMA                                                      │
-│     sumak({ dialect, tables: { users: { id: serial(), ... } } })│
+│     sumak({ dialect, schema: defineSchema({ tables }) })        │
 │     → DB type auto-inferred, zero codegen                       │
 ├─────────────────────────────────────────────────────────────────┤
 │  2. BUILDER                                                     │
@@ -2679,7 +2874,7 @@ sumak uses a 7-layer pipeline. Your code never touches SQL strings — everythin
 ├─────────────────────────────────────────────────────────────────┤
 │  7. PRINTER                                                     │
 │     .toSQL() → { sql: "SELECT ...", params: [...] }             │
-│     → Dialect-specific: PG ($1), MySQL (?), MSSQL (@p0)        │
+│     → Dialect-specific: PG ($1), MySQL (?), SQL Server (@p0)    │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -2688,7 +2883,7 @@ sumak uses a 7-layer pipeline. Your code never touches SQL strings — everythin
 The query is never a string until the very last step. This means:
 
 - **Plugins can rewrite queries** — add WHERE clauses, prefix schemas, transform joins
-- **Hooks can inspect/modify** — logging, tracing (root statement only)
+- **Hooks can inspect and modify** — logging, tracing (root statement only)
 - **Normalize simplifies** — duplicate predicates, tautologies, constant expressions
 - **Optimize rewrites** — predicate pushdown, subquery flattening, custom rules
 - **Printers are swappable** — same AST, different SQL per dialect
@@ -2698,8 +2893,9 @@ The query is never a string until the very last step. This means:
 
 - **Params at print time** — no global state, no index tracking during build
 - **Immutable builders** — every method returns a new instance
-- **Proxy-based column access** — `({ age }) => age.gt(18)` with full type safety
+- **Scope callbacks** — `({ users }) => users.age.gt(18)` with full type safety
 - **Phantom types** — `Expression<T>` carries type info with zero runtime cost
+- **Dialect in the type** — a statement or function a database lacks does not compile there
 - **NbE normalization** — expressions reduced to canonical form before printing
 - **Compiled queries** — pre-bake SQL at setup, zero AST walk at runtime
 
@@ -2709,8 +2905,8 @@ The query is never a string until the very last step. This means:
 
 sumak wouldn't exist without the incredible work of these projects:
 
-- **[Kysely](https://github.com/kysely-org/kysely)** — Pioneered the AST-first approach for TypeScript query builders. The `DB/TB/O` generic threading pattern, immutable builder design, and visitor-based printer architecture are directly inspired by Kysely.
-- **[Drizzle ORM](https://github.com/drizzle-team/drizzle-orm)** — Proved that schema-as-code (no codegen) is the right developer experience. The `defineTable()` + column builder pattern in sumak follows Drizzle's lead.
+- **[Kysely](https://github.com/kysely-org/kysely)** — Pioneered the AST-first approach for TypeScript query builders. The immutable builder design and visitor-based printer architecture are directly inspired by Kysely.
+- **[Drizzle ORM](https://github.com/drizzle-team/drizzle-orm)** — Proved that schema-as-code (no codegen) is the right developer experience. The column builder pattern in sumak follows Drizzle's lead.
 - **[JOOQ](https://github.com/jOOQ/jOOQ)** — The original AST-first SQL builder (Java). Showed that a clean AST layer makes multi-dialect support elegant.
 - **[SQLAlchemy](https://github.com/sqlalchemy/sqlalchemy)** — Demonstrated that separating the expression layer from the ORM layer gives maximum flexibility.
 

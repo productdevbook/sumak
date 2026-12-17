@@ -4,6 +4,8 @@
 // the same connection so two racing producers can't hand out the
 // same sequence number.
 
+import { max } from "sumak/pg"
+
 interface EventBody {
   source: string
   payload: unknown
@@ -15,21 +17,21 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: "source is required" })
   }
 
-  return db.transaction(async (tx) => {
-    const [max] = await tx
+  return db.transaction(async (trx) => {
+    const [row] = await trx
       .selectFrom("events")
-      .select(({ seq }) => seq.max().as("maxSeq"))
-      .where(({ source }) => source.eq(body.source))
+      .select(({ events }) => ({ maxSeq: max(events.seq) }))
+      .where(({ events }) => events.source.eq(body.source))
       .many()
-    const nextSeq = (max?.maxSeq ?? 0) + 1
+    const nextSeq = (row?.maxSeq ?? 0) + 1
 
-    const [created] = await tx
+    const [created] = await trx
       .insertInto("events")
       .values({
         source: body.source,
         payload: JSON.stringify(body.payload),
         seq: nextSeq,
-      } as never)
+      })
       .returningAll()
       .many()
     setResponseStatus(event, 201)
