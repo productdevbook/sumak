@@ -77,7 +77,7 @@ Options:
   --config <path>       path to sumak.config.ts (default ./sumak.config.ts)
   --out <path>          output file override (introspect / generate)
   --print               force stdout even when outFile is set (introspect)
-  --allow-destructive   permit DROP COLUMN / DROP TABLE / narrowing type changes
+  --allow-destructive   permit dropping live objects the schema does not contain
   --no-transaction      disable the BEGIN/COMMIT wrapper around migrate up
   --no-lock             skip the advisory lock during migrate up
   --help                print this help

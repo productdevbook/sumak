@@ -621,7 +621,7 @@ function signIndex(idx: IndexDef): string {
       : typeof idx.where === "string"
         ? `w:${idx.where}`
         : `w:${JSON.stringify((idx.where as unknown as { node: ExpressionNode }).node)}`
-  return `${cols}|${unique}|${using}|${where}`
+  return `${cols}|${unique}|${using}|${where}${liveDefs.has(idx) ? "|live" : ""}`
 }
 
 export function createIndexFromDef(table: string, idx: IndexDef): CreateIndexNode {
@@ -782,14 +782,31 @@ export function createTableFromSchema(name: string, table: NormalizedTable): Cre
 function materializeConstraints(constraints: TableConstraints | undefined): TableConstraintNode[] {
   if (!constraints) return []
   const out: TableConstraintNode[] = []
-  if (constraints.primaryKey !== undefined) {
-    out.push(materializePrimaryKey(constraints.primaryKey))
+  const push = (def: object, node: TableConstraintNode): void => {
+    if (liveDefs.has(def)) liveNodes.add(node)
+    out.push(node)
   }
-  for (const u of constraints.uniques ?? []) out.push(materializeUnique(u))
-  for (const c of constraints.checks ?? []) out.push(materializeCheck(c))
-  for (const fk of constraints.foreignKeys ?? []) out.push(materializeForeignKey(fk))
-  for (const ex of constraints.excludes ?? []) out.push(materializeExclude(ex))
+  if (constraints.primaryKey !== undefined) {
+    push(constraints.primaryKey, materializePrimaryKey(constraints.primaryKey))
+  }
+  for (const u of constraints.uniques ?? []) push(u, materializeUnique(u))
+  for (const c of constraints.checks ?? []) push(c, materializeCheck(c))
+  for (const fk of constraints.foreignKeys ?? []) push(fk, materializeForeignKey(fk))
+  for (const ex of constraints.excludes ?? []) push(ex, materializeExclude(ex))
   return out
+}
+
+const liveDefs = new WeakSet<object>()
+const liveNodes = new WeakSet<object>()
+
+/**
+ * Tag a constraint or index definition as read back from a live database. Same-named
+ * constraints and indexes are otherwise taken to be the same thing; a tagged one is not equal
+ * to the schema's, so the diff drops it and adds the schema's.
+ */
+export function markLive<T extends object>(def: T): T {
+  liveDefs.add(def)
+  return def
 }
 
 function materializePrimaryKey(def: PrimaryKeyDef): TableConstraintNode {
@@ -886,6 +903,11 @@ function diffConstraints(
  * `JSON.stringify` on the expression node — good enough for diff.
  */
 function signConstraint(node: TableConstraintNode): string {
+  const sig = signConstraintBody(node)
+  return liveNodes.has(node) ? `${sig}|live` : sig
+}
+
+function signConstraintBody(node: TableConstraintNode): string {
   if (node.name) {
     // Named UNIQUE constraints mix the `nullsNotDistinct` flag into the
     // signature so a flip of the flag on a same-named constraint
@@ -933,7 +955,7 @@ function signExcludeBody(node: ExcludeConstraintNode): string {
 
 // ── Input normalization ────────────────────────────────────────────────
 
-function splitSchema(input: SchemaLike): {
+export function splitSchema(input: SchemaLike): {
   tables: SchemaDef
   enums: Readonly<Record<string, readonly string[]>>
   views: Readonly<Record<string, CreateViewNode>>
@@ -995,7 +1017,7 @@ function assertNoDanglingCalls(
  * shape. Accepts legacy column maps, `defineTable(...)` wrappers, and
  * pre-normalized entries interchangeably.
  */
-function normalizeSchema(schema: SchemaDef): Record<string, NormalizedTable> {
+export function normalizeSchema(schema: SchemaDef): Record<string, NormalizedTable> {
   const out: Record<string, NormalizedTable> = {}
   for (const [name, entry] of Object.entries(schema)) {
     if (isTableDefinition(entry)) {

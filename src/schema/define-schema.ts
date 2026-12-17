@@ -34,6 +34,35 @@ export interface Schema<T extends TablesConfig = TablesConfig> {
   readonly policies: readonly CreatePolicyNode[]
 }
 
+export type SchemaKind = "enums" | "views" | "functions" | "triggers" | "rls" | "policies"
+
+const SCHEMA_KINDS: readonly SchemaKind[] = [
+  "enums",
+  "views",
+  "functions",
+  "triggers",
+  "rls",
+  "policies",
+]
+
+const declaredKinds = new WeakMap<object, ReadonlySet<SchemaKind>>()
+
+/**
+ * The object kinds a schema manages. A kind is managed when `defineSchema` was given its key,
+ * even as an empty list, because `views: []` says "no views" while leaving it out says
+ * "views are not mine". A migration drops live objects only of managed kinds.
+ */
+export function managedKinds(schema: Schema): ReadonlySet<SchemaKind> {
+  const declared = declaredKinds.get(schema)
+  if (declared) return declared
+  return new Set(
+    SCHEMA_KINDS.filter((k) => {
+      const v = schema[k] as readonly unknown[] | Record<string, unknown>
+      return Array.isArray(v) ? v.length > 0 : Object.keys(v).length > 0
+    }),
+  )
+}
+
 export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Schema<T> {
   const enums: Record<string, readonly string[]> = {}
   const enumEntries: [string, readonly string[]][] = Array.isArray(input.enums)
@@ -135,7 +164,7 @@ export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Sch
     seenPolicies.add(key)
     policies.push(Object.freeze({ ...node }))
   }
-  return Object.freeze({
+  const schema = Object.freeze({
     __brand: "sumak.schema" as const,
     tables: input.tables,
     enums: Object.freeze(enums),
@@ -145,6 +174,8 @@ export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Sch
     rls: Object.freeze(rls),
     policies: Object.freeze(policies),
   })
+  declaredKinds.set(schema, new Set(SCHEMA_KINDS.filter((k) => input[k] !== undefined)))
+  return schema
 }
 
 export function isSchema(value: unknown): value is Schema {
