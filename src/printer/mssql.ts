@@ -2,8 +2,10 @@ import type {
   ArrayExprNode,
   BinaryOpNode,
   CTENode,
+  ColumnRefNode,
   DateIntervalNode,
   DeleteNode,
+  ExpressionNode,
   FrameSpec,
   FullTextSearchNode,
   FunctionCallNode,
@@ -14,6 +16,7 @@ import type {
   OrderByNode,
   QuantifiedExprNode,
   SelectNode,
+  TableRefNode,
   UpdateNode,
   WindowFunctionNode,
 } from "../ast/nodes.ts"
@@ -28,7 +31,45 @@ export class MssqlPrinter extends BasePrinter {
     super("mssql")
   }
 
+  #output: { prefix: string; target: string } | undefined
+
   protected override printSelect(node: SelectNode): string {
+    const outer = this.#output
+    this.#output = undefined
+    try {
+      return this.#printSelectBody(node)
+    } finally {
+      this.#output = outer
+    }
+  }
+
+  protected override printColumnRef(node: ColumnRefNode): string {
+    const scope = this.#output
+    if (scope && (node.table === undefined || node.table === scope.target)) {
+      const alias = node.alias ? ` AS ${quoteIdentifier(node.alias, this.dialect)}` : ""
+      return `${scope.prefix}.${quoteIdentifier(node.column, this.dialect)}${alias}`
+    }
+    return super.printColumnRef(node)
+  }
+
+  #printOutput(
+    returning: readonly ExpressionNode[],
+    prefix: "INSERTED" | "DELETED",
+    target: string,
+    star: (r: ExpressionNode & { type: "star" }) => string,
+  ): string {
+    const outer = this.#output
+    this.#output = { prefix, target }
+    try {
+      return returning
+        .map((r) => (r.type === "star" ? star(r) : this.printExpression(r)))
+        .join(", ")
+    } finally {
+      this.#output = outer
+    }
+  }
+
+  #printSelectBody(node: SelectNode): string {
     const parts: string[] = []
 
     if (node.ctes.length > 0) {
@@ -303,7 +344,7 @@ export class MssqlPrinter extends BasePrinter {
 
     // MSSQL: OUTPUT instead of RETURNING
     if (node.returning.length > 0) {
-      parts.push("OUTPUT", this._outputCols(node.returning, "INSERTED"))
+      parts.push("OUTPUT", this._outputCols(node.returning, "INSERTED", node.table))
     }
 
     if (node.defaultValues) {
@@ -348,7 +389,7 @@ export class MssqlPrinter extends BasePrinter {
 
     // MSSQL: OUTPUT instead of RETURNING
     if (node.returning.length > 0) {
-      parts.push("OUTPUT", this._outputCols(node.returning, "INSERTED"))
+      parts.push("OUTPUT", this._outputCols(node.returning, "INSERTED", node.table))
     }
 
     // MSSQL `UPDATE t SET ... FROM t INNER JOIN ... WHERE`: FROM precedes JOINs.
@@ -397,7 +438,7 @@ export class MssqlPrinter extends BasePrinter {
       parts.push("DELETE", quoteIdentifier(tableName, this.dialect))
       // MSSQL: OUTPUT sits between target and FROM on delete-with-join.
       if (node.returning.length > 0) {
-        parts.push("OUTPUT", this._outputCols(node.returning, "DELETED"))
+        parts.push("OUTPUT", this._outputCols(node.returning, "DELETED", node.table))
       }
       parts.push("FROM", this.printTableRef(node.table))
       for (const join of node.joins) parts.push(this.printJoin(join))
@@ -409,7 +450,7 @@ export class MssqlPrinter extends BasePrinter {
 
     // MSSQL: OUTPUT instead of RETURNING
     if (node.returning.length > 0) {
-      parts.push("OUTPUT", this._outputCols(node.returning, "DELETED"))
+      parts.push("OUTPUT", this._outputCols(node.returning, "DELETED", node.table))
     }
 
     if (node.where) {
@@ -421,81 +462,39 @@ export class MssqlPrinter extends BasePrinter {
 
   /**
    * Render a RETURNING list as MSSQL `OUTPUT` columns under the given
-   * pseudo-table (`INSERTED` or `DELETED`). Handles `StarNode` bare and
-   * table-qualified — the pseudo-tables are fixed names, so a user's
-   * `returning(star("orders"))` (meaning "all columns of orders") maps
-   * to `INSERTED.*` (the pseudo-table has every column of the target).
-   * Emitting `INSERTED.[orders].*` produces an invalid three-part name
-   * that SQL Server rejects at parse.
-   *
-   * Column refs that already carry an explicit `INSERTED` / `DELETED`
-   * table qualifier (case-insensitive) pass through unchanged so the
-   * user can override the default prefix on a per-column basis. This
-   * is rare for plain INSERT/UPDATE/DELETE (where exactly one of the
-   * pseudo-tables is meaningful) but essential for MERGE.
+   * pseudo-table (`INSERTED` or `DELETED`). Column refs of the target
+   * (unqualified or qualified by the target's name or alias) get the
+   * pseudo-table prefix wherever they sit in the expression; refs to other
+   * tables of a joined UPDATE / DELETE keep their qualifier. Params and
+   * literals are never prefixed. A ref that already names `INSERTED` /
+   * `DELETED` passes through, and a star of the target maps to
+   * `INSERTED.*` (`INSERTED.[orders].*` is a parse error).
    */
   private _outputCols(
-    returning: readonly import("../ast/nodes.ts").ExpressionNode[],
+    returning: readonly ExpressionNode[],
     prefix: "INSERTED" | "DELETED",
+    target: TableRefNode,
   ): string {
-    return returning
-      .map((r) => {
-        if (r.type === "star") {
-          // Drop any user-supplied table qualifier: OUTPUT targets the
-          // INSERTED/DELETED pseudo-table, never the base table directly.
-          return `${prefix}.*`
-        }
-        if (r.type === "column_ref" && this._isPseudoTablePrefix(r.table)) {
-          // User-specified `inserted.col` / `deleted.col` — preserve
-          // their choice rather than double-prefixing.
-          return this.printExpression(r)
-        }
-        return `${prefix}.${this.printExpression(r)}`
-      })
-      .join(", ")
+    const name = target.alias ?? target.name
+    return this.#printOutput(returning, prefix, name, (r) =>
+      r.table === undefined || r.table === name || this._isPseudoTablePrefix(r.table)
+        ? `${prefix}.*`
+        : this.printExpression(r),
+    )
   }
 
   /**
-   * `OUTPUT` projection for MERGE — unlike INSERT/UPDATE/DELETE, both
-   * pseudo-tables (`INSERTED` for UPDATE/INSERT branches, `DELETED`
-   * for DELETE/UPDATE-old branches) are simultaneously in scope. Bare
-   * column refs default to `INSERTED.` (the post-action row, the most
-   * common case for "what did MERGE produce?"); users who want the
-   * pre-action row pass a column ref with an explicit `"DELETED"` table
-   * qualifier. The `$action` literal (via the dedicated
-   * `mergeActionMssql()` builder helper) projects which branch fired,
-   * analogous to PG's `merge_action()`.
+   * `OUTPUT` projection for MERGE: both pseudo-tables are in scope. Target
+   * column refs default to `INSERTED.` (the post-action row); an explicit
+   * `DELETED` qualifier selects the pre-action row, and source columns keep
+   * their alias.
    */
-  private _mergeOutputCols(returning: readonly import("../ast/nodes.ts").ExpressionNode[]): string {
-    return returning
-      .map((r) => {
-        if (r.type === "star") {
-          // Star without an explicit pseudo-table on MERGE defaults
-          // to `INSERTED.*` — the post-action row. `DELETED.*` is
-          // reachable via `star("DELETED")` if the user wants it.
-          if (this._isPseudoTablePrefix(r.table)) {
-            return `${r.table!.toUpperCase()}.*`
-          }
-          return "INSERTED.*"
-        }
-        if (r.type === "column_ref" && this._isPseudoTablePrefix(r.table)) {
-          return this.printExpression(r)
-        }
-        if (r.type === "column_ref") {
-          // Bare `col("id")` on MERGE OUTPUT — prefix with INSERTED.
-          // Re-emit the column ref via printExpression (so identifier
-          // quoting + any alias still apply) but with INSERTED prepended.
-          return `INSERTED.${this.printExpression(r)}`
-        }
-        // Non-column expressions — raw nodes (`$action`), function calls,
-        // aliased exprs, etc. — print verbatim. The user is responsible
-        // for picking a valid OUTPUT projection (e.g. `INSERTED.col + 1`
-        // via `unsafeRawExpr` is fine; bare `col("id") + 1` from a
-        // typed builder would compile to `("id" + 1)` which SQL Server
-        // rejects in OUTPUT scope, but that's a builder-side concern).
-        return this.printExpression(r)
-      })
-      .join(", ")
+  private _mergeOutputCols(returning: readonly ExpressionNode[], target: TableRefNode): string {
+    const name = target.alias ?? target.name
+    return this.#printOutput(returning, "INSERTED", name, (r) => {
+      if (this._isPseudoTablePrefix(r.table)) return `${r.table!.toUpperCase()}.*`
+      return r.table === undefined || r.table === name ? "INSERTED.*" : this.printExpression(r)
+    })
   }
 
   /**
@@ -808,6 +807,6 @@ export class MssqlPrinter extends BasePrinter {
     // for the MERGE skeleton (target / source / ON / WHENs / CTEs)
     // and avoids duplicating that logic.
     const baseSql = super.printMerge({ ...node, returning: [] })
-    return `${baseSql} OUTPUT ${this._mergeOutputCols(node.returning)}`
+    return `${baseSql} OUTPUT ${this._mergeOutputCols(node.returning, node.target)}`
   }
 }

@@ -82,13 +82,24 @@ it("OVERRIDING ... VALUE is PostgreSQL only", () => {
   expect(true).toBe(true)
 })
 
-it("DEFAULT VALUES is not available on MySQL", () => {
+it("DEFAULT VALUES compiles on every dialect", () => {
   typeOnly(() => {
     pg.w.insertInto("users").defaultValues()
     sqlite.w.insertInto("users").defaultValues()
     mssql.w.insertInto("users").defaultValues()
-    // @ts-expect-error INSERT DEFAULT VALUES is not available on mysql
     mysql.w.insertInto("users").defaultValues()
+  })
+  expect(true).toBe(true)
+})
+
+it("DELETE ORDER BY / LIMIT is MySQL and SQLite only", () => {
+  typeOnly(() => {
+    mysql.w.deleteFrom("users").orderBy("age").limit(1)
+    sqlite.w.deleteFrom("users").orderBy("age", "DESC").limit(1)
+    // @ts-expect-error DELETE ... LIMIT is not available on pg
+    pg.w.deleteFrom("users").limit(1)
+    // @ts-expect-error DELETE ... ORDER BY is not available on mssql
+    mssql.w.deleteFrom("users").orderBy("age")
   })
   expect(true).toBe(true)
 })

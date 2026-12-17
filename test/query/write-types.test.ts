@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
 
+import { softDelete } from "../../src/plugin/factories.ts"
 import { column, val } from "../../src/query/expression.ts"
 import type { Expression } from "../../src/query/expression.ts"
 import { dialects, makeWrite } from "./write-fixture.ts"
@@ -336,8 +337,10 @@ describe("MERGE scope", () => {
 })
 
 describe("soft delete", () => {
+  const sd = makeWrite(dialects.pg, [softDelete({ tables: ["users"] })])
+
   it("returns typed rows and keeps where over the table's columns", () => {
-    const deleted = pg.w
+    const deleted = sd.w
       .softDelete("users")
       .where(({ users }) => users.id.eq(1))
       .returning("id", "deleted_at")
@@ -347,9 +350,9 @@ describe("soft delete", () => {
     }>()
     typeOnly(() => {
       // @ts-expect-error posts is not in scope
-      pg.w.softDelete("users").where(({ posts }) => posts.id.eq(1))
+      sd.w.softDelete("users").where(({ posts }) => posts.id.eq(1))
       // @ts-expect-error nickname is not a column
-      pg.w.restore("users").returning("nickname")
+      sd.w.restore("users").returning("nickname")
     })
   })
 })

@@ -36,7 +36,6 @@ import {
   fieldNodes,
   predicateOf,
   starNode,
-  stripAlias,
   valueNode,
 } from "./write.ts"
 
@@ -265,7 +264,7 @@ export class MergeBuilder<
       sourceAlias: st.sourceAlias,
       on: st.on,
       whens: [...st.whens],
-      returning: st.returning.map((r) => stripAlias(r, st.targetAlias)),
+      returning: [...st.returning],
       ctes: [...st.ctes],
     }
     this.#built = deepFreeze(node)

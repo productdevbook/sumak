@@ -1,14 +1,23 @@
-import type { CTENode, DeleteNode, ExpressionNode, JoinNode, TableRefNode } from "../ast/nodes.ts"
+import type {
+  CTENode,
+  DeleteNode,
+  ExpressionNode,
+  JoinNode,
+  OrderByNode,
+  TableRefNode,
+} from "../ast/nodes.ts"
 import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { CompiledQueryFn } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
+import { FEATURES } from "../dialect/features.ts"
 import type { ExecuteResult } from "../driver/types.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { Aliased, ExpressionLike, RowSource } from "./expression.ts"
-import type { AnyOf, Gate, In } from "./gate.ts"
+import { OrderTerm, orderNode } from "./expression.ts"
+import type { AnyOf, Gate, In, Needs } from "./gate.ts"
 import type { Merge, NullRow, Tables, TypeOfColumn, UniqueName } from "./scope.ts"
 import { tableProxies } from "./scope.ts"
 import type { TableAlias } from "./select.ts"
@@ -17,6 +26,7 @@ import type {
   Base,
   FieldTypes,
   NoReturning,
+  Ordering,
   Predicate,
   Returned,
   WriteContext,
@@ -27,9 +37,9 @@ import {
   deepFreeze,
   fieldNodes,
   joinOf,
+  orderingsOf,
   predicateOf,
   starNode,
-  stripAlias,
   unqualifyStatement,
 } from "./write.ts"
 
@@ -46,6 +56,8 @@ export interface DeleteState {
   readonly where: ExpressionNode | undefined
   readonly using: TableRefNode | undefined
   readonly joins: readonly JoinNode[]
+  readonly orderBy: readonly OrderByNode[]
+  readonly limit: ExpressionNode | undefined
   readonly returning: readonly ExpressionNode[]
   readonly ctes: readonly CTENode[]
   readonly allRows: boolean
@@ -152,6 +164,50 @@ export class DeleteBuilder<
     })
   }
 
+  orderBy(
+    this: Needs<Dia, "UPDATE_ORDER_LIMIT", "DELETE ... ORDER BY">,
+    column: UniqueName<S>,
+    direction?: "ASC" | "DESC",
+    nulls?: "FIRST" | "LAST",
+  ): DeleteBuilder<DB, T, S, Dia, O>
+  orderBy(
+    this: Needs<Dia, "UPDATE_ORDER_LIMIT", "DELETE ... ORDER BY">,
+    by: (tables: Tables<S>) => Ordering | Ordering[],
+    direction?: "ASC" | "DESC",
+    nulls?: "FIRST" | "LAST",
+  ): DeleteBuilder<DB, T, S, Dia, O>
+  orderBy(
+    this: unknown,
+    by: unknown,
+    direction: "ASC" | "DESC" = "ASC",
+    nulls?: "FIRST" | "LAST",
+  ): unknown {
+    const self = this as DeleteBuilder<DB, T, S, Dia, O>
+    const terms =
+      typeof by === "function"
+        ? orderingsOf((by as (t: unknown) => unknown)(self.#tables()()), direction, nulls)
+        : [
+            orderNode(
+              new OrderTerm(
+                Object.freeze({ type: "column_ref", column: by as string, table: undefined }),
+                direction,
+                nulls,
+              ),
+            ),
+          ]
+    return self.#next({ orderBy: [...self.#state.orderBy, ...terms] })
+  }
+
+  limit(
+    this: Needs<Dia, "UPDATE_ORDER_LIMIT", "DELETE ... LIMIT">,
+    n: number,
+  ): DeleteBuilder<DB, T, S, Dia, O>
+  limit(this: unknown, n: number): unknown {
+    return (this as DeleteBuilder<DB, T, S, Dia, O>).#next({
+      limit: Object.freeze({ type: "literal", value: n }),
+    })
+  }
+
   returning<K extends UniqueName<S>>(
     this: Gate<Dia, CanReturn<Dia>, "RETURNING">,
     ...names: K[]
@@ -219,10 +275,18 @@ export class DeleteBuilder<
     }
     if (st.where) node.where = st.where
     if (st.using) node.using = st.using
-    node =
-      st.aliases.length === 1
-        ? unqualifyStatement(node, st.alias)
-        : { ...node, returning: node.returning.map((r) => stripAlias(r, st.alias)) }
+    if (st.orderBy.length > 0 || st.limit) {
+      const dialect = this.#ctx.dialect.name
+      if (!(FEATURES.UPDATE_ORDER_LIMIT.dialects as readonly string[]).includes(dialect)) {
+        throw new Error(`DELETE ... ORDER BY / LIMIT is not supported in ${dialect}.`)
+      }
+      if (st.joins.length > 0 || st.using) {
+        throw new Error("DELETE ... ORDER BY / LIMIT cannot be combined with joins or USING.")
+      }
+      if (st.orderBy.length > 0) node.orderBy = [...st.orderBy]
+      if (st.limit) node.limit = st.limit
+    }
+    if (st.aliases.length === 1) node = unqualifyStatement(node, st.alias)
     this.#built = deepFreeze(node)
     return this.#built
   }
@@ -278,6 +342,8 @@ export function deleteFrom<DB, T extends keyof DB & string, Dia extends SQLDiale
     where: undefined,
     using: undefined,
     joins: [],
+    orderBy: [],
+    limit: undefined,
     returning: [],
     ctes: [],
     allRows: false,

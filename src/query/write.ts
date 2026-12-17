@@ -7,6 +7,7 @@ import type {
   InsertNode,
   JoinNode,
   MergeNode,
+  OrderByNode,
   SelectNode,
   UpdateNode,
 } from "../ast/nodes.ts"
@@ -32,7 +33,8 @@ import type { CompiledQuery } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { QueryContext } from "./context.ts"
 import type { ExpressionLike } from "./expression.ts"
-import { Aliased, isExpressionLike, withAlias } from "./expression.ts"
+import { Aliased, OrderTerm, isExpressionLike, orderNode, withAlias } from "./expression.ts"
+import { deepFreeze } from "./freeze.ts"
 import type { Tables } from "./scope.ts"
 
 export interface SoftDeleteConfig {
@@ -143,20 +145,7 @@ type BadColumns<Tbl, K extends string, R> = {
     : P
 }[K]
 
-const done = new WeakSet<object>()
-
-export function deepFreeze<N>(node: N): N {
-  if (typeof node !== "object" || node === null || done.has(node)) return node
-  done.add(node)
-  Object.freeze(node)
-  const type = (node as { type?: unknown }).type
-  for (const [key, value] of Object.entries(node)) {
-    if (type === "param" && key === "value") continue
-    if (type === "raw" && key === "params") continue
-    deepFreeze(value)
-  }
-  return node
-}
+export { deepFreeze }
 
 export function nameNode(name: string): ExpressionNode {
   return Object.freeze({ type: "column_ref", column: name, table: undefined })
@@ -421,4 +410,23 @@ export class Runner<O> {
       this.#ctx.executor,
     )
   }
+}
+
+export type Ordering = OrderTerm<unknown> | ExpressionLike<unknown>
+
+export function orderingsOf(
+  result: unknown,
+  direction: "ASC" | "DESC",
+  nulls?: "FIRST" | "LAST",
+): OrderByNode[] {
+  const list: unknown[] = Array.isArray(result) ? result : [result]
+  return list.map((item): OrderByNode => {
+    if (item instanceof OrderTerm) return orderNode(item)
+    if (!isExpressionLike(item)) {
+      throw new TypeError(
+        `orderBy() callback must return an expression, asc()/desc() or an array of them; got ${item === undefined ? "undefined: is a return missing?" : typeof item}.`,
+      )
+    }
+    return Object.freeze({ expr: item.node, direction, nulls })
+  })
 }

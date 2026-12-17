@@ -216,13 +216,9 @@ export class InsertBuilder<
     return this.#next({ source: { columns, query: query.build() } })
   }
 
-  defaultValues(
-    this: Gate<Dia, In<Dia, "pg" | "sqlite" | "mssql">, "INSERT DEFAULT VALUES">,
-  ): InsertBuilder<DB, T, Dia, O>
-  defaultValues(this: unknown): unknown {
-    const self = this as InsertBuilder<DB, T, Dia, O>
-    self.#assertSource("defaultValues()")
-    return self.#next({ defaultValues: true })
+  defaultValues(): InsertBuilder<DB, T, Dia, O> {
+    this.#assertSource("defaultValues()")
+    return this.#next({ defaultValues: true })
   }
 
   orIgnore(
@@ -358,10 +354,6 @@ export class InsertBuilder<
     } else if (!st.defaultValues) {
       throw new Error(
         "The INSERT has nothing to insert: call .values(), .fromSelect() or .defaultValues().",
-      )
-    } else if (this.#ctx.dialect.name === "mysql") {
-      throw new Error(
-        "MySQL has no INSERT ... DEFAULT VALUES. Insert one row with every column omitted is not expressible here: give .values() at least one column.",
       )
     }
     const node: InsertNode = {

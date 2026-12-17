@@ -44,6 +44,7 @@ import {
   orderNode,
   withAlias,
 } from "./expression.ts"
+import { deepFreeze } from "./freeze.ts"
 import type {
   AllColumns,
   AmbiguousName,
@@ -172,21 +173,6 @@ interface State {
   readonly windows: Chain<NamedWindow> | undefined
   readonly flags: number
   readonly softDeleteMode: SoftDeleteMode | undefined
-}
-
-const done = new WeakSet<object>()
-
-function deepFreeze<N>(node: N): N {
-  if (typeof node !== "object" || node === null || done.has(node)) return node
-  done.add(node)
-  Object.freeze(node)
-  const type = (node as { type?: unknown }).type
-  for (const [key, value] of Object.entries(node)) {
-    if (type === "param" && key === "value") continue
-    if (type === "raw" && key === "params") continue
-    deepFreeze(value)
-  }
-  return node
 }
 
 function attachSetOp(query: SelectNode, next: { op: SetOperator; query: SelectNode }): SelectNode {

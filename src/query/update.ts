@@ -16,7 +16,7 @@ import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { Aliased, ExpressionLike, RowSource } from "./expression.ts"
-import { OrderTerm, isExpressionLike, orderNode } from "./expression.ts"
+import { OrderTerm, orderNode } from "./expression.ts"
 import type { AnyOf, Gate, In, Needs } from "./gate.ts"
 import type { Merge, NullRow, Tables, TypeOfColumn, UniqueName } from "./scope.ts"
 import { tableProxies } from "./scope.ts"
@@ -26,6 +26,7 @@ import type {
   Base,
   FieldTypes,
   NoReturning,
+  Ordering,
   Predicate,
   Returned,
   UpdateRow,
@@ -38,10 +39,10 @@ import {
   deepFreeze,
   fieldNodes,
   joinOf,
+  orderingsOf,
   mergeAssignments,
   predicateOf,
   starNode,
-  stripAlias,
   unqualifyStatement,
 } from "./write.ts"
 
@@ -50,8 +51,6 @@ type Row<DB, T extends keyof DB & string> = SelectRow<DB, T>
 type Joined<S, A extends string, R> = Merge<S, { [K in A]: R }>
 
 type CanReturn<D extends SQLDialect> = AnyOf<Supports<D, "RETURNING_UPDATE">, In<D, "mssql">>
-
-type Ordering = OrderTerm<unknown> | ExpressionLike<unknown>
 
 type JoinGate<D extends SQLDialect, HasFrom extends boolean> = true extends In<D, "mysql"> | HasFrom
   ? unknown
@@ -71,23 +70,6 @@ export interface UpdateState {
   readonly ctes: readonly CTENode[]
   readonly softDeleteMode: SoftDeleteMode | undefined
   readonly allRows: boolean
-}
-
-function orderingsOf(
-  result: unknown,
-  direction: "ASC" | "DESC",
-  nulls?: "FIRST" | "LAST",
-): OrderByNode[] {
-  const list: unknown[] = Array.isArray(result) ? result : [result]
-  return list.map((item): OrderByNode => {
-    if (item instanceof OrderTerm) return orderNode(item)
-    if (!isExpressionLike(item)) {
-      throw new TypeError(
-        `orderBy() callback must return an expression, asc()/desc() or an array of them; got ${item === undefined ? "undefined: is a return missing?" : typeof item}.`,
-      )
-    }
-    return Object.freeze({ expr: item.node, direction, nulls })
-  })
 }
 
 export class UpdateBuilder<
@@ -334,10 +316,7 @@ export class UpdateBuilder<
     if (st.orderBy.length > 0) node.orderBy = [...st.orderBy]
     if (st.limit) node.limit = st.limit
     if (st.softDeleteMode) node.softDeleteMode = st.softDeleteMode
-    node =
-      st.aliases.length === 1
-        ? unqualifyStatement(node, st.alias)
-        : { ...node, returning: node.returning.map((r) => stripAlias(r, st.alias)) }
+    if (st.aliases.length === 1) node = unqualifyStatement(node, st.alias)
     this.#built = deepFreeze(node)
     return this.#built
   }

@@ -446,7 +446,7 @@ describe("INSERT SQL on every dialect", () => {
   it("defaultValues", () => {
     expectWrite((w) => w.insertInto("users").defaultValues(), {
       pg: ['INSERT INTO "users" DEFAULT VALUES'],
-      mysql: { throws: "MySQL has no INSERT ... DEFAULT VALUES. Insert one row with every colu" },
+      mysql: ["INSERT INTO `users` () VALUES ()"],
       sqlite: ['INSERT INTO "users" DEFAULT VALUES'],
       mssql: ["INSERT INTO [users] DEFAULT VALUES"],
     })

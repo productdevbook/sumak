@@ -449,6 +449,92 @@ describe("soft delete against PostgreSQL", () => {
   })
 })
 
+describe("RETURNING over tables that share a column name", () => {
+  async function seed() {
+    const ctx = setup()
+    await ctx.w.insertInto("users").values([ann, bob]).exec()
+    const ids = await ctx.q.selectFrom("users").select("id", "name").orderBy("name").many()
+    await ctx.w
+      .insertInto("posts")
+      .values([{ user_id: ids[0]!.id, title: "Hello" }])
+      .exec()
+    return { ...ctx, ids }
+  }
+
+  it("UPDATE ... FROM returns id of the target and title of the joined table", async () => {
+    const { w, ids } = await seed()
+    const rows = await w
+      .update("users")
+      .from("posts", "p")
+      .set({ role: "author" })
+      .where(({ users, p }) => p.user_id.eq(users.id))
+      .returning(({ users, p }) => ({ userId: users.id, postId: p.id, title: p.title }))
+      .many()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.userId).toBe(ids[0]!.id)
+    expect(rows[0]!.title).toBe("Hello")
+    expect(typeof rows[0]!.postId).toBe("number")
+  })
+
+  it("UPDATE ... FROM with the string form and returningAll", async () => {
+    const { w } = await seed()
+    const named = await w
+      .update("users")
+      .from("posts", "p")
+      .set({ role: "author" })
+      .where(({ users, p }) => p.user_id.eq(users.id))
+      .returning("name", "role")
+      .one()
+    expect(named).toEqual({ name: "Ann", role: "author" })
+
+    const all = await w
+      .update("users")
+      .from("posts", "p")
+      .set({ role: "again" })
+      .where(({ users, p }) => p.user_id.eq(users.id))
+      .returningAll()
+      .one()
+    expect(all.role).toBe("again")
+    expect(Object.keys(all)).not.toContain("title")
+  })
+
+  it("DELETE ... USING returns id of the target and title of the joined table", async () => {
+    const { w, q, ids } = await seed()
+    const row = await w
+      .deleteFrom("users")
+      .using("posts", "p")
+      .where(({ users, p }) => p.user_id.eq(users.id))
+      .returning(({ users, p }) => ({ userId: users.id, postId: p.id, title: p.title }))
+      .one()
+    expect(row.userId).toBe(ids[0]!.id)
+    expect(row.title).toBe("Hello")
+    expect(await q.selectFrom("users").select("name").many()).toEqual([{ name: "Bob" }])
+  })
+
+  it("MERGE returns target and source columns, and a target column by name", async () => {
+    const { w } = await seed()
+    await pg.exec(`INSERT INTO staging VALUES ('ann@x.io', 'Anna', 31)`)
+    const rows = await w
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => s.email.eq(users.email))
+      .whenMatched()
+      .update(({ s }) => ({ name: s.name }))
+      .returning(({ users, s }) => ({ id: users.id, was: s.name, next: users.age.add(1) }))
+      .many()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ was: "Anna", next: 31 })
+
+    const byName = await w
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => s.email.eq(users.email))
+      .whenMatched()
+      .update({ age: 50 })
+      .returning("id", "role")
+      .one()
+    expect(byName.role).toBe("member")
+  })
+})
+
 describe("plugins around writes", () => {
   it("multiTenant scopes an update and a delete to the tenant", async () => {
     const { w, q } = setup([multiTenant({ tables: ["users"], tenantId: 1 })])
