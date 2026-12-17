@@ -7,7 +7,10 @@ import * as pg from "../../src/query/functions-pg.ts"
 import * as portable from "../../src/query/functions-portable.ts"
 import * as sqlite from "../../src/query/functions-sqlite.ts"
 import * as all from "../../src/query/functions.ts"
+import * as f from "../../src/query/functions.ts"
 import type { SQLDialect } from "../../src/types.ts"
+import { CALLS, compiles } from "./functions-calls.ts"
+import { roots } from "./functions-fixture.ts"
 import { SUPPORT } from "./functions-support.ts"
 
 const barrels = { pg, mysql, sqlite, mssql } as const
@@ -53,20 +56,57 @@ describe("functions per dialect", () => {
     }
   })
 
+  describe("the support table agrees with the printers", () => {
+    const ungated = ["mergeAction", "mergeActionMssql"]
+    const names = (Object.keys(CALLS) as (keyof typeof CALLS)[]).filter((n) => !ungated.includes(n))
+
+    for (const dialect of dialectNames) {
+      it(`${dialect}: a function compiles exactly when the table says it runs`, () => {
+        const compiled = names.filter((name) => compiles(name, dialect))
+        expect(compiled.toSorted()).toEqual(names.filter((n) => supports(n, dialect)).toSorted())
+      })
+    }
+
+    it("covers every function but the CASE builders", () => {
+      expect(Object.keys(CALLS).toSorted()).toEqual(Object.keys(SUPPORT).toSorted())
+    })
+
+    it("ltrim and rtrim take a character set only where TRIM_CHARS_ARG says", () => {
+      for (const dialect of dialectNames) {
+        const allowed = (FEATURES.TRIM_CHARS_ARG.dialects as readonly SQLDialect[]).includes(
+          dialect,
+        )
+        for (const fn of [f.ltrim, f.rtrim]) {
+          const build = () =>
+            roots[dialect]
+              .selectFrom("events")
+              .select(({ events: e }) => ({ x: fn(e.name, "ab") }))
+              .toSQL()
+          if (allowed) expect(build, dialect).not.toThrow()
+          else expect(build, dialect).toThrow(/not supported/)
+        }
+      }
+    })
+  })
+
   it("a function a dialect lacks does not compile there", () => {
     expectTypeOf(pg.stddev).toBeFunction()
     expectTypeOf(mysql.stddev).toBeFunction()
-    expectTypeOf(sqlite.stddev).toBeFunction()
-    // @ts-expect-error SQL Server has no STDDEV
-    void mssql.stddev
+    expectTypeOf(mssql.stddev).toBeFunction()
+    // @ts-expect-error SQLite has no statistical aggregates
+    void sqlite.stddev
     // @ts-expect-error array functions are PostgreSQL only
     void mysql.arrayAppend
     // @ts-expect-error regression aggregates are PostgreSQL only
     void sqlite.corr
-    // @ts-expect-error DATE_TRUNC is PostgreSQL only
+    // @ts-expect-error DATE_TRUNC is PostgreSQL and SQL Server only
     void portable.dateTrunc
-    // @ts-expect-error SQLite has no OVERLAY
-    void sqlite.overlay
-    expectTypeOf(mssql.overlay).toBeFunction()
+    expectTypeOf(mssql.dateTrunc).toBeFunction()
+    // @ts-expect-error only PostgreSQL has OVERLAY
+    void mssql.overlay
+    // @ts-expect-error SQLite has no REVERSE
+    void sqlite.reverse
+    // @ts-expect-error SQL Server has no aggregate that builds a JSON array
+    void mssql.jsonAgg
   })
 })

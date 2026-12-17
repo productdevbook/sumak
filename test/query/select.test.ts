@@ -709,7 +709,7 @@ describe("SELECT SQL on every dialect", () => {
           [1, 2, 1],
         ],
         mysql: [
-          "SELECT ((`age` + ?) * ?) AS `next`, CAST(`id` AS text) AS `text`, `email`->>'$.name' AS `name` FROM `users` WHERE ((`age` - ?) > `id`)",
+          "SELECT ((`age` + ?) * ?) AS `next`, CAST(`id` AS CHAR) AS `text`, `email`->>'$.name' AS `name` FROM `users` WHERE ((`age` - ?) > `id`)",
           [1, 2, 1],
         ],
         sqlite: [
@@ -760,11 +760,8 @@ describe("SELECT SQL on every dialect", () => {
           'SELECT "id" FROM "users" WHERE (("email" IS DISTINCT FROM $1) AND ("email" IS JSON OBJECT))',
           ["x"],
         ],
-        mysql: [
-          "SELECT `id` FROM `users` WHERE ((NOT (`email` <=> ?)) AND (`email` IS JSON OBJECT))",
-          ["x"],
-        ],
-        sqlite: { throws: "IS JSON predicate is not supported in sqlite" },
+        mysql: { throws: "IS JSON SCALAR / ARRAY / OBJECT is not supported in mysql" },
+        sqlite: { throws: "IS JSON SCALAR / ARRAY / OBJECT is not supported in sqlite" },
         mssql: {
           throws:
             "IS DISTINCT FROM (MSSQL pre-2022 has no equivalent — use CASE WHEN with IS NULL guards) is not supported in mssql",

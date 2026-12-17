@@ -31,6 +31,7 @@ export {
   regrR2,
   bitAnd,
   bitOr,
+  bitXor,
   boolAnd,
   boolOr,
   rowNumber,

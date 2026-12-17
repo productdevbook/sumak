@@ -55,11 +55,36 @@ describe("sql template", () => {
       column: "name",
       table: "events",
     })
-    expect(sql.table("events", "public").node).toMatchObject({
-      type: "raw",
-      sql: '"public"."events"',
-    })
+    expect(sql.table("events", "public").node).toMatchObject({ type: "raw", params: [] })
     expect(sql.unsafe("now()").node).toMatchObject({ type: "raw", sql: "now()" })
     expect(sql.lit(1).node).toEqual({ type: "literal", value: 1 })
+  })
+
+  it("quotes identifiers and literals the way each dialect does", () => {
+    expectSql(
+      (q) =>
+        q.selectFrom("events").select(({ events: e }) => ({
+          x: sql<string>`${sql.ref("name", "events")} || ${sql.lit("abc")} || ${e.label} || ${"p"}`,
+          y: sql<number>`(select count(*) from ${sql.table("items", "public")})`,
+        })),
+      {
+        pg: [
+          'SELECT "events"."name" || \'abc\' || "events"."label" || $1 AS "x", (select count(*) from "public"."items") AS "y" FROM "events"',
+          ["p"],
+        ],
+        mysql: [
+          "SELECT `events`.`name` || 'abc' || `events`.`label` || ? AS `x`, (select count(*) from `public`.`items`) AS `y` FROM `events`",
+          ["p"],
+        ],
+        sqlite: [
+          'SELECT "events"."name" || \'abc\' || "events"."label" || ? AS "x", (select count(*) from "public"."items") AS "y" FROM "events"',
+          ["p"],
+        ],
+        mssql: [
+          "SELECT [events].[name] || 'abc' || [events].[label] || @p0 AS [x], (select count(*) from [public].[items]) AS [y] FROM [events]",
+          ["p"],
+        ],
+      },
+    )
   })
 })

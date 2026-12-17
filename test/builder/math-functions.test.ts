@@ -20,7 +20,6 @@ import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
-import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { num } from "../../src/ns/num.ts"
 import { numeric, real, serial } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
@@ -248,11 +247,10 @@ describe("pi()", () => {
     expect(q.sql).toContain(`PI()`)
   })
 
-  it("throws on SQLite (no built-in PI)", () => {
+  it("emits PI() on SQLite (3.35+ math functions)", () => {
     const db = sumak({ dialect: sqliteDialect(), tables })
-    expect(() => db.selectFrom("measurements").select({ p: pi() }).compile(db.printer())).toThrow(
-      UnsupportedDialectFeatureError,
-    )
+    const q = db.selectFrom("measurements").select({ p: pi() }).compile(db.printer())
+    expect(q.sql).toContain("PI()")
   })
 })
 

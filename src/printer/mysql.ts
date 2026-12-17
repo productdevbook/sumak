@@ -7,6 +7,7 @@ import type {
   FullTextSearchNode,
   FunctionCallNode,
   InsertNode,
+  IsJsonNode,
   JoinNode,
   OrderByNode,
   QuantifiedExprNode,
@@ -358,101 +359,114 @@ export class MysqlPrinter extends BasePrinter {
   }
 
   /**
-   * MySQL does not support `<aggregate> FILTER (WHERE ...)` — it arrived
-   * in SQL:2003 but only PG / SQLite 3.30+ / Firebird implement it.
-   * Rewrite is possible with `CASE WHEN ... THEN value END` but it
-   * changes semantics subtly for `COUNT` vs `COUNT(expr)`; refuse
-   * instead and point the caller at the manual rewrite.
-   *
-   * Also refuses MySQL-absent SQL:2016 JSON functions. MySQL 8 has
-   * `JSON_EXTRACT` (closest to `JSON_QUERY`) and `JSON_CONTAINS_PATH`
-   * (closest to `JSON_EXISTS`, but takes a `'one'`/`'all'` flag), and
-   * neither name parses as a function in MySQL. Refuse with a clear
-   * error rather than emit SQL that fails at parse time.
+   * MySQL has no `<aggregate> FILTER (WHERE ...)` (a rewrite to
+   * `CASE WHEN` changes `COUNT` semantics, so it refuses). Functions that
+   * exist under another name or shape print that form; the ones with no
+   * exact equivalent are refused by `FUNCTION_FEATURES` before this runs.
    */
-  protected override printFunctionCall(node: FunctionCallNode): string {
+  protected override printDialectFunction(
+    node: FunctionCallNode,
+    upper: string,
+  ): string | undefined {
     if (node.filter) {
       throw new UnsupportedDialectFeatureError(
         "mysql",
         "FILTER (WHERE ...) aggregate clause (rewrite as COUNT(CASE WHEN ... THEN 1 END) or SUM(CASE ...))",
       )
     }
-    const upper = node.name.toUpperCase()
-    if (upper === "JSON_QUERY") {
-      assertFeature("mysql", "JSON_QUERY_FN")
+    if (node.extractField !== undefined) return this.printMysqlExtract(node)
+    switch (upper) {
+      // MySQL's LENGTH counts bytes; CHAR_LENGTH counts characters like PG and SQLite.
+      case "LENGTH":
+        return this.printCallBody({ ...node, name: "CHAR_LENGTH" })
+      // MySQL's STDDEV / VARIANCE are the population forms; the standard ones are sample.
+      case "STDDEV":
+        return this.printCallBody({ ...node, name: "STDDEV_SAMP" })
+      case "VARIANCE":
+        return this.printCallBody({ ...node, name: "VAR_SAMP" })
+      case "LOG":
+        // MySQL's single-arg LOG(x) is the natural log; sumak's log(x) is base 10.
+        return node.args.length === 1 ? this.printCallBody({ ...node, name: "LOG10" }) : undefined
+      case "JSON_AGG":
+        return this.printCallBody({ ...node, name: "JSON_ARRAYAGG" })
+      case "JSON_BUILD_OBJECT":
+        return this.printCallBody({ ...node, name: "JSON_OBJECT" })
+      case "JSON_EXISTS": {
+        const [doc, path] = node.args
+        if (!doc || !path || node.args.length !== 2) {
+          throw new Error("JSON_EXISTS requires exactly two arguments (document, path)")
+        }
+        return this.withAlias(
+          node,
+          `JSON_CONTAINS_PATH(${this.printExpression(doc)}, 'one', ${this.printExpression(path)})`,
+        )
+      }
+      case "STRING_AGG":
+        return this.printGroupConcat(node)
+      case "SESSION_USER":
+      case "SYSTEM_USER":
+        return node.args.length === 0 ? this.withAlias(node, `${upper}()`) : undefined
     }
-    if (upper === "JSON_EXISTS") {
-      assertFeature("mysql", "JSON_EXISTS_FN")
+    return undefined
+  }
+
+  private printGroupConcat(node: FunctionCallNode): string {
+    const [expr, separator] = node.args
+    if (!expr || !separator || node.args.length !== 2) {
+      throw new Error("STRING_AGG requires exactly two arguments (expression, separator)")
     }
-    // MySQL has no `DATE_TRUNC` or `AGE`. The truncation idiom is
-    // `DATE_FORMAT(ts, '%Y-%m-01')` (or `MAKEDATE` for date-only
-    // truncation); the interval-difference idiom is `TIMESTAMPDIFF`.
-    // Refuse the standard names so the failure points at the builder
-    // call, not a generic MySQL parse error.
-    if (upper === "DATE_TRUNC") {
-      assertFeature("mysql", "DATE_TRUNC_FN")
+    if (separator.type !== "literal" || typeof separator.value !== "string") {
+      throw new UnsupportedDialectFeatureError(
+        "mysql",
+        "STRING_AGG with a separator that is not a string literal (GROUP_CONCAT's SEPARATOR cannot be a parameter)",
+      )
     }
-    if (upper === "AGE") {
-      assertFeature("mysql", "AGE_FN")
+    let inner = `${node.distinct ? "DISTINCT " : ""}${this.printExpression(expr)}`
+    if (node.orderBy && node.orderBy.length > 0) {
+      inner += ` ORDER BY ${node.orderBy.map((o) => this.printOrderBy(o)).join(", ")}`
     }
-    // MySQL has no `CORR`, `COVAR_*`, or `REGR_*` aggregates. They're
-    // computable from `SUM`/`AVG`/`STDDEV` by hand, but the standard
-    // names don't parse — refuse so the failure points at the builder.
-    if (
-      upper === "CORR" ||
-      upper === "COVAR_POP" ||
-      upper === "COVAR_SAMP" ||
-      upper === "REGR_SLOPE" ||
-      upper === "REGR_INTERCEPT" ||
-      upper === "REGR_R2"
-    ) {
-      assertFeature("mysql", "LINEAR_REGRESSION_AGG")
+    inner += ` SEPARATOR ${this.printLiteral(separator)}`
+    return this.withAlias(node, `GROUP_CONCAT(${inner})`)
+  }
+
+  /**
+   * `EXTRACT` takes YEAR / QUARTER / MONTH / DAY / HOUR / MINUTE / SECOND
+   * as written; WEEK, DOW, DOY, ISODOW and ISOYEAR have functions that give
+   * the same number as PostgreSQL's field. The other fields are refused.
+   * SECOND is the whole second (PG's includes the fraction).
+   */
+  private printMysqlExtract(node: FunctionCallNode): string {
+    const field = node.extractField!
+    const arg = node.args[0]
+    if (!arg) throw new Error("EXTRACT requires exactly one expression argument")
+    const x = (): string => this.printExpression(arg)
+    switch (field) {
+      case "YEAR":
+      case "QUARTER":
+      case "MONTH":
+      case "DAY":
+      case "HOUR":
+      case "MINUTE":
+      case "SECOND":
+        return this.withAlias(node, `EXTRACT(${field} FROM ${x()})`)
+      case "WEEK":
+        return this.withAlias(node, `WEEK(${x()}, 3)`)
+      case "DOW":
+        return this.withAlias(node, `(DAYOFWEEK(${x()}) - 1)`)
+      case "DOY":
+        return this.withAlias(node, `DAYOFYEAR(${x()})`)
+      case "ISODOW":
+        return this.withAlias(node, `(WEEKDAY(${x()}) + 1)`)
+      case "ISOYEAR":
+        return this.withAlias(node, `(YEARWEEK(${x()}, 3) DIV 100)`)
     }
-    // MySQL ships `REGEXP_REPLACE`, `REGEXP_LIKE`, `REGEXP_SUBSTR`
-    // (8.0+) — let those pass through to the base printer. There is
-    // no `REGEXP_MATCHES` analogue: MySQL's regex functions return
-    // the matched substring, not the array of capture groups. Refuse
-    // so the failure points at the builder.
-    if (upper === "REGEXP_MATCHES") {
-      assertFeature("mysql", "REGEXP_MATCHES_FN")
-    }
-    // MySQL's single-arg `LOG(x)` is **natural log**, not base-10;
-    // base-10 lives under the `LOG10(x)` name. sumak's `log(x)`
-    // builder is documented as base-10 across every dialect, so
-    // rewrite the function name here. `LN(x)` exists natively on
-    // MySQL and passes through unchanged.
-    if (upper === "LOG" && node.args.length === 1) {
-      return super.printFunctionCall({ ...node, name: "LOG10" })
-    }
-    // MySQL has no first-class array type. The PG array helpers
-    // (`array_append`, `array_cat`, `unnest`, …) either don't exist or
-    // would silently match a user-defined function. Refuse via the
-    // single `PG_ARRAY_FNS` flag so the failure points at the builder
-    // call. Use JSON_ARRAY / JSON_ARRAY_APPEND / JSON_TABLE on MySQL
-    // when you really want an array shape.
-    if (
-      upper === "ARRAY_APPEND" ||
-      upper === "ARRAY_PREPEND" ||
-      upper === "ARRAY_CAT" ||
-      upper === "ARRAY_LENGTH" ||
-      upper === "ARRAY_POSITIONS" ||
-      upper === "ARRAY_POSITION" ||
-      upper === "ARRAY_REMOVE" ||
-      upper === "ARRAY_REPLACE" ||
-      upper === "ARRAY_TO_STRING" ||
-      upper === "UNNEST"
-    ) {
-      assertFeature("mysql", "PG_ARRAY_FNS")
-    }
-    // MySQL has `BIT_AND` / `BIT_OR` / `BIT_XOR` natively — pass through.
-    // It has *no* `BOOL_AND` / `BOOL_OR` aggregates (its booleans are
-    // TINYINT(1), and the closest fit is `MIN(b)` / `MAX(b)` after the
-    // implicit 0/1 coercion — but the standard names don't exist as
-    // built-ins). Refuse so the failure points at the builder.
-    if (upper === "BOOL_AND" || upper === "BOOL_OR") {
-      assertFeature("mysql", "BOOL_AGGREGATES")
-    }
-    return super.printFunctionCall(node)
+    throw new UnsupportedDialectFeatureError("mysql", `EXTRACT(${field} FROM …)`)
+  }
+
+  protected override printIsJson(node: IsJsonNode): string {
+    if (node.kind !== undefined && node.kind !== "value") assertFeature("mysql", "IS_JSON_KIND")
+    const valid = `JSON_VALID(${this.printExpression(node.expr)})`
+    return node.negated ? `(NOT ${valid})` : valid
   }
 
   /**

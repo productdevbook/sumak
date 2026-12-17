@@ -284,9 +284,10 @@ export class Col<T> {
    * .where(({ payload }) => payload.isJson({ negate: true }))          // IS NOT JSON
    * ```
    *
-   * Supported on PG 16+, MySQL 8, MSSQL. The SQLite printer throws
-   * `UnsupportedDialectFeatureError` — use `json_valid(expr)` on
-   * SQLite if you need a runtime check.
+   * Supported on PG 16+; MySQL (`JSON_VALID`), SQLite (`json_valid`) and
+   * MSSQL (`ISJSON(expr) = 1`) get the equivalent call. A `kind` other
+   * than "value" needs PG or MSSQL; MySQL and SQLite throw
+   * `UnsupportedDialectFeatureError`.
    */
   isJson(opts?: {
     kind?: "value" | "scalar" | "array" | "object"
@@ -1421,10 +1422,10 @@ export function trim(expr: ExprArg<string>): Expression<string> {
 }
 
 /**
- * `LENGTH(expr)` — number of characters in the string. PG/MySQL/
- * SQLite return character length; on MSSQL `LENGTH` isn't standard,
- * use `sqlFn("LEN", expr)` instead. For byte length see
- * `sqlFn("OCTET_LENGTH", expr)` or dialect-specific variants.
+ * `LENGTH(expr)` — number of characters in the string. Printed as
+ * `LENGTH` on PG and SQLite, `CHAR_LENGTH` on MySQL (its `LENGTH` counts
+ * bytes) and `LEN` on MSSQL, which ignores trailing spaces. For byte
+ * length see `sqlFn("OCTET_LENGTH", expr)` or dialect-specific variants.
  */
 export function length(expr: ExprArg<string>): Expression<number> {
   return wrap(rawFn("LENGTH", [nodeOf(expr)]))
@@ -1495,16 +1496,14 @@ export function position(needle: ExprArg<string>, haystack: ExprArg<string>): Ex
  *
  * ```ts
  * overlay(typedCol<string>("phone"), val("***"), 4, 3)
- *   // PG / MySQL 8 / MSSQL: OVERLAY("phone" PLACING $1 FROM 4 FOR 3)
+ *   // PG: OVERLAY("phone" PLACING $1 FROM 4 FOR 3)
  * ```
  *
  * Dialect support (via {@link OVERLAY_FN}):
  * - **PG** — full support.
- * - **MSSQL 2017+** — accepts the standard form 1:1.
- * - **MySQL 8 (8.0.4+)** — accepts the standard form 1:1.
- * - **SQLite** — no equivalent function; the printer refuses (the
- *   SQLite idiom is a hand-rolled `SUBSTR(target, 1, from - 1) ||
- *   replacement || SUBSTR(target, from + count)`).
+ * - **MySQL, MSSQL, SQLite** — the printer refuses. MySQL has no
+ *   `OVERLAY`; MSSQL's `STUFF` returns NULL past the end of the string, so it
+ *   is not an equivalent. Use `SUBSTR` and `||` / `CONCAT` instead.
  *
  * `from` and `count` are emitted as integer literals rather than
  * parameters — they're typically constants and inlining keeps the
@@ -1595,8 +1594,7 @@ export function reverse(expr: ExprArg<string>): Expression<string> {
  * Dialect support (via {@link REGEXP_REPLACE_FN}):
  * - **PG** (since 7.4) — `regexp_replace(source, pattern, replacement[, flags])`
  * - **MySQL 8** — `REGEXP_REPLACE(expr, pat, repl[, pos[, occurrence[, match_type]]])`. This builder only emits the 4-arg form (no pos / occurrence); reach for `sqlFn("REGEXP_REPLACE", …)` if you need them.
- * - **SQLite** — requires the `regexp` extension (e.g. sqlite3 build with `SQLITE_ENABLE_REGEXP`). Flags are not supported on SQLite; passing a `flags` argument compiles fine but the engine errors at execution.
- * - **MSSQL** — no native equivalent; the printer refuses.
+ * - **SQLite, MSSQL** — no native equivalent; the printer refuses.
  *
  * `pattern`, `replacement`, and `flags` are emitted as inline SQL
  * string literals (via `rawLit`) rather than parameters. They're
@@ -1723,9 +1721,8 @@ export function regexpSubstr(
 }
 
 /**
- * `NOW()` — current transaction timestamp. PG / MySQL idiom; on
- * MSSQL and SQLite use `currentTimestamp()` instead, which compiles
- * to the SQL-standard `CURRENT_TIMESTAMP` keyword.
+ * `NOW()` — current transaction timestamp. PG / MySQL idiom; MSSQL and
+ * SQLite print it as the SQL-standard `CURRENT_TIMESTAMP` keyword.
  *
  * Within a single transaction, `NOW()` returns the same value for
  * every call — it's the *transaction* start time on PG.
@@ -1933,11 +1930,9 @@ export function extract(field: string, expr: Expression<any> | Col<any>): Expres
  *   // DATE_TRUNC('month', "created_at")
  * ```
  *
- * **PG-only.** MSSQL has a `DATETRUNC` function with a different shape
- * (identifier field, not a quoted string); MySQL has no exact
- * equivalent — `DATE_FORMAT(ts, '%Y-%m-01')` is the usual workaround;
- * SQLite uses `strftime`. The other dialects' printers throw via
- * `DATE_TRUNC_FN`.
+ * PG and MSSQL (`DATETRUNC(unit, ts)`, SQL Server 2022+; `week` maps to
+ * `iso_week`; a unit it lacks throws). MySQL and SQLite have no
+ * equivalent — their printers throw via `DATE_TRUNC_FN`.
  */
 export function dateTrunc(unit: string, expr: Expression<any> | Col<any>): Expression<Date> {
   // Validate the unit looks like a SQL identifier — PG accepts a fixed
@@ -2108,7 +2103,8 @@ export function nullif<T>(a: ExprArg<T>, b: ExprArg<T>): Expression<T | null> {
  * **NULL handling differs across dialects** (same as `concat`):
  * - PG / MSSQL: NULL arguments are **ignored** in the comparison.
  * - MySQL: NULL anywhere makes the whole expression NULL.
- * - SQLite: NULL counts as smaller than every value (i.e. ignored).
+ * - SQLite: printed as scalar `MAX` / `MIN`, which return NULL when any
+ *   argument is NULL.
  *
  * Use `coalesce(x, val(0))` to neutralize NULLs portably.
  */
@@ -2164,9 +2160,8 @@ export function round(expr: ExprArg<number>, precision?: number): Expression<num
 
 /**
  * `CEIL(expr)` — smallest integer ≥ `expr`. The standard spells it
- * `CEILING`; PG / MySQL / SQLite accept both, MSSQL only accepts
- * `CEILING`. Use `sqlFn("CEILING", expr)` if cross-dialect MSSQL
- * support matters.
+ * `CEILING`; PG / MySQL / SQLite accept both and MSSQL only accepts
+ * `CEILING`, which is what its printer emits.
  */
 export function ceil(expr: ExprArg<number>): Expression<number> {
   return wrap(rawFn("CEIL", [nodeOf(expr)]))
@@ -2174,8 +2169,8 @@ export function ceil(expr: ExprArg<number>): Expression<number> {
 
 /**
  * `TO_JSON(expr)` — convert any value to its JSON representation.
- * **PG-only**. MySQL emits the closest equivalent via
- * `CAST(expr AS JSON)`; SQLite has no equivalent.
+ * PG `TO_JSON`, SQLite `json_quote`. MySQL and MSSQL have no equivalent and
+ * the printer refuses.
  */
 export function toJson<T>(expr: ExprArg<T>): Expression<unknown> {
   return wrap(rawFn("TO_JSON", [nodeOf(expr)]))

@@ -10,6 +10,7 @@ import type {
   FullTextSearchNode,
   FunctionCallNode,
   InsertNode,
+  IsJsonNode,
   JsonAccessNode,
   LiteralNode,
   MergeNode,
@@ -25,6 +26,21 @@ import { assertFeature } from "../dialect/features.ts"
 import { UnsupportedDialectFeatureError } from "../errors.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import { BasePrinter } from "./base.ts"
+
+const DATETRUNC_UNITS: Readonly<Record<string, string>> = {
+  year: "year",
+  quarter: "quarter",
+  month: "month",
+  week: "iso_week",
+  day: "day",
+  hour: "hour",
+  minute: "minute",
+  second: "second",
+  millisecond: "millisecond",
+  milliseconds: "millisecond",
+  microsecond: "microsecond",
+  microseconds: "microsecond",
+}
 
 export class MssqlPrinter extends BasePrinter {
   constructor() {
@@ -561,38 +577,22 @@ export class MssqlPrinter extends BasePrinter {
    * SQL Server does not support `<agg> FILTER (WHERE ...)`. Rewriting to
    * `COUNT(CASE WHEN ... END)` changes NULL-handling subtly (COUNT skips
    * nulls; the CASE produces nulls), so we refuse and point the caller
-   * at an explicit rewrite.
+   * at an explicit rewrite. Functions T-SQL spells differently print its
+   * form; the ones with no exact equivalent are refused by
+   * `FUNCTION_FEATURES` before this runs.
    */
-  protected override printFunctionCall(node: FunctionCallNode): string {
+  protected override printDialectFunction(
+    node: FunctionCallNode,
+    upper: string,
+  ): string | undefined {
     // `mergeActionMssql()` produces a function_call with a sentinel
-    // name; we rewrite it here to SQL Server's `$action` pseudo-column
-    // (no parens — it's not a callable function, it's a positional
-    // marker the MERGE OUTPUT clause expands at execution time). The
-    // sentinel name is chosen so it would NEVER collide with a real
-    // user-supplied function — collision would silently produce
-    // `$action` instead of the user's function call. We still let an
-    // optional alias propagate so `mergeActionMssql().as("kind")`
-    // (when wired into the typed builder's aliased-object form)
-    // would render correctly.
+    // name; it becomes SQL Server's `$action` pseudo-column (no
+    // parens — it's a positional marker the MERGE OUTPUT clause expands).
     if (node.name === MSSQL_ACTION_FUNCTION_NAME) {
-      let result = "$action"
-      if (node.alias) {
-        result += ` AS ${quoteIdentifier(node.alias, this.dialect)}`
-      }
-      return result
+      return this.withAlias(node, "$action")
     }
-    // MSSQL has no `POSITION(needle IN haystack)` form. The native
-    // equivalent is `CHARINDEX(needle, haystack)`, which has the same
-    // 1-based result and 0 on a miss. Rewrite the marked node into a
-    // regular function call so the base printer emits the comma form
-    // without the IN keyword. Arg order matches POSITION's
-    // (needle, haystack) — CHARINDEX uses the same.
     if (node.isPositionCall) {
-      return super.printFunctionCall({
-        ...node,
-        name: "CHARINDEX",
-        isPositionCall: false,
-      })
+      return this.printCallBody({ ...node, name: "CHARINDEX", isPositionCall: false })
     }
     if (node.filter) {
       throw new UnsupportedDialectFeatureError(
@@ -601,150 +601,150 @@ export class MssqlPrinter extends BasePrinter {
       )
     }
     // SQL Server's `JSON_VALUE` always returns nvarchar(4000); it has
-    // no `RETURNING <type>` clause and the parser rejects it. Refuse
-    // with a pointer at the CAST workaround. Bare `JSON_VALUE(json,
-    // '$.path')` is fine and passes through.
+    // no `RETURNING <type>` clause and the parser rejects it.
     if (node.returningType !== undefined) {
       throw new UnsupportedDialectFeatureError(
         "mssql",
         "JSON_VALUE ... RETURNING type (SQL Server's JSON_VALUE always returns nvarchar — wrap with CAST(JSON_VALUE(...) AS type))",
       )
     }
-    const upper = node.name.toUpperCase()
-    // MSSQL has `DATETRUNC` (one word, SQL Server 2022+) with a
-    // different shape — the field is an identifier, not a string
-    // literal. Refuse PG's `DATE_TRUNC` rather than silently rewrite
-    // (rewrite would still emit the wrong arg type pre-2022) so the
-    // failure points at the builder.
-    if (upper === "DATE_TRUNC") {
-      assertFeature("mssql", "DATE_TRUNC_FN")
+    if (node.extractField !== undefined) return this.printMssqlExtract(node)
+    switch (upper) {
+      // LEN ignores trailing spaces; LENGTH has no T-SQL spelling.
+      case "LENGTH":
+        return this.printCallBody({ ...node, name: "LEN" })
+      case "CEIL":
+        return this.printCallBody({ ...node, name: "CEILING" })
+      case "NOW":
+        return this.withAlias(node, "CURRENT_TIMESTAMP")
+      case "SUBSTRING":
+        // T-SQL requires the length argument; the largest int reads to the end.
+        return node.args.length === 2
+          ? this.printCallBody({
+              ...node,
+              args: [...node.args, { type: "literal", value: 2147483647 }],
+            })
+          : undefined
+      case "ROUND":
+        return node.args.length === 1
+          ? this.printCallBody({ ...node, args: [...node.args, { type: "literal", value: 0 }] })
+          : undefined
+      case "STDDEV":
+      case "STDDEV_SAMP":
+        return this.printCallBody({ ...node, name: "STDEV" })
+      case "STDDEV_POP":
+        return this.printCallBody({ ...node, name: "STDEVP" })
+      case "VARIANCE":
+      case "VAR_SAMP":
+        return this.printCallBody({ ...node, name: "VAR" })
+      case "VAR_POP":
+        return this.printCallBody({ ...node, name: "VARP" })
+      // The builder's log(x) is base 10; T-SQL's LOG(x) is the natural log and has no LN.
+      case "LOG":
+        return node.args.length === 1 ? this.printCallBody({ ...node, name: "LOG10" }) : undefined
+      case "LN":
+        return this.printCallBody({ ...node, name: "LOG" })
+      case "JSON_EXISTS": {
+        const [doc, path] = node.args
+        if (!doc || !path || node.args.length !== 2) {
+          throw new Error("JSON_EXISTS requires exactly two arguments (document, path)")
+        }
+        return this.withAlias(
+          node,
+          `(JSON_PATH_EXISTS(${this.printExpression(doc)}, ${this.printExpression(path)}) = 1)`,
+        )
+      }
+      case "JSON_BUILD_OBJECT": {
+        const pairs: string[] = []
+        for (let i = 0; i < node.args.length; i += 2) {
+          const key = node.args[i]
+          const value = node.args[i + 1]
+          if (!key || !value) throw new Error("JSON_BUILD_OBJECT requires key/value pairs")
+          pairs.push(`${this.printExpression(key)}: ${this.printExpression(value)}`)
+        }
+        return this.withAlias(node, `JSON_OBJECT(${pairs.join(", ")})`)
+      }
+      case "STRING_AGG": {
+        if (node.distinct) {
+          throw new UnsupportedDialectFeatureError("mssql", "STRING_AGG(DISTINCT …)")
+        }
+        let result = `STRING_AGG(${node.args.map((a) => this.printExpression(a)).join(", ")})`
+        if (node.orderBy && node.orderBy.length > 0) {
+          result += ` WITHIN GROUP (ORDER BY ${node.orderBy.map((o) => this.printOrderBy(o)).join(", ")})`
+        }
+        return this.withAlias(node, result)
+      }
+      case "DATE_TRUNC":
+        return this.printDateTrunc(node)
+      case "CURRENT_DATE":
+        return node.args.length === 0
+          ? this.withAlias(node, "CAST(CURRENT_TIMESTAMP AS date)")
+          : undefined
+      case "CURRENT_TIME":
+      case "LOCALTIME":
+        return node.args.length === 0
+          ? this.withAlias(node, "CAST(CURRENT_TIMESTAMP AS time)")
+          : undefined
+      case "LOCALTIMESTAMP":
+        return node.args.length === 0 ? this.withAlias(node, "CURRENT_TIMESTAMP") : undefined
     }
-    // MSSQL has no `AGE`. The interval-difference idiom is
-    // `DATEDIFF(unit, start, end)`, which returns a numeric instead of
-    // an interval — different semantics. Refuse the standard name.
-    if (upper === "AGE") {
-      assertFeature("mssql", "AGE_FN")
+    return undefined
+  }
+
+  /**
+   * `EXTRACT` becomes `DATEPART`. WEEK is the ISO week, DOW and ISODOW are
+   * computed from `@@DATEFIRST` so they do not depend on the session's first
+   * weekday. The other fields are refused. SECOND is the whole second (PG's
+   * includes the fraction).
+   */
+  private printMssqlExtract(node: FunctionCallNode): string {
+    const field = node.extractField!
+    const arg = node.args[0]
+    if (!arg) throw new Error("EXTRACT requires exactly one expression argument")
+    const x = (): string => this.printExpression(arg)
+    switch (field) {
+      case "YEAR":
+      case "QUARTER":
+      case "MONTH":
+      case "DAY":
+      case "HOUR":
+      case "MINUTE":
+      case "SECOND":
+        return this.withAlias(node, `DATEPART(${field.toLowerCase()}, ${x()})`)
+      case "WEEK":
+        return this.withAlias(node, `DATEPART(iso_week, ${x()})`)
+      case "DOY":
+        return this.withAlias(node, `DATEPART(dayofyear, ${x()})`)
+      case "DOW":
+        return this.withAlias(node, `((DATEPART(weekday, ${x()}) + @@DATEFIRST - 1) % 7)`)
+      case "ISODOW":
+        return this.withAlias(node, `(((DATEPART(weekday, ${x()}) + @@DATEFIRST - 2) % 7) + 1)`)
     }
-    // MSSQL's T-SQL spellings are `STDEV` / `STDEVP` / `VAR` / `VARP`
-    // — there is no `STDDEV`, `STDDEV_POP`, `STDDEV_SAMP`, `VARIANCE`,
-    // `VAR_POP`, or `VAR_SAMP` built-in. Emitting the standard name
-    // would produce SQL the engine rejects at parse time. Refuse via
-    // the feature flag and point the caller at the T-SQL names through
-    // `sqlFn("STDEV", expr)` / `sqlFn("STDEVP", expr)` / `sqlFn("VAR",
-    // expr)` / `sqlFn("VARP", expr)`.
-    if (upper === "STDDEV" || upper === "STDDEV_POP" || upper === "STDDEV_SAMP") {
-      assertFeature("mssql", "STDDEV_FN")
+    throw new UnsupportedDialectFeatureError("mssql", `EXTRACT(${field} FROM …)`)
+  }
+
+  /**
+   * `DATE_TRUNC('unit', ts)` → SQL Server 2022 `DATETRUNC(unit, ts)`. PG's
+   * Monday-based `week` is `iso_week`; the units PG has and T-SQL lacks
+   * (decade, century, …) are refused.
+   */
+  private printDateTrunc(node: FunctionCallNode): string {
+    const [unitArg, ts] = node.args
+    if (!unitArg || !ts || unitArg.type !== "literal" || typeof unitArg.value !== "string") {
+      throw new Error("DATE_TRUNC requires a unit literal and a timestamp")
     }
-    if (upper === "VARIANCE" || upper === "VAR_POP" || upper === "VAR_SAMP") {
-      assertFeature("mssql", "VARIANCE_FN")
+    const unit = DATETRUNC_UNITS[unitArg.value.toLowerCase()]
+    if (unit === undefined) {
+      throw new UnsupportedDialectFeatureError("mssql", `DATE_TRUNC('${unitArg.value}', …)`)
     }
-    // MSSQL has no built-in linear-regression aggregates (`CORR`,
-    // `COVAR_POP`, `COVAR_SAMP`, `REGR_*`). The pieces can be
-    // hand-rolled from SUM/AVG with the variance/covariance identities
-    // but with worse numerical stability. Refuse rather than emit a
-    // function the engine doesn't know.
-    if (
-      upper === "CORR" ||
-      upper === "COVAR_POP" ||
-      upper === "COVAR_SAMP" ||
-      upper === "REGR_SLOPE" ||
-      upper === "REGR_INTERCEPT" ||
-      upper === "REGR_R2"
-    ) {
-      assertFeature("mssql", "LINEAR_REGRESSION_AGG")
-    }
-    // MSSQL has no native regex functions at all — `LIKE` is a glob,
-    // and the closest thing in T-SQL is the (separate) CLR-hosted
-    // user function or the SQL Server 2025+ preview of regex
-    // functions. Refuse all four standard names so the failure
-    // points at the builder, not a generic "no such function" at
-    // execution.
-    if (upper === "REGEXP_REPLACE") {
-      assertFeature("mssql", "REGEXP_REPLACE_FN")
-    }
-    if (upper === "REGEXP_LIKE") {
-      assertFeature("mssql", "REGEXP_LIKE_FN")
-    }
-    if (upper === "REGEXP_MATCHES") {
-      assertFeature("mssql", "REGEXP_MATCHES_FN")
-    }
-    if (upper === "REGEXP_SUBSTR") {
-      assertFeature("mssql", "REGEXP_SUBSTR_FN")
-    }
-    // SQLite/MSSQL `LOG` semantics:
-    // - PG / SQLite (3.35+): `log(x)` is base-10
-    // - MySQL / MSSQL: `LOG(x)` is natural log; `LOG10(x)` is base-10
-    //
-    // sumak's `log(x)` builder is documented as base-10 across all
-    // dialects. Rewrite `LOG(x)` → `LOG10(x)` on MSSQL so the
-    // user-visible semantics stays portable. The two-arg LOG form
-    // isn't exposed by the builder (its dialect ambiguity is
-    // documented in eb.ts), so a 1-arg call is the only path here.
-    if (upper === "LOG" && node.args.length === 1) {
-      return super.printFunctionCall({ ...node, name: "LOG10" })
-    }
-    // MSSQL has no `LN` keyword — its `LOG(x)` is the natural log. Map
-    // the standard-name `LN` to `LOG` so the builder call works
-    // portably without surfacing a "no such function" parse error.
-    if (upper === "LN") {
-      return super.printFunctionCall({ ...node, name: "LOG" })
-    }
-    if (upper === "PI" && node.args.length === 0) {
-      assertFeature("mssql", "PI_FN")
-    }
-    if (
-      upper === "SIN" ||
-      upper === "COS" ||
-      upper === "TAN" ||
-      upper === "DEGREES" ||
-      upper === "RADIANS"
-    ) {
-      assertFeature("mssql", "TRIGONOMETRY_FNS")
-    }
-    // MSSQL has no first-class array type. The PG array helpers either
-    // don't exist or would silently match a user-defined function with
-    // the same name. Refuse via the single `PG_ARRAY_FNS` flag so the
-    // failure points at the builder call. The closest MSSQL idiom is
-    // table-valued parameters or OPENJSON projection, neither of which
-    // is interchangeable with PG's array shape.
-    if (
-      upper === "ARRAY_APPEND" ||
-      upper === "ARRAY_PREPEND" ||
-      upper === "ARRAY_CAT" ||
-      upper === "ARRAY_LENGTH" ||
-      upper === "ARRAY_POSITIONS" ||
-      upper === "ARRAY_POSITION" ||
-      upper === "ARRAY_REMOVE" ||
-      upper === "ARRAY_REPLACE" ||
-      upper === "ARRAY_TO_STRING" ||
-      upper === "UNNEST"
-    ) {
-      assertFeature("mssql", "PG_ARRAY_FNS")
-    }
-    // MSSQL has no `BIT_AND` / `BIT_OR` / `BIT_XOR` aggregates — T-SQL
-    // exposes only the per-row bitwise operators (`&`, `|`, `^`), no
-    // multi-row reduction. Refuse via the dedicated flags so the failure
-    // points at the builder.
-    if (upper === "BIT_AND" || upper === "BIT_OR") {
-      assertFeature("mssql", "BIT_AGGREGATES")
-    }
-    if (upper === "BIT_XOR") {
-      assertFeature("mssql", "BIT_XOR_AGG")
-    }
-    // MSSQL has no `BOOL_AND` / `BOOL_OR` aggregates. Booleans round-
-    // trip as `bit` in T-SQL; the portable workaround is
-    // `MIN(CAST(b AS int))` / `MAX(CAST(b AS int))`. Refuse with a
-    // pointer at the workaround.
-    if (upper === "BOOL_AND" || upper === "BOOL_OR") {
-      assertFeature("mssql", "BOOL_AGGREGATES")
-    }
-    // MSSQL has no `NTH_VALUE` window function. `FIRST_VALUE` and
-    // `LAST_VALUE` exist and pass through; `NTH_VALUE` refuses via the
-    // dedicated flag.
-    if (upper === "NTH_VALUE") {
-      assertFeature("mssql", "NTH_VALUE_FN")
-    }
-    return super.printFunctionCall(node)
+    return this.withAlias(node, `DATETRUNC(${unit}, ${this.printExpression(ts)})`)
+  }
+
+  protected override printIsJson(node: IsJsonNode): string {
+    const kind =
+      node.kind === undefined || node.kind === "value" ? "" : `, ${node.kind.toUpperCase()}`
+    if (kind !== "") assertFeature("mssql", "IS_JSON_KIND")
+    return `(ISJSON(${this.printExpression(node.expr)}${kind}) = ${node.negated ? 0 : 1})`
   }
 
   /** MSSQL has no `ARRAY[...]` literal syntax. */

@@ -46,13 +46,14 @@ describe("bitAnd(expr) — supported dialects", () => {
     expect(q.sql).toContain("BIT_AND(`mask`)")
   })
 
-  it("emits BIT_AND on SQLite", () => {
+  it("throws on SQLite, which has no BIT_AND", () => {
     const db = sumak({ dialect: sqliteDialect(), tables })
-    const q = db
-      .selectFrom("flags")
-      .select({ common: bitAnd(mask) })
-      .compile(db.printer())
-    expect(q.sql).toContain('BIT_AND("mask")')
+    expect(() =>
+      db
+        .selectFrom("flags")
+        .select({ v: bitAnd(mask) })
+        .compile(db.printer()),
+    ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("uppercases BIT_AND (STANDARD_FUNCTIONS path)", () => {
@@ -101,13 +102,14 @@ describe("bitOr(expr) — supported dialects", () => {
     expect(q.sql).toContain("BIT_OR(`mask`)")
   })
 
-  it("emits BIT_OR on SQLite", () => {
+  it("throws on SQLite, which has no BIT_OR", () => {
     const db = sumak({ dialect: sqliteDialect(), tables })
-    const q = db
-      .selectFrom("flags")
-      .select({ u: bitOr(mask) })
-      .compile(db.printer())
-    expect(q.sql).toContain('BIT_OR("mask")')
+    expect(() =>
+      db
+        .selectFrom("flags")
+        .select({ v: bitOr(mask) })
+        .compile(db.printer()),
+    ).toThrow(UnsupportedDialectFeatureError)
   })
 })
 
@@ -152,7 +154,7 @@ describe("BIT_AND / BIT_OR — MSSQL refusal", () => {
 
 // ─── BIT_XOR — MySQL only ─────────────────────────────────────────────
 
-describe("bitXor(expr) — MySQL only", () => {
+describe("bitXor(expr) — PG and MySQL", () => {
   it("emits BIT_XOR on MySQL", () => {
     const db = sumak({ dialect: mysqlDialect(), tables })
     const q = db
@@ -162,14 +164,13 @@ describe("bitXor(expr) — MySQL only", () => {
     expect(q.sql).toContain("BIT_XOR(`mask`)")
   })
 
-  it("throws on PG (matrix lists MySQL only — PG 14+ users can sqlFn)", () => {
+  it("emits BIT_XOR on PG", () => {
     const db = sumak({ dialect: pgDialect(), tables })
-    expect(() =>
-      db
-        .selectFrom("flags")
-        .select({ parity: bitXor(mask) })
-        .compile(db.printer()),
-    ).toThrow(UnsupportedDialectFeatureError)
+    const q = db
+      .selectFrom("flags")
+      .select({ parity: bitXor(mask) })
+      .compile(db.printer())
+    expect(q.sql).toContain('BIT_XOR("mask")')
   })
 
   it("throws on SQLite", () => {
@@ -206,13 +207,14 @@ describe("boolAnd(expr) — supported dialects", () => {
     expect(q.sql).toContain('AS "allPassed"')
   })
 
-  it("emits BOOL_AND on SQLite (3.45+)", () => {
+  it("throws on SQLite, which has no BOOL_AND", () => {
     const db = sumak({ dialect: sqliteDialect(), tables })
-    const q = db
-      .selectFrom("flags")
-      .select({ allPassed: boolAnd(passed) })
-      .compile(db.printer())
-    expect(q.sql).toContain('BOOL_AND("passed")')
+    expect(() =>
+      db
+        .selectFrom("flags")
+        .select({ v: boolAnd(passed) })
+        .compile(db.printer()),
+    ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("composes with GROUP BY for per-region all-passed flag", () => {
@@ -238,13 +240,14 @@ describe("boolOr(expr) — supported dialects", () => {
     expect(q.sql).toContain('BOOL_OR("passed")')
   })
 
-  it("emits BOOL_OR on SQLite (3.45+)", () => {
+  it("throws on SQLite, which has no BOOL_OR", () => {
     const db = sumak({ dialect: sqliteDialect(), tables })
-    const q = db
-      .selectFrom("flags")
-      .select({ anyPassed: boolOr(passed) })
-      .compile(db.printer())
-    expect(q.sql).toContain('BOOL_OR("passed")')
+    expect(() =>
+      db
+        .selectFrom("flags")
+        .select({ v: boolOr(passed) })
+        .compile(db.printer()),
+    ).toThrow(UnsupportedDialectFeatureError)
   })
 })
 

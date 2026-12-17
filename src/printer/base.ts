@@ -52,10 +52,12 @@ import { assertNever, UnsupportedDialectFeatureError } from "../errors.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { formatParam } from "../utils/param.ts"
+import { resolveRawSentinels } from "../utils/raw-sentinel.ts"
 import { escapeStringLiteral, validateDataType, validateFunctionName } from "../utils/security.ts"
+import { castTypeFor } from "./cast-types.ts"
 import {
+  FUNCTION_FEATURES,
   NILADIC_FUNCTIONS,
-  SEQUENCE_FUNCTIONS,
   STANDARD_FUNCTIONS,
   WINDOW_ONLY_FUNCTIONS,
 } from "./function-tables.ts"
@@ -560,6 +562,9 @@ export class BasePrinter implements Printer {
   }
 
   protected printBinaryOp(node: BinaryOpNode): string {
+    if (node.op === "@>" || node.op === "<@" || node.op === "&&") {
+      assertFeature(this.dialect, "ARRAY_CONTAINS_OPS")
+    }
     // For same-op AND/OR chains, walk the left spine iteratively
     // instead of recursing through `printExpression` for each
     // intermediate `binary_op`. The output is byte-for-byte identical
@@ -608,76 +613,64 @@ export class BasePrinter implements Printer {
 
   protected printFunctionCall(node: FunctionCallNode): string {
     validateFunctionName(node.name)
+    const upper = node.name.toUpperCase()
     // Window-only functions (ROW_NUMBER, LAG, …) are meaningless without
     // an OVER clause — every dialect rejects them at runtime. Trap the
     // missing OVER at print time with a message that points at `over()`.
-    if (!this.insideOver && WINDOW_ONLY_FUNCTIONS.has(node.name.toUpperCase())) {
+    if (!this.insideOver && WINDOW_ONLY_FUNCTIONS.has(upper)) {
       throw new Error(
-        `${node.name.toUpperCase()} is a window function — it must be used with \`over(${node.name.toLowerCase()}(), w => …)\`. ` +
+        `${upper} is a window function — it must be used with \`over(${node.name.toLowerCase()}(), w => …)\`. ` +
           "Bare calls emit invalid SQL on every dialect.",
       )
     }
-    // SQL:92 niladic functions are spelled as keywords (no parentheses).
-    // `CURRENT_TIMESTAMP()` is invalid on MSSQL; the bare keyword is
-    // portable across pg/mysql/sqlite/mssql.
-    if (NILADIC_FUNCTIONS.has(node.name.toUpperCase()) && node.args.length === 0 && !node.filter) {
-      let result = node.name.toUpperCase()
-      if (node.alias) {
-        result += ` AS ${quoteIdentifier(node.alias, this.dialect)}`
-      }
-      return result
+    const gate = FUNCTION_FEATURES[upper]
+    if (gate !== undefined) assertFeature(this.dialect, gate)
+    if ((upper === "LTRIM" || upper === "RTRIM") && node.args.length > 1) {
+      assertFeature(this.dialect, "TRIM_CHARS_ARG")
     }
-    // Sequence-access functions (`nextval` / `currval` / `setval`) —
-    // PG-only function-shape grammar. Refuse on MySQL / SQLite / MSSQL
-    // before any argument rendering happens. MSSQL has the equivalent
-    // `NEXT VALUE FOR <seq>` grammar but it's not a function call —
-    // supporting it needs a dedicated AST node and printer pass.
-    if (SEQUENCE_FUNCTIONS.has(node.name.toUpperCase())) {
-      assertFeature(this.dialect, "SEQUENCE_FNS")
+    if (node.withinGroup && node.withinGroup.length > 0) {
+      assertFeature(this.dialect, "ORDERED_SET_AGGREGATES")
+    }
+    const dialectSql = this.printDialectFunction(node, upper)
+    if (dialectSql !== undefined) return dialectSql
+    // SQL:92 niladic functions are spelled as keywords (no parentheses).
+    // `CURRENT_TIMESTAMP()` is invalid on MSSQL and SQLite.
+    if (NILADIC_FUNCTIONS.has(upper) && node.args.length === 0 && !node.filter) {
+      return this.withAlias(node, upper)
     }
     // SQL standard `EXTRACT(<field> FROM <expr>)` — the field name sits
     // outside the argument list and uses the `FROM` keyword instead of
     // a comma, so the regular argument-printing path produces invalid
-    // SQL. Special-case it here when `extractField` is set; the field
-    // name went through an allowlist in the builder, so it's safe to
-    // emit verbatim.
+    // SQL. The field name went through an allowlist in the builder, so
+    // it's safe to emit verbatim.
     if (node.extractField !== undefined) {
       assertFeature(this.dialect, "EXTRACT_FN")
       const exprArg = node.args[0]
       if (!exprArg) {
         throw new Error("EXTRACT requires exactly one expression argument")
       }
-      let extractResult = `EXTRACT(${node.extractField} FROM ${this.printExpression(exprArg)})`
-      if (node.alias) {
-        extractResult += ` AS ${quoteIdentifier(node.alias, this.dialect)}`
-      }
-      return extractResult
+      return this.withAlias(
+        node,
+        `EXTRACT(${node.extractField} FROM ${this.printExpression(exprArg)})`,
+      )
     }
     // SQL standard `POSITION(<needle> IN <haystack>)` — the `IN` keyword
-    // sits between the two arguments instead of a comma. The regular
-    // argument-printing path would emit `POSITION(needle, haystack)`,
-    // which only PG quietly tolerates as a non-standard 2-arg shape;
-    // MySQL/SQLite reject it. Special-case here when the builder marks
-    // the node with `isPositionCall`. MSSQL's printer overrides this
-    // branch to emit `CHARINDEX(needle, haystack)` instead.
+    // sits between the two arguments instead of a comma. SQLite and MSSQL
+    // print their own function in `printDialectFunction`.
     if (node.isPositionCall) {
       const needleArg = node.args[0]
       const haystackArg = node.args[1]
       if (!needleArg || !haystackArg || node.args.length !== 2) {
         throw new Error("POSITION requires exactly two arguments (needle, haystack)")
       }
-      let posResult = `POSITION(${this.printExpression(needleArg)} IN ${this.printExpression(haystackArg)})`
-      if (node.alias) {
-        posResult += ` AS ${quoteIdentifier(node.alias, this.dialect)}`
-      }
-      return posResult
+      return this.withAlias(
+        node,
+        `POSITION(${this.printExpression(needleArg)} IN ${this.printExpression(haystackArg)})`,
+      )
     }
     // SQL standard `OVERLAY(<target> PLACING <replacement> FROM <from>
     // [FOR <count>])` — uses `PLACING` / `FROM` / `FOR` keywords inside
-    // the call instead of commas. Special-case when the builder marks
-    // the node with `isOverlayCall`. PG, MSSQL (2017+), and MySQL 8
-    // (8.0.4+) accept this form. SQLite has no equivalent and the
-    // SQLite printer refuses via OVERLAY_FN.
+    // the call instead of commas. Only PG has it (`OVERLAY_FN`).
     if (node.isOverlayCall) {
       assertFeature(this.dialect, "OVERLAY_FN")
       const targetArg = node.args[0]
@@ -691,12 +684,27 @@ export class BasePrinter implements Printer {
       if (countArg) {
         ovResult += ` FOR ${this.printExpression(countArg)}`
       }
-      ovResult += ")"
-      if (node.alias) {
-        ovResult += ` AS ${quoteIdentifier(node.alias, this.dialect)}`
-      }
-      return ovResult
+      return this.withAlias(node, `${ovResult})`)
     }
+    return this.printCallBody(node)
+  }
+
+  /**
+   * Dialect hook run after the feature gates and before the generic
+   * call. Return the SQL for a function the dialect spells differently
+   * (or `undefined` to print it as written). Arguments must be printed in
+   * the order they appear in the SQL so positional `?` parameters line up.
+   */
+  protected printDialectFunction(_node: FunctionCallNode, _upper: string): string | undefined {
+    return undefined
+  }
+
+  protected withAlias(node: { readonly alias?: string }, sql: string): string {
+    return node.alias ? `${sql} AS ${quoteIdentifier(node.alias, this.dialect)}` : sql
+  }
+
+  /** `NAME([DISTINCT] args [ORDER BY …] [RETURNING t]) [WITHIN GROUP …] [FILTER …]`. */
+  protected printCallBody(node: FunctionCallNode): string {
     const distinctPrefix = node.distinct ? "DISTINCT " : ""
     let inner = `${distinctPrefix}${node.args.map((a) => this.printExpression(a)).join(", ")}`
     if (node.orderBy && node.orderBy.length > 0) {
@@ -727,10 +735,7 @@ export class BasePrinter implements Printer {
     if (node.filter) {
       result += ` FILTER (WHERE ${this.printExpression(node.filter)})`
     }
-    if (node.alias) {
-      result += ` AS ${quoteIdentifier(node.alias, this.dialect)}`
-    }
-    return result
+    return this.withAlias(node, result)
   }
 
   protected printParam(node: ParamNode): string {
@@ -757,21 +762,15 @@ export class BasePrinter implements Printer {
   coerceParam = (value: unknown): unknown => this.coerceParamValue(value)
 
   protected printRaw(node: RawNode): string {
-    // `sql` tagged templates embed interpolated values using a null-byte
-    // sentinel `\x00SUMAK_PARAM_N\x00` that users can't type in a string
-    // literal. Printer substitutes them with dialect-correct placeholders,
-    // using the current `this.params` length as the base offset so raw
-    // params interleave correctly with surrounding param positions.
+    // `sql` tagged templates leave NUL-delimited sentinels (`raw-sentinel.ts`)
+    // that users can't type in a string literal: parameters, identifiers and
+    // literals. The printer fills them in for this dialect, numbering raw
+    // params from the current `this.params` length so they interleave
+    // correctly with surrounding param positions.
     const baseIndex = this.params.length
     this.params.push(...node.params)
-    // NUL (U+0000) delimited sentinel — oxlint flags the \x00 escape in
-    // regex as a control-char warning; the unicode escape form is
-    // semantically identical and lint-clean.
-    const SENTINEL_START = "\u0000SUMAK_PARAM_"
-    if (node.sql.indexOf(SENTINEL_START) === -1) return node.sql
-    // oxlint-disable-next-line no-control-regex — intentional sentinel
-    return node.sql.replace(/\u0000SUMAK_PARAM_(\d+)\u0000/g, (_m, i) =>
-      formatParam(baseIndex + Number(i), this.dialect),
+    return resolveRawSentinels(node.sql, this.dialect, baseIndex, (value) =>
+      this.printLiteral({ type: "literal", value }),
     )
   }
 
@@ -892,7 +891,7 @@ export class BasePrinter implements Printer {
 
   protected printCast(node: CastNode): string {
     validateDataType(node.dataType)
-    return `CAST(${this.printExpression(node.expr)} AS ${node.dataType})`
+    return `CAST(${this.printExpression(node.expr)} AS ${castTypeFor(this.dialect, node.dataType)})`
   }
 
   protected printExists(node: ExistsNode): string {
