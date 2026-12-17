@@ -8,7 +8,7 @@ import { applyMigration, planMigration } from "../../../src/migrate/runner.ts"
 import { integer, serial, text, varchar } from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { defineTable } from "../../../src/schema/table.ts"
-import { sumak } from "../../legacy.ts"
+import { sumak } from "../../../src/sumak.ts"
 
 // Real-MSSQL roundtrip. Skipped unless INTEGRATION_DB=1 is set.
 // Start with:
@@ -94,7 +94,7 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
         {},
       ),
     }
-    const db = sumak({ dialect: mssqlDialect(), driver, tables })
+    const db = sumak({ dialect: mssqlDialect(), driver, schema: defineSchema({ tables }) })
 
     // Clean slate. MSSQL's FK drop-order is finicky; explicit order
     // + IF EXISTS guard keeps reruns idempotent.
@@ -128,7 +128,7 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
     const [row] = await db
       .selectFrom("it_mssql_users")
       .select("id", "email", "name")
-      .where(({ email }) => email.eq("ada@x.io"))
+      .where(({ it_mssql_users }) => it_mssql_users.email.eq("ada@x.io"))
       .many()
     expect(row?.email).toBe("ada@x.io")
     expect(Number(row?.id)).toBe(1)
@@ -160,7 +160,7 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
   }
 
   it("adds unique, references and check to existing columns, enforces them, and plans no changes", async () => {
-    const db = sumak({ dialect: mssqlDialect(), driver, tables: keys })
+    const db = sumak({ dialect: mssqlDialect(), driver, schema: defineSchema({ tables: keys }) })
     await applyMigration(db, {}, keysBase, { transaction: false })
     await driver.execute("INSERT INTO it_mssql_keys_users (email) VALUES ('a@x.io')", [])
 
@@ -192,7 +192,11 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
   })
 
   it("drops them again when the schema no longer declares them", async () => {
-    const db = sumak({ dialect: mssqlDialect(), driver, tables: keysBase })
+    const db = sumak({
+      dialect: mssqlDialect(),
+      driver,
+      schema: defineSchema({ tables: keysBase }),
+    })
     await applyMigration(db, {}, keys, { transaction: false })
     await expect(
       driver.execute("INSERT INTO it_mssql_keys_posts (authorId) VALUES (999)", []),
@@ -212,7 +216,11 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
         editorId: integer().references("it_mssql_keys_users", "id"),
       },
     }
-    const db = sumak({ dialect: mssqlDialect(), driver, tables: withColumn })
+    const db = sumak({
+      dialect: mssqlDialect(),
+      driver,
+      schema: defineSchema({ tables: withColumn }),
+    })
     await applyMigration(db, {}, keysBase, { transaction: false })
     await applyMigration(db, keysBase, withColumn, { transaction: false })
     await expect(
@@ -229,7 +237,7 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
       "CREATE TABLE it_mssql_keys_posts (id int IDENTITY(1,1) PRIMARY KEY NOT NULL, authorId int REFERENCES it_mssql_keys_users(id), age int CHECK (age >= 0))",
       [],
     )
-    const db = sumak({ dialect: mssqlDialect(), driver, tables: keys })
+    const db = sumak({ dialect: mssqlDialect(), driver, schema: defineSchema({ tables: keys }) })
     const schema = defineSchema({ tables: keys })
     const live = await readLiveSchema(db, schema)
     expect(live.warnings).toEqual([])

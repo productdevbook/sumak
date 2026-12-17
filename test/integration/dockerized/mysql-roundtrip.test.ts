@@ -8,7 +8,7 @@ import { applyMigration, planMigration } from "../../../src/migrate/runner.ts"
 import { integer, serial, text, varchar } from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { defineTable } from "../../../src/schema/table.ts"
-import { sumak } from "../../legacy.ts"
+import { sumak } from "../../../src/sumak.ts"
 
 // Real-MySQL roundtrip. Skipped unless INTEGRATION_DB=1 is set,
 // because it needs the docker-compose MySQL running. Spin up with:
@@ -108,7 +108,7 @@ describe.skipIf(!enabled)("mysql — real server roundtrip", () => {
         },
       ),
     }
-    const db = sumak({ dialect: mysqlDialect(), driver, tables })
+    const db = sumak({ dialect: mysqlDialect(), driver, schema: defineSchema({ tables }) })
 
     // Clean slate — drop any leftover tables from a previous failed run.
     await driver.execute("DROP TABLE IF EXISTS it_mysql_posts", [])
@@ -137,7 +137,7 @@ describe.skipIf(!enabled)("mysql — real server roundtrip", () => {
     const [row] = await db
       .selectFrom("it_mysql_users")
       .select("id", "email", "name")
-      .where(({ id }) => id.eq(1))
+      .where(({ it_mysql_users }) => it_mysql_users.id.eq(1))
       .many()
     expect(row?.email).toBe("ada@x.io")
 
@@ -180,7 +180,7 @@ describe.skipIf(!enabled)("mysql — real server roundtrip", () => {
   }
 
   it("adds unique, references and check to existing columns, enforces them, and plans no changes", async () => {
-    const db = sumak({ dialect: mysqlDialect(), driver, tables: keys })
+    const db = sumak({ dialect: mysqlDialect(), driver, schema: defineSchema({ tables: keys }) })
     await drop()
     await applyMigration(db, {}, keysBase, { transaction: false })
     await driver.execute("INSERT INTO it_mysql_keys_users (email) VALUES ('a@x.io')", [])
@@ -216,7 +216,11 @@ describe.skipIf(!enabled)("mysql — real server roundtrip", () => {
   })
 
   it("drops them again when the schema no longer declares them", async () => {
-    const db = sumak({ dialect: mysqlDialect(), driver, tables: keysBase })
+    const db = sumak({
+      dialect: mysqlDialect(),
+      driver,
+      schema: defineSchema({ tables: keysBase }),
+    })
     await drop()
     await applyMigration(db, {}, keys, { transaction: false })
     await expect(
@@ -238,7 +242,11 @@ describe.skipIf(!enabled)("mysql — real server roundtrip", () => {
         editorId: integer().references("it_mysql_keys_users", "id"),
       },
     }
-    const db = sumak({ dialect: mysqlDialect(), driver, tables: withColumn })
+    const db = sumak({
+      dialect: mysqlDialect(),
+      driver,
+      schema: defineSchema({ tables: withColumn }),
+    })
     await drop()
     await applyMigration(db, {}, keysBase, { transaction: false })
     await applyMigration(db, keysBase, withColumn, { transaction: false })
@@ -271,7 +279,7 @@ describe.skipIf(!enabled)("mysql — real server roundtrip", () => {
           age: integer(),
         },
       }
-      const db = sumak({ dialect: mysqlDialect(), driver, tables })
+      const db = sumak({ dialect: mysqlDialect(), driver, schema: defineSchema({ tables }) })
       const schema = defineSchema({ tables })
       await legacy(false)
 
@@ -300,7 +308,7 @@ describe.skipIf(!enabled)("mysql — real server roundtrip", () => {
           age: integer(),
         },
       }
-      const db = sumak({ dialect: mysqlDialect(), driver, tables })
+      const db = sumak({ dialect: mysqlDialect(), driver, schema: defineSchema({ tables }) })
       const schema = defineSchema({ tables })
       await legacy(true)
 

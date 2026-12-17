@@ -1,8 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createView } from "../../../src/builder/ddl/create-view.ts"
-import { unsafeRawExpr } from "../../../src/builder/eb.ts"
-import { sql } from "../../../src/builder/sql.ts"
 import { generateCommand } from "../../../src/cli/commands/generate.ts"
 import { migrateCommand } from "../../../src/cli/commands/migrate.ts"
 import type { SumakConfig } from "../../../src/cli/config.ts"
@@ -10,6 +8,7 @@ import { CliError } from "../../../src/cli/errors.ts"
 import { mssqlDialect } from "../../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../../src/dialect/mysql.ts"
 import type { Driver } from "../../../src/driver/types.ts"
+import { sql } from "../../../src/query/sql.ts"
 import { ColumnBuilder, integer, varchar } from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { defineTable } from "../../../src/schema/table.ts"
@@ -104,7 +103,7 @@ export function buildSchema(dialect: "mysql" | "mssql", v: Variant = {}) {
       probe
         .selectFrom("lcs_orders")
         .select("order_no")
-        .where(() => unsafeRawExpr(`qty > ${v.viewMin ?? 5}`))
+        .where(() => sql<boolean>`qty > ${sql.lit(v.viewMin ?? 5)}`)
         .build(),
     )
     .build()

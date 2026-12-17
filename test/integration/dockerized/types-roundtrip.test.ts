@@ -8,7 +8,8 @@ import { mysql2Driver } from "../../../src/drivers/mysql2.ts"
 import { UnsupportedDialectFeatureError } from "../../../src/errors.ts"
 import { applyMigration, planMigration } from "../../../src/migrate/runner.ts"
 import { interval, text } from "../../../src/schema/column.ts"
-import { sumak } from "../../legacy.ts"
+import { defineSchema } from "../../../src/schema/define-schema.ts"
+import { sumak } from "../../../src/sumak.ts"
 import { expectedRow, runAllTypes } from "./all-types.ts"
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
@@ -103,13 +104,17 @@ describe.skipIf(!enabled)("every column factory on a real server", () => {
       const unique = sumak({
         dialect: dialect(),
         driver: driver(),
-        tables: { t: { a: text().unique() } },
+        schema: defineSchema({ tables: { t: { a: text().unique() } } }),
       })
       await expect(applyMigration(unique, {}, { t: { a: text().unique() } })).rejects.toThrow(
         UnsupportedDialectFeatureError,
       )
       const withInterval = { t: { a: interval() } }
-      const db = sumak({ dialect: dialect(), driver: driver(), tables: withInterval })
+      const db = sumak({
+        dialect: dialect(),
+        driver: driver(),
+        schema: defineSchema({ tables: withInterval }),
+      })
       expect(() => planMigration(db, {}, withInterval)).toThrow(UnsupportedDialectFeatureError)
     },
   )
