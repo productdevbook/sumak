@@ -22,7 +22,14 @@ export function identSentinel(parts: readonly string[]): string {
 
 /** Placeholder the printer replaces with the dialect's spelling of a literal. */
 export function literalSentinel(value: string | number | boolean | null): string {
-  return `\u0000SUMAK_LIT:${encodeURIComponent(JSON.stringify(value))}\u0000`
+  // JSON turns NaN and Infinity into null and refuses bigint.
+  const json =
+    typeof value === "number"
+      ? { number: String(value) }
+      : typeof value === "boolean" || value === null
+        ? value
+        : String(value)
+  return `\u0000SUMAK_LIT:${encodeURIComponent(JSON.stringify(json))}\u0000`
 }
 
 export function decodeIdentSentinel(encoded: string): string[] {
@@ -30,7 +37,12 @@ export function decodeIdentSentinel(encoded: string): string[] {
 }
 
 export function decodeLiteralSentinel(encoded: string): string | number | boolean | null {
-  return JSON.parse(decodeURIComponent(encoded)) as string | number | boolean | null
+  const json = JSON.parse(decodeURIComponent(encoded)) as
+    | string
+    | boolean
+    | null
+    | { readonly number: string }
+  return typeof json === "object" && json !== null ? Number(json.number) : json
 }
 
 export type SentinelValue = string | number | boolean | null

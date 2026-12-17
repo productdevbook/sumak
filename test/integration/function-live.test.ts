@@ -41,6 +41,7 @@ describe("function SQL runs on PGlite", () => {
     async (id, c) => {
       const expected = FN_EXPECTED[id]!.pg
       if ("unsupported" in expected) return
+      if (id === "currval") await pg.query("SELECT nextval('fn_seq')")
       const { sql, params } = compileCase(pgDb, c)
       const rows = (await pg.query(sql, [...params])).rows as Record<string, unknown>[]
       if (expected.value) expect(normalizeRows(c, rows)).toEqual(expected.value)

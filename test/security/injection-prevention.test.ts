@@ -5,6 +5,7 @@ import { sql } from "../../src/builder/sql.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { Dialect } from "../../src/dialect/types.ts"
 import { SecurityError } from "../../src/errors.ts"
 import { PgPrinter } from "../../src/printer/pg.ts"
@@ -216,11 +217,26 @@ describe("SQL Injection Prevention", () => {
     })
 
     it("escapes backslashes in sql tagged template literals", () => {
-      const expr = sql`SELECT ${val("test\\' OR 1=1 --")}`
-      const node = (expr as any).node
-      // The backslash and single-quote must both be escaped
-      expect(node.sql).toContain("\\\\")
-      expect(node.sql).toContain("''")
+      for (const dialect of [pgDialect(), mysqlDialect(), sqliteDialect(), mssqlDialect()]) {
+        const q = sumak({ dialect, tables: { users: { id: serial().primaryKey() } } })
+          .selectFrom("users")
+          .select({ v: sql`${val("test\\' OR 1=1 --")}` })
+          .toSQL()
+        expect(q.sql).toContain("'test\\\\'' OR 1=1 --'")
+        expect(q.params).toEqual([])
+      }
+    })
+
+    it("keeps non-finite and bigint literals in sql tagged template literals", () => {
+      const printed = (value: unknown) =>
+        db
+          .selectFrom("users")
+          .select({ v: sql`${val(value as number)}` })
+          .toSQL().sql
+      expect(printed(Number.NaN)).toContain("SELECT NaN AS")
+      expect(printed(Number.POSITIVE_INFINITY)).toContain("SELECT Infinity AS")
+      expect(printed(10n)).toContain("SELECT '10' AS")
+      expect(printed(1.5)).toContain("SELECT 1.5 AS")
     })
   })
 

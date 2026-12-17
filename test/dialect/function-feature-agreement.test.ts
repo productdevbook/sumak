@@ -5,6 +5,7 @@ import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { FUNCTION_FEATURES } from "../../src/printer/function-tables.ts"
 import { sumak } from "../../src/sumak.ts"
 import { FN_CASES, FN_TABLES, compileCase } from "../helpers/function-catalog.ts"
@@ -36,7 +37,7 @@ describe("features.ts and the printers agree", () => {
         const db = sumak({ dialect: dialects[dialect], tables: FN_TABLES })
         const supported = supportsFeature(dialect, c.feature!)
         if (supported) expect(() => compileCase(db, c)).not.toThrow()
-        else expect(() => compileCase(db, c)).toThrow(FEATURES[c.feature!].label)
+        else expect(() => compileCase(db, c)).toThrow(UnsupportedDialectFeatureError)
       })
     })
   }
