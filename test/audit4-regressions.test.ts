@@ -2,21 +2,24 @@ import { describe, expect, it } from "vitest"
 
 import type { ExpressionNode, SelectNode } from "../src/ast/nodes.ts"
 import { createSelectNode, tableRef } from "../src/ast/nodes.ts"
-import { sql } from "../src/builder/sql.ts"
 import { pgDialect } from "../src/dialect/pg.ts"
 import { withSchema } from "../src/plugin/factories.ts"
 import { OptimisticLockPlugin } from "../src/plugin/optimistic-lock.ts"
 import { MssqlPrinter } from "../src/printer/mssql.ts"
 import { MysqlPrinter } from "../src/printer/mysql.ts"
 import { SqlitePrinter } from "../src/printer/sqlite.ts"
+import { sql } from "../src/query/sql.ts"
 import { integer, serial, text } from "../src/schema/column.ts"
-import { sumak } from "./legacy.ts"
+import { defineSchema } from "../src/schema/define-schema.ts"
+import { sumak } from "../src/sumak.ts"
 
 describe("Audit #4 regressions", () => {
   describe("sql`` template — __PARAM_N__ substitution", () => {
     const db = sumak({
       dialect: pgDialect(),
-      tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      schema: defineSchema({
+        tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      }),
     })
 
     it("single interpolation becomes a dialect placeholder, not a literal sentinel", () => {
@@ -33,7 +36,7 @@ describe("Audit #4 regressions", () => {
     it("multiple interpolations combine with surrounding params at the correct offsets", () => {
       const q = db
         .selectFrom("users")
-        .where(({ name }) => name.eq("Alice"))
+        .where(({ users }) => users.name.eq("Alice"))
         .where(() => sql<boolean>`id > ${5} AND id < ${100}`)
         .select("id")
         .toSQL()
@@ -104,20 +107,20 @@ describe("Audit #4 regressions", () => {
     const db = sumak({
       dialect: pgDialect(),
       plugins: [withSchema("tenant_1")],
-      tables: {
-        users: { id: serial().primaryKey(), name: text().notNull() },
-        staging: { id: serial().primaryKey(), name: text().notNull() },
-      },
+      schema: defineSchema({
+        tables: {
+          users: { id: serial().primaryKey(), name: text().notNull() },
+          staging: { id: serial().primaryKey(), name: text().notNull() },
+        },
+      }),
     })
 
     it("qualifies both target and source tables in a MERGE", () => {
       const q = db
-        .mergeInto("users", {
-          source: "staging",
-          alias: "s",
-          on: ({ target, source }) => target.id.eq(source.id),
-        })
-        .whenMatchedThenUpdate({ name: "x" })
+        .mergeInto("users")
+        .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+        .whenMatched()
+        .update({ name: "x" })
         .toSQL()
       expect(q.sql).toContain('"tenant_1"."users"')
       expect(q.sql).toContain('"tenant_1"."staging"')
@@ -130,11 +133,10 @@ describe("Audit #4 regressions", () => {
       // a single broken identifier `"tenant_1.staging"` in the ON clause.
       // Now we derive the alias from the last segment of the source.
       const q = db
-        .mergeInto("users", {
-          source: "staging",
-          on: ({ target, source }) => target.id.eq(source.id),
-        })
-        .whenMatchedThenUpdate({ name: "x" })
+        .mergeInto("users")
+        .using("staging", ({ users, staging }) => users.id.eq(staging.id))
+        .whenMatched()
+        .update({ name: "x" })
         .toSQL()
       expect(q.sql).toContain('"tenant_1"."staging"')
       // The alias is `staging` (the last segment), not `tenant_1.staging`.
@@ -152,18 +154,20 @@ describe("Audit #4 regressions", () => {
           new OptimisticLockPlugin({ tables: ["users"], currentVersion: () => version }),
           new OptimisticLockPlugin({ tables: ["users"], currentVersion: () => version }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            name: text().notNull(),
-            version: integer().defaultTo(0),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              name: text().notNull(),
+              version: integer().defaultTo(0),
+            },
           },
-        },
+        }),
       })
       const q = db
         .update("users")
         .set({ name: "Bob" })
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL()
       // The `"version" = ("version" + 1)` SET entry must appear exactly
       // once — doubling it is the bug a double-registered plugin would

@@ -3,14 +3,17 @@ import { describe, expect, it } from "vitest"
 import { col, eq, param, star } from "../src/ast/expression.ts"
 import type { DeleteNode, FunctionCallNode, InsertNode, SelectNode } from "../src/ast/nodes.ts"
 import { createDeleteNode, createInsertNode, createSelectNode, tableRef } from "../src/ast/nodes.ts"
-import { over, rowNumber } from "../src/builder/eb.ts"
+import { compileDDL, ddl } from "../src/ddl.ts"
 import { pgDialect } from "../src/dialect/pg.ts"
 import { UnsupportedDialectFeatureError } from "../src/errors.ts"
+import { rowNumber } from "../src/pg.ts"
 import { MssqlPrinter } from "../src/printer/mssql.ts"
 import { MysqlPrinter } from "../src/printer/mysql.ts"
 import { PgPrinter } from "../src/printer/pg.ts"
+import { column } from "../src/query/expression.ts"
 import { serial, text } from "../src/schema/column.ts"
-import { sumak } from "./legacy.ts"
+import { defineSchema } from "../src/schema/define-schema.ts"
+import { sumak } from "../src/sumak.ts"
 
 describe("Audit #5 regressions", () => {
   describe("MSSQL OUTPUT clause handles qualified star", () => {
@@ -70,11 +73,14 @@ describe("Audit #5 regressions", () => {
   describe("MySQL GROUPS window frame rejection", () => {
     it("mysql throws UnsupportedDialectFeatureError on GROUPS frame", () => {
       const printer = new MysqlPrinter()
-      const expr = over(rowNumber(), (w) => w.orderBy("id").groups({ type: "unbounded_preceding" }))
+      const expr = rowNumber().over({
+        orderBy: [column("id")],
+        frame: { kind: "GROUPS", start: { type: "unbounded_preceding" } },
+      })
       const node: SelectNode = {
         ...createSelectNode(),
         from: tableRef("t"),
-        columns: [(expr as any).node],
+        columns: [expr.node],
       }
       expect(() => printer.print(node)).toThrow(UnsupportedDialectFeatureError)
     })
@@ -82,12 +88,15 @@ describe("Audit #5 regressions", () => {
     it("pg allows GROUPS frame (PG 11+ supports it)", () => {
       const db = sumak({
         dialect: pgDialect(),
-        tables: { t: { id: serial().primaryKey() } },
+        schema: defineSchema({ tables: { t: { id: serial().primaryKey() } } }),
       })
       const r = db
         .selectFrom("t")
         .select({
-          rn: over(rowNumber(), (w) => w.orderBy("id").groups({ type: "unbounded_preceding" })),
+          rn: rowNumber().over({
+            orderBy: [column("id")],
+            frame: { kind: "GROUPS", start: { type: "unbounded_preceding" } },
+          }),
         })
         .toSQL()
       expect(r.sql).toContain("GROUPS UNBOUNDED PRECEDING")
@@ -97,7 +106,9 @@ describe("Audit #5 regressions", () => {
   describe("SELECT … UNION: ORDER BY / LIMIT / OFFSET emitted after the set-op", () => {
     const db = sumak({
       dialect: pgDialect(),
-      tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      schema: defineSchema({
+        tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      }),
     })
 
     it("UNION with outer ORDER BY places ORDER BY after the second SELECT", () => {
@@ -170,23 +181,25 @@ describe("Audit #5 regressions", () => {
   describe("CREATE INDEX USING rejects non-identifier strings", () => {
     const db = sumak({
       dialect: pgDialect(),
-      tables: { users: { id: serial().primaryKey(), tags: text().notNull() } },
+      schema: defineSchema({
+        tables: { users: { id: serial().primaryKey(), tags: text().notNull() } },
+      }),
     })
 
     it("accepts bare identifier (btree, gin, gist)", () => {
-      const node = db.schema.createIndex("idx").on("users").column("tags").using("gin").build()
-      const r = db.compileDDL(node)
+      const node = ddl(db).createIndex("idx").on("users").column("tags").using("gin").build()
+      const r = compileDDL(db, node)
       expect(r.sql).toContain("USING gin")
     })
 
     it("rejects attacker-controlled strings with extra statements", () => {
-      const node = db.schema
+      const node = ddl(db)
         .createIndex("idx")
         .on("users")
         .column("tags")
         .using("btree; DROP TABLE users--")
         .build()
-      expect(() => db.compileDDL(node)).toThrow()
+      expect(() => compileDDL(db, node)).toThrow()
     })
   })
 })

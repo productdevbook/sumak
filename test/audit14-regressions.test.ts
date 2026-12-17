@@ -2,13 +2,15 @@ import { describe, expect, it } from "vitest"
 
 import { createDeleteNode, createMergeNode, createUpdateNode } from "../src/ast/nodes.ts"
 import type { DeleteNode, MergeNode, SubqueryNode, UpdateNode } from "../src/ast/nodes.ts"
-import { case_ } from "../src/builder/eb.ts"
 import { mssqlDialect } from "../src/dialect/mssql.ts"
 import { UnsupportedDialectFeatureError } from "../src/errors.ts"
+import { case_ } from "../src/pg.ts"
 import { MssqlPrinter } from "../src/printer/mssql.ts"
 import { PgPrinter } from "../src/printer/pg.ts"
+import { val } from "../src/query/expression.ts"
 import { serial, text } from "../src/schema/column.ts"
-import { sumak } from "./legacy.ts"
+import { defineSchema } from "../src/schema/define-schema.ts"
+import { sumak } from "../src/sumak.ts"
 
 describe("Audit #14 regressions", () => {
   describe("MSSQL UPDATE/DELETE with LIMIT/ORDER BY is rejected", () => {
@@ -77,11 +79,7 @@ describe("Audit #14 regressions", () => {
     })
 
     it("case_().else_(x).end() also throws (ELSE alone is still invalid)", () => {
-      expect(() =>
-        case_()
-          .else_({ node: { type: "literal", value: 1 } } as any)
-          .end(),
-      ).toThrow(/requires at least one \.when/)
+      expect(() => case_().else_(val(1)).end()).toThrow(/requires at least one \.when/)
     })
   })
 
@@ -89,7 +87,7 @@ describe("Audit #14 regressions", () => {
     it(".offset(0) with no limit emits no OFFSET clause and no ORDER BY error", () => {
       const db = sumak({
         dialect: mssqlDialect(),
-        tables: { t: { id: serial().primaryKey(), name: text() } },
+        schema: defineSchema({ tables: { t: { id: serial().primaryKey(), name: text() } } }),
       })
       const r = db.selectFrom("t").select("id").offset(0).toSQL()
       expect(r.sql).toBe("SELECT [id] FROM [t]")
@@ -98,7 +96,7 @@ describe("Audit #14 regressions", () => {
     it(".offset(5) without orderBy still throws", () => {
       const db = sumak({
         dialect: mssqlDialect(),
-        tables: { t: { id: serial().primaryKey(), name: text() } },
+        schema: defineSchema({ tables: { t: { id: serial().primaryKey(), name: text() } } }),
       })
       expect(() => db.selectFrom("t").select("id").offset(5).toSQL()).toThrow(
         UnsupportedDialectFeatureError,
