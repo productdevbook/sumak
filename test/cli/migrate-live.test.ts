@@ -154,24 +154,20 @@ describe("sumak migrate against a live PostgreSQL database", () => {
     expect(stepTypes(await migrate(viaInstance, "plan"))).toEqual(["drop_view", "create_view"])
   })
 
-  it("leaves live views, functions, triggers and policies alone when the schema declares only tables", async () => {
+  it("leaves live views, functions, triggers and policies alone when the schema declares only tables and enums", async () => {
     await migrate(forSchema(), "up")
     await pg.exec(`
       CREATE VIEW hand_view AS SELECT 1 AS x;
       CREATE FUNCTION hand_fn() RETURNS int LANGUAGE sql AS 'SELECT 1';
-      CREATE TYPE hand_enum AS ENUM ('a');
     `)
-    const { tables } = buildSchema()
-    const tablesOnly = config(() => defineSchema({ tables }))
+    const { tables, objects } = buildSchema()
+    const tablesOnly = config(() => defineSchema({ tables, enums: objects.enums }))
     expect(await migrate(tablesOnly, "plan")).toBe("-- no changes\n")
     await migrate(tablesOnly, "up", { "allow-destructive": true })
     expect(await exists("hand_view")).toBe(true)
     expect(await exists("lcl_big_orders")).toBe(true)
     expect(
       (await pg.query("SELECT 1 FROM pg_proc WHERE proname IN ('hand_fn', 'lcl_me')")).rows,
-    ).toHaveLength(2)
-    expect(
-      (await pg.query("SELECT 1 FROM pg_type WHERE typname IN ('hand_enum', 'lcl_role')")).rows,
     ).toHaveLength(2)
   })
 

@@ -1,4 +1,4 @@
-import { describe, expectTypeOf, it } from "vitest"
+import { describe, expect, expectTypeOf, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
@@ -90,8 +90,11 @@ describe("sumak() — schema config inference", () => {
   })
 
   it("tables is no longer an input: the schema is", () => {
+    const tables = { users: { id: serial().primaryKey() } }
     // @ts-expect-error a plain tables record is not accepted; wrap it in defineSchema()
-    sumak({ dialect: pgDialect(), tables: { users: { id: serial().primaryKey() } } })
+    expect(() => sumak({ dialect: pgDialect(), tables })).toThrow(/schema: defineSchema/)
+    // @ts-expect-error neither is one passed as the schema
+    expect(() => sumak({ dialect: pgDialect(), schema: tables })).toThrow(/schema: defineSchema/)
   })
 
   it("SumakConfig.onQuery: the listener type matches the QueryEvent union", () => {

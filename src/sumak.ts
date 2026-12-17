@@ -38,7 +38,7 @@ import { sql } from "./query/sql.ts"
 import type { UpdateBuilder } from "./query/update.ts"
 import { writeRoot } from "./query/write-root.ts"
 import type { WriteRoot } from "./query/write-root.ts"
-import { functionKeys } from "./schema/define-schema.ts"
+import { functionKeys, isSchema } from "./schema/define-schema.ts"
 import type { AnySchema } from "./schema/define-schema.ts"
 import type { ReadableDb, TableNames, WritableDb } from "./schema/schema-types.ts"
 import type { SelectRow } from "./schema/types.ts"
@@ -95,6 +95,11 @@ interface Core {
 export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
   config: SumakConfig<S, D>,
 ): Sumak<S, D> {
+  if (!isSchema(config.schema)) {
+    throw new SumakError(
+      "sumak() needs a schema: sumak({ dialect, schema: defineSchema({ tables }) }).",
+    )
+  }
   const plugins = adoptPlugins(config.schema, config.plugins ?? [])
   const core: Core = {
     dialect: config.dialect as Dialect<SQLDialect>,

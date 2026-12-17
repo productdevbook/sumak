@@ -39,9 +39,9 @@ const heavy = (file: string): boolean =>
 
 describe("what importing sumak bundles", () => {
   it("sees the entry files and follows imports", () => {
-    const files = reachable("src/index.ts")
-    expect(files).toContain("src/sumak.ts")
-    expect(files).toContain("src/printer/base.ts")
+    expect(reachable("src/index.ts")).toContain("src/sumak.ts")
+    expect(reachable("src/index.ts")).toContain("src/query/select.ts")
+    expect(reachable("src/pg.ts")).toContain("src/printer/base.ts")
   })
 
   it.each([
