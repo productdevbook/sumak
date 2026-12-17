@@ -7,7 +7,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { PgPrinter } from "../../src/printer/pg.ts"
-import { val } from "../../src/query/expression.ts"
+import { column, val } from "../../src/query/expression.ts"
 import { allOf, anyOf, array } from "../../src/query/functions.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -132,8 +132,6 @@ describe("quantified operand validation", () => {
   })
 
   it("rejects operands that aren't any of the allowed forms (e.g. a column ref)", () => {
-    expect(() => anyOf({ node: { type: "column_ref", column: "x" } } as never)).toThrow(
-      /subquery, array literal, or array param/,
-    )
+    expect(() => anyOf(column("x") as never)).toThrow(/subquery, array literal, or array param/)
   })
 })

@@ -32,14 +32,7 @@ import type { CompiledQuery } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { QueryContext } from "./context.ts"
 import type { ExpressionLike } from "./expression.ts"
-import {
-  Aliased,
-  OrderTerm,
-  isExpressionLike,
-  isExpressionValue,
-  orderNode,
-  withAlias,
-} from "./expression.ts"
+import { Aliased, OrderTerm, isExpressionValue, orderNode, withAlias } from "./expression.ts"
 import { deepFreeze } from "./freeze.ts"
 import type { Tables } from "./scope.ts"
 
@@ -243,7 +236,7 @@ export function fieldNodes(
     )
   }
   for (const [alias, value] of entries) {
-    if (!isExpressionLike(value))
+    if (!isExpressionValue(value))
       throw new TypeError(`.${method}(): "${alias}" is not an expression.`)
     out.push(withAlias(value.node, alias))
   }
@@ -422,7 +415,7 @@ export function orderingsOf(
   const list: unknown[] = Array.isArray(result) ? result : [result]
   return list.map((item): OrderByNode => {
     if (item instanceof OrderTerm) return orderNode(item)
-    if (!isExpressionLike(item)) {
+    if (!isExpressionValue(item)) {
       throw new TypeError(
         `orderBy() callback must return an expression, asc()/desc() or an array of them; got ${item === undefined ? "undefined: is a return missing?" : typeof item}.`,
       )

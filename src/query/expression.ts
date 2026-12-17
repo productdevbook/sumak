@@ -257,11 +257,11 @@ export class Expression<T> implements ExpressionLike<T> {
   }
 
   and(this: Expression<boolean>, other: ExpressionLike<boolean>): Expression<boolean> {
-    return boolean(binary("AND", this.node, other.node))
+    return boolean(binary("AND", this.node, expressionNode(other, ".and()")))
   }
 
   or(this: Expression<boolean>, other: ExpressionLike<boolean>): Expression<boolean> {
-    return boolean(binary("OR", this.node, other.node))
+    return boolean(binary("OR", this.node, expressionNode(other, ".or()")))
   }
 
   not(this: Expression<boolean>): Expression<boolean> {
@@ -304,7 +304,7 @@ export class Expression<T> implements ExpressionLike<T> {
 
   filter(condition: ExpressionLike<boolean>): Expression<T> {
     const fn = this.#aggregate("filter")
-    return new Expression(frozen({ ...fn, filter: condition.node }))
+    return new Expression(frozen({ ...fn, filter: expressionNode(condition, ".filter()") }))
   }
 
   orderBy(...terms: (OrderTerm<unknown> | ExpressionLike<unknown>)[]): Expression<T> {
@@ -332,7 +332,7 @@ export class Expression<T> implements ExpressionLike<T> {
     const node: WindowFunctionNode = {
       type: "window_function",
       fn,
-      partitionBy: (spec.partitionBy ?? []).map((e) => e.node),
+      partitionBy: (spec.partitionBy ?? []).map((e) => expressionNode(e, "partitionBy")),
       orderBy: (spec.orderBy ?? []).map(orderNode),
       frame: spec.frame,
     }
@@ -359,12 +359,20 @@ export function orderNode(term: OrderTerm<unknown> | ExpressionLike<unknown>): O
   if (term instanceof OrderTerm) {
     return frozen({ expr: term.node, direction: term.direction, nulls: term.nulls })
   }
-  return frozen({ expr: term.node, direction: "ASC" })
+  return frozen({ expr: expressionNode(term, "orderBy"), direction: "ASC" })
 }
 
-/** A value that is an expression, by the brand and not by shape: a JSON value may have a `node` key. */
+/** A value that is an expression, by the brand and not by shape: request data may have a `node` key. */
 export function isExpressionValue(value: unknown): value is ExpressionLike<unknown> {
   return isBrandedExpression(value)
+}
+
+/** The node of an argument that must be an expression; anything else, such as request data, throws. */
+export function expressionNode(value: unknown, where: string): ExpressionNode {
+  if (isBrandedExpression(value)) return value.node
+  throw new TypeError(
+    `${where} expects an expression; got ${value === null ? "null" : typeof value}.`,
+  )
 }
 
 export function assertOrderColumn(column: string): void {
@@ -377,19 +385,9 @@ export function assertOrderColumn(column: string): void {
   )
 }
 
-export function isExpressionLike(value: unknown): value is ExpressionLike<unknown> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as { node?: { type?: unknown } }).node === "object" &&
-    (value as { node: object | null }).node !== null &&
-    typeof (value as { node: { type?: unknown } }).node.type === "string"
-  )
-}
-
 /** Lift a legacy expression (such as `count()`) into the class that has the methods. */
 export function expr<T>(value: ExpressionLike<T>): Expression<T> {
-  return value instanceof Expression ? value : new Expression<T>(value.node)
+  return value instanceof Expression ? value : new Expression<T>(expressionNode(value, "expr()"))
 }
 
 /** A value bound as a parameter. */
@@ -410,7 +408,7 @@ export function or(...predicates: readonly ExpressionLike<boolean>[]): Expressio
 }
 
 export function not(predicate: ExpressionLike<boolean>): Expression<boolean> {
-  return boolean(frozen(rawNot(predicate.node)))
+  return boolean(frozen(rawNot(expressionNode(predicate, "not()"))))
 }
 
 function fold(
@@ -419,8 +417,9 @@ function fold(
   predicates: readonly ExpressionLike<boolean>[],
 ): Expression<boolean> {
   if (predicates.length === 0) return boolean(frozen(rawLit(empty)))
-  let node = predicates[0]!.node
-  for (let i = 1; i < predicates.length; i++) node = binary(op, node, predicates[i]!.node)
+  let node = expressionNode(predicates[0], op)
+  for (let i = 1; i < predicates.length; i++)
+    node = binary(op, node, expressionNode(predicates[i], op))
   return boolean(node)
 }
 

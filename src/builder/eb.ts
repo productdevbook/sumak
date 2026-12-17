@@ -9,6 +9,7 @@ import {
 import * as nodes from "../ast/function-nodes.ts"
 import type { DateIntervalUnit } from "../ast/function-nodes.ts"
 import { MSSQL_ACTION_FUNCTION_NAME } from "../ast/mssql-action.ts"
+import { isBuiltQuery } from "../ast/nodes.ts"
 import type {
   ExpressionNode,
   FrameBound,
@@ -242,6 +243,13 @@ export class Col<T> {
         right: nullCheck,
       }
       return wrap(combined)
+    }
+    if (!isBuiltQuery(values)) {
+      throw new TypeError(
+        ".in() expects an array of values or a query from .build(). Got " +
+          (values === null ? "null" : typeof values) +
+          ". A query-shaped object is refused because user input could inject SQL through it.",
+      )
     }
     return wrap({ type: "in", expr: this._node, values, negated })
   }
@@ -514,7 +522,7 @@ export function val<T extends string | number | boolean | null>(value: T): Expre
  * ```
  */
 export function excluded<T = unknown>(column: string): Expression<T> {
-  return wrap<T>({ type: "column_ref", table: "EXCLUDED", column })
+  return wrap<T>({ type: "column_ref", table: "excluded", column })
 }
 
 /**

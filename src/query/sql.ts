@@ -1,13 +1,13 @@
 import type { Expression as LegacyExpression } from "../ast/typed-expression.ts"
 import { sql as legacySql } from "../builder/sql.ts"
 import { notifyUnsafeUsage } from "../security.ts"
-import { Expression, isExpressionLike } from "./expression.ts"
+import { Expression, isExpressionValue } from "./expression.ts"
 import type { ExpressionLike } from "./expression.ts"
 
 type Interpolated = ExpressionLike<unknown> | string | number | boolean | Date | null
 
 function lift(value: Interpolated): LegacyExpression<never> | string | number | boolean | null {
-  if (isExpressionLike(value)) return value as unknown as LegacyExpression<never>
+  if (isExpressionValue(value)) return value as unknown as LegacyExpression<never>
   return value as string | number | boolean | null
 }
 

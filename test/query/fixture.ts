@@ -29,6 +29,7 @@ export const tables = {
     userId: integer().notNull(),
     title: text().notNull(),
     views: integer().notNull(),
+    tenantId: integer(),
   },
   tags: {
     postId: integer().notNull(),

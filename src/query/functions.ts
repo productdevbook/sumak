@@ -2,7 +2,7 @@ import { param as rawParam } from "../ast/expression.ts"
 import * as nodes from "../ast/function-nodes.ts"
 import type { DateIntervalUnit } from "../ast/function-nodes.ts"
 import type { ExpressionNode, FullTextSearchMode } from "../ast/nodes.ts"
-import { Expression, isExpressionValue, scalar } from "./expression.ts"
+import { Expression, expressionNode, isExpressionValue, scalar } from "./expression.ts"
 import type { ExpressionLike, RowSource, SingleColumn } from "./expression.ts"
 
 type Widen<A> = A extends string
@@ -90,7 +90,7 @@ export class CaseBuilder<T, N extends null | never> {
     condition: ExpressionLike<boolean>,
     result: R,
   ): CaseBuilder<T | Of<R>, N> {
-    const when = { condition: condition.node, result: node(result) }
+    const when = { condition: expressionNode(condition, ".when()"), result: node(result) }
     return new CaseBuilder({ ...this.#state, whens: [...this.#state.whens, when] })
   }
 
@@ -743,15 +743,17 @@ type GroupingItem = ExpressionLike<unknown>
 export function groupingSets(
   sets: ReadonlyArray<ReadonlyArray<GroupingItem>>,
 ): Expression<unknown> {
-  return wrap(nodes.groupingSets(sets.map((s) => s.map((e) => e.node))))
+  return wrap(
+    nodes.groupingSets(sets.map((s) => s.map((e) => expressionNode(e, "groupingSets()")))),
+  )
 }
 
 export function cube(...columns: GroupingItem[]): Expression<unknown> {
-  return wrap(nodes.cube(...columns.map((e) => e.node)))
+  return wrap(nodes.cube(...columns.map((e) => expressionNode(e, "cube()"))))
 }
 
 export function rollup(...columns: GroupingItem[]): Expression<unknown> {
-  return wrap(nodes.rollup(...columns.map((e) => e.node)))
+  return wrap(nodes.rollup(...columns.map((e) => expressionNode(e, "rollup()"))))
 }
 
 // ── Other ─────────────────────────────────────────────────────────────────

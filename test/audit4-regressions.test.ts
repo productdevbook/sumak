@@ -8,6 +8,7 @@ import { OptimisticLockPlugin } from "../src/plugin/optimistic-lock.ts"
 import { MssqlPrinter } from "../src/printer/mssql.ts"
 import { MysqlPrinter } from "../src/printer/mysql.ts"
 import { SqlitePrinter } from "../src/printer/sqlite.ts"
+import { case_ } from "../src/query/functions.ts"
 import { sql } from "../src/query/sql.ts"
 import { integer, serial, text } from "../src/schema/column.ts"
 import { defineSchema } from "../src/schema/define-schema.ts"
@@ -88,18 +89,11 @@ describe("Audit #4 regressions", () => {
   describe("sql`` template — complex expression rejection", () => {
     it("throws with a helpful message instead of emitting `(?)`", () => {
       // A case expression is a "complex" node the template can't inline.
-      const complexExpr = {
-        node: {
-          type: "case",
-          whens: [
-            { condition: { type: "literal", value: true }, result: { type: "literal", value: 1 } },
-          ],
-          else_: { type: "literal", value: 0 },
-        },
-      }
-      expect(() => sql`SELECT ${complexExpr as any} FROM t`).toThrow(
-        /cannot inline a case expression/,
-      )
+      const complexExpr = case_()
+        .when(sql<boolean>`true`, 1)
+        .else_(0)
+        .end()
+      expect(() => sql`SELECT ${complexExpr} FROM t`).toThrow(/cannot inline a case expression/)
     })
   })
 

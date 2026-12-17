@@ -93,23 +93,11 @@ export function unwrap<T>(e: Expression<T>): ExpressionNode {
  * WHERE clause entirely — a silent bug that turns row-scoped DELETEs
  * into table-wide DELETEs. This guard turns that into a loud failure.
  *
- * The check is intentionally looser than `isExpression()`: it accepts
- * any object with a `.node` field that looks like an AST node, even
- * when the expression brand symbol is missing. That keeps the sql``
- * template (which returns plain `{ node }` objects) and hand-rolled
- * AST nodes working without forcing every internal Expression to be
- * branded.
+ * The check is the brand, not the shape: request data that looks like an
+ * expression must not become a predicate.
  */
 export function unwrapPredicate(value: unknown, method: string): ExpressionNode {
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as { node?: unknown }).node === "object" &&
-    (value as { node: unknown }).node !== null &&
-    typeof (value as { node: { type?: unknown } }).node.type === "string"
-  ) {
-    return (value as Expression<unknown>).node
-  }
+  if (isExpression(value)) return value.node
   // Strip "()" or "(callback)" from method name so the example below
   // reads `.where(({ col }) => …)`, not `.where(()({ col }) => …)`.
   const bare = method.replace(/\([^)]*\)$/, "")

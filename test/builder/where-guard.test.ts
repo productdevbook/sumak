@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { unwrapPredicate } from "../../src/ast/typed-expression.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { sql } from "../../src/query/sql.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
@@ -56,9 +57,10 @@ describe("predicate guard — silent .where() bug", () => {
       expect(() => unwrapPredicate(undefined, ".where()")).toThrow(/Got undefined/)
     })
 
-    it("accepts a plain { node } object — sql`` template returns these without the brand", () => {
-      const ast = { node: { type: "literal", value: 1 } }
-      expect(unwrapPredicate(ast, ".where()")).toEqual(ast.node)
+    it("accepts a sql`` expression and refuses a plain { node } object", () => {
+      const made = sql<boolean>`true`
+      expect(unwrapPredicate(made, ".where()")).toBe(made.node)
+      expect(() => unwrapPredicate({ node: made.node }, ".where()")).toThrow(/Expression<boolean>/)
     })
 
     it("throws on an object with a non-AST-shaped node prop", () => {
