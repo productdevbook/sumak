@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest"
 
+import { placeholder } from "../../src/builder/compiled.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { pgDriver } from "../../src/drivers/pg.ts"
 import type { PgStatement } from "../../src/drivers/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { placeholder, sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 // A compiled query's SQL text is fixed, which is the condition a server-side
 // prepared statement needs. PostgreSQL then parses and plans once per
@@ -29,9 +31,11 @@ function make(pool: ReturnType<typeof recordingPool>) {
   return sumak({
     dialect: pgDialect(),
     driver: pgDriver(pool),
-    tables: {
-      users: { id: serial().primaryKey(), name: text().notNull(), age: integer().notNull() },
-    },
+    schema: defineSchema({
+      tables: {
+        users: { id: serial().primaryKey(), name: text().notNull(), age: integer().notNull() },
+      },
+    }),
   })
 }
 
@@ -41,7 +45,7 @@ describe("a compiled query is prepared on the server", () => {
     const query = make(pool)
       .selectFrom("users")
       .select("name")
-      .where(({ age }) => age.gt(placeholder("age") as never))
+      .where(({ users }) => users.age.gt(placeholder("age")))
       .toCompiled<{ age: number }>()
 
     await query.many({ age: 10 })
@@ -82,7 +86,7 @@ describe("a compiled query is prepared on the server", () => {
     await make(pool)
       .selectFrom("users")
       .select("name")
-      .where(({ age }) => age.gt(10))
+      .where(({ users }) => users.age.gt(10))
       .many()
 
     expect(typeof pool.calls[0]).toBe("string")
