@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest"
 
 import { cast, sqlFn, unsafeSqlFn, val } from "../../src/builder/eb.ts"
 import { sql } from "../../src/builder/sql.ts"
+import { mssqlDialect } from "../../src/dialect/mssql.ts"
+import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import type { Dialect } from "../../src/dialect/types.ts"
 import { SecurityError } from "../../src/errors.ts"
 import { PgPrinter } from "../../src/printer/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
@@ -150,24 +153,38 @@ describe("SQL Injection Prevention", () => {
   })
 
   describe("sql.table() identifier escaping", () => {
+    const render = (expr: unknown, dialect: Dialect) => {
+      const d = sumak({ dialect, tables: { users: { id: serial().primaryKey() } } })
+      return d
+        .selectFrom("users")
+        .select({ v: expr as never })
+        .compile(d.printer()).sql
+    }
+
     it("escapes double quotes in table names", () => {
       const expr = sql`SELECT * FROM ${sql.table('users"--injection')}`
-      const node = (expr as any).node
-      expect(node.sql).toContain('"users""--injection"')
+      expect(render(expr, pgDialect())).toContain('"users""--injection"')
     })
 
     it("escapes double quotes in schema names", () => {
       const expr = sql`SELECT * FROM ${sql.table("users", 'public"--')}`
-      const node = (expr as any).node
-      expect(node.sql).toContain('"public""--"')
+      expect(render(expr, pgDialect())).toContain('"public""--"')
+    })
+
+    it("escapes the closing bracket on SQL Server and the backtick on MySQL", () => {
+      expect(render(sql`${sql.table("a]b")}`, mssqlDialect())).toContain("[a]]b]")
+      expect(render(sql`${sql.table("a`b")}`, mysqlDialect())).toContain("`a``b`")
     })
   })
 
   describe("sql.ref() identifier escaping", () => {
     it("escapes double quotes in column names", () => {
-      const expr = sql`SELECT ${sql.ref('col"--injection')}`
-      const node = (expr as any).node
-      expect(node.sql).toContain('"col""--injection"')
+      const d = sumak({ dialect: pgDialect(), tables: { users: { id: serial().primaryKey() } } })
+      const out = d
+        .selectFrom("users")
+        .select({ v: sql`SELECT ${sql.ref('col"--injection')}` })
+        .compile(d.printer()).sql
+      expect(out).toContain('"col""--injection"')
     })
   })
 

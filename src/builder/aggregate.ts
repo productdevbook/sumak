@@ -145,8 +145,8 @@ export function max<T>(expr: Expression<T>): Expression<T> {
 
 /**
  * `ANY_VALUE(expr)` aggregate — returns an arbitrary non-null value
- * from the group. SQL:2023 standard, also supported on PG 16+,
- * MySQL 8, SQLite. Useful when a column is functionally dependent on
+ * from the group. SQL:2023 standard, supported on PG 16+ and MySQL 8
+ * (SQLite and MSSQL throw). Useful when a column is functionally dependent on
  * the GROUP BY keys but isn't itself in `GROUP BY` (the optimizer
  * already knows the value is constant per group).
  *
@@ -200,9 +200,9 @@ export function arrayAgg<T>(
 }
 
 /**
- * `JSON_AGG(expr)` — aggregate rows into a JSON array. **PG-only**;
- * MySQL has `JSON_ARRAYAGG`, SQLite has `json_group_array`, MSSQL
- * has nothing equivalent. Reach for `stringAgg` or build the array
+ * `JSON_AGG(expr)` — aggregate rows into a JSON array. PG `JSON_AGG`,
+ * MySQL `JSON_ARRAYAGG`, SQLite `json_group_array`; MSSQL has nothing
+ * equivalent and throws. Reach for `stringAgg` or build the array
  * in application code for portability.
  *
  * Often paired with `over(...)` for windowed aggregation, or with
@@ -252,7 +252,8 @@ export function filter<T>(agg: Expression<T>, condition: Expression<boolean>): E
  * // PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY "response_ms" ASC)
  * ```
  *
- * Supported on PG, MySQL 8, MSSQL. SQLite has no equivalent.
+ * PG only: MySQL and SQLite have no ordered-set aggregates, and SQL Server's
+ * `PERCENTILE_CONT` is a window function that needs `OVER`.
  */
 export function percentileCont(fraction: number): Expression<number> {
   return wrap(rawFn("PERCENTILE_CONT", [rawLit(fraction)]))
@@ -296,11 +297,11 @@ export function withinGroup<T>(
 // ─── Statistical / regression aggregates ──────────────────────────────
 //
 // Univariate dispersion (`STDDEV`, `VARIANCE`, plus the explicit `_POP`
-// and `_SAMP` forms) is supported on PG, MySQL, and SQLite under the
-// SQL-standard names. MSSQL's T-SQL has no `STDDEV_*` / `VARIANCE_*`
-// aliases — it spells them `STDEV` / `STDEVP` / `VAR` / `VARP` — and
-// the printer refuses these standard names on MSSQL (use `sqlFn` with
-// the T-SQL names if you need MSSQL coverage). Bivariate /
+// and `_SAMP` forms) is supported on PG, MySQL, and MSSQL. MySQL's own
+// `STDDEV` / `VARIANCE` are the population forms, so the printer spells the
+// sample forms `STDDEV_SAMP` / `VAR_SAMP`; MSSQL spells them `STDEV` /
+// `STDEVP` / `VAR` / `VARP`. SQLite has none of them and the printer
+// refuses. Bivariate /
 // linear-regression aggregates (`CORR`, `COVAR_*`, `REGR_*`) are
 // SQL-standard but only PG implements them natively; MSSQL/MySQL/SQLite
 // all refuse via the `LINEAR_REGRESSION_AGG` feature flag.
@@ -317,9 +318,7 @@ export function withinGroup<T>(
 
 /**
  * `STDDEV(expr)` — sample standard deviation (`STDDEV_SAMP`). Supported
- * on PG, MySQL, and SQLite. Returns `NULL` for an empty set; on
- * SQLite the sample variants also return `NULL` for fewer than two
- * rows (the n−1 denominator would be zero).
+ * on PG, MySQL, and MSSQL. Returns `NULL` for an empty set.
  *
  * ```ts
  * db.selectFrom("requests").select({ jitter: stddev(typedCol("latency_ms")) })
@@ -451,10 +450,8 @@ export function regrR2(y: Expression<number>, x: Expression<number>): Expression
 //
 // `BIT_AND`, `BIT_OR`, `BIT_XOR` reduce a column of integers via the
 // matching bitwise operator. PG ships all three (XOR was added in PG 14);
-// MySQL has the full set; SQLite gained `BIT_AND` and `BIT_OR` in 3.44
-// (via the math extension build, which sumak's supported SQLite version
-// line includes). MSSQL has none of the three as built-ins — refuses via
-// `BIT_AGGREGATES` / `BIT_XOR_AGG`.
+// MySQL has the full set. SQLite and MSSQL have none of them as built-ins —
+// the printer refuses via `BIT_AGGREGATES` / `BIT_XOR_AGG`.
 //
 // NULL handling matches `SUM`: NULL inputs are skipped, an empty set
 // (or all-NULL set) returns NULL. There is no `BIT_AND DISTINCT` form —
@@ -465,9 +462,9 @@ export function regrR2(y: Expression<number>, x: Expression<number>): Expression
 /**
  * `BIT_AND(expr)` — bitwise AND across every non-null input. Useful
  * for masking out bits that aren't set in every row (a "common bits"
- * fold). PG, MySQL, and SQLite (3.44+, with the math extension)
- * support the standard name. **MSSQL has no built-in equivalent** —
- * the printer refuses via the `BIT_AGGREGATES` flag.
+ * fold). PG and MySQL support the standard name. **SQLite and MSSQL have
+ * no built-in equivalent** — the printer refuses via the
+ * `BIT_AGGREGATES` flag.
  *
  * ```ts
  * db.selectFrom("perms").select({ everyoneHas: bitAnd(typedCol<number>("flags")) })
@@ -480,8 +477,8 @@ export function bitAnd(expr: Expression<number>): Expression<number> {
 
 /**
  * `BIT_OR(expr)` — bitwise OR across every non-null input. Useful for
- * gathering "any-of-row-has-bit" flags into a single mask. PG, MySQL,
- * SQLite (3.44+). MSSQL is unsupported.
+ * gathering "any-of-row-has-bit" flags into a single mask. PG and MySQL;
+ * SQLite and MSSQL are unsupported.
  *
  * ```ts
  * db.selectFrom("perms").select({ unionMask: bitOr(typedCol<number>("flags")) })
@@ -495,12 +492,8 @@ export function bitOr(expr: Expression<number>): Expression<number> {
 /**
  * `BIT_XOR(expr)` — bitwise XOR across every non-null input. Behaves
  * like a parity fold: a bit is set in the result iff an odd number of
- * input rows have it set. **MySQL only natively**; PG added a native
- * `BIT_XOR` aggregate in version 14, but the matrix only lists MySQL
- * since older PG versions parse it as a UDF call (or fail outright).
- * SQLite and MSSQL have no equivalent. The printer refuses via the
- * `BIT_XOR_AGG` flag on PG/SQLite/MSSQL — if you're on PG 14+ and want
- * the built-in, reach for `sqlFn("BIT_XOR", expr)` directly.
+ * input rows have it set. PG (14+) and MySQL; SQLite and MSSQL have no
+ * equivalent and the printer refuses via the `BIT_XOR_AGG` flag.
  */
 export function bitXor(expr: Expression<number>): Expression<number> {
   return wrap(rawFn("BIT_XOR", [exprNode(expr)]))
@@ -510,18 +503,16 @@ export function bitXor(expr: Expression<number>): Expression<number> {
 //
 // `BOOL_AND` / `BOOL_OR` reduce a column of booleans to a single
 // boolean. PG ships both under the standard names (with `EVERY` as a
-// synonym for `BOOL_AND`); SQLite added them in 3.45. MySQL has no
-// equivalent — its `BIT_AND` / `BIT_OR` are bitwise, not boolean, and
-// silently coerce booleans to 0/1 with no nicely-typed boolean fold.
-// MSSQL also lacks the built-ins; the printer refuses on both via
-// `BOOL_AGGREGATES`. The portable workaround is `MIN(CAST(b AS int))`
+// synonym for `BOOL_AND`). MySQL has no equivalent — its `BIT_AND` /
+// `BIT_OR` are bitwise, not boolean. SQLite and MSSQL also lack the
+// built-ins; the printer refuses on all three via `BOOL_AGGREGATES`. The portable workaround is `MIN(CAST(b AS int))`
 // (for BOOL_AND) / `MAX(CAST(b AS int))` (for BOOL_OR).
 
 /**
  * `BOOL_AND(expr)` — TRUE iff every non-null input is TRUE. Synonym
  * of the SQL standard `EVERY(expr)`; sumak emits `BOOL_AND` for
- * consistency with `BOOL_OR`. PG and SQLite (3.45+) support the
- * standard name. **MySQL and MSSQL have no equivalent built-in** —
+ * consistency with `BOOL_OR`. PG supports the standard name.
+ * **MySQL, SQLite and MSSQL have no equivalent built-in** —
  * the printer refuses via the `BOOL_AGGREGATES` flag; reach for
  * `min(cast(b as int))` (or `MIN(b)` on PG with the booleans-as-ints
  * shortcut) as the portable workaround.
@@ -539,7 +530,7 @@ export function boolAnd(expr: Expression<boolean>): Expression<boolean> {
  * `BOOL_OR(expr)` — TRUE iff at least one non-null input is TRUE.
  * Synonym of the SQL standard `ANY(expr)` (not to be confused with
  * the `<op> ANY (...)` quantified subquery construct, which sumak
- * exposes separately). PG and SQLite (3.45+). MySQL and MSSQL refuse
+ * exposes separately). PG only. MySQL, SQLite and MSSQL refuse
  * via `BOOL_AGGREGATES`.
  *
  * ```ts

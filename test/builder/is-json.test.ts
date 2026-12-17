@@ -77,14 +77,19 @@ describe("IS JSON predicate — MySQL", () => {
   const db = sumak({ dialect: mysqlDialect(), tables })
   const p = db.printer()
 
-  it("emits IS JSON on MySQL", () => {
+  it("emits JSON_VALID on MySQL", () => {
     const q = db.selectFrom("events").where(({ payload }) => payload.isJson())
-    expect(q.compile(p).sql).toContain("IS JSON")
+    expect(q.compile(p).sql).toContain("JSON_VALID(`payload`)")
   })
 
-  it("emits IS JSON ARRAY on MySQL", () => {
+  it("negates with NOT JSON_VALID", () => {
+    const q = db.selectFrom("events").where(({ payload }) => payload.isJson({ negate: true }))
+    expect(q.compile(p).sql).toContain("(NOT JSON_VALID(`payload`))")
+  })
+
+  it("throws for a kind, which JSON_VALID cannot tell apart", () => {
     const q = db.selectFrom("events").where(({ payload }) => payload.isJson({ kind: "array" }))
-    expect(q.compile(p).sql).toContain("IS JSON ARRAY")
+    expect(() => q.compile(p)).toThrow(UnsupportedDialectFeatureError)
   })
 })
 
@@ -92,30 +97,34 @@ describe("IS JSON predicate — MSSQL", () => {
   const db = sumak({ dialect: mssqlDialect(), tables })
   const p = db.printer()
 
-  it("emits IS JSON on MSSQL", () => {
+  it("emits ISJSON(x) = 1 on MSSQL", () => {
     const q = db.selectFrom("events").where(({ payload }) => payload.isJson())
-    // MSSQL identifier quoting uses []. The shape we care about is just "IS JSON".
-    expect(q.compile(p).sql).toContain("IS JSON")
+    expect(q.compile(p).sql).toContain("(ISJSON([payload]) = 1)")
   })
 
-  it("emits IS NOT JSON VALUE on MSSQL", () => {
+  it("negates with = 0", () => {
     const q = db
       .selectFrom("events")
       .where(({ payload }) => payload.isJson({ kind: "value", negate: true }))
-    expect(q.compile(p).sql).toContain("IS NOT JSON VALUE")
+    expect(q.compile(p).sql).toContain("(ISJSON([payload]) = 0)")
+  })
+
+  it("passes the kind as the second argument", () => {
+    const q = db.selectFrom("events").where(({ payload }) => payload.isJson({ kind: "object" }))
+    expect(q.compile(p).sql).toContain("(ISJSON([payload], OBJECT) = 1)")
   })
 })
 
-describe("IS JSON predicate — SQLite refuses", () => {
+describe("IS JSON predicate — SQLite", () => {
   const db = sumak({ dialect: sqliteDialect(), tables })
   const p = db.printer()
 
-  it("Col.isJson() throws UnsupportedDialectFeatureError on SQLite", () => {
+  it("emits json_valid on SQLite", () => {
     const q = db.selectFrom("events").where(({ payload }) => payload.isJson())
-    expect(() => q.compile(p)).toThrow(UnsupportedDialectFeatureError)
+    expect(q.compile(p).sql).toContain('json_valid("payload")')
   })
 
-  it("error message references the SQL:2016 feature name", () => {
+  it("error message references the SQL:2016 feature name for a kind", () => {
     const q = db.selectFrom("events").where(({ payload }) => payload.isJson({ kind: "object" }))
     try {
       q.compile(p)

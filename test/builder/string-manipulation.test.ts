@@ -125,13 +125,14 @@ describe("position — find 1-based index of needle in haystack", () => {
     expect(q.sql).toContain("POSITION('@' IN `email`)")
   })
 
-  it("SQLite emits POSITION(needle IN haystack)", () => {
+  it("SQLite rewrites POSITION to INSTR(haystack, needle)", () => {
     const db = sumak({ dialect: sqliteDialect(), tables })
     const q = db
       .selectFrom("posts")
       .select({ at: position(val("@"), email) })
       .compile(db.printer())
-    expect(q.sql).toContain(`POSITION('@' IN "email")`)
+    expect(q.sql).toContain(`INSTR("email", '@')`)
+    expect(q.sql).not.toContain("POSITION(")
   })
 
   it("MSSQL rewrites POSITION → CHARINDEX(needle, haystack) with comma args", () => {
@@ -203,22 +204,24 @@ describe("overlay — replace count chars of target starting at from", () => {
     expect(q.sql).not.toContain("FOR")
   })
 
-  it("MySQL 8 emits OVERLAY with standard keywords", () => {
+  it("MySQL throws — it has no OVERLAY", () => {
     const db = sumak({ dialect: mysqlDialect(), tables })
-    const q = db
-      .selectFrom("posts")
-      .select({ x: overlay(phone, val("***"), 4, 3) })
-      .compile(db.printer())
-    expect(q.sql).toContain("OVERLAY(`phone` PLACING '***' FROM 4 FOR 3)")
+    expect(() =>
+      db
+        .selectFrom("posts")
+        .select({ x: overlay(phone, val("***"), 4, 3) })
+        .compile(db.printer()),
+    ).toThrow(UnsupportedDialectFeatureError)
   })
 
-  it("MSSQL emits OVERLAY with standard keywords (2017+ accepts it natively)", () => {
+  it("MSSQL throws — STUFF returns NULL past the end, so it is not an equivalent", () => {
     const db = sumak({ dialect: mssqlDialect(), tables })
-    const q = db
-      .selectFrom("posts")
-      .select({ x: overlay(phone, val("***"), 4, 3) })
-      .compile(db.printer())
-    expect(q.sql).toContain("OVERLAY([phone] PLACING '***' FROM 4 FOR 3)")
+    expect(() =>
+      db
+        .selectFrom("posts")
+        .select({ x: overlay(phone, val("***"), 4, 3) })
+        .compile(db.printer()),
+    ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("SQLite throws — no native OVERLAY function", () => {
@@ -328,12 +331,22 @@ describe("ltrim / rtrim — strip leading / trailing characters", () => {
   })
 
   it("rtrim 2-arg form emits RTRIM(expr, chars)", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables })
+    const db = sumak({ dialect: sqliteDialect(), tables })
     const q = db
       .selectFrom("posts")
       .select({ x: rtrim(title, val(" \t")) })
       .compile(db.printer())
-    expect(q.sql).toContain("RTRIM(`title`, ' \t')")
+    expect(q.sql).toContain("RTRIM(\"title\", ' \t')")
+  })
+
+  it("rtrim 2-arg form throws on MySQL, whose RTRIM takes one argument", () => {
+    const db = sumak({ dialect: mysqlDialect(), tables })
+    expect(() =>
+      db
+        .selectFrom("posts")
+        .select({ x: rtrim(title, val(" \t")) })
+        .compile(db.printer()),
+    ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("ltrim/rtrim compose with other expressions via typedEq", () => {
@@ -369,13 +382,14 @@ describe("reverse — character order flip", () => {
     expect(q.sql).toContain("REVERSE(`title`)")
   })
 
-  it("SQLite emits REVERSE(expr)", () => {
+  it("SQLite throws — it has no REVERSE", () => {
     const db = sumak({ dialect: sqliteDialect(), tables })
-    const q = db
-      .selectFrom("posts")
-      .select({ x: reverse(title) })
-      .compile(db.printer())
-    expect(q.sql).toContain(`REVERSE("title")`)
+    expect(() =>
+      db
+        .selectFrom("posts")
+        .select({ x: reverse(title) })
+        .compile(db.printer()),
+    ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("MSSQL emits REVERSE(expr)", () => {

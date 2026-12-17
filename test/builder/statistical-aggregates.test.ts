@@ -122,56 +122,22 @@ describe("Univariate statistical aggregates — PG", () => {
 })
 
 describe("Univariate statistical aggregates — cross-dialect", () => {
-  it("MySQL emits STDDEV(expr)", () => {
+  it("MySQL emits STDDEV_SAMP(expr), since its STDDEV is the population form", () => {
     const db = sumak({ dialect: mysqlDialect(), tables })
     const q = db
       .selectFrom("metrics")
-      .select({ s: stddev(latency) })
+      .select({ s: stddev(latency), v: variance(latency) })
       .compile(db.printer())
-    expect(q.sql).toContain("STDDEV(`latency_ms`)")
+    expect(q.sql).toContain("STDDEV_SAMP(`latency_ms`)")
+    expect(q.sql).toContain("VAR_SAMP(`latency_ms`)")
   })
 
-  it("SQLite emits STDDEV(expr)", () => {
+  it("SQLite throws on STDDEV and VARIANCE, which it does not have", () => {
     const db = sumak({ dialect: sqliteDialect(), tables })
-    const q = db
-      .selectFrom("metrics")
-      .select({ s: stddev(latency) })
-      .compile(db.printer())
-    expect(q.sql).toContain('STDDEV("latency_ms")')
-  })
-
-  it("MSSQL throws on STDDEV (T-SQL spelling is STDEV / STDEVP, no STDDEV_*)", () => {
-    const db = sumak({ dialect: mssqlDialect(), tables })
     expect(() =>
       db
         .selectFrom("metrics")
         .select({ s: stddev(latency) })
-        .compile(db.printer()),
-    ).toThrow(UnsupportedDialectFeatureError)
-  })
-
-  it("MSSQL throws on STDDEV_POP / STDDEV_SAMP — none exist as built-ins", () => {
-    const db = sumak({ dialect: mssqlDialect(), tables })
-    expect(() =>
-      db
-        .selectFrom("metrics")
-        .select({ s: stddevPop(latency) })
-        .compile(db.printer()),
-    ).toThrow(UnsupportedDialectFeatureError)
-    expect(() =>
-      db
-        .selectFrom("metrics")
-        .select({ s: stddevSamp(latency) })
-        .compile(db.printer()),
-    ).toThrow(UnsupportedDialectFeatureError)
-  })
-
-  it("MSSQL throws on VARIANCE / VAR_POP / VAR_SAMP — T-SQL has VAR / VARP only", () => {
-    const db = sumak({ dialect: mssqlDialect(), tables })
-    expect(() =>
-      db
-        .selectFrom("metrics")
-        .select({ v: variance(latency) })
         .compile(db.printer()),
     ).toThrow(UnsupportedDialectFeatureError)
     expect(() =>
@@ -180,12 +146,27 @@ describe("Univariate statistical aggregates — cross-dialect", () => {
         .select({ v: variancePop(latency) })
         .compile(db.printer()),
     ).toThrow(UnsupportedDialectFeatureError)
-    expect(() =>
-      db
-        .selectFrom("metrics")
-        .select({ v: varianceSamp(latency) })
-        .compile(db.printer()),
-    ).toThrow(UnsupportedDialectFeatureError)
+  })
+
+  it("MSSQL spells them STDEV / STDEVP / VAR / VARP", () => {
+    const db = sumak({ dialect: mssqlDialect(), tables })
+    const q = db
+      .selectFrom("metrics")
+      .select({
+        a: stddev(latency),
+        b: stddevSamp(latency),
+        c: stddevPop(latency),
+        d: variance(latency),
+        e: varianceSamp(latency),
+        f: variancePop(latency),
+      })
+      .compile(db.printer())
+    expect(q.sql).toContain("STDEV([latency_ms]) AS [a]")
+    expect(q.sql).toContain("STDEV([latency_ms]) AS [b]")
+    expect(q.sql).toContain("STDEVP([latency_ms]) AS [c]")
+    expect(q.sql).toContain("VAR([latency_ms]) AS [d]")
+    expect(q.sql).toContain("VAR([latency_ms]) AS [e]")
+    expect(q.sql).toContain("VARP([latency_ms]) AS [f]")
   })
 
   it("MySQL emits VAR_POP(expr) with backtick quoting", () => {
@@ -195,15 +176,6 @@ describe("Univariate statistical aggregates — cross-dialect", () => {
       .select({ v: variancePop(latency) })
       .compile(db.printer())
     expect(q.sql).toContain("VAR_POP(`latency_ms`)")
-  })
-
-  it("SQLite emits VAR_SAMP(expr) with double-quote quoting", () => {
-    const db = sumak({ dialect: sqliteDialect(), tables })
-    const q = db
-      .selectFrom("metrics")
-      .select({ v: varianceSamp(latency) })
-      .compile(db.printer())
-    expect(q.sql).toContain('VAR_SAMP("latency_ms")')
   })
 })
 
@@ -419,8 +391,8 @@ describe("Linear-regression aggregates — MySQL refusal", () => {
       .selectFrom("metrics")
       .select({ s: stddev(latency), v: variance(latency) })
       .compile(p)
-    expect(q.sql).toContain("STDDEV(")
-    expect(q.sql).toContain("VARIANCE(")
+    expect(q.sql).toContain("STDDEV_SAMP(")
+    expect(q.sql).toContain("VAR_SAMP(")
   })
 })
 
@@ -462,14 +434,5 @@ describe("Linear-regression aggregates — SQLite refusal", () => {
         .select({ r2: regrR2(ctr, spend) })
         .compile(p),
     ).toThrow(UnsupportedDialectFeatureError)
-  })
-
-  it("univariate STDDEV / VARIANCE still pass through on SQLite", () => {
-    const q = db
-      .selectFrom("metrics")
-      .select({ s: stddev(latency), v: variance(latency) })
-      .compile(p)
-    expect(q.sql).toContain("STDDEV(")
-    expect(q.sql).toContain("VARIANCE(")
   })
 })

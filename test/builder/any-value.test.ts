@@ -4,6 +4,7 @@ import { anyValue, val } from "../../src/builder/eb.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 
@@ -36,13 +37,14 @@ describe("ANY_VALUE aggregate", () => {
     expect(q.sql).toContain("AS `city`")
   })
 
-  it("emits ANY_VALUE(expr) on SQLite", () => {
+  it("throws on SQLite, which has no ANY_VALUE", () => {
     const db = sumak({ dialect: sqliteDialect(), tables })
-    const q = db
-      .selectFrom("orders")
-      .select({ city: anyValue(val("Istanbul") as any) })
-      .compile(db.printer())
-    expect(q.sql).toContain("ANY_VALUE(")
+    expect(() =>
+      db
+        .selectFrom("orders")
+        .select({ city: anyValue(val("Istanbul") as any) })
+        .compile(db.printer()),
+    ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("composes with GROUP BY in a typical functional-dependency query", () => {
