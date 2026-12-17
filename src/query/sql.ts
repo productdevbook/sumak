@@ -1,5 +1,6 @@
 import type { Expression as LegacyExpression } from "../ast/typed-expression.ts"
 import { sql as legacySql } from "../builder/sql.ts"
+import { notifyUnsafeUsage } from "../security.ts"
 import { Expression, isExpressionLike } from "./expression.ts"
 import type { ExpressionLike } from "./expression.ts"
 
@@ -31,8 +32,9 @@ export namespace sql {
   }
 
   /** Raw SQL text with no escaping: never pass user input. */
-  export function unsafe(text: string): Expression<unknown> {
-    return new Expression(legacySql.unsafe(text).node)
+  export function unsafe<T = unknown>(text: string): Expression<T> {
+    notifyUnsafeUsage("unsafeRawExpr", text)
+    return new Expression<T>(legacySql.unsafe(text).node)
   }
 
   export function lit(value: string | number | boolean | null): Expression<unknown> {
