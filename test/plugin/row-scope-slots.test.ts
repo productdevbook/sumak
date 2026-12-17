@@ -22,6 +22,7 @@ import type {
   TableRefNode,
   UpdateNode,
 } from "../../src/ast/nodes.ts"
+import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { caslAuthz } from "../../src/plugin/casl.ts"
@@ -146,8 +147,8 @@ const ability = (() => {
   return b.build()
 })()
 
-const dialects = { pg: pgDialect, mysql: mysqlDialect }
-const mtDb = (d: "pg" | "mysql" = "pg") =>
+const dialects = { pg: pgDialect, mysql: mysqlDialect, mssql: mssqlDialect }
+const mtDb = (d: keyof typeof dialects = "pg") =>
   sumak({
     dialect: dialects[d](),
     plugins: [multiTenant({ tables: ["orders"], tenantId: () => TENANT })],
@@ -558,13 +559,17 @@ describe("every expression node reaches a nested SELECT", () => {
     })
   }
 
-  it("a subquery inside a named window definition and a temporal clause is reached", () => {
+  it("a subquery inside a named window definition is reached", () => {
     const q = mtDb().compile(
-      sel(
-        { ...t("plans"), temporal: { kind: "as_of", timestamp: sub() } },
-        { windows: [{ name: "w", partitionBy: [sub()], orderBy: [] }] },
-      ),
+      sel(t("plans"), { windows: [{ name: "w", partitionBy: [sub()], orderBy: [] }] }),
     )
-    expect(q.sql.match(/"tenant_id" = \$\d+/g)).toHaveLength(2)
+    expect(q.sql).toMatch(/FROM "orders" WHERE \("tenant_id" = \$\d+\)/)
+  })
+
+  it("a subquery inside a temporal clause is reached", () => {
+    const q = mtDb("mssql").compile(
+      sel({ ...t("plans"), temporal: { kind: "as_of", timestamp: sub() } }),
+    )
+    expect(q.sql).toMatch(/FROM \[orders\] WHERE \(\[tenant_id\] = @p\d+\)/)
   })
 })
