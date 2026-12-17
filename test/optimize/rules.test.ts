@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import { col, eq, lit, param } from "../../src/ast/expression.ts"
 import type { BinaryOpNode, SelectNode } from "../../src/ast/nodes.ts"
 import { createSelectNode, tableRef } from "../../src/ast/nodes.ts"
+import { createRule, optimize } from "../../src/optimize/optimizer.ts"
 import { predicatePushdown, removeWhereTrue, subqueryFlattening } from "../../src/optimize/rules.ts"
 
 describe("predicatePushdown", () => {
@@ -239,5 +240,50 @@ describe("removeWhereTrue", () => {
       where: { type: "literal", value: false },
     }
     expect(removeWhereTrue.match(node)).toBe(false)
+  })
+})
+
+describe("predicatePushdown fixpoint", () => {
+  const unpushable: SelectNode = {
+    ...createSelectNode(),
+    from: tableRef("users", "u"),
+    columns: [{ type: "star" }],
+    joins: [
+      {
+        type: "join",
+        joinType: "INNER",
+        table: tableRef("posts", "p"),
+        on: eq(col("id", "u"), col("user_id", "p")),
+      },
+    ],
+    where: eq(col("id", "u"), col("owner_id", "p")),
+  }
+
+  it("returns the same node when nothing could be pushed", () => {
+    expect(predicatePushdown.match(unpushable)).toBe(true)
+    expect(predicatePushdown.apply(unpushable)).toBe(unpushable)
+  })
+
+  it("returns the same node when only an outer join is present", () => {
+    const outer: SelectNode = {
+      ...unpushable,
+      joins: [{ ...unpushable.joins[0]!, joinType: "LEFT" }],
+      where: eq(col("active", "p"), param(0, true)),
+    }
+    expect(predicatePushdown.apply(outer)).toBe(outer)
+  })
+
+  it("lets optimize() stop after one pass", () => {
+    let passes = 0
+    const counter = createRule({
+      name: "counter",
+      match: () => {
+        passes++
+        return false
+      },
+      apply: (node) => node,
+    })
+    expect(optimize(unpushable, { rules: [predicatePushdown, counter] })).toBeDefined()
+    expect(passes).toBe(1)
   })
 })

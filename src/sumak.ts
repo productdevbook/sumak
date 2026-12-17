@@ -51,9 +51,11 @@ import { MissingDriverError, runExecute, runQuery } from "./driver/execute.ts"
 import { runInTransaction } from "./driver/transaction.ts"
 import type { TransactionOptions } from "./driver/transaction.ts"
 import type { Driver, ExecuteResult, OnQueryListener, Row } from "./driver/types.ts"
+import { createIndexFromDef, createTableFromSchema } from "./migrate/diff.ts"
 import { normalizeQuery } from "./normalize/query.ts"
 import type { NormalizeOptions } from "./normalize/types.ts"
 import { optimize } from "./optimize/optimizer.ts"
+import { BUILTIN_RULES } from "./optimize/rules.ts"
 import type { OptimizeOptions, RewriteRule } from "./optimize/types.ts"
 import { Hookable } from "./plugin/hooks.ts"
 import type { HookName, SumakHooks } from "./plugin/hooks.ts"
@@ -531,6 +533,7 @@ export class Sumak<DB> {
       (node.alias ?? node.graph) as any,
       this._dialect.createPrinter(),
       (n: ASTNode) => this.compile(n),
+      this as unknown as import("./driver/execute.ts").SumakExecutor,
     )
   }
 
@@ -582,6 +585,7 @@ export class Sumak<DB> {
       alias as any,
       this._dialect.createPrinter(),
       (n: ASTNode) => this.compile(n),
+      this as unknown as import("./driver/execute.ts").SumakExecutor,
     )
   }
 
@@ -629,6 +633,7 @@ export class Sumak<DB> {
       table,
       this._dialect.createPrinter(),
       (node: ASTNode) => this.compile(node),
+      this as unknown as import("./driver/execute.ts").SumakExecutor,
     )
   }
 
@@ -680,6 +685,7 @@ export class Sumak<DB> {
       cfg,
       printer: this._dialect.createPrinter(),
       compile: (n: ASTNode) => this.compile(n),
+      executor: this as unknown as import("./driver/execute.ts").SumakExecutor,
     })
   }
 
@@ -698,6 +704,7 @@ export class Sumak<DB> {
       cfg,
       printer: this._dialect.createPrinter(),
       compile: (n: ASTNode) => this.compile(n),
+      executor: this as unknown as import("./driver/execute.ts").SumakExecutor,
     })
   }
 
@@ -832,21 +839,16 @@ export class Sumak<DB> {
     const beforeResult = this._hooks.callHook("query:before", { node: ast, table })
     if (beforeResult) ast = beforeResult
 
-    // 4. Normalize (NbE) — flatten AND/OR, deduplicate predicates, fold constants
-    if (this._normalizeOpts !== false) {
-      ast = normalizeQuery(ast, this._normalizeOpts)
-    }
-
-    // 5. Optimize (rewrite rules) — predicate pushdown, subquery flattening
+    // 4-5. Normalize (NbE), then optimize (rewrite rules). optimize() runs the
+    // normalizer itself, so it is called once whichever of the two is enabled.
     if (this._optimizeOpts !== false) {
-      const rules =
-        this._customRules.length > 0
-          ? [...((this._optimizeOpts as OptimizeOptions).rules ?? []), ...this._customRules]
-          : undefined
       ast = optimize(ast, {
-        ...(this._optimizeOpts as OptimizeOptions),
-        rules,
-      }) as ASTNode
+        ...this._optimizeOpts,
+        rules: [...(this._optimizeOpts.rules ?? BUILTIN_RULES), ...this._customRules],
+        normalize: this._normalizeOpts,
+      })
+    } else if (this._normalizeOpts !== false) {
+      ast = normalizeQuery(ast, this._normalizeOpts)
     }
 
     // 6. Print to SQL
@@ -901,49 +903,20 @@ export class Sumak<DB> {
   generateDDL(options?: { ifNotExists?: boolean }): CompiledQuery[] {
     const results: CompiledQuery[] = []
 
-    for (const [tableName, columns] of Object.entries(this._tables)) {
-      // One printer per statement — matches the contract used by
-      // compileDDL() and avoids any cross-iteration param carryover
-      // if a column default or future asSelect pushes into the
-      // printer's params between the inner `renderSelect` and the
-      // outer `print()`'s snapshot.
+    for (const [tableName, table] of Object.entries(this._schema)) {
       const printer = new DDLPrinter(this._dialect.name, (sel) => this.compile(sel))
-      const builder = new CreateTableBuilder(tableName)
-      let tb = options?.ifNotExists ? builder.ifNotExists() : builder
+      const node = createTableFromSchema(tableName, table)
+      results.push(printer.print(options?.ifNotExists ? { ...node, ifNotExists: true } : node))
 
-      for (const [colName, colBuilder] of Object.entries(
-        columns as Record<string, ColumnBuilder<any, any, any>>,
-      )) {
-        const def = colBuilder._def
-        tb = tb.addColumn(colName, def.dataType, (c) => {
-          let col = c
-          if (def.isPrimaryKey) col = col.primaryKey()
-          if (def.isNotNull && !def.isPrimaryKey) col = col.notNull()
-          if (def.isUnique) {
-            col = def.uniqueNullsNotDistinct ? col.unique({ nullsNotDistinct: true }) : col.unique()
-          }
-          if (def.hasDefault && def.defaultValue !== undefined) {
-            const dv = def.defaultValue
-            const lit =
-              typeof dv === "string"
-                ? { type: "literal" as const, value: dv }
-                : typeof dv === "number" || typeof dv === "boolean"
-                  ? { type: "literal" as const, value: dv }
-                  : dv === null
-                    ? { type: "literal" as const, value: null }
-                    : { type: "literal" as const, value: String(dv) }
-            col = col.defaultTo(lit)
-          }
-          if (def.references) {
-            col = col.references(def.references.table, def.references.column)
-            if (def.references.onDelete) col = col.onDelete(def.references.onDelete)
-            if (def.references.onUpdate) col = col.onUpdate(def.references.onUpdate)
-          }
-          return col
-        })
+      for (const idx of table.indexes ?? []) {
+        const indexPrinter = new DDLPrinter(this._dialect.name, (sel) => this.compile(sel))
+        const indexNode = createIndexFromDef(tableName, idx)
+        results.push(
+          indexPrinter.print(
+            options?.ifNotExists ? { ...indexNode, ifNotExists: true } : indexNode,
+          ),
+        )
       }
-
-      results.push(printer.print(tb.build()))
     }
     return results
   }

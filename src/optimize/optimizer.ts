@@ -17,10 +17,9 @@ import { DEFAULT_OPTIMIZE_OPTIONS } from "./types.ts"
  */
 export function optimize(
   node: ASTNode,
-  opts?: OptimizeOptions & { normalize?: NormalizeOptions },
+  opts?: OptimizeOptions & { normalize?: NormalizeOptions | false },
 ): ASTNode {
-  // Phase 1: Normalize
-  let result = normalizeQuery(node, opts?.normalize)
+  let result = opts?.normalize === false ? node : normalizeQuery(node, opts?.normalize)
 
   // Phase 2: Apply rewrite rules to fixpoint
   const maxIterations = opts?.maxIterations ?? DEFAULT_OPTIMIZE_OPTIONS.maxIterations

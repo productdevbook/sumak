@@ -47,7 +47,7 @@ export const FEATURES = {
   ON_DUPLICATE_KEY_UPDATE: { label: "ON DUPLICATE KEY UPDATE", dialects: ["mysql"] },
   INSERT_OR_IGNORE: {
     label: "INSERT OR IGNORE / OR REPLACE",
-    dialects: ["sqlite", "mysql"],
+    dialects: ["sqlite"],
   },
   /**
    * `OVERRIDING { SYSTEM | USER } VALUE` on INSERT — SQL:2003 clause

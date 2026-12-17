@@ -2,12 +2,11 @@ import { describe, expect, it } from "vitest"
 
 import { lit, param } from "../../src/ast/expression.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
-import { pgDialect } from "../../src/dialect/pg.ts"
 import { serial, text, timestamp } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 
 const db = sumak({
-  dialect: pgDialect(),
+  dialect: mssqlDialect(),
   tables: {
     users: {
       id: serial().primaryKey(),

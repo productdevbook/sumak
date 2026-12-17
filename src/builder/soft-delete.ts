@@ -3,11 +3,23 @@ import type { ASTNode, ExpressionNode, UpdateNode } from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
 import type { Expression } from "../ast/typed-expression.ts"
 import { unwrap } from "../ast/typed-expression.ts"
+import {
+  listenerFor,
+  resultTransformer,
+  runExecute,
+  runFirst,
+  runOne,
+  runQuery,
+} from "../driver/execute.ts"
+import type { SumakExecutor } from "../driver/execute.ts"
+import type { ExecuteResult } from "../driver/types.ts"
+import { deriveResultContext } from "../plugin/result-context.ts"
 import type { SoftDeleteFlag } from "../plugin/soft-delete.ts"
 import type { Printer } from "../printer/types.ts"
 import type { CompiledQuery } from "../types.ts"
 import type { WhereCallback } from "./eb.ts"
 import { createColumnProxies } from "./eb.ts"
+import { compileNode } from "./runners.ts"
 
 /**
  * Resolved runtime config read from a registered SoftDeletePlugin — used
@@ -58,6 +70,7 @@ abstract class SoftDeleteLikeBuilder<DB, TB extends keyof DB, Self> {
   protected readonly _returning: ExpressionNode[]
   protected readonly _compile?: (node: ASTNode) => CompiledQuery
   protected readonly _printer?: Printer
+  protected readonly _executor?: SumakExecutor
 
   constructor(opts: {
     table: TB & string
@@ -66,6 +79,7 @@ abstract class SoftDeleteLikeBuilder<DB, TB extends keyof DB, Self> {
     returning?: ExpressionNode[]
     compile?: (n: ASTNode) => CompiledQuery
     printer?: Printer
+    executor?: SumakExecutor
   }) {
     this._table = opts.table
     this._cfg = opts.cfg
@@ -73,6 +87,7 @@ abstract class SoftDeleteLikeBuilder<DB, TB extends keyof DB, Self> {
     this._returning = opts.returning ?? []
     this._compile = opts.compile
     this._printer = opts.printer
+    this._executor = opts.executor
   }
 
   protected abstract _clone(
@@ -142,6 +157,58 @@ abstract class SoftDeleteLikeBuilder<DB, TB extends keyof DB, Self> {
     }
     return this._printer.print(this.build())
   }
+
+  private _requireExecutor(): SumakExecutor {
+    if (!this._executor) {
+      throw new Error(
+        "execute methods require a builder created through a sumak() instance configured with a driver.",
+      )
+    }
+    return this._executor
+  }
+
+  /** Run the UPDATE and return `{ affected }`. */
+  async exec(options?: { signal?: AbortSignal }): Promise<ExecuteResult> {
+    const exec = this._requireExecutor()
+    return runExecute(exec.driver(), this.toSQL(), options, listenerFor(exec))
+  }
+
+  /** Run the UPDATE and return every row produced by `RETURNING`. */
+  async many(options?: { signal?: AbortSignal }): Promise<Record<string, unknown>[]> {
+    const exec = this._requireExecutor()
+    const ast = this.build()
+    return runQuery(
+      exec.driver(),
+      compileNode(ast, "db.softDelete()", this._printer, this._compile),
+      resultTransformer(exec, deriveResultContext(ast)),
+      options,
+      listenerFor(exec),
+    ) as Promise<Record<string, unknown>[]>
+  }
+
+  async one(options?: { signal?: AbortSignal }): Promise<Record<string, unknown>> {
+    const exec = this._requireExecutor()
+    const ast = this.build()
+    return runOne(
+      exec.driver(),
+      compileNode(ast, "db.softDelete()", this._printer, this._compile),
+      resultTransformer(exec, deriveResultContext(ast)),
+      options,
+      listenerFor(exec),
+    ) as Promise<Record<string, unknown>>
+  }
+
+  async first(options?: { signal?: AbortSignal }): Promise<Record<string, unknown> | null> {
+    const exec = this._requireExecutor()
+    const ast = this.build()
+    return runFirst(
+      exec.driver(),
+      compileNode(ast, "db.softDelete()", this._printer, this._compile),
+      resultTransformer(exec, deriveResultContext(ast)),
+      options,
+      listenerFor(exec),
+    ) as Promise<Record<string, unknown> | null>
+  }
 }
 
 /**
@@ -171,6 +238,7 @@ export class SoftDeleteBuilder<DB, TB extends keyof DB> extends SoftDeleteLikeBu
       returning: next.returning ?? this._returning,
       compile: this._compile,
       printer: this._printer,
+      executor: this._executor,
     })
   }
   protected _racePredicate(): ExpressionNode {
@@ -209,6 +277,7 @@ export class RestoreBuilder<DB, TB extends keyof DB> extends SoftDeleteLikeBuild
       returning: next.returning ?? this._returning,
       compile: this._compile,
       printer: this._printer,
+      executor: this._executor,
     })
   }
   protected _racePredicate(): ExpressionNode {
