@@ -636,7 +636,9 @@ export class DDLPrinter {
     for (const action of node.actions) {
       switch (action.kind) {
         case "add_column":
-          clauses.push(`ADD COLUMN ${this.printColumnDef(action.column)}`)
+          clauses.push(
+            `${this.dialect === "mssql" ? "ADD" : "ADD COLUMN"} ${this.printColumnDef(action.column)}`,
+          )
           break
         case "drop_column":
           clauses.push(`DROP COLUMN ${quoteIdentifier(action.column, this.dialect)}`)
@@ -697,11 +699,14 @@ export class DDLPrinter {
             }
             break
           }
-          if (this.dialect === "mssql" && action.set.type === "drop_default") {
+          if (
+            this.dialect === "mssql" &&
+            (action.set.type === "drop_default" || action.set.type === "set_default")
+          ) {
             assertFeature(this.dialect, "ALTER_COLUMN")
             verbatim.add(clauses.length)
             clauses.push(this.printMssqlDropDefault(node.table, action.column, dropDefaults++))
-            break
+            if (action.set.type === "drop_default") break
           }
           clauses.push(this.printAlterColumn(action.column, action.set, action.definition))
           break
@@ -949,7 +954,7 @@ export class DDLPrinter {
 
   private printDropIndex(node: DropIndexNode): string {
     const parts: string[] = ["DROP INDEX"]
-    if (node.ifExists) parts.push("IF EXISTS")
+    if (node.ifExists && this.dialect !== "mysql") parts.push("IF EXISTS")
     parts.push(quoteIdentifier(node.name, this.dialect))
     // `DROP INDEX <name> ON <table>` is MySQL / MSSQL syntax. PG and
     // SQLite reject the `ON <table>` clause at parse time — the index

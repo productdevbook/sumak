@@ -28,7 +28,7 @@ export async function generateCommand(
 ): Promise<void> {
   const driver = await config.driver()
   const { db, desired } = await resolveSchema(config, driver)
-  const live = await readLive(config, db, driver, desired)
+  const live = await readLive(config, db, desired)
   printWarnings(live)
   requireDestructive(live, args.flags["allow-destructive"] === true)
   const plan = planMigration(db, live.before, desired, { allowDestructive: true })

@@ -43,6 +43,7 @@ beforeAll(async () => {
     user: "root",
     password: "sumak",
     database: "sumak_test",
+    allowPublicKeyRetrieval: true,
     connectionLimit: 2,
   }) as any
   const { mysql2Driver } = await import("../../../src/drivers/mysql2.ts")
