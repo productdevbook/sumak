@@ -1,10 +1,15 @@
 import type { Sumak } from "../sumak.ts"
 import type { SchemaLike } from "./diff.ts"
+import { readLiveMssql } from "./live-mssql.ts"
+import { readLiveMysql } from "./live-mysql.ts"
 import { readLivePg } from "./live-pg.ts"
 import { readLiveSqlite } from "./live-sqlite.ts"
 
 export interface LiveSchemaOptions {
-  /** PostgreSQL schema to read and migrate. Defaults to `public`. Ignored on SQLite. */
+  /**
+   * PostgreSQL schema (default `public`), SQL Server schema (default `dbo`) or MySQL database
+   * (default: the connection's current database) to read. Ignored on SQLite.
+   */
   readonly namespace?: string
 }
 
@@ -31,7 +36,11 @@ export interface LiveSchema {
  * compared with the schema's AST. On PostgreSQL the desired schema is created in a scratch schema
  * inside a transaction that is always rolled back, both sides are read back through the catalog,
  * and a piece is taken as unchanged when the two reads are equal. Nothing is written to the
- * database. The `sumak` instance needs a driver.
+ * database. SQL Server does the same with scratch tables in the live schema, and compares a view's
+ * stored text with the text the printer produces. MySQL cannot roll back DDL, so the desired tables
+ * are created as session TEMPORARY tables on one pinned connection and dropped again; foreign keys
+ * are compared from their definitions, and an existing view is not compared. The `sumak`
+ * instance needs a driver; on MySQL one with `transaction()`.
  */
 export async function readLiveSchema<DB>(
   db: Sumak<DB>,
@@ -43,9 +52,11 @@ export async function readLiveSchema<DB>(
       return readLivePg(db, desired, options.namespace ?? "public")
     case "sqlite":
       return readLiveSqlite(db, desired)
+    case "mysql":
+      return readLiveMysql(db, desired, options.namespace)
+    case "mssql":
+      return readLiveMssql(db, desired, options.namespace ?? "dbo")
     default:
-      throw new Error(
-        `readLiveSchema: reading a live ${db.dialectName()} database is not supported yet`,
-      )
+      throw new Error(`readLiveSchema: unknown dialect ${db.dialectName()}`)
   }
 }

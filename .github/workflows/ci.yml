@@ -40,3 +40,51 @@ jobs:
         run: bunx vitest run
       - name: 🚀 Build
         run: bun run build
+
+  live-servers:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: sumak
+          MYSQL_DATABASE: sumak_test
+        ports:
+          - 3307:3306
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: SumakTest1!
+          MSSQL_PID: Developer
+        ports:
+          - 1434:1433
+    env:
+      INTEGRATION_DB: "1"
+      MYSQL_URL: mysql://root:sumak@127.0.0.1:3307/sumak_test?allowPublicKeyRetrieval=true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: 📦 Install dependencies
+        run: bun install --frozen-lockfile
+      - name: 🔌 Install the database drivers
+        run: bun add --no-save mysql2 mssql
+      - name: ⏳ Wait for MySQL and SQL Server
+        run: node .github/scripts/wait-for-databases.mjs
+      - name: 🧪 Live migrate and generate on MySQL and SQL Server
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/cli-live-mysql.test.ts
+          test/integration/dockerized/cli-live-mssql.test.ts
+      - name: 🧪 Roundtrip tests that were skipped until now
+        continue-on-error: true
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/mysql-roundtrip.test.ts
+          test/integration/dockerized/mssql-roundtrip.test.ts
+          test/integration/mysql.test.ts
