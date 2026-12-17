@@ -1,5 +1,11 @@
 import type { Driver } from "../driver/types.ts"
+import type { Schema } from "../schema/define-schema.ts"
 import type { Sumak } from "../sumak.ts"
+
+export type SchemaSource =
+  | Schema<any>
+  | { readonly tables: Record<string, unknown> }
+  | Sumak<Record<string, Record<string, unknown>>>
 
 /**
  * User-facing config file shape. A project places a `sumak.config.ts`
@@ -34,18 +40,15 @@ export interface SumakConfig {
    */
   readonly driver: () => Driver | Promise<Driver>
   /**
-   * Factory that returns the current schema. The returned shape is a
-   * sumak `tables` record (or a full `Sumak` instance if you want the
-   * CLI to reuse it verbatim). Declared as a factory so importing the
-   * config doesn't pull in heavy schema modules when not needed.
+   * Factory that returns the current schema: a `defineSchema()` value (tables plus enums,
+   * views, functions, triggers, rls and policies), a `{ tables }` object, or a `sumak()`
+   * instance (built with `schema` it keeps its schema objects). Declared as a factory so
+   * importing the config doesn't pull in heavy schema modules when not needed.
+   *
+   * The migration manages the object kinds this schema declares: a `{ tables }` object, or a
+   * `defineSchema` without `views`, never touches the database's views.
    */
-  readonly schema: () =>
-    | { readonly tables: Record<string, unknown> }
-    | Sumak<Record<string, Record<string, unknown>>>
-    | Promise<
-        | { readonly tables: Record<string, unknown> }
-        | Sumak<Record<string, Record<string, unknown>>>
-      >
+  readonly schema: () => SchemaSource | Promise<SchemaSource>
   /**
    * Output path for `sumak generate` / `sumak introspect`. Defaults to
    * `./sumak-generated.ts` when omitted.
@@ -54,7 +57,8 @@ export interface SumakConfig {
   /**
    * Database / schema namespace override. For PG + MSSQL this is the
    * schema name (defaults to `public` / `dbo`); for MySQL the database
-   * name (defaults to whatever `DATABASE()` reports).
+   * name (defaults to whatever `DATABASE()` reports). `migrate` and `generate`
+   * read and write only this PostgreSQL schema.
    */
   readonly namespace?: string
 }

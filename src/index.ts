@@ -500,6 +500,8 @@ export type {
 export { DestructiveMigrationError, diffSchemas } from "./migrate/diff.ts"
 export { EnumMigrationError } from "./migrate/schema-objects.ts"
 export type { DiffOptions, SchemaDef } from "./migrate/diff.ts"
+export { readLiveSchema } from "./migrate/live.ts"
+export type { LiveSchema, LiveSchemaOptions } from "./migrate/live.ts"
 export {
   applyMigration,
   MigrationRequiresDriverError,

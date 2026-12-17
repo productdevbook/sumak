@@ -2,6 +2,7 @@ import type { DDLNode } from "../ast/ddl-nodes.ts"
 import { SumakError } from "../errors.ts"
 import type { Sumak } from "../sumak.ts"
 import type { CompiledQuery } from "../types.ts"
+import { quoteIdentifier } from "../utils/identifier.ts"
 import type { DiffOptions, SchemaLike } from "./diff.ts"
 import { diffSchemas } from "./diff.ts"
 
@@ -56,6 +57,12 @@ export interface MigrationOptions extends DiffOptions {
    * its own mutex).
    */
   lock?: boolean
+
+  /**
+   * PostgreSQL schema the statements run in. The plan prints unqualified names, so a non-default
+   * schema needs its `search_path` set first; the runner does that inside the transaction.
+   */
+  searchPath?: string
 }
 
 /**
@@ -121,9 +128,14 @@ export async function runPlan<DB>(
 
   const run = async (): Promise<ApplyResult> => {
     const useTransaction = opts.transaction ?? true
+    const searchPath = searchPathStep(db, opts)
     if (useTransaction && driver) {
-      return db.transaction(async (tx) => executeSteps(tx, plan.steps))
+      return db.transaction(async (tx) => {
+        if (searchPath) await tx.executeCompiledNoRows(searchPath)
+        return executeSteps(tx, plan.steps)
+      })
     }
+    if (searchPath) await db.executeCompiledNoRows(searchPath)
     return executeSteps(db, plan.steps)
   }
 
@@ -137,7 +149,7 @@ export async function runPlan<DB>(
  * session is best-effort — if the lock release fails the session's
  * termination will drop it anyway on all four dialects.
  */
-async function withMigrationLock<DB, T>(db: Sumak<DB>, fn: () => Promise<T>): Promise<T> {
+export async function withMigrationLock<DB, T>(db: Sumak<DB>, fn: () => Promise<T>): Promise<T> {
   const dialect = db.dialectName()
   const key = "sumak-migrate"
   const acquire = acquireLockSql(dialect, key)
@@ -158,6 +170,14 @@ async function withMigrationLock<DB, T>(db: Sumak<DB>, fn: () => Promise<T>): Pr
       }
     }
   }
+}
+
+function searchPathStep<DB>(db: Sumak<DB>, opts: MigrationOptions): CompiledQuery | undefined {
+  if (db.dialectName() !== "pg" || opts.searchPath === undefined || opts.searchPath === "public") {
+    return undefined
+  }
+  const scope = (opts.transaction ?? true) ? "LOCAL " : ""
+  return { sql: `SET ${scope}search_path TO ${quoteIdentifier(opts.searchPath, "pg")}`, params: [] }
 }
 
 function acquireLockSql(dialect: string, key: string): string | undefined {

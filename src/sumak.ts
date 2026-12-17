@@ -161,13 +161,15 @@ export function sumak<T extends TablesConfig>(
 ): Sumak<DBFromConfig<T>> {
   const tables = "schema" in config ? config.schema.tables : config.tables
   const normalized = normalizeTablesInput(tables)
-  return new Sumak<DBFromConfig<T>>(config.dialect, config.plugins ?? [], normalized, {
+  const instance = new Sumak<DBFromConfig<T>>(config.dialect, config.plugins ?? [], normalized, {
     normalize: config.normalize,
     optimizeQueries: config.optimizeQueries,
     rules: config.rules,
     driver: config.driver,
     onQuery: config.onQuery,
   })
+  if ("schema" in config) instance._declaredSchema = config.schema
+  return instance
 }
 
 function normalizeTablesInput(tables: TablesConfig): Record<string, NormalizedTable> {
@@ -214,6 +216,13 @@ export class Sumak<DB> {
    * @internal
    */
   _schema: Record<string, NormalizedTable>
+
+  /**
+   * The `defineSchema()` value this instance was built from, kept so tooling can read its
+   * enums, views, functions, triggers, rls and policies back.
+   * @internal
+   */
+  _declaredSchema?: Schema
 
   constructor(
     dialect: Dialect,
