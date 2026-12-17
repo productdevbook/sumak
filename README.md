@@ -1160,6 +1160,10 @@ const ddl = db.generateDDL()
 const safeDDL = db.generateDDL({ ifNotExists: true })
 ```
 
+`generateDDL()` also keeps composite keys, checks, generated columns and expression
+defaults, and returns a `CREATE INDEX` statement after each table for the indexes it
+declares.
+
 > Compile any DDL node: `db.compileDDL(node)` returns `{ sql, params }`.
 
 ---
@@ -1504,7 +1508,7 @@ const db = sumak({
 })
 ```
 
-Rules are applied bottom-up until a fixpoint (no more changes). Max 10 iterations by default.
+`rules` run in addition to the built-in ones, and only while `optimizeQueries` is not `false`. Rules are applied bottom-up until a fixpoint (no more changes). Max 10 iterations by default.
 
 ---
 
@@ -1592,6 +1596,7 @@ softDelete({ tables: ["users"], flag: "boolean", column: "deleted" })
   ```sql
   CREATE UNIQUE INDEX users_email_active ON users(email) WHERE deleted_at IS NULL;
   ```
+- `db.softDelete()` / `db.restore()` also run: with a driver they have `exec()`, `many()`, `one()` and `first()` (use `.returningAll()` for rows).
 - `softDelete` / `restore` require the plugin to be registered for the table — they throw an explicit error otherwise.
 
 ### audit
@@ -1881,7 +1886,7 @@ db.hook("query:after", (ctx) => {
 
 // Modify AST before compilation
 db.hook("select:before", (ctx) => {
-  // Add tenant isolation, audit filters, etc.
+  // Inspect or adjust the root query: tags, logging, tracing.
 })
 
 // Transform results
@@ -1893,6 +1898,10 @@ db.hook("result:transform", (rows) => {
 const off = db.hook("query:before", handler)
 off()
 ```
+
+Hooks fire once, for the root statement. Subqueries, CTEs and the embedded SELECT of a
+`CREATE VIEW` are not passed to them, so do not use a hook for tenant isolation: use
+[`multiTenant`](#multitenant), a plugin, which rewrites every level.
 
 ---
 
@@ -2313,6 +2322,25 @@ functions, then tables and columns. Creates: enums, tables, functions, views,
 triggers, RLS, policies. Functions and views are each ordered by what they call
 or read.
 
+### Raw SQL entries
+
+Definitions read from a catalog are text, not builder calls. Two builders take
+that text:
+
+```ts
+import { createFunction, CreateViewBuilder, sql } from "sumak"
+
+const view = new CreateViewBuilder("member_names").asSql(sql`SELECT id, name FROM users`).build()
+
+const fn = createFunction("one").returns("integer").languageSql().rawBody("SELECT 1").buildNode()
+```
+
+The view's `.asSql()` takes a `sql` template and prints the query as written.
+`createFunction(…).rawBody(text)` prints the body verbatim between dollar quotes (the
+tag is chosen so the body cannot close it); set the language first. For new code use
+`.asSelect()`, `.body()` or `.plpgsql()`. A dependency that exists only inside raw text
+is not ordered by the diff.
+
 ### What `allowDestructive` gates
 
 Only data loss: `DROP TABLE`, `DROP COLUMN` and `DROP TYPE` throw
@@ -2385,6 +2413,21 @@ care which engine produced it.
   `defineTable(name, columns, { constraints })`, with `primaryKey` and `checks`.
   Check bodies are the raw SQL the catalog reports.
 
+### Enums, views, functions, triggers, RLS and policies (PostgreSQL)
+
+`introspectPg` also returns `enums`, `views`, `functions`, `triggers`, `rls` and
+`policies` (objects owned by an extension are skipped, views come in dependency
+order). When any exist, `generateSchemaCode` emits a `defineSchema({ … })` module
+instead of a `tables` object, and enum columns become `<enum>.column()`. Tables-only
+output is unchanged. View queries, function bodies, trigger `WHEN` and policy
+`USING` / `WITH CHECK` are the SQL text the catalog reports, written with
+`.asSql()`, `.rawBody()` and `sql` templates; plpgsql is not turned back into the typed builder.
+
+Not recovered: materialized views and view options, languages other than `sql` and
+`plpgsql`, procedures, aggregates, `RETURNS TABLE`, function `SET` / cost / leakproof,
+trigger enabled state, constraint triggers, enums outside the schema, roles and
+grants. A policy on a table without RLS is emitted as a TODO comment.
+
 ### What's not yet recovered
 
 - Any other `DEFAULT` expression. The raw SQL is kept in `defaultExpression`,
@@ -2395,8 +2438,8 @@ care which engine produced it.
 
 ## CLI
 
-A zero-dep `sumak` command handles migrations, introspection, and
-plan-only SQL generation. Drop a `sumak.config.ts` at the repo root:
+A zero-dep `sumak` command migrates a live database, generates migration SQL and
+introspects. Drop a `sumak.config.ts` at the repo root:
 
 ```ts
 // sumak.config.ts
@@ -2404,29 +2447,78 @@ import { Pool } from "pg"
 import { defineConfig } from "sumak/cli"
 import { pgDriver } from "sumak/drivers/pg"
 
-import { tables } from "./src/schema.ts"
+import { schema } from "./src/schema.ts" // defineSchema({ ... })
 
 export default defineConfig({
   dialect: "pg",
   driver: () => pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
-  schema: () => ({ tables }),
+  schema: () => schema,
 })
 ```
 
-Then:
+`schema()` may return a `defineSchema()` value, a `{ tables }` object, or a
+`sumak()` instance (built with `schema` it keeps its enums, views and the rest).
+`namespace` picks the PostgreSQL schema (default `public`); `migrate` and
+`generate` read and write only that schema.
 
 ```bash
-sumak migrate plan           # preview DDL without running it
-sumak migrate up             # apply pending DDL
-sumak introspect             # read DB → stdout TypeScript schema
+sumak migrate plan           # print the DDL that would run; changes nothing
+sumak migrate up             # apply it
+sumak generate --out ./migrations/001_init.sql   # write the same DDL to a file
+sumak introspect             # read the database, print a TypeScript schema
 sumak introspect --out src/schema.generated.ts
-sumak generate --out ./migrations/001_init.sql
 ```
 
-Flags: `--config <path>`, `--out <path>`, `--print`,
-`--allow-destructive` (permit DROPs), `--no-transaction`,
-`--no-lock` (skip advisory lock). The argv parser is ~40 lines of
-TypeScript — no `commander` / `yargs` / `tsx` runtime deps.
+`migrate` and `generate` read the live database and diff it against `schema()`,
+so `migrate plan` right after `migrate up` prints `-- no changes`. `migrate up`
+reads it inside the migration lock. Reading a non-empty database works on PostgreSQL
+and SQLite. MySQL and MSSQL are not supported yet: they refuse a database that
+already has tables and only migrate an empty one.
+
+**What is managed.** Tables and columns always. Enums, views, functions, triggers,
+`rls` and `policies` only when `schema()` is a `defineSchema` that has that key:
+a key that is absent leaves the live objects of that kind untouched, an empty one
+(`views: {}`) drops them all. A `{ tables }` schema never touches views.
+
+**`--allow-destructive`.** A live object the schema does not contain (table,
+column, view, function, trigger, policy, enum, RLS setting) is dropped by the diff.
+Without the flag `up` and `generate` change nothing, list what would be dropped,
+and exit with an error. `plan` always prints the full plan and warns on stderr.
+
+**Warnings.** Printed to stderr as `warning: …`. They name what cannot be compared
+with the live database:
+
+- table and column comments, and materialized view definitions, are set only when
+  created;
+- a column-level `.unique()`, `.references()` or `.check()` missing on an existing
+  column is reported, not added; declare it in the table constraints to migrate it;
+- on SQLite, constraints and defaults of an existing table cannot be altered.
+
+Views, policies, checks and defaults are compared as the database prints them. On
+PostgreSQL the schema is created in a scratch schema inside a transaction that is
+always rolled back; SQLite does the same with prefixed scratch tables.
+
+Flags: `--config <path>`, `--out <path>`, `--print`, `--allow-destructive`,
+`--no-transaction`, `--no-lock` (skip advisory lock). The argv parser is ~40 lines
+of TypeScript — no `commander` / `yargs` / `tsx` runtime deps.
+
+`sumak introspect` writes a `defineSchema` module on PostgreSQL when the database
+has enums, views, functions, triggers, RLS or policies (see
+[Introspection](#introspection)); otherwise the `tables` object.
+
+### Reading the live schema from code
+
+```ts
+import { diffSchemas, readLiveSchema } from "sumak"
+
+const live = await readLiveSchema(db, schema, { namespace: "public" }) // db has a driver
+console.log(live.warnings, live.removals)
+const nodes = diffSchemas(live.before, schema, { allowDestructive: true })
+```
+
+`live.before` is the `before` side of the diff, `live.removals` lists the live
+objects the diff would drop, `live.warnings` is the list above. PostgreSQL and SQLite
+only; other dialects throw.
 
 ---
 
@@ -2500,7 +2592,7 @@ sumak uses a 7-layer pipeline. Your code never touches SQL strings — everythin
 ├─────────────────────────────────────────────────────────────────┤
 │  4. PLUGIN / HOOK                                               │
 │     Plugin.transformNode() → Hook "query:before"                │
-│     → AST rewriting, tenant isolation, soft delete, logging     │
+│     → AST rewriting, multi-tenancy, soft delete, logging        │
 ├─────────────────────────────────────────────────────────────────┤
 │  5. NORMALIZE (NbE)                                             │
 │     Predicate simplification, constant folding, deduplication   │
@@ -2521,7 +2613,7 @@ sumak uses a 7-layer pipeline. Your code never touches SQL strings — everythin
 The query is never a string until the very last step. This means:
 
 - **Plugins can rewrite queries** — add WHERE clauses, prefix schemas, transform joins
-- **Hooks can inspect/modify** — logging, tracing, tenant isolation
+- **Hooks can inspect/modify** — logging, tracing (root statement only)
 - **Normalize simplifies** — duplicate predicates, tautologies, constant expressions
 - **Optimize rewrites** — predicate pushdown, subquery flattening, custom rules
 - **Printers are swappable** — same AST, different SQL per dialect
