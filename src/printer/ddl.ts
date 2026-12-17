@@ -55,6 +55,7 @@ import { UnsupportedDialectFeatureError } from "../errors.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { columnConstraintName } from "../utils/constraint-name.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
+import { resolveRawSentinels } from "../utils/raw-sentinel.ts"
 import {
   escapeStringLiteral,
   validateDataType,
@@ -2651,9 +2652,13 @@ export class DDLPrinter {
         }
         if (typeof node.value === "number") return String(node.value)
         return `'${escapeStringLiteral(String(node.value))}'`
-      case "raw":
+      case "raw": {
+        const baseIndex = this.params.length
         this.params.push(...node.params)
-        return node.sql
+        return resolveRawSentinels(node.sql, this.dialect, baseIndex, (value) =>
+          this.printExpr({ type: "literal", value }),
+        )
+      }
       case "column_ref":
         return node.table
           ? `${quoteIdentifier(node.table, this.dialect)}.${quoteIdentifier(node.column, this.dialect)}`

@@ -4,7 +4,9 @@ import type {
   DateIntervalNode,
   DeleteNode,
   FullTextSearchNode,
+  FunctionCallNode,
   InsertNode,
+  IsJsonNode,
   JoinNode,
   QuantifiedExprNode,
   SelectNode,
@@ -99,17 +101,6 @@ export class SqlitePrinter extends BasePrinter {
     )
   }
 
-  /**
-   * SQLite has no SQL:2016 `IS JSON` predicate. The `json_valid(expr)`
-   * function tests for *string* validity but has different semantics
-   * (no kind constraint, doesn't accept native JSON inputs) so we
-   * refuse rather than silently rewrite.
-   */
-  protected override printIsJson(_node: import("../ast/nodes.ts").IsJsonNode): string {
-    assertFeature("sqlite", "IS_JSON_PREDICATE")
-    return "" // unreachable — assertFeature throws
-  }
-
   /** SQLite has no ANY/ALL quantified comparison. */
   protected override printQuantified(_node: QuantifiedExprNode): string {
     assertFeature("sqlite", "QUANTIFIED_SUBQUERY")
@@ -166,151 +157,99 @@ export class SqlitePrinter extends BasePrinter {
   }
 
   /**
+   * Functions SQLite spells differently print its form; the ones it lacks
+   * are refused by `FUNCTION_FEATURES` before this runs.
+   *
    * SQLite has no scalar `GREATEST` / `LEAST`; `MAX(a, b, …)` /
-   * `MIN(a, b, …)` with multiple arguments act as the scalar form
-   * (the same names overload as aggregates when given one arg). Rewrite.
-   * Note: SQLite's `MAX(a, NULL)` returns NULL while PG `GREATEST` skips
-   * NULLs — callers relying on NULL-skipping semantics should use
-   * `COALESCE(a, b)` explicitly.
+   * `MIN(a, b, …)` with multiple arguments act as the scalar form. Note:
+   * SQLite's `MAX(a, NULL)` returns NULL while PG `GREATEST` skips NULLs.
    */
-  protected override printFunctionCall(node: import("../ast/nodes.ts").FunctionCallNode): string {
-    const upper = node.name.toUpperCase()
-    // SQLite has no ordered-set aggregates — `PERCENTILE_CONT(0.5)
-    // WITHIN GROUP (ORDER BY x)` is rejected at parse time. Trap the
-    // misuse here so the failure points at the builder call, not the
-    // driver. Note: the `withinGroup` slot is the canonical signal;
-    // the function name alone isn't, because a UDF could shadow.
-    if (node.withinGroup && node.withinGroup.length > 0) {
-      assertFeature("sqlite", "ORDERED_SET_AGGREGATES")
+  protected override printDialectFunction(
+    node: FunctionCallNode,
+    upper: string,
+  ): string | undefined {
+    if (node.extractField !== undefined) return this.printSqliteExtract(node)
+    if (node.isPositionCall) {
+      const [needle, haystack] = node.args
+      if (!needle || !haystack || node.args.length !== 2) {
+        throw new Error("POSITION requires exactly two arguments (needle, haystack)")
+      }
+      const h = this.printExpression(haystack)
+      return this.withAlias(node, `INSTR(${h}, ${this.printExpression(needle)})`)
     }
-    // SQLite has no SQL:2016 `JSON_VALUE` — `json_extract(expr,
-    // '$.path')` is the closest, but it differs on path grammar and
-    // on the missing-vs-null semantics. Refuse the standard name so
-    // callers explicitly pick the SQLite-idiomatic form. Bare
-    // `JSON_VALUE(...)` without `RETURNING` is also refused.
-    if (upper === "JSON_VALUE") {
-      assertFeature("sqlite", "JSON_VALUE_FN")
+    switch (upper) {
+      case "NOW":
+        return this.withAlias(node, "CURRENT_TIMESTAMP")
+      case "JSON_EXISTS": {
+        const [doc, path] = node.args
+        if (!doc || !path || node.args.length !== 2) {
+          throw new Error("JSON_EXISTS requires exactly two arguments (document, path)")
+        }
+        return this.withAlias(
+          node,
+          `(json_type(${this.printExpression(doc)}, ${this.printExpression(path)}) IS NOT NULL)`,
+        )
+      }
+      case "JSON_BUILD_OBJECT":
+        return this.printCallBody({ ...node, name: "json_object" })
+      case "TO_JSON":
+        return this.printCallBody({ ...node, name: "json_quote" })
+      case "JSON_AGG":
+        return this.printCallBody({ ...node, name: "json_group_array" })
+      case "GREATEST":
+      case "LEAST":
+        // Single-arg MAX/MIN is the aggregate form, not the scalar.
+        if (node.args.length < 2) {
+          throw new UnsupportedDialectFeatureError(
+            "sqlite",
+            `${upper} requires 2+ args on SQLite (single-arg MAX/MIN is the aggregate form, not scalar)`,
+          )
+        }
+        return this.printCallBody({ ...node, name: upper === "GREATEST" ? "MAX" : "MIN" })
     }
-    // SQLite has no SQL:2016 `JSON_QUERY` / `JSON_EXISTS` either —
-    // `json_extract` returns the JSON sub-document on a path hit and
-    // NULL on a miss, so it conflates the two semantics. Refuse the
-    // standard names so callers explicitly pick the SQLite-idiomatic
-    // form (`json_extract` for sub-doc extraction, `json_extract(expr,
-    // path) IS NOT NULL` for existence).
-    if (upper === "JSON_QUERY") {
-      assertFeature("sqlite", "JSON_QUERY_FN")
+    return undefined
+  }
+
+  /**
+   * `EXTRACT` becomes `strftime` cast to an integer for the fields it has an
+   * exact equivalent of; the others are refused. SECOND is the whole second
+   * (PG's includes the fraction). Dates must be stored as ISO-8601 text.
+   */
+  private printSqliteExtract(node: FunctionCallNode): string {
+    const field = node.extractField!
+    const arg = node.args[0]
+    if (!arg) throw new Error("EXTRACT requires exactly one expression argument")
+    const part = (format: string): string =>
+      `CAST(strftime('${format}', ${this.printExpression(arg)}) AS INTEGER)`
+    switch (field) {
+      case "YEAR":
+        return this.withAlias(node, part("%Y"))
+      case "MONTH":
+        return this.withAlias(node, part("%m"))
+      case "DAY":
+        return this.withAlias(node, part("%d"))
+      case "HOUR":
+        return this.withAlias(node, part("%H"))
+      case "MINUTE":
+        return this.withAlias(node, part("%M"))
+      case "SECOND":
+        return this.withAlias(node, part("%S"))
+      case "DOW":
+        return this.withAlias(node, part("%w"))
+      case "DOY":
+        return this.withAlias(node, part("%j"))
+      case "QUARTER":
+        return this.withAlias(node, `((${part("%m")} + 2) / 3)`)
+      case "ISODOW":
+        return this.withAlias(node, `((${part("%w")} + 6) % 7 + 1)`)
     }
-    if (upper === "JSON_EXISTS") {
-      assertFeature("sqlite", "JSON_EXISTS_FN")
-    }
-    // SQLite has no `DATE_TRUNC` / `AGE` — `strftime('%Y-%m-01', ts)`
-    // is the truncation idiom, and interval-style differences are
-    // computed via `julianday()`. Refuse the standard names so the
-    // failure points at the builder call, not a generic SQLite
-    // "no such function" at execution.
-    if (upper === "DATE_TRUNC") {
-      assertFeature("sqlite", "DATE_TRUNC_FN")
-    }
-    if (upper === "AGE") {
-      assertFeature("sqlite", "AGE_FN")
-    }
-    // SQLite has no `CORR`, `COVAR_*`, or `REGR_*` linear-regression
-    // aggregates. The univariate stats (`STDDEV`/`VARIANCE` and the
-    // explicit `_POP`/`_SAMP` forms) are available in modern builds via
-    // sqlite3's stat extension and pass through. Refuse the regression
-    // names so the failure points at the builder call, not a generic
-    // SQLite "no such function" at execution.
-    if (
-      upper === "CORR" ||
-      upper === "COVAR_POP" ||
-      upper === "COVAR_SAMP" ||
-      upper === "REGR_SLOPE" ||
-      upper === "REGR_INTERCEPT" ||
-      upper === "REGR_R2"
-    ) {
-      assertFeature("sqlite", "LINEAR_REGRESSION_AGG")
-    }
-    // SQLite's regex story is the `REGEXP` operator (only when the
-    // regexp extension is loaded). It has *no* `REGEXP_LIKE`,
-    // `REGEXP_MATCHES`, or `REGEXP_SUBSTR` function — emitting the
-    // standard names would parse-fail or, worse, silently match a
-    // user-defined function with a colliding name. Refuse so the
-    // failure points at the builder call. `REGEXP_REPLACE` is
-    // allowed through (it exists on modern SQLite builds with the
-    // regexp extension and on the matching SQLite-extra builds).
-    if (upper === "REGEXP_LIKE") {
-      assertFeature("sqlite", "REGEXP_LIKE_FN")
-    }
-    if (upper === "REGEXP_MATCHES") {
-      assertFeature("sqlite", "REGEXP_MATCHES_FN")
-    }
-    if (upper === "REGEXP_SUBSTR") {
-      assertFeature("sqlite", "REGEXP_SUBSTR_FN")
-    }
-    // SQLite has no `OVERLAY` — there's no native substring-replace
-    // by position. (The standard idiom on SQLite is `SUBSTR(target, 1,
-    // from - 1) || replacement || SUBSTR(target, from + count)`, but
-    // there's no single function that expresses it.) Refuse so the
-    // failure points at the builder call. The base printer also catches
-    // the marked-overlay form via OVERLAY_FN, but a bare `sqlFn("OVERLAY",
-    // ...)` (comma-arg form) would slip past — gate on the function name
-    // here too.
-    if (upper === "OVERLAY") {
-      assertFeature("sqlite", "OVERLAY_FN")
-    }
-    // SQLite has no built-in `PI()` (no math constants at all). It
-    // does, however, ship `LN` / `LOG` / `EXP` / `SIN` / `COS` /
-    // `TAN` / `DEGREES` / `RADIANS` since 3.35, so those pass through.
-    // Older SQLite engines will surface a driver-level "no such
-    // function" error — sumak's supported SQLite version is 3.35+.
-    if (upper === "PI" && node.args.length === 0) {
-      assertFeature("sqlite", "PI_FN")
-    }
-    // SQLite has no first-class array type. The PG array helpers either
-    // don't exist or would silently match a user-defined function with
-    // the same name. Refuse via the single `PG_ARRAY_FNS` flag so the
-    // failure points at the builder call. Use the json1 functions
-    // (`json_array`, `json_array_length`, `json_each`, …) on SQLite when
-    // you really want an array shape.
-    if (
-      upper === "ARRAY_APPEND" ||
-      upper === "ARRAY_PREPEND" ||
-      upper === "ARRAY_CAT" ||
-      upper === "ARRAY_LENGTH" ||
-      upper === "ARRAY_POSITIONS" ||
-      upper === "ARRAY_POSITION" ||
-      upper === "ARRAY_REMOVE" ||
-      upper === "ARRAY_REPLACE" ||
-      upper === "ARRAY_TO_STRING" ||
-      upper === "UNNEST"
-    ) {
-      assertFeature("sqlite", "PG_ARRAY_FNS")
-    }
-    // SQLite gained `BIT_AND` / `BIT_OR` as aggregate functions in 3.44
-    // (via the math extension build). `BIT_XOR` does not exist on
-    // SQLite — refuse via the dedicated flag. `BIT_AND` / `BIT_OR`
-    // pass through to the base printer.
-    if (upper === "BIT_XOR") {
-      assertFeature("sqlite", "BIT_XOR_AGG")
-    }
-    // Only rewrite with 2+ args. Single-arg `MAX(expr)` / `MIN(expr)`
-    // on SQLite is the AGGREGATE form, not the scalar — rewriting
-    // `GREATEST(x)` (however degenerate) to `MAX(x)` would silently
-    // collapse rows into an aggregate result. Refuse the 0/1-arg
-    // variant with a clear error instead.
-    if ((upper === "GREATEST" || upper === "LEAST") && node.args.length < 2) {
-      throw new UnsupportedDialectFeatureError(
-        "sqlite",
-        `${upper} requires 2+ args on SQLite (single-arg MAX/MIN is the aggregate form, not scalar)`,
-      )
-    }
-    if (upper === "GREATEST") {
-      return super.printFunctionCall({ ...node, name: "MAX" })
-    }
-    if (upper === "LEAST") {
-      return super.printFunctionCall({ ...node, name: "MIN" })
-    }
-    return super.printFunctionCall(node)
+    throw new UnsupportedDialectFeatureError("sqlite", `EXTRACT(${field} FROM …)`)
+  }
+
+  protected override printIsJson(node: IsJsonNode): string {
+    if (node.kind !== undefined && node.kind !== "value") assertFeature("sqlite", "IS_JSON_KIND")
+    const valid = `json_valid(${this.printExpression(node.expr)})`
+    return node.negated ? `(NOT ${valid})` : valid
   }
 
   /**

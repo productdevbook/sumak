@@ -95,63 +95,37 @@ describe("JSON_EXISTS — MSSQL", () => {
   const db = sumak({ dialect: mssqlDialect(), tables })
   const p = db.printer()
 
-  it("emits JSON_EXISTS on MSSQL with [bracket] quoting", () => {
+  it("emits JSON_PATH_EXISTS(...) = 1, since T-SQL has no JSON_EXISTS", () => {
     const q = db
       .selectFrom("events")
       .select({ has: jsonExists(bodyCol, "$.email") as any })
       .compile(p)
-    expect(q.sql).toContain("JSON_EXISTS([body], '$.email')")
+    expect(q.sql).toContain("(JSON_PATH_EXISTS([body], '$.email') = 1)")
   })
 })
 
-describe("JSON_EXISTS — MySQL refuses", () => {
+describe("JSON_EXISTS — MySQL", () => {
   const db = sumak({ dialect: mysqlDialect(), tables })
   const p = db.printer()
 
-  it("throws UnsupportedDialectFeatureError on MySQL", () => {
-    expect(() =>
-      db
-        .selectFrom("events")
-        .select({ has: jsonExists(bodyCol, "$.email") as any })
-        .compile(p),
-    ).toThrow(UnsupportedDialectFeatureError)
-  })
-
-  it("error mentions JSON_EXISTS so callers can grep the feature matrix", () => {
-    try {
-      db.selectFrom("events")
-        .select({ has: jsonExists(bodyCol, "$.email") as any })
-        .compile(p)
-      expect.fail("should have thrown")
-    } catch (e) {
-      const err = e as Error
-      expect(err.message).toContain("JSON_EXISTS")
-    }
+  it("emits JSON_CONTAINS_PATH(doc, 'one', path)", () => {
+    const q = db
+      .selectFrom("events")
+      .select({ has: jsonExists(bodyCol, "$.email") as any })
+      .compile(p)
+    expect(q.sql).toContain("JSON_CONTAINS_PATH(`body`, 'one', '$.email')")
   })
 })
 
-describe("JSON_EXISTS — SQLite refuses", () => {
+describe("JSON_EXISTS — SQLite", () => {
   const db = sumak({ dialect: sqliteDialect(), tables })
   const p = db.printer()
 
-  it("throws UnsupportedDialectFeatureError on SQLite", () => {
-    expect(() =>
-      db
-        .selectFrom("events")
-        .select({ has: jsonExists(bodyCol, "$.email") as any })
-        .compile(p),
-    ).toThrow(UnsupportedDialectFeatureError)
-  })
-
-  it("error mentions JSON_EXISTS so callers can grep the feature matrix", () => {
-    try {
-      db.selectFrom("events")
-        .select({ has: jsonExists(bodyCol, "$.email") as any })
-        .compile(p)
-      expect.fail("should have thrown")
-    } catch (e) {
-      const err = e as Error
-      expect(err.message).toContain("JSON_EXISTS")
-    }
+  it("emits json_type(doc, path) IS NOT NULL", () => {
+    const q = db
+      .selectFrom("events")
+      .select({ has: jsonExists(bodyCol, "$.email") as any })
+      .compile(p)
+    expect(q.sql).toContain(`(json_type("body", '$.email') IS NOT NULL)`)
   })
 })

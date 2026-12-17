@@ -1,6 +1,6 @@
 import type { ExpressionNode, RawNode } from "../ast/nodes.ts"
 import type { Expression } from "../ast/typed-expression.ts"
-import { escapeStringLiteral } from "../utils/security.ts"
+import { identSentinel, literalSentinel, paramSentinel } from "../utils/raw-sentinel.ts"
 
 /**
  * Tagged template literal for raw SQL with auto-parameterization.
@@ -14,12 +14,11 @@ import { escapeStringLiteral } from "../utils/security.ts"
  * sql`SELECT * FROM users WHERE name = ${"Alice"}`
  * ```
  *
- * **Dialect caveat.** The template has no dialect context, so any
- * interpolated `sql.ref(...)` / `sql.table(...)` uses ANSI double-quote
- * identifier quoting. This matches PG/SQLite but is **incorrect for
- * MySQL (backticks) and MSSQL (brackets)**. On those dialects use the
- * builder API (`selectFrom("users").where(({id}) => ...)`) instead of
- * raw templates for column/table references.
+ * Column references, `sql.ref` / `sql.table` and literal values are left as
+ * placeholders that the printer fills in for the target dialect, so they
+ * come out quoted (`"x"`, `\`x\``, `[x]`) and spelled (`TRUE` / `1`) the way
+ * that database expects. The literal text of the template is passed through
+ * as written.
  */
 export function sql<T = unknown>(
   strings: TemplateStringsArray,
@@ -38,19 +37,14 @@ export function sql<T = unknown>(
         // We use a placeholder that the printer will replace
         const exprNode = (value as any).node as ExpressionNode
         if (exprNode.type === "literal") {
-          if (exprNode.value === null) sqlParts.push("NULL")
-          else if (typeof exprNode.value === "boolean")
-            sqlParts.push(exprNode.value ? "TRUE" : "FALSE")
-          else if (typeof exprNode.value === "number") sqlParts.push(String(exprNode.value))
-          else sqlParts.push(`'${escapeStringLiteral(String(exprNode.value))}'`)
+          sqlParts.push(literalSentinel(exprNode.value))
         } else if (exprNode.type === "param") {
           params.push(exprNode.value)
-          sqlParts.push(`\x00SUMAK_PARAM_${params.length - 1}\x00`)
+          sqlParts.push(paramSentinel(params.length - 1))
         } else if (exprNode.type === "column_ref") {
-          const col = exprNode.table
-            ? `"${exprNode.table.replaceAll('"', '""')}"."${exprNode.column.replaceAll('"', '""')}"`
-            : `"${exprNode.column.replaceAll('"', '""')}"`
-          sqlParts.push(col)
+          sqlParts.push(
+            identSentinel(exprNode.table ? [exprNode.table, exprNode.column] : [exprNode.column]),
+          )
         } else if (exprNode.type === "raw") {
           // Nested sql`` template: the inner RawNode has its own
           // sentinels `\x00SUMAK_PARAM_N\x00` whose N indices are local
@@ -83,7 +77,7 @@ export function sql<T = unknown>(
       } else {
         // Primitive value → parameterize
         params.push(value)
-        sqlParts.push(`\x00SUMAK_PARAM_${params.length - 1}\x00`)
+        sqlParts.push(paramSentinel(params.length - 1))
       }
     }
   }
@@ -111,16 +105,15 @@ export namespace sql {
   }
 
   /**
-   * SQL table reference for use in sql`` template.
-   * Escapes identifier delimiters to prevent injection.
-   *
-   * Note: Uses ANSI SQL double-quote escaping. For dialect-aware quoting,
-   * use the builder API instead of raw sql templates.
+   * SQL table reference for use in sql`` template. The printer quotes it
+   * for the target dialect and escapes the delimiter characters.
    */
   export function table(name: string, schema?: string): Expression<any> {
-    const escaped = name.replaceAll('"', '""')
-    const quoted = schema ? `"${schema.replaceAll('"', '""')}"."${escaped}"` : `"${escaped}"`
-    const node: RawNode = { type: "raw", sql: quoted, params: [] }
+    const node: RawNode = {
+      type: "raw",
+      sql: identSentinel(schema ? [schema, name] : [name]),
+      params: [],
+    }
     return { node } as Expression<any>
   }
 
