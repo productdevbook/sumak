@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest"
 
 import type { AlterTableNode, CreateTableNode, DropTableNode } from "../../src/ast/ddl-nodes.ts"
-import { sql } from "../../src/builder/sql.ts"
+import { compileDDL } from "../../src/ddl.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { DestructiveMigrationError, diffSchemas } from "../../src/migrate/diff.ts"
+import { sql } from "../../src/query/sql.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { boolean, integer, serial, text } from "../../src/schema/index.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import { sumak } from "../../src/sumak.ts"
@@ -11,9 +13,9 @@ import { sumak } from "../../src/sumak.ts"
 // Running the DDL through db.compileDDL is the easiest way to confirm
 // the generated nodes print to valid SQL — no in-memory driver needed.
 function compile(nodes: { type: string }[]): string[] {
-  const db = sumak({ dialect: pgDialect(), tables: {} })
+  const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
   return nodes.map(
-    (n) => (db.compileDDL(n as Parameters<typeof db.compileDDL>[0]) as { sql: string }).sql,
+    (n) => (compileDDL(db, n as Parameters<typeof compileDDL>[1]) as { sql: string }).sql,
   )
 }
 
@@ -52,7 +54,7 @@ describe("diffSchemas", () => {
         users: {
           id: serial().primaryKey(),
           name: text().notNull(),
-          age: integer().nullable(),
+          age: integer(),
         },
       }
       const nodes = diffSchemas(before, after)
@@ -64,7 +66,7 @@ describe("diffSchemas", () => {
     })
 
     it("type / NOT-NULL changes produce alter_column actions", () => {
-      const before = { users: { name: text().nullable() } }
+      const before = { users: { name: text() } }
       const after = { users: { name: text().notNull() } }
       const nodes = diffSchemas(before, after)
       const alter = nodes[0] as AlterTableNode
@@ -76,7 +78,7 @@ describe("diffSchemas", () => {
   describe("alter_column carries the full target definition", () => {
     it("every alter_column action holds the after-column definition", () => {
       const nodes = diffSchemas(
-        { users: { age: integer().nullable().defaultTo(1) } },
+        { users: { age: integer().defaultTo(1) } },
         { users: { age: text().notNull().defaultTo("x") } },
       )
       const alter = nodes[0] as AlterTableNode

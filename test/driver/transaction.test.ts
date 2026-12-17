@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { MissingDriverError } from "../../src/driver/execute.ts"
 import type { Driver } from "../../src/driver/types.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { integer, serial, text } from "../../src/schema/index.ts"
 import { sumak } from "../../src/sumak.ts"
 
@@ -34,18 +35,18 @@ function recordingDriver(
 }
 
 const TABLES = {
-  users: { id: serial().primaryKey(), name: text().notNull(), age: integer().nullable() },
+  users: { id: serial().primaryKey(), name: text().notNull(), age: integer() },
 }
 
 describe("db.transaction (manual BEGIN/COMMIT path)", () => {
   it("emits BEGIN, runs the block, and COMMITs on success", async () => {
     const driver = recordingDriver([{ id: 1, name: "Alice" }])
-    const db = sumak({ dialect: pgDialect(), driver, tables: TABLES })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: TABLES }) })
 
     const result = await db.transaction(async (tx) => {
       return tx
         .selectFrom("users")
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .one()
     })
 
@@ -57,7 +58,7 @@ describe("db.transaction (manual BEGIN/COMMIT path)", () => {
 
   it("ROLLBACKs when the block throws, then rethrows the caller's error", async () => {
     const driver = recordingDriver()
-    const db = sumak({ dialect: pgDialect(), driver, tables: TABLES })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: TABLES }) })
 
     const err = await db
       .transaction(async () => {
@@ -74,7 +75,7 @@ describe("db.transaction (manual BEGIN/COMMIT path)", () => {
 
   it("passes isolation / readOnly options through to BEGIN", async () => {
     const driver = recordingDriver()
-    const db = sumak({ dialect: pgDialect(), driver, tables: TABLES })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: TABLES }) })
 
     await db.transaction(async () => {}, { isolation: "SERIALIZABLE", readOnly: true })
 
@@ -84,13 +85,13 @@ describe("db.transaction (manual BEGIN/COMMIT path)", () => {
   })
 
   it("throws MissingDriverError when the Sumak instance has no driver", async () => {
-    const db = sumak({ dialect: pgDialect(), tables: TABLES })
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: TABLES }) })
     await expect(db.transaction(async () => 1)).rejects.toBeInstanceOf(MissingDriverError)
   })
 
   it("propagates result:transform hooks from the parent into the tx scope", async () => {
     const driver = recordingDriver([{ id: 1, name: "alice" }])
-    const db = sumak({ dialect: pgDialect(), driver, tables: TABLES })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: TABLES }) })
     db.hook("result:transform", (rows) =>
       rows.map((r) => ({ ...r, name: String((r as { name: unknown }).name).toUpperCase() })),
     )
@@ -116,7 +117,11 @@ describe("db.transaction (driver-provided path)", () => {
         return fn(innerDriver)
       },
     }
-    const db = sumak({ dialect: pgDialect(), driver: outer, tables: TABLES })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: outer,
+      schema: defineSchema({ tables: TABLES }),
+    })
 
     const row = await db.transaction(async (tx) => tx.selectFrom("users").first())
     expect(transactionCalls).toBe(1)

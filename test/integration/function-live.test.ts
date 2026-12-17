@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import {
   FN_CASES,
@@ -10,12 +11,12 @@ import {
   FN_TABLES,
   compileCase,
   normalizeRows,
-} from "../helpers/function-catalog.ts"
+} from "../helpers/function-cases.ts"
 import { FN_EXPECTED } from "../helpers/function-expected.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
-const pgDb = sumak({ dialect: pgDialect(), tables: FN_TABLES })
-const sqliteDb = sumak({ dialect: sqliteDialect(), tables: FN_TABLES })
+const pgDb = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: FN_TABLES }) })
+const sqliteDb = sumak({ dialect: sqliteDialect(), schema: defineSchema({ tables: FN_TABLES }) })
 
 interface SqliteHandle {
   exec(sql: string): void

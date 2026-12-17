@@ -3,59 +3,73 @@ import { describe, expect, it } from "vitest"
 import { col, eq } from "../src/ast/expression.ts"
 import type { ExplainNode, SelectNode } from "../src/ast/nodes.ts"
 import { createSelectNode } from "../src/ast/nodes.ts"
-import { DeleteBuilder } from "../src/builder/delete.ts"
-import { SelectBuilder } from "../src/builder/select.ts"
 import { UnsupportedDialectFeatureError } from "../src/errors.ts"
 import { MssqlPrinter } from "../src/printer/mssql.ts"
 import { MysqlPrinter } from "../src/printer/mysql.ts"
 import { SqlitePrinter } from "../src/printer/sqlite.ts"
+import { deleteNode, selectNode } from "./helpers/nodes.ts"
 
 describe("Audit #21 regressions", () => {
   describe("MSSQL DELETE with JOIN uses correct multi-table syntax", () => {
     it("emits `DELETE <target> FROM <target> <joins>`", () => {
-      const node = new DeleteBuilder()
-        .from("users")
-        .innerJoin("orders", eq(col("id", "users"), col("user_id", "orders")))
-        .build()
+      const node = {
+        ...deleteNode("users"),
+        joins: [
+          {
+            type: "join" as const,
+            joinType: "INNER" as const,
+            table: { type: "table_ref" as const, name: "orders" },
+            on: eq(col("id", "users"), col("user_id", "orders")),
+          },
+        ],
+      }
       const r = new MssqlPrinter().print(node)
       expect(r.sql).toMatch(/^DELETE \[users\] FROM \[users\] INNER JOIN/)
       expect(r.sql).not.toContain("DELETE FROM [users] INNER JOIN")
     })
 
     it("aliased target: DELETE [o] FROM [orders] AS [o]", () => {
-      const node = new DeleteBuilder()
-        .from({ type: "table_ref", name: "orders", alias: "o" })
-        .innerJoin("users", eq(col("id", "users"), col("user_id", "o")))
-        .build()
+      const node = {
+        ...deleteNode("orders"),
+        table: { type: "table_ref" as const, name: "orders", alias: "o" },
+        joins: [
+          {
+            type: "join" as const,
+            joinType: "INNER" as const,
+            table: { type: "table_ref" as const, name: "users" },
+            on: eq(col("id", "users"), col("user_id", "o")),
+          },
+        ],
+      }
       const r = new MssqlPrinter().print(node)
       expect(r.sql).toMatch(/^DELETE \[o\] FROM \[orders\] AS \[o\] INNER JOIN/)
     })
 
     it("rejects `USING` on MSSQL (pg-only syntax)", () => {
-      const node = new DeleteBuilder().from("orders").using("users").build()
+      const node = { ...deleteNode("orders"), using: { type: "table_ref" as const, name: "users" } }
       expect(() => new MssqlPrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
     })
   })
 
   describe("MySQL rejects PG-only lock modes", () => {
     it("forNoKeyUpdate throws", () => {
-      const node = new SelectBuilder().columns("*").from("users").forNoKeyUpdate().build()
+      const node = { ...selectNode("users"), lock: { mode: "NO KEY UPDATE" as const } }
       expect(() => new MysqlPrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
     })
 
     it("forKeyShare throws", () => {
-      const node = new SelectBuilder().columns("*").from("users").forKeyShare().build()
+      const node = { ...selectNode("users"), lock: { mode: "KEY SHARE" as const } }
       expect(() => new MysqlPrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
     })
 
     it("forUpdate still works", () => {
-      const node = new SelectBuilder().columns("*").from("users").forUpdate().build()
+      const node = { ...selectNode("users"), lock: { mode: "UPDATE" as const } }
       const r = new MysqlPrinter().print(node)
       expect(r.sql).toContain("FOR UPDATE")
     })
 
     it("forShare still works", () => {
-      const node = new SelectBuilder().columns("*").from("users").forShare().build()
+      const node = { ...selectNode("users"), lock: { mode: "SHARE" as const } }
       const r = new MysqlPrinter().print(node)
       expect(r.sql).toContain("FOR SHARE")
     })

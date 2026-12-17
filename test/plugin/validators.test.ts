@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest"
 
-import { now } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { ValidationError } from "../../src/errors.ts"
 import { validators } from "../../src/plugin/validators.ts"
+import { now } from "../../src/query/functions.ts"
 import { integer, serial, text, timestamptz } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
@@ -22,12 +23,14 @@ describe("validators plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            email: text().notNull(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              email: text().notNull(),
+            },
           },
-        },
+        }),
       })
       const q = db.insertInto("users").values({ email: "alice@example.com" }).toSQL()
       expect(q.params).toContain("alice@example.com")
@@ -44,12 +47,14 @@ describe("validators plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            email: text().notNull(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              email: text().notNull(),
+            },
           },
-        },
+        }),
       })
       expect(() => db.insertInto("users").values({ email: "not-an-email" }).toSQL()).toThrow(
         ValidationError,
@@ -67,12 +72,14 @@ describe("validators plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            email: text().notNull(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              email: text().notNull(),
+            },
           },
-        },
+        }),
       })
       try {
         db.insertInto("users").values({ email: "not-an-email" }).toSQL()
@@ -97,12 +104,14 @@ describe("validators plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            name: text().notNull(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              name: text().notNull(),
+            },
           },
-        },
+        }),
       })
       try {
         db.insertInto("users").values({ name: "" }).toSQL()
@@ -140,12 +149,14 @@ describe("validators plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            email: text().notNull(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              email: text().notNull(),
+            },
           },
-        },
+        }),
       })
       // The first validator should pass (it's a string), the second
       // should fail (not an email), and the third should NOT run.
@@ -175,12 +186,14 @@ describe("validators plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            email: text().notNull(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              email: text().notNull(),
+            },
           },
-        },
+        }),
       })
       const q = db.insertInto("users").values({ email: "ok@host.com" }).toSQL()
       expect(q.params).toContain("ok@host.com")
@@ -196,13 +209,15 @@ describe("validators plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            email: text().notNull(),
-            name: text().notNull(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              email: text().notNull(),
+              name: text().notNull(),
+            },
           },
-        },
+        }),
       })
       // `name` has no validator, so anything goes (even though we
       // wouldn't pass an integer in real code — we just check that
@@ -224,10 +239,12 @@ describe("validators plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: { id: serial().primaryKey(), email: text().notNull() },
-          posts: { id: serial().primaryKey(), title: text().notNull() },
-        },
+        schema: defineSchema({
+          tables: {
+            users: { id: serial().primaryKey(), email: text().notNull() },
+            posts: { id: serial().primaryKey(), title: text().notNull() },
+          },
+        }),
       })
       // `posts` isn't in the config — `users` validators never fire.
       const q = db.insertInto("posts").values({ title: "Hello" }).toSQL()
@@ -244,12 +261,14 @@ describe("validators plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            age: integer().notNull(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              age: integer().notNull(),
+            },
           },
-        },
+        }),
       })
       // Valid age.
       const ok = db.insertInto("users").values({ age: 42 }).toSQL()
@@ -270,17 +289,19 @@ describe("validators plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            age: integer().notNull(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              age: integer().notNull(),
+            },
           },
-        },
+        }),
       })
       // All valid → passes.
       const ok = db
         .insertInto("users")
-        .valuesMany([{ age: 10 }, { age: 20 }])
+        .values([{ age: 10 }, { age: 20 }])
         .toSQL()
       expect(ok.params).toEqual([10, 20])
 
@@ -288,7 +309,7 @@ describe("validators plugin", () => {
       expect(() =>
         db
           .insertInto("users")
-          .valuesMany([{ age: 10 }, { age: -5 }])
+          .values([{ age: 10 }, { age: -5 }])
           .toSQL(),
       ).toThrow(/age must be non-negative/)
     })
@@ -303,12 +324,14 @@ describe("validators plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            email: text().notNull(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              email: text().notNull(),
+            },
           },
-        },
+        }),
       })
       // No validators → never fails.
       const q = db.insertInto("users").values({ email: "anything" }).toSQL()
@@ -319,9 +342,11 @@ describe("validators plugin", () => {
       const db = sumak({
         dialect: pgDialect(),
         plugins: [validators({})],
-        tables: {
-          users: { id: serial().primaryKey(), email: text().notNull() },
-        },
+        schema: defineSchema({
+          tables: {
+            users: { id: serial().primaryKey(), email: text().notNull() },
+          },
+        }),
       })
       const q = db.insertInto("users").values({ email: "X@X" }).toSQL()
       expect(q.params).toContain("X@X")
@@ -340,18 +365,20 @@ describe("validators plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            email: text().notNull(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              email: text().notNull(),
+            },
           },
-        },
+        }),
       })
       // Valid → passes.
       const ok = db
         .update("users")
         .set({ email: "new@host.com" })
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL()
       expect(ok.params).toContain("new@host.com")
 
@@ -360,7 +387,7 @@ describe("validators plugin", () => {
         db
           .update("users")
           .set({ email: "still-bad" })
-          .where(({ id }) => id.eq(1))
+          .where(({ users }) => users.id.eq(1))
           .toSQL(),
       ).toThrow(/invalid email/)
     })
@@ -373,19 +400,21 @@ describe("validators plugin", () => {
             users: { email: () => "rejects everything" },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            email: text().notNull(),
-            name: text().notNull(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              email: text().notNull(),
+              name: text().notNull(),
+            },
           },
-        },
+        }),
       })
       // `name` isn't configured → no validation.
       const q = db
         .update("users")
         .set({ name: "Renamed" })
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL()
       expect(q.params).toContain("Renamed")
     })
@@ -404,17 +433,19 @@ describe("validators plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            updated_at: timestamptz().notNull(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              updated_at: timestamptz().notNull(),
+            },
           },
-        },
+        }),
       })
       const q = db
         .update("users")
         .set({ updated_at: now() })
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL()
       expect(q.sql).toContain("NOW()")
     })
@@ -431,12 +462,14 @@ describe("validators plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            email: text().notNull(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              email: text().notNull(),
+            },
           },
-        },
+        }),
       })
       // We're not *writing* an email — we're querying *for* one. The
       // plugin is strictly for write-side input validation; rewriting
@@ -444,7 +477,7 @@ describe("validators plugin", () => {
       const q = db
         .selectFrom("users")
         .select("id")
-        .where(({ email }) => email.eq("anything"))
+        .where(({ users }) => users.email.eq("anything"))
         .toSQL()
       expect(q.params).toContain("anything")
     })
@@ -457,16 +490,18 @@ describe("validators plugin", () => {
             users: { email: () => "rejects everything" },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            email: text().notNull(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              email: text().notNull(),
+            },
           },
-        },
+        }),
       })
       const q = db
         .deleteFrom("users")
-        .where(({ email }) => email.eq("anything"))
+        .where(({ users }) => users.email.eq("anything"))
         .toSQL()
       expect(q.params).toContain("anything")
     })
@@ -483,12 +518,14 @@ describe("validators plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            nick: text().nullable(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              nick: text(),
+            },
           },
-        },
+        }),
       })
       expect(() => db.insertInto("users").values({ nick: null }).toSQL()).toThrow(
         /nick cannot be null/,
@@ -508,12 +545,14 @@ describe("validators plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            nick: text().nullable(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              nick: text(),
+            },
           },
-        },
+        }),
       })
       // null is opted-out → passes.
       const ok = db.insertInto("users").values({ nick: null }).toSQL()
@@ -549,13 +588,15 @@ describe("validators plugin", () => {
               },
             }),
           ],
-          tables: {
-            val_users: {
-              id: serial().primaryKey(),
-              email: text().notNull(),
-              age: integer().nullable(),
+          schema: defineSchema({
+            tables: {
+              val_users: {
+                id: serial().primaryKey(),
+                email: text().notNull(),
+                age: integer(),
+              },
             },
-          },
+          }),
         })
 
         // Valid → reaches DB, comes back.

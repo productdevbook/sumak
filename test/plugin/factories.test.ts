@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest"
 
+import { AuditTimestampPlugin } from "../../src/plugin/audit-timestamp.ts"
+import { CamelCasePlugin } from "../../src/plugin/camel-case.ts"
+import { DataMaskingPlugin } from "../../src/plugin/data-masking.ts"
 import {
   audit,
   camelCase,
@@ -9,10 +12,7 @@ import {
   queryLimit,
   softDelete,
   withSchema,
-} from "../../src/index.ts"
-import { AuditTimestampPlugin } from "../../src/plugin/audit-timestamp.ts"
-import { CamelCasePlugin } from "../../src/plugin/camel-case.ts"
-import { DataMaskingPlugin } from "../../src/plugin/data-masking.ts"
+} from "../../src/plugin/factories.ts"
 import { MultiTenantPlugin } from "../../src/plugin/multi-tenant.ts"
 import { OptimisticLockPlugin } from "../../src/plugin/optimistic-lock.ts"
 import { QueryLimitPlugin } from "../../src/plugin/query-limit.ts"

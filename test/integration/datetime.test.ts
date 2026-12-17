@@ -1,10 +1,11 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { typedCol } from "../../src/ast/typed-expression.ts"
-import { age, dateTrunc, extract } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { age, dateTrunc, extract } from "../../src/pg.ts"
+import { column } from "../../src/query/expression.ts"
 import { serial, text, timestamp } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
@@ -45,14 +46,18 @@ const schema = {
   },
 }
 
-const createdAt = typedCol<Date>("created_at")
+const createdAt = column<Date>("created_at")
 
 describe("extract roundtrip via PGlite", () => {
   it("EXTRACT(YEAR FROM ts) returns 2026 for every row", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("dt_events")
-      .select({ yr: extract("year", createdAt) as never })
+      .select({ yr: extract("year", createdAt) })
       .orderBy("id")
       .many()
     expect(rows).toHaveLength(4)
@@ -62,20 +67,28 @@ describe("extract roundtrip via PGlite", () => {
   })
 
   it("EXTRACT(MONTH FROM ts) returns the calendar month", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("dt_events")
-      .select({ mo: extract("month", createdAt) as never })
+      .select({ mo: extract("month", createdAt) })
       .orderBy("id")
       .many()
     expect(rows.map((r) => Number(r.mo))).toEqual([1, 2, 2, 3])
   })
 
   it("EXTRACT(EPOCH FROM ts) returns seconds since the unix epoch", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("dt_events")
-      .select({ ep: extract("epoch", createdAt) as never })
+      .select({ ep: extract("epoch", createdAt) })
       .orderBy("id")
       .limit(1)
       .many()
@@ -90,13 +103,13 @@ describe("extract roundtrip via PGlite", () => {
 
 describe("dateTrunc roundtrip via PGlite", () => {
   it("DATE_TRUNC('month', ts) buckets rows by calendar month", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const bucket = dateTrunc("month", createdAt)
-    const rows = await db
-      .selectFrom("dt_events")
-      .select({ bucket: bucket as never })
-      .orderBy("id")
-      .many()
+    const rows = await db.selectFrom("dt_events").select({ bucket: bucket }).orderBy("id").many()
     // Two rows fall in February — they share the same trunc value.
     // The driver may surface PG's `timestamp` as a JS Date or as a
     // string; normalise via the epoch ms so the assertion works either
@@ -113,13 +126,17 @@ describe("dateTrunc roundtrip via PGlite", () => {
   })
 
   it("composes with GROUP BY for a per-month aggregate", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const bucket = dateTrunc("month", createdAt)
     const rows = await db
       .selectFrom("dt_events")
-      .select({ bucket: bucket as never })
-      .groupBy(bucket)
-      .orderBy(bucket)
+      .select({ bucket: bucket })
+      .groupBy(() => bucket)
+      .orderBy(() => bucket)
       .many()
     // Four rows, three distinct months — Jan, Feb (×2), Mar → 3 groups.
     expect(rows).toHaveLength(3)
@@ -128,20 +145,24 @@ describe("dateTrunc roundtrip via PGlite", () => {
 
 describe("age roundtrip via PGlite", () => {
   it("AGE(end, start) returns an interval", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("dt_events")
       .select({
         gap: age(
-          typedCol<Date>("created_at"),
+          column<Date>("created_at"),
           // Compare every row to the same baseline timestamp by
           // wrapping a literal in another `created_at` reference (the
           // values are different per row, so AGE returns a non-zero
           // interval). Use `id=1`'s timestamp as the baseline via a
           // self-join in a real query; here we just pass the column to
           // itself as a sanity check.
-          typedCol<Date>("created_at"),
-        ) as never,
+          column<Date>("created_at"),
+        ),
       })
       .orderBy("id")
       .limit(1)

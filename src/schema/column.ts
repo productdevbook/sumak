@@ -9,7 +9,7 @@ import { escapeStringLiteral } from "../utils/security.ts"
  * engine (or directly by DDL emitters that walk {@link ColumnDef}).
  *
  * The expression may be:
- * - a raw SQL fragment (will flow through `unsafeRawExpr` — caller is
+ * - a raw SQL fragment (will flow through `sql.unsafe` — caller is
  *   responsible for the content; CHECK expressions are defined at
  *   schema-design time, not accepted from user input);
  * - a sumak {@link Expression} produced via `sql\`...\`` or builder
@@ -89,7 +89,7 @@ export interface ColumnDef {
   readonly comment?: string
 }
 
-export class ColumnBuilder<S, I = S, U = I> {
+export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R extends string = never> {
   /** @internal */
   readonly _def: ColumnDef
 
@@ -101,6 +101,9 @@ export class ColumnBuilder<S, I = S, U = I> {
   declare readonly __select: S
   declare readonly __insert: I
   declare readonly __update: U
+  declare readonly __hasDefault: D
+  /** The `table.column` this column references. A function type so a column with a reference still fits `ColumnBuilder<any, any, any>`. */
+  declare readonly __ref: (ref: R) => void
 
   constructor(dataType: string, def?: Partial<ColumnDef>) {
     this._def = {
@@ -114,12 +117,14 @@ export class ColumnBuilder<S, I = S, U = I> {
     }
   }
 
-  notNull(): ColumnBuilder<Exclude<S, null>, Exclude<I, null>, Exclude<U, null>> {
+  notNull(): ColumnBuilder<
+    Exclude<S, null>,
+    [D] extends [true] ? Exclude<I, null> : Exclude<I, null | undefined>,
+    Exclude<U, null>,
+    D,
+    R
+  > {
     return new ColumnBuilder(this._def.dataType, { ...this._def, isNotNull: true })
-  }
-
-  nullable(): ColumnBuilder<S | null, I | null | undefined, U | null | undefined> {
-    return new ColumnBuilder(this._def.dataType, { ...this._def, isNotNull: false })
   }
 
   /**
@@ -141,7 +146,9 @@ export class ColumnBuilder<S, I = S, U = I> {
    * column as optional on insert — the DB fills the value, the
    * INSERT row can omit the column.
    */
-  defaultTo(value: I | Expression<I>): ColumnBuilder<S, I | undefined, U> {
+  defaultTo(
+    value: Exclude<I, undefined> | Expression<Exclude<I, undefined>>,
+  ): ColumnBuilder<S, I | undefined, U, true, R> {
     const isExpr =
       value !== null &&
       typeof value === "object" &&
@@ -170,15 +177,13 @@ export class ColumnBuilder<S, I = S, U = I> {
    * columns without an explicit mode — the DDL printer surfaces the
    * engine's error rather than guessing.
    *
-   * Generated columns are read-only at the DB level. The typed
-   * builder layer treats them as optional on insert / update — the
-   * DB rejects writes either way, so the type system just follows
-   * suit.
+   * Generated columns are read-only at the DB level, so the typed layer
+   * leaves them out of insert and update rows.
    */
   generatedAlwaysAs(
-    expression: Expression<S>,
+    expression: Expression<S> | Expression<NonNullable<S>>,
     options?: { stored?: boolean },
-  ): ColumnBuilder<S, I | undefined, U | undefined> {
+  ): ColumnBuilder<S, never, never, true, R> {
     const node = (expression as unknown as { node: ExpressionNode }).node
     const generated: GeneratedDef =
       options?.stored === undefined
@@ -191,7 +196,13 @@ export class ColumnBuilder<S, I = S, U = I> {
     })
   }
 
-  primaryKey(): ColumnBuilder<S, I, U> {
+  primaryKey(): ColumnBuilder<
+    Exclude<S, null>,
+    [D] extends [true] ? Exclude<I, null> : Exclude<I, null | undefined>,
+    Exclude<U, null>,
+    D,
+    R
+  > {
     return new ColumnBuilder(this._def.dataType, {
       ...this._def,
       isPrimaryKey: true,
@@ -210,10 +221,10 @@ export class ColumnBuilder<S, I = S, U = I> {
    *
    * ```ts
    * text().unique()                              // default — NULLs distinct
-   * text().nullable().unique({ nullsNotDistinct: true }) // at most one NULL row
+   * text().unique({ nullsNotDistinct: true })   // at most one NULL row
    * ```
    */
-  unique(opts?: { nullsNotDistinct?: boolean }): ColumnBuilder<S, I, U> {
+  unique(opts?: { nullsNotDistinct?: boolean }): ColumnBuilder<S, I, U, D, R> {
     if (opts?.nullsNotDistinct) {
       return new ColumnBuilder(this._def.dataType, {
         ...this._def,
@@ -224,14 +235,17 @@ export class ColumnBuilder<S, I = S, U = I> {
     return new ColumnBuilder(this._def.dataType, { ...this._def, isUnique: true })
   }
 
-  references(table: string, column: string): ColumnBuilder<S, I, U> {
+  references<const T extends string, const C extends string>(
+    table: T,
+    column: C,
+  ): ColumnBuilder<S, I, U, D, `${T}.${C}`> {
     return new ColumnBuilder(this._def.dataType, {
       ...this._def,
       references: { table, column },
     })
   }
 
-  onDelete(action: ForeignKeyAction): ColumnBuilder<S, I, U> {
+  onDelete(action: ForeignKeyAction): ColumnBuilder<S, I, U, D, R> {
     if (!this._def.references) return this as any
     return new ColumnBuilder(this._def.dataType, {
       ...this._def,
@@ -239,7 +253,7 @@ export class ColumnBuilder<S, I = S, U = I> {
     })
   }
 
-  onUpdate(action: ForeignKeyAction): ColumnBuilder<S, I, U> {
+  onUpdate(action: ForeignKeyAction): ColumnBuilder<S, I, U, D, R> {
     if (!this._def.references) return this as any
     return new ColumnBuilder(this._def.dataType, {
       ...this._def,
@@ -262,7 +276,10 @@ export class ColumnBuilder<S, I = S, U = I> {
    * schema. Expression-form values are preserved as AST nodes so they
    * retain parameters through the printer pipeline.
    */
-  check(expr: Expression<boolean> | string, opts?: { name?: string }): ColumnBuilder<S, I, U> {
+  check(
+    expr: Expression<boolean> | string,
+    opts?: { name?: string },
+  ): ColumnBuilder<S, I, U, D, R> {
     const check = normalizeCheck(expr, opts?.name)
     return new ColumnBuilder(this._def.dataType, { ...this._def, check })
   }
@@ -284,10 +301,18 @@ export class ColumnBuilder<S, I = S, U = I> {
    * treats comment changes as additive (no destructive flag) so adding
    * or editing a comment never trips the destructive-gate.
    */
-  comment(text: string): ColumnBuilder<S, I, U> {
+  comment(text: string): ColumnBuilder<S, I, U, D, R> {
     return new ColumnBuilder(this._def.dataType, { ...this._def, comment: text })
   }
 }
+
+/** What a column factory returns: nullable, optional on insert and update until `.notNull()` or `.primaryKey()`. */
+export type NullableColumn<T, I = T, U = I> = ColumnBuilder<
+  T | null,
+  I | null | undefined,
+  U | null | undefined,
+  false
+>
 
 function normalizeCheck(
   expr: Expression<boolean> | string,
@@ -307,74 +332,74 @@ function normalizeCheck(
 
 // Column factory functions
 
-export function integer(): ColumnBuilder<number, number, number> {
+export function integer(): NullableColumn<number> {
   return new ColumnBuilder("integer")
 }
 
-export function bigint(): ColumnBuilder<bigint, bigint | number, bigint | number> {
+export function bigint(): NullableColumn<bigint, bigint | number, bigint | number> {
   return new ColumnBuilder("bigint")
 }
 
-export function smallint(): ColumnBuilder<number, number, number> {
+export function smallint(): NullableColumn<number> {
   return new ColumnBuilder("smallint")
 }
 
-export function serial(): ColumnBuilder<number, number | undefined, number> {
-  return new ColumnBuilder("serial", { hasDefault: true, isNotNull: true, isPrimaryKey: true })
+export function serial(): ColumnBuilder<number, number | undefined, number, true> {
+  return new ColumnBuilder("serial", { hasDefault: true, isNotNull: true })
 }
 
-export function bigserial(): ColumnBuilder<bigint, bigint | undefined, bigint> {
+export function bigserial(): ColumnBuilder<bigint, bigint | undefined, bigint, true> {
   return new ColumnBuilder("bigserial", { hasDefault: true, isNotNull: true })
 }
 
-export function text(): ColumnBuilder<string, string, string> {
+export function text(): NullableColumn<string> {
   return new ColumnBuilder("text")
 }
 
-export function varchar(length?: number): ColumnBuilder<string, string, string> {
+export function varchar(length?: number): NullableColumn<string> {
   return new ColumnBuilder(length ? `varchar(${length})` : "varchar")
 }
 
-export function char(length?: number): ColumnBuilder<string, string, string> {
+export function char(length?: number): NullableColumn<string> {
   return new ColumnBuilder(length ? `char(${length})` : "char")
 }
 
-export function boolean(): ColumnBuilder<boolean, boolean, boolean> {
+export function boolean(): NullableColumn<boolean> {
   return new ColumnBuilder("boolean")
 }
 
-export function timestamp(): ColumnBuilder<Date, Date | string, Date | string> {
+export function timestamp(): NullableColumn<Date, Date | string, Date | string> {
   return new ColumnBuilder("timestamp")
 }
 
-export function timestamptz(): ColumnBuilder<Date, Date | string, Date | string> {
+export function timestamptz(): NullableColumn<Date, Date | string, Date | string> {
   return new ColumnBuilder("timestamptz")
 }
 
-export function date(): ColumnBuilder<Date, Date | string, Date | string> {
+export function date(): NullableColumn<Date, Date | string, Date | string> {
   return new ColumnBuilder("date")
 }
 
-export function time(): ColumnBuilder<string, string, string> {
+export function time(): NullableColumn<string> {
   return new ColumnBuilder("time")
 }
 
-export function uuid(): ColumnBuilder<string, string, string> {
+export function uuid(): NullableColumn<string> {
   return new ColumnBuilder("uuid")
 }
 
-export function json<T = unknown>(): ColumnBuilder<T, T, T> {
+export function json<T = unknown>(): NullableColumn<T> {
   return new ColumnBuilder("json")
 }
 
-export function jsonb<T = unknown>(): ColumnBuilder<T, T, T> {
+export function jsonb<T = unknown>(): NullableColumn<T> {
   return new ColumnBuilder("jsonb")
 }
 
 export function numeric(
   precision?: number,
   scale?: number,
-): ColumnBuilder<string, string | number, string | number> {
+): NullableColumn<string, string | number, string | number> {
   const dt =
     precision != null
       ? scale != null
@@ -384,23 +409,23 @@ export function numeric(
   return new ColumnBuilder(dt)
 }
 
-export function real(): ColumnBuilder<number, number, number> {
+export function real(): NullableColumn<number> {
   return new ColumnBuilder("real")
 }
 
-export function doublePrecision(): ColumnBuilder<number, number, number> {
+export function doublePrecision(): NullableColumn<number> {
   return new ColumnBuilder("double precision")
 }
 
-export function bytea(): ColumnBuilder<Uint8Array, Uint8Array, Uint8Array> {
+export function bytea(): NullableColumn<Uint8Array> {
   return new ColumnBuilder("bytea")
 }
 
-export function enumType<T extends string>(...values: [T, ...T[]]): ColumnBuilder<T, T, T> {
+export function enumType<T extends string>(...values: [T, ...T[]]): NullableColumn<T> {
   const escaped = values.map((v) => `'${escapeStringLiteral(v)}'`).join(",")
   return new ColumnBuilder(`enum(${escaped})`)
 }
 
-export function interval(): ColumnBuilder<string, string, string> {
+export function interval(): NullableColumn<string> {
   return new ColumnBuilder("interval")
 }

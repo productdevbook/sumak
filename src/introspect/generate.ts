@@ -30,7 +30,7 @@ export interface GenerateOptions {
  *
  * Supported in the output:
  *  - Column factory per known data type (`serial()`, `text()`, …).
- *  - Modifiers: `.primaryKey()`, `.notNull()`, `.nullable()`, `.unique()`,
+ *  - Modifiers: `.primaryKey()`, `.notNull()` (a nullable column has no modifier), `.unique()`,
  *    `.references(table, column)`.
  *  - DEFAULT: number, string (PG `'x'::text` casts included), boolean and
  *    NULL literals become `.defaultTo(<literal>)`. The now() /
@@ -42,12 +42,14 @@ export interface GenerateOptions {
  *    `checks` (raw SQL expressions as the catalog reports them).
  *
  *  - When the schema carries enums, views, functions, triggers, row level
- *    security or policies, the output is a `defineSchema({ tables, enums, views,
- *    functions, triggers, rls, policies })` module instead. Enums become
- *    `namedEnum(...)` constants and their columns `<enum>.column()`. Views,
- *    function bodies, trigger WHEN and policy USING / WITH CHECK are the SQL text
- *    the catalog reports, emitted as `sql\`…\`` or `.rawBody(…)` — plpgsql is
- *    never turned back into the typed builder.
+ *    security or policies, the output is a `defineSchema({ tables, enums })` module
+ *    chained with `.functions()`, `.views()`, `.triggers()`, `.rls()` and `.policies()`.
+ *    Enums become `namedEnum(...)` constants and their columns `<enum>.column()`.
+ *    Views, function bodies, trigger WHEN and policy USING / WITH CHECK are the SQL
+ *    text the catalog reports, emitted as `fromSql(sql\`…\`)`, `sql\`…\`` or
+ *    `.rawBody(…)` — plpgsql is never turned back into the typed builder, and a view
+ *    read from the catalog has untyped rows. A trigger on a table the schema does
+ *    not have is left out with a TODO.
  *
  * Not supported:
  *  - A DEFAULT that is not one of the forms above is left out and a
@@ -96,52 +98,60 @@ export function generateSchemaCode(schema: IntrospectedSchema, opts: GenerateOpt
     preamble.push("")
     body.push(`${indent}  enums: [${enums.map((e) => enumConsts.get(e.name)!).join(", ")}],`)
   }
+  const chain: string[] = []
+  const functions = schema.functions ?? []
+  const functionKeys = functionKeyNames(functions)
+  if (functions.length > 0) {
+    usage.sumak.add("createFunction")
+    chain.push(`${indent}  .functions(() => ({`)
+    functions.forEach((f, i) =>
+      chain.push(...renderFunction(f, functionKeys[i]!, indent + "    ", usage)),
+    )
+    chain.push(`${indent}  }))`)
+  }
   const views = schema.views ?? []
   if (views.length > 0) {
-    usage.sumak.add("CreateViewBuilder")
-    body.push(`${indent}  views: {`)
+    chain.push(`${indent}  .views(({ fromSql }) => ({`)
     for (const v of views) {
-      const args = v.schema
-        ? `${JSON.stringify(v.name)}, ${JSON.stringify(v.schema)}`
-        : JSON.stringify(v.name)
-      body.push(
-        `${indent}    ${identifier(v.name)}: new CreateViewBuilder(${args}).asSql(${sqlTemplate(v.definition, usage)}).build(),`,
+      chain.push(
+        `${indent}    ${identifier(v.name)}: fromSql(${sqlTemplate(v.definition, usage)}),`,
       )
     }
-    body.push(`${indent}  },`)
-  }
-  const functions = schema.functions ?? []
-  if (functions.length > 0) {
-    body.push(`${indent}  functions: [`)
-    for (const f of functions) body.push(...renderFunction(f, indent + "    ", usage))
-    body.push(`${indent}  ],`)
-  }
-  const triggers = schema.triggers ?? []
-  if (triggers.length > 0) {
-    usage.sumak.add("createTrigger")
-    body.push(`${indent}  triggers: [`)
-    for (const t of triggers) body.push(...renderTrigger(t, indent + "    ", usage))
-    body.push(`${indent}  ],`)
+    chain.push(`${indent}  }))`)
   }
   const tableNames = new Set(schema.tables.map((t) => t.name))
+  const triggers = schema.triggers ?? []
+  const keptTriggers = triggers.filter((t) => tableNames.has(t.table))
+  if (keptTriggers.length > 0) {
+    chain.push(`${indent}  .triggers(({ createTrigger }) => [`)
+    for (const t of keptTriggers)
+      chain.push(...renderTrigger(t, functions, functionKeys, indent + "    ", usage))
+    chain.push(`${indent}  ])`)
+  }
+  for (const t of triggers) {
+    if (!tableNames.has(t.table)) {
+      chain.push(
+        `${indent}  // TODO: trigger ${JSON.stringify(t.name)} on ${JSON.stringify(t.table)} left out: it is not a table of this schema`,
+      )
+    }
+  }
   const rls = Object.entries(schema.rls ?? {}).filter(([table]) => tableNames.has(table))
   if (rls.length > 0) {
-    body.push(
-      `${indent}  rls: { ${rls.map(([table, mode]) => `${identifier(table)}: "${mode}"`).join(", ")} },`,
+    chain.push(
+      `${indent}  .rls({ ${rls.map(([table, mode]) => `${identifier(table)}: "${mode}"`).join(", ")} })`,
     )
   }
   const rlsTables = new Set(rls.map(([table]) => table))
   const policies = schema.policies ?? []
   const kept = policies.filter((p) => rlsTables.has(p.table))
   if (kept.length > 0) {
-    usage.sumak.add("createPolicy")
-    body.push(`${indent}  policies: [`)
-    for (const p of kept) body.push(...renderPolicy(p, indent + "    ", usage))
-    body.push(`${indent}  ],`)
+    chain.push(`${indent}  .policies(({ createPolicy }) => [`)
+    for (const p of kept) chain.push(...renderPolicy(p, indent + "    ", usage))
+    chain.push(`${indent}  ])`)
   }
   for (const p of policies) {
     if (!rlsTables.has(p.table)) {
-      body.push(
+      chain.push(
         `${indent}  // TODO: policy ${JSON.stringify(p.name)} on ${JSON.stringify(p.table)} left out: row level security is not enabled on the table`,
       )
     }
@@ -149,10 +159,11 @@ export function generateSchemaCode(schema: IntrospectedSchema, opts: GenerateOpt
 
   const importLine = includeImport ? renderImports(usedFactories, usage) : ""
   const pre = preamble.length > 0 ? `${preamble.join("\n")}\n` : ""
+  const tail = chain.length > 0 ? `\n${chain.join("\n")}` : ""
   return (
     `${importLine}${pre}${indent}export const ${varName} = defineSchema({\n` +
     `${body.join("\n")}\n` +
-    `${indent}})\n`
+    `${indent}})${tail}\n`
   )
 }
 
@@ -236,12 +247,28 @@ function sqlTemplate(text: string, usage: Usage): string {
   return `sql\`${templateText(text)}\``
 }
 
-function renderFunction(f: IntrospectedFunction, indent: string, usage: Usage): string[] {
+/** The key each function has in `.functions()`: its name, with a number added to an overload. */
+function functionKeyNames(functions: readonly IntrospectedFunction[]): string[] {
+  const taken = new Set<string>()
+  return functions.map((f) => {
+    let key = f.name
+    for (let n = 2; taken.has(key); n++) key = `${f.name}_${n}`
+    taken.add(key)
+    return key
+  })
+}
+
+function renderFunction(
+  f: IntrospectedFunction,
+  key: string,
+  indent: string,
+  usage: Usage,
+): string[] {
   usage.sumak.add("createFunction")
   const head = f.schema
     ? `createFunction(${JSON.stringify(f.name)}, ${JSON.stringify(f.schema)})`
     : `createFunction(${JSON.stringify(f.name)})`
-  const lines = [`${indent}${head}`]
+  const lines = [`${indent}${identifier(key)}: ${head}`]
   if (f.args.length > 0) {
     usage.sumak.add("arg")
     const args = f.args.map((a) => {
@@ -267,7 +294,13 @@ function renderFunction(f: IntrospectedFunction, indent: string, usage: Usage): 
 
 const TIMING_METHOD = { BEFORE: "before", AFTER: "after", "INSTEAD OF": "insteadOf" } as const
 
-function renderTrigger(t: IntrospectedTrigger, indent: string, usage: Usage): string[] {
+function renderTrigger(
+  t: IntrospectedTrigger,
+  functions: readonly IntrospectedFunction[],
+  functionKeys: readonly string[],
+  indent: string,
+  usage: Usage,
+): string[] {
   const on = t.schema
     ? `${JSON.stringify(t.table)}, ${JSON.stringify(t.schema)}`
     : JSON.stringify(t.table)
@@ -282,9 +315,15 @@ function renderTrigger(t: IntrospectedTrigger, indent: string, usage: Usage): st
   }
   lines.push(`${indent}  .${t.forEach === "ROW" ? "forEachRow" : "forEachStatement"}()`)
   if (t.when !== undefined) lines.push(`${indent}  .when(${sqlTemplate(t.when, usage)})`)
-  const fn = t.functionSchema
-    ? `{ name: ${JSON.stringify(t.functionName)}, schema: ${JSON.stringify(t.functionSchema)} }`
-    : JSON.stringify(t.functionName)
+  const managed = functions.findIndex(
+    (f) => f.name === t.functionName && f.schema === t.functionSchema,
+  )
+  const fn =
+    managed >= 0
+      ? JSON.stringify(functionKeys[managed])
+      : t.functionSchema
+        ? `{ name: ${JSON.stringify(t.functionName)}, schema: ${JSON.stringify(t.functionSchema)} }`
+        : `{ name: ${JSON.stringify(t.functionName)} }`
   const fnArgs = (t.functionArgs ?? []).map((a) => `, ${JSON.stringify(a)}`).join("")
   lines.push(`${indent}  .executeFunction(${fn}${fnArgs})`)
   if (t.constraint) {
@@ -354,9 +393,7 @@ function renderColumn(
   const parts: string[] = [enumConst === undefined ? `${c.dataType}()` : `${enumConst}.column()`]
   if (isPrimaryKey) parts.push(".primaryKey()")
   if (c.isUnique && !isPrimaryKey) parts.push(".unique()")
-  if (c.nullable) {
-    parts.push(".nullable()")
-  } else if (!isPrimaryKey) {
+  if (!c.nullable && !isPrimaryKey) {
     parts.push(".notNull()")
   }
   let todo: string | undefined

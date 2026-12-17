@@ -13,7 +13,7 @@ export default defineEventHandler(async (event) => {
 
   const [created] = await db
     .insertInto("tasks")
-    .values({ tenantId: tid, title: body.title } as never)
+    .values({ tenantId: tid, title: body.title })
     .returningAll()
     .many()
 

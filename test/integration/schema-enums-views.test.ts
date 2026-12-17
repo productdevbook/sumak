@@ -21,7 +21,10 @@ const members = {
   role: new ColumnBuilder<string>("sev_role").notNull(),
   score: integer(),
 }
-const probe = sumak({ dialect: pgDialect(), tables: { sev_members: members } })
+const probe = sumak({
+  dialect: pgDialect(),
+  schema: defineSchema({ tables: { sev_members: members } }),
+})
 
 const schemaA = defineSchema({
   tables: { sev_members: members },

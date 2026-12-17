@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { and, exists, unsafeRawExpr, unsafeSqlFn, val } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { and, exists, val } from "../../src/query/expression.ts"
+import { unsafeSqlFn } from "../../src/query/functions.ts"
+import { sql } from "../../src/query/sql.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { findRawNodes, hasRawNodes, setUnsafeWarnHandler } from "../../src/security.ts"
 import { sumak } from "../../src/sumak.ts"
 
@@ -11,12 +14,12 @@ afterEach(() => {
 })
 
 describe("setUnsafeWarnHandler", () => {
-  it("fires on unsafeRawExpr with kind + argument + stack", () => {
+  it("fires on sql.unsafe with kind + argument + stack", () => {
     const events: Array<{ kind: string; argument: string; stack: string }> = []
     setUnsafeWarnHandler((e) => events.push(e))
-    unsafeRawExpr("age > 18")
+    sql.unsafe("age > 18")
     expect(events).toHaveLength(1)
-    expect(events[0]!.kind).toBe("unsafeRawExpr")
+    expect(events[0]!.kind).toBe("sql.unsafe")
     expect(events[0]!.argument).toBe("age > 18")
     expect(typeof events[0]!.stack).toBe("string")
   })
@@ -33,7 +36,7 @@ describe("setUnsafeWarnHandler", () => {
     const events: Array<{ argument: string }> = []
     setUnsafeWarnHandler((e) => events.push(e))
     const giant = "x".repeat(1000)
-    unsafeRawExpr(giant)
+    sql.unsafe(giant)
     expect(events[0]!.argument.length).toBeLessThanOrEqual(201) // 200 + ellipsis
     expect(events[0]!.argument.endsWith("…")).toBe(true)
   })
@@ -43,13 +46,13 @@ describe("setUnsafeWarnHandler", () => {
       throw new Error("audit boom")
     })
     // The escape hatch must still return a valid Expression.
-    const e = unsafeRawExpr("x")
+    const e = sql.unsafe("x")
     expect(e).toBeDefined()
   })
 
   it("no handler, no env var — zero output, zero overhead", () => {
     const spy = vi.spyOn(console, "warn").mockImplementation(() => {})
-    unsafeRawExpr("x")
+    sql.unsafe("x")
     expect(spy).not.toHaveBeenCalled()
     spy.mockRestore()
   })
@@ -58,26 +61,28 @@ describe("setUnsafeWarnHandler", () => {
 describe("findRawNodes / hasRawNodes", () => {
   const db = sumak({
     dialect: pgDialect(),
-    tables: {
-      users: { id: serial().primaryKey(), name: text().notNull(), age: integer().notNull() },
-    },
+    schema: defineSchema({
+      tables: {
+        users: { id: serial().primaryKey(), name: text().notNull(), age: integer().notNull() },
+      },
+    }),
   })
 
   it("finds zero raw nodes in a plain query", () => {
     const ast = db
       .selectFrom("users")
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .selectAll()
       .build()
     expect(findRawNodes(ast)).toHaveLength(0)
     expect(hasRawNodes(ast)).toBe(false)
   })
 
-  it("surfaces a single unsafeRawExpr inside a WHERE clause", () => {
+  it("surfaces a single sql.unsafe inside a WHERE clause", () => {
     setUnsafeWarnHandler(() => {}) // silence warnings during the test
     const ast = db
       .selectFrom("users")
-      .where(() => unsafeRawExpr<boolean>("age > 18"))
+      .where(() => sql.unsafe<boolean>("age > 18"))
       .selectAll()
       .build()
     const raws = findRawNodes(ast)
@@ -91,16 +96,15 @@ describe("findRawNodes / hasRawNodes", () => {
     setUnsafeWarnHandler(() => {})
     const inner = db
       .selectFrom("users")
-      .where(() => unsafeRawExpr<boolean>("name LIKE 'x%'"))
+      .where(() => sql.unsafe<boolean>("name LIKE 'x%'"))
       .selectAll()
-      .build()
     const ast = db
       .selectFrom("users")
-      .where(() => and(unsafeRawExpr<boolean>("a > 1"), exists(inner)))
+      .where(() => and(sql.unsafe<boolean>("a > 1"), exists(inner)))
       .selectAll()
       .build()
     const raws = findRawNodes(ast)
-    // Two explicit unsafeRawExpr + any raw that leaks via the EXISTS
+    // Two explicit sql.unsafe + any raw that leaks via the EXISTS
     // subquery's WHERE. Expect ≥ 2.
     expect(raws.length).toBeGreaterThanOrEqual(2)
   })

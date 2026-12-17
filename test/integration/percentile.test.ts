@@ -1,10 +1,11 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { typedCol } from "../../src/ast/typed-expression.ts"
-import { percentileCont, percentileDisc, withinGroup } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { percentileCont, percentileDisc } from "../../src/pg.ts"
+import { column } from "../../src/query/expression.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
@@ -42,15 +43,19 @@ const schema = {
   },
 }
 
-const responseMs = typedCol<number>("response_ms")
+const responseMs = column<number>("response_ms")
 
 describe("PERCENTILE_CONT / PERCENTILE_DISC roundtrip via pglite", () => {
   it("PERCENTILE_CONT(0.5) returns the linear-interpolation median", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("p_requests")
       .select({
-        p50: withinGroup(percentileCont(0.5), [{ expr: responseMs }]),
+        p50: percentileCont(0.5).withinGroup(responseMs),
       })
       .many()
     expect(rows).toHaveLength(1)
@@ -61,11 +66,15 @@ describe("PERCENTILE_CONT / PERCENTILE_DISC roundtrip via pglite", () => {
   })
 
   it("PERCENTILE_DISC(0.5) returns an actual dataset value (no interpolation)", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("p_requests")
       .select({
-        p50: withinGroup(percentileDisc(0.5), [{ expr: responseMs }]),
+        p50: percentileDisc(0.5).withinGroup(responseMs),
       })
       .many()
     expect(rows).toHaveLength(1)
@@ -74,13 +83,17 @@ describe("PERCENTILE_CONT / PERCENTILE_DISC roundtrip via pglite", () => {
   })
 
   it("GROUP BY region surfaces independent p50/p99 per region", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("p_requests")
       .select("region")
       .select({
-        p50: withinGroup(percentileCont(0.5), [{ expr: responseMs }]),
-        p99: withinGroup(percentileCont(0.99), [{ expr: responseMs }]),
+        p50: percentileCont(0.5).withinGroup(responseMs),
+        p99: percentileCont(0.99).withinGroup(responseMs),
       })
       .groupBy("region")
       .many()

@@ -1,10 +1,11 @@
 import type { CreateViewNode } from "../ast/ddl-nodes.ts"
+import { compileDDL } from "../builder/ddl/db.ts"
 import { runInTransaction } from "../driver/transaction.ts"
 import type { Driver } from "../driver/types.ts"
 import { isSchema, managedKinds } from "../schema/define-schema.ts"
 import type { SchemaKind } from "../schema/define-schema.ts"
 import type { NormalizedTable } from "../schema/table.ts"
-import type { Sumak } from "../sumak.ts"
+import type { MigrationDb } from "./db.ts"
 import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
 import type { SchemaLike } from "./diff.ts"
 import type { LiveColumn, Outcome } from "./live-shared.ts"
@@ -273,8 +274,8 @@ const flat = (sql: string): string =>
     .trim()
     .replace(/^CREATE (?:OR ALTER )?VIEW /i, "CREATE VIEW ")
 
-export async function readLiveMssql<DB>(
-  db: Sumak<DB>,
+export async function readLiveMssql(
+  db: MigrationDb,
   desired: SchemaLike,
   schema: string,
 ): Promise<LiveSchema> {
@@ -310,7 +311,7 @@ export async function readLiveMssql<DB>(
         throw new RolledBack()
       }
       for (const node of diffSchemas({}, scratchTables)) {
-        const step = db.compileDDL(node)
+        const step = compileDDL(db, node)
         await tx.execute(step.sql, step.params)
       }
       const both = await readState(tx, schema)
@@ -329,7 +330,7 @@ export async function readLiveMssql<DB>(
       if (wantsViews) {
         for (const [name, definition] of live.views) {
           const user = spec.views[name]
-          const printed = user ? db.compileDDL({ ...user }) : undefined
+          const printed = user ? compileDDL(db, { ...user }) : undefined
           if (
             user &&
             printed &&

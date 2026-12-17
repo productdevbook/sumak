@@ -2,10 +2,7 @@ import type { Driver } from "../driver/types.ts"
 import type { Schema } from "../schema/define-schema.ts"
 import type { Sumak } from "../sumak.ts"
 
-export type SchemaSource =
-  | Schema<any>
-  | { readonly tables: Record<string, unknown> }
-  | Sumak<Record<string, Record<string, unknown>>>
+export type SchemaSource = Schema<any> | Sumak<any, any>
 
 /**
  * User-facing config file shape. A project places a `sumak.config.ts`
@@ -20,12 +17,12 @@ export type SchemaSource =
  * import { pgDriver } from "sumak/drivers/pg"
  * import { Pool } from "pg"
  *
- * import { tables } from "./src/schema.ts"
+ * import { schema } from "./src/schema.ts"
  *
  * export default defineConfig({
  *   dialect: "pg",
  *   driver: () => pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
- *   schema: () => ({ tables }),
+ *   schema: () => schema,
  *   // optional:
  *   outFile: "./src/schema.generated.ts",
  * })
@@ -41,12 +38,12 @@ export interface SumakConfig {
   readonly driver: () => Driver | Promise<Driver>
   /**
    * Factory that returns the current schema: a `defineSchema()` value (tables plus enums,
-   * views, functions, triggers, rls and policies), a `{ tables }` object, or a `sumak()`
-   * instance (built with `schema` it keeps its schema objects). Declared as a factory so
-   * importing the config doesn't pull in heavy schema modules when not needed.
+   * views, functions, triggers, rls and policies), or a `sumak()` instance built from one.
+   * Declared as a factory so importing the config doesn't pull in heavy schema modules when
+   * not needed.
    *
-   * The migration manages the object kinds this schema declares: a `{ tables }` object, or a
-   * `defineSchema` without `views`, never touches the database's views.
+   * The migration manages the object kinds this schema declares: a `defineSchema` without
+   * `views` never touches the database's views.
    */
   readonly schema: () => SchemaSource | Promise<SchemaSource>
   /**

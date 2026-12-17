@@ -162,9 +162,12 @@ export interface TableDefinition<
     string,
     ColumnBuilder<any, any, any>
   >,
+  TRefs extends string = string,
 > {
   readonly name: TName
   readonly columns: TColumns
+  /** The `table.column` targets of this table's table-level foreign keys. */
+  readonly __refs?: TRefs
   readonly constraints?: TableConstraints
   readonly indexes?: readonly IndexDef[]
   readonly comment?: string
@@ -196,8 +199,13 @@ export interface TableDefinition<
 export function defineTable<
   TName extends string,
   TColumns extends Record<string, ColumnBuilder<any, any, any>>,
->(name: TName, columns: TColumns, options?: TableOptions): TableDefinition<TName, TColumns> {
-  const base: TableDefinition<TName, TColumns> = { name, columns }
+  const TOptions extends TableOptions = {},
+>(
+  name: TName,
+  columns: TColumns,
+  options?: TOptions & CheckTableOptions<keyof TColumns & string, TOptions>,
+): TableDefinition<TName, TColumns, ForeignKeyTargets<TOptions>> {
+  const base: TableDefinition<TName, TColumns, ForeignKeyTargets<TOptions>> = { name, columns }
   const withConstraints = options?.constraints
     ? { ...base, constraints: options.constraints }
     : base
@@ -208,6 +216,51 @@ export function defineTable<
     options?.comment !== undefined ? { ...withIndexes, comment: options.comment } : withIndexes
   return Object.freeze(withComment)
 }
+
+type KeyColumns<K> = K extends readonly (infer C)[]
+  ? C
+  : K extends { readonly columns: readonly (infer C)[] }
+    ? C
+    : never
+
+type IndexColumnName<I> = I extends string ? I : I extends { readonly column: infer C } ? C : never
+
+type UsedColumns<O> =
+  | (O extends { readonly constraints: { readonly primaryKey: infer P } } ? KeyColumns<P> : never)
+  | (O extends { readonly constraints: { readonly uniques: readonly (infer U)[] } }
+      ? KeyColumns<U>
+      : never)
+  | (O extends { readonly constraints: { readonly foreignKeys: readonly (infer F)[] } }
+      ? F extends { readonly columns: readonly (infer C)[] }
+        ? C
+        : never
+      : never)
+  | (O extends { readonly indexes: readonly { readonly columns: readonly (infer I)[] }[] }
+      ? IndexColumnName<I>
+      : never)
+
+/** `unknown` when every column the options name exists; otherwise a type no value fits, whose keys say which column is missing. */
+export type CheckTableOptions<Columns extends string, O> = [
+  Exclude<UsedColumns<O>, Columns>,
+] extends [never]
+  ? unknown
+  : {
+      readonly [M in `unknown column "${Exclude<UsedColumns<O>, Columns> & string}"`]: never
+    }
+
+/** The `table.column` targets of the foreign keys in a table's options. */
+export type ForeignKeyTargets<O> = O extends {
+  readonly constraints: { readonly foreignKeys: readonly (infer F)[] }
+}
+  ? F extends {
+      readonly references: {
+        readonly table: infer T extends string
+        readonly columns: readonly (infer C extends string)[]
+      }
+    }
+    ? `${T}.${C}`
+    : never
+  : never
 
 // ── Runtime helpers ───────────────────────────────────────────────────
 
@@ -225,6 +278,18 @@ export interface NormalizedTable {
   readonly indexes?: readonly IndexDef[]
   /** Table-level comment; same surface as {@link TableOptions.comment}. */
   readonly comment?: string
+}
+
+const normalizedTables = new WeakSet<object>()
+
+/** Records that `tables` is already in the normalized shape, so it is not lowered again. */
+export function markNormalized<R extends Record<string, NormalizedTable>>(tables: R): R {
+  normalizedTables.add(tables)
+  return tables
+}
+
+export function isNormalizedRecord(tables: object): boolean {
+  return normalizedTables.has(tables)
 }
 
 const TABLE_DEF_MARKERS = ["name", "columns"] as const

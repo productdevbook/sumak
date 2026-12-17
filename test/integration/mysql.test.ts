@@ -1,9 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { and, count, val } from "../../src/builder/eb.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import type { Mysql2Pool } from "../../src/drivers/mysql2.ts"
+import { count } from "../../src/mysql.ts"
+import { and } from "../../src/query/expression.ts"
+import { sql } from "../../src/query/sql.ts"
 import { boolean, integer, jsonb, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
 /**
@@ -28,25 +31,25 @@ const enabled = !!MYSQL_URL
 
 const db = sumak({
   dialect: mysqlDialect(),
-  tables: {
-    users: {
-      id: serial().primaryKey(),
-      name: text().notNull(),
-      email: text().notNull(),
-      age: integer().nullable(),
-      active: boolean().defaultTo(true),
-      meta: jsonb(),
+  schema: defineSchema({
+    tables: {
+      users: {
+        id: serial().primaryKey(),
+        name: text().notNull(),
+        email: text().notNull(),
+        age: integer(),
+        active: boolean().defaultTo(true),
+        meta: jsonb(),
+      },
+      posts: {
+        id: serial().primaryKey(),
+        title: text().notNull(),
+        body: text(),
+        userId: integer().notNull(),
+      },
     },
-    posts: {
-      id: serial().primaryKey(),
-      title: text().notNull(),
-      body: text(),
-      userId: integer(),
-    },
-  },
+  }),
 })
-
-const printer = db.printer()
 
 let pool: Mysql2Pool
 
@@ -121,7 +124,7 @@ async function run(query: {
 
 describe.skipIf(!enabled)("MySQL integration — SELECT", () => {
   it("SELECT all rows", async () => {
-    const q = db.selectFrom("users").compile(printer)
+    const q = db.selectFrom("users").toSQL()
     const r = await run(q)
     expect(r.rows.length).toBe(3)
   })
@@ -129,8 +132,8 @@ describe.skipIf(!enabled)("MySQL integration — SELECT", () => {
   it("WHERE eq", async () => {
     const q = db
       .selectFrom("users")
-      .where(({ id }) => id.eq(1))
-      .compile(printer)
+      .where(({ users }) => users.id.eq(1))
+      .toSQL()
     const r = await run(q)
     expect(r.rows.length).toBe(1)
     expect(r.rows[0].name).toBe("Alice")
@@ -139,8 +142,8 @@ describe.skipIf(!enabled)("MySQL integration — SELECT", () => {
   it("WHERE gt + AND", async () => {
     const q = db
       .selectFrom("users")
-      .where(({ age, active }) => and(age.gt(20), active.eq(true)))
-      .compile(printer)
+      .where(({ users }) => and(users.age.gt(20), users.active.eq(true)))
+      .toSQL()
     const r = await run(q)
     expect(r.rows.length).toBe(2)
   })
@@ -148,8 +151,8 @@ describe.skipIf(!enabled)("MySQL integration — SELECT", () => {
   it("WHERE IN", async () => {
     const q = db
       .selectFrom("users")
-      .where(({ id }) => id.in([1, 3]))
-      .compile(printer)
+      .where(({ users }) => users.id.in([1, 3]))
+      .toSQL()
     const r = await run(q)
     expect(r.rows.length).toBe(2)
   })
@@ -157,8 +160,8 @@ describe.skipIf(!enabled)("MySQL integration — SELECT", () => {
   it("WHERE LIKE", async () => {
     const q = db
       .selectFrom("users")
-      .where(({ name }) => name.like("%ob%"))
-      .compile(printer)
+      .where(({ users }) => users.name.like("%ob%"))
+      .toSQL()
     const r = await run(q)
     expect(r.rows.length).toBe(1)
     expect(r.rows[0].name).toBe("Bob")
@@ -167,22 +170,22 @@ describe.skipIf(!enabled)("MySQL integration — SELECT", () => {
   it("WHERE IS NULL", async () => {
     const q = db
       .selectFrom("users")
-      .where(({ meta }) => meta.isNull())
-      .compile(printer)
+      .where(({ users }) => users.meta.isNull())
+      .toSQL()
     const r = await run(q)
     expect(r.rows.length).toBe(1)
     expect(r.rows[0].name).toBe("Charlie")
   })
 
   it("ORDER BY + LIMIT", async () => {
-    const q = db.selectFrom("users").orderBy("age", "DESC").limit(2).compile(printer)
+    const q = db.selectFrom("users").orderBy("age", "DESC").limit(2).toSQL()
     const r = await run(q)
     expect(r.rows.length).toBe(2)
     expect(r.rows[0].name).toBe("Charlie")
   })
 
   it("COUNT(*) aggregate", async () => {
-    const q = db.selectFrom("users").select({ total: count() }).compile(printer)
+    const q = db.selectFrom("users").select({ total: count() }).toSQL()
     const r = await run(q)
     // MySQL returns COUNT as a numeric/bigint depending on driver
     // settings — coerce before asserting.
@@ -194,7 +197,7 @@ describe.skipIf(!enabled)("MySQL integration — SELECT", () => {
       .selectFrom("users")
       .innerJoin("posts", ({ users, posts }) => users.id.eq(posts.userId))
       .select("name", "title")
-      .compile(printer)
+      .toSQL()
     const r = await run(q)
     expect(r.rows.length).toBe(3)
   })
@@ -205,13 +208,13 @@ describe.skipIf(!enabled)("MySQL integration — mutations", () => {
     const q = db
       .insertInto("users")
       .values({ name: "Dave", email: "dave@example.com", age: 40, active: true, meta: null })
-      .compile(printer)
+      .toSQL()
     await run(q)
     const check = await run(
       db
         .selectFrom("users")
-        .where(({ name }) => name.eq("Dave"))
-        .compile(printer),
+        .where(({ users }) => users.name.eq("Dave"))
+        .toSQL(),
     )
     expect(check.rows.length).toBe(1)
     expect(Number(check.rows[0].age)).toBe(40)
@@ -221,14 +224,14 @@ describe.skipIf(!enabled)("MySQL integration — mutations", () => {
     const q = db
       .update("users")
       .set({ age: 41 })
-      .where(({ name }) => name.eq("Dave"))
-      .compile(printer)
+      .where(({ users }) => users.name.eq("Dave"))
+      .toSQL()
     await run(q)
     const check = await run(
       db
         .selectFrom("users")
-        .where(({ name }) => name.eq("Dave"))
-        .compile(printer),
+        .where(({ users }) => users.name.eq("Dave"))
+        .toSQL(),
     )
     expect(Number(check.rows[0].age)).toBe(41)
   })
@@ -236,14 +239,14 @@ describe.skipIf(!enabled)("MySQL integration — mutations", () => {
   it("DELETE with WHERE", async () => {
     const q = db
       .deleteFrom("users")
-      .where(({ name }) => name.eq("Dave"))
-      .compile(printer)
+      .where(({ users }) => users.name.eq("Dave"))
+      .toSQL()
     await run(q)
     const check = await run(
       db
         .selectFrom("users")
-        .where(({ name }) => name.eq("Dave"))
-        .compile(printer),
+        .where(({ users }) => users.name.eq("Dave"))
+        .toSQL(),
     )
     expect(check.rows.length).toBe(0)
   })
@@ -254,8 +257,8 @@ describe.skipIf(!enabled)("MySQL integration — mutations", () => {
     // otherwise a row-scoped DELETE would wipe the whole table.
     const q = db
       .deleteFrom("posts")
-      .where(({ id }) => id.eq(999))
-      .compile(printer)
+      .where(({ posts }) => posts.id.eq(999))
+      .toSQL()
     expect(q.params.length).toBeGreaterThan(0)
     expect(q.sql.toUpperCase()).toContain("WHERE")
   })
@@ -268,18 +271,18 @@ describe.skipIf(!enabled)("MySQL integration — boolean literals", () => {
     // so the comparison succeeds. This pins that behavior.
     const q = db
       .selectFrom("users")
-      .where(({ active }) => active.eq(true))
-      .compile(printer)
+      .where(({ users }) => users.active.eq(true))
+      .toSQL()
     const r = await run(q)
     expect(r.rows.length).toBe(2)
     expect(r.rows.every((row) => Number(row.active) === 1)).toBe(true)
   })
 
-  it("filter with val() boolean", async () => {
+  it("filter with a boolean literal", async () => {
     const q = db
       .selectFrom("users")
-      .where(({ active }) => active.eq(val(false)))
-      .compile(printer)
+      .where(({ users }) => users.active.eq(sql.lit(false)))
+      .toSQL()
     const r = await run(q)
     expect(r.rows.length).toBe(1)
     expect(r.rows[0].name).toBe("Charlie")

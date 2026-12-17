@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest"
 
+import { placeholder } from "../../src/builder/compiled.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { placeholder, sumak } from "../../src/index.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 // A compiled query fills its placeholders without printing anything, so the
 // conversion the printer does on the way past never ran for those values. A
@@ -11,9 +13,11 @@ import { integer, serial, text } from "../../src/schema/column.ts"
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    users: { id: serial().primaryKey(), name: text().notNull(), balance: integer().notNull() },
-  },
+  schema: defineSchema({
+    tables: {
+      users: { id: serial().primaryKey(), name: text().notNull(), balance: integer().notNull() },
+    },
+  }),
 })
 
 describe("a compiled query converts its parameters like the printer does", () => {
@@ -21,7 +25,7 @@ describe("a compiled query converts its parameters like the printer does", () =>
     const compiled = db
       .selectFrom("users")
       .select("id")
-      .where(({ id }) => id.eq(placeholder("id") as never))
+      .where(({ users }) => users.id.eq(placeholder("id")))
       .toCompiled<{ id: bigint }>()
 
     const out = compiled({ id: 9007199254740993n })
@@ -35,13 +39,13 @@ describe("a compiled query converts its parameters like the printer does", () =>
     const compiled = db
       .selectFrom("users")
       .select("id")
-      .where(({ id }) => id.eq(placeholder("id") as never))
+      .where(({ users }) => users.id.eq(placeholder("id")))
       .toCompiled<{ id: bigint }>()({ id: value })
 
     const direct = db
       .selectFrom("users")
       .select("id")
-      .where(({ id }) => id.eq(value as never))
+      .where(({ users }) => users.id.eq(value as never))
       .toSQL()
 
     expect(compiled.sql).toBe(direct.sql)
@@ -52,7 +56,7 @@ describe("a compiled query converts its parameters like the printer does", () =>
     const compiled = db
       .selectFrom("users")
       .select("id")
-      .where(({ name }) => name.eq(placeholder("name") as never))
+      .where(({ users }) => users.name.eq(placeholder("name")))
       .toCompiled<{ name: string }>()
 
     expect(compiled({ name: "ada" }).params).toEqual(["ada"])

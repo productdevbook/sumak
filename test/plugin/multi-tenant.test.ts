@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { MultiTenantPlugin } from "../../src/plugin/multi-tenant.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
 describe("MultiTenantPlugin", () => {
@@ -15,18 +16,20 @@ describe("MultiTenantPlugin", () => {
   const db = sumak({
     dialect: pgDialect(),
     plugins: [new MultiTenantPlugin({ tables: ["users", "posts"], tenantId: 42 })],
-    tables: {
-      users: {
-        id: serial().primaryKey(),
-        name: text().notNull(),
-        tenant_id: integer().defaultTo(0),
+    schema: defineSchema({
+      tables: {
+        users: {
+          id: serial().primaryKey(),
+          name: text().notNull(),
+          tenant_id: integer().defaultTo(0),
+        },
+        posts: {
+          id: serial().primaryKey(),
+          title: text().notNull(),
+          tenant_id: integer().defaultTo(0),
+        },
       },
-      posts: {
-        id: serial().primaryKey(),
-        title: text().notNull(),
-        tenant_id: integer().defaultTo(0),
-      },
-    },
+    }),
   })
 
   it("SELECT adds WHERE tenant_id = ?", () => {
@@ -39,7 +42,7 @@ describe("MultiTenantPlugin", () => {
     const q = db
       .selectFrom("users")
       .select("id")
-      .where(({ name }) => name.eq("Alice"))
+      .where(({ users }) => users.name.eq("Alice"))
       .toSQL()
     expect(q.sql).toContain("AND")
     expect(q.params).toContain(42)
@@ -49,7 +52,7 @@ describe("MultiTenantPlugin", () => {
     const q = db
       .update("users")
       .set({ name: "Bob" })
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     expect(q.sql).toContain('"tenant_id"')
     expect(q.params).toContain(42)
@@ -58,7 +61,7 @@ describe("MultiTenantPlugin", () => {
   it("DELETE adds WHERE tenant_id = ?", () => {
     const q = db
       .deleteFrom("users")
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     expect(q.sql).toContain('"tenant_id"')
     expect(q.params).toContain(42)
@@ -79,9 +82,11 @@ describe("MultiTenantPlugin", () => {
     const db2 = sumak({
       dialect: pgDialect(),
       plugins: [new MultiTenantPlugin({ tables: ["users"], column: "org_id", tenantId: "abc" })],
-      tables: {
-        users: { id: serial().primaryKey(), name: text().notNull() },
-      },
+      schema: defineSchema({
+        tables: {
+          users: { id: serial().primaryKey(), name: text().notNull(), org_id: text() },
+        },
+      }),
     })
     const q = db2.selectFrom("users").select("id").toSQL()
     expect(q.sql).toContain('"org_id"')
@@ -90,12 +95,10 @@ describe("MultiTenantPlugin", () => {
 
   it("MERGE qualifies ON with target.tenant_id — blocks cross-tenant matches", () => {
     const q = db
-      .mergeInto("users", {
-        source: "users",
-        alias: "s",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenMatchedThenUpdate({ name: "x" })
+      .mergeInto("users")
+      .using("users", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenMatched()
+      .update({ name: "x" })
       .toSQL()
     // The ON predicate must now include the target tenant_id guard.
     expect(q.sql).toContain('"users"."tenant_id" = $')
@@ -104,12 +107,10 @@ describe("MultiTenantPlugin", () => {
 
   it("MERGE WHEN NOT MATCHED INSERT injects tenant_id column + value", () => {
     const q = db
-      .mergeInto("users", {
-        source: "users",
-        alias: "s",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenNotMatchedThenInsert({ name: "Alice" })
+      .mergeInto("users")
+      .using("users", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenNotMatched()
+      .insert({ name: "Alice" })
       .toSQL()
     expect(q.sql).toContain('"tenant_id"')
     expect(q.sql).toContain("INSERT")
@@ -122,12 +123,10 @@ describe("MultiTenantPlugin", () => {
     // filtered before matching, as a derived table, so a cross-tenant source
     // row can neither update a same-tenant target nor reach WHEN NOT MATCHED.
     const q = db
-      .mergeInto("users", {
-        source: "users",
-        alias: "s",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenMatchedThenUpdate({ name: "x" })
+      .mergeInto("users")
+      .using("users", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenMatched()
+      .update({ name: "x" })
       .toSQL()
     expect(q.sql).toContain('"users"."tenant_id" = $')
     expect(q.sql).toContain('USING (SELECT * FROM "users" WHERE ("users"."tenant_id" = $1)) AS "s"')
@@ -140,22 +139,22 @@ describe("MultiTenantPlugin", () => {
     const db2 = sumak({
       dialect: pgDialect(),
       plugins: [new MultiTenantPlugin({ tables: ["users"], tenantId: 42 })],
-      tables: {
-        users: {
-          id: serial().primaryKey(),
-          name: text().notNull(),
-          tenant_id: integer().defaultTo(0),
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            name: text().notNull(),
+            tenant_id: integer().defaultTo(0),
+          },
+          non_tenant: { id: serial().primaryKey(), name: text().notNull() },
         },
-        non_tenant: { id: serial().primaryKey(), name: text().notNull() },
-      },
+      }),
     })
     const q = db2
-      .mergeInto("users", {
-        source: "non_tenant",
-        alias: "s",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenMatchedThenUpdate({ name: "x" })
+      .mergeInto("users")
+      .using("non_tenant", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenMatched()
+      .update({ name: "x" })
       .toSQL()
     // Target guard present.
     expect(q.sql).toContain('"users"."tenant_id" = $')
@@ -165,12 +164,10 @@ describe("MultiTenantPlugin", () => {
 
   it("MERGE INSERT does not double-inject if caller already set tenant_id", () => {
     const q = db
-      .mergeInto("users", {
-        source: "users",
-        alias: "s",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenNotMatchedThenInsert({ name: "Alice", tenant_id: 42 } as any)
+      .mergeInto("users")
+      .using("users", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenNotMatched()
+      .insert({ name: "Alice", tenant_id: 42 } as any)
       .toSQL()
     // tenant_id appears: target guard, source guard (source is also
     // tenant-aware), and once in INSERT — three total, not four (no dupe).
@@ -183,13 +180,15 @@ describe("MultiTenantPlugin", () => {
     const db2 = sumak({
       dialect: pgDialect(),
       plugins: [new MultiTenantPlugin({ tables: ["users"], tenantId: () => currentTenant })],
-      tables: {
-        users: {
-          id: serial().primaryKey(),
-          name: text().notNull(),
-          tenant_id: integer().defaultTo(0),
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            name: text().notNull(),
+            tenant_id: integer().defaultTo(0),
+          },
         },
-      },
+      }),
     })
 
     const q1 = db2.selectFrom("users").select("id").toSQL()

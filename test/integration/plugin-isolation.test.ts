@@ -29,6 +29,7 @@ import { CrossTenantJoinError, RowScopeError } from "../../src/errors.ts"
 import { caslAuthz } from "../../src/plugin/casl.ts"
 import { multiTenant } from "../../src/plugin/factories.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -81,7 +82,7 @@ function tenantDb(strict = false) {
     plugins: [
       multiTenant({ tables: ["orders", "lines", "notes"], tenantId: () => TENANT_A, strict }),
     ],
-    tables,
+    schema: defineSchema({ tables }),
   })
 }
 
@@ -91,7 +92,7 @@ function caslDb() {
   return sumak({
     dialect: pgDialect(),
     plugins: [caslAuthz({ ability: b.build(), subjects: { docs: "Doc" } })],
-    tables,
+    schema: defineSchema({ tables }),
   })
 }
 

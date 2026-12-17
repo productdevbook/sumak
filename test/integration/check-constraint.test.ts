@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
@@ -32,7 +33,7 @@ describe("column CHECK constraint — pglite roundtrip", () => {
         price: integer().notNull().check("price >= 0", { name: "ck_price_non_negative" }),
       },
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: schema })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: schema }) })
 
     await applyMigration(db, {}, schema)
 

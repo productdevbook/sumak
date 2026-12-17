@@ -10,20 +10,23 @@ import { UnsupportedDialectFeatureError } from "../src/errors.ts"
 import { flattenLogical } from "../src/normalize/expression.ts"
 import { SqlitePrinter } from "../src/printer/sqlite.ts"
 import { serial, text } from "../src/schema/column.ts"
+import { defineSchema } from "../src/schema/define-schema.ts"
 import { sumak } from "../src/sumak.ts"
 
 describe("Audit #6 regressions", () => {
   describe("BigInt params coerced to string for driver safety", () => {
     const db = sumak({
       dialect: pgDialect(),
-      tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      schema: defineSchema({
+        tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      }),
     })
 
     it("BigInt value becomes a decimal string in params", () => {
       const big = 9007199254740993n // Number.MAX_SAFE_INTEGER + 2
       const q = db
         .selectFrom("users")
-        .where(({ id }) => id.eq(big as any))
+        .where(({ users }) => users.id.eq(big as any))
         .select("id")
         .toSQL()
       expect(q.params).toEqual(["9007199254740993"])
@@ -36,7 +39,7 @@ describe("Audit #6 regressions", () => {
     it("SELECT ... UNION ... ORDER BY ... OFFSET/FETCH emits in valid order", () => {
       const db = sumak({
         dialect: mssqlDialect(),
-        tables: { users: { id: serial().primaryKey() } },
+        schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
       })
       const q1 = db.selectFrom("users").select("id")
       const q2 = db.selectFrom("users").select("id")
@@ -94,15 +97,17 @@ describe("Audit #6 regressions", () => {
     it("non-lateral joins still work on SQLite", () => {
       const sqliteDb = sumak({
         dialect: sqliteDialect(),
-        tables: {
-          users: { id: serial().primaryKey() },
-          orders: { id: serial().primaryKey(), user_id: serial() },
-        },
+        schema: defineSchema({
+          tables: {
+            users: { id: serial().primaryKey() },
+            orders: { id: serial().primaryKey(), user_id: serial() },
+          },
+        }),
       })
       const r = sqliteDb
         .selectFrom("users")
         .innerJoin("orders", ({ users, orders }) => users.id.eq(orders.user_id))
-        .select("id")
+        .select(({ users }) => ({ id: users.id }))
         .toSQL()
       expect(r.sql).toContain("INNER JOIN")
     })
@@ -112,7 +117,7 @@ describe("Audit #6 regressions", () => {
     it("q1.union(q2).union(q3) emits two UNIONs on MSSQL", () => {
       const db = sumak({
         dialect: mssqlDialect(),
-        tables: { users: { id: serial().primaryKey() } },
+        schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
       })
       const q1 = db.selectFrom("users").select("id")
       const q2 = db.selectFrom("users").select("id")
@@ -125,7 +130,7 @@ describe("Audit #6 regressions", () => {
     it("MSSQL limit + UNION — emits FETCH NEXT (not TOP), TOP would bind only to left arm", () => {
       const db = sumak({
         dialect: mssqlDialect(),
-        tables: { users: { id: serial().primaryKey() } },
+        schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
       })
       const q1 = db.selectFrom("users").select("id")
       const q2 = db.selectFrom("users").select("id")
@@ -139,7 +144,7 @@ describe("Audit #6 regressions", () => {
     it("MSSQL limit without UNION still uses TOP", () => {
       const db = sumak({
         dialect: mssqlDialect(),
-        tables: { users: { id: serial().primaryKey() } },
+        schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
       })
       const r = db.selectFrom("users").select("id").limit(10).toSQL()
       expect(r.sql).toContain("TOP ")
@@ -162,11 +167,11 @@ describe("Audit #6 regressions", () => {
     it("pg: embedded double-quote in schema is doubled (escaped), not closing", () => {
       const db = sumak({
         dialect: pgDialect(),
-        tables: { users: { id: serial().primaryKey() } },
+        schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
       })
       // Plugin-free — just call compileDDL with a fabricated TableRef
       const bad = 'public"; DROP TABLE users--'
-      const printer = db.printer()
+      const printer = db.dialect.createPrinter()
       const node: SelectNode = {
         ...createSelectNode(),
         from: { type: "table_ref", name: "users", schema: bad },

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
 import { integer, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
@@ -38,7 +39,7 @@ describe("table-level constraints — pglite roundtrip", () => {
         { constraints: { primaryKey: ["orderId", "sku"] } },
       ),
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: schema })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: schema }) })
     await applyMigration(db, {}, schema)
 
     await db.insertInto("oi_composite").values({ orderId: 1, sku: "A", qty: 2 }).exec()
@@ -63,7 +64,7 @@ describe("table-level constraints — pglite roundtrip", () => {
         },
       ),
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: schema })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: schema }) })
     await applyMigration(db, {}, schema)
 
     await db.insertInto("tc_products").values({ id: 1, price: 10 }).exec()
@@ -91,7 +92,7 @@ describe("table-level constraints — pglite roundtrip", () => {
         },
       ),
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: after })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: after }) })
     await applyMigration(db, {}, before)
     await db.insertInto("tc_members").values({ orgId: 1, userId: 1 }).exec()
     await db.insertInto("tc_members").values({ orgId: 1, userId: 2 }).exec()
@@ -108,10 +109,10 @@ describe("table-level constraints — pglite roundtrip", () => {
     const schema = {
       tc_nnd_col: defineTable("tc_nnd_col", {
         id: integer().primaryKey(),
-        email: text().nullable().unique({ nullsNotDistinct: true }),
+        email: text().unique({ nullsNotDistinct: true }),
       }),
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: schema })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: schema }) })
     await applyMigration(db, {}, schema)
 
     // First NULL row goes in.
@@ -130,7 +131,7 @@ describe("table-level constraints — pglite roundtrip", () => {
     const schema = {
       tc_nnd_tbl: defineTable(
         "tc_nnd_tbl",
-        { orgId: integer().notNull(), userId: integer().nullable() },
+        { orgId: integer().notNull(), userId: integer() },
         {
           constraints: {
             uniques: [
@@ -140,7 +141,7 @@ describe("table-level constraints — pglite roundtrip", () => {
         },
       ),
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: schema })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: schema }) })
     await applyMigration(db, {}, schema)
 
     await db.insertInto("tc_nnd_tbl").values({ orgId: 1, userId: null }).exec()
@@ -176,7 +177,7 @@ describe("table-level constraints — pglite roundtrip", () => {
         },
       ),
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: schema })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: schema }) })
     await applyMigration(db, {}, schema)
 
     await db.insertInto("tc_users").values({ id: 1, name: "Alice" }).exec()
@@ -185,7 +186,7 @@ describe("table-level constraints — pglite roundtrip", () => {
     // Cascade: deleting the user should drop the post.
     await db
       .deleteFrom("tc_users")
-      .where(({ id }) => id.eq(1))
+      .where(({ tc_users }) => tc_users.id.eq(1))
       .exec()
     const posts = await db.selectFrom("tc_posts").selectAll().many()
     expect(posts).toHaveLength(0)

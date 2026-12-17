@@ -1,37 +1,34 @@
 import { describe, expect, it } from "vitest"
 
-import {
-  arrayContainedBy,
-  arrayContains,
-  arrayOverlaps,
-  unsafeRawExpr,
-} from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { array, arrayContainedBy, arrayContains, arrayOverlaps } from "../../src/pg.ts"
+import { column } from "../../src/query/expression.ts"
 import { serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    posts: {
-      id: serial().primaryKey(),
-      title: text().notNull(),
-      tags: text().notNull(),
+  schema: defineSchema({
+    tables: {
+      posts: {
+        id: serial().primaryKey(),
+        title: text().notNull(),
+        tags: text().notNull(),
+      },
     },
-  },
+  }),
 })
 
-const p = db.printer()
+const tags = column<string[]>("tags")
 
 describe("PG array operators", () => {
   it("@> (arrayContains)", () => {
     const q = db
       .selectFrom("posts")
       .select("id")
-      .where(() =>
-        arrayContains(unsafeRawExpr("tags"), unsafeRawExpr("ARRAY['sql', 'typescript']")),
-      )
-      .compile(p)
+      .where(() => arrayContains(tags, array(["sql", "typescript"])))
+      .toSQL()
     expect(q.sql).toContain("@>")
   })
 
@@ -39,13 +36,8 @@ describe("PG array operators", () => {
     const q = db
       .selectFrom("posts")
       .select("id")
-      .where(() =>
-        arrayContainedBy(
-          unsafeRawExpr("tags"),
-          unsafeRawExpr("ARRAY['sql', 'typescript', 'rust']"),
-        ),
-      )
-      .compile(p)
+      .where(() => arrayContainedBy(tags, array(["sql", "typescript", "rust"])))
+      .toSQL()
     expect(q.sql).toContain("<@")
   })
 
@@ -53,8 +45,8 @@ describe("PG array operators", () => {
     const q = db
       .selectFrom("posts")
       .select("id")
-      .where(() => arrayOverlaps(unsafeRawExpr("tags"), unsafeRawExpr("ARRAY['sql']")))
-      .compile(p)
+      .where(() => arrayOverlaps(tags, array(["sql"])))
+      .toSQL()
     expect(q.sql).toContain("&&")
   })
 })

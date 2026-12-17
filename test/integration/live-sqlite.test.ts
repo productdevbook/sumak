@@ -11,6 +11,7 @@ const Database = (await import("better-sqlite3" as any)).default as new (
   path: string,
 ) => BetterSqlite3Database & { close(): void }
 import { integer, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
 
 let db: BetterSqlite3Database & { close(): void }
@@ -73,13 +74,13 @@ const tables = (v: Variant = {}) => ({
   ),
 })
 
-const config = (schema: () => { tables: Record<string, unknown> }): SumakConfig => ({
+const config = (schema: SumakConfig["schema"]): SumakConfig => ({
   dialect: "sqlite",
   driver: () => betterSqlite3Driver(db),
   schema,
 })
 
-const forVariant = (v: Variant = {}) => config(() => ({ tables: tables(v) }))
+const forVariant = (v: Variant = {}) => config(() => defineSchema({ tables: tables(v) }))
 
 const migrate = async (
   cfg: SumakConfig,
@@ -155,15 +156,17 @@ describe("sumak migrate against a live SQLite database", () => {
 
   it("warns, and plans nothing, when the live table's constraints differ", async () => {
     db.exec('CREATE TABLE "sl_t" ("a" integer NOT NULL, CHECK (a > 9))')
-    const cfg = config(() => ({
-      tables: {
-        sl_t: defineTable(
-          "sl_t",
-          { a: integer().notNull() },
-          { constraints: { checks: [{ expression: "a > 0" }] } },
-        ),
-      },
-    }))
+    const cfg = config(() =>
+      defineSchema({
+        tables: {
+          sl_t: defineTable(
+            "sl_t",
+            { a: integer().notNull() },
+            { constraints: { checks: [{ expression: "a > 0" }] } },
+          ),
+        },
+      }),
+    )
     expect(await migrate(cfg, "plan")).toBe("-- no changes\n")
     expect(stderr).toContain("sl_t")
     expect(stderr).toContain("constraints differ")

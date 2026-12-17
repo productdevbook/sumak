@@ -1,56 +1,60 @@
 import { describe, expect, it } from "vitest"
 
-import { select } from "../../src/builder/select.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { boolean, integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    users: {
-      id: serial().primaryKey(),
-      name: text().notNull(),
-      email: text().notNull(),
-      active: boolean().defaultTo(true),
+  schema: defineSchema({
+    tables: {
+      users: {
+        id: serial().primaryKey(),
+        name: text().notNull(),
+        email: text().notNull(),
+        active: boolean().defaultTo(true),
+      },
+      posts: {
+        id: serial().primaryKey(),
+        title: text().notNull(),
+        userId: integer(),
+      },
+      orders: {
+        id: serial().primaryKey(),
+        userId: integer(),
+      },
     },
-    posts: {
-      id: serial().primaryKey(),
-      title: text().notNull(),
-      userId: integer(),
-    },
-  },
+  }),
 })
 
-const printer = db.printer()
-
-describe("TypedUpdateBuilder", () => {
+describe("UpdateBuilder", () => {
   it("updates with SET and WHERE callback", () => {
     const q = db
       .update("users")
       .set({ name: "Bob" })
-      .where(({ id }) => id.eq(1))
-    const result = q.compile(printer)
+      .where(({ users }) => users.id.eq(1))
+    const result = q.toSQL()
     expect(result.sql).toContain("UPDATE")
     expect(result.sql).toContain("SET")
     expect(result.sql).toContain("WHERE")
   })
 
   it("updates multiple columns", () => {
-    const q = db.update("users").set({ name: "Bob", active: false })
-    const result = q.compile(printer)
+    const q = db.update("users").set({ name: "Bob", active: false }).allRows()
+    const result = q.toSQL()
     expect(result.sql).toContain('"name"')
     expect(result.sql).toContain('"active"')
   })
 
   it("updates with RETURNING *", () => {
-    const q = db.update("users").set({ name: "Bob" }).returningAll()
-    expect(q.compile(printer).sql).toContain("RETURNING *")
+    const q = db.update("users").set({ name: "Bob" }).allRows().returningAll()
+    expect(q.toSQL().sql).toContain("RETURNING *")
   })
 
   it("updates with RETURNING specific columns", () => {
-    const q = db.update("users").set({ name: "Bob" }).returning("id", "name")
-    expect(q.compile(printer).sql).toContain("RETURNING")
+    const q = db.update("users").set({ name: "Bob" }).allRows().returning("id", "name")
+    expect(q.toSQL().sql).toContain("RETURNING")
   })
 
   it("updates with FROM clause", () => {
@@ -58,8 +62,8 @@ describe("TypedUpdateBuilder", () => {
       .update("users")
       .set({ name: "Bob" })
       .from("posts")
-      .where(({ id }) => id.eq(1))
-    const result = q.compile(printer)
+      .where(({ users }) => users.id.eq(1))
+    const result = q.toSQL()
     expect(result.sql).toContain("FROM")
     expect(result.sql).toContain('"posts"')
   })
@@ -72,9 +76,9 @@ describe("TypedUpdateBuilder", () => {
       .update("users")
       .set({ name: "Bob" })
       .from("posts")
-      .innerJoin("orders", { node: { type: "literal", value: true } } as any)
-      .where(({ id }) => id.eq(1))
-    const sql = q.compile(printer).sql
+      .innerJoin("orders", ({ orders, posts }) => orders.userId.eq(posts.userId))
+      .where(({ users }) => users.id.eq(1))
+    const sql = q.toSQL().sql
     const fromIdx = sql.indexOf("FROM")
     const joinIdx = sql.indexOf("INNER JOIN")
     expect(fromIdx).toBeGreaterThan(-1)
@@ -83,18 +87,18 @@ describe("TypedUpdateBuilder", () => {
   })
 
   it("updates with CTE (WITH)", () => {
-    const cteQuery = select("id").from("users").build()
-    const q = db.update("users").with("target", cteQuery).set({ active: false })
-    const result = q.compile(printer)
+    const cteQuery = db.selectFrom("users").select("id")
+    const q = db.update("users").with("target", cteQuery).set({ active: false }).allRows()
+    const result = q.toSQL()
     expect(result.sql).toContain("WITH")
     expect(result.sql).toContain('"target"')
     expect(result.sql).toContain("UPDATE")
   })
 
-  it("accepts a TypedSelectBuilder directly in .with(), no manual .build()", () => {
+  it("accepts a SelectBuilder directly in .with(), no manual .build()", () => {
     const cteBuilder = db.selectFrom("users").select("id")
-    const q = db.update("users").with("target", cteBuilder).set({ active: false })
-    const result = q.compile(printer)
+    const q = db.update("users").with("target", cteBuilder).set({ active: false }).allRows()
+    const result = q.toSQL()
     expect(result.sql).toContain("WITH")
     expect(result.sql).toContain('"target"')
   })

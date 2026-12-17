@@ -1,9 +1,10 @@
 import fc from "fast-check"
 import { describe, expect, it } from "vitest"
 
-import { and, or } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { and, or } from "../../src/query/expression.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
 // The compile pipeline must be a pure function of query *shape*. A parameter's
@@ -21,13 +22,15 @@ import { sumak } from "../../src/sumak.ts"
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    users: {
-      id: serial().primaryKey(),
-      name: text().notNull(),
-      age: integer().notNull(),
+  schema: defineSchema({
+    tables: {
+      users: {
+        id: serial().primaryKey(),
+        name: text().notNull(),
+        age: integer().notNull(),
+      },
     },
-  },
+  }),
 })
 
 describe("compiled SQL is independent of parameter values", () => {
@@ -36,7 +39,7 @@ describe("compiled SQL is independent of parameter values", () => {
       db
         .selectFrom("users")
         .selectAll()
-        .where(({ id }) => and(id.eq(a), id.eq(b)))
+        .where(({ users }) => and(users.id.eq(a), users.id.eq(b)))
         .toSQL()
 
     expect(compile(1, 1).sql).toBe(compile(1, 2).sql)
@@ -47,7 +50,7 @@ describe("compiled SQL is independent of parameter values", () => {
     const q = db
       .selectFrom("users")
       .selectAll()
-      .where(({ id }) => and(id.in([1, 2]), id.in([3, 4])))
+      .where(({ users }) => and(users.id.in([1, 2]), users.id.in([3, 4])))
       .toSQL()
 
     expect(q.params).toEqual([1, 2, 3, 4])
@@ -60,7 +63,7 @@ describe("compiled SQL is independent of parameter values", () => {
       db
         .selectFrom("users")
         .selectAll()
-        .where(({ id }) => and(id.in(xs), id.in(ys)))
+        .where(({ users }) => and(users.id.in(xs), users.id.in(ys)))
         .toSQL()
 
     expect(compile([1, 2], [3, 4]).sql).toBe(compile([9, 9], [9, 9]).sql)
@@ -71,55 +74,55 @@ describe("compiled SQL is independent of parameter values", () => {
       db
         .selectFrom("users")
         .selectAll()
-        .where(({ id }) => id.eq(a))
+        .where(({ users }) => users.id.eq(a))
         .toSQL().sql,
     "and chain": ([a, b, c]) =>
       db
         .selectFrom("users")
         .selectAll()
-        .where(({ id, age, name }) => and(id.eq(a), age.gt(b), name.neq(c)))
+        .where(({ users }) => and(users.id.eq(a), users.age.gt(b), users.name.neq(c)))
         .toSQL().sql,
     "or chain": ([a, b, c]) =>
       db
         .selectFrom("users")
         .selectAll()
-        .where(({ id, age, name }) => or(id.eq(a), age.gt(b), name.eq(c)))
+        .where(({ users }) => or(users.id.eq(a), users.age.gt(b), users.name.eq(c)))
         .toSQL().sql,
     "repeated column": ([a, b]) =>
       db
         .selectFrom("users")
         .selectAll()
-        .where(({ age }) => and(age.gt(a), age.lt(b)))
+        .where(({ users }) => and(users.age.gt(a), users.age.lt(b)))
         .toSQL().sql,
     "chained where": ([a, b]) =>
       db
         .selectFrom("users")
         .selectAll()
-        .where(({ id }) => id.eq(a))
-        .where(({ age }) => age.gt(b))
+        .where(({ users }) => users.id.eq(a))
+        .where(({ users }) => users.age.gt(b))
         .toSQL().sql,
     "in list": ([a, b]) =>
       db
         .selectFrom("users")
         .selectAll()
-        .where(({ id }) => id.in([a, b]))
+        .where(({ users }) => users.id.in([a, b]))
         .toSQL().sql,
     between: ([a, b]) =>
       db
         .selectFrom("users")
         .selectAll()
-        .where(({ age }) => age.between(a, b))
+        .where(({ users }) => users.age.between(a, b))
         .toSQL().sql,
     "update set": ([a, b]) =>
       db
         .update("users")
         .set({ age: a })
-        .where(({ id }) => id.eq(b))
+        .where(({ users }) => users.id.eq(b))
         .toSQL().sql,
     "delete where": ([a, b]) =>
       db
         .deleteFrom("users")
-        .where(({ id, age }) => and(id.eq(a), age.gt(b)))
+        .where(({ users }) => and(users.id.eq(a), users.age.gt(b)))
         .toSQL().sql,
   }
 

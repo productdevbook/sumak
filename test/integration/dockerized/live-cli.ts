@@ -1,8 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createView } from "../../../src/builder/ddl/create-view.ts"
-import { unsafeRawExpr } from "../../../src/builder/eb.ts"
-import { sql } from "../../../src/builder/sql.ts"
 import { generateCommand } from "../../../src/cli/commands/generate.ts"
 import { migrateCommand } from "../../../src/cli/commands/migrate.ts"
 import type { SumakConfig } from "../../../src/cli/config.ts"
@@ -10,6 +8,7 @@ import { CliError } from "../../../src/cli/errors.ts"
 import { mssqlDialect } from "../../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../../src/dialect/mysql.ts"
 import type { Driver } from "../../../src/driver/types.ts"
+import { sql } from "../../../src/query/sql.ts"
 import { ColumnBuilder, integer, varchar } from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { defineTable } from "../../../src/schema/table.ts"
@@ -95,13 +94,16 @@ const tablesFor = (v: Variant, dialect: "mysql" | "mssql") => ({
 
 export function buildSchema(dialect: "mysql" | "mssql", v: Variant = {}) {
   const tables = tablesFor(v, dialect)
-  const probe = sumak({ dialect: dialect === "mysql" ? mysqlDialect() : mssqlDialect(), tables })
+  const probe = sumak({
+    dialect: dialect === "mysql" ? mysqlDialect() : mssqlDialect(),
+    schema: defineSchema({ tables }),
+  })
   const view = createView("lcs_big_orders")
     .asSelect(
       probe
         .selectFrom("lcs_orders")
         .select("order_no")
-        .where(() => unsafeRawExpr(`qty > ${v.viewMin ?? 5}`))
+        .where(() => sql<boolean>`qty > ${sql.lit(v.viewMin ?? 5)}`)
         .build(),
     )
     .build()
@@ -216,11 +218,18 @@ export function describeLiveCli(target: LiveTarget): void {
         expect(stderr).toContain("schema already up to date")
       })
 
-      const quiet = (s: string): string =>
-        s.replace(
-          /^warning: (views that already exist|lcs_audit: column-level constraint).*\n/gm,
-          "",
+      it("creates a column-level foreign key that the database enforces", async () => {
+        await migrate(config(), "up")
+        await conn.exec(
+          "INSERT INTO lcs_users (id, email, name, score) VALUES (1, 'a@x.io', 'a', 0)",
         )
+        await conn.exec("INSERT INTO lcs_audit (id, item, user_id) VALUES (1, 'ok', 1)")
+        await expect(
+          conn.exec("INSERT INTO lcs_audit (id, item, user_id) VALUES (2, 'bad', 999)"),
+        ).rejects.toThrow(/foreign key/i)
+      })
+
+      const quiet = (s: string): string => s.replace(/^warning: views that already exist.*\n/gm, "")
 
       const changes: [string, Variant, string[], boolean][] = [
         ["a column default", { scoreDefault: 5 }, ["alter_table"], false],
@@ -268,11 +277,11 @@ export function describeLiveCli(target: LiveTarget): void {
         }
       })
 
-      it("leaves live views alone when the schema is only { tables }", async () => {
+      it("leaves live views alone when the schema declares only tables", async () => {
         await migrate(config(), "up")
         await conn.exec("CREATE VIEW hand_view AS SELECT 1 AS x")
         const { tables } = buildSchema(dialect)
-        const tablesOnly = config({}, { schema: () => ({ tables }) })
+        const tablesOnly = config({}, { schema: () => defineSchema({ tables }) })
         expect(await migrate(tablesOnly, "plan")).toBe("-- no changes\n")
         await migrate(tablesOnly, "up", { "allow-destructive": true })
         expect(await conn.views()).toEqual(expect.arrayContaining(["hand_view", "lcs_big_orders"]))

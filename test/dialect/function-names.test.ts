@@ -5,15 +5,16 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
-import { FN_CASES, FN_TABLES, compileCase } from "../helpers/function-catalog.ts"
+import { FN_CASES, FN_TABLES, compileCase } from "../helpers/function-cases.ts"
 import { FN_EXPECTED } from "../helpers/function-expected.ts"
 
 const dbs = {
-  pg: sumak({ dialect: pgDialect(), tables: FN_TABLES }),
-  mysql: sumak({ dialect: mysqlDialect(), tables: FN_TABLES }),
-  sqlite: sumak({ dialect: sqliteDialect(), tables: FN_TABLES }),
-  mssql: sumak({ dialect: mssqlDialect(), tables: FN_TABLES }),
+  pg: sumak({ dialect: pgDialect(), schema: defineSchema({ tables: FN_TABLES }) }),
+  mysql: sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: FN_TABLES }) }),
+  sqlite: sumak({ dialect: sqliteDialect(), schema: defineSchema({ tables: FN_TABLES }) }),
+  mssql: sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: FN_TABLES }) }),
 }
 
 describe("function names and forms per dialect", () => {

@@ -40,7 +40,7 @@ describe("generateSchemaCode", () => {
     expect(code).toContain(`import { serial, text } from "sumak/schema"`)
     expect(code).toContain(`id: serial().primaryKey()`)
     expect(code).toContain(`name: text().notNull()`)
-    expect(code).toContain(`email: text().unique().nullable()`)
+    expect(code).toContain(`email: text().unique()`)
     expect(code).toContain("export const tables")
   })
 
@@ -224,12 +224,8 @@ describe("generateSchemaCode", () => {
     })
 
     it("maps NULL to defaultTo(null) on a nullable column", () => {
-      expect(render("pg", "text", "NULL::text", true)).toContain(
-        "text().nullable().defaultTo(null),",
-      )
-      expect(render("mssql", "integer", "(NULL)", true)).toContain(
-        "integer().nullable().defaultTo(null),",
-      )
+      expect(render("pg", "text", "NULL::text", true)).toContain("text().defaultTo(null),")
+      expect(render("mssql", "integer", "(NULL)", true)).toContain("integer().defaultTo(null),")
     })
 
     it("keeps the TODO for NULL on a NOT NULL column", () => {
@@ -424,21 +420,29 @@ describe("generateSchemaCode — schema objects", () => {
   it("emits a defineSchema module with enums as namedEnum constants", () => {
     const code = generateSchemaCode(schema)
     expect(code).toContain('import { defineSchema, namedEnum, serial, text } from "sumak/schema"')
-    expect(code).toContain(
-      'import { CreateViewBuilder, arg, createFunction, createPolicy, createTrigger, sql } from "sumak"',
-    )
+    expect(code).toContain('import { arg, createFunction, sql } from "sumak"')
     expect(code).toContain('const order_statusEnum = namedEnum("order_status", ["new","done"])')
     expect(code).toContain("export const schema = defineSchema({")
     expect(code).toContain('status: order_statusEnum.column().notNull().defaultTo("new"),')
     expect(code).toContain("enums: [order_statusEnum],")
-    expect(code).toContain('rls: { orders: "force" },')
+    expect(code).toContain('.rls({ orders: "force" })')
+  })
+
+  it("chains views, functions, triggers, rls and policies after the tables", () => {
+    const code = generateSchemaCode(schema)
+    const order = [".functions(", ".views(", ".triggers(", ".rls(", ".policies("].map((m) =>
+      code.indexOf(m),
+    )
+    expect(order.every((i) => i > code.indexOf("})\n  .functions("))).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+    expect(code).toContain(".triggers(({ createTrigger }) => [")
+    expect(code).toContain(".policies(({ createPolicy }) => [")
+    expect(code).toContain('.executeFunction("me", "a")')
   })
 
   it("emits catalog SQL through sql templates and rawBody, escaping template syntax", () => {
     const code = generateSchemaCode(schema)
-    expect(code).toContain(
-      'open_orders: new CreateViewBuilder("open_orders").asSql(sql`SELECT id FROM orders`).build(),',
-    )
+    expect(code).toContain("open_orders: fromSql(sql`SELECT id FROM orders`),")
     expect(code).toContain('.args({ a: arg("integer", { default: sql`1`, mode: "INOUT" }) })')
     expect(code).toContain(".languagePlpgsql()")
     expect(code).toContain(".stable()")
@@ -459,6 +463,106 @@ describe("generateSchemaCode — schema objects", () => {
     expect(code).not.toContain('createPolicy("q")')
     expect(code).toContain(
       '// TODO: policy "q" on "nope" left out: row level security is not enabled on the table',
+    )
+  })
+
+  it("emits the chained form exactly", () => {
+    const col = (name: string, dataType: string, extra: object = {}) => ({
+      name,
+      dataType,
+      nullable: false,
+      isPrimaryKey: false,
+      isUnique: false,
+      ...extra,
+    })
+    const code = generateSchemaCode({
+      dialect: "pg",
+      tables: [
+        {
+          name: "orders",
+          columns: [col("id", "serial", { isPrimaryKey: true }), col("owner", "text")],
+        },
+      ],
+      views: [{ name: "open_orders", definition: "SELECT id FROM orders" }],
+      functions: [
+        {
+          name: "me",
+          args: [],
+          returns: "trigger",
+          language: "plpgsql",
+          body: "BEGIN RETURN NEW; END",
+        },
+      ],
+      triggers: [
+        {
+          name: "trg",
+          table: "orders",
+          timing: "BEFORE",
+          events: ["INSERT"],
+          forEach: "ROW",
+          functionName: "me",
+        },
+        {
+          name: "ext",
+          table: "orders",
+          timing: "AFTER",
+          events: ["DELETE"],
+          forEach: "STATEMENT",
+          functionName: "audit",
+          functionSchema: "tools",
+        },
+        {
+          name: "gone",
+          table: "nope",
+          timing: "AFTER",
+          events: ["DELETE"],
+          forEach: "ROW",
+          functionName: "me",
+        },
+      ],
+      rls: { orders: "enable" },
+    })
+    expect(code).toBe(
+      [
+        'import { defineSchema, serial, text } from "sumak/schema"',
+        'import { createFunction, sql } from "sumak"',
+        "",
+        "export const schema = defineSchema({",
+        "  tables: {",
+        "    orders: {",
+        "      id: serial().primaryKey(),",
+        "      owner: text().notNull(),",
+        "    },",
+        "  },",
+        "})",
+        "  .functions(() => ({",
+        '    me: createFunction("me")',
+        '      .returns("trigger")',
+        "      .languagePlpgsql()",
+        "      .rawBody(`BEGIN RETURN NEW; END`)",
+        "      .build(),",
+        "  }))",
+        "  .views(({ fromSql }) => ({",
+        "    open_orders: fromSql(sql`SELECT id FROM orders`),",
+        "  }))",
+        "  .triggers(({ createTrigger }) => [",
+        '    createTrigger("trg")',
+        '      .on("orders")',
+        '      .before("INSERT")',
+        "      .forEachRow()",
+        '      .executeFunction("me")',
+        "      .build(),",
+        '    createTrigger("ext")',
+        '      .on("orders")',
+        '      .after("DELETE")',
+        "      .forEachStatement()",
+        '      .executeFunction({ name: "audit", schema: "tools" })',
+        "      .build(),",
+        "  ])",
+        '  // TODO: trigger "gone" on "nope" left out: it is not a table of this schema',
+        '  .rls({ orders: "enable" })',
+        "",
+      ].join("\n"),
     )
   })
 

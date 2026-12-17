@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 
 import { ForbiddenByCaslError, caslToSumakWhere } from "../../src/casl/where.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { serial, text } from "../../src/schema/index.ts"
 import { sumak } from "../../src/sumak.ts"
 
@@ -30,7 +31,7 @@ describe("caslToSumakWhere — end-to-end with real @casl/ability", () => {
 
     const where = caslToSumakWhere({ ability, action: "read", subject: "Post" })
 
-    const db = sumak({ dialect: pgDialect(), tables: TABLES })
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: TABLES }) })
     const compiled = db
       .selectFrom("posts")
       .select("id")
@@ -56,7 +57,7 @@ describe("caslToSumakWhere — end-to-end with real @casl/ability", () => {
     const ability = build()
 
     const where = caslToSumakWhere({ ability, action: "read", subject: "Post" })
-    const db = sumak({ dialect: pgDialect(), tables: TABLES })
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: TABLES }) })
     const compiled = db
       .selectFrom("posts")
       .select("id")
@@ -80,7 +81,7 @@ describe("caslToSumakWhere — end-to-end with real @casl/ability", () => {
     const ability = build()
 
     const where = caslToSumakWhere({ ability, action: "read", subject: "Post" })
-    const db = sumak({ dialect: pgDialect(), tables: TABLES })
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: TABLES }) })
     const compiled = db
       .selectFrom("posts")
       .select("id")
@@ -103,7 +104,7 @@ describe("caslToSumakWhere — end-to-end with real @casl/ability", () => {
     const ability = build()
 
     const where = caslToSumakWhere({ ability, action: "read", subject: "Post" })
-    const db = sumak({ dialect: pgDialect(), tables: TABLES })
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: TABLES }) })
     const compiled = db
       .selectFrom("posts")
       .select("id")
@@ -121,7 +122,7 @@ describe("caslToSumakWhere — end-to-end with real @casl/ability", () => {
     const ability = build()
 
     const where = caslToSumakWhere({ ability, action: "read", subject: "Post" })
-    const db = sumak({ dialect: pgDialect(), tables: TABLES })
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: TABLES }) })
     const compiled = db
       .selectFrom("posts")
       .select("id")
@@ -169,7 +170,7 @@ describe("caslToSumakWhere — end-to-end with real @casl/ability", () => {
     const ability = build()
 
     const where = caslToSumakWhere({ ability, action: "read", subject: "Post" })
-    const db = sumak({ dialect: pgDialect(), tables: TABLES })
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: TABLES }) })
     const compiled = db
       .selectFrom("posts")
       .select("id")
@@ -199,7 +200,7 @@ describe("caslToSumakWhere — end-to-end with real @casl/ability", () => {
     const ability = build()
 
     const where = caslToSumakWhere({ ability, action: "read", subject: "Post" })
-    const db = sumak({ dialect: pgDialect(), tables: TABLES })
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: TABLES }) })
     const compiled = db
       .selectFrom("posts")
       .select("id")

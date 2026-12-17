@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
@@ -37,9 +38,13 @@ const schema = {
   },
 }
 
-describe("TypedSelectBuilder.stream() — pglite", () => {
+describe("SelectBuilder.stream() — pglite", () => {
   it("yields every row in insertion order", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const seen: string[] = []
     for await (const row of db.selectFrom("st_events").selectAll().stream()) {
       seen.push(row.kind as string)
@@ -48,7 +53,11 @@ describe("TypedSelectBuilder.stream() — pglite", () => {
   })
 
   it("break stops the iterator — fewer rows observed than total", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     let seen = 0
     for await (const _row of db.selectFrom("st_events").selectAll().stream()) {
       seen++
@@ -59,7 +68,11 @@ describe("TypedSelectBuilder.stream() — pglite", () => {
   })
 
   it("aborted signal — stream throws AbortError", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const ctrl = new AbortController()
     ctrl.abort()
     await expect(async () => {

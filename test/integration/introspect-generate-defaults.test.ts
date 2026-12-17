@@ -1,10 +1,11 @@
 import { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { sql } from "../../src/builder/sql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { generateSchemaCode, introspectPg } from "../../src/introspect/index.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
+import { sql } from "../../src/query/sql.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import * as schemaFactories from "../../src/schema/index.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
@@ -66,7 +67,7 @@ describe("generateSchemaCode defaults and constraints — pglite roundtrip", () 
     expect(code).toContain("delta: integer().notNull().defaultTo(-3),")
     expect(code).toContain("ratio: doublePrecision().notNull().defaultTo(0.5),")
     expect(code).toContain("active: boolean().notNull().defaultTo(true),")
-    expect(code).toContain("note: text().nullable()")
+    expect(code).toContain("note: text(),")
     expect(code).toContain("created_at: timestamptz().notNull().defaultTo(sql`now()`),")
     expect(code).toContain("day: date().notNull().defaultTo(sql`CURRENT_DATE`),")
     expect(code).toContain("token: uuid().notNull().defaultTo(sql`gen_random_uuid()`),")
@@ -81,7 +82,7 @@ describe("generateSchemaCode defaults and constraints — pglite roundtrip", () 
     const tables = evaluate(generateSchemaCode(before, { includeImport: false })) as any
 
     const driver = pgliteDriver(target)
-    const db = sumak({ dialect: pgDialect(), driver, tables: {} })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: {} }) })
     await applyMigration(db, {}, tables)
     const after = await introspectPg(driver)
 

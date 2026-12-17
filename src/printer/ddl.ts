@@ -53,6 +53,7 @@ import type { ASTNode, ExpressionNode, SelectNode, TableRefNode } from "../ast/n
 import { assertFeature } from "../dialect/features.ts"
 import { UnsupportedDialectFeatureError } from "../errors.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
+import { columnConstraintName } from "../utils/constraint-name.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { resolveRawSentinels } from "../utils/raw-sentinel.ts"
 import {
@@ -69,7 +70,7 @@ import { mapColumnType } from "./ddl-types.ts"
  * Optional callback used by CREATE TABLE ... AS SELECT and CREATE VIEW ... AS
  * to render the embedded SELECT using the dialect's BasePrinter. Without it
  * the SELECT body falls back to a placeholder; callers using DDLPrinter
- * through `db.generateDDL()` will always have it wired up.
+ * through `generateDDL(db)` will always have it wired up.
  */
 export type SelectPrinter = (node: SelectNode) => CompiledQuery
 
@@ -77,6 +78,12 @@ function dollarQuote(text: string): string {
   let tag = "$$"
   for (let i = 0; text.includes(tag); i++) tag = `$sumak${i}$`
   return `${tag}${text}${tag}`
+}
+
+interface ColumnContext {
+  table: string
+  tableLevel: string[]
+  constraints: readonly TableConstraintNode[]
 }
 
 function isMysqlModifySet(set: AlterColumnSet): boolean {
@@ -442,9 +449,15 @@ export class DDLPrinter {
     }
 
     const defs: string[] = []
-    for (const col of node.columns) {
-      defs.push(this.printColumnDef(col))
+    const ctx: ColumnContext = {
+      table: node.table.name,
+      tableLevel: [],
+      constraints: node.constraints,
     }
+    for (const col of node.columns) {
+      defs.push(this.printColumnDef(col, ctx))
+    }
+    defs.push(...ctx.tableLevel)
     this.assertKeyColumns(node)
     for (const constraint of node.constraints) {
       defs.push(this.printConstraint(constraint))
@@ -453,7 +466,7 @@ export class DDLPrinter {
     return parts.join(" ")
   }
 
-  private printColumnDef(col: ColumnDefinitionNode): string {
+  private printColumnDef(col: ColumnDefinitionNode, ctx?: ColumnContext): string {
     // Dialect-specific auto-increment keyword. Previously this method
     // only emitted on MySQL and silently dropped the flag on pg /
     // sqlite / mssql, shipping a plain PK column that required explicit
@@ -468,7 +481,7 @@ export class DDLPrinter {
     if (col.autoIncrement) {
       switch (this.dialect) {
         case "mysql":
-          trailingTokens.push("AUTO_INCREMENT")
+          if (!trailingTokens.includes("AUTO_INCREMENT")) trailingTokens.push("AUTO_INCREMENT")
           break
         case "mssql":
           if (!trailingTokens.includes("IDENTITY(1,1)")) trailingTokens.push("IDENTITY(1,1)")
@@ -495,6 +508,7 @@ export class DDLPrinter {
           break
       }
     }
+    this.assertAutoIncrementKeyed(col, ctx)
     // Validate the final (post-autoIncrement-rewrite) data type before
     // splicing into DDL. Without this, `addColumn("x", "INT; DROP
     // TABLE …")` would land verbatim in CREATE TABLE. CAST paths
@@ -504,6 +518,7 @@ export class DDLPrinter {
     if (col.primaryKey) parts.push("PRIMARY KEY")
     if (trailingTokens.length > 0) parts.push(...trailingTokens)
     if (col.notNull) parts.push("NOT NULL")
+    const named = ctx !== undefined && (this.dialect === "mssql" || this.dialect === "mysql")
     if (col.unique) {
       if (col.uniqueNullsNotDistinct) {
         // PG 15+ — at most one NULL per unique column. Other dialects
@@ -518,13 +533,41 @@ export class DDLPrinter {
           )
         }
         parts.push("UNIQUE NULLS NOT DISTINCT")
+      } else if (named && this.dialect === "mysql") {
+        ctx.tableLevel.push(
+          this.printConstraint({
+            type: "unique_constraint",
+            name: columnConstraintName(ctx.table, col.name, "unique"),
+            columns: [col.name],
+          }),
+        )
+      } else if (named) {
+        parts.push("CONSTRAINT", this.constraintName(ctx.table, col.name, "unique"), "UNIQUE")
       } else {
         parts.push("UNIQUE")
       }
     }
     if (col.defaultTo) parts.push("DEFAULT", this.printExpr(col.defaultTo))
-    if (col.check) parts.push("CHECK", `(${this.printExpr(col.check)})`)
-    if (col.references) {
+    if (col.check) {
+      if (named) parts.push("CONSTRAINT", this.constraintName(ctx.table, col.name, "check"))
+      parts.push("CHECK", `(${this.printExpr(col.check)})`)
+    }
+    if (col.references && named && this.dialect === "mysql") {
+      ctx.tableLevel.push(
+        this.printConstraint({
+          type: "fk_constraint",
+          name: columnConstraintName(ctx.table, col.name, "foreign_key"),
+          columns: [col.name],
+          references: {
+            table: col.references.table,
+            columns: [col.references.column],
+            ...(col.references.onDelete ? { onDelete: col.references.onDelete } : {}),
+            ...(col.references.onUpdate ? { onUpdate: col.references.onUpdate } : {}),
+          },
+        }),
+      )
+    } else if (col.references) {
+      if (named) parts.push("CONSTRAINT", this.constraintName(ctx.table, col.name, "foreign_key"))
       parts.push(
         "REFERENCES",
         `${quoteIdentifier(col.references.table, this.dialect)}(${quoteIdentifier(col.references.column, this.dialect)})`,
@@ -547,6 +590,43 @@ export class DDLPrinter {
       parts.push("COMMENT", `'${escapeStringLiteral(col.comment)}'`)
     }
     return parts.join(" ")
+  }
+
+  private constraintName(
+    table: string,
+    column: string,
+    kind: "unique" | "check" | "foreign_key",
+  ): string {
+    return quoteIdentifier(columnConstraintName(table, column, kind), this.dialect)
+  }
+
+  private assertAutoIncrementKeyed(
+    col: ColumnDefinitionNode,
+    ctx: ColumnContext | undefined,
+  ): void {
+    if (!ctx || (this.dialect !== "mysql" && this.dialect !== "sqlite")) return
+    const type = col.dataType.trim().toLowerCase()
+    if (!col.autoIncrement && type !== "serial" && type !== "bigserial") return
+    const keys = ctx.constraints.filter(
+      (c) => c.type === "pk_constraint" || c.type === "unique_constraint",
+    )
+    const keyed =
+      this.dialect === "sqlite"
+        ? col.primaryKey === true ||
+          keys.some(
+            (c) =>
+              c.type === "pk_constraint" && c.columns.length === 1 && c.columns[0] === col.name,
+          )
+        : col.primaryKey === true ||
+          col.unique === true ||
+          keys.some((c) => c.columns[0] === col.name)
+    if (keyed) return
+    throw new UnsupportedDialectFeatureError(
+      this.dialect,
+      this.dialect === "sqlite"
+        ? `auto-increment column "${col.name}" that is not the primary key (SQLite only auto-increments an INTEGER PRIMARY KEY; add .primaryKey())`
+        : `auto-increment column "${col.name}" that is not a key (MySQL needs it in an index; add .primaryKey() or .unique())`,
+    )
   }
 
   private unkeyable(column: string, type: string): UnsupportedDialectFeatureError {
@@ -660,13 +740,19 @@ export class DDLPrinter {
       { index: number; sets: AlterColumnSet[]; definition?: ColumnDefinitionNode }
     >()
     let dropDefaults = 0
+    const columnCtx: ColumnContext = {
+      table: node.table.name,
+      tableLevel: [],
+      constraints: [],
+    }
 
     for (const action of node.actions) {
       switch (action.kind) {
         case "add_column":
           clauses.push(
-            `${this.dialect === "mssql" ? "ADD" : "ADD COLUMN"} ${this.printColumnDef(action.column)}`,
+            `${this.dialect === "mssql" ? "ADD" : "ADD COLUMN"} ${this.printColumnDef(action.column, columnCtx)}`,
           )
+          clauses.push(...columnCtx.tableLevel.splice(0).map((c) => `ADD ${c}`))
           break
         case "drop_column":
           clauses.push(`DROP COLUMN ${quoteIdentifier(action.column, this.dialect)}`)
@@ -1138,7 +1224,7 @@ export class DDLPrinter {
     if (!this.selectPrinter) {
       throw new Error(
         "DDLPrinter: CREATE TABLE ... AS SELECT / CREATE VIEW AS requires a SELECT printer. " +
-          "Use db.compileDDL()/db.generateDDL() so the dialect's printer is wired up.",
+          "Use compileDDL(db, node) or generateDDL(db) from sumak/ddl so the dialect's printer is wired up.",
       )
     }
     const rendered = this.selectPrinter(node)
@@ -2366,7 +2452,7 @@ export class DDLPrinter {
     if (!this.selectPrinter) {
       throw new Error(
         "DDLPrinter: a statement inside a function body requires a SELECT printer. " +
-          "Use db.compileDDL()/db.generateDDL() so the dialect's printer is wired up.",
+          "Use compileDDL(db, node) or generateDDL(db) from sumak/ddl so the dialect's printer is wired up.",
       )
     }
     const rendered = this.selectPrinter(node as SelectNode)

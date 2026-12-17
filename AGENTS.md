@@ -12,11 +12,11 @@ Type-safe SQL query builder with powerful SQL printers. Zero dependencies, tree-
 ```
 User Code
   │
-  ├─ sumak({ dialect, tables })     ← DB type auto-inferred
+  ├─ sumak({ dialect, schema })     ← DB type inferred from defineSchema()
   │
-  ├─ db.selectFrom("users")       ← TypedSelectBuilder<DB, "users", O>
-  │    .select("id", "name")       ← O narrows to Pick<O, "id"|"name">
-  │    .where(typedEq(...))        ← Expression<boolean> enforced
+  ├─ db.selectFrom("users")       ← SelectBuilder, typed by schema and dialect
+  │    .select("id", "name")       ← the output row holds only what was selected
+  │    .where(({ users }) => ...)  ← callbacks get the scope; Expression<boolean> enforced
   │    .build()                    ← SelectNode (frozen AST)
   │
   ├─ db.compile(node)             ← Full pipeline:
@@ -35,183 +35,110 @@ User Code
 
 ```
 src/
-  sumak.ts                   # sumak() factory + Sumak<DB> class; routes compile() for AST / DDL / TCL
-  index.ts                  # Main API — v0.1 slim re-exports (~88 value / ~146 total named)
-  pg.ts                     # Sub-path: sumak/pg
-  mssql.ts                  # Sub-path: sumak/mssql
-  mysql.ts                  # Sub-path: sumak/mysql
-  sqlite.ts                 # Sub-path: sumak/sqlite
-  schema.ts                 # Sub-path: sumak/schema
-  ns/                       # Namespace barrels (v0.1 API): ast, win, str, num, arr, tx
+  index.ts                  # Main entry: sumak(), defineSchema(), columns, expression helpers, plugin factories, errors, Driver types
+  sumak.ts                  # sumak() factory + Sumak<S, D> class (extends SchemaRoot); compile() takes query and TCL nodes
+  pg.ts mysql.ts sqlite.ts mssql.ts   # Sub-paths: the dialect factory, Dialect<D> and the SQL functions that exist on that database
+  schema.ts                 # Sub-path sumak/schema: schema and column types
+  ddl.ts                    # Sub-path sumak/ddl: DDL builders (tables, indexes, views, functions, triggers, policies, ...)
+  migrate.ts                # Sub-path sumak/migrate: diffSchemas, planMigration, applyMigration, runPlan, readLiveSchema
+  introspect.ts             # Sub-path sumak/introspect: introspect(), generateSchemaCode()
+  otel.ts                   # Sub-path sumak/otel: createOtelListener
+  security.ts               # unsafe-SQL warning hooks
   errors.ts                 # Custom error classes
-  types.ts                  # Shared types (CompiledQuery, SQLDialect, etc.)
-  schema/
-    types.ts                # ColumnType<S,I,U>, Selectable, Insertable, Updateable
-    define-schema.ts        # defineSchema() — validates and freezes a Schema (tables, enums, views, functions, triggers, rls, policies)
-    named-enum.ts           # namedEnum(name, values) — enum with a typed .column()
-    column.ts               # ColumnBuilder<S,I,U>, 22 column factories (serial, text, etc.)
-    table.ts                # defineTable(), InferTable
-    type-utils.ts           # Nullable, ResolveColumnType, SelectResult, etc.
-    index.ts                # Re-exports
-  ast/
-    nodes.ts                # ~40 AST node types (discriminated unions, frozen)
-    ddl-nodes.ts            # DDL AST (CREATE/ALTER/DROP TABLE, INDEX, VIEW, …)
-    tcl-nodes.ts            # TCL AST (BEGIN/COMMIT/ROLLBACK/SAVEPOINT)
-    expression.ts           # Untyped expression factories (col, lit, eq, etc.) — now surfaced only via `ast.*`
-    typed-expression.ts     # Expression<T> phantom types (typedEq, typedCol, etc.)
-    visitor.ts              # ASTVisitor interface + visitNode dispatcher
-    transformer.ts          # ASTTransformer base class
-  builder/
-    select.ts               # SelectBuilder (untyped, immutable)
-    insert.ts               # InsertBuilder
-    update.ts               # UpdateBuilder
-    delete.ts               # DeleteBuilder
-    merge.ts                # MergeBuilder
-    expression.ts           # Expression builder helpers (val, resetParamCounter)
-    raw.ts                  # Raw SQL escape hatch
-    typed-select.ts         # TypedSelectBuilder<DB, TB, O>
-    typed-insert.ts         # TypedInsertBuilder<DB, TB>
-    typed-update.ts         # TypedUpdateBuilder<DB, TB>
-    typed-delete.ts         # TypedDeleteBuilder<DB, TB>
-    typed-merge.ts          # TypedMergeBuilder<DB, Target, Source>
-  printer/
-    base.ts                 # BasePrinter — visitor-based SQL generation
-    pg.ts                   # PgPrinter ($1 params, double-quote identifiers)
-    mssql.ts                # MssqlPrinter (@p0 params, square-bracket identifiers)
-    mysql.ts                # MysqlPrinter (? params, backtick identifiers)
-    sqlite.ts               # SqlitePrinter (? params, double-quote identifiers)
-    ddl.ts                  # DDLPrinter — CREATE/ALTER/DROP → SQL
-    ddl-types.ts            # column type names per dialect
-    tcl.ts                  # TclPrinter — BEGIN/COMMIT/SAVEPOINT → SQL
-    formatter.ts            # SQL pretty-printer (keyword-aware)
-    document.ts             # Wadler-style document algebra (text/line/nest/group/render) — internal
-    types.ts                # Printer, PrinterOptions, PrintMode
+  types.ts                  # Shared types (CompiledQuery, SQLDialect, ...)
+  query/                    # The query layer the public API is built on
+    select.ts insert.ts update.ts delete.ts merge.ts soft-delete.ts   # immutable builders typed by schema and dialect
+    schema-root.ts write-root.ts   # db.selectFrom / insertInto / ..., db.fn, views
+    scope.ts                # the alias-to-row scope every callback receives
+    expression.ts           # the one Expression<T> class (eq, add, cast, at, over, ...)
+    functions.ts functions-{portable,pg,mysql,sqlite,mssql}.ts   # SQL functions, defined once, exported per dialect
+    sql.ts sources.ts       # sql template, sql.unsafe, values(), graphTable()
+    gate.ts                 # Gate / Needs / In: a method a dialect lacks has a this-type error
   dialect/
-    pg.ts                   # pgDialect() factory
-    mssql.ts                # mssqlDialect() factory
-    mysql.ts                # mysqlDialect() factory
-    sqlite.ts               # sqliteDialect() factory
-    types.ts                # Dialect interface
-  plugin/
-    types.ts                # SumakPlugin, ResultContext interfaces
-    plugin-manager.ts       # PluginManager — extends ASTWalker, sequential plugin pipeline (internal)
-    factories.ts            # Factory fns — softDelete(), audit(), multiTenant(), subjectType(), … (v0.1 public API)
-    hooks.ts                # Hookable — lifecycle hooks (query:before/after, result:transform, etc.)
-    result-context.ts       # deriveResultContext — source table + column→table map for result plugins
-    with-schema.ts          # WithSchemaPlugin — auto schema prefix
-    soft-delete.ts          # SoftDeletePlugin — auto WHERE deleted_at IS NULL
-    camel-case.ts           # CamelCasePlugin — snake_case → camelCase results
-    subject-type.ts         # SubjectTypePlugin — stamps __typename on result rows (CASL / authz)
-    audit-timestamp.ts      # AuditTimestampPlugin — created_at / updated_at injection
-    multi-tenant.ts         # MultiTenantPlugin — tenant_id isolation across DML + MERGE
-    data-masking.ts         # DataMaskingPlugin — transformResult row redaction
-    optimistic-lock.ts      # OptimisticLockPlugin — version column guard
-    query-limit.ts          # QueryLimitPlugin — hard row cap
-    normalize-strings.ts    # normalizeStrings — per-column value rewrites (trim / lower / emptyToNull / custom)
-  driver/
-    types.ts                # Driver interface (query/execute/transaction/close), Row, ExecuteResult
-    execute.ts              # runQuery/runOne/runFirst/runExecute — wires builders to driver
-    transaction.ts          # runInTransaction — driver delegation + TCL fallback
-  migrate/
-    diff.ts                 # diffSchemas — DDL steps from before/after, topologically sorted
-    runner.ts               # planMigration / applyMigration / runPlan — with transaction wrapping
-    schema-objects.ts       # enum and view diffs, shared canonicalJson / topoOrder / callNames
-    schema-routines.ts      # function and trigger diffs (OR REPLACE vs DROP + CREATE, dependents)
-    schema-policies.ts      # RLS mode and policy diffs (ALTER vs DROP + CREATE)
-    live.ts                 # readLiveSchema() — live DB as the diff's before side + removals + warnings
-    live-pg.ts              # PG reader: desired schema built in a rolled-back scratch schema, both sides compared via the catalog
-    live-sqlite.ts          # SQLite reader: same, with prefixed scratch tables
-    live-mysql.ts           # MySQL reader: prefixed TEMPORARY tables on one connection
-    live-mssql.ts           # SQL Server reader: prefixed scratch tables, rolled back
-    live-shared.ts          # shared helpers for the live readers
-  introspect/
-    types.ts                # IntrospectedSchema / Table / Column
-    pg.ts / mysql.ts        # per-dialect catalog queries
-    pg-objects.ts           # PG enums, views, functions, triggers, RLS and policies (extension-owned skipped)
-    sqlite.ts / mssql.ts
-    generate.ts             # generateSchemaCode — emits sumak TS from introspected schema
-    index.ts                # introspect(driver, dialect) dispatcher
-  normalize/
-    types.ts                # CNF type, NormalizeOptions
-    expression.ts           # NbE: normalizeExpression, toCNF, fromCNF
-    query.ts                # normalizeQuery — applies NbE to all query types
-    index.ts                # Re-exports
-  optimize/
-    types.ts                # RewriteRule interface, OptimizeOptions
-    rules.ts                # Built-in rules: predicate pushdown, subquery flattening
-    optimizer.ts            # optimize() — normalize + rewrite rules to fixpoint
-    index.ts                # Re-exports
+    pg.ts mysql.ts sqlite.ts mssql.ts   # dialect factories
+    features.ts             # FEATURES matrix, Supports<D, F>, supportsFeature, assertFeature, dialectsForFeature
+    types.ts                # Dialect<D>
+  schema/
+    define-schema.ts        # defineSchema() + chained .views/.functions/.triggers/.rls/.policies; Schema<T, V, F>
+    named-enum.ts           # namedEnum(name, values)
+    column.ts               # column factories; nullable unless .notNull() / .primaryKey(); serial() is not a primary key
+    table.ts typed-ddl.ts schema-types.ts type-utils.ts types.ts index.ts
+  ast/                      # AST nodes (frozen), DDL and TCL nodes, walker (internal)
+  builder/                  # DDL builders (builder/ddl/), compiled queries, runners, explain, graph table
+  printer/                  # BasePrinter + per-dialect printers, DDL printer, TCL printer
+  plugin/                   # Plugin factories (softDelete, audit, multiTenant, caslAuthz, ...), PluginManager, hooks, row-scope.ts, validate-targets.ts
+  casl/                     # ucast-to-ast, caslToSumakWhere
+  driver/                   # Driver interface, execute, transaction
+  drivers/                  # pg, mysql2, better-sqlite3, mssql adapters (sumak/drivers/*)
+  migrate/                  # diff, runner, schema-objects/routines/policies, live readers per dialect
+  introspect/               # catalog readers per dialect, generateSchemaCode
+  cli/                      # sumak migrate / generate / introspect; defineConfig (sumak/cli)
+  normalize/ optimize/      # NbE normalization and rewrite rules
+  ns/tx.ts                  # tx: TCL node factories (public)
   utils/
-    identifier.ts           # Identifier quoting per dialect
-    param.ts                # Parameter formatting per dialect
 test/
-  sumak.test.ts              # Integration: sumak() clean API, plugins, hooks
-  ast/                      # node, visitor, transformer, walker, typed-expression
-  builder/                  # select, insert, update, delete, merge, expression, compiled, json-optics + typed variants
-  driver/                   # execute, transaction (unit tests with mock driver)
-  migrate/                  # diff, runner
-  introspect/               # pg/mysql/sqlite/mssql catalog readers + generate
-  integration/              # pglite-driver + roundtrip tests (plugins, introspect, CTEs, window fns)
-                              #   - mysql.test.ts is env-gated; set MYSQL_URL to run it
-  normalize/                # expression, query
-  optimize/                 # rules, optimizer
-  printer/                  # base, pg, mysql, sqlite, mssql, formatter, document, new-nodes
-  dialect/                  # pg, mysql, sqlite, mssql, features
-  plugin/                   # plugin-manager, with-schema, soft-delete, camel-case, subject-type, hooks, …
-  schema/                   # column, table, type-utils
-  parity/                   # cross-dialect parity cases (assertParity helper)
-  fuzz/                     # fast-check AST fuzzer
-  security/                 # injection / escape-hatch audit
-  ddl/ graph/ ns/ helpers/  # additional coverage
-  audit{3..24}-regressions.test.ts  # post-release regression pins (to be folded into corpus; task #37)
+  helpers/nodes.ts          # hand-built select/insert/update/delete nodes for printer and plugin tests
+  docs/readme-exports.test.ts   # every README import and called name must be exported or declared
+  (mirrors src/: query, builder, printer, dialect, plugin, schema, migrate, introspect, cli, drivers, ...)
+  integration/              # PGlite round trips; mysql.test.ts is env-gated (MYSQL_URL)
+  parity/ fuzz/ security/   # cross-dialect cases, fast-check AST fuzzer, injection audit
+  audit{3..24}-regressions.test.ts   # post-release regression pins
 ```
 
-## Public API (v0.1)
+## Public API
 
-~88 named value exports / ~146 total named exports (down from ~208 / ~313 in v0.0.x). Internals (low-level AST factories, visitor, document algebra, printer classes, DDL builder classes, normalize/optimize rule internals, legacy plugin classes, deprecated Col methods) are no longer re-exported. v0.0.12 adds `Driver`, `diffSchemas`/`applyMigration`, `introspect`/`generateSchemaCode`, `subjectType` / `ResultContext`, and `FEATURES` / `assertFeature` to the public surface — strictly additive.
+The public API is the new core in `src/query`. Internals (AST factories, printer classes, DDL builder classes, normalize and optimize internals, plugin classes) are not exported. The breaking changes from 0.2.x are in [MIGRATION.md](./MIGRATION.md).
 
-**v0.0.13 additions:** `caslAuthz` plugin and `caslToSumakWhere` helper for CASL → AST WHERE injection. `subjectType` plugin became DB-generic.
+- `sumak({ dialect, schema, driver?, plugins?, hooks?, onQuery?, normalize?, optimizeQueries?, rules? })` returns `Sumak<S, D>`. `tables` is gone: the schema is `defineSchema({ tables, enums? })` with the chained `.views()`, `.functions()`, `.triggers()`, `.rls()` and `.policies()`.
+- The dialect is in the type. `Dialect<D>` and `Supports<D, F>` gate statements (RETURNING, ON CONFLICT, MERGE, UPDATE ... FROM, ...) at compile time; functions a database lacks are not exported from its entry. Anything else that is unsupported throws `UnsupportedDialectFeatureError` at compile.
+- Every callback gets the scope, a map of alias to row: `.where(({ users }) => users.id.eq(1))`. The null-extended side of an outer join is nullable; the output row holds only what was selected.
+- One `Expression<T>` class carries the operators as methods. `and`, `or`, `not`, `exists`, `notExists`, `scalar`, `val`, `column`, `expr`, `sql` and `placeholder` are exported from `sumak`.
+- Columns are nullable unless `.notNull()` or `.primaryKey()`. `serial()` is not a primary key. `.defaultTo` makes a column optional on insert; `generatedAlwaysAs` removes it from insert and update.
+- UPDATE and DELETE need `.where()` or `.allRows()`.
+- `.toSQL()` is the one way to SQL. `.many()`, `.one()`, `.first()`, `.exec()`, `.stream()` run it. `.toCompiled<P>()` and `db.prepared()` are the fast path.
+- Plugins are factory functions: `softDelete`, `audit`, `multiTenant`, `queryLimit`, `optimisticLock`, `dataMasking`, `subjectType`, `caslAuthz`, `withSchema`, `camelCase`, `defaults`, `validators`, `normalizeStrings`, `debugLogger`. A plugin option that names a table the schema does not have throws at `sumak()` and `db.use()` (`validate-targets.ts`).
+- Other exports: `tx` (TCL nodes), `createRule`, `caslToSumakWhere`, the error classes, `findRawNodes` / `hasRawNodes` / `setUnsafeWarnHandler`, the Driver types, `AbortError`, `withSignal`, `MissingDriverError`, `UnexpectedRowCountError`, `FEATURES` / `supportsFeature` / `assertFeature` / `dialectsForFeature`, and the `Infer*Model` types.
 
-**v0.0.15 additions:**
+### Sub-paths
 
-- **Runtime predicate guard** on `where` / `orWhere` / `having` — a kysely-style `.where("col", "=", val)` typo previously dropped the predicate silently (a row-scoped DELETE could become a table wipe). The guard turns that into a loud `TypeError`. See ADR 002.
-- **Three-arg `.where(col, op, val)` overload** on `TypedSelectBuilder.where / orWhere / having`, `TypedUpdateBuilder.where`, `TypedDeleteBuilder.where`. Per-operator RHS narrowing via `WhereValueForOp<Op, ColType>` — `like` only accepts a string, `is` only `null`, etc.
-- **`InferSelectModel` / `InferInsertModel` / `InferUpdateModel`** — drizzle-style row-type helpers that alias `Selectable<T>` / `Insertable<T>` / `Updateable<T>`.
-- **`caslAuthz` ability factory** — `caslAuthz({ ability: () => …, … })` for per-request authz (AsyncLocalStorage pattern). Static-instance form unchanged.
-- **Better callback-returns-undefined diagnostic** — names the missing-`return` footgun directly.
-- **Identity-preserving `recurse` in normalize** — `normalizeExpression(normalize(x))` is now strictly idempotent (the property fuzzer enforces it). See ADR 003.
-- **Vitest `maxWorkers: 4`** — fixes the PGlite parallel-flake in `bunx vitest run`.
+`sumak`, `sumak/pg`, `sumak/mysql`, `sumak/sqlite`, `sumak/mssql` (dialect and its functions), `sumak/schema`, `sumak/ddl`, `sumak/migrate`, `sumak/introspect`, `sumak/otel`, `sumak/cli`, `sumak/drivers/pg`, `sumak/drivers/mysql2`, `sumak/drivers/better-sqlite3`, `sumak/drivers/mssql`.
 
-**v0.1.x additions (schema as code, #91):**
+DDL is not on the `Sumak` class: `ddl(db)`, `generateDDL(db, options?)` and `compileDDL(db, node)` come from `sumak/ddl`, and `db.compile(node)` takes query and TCL nodes only.
 
-- **`defineSchema({ tables, enums?, views?, functions?, triggers?, rls?, policies? })`** returns a frozen `Schema`. `diffSchemas` / `planMigration` / `applyMigration` take a `Schema` or a plain tables record on either side.
-- **`sumak({ dialect, schema })`** is an alternative to `tables`, typed the same.
-- **`namedEnum(name, values)`** — `.column()` is typed as the union of the values; `defineSchema({ enums: [e] })` or the record form.
-- Removing a view, function, trigger, policy or RLS entry is not gated by `allowDestructive`; `DROP TABLE` / `DROP COLUMN` / `DROP TYPE` are. Enums, functions, triggers, RLS and policies are PG only.
-- **CLI** (`sumak migrate` / `generate`) reads the live database through `readLiveSchema()`, manages only the kinds `defineSchema` declares, and needs `--allow-destructive` to drop live objects the schema lacks. `sumak introspect` emits a `defineSchema` module on PG when enums, views, functions, triggers, RLS or policies exist; `CreateViewBuilder.asSql` and `createFunction(…).rawBody` carry the catalog text.
-- **Build** is tsdown (unbundled ESM + `.d.mts`).
-- Exports: `defineSchema`, `namedEnum`, types `Schema`, `NamedEnum`. See README "Schema as code".
-
-### Setup (single step)
+### Setup
 
 ```typescript
-import { sumak, pgDialect, serial, text, boolean } from "sumak"
+import { boolean, defineSchema, serial, sumak, text } from "sumak"
+import { pgDialect } from "sumak/pg"
 
-const db = sumak({
-  dialect: pgDialect(),
+const schema = defineSchema({
   tables: {
-    users: { id: serial(), name: text().notNull(), active: boolean().defaultTo(true) },
+    users: {
+      id: serial().primaryKey(),
+      name: text().notNull(),
+      active: boolean().notNull().defaultTo(true),
+    },
   },
 })
+
+const db = sumak({ dialect: pgDialect(), schema })
 ```
 
 ### Queries
 
 ```typescript
-db.selectFrom("users").select("id", "name").where(...).toSQL()
+db.selectFrom("users")
+  .select("id", "name")
+  .where(({ users }) => users.active.eq(true))
+  .toSQL()
 db.insertInto("users").values({ name: "Alice" }).returningAll().toSQL()
-db.update("users").set({ active: false }).where(...).toSQL()
-db.deleteFrom("users").where(...).toSQL()
+db.update("users")
+  .set({ active: false })
+  .where(({ users }) => users.id.eq(1))
+  .toSQL()
+db.deleteFrom("users")
+  .where(({ users }) => users.id.eq(1))
+  .toSQL()
 ```
 
 ### Transactions
@@ -222,24 +149,24 @@ import { tx } from "sumak"
 db.compile(tx.begin({ isolation: "SERIALIZABLE", readOnly: true }))
 db.compile(tx.commit())
 db.compile(tx.savepoint("sp1"))
+await db.transaction(async (trx) => {
+  /* trx is the same typed object on the connection */
+})
 ```
 
-### Namespaces
-
-`ast` (low-level AST factories + traversal), `win` (window fns), `str` (string fns), `num` (math fns), `arr` (PG array ops), `tx` (transactions).
-
-### Plugins (factory fns)
+### Plugins
 
 ```typescript
 import { softDelete, audit, multiTenant } from "sumak"
 
 sumak({
+  dialect: pgDialect(),
+  schema,
   plugins: [
     softDelete({ tables: ["users"] }),
     audit({ tables: ["users"] }),
     multiTenant({ tables: ["users"], tenantId: () => ctx.id }),
   ],
-  ...
 })
 ```
 
@@ -249,8 +176,7 @@ sumak({
 
 - `RowScopeError` (`plugin`, `table`, `reason`; extends `SecurityError`): another tenant's id written, `INSERT OR REPLACE`, `INSERT … SELECT *`, no column list, or a RIGHT/FULL join after a listed `UPDATE … FROM` / `DELETE … USING` table.
 - `multiTenant({ strict: true })` throws `CrossTenantJoinError` when a listed and an unlisted table meet in one SELECT, on either side; `.crossTenant({ reason })` opts out.
-- `db.printer()` runs the full pipeline when the instance has plugins or hooks, so `query.compile(db.printer())` is filtered like `query.toSQL()`.
-- Not covered: raw SQL, graph-table sources, `softDelete` on `UPDATE … FROM` (and on outer joins).
+- A `defineSchema` view whose query reads a scoped table throws `RowScopeError` when selected or joined, unless the view is listed in `tables` (it needs the tenant column) or named in the plugin option `unscopedViews`.- Not covered: raw SQL, graph-table sources, `softDelete` on `UPDATE … FROM` (and on outer joins).
 
 ### Hooks
 
@@ -266,9 +192,13 @@ db.hook("result:transform", (rows) => {
 })
 ```
 
-### Sub-paths
+### Schema as code (#91)
 
-`sumak`, `sumak/pg`, `sumak/mssql`, `sumak/mysql`, `sumak/sqlite`, `sumak/schema`
+`defineSchema(...).views().functions().triggers().rls().policies()` describe the database as typed code: a view's rows and a function's arguments are typed, a function is called as `db.fn.<key>(args)`. `diffSchemas` / `planMigration` / `applyMigration` take a `Schema` or a plain tables record. Removing a view, function, trigger, policy or RLS entry is not gated by `allowDestructive`; `DROP TABLE` / `DROP COLUMN` / `DROP TYPE` are. Enums, functions, triggers, RLS and policies are PostgreSQL only. The CLI (`sumak migrate` / `generate` / `introspect`) reads the live database through `readLiveSchema()`, manages only the kinds the schema declares, needs `--allow-destructive` to drop live objects the schema lacks, and takes a `defineSchema()` value or a `sumak()` instance as `schema()`.
+
+### DDL printing
+
+SQL Server names unique, check and foreign-key constraints `<table>_<column>_key`, `_check` and `_fkey`. MySQL prints `serial` as `int AUTO_INCREMENT` and `bigserial` as `bigint AUTO_INCREMENT`, and a column-level `.references()` creates a named foreign key. An auto-increment column that is not a key throws on SQLite and MySQL.
 
 ## Build & Scripts
 
@@ -318,4 +248,4 @@ bun run release        # test && build && bumpp (tag push triggers npm publish i
 - **No code without tests** — PR must include tests for all new/changed code
 - Run all: `bun run test`
 - Run single: `bunx vitest run test/<path>.test.ts`
-- **Current:** 290 test files (test count not re-measured; CI reports it)
+- **Current:** 329 test files (`find test -name "*.test.ts"`); test count not re-measured, CI reports it

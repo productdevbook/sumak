@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest"
 import { ForbiddenByCaslError } from "../../src/casl/where.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { caslAuthz } from "../../src/plugin/casl.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { integer, serial, text } from "../../src/schema/index.ts"
 import { sumak } from "../../src/sumak.ts"
 
@@ -38,7 +39,7 @@ describe("caslAuthz plugin — transparent WHERE injection", () => {
 
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [caslAuthz({ ability, subjects: { posts: "Post" } })],
     })
 
@@ -63,14 +64,14 @@ describe("caslAuthz plugin — transparent WHERE injection", () => {
 
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [caslAuthz({ ability, subjects: { posts: "Post" } })],
     })
 
     const compiled = db
       .selectFrom("posts")
       .select("id")
-      .where(({ published }) => published.eq("yes"))
+      .where(({ posts }) => posts.published.eq("yes"))
       .toSQL()
 
     // Both predicates present in params.
@@ -88,7 +89,7 @@ describe("caslAuthz plugin — transparent WHERE injection", () => {
 
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [caslAuthz({ ability, subjects: { posts: "Post" } })],
     })
 
@@ -106,7 +107,7 @@ describe("caslAuthz plugin — transparent WHERE injection", () => {
 
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [caslAuthz({ ability, subjects: { posts: "Post" } })],
     })
 
@@ -121,7 +122,7 @@ describe("caslAuthz plugin — transparent WHERE injection", () => {
 
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [
         caslAuthz({
           ability,
@@ -149,14 +150,14 @@ describe("caslAuthz plugin — transparent WHERE injection", () => {
 
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [caslAuthz({ ability, subjects: { posts: "Post" } })],
     })
 
     const compiled = db
       .update("posts")
       .set({ title: "hi" })
-      .where(({ id }) => id.eq(7))
+      .where(({ posts }) => posts.id.eq(7))
       .toSQL()
 
     // Update should carry the `update` rule's predicate (authorId=99),
@@ -174,13 +175,13 @@ describe("caslAuthz plugin — transparent WHERE injection", () => {
 
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [caslAuthz({ ability, subjects: { posts: "Post" } })],
     })
 
     const compiled = db
       .deleteFrom("posts")
-      .where(({ id }) => id.eq(1))
+      .where(({ posts }) => posts.id.eq(1))
       .toSQL()
 
     expect(compiled.params).toContain(7)
@@ -194,7 +195,7 @@ describe("caslAuthz plugin — transparent WHERE injection", () => {
 
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [
         caslAuthz({
           ability,
@@ -216,7 +217,7 @@ describe("caslAuthz plugin — transparent WHERE injection", () => {
 
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [caslAuthz({ ability, subjects: { posts: "Post" } })],
     })
 
@@ -235,7 +236,7 @@ describe("caslAuthz plugin — transparent WHERE injection", () => {
 
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [caslAuthz({ ability, subjects: { posts: "Post" } })],
     })
 
@@ -255,7 +256,7 @@ describe("caslAuthz plugin — transparent WHERE injection", () => {
 
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [caslAuthz({ ability, subjects: { posts: "Post" } })],
     })
 
@@ -276,7 +277,7 @@ describe("caslAuthz plugin — transparent WHERE injection", () => {
 
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [caslAuthz({ ability, subjects: { posts: "Post" } })],
     })
 
@@ -309,7 +310,7 @@ describe("caslAuthz plugin — ability factory (per-request)", () => {
 
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [
         caslAuthz({
           ability: () => buildAbility(currentUser),
@@ -339,7 +340,7 @@ describe("caslAuthz plugin — ability factory (per-request)", () => {
     // out of compile().
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [
         caslAuthz({
           ability: () => {
@@ -362,7 +363,7 @@ describe("caslAuthz plugin — ability factory (per-request)", () => {
 
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [caslAuthz({ ability, subjects: { posts: "Post" } })],
     })
 

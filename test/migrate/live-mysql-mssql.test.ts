@@ -5,6 +5,7 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import type { Driver, Row } from "../../src/driver/types.ts"
 import { readLiveSchema } from "../../src/migrate/live.ts"
 import { ColumnBuilder } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
 const tables = { t: { id: new ColumnBuilder("int", { isPrimaryKey: true, isNotNull: true }) } }
@@ -107,7 +108,7 @@ function mssqlMock(opts: Options) {
 describe("readLiveSchema on MySQL", () => {
   const read = (opts: Options) => {
     const { driver, log } = mysqlMock(opts)
-    const db = sumak({ dialect: mysqlDialect(), driver, tables })
+    const db = sumak({ dialect: mysqlDialect(), driver, schema: defineSchema({ tables }) })
     return { log, run: () => readLiveSchema(db, tables) }
   }
 
@@ -156,7 +157,7 @@ describe("readLiveSchema on MySQL", () => {
 describe("readLiveSchema on SQL Server", () => {
   const read = (opts: Options) => {
     const { driver, log } = mssqlMock(opts)
-    const db = sumak({ dialect: mssqlDialect(), driver, tables })
+    const db = sumak({ dialect: mssqlDialect(), driver, schema: defineSchema({ tables }) })
     return { log, run: () => readLiveSchema(db, tables) }
   }
 

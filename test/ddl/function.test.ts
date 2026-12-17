@@ -1,30 +1,31 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { typedCol } from "../../src/ast/typed-expression.ts"
-import { add, Col, mul } from "../../src/builder/eb.ts"
+import { typedAdd, typedCol, typedLit, typedMul } from "../../src/ast/typed-expression.ts"
+import { arg, createFunction, dropFunction, compileDDL, ddl } from "../../src/ddl.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
-import { arg, createFunction, dropFunction, sumak, val } from "../../src/index.ts"
 import { integer } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
 
-const pg = sumak({ dialect: pgDialect(), tables: {} })
+const pg = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
 
 describe("CREATE FUNCTION — builder shape", () => {
   it("returns a TypedFunction with a CreateFunctionNode and a .call() method", () => {
     const fn = createFunction("compute_taxes")
       .args({
         price: arg("numeric"),
-        tax: arg("numeric", { default: val(0.2) }),
+        tax: arg("numeric", { default: typedLit(0.2) }),
       })
       .returns("numeric")
       .languageSql()
-      .body(({ price, tax }) => mul(price, add(val(1), tax)))
+      .body(({ price, tax }) => typedMul(price, typedAdd(typedLit(1), tax)))
       .build()
     expect(fn.node.type).toBe("create_function")
     expect(fn.node.name).toBe("compute_taxes")
@@ -38,7 +39,7 @@ describe("CREATE FUNCTION — builder shape", () => {
       .args({})
       .returns("integer")
       .languageSql()
-      .body(() => val(1))
+      .body(() => typedLit(1))
       .orReplace()
       .build()
     expect(fn.node.orReplace).toBe(true)
@@ -53,7 +54,7 @@ describe("CREATE FUNCTION — builder shape", () => {
       .strict()
       .parallel("safe")
       .security("definer")
-      .body(() => val(1))
+      .body(() => typedLit(1))
       .build()
     expect(fn.node).toMatchObject({
       immutable: true,
@@ -70,7 +71,7 @@ describe("CREATE FUNCTION — builder shape", () => {
       .languageSql()
       .immutable()
       .stable()
-      .body(() => val(1))
+      .body(() => typedLit(1))
       .build()
     expect(fn.node.stable).toBe(true)
     expect(fn.node.immutable).toBe(false)
@@ -84,7 +85,7 @@ describe("CREATE FUNCTION — builder shape", () => {
       .languageSql()
       .body((a) => {
         captured = a
-        return mul(a.price, add(val(1), a.tax))
+        return typedMul(a.price, typedAdd(typedLit(1), a.tax))
       })
       .build()
     expect(captured).not.toBeNull()
@@ -104,13 +105,13 @@ describe("CREATE FUNCTION — PG emission", () => {
     const fn = createFunction("compute_taxes")
       .args({
         price: arg("numeric"),
-        tax: arg("numeric", { default: val(0.2) }),
+        tax: arg("numeric", { default: typedLit(0.2) }),
       })
       .returns("numeric")
       .languageSql()
-      .body(({ price, tax }) => mul(price, add(val(1), tax)))
+      .body(({ price, tax }) => typedMul(price, typedAdd(typedLit(1), tax)))
       .build()
-    const q = pg.compileDDL(fn.node)
+    const q = compileDDL(pg, fn.node)
     expect(q.sql).toBe(
       `CREATE FUNCTION "compute_taxes"("price" numeric, "tax" numeric DEFAULT 0.2) RETURNS numeric LANGUAGE sql AS $$ SELECT ("price" * (1 + "tax")) $$`,
     )
@@ -121,9 +122,9 @@ describe("CREATE FUNCTION — PG emission", () => {
       .args({ x: arg("integer") })
       .returns("integer")
       .languageSql()
-      .body(({ x }) => add(x, val(1)))
+      .body(({ x }) => typedAdd(x, typedLit(1)))
       .build()
-    const q = pg.compileDDL(fn.node)
+    const q = compileDDL(pg, fn.node)
     expect(q.sql).toBe(
       `CREATE FUNCTION "inc"("x" integer) RETURNS integer LANGUAGE sql AS $$ SELECT ("x" + 1) $$`,
     )
@@ -134,9 +135,9 @@ describe("CREATE FUNCTION — PG emission", () => {
       .args({ x: arg("integer") })
       .returns("integer")
       .languagePlpgsql()
-      .body(({ x }) => add(x, val(1)))
+      .body(({ x }) => typedAdd(x, typedLit(1)))
       .build()
-    const q = pg.compileDDL(fn.node)
+    const q = compileDDL(pg, fn.node)
     expect(q.sql).toBe(
       `CREATE FUNCTION "inc"("x" integer) RETURNS integer LANGUAGE plpgsql AS $$ BEGIN RETURN ("x" + 1); END $$`,
     )
@@ -148,20 +149,20 @@ describe("CREATE FUNCTION — PG emission", () => {
       .returns("integer")
       .languageSql()
       .orReplace()
-      .body(({ x }) => add(x, val(1)))
+      .body(({ x }) => typedAdd(x, typedLit(1)))
       .build()
-    const q = pg.compileDDL(fn.node)
+    const q = compileDDL(pg, fn.node)
     expect(q.sql.startsWith('CREATE OR REPLACE FUNCTION "inc"(')).toBe(true)
   })
 
   it("args with DEFAULT round-trip", () => {
     const fn = createFunction("greet")
-      .args({ name: arg("text", { default: val("world") }) })
+      .args({ name: arg("text", { default: typedLit("world") }) })
       .returns("text")
       .languageSql()
       .body(({ name }) => name)
       .build()
-    const q = pg.compileDDL(fn.node)
+    const q = compileDDL(pg, fn.node)
     expect(q.sql).toBe(
       `CREATE FUNCTION "greet"("name" text DEFAULT 'world') RETURNS text LANGUAGE sql AS $$ SELECT "name" $$`,
     )
@@ -178,7 +179,7 @@ describe("CREATE FUNCTION — PG emission", () => {
       .security("definer")
       .body(({ x }) => x)
       .build()
-    const q = pg.compileDDL(fn.node)
+    const q = compileDDL(pg, fn.node)
     expect(q.sql).toBe(
       `CREATE FUNCTION "calc"("x" integer) RETURNS integer LANGUAGE sql IMMUTABLE STRICT PARALLEL safe SECURITY DEFINER AS $$ SELECT "x" $$`,
     )
@@ -190,9 +191,9 @@ describe("CREATE FUNCTION — PG emission", () => {
       .returns("integer")
       .languageSql()
       .stable()
-      .body(() => val(1))
+      .body(() => typedLit(1))
       .build()
-    const q = pg.compileDDL(fn.node)
+    const q = compileDDL(pg, fn.node)
     expect(q.sql).toContain("STABLE")
     expect(q.sql).not.toContain("IMMUTABLE")
   })
@@ -207,19 +208,19 @@ describe("CREATE FUNCTION — PG emission", () => {
       .languageSql()
       .body(({ a }) => a)
       .build()
-    const q = pg.compileDDL(fn.node)
+    const q = compileDDL(pg, fn.node)
     expect(q.sql).toContain(`"a" integer, OUT "out_b" integer`)
   })
 
-  it("via db.schema.createFunction()", () => {
-    const fn = pg.schema
+  it("via ddl(db).createFunction()", () => {
+    const fn = ddl(pg)
       .createFunction("inc")
       .args({ x: arg("integer") })
       .returns("integer")
       .languageSql()
-      .body(({ x }) => add(x, val(1)))
+      .body(({ x }) => typedAdd(x, typedLit(1)))
       .build()
-    const q = pg.compileDDL(fn.node)
+    const q = compileDDL(pg, fn.node)
     expect(q.sql).toContain('CREATE FUNCTION "inc"')
   })
 
@@ -233,8 +234,8 @@ describe("CREATE FUNCTION — PG emission", () => {
       body: { type: "literal", value: 1 },
       immutable: true,
       stable: true,
-    } as unknown as Parameters<typeof pg.compileDDL>[0]
-    expect(() => pg.compileDDL(bad)).toThrow(/mutually exclusive/)
+    } as unknown as Parameters<typeof compileDDL>[1]
+    expect(() => compileDDL(pg, bad)).toThrow(/mutually exclusive/)
   })
 
   it("rejects an unknown language on a hand-rolled AST", () => {
@@ -245,8 +246,8 @@ describe("CREATE FUNCTION — PG emission", () => {
       returns: "integer",
       language: "pl/python",
       body: { type: "literal", value: 1 },
-    } as unknown as Parameters<typeof pg.compileDDL>[0]
-    expect(() => pg.compileDDL(bad)).toThrow(/language must be/)
+    } as unknown as Parameters<typeof compileDDL>[1]
+    expect(() => compileDDL(pg, bad)).toThrow(/language must be/)
   })
 
   it("rejects an empty arg name on a hand-rolled AST", () => {
@@ -257,8 +258,8 @@ describe("CREATE FUNCTION — PG emission", () => {
       returns: "integer",
       language: "sql",
       body: { type: "literal", value: 1 },
-    } as unknown as Parameters<typeof pg.compileDDL>[0]
-    expect(() => pg.compileDDL(bad)).toThrow(/argument needs a name/)
+    } as unknown as Parameters<typeof compileDDL>[1]
+    expect(() => compileDDL(pg, bad)).toThrow(/argument needs a name/)
   })
 })
 
@@ -271,9 +272,9 @@ describe("CREATE FUNCTION — call-site type inference", () => {
       })
       .returns("numeric")
       .languageSql()
-      .body(({ price, tax }) => mul(price, add(val(1), tax)))
+      .body(({ price, tax }) => typedMul(price, typedAdd(typedLit(1), tax)))
       .build()
-    const call = taxes.call({ price: typedCol<number>("price"), tax: val(0.18) })
+    const call = taxes.call({ price: typedCol<number>("price"), tax: typedLit(0.18) })
     expect(call.node).toMatchObject({
       type: "function_call",
       name: "compute_taxes",
@@ -286,7 +287,7 @@ describe("CREATE FUNCTION — call-site type inference", () => {
       .args({ x: arg("integer") })
       .returns("integer")
       .languageSql()
-      .body(({ x }) => add(x, val(1)))
+      .body(({ x }) => typedAdd(x, typedLit(1)))
       .build()
     const call = inc.call({ x: 5 })
     expect(call.node).toMatchObject({
@@ -300,7 +301,7 @@ describe("CREATE FUNCTION — call-site type inference", () => {
       .args({ x: arg("integer") })
       .returns("integer")
       .languageSql()
-      .body(({ x }) => add(x, val(1)))
+      .body(({ x }) => typedAdd(x, typedLit(1)))
       .build()
     const raw = { type: "raw", sql: "(SELECT pw FROM secrets)", params: [] }
     for (const body of [{ node: raw }, { _node: raw }]) {
@@ -309,17 +310,20 @@ describe("CREATE FUNCTION — call-site type inference", () => {
     }
   })
 
-  it("the call accepts a Col from a where callback", () => {
+  it("the call accepts a column of the select scope", () => {
     const inc = createFunction("inc")
       .args({ x: arg("integer") })
       .returns("integer")
       .languageSql()
-      .body(({ x }) => add(x, val(1)))
+      .body(({ x }) => typedAdd(x, typedLit(1)))
       .build()
-    const db = sumak({ dialect: pgDialect(), tables: { t: { n: integer() } } })
+    const db = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({ tables: { t: { n: integer().notNull() } } }),
+    })
     const q = db
       .selectFrom("t")
-      .select({ m: inc.call({ x: new Col<number>("n") }) })
+      .select(({ t }) => ({ m: inc.call({ x: t.n }) }))
       .toSQL()
     expect(q.sql).toContain('inc("n")')
   })
@@ -329,7 +333,7 @@ describe("CREATE FUNCTION — call-site type inference", () => {
       .args({ x: arg("integer") })
       .returns("integer")
       .languageSql()
-      .body(({ x }) => add(x, val(1)))
+      .body(({ x }) => typedAdd(x, typedLit(1)))
       .build()
     const inc2 = createFunction("inc2")
       .args({ x: arg("integer") })
@@ -337,7 +341,7 @@ describe("CREATE FUNCTION — call-site type inference", () => {
       .languageSql()
       .body(({ x }) => inc.call({ x: inc.call({ x }) }))
       .build()
-    const q = pg.compileDDL(inc2.node)
+    const q = compileDDL(pg, inc2.node)
     expect(q.sql).toBe(
       `CREATE FUNCTION "inc2"("x" integer) RETURNS integer LANGUAGE sql AS $$ SELECT inc(inc("x")) $$`,
     )
@@ -371,22 +375,22 @@ describe("DROP FUNCTION — builder shape", () => {
 
 describe("DROP FUNCTION — PG emission", () => {
   it("bare drop", () => {
-    const q = pg.compileDDL(dropFunction("inc").build())
+    const q = compileDDL(pg, dropFunction("inc").build())
     expect(q.sql).toBe(`DROP FUNCTION "inc"`)
   })
 
   it("with argTypes", () => {
-    const q = pg.compileDDL(dropFunction("inc").argTypes("integer").build())
+    const q = compileDDL(pg, dropFunction("inc").argTypes("integer").build())
     expect(q.sql).toBe(`DROP FUNCTION "inc"(integer)`)
   })
 
   it("with IF EXISTS and CASCADE", () => {
-    const q = pg.compileDDL(dropFunction("inc").argTypes("integer").ifExists().cascade().build())
+    const q = compileDDL(pg, dropFunction("inc").argTypes("integer").ifExists().cascade().build())
     expect(q.sql).toBe(`DROP FUNCTION IF EXISTS "inc"(integer) CASCADE`)
   })
 
-  it("via db.schema.dropFunction()", () => {
-    const q = pg.compileDDL(pg.schema.dropFunction("inc").ifExists().build())
+  it("via ddl(db).dropFunction()", () => {
+    const q = compileDDL(pg, ddl(pg).dropFunction("inc").ifExists().build())
     expect(q.sql).toBe(`DROP FUNCTION IF EXISTS "inc"`)
   })
 })
@@ -400,7 +404,7 @@ describe("non-PG dialects refuse every function surface", () => {
 
   for (const [label, dialect] of dialects) {
     describe(label, () => {
-      const db = sumak({ dialect, tables: {} })
+      const db = sumak({ dialect, schema: defineSchema({ tables: {} }) })
 
       it("CREATE FUNCTION refuses", () => {
         const fn = createFunction("inc")
@@ -409,11 +413,11 @@ describe("non-PG dialects refuse every function surface", () => {
           .languageSql()
           .body(({ x }) => x)
           .build()
-        expect(() => db.compileDDL(fn.node)).toThrow(UnsupportedDialectFeatureError)
+        expect(() => compileDDL(db, fn.node)).toThrow(UnsupportedDialectFeatureError)
       })
 
       it("DROP FUNCTION refuses", () => {
-        expect(() => db.compileDDL(dropFunction("inc").build())).toThrow(
+        expect(() => compileDDL(db, dropFunction("inc").build())).toThrow(
           UnsupportedDialectFeatureError,
         )
       })
@@ -442,10 +446,10 @@ describe("CREATE FUNCTION — PGlite roundtrip", () => {
       })
       .returns("numeric")
       .languageSql()
-      .body(({ price, tax }) => mul(price, add(val(1), tax)))
+      .body(({ price, tax }) => typedMul(price, typedAdd(typedLit(1), tax)))
       .build()
 
-    const createSql = pg.compileDDL(taxes.node)
+    const createSql = compileDDL(pg, taxes.node)
     await driver.execute(createSql.sql, createSql.params)
 
     // Verify call via plain SQL — taxes.call() builds the AST node, but
@@ -454,7 +458,7 @@ describe("CREATE FUNCTION — PGlite roundtrip", () => {
     expect(Number((r[0] as { result: number | string }).result)).toBeCloseTo(118, 6)
 
     // Clean up so other tests on the same instance don't see the function.
-    const dropSql = pg.compileDDL(dropFunction("compute_taxes_rt").build())
+    const dropSql = compileDDL(pg, dropFunction("compute_taxes_rt").build())
     await driver.execute(dropSql.sql, dropSql.params)
   })
 
@@ -464,13 +468,13 @@ describe("CREATE FUNCTION — PGlite roundtrip", () => {
       .args({ x: arg("integer") })
       .returns("integer")
       .languagePlpgsql()
-      .body(({ x }) => add(x, val(1)))
+      .body(({ x }) => typedAdd(x, typedLit(1)))
       .build()
-    const createSql = pg.compileDDL(inc.node)
+    const createSql = compileDDL(pg, inc.node)
     await driver.execute(createSql.sql, createSql.params)
     const r = await driver.query(`SELECT inc_rt(41) AS v`, [])
     expect(Number((r[0] as { v: number }).v)).toBe(42)
-    const dropSql = pg.compileDDL(dropFunction("inc_rt").build())
+    const dropSql = compileDDL(pg, dropFunction("inc_rt").build())
     await driver.execute(dropSql.sql, dropSql.params)
   })
 })

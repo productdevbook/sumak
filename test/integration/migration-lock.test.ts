@@ -5,6 +5,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import type { QueryEvent } from "../../src/driver/types.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
 import { serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
@@ -26,9 +27,11 @@ describe("applyMigration — advisory lock", () => {
     const db = sumak({
       dialect: pgDialect(),
       driver,
-      tables: {
-        ml_t: { id: serial().primaryKey(), name: text().notNull() },
-      },
+      schema: defineSchema({
+        tables: {
+          ml_t: { id: serial().primaryKey(), name: text().notNull() },
+        },
+      }),
       onQuery: (e) => events.push(e),
     })
 
@@ -48,9 +51,11 @@ describe("applyMigration — advisory lock", () => {
     const db = sumak({
       dialect: pgDialect(),
       driver,
-      tables: {
-        ml_nolock: { id: serial().primaryKey() },
-      },
+      schema: defineSchema({
+        tables: {
+          ml_nolock: { id: serial().primaryKey() },
+        },
+      }),
       onQuery: (e) => events.push(e),
     })
 
@@ -70,9 +75,11 @@ describe("applyMigration — advisory lock", () => {
     const db = sumak({
       dialect: sqliteDialect(),
       driver,
-      tables: {
-        ml_sqlite: { id: serial().primaryKey() },
-      },
+      schema: defineSchema({
+        tables: {
+          ml_sqlite: { id: serial().primaryKey() },
+        },
+      }),
       onQuery: (e) => events.push(e),
     })
     // Expect the CREATE TABLE to fire but no lock SQL.

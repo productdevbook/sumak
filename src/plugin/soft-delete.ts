@@ -8,7 +8,7 @@ import type {
   UpdateNode,
 } from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
-import type { SumakPlugin } from "./types.ts"
+import type { PluginTargets, SumakPlugin } from "./types.ts"
 
 /**
  * How the soft-delete column records its state.
@@ -75,8 +75,16 @@ export class SoftDeletePlugin implements SumakPlugin {
   readonly #tables: ReadonlySet<string>
   readonly #column: string
   readonly #flag: SoftDeleteFlag
+  readonly targets: PluginTargets
 
   constructor(config: SoftDeletePluginConfig) {
+    this.targets = {
+      tables: [...config.tables],
+      columns:
+        config.column === undefined
+          ? []
+          : config.tables.map((table) => ({ table, column: config.column! })),
+    }
     this.#flag = config.flag ?? "timestamp"
     this.#column = config.column ?? (this.#flag === "timestamp" ? "deleted_at" : "deleted")
     this.#tables = new Set(config.tables)

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { generateSchemaCode, introspectPg } from "../../src/introspect/index.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { integer, serial, text } from "../../src/schema/index.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
@@ -31,7 +32,7 @@ const SCHEMA = {
     id: serial().primaryKey(),
     name: text().notNull(),
     email: text().unique().notNull(),
-    age: integer().nullable(),
+    age: integer(),
   },
   posts: {
     id: serial().primaryKey(),
@@ -43,7 +44,7 @@ const SCHEMA = {
 describe("introspect roundtrip (pglite)", () => {
   it("empty → SCHEMA via applyMigration puts the right tables in the DB", async () => {
     const driver = pgliteDriver(pg)
-    const db = sumak({ dialect: pgDialect(), driver, tables: {} })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: {} }) })
 
     const result = await applyMigration(db, {}, SCHEMA)
     expect(result.applied).toBe(2)

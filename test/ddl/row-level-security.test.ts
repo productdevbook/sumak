@@ -2,18 +2,19 @@ import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { alterTable } from "../../src/builder/ddl/alter-table.ts"
+import { alterPolicy, createPolicy, dropPolicy, compileDDL, ddl } from "../../src/ddl.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
-import { alterPolicy, createPolicy, dropPolicy } from "../../src/index.ts"
-import { sql } from "../../src/index.ts"
+import { sql } from "../../src/query/sql.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
 
-const pg = sumak({ dialect: pgDialect(), tables: {} })
+const pg = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
 
 describe("CREATE POLICY — builder shape", () => {
   it(".permissive() and .restrictive() are mutually-exclusive flips", () => {
@@ -39,84 +40,85 @@ describe("CREATE POLICY — builder shape", () => {
 
 describe("CREATE POLICY — PG emission", () => {
   it("bare form — name + on(table)", () => {
-    const q = pg.compileDDL(createPolicy("p1").on("orders").build())
+    const q = compileDDL(pg, createPolicy("p1").on("orders").build())
     expect(q.sql).toBe('CREATE POLICY "p1" ON "orders"')
   })
 
   it("schema-qualified table", () => {
-    const q = pg.compileDDL(createPolicy("p1").on("orders", "shop").build())
+    const q = compileDDL(pg, createPolicy("p1").on("orders", "shop").build())
     expect(q.sql).toBe('CREATE POLICY "p1" ON "shop"."orders"')
   })
 
   it("AS PERMISSIVE explicit", () => {
-    const q = pg.compileDDL(createPolicy("p1").on("orders").permissive().build())
+    const q = compileDDL(pg, createPolicy("p1").on("orders").permissive().build())
     expect(q.sql).toBe('CREATE POLICY "p1" ON "orders" AS PERMISSIVE')
   })
 
   it("AS RESTRICTIVE", () => {
-    const q = pg.compileDDL(createPolicy("p1").on("orders").restrictive().build())
+    const q = compileDDL(pg, createPolicy("p1").on("orders").restrictive().build())
     expect(q.sql).toBe('CREATE POLICY "p1" ON "orders" AS RESTRICTIVE')
   })
 
   it("FOR SELECT", () => {
-    const q = pg.compileDDL(createPolicy("p1").on("orders").for("SELECT").build())
+    const q = compileDDL(pg, createPolicy("p1").on("orders").for("SELECT").build())
     expect(q.sql).toBe('CREATE POLICY "p1" ON "orders" FOR SELECT')
   })
 
   it("FOR ALL", () => {
-    const q = pg.compileDDL(createPolicy("p1").on("orders").for("ALL").build())
+    const q = compileDDL(pg, createPolicy("p1").on("orders").for("ALL").build())
     expect(q.sql).toBe('CREATE POLICY "p1" ON "orders" FOR ALL')
   })
 
   it("FOR INSERT", () => {
-    const q = pg.compileDDL(createPolicy("p1").on("orders").for("INSERT").build())
+    const q = compileDDL(pg, createPolicy("p1").on("orders").for("INSERT").build())
     expect(q.sql).toBe('CREATE POLICY "p1" ON "orders" FOR INSERT')
   })
 
   it("FOR UPDATE", () => {
-    const q = pg.compileDDL(createPolicy("p1").on("orders").for("UPDATE").build())
+    const q = compileDDL(pg, createPolicy("p1").on("orders").for("UPDATE").build())
     expect(q.sql).toBe('CREATE POLICY "p1" ON "orders" FOR UPDATE')
   })
 
   it("FOR DELETE", () => {
-    const q = pg.compileDDL(createPolicy("p1").on("orders").for("DELETE").build())
+    const q = compileDDL(pg, createPolicy("p1").on("orders").for("DELETE").build())
     expect(q.sql).toBe('CREATE POLICY "p1" ON "orders" FOR DELETE')
   })
 
   it("TO single role — quoted as identifier", () => {
-    const q = pg.compileDDL(createPolicy("p1").on("orders").to("alice").build())
+    const q = compileDDL(pg, createPolicy("p1").on("orders").to("alice").build())
     expect(q.sql).toBe('CREATE POLICY "p1" ON "orders" TO "alice"')
   })
 
   it("TO multiple roles", () => {
-    const q = pg.compileDDL(createPolicy("p1").on("orders").to("alice", "bob").build())
+    const q = compileDDL(pg, createPolicy("p1").on("orders").to("alice", "bob").build())
     expect(q.sql).toBe('CREATE POLICY "p1" ON "orders" TO "alice", "bob"')
   })
 
   it("TO PUBLIC — reserved keyword, no quoting", () => {
-    const q = pg.compileDDL(createPolicy("p1").on("orders").to("PUBLIC").build())
+    const q = compileDDL(pg, createPolicy("p1").on("orders").to("PUBLIC").build())
     expect(q.sql).toBe('CREATE POLICY "p1" ON "orders" TO PUBLIC')
   })
 
   it("TO public (lowercase) — recognised as the reserved keyword", () => {
-    const q = pg.compileDDL(createPolicy("p1").on("orders").to("public").build())
+    const q = compileDDL(pg, createPolicy("p1").on("orders").to("public").build())
     expect(q.sql).toBe('CREATE POLICY "p1" ON "orders" TO PUBLIC')
   })
 
   it("TO CURRENT_USER / SESSION_USER — reserved keywords pass through", () => {
-    const a = pg.compileDDL(createPolicy("p1").on("orders").to("CURRENT_USER").build())
+    const a = compileDDL(pg, createPolicy("p1").on("orders").to("CURRENT_USER").build())
     expect(a.sql).toBe('CREATE POLICY "p1" ON "orders" TO CURRENT_USER')
-    const b = pg.compileDDL(createPolicy("p1").on("orders").to("SESSION_USER").build())
+    const b = compileDDL(pg, createPolicy("p1").on("orders").to("SESSION_USER").build())
     expect(b.sql).toBe('CREATE POLICY "p1" ON "orders" TO SESSION_USER')
   })
 
   it("TO mixed reserved + role names", () => {
-    const q = pg.compileDDL(createPolicy("p1").on("orders").to("alice", "PUBLIC").build())
+    const q = compileDDL(pg, createPolicy("p1").on("orders").to("alice", "PUBLIC").build())
     expect(q.sql).toBe('CREATE POLICY "p1" ON "orders" TO "alice", PUBLIC')
   })
 
   it("USING predicate (sql template)", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       createPolicy("p1")
         .on("orders")
         .using(sql<boolean>`tenant_id = current_setting('app.tenant_id')::int`)
@@ -128,7 +130,8 @@ describe("CREATE POLICY — PG emission", () => {
   })
 
   it("WITH CHECK predicate (sql template)", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       createPolicy("p1")
         .on("orders")
         .withCheck(sql<boolean>`tenant_id = current_setting('app.tenant_id')::int`)
@@ -140,7 +143,8 @@ describe("CREATE POLICY — PG emission", () => {
   })
 
   it("full surface — AS RESTRICTIVE FOR ALL TO role USING WITH CHECK", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       createPolicy("tenant_isolation")
         .on("orders")
         .restrictive()
@@ -157,9 +161,10 @@ describe("CREATE POLICY — PG emission", () => {
     )
   })
 
-  it("via db.schema.createPolicy()", () => {
-    const q = pg.compileDDL(
-      pg.schema
+  it("via ddl(db).createPolicy()", () => {
+    const q = compileDDL(
+      pg,
+      ddl(pg)
         .createPolicy("p1")
         .on("orders")
         .for("SELECT")
@@ -172,11 +177,11 @@ describe("CREATE POLICY — PG emission", () => {
   it("rejects permissive + restrictive both set", () => {
     const bad = createPolicy("p1").on("orders").permissive().build()
     bad.restrictive = true
-    expect(() => pg.compileDDL(bad)).toThrow(/mutually exclusive/)
+    expect(() => compileDDL(pg, bad)).toThrow(/mutually exclusive/)
   })
 
   it("rejects an empty table (forgot .on)", () => {
-    expect(() => pg.compileDDL(createPolicy("p1").build())).toThrow(/requires a target table/)
+    expect(() => compileDDL(pg, createPolicy("p1").build())).toThrow(/requires a target table/)
   })
 
   it("rejects an unknown forCommand on hand-built AST", () => {
@@ -185,8 +190,8 @@ describe("CREATE POLICY — PG emission", () => {
       name: "p1",
       table: "orders",
       forCommand: "TRUNCATE",
-    } as unknown as Parameters<typeof pg.compileDDL>[0]
-    expect(() => pg.compileDDL(bad)).toThrow(/ALL \/ SELECT \/ INSERT \/ UPDATE \/ DELETE/)
+    } as unknown as Parameters<typeof compileDDL>[1]
+    expect(() => compileDDL(pg, bad)).toThrow(/ALL \/ SELECT \/ INSERT \/ UPDATE \/ DELETE/)
   })
 })
 
@@ -209,58 +214,58 @@ describe("DROP POLICY — builder shape", () => {
 
 describe("DROP POLICY — PG emission", () => {
   it("bare drop", () => {
-    const q = pg.compileDDL(dropPolicy("p1").on("orders").build())
+    const q = compileDDL(pg, dropPolicy("p1").on("orders").build())
     expect(q.sql).toBe('DROP POLICY "p1" ON "orders"')
   })
 
   it("IF EXISTS", () => {
-    const q = pg.compileDDL(dropPolicy("p1").on("orders").ifExists().build())
+    const q = compileDDL(pg, dropPolicy("p1").on("orders").ifExists().build())
     expect(q.sql).toBe('DROP POLICY IF EXISTS "p1" ON "orders"')
   })
 
   it("CASCADE", () => {
-    const q = pg.compileDDL(dropPolicy("p1").on("orders").cascade().build())
+    const q = compileDDL(pg, dropPolicy("p1").on("orders").cascade().build())
     expect(q.sql).toBe('DROP POLICY "p1" ON "orders" CASCADE')
   })
 
   it("schema-qualified", () => {
-    const q = pg.compileDDL(dropPolicy("p1").on("orders", "shop").build())
+    const q = compileDDL(pg, dropPolicy("p1").on("orders", "shop").build())
     expect(q.sql).toBe('DROP POLICY "p1" ON "shop"."orders"')
   })
 
-  it("via db.schema.dropPolicy()", () => {
-    const q = pg.compileDDL(pg.schema.dropPolicy("p1").on("orders").ifExists().build())
+  it("via ddl(db).dropPolicy()", () => {
+    const q = compileDDL(pg, ddl(pg).dropPolicy("p1").on("orders").ifExists().build())
     expect(q.sql).toBe('DROP POLICY IF EXISTS "p1" ON "orders"')
   })
 
   it("rejects an empty table (forgot .on)", () => {
-    expect(() => pg.compileDDL(dropPolicy("p1").build())).toThrow(/requires a target table/)
+    expect(() => compileDDL(pg, dropPolicy("p1").build())).toThrow(/requires a target table/)
   })
 })
 
 describe("ALTER TABLE … {ENABLE,DISABLE,FORCE,NO FORCE} ROW LEVEL SECURITY — PG emission", () => {
   it("ENABLE", () => {
-    const q = pg.compileDDL(alterTable("orders").enableRowLevelSecurity().build())
+    const q = compileDDL(pg, alterTable("orders").enableRowLevelSecurity().build())
     expect(q.sql).toBe('ALTER TABLE "orders" ENABLE ROW LEVEL SECURITY')
   })
 
   it("DISABLE", () => {
-    const q = pg.compileDDL(alterTable("orders").disableRowLevelSecurity().build())
+    const q = compileDDL(pg, alterTable("orders").disableRowLevelSecurity().build())
     expect(q.sql).toBe('ALTER TABLE "orders" DISABLE ROW LEVEL SECURITY')
   })
 
   it("FORCE", () => {
-    const q = pg.compileDDL(alterTable("orders").forceRowLevelSecurity().build())
+    const q = compileDDL(pg, alterTable("orders").forceRowLevelSecurity().build())
     expect(q.sql).toBe('ALTER TABLE "orders" FORCE ROW LEVEL SECURITY')
   })
 
   it("NO FORCE", () => {
-    const q = pg.compileDDL(alterTable("orders").noForceRowLevelSecurity().build())
+    const q = compileDDL(pg, alterTable("orders").noForceRowLevelSecurity().build())
     expect(q.sql).toBe('ALTER TABLE "orders" NO FORCE ROW LEVEL SECURITY')
   })
 
-  it("via db.schema.alterTable() — ENABLE", () => {
-    const q = pg.compileDDL(pg.schema.alterTable("orders").enableRowLevelSecurity().build())
+  it("via ddl(db).alterTable() — ENABLE", () => {
+    const q = compileDDL(pg, ddl(pg).alterTable("orders").enableRowLevelSecurity().build())
     expect(q.sql).toBe('ALTER TABLE "orders" ENABLE ROW LEVEL SECURITY')
   })
 
@@ -268,14 +273,15 @@ describe("ALTER TABLE … {ENABLE,DISABLE,FORCE,NO FORCE} ROW LEVEL SECURITY —
     // Adding a column + enabling RLS in the same builder chain should
     // emit one statement on PG. Stays consistent with how other
     // multi-action ALTER TABLE calls render.
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       alterTable("orders").addColumn("note", "text").enableRowLevelSecurity().build(),
     )
     expect(q.sql).toBe('ALTER TABLE "orders" ADD COLUMN "note" text, ENABLE ROW LEVEL SECURITY')
   })
 
   it("schema-qualified table", () => {
-    const q = pg.compileDDL(alterTable("orders", "shop").enableRowLevelSecurity().build())
+    const q = compileDDL(pg, alterTable("orders", "shop").enableRowLevelSecurity().build())
     expect(q.sql).toBe('ALTER TABLE "shop"."orders" ENABLE ROW LEVEL SECURITY')
   })
 })
@@ -289,29 +295,30 @@ describe("non-PG dialects refuse every RLS surface", () => {
 
   for (const [label, dialect] of dialects) {
     describe(label, () => {
-      const db = sumak({ dialect, tables: {} })
+      const db = sumak({ dialect, schema: defineSchema({ tables: {} }) })
 
       it("CREATE POLICY refuses", () => {
-        expect(() => db.compileDDL(createPolicy("p").on("t").build())).toThrow(
+        expect(() => compileDDL(db, createPolicy("p").on("t").build())).toThrow(
           UnsupportedDialectFeatureError,
         )
       })
 
       it("DROP POLICY refuses", () => {
-        expect(() => db.compileDDL(dropPolicy("p").on("t").build())).toThrow(
+        expect(() => compileDDL(db, dropPolicy("p").on("t").build())).toThrow(
           UnsupportedDialectFeatureError,
         )
       })
 
       it("ALTER POLICY (rename) refuses", () => {
-        expect(() => db.compileDDL(alterPolicy("p").on("t").renameTo("q").build())).toThrow(
+        expect(() => compileDDL(db, alterPolicy("p").on("t").renameTo("q").build())).toThrow(
           UnsupportedDialectFeatureError,
         )
       })
 
       it("ALTER POLICY (modify USING) refuses", () => {
         expect(() =>
-          db.compileDDL(
+          compileDDL(
+            db,
             alterPolicy("p")
               .on("t")
               .using(sql<boolean>`tenant_id = 1`)
@@ -321,25 +328,25 @@ describe("non-PG dialects refuse every RLS surface", () => {
       })
 
       it("ALTER TABLE ENABLE ROW LEVEL SECURITY refuses", () => {
-        expect(() => db.compileDDL(alterTable("t").enableRowLevelSecurity().build())).toThrow(
+        expect(() => compileDDL(db, alterTable("t").enableRowLevelSecurity().build())).toThrow(
           UnsupportedDialectFeatureError,
         )
       })
 
       it("ALTER TABLE DISABLE ROW LEVEL SECURITY refuses", () => {
-        expect(() => db.compileDDL(alterTable("t").disableRowLevelSecurity().build())).toThrow(
+        expect(() => compileDDL(db, alterTable("t").disableRowLevelSecurity().build())).toThrow(
           UnsupportedDialectFeatureError,
         )
       })
 
       it("ALTER TABLE FORCE ROW LEVEL SECURITY refuses", () => {
-        expect(() => db.compileDDL(alterTable("t").forceRowLevelSecurity().build())).toThrow(
+        expect(() => compileDDL(db, alterTable("t").forceRowLevelSecurity().build())).toThrow(
           UnsupportedDialectFeatureError,
         )
       })
 
       it("ALTER TABLE NO FORCE ROW LEVEL SECURITY refuses", () => {
-        expect(() => db.compileDDL(alterTable("t").noForceRowLevelSecurity().build())).toThrow(
+        expect(() => compileDDL(db, alterTable("t").noForceRowLevelSecurity().build())).toThrow(
           UnsupportedDialectFeatureError,
         )
       })
@@ -364,44 +371,45 @@ describe("ALTER POLICY — builder shape", () => {
 
 describe("ALTER POLICY — PG emission (rename form)", () => {
   it("RENAME TO — basic", () => {
-    const q = pg.compileDDL(alterPolicy("p1").on("orders").renameTo("p2").build())
+    const q = compileDDL(pg, alterPolicy("p1").on("orders").renameTo("p2").build())
     expect(q.sql).toBe('ALTER POLICY "p1" ON "orders" RENAME TO "p2"')
   })
 
   it("RENAME TO — schema-qualified table", () => {
-    const q = pg.compileDDL(alterPolicy("p1").on("orders", "shop").renameTo("p2").build())
+    const q = compileDDL(pg, alterPolicy("p1").on("orders", "shop").renameTo("p2").build())
     expect(q.sql).toBe('ALTER POLICY "p1" ON "shop"."orders" RENAME TO "p2"')
   })
 
-  it("via db.schema.alterPolicy()", () => {
-    const q = pg.compileDDL(pg.schema.alterPolicy("p1").on("orders").renameTo("p2").build())
+  it("via ddl(db).alterPolicy()", () => {
+    const q = compileDDL(pg, ddl(pg).alterPolicy("p1").on("orders").renameTo("p2").build())
     expect(q.sql).toBe('ALTER POLICY "p1" ON "orders" RENAME TO "p2"')
   })
 })
 
 describe("ALTER POLICY — PG emission (modify form)", () => {
   it("TO single role — quoted as identifier", () => {
-    const q = pg.compileDDL(alterPolicy("p1").on("orders").to("alice").build())
+    const q = compileDDL(pg, alterPolicy("p1").on("orders").to("alice").build())
     expect(q.sql).toBe('ALTER POLICY "p1" ON "orders" TO "alice"')
   })
 
   it("TO multiple roles", () => {
-    const q = pg.compileDDL(alterPolicy("p1").on("orders").to("alice", "bob").build())
+    const q = compileDDL(pg, alterPolicy("p1").on("orders").to("alice", "bob").build())
     expect(q.sql).toBe('ALTER POLICY "p1" ON "orders" TO "alice", "bob"')
   })
 
   it("TO PUBLIC — reserved keyword, no quoting", () => {
-    const q = pg.compileDDL(alterPolicy("p1").on("orders").to("PUBLIC").build())
+    const q = compileDDL(pg, alterPolicy("p1").on("orders").to("PUBLIC").build())
     expect(q.sql).toBe('ALTER POLICY "p1" ON "orders" TO PUBLIC')
   })
 
   it("TO mixed reserved + role names", () => {
-    const q = pg.compileDDL(alterPolicy("p1").on("orders").to("alice", "PUBLIC").build())
+    const q = compileDDL(pg, alterPolicy("p1").on("orders").to("alice", "PUBLIC").build())
     expect(q.sql).toBe('ALTER POLICY "p1" ON "orders" TO "alice", PUBLIC')
   })
 
   it("USING predicate", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       alterPolicy("p1")
         .on("orders")
         .using(sql<boolean>`tenant_id = current_setting('app.tenant_id')::int`)
@@ -413,7 +421,8 @@ describe("ALTER POLICY — PG emission (modify form)", () => {
   })
 
   it("WITH CHECK predicate", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       alterPolicy("p1")
         .on("orders")
         .withCheck(sql<boolean>`tenant_id = current_setting('app.tenant_id')::int`)
@@ -425,7 +434,8 @@ describe("ALTER POLICY — PG emission (modify form)", () => {
   })
 
   it("combined modify — TO + USING + WITH CHECK", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       alterPolicy("tenant_isolation")
         .on("orders")
         .to("app_user")
@@ -441,7 +451,8 @@ describe("ALTER POLICY — PG emission (modify form)", () => {
   })
 
   it("schema-qualified table", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       alterPolicy("p1")
         .on("orders", "shop")
         .using(sql<boolean>`tenant_id = 1`)
@@ -450,9 +461,10 @@ describe("ALTER POLICY — PG emission (modify form)", () => {
     expect(q.sql).toBe(`ALTER POLICY "p1" ON "shop"."orders" USING (tenant_id = 1)`)
   })
 
-  it("via db.schema.alterPolicy() — modify USING", () => {
-    const q = pg.compileDDL(
-      pg.schema
+  it("via ddl(db).alterPolicy() — modify USING", () => {
+    const q = compileDDL(
+      pg,
+      ddl(pg)
         .alterPolicy("p1")
         .on("orders")
         .using(sql<boolean>`tenant_id = 1`)
@@ -464,7 +476,7 @@ describe("ALTER POLICY — PG emission (modify form)", () => {
 
 describe("ALTER POLICY — print-time guards", () => {
   it("rejects empty table (forgot .on)", () => {
-    expect(() => pg.compileDDL(alterPolicy("p1").renameTo("p2").build())).toThrow(
+    expect(() => compileDDL(pg, alterPolicy("p1").renameTo("p2").build())).toThrow(
       /requires a target table/,
     )
   })
@@ -472,7 +484,7 @@ describe("ALTER POLICY — print-time guards", () => {
   it("rejects RENAME + modify in one statement (rename then modify on hand-built AST)", () => {
     const bad = alterPolicy("p1").on("orders").renameTo("p2").build()
     bad.using = { type: "raw", sql: "tenant_id = 1", params: [] }
-    expect(() => pg.compileDDL(bad)).toThrow(/mutually exclusive/)
+    expect(() => compileDDL(pg, bad)).toThrow(/mutually exclusive/)
   })
 
   it("rejects RENAME + modify in one statement (modify then rename on hand-built AST)", () => {
@@ -481,30 +493,30 @@ describe("ALTER POLICY — print-time guards", () => {
       .using(sql<boolean>`tenant_id = 1`)
       .build()
     bad.renameTo = "p2"
-    expect(() => pg.compileDDL(bad)).toThrow(/mutually exclusive/)
+    expect(() => compileDDL(pg, bad)).toThrow(/mutually exclusive/)
   })
 
   it("rejects RENAME + .to(...) combined", () => {
     const bad = alterPolicy("p1").on("orders").renameTo("p2").build()
     bad.roles = ["alice"]
-    expect(() => pg.compileDDL(bad)).toThrow(/mutually exclusive/)
+    expect(() => compileDDL(pg, bad)).toThrow(/mutually exclusive/)
   })
 
   it("rejects RENAME + .withCheck(...) combined", () => {
     const bad = alterPolicy("p1").on("orders").renameTo("p2").build()
     bad.withCheck = { type: "raw", sql: "tenant_id = 1", params: [] }
-    expect(() => pg.compileDDL(bad)).toThrow(/mutually exclusive/)
+    expect(() => compileDDL(pg, bad)).toThrow(/mutually exclusive/)
   })
 
   it("rejects no-op (no rename, no modify)", () => {
-    expect(() => pg.compileDDL(alterPolicy("p1").on("orders").build())).toThrow(
+    expect(() => compileDDL(pg, alterPolicy("p1").on("orders").build())).toThrow(
       /requires at least one clause/,
     )
   })
 
   it("rejects .to() with an empty array on a hand-built AST", () => {
     const bad = alterPolicy("p1").on("orders").to().build()
-    expect(() => pg.compileDDL(bad)).toThrow(/at least one role name/)
+    expect(() => compileDDL(pg, bad)).toThrow(/at least one role name/)
   })
 })
 
@@ -520,7 +532,11 @@ describe("PGlite roundtrip — RLS filters rows by tenant_id", () => {
   })
 
   it("ENABLE RLS + CREATE POLICY restricts SELECT to current tenant", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pgInstance), tables: {} })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pgInstance),
+      schema: defineSchema({ tables: {} }),
+    })
 
     await pgInstance.query(
       `CREATE TABLE rls_orders (id serial PRIMARY KEY, tenant_id int, note text)`,
@@ -531,12 +547,13 @@ describe("PGlite roundtrip — RLS filters rows by tenant_id", () => {
 
     // Enable RLS via the typed builder.
     await db.executeCompiledNoRows(
-      db.compileDDL(alterTable("rls_orders").enableRowLevelSecurity().build()),
+      compileDDL(db, alterTable("rls_orders").enableRowLevelSecurity().build()),
     )
 
     // Per-tenant policy via the typed builder.
     await db.executeCompiledNoRows(
-      db.compileDDL(
+      compileDDL(
+        db,
         createPolicy("tenant_isolation")
           .on("rls_orders")
           .for("ALL")
@@ -577,10 +594,10 @@ describe("PGlite roundtrip — RLS filters rows by tenant_id", () => {
     // Reset to superuser, drop policy + disable RLS — back to full visibility.
     await pgInstance.query(`RESET ROLE`)
     await db.executeCompiledNoRows(
-      db.compileDDL(dropPolicy("tenant_isolation").on("rls_orders").ifExists().build()),
+      compileDDL(db, dropPolicy("tenant_isolation").on("rls_orders").ifExists().build()),
     )
     await db.executeCompiledNoRows(
-      db.compileDDL(alterTable("rls_orders").disableRowLevelSecurity().build()),
+      compileDDL(db, alterTable("rls_orders").disableRowLevelSecurity().build()),
     )
 
     await pgInstance.query(`SET ROLE rls_app_user`)
@@ -597,14 +614,19 @@ describe("PGlite roundtrip — RLS filters rows by tenant_id", () => {
   })
 
   it("WITH CHECK rejects an INSERT from the wrong tenant", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pgInstance), tables: {} })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pgInstance),
+      schema: defineSchema({ tables: {} }),
+    })
 
     await pgInstance.query(`CREATE TABLE rls_writes (id serial PRIMARY KEY, tenant_id int)`)
     await db.executeCompiledNoRows(
-      db.compileDDL(alterTable("rls_writes").enableRowLevelSecurity().build()),
+      compileDDL(db, alterTable("rls_writes").enableRowLevelSecurity().build()),
     )
     await db.executeCompiledNoRows(
-      db.compileDDL(
+      compileDDL(
+        db,
         createPolicy("write_isolation")
           .on("rls_writes")
           .for("ALL")
@@ -629,7 +651,7 @@ describe("PGlite roundtrip — RLS filters rows by tenant_id", () => {
     // Cleanup
     await pgInstance.query(`RESET ROLE`)
     await db.executeCompiledNoRows(
-      db.compileDDL(dropPolicy("write_isolation").on("rls_writes").build()),
+      compileDDL(db, dropPolicy("write_isolation").on("rls_writes").build()),
     )
     await pgInstance.query(`REVOKE ALL ON rls_writes FROM rls_write_user`)
     await pgInstance.query(`REVOKE ALL ON SEQUENCE rls_writes_id_seq FROM rls_write_user`)
@@ -638,7 +660,11 @@ describe("PGlite roundtrip — RLS filters rows by tenant_id", () => {
   })
 
   it("ALTER POLICY USING — new predicate filters rows differently", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pgInstance), tables: {} })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pgInstance),
+      schema: defineSchema({ tables: {} }),
+    })
 
     await pgInstance.query(
       `CREATE TABLE rls_alter (id serial PRIMARY KEY, tenant_id int, kind text)`,
@@ -649,12 +675,13 @@ describe("PGlite roundtrip — RLS filters rows by tenant_id", () => {
     )
 
     await db.executeCompiledNoRows(
-      db.compileDDL(alterTable("rls_alter").enableRowLevelSecurity().build()),
+      compileDDL(db, alterTable("rls_alter").enableRowLevelSecurity().build()),
     )
 
     // First policy — by tenant only.
     await db.executeCompiledNoRows(
-      db.compileDDL(
+      compileDDL(
+        db,
         createPolicy("alter_iso")
           .on("rls_alter")
           .for("ALL")
@@ -679,7 +706,8 @@ describe("PGlite roundtrip — RLS filters rows by tenant_id", () => {
 
     // Narrow the USING predicate to tenant_id + kind = 'public'.
     await db.executeCompiledNoRows(
-      db.compileDDL(
+      compileDDL(
+        db,
         alterPolicy("alter_iso")
           .on("rls_alter")
           .using(
@@ -702,12 +730,12 @@ describe("PGlite roundtrip — RLS filters rows by tenant_id", () => {
     // Now rename the policy and verify it's still in effect under the new name.
     await pgInstance.query(`RESET ROLE`)
     await db.executeCompiledNoRows(
-      db.compileDDL(alterPolicy("alter_iso").on("rls_alter").renameTo("alter_iso_v2").build()),
+      compileDDL(db, alterPolicy("alter_iso").on("rls_alter").renameTo("alter_iso_v2").build()),
     )
 
     // Drop by the new name — proves the rename took.
     await db.executeCompiledNoRows(
-      db.compileDDL(dropPolicy("alter_iso_v2").on("rls_alter").build()),
+      compileDDL(db, dropPolicy("alter_iso_v2").on("rls_alter").build()),
     )
 
     await pgInstance.query(`SET ROLE rls_alter_user`)
@@ -725,7 +753,7 @@ describe("PGlite roundtrip — RLS filters rows by tenant_id", () => {
     // Cleanup
     await pgInstance.query(`RESET ROLE`)
     await db.executeCompiledNoRows(
-      db.compileDDL(alterTable("rls_alter").disableRowLevelSecurity().build()),
+      compileDDL(db, alterTable("rls_alter").disableRowLevelSecurity().build()),
     )
     await pgInstance.query(`REVOKE ALL ON rls_alter FROM rls_alter_user`)
     await pgInstance.query(`DROP ROLE rls_alter_user`)

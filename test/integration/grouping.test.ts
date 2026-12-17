@@ -1,11 +1,11 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { col } from "../../src/ast/expression.ts"
-import { typedCol } from "../../src/ast/typed-expression.ts"
-import { cube, groupingSets, rollup, sum } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { cube, groupingSets, rollup, sum } from "../../src/pg.ts"
+import { column } from "../../src/query/expression.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
@@ -38,12 +38,16 @@ describe("GROUPING SETS / CUBE / ROLLUP — pglite roundtrip", () => {
   }
 
   it("ROLLUP(region, category) returns subtotals + grand total", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("gr_sales")
       .select("region", "category")
-      .select({ total: sum(typedCol<number>("amount")) })
-      .groupBy(rollup(col("region"), col("category")))
+      .select({ total: sum(column<number>("amount")) })
+      .groupBy(({ gr_sales }) => rollup(gr_sales.region, gr_sales.category))
       .many()
     // 4 leaf rows + 2 region subtotals + 1 grand total = 7.
     expect(rows.length).toBe(7)
@@ -53,24 +57,32 @@ describe("GROUPING SETS / CUBE / ROLLUP — pglite roundtrip", () => {
   })
 
   it("CUBE(region, category) covers all 2^2 combinations", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("gr_sales")
       .select("region", "category")
-      .select({ total: sum(typedCol<number>("amount")) })
-      .groupBy(cube(col("region"), col("category")))
+      .select({ total: sum(column<number>("amount")) })
+      .groupBy(({ gr_sales }) => cube(gr_sales.region, gr_sales.category))
       .many()
     // 4 (region, category) + 2 region + 2 category + 1 grand = 9.
     expect(rows.length).toBe(9)
   })
 
   it("GROUPING SETS ((region), (category)) emits union of the two groupings", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("gr_sales")
       .select("region", "category")
-      .select({ total: sum(typedCol<number>("amount")) })
-      .groupBy(groupingSets([[col("region")], [col("category")]]))
+      .select({ total: sum(column<number>("amount")) })
+      .groupBy(({ gr_sales }) => groupingSets([[gr_sales.region], [gr_sales.category]]))
       .many()
     // 2 regions + 2 categories = 4.
     expect(rows.length).toBe(4)

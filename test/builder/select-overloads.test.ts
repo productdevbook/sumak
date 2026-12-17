@@ -1,20 +1,23 @@
 import { describe, expect, it } from "vitest"
 
-import { count, val } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { str } from "../../src/ns/str.ts"
-import { integer, serial, text } from "../../src/schema/column.ts"
+import { val } from "../../src/query/expression.ts"
+import { count, upper } from "../../src/query/functions.ts"
+import { integer, jsonb, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    users: {
-      id: serial().primaryKey(),
-      name: text().notNull(),
-      age: integer(),
+  schema: defineSchema({
+    tables: {
+      users: {
+        id: serial().primaryKey(),
+        name: text().notNull(),
+        age: integer(),
+      },
     },
-  },
+  }),
 })
 
 describe(".select() unified API", () => {
@@ -28,7 +31,7 @@ describe(".select() unified API", () => {
       .selectFrom("users")
       .select({
         total: count(),
-        upperName: str.upper(val("x") as any),
+        upperName: upper(val("x")),
       })
       .toSQL()
     expect(q.sql).toMatch(/count\(\*\) AS "total"/i)
@@ -56,7 +59,7 @@ describe(".set() unified API (update)", () => {
     const q = db
       .update("users")
       .set({ name: "Bob" })
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     expect(q.sql).toContain('SET "name" = $1')
     expect(q.params).toContain("Bob")
@@ -65,8 +68,8 @@ describe(".set() unified API (update)", () => {
   it("Expression values are inlined as SQL", () => {
     const q = db
       .update("users")
-      .set({ name: str.upper(val("alice") as any) as any })
-      .where(({ id }) => id.eq(1))
+      .set({ name: upper(val("alice")) })
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     expect(q.sql).toMatch(/SET "name" = UPPER\(/i)
   })
@@ -76,9 +79,9 @@ describe(".set() unified API (update)", () => {
       .update("users")
       .set({
         name: "Bob",
-        age: val(42) as any,
+        age: val(42),
       })
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     expect(q.sql).toContain('SET "name" = $1')
     expect(q.sql).toMatch(/"age" = 42|"age" = \$2/)
@@ -87,10 +90,11 @@ describe(".set() unified API (update)", () => {
   it("object-form set() with Expression value", () => {
     const q = db
       .update("users")
-      .set({ name: val("X") as any })
-      .where(({ id }) => id.eq(1))
+      .set({ name: val("X") })
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
-    expect(q.sql).toMatch(/SET "name" = 'X'/)
+    expect(q.sql).toContain('SET "name" = $1')
+    expect(q.params).toEqual(["X", 1])
   })
 })
 
@@ -113,7 +117,7 @@ describe(".returning() unified API", () => {
     const q = db
       .update("users")
       .set({ name: "B" })
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .returning({ total: count() })
       .toSQL()
     expect(q.sql).toMatch(/RETURNING count\(\*\) AS "total"/i)
@@ -122,7 +126,7 @@ describe(".returning() unified API", () => {
   it("object form on delete", () => {
     const q = db
       .deleteFrom("users")
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .returning({ gone: count() })
       .toSQL()
     expect(q.sql).toMatch(/RETURNING count\(\*\) AS "gone"/i)
@@ -161,23 +165,23 @@ describe("empty-object guards", () => {
   })
 })
 
-describe("JsonExpr integrates with .select({ alias: ... }) object form", () => {
-  it("jsonCol(...).asText() can be used directly as an aliased expression", async () => {
-    const { jsonCol } = await import("../../src/builder/json-optics.ts")
+describe("JSON access integrates with .select({ alias: ... }) object form", () => {
+  it("a JSON path can be used directly as an aliased expression", () => {
     const db2 = sumak({
       dialect: pgDialect(),
-      tables: {
-        docs: {
-          id: serial().primaryKey(),
-          data: integer(),
+      schema: defineSchema({
+        tables: {
+          docs: {
+            id: serial().primaryKey(),
+            data: jsonb(),
+          },
         },
-      },
+      }),
     })
     const q = db2
       .selectFrom("docs")
-      .select({ city: jsonCol("data").at("address").at("city").asText() as any })
+      .select(({ docs }) => ({ city: docs.data.at("address").text("city") }))
       .toSQL()
-    // The JsonExpr should unwrap cleanly — no undefined, no corrupt AST.
     expect(q.sql).toContain('"data"')
     expect(q.sql).toContain("->>")
     expect(q.sql).toContain('AS "city"')
@@ -190,7 +194,7 @@ describe("Expression detection — `.eq()` also uses the Symbol brand", () => {
     const q = db
       .selectFrom("users")
       .select("id")
-      .where(({ name }) => name.eq(jsonValue))
+      .where(({ users }) => users.name.eq(jsonValue))
       .toSQL()
     // The value must be parameterized — if it were wrongly unwrapped, the
     // SQL would embed the raw `node: "not really..."` shape, breaking.
@@ -205,21 +209,20 @@ describe("Expression detection — JSON columns with `.node` key are not misiden
     const jsonValue = { node: { type: "document", children: [] } }
     const db2 = sumak({
       dialect: pgDialect(),
-      tables: {
-        docs: {
-          id: serial().primaryKey(),
-          data: integer(), // any column; type doesn't matter for this runtime check
+      schema: defineSchema({
+        tables: {
+          docs: {
+            id: serial().primaryKey(),
+            data: jsonb(),
+          },
         },
-      },
+      }),
     })
-    // Pass the JSON value as-is. Without the symbol brand, the old
-    // duck-type check `"node" in val` would have tried to unwrap it.
     const q = db2
       .update("docs")
-      .set({ data: jsonValue as any })
-      .where(({ id }) => id.eq(1))
+      .set({ data: jsonValue })
+      .where(({ docs }) => docs.id.eq(1))
       .toSQL()
-    // Should be parameterized, not inlined. The JSON value appears in params.
     expect(q.sql).toContain('SET "data" = $1')
     expect(q.params[0]).toEqual(jsonValue)
   })

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest"
 
 import { unwrapPredicate } from "../../src/ast/typed-expression.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { sql } from "../../src/query/sql.ts"
 import { serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
 /**
@@ -12,26 +14,23 @@ import { sumak } from "../../src/sumak.ts"
  * without a WHERE clause — a row-scoped DELETE silently turning
  * into a table wipe.
  *
- * Two safeguards remain after PR #95 + this PR:
- *
- * 1. The three-arg form is now a real overload (handled by
- *    `where-3-arg.ts`); calls like `.where("id", "=", 1)` produce
- *    valid SQL.
- * 2. Any other shape — bare string, number, undefined, etc. —
- *    still throws through `unwrapPredicate` because the original
- *    silent path (just `unwrap(arg).node` on whatever) is gone.
+ * The three-arg form is gone (see MIGRATION.md), and any non-expression shape — bare string,
+ * number, undefined, etc. — throws through `unwrapPredicate` because the original silent path
+ * (just `unwrap(arg).node` on whatever) is gone.
  */
 describe("predicate guard — silent .where() bug", () => {
   const db = sumak({
     dialect: pgDialect(),
-    tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+    schema: defineSchema({
+      tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+    }),
   })
 
   describe("unwrapPredicate helper", () => {
     it("accepts an Expression and returns its node", () => {
       const q = db
         .selectFrom("users")
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL()
       expect(q.sql).toContain("WHERE")
       expect(q.params).toEqual([1])
@@ -53,9 +52,10 @@ describe("predicate guard — silent .where() bug", () => {
       expect(() => unwrapPredicate(undefined, ".where()")).toThrow(/Got undefined/)
     })
 
-    it("accepts a plain { node } object — sql`` template returns these without the brand", () => {
-      const ast = { node: { type: "literal", value: 1 } }
-      expect(unwrapPredicate(ast, ".where()")).toEqual(ast.node)
+    it("accepts a sql`` expression and refuses a plain { node } object", () => {
+      const made = sql<boolean>`true`
+      expect(unwrapPredicate(made, ".where()")).toBe(made.node)
+      expect(() => unwrapPredicate({ node: made.node }, ".where()")).toThrow(/Expression<boolean>/)
     })
 
     it("throws on an object with a non-AST-shaped node prop", () => {
@@ -66,7 +66,7 @@ describe("predicate guard — silent .where() bug", () => {
 
     it("error message points at callback form", () => {
       expect(() => unwrapPredicate("id", ".where()")).toThrow(
-        /callback form: \.where\(\(\{ col \}\) => col\.eq\(value\)\)/,
+        /callback form: \.where\(\(\{ users \}\) => users\.id\.eq\(value\)\)/,
       )
     })
 
@@ -84,11 +84,7 @@ describe("predicate guard — silent .where() bug", () => {
   })
 
   describe("typed-select .where() — string-only / wrong-arity cases still throw", () => {
-    // The three-arg `.where("col", "=", val)` form IS supported now
-    // (see the kysely-style overload tests). But the original silent
-    // failures — one-arg string, two-arg string — must keep throwing.
-    // They're not valid kysely overloads either, so we don't lose
-    // anything by being strict.
+    // The one-arg and two-arg string forms were the original silent failures: they must throw.
 
     it(".where('id') — single string arg throws (no silent WHERE drop)", () => {
       const sel = db.selectFrom("users")
@@ -123,8 +119,8 @@ describe("predicate guard — silent .where() bug", () => {
       // way a callback drops a predicate — call it out directly
       // rather than fall through to the generic "Got undefined".
       expect(() =>
-        sel.where(((c: { id: { eq: (n: number) => unknown } }) => {
-          c.id.eq(1)
+        sel.where((({ users }: { users: { id: { eq: (n: number) => unknown } } }) => {
+          users.id.eq(1)
         }) as never),
       ).toThrow(/callback returned undefined/)
     })
@@ -132,8 +128,8 @@ describe("predicate guard — silent .where() bug", () => {
     it("error tells the user about the `return` footgun", () => {
       const sel = db.selectFrom("users")
       try {
-        sel.where(((c: { id: { eq: (n: number) => unknown } }) => {
-          c.id.eq(1)
+        sel.where((({ users }: { users: { id: { eq: (n: number) => unknown } } }) => {
+          users.id.eq(1)
         }) as never)
         throw new Error("expected throw")
       } catch (e) {
@@ -167,7 +163,7 @@ describe("predicate guard — silent .where() bug", () => {
     it("callback form works on DELETE", () => {
       const q = db
         .deleteFrom("users")
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL()
       expect(q.sql).toMatch(/WHERE/)
     })

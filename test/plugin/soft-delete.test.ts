@@ -7,11 +7,18 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { softDelete } from "../../src/plugin/factories.ts"
 import { SoftDeletePlugin } from "../../src/plugin/soft-delete.ts"
 import { boolean, serial, text, timestamptz } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
 const usersTable = {
   id: serial().primaryKey(),
   name: text().notNull(),
+  deleted_at: timestamptz(),
+  removed_at: timestamptz(),
+}
+
+const postsTable = {
+  id: serial().primaryKey(),
   deleted_at: timestamptz(),
 }
 
@@ -19,7 +26,7 @@ function makeDb(cfg?: Parameters<typeof softDelete>[0]) {
   return sumak({
     dialect: pgDialect(),
     plugins: cfg ? [softDelete(cfg)] : [],
-    tables: { users: usersTable },
+    schema: defineSchema({ tables: { users: usersTable, posts: postsTable } }),
   })
 }
 
@@ -35,7 +42,7 @@ describe("SoftDeletePlugin — filter only (no convert mode)", () => {
     const q = db
       .update("users")
       .set({ name: "Bob" })
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     expect(q.sql).toContain('"deleted_at" IS NULL')
   })
@@ -43,7 +50,7 @@ describe("SoftDeletePlugin — filter only (no convert mode)", () => {
   it("DELETE is NOT rewritten — hard delete stays hard", () => {
     const q = db
       .deleteFrom("users")
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     expect(q.sql).toMatch(/^DELETE FROM/)
     expect(q.sql).not.toContain("UPDATE")
@@ -54,7 +61,7 @@ describe("SoftDeletePlugin — filter only (no convert mode)", () => {
     const db2 = sumak({
       dialect: pgDialect(),
       plugins: [softDelete({ tables: ["posts"] })],
-      tables: { users: usersTable },
+      schema: defineSchema({ tables: { users: usersTable, posts: postsTable } }),
     })
     const q = db2.selectFrom("users").select("id").toSQL()
     expect(q.sql).not.toContain("deleted_at")
@@ -70,9 +77,11 @@ describe("SoftDeletePlugin — filter only (no convert mode)", () => {
     const db2 = sumak({
       dialect: pgDialect(),
       plugins: [softDelete({ tables: ["users"], flag: "boolean", column: "deleted" })],
-      tables: {
-        users: { id: serial().primaryKey(), name: text().notNull(), deleted: boolean() },
-      },
+      schema: defineSchema({
+        tables: {
+          users: { id: serial().primaryKey(), name: text().notNull(), deleted: boolean() },
+        },
+      }),
     })
     const q = db2.selectFrom("users").select("id").toSQL()
     // Printer renders FALSE literal as FALSE.
@@ -92,7 +101,7 @@ describe(".includeDeleted() bypass", () => {
     const q = db
       .update("users")
       .set({ name: "x" })
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .includeDeleted()
       .toSQL()
     expect(q.sql).not.toContain("deleted_at")
@@ -115,7 +124,7 @@ describe("db.softDelete() — explicit write builder", () => {
   it("generates UPDATE SET deleted_at = CURRENT_TIMESTAMP with race-safe predicate", () => {
     const q = db
       .softDelete("users")
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     expect(q.sql).toMatch(/UPDATE "users" SET "deleted_at" = CURRENT_TIMESTAMP/)
     expect(q.sql).toContain('"deleted_at" IS NULL')
@@ -126,14 +135,14 @@ describe("db.softDelete() — explicit write builder", () => {
   it("supports returning / returningAll", () => {
     const a = db
       .softDelete("users")
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .returning("id")
       .toSQL()
     expect(a.sql).toMatch(/RETURNING "id"/)
 
     const b = db
       .softDelete("users")
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .returningAll()
       .toSQL()
     expect(b.sql).toContain("RETURNING *")
@@ -153,13 +162,15 @@ describe("db.softDelete() — explicit write builder", () => {
     const db2 = sumak({
       dialect: pgDialect(),
       plugins: [softDelete({ tables: ["users"], flag: "boolean", column: "deleted" })],
-      tables: {
-        users: { id: serial().primaryKey(), name: text().notNull(), deleted: boolean() },
-      },
+      schema: defineSchema({
+        tables: {
+          users: { id: serial().primaryKey(), name: text().notNull(), deleted: boolean() },
+        },
+      }),
     })
     const q = db2
       .softDelete("users")
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     expect(q.sql).toMatch(/SET "deleted" = TRUE/i)
     expect(q.sql).toMatch(/"deleted"\s*=\s*FALSE/i)
@@ -172,7 +183,7 @@ describe("db.restore() — explicit restore builder", () => {
   it("generates UPDATE SET deleted_at = NULL with race-safe IS NOT NULL", () => {
     const q = db
       .restore("users")
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     expect(q.sql).toMatch(/UPDATE "users" SET "deleted_at" = NULL/)
     expect(q.sql).toContain('"deleted_at" IS NOT NULL')
@@ -187,13 +198,15 @@ describe("db.restore() — explicit restore builder", () => {
     const db2 = sumak({
       dialect: pgDialect(),
       plugins: [softDelete({ tables: ["users"], flag: "boolean", column: "deleted" })],
-      tables: {
-        users: { id: serial().primaryKey(), name: text().notNull(), deleted: boolean() },
-      },
+      schema: defineSchema({
+        tables: {
+          users: { id: serial().primaryKey(), name: text().notNull(), deleted: boolean() },
+        },
+      }),
     })
     const q = db2
       .restore("users")
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     expect(q.sql).toMatch(/SET "deleted" = FALSE/i)
     expect(q.sql).toMatch(/"deleted"\s*=\s*TRUE/i)
@@ -219,8 +232,8 @@ describe("double-chain .where() — user predicates are AND-accumulated", () => 
   it("two .where() calls both land in the SQL, race-safe predicate still last", () => {
     const q = db
       .softDelete("users")
-      .where(({ id }) => id.eq(1))
-      .where(({ name }) => name.eq("alice"))
+      .where(({ users }) => users.id.eq(1))
+      .where(({ users }) => users.name.eq("alice"))
       .toSQL()
     // Both user predicates survive.
     expect(q.sql).toContain('"id" = $1')
@@ -232,9 +245,9 @@ describe("double-chain .where() — user predicates are AND-accumulated", () => 
   it("three .where() calls on restore all survive", () => {
     const q = db
       .restore("users")
-      .where(({ id }) => id.eq(1))
-      .where(({ id }) => id.gt(0))
-      .where(({ name }) => name.eq("x"))
+      .where(({ users }) => users.id.eq(1))
+      .where(({ users }) => users.id.gt(0))
+      .where(({ users }) => users.name.eq("x"))
       .toSQL()
     expect(q.sql).toContain('"id" = $1')
     expect(q.sql).toContain('"id" > $2')
@@ -247,21 +260,23 @@ describe("JOIN — soft-delete filter behaviour per join type", () => {
   const db = sumak({
     dialect: pgDialect(),
     plugins: [softDelete({ tables: ["users"] })],
-    tables: {
-      users: usersTable,
-      orders: {
-        id: serial().primaryKey(),
-        user_id: serial(),
-        total: serial(),
+    schema: defineSchema({
+      tables: {
+        users: usersTable,
+        orders: {
+          id: serial().primaryKey(),
+          user_id: serial(),
+          total: serial(),
+        },
       },
-    },
+    }),
   })
 
   it("INNER JOIN to a soft-delete table gets ON ... AND deleted_at IS NULL", () => {
     const q = db
       .selectFrom("orders")
       .innerJoin("users", ({ orders, users }) => orders.user_id.eq(users.id))
-      .select("id")
+      .select(({ orders }) => ({ id: orders.id }))
       .toSQL()
     expect(q.sql).toMatch(/JOIN "users" ON .*"deleted_at" IS NULL/)
   })
@@ -270,7 +285,7 @@ describe("JOIN — soft-delete filter behaviour per join type", () => {
     const q = db
       .selectFrom("orders")
       .leftJoin("users", ({ orders, users }) => orders.user_id.eq(users.id))
-      .select("id")
+      .select(({ orders }) => ({ id: orders.id }))
       .toSQL()
     // LEFT JOIN to a soft-delete table must NOT get the predicate added
     // to ON — it would be a silent semantic change. User must filter in
@@ -307,22 +322,21 @@ describe("SoftDeleteBuilder.returning() accumulates across chained calls", () =>
   it("two .returning() calls → both columns", () => {
     const q = db
       .softDelete("users")
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .returning("id")
       .returning("name")
       .toSQL()
     expect(q.sql).toMatch(/RETURNING "id", "name"/)
   })
 
-  it(".returningAll() discards any accumulated returning list", () => {
+  it(".returningAll() appends * to the accumulated returning list", () => {
     const q = db
       .softDelete("users")
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .returning("id")
       .returningAll()
       .toSQL()
-    expect(q.sql).toContain("RETURNING *")
-    expect(q.sql).not.toMatch(/RETURNING "id"/)
+    expect(q.sql).toContain('RETURNING "id", *')
   })
 })
 
@@ -337,11 +351,11 @@ describe("dialect portability — CURRENT_TIMESTAMP is printed without parens", 
       const db = sumak({
         dialect,
         plugins: [softDelete({ tables: ["users"] })],
-        tables: { users: usersTable },
+        schema: defineSchema({ tables: { users: usersTable } }),
       })
       const q = db
         .softDelete("users")
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL()
       expect(q.sql).toMatch(/\bCURRENT_TIMESTAMP\b/)
       // Critical for MSSQL: no parens after the keyword.
@@ -356,20 +370,20 @@ describe("SoftDeletePlugin + MERGE", () => {
   const db = sumak({
     dialect: pgDialect(),
     plugins: [softDelete({ tables: ["users"] })],
-    tables: {
-      users: usersTable,
-      staging: { id: serial().primaryKey(), name: text().notNull() },
-    },
+    schema: defineSchema({
+      tables: {
+        users: usersTable,
+        staging: { id: serial().primaryKey(), name: text().notNull() },
+      },
+    }),
   })
 
   it("qualifies ON with target.deleted_at IS NULL — deleted rows don't match", () => {
     const q = db
-      .mergeInto("users", {
-        source: "staging",
-        alias: "s",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenMatchedThenUpdate({ name: "updated" })
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenMatched()
+      .update({ name: "updated" })
       .toSQL()
     expect(q.sql).toContain('"users"."deleted_at" IS NULL')
   })
@@ -378,22 +392,22 @@ describe("SoftDeletePlugin + MERGE", () => {
     const boolDb = sumak({
       dialect: pgDialect(),
       plugins: [softDelete({ tables: ["users"], flag: "boolean" })],
-      tables: {
-        users: {
-          id: serial().primaryKey(),
-          name: text().notNull(),
-          deleted: boolean().defaultTo(false),
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            name: text().notNull(),
+            deleted: boolean().defaultTo(false),
+          },
+          staging: { id: serial().primaryKey(), name: text().notNull() },
         },
-        staging: { id: serial().primaryKey(), name: text().notNull() },
-      },
+      }),
     })
     const q = boolDb
-      .mergeInto("users", {
-        source: "staging",
-        alias: "s",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenMatchedThenUpdate({ name: "x" })
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenMatched()
+      .update({ name: "x" })
       .toSQL()
     expect(q.sql).toContain('"users"."deleted" = FALSE')
   })
@@ -402,19 +416,19 @@ describe("SoftDeletePlugin + MERGE", () => {
     const otherDb = sumak({
       dialect: pgDialect(),
       plugins: [softDelete({ tables: ["users"] })],
-      tables: {
-        users: usersTable,
-        staging: { id: serial().primaryKey(), name: text().notNull() },
-        other: { id: serial().primaryKey(), name: text().notNull() },
-      },
+      schema: defineSchema({
+        tables: {
+          users: usersTable,
+          staging: { id: serial().primaryKey(), name: text().notNull() },
+          other: { id: serial().primaryKey(), name: text().notNull() },
+        },
+      }),
     })
     const q = otherDb
-      .mergeInto("other", {
-        source: "staging",
-        alias: "s",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenMatchedThenUpdate({ name: "x" })
+      .mergeInto("other")
+      .using("staging", "s", ({ other, s }) => other.id.eq(s.id))
+      .whenMatched()
+      .update({ name: "x" })
       .toSQL()
     expect(q.sql).not.toContain("deleted_at")
   })
@@ -426,7 +440,7 @@ describe("direct integration: writes via softDelete mutate state such that filte
   it("after softDelete, a plain SELECT should not see the row (SQL shape check)", () => {
     const del = db
       .softDelete("users")
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     // The UPDATE sets the column; a subsequent SELECT would filter it out.
     expect(del.sql).toContain("CURRENT_TIMESTAMP")

@@ -6,6 +6,7 @@ import {
   typedCol,
   typedGt,
   typedGte,
+  typedLit,
   typedLte,
   typedMul,
   typedSub,
@@ -13,9 +14,11 @@ import {
 import { createFunction } from "../../src/builder/ddl/function.ts"
 import { triggerScope } from "../../src/builder/ddl/plpgsql.ts"
 import { createTrigger } from "../../src/builder/ddl/trigger.ts"
+import { arg, compileDDL } from "../../src/ddl.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { arg, sumak, val } from "../../src/index.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
 
 // Issue #91 asks for database infrastructure to live in the codebase as typed
@@ -30,16 +33,18 @@ import { sharedPglite } from "../integration/shared-pglite.ts"
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    products: { id: serial().primaryKey(), name: text().notNull(), price: integer().notNull() },
-    audit: { id: serial().primaryKey(), action: text().notNull(), product: text().notNull() },
-  },
+  schema: defineSchema({
+    tables: {
+      products: { id: serial().primaryKey(), name: text().notNull(), price: integer().notNull() },
+      audit: { id: serial().primaryKey(), action: text().notNull(), product: text().notNull() },
+    },
+  }),
 })
 
 let pg: PGlite
 
-async function define(node: Parameters<typeof db.compileDDL>[0]): Promise<void> {
-  await pg.exec(db.compileDDL(node).sql)
+async function define(node: Parameters<typeof compileDDL>[1]): Promise<void> {
+  await pg.exec(compileDDL(db, node).sql)
 }
 
 beforeAll(async () => {
@@ -57,7 +62,9 @@ describe("a function body is code", () => {
       .returns("integer")
       .orReplace()
       .plpgsql((b, { price, quantity }) => {
-        b.if(typedLte(quantity, val(0)), (t) => t.raise("exception", "quantity must be positive"))
+        b.if(typedLte(quantity, typedLit(0)), (t) =>
+          t.raise("exception", "quantity must be positive"),
+        )
         b.return(typedMul(price, quantity))
       })
 
@@ -77,8 +84,8 @@ describe("a function body is code", () => {
       .returns("integer")
       .orReplace()
       .plpgsql((b, { n }) => {
-        const total = b.declare<number>("total", "integer", { initial: val(0) })
-        b.forRange("i", val(1), n, (loop, i) => {
+        const total = b.declare<number>("total", "integer", { initial: typedLit(0) })
+        b.forRange("i", typedLit(1), n, (loop, i) => {
           loop.assign(total, typedAdd(total, i))
         })
         b.return(total)
@@ -95,9 +102,9 @@ describe("a function body is code", () => {
       .returns("integer")
       .orReplace()
       .plpgsql((b, { stop_at }) => {
-        const seen = b.declare<number>("seen", "integer", { initial: val(0) })
+        const seen = b.declare<number>("seen", "integer", { initial: typedLit(0) })
         b.loop((loop) => {
-          loop.assign(seen, typedAdd(seen, val(1)))
+          loop.assign(seen, typedAdd(seen, typedLit(1)))
           loop.exit({ when: typedGte(seen, stop_at) })
         })
         b.return(seen)
@@ -114,9 +121,9 @@ describe("a function body is code", () => {
       .returns("text")
       .orReplace()
       .plpgsql((b, { score }) => {
-        b.if(typedGte(score, val(90)), (t) => t.return(val("high")))
-          .elseIf(typedGte(score, val(50)), (t) => t.return(val("mid")))
-          .else((e) => e.return(val("low")))
+        b.if(typedGte(score, typedLit(90)), (t) => t.return(typedLit("high")))
+          .elseIf(typedGte(score, typedLit(50)), (t) => t.return(typedLit("mid")))
+          .else((e) => e.return(typedLit("low")))
       })
 
     await define(fn.buildNode())
@@ -137,10 +144,10 @@ describe("a function body is code", () => {
       .orReplace()
       .plpgsql((b, { start_at }) => {
         const n = b.declare<number>("n", "integer", { initial: start_at })
-        const steps = b.declare<number>("steps", "integer", { initial: val(0) })
-        b.while(typedGt(n, val(0)), (loop) => {
-          loop.assign(n, typedSub(n, val(1)))
-          loop.assign(steps, typedAdd(steps, val(1)))
+        const steps = b.declare<number>("steps", "integer", { initial: typedLit(0) })
+        b.while(typedGt(n, typedLit(0)), (loop) => {
+          loop.assign(n, typedSub(n, typedLit(1)))
+          loop.assign(steps, typedAdd(steps, typedLit(1)))
         })
         b.return(steps)
       })
@@ -153,15 +160,15 @@ describe("a function body is code", () => {
   it("refuses a statement body that is not plpgsql", () => {
     const fn = createFunction("bad")
       .returns("integer")
-      .plpgsql((b) => b.return(val(1)))
+      .plpgsql((b) => b.return(typedLit(1)))
       .languageSql()
-    expect(() => db.compileDDL(fn.buildNode())).toThrow(/needs LANGUAGE plpgsql/)
+    expect(() => compileDDL(db, fn.buildNode())).toThrow(/needs LANGUAGE plpgsql/)
   })
 
   it("refuses a parameter inside an embedded statement", () => {
     const withParam = sumak({
       dialect: pgDialect(),
-      tables: {},
+      schema: defineSchema({ tables: {} }),
     })
     const fn = createFunction("bad_embed")
       .returns("void")
@@ -177,7 +184,7 @@ describe("a function body is code", () => {
           where: { type: "param", index: 0, value: 1 },
         } as never)
       })
-    expect(() => withParam.compileDDL(fn.buildNode())).toThrow(/cannot carry parameters/)
+    expect(() => compileDDL(withParam, fn.buildNode())).toThrow(/cannot carry parameters/)
   })
 })
 
@@ -189,13 +196,13 @@ describe("a trigger sees its row", () => {
       .returns("trigger")
       .orReplace()
       .plpgsql((b) => {
-        b.if(typedLte(scope.new.price, val(0)), (t) =>
+        b.if(typedLte(scope.new.price, typedLit(0)), (t) =>
           t.raise("exception", "price must be positive"),
         )
         b.return(scope.new.id)
       })
 
-    const sql = db.compileDDL(fn.buildNode()).sql
+    const sql = compileDDL(db, fn.buildNode()).sql
     expect(sql).toContain('"new"."price"')
     expect(sql).toContain("RAISE EXCEPTION")
   })
@@ -213,7 +220,7 @@ describe("a trigger sees its row", () => {
         b.return(typedCol("new"))
       })
 
-    const sql = db.compileDDL(fn.buildNode()).sql
+    const sql = compileDDL(db, fn.buildNode()).sql
     expect(sql).toContain('DETAIL = "tg_op"')
     expect(sql).toContain('TABLE = "tg_table_name"')
     expect(sql).toContain('COLUMN = "old"."name"')
@@ -226,7 +233,7 @@ describe("a trigger sees its row", () => {
       .returns("trigger")
       .orReplace()
       .plpgsql((b) => {
-        b.if(typedLte(scope.new.price, val(0)), (t) =>
+        b.if(typedLte(scope.new.price, typedLit(0)), (t) =>
           t.raise("exception", "price must be positive"),
         )
         b.return(typedCol("new"))
@@ -260,7 +267,7 @@ describe("the rest of the block, executed", () => {
       .returns("integer")
       .orReplace()
       .plpgsql((b) => {
-        const total = b.declare<number>("total", "integer", { initial: val(0) })
+        const total = b.declare<number>("total", "integer", { initial: typedLit(0) })
         b.forEach("r", db.selectFrom("products").select("price").build(), (loop) => {
           loop.assign(total, typedAdd(total, typedCol<number>("price", "r")))
         })
@@ -278,9 +285,9 @@ describe("the rest of the block, executed", () => {
       .returns("integer")
       .orReplace()
       .plpgsql((b, { n }) => {
-        const total = b.declare<number>("total", "integer", { initial: val(0) })
-        b.forRange("i", val(1), n, (loop, i) => {
-          loop.continue({ when: typedLte(i, val(2)) })
+        const total = b.declare<number>("total", "integer", { initial: typedLit(0) })
+        b.forRange("i", typedLit(1), n, (loop, i) => {
+          loop.continue({ when: typedLte(i, typedLit(2)) })
           loop.assign(total, typedAdd(total, i))
         })
         b.return(total)
@@ -297,7 +304,7 @@ describe("the rest of the block, executed", () => {
       .returns("SETOF integer")
       .orReplace()
       .plpgsql((b, { n }) => {
-        b.forRange("i", val(1), n, (loop, i) => {
+        b.forRange("i", typedLit(1), n, (loop, i) => {
           loop.returnNext(i)
         })
         b.return()
@@ -329,9 +336,11 @@ describe("the rest of the block, executed", () => {
       .returns("integer")
       .orReplace()
       .plpgsql((b) => {
-        const outer = b.declare<number>("outer_value", "integer", { initial: val(1) })
+        const outer = b.declare<number>("outer_value", "integer", { initial: typedLit(1) })
         b.block((inner) => {
-          const shadowed = inner.declare<number>("inner_value", "integer", { initial: val(10) })
+          const shadowed = inner.declare<number>("inner_value", "integer", {
+            initial: typedLit(10),
+          })
           inner.assign(outer, typedAdd(outer, shadowed))
         })
         b.return(outer)
@@ -349,7 +358,7 @@ describe("the rest of the block, executed", () => {
       .orReplace()
       .plpgsql((b, { flag }) => {
         b.if(flag, (t) => t.nothing()).else((e) => e.raise("exception", "flag was false"))
-        b.return(val(1))
+        b.return(typedLit(1))
       })
 
     await define(fn.buildNode())
@@ -367,9 +376,9 @@ describe("the rest of the block, executed", () => {
           // plpgsql only allows DECLARE at the head of a block, so this has to
           // become an inner BEGIN … END rather than a declaration on the outer
           // one — where it would also be in scope for the else branch.
-          const local = t.declare<number>("local_value", "integer", { initial: val(4) })
-          t.return(typedAdd(local, val(1)))
-        }).else((e) => e.return(val(0)))
+          const local = t.declare<number>("local_value", "integer", { initial: typedLit(4) })
+          t.return(typedAdd(local, typedLit(1)))
+        }).else((e) => e.return(typedLit(0)))
       })
 
     await define(fn.buildNode())
@@ -387,10 +396,10 @@ describe("the rest of the block, executed", () => {
       .returns("void")
       .orReplace()
       .plpgsql((b) => {
-        b.raise("notice", "something", { DETAIL: val("d"), HINT: undefined })
+        b.raise("notice", "something", { DETAIL: typedLit("d"), HINT: undefined })
       })
 
-    const sql = db.compileDDL(fn.buildNode()).sql
+    const sql = compileDDL(db, fn.buildNode()).sql
     expect(sql).toContain("DETAIL = 'd'")
     expect(sql).not.toContain("HINT")
   })
@@ -401,7 +410,7 @@ describe("the rest of the block, executed", () => {
         .returns("void")
         .orReplace()
         .plpgsql((b) => {
-          b.assign(typedAdd(val(1), val(2)) as never, val(3))
+          b.assign(typedAdd(typedLit(1), typedLit(2)) as never, typedLit(3))
         }),
     ).toThrow(/needs a declared variable or an argument/)
   })
@@ -411,8 +420,8 @@ describe("the rest of the block, executed", () => {
       .returns("integer")
       .orReplace()
       .plpgsql((b) => {
-        b.declare<number>("counter", "integer", { initial: val(0) })
-        b.assign("counter", val(7))
+        b.declare<number>("counter", "integer", { initial: typedLit(0) })
+        b.assign("counter", typedLit(7))
         b.return(typedCol<number>("counter"))
       })
 

@@ -3,14 +3,17 @@ import { describe, expect, it, vi } from "vitest"
 import { isNull, col, and } from "../../src/ast/expression.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    users: { id: serial(), name: text().notNull() },
-    posts: { id: serial(), title: text().notNull() },
-  },
+  schema: defineSchema({
+    tables: {
+      users: { id: serial(), name: text().notNull() },
+      posts: { id: serial(), title: text().notNull() },
+    },
+  }),
 })
 
 describe("Hook system", () => {
@@ -30,7 +33,7 @@ describe("Hook system", () => {
   it("select:before hook can modify AST", () => {
     const db2 = sumak({
       dialect: pgDialect(),
-      tables: { users: { id: serial(), name: text().notNull() } },
+      schema: defineSchema({ tables: { users: { id: serial(), name: text().notNull() } } }),
     })
 
     db2.hook("select:before", (ctx) => {
@@ -51,7 +54,7 @@ describe("Hook system", () => {
   it("query:after hook can modify compiled SQL", () => {
     const db2 = sumak({
       dialect: pgDialect(),
-      tables: { users: { id: serial() } },
+      schema: defineSchema({ tables: { users: { id: serial() } } }),
     })
 
     db2.hook("query:after", (ctx) => {
@@ -66,7 +69,7 @@ describe("Hook system", () => {
   it("result:transform hook converts rows", () => {
     const db2 = sumak({
       dialect: pgDialect(),
-      tables: { users: { id: serial() } },
+      schema: defineSchema({ tables: { users: { id: serial() } } }),
     })
 
     db2.hook("result:transform", (rows) => {
@@ -81,7 +84,7 @@ describe("Hook system", () => {
   it("multiple hooks execute in order", () => {
     const db2 = sumak({
       dialect: pgDialect(),
-      tables: { users: { id: serial() } },
+      schema: defineSchema({ tables: { users: { id: serial() } } }),
     })
 
     const order: string[] = []
@@ -99,7 +102,7 @@ describe("Hook system", () => {
   it("hook receives table name in context", () => {
     const db2 = sumak({
       dialect: pgDialect(),
-      tables: { users: { id: serial() } },
+      schema: defineSchema({ tables: { users: { id: serial() } } }),
     })
 
     let receivedTable: string | undefined
@@ -114,7 +117,7 @@ describe("Hook system", () => {
   it("insert:before hook fires for INSERT", () => {
     const db2 = sumak({
       dialect: pgDialect(),
-      tables: { users: { id: serial(), name: text().notNull() } },
+      schema: defineSchema({ tables: { users: { id: serial(), name: text().notNull() } } }),
     })
 
     const handler = vi.fn()

@@ -4,14 +4,16 @@ import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import type { Dialect } from "../../src/dialect/types.ts"
+import type { Schema } from "../../src/schema/define-schema.ts"
+import type { Sumak } from "../../src/sumak.ts"
 import { sumak } from "../../src/sumak.ts"
-import type { TablesConfig } from "../../src/sumak.ts"
 import type { CompiledQuery, SQLDialect } from "../../src/types.ts"
 
 /**
  * Cross-dialect parity test helper.
  *
- * Takes a builder function (one that accepts a typed `db` and returns an
+ * Takes a builder function (one that accepts the typed `db` and returns an
  * object with `.toSQL()` or `.compile()`) plus a per-dialect expectation
  * map, then runs the same builder against all four dialects and checks
  * each against its expected output.
@@ -45,8 +47,6 @@ export type ParityExpectation =
 
 export type ParityMatrix = Partial<Record<SQLDialect, ParityExpectation>>
 
-type TablesShape = TablesConfig
-
 const DIALECT_FACTORIES = {
   pg: pgDialect,
   mysql: mysqlDialect,
@@ -60,8 +60,8 @@ const DIALECT_FACTORIES = {
  *
  * ```ts
  * assertParity(
- *   (db) => db.selectFrom("users").select("id").where(({ id }) => id.eq(1)),
- *   { users: { id: serial().primaryKey() } },
+ *   (db) => db.selectFrom("users").select("id").where(({ users }) => users.id.eq(1)),
+ *   defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
  *   {
  *     pg: { sql: `SELECT "id" FROM "users" WHERE ("id" = $1)`, params: [1] },
  *     mysql: { sql: "SELECT `id` FROM `users` WHERE (`id` = ?)", params: [1] },
@@ -71,14 +71,14 @@ const DIALECT_FACTORIES = {
  * )
  * ```
  */
-export function assertParity<T extends TablesShape>(
-  build: (db: ReturnType<typeof sumak<T>>) => { toSQL: () => CompiledQuery },
-  tables: T,
+export function assertParity<S extends Schema>(
+  build: (db: Sumak<S, SQLDialect>) => { toSQL: () => CompiledQuery },
+  schema: S,
   matrix: ParityMatrix,
 ): void {
   for (const [dialect, expected] of Object.entries(matrix) as [SQLDialect, ParityExpectation][]) {
     if (expected === undefined) continue
-    const db = sumak({ dialect: DIALECT_FACTORIES[dialect](), tables })
+    const db = sumak({ dialect: DIALECT_FACTORIES[dialect]() as Dialect<SQLDialect>, schema })
     runOne(dialect, () => build(db), expected)
   }
 }
@@ -90,19 +90,19 @@ export function assertParity<T extends TablesShape>(
  * builder against each dialect.
  *
  * ```ts
- * runPerDialect((db) => db.selectFrom("users").selectAll(), { users: {...} }, {
+ * runPerDialect((db) => db.selectFrom("users").selectAll(), defineSchema({ tables: {...} }), {
  *   pg: (qb) => expect(qb.toSQL().sql).toContain(`"users"`),
  *   mysql: (qb) => expect(qb.toSQL().sql).toContain("`users`"),
  * })
  * ```
  */
-export function runPerDialect<T extends TablesShape, B>(
-  build: (db: ReturnType<typeof sumak<T>>) => B,
-  tables: T,
+export function runPerDialect<S extends Schema, B>(
+  build: (db: Sumak<S, SQLDialect>) => B,
+  schema: S,
   per: Partial<Record<SQLDialect, (qb: B) => void>>,
 ): void {
   for (const [dialect, assertion] of Object.entries(per) as [SQLDialect, (qb: B) => void][]) {
-    const db = sumak({ dialect: DIALECT_FACTORIES[dialect](), tables })
+    const db = sumak({ dialect: DIALECT_FACTORIES[dialect]() as Dialect<SQLDialect>, schema })
     assertion(build(db) as B)
   }
 }

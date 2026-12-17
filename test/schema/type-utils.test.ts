@@ -19,14 +19,14 @@ const users = defineTable("users", {
   id: serial().primaryKey(),
   name: text().notNull(),
   email: text().notNull(),
-  active: boolean().defaultTo(true),
+  active: boolean().notNull().defaultTo(true),
 })
 
 const posts = defineTable("posts", {
   id: serial().primaryKey(),
   title: text().notNull(),
   userId: serial(),
-  createdAt: timestamp().defaultTo("now()"),
+  createdAt: timestamp().notNull().defaultTo("now()"),
 })
 
 type DB = {

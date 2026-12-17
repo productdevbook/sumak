@@ -1,7 +1,7 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { typedCol } from "../../src/ast/typed-expression.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
 import {
   avg,
   corr,
@@ -14,9 +14,10 @@ import {
   stddevPop,
   variance,
   variancePop,
-} from "../../src/builder/eb.ts"
-import { pgDialect } from "../../src/dialect/pg.ts"
+} from "../../src/pg.ts"
+import { column } from "../../src/query/expression.ts"
 import { real, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
@@ -68,12 +69,16 @@ const schema = {
   },
 }
 
-const x = typedCol<number>("x")
-const y = typedCol<number>("y")
+const x = column<number>("x")
+const y = column<number>("y")
 
 describe("Statistical aggregates roundtrip via pglite", () => {
   it("STDDEV / variance on a known linear dataset", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("stat_metrics")
       .select({
@@ -95,7 +100,11 @@ describe("Statistical aggregates roundtrip via pglite", () => {
   })
 
   it("CORR / COVAR_* / REGR_* on a perfect linear relationship", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("stat_metrics")
       .select({

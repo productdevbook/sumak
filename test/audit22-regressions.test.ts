@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest"
 
 import { col, eq } from "../src/ast/expression.ts"
-import { DeleteBuilder } from "../src/builder/delete.ts"
 import { UnsupportedDialectFeatureError } from "../src/errors.ts"
 import { DDLPrinter } from "../src/printer/ddl.ts"
 import { PgPrinter } from "../src/printer/pg.ts"
+import { deleteNode } from "./helpers/nodes.ts"
 
 describe("Audit #22 regressions", () => {
   describe("Multi-action ALTER TABLE emits one comma-joined statement on pg/mysql", () => {
@@ -93,19 +93,26 @@ describe("Audit #22 regressions", () => {
 
   describe("PG DELETE with JOIN is rejected (pointer at .using)", () => {
     it("rejects innerJoin on DELETE for pg dialect", () => {
-      const node = new DeleteBuilder()
-        .from("orders")
-        .innerJoin("customers", eq(col("customer_id", "orders"), col("id", "customers")))
-        .build()
+      const node = {
+        ...deleteNode("orders"),
+        joins: [
+          {
+            type: "join" as const,
+            joinType: "INNER" as const,
+            table: { type: "table_ref" as const, name: "customers" },
+            on: eq(col("customer_id", "orders"), col("id", "customers")),
+          },
+        ],
+      }
       expect(() => new PgPrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
     })
 
     it("DELETE ... USING still works on pg", () => {
-      const node = new DeleteBuilder()
-        .from("orders")
-        .using("customers")
-        .where(eq(col("customer_id", "orders"), col("id", "customers")))
-        .build()
+      const node = {
+        ...deleteNode("orders"),
+        using: { type: "table_ref" as const, name: "customers" },
+        where: eq(col("customer_id", "orders"), col("id", "customers")),
+      }
       const r = new PgPrinter().print(node)
       expect(r.sql).toContain("USING")
     })

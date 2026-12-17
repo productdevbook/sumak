@@ -1,49 +1,48 @@
 import { describe, expect, it } from "vitest"
 
-import {
-  count,
-  countDistinct,
-  denseRank,
-  lag,
-  lead,
-  ntile,
-  over,
-  rank,
-  rowNumber,
-  sum,
-  val,
-} from "../../src/builder/eb.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import { val } from "../../src/query/expression.ts"
+import {
+  count,
+  denseRank,
+  lag,
+  lead,
+  ntile,
+  rank,
+  rowNumber,
+  sum,
+} from "../../src/query/functions.ts"
 import { boolean, integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    employees: {
-      id: serial().primaryKey(),
-      name: text().notNull(),
-      dept: text().notNull(),
-      salary: integer().notNull(),
-      active: boolean().defaultTo(true),
+  schema: defineSchema({
+    tables: {
+      employees: {
+        id: serial().primaryKey(),
+        name: text().notNull(),
+        dept: text().notNull(),
+        salary: integer().notNull(),
+        active: boolean().defaultTo(true),
+      },
     },
-  },
+  }),
 })
-
-const p = db.printer()
 
 describe("Window Functions", () => {
   it("ROW_NUMBER() OVER (ORDER BY id)", () => {
     const q = db
       .selectFrom("employees")
       .select("name")
-      .select({
-        rn: over(rowNumber(), (w) => w.orderBy("id")),
-      })
-      .compile(p)
+      .select(({ employees }) => ({
+        rn: rowNumber().over({ orderBy: [employees.id.asc()] }),
+      }))
+      .toSQL()
     expect(q.sql).toContain("ROW_NUMBER() OVER (ORDER BY")
     expect(q.sql).toContain('"rn"')
   })
@@ -51,10 +50,13 @@ describe("Window Functions", () => {
   it("ROW_NUMBER() OVER (PARTITION BY dept ORDER BY salary DESC)", () => {
     const q = db
       .selectFrom("employees")
-      .select({
-        rn: over(rowNumber(), (w) => w.partitionBy("dept").orderBy("salary", "DESC")),
-      })
-      .compile(p)
+      .select(({ employees }) => ({
+        rn: rowNumber().over({
+          partitionBy: [employees.dept],
+          orderBy: [employees.salary.desc()],
+        }),
+      }))
+      .toSQL()
     expect(q.sql).toContain("ROW_NUMBER() OVER (PARTITION BY")
     expect(q.sql).toContain("ORDER BY")
     expect(q.sql).toContain("DESC")
@@ -63,35 +65,38 @@ describe("Window Functions", () => {
   it("RANK()", () => {
     const q = db
       .selectFrom("employees")
-      .select({
-        rnk: over(rank(), (w) => w.orderBy("salary", "DESC")),
-      })
-      .compile(p)
+      .select(({ employees }) => ({
+        rnk: rank().over({ orderBy: [employees.salary.desc()] }),
+      }))
+      .toSQL()
     expect(q.sql).toContain("RANK() OVER")
   })
 
   it("DENSE_RANK()", () => {
     const q = db
       .selectFrom("employees")
-      .select({
-        drnk: over(denseRank(), (w) => w.orderBy("salary", "DESC")),
-      })
-      .compile(p)
+      .select(({ employees }) => ({
+        drnk: denseRank().over({ orderBy: [employees.salary.desc()] }),
+      }))
+      .toSQL()
     expect(q.sql).toContain("DENSE_RANK() OVER")
   })
 
   it("SUM() OVER with frame", () => {
     const q = db
       .selectFrom("employees")
-      .select({
-        running_total: over(sum(val(1) as any), (w) =>
-          w
-            .partitionBy("dept")
-            .orderBy("salary")
-            .rows({ type: "unbounded_preceding" }, { type: "current_row" }),
-        ),
-      })
-      .compile(p)
+      .select(({ employees }) => ({
+        running_total: sum(val(1)).over({
+          partitionBy: [employees.dept],
+          orderBy: [employees.salary.asc()],
+          frame: {
+            kind: "ROWS",
+            start: { type: "unbounded_preceding" },
+            end: { type: "current_row" },
+          },
+        }),
+      }))
+      .toSQL()
     expect(q.sql).toContain("SUM(")
     expect(q.sql).toContain("ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW")
   })
@@ -99,24 +104,27 @@ describe("Window Functions", () => {
   it("COUNT() OVER with range frame", () => {
     const q = db
       .selectFrom("employees")
-      .select({
-        cnt: over(count(), (w) =>
-          w
-            .orderBy("salary")
-            .range({ type: "preceding", value: 100 }, { type: "following", value: 100 }),
-        ),
-      })
-      .compile(p)
+      .select(({ employees }) => ({
+        cnt: count().over({
+          orderBy: [employees.salary.asc()],
+          frame: {
+            kind: "RANGE",
+            start: { type: "preceding", value: 100 },
+            end: { type: "following", value: 100 },
+          },
+        }),
+      }))
+      .toSQL()
     expect(q.sql).toContain("RANGE BETWEEN 100 PRECEDING AND 100 FOLLOWING")
   })
 
   it("NTILE(4)", () => {
     const q = db
       .selectFrom("employees")
-      .select({
-        quartile: over(ntile(4), (w) => w.orderBy("salary", "DESC")),
-      })
-      .compile(p)
+      .select(({ employees }) => ({
+        quartile: ntile(4).over({ orderBy: [employees.salary.desc()] }),
+      }))
+      .toSQL()
     expect(q.sql).toContain("NTILE(4)")
     expect(q.sql).toContain("OVER")
   })
@@ -124,10 +132,10 @@ describe("Window Functions", () => {
   it("LAG()", () => {
     const q = db
       .selectFrom("employees")
-      .select({
-        prev_salary: over(lag(val(0) as any, 1), (w) => w.orderBy("salary")),
-      })
-      .compile(p)
+      .select(({ employees }) => ({
+        prev_salary: lag(val(0), 1).over({ orderBy: [employees.salary.asc()] }),
+      }))
+      .toSQL()
     expect(q.sql).toContain("LAG(")
     expect(q.sql).toContain("OVER")
   })
@@ -135,10 +143,10 @@ describe("Window Functions", () => {
   it("LEAD()", () => {
     const q = db
       .selectFrom("employees")
-      .select({
-        next_salary: over(lead(val(0) as any, 1), (w) => w.orderBy("salary")),
-      })
-      .compile(p)
+      .select(({ employees }) => ({
+        next_salary: lead(val(0), 1).over({ orderBy: [employees.salary.asc()] }),
+      }))
+      .toSQL()
     expect(q.sql).toContain("LEAD(")
     expect(q.sql).toContain("OVER")
   })
@@ -147,70 +155,53 @@ describe("Window Functions", () => {
     const q = db
       .selectFrom("employees")
       .select({
-        total: over(count(), (w) => w),
+        total: count().over({}),
       })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain("COUNT(*) OVER ()")
   })
 })
 
 describe("COUNT(DISTINCT)", () => {
+  const tables = {
+    employees: {
+      id: serial().primaryKey(),
+      dept: text().notNull(),
+    },
+  }
+
   it("COUNT(DISTINCT col) in PG", () => {
     const q = db
       .selectFrom("employees")
-      .select({ unique_count: countDistinct(val("test") as any) })
-      .compile(p)
+      .select({ unique_count: count(val("test"), { distinct: true }) })
+      .toSQL()
     expect(q.sql).toContain("COUNT(DISTINCT")
   })
 
   it("COUNT(DISTINCT col) in MySQL", () => {
-    const mydb = sumak({
-      dialect: mysqlDialect(),
-      tables: {
-        employees: {
-          id: serial().primaryKey(),
-          dept: text().notNull(),
-        },
-      },
-    })
+    const mydb = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables }) })
     const q = mydb
       .selectFrom("employees")
-      .select({ unique_count: countDistinct(val("test") as any) })
-      .compile(mydb.printer())
+      .select({ unique_count: count(val("test"), { distinct: true }) })
+      .toSQL()
     expect(q.sql).toContain("COUNT(DISTINCT")
   })
 
   it("COUNT(DISTINCT col) in MSSQL", () => {
-    const msdb = sumak({
-      dialect: mssqlDialect(),
-      tables: {
-        employees: {
-          id: serial().primaryKey(),
-          dept: text().notNull(),
-        },
-      },
-    })
+    const msdb = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables }) })
     const q = msdb
       .selectFrom("employees")
-      .select({ unique_count: countDistinct(val("test") as any) })
-      .compile(msdb.printer())
+      .select({ unique_count: count(val("test"), { distinct: true }) })
+      .toSQL()
     expect(q.sql).toContain("COUNT(DISTINCT")
   })
 
   it("COUNT(DISTINCT col) in SQLite", () => {
-    const sldb = sumak({
-      dialect: sqliteDialect(),
-      tables: {
-        employees: {
-          id: serial().primaryKey(),
-          dept: text().notNull(),
-        },
-      },
-    })
+    const sldb = sumak({ dialect: sqliteDialect(), schema: defineSchema({ tables }) })
     const q = sldb
       .selectFrom("employees")
-      .select({ unique_count: countDistinct(val("test") as any) })
-      .compile(sldb.printer())
+      .select({ unique_count: count(val("test"), { distinct: true }) })
+      .toSQL()
     expect(q.sql).toContain("COUNT(DISTINCT")
   })
 })

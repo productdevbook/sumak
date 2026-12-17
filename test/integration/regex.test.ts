@@ -1,10 +1,11 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { typedCol } from "../../src/ast/typed-expression.ts"
-import { regexpLike, regexpMatches, regexpReplace, regexpSubstr } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { regexpLike, regexpMatches, regexpReplace, regexpSubstr } from "../../src/pg.ts"
+import { column } from "../../src/query/expression.ts"
 import { serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
@@ -45,15 +46,19 @@ const schema = {
   },
 }
 
-const body = typedCol<string>("body")
-const email = typedCol<string>("email")
+const body = column<string>("body")
+const email = column<string>("email")
 
 describe("regexpReplace roundtrip via PGlite", () => {
   it("REGEXP_REPLACE strips non-digits", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("rx_posts")
-      .select({ digits: regexpReplace(body, "[^0-9]", "", "g") as never })
+      .select({ digits: regexpReplace(body, "[^0-9]", "", "g") })
       .orderBy("id")
       .many()
     expect(rows).toHaveLength(4)
@@ -63,11 +68,15 @@ describe("regexpReplace roundtrip via PGlite", () => {
   })
 
   it("REGEXP_REPLACE without the 'g' flag replaces only the first match", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("rx_posts")
-      .select({ once: regexpReplace(body, "[0-9]", "*") as never })
-      .where(({ id }) => id.eq(1))
+      .select({ once: regexpReplace(body, "[0-9]", "*") })
+      .where(({ rx_posts }) => rx_posts.id.eq(1))
       .many()
     expect(rows).toHaveLength(1)
     // 'phone 555-0100' -> 'phone *55-0100' (only the first digit is replaced).
@@ -77,7 +86,11 @@ describe("regexpReplace roundtrip via PGlite", () => {
 
 describe("regexpLike roundtrip via PGlite", () => {
   it("REGEXP_LIKE filters rows where the column matches the pattern", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("rx_posts")
       .selectAll()
@@ -96,7 +109,11 @@ describe("regexpLike roundtrip via PGlite", () => {
   })
 
   it("REGEXP_LIKE with the 'i' flag is case-insensitive", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("rx_posts")
       .selectAll()
@@ -109,7 +126,11 @@ describe("regexpLike roundtrip via PGlite", () => {
 
 describe("regexpMatches roundtrip via PGlite", () => {
   it("REGEXP_MATCHES returns the capture-group array", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("rx_posts")
       .select({
@@ -117,9 +138,9 @@ describe("regexpMatches roundtrip via PGlite", () => {
         // `\s`: sumak's escape policy passes `\` through as a literal
         // backslash for safety against the MySQL BACKSLASH_ESCAPES
         // mode, so PG-flavoured `\s` would be matched literally.
-        host: regexpMatches(body, "https?://([^ ]+)") as never,
+        host: regexpMatches(body, "https?://([^ ]+)"),
       })
-      .where(({ id }) => id.eq(2))
+      .where(({ rx_posts }) => rx_posts.id.eq(2))
       .many()
     expect(rows).toHaveLength(1)
     // PG returns a text[] — accept either the array form or, if the
@@ -135,13 +156,17 @@ describe("regexpMatches roundtrip via PGlite", () => {
 
 describe("regexpSubstr roundtrip via PGlite", () => {
   it("REGEXP_SUBSTR returns the first matched substring", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("rx_posts")
       // POSIX `[[:digit:]]` rather than `\d` — see the comment in
       // regexpLike above for why backslash escapes round-trip as
       // literal backslashes through sumak's literal-escape policy.
-      .select({ first: regexpSubstr(body, "[[:digit:]]+") as never })
+      .select({ first: regexpSubstr(body, "[[:digit:]]+") })
       .orderBy("id")
       .many()
     expect(rows).toHaveLength(4)

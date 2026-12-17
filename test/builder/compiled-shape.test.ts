@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest"
 
+import { placeholder } from "../../src/builder/compiled.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { placeholder, sumak } from "../../src/index.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 // A compiled query exists so that a request does nothing but fill parameters.
 // These pin the properties that make that true; the timing itself belongs in
@@ -10,15 +12,17 @@ import { integer, serial, text } from "../../src/schema/column.ts"
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    users: { id: serial().primaryKey(), name: text().notNull(), age: integer().notNull() },
-  },
+  schema: defineSchema({
+    tables: {
+      users: { id: serial().primaryKey(), name: text().notNull(), age: integer().notNull() },
+    },
+  }),
 })
 
 const findUser = db
   .selectFrom("users")
   .select("id", "name")
-  .where(({ id }) => id.eq(placeholder("id") as never))
+  .where(({ users }) => users.id.eq(placeholder("id")))
   .toCompiled<{ id: number }>()
 
 describe("a compiled query is compiled once", () => {
@@ -41,7 +45,9 @@ describe("a compiled query is compiled once", () => {
     let compiles = 0
     const counted = sumak({
       dialect: pgDialect(),
-      tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      schema: defineSchema({
+        tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      }),
       plugins: [
         {
           name: "count-compiles",
@@ -56,7 +62,7 @@ describe("a compiled query is compiled once", () => {
     const query = counted
       .selectFrom("users")
       .select("id")
-      .where(({ id }) => id.eq(placeholder("id") as never))
+      .where(({ users }) => users.id.eq(placeholder("id")))
       .toCompiled<{ id: number }>()
 
     const afterCompile = compiles
@@ -72,7 +78,7 @@ describe("a compiled query is compiled once", () => {
       const names = Array.from({ length: arity }, (_, i) => `p${i}`)
       let builder = db.selectFrom("users").selectAll()
       for (const name of names) {
-        builder = builder.where(({ age }) => age.gt(placeholder(name) as never))
+        builder = builder.where(({ users }) => users.age.gt(placeholder(name)))
       }
       const compiled = builder.toCompiled<Record<string, number>>()
       const params: Record<string, number> = {}

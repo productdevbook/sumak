@@ -9,7 +9,7 @@ export default defineEventHandler(async (event) => {
   return db
     .selectFrom("events")
     .select("id", "source", "payload", "occurredAt", "seq")
-    .where(({ seq }) => seq.lt(before))
+    .where(({ events }) => events.seq.lt(before))
     .orderBy("seq", "DESC")
     .limit(limit)
     .many()

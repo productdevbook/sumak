@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import type { QueryEvent } from "../../src/driver/types.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
@@ -35,7 +36,7 @@ const schema = {
   oq_users: {
     id: serial().primaryKey(),
     name: text().notNull(),
-    age: integer().nullable(),
+    age: integer(),
   },
 }
 
@@ -45,7 +46,7 @@ describe("SumakConfig.onQuery", () => {
     const db = sumak({
       dialect: pgDialect(),
       driver: pgliteDriver(pg),
-      tables: schema,
+      schema: defineSchema({ tables: schema }),
       onQuery: listener,
     })
     const rows = await db.selectFrom("oq_users").selectAll().many()
@@ -71,13 +72,13 @@ describe("SumakConfig.onQuery", () => {
     const db = sumak({
       dialect: pgDialect(),
       driver: pgliteDriver(pg),
-      tables: schema,
+      schema: defineSchema({ tables: schema }),
       onQuery: listener,
     })
     await db
       .update("oq_users")
       .set({ age: 99 })
-      .where(({ name }) => name.eq("Alice"))
+      .where(({ oq_users }) => oq_users.name.eq("Alice"))
       .exec()
 
     expect(events).toHaveLength(2)
@@ -94,7 +95,7 @@ describe("SumakConfig.onQuery", () => {
     const db = sumak({
       dialect: pgDialect(),
       driver: pgliteDriver(pg),
-      tables: schema,
+      schema: defineSchema({ tables: schema }),
       onQuery: listener,
     })
     await expect(
@@ -114,7 +115,7 @@ describe("SumakConfig.onQuery", () => {
     const db = sumak({
       dialect: pgDialect(),
       driver: pgliteDriver(pg),
-      tables: schema,
+      schema: defineSchema({ tables: schema }),
       onQuery: () => {
         throw new Error("listener boom")
       },
@@ -129,7 +130,7 @@ describe("SumakConfig.onQuery", () => {
     const db = sumak({
       dialect: pgDialect(),
       driver: pgliteDriver(pg),
-      tables: schema,
+      schema: defineSchema({ tables: schema }),
       onQuery: listener,
     })
     await db.transaction(async (tx) => {
@@ -154,7 +155,7 @@ describe("SumakConfig.onQuery", () => {
     const db = sumak({
       dialect: pgDialect(),
       driver: pgliteDriver(pg),
-      tables: schema,
+      schema: defineSchema({ tables: schema }),
       onQuery: listener,
     })
     await expect(
@@ -174,7 +175,7 @@ describe("SumakConfig.onQuery", () => {
     const db = sumak({
       dialect: pgDialect(),
       driver: pgliteDriver(pg),
-      tables: schema,
+      schema: defineSchema({ tables: schema }),
     })
     const rows = await db.selectFrom("oq_users").selectAll().many()
     expect(rows).toHaveLength(2)

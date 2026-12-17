@@ -9,7 +9,11 @@ import {
   isPlaceholder,
   placeholder,
 } from "../../src/builder/compiled.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
 import { PgPrinter } from "../../src/printer/pg.ts"
+import { serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 describe("placeholder", () => {
   it("creates a placeholder marker", () => {
@@ -157,19 +161,17 @@ describe("collectPlaceholders", () => {
 })
 
 describe("builder.toCompiled() — chainable compile-query entry point", () => {
-  it("SELECT builder exposes .toCompiled()", async () => {
-    const { sumak } = await import("../../src/sumak.ts")
-    const { pgDialect } = await import("../../src/dialect/pg.ts")
-    const { serial, text } = await import("../../src/schema/column.ts")
-
-    const db = sumak({
-      dialect: pgDialect(),
+  const db = sumak({
+    dialect: pgDialect(),
+    schema: defineSchema({
       tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
-    })
+    }),
+  })
 
+  it("SELECT builder exposes .toCompiled()", () => {
     const findUser = db
       .selectFrom("users")
-      .where(({ id }) => id.eq(placeholder("userId") as unknown as number))
+      .where(({ users }) => users.id.eq(placeholder("userId")))
       .select("id", "name")
       .toCompiled<{ userId: number }>()
 
@@ -184,20 +186,11 @@ describe("builder.toCompiled() — chainable compile-query entry point", () => {
     expect(r1.sql).toBe(r2.sql)
   })
 
-  it("UPDATE builder exposes .toCompiled()", async () => {
-    const { sumak } = await import("../../src/sumak.ts")
-    const { pgDialect } = await import("../../src/dialect/pg.ts")
-    const { serial, text } = await import("../../src/schema/column.ts")
-
-    const db = sumak({
-      dialect: pgDialect(),
-      tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
-    })
-
+  it("UPDATE builder exposes .toCompiled()", () => {
     const renameUser = db
       .update("users")
-      .set({ name: placeholder("newName") as unknown as string })
-      .where(({ id }) => id.eq(placeholder("id") as unknown as number))
+      .set({ name: placeholder("newName") })
+      .where(({ users }) => users.id.eq(placeholder("id")))
       .toCompiled<{ id: number; newName: string }>()
 
     const r = renameUser({ id: 1, newName: "Alice" })

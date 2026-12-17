@@ -1,9 +1,9 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { val, valuesClause } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
@@ -28,24 +28,22 @@ describe("VALUES derived table against pglite", () => {
     const db = sumak({
       dialect: pgDialect(),
       driver: pgliteDriver(pg),
-      tables: {
-        vc_scores: {
-          id: serial().primaryKey(),
-          name: text().notNull(),
-          points: integer().notNull(),
+      schema: defineSchema({
+        tables: {
+          vc_scores: {
+            id: serial().primaryKey(),
+            name: text().notNull(),
+            points: integer().notNull(),
+          },
         },
-      },
+      }),
     })
-    const seed = valuesClause({
-      alias: "seed",
-      columns: ["id", "label"],
-      rows: [
-        [val(1), val("one")],
-        [val(2), val("two")],
-        [val(3), val("three")],
-      ],
-    })
-    const rows = await db.selectFromValues(seed).selectAll().many()
+    const seed = db.values("seed", [
+      { id: 1, label: "one" },
+      { id: 2, label: "two" },
+      { id: 3, label: "three" },
+    ])
+    const rows = await db.selectFrom(seed).selectAll().many()
     expect(rows).toHaveLength(3)
     expect(rows.map((r) => r.label).sort()).toEqual(["one", "three", "two"])
   })

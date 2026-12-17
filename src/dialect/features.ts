@@ -231,7 +231,7 @@ export const FEATURES = {
    * the same semantics under a different syntax (`GROUP BY a, b WITH
    * ROLLUP`) — not surfaced via `GROUPING_ROLLUP` because emitting
    * the standard form on MySQL would fail at parse. MySQL users can
-   * write `WITH ROLLUP` via `unsafeRawExpr` today; a dedicated
+   * write `WITH ROLLUP` via `sql.unsafe` today; a dedicated
    * builder switch is a follow-up.
    */
   GROUPING_ROLLUP: { label: "ROLLUP", dialects: ["pg", "mssql", "sqlite"] },
@@ -658,7 +658,14 @@ export const FEATURES = {
   EXPLAIN_TREE: { label: "EXPLAIN TREE", dialects: ["mysql"] },
 } as const satisfies Record<string, FeatureDef>
 
-export type FeatureKey = keyof typeof FEATURES
+export type FeatureName = keyof typeof FEATURES
+export type FeatureKey = FeatureName
+
+/** True when feature `F` is supported by dialect `D`, resolved at the type level. */
+export type Supports<
+  D extends SQLDialect,
+  F extends FeatureName,
+> = D extends (typeof FEATURES)[F]["dialects"][number] ? true : false
 
 /** True iff `dialect` appears in the feature's supported list. */
 export function supportsFeature(dialect: SQLDialect, feature: FeatureKey): boolean {

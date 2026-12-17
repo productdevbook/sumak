@@ -1,32 +1,33 @@
 import { describe, expect, it } from "vitest"
 
-import { col } from "../../src/ast/expression.ts"
-import { cube, groupingSets, rollup } from "../../src/builder/eb.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { cube, groupingSets, rollup } from "../../src/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
-const schema = {
-  sales: {
-    id: serial().primaryKey(),
-    region: text().notNull(),
-    category: text().notNull(),
-    amount: integer().notNull(),
+const schema = defineSchema({
+  tables: {
+    sales: {
+      id: serial().primaryKey(),
+      region: text().notNull(),
+      category: text().notNull(),
+      amount: integer().notNull(),
+    },
   },
-}
+})
 
 describe("groupingSets / cube / rollup — SQL emission", () => {
   it("PG: GROUPING SETS renders parenthesised sets", () => {
-    const db = sumak({ dialect: pgDialect(), tables: schema })
-    // Low-level approach: craft groupBy via groupingSets + col refs.
+    const db = sumak({ dialect: pgDialect(), schema })
     const { sql } = db
       .selectFrom("sales")
       .select("region", "category")
-      .groupBy(groupingSets([[col("region"), col("category")], [col("region")], []]))
+      .groupBy(({ sales }) => groupingSets([[sales.region, sales.category], [sales.region], []]))
       .toSQL()
     expect(sql).toMatch(/GROUP BY GROUPING SETS/)
     expect(sql).toMatch(/\(\s*"region"\s*,\s*"category"\s*\)/)
@@ -35,78 +36,78 @@ describe("groupingSets / cube / rollup — SQL emission", () => {
   })
 
   it("PG: CUBE(a, b) flattens to single list", () => {
-    const db = sumak({ dialect: pgDialect(), tables: schema })
+    const db = sumak({ dialect: pgDialect(), schema })
     const { sql } = db
       .selectFrom("sales")
       .select("region", "category")
-      .groupBy(cube(col("region"), col("category")))
+      .groupBy(({ sales }) => cube(sales.region, sales.category))
       .toSQL()
     expect(sql).toMatch(/GROUP BY CUBE\s*\(\s*"region"\s*,\s*"category"\s*\)/)
   })
 
   it("PG: ROLLUP(a, b) flattens to single list", () => {
-    const db = sumak({ dialect: pgDialect(), tables: schema })
+    const db = sumak({ dialect: pgDialect(), schema })
     const { sql } = db
       .selectFrom("sales")
       .select("region")
-      .groupBy(rollup(col("region"), col("category")))
+      .groupBy(({ sales }) => rollup(sales.region, sales.category))
       .toSQL()
     expect(sql).toMatch(/GROUP BY ROLLUP\s*\(\s*"region"\s*,\s*"category"\s*\)/)
   })
 
   it("MySQL: GROUPING SETS is rejected at compile time", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables: schema })
+    const db = sumak({ dialect: mysqlDialect(), schema })
     expect(() =>
       db
         .selectFrom("sales")
         .select("region")
-        .groupBy(groupingSets([[col("region")]]))
+        .groupBy(({ sales }) => groupingSets([[sales.region]]))
         .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("MySQL: ROLLUP is rejected at compile time (use WITH ROLLUP via raw SQL)", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables: schema })
+    const db = sumak({ dialect: mysqlDialect(), schema })
     expect(() =>
       db
         .selectFrom("sales")
         .select("region")
-        .groupBy(rollup(col("region")))
+        .groupBy(({ sales }) => rollup(sales.region))
         .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("SQLite: GROUPING SETS rejected; ROLLUP accepted", () => {
-    const db = sumak({ dialect: sqliteDialect(), tables: schema })
+    const db = sumak({ dialect: sqliteDialect(), schema })
     expect(() =>
       db
         .selectFrom("sales")
         .select("region")
-        .groupBy(groupingSets([[col("region")]]))
+        .groupBy(({ sales }) => groupingSets([[sales.region]]))
         .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
 
     const { sql } = db
       .selectFrom("sales")
       .select("region")
-      .groupBy(rollup(col("region")))
+      .groupBy(({ sales }) => rollup(sales.region))
       .toSQL()
     expect(sql).toMatch(/GROUP BY ROLLUP/)
   })
 
   it("MSSQL: all three grouping kinds accepted", () => {
-    const db = sumak({ dialect: mssqlDialect(), tables: schema })
+    const db = sumak({ dialect: mssqlDialect(), schema })
     const { sql: s1 } = db
       .selectFrom("sales")
       .select("region")
-      .groupBy(cube(col("region")))
+      .groupBy(({ sales }) => cube(sales.region))
       .toSQL()
     expect(s1).toMatch(/CUBE/)
 
     const { sql: s2 } = db
       .selectFrom("sales")
       .select("region")
-      .groupBy(groupingSets([[col("region")]]))
+      .groupBy(({ sales }) => groupingSets([[sales.region]]))
       .toSQL()
     expect(s2).toMatch(/GROUPING SETS/)
   })

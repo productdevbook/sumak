@@ -1,83 +1,82 @@
 import { describe, expect, it } from "vitest"
 
-import { Col } from "../../src/builder/eb.ts"
-import { SelectBuilder } from "../../src/builder/select.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
-describe("Typed DELETE with USING", () => {
+describe("DELETE with USING", () => {
   const db = sumak({
     dialect: pgDialect(),
-    tables: {
-      orders: { id: serial().primaryKey(), user_id: integer().notNull() },
-      users: { id: serial().primaryKey(), name: text().notNull() },
-    },
+    schema: defineSchema({
+      tables: {
+        orders: { id: serial().primaryKey(), user_id: integer().notNull() },
+        users: { id: serial().primaryKey(), name: text().notNull() },
+      },
+    }),
   })
 
-  it("typed using()", () => {
-    const orderId = new Col<number>("id", "orders")
-    const userId = new Col<number>("id", "users")
+  it("using()", () => {
     const q = db
       .deleteFrom("orders")
       .using("users")
-      .where(() => orderId.eq(userId))
-      .compile(db.printer())
+      .where(({ orders, users }) => orders.id.eq(users.id))
+      .toSQL()
     expect(q.sql).toContain("USING")
     expect(q.sql).toContain("WHERE")
   })
 })
 
-describe("Typed DELETE with JOIN", () => {
+describe("DELETE with JOIN", () => {
   const db = sumak({
     dialect: mysqlDialect(),
-    tables: {
-      orders: { id: serial().primaryKey(), user_id: integer().notNull() },
-      users: { id: serial().primaryKey(), name: text().notNull() },
-    },
+    schema: defineSchema({
+      tables: {
+        orders: { id: serial().primaryKey(), user_id: integer().notNull() },
+        users: { id: serial().primaryKey(), name: text().notNull() },
+      },
+    }),
   })
 
-  it("typed innerJoin()", () => {
-    const orderId = new Col<number>("user_id", "orders")
-    const userId = new Col<number>("id", "users")
+  it("innerJoin()", () => {
     const q = db
       .deleteFrom("orders")
-      .innerJoin("users", orderId.eq(userId))
-      .where(({ id }) => id.eq(1))
-      .compile(db.printer())
+      .innerJoin("users", ({ orders, users }) => orders.user_id.eq(users.id))
+      .where(({ orders }) => orders.id.eq(1))
+      .toSQL()
     expect(q.sql).toContain("INNER JOIN")
   })
 })
 
-describe("Typed UPDATE with JOIN", () => {
+describe("UPDATE with JOIN", () => {
   const db = sumak({
     dialect: mysqlDialect(),
-    tables: {
-      orders: { id: serial().primaryKey(), total: integer(), user_id: integer().notNull() },
-      users: { id: serial().primaryKey(), name: text().notNull() },
-    },
+    schema: defineSchema({
+      tables: {
+        orders: { id: serial().primaryKey(), total: integer(), user_id: integer().notNull() },
+        users: { id: serial().primaryKey(), name: text().notNull() },
+      },
+    }),
   })
 
-  it("typed innerJoin()", () => {
-    const orderId = new Col<number>("user_id", "orders")
-    const userId = new Col<number>("id", "users")
+  it("innerJoin()", () => {
     const q = db
       .update("orders")
       .set({ total: 0 })
-      .innerJoin("users", orderId.eq(userId))
-      .compile(db.printer())
+      .innerJoin("users", ({ orders, users }) => orders.user_id.eq(users.id))
+      .allRows()
+      .toSQL()
     expect(q.sql).toContain("INNER JOIN")
   })
 
-  it("typed leftJoin()", () => {
-    const orderId = new Col<number>("user_id", "orders")
-    const userId = new Col<number>("id", "users")
+  it("leftJoin()", () => {
     const q = db
       .update("orders")
       .set({ total: 0 })
-      .leftJoin("users", orderId.eq(userId))
-      .compile(db.printer())
+      .leftJoin("users", ({ orders, users }) => orders.user_id.eq(users.id))
+      .allRows()
+      .toSQL()
     expect(q.sql).toContain("LEFT JOIN")
   })
 })
@@ -85,24 +84,30 @@ describe("Typed UPDATE with JOIN", () => {
 describe("CROSS JOIN LATERAL", () => {
   const db = sumak({
     dialect: pgDialect(),
-    tables: {
-      users: { id: serial().primaryKey(), name: text().notNull() },
-    },
+    schema: defineSchema({
+      tables: {
+        users: { id: serial().primaryKey(), name: text().notNull() },
+        posts: { id: serial().primaryKey(), user_id: integer().notNull() },
+      },
+    }),
   })
 
-  it("untyped crossJoinLateral", () => {
-    const sub = new SelectBuilder().columns("id").from("posts").build()
-    const subNode = { type: "subquery" as const, query: sub, alias: "p" }
-    const node = new SelectBuilder().allColumns().from("users").crossJoinLateral(subNode).build()
+  it("crossJoinLateral builds a lateral CROSS join", () => {
+    const sub = db.selectFrom("posts").select("id")
+    const node = db
+      .selectFrom("users")
+      .crossJoinLateral(() => sub.as("p"))
+      .build()
     expect(node.joins[0]!.lateral).toBe(true)
     expect(node.joins[0]!.joinType).toBe("CROSS")
   })
 
   it("prints CROSS JOIN LATERAL", () => {
-    const sub = new SelectBuilder().columns("id").from("posts").build()
-    const subNode = { type: "subquery" as const, query: sub, alias: "p" }
-    const node = new SelectBuilder().allColumns().from("users").crossJoinLateral(subNode).build()
-    const q = db.printer().print(node)
+    const sub = db.selectFrom("posts").select("id")
+    const q = db
+      .selectFrom("users")
+      .crossJoinLateral(() => sub.as("p"))
+      .toSQL()
     expect(q.sql).toContain("CROSS JOIN LATERAL")
   })
 })

@@ -1,33 +1,35 @@
 import { describe, expect, it } from "vitest"
 
-import { typedCol } from "../../src/ast/typed-expression.ts"
-import { age, dateTrunc, extract } from "../../src/builder/eb.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { age, dateTrunc, extract } from "../../src/pg.ts"
+import { column } from "../../src/query/expression.ts"
 import { serial, text, timestamp } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
-const tables = {
-  events: {
-    id: serial().primaryKey(),
-    region: text().notNull(),
-    created_at: timestamp().notNull(),
-    deleted_at: timestamp().nullable(),
+const schema = defineSchema({
+  tables: {
+    events: {
+      id: serial().primaryKey(),
+      region: text().notNull(),
+      created_at: timestamp().notNull(),
+      deleted_at: timestamp(),
+    },
   },
-}
+})
 
 describe("extract — PG", () => {
-  const db = sumak({ dialect: pgDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: pgDialect(), schema })
 
   it("extract('year', col) emits EXTRACT(YEAR FROM col)", () => {
     const q = db
       .selectFrom("events")
-      .select({ yr: extract("year", typedCol<Date>("created_at")) })
-      .compile(p)
+      .select({ yr: extract("year", column<Date>("created_at")) })
+      .toSQL()
     expect(q.sql).toContain('EXTRACT(YEAR FROM "created_at")')
     expect(q.sql).toContain('AS "yr"')
     expect(q.params).toEqual([])
@@ -36,22 +38,22 @@ describe("extract — PG", () => {
   it("field name is case-insensitive on input; uppercased on output", () => {
     const q = db
       .selectFrom("events")
-      .select({ mo: extract("Month", typedCol<Date>("created_at")) })
-      .compile(p)
+      .select({ mo: extract("Month" as never, column<Date>("created_at")) })
+      .toSQL()
     expect(q.sql).toContain('EXTRACT(MONTH FROM "created_at")')
   })
 
   it("supports PG-flavour fields like EPOCH and DOW", () => {
     const q1 = db
       .selectFrom("events")
-      .select({ epoch: extract("epoch", typedCol<Date>("created_at")) })
-      .compile(p)
+      .select({ epoch: extract("epoch", column<Date>("created_at")) })
+      .toSQL()
     expect(q1.sql).toContain('EXTRACT(EPOCH FROM "created_at")')
 
     const q2 = db
       .selectFrom("events")
-      .select({ dow: extract("DOW", typedCol<Date>("created_at")) })
-      .compile(p)
+      .select({ dow: extract("DOW", column<Date>("created_at")) })
+      .toSQL()
     expect(q2.sql).toContain('EXTRACT(DOW FROM "created_at")')
   })
 
@@ -59,20 +61,22 @@ describe("extract — PG", () => {
     const q = db
       .selectFrom("events")
       .select("region")
-      .select({ yr: extract("year", typedCol<Date>("created_at")) })
-      .compile(p)
+      .select({ yr: extract("year", column<Date>("created_at")) })
+      .toSQL()
     // Just verifying it survives normalize/print; the type-level shape is `Expression<number>`.
     expect(q.sql).toContain("EXTRACT(YEAR FROM")
     expect(q.sql).toContain('"region"')
   })
 
   it("rejects an unknown field at build time", () => {
-    expect(() => extract("nope", typedCol<Date>("created_at"))).toThrow(InvalidExpressionError)
+    expect(() => extract("nope" as never, column<Date>("created_at"))).toThrow(
+      InvalidExpressionError,
+    )
   })
 
   it("error message lists allowed fields", () => {
     try {
-      extract("invalid_field", typedCol<Date>("created_at"))
+      extract("invalid_field" as never, column<Date>("created_at"))
       expect.fail("should have thrown")
     } catch (e) {
       const err = e as Error
@@ -83,14 +87,13 @@ describe("extract — PG", () => {
 })
 
 describe("extract — MySQL", () => {
-  const db = sumak({ dialect: mysqlDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: mysqlDialect(), schema })
 
   it("emits EXTRACT(YEAR FROM `col`) on MySQL", () => {
     const q = db
       .selectFrom("events")
-      .select({ yr: extract("year", typedCol<Date>("created_at")) })
-      .compile(p)
+      .select({ yr: extract("year", column<Date>("created_at")) })
+      .toSQL()
     expect(q.sql).toContain("EXTRACT(YEAR FROM `created_at`)")
   })
 
@@ -98,22 +101,21 @@ describe("extract — MySQL", () => {
     for (const f of ["day", "hour", "minute", "second"] as const) {
       const q = db
         .selectFrom("events")
-        .select({ x: extract(f, typedCol<Date>("created_at")) })
-        .compile(p)
+        .select({ x: extract(f, column<Date>("created_at")) })
+        .toSQL()
       expect(q.sql).toContain(`EXTRACT(${f.toUpperCase()} FROM \`created_at\`)`)
     }
   })
 })
 
 describe("extract — SQLite", () => {
-  const db = sumak({ dialect: sqliteDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: sqliteDialect(), schema })
 
   it("rewrites EXTRACT(YEAR FROM col) to strftime on SQLite", () => {
     const q = db
       .selectFrom("events")
-      .select({ yr: extract("year", typedCol<Date>("created_at")) })
-      .compile(p)
+      .select({ yr: extract("year", column<Date>("created_at")) })
+      .toSQL()
     expect(q.sql).toContain(`CAST(strftime('%Y', "created_at") AS INTEGER)`)
   })
 
@@ -121,21 +123,20 @@ describe("extract — SQLite", () => {
     expect(() =>
       db
         .selectFrom("events")
-        .select({ x: extract("epoch", typedCol<Date>("created_at")) })
-        .compile(p),
+        .select({ x: extract("epoch", column<Date>("created_at")) })
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 })
 
 describe("extract — MSSQL", () => {
-  const db = sumak({ dialect: mssqlDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: mssqlDialect(), schema })
 
   it("rewrites EXTRACT(YEAR FROM col) to DATEPART on MSSQL", () => {
     const q = db
       .selectFrom("events")
-      .select({ yr: extract("year", typedCol<Date>("created_at")) })
-      .compile(p)
+      .select({ yr: extract("year", column<Date>("created_at")) })
+      .toSQL()
     expect(q.sql).toContain("DATEPART(year, [created_at])")
   })
 
@@ -143,21 +144,20 @@ describe("extract — MSSQL", () => {
     expect(() =>
       db
         .selectFrom("events")
-        .select({ x: extract("epoch", typedCol<Date>("created_at")) })
-        .compile(p),
+        .select({ x: extract("epoch", column<Date>("created_at")) })
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 })
 
 describe("dateTrunc — PG", () => {
-  const db = sumak({ dialect: pgDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: pgDialect(), schema })
 
   it("dateTrunc('month', col) emits DATE_TRUNC('month', col)", () => {
     const q = db
       .selectFrom("events")
-      .select({ bucket: dateTrunc("month", typedCol<Date>("created_at")) })
-      .compile(p)
+      .select({ bucket: dateTrunc("month", column<Date>("created_at")) })
+      .toSQL()
     expect(q.sql).toContain(`DATE_TRUNC('month', "created_at")`)
     expect(q.sql).toContain('AS "bucket"')
     // The unit is emitted as a string literal — *not* parameterised
@@ -168,48 +168,51 @@ describe("dateTrunc — PG", () => {
   it("unit is lowercased before emit (PG accepts case-insensitive but lowercase is canonical)", () => {
     const q = db
       .selectFrom("events")
-      .select({ b: dateTrunc("Hour", typedCol<Date>("created_at")) })
-      .compile(p)
+      .select({ b: dateTrunc("Hour", column<Date>("created_at")) })
+      .toSQL()
     expect(q.sql).toContain(`DATE_TRUNC('hour', "created_at")`)
   })
 
   it("composes with GROUP BY on a per-bucket aggregate", () => {
-    const bucket = dateTrunc("day", typedCol<Date>("created_at"))
-    const q = db.selectFrom("events").select({ b: bucket }).groupBy(bucket).compile(p)
+    const bucket = dateTrunc("day", column<Date>("created_at"))
+    const q = db
+      .selectFrom("events")
+      .select({ b: bucket })
+      .groupBy(() => bucket)
+      .toSQL()
     expect(q.sql).toContain("DATE_TRUNC('day'")
     expect(q.sql).toContain("GROUP BY")
   })
 
   it("rejects a unit with special characters at build time", () => {
-    expect(() => dateTrunc("year'); DROP TABLE x; --", typedCol<Date>("created_at"))).toThrow(
+    expect(() => dateTrunc("year'); DROP TABLE x; --", column<Date>("created_at"))).toThrow(
       InvalidExpressionError,
     )
   })
 
   it("rejects whitespace in the unit", () => {
-    expect(() => dateTrunc("year month", typedCol<Date>("created_at"))).toThrow(
+    expect(() => dateTrunc("year month", column<Date>("created_at"))).toThrow(
       InvalidExpressionError,
     )
   })
 })
 
 describe("dateTrunc — MSSQL", () => {
-  const db = sumak({ dialect: mssqlDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: mssqlDialect(), schema })
 
   it("emits DATETRUNC(unit, col)", () => {
     const q = db
       .selectFrom("events")
-      .select({ b: dateTrunc("month", typedCol<Date>("created_at")) })
-      .compile(p)
+      .select({ b: dateTrunc("month", column<Date>("created_at")) })
+      .toSQL()
     expect(q.sql).toContain("DATETRUNC(month, [created_at])")
   })
 
   it("maps week to iso_week", () => {
     const q = db
       .selectFrom("events")
-      .select({ b: dateTrunc("week", typedCol<Date>("created_at")) })
-      .compile(p)
+      .select({ b: dateTrunc("week", column<Date>("created_at")) })
+      .toSQL()
     expect(q.sql).toContain("DATETRUNC(iso_week, [created_at])")
   })
 
@@ -217,8 +220,8 @@ describe("dateTrunc — MSSQL", () => {
     expect(() =>
       db
         .selectFrom("events")
-        .select({ b: dateTrunc("decade", typedCol<Date>("created_at")) })
-        .compile(p),
+        .select({ b: dateTrunc("decade", column<Date>("created_at")) })
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 })
@@ -227,24 +230,22 @@ describe("dateTrunc — MySQL and SQLite throw", () => {
   it.each([["mysql", mysqlDialect()] as const, ["sqlite", sqliteDialect()] as const])(
     "throws UnsupportedDialectFeatureError on %s",
     (_name, dialect) => {
-      const db = sumak({ dialect, tables })
-      const p = db.printer()
+      const db = sumak({ dialect, schema })
       expect(() =>
         db
           .selectFrom("events")
-          .select({ b: dateTrunc("month", typedCol<Date>("created_at")) })
-          .compile(p),
+          .select({ b: dateTrunc("month", column<Date>("created_at")) })
+          .toSQL(),
       ).toThrow(UnsupportedDialectFeatureError)
     },
   )
 
   it("the error message names DATE_TRUNC so callers can grep the matrix", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables })
-    const p = db.printer()
+    const db = sumak({ dialect: mysqlDialect(), schema })
     try {
       db.selectFrom("events")
-        .select({ b: dateTrunc("month", typedCol<Date>("created_at")) })
-        .compile(p)
+        .select({ b: dateTrunc("month", column<Date>("created_at")) })
+        .toSQL()
       expect.fail("should have thrown")
     } catch (e) {
       const err = e as Error
@@ -254,14 +255,13 @@ describe("dateTrunc — MySQL and SQLite throw", () => {
 })
 
 describe("age — PG", () => {
-  const db = sumak({ dialect: pgDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: pgDialect(), schema })
 
   it("age(col) one-arg form emits AGE(col)", () => {
     const q = db
       .selectFrom("events")
-      .select({ a: age(typedCol<Date>("created_at")) })
-      .compile(p)
+      .select({ a: age(column<Date>("created_at")) })
+      .toSQL()
     expect(q.sql).toContain('AGE("created_at")')
     expect(q.sql).toContain('AS "a"')
   })
@@ -270,9 +270,9 @@ describe("age — PG", () => {
     const q = db
       .selectFrom("events")
       .select({
-        a: age(typedCol<Date>("deleted_at"), typedCol<Date>("created_at")),
+        a: age(column<Date>("deleted_at"), column<Date>("created_at")),
       })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain('AGE("deleted_at", "created_at")')
   })
 
@@ -284,9 +284,9 @@ describe("age — PG", () => {
       .select({
         // typedCol returns an Expression (not a Col instance) — exercises
         // the `isExpression` branch.
-        a: age(typedCol<Date>("deleted_at"), typedCol<Date>("created_at")),
+        a: age(column<Date>("deleted_at"), column<Date>("created_at")),
       })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain('AGE("deleted_at", "created_at")')
   })
 })
@@ -297,23 +297,21 @@ describe("age — non-PG dialects throw", () => {
     ["sqlite", sqliteDialect()] as const,
     ["mssql", mssqlDialect()] as const,
   ])("throws UnsupportedDialectFeatureError on %s", (_name, dialect) => {
-    const db = sumak({ dialect, tables })
-    const p = db.printer()
+    const db = sumak({ dialect, schema })
     expect(() =>
       db
         .selectFrom("events")
-        .select({ a: age(typedCol<Date>("created_at")) })
-        .compile(p),
+        .select({ a: age(column<Date>("created_at")) })
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("the error message names AGE", () => {
-    const db = sumak({ dialect: sqliteDialect(), tables })
-    const p = db.printer()
+    const db = sumak({ dialect: sqliteDialect(), schema })
     try {
       db.selectFrom("events")
-        .select({ a: age(typedCol<Date>("created_at")) })
-        .compile(p)
+        .select({ a: age(column<Date>("created_at")) })
+        .toSQL()
       expect.fail("should have thrown")
     } catch (e) {
       const err = e as Error

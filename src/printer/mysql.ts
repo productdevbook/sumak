@@ -58,7 +58,12 @@ export class MysqlPrinter extends BasePrinter {
       assertFeature("mysql", "INSERT_OVERRIDING")
     }
 
-    let sql = super.printInsert(node)
+    // MySQL spells INSERT ... DEFAULT VALUES as an empty column list and an empty row.
+    let sql = node.defaultValues
+      ? super
+          .printInsert({ ...node, defaultValues: false, columns: [], values: [[]] })
+          .replace(/ VALUES \(\)$/, " () VALUES ()")
+      : super.printInsert(node)
 
     if (node.onDuplicateKeyUpdate && node.onDuplicateKeyUpdate.length > 0) {
       const sets = node.onDuplicateKeyUpdate

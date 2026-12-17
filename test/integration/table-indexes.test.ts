@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
 import { integer, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
@@ -31,7 +32,7 @@ describe("table indexes — pglite roundtrip", () => {
         { indexes: [{ name: "uq_ix_users_email", columns: ["email"], unique: true }] },
       ),
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: schema })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: schema }) })
     await applyMigration(db, {}, schema)
 
     await db.insertInto("ix_users").values({ id: 1, email: "a@example.com" }).exec()
@@ -48,7 +49,7 @@ describe("table indexes — pglite roundtrip", () => {
         {
           id: integer().primaryKey(),
           title: text().notNull(),
-          deletedAt: integer().nullable(),
+          deletedAt: integer(),
         },
         {
           indexes: [
@@ -61,7 +62,7 @@ describe("table indexes — pglite roundtrip", () => {
         },
       ),
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: schema })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: schema }) })
     await applyMigration(db, {}, schema)
 
     // The index is present in pg_indexes with the partial predicate.
@@ -113,7 +114,7 @@ describe("table indexes — pglite roundtrip", () => {
     const after = {
       ix_tags: defineTable("ix_tags", { id: integer().primaryKey(), name: text().notNull() }),
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: after })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: after }) })
     await applyMigration(db, {}, before)
 
     const presentBefore = await db.executeCompiled({

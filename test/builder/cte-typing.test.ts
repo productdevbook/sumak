@@ -1,9 +1,10 @@
 import type { PGlite } from "@electric-sql/pglite"
-import { beforeAll, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { sumak } from "../../src/index.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
 
@@ -19,18 +20,20 @@ function make(engine: PGlite) {
   return sumak({
     dialect: pgDialect(),
     driver: pgliteDriver(engine),
-    tables: {
-      users: { id: serial().primaryKey(), name: text().notNull() },
-      posts: {
-        id: serial().primaryKey(),
-        authorId: integer().notNull(),
-        published: integer().notNull(),
+    schema: defineSchema({
+      tables: {
+        users: { id: serial().primaryKey(), name: text().notNull() },
+        posts: {
+          id: serial().primaryKey(),
+          authorId: integer().notNull(),
+          published: integer().notNull(),
+        },
       },
-    },
+    }),
   })
 }
 
-beforeAll(async () => {
+beforeEach(async () => {
   pg = await sharedPglite()
   await pg.exec(`
     CREATE TABLE users (id integer primary key, name text not null);
@@ -46,13 +49,13 @@ describe("a CTE is a table you can join", () => {
     const recent = db
       .selectFrom("posts")
       .select("id", "authorId")
-      .where(({ published }) => published.gt(0))
+      .where(({ posts }) => posts.published.gt(0))
 
     const rows = await db
-      .selectFrom("users")
       .with("recent_posts", recent)
+      .selectFrom("users")
       .innerJoin("recent_posts", ({ users, recent_posts }) => users.id.eq(recent_posts.authorId))
-      .select("users.id", "users.name")
+      .select(({ users }) => ({ id: users.id, name: users.name }))
       .many()
 
     expect(rows.map((r) => r.name).sort()).toEqual(["ada", "grace"])
@@ -61,33 +64,23 @@ describe("a CTE is a table you can join", () => {
   it("names an unknown CTE column as an error", () => {
     const recent = db.selectFrom("posts").select("id", "authorId")
 
-    db.selectFrom("users")
-      .with("recent_posts", recent)
+    db.with("recent_posts", recent)
+      .selectFrom("users")
       // @ts-expect-error published is not in the CTE's projection
       .innerJoin("recent_posts", ({ users, recent_posts }) => users.id.eq(recent_posts.published))
-  })
-
-  it("still accepts a bare node, widening the CTE's row", () => {
-    const built = db
-      .selectFrom("users")
-      .with("anything", db.selectFrom("posts").select("id").build())
-      .selectAll()
-      .toSQL()
-
-    expect(built.sql).toContain('WITH "anything"')
   })
 
   it("emits the CTE ahead of the query", async () => {
     const recent = db
       .selectFrom("posts")
       .select("id", "authorId")
-      .where(({ published }) => published.gt(0))
+      .where(({ posts }) => posts.published.gt(0))
 
     const { sql } = db
-      .selectFrom("users")
       .with("recent_posts", recent)
+      .selectFrom("users")
       .innerJoin("recent_posts", ({ users, recent_posts }) => users.id.eq(recent_posts.authorId))
-      .select("users.name")
+      .select(({ users }) => ({ name: users.name }))
       .toSQL()
 
     expect(sql.startsWith('WITH "recent_posts" AS')).toBe(true)

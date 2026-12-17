@@ -1,22 +1,26 @@
 import { describe, expect, it } from "vitest"
 
-import { typedCol } from "../../src/ast/typed-expression.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import { column } from "../../src/query/expression.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    users: { id: serial().primaryKey(), name: text().notNull(), age: integer().nullable() },
-  },
+  schema: defineSchema({
+    tables: {
+      users: { id: serial().primaryKey(), name: text().notNull(), age: integer() },
+    },
+  }),
 })
 
-describe("valuesMany", () => {
+describe("values() with an array of rows", () => {
   it("emits one VALUES tuple per row, numbered in order", () => {
     const q = db
       .insertInto("users")
-      .valuesMany([
+      .values([
         { name: "a", age: 1 },
         { name: "b", age: 2 },
       ])
@@ -27,7 +31,7 @@ describe("valuesMany", () => {
 
   it("matches chained .values() calls", () => {
     const rows = [{ name: "a" }, { name: "b" }, { name: "c" }]
-    const many = db.insertInto("users").valuesMany(rows).toSQL()
+    const many = db.insertInto("users").values(rows).toSQL()
     const chained = rows.reduce((b, r) => b.values(r), db.insertInto("users")).toSQL()
     expect(many).toEqual(chained)
   })
@@ -36,26 +40,36 @@ describe("valuesMany", () => {
     const q = db
       .insertInto("users")
       .values({ name: "a" })
-      .valuesMany([{ name: "b" }, { name: "c" }])
+      .values([{ name: "b" }, { name: "c" }])
       .toSQL()
     expect(q.sql).toBe('INSERT INTO "users" ("name") VALUES ($1), ($2), ($3)')
   })
 
-  it("still rejects a row of another shape, naming the expected columns", () => {
-    expect(() =>
-      db.insertInto("users").valuesMany([{ name: "a", age: 1 }, { name: "b" } as never]),
-    ).toThrow(/row shape must match the first row. Expected columns \[name, age\]/)
+  it("fills DEFAULT for a column a row leaves out, and sqlite refuses it", () => {
+    const rows = [{ name: "a", age: 1 }, { name: "b" }]
+    expect(db.insertInto("users").values(rows).toSQL().sql).toBe(
+      'INSERT INTO "users" ("name", "age") VALUES ($1, $2), ($3, DEFAULT)',
+    )
+    const lite = sumak({ dialect: sqliteDialect(), schema: db.definition })
+    expect(() => lite.insertInto("users").values(rows).toSQL()).toThrow(
+      /rows omit different columns, and SQLite has no DEFAULT in VALUES/,
+    )
   })
 
   it("still rejects an empty row and an empty list", () => {
-    expect(() => db.insertInto("users").valuesMany([])).toThrow(/at least one row/)
-    expect(() => db.insertInto("users").valuesMany([{} as never])).toThrow(/at least one column/)
+    expect(() => db.insertInto("users").values([])).toThrow(/at least one row/)
+    expect(() =>
+      db
+        .insertInto("users")
+        .values([{} as never])
+        .build(),
+    ).toThrow(/at least one column/)
   })
 
   it("passes branded expressions through instead of binding them", () => {
     const q = db
       .insertInto("users")
-      .valuesMany([{ name: typedCol<string>("name", "src") }, { name: "b" }])
+      .values([{ name: column<string>("name", "src") }, { name: "b" }])
       .toSQL()
     expect(q.sql).toBe('INSERT INTO "users" ("name") VALUES ("src"."name"), ($1)')
     expect(q.params).toEqual(["b"])
@@ -63,7 +77,7 @@ describe("valuesMany", () => {
 
   it("is linear: 100000 rows build well inside the test timeout", () => {
     const rows = Array.from({ length: 100_000 }, (_, i) => ({ name: `n${i}` }))
-    const node = db.insertInto("users").valuesMany(rows).build()
+    const node = db.insertInto("users").values(rows).build()
     expect(node.values).toHaveLength(100_000)
   })
 })

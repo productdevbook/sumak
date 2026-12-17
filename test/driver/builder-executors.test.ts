@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import type { Driver } from "../../src/driver/types.ts"
+import { count } from "../../src/pg.ts"
 import { softDelete } from "../../src/plugin/factories.ts"
 import { integer, serial, text, timestamptz } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
 function fakeDriver(rows: Record<string, unknown>[] = []) {
@@ -35,34 +37,34 @@ function makeDb(rows: Record<string, unknown>[] = []) {
   const db = sumak({
     dialect: pgDialect(),
     plugins: [softDelete({ tables: ["users"] })],
-    tables,
+    schema: defineSchema({ tables }),
     driver,
   })
   return { db, calls }
 }
 
-describe("builders that start from a db method keep the executor", () => {
-  it("selectCount().one() runs on the driver", async () => {
+describe("builders that start from a db method or a source keep the executor", () => {
+  it("a count select .one() runs on the driver", async () => {
     const { db, calls } = makeDb([{ count: 4 }])
-    const row = await db.selectCount("users").one()
+    const row = await db.selectFrom("users").select({ count: count() }).one()
     expect(row).toEqual({ count: 4 })
     expect(calls).toHaveLength(1)
-    expect(calls[0]!.sql).toBe(db.selectCount("users").toSQL().sql)
+    expect(calls[0]!.sql).toBe(db.selectFrom("users").select({ count: count() }).toSQL().sql)
   })
 
-  it("selectFromSubquery().many() runs on the driver", async () => {
+  it("a derived table .many() runs on the driver", async () => {
     const { db, calls } = makeDb([{ id: 1 }])
-    const rows = await db.selectFromSubquery(db.selectFrom("users").select("id"), "u").many()
+    const rows = await db.selectFrom(db.selectFrom("users").select("id").as("u")).selectAll().many()
     expect(rows).toEqual([{ id: 1 }])
     expect(calls).toHaveLength(1)
   })
 
-  it("selectFromGraph().many() runs on the driver", async () => {
+  it("a graph table source .many() runs on the driver", async () => {
     const { db, calls } = makeDb([{ follower: "a" }])
     const g = db.graphTable("social").match`(p:Person)-[:FOLLOWS]->(f:Person)`
       .columns({ follower: "p.name" })
       .as("g")
-    const rows = await db.selectFromGraph(g).select("follower").many()
+    const rows = await db.selectFrom(g).select("follower").many()
     expect(rows).toEqual([{ follower: "a" }])
     expect(calls).toHaveLength(1)
   })
@@ -71,7 +73,7 @@ describe("builders that start from a db method keep the executor", () => {
     const { db, calls } = makeDb()
     const result = await db
       .softDelete("users")
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .exec()
     expect(result).toEqual({ affected: 3 })
     expect(calls).toHaveLength(1)
@@ -83,7 +85,7 @@ describe("builders that start from a db method keep the executor", () => {
     const { db, calls } = makeDb([{ id: 1 }])
     const rows = await db
       .softDelete("users")
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .returning("id")
       .many()
     expect(rows).toEqual([{ id: 1 }])
@@ -94,7 +96,7 @@ describe("builders that start from a db method keep the executor", () => {
     const { db, calls } = makeDb()
     await db
       .restore("users")
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .exec()
     expect(calls).toHaveLength(1)
     expect(calls[0]!.sql).toMatch(/^UPDATE "users" SET "deleted_at" = NULL WHERE/)
@@ -104,9 +106,9 @@ describe("builders that start from a db method keep the executor", () => {
     const db = sumak({
       dialect: pgDialect(),
       plugins: [softDelete({ tables: ["users"] })],
-      tables,
+      schema: defineSchema({ tables }),
     })
-    await expect(db.selectCount("users").one()).rejects.toThrow(/driver/i)
+    await expect(db.selectFrom("users").select({ count: count() }).one()).rejects.toThrow(/driver/i)
     await expect(db.softDelete("users").exec()).rejects.toThrow(/driver/i)
   })
 })

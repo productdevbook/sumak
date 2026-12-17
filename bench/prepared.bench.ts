@@ -1,8 +1,9 @@
 import { test } from "vitest"
 
 import { placeholder } from "../src/builder/compiled.ts"
-import { and } from "../src/builder/eb.ts"
 import { pgDialect } from "../src/dialect/pg.ts"
+import { and } from "../src/query/expression.ts"
+import { defineSchema } from "../src/schema/index.ts"
 import { sumak } from "../src/sumak.ts"
 import { tables } from "./src/schema-sumak.ts"
 
@@ -19,7 +20,7 @@ import { tables } from "./src/schema-sumak.ts"
  *   bunx vitest bench --run bench/prepared.bench.ts
  */
 
-const db = sumak({ dialect: pgDialect(), tables })
+const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables }) })
 
 const scenarios = [
   {
@@ -34,12 +35,12 @@ const scenarios = [
       db
         .selectFrom("users")
         .select("id", "name")
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL(),
     prepared: db
       .selectFrom("users")
       .select("id", "name")
-      .where(({ id }) => id.eq(placeholder("id") as never))
+      .where(({ users }) => users.id.eq(placeholder("id") as never))
       .toCompiled<{ id: number }>(),
     args: { id: 1 },
   },
@@ -49,20 +50,26 @@ const scenarios = [
       db
         .selectFrom("posts")
         .selectAll()
-        .where(({ authorId, published, title, body, id }) =>
-          and(authorId.eq(1), published.gt(0), title.neq(""), body.neq(""), id.gt(0)),
+        .where(({ posts }) =>
+          and(
+            posts.authorId.eq(1),
+            posts.published.gt(0),
+            posts.title.neq(""),
+            posts.body.neq(""),
+            posts.id.gt(0),
+          ),
         )
         .toSQL(),
     prepared: db
       .selectFrom("posts")
       .selectAll()
-      .where(({ authorId, published, title, body, id }) =>
+      .where(({ posts }) =>
         and(
-          authorId.eq(placeholder("authorId") as never),
-          published.gt(placeholder("published") as never),
-          title.neq(placeholder("title") as never),
-          body.neq(placeholder("body") as never),
-          id.gt(placeholder("id") as never),
+          posts.authorId.eq(placeholder("authorId") as never),
+          posts.published.gt(placeholder("published") as never),
+          posts.title.neq(placeholder("title") as never),
+          posts.body.neq(placeholder("body") as never),
+          posts.id.gt(placeholder("id") as never),
         ),
       )
       .toCompiled<{
@@ -98,12 +105,12 @@ const scenarios = [
       db
         .update("users")
         .set({ name: "a" })
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL(),
     prepared: db
       .update("users")
       .set({ name: placeholder("name") as never })
-      .where(({ id }) => id.eq(placeholder("id") as never))
+      .where(({ users }) => users.id.eq(placeholder("id") as never))
       .toCompiled<{ name: string; id: number }>(),
     args: { name: "a", id: 1 },
   },

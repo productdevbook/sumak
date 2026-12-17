@@ -1,10 +1,11 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { sql } from "../../src/builder/sql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
+import { sql } from "../../src/query/sql.ts"
 import { boolean, integer, text, timestamp } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
@@ -34,7 +35,7 @@ describe("column defaults + generated — pglite roundtrip", () => {
         active: boolean().defaultTo(true),
       },
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: schema })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: schema }) })
     await applyMigration(db, {}, schema)
     const row = await db
       .insertInto("cd_users")
@@ -53,7 +54,7 @@ describe("column defaults + generated — pglite roundtrip", () => {
         created_at: timestamp().defaultTo(sql`CURRENT_TIMESTAMP`),
       },
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: schema })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: schema }) })
     await applyMigration(db, {}, schema)
     const row = await db
       .insertInto("cd_events")
@@ -76,7 +77,7 @@ describe("column defaults + generated — pglite roundtrip", () => {
         area: integer().generatedAlwaysAs(sql`width * height`, { stored: true }),
       },
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: schema })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: schema }) })
     await applyMigration(db, {}, schema)
     const row = await db
       .insertInto("cd_boxes")

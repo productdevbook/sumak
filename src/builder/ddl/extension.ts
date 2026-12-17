@@ -5,13 +5,13 @@ import type { CreateExtensionNode, DropExtensionNode } from "../../ast/ddl-nodes
  *   [ WITH ] [ SCHEMA schema ] [ VERSION 'version' ] [ CASCADE ]`.
  *
  * ```ts
- * db.schema.createExtension("btree_gist").ifNotExists().build()
+ * ddl(db).createExtension("btree_gist").ifNotExists().build()
  * // CREATE EXTENSION IF NOT EXISTS "btree_gist"
  *
- * db.schema.createExtension("pg_trgm").schema("public").cascade().build()
+ * ddl(db).createExtension("pg_trgm").schema("public").cascade().build()
  * // CREATE EXTENSION "pg_trgm" SCHEMA "public" CASCADE
  *
- * db.schema.createExtension("postgis").version("3.4.2").build()
+ * ddl(db).createExtension("postgis").version("3.4.2").build()
  * // CREATE EXTENSION "postgis" VERSION '3.4.2'
  * ```
  *
@@ -61,10 +61,10 @@ export class CreateExtensionBuilder {
  * recently set one (the builder doesn't try to be clever about it).
  *
  * ```ts
- * db.schema.dropExtension("btree_gist").ifExists().build()
+ * ddl(db).dropExtension("btree_gist").ifExists().build()
  * // DROP EXTENSION IF EXISTS "btree_gist"
  *
- * db.schema.dropExtension(["uuid-ossp", "pgcrypto"]).cascade().build()
+ * ddl(db).dropExtension(["uuid-ossp", "pgcrypto"]).cascade().build()
  * // DROP EXTENSION "uuid-ossp", "pgcrypto" CASCADE
  * ```
  *

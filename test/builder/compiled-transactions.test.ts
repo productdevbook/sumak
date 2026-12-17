@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest"
 
+import { placeholder } from "../../src/builder/compiled.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { pgDriver } from "../../src/drivers/pg.ts"
 import type { PgStatement } from "../../src/drivers/pg.ts"
-import { placeholder, sumak } from "../../src/index.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 // A compiled query captures the instance it was built from — that is what lets
 // it run itself. Inside a transaction that is the wrong instance: the
@@ -37,16 +39,18 @@ function make(spy: ReturnType<typeof recordingPool>) {
   return sumak({
     dialect: pgDialect(),
     driver: pgDriver(spy),
-    tables: {
-      users: { id: serial().primaryKey(), name: text().notNull(), age: integer().notNull() },
-    },
+    schema: defineSchema({
+      tables: {
+        users: { id: serial().primaryKey(), name: text().notNull(), age: integer().notNull() },
+      },
+    }),
   })
 }
 
 function addUser(db: ReturnType<typeof make>) {
   return db
     .insertInto("users")
-    .values({ name: placeholder("name") as never, age: placeholder("age") as never })
+    .values({ name: placeholder("name"), age: placeholder("age") })
     .toCompiled<{ name: string; age: number }>()
 }
 

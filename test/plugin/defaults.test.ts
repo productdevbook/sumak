@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { defaults } from "../../src/plugin/defaults.ts"
 import { integer, serial, text, uuid } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
@@ -20,14 +21,16 @@ describe("defaults plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            name: text().notNull(),
-            tenant_id: integer().nullable(),
-            created_by: integer().nullable(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              name: text().notNull(),
+              tenant_id: integer(),
+              created_by: integer(),
+            },
           },
-        },
+        }),
       })
       const q = db.insertInto("users").values({ name: "Alice" }).toSQL()
       expect(q.sql).toMatch(/"users"\s*\(\s*"name",\s*"tenant_id",\s*"created_by"\s*\)/)
@@ -48,13 +51,15 @@ describe("defaults plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            name: text().notNull(),
-            tenant_id: integer().nullable(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              name: text().notNull(),
+              tenant_id: integer(),
+            },
           },
-        },
+        }),
       })
       const q = db.insertInto("users").values({ name: "Bob", tenant_id: 5 }).toSQL()
       expect(q.params).toContain(5)
@@ -73,14 +78,16 @@ describe("defaults plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            name: text().notNull(),
-            tenant_id: integer().nullable(),
-            created_by: integer().nullable(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              name: text().notNull(),
+              tenant_id: integer(),
+              created_by: integer(),
+            },
           },
-        },
+        }),
       })
       const q = db.insertInto("users").values({ name: "C", created_by: 999 }).toSQL()
       // tenant_id injected, created_by left at user's value.
@@ -99,13 +106,15 @@ describe("defaults plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            name: text().notNull(),
-            tenant_id: integer().nullable(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              name: text().notNull(),
+              tenant_id: integer(),
+            },
           },
-        },
+        }),
       })
       const q = db.insertInto("users").values({ name: "X" }).toSQL()
       // tenant_id was skipped — DB-side default (or NULL) applies.
@@ -125,13 +134,15 @@ describe("defaults plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            name: text().notNull(),
-            external_id: integer().nullable(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              name: text().notNull(),
+              external_id: integer(),
+            },
           },
-        },
+        }),
       })
       const q1 = db.insertInto("users").values({ name: "a" }).toSQL()
       const q2 = db.insertInto("users").values({ name: "b" }).toSQL()
@@ -153,17 +164,19 @@ describe("defaults plugin", () => {
             },
           }),
         ],
-        tables: {
-          t: {
-            id: serial().primaryKey(),
-            name: text().notNull(),
-            version: integer().nullable(),
+        schema: defineSchema({
+          tables: {
+            t: {
+              id: serial().primaryKey(),
+              name: text().notNull(),
+              version: integer(),
+            },
           },
-        },
+        }),
       })
       const q = db
         .insertInto("t")
-        .valuesMany([{ name: "a" }, { name: "b" }, { name: "c" }])
+        .values([{ name: "a" }, { name: "b" }, { name: "c" }])
         .toSQL()
       // Three rows, each got its own version.
       expect(q.params).toEqual(["a", 100, "b", 200, "c", 300])
@@ -187,17 +200,19 @@ describe("defaults plugin", () => {
             },
           }),
         ],
-        tables: {
-          t: {
-            id: serial().primaryKey(),
-            name: text().notNull(),
-            tenant_id: integer().nullable(),
+        schema: defineSchema({
+          tables: {
+            t: {
+              id: serial().primaryKey(),
+              name: text().notNull(),
+              tenant_id: integer(),
+            },
           },
-        },
+        }),
       })
       const q = db
         .insertInto("t")
-        .valuesMany([
+        .values([
           { name: "a", tenant_id: 100 },
           { name: "b", tenant_id: 200 },
         ])
@@ -220,17 +235,19 @@ describe("defaults plugin", () => {
             },
           }),
         ],
-        tables: {
-          t: {
-            id: serial().primaryKey(),
-            name: text().notNull(),
-            maybe: integer().nullable(),
+        schema: defineSchema({
+          tables: {
+            t: {
+              id: serial().primaryKey(),
+              name: text().notNull(),
+              maybe: integer(),
+            },
           },
-        },
+        }),
       })
       const q = db
         .insertInto("t")
-        .valuesMany([{ name: "a" }, { name: "b" }])
+        .values([{ name: "a" }, { name: "b" }])
         .toSQL()
       // "maybe" is in the column list because at least one row needs it.
       expect(q.sql).toMatch(/"maybe"/)
@@ -248,17 +265,19 @@ describe("defaults plugin", () => {
             },
           }),
         ],
-        tables: {
-          t: {
-            id: serial().primaryKey(),
-            name: text().notNull(),
-            opt: integer().nullable(),
+        schema: defineSchema({
+          tables: {
+            t: {
+              id: serial().primaryKey(),
+              name: text().notNull(),
+              opt: integer(),
+            },
           },
-        },
+        }),
       })
       const q = db
         .insertInto("t")
-        .valuesMany([{ name: "a" }, { name: "b" }])
+        .values([{ name: "a" }, { name: "b" }])
         .toSQL()
       expect(q.sql).not.toContain('"opt"')
       expect(q.params).toEqual(["a", "b"])
@@ -270,10 +289,12 @@ describe("defaults plugin", () => {
       const db = sumak({
         dialect: pgDialect(),
         plugins: [defaults({ users: { tenant_id: () => 1 } })],
-        tables: {
-          users: { id: serial().primaryKey(), tenant_id: integer().nullable() },
-          posts: { id: serial().primaryKey(), title: text().notNull() },
-        },
+        schema: defineSchema({
+          tables: {
+            users: { id: serial().primaryKey(), tenant_id: integer() },
+            posts: { id: serial().primaryKey(), title: text().notNull() },
+          },
+        }),
       })
       const q = db.insertInto("posts").values({ title: "hi" }).toSQL()
       expect(q.params).toEqual(["hi"])
@@ -284,14 +305,16 @@ describe("defaults plugin", () => {
       const db = sumak({
         dialect: pgDialect(),
         plugins: [defaults({ users: { tenant_id: () => 1 } })],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            name: text().notNull(),
-            tenant_id: integer().nullable(),
-            other: integer().nullable(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              name: text().notNull(),
+              tenant_id: integer(),
+              other: integer(),
+            },
           },
-        },
+        }),
       })
       const q = db.insertInto("users").values({ name: "A" }).toSQL()
       expect(q.sql).toContain('"tenant_id"')
@@ -302,9 +325,11 @@ describe("defaults plugin", () => {
       const db = sumak({
         dialect: pgDialect(),
         plugins: [defaults({})],
-        tables: {
-          users: { id: serial().primaryKey(), name: text().notNull() },
-        },
+        schema: defineSchema({
+          tables: {
+            users: { id: serial().primaryKey(), name: text().notNull() },
+          },
+        }),
       })
       const q = db.insertInto("users").values({ name: "ok" }).toSQL()
       expect(q.params).toEqual(["ok"])
@@ -314,9 +339,11 @@ describe("defaults plugin", () => {
       const db = sumak({
         dialect: pgDialect(),
         plugins: [defaults({ users: {} })],
-        tables: {
-          users: { id: serial().primaryKey(), name: text().notNull() },
-        },
+        schema: defineSchema({
+          tables: {
+            users: { id: serial().primaryKey(), name: text().notNull() },
+          },
+        }),
       })
       const q = db.insertInto("users").values({ name: "ok" }).toSQL()
       expect(q.params).toEqual(["ok"])
@@ -336,18 +363,20 @@ describe("defaults plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            name: text().notNull(),
-            tenant_id: integer().nullable(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              name: text().notNull(),
+              tenant_id: integer(),
+            },
+            staging: {
+              id: serial().primaryKey(),
+              name: text().notNull(),
+              tenant_id: integer(),
+            },
           },
-          staging: {
-            id: serial().primaryKey(),
-            name: text().notNull(),
-            tenant_id: integer().nullable(),
-          },
-        },
+        }),
       })
 
     it("UPDATE is pass-through (no tenant_id auto-set)", () => {
@@ -355,7 +384,7 @@ describe("defaults plugin", () => {
       const q = db
         .update("users")
         .set({ name: "renamed" })
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL()
       expect(q.sql).not.toContain("tenant_id")
       expect(q.params).toContain("renamed")
@@ -365,7 +394,7 @@ describe("defaults plugin", () => {
       const db = make()
       const q = db
         .deleteFrom("users")
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL()
       expect(q.sql).not.toContain("tenant_id")
     })
@@ -379,12 +408,10 @@ describe("defaults plugin", () => {
     it("MERGE is pass-through", () => {
       const db = make()
       const q = db
-        .mergeInto("users", {
-          source: "staging",
-          alias: "s",
-          on: ({ target, source }) => target.id.eq(source.id),
-        })
-        .whenNotMatchedThenInsert({ name: "n" })
+        .mergeInto("users")
+        .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+        .whenNotMatched()
+        .insert({ name: "n" })
         .toSQL()
       // tenant_id was not injected into the WHEN NOT MATCHED insert tuple.
       expect(q.sql).not.toContain("tenant_id")
@@ -416,14 +443,16 @@ describe("defaults plugin", () => {
               },
             }),
           ],
-          tables: {
-            def_users: {
-              id: serial().primaryKey(),
-              name: text().notNull(),
-              tenant_id: integer().nullable(),
-              external_id: text().nullable(),
+          schema: defineSchema({
+            tables: {
+              def_users: {
+                id: serial().primaryKey(),
+                name: text().notNull(),
+                tenant_id: integer(),
+                external_id: text(),
+              },
             },
-          },
+          }),
         })
         const row = await db.insertInto("def_users").values({ name: "Alice" }).returningAll().one()
         expect(row.name).toBe("Alice")
@@ -466,17 +495,19 @@ describe("defaults plugin", () => {
               },
             }),
           ],
-          tables: {
-            def_multi: {
-              id: serial().primaryKey(),
-              name: text().notNull(),
-              opt: integer().nullable(),
+          schema: defineSchema({
+            tables: {
+              def_multi: {
+                id: serial().primaryKey(),
+                name: text().notNull(),
+                opt: integer(),
+              },
             },
-          },
+          }),
         })
         const rows = await db
           .insertInto("def_multi")
-          .valuesMany([{ name: "a" }, { name: "b" }])
+          .values([{ name: "a" }, { name: "b" }])
           .returningAll()
           .many()
         const byName = new Map(rows.map((r) => [r.name, r.opt]))
@@ -501,13 +532,15 @@ describe("defaults plugin", () => {
             },
           }),
         ],
-        tables: {
-          things: {
-            id: serial().primaryKey(),
-            label: text().notNull(),
-            uuid: uuid().nullable(),
+        schema: defineSchema({
+          tables: {
+            things: {
+              id: serial().primaryKey(),
+              label: text().notNull(),
+              uuid: uuid(),
+            },
           },
-        },
+        }),
       })
       const q = db.insertInto("things").values({ label: "alpha" }).toSQL()
       expect(q.params).toContain("00000000-0000-0000-0000-000000000001")
@@ -529,20 +562,22 @@ describe("defaults plugin", () => {
             },
           }),
         ],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            name: text().notNull(),
-            tenantId: text().nullable(),
-            createdBy: text().nullable(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              name: text().notNull(),
+              tenantId: text(),
+              createdBy: text(),
+            },
+            posts: {
+              id: serial().primaryKey(),
+              title: text().notNull(),
+              tenantId: text(),
+              authorId: text(),
+            },
           },
-          posts: {
-            id: serial().primaryKey(),
-            title: text().notNull(),
-            tenantId: text().nullable(),
-            authorId: text().nullable(),
-          },
-        },
+        }),
       })
       const u = db.insertInto("users").values({ name: "Alice" }).toSQL()
       expect(u.params).toEqual(["Alice", "T-1", "U-42"])

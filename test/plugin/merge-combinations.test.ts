@@ -5,15 +5,16 @@ import { AuditTimestampPlugin } from "../../src/plugin/audit-timestamp.ts"
 import { softDelete } from "../../src/plugin/factories.ts"
 import { MultiTenantPlugin } from "../../src/plugin/multi-tenant.ts"
 import { integer, serial, text, timestamptz } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
 const usersTable = {
   id: serial().primaryKey(),
   name: text().notNull(),
   tenant_id: integer().defaultTo(0),
-  deleted_at: timestamptz().nullable(),
-  created_at: timestamptz().nullable(),
-  updated_at: timestamptz().nullable(),
+  deleted_at: timestamptz(),
+  created_at: timestamptz(),
+  updated_at: timestamptz(),
 }
 
 describe("MERGE × plugin combinations", () => {
@@ -25,20 +26,21 @@ describe("MERGE × plugin combinations", () => {
         new MultiTenantPlugin({ tables: ["users"], tenantId: 7 }),
         new AuditTimestampPlugin({ tables: ["users"] }),
       ],
-      tables: {
-        users: usersTable,
-        staging: { id: serial().primaryKey(), name: text().notNull() },
-      },
+      schema: defineSchema({
+        tables: {
+          users: usersTable,
+          staging: { id: serial().primaryKey(), name: text().notNull() },
+        },
+      }),
     })
 
     const q = db
-      .mergeInto("users", {
-        source: "staging",
-        alias: "s",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenMatchedThenUpdate({ name: "updated" })
-      .whenNotMatchedThenInsert({ name: "new" })
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenMatched()
+      .update({ name: "updated" })
+      .whenNotMatched()
+      .insert({ name: "new" })
       .toSQL()
 
     // Soft-delete guard on ON.
@@ -61,19 +63,19 @@ describe("MERGE × plugin combinations", () => {
         // grow two `IS NULL` predicates.
         softDelete({ tables: ["users"] }),
       ],
-      tables: {
-        users: usersTable,
-        staging: { id: serial().primaryKey(), name: text().notNull() },
-      },
+      schema: defineSchema({
+        tables: {
+          users: usersTable,
+          staging: { id: serial().primaryKey(), name: text().notNull() },
+        },
+      }),
     })
 
     const q = db
-      .mergeInto("users", {
-        source: "staging",
-        alias: "s",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenMatchedThenUpdate({ name: "x" })
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenMatched()
+      .update({ name: "x" })
       .toSQL()
 
     const occurrences = (q.sql.match(/"deleted_at" IS NULL/g) ?? []).length

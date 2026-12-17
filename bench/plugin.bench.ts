@@ -6,7 +6,7 @@ import { camelCase } from "../src/plugin/factories.ts"
 import { multiTenant } from "../src/plugin/factories.ts"
 import { softDelete } from "../src/plugin/factories.ts"
 import { subjectType } from "../src/plugin/factories.ts"
-import { integer, serial, text, timestamp } from "../src/schema/index.ts"
+import { defineSchema, integer, serial, text, timestamp } from "../src/schema/index.ts"
 import { sumak } from "../src/sumak.ts"
 
 /**
@@ -33,53 +33,55 @@ import { sumak } from "../src/sumak.ts"
  *   bunx vitest bench --run bench/plugin.bench.ts
  */
 
-const tables = {
-  users: {
-    id: serial().primaryKey(),
-    name: text().notNull(),
-    email: text().notNull(),
-    tenantId: integer().notNull(),
-    deletedAt: timestamp().nullable(),
-    createdAt: timestamp().notNull(),
-    updatedAt: timestamp().notNull(),
+const schema = defineSchema({
+  tables: {
+    users: {
+      id: serial().primaryKey(),
+      name: text().notNull(),
+      email: text().notNull(),
+      tenantId: integer().notNull(),
+      deletedAt: timestamp(),
+      createdAt: timestamp().notNull(),
+      updatedAt: timestamp().notNull(),
+    },
   },
-}
+})
 
-const baseline = sumak({ dialect: pgDialect(), tables })
+const baseline = sumak({ dialect: pgDialect(), schema })
 
 const withSoftDelete = sumak({
   dialect: pgDialect(),
-  tables,
+  schema,
   plugins: [softDelete({ tables: ["users"] })],
 })
 
 const withMultiTenant = sumak({
   dialect: pgDialect(),
-  tables,
+  schema,
   plugins: [multiTenant({ tables: ["users"], tenantId: () => 42 })],
 })
 
 const withAudit = sumak({
   dialect: pgDialect(),
-  tables,
+  schema,
   plugins: [audit({ tables: ["users"] })],
 })
 
 const withCamelCase = sumak({
   dialect: pgDialect(),
-  tables,
+  schema,
   plugins: [camelCase()],
 })
 
 const withSubjectType = sumak({
   dialect: pgDialect(),
-  tables,
+  schema,
   plugins: [subjectType({ tables: { users: "User" } })],
 })
 
 const withAll = sumak({
   dialect: pgDialect(),
-  tables,
+  schema,
   plugins: [
     softDelete({ tables: ["users"] }),
     multiTenant({ tables: ["users"], tenantId: () => 42 }),
@@ -93,7 +95,7 @@ function selectQuery(db: typeof baseline): { sql: string; params: readonly unkno
   return db
     .selectFrom("users")
     .select("id", "name")
-    .where(({ id }) => id.eq(1))
+    .where(({ users }) => users.id.eq(1))
     .toSQL()
 }
 

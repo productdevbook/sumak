@@ -1,25 +1,28 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { mssqlDialect } from "../../src/dialect/mssql.ts"
-import { mysqlDialect } from "../../src/dialect/mysql.ts"
-import { pgDialect } from "../../src/dialect/pg.ts"
-import { sqliteDialect } from "../../src/dialect/sqlite.ts"
-import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { typedLit } from "../../src/ast/typed-expression.ts"
 import {
   arg,
   createFunction,
   createTrigger,
   dropFunction,
   dropTrigger,
-  sql,
-  sumak,
-  val,
-} from "../../src/index.ts"
+  compileDDL,
+  ddl,
+} from "../../src/ddl.ts"
+import { mssqlDialect } from "../../src/dialect/mssql.ts"
+import { mysqlDialect } from "../../src/dialect/mysql.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
+import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { sql } from "../../src/query/sql.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
 
-const pg = sumak({ dialect: pgDialect(), tables: {} })
+const pg = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
 
 describe("CREATE TRIGGER — builder shape", () => {
   it("createTrigger(name) returns a node with empty table and AFTER timing", () => {
@@ -95,7 +98,8 @@ describe("CREATE TRIGGER — builder shape", () => {
 
 describe("CREATE TRIGGER — PG emission", () => {
   it("BEFORE INSERT FOR EACH ROW EXECUTE FUNCTION fn()", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       createTrigger("t1")
         .on("users")
         .before("INSERT")
@@ -109,7 +113,8 @@ describe("CREATE TRIGGER — PG emission", () => {
   })
 
   it("AFTER UPDATE OF cols ON table FOR EACH ROW EXECUTE FUNCTION fn()", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       createTrigger("audit_users_updated")
         .on("users")
         .after("UPDATE", "email", "phone")
@@ -123,7 +128,8 @@ describe("CREATE TRIGGER — PG emission", () => {
   })
 
   it("INSTEAD OF DELETE on a view (FOR EACH ROW)", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       createTrigger("v_del")
         .on("user_view")
         .insteadOf("DELETE")
@@ -137,7 +143,8 @@ describe("CREATE TRIGGER — PG emission", () => {
   })
 
   it("FOR EACH STATEMENT", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       createTrigger("audit_stmt")
         .on("users")
         .after("UPDATE")
@@ -149,7 +156,8 @@ describe("CREATE TRIGGER — PG emission", () => {
   })
 
   it("WHEN (expr) clause emission", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       createTrigger("audit_users_updated")
         .on("users")
         .after("UPDATE")
@@ -164,7 +172,8 @@ describe("CREATE TRIGGER — PG emission", () => {
   })
 
   it("multi-event: AFTER INSERT OR UPDATE", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       createTrigger("t_multi")
         .on("users")
         .after("INSERT")
@@ -179,7 +188,8 @@ describe("CREATE TRIGGER — PG emission", () => {
   })
 
   it("CONSTRAINT TRIGGER DEFERRABLE INITIALLY DEFERRED", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       createTrigger("audit_constraint")
         .on("users")
         .after("INSERT")
@@ -194,7 +204,8 @@ describe("CREATE TRIGGER — PG emission", () => {
   })
 
   it("OR REPLACE emits CREATE OR REPLACE TRIGGER", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       createTrigger("t1")
         .orReplace()
         .on("users")
@@ -207,12 +218,13 @@ describe("CREATE TRIGGER — PG emission", () => {
   })
 
   it("EXECUTE FUNCTION with positional args", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       createTrigger("t")
         .on("users")
         .after("INSERT")
         .forEachRow()
-        .executeFunction("log", val("audit"), val(1))
+        .executeFunction("log", typedLit("audit"), typedLit(1))
         .build(),
     )
     expect(q.sql).toBe(
@@ -220,9 +232,10 @@ describe("CREATE TRIGGER — PG emission", () => {
     )
   })
 
-  it("via db.schema.createTrigger()", () => {
-    const q = pg.compileDDL(
-      pg.schema
+  it("via ddl(db).createTrigger()", () => {
+    const q = compileDDL(
+      pg,
+      ddl(pg)
         .createTrigger("t1")
         .on("users")
         .before("INSERT")
@@ -235,13 +248,16 @@ describe("CREATE TRIGGER — PG emission", () => {
 
   it("rejects missing table on compile (forgot .on)", () => {
     expect(() =>
-      pg.compileDDL(createTrigger("t").before("INSERT").forEachRow().executeFunction("fn").build()),
+      compileDDL(
+        pg,
+        createTrigger("t").before("INSERT").forEachRow().executeFunction("fn").build(),
+      ),
     ).toThrow(/\.on\(table\) is required/)
   })
 
   it("rejects missing executeFunction on compile", () => {
     expect(() =>
-      pg.compileDDL(createTrigger("t").on("users").before("INSERT").forEachRow().build()),
+      compileDDL(pg, createTrigger("t").on("users").before("INSERT").forEachRow().build()),
     ).toThrow(/\.executeFunction/)
   })
 
@@ -254,8 +270,8 @@ describe("CREATE TRIGGER — PG emission", () => {
       events: [],
       forEach: "ROW",
       functionName: "fn",
-    } as unknown as Parameters<typeof pg.compileDDL>[0]
-    expect(() => pg.compileDDL(bad)).toThrow(/at least one event/)
+    } as unknown as Parameters<typeof compileDDL>[1]
+    expect(() => compileDDL(pg, bad)).toThrow(/at least one event/)
   })
 
   it("CONSTRAINT TRIGGER refuses BEFORE timing", () => {
@@ -266,7 +282,7 @@ describe("CREATE TRIGGER — PG emission", () => {
       .forEachRow()
       .executeFunction("fn")
       .build()
-    expect(() => pg.compileDDL(bad)).toThrow(/timing must be AFTER/)
+    expect(() => compileDDL(pg, bad)).toThrow(/timing must be AFTER/)
   })
 
   it("CONSTRAINT TRIGGER refuses FOR EACH STATEMENT", () => {
@@ -277,7 +293,7 @@ describe("CREATE TRIGGER — PG emission", () => {
       .forEachStatement()
       .executeFunction("fn")
       .build()
-    expect(() => pg.compileDDL(bad)).toThrow(/FOR EACH ROW/)
+    expect(() => compileDDL(pg, bad)).toThrow(/FOR EACH ROW/)
   })
 })
 
@@ -288,22 +304,22 @@ describe("DROP TRIGGER — builder shape & emission", () => {
   })
 
   it("emits DROP TRIGGER ON table", () => {
-    const q = pg.compileDDL(dropTrigger("t1").on("users").build())
+    const q = compileDDL(pg, dropTrigger("t1").on("users").build())
     expect(q.sql).toBe(`DROP TRIGGER "t1" ON "users"`)
   })
 
   it("IF EXISTS and CASCADE", () => {
-    const q = pg.compileDDL(dropTrigger("t1").on("users").ifExists().cascade().build())
+    const q = compileDDL(pg, dropTrigger("t1").on("users").ifExists().cascade().build())
     expect(q.sql).toBe(`DROP TRIGGER IF EXISTS "t1" ON "users" CASCADE`)
   })
 
-  it("via db.schema.dropTrigger()", () => {
-    const q = pg.compileDDL(pg.schema.dropTrigger("t1").on("users").build())
+  it("via ddl(db).dropTrigger()", () => {
+    const q = compileDDL(pg, ddl(pg).dropTrigger("t1").on("users").build())
     expect(q.sql).toBe(`DROP TRIGGER "t1" ON "users"`)
   })
 
   it("rejects an empty table (forgot .on)", () => {
-    expect(() => pg.compileDDL(dropTrigger("t1").build())).toThrow(/\.on\(table\) is required/)
+    expect(() => compileDDL(pg, dropTrigger("t1").build())).toThrow(/\.on\(table\) is required/)
   })
 })
 
@@ -316,7 +332,7 @@ describe("non-PG dialects refuse every trigger surface", () => {
 
   for (const [label, dialect] of dialects) {
     describe(label, () => {
-      const db = sumak({ dialect, tables: {} })
+      const db = sumak({ dialect, schema: defineSchema({ tables: {} }) })
 
       it("CREATE TRIGGER refuses", () => {
         const t = createTrigger("t1")
@@ -325,11 +341,11 @@ describe("non-PG dialects refuse every trigger surface", () => {
           .forEachRow()
           .executeFunction("fn")
           .build()
-        expect(() => db.compileDDL(t)).toThrow(UnsupportedDialectFeatureError)
+        expect(() => compileDDL(db, t)).toThrow(UnsupportedDialectFeatureError)
       })
 
       it("DROP TRIGGER refuses", () => {
-        expect(() => db.compileDDL(dropTrigger("t").on("users").build())).toThrow(
+        expect(() => compileDDL(db, dropTrigger("t").on("users").build())).toThrow(
           UnsupportedDialectFeatureError,
         )
       })
@@ -374,7 +390,8 @@ describe("CREATE TRIGGER — PGlite roundtrip", () => {
       [],
     )
 
-    const trig = pg.compileDDL(
+    const trig = compileDDL(
+      pg,
       createTrigger("audit_users_email_rt")
         .on("users_rt")
         .after("UPDATE", "email")
@@ -398,10 +415,10 @@ describe("CREATE TRIGGER — PGlite roundtrip", () => {
 
     // Clean up so other tests on the same instance don't see the trigger.
     await driver.execute(
-      pg.compileDDL(dropTrigger("audit_users_email_rt").on("users_rt").build()).sql,
+      compileDDL(pg, dropTrigger("audit_users_email_rt").on("users_rt").build()).sql,
       [],
     )
-    await driver.execute(pg.compileDDL(dropFunction("log_users_email_rt").build()).sql, [])
+    await driver.execute(compileDDL(pg, dropFunction("log_users_email_rt").build()).sql, [])
     await driver.execute(`DROP TABLE users_audit_rt`, [])
     await driver.execute(`DROP TABLE users_rt`, [])
   })

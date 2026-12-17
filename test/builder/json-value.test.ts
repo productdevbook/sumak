@@ -1,42 +1,39 @@
 import { describe, expect, it } from "vitest"
 
 import type { ExpressionNode, FunctionCallNode } from "../../src/ast/nodes.ts"
-import { typedCol } from "../../src/ast/typed-expression.ts"
-import { Col, jsonValue, val } from "../../src/builder/eb.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { normalizeExpression } from "../../src/normalize/expression.ts"
+import { jsonValue } from "../../src/pg.ts"
+import { column, val } from "../../src/query/expression.ts"
 import { jsonb, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
-const tables = {
-  events: {
-    id: serial().primaryKey(),
-    body: jsonb(),
-    raw: text().notNull(),
+const schema = defineSchema({
+  tables: {
+    events: {
+      id: serial().primaryKey(),
+      body: jsonb(),
+      raw: text().notNull(),
+    },
   },
-}
+})
 
-// Two ways to grab a column ref outside of where-callbacks: the
-// untyped `Col` class (accepts a value-only constructor), or
-// `typedCol<T>("name")` for a phantom-typed `Expression<T>`. Both
-// produce a `column_ref` AST node — `jsonValue` accepts either.
-const bodyCol = new Col("body")
-const rawCol = new Col("raw")
-const bodyExpr = typedCol<unknown>("body")
+const bodyCol = column<unknown>("body")
+const rawCol = column<string>("raw")
 
 describe("JSON_VALUE — PG", () => {
-  const db = sumak({ dialect: pgDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: pgDialect(), schema })
 
   it("basic shape: JSON_VALUE(col, '$.path')", () => {
     const q = db
       .selectFrom("events")
-      .select({ name: jsonValue(bodyCol, "$.name") as any })
-      .compile(p)
+      .select({ name: jsonValue(bodyCol, "$.name") })
+      .toSQL()
     expect(q.sql).toContain(`JSON_VALUE("body", '$.name')`)
     // Path is inlined as a string literal, not parameterised — the
     // SQL standard expects an inline jsonpath here, not a parameter.
@@ -46,16 +43,16 @@ describe("JSON_VALUE — PG", () => {
   it("nested path emits doubled-dot form unchanged", () => {
     const q = db
       .selectFrom("events")
-      .select({ city: jsonValue(bodyCol, "$.address.city") as any })
-      .compile(p)
+      .select({ city: jsonValue(bodyCol, "$.address.city") })
+      .toSQL()
     expect(q.sql).toContain(`JSON_VALUE("body", '$.address.city')`)
   })
 
   it("RETURNING type appends inside the parens", () => {
     const q = db
       .selectFrom("events")
-      .select({ age: jsonValue(bodyCol, "$.age", { returning: "int" }) as any })
-      .compile(p)
+      .select({ age: jsonValue(bodyCol, "$.age", { returning: "int" }) })
+      .toSQL()
     expect(q.sql).toContain(`JSON_VALUE("body", '$.age' RETURNING int)`)
   })
 
@@ -63,87 +60,76 @@ describe("JSON_VALUE — PG", () => {
     const q = db
       .selectFrom("events")
       .select({
-        balance: jsonValue(bodyCol, "$.balance", { returning: "numeric(10, 2)" }) as any,
+        balance: jsonValue(bodyCol, "$.balance", { returning: "numeric(10, 2)" }),
       })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain(`JSON_VALUE("body", '$.balance' RETURNING numeric(10, 2))`)
   })
 
   it("RETURNING text", () => {
     const q = db
       .selectFrom("events")
-      .select({ name: jsonValue(bodyCol, "$.name", { returning: "text" }) as any })
-      .compile(p)
+      .select({ name: jsonValue(bodyCol, "$.name", { returning: "text" }) })
+      .toSQL()
     expect(q.sql).toContain(`RETURNING text`)
   })
 
   it("works against a TEXT column carrying JSON-as-string", () => {
     const q = db
       .selectFrom("events")
-      .select({ name: jsonValue(rawCol, "$.name") as any })
-      .compile(p)
+      .select({ name: jsonValue(rawCol, "$.name") })
+      .toSQL()
     expect(q.sql).toContain(`JSON_VALUE("raw", '$.name')`)
-  })
-
-  it("accepts a wrapped Expression (typedCol) as the json operand", () => {
-    const q = db
-      .selectFrom("events")
-      .select({ name: jsonValue(bodyExpr, "$.name") as any })
-      .compile(p)
-    expect(q.sql).toContain(`JSON_VALUE("body", '$.name')`)
   })
 
   it("accepts a wrapped scalar literal as the json operand", () => {
     const q = db
       .selectFrom("events")
-      .select({ k: jsonValue(val('{"a":1}'), "$.a") as any })
-      .compile(p)
-    // `val()` inlines string literals (no parameter), so both args
-    // end up inside the JSON_VALUE() call as inline quoted strings.
+      .select({ k: jsonValue(val('{"a":1}'), "$.a") })
+      .toSQL()
+    // The document is a bound parameter; the jsonpath stays inline.
     expect(q.sql).toContain("JSON_VALUE(")
     expect(q.sql).toContain(`'$.a'`)
-    expect(q.params).toEqual([])
+    expect(q.params).toEqual(['{"a":1}'])
   })
 })
 
 describe("JSON_VALUE — MySQL", () => {
-  const db = sumak({ dialect: mysqlDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: mysqlDialect(), schema })
 
   it("emits JSON_VALUE on MySQL with backtick quoting", () => {
     const q = db
       .selectFrom("events")
-      .select({ name: jsonValue(bodyCol, "$.name") as any })
-      .compile(p)
+      .select({ name: jsonValue(bodyCol, "$.name") })
+      .toSQL()
     expect(q.sql).toContain("JSON_VALUE(`body`, '$.name')")
   })
 
   it("RETURNING SIGNED works on MySQL", () => {
     const q = db
       .selectFrom("events")
-      .select({ age: jsonValue(bodyCol, "$.age", { returning: "SIGNED" }) as any })
-      .compile(p)
+      .select({ age: jsonValue(bodyCol, "$.age", { returning: "SIGNED" }) })
+      .toSQL()
     expect(q.sql).toContain("RETURNING SIGNED")
   })
 
   it("RETURNING CHAR(50) on MySQL", () => {
     const q = db
       .selectFrom("events")
-      .select({ name: jsonValue(bodyCol, "$.name", { returning: "CHAR(50)" }) as any })
-      .compile(p)
+      .select({ name: jsonValue(bodyCol, "$.name", { returning: "CHAR(50)" }) })
+      .toSQL()
     expect(q.sql).toContain("RETURNING CHAR(50)")
   })
 })
 
 describe("JSON_VALUE — MSSQL", () => {
-  const db = sumak({ dialect: mssqlDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: mssqlDialect(), schema })
 
   it("emits JSON_VALUE on MSSQL with [bracket] quoting", () => {
     const q = db
       .selectFrom("events")
-      .select({ name: jsonValue(bodyCol, "$.name") as any })
-      .compile(p)
+      .select({ name: jsonValue(bodyCol, "$.name") })
+      .toSQL()
     expect(q.sql).toContain("JSON_VALUE([body], '$.name')")
   })
 
@@ -151,16 +137,16 @@ describe("JSON_VALUE — MSSQL", () => {
     expect(() =>
       db
         .selectFrom("events")
-        .select({ age: jsonValue(bodyCol, "$.age", { returning: "int" }) as any })
-        .compile(p),
+        .select({ age: jsonValue(bodyCol, "$.age", { returning: "int" }) })
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("MSSQL error message points at the CAST workaround", () => {
     try {
       db.selectFrom("events")
-        .select({ age: jsonValue(bodyCol, "$.age", { returning: "int" }) as any })
-        .compile(p)
+        .select({ age: jsonValue(bodyCol, "$.age", { returning: "int" }) })
+        .toSQL()
       expect.fail("should have thrown")
     } catch (e) {
       const err = e as Error
@@ -171,23 +157,22 @@ describe("JSON_VALUE — MSSQL", () => {
 })
 
 describe("JSON_VALUE — SQLite refuses", () => {
-  const db = sumak({ dialect: sqliteDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: sqliteDialect(), schema })
 
   it("throws UnsupportedDialectFeatureError on SQLite", () => {
     expect(() =>
       db
         .selectFrom("events")
-        .select({ name: jsonValue(bodyCol, "$.name") as any })
-        .compile(p),
+        .select({ name: jsonValue(bodyCol, "$.name") })
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("error mentions JSON_VALUE so callers can grep the feature matrix", () => {
     try {
       db.selectFrom("events")
-        .select({ name: jsonValue(bodyCol, "$.name") as any })
-        .compile(p)
+        .select({ name: jsonValue(bodyCol, "$.name") })
+        .toSQL()
       expect.fail("should have thrown")
     } catch (e) {
       const err = e as Error
@@ -199,24 +184,23 @@ describe("JSON_VALUE — SQLite refuses", () => {
     expect(() =>
       db
         .selectFrom("events")
-        .select({ age: jsonValue(bodyCol, "$.age", { returning: "int" }) as any })
-        .compile(p),
+        .select({ age: jsonValue(bodyCol, "$.age", { returning: "int" }) })
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 })
 
 describe("JSON_VALUE — security guards", () => {
-  const db = sumak({ dialect: pgDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: pgDialect(), schema })
 
   it("rejects an injection-shaped RETURNING type at print time", () => {
     expect(() =>
       db
         .selectFrom("events")
         .select({
-          x: jsonValue(bodyCol, "$.x", { returning: "int); DROP TABLE users; --" }) as any,
+          x: jsonValue(bodyCol, "$.x", { returning: "int); DROP TABLE users; --" }),
         })
-        .compile(p),
+        .toSQL(),
     ).toThrow()
   })
 
@@ -224,8 +208,8 @@ describe("JSON_VALUE — security guards", () => {
     expect(() =>
       db
         .selectFrom("events")
-        .select({ x: jsonValue(bodyCol, "$.x", { returning: "int'" }) as any })
-        .compile(p),
+        .select({ x: jsonValue(bodyCol, "$.x", { returning: "int'" }) })
+        .toSQL(),
     ).toThrow()
   })
 })

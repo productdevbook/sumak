@@ -13,6 +13,7 @@ import { MysqlPrinter } from "../src/printer/mysql.ts"
 import { PgPrinter } from "../src/printer/pg.ts"
 import { SqlitePrinter } from "../src/printer/sqlite.ts"
 import { integer, serial } from "../src/schema/column.ts"
+import { defineSchema } from "../src/schema/define-schema.ts"
 import { sumak } from "../src/sumak.ts"
 
 describe("Audit #12 regressions", () => {
@@ -45,54 +46,39 @@ describe("Audit #12 regressions", () => {
   })
 
   describe("WITH RECURSIVE in DML (MySQL / SQLite)", () => {
-    it("MySQL rejects recursive CTE on UPDATE", async () => {
-      const { UpdateBuilder } = await import("../src/builder/update.ts")
-      const { SelectBuilder } = await import("../src/builder/select.ts")
-      const recursiveQuery = new SelectBuilder().columns("id").from("users").build()
-      const node = new UpdateBuilder()
-        .table("users")
-        .with("cte", recursiveQuery, true)
-        .set("id", { type: "literal", value: 1 })
+    const db = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
+    })
+    const recursive = { recursive: true }
+    const updateNode = () =>
+      db
+        .update("users")
+        .with("cte", db.selectFrom("users").select("id"), recursive)
+        .set({ id: 1 })
+        .allRows()
         .build()
-      expect(() => new MysqlPrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
+
+    it("MySQL rejects recursive CTE on UPDATE", () => {
+      expect(() => new MysqlPrinter().print(updateNode())).toThrow(UnsupportedDialectFeatureError)
     })
 
-    it("SQLite rejects recursive CTE on INSERT", async () => {
-      const { InsertBuilder } = await import("../src/builder/insert.ts")
-      const { SelectBuilder } = await import("../src/builder/select.ts")
-      const recursiveQuery = new SelectBuilder().columns("id").from("users").build()
-      const node = new InsertBuilder()
-        .into("users")
-        .columns("id")
-        .values({ type: "literal", value: 1 })
-        .with("cte", recursiveQuery, true)
+    it("SQLite rejects recursive CTE on INSERT", () => {
+      const node = db
+        .insertInto("users")
+        .with("cte", db.selectFrom("users").select("id"), recursive)
+        .values({ id: 1 })
         .build()
       expect(() => new SqlitePrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
     })
 
-    it("PG allows recursive CTE on UPDATE", async () => {
-      const { UpdateBuilder } = await import("../src/builder/update.ts")
-      const { SelectBuilder } = await import("../src/builder/select.ts")
-      const recursiveQuery = new SelectBuilder().columns("id").from("users").build()
-      const node = new UpdateBuilder()
-        .table("users")
-        .with("cte", recursiveQuery, true)
-        .set("id", { type: "literal", value: 1 })
-        .build()
-      const r = new PgPrinter().print(node)
+    it("PG allows recursive CTE on UPDATE", () => {
+      const r = new PgPrinter().print(updateNode())
       expect(r.sql).toContain("WITH RECURSIVE")
     })
 
-    it("MSSQL emits WITH (not WITH RECURSIVE) even when recursive=true", async () => {
-      const { UpdateBuilder } = await import("../src/builder/update.ts")
-      const { SelectBuilder } = await import("../src/builder/select.ts")
-      const recursiveQuery = new SelectBuilder().columns("id").from("users").build()
-      const node = new UpdateBuilder()
-        .table("users")
-        .with("cte", recursiveQuery, true)
-        .set("id", { type: "literal", value: 1 })
-        .build()
-      const r = new MssqlPrinter().print(node)
+    it("MSSQL emits WITH (not WITH RECURSIVE) even when recursive=true", () => {
+      const r = new MssqlPrinter().print(updateNode())
       expect(r.sql).toContain("WITH [cte]")
       expect(r.sql).not.toContain("WITH RECURSIVE")
     })
@@ -102,7 +88,7 @@ describe("Audit #12 regressions", () => {
     it("SELECT orderBy('price DESC') throws with a helpful message", () => {
       const db = sumak({
         dialect: pgDialect(),
-        tables: { t: { id: serial().primaryKey(), price: integer() } },
+        schema: defineSchema({ tables: { t: { id: serial().primaryKey(), price: integer() } } }),
       })
       expect(() =>
         db
@@ -112,24 +98,28 @@ describe("Audit #12 regressions", () => {
       ).toThrow(/may not contain spaces/)
     })
 
-    it("DELETE orderBy('price DESC') throws with a helpful message", async () => {
-      const { DeleteBuilder } = await import("../src/builder/delete.ts")
-      expect(() => new DeleteBuilder().from("t").orderBy("price DESC")).toThrow(
+    it("DELETE orderBy('price DESC') throws with a helpful message", () => {
+      const db = sumak({
+        dialect: mysqlDialect(),
+        schema: defineSchema({ tables: { t: { id: serial().primaryKey(), price: integer() } } }),
+      })
+      expect(() => db.deleteFrom("t").orderBy("price DESC" as any)).toThrow(
         /may not contain spaces/,
       )
     })
 
-    it("UPDATE orderBy('price DESC') throws with a helpful message", async () => {
-      const { UpdateBuilder } = await import("../src/builder/update.ts")
-      expect(() => new UpdateBuilder().table("t").orderBy("price DESC")).toThrow(
-        /may not contain spaces/,
-      )
+    it("UPDATE orderBy('price DESC') throws with a helpful message", () => {
+      const db = sumak({
+        dialect: mysqlDialect(),
+        schema: defineSchema({ tables: { t: { id: serial().primaryKey(), price: integer() } } }),
+      })
+      expect(() => db.update("t").orderBy("price DESC" as any)).toThrow(/may not contain spaces/)
     })
 
     it("SELECT orderBy('price', 'DESC') works correctly", () => {
       const db = sumak({
         dialect: pgDialect(),
-        tables: { t: { id: serial().primaryKey(), price: integer() } },
+        schema: defineSchema({ tables: { t: { id: serial().primaryKey(), price: integer() } } }),
       })
       const r = db.selectFrom("t").select("id").orderBy("id", "DESC").toSQL()
       expect(r.sql).toContain('ORDER BY "id" DESC')
@@ -196,12 +186,12 @@ describe("Audit #12 regressions", () => {
     it("MSSQL still throws", () => {
       const db = sumak({
         dialect: mssqlDialect(),
-        tables: { users: { id: serial().primaryKey(), age: integer() } },
+        schema: defineSchema({ tables: { users: { id: serial().primaryKey(), age: integer() } } }),
       })
       expect(() =>
         db
           .selectFrom("users")
-          .where(({ age }) => age.distinctFrom(null))
+          .where(({ users }) => users.age.distinctFrom(null))
           .select("id")
           .toSQL(),
       ).toThrow(UnsupportedDialectFeatureError)
@@ -210,11 +200,11 @@ describe("Audit #12 regressions", () => {
     it("MySQL rewrites to <=> (guarded by prior audit)", () => {
       const db = sumak({
         dialect: mysqlDialect(),
-        tables: { users: { id: serial().primaryKey(), age: integer() } },
+        schema: defineSchema({ tables: { users: { id: serial().primaryKey(), age: integer() } } }),
       })
       const r = db
         .selectFrom("users")
-        .where(({ age }) => age.distinctFrom(null, { negate: true }))
+        .where(({ users }) => users.age.distinctFrom(null, { negate: true }))
         .select("id")
         .toSQL()
       expect(r.sql).toContain("<=>")
@@ -223,11 +213,11 @@ describe("Audit #12 regressions", () => {
     it("SQLite uses IS / IS NOT (guarded by prior audit)", () => {
       const db = sumak({
         dialect: sqliteDialect(),
-        tables: { users: { id: serial().primaryKey(), age: integer() } },
+        schema: defineSchema({ tables: { users: { id: serial().primaryKey(), age: integer() } } }),
       })
       const r = db
         .selectFrom("users")
-        .where(({ age }) => age.distinctFrom(null))
+        .where(({ users }) => users.age.distinctFrom(null))
         .select("id")
         .toSQL()
       expect(r.sql).toContain("IS NOT")

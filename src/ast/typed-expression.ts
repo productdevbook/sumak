@@ -43,7 +43,7 @@ export interface Expression<T> {
 
 /**
  * Wrap a raw AST node as a typed, branded Expression. Exported so other
- * internal builders (`eb.ts`, etc.) can produce Expressions that pass the
+ * internal builders (`query/expression.ts`, etc.) can produce Expressions that pass the
  * `isExpression()` runtime check.
  *
  * @internal
@@ -93,40 +93,28 @@ export function unwrap<T>(e: Expression<T>): ExpressionNode {
  * WHERE clause entirely — a silent bug that turns row-scoped DELETEs
  * into table-wide DELETEs. This guard turns that into a loud failure.
  *
- * The check is intentionally looser than `isExpression()`: it accepts
- * any object with a `.node` field that looks like an AST node, even
- * when the expression brand symbol is missing. That keeps the sql``
- * template (which returns plain `{ node }` objects) and hand-rolled
- * AST nodes working without forcing every internal Expression to be
- * branded.
+ * The check is the brand, not the shape: request data that looks like an
+ * expression must not become a predicate.
  */
 export function unwrapPredicate(value: unknown, method: string): ExpressionNode {
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as { node?: unknown }).node === "object" &&
-    (value as { node: unknown }).node !== null &&
-    typeof (value as { node: { type?: unknown } }).node.type === "string"
-  ) {
-    return (value as Expression<unknown>).node
-  }
+  if (isExpression(value)) return value.node
   // Strip "()" or "(callback)" from method name so the example below
-  // reads `.where(({ col }) => …)`, not `.where(()({ col }) => …)`.
+  // reads `.where(({ users }) => …)`, not `.where(()({ users }) => …)`.
   const bare = method.replace(/\([^)]*\)$/, "")
   const isCallbackContext = method.endsWith("(callback)")
 
   // Callback path + `undefined` is overwhelmingly "you forgot to
   // `return` from the arrow body" (or called something like
-  // `id.between(1, 2)` that doesn't exist on `Col`). Give that
+  // `users.id.foo(1)` that doesn't exist). Give that
   // explanation directly instead of reciting the generic shapes.
   if (isCallbackContext && value === undefined) {
     throw new TypeError(
       `${method} — your callback returned undefined. ` +
         "Most likely either (a) the arrow body is missing a `return` " +
-        "(e.g. `(c) => { c.id.eq(1) }` instead of `(c) => c.id.eq(1)`) " +
+        "(e.g. `({ users }) => { users.id.eq(1) }` instead of `({ users }) => users.id.eq(1)`) " +
         "or (b) you called a method on a column proxy that returns " +
-        "`void` (e.g. `id.set(1)` is not an Expression). " +
-        `Expected example: ${bare}(({ col }) => col.eq(value))`,
+        "`void` (e.g. `users.id.set(1)` is not an Expression). " +
+        `Expected example: ${bare}(({ users }) => users.id.eq(value))`,
     )
   }
   const got =
@@ -141,7 +129,7 @@ export function unwrapPredicate(value: unknown, method: string): ExpressionNode 
             : typeof value
   throw new TypeError(
     `${method} expected an Expression<boolean> or a callback returning one. Got ${got}. ` +
-      `Use the callback form: ${bare}(({ col }) => col.eq(value))`,
+      `Use the callback form: ${bare}(({ users }) => users.id.eq(value))`,
   )
 }
 

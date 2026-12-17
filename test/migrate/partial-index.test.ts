@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { CreateIndexNode, DropIndexNode } from "../../src/ast/ddl-nodes.ts"
+import { compileDDL, ddl } from "../../src/ddl.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
@@ -8,6 +9,7 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { integer, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import { sumak } from "../../src/sumak.ts"
 import type { SQLDialect } from "../../src/types.ts"
@@ -37,9 +39,9 @@ function dialectFor(name: SQLDialect) {
 }
 
 function compileWith(dialect: SQLDialect, nodes: { type: string }[]): string[] {
-  const db = sumak({ dialect: dialectFor(dialect), tables: {} })
+  const db = sumak({ dialect: dialectFor(dialect), schema: defineSchema({ tables: {} }) })
   return nodes.map(
-    (n) => (db.compileDDL(n as Parameters<typeof db.compileDDL>[0]) as { sql: string }).sql,
+    (n) => (compileDDL(db, n as Parameters<typeof compileDDL>[1]) as { sql: string }).sql,
   )
 }
 
@@ -47,7 +49,7 @@ describe("partial index — schema DSL", () => {
   it("preserves the where predicate on the table definition (raw SQL form)", () => {
     const t = defineTable(
       "posts",
-      { id: integer().primaryKey(), deletedAt: integer().nullable() },
+      { id: integer().primaryKey(), deletedAt: integer() },
       {
         indexes: [
           {
@@ -86,7 +88,7 @@ describe("partial index — diff materializes the predicate", () => {
     const after = {
       posts: defineTable(
         "posts",
-        { id: integer().primaryKey(), title: text().notNull(), deletedAt: integer().nullable() },
+        { id: integer().primaryKey(), title: text().notNull(), deletedAt: integer() },
         {
           indexes: [
             {
@@ -110,7 +112,7 @@ describe("partial index — diff materializes the predicate", () => {
     const schema = {
       posts: defineTable(
         "posts",
-        { id: integer().primaryKey(), deletedAt: integer().nullable() },
+        { id: integer().primaryKey(), deletedAt: integer() },
         {
           indexes: [
             {
@@ -178,7 +180,7 @@ describe("partial index — diff materializes the predicate", () => {
     const after = {
       users: defineTable(
         "users",
-        { id: integer().primaryKey(), email: text().notNull(), deletedAt: integer().nullable() },
+        { id: integer().primaryKey(), email: text().notNull(), deletedAt: integer() },
         {
           indexes: [
             {
@@ -200,7 +202,7 @@ describe("partial index — diff materializes the predicate", () => {
     const before = {
       users: defineTable(
         "users",
-        { id: integer().primaryKey(), email: text().notNull(), deletedAt: integer().nullable() },
+        { id: integer().primaryKey(), email: text().notNull(), deletedAt: integer() },
         {
           indexes: [
             {
@@ -215,7 +217,7 @@ describe("partial index — diff materializes the predicate", () => {
     const after = {
       users: defineTable(
         "users",
-        { id: integer().primaryKey(), email: text().notNull(), deletedAt: integer().nullable() },
+        { id: integer().primaryKey(), email: text().notNull(), deletedAt: integer() },
         { indexes: [{ name: "idx_users_email", columns: ["email"] }] },
       ),
     }
@@ -231,7 +233,7 @@ describe("partial index — DDL printer", () => {
     const after = {
       users: defineTable(
         "users",
-        { id: integer().primaryKey(), email: text().notNull(), deletedAt: integer().nullable() },
+        { id: integer().primaryKey(), email: text().notNull(), deletedAt: integer() },
         {
           indexes: [
             {
@@ -351,8 +353,8 @@ describe("partial index — DDL printer", () => {
 
 describe("partial index — builder ergonomics", () => {
   it("createIndex builder .where() accepts a raw AST node", () => {
-    const db = sumak({ dialect: pgDialect(), tables: {} })
-    const node = db.schema
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
+    const node = ddl(db)
       .createIndex("idx_x")
       .on("users")
       .column("email")
@@ -363,16 +365,16 @@ describe("partial index — builder ergonomics", () => {
   })
 
   it("createIndex builder .where() accepts an Expression<boolean> wrapper", () => {
-    const db = sumak({ dialect: pgDialect(), tables: {} })
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
     // Expression<boolean> is `{ node: ExpressionNode }` shape — the same
     // form returned by `sql\`...\`` and by typed-builder callbacks.
     const expr = {
       node: { type: "raw", sql: "status = 'active'", params: [] },
     } as unknown as import("../../src/ast/typed-expression.ts").Expression<boolean>
-    const node = db.schema.createIndex("idx_x").on("users").column("email").where(expr).build()
+    const node = ddl(db).createIndex("idx_x").on("users").column("email").where(expr).build()
     expect(node.where).toBeDefined()
     expect(node.where!.type).toBe("raw")
-    const q = db.compileDDL(node)
+    const q = compileDDL(db, node)
     expect(q.sql).toContain("WHERE status = 'active'")
   })
 })

@@ -2,6 +2,9 @@
 // client-request AbortSignal so a disconnect cancels the query
 // server-side instead of running against nothing.
 
+import { sql } from "sumak"
+import { case_ } from "sumak/pg"
+
 export default defineEventHandler(async (event) => {
   const id = Number(getRouterParam(event, "id"))
   if (!Number.isFinite(id)) {
@@ -17,10 +20,13 @@ export default defineEventHandler(async (event) => {
 
   await db
     .update("tasks")
-    .set({
-      doneAt: ({ doneAt }) => doneAt.isNull().then(new Date()).else(null),
-    } as never)
-    .where(({ id: col }) => col.eq(id))
+    .set(({ tasks }) => ({
+      doneAt: case_()
+        .when(tasks.doneAt.isNull(), sql<Date>`CURRENT_TIMESTAMP`)
+        .else_(sql<Date | null>`NULL`)
+        .end(),
+    }))
+    .where(({ tasks }) => tasks.id.eq(id))
     .exec({ signal })
 
   return { ok: true }

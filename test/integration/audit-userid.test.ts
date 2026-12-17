@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { audit } from "../../src/plugin/factories.ts"
 import { integer, serial, text, timestamp } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
@@ -41,16 +42,18 @@ describe("audit plugin — userId injection against pglite", () => {
       dialect: pgDialect(),
       driver,
       plugins: [audit({ tables: ["au_posts"], userId: () => currentUser })],
-      tables: {
-        au_posts: {
-          id: serial().primaryKey(),
-          title: text().notNull(),
-          created_at: timestamp().nullable(),
-          updated_at: timestamp().nullable(),
-          created_by: integer().nullable(),
-          updated_by: integer().nullable(),
+      schema: defineSchema({
+        tables: {
+          au_posts: {
+            id: serial().primaryKey(),
+            title: text().notNull(),
+            created_at: timestamp(),
+            updated_at: timestamp(),
+            created_by: integer(),
+            updated_by: integer(),
+          },
         },
-      },
+      }),
     })
     const row = await db.insertInto("au_posts").values({ title: "hi" }).returningAll().one()
     expect(row.created_by).toBe(42)
@@ -61,7 +64,7 @@ describe("audit plugin — userId injection against pglite", () => {
     const updated = await db
       .update("au_posts")
       .set({ title: "re-hi" })
-      .where(({ id }) => id.eq(row.id as number))
+      .where(({ au_posts }) => au_posts.id.eq(row.id as number))
       .returningAll()
       .one()
     // created_by unchanged; updated_by follows the current user.

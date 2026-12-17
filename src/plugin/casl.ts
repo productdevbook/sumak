@@ -18,9 +18,10 @@ import {
   scopeDmlSources,
   scopeSelectSources,
   sourceName,
+  viewGuard,
 } from "./row-scope.ts"
 import type { RowScope, ScopeAction } from "./row-scope.ts"
-import type { SumakPlugin } from "./types.ts"
+import type { PluginViews, SumakPlugin } from "./types.ts"
 
 /**
  * Config for {@link caslAuthz}.
@@ -153,6 +154,12 @@ export interface CaslAuthzConfig<DB = Record<string, unknown>> {
    *     question to return a clean empty set.
    */
   readonly onForbidden?: "throw" | "empty"
+  /**
+   * Views over a table in `subjects` return every row of it, so using one throws
+   * {@link RowScopeError}. Name a view here to accept it; a view with its own entry in
+   * `subjects` is filtered like a table.
+   */
+  readonly unscopedViews?: readonly string[]
 }
 
 /**
@@ -184,6 +191,10 @@ export interface CaslAuthzConfig<DB = Record<string, unknown>> {
  * ```
  */
 export function caslAuthz<DB = Record<string, unknown>>(config: CaslAuthzConfig<DB>): SumakPlugin {
+  return buildCasl(config)
+}
+
+function buildCasl<DB>(config: CaslAuthzConfig<DB>, views?: PluginViews): SumakPlugin {
   const subjects = config.subjects as Readonly<Record<string, string | undefined>>
   const selectAction = config.actions?.select ?? "read"
   const updateAction = config.actions?.update ?? "update"
@@ -230,6 +241,17 @@ export function caslAuthz<DB = Record<string, unknown>>(config: CaslAuthzConfig<
       return predicate && qualifyColumns(predicate, qualifier)
     },
   }
+
+  const guard =
+    views &&
+    viewGuard({
+      plugin: "caslAuthz",
+      option: "`subjects`",
+      scoped: (name) => subjects[name] !== undefined,
+      scopedNames: Object.keys(subjects),
+      accepted: config.unscopedViews ?? [],
+      views,
+    })
 
   function scoped<N extends { flags?: number }>(node: N): N {
     return { ...node, flags: (node.flags ?? 0) | QueryFlags.CaslAuthzApplied }
@@ -320,7 +342,10 @@ export function caslAuthz<DB = Record<string, unknown>>(config: CaslAuthzConfig<
 
   return {
     name: "caslAuthz",
+    targets: { tables: Object.keys(subjects), views: [...(config.unscopedViews ?? [])] },
+    forViews: (v) => buildCasl(config, v),
     transformNode(node: ASTNode): ASTNode {
+      guard?.(node)
       switch (node.type) {
         case "select":
           return transformSelect(node)

@@ -1,27 +1,29 @@
 import { describe, expect, it } from "vitest"
 
-import { count, lower, val } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { count, lower } from "../../src/pg.ts"
+import { val } from "../../src/query/expression.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    users: {
-      id: serial().primaryKey(),
-      name: text().notNull(),
-      dept: text().notNull(),
-      age: integer(),
+  schema: defineSchema({
+    tables: {
+      users: {
+        id: serial().primaryKey(),
+        name: text().notNull(),
+        dept: text().notNull(),
+        age: integer(),
+      },
     },
-  },
+  }),
 })
-
-const p = db.printer()
 
 describe("orderBy with Expression", () => {
   it("orderBy with string column (existing)", () => {
-    const q = db.selectFrom("users").select("id", "name").orderBy("name").compile(p)
+    const q = db.selectFrom("users").select("id", "name").orderBy("name").toSQL()
     expect(q.sql).toContain("ORDER BY")
     expect(q.sql).toContain('"name"')
   })
@@ -30,8 +32,8 @@ describe("orderBy with Expression", () => {
     const q = db
       .selectFrom("users")
       .select("id", "name")
-      .orderBy(lower(val("test") as any), "DESC")
-      .compile(p)
+      .orderBy(() => lower(val("test")), "DESC")
+      .toSQL()
     expect(q.sql).toContain("ORDER BY")
     expect(q.sql).toContain("LOWER(")
     expect(q.sql).toContain("DESC")
@@ -42,8 +44,8 @@ describe("orderBy with Expression", () => {
       .selectFrom("users")
       .select("id", "name")
       .orderBy("id")
-      .orderBy(lower(val("test") as any), "ASC")
-      .compile(p)
+      .orderBy(() => lower(val("test")), "ASC")
+      .toSQL()
     expect(q.sql).toContain("ORDER BY")
     expect(q.sql).toContain('"id"')
     expect(q.sql).toContain("LOWER(")
@@ -52,12 +54,7 @@ describe("orderBy with Expression", () => {
 
 describe("groupBy with Expression", () => {
   it("groupBy with string column (existing)", () => {
-    const q = db
-      .selectFrom("users")
-      .select("dept")
-      .select({ cnt: count() })
-      .groupBy("dept")
-      .compile(p)
+    const q = db.selectFrom("users").select("dept").select({ cnt: count() }).groupBy("dept").toSQL()
     expect(q.sql).toContain("GROUP BY")
     expect(q.sql).toContain('"dept"')
   })
@@ -66,8 +63,8 @@ describe("groupBy with Expression", () => {
     const q = db
       .selectFrom("users")
       .selectAll()
-      .groupBy(lower(val("test") as any))
-      .compile(p)
+      .groupBy(() => lower(val("test")))
+      .toSQL()
     expect(q.sql).toContain("GROUP BY")
     expect(q.sql).toContain("LOWER(")
   })
@@ -76,8 +73,9 @@ describe("groupBy with Expression", () => {
     const q = db
       .selectFrom("users")
       .selectAll()
-      .groupBy("dept", lower(val("test") as any))
-      .compile(p)
+      .groupBy("dept")
+      .groupBy(() => lower(val("test")))
+      .toSQL()
     expect(q.sql).toContain("GROUP BY")
     expect(q.sql).toContain('"dept"')
     expect(q.sql).toContain("LOWER(")

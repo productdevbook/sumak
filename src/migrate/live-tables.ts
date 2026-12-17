@@ -1,6 +1,8 @@
-import type { ColumnBuilder } from "../schema/column.ts"
+import { ColumnBuilder } from "../schema/column.ts"
+import type { ColumnDef } from "../schema/column.ts"
 import { normalizeKeyDef, normalizeUniqueDef } from "../schema/table.ts"
 import type { IndexDef, NormalizedTable, TableConstraints } from "../schema/table.ts"
+import { columnConstraintName } from "../utils/constraint-name.ts"
 import { markLive } from "./diff.ts"
 import { liveBuilder, mergedColumn, same } from "./live-shared.ts"
 import type { LiveColumn, Outcome } from "./live-shared.ts"
@@ -162,12 +164,26 @@ export function mergeTable(
   scratch: LiveTable | undefined,
   out: Outcome,
 ): NormalizedTable {
+  const sCons = new Map((scratch?.constraints ?? []).map((c) => [c.name, c]))
+  const tableLevel = new Set(entries.map((e) => e.name))
+  const explained = new Set<LiveConstraint>()
+  const constraints: MutableConstraints = {}
   const columns: Record<string, ColumnBuilder<any, any, any>> = {}
   for (const [cname, builder] of Object.entries(user.columns)) {
     const lc = live.columns.find((c) => c.name === cname)
     if (!lc) continue
     const sc = scratch?.columns.find((c) => c.name === cname)
-    columns[cname] = sc ? mergedColumn(builder, lc, sc) : builder
+    const merged = sc ? mergedColumn(builder, lc, sc) : builder
+    columns[cname] = withoutMissingKeys(
+      name,
+      cname,
+      merged,
+      live,
+      [...sCons.values()],
+      tableLevel,
+      explained,
+      constraints,
+    )
   }
   for (const lc of live.columns) {
     if (Object.hasOwn(user.columns, lc.name)) continue
@@ -175,10 +191,7 @@ export function mergeTable(
     out.removals.push(`column ${name}.${lc.name}`)
   }
 
-  const sCons = new Map((scratch?.constraints ?? []).map((c) => [c.name, c]))
-  const tableLevel = new Set(entries.map((e) => e.name))
   const used = new Set<LiveConstraint>()
-  const constraints: MutableConstraints = {}
   const pending: Entry[] = []
   for (const e of entries) {
     const sc = sCons.get(e.name)
@@ -198,6 +211,7 @@ export function mergeTable(
   }
   const columnLevel = [...sCons.values()].filter((c) => !tableLevel.has(c.name))
   for (const sc of columnLevel) {
+    if (explained.has(sc)) continue
     if (!live.constraints.some((l) => l.kind === sc.kind && l.def === sc.def)) {
       out.warnings.push(
         `${name}: column-level constraint ${sc.name} (${sc.def}) is missing from the live database; ` +
@@ -243,6 +257,94 @@ export function mergeTable(
     indexes,
     ...(user.comment === undefined ? {} : { comment: user.comment }),
   }
+}
+
+const SCRATCH_PREFIX = "__sumak_t_"
+
+/**
+ * The column as it stands in the live database. A column-level UNIQUE, REFERENCES or CHECK the
+ * live table lacks is taken off, so the diff adds it. One the live table has under another name
+ * than the one the schema would give it moves to the table constraints under the live name, so a
+ * later drop finds it. `explained` collects the scratch constraints this accounts for.
+ */
+function withoutMissingKeys(
+  table: string,
+  column: string,
+  builder: ColumnBuilder<any, any, any>,
+  live: LiveTable,
+  scratch: readonly LiveConstraint[],
+  tableLevel: ReadonlySet<string>,
+  explained: Set<LiveConstraint>,
+  into: MutableConstraints,
+): ColumnBuilder<any, any, any> {
+  const def = builder._def
+  const own = scratch.filter((s) => !tableLevel.has(s.name))
+  const next: Record<string, unknown> = { ...def }
+  const resolve = (
+    sc: LiveConstraint | undefined,
+    wanted: string,
+  ): { missing: boolean; liveName?: string } => {
+    if (!sc) return { missing: false }
+    explained.add(sc)
+    const hit = live.constraints.find((l) => l.kind === sc.kind && l.def === sc.def)
+    if (!hit) return { missing: true }
+    return hit.name === wanted ? { missing: false } : { missing: false, liveName: hit.name }
+  }
+
+  if (def.isUnique) {
+    const wanted = columnConstraintName(table, column, "unique")
+    const r = resolve(
+      own.find((s) => s.kind === "u" && same(s.columns, [column])),
+      wanted,
+    )
+    if (r.missing || r.liveName !== undefined) {
+      delete next.isUnique
+      delete next.uniqueNullsNotDistinct
+    }
+    if (r.liveName !== undefined) {
+      ;(into.uniques ??= []).push({
+        name: r.liveName,
+        columns: [column],
+        ...(def.uniqueNullsNotDistinct ? { nullsNotDistinct: true } : {}),
+      })
+    }
+  }
+  if (def.references) {
+    const wanted = columnConstraintName(table, column, "foreign_key")
+    const ref = def.references
+    const r = resolve(
+      own.find((s) => s.kind === "f" && same(s.columns, [column])),
+      wanted,
+    )
+    if (r.missing || r.liveName !== undefined) delete next.references
+    if (r.liveName !== undefined) {
+      ;(into.foreignKeys ??= []).push({
+        name: r.liveName,
+        columns: [column],
+        references: { table: ref.table, columns: [ref.column] },
+        ...(ref.onDelete ? { onDelete: ref.onDelete } : {}),
+        ...(ref.onUpdate ? { onUpdate: ref.onUpdate } : {}),
+      })
+    }
+  }
+  if (def.check) {
+    const wanted = columnConstraintName(table, column, "check")
+    const check = def.check
+    const r = resolve(
+      own.find((s) => s.kind === "c" && s.name.replaceAll(SCRATCH_PREFIX, "") === wanted),
+      wanted,
+    )
+    if (r.missing || r.liveName !== undefined) delete next.check
+    if (r.liveName !== undefined) {
+      ;(into.checks ??= []).push({
+        name: r.liveName,
+        expression: check.node ? { node: check.node } : check.sql,
+      })
+    }
+  }
+  return Object.keys(next).length === Object.keys(def).length
+    ? builder
+    : new ColumnBuilder(def.dataType, next as Partial<ColumnDef>)
 }
 
 export function removedTable(name: string, live: LiveTable, out: Outcome): NormalizedTable {

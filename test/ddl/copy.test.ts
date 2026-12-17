@@ -2,31 +2,34 @@ import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { CopyFromBuilder, CopyToBuilder } from "../../src/builder/ddl/copy.ts"
+import { copyFrom, copyTo, compileDDL, ddl } from "../../src/ddl.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
-import { copyFrom, copyTo } from "../../src/index.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
 
 const pg = sumak({
   dialect: pgDialect(),
-  tables: {
-    users: {
-      id: serial().primaryKey(),
-      name: text().notNull(),
-      email: text().notNull(),
-      active: integer().notNull(),
+  schema: defineSchema({
+    tables: {
+      users: {
+        id: serial().primaryKey(),
+        name: text().notNull(),
+        email: text().notNull(),
+        active: integer().notNull(),
+      },
     },
-  },
+  }),
 })
-const my = sumak({ dialect: mysqlDialect(), tables: {} })
-const sqlite = sumak({ dialect: sqliteDialect(), tables: {} })
-const mssql = sumak({ dialect: mssqlDialect(), tables: {} })
+const my = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: {} }) })
+const sqlite = sumak({ dialect: sqliteDialect(), schema: defineSchema({ tables: {} }) })
+const mssql = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
 
 describe("COPY FROM — builder shape", () => {
   it("copyFrom(table) wraps the right defaults", () => {
@@ -177,18 +180,18 @@ describe("COPY TO — builder shape", () => {
 
 describe("COPY — PG emission", () => {
   it("bare COPY FROM STDIN", () => {
-    const q = pg.compileDDL(copyFrom("users").build())
+    const q = compileDDL(pg, copyFrom("users").build())
     expect(q.sql).toBe('COPY "users" FROM STDIN')
     expect(q.params).toEqual([])
   })
 
   it("COPY FROM STDIN WITH (FORMAT csv, HEADER true)", () => {
-    const q = pg.compileDDL(copyFrom("users").csv().header().build())
+    const q = compileDDL(pg, copyFrom("users").csv().header().build())
     expect(q.sql).toBe('COPY "users" FROM STDIN WITH (FORMAT csv, HEADER true)')
   })
 
   it("COPY FROM STDIN with column list", () => {
-    const q = pg.compileDDL(copyFrom("users").columns("id", "email").csv().build())
+    const q = compileDDL(pg, copyFrom("users").columns("id", "email").csv().build())
     expect(q.sql).toBe('COPY "users" ("id", "email") FROM STDIN WITH (FORMAT csv)')
   })
 
@@ -197,22 +200,23 @@ describe("COPY — PG emission", () => {
     // `escapeStringLiteral` helper doubles the backslash to ANSI-SQL
     // form, so the emitted SQL has `\\N` (four characters in the
     // source, two backslashes + N on the wire).
-    const q = pg.compileDDL(copyFrom("users").delimiter("|").null("\\N").build())
+    const q = compileDDL(pg, copyFrom("users").delimiter("|").null("\\N").build())
     expect(q.sql).toBe(`COPY "users" FROM STDIN WITH (DELIMITER '|', NULL '\\\\N')`)
   })
 
   it("COPY FROM STDIN with FREEZE", () => {
-    const q = pg.compileDDL(copyFrom("users").csv().freeze().build())
+    const q = compileDDL(pg, copyFrom("users").csv().freeze().build())
     expect(q.sql).toBe('COPY "users" FROM STDIN WITH (FORMAT csv, FREEZE)')
   })
 
   it("COPY FROM STDIN with HEADER MATCH", () => {
-    const q = pg.compileDDL(copyFrom("users").csv().header("MATCH").build())
+    const q = compileDDL(pg, copyFrom("users").csv().header("MATCH").build())
     expect(q.sql).toBe('COPY "users" FROM STDIN WITH (FORMAT csv, HEADER MATCH)')
   })
 
   it("COPY FROM STDIN with QUOTE / ESCAPE / ENCODING — full chain", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       copyFrom("users")
         .csv()
         .header()
@@ -229,55 +233,56 @@ describe("COPY — PG emission", () => {
   })
 
   it("COPY FROM STDIN — option string escaping", () => {
-    const q = pg.compileDDL(copyFrom("users").delimiter("'").null("'").build())
+    const q = compileDDL(pg, copyFrom("users").delimiter("'").null("'").build())
     expect(q.sql).toBe(`COPY "users" FROM STDIN WITH (DELIMITER '''', NULL '''')`)
   })
 
   it("bare COPY TO STDOUT", () => {
-    const q = pg.compileDDL(copyTo("users").build())
+    const q = compileDDL(pg, copyTo("users").build())
     expect(q.sql).toBe('COPY "users" TO STDOUT')
   })
 
   it("COPY TO STDOUT WITH (FORMAT csv, HEADER true)", () => {
-    const q = pg.compileDDL(copyTo("users").csv().header().build())
+    const q = compileDDL(pg, copyTo("users").csv().header().build())
     expect(q.sql).toBe('COPY "users" TO STDOUT WITH (FORMAT csv, HEADER true)')
   })
 
   it("COPY TO STDOUT with custom DELIMITER + NULL", () => {
-    const q = pg.compileDDL(copyTo("users").delimiter(",").null("NIL").build())
+    const q = compileDDL(pg, copyTo("users").delimiter(",").null("NIL").build())
     expect(q.sql).toBe(`COPY "users" TO STDOUT WITH (DELIMITER ',', NULL 'NIL')`)
   })
 
   it("COPY (query) TO STDOUT — query form via .query(selectBuilder)", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       copyTo("users").query(pg.selectFrom("users").select("id", "email")).csv().build(),
     )
     expect(q.sql).toBe(`COPY (SELECT "id", "email" FROM "users") TO STDOUT WITH (FORMAT csv)`)
   })
 
   it("identifier quoting — mixed case and column names survive", () => {
-    const q = pg.compileDDL(copyFrom("MyUsers").columns("Id", "Email").build())
+    const q = compileDDL(pg, copyFrom("MyUsers").columns("Id", "Email").build())
     expect(q.sql).toBe('COPY "MyUsers" ("Id", "Email") FROM STDIN')
   })
 
   it("identifier quoting — reserved keyword as table name", () => {
-    const q = pg.compileDDL(copyFrom("order").build())
+    const q = compileDDL(pg, copyFrom("order").build())
     expect(q.sql).toBe('COPY "order" FROM STDIN')
   })
 
-  it("via db.schema.copyFrom(...)", () => {
-    const q = pg.compileDDL(pg.schema.copyFrom("users").csv().header().build())
+  it("via ddl(db).copyFrom(...)", () => {
+    const q = compileDDL(pg, ddl(pg).copyFrom("users").csv().header().build())
     expect(q.sql).toBe('COPY "users" FROM STDIN WITH (FORMAT csv, HEADER true)')
   })
 
-  it("via db.schema.copyTo(...)", () => {
-    const q = pg.compileDDL(pg.schema.copyTo("users").csv().build())
+  it("via ddl(db).copyTo(...)", () => {
+    const q = compileDDL(pg, ddl(pg).copyTo("users").csv().build())
     expect(q.sql).toBe('COPY "users" TO STDOUT WITH (FORMAT csv)')
   })
 
   it("db.compile() routes CopyNode through DDLPrinter", () => {
-    const node = pg.schema.copyFrom("users").csv().build()
-    const q = pg.compile(node)
+    const node = ddl(pg).copyFrom("users").csv().build()
+    const q = compileDDL(pg, node)
     expect(q.sql).toBe('COPY "users" FROM STDIN WITH (FORMAT csv)')
   })
 })
@@ -285,7 +290,7 @@ describe("COPY — PG emission", () => {
 describe("COPY — print-time validation", () => {
   it("rejects unknown direction on hand-built AST", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "copy",
         direction: "sideways" as unknown as "from",
         source: "STDIN",
@@ -296,7 +301,7 @@ describe("COPY — print-time validation", () => {
 
   it("COPY FROM refuses a non-STDIN source", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "copy",
         direction: "from",
         source: "STDOUT",
@@ -307,7 +312,7 @@ describe("COPY — print-time validation", () => {
 
   it("COPY FROM refuses the query form", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "copy",
         direction: "from",
         source: "STDIN",
@@ -319,7 +324,7 @@ describe("COPY — print-time validation", () => {
 
   it("COPY FROM refuses a missing table", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "copy",
         direction: "from",
         source: "STDIN",
@@ -329,7 +334,7 @@ describe("COPY — print-time validation", () => {
 
   it("COPY TO refuses a non-STDOUT source", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "copy",
         direction: "to",
         source: "STDIN",
@@ -340,7 +345,7 @@ describe("COPY — print-time validation", () => {
 
   it("COPY TO refuses both table and query at once", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "copy",
         direction: "to",
         source: "STDOUT",
@@ -352,7 +357,7 @@ describe("COPY — print-time validation", () => {
 
   it("COPY TO refuses neither table nor query", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "copy",
         direction: "to",
         source: "STDOUT",
@@ -362,7 +367,7 @@ describe("COPY — print-time validation", () => {
 
   it("rejects an unknown format on hand-built AST", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "copy",
         direction: "from",
         source: "STDIN",
@@ -374,7 +379,7 @@ describe("COPY — print-time validation", () => {
 
   it("rejects FREEZE on COPY TO", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "copy",
         direction: "to",
         source: "STDOUT",
@@ -386,7 +391,7 @@ describe("COPY — print-time validation", () => {
 
   it("rejects HEADER MATCH on COPY TO", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "copy",
         direction: "to",
         source: "STDOUT",
@@ -398,7 +403,7 @@ describe("COPY — print-time validation", () => {
 
   it("rejects a bogus header value on hand-built AST", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "copy",
         direction: "from",
         source: "STDIN",
@@ -414,9 +419,9 @@ describe("COPY — non-PG refusal", () => {
   const toNode = copyTo("users").csv().build()
 
   it("MySQL refuses with a LOAD DATA INFILE pointer", () => {
-    expect(() => my.compileDDL(fromNode)).toThrow(UnsupportedDialectFeatureError)
+    expect(() => compileDDL(my, fromNode)).toThrow(UnsupportedDialectFeatureError)
     try {
-      my.compileDDL(fromNode)
+      compileDDL(my, fromNode)
       throw new Error("unreachable")
     } catch (e) {
       expect((e as Error).message).toMatch(/LOAD DATA/i)
@@ -424,9 +429,9 @@ describe("COPY — non-PG refusal", () => {
   })
 
   it("SQLite refuses with a .import / .export pointer", () => {
-    expect(() => sqlite.compileDDL(toNode)).toThrow(UnsupportedDialectFeatureError)
+    expect(() => compileDDL(sqlite, toNode)).toThrow(UnsupportedDialectFeatureError)
     try {
-      sqlite.compileDDL(toNode)
+      compileDDL(sqlite, toNode)
       throw new Error("unreachable")
     } catch (e) {
       expect((e as Error).message).toMatch(/\.import.*\.export/i)
@@ -434,9 +439,9 @@ describe("COPY — non-PG refusal", () => {
   })
 
   it("MSSQL refuses with a BULK INSERT / bcp pointer", () => {
-    expect(() => mssql.compileDDL(fromNode)).toThrow(UnsupportedDialectFeatureError)
+    expect(() => compileDDL(mssql, fromNode)).toThrow(UnsupportedDialectFeatureError)
     try {
-      mssql.compileDDL(fromNode)
+      compileDDL(mssql, fromNode)
       throw new Error("unreachable")
     } catch (e) {
       expect((e as Error).message).toMatch(/BULK INSERT|bcp/i)
@@ -445,7 +450,7 @@ describe("COPY — non-PG refusal", () => {
 
   it("error message names the COPY feature", () => {
     try {
-      my.compileDDL(toNode)
+      compileDDL(my, toNode)
       throw new Error("unreachable")
     } catch (e) {
       expect((e as Error).message).toMatch(/COPY/)
@@ -493,14 +498,22 @@ describe("COPY — PGlite roundtrip", () => {
   })
 
   it("COPY FROM emitted SQL matches the documented PG grammar", () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pgdb), tables: {} })
-    const sql = db.compileDDL(db.schema.copyFrom("copy_test").csv().header().build()).sql
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pgdb),
+      schema: defineSchema({ tables: {} }),
+    })
+    const sql = compileDDL(db, ddl(db).copyFrom("copy_test").csv().header().build()).sql
     expect(sql).toBe(`COPY "copy_test" FROM STDIN WITH (FORMAT csv, HEADER true)`)
   })
 
   it("COPY TO emitted SQL matches the documented PG grammar", () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pgdb), tables: {} })
-    const sql = db.compileDDL(db.schema.copyTo("copy_test").csv().build()).sql
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pgdb),
+      schema: defineSchema({ tables: {} }),
+    })
+    const sql = compileDDL(db, ddl(db).copyTo("copy_test").csv().build()).sql
     expect(sql).toBe(`COPY "copy_test" TO STDOUT WITH (FORMAT csv)`)
   })
 
@@ -508,15 +521,17 @@ describe("COPY — PGlite roundtrip", () => {
     const db = sumak({
       dialect: pgDialect(),
       driver: pgliteDriver(pgdb),
-      tables: {
-        copy_test: {
-          id: serial().primaryKey(),
-          val: text(),
+      schema: defineSchema({
+        tables: {
+          copy_test: {
+            id: serial().primaryKey(),
+            val: text(),
+          },
         },
-      },
+      }),
     })
     const sub = db.selectFrom("copy_test").select("id", "val")
-    const sql = db.compileDDL(db.schema.copyTo("copy_test").query(sub).csv().build()).sql
+    const sql = compileDDL(db, ddl(db).copyTo("copy_test").query(sub).csv().build()).sql
     expect(sql).toBe(`COPY (SELECT "id", "val" FROM "copy_test") TO STDOUT WITH (FORMAT csv)`)
   })
 })

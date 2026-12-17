@@ -10,11 +10,6 @@ import {
   DropDomainBuilder,
   DropTypeBuilder,
 } from "../../src/builder/ddl/custom-types.ts"
-import { mssqlDialect } from "../../src/dialect/mssql.ts"
-import { mysqlDialect } from "../../src/dialect/mysql.ts"
-import { pgDialect } from "../../src/dialect/pg.ts"
-import { sqliteDialect } from "../../src/dialect/sqlite.ts"
-import { SecurityError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import {
   alterTypeAddValue,
   alterTypeRename,
@@ -23,17 +18,28 @@ import {
   createTypeEnum,
   dropDomain,
   dropType,
-  sql,
-} from "../../src/index.ts"
+  compileDDL,
+  ddl,
+} from "../../src/ddl.ts"
+import { mssqlDialect } from "../../src/dialect/mssql.ts"
+import { mysqlDialect } from "../../src/dialect/mysql.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
+import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import { SecurityError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { DDLPrinter } from "../../src/printer/ddl.ts"
+import { sql } from "../../src/query/sql.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import type { Sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
 
-const pg = sumak({ dialect: pgDialect(), tables: {} })
-const my = sumak({ dialect: mysqlDialect(), tables: {} })
-const sqlite = sumak({ dialect: sqliteDialect(), tables: {} })
-const mssql = sumak({ dialect: mssqlDialect(), tables: {} })
+const emptySchema = defineSchema({ tables: {} })
+
+const pg = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
+const my = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: {} }) })
+const sqlite = sumak({ dialect: sqliteDialect(), schema: defineSchema({ tables: {} }) })
+const mssql = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
 
 // ─────────────────────────────────────────────────────────────────────
 // CREATE TYPE AS ENUM
@@ -75,39 +81,39 @@ describe("CREATE TYPE AS ENUM — builder shape", () => {
 
 describe("CREATE TYPE AS ENUM — PG emission", () => {
   it("emits with multiple values", () => {
-    const q = pg.compileDDL(createTypeEnum("order_status").values("pending", "paid").build())
+    const q = compileDDL(pg, createTypeEnum("order_status").values("pending", "paid").build())
     expect(q.sql).toBe(`CREATE TYPE "order_status" AS ENUM ('pending', 'paid')`)
     expect(q.params).toEqual([])
   })
 
   it("emits with a single value", () => {
-    const q = pg.compileDDL(createTypeEnum("color").values("red").build())
+    const q = compileDDL(pg, createTypeEnum("color").values("red").build())
     expect(q.sql).toBe(`CREATE TYPE "color" AS ENUM ('red')`)
   })
 
   it("emits an empty enum (PG accepts it, though it's rarely useful)", () => {
-    const q = pg.compileDDL(createTypeEnum("empty").build())
+    const q = compileDDL(pg, createTypeEnum("empty").build())
     expect(q.sql).toBe(`CREATE TYPE "empty" AS ENUM ()`)
   })
 
   it("escapes single quotes in label values", () => {
     // A label like `O'Brien` must be doubled to `O''Brien` to survive
     // the splice into the SQL literal slot.
-    const q = pg.compileDDL(createTypeEnum("name").values("O'Brien", "ok").build())
+    const q = compileDDL(pg, createTypeEnum("name").values("O'Brien", "ok").build())
     expect(q.sql).toBe(`CREATE TYPE "name" AS ENUM ('O''Brien', 'ok')`)
   })
 
   it("escapes backslashes in label values (MySQL backslash-escape safety)", () => {
     // Doubled by escapeStringLiteral — defensive against PG running in a
     // mode that interprets backslashes.
-    const q = pg.compileDDL(createTypeEnum("foo").values("a\\b").build())
+    const q = compileDDL(pg, createTypeEnum("foo").values("a\\b").build())
     expect(q.sql).toBe(`CREATE TYPE "foo" AS ENUM ('a\\\\b')`)
   })
 
   it("preserves declared order (which is the sort order in PG)", () => {
     // The label order is load-bearing in PG — ORDER BY on an enum-typed
     // column sorts by the declared sequence, not lexicographic text.
-    const q = pg.compileDDL(createTypeEnum("priority").values("high", "low", "medium").build())
+    const q = compileDDL(pg, createTypeEnum("priority").values("high", "low", "medium").build())
     expect(q.sql).toBe(`CREATE TYPE "priority" AS ENUM ('high', 'low', 'medium')`)
   })
 })
@@ -156,33 +162,33 @@ describe("DROP TYPE — builder shape", () => {
 
 describe("DROP TYPE — PG emission", () => {
   it("emits the bare form", () => {
-    const q = pg.compileDDL(dropType("status").build())
+    const q = compileDDL(pg, dropType("status").build())
     expect(q.sql).toBe(`DROP TYPE "status"`)
   })
 
   it("emits IF EXISTS … CASCADE", () => {
-    const q = pg.compileDDL(dropType("status").ifExists().cascade().build())
+    const q = compileDDL(pg, dropType("status").ifExists().cascade().build())
     expect(q.sql).toBe(`DROP TYPE IF EXISTS "status" CASCADE`)
   })
 
   it("emits RESTRICT", () => {
-    const q = pg.compileDDL(dropType("status").restrict().build())
+    const q = compileDDL(pg, dropType("status").restrict().build())
     expect(q.sql).toBe(`DROP TYPE "status" RESTRICT`)
   })
 
   it("emits a comma-separated list", () => {
-    const q = pg.compileDDL(dropType(["a", "b", "c"]).build())
+    const q = compileDDL(pg, dropType(["a", "b", "c"]).build())
     expect(q.sql).toBe(`DROP TYPE "a", "b", "c"`)
   })
 
   it("emits IF EXISTS + list + CASCADE together", () => {
-    const q = pg.compileDDL(dropType(["a", "b"]).ifExists().cascade().build())
+    const q = compileDDL(pg, dropType(["a", "b"]).ifExists().cascade().build())
     expect(q.sql).toBe(`DROP TYPE IF EXISTS "a", "b" CASCADE`)
   })
 
   it("hand-rolled AST with empty names list throws", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "drop_type",
         names: [],
       }),
@@ -191,7 +197,7 @@ describe("DROP TYPE — PG emission", () => {
 
   it("hand-rolled AST with both CASCADE and RESTRICT throws", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "drop_type",
         names: ["foo"],
         cascade: true,
@@ -216,22 +222,23 @@ describe("CREATE DOMAIN — builder shape", () => {
 
 describe("CREATE DOMAIN — PG emission", () => {
   it("bare form — name + dataType", () => {
-    const q = pg.compileDDL(createDomain("d", "integer").build())
+    const q = compileDDL(pg, createDomain("d", "integer").build())
     expect(q.sql).toBe(`CREATE DOMAIN "d" AS integer`)
   })
 
   it("dataType set via .dataType() chain", () => {
-    const q = pg.compileDDL(createDomain("d").dataType("integer").build())
+    const q = compileDDL(pg, createDomain("d").dataType("integer").build())
     expect(q.sql).toBe(`CREATE DOMAIN "d" AS integer`)
   })
 
   it("NOT NULL", () => {
-    const q = pg.compileDDL(createDomain("d", "integer").notNull().build())
+    const q = compileDDL(pg, createDomain("d", "integer").notNull().build())
     expect(q.sql).toBe(`CREATE DOMAIN "d" AS integer NOT NULL`)
   })
 
   it("DEFAULT", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       createDomain("d", "integer")
         .defaultTo(sql`0`)
         .build(),
@@ -240,7 +247,8 @@ describe("CREATE DOMAIN — PG emission", () => {
   })
 
   it("CHECK", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       createDomain("d", "integer")
         .check(sql<boolean>`VALUE > 0`)
         .build(),
@@ -249,7 +257,8 @@ describe("CREATE DOMAIN — PG emission", () => {
   })
 
   it("CHECK with named constraint", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       createDomain("d", "integer")
         .check(sql<boolean>`VALUE > 0`, "positive_check")
         .build(),
@@ -258,7 +267,8 @@ describe("CREATE DOMAIN — PG emission", () => {
   })
 
   it("all options combined — DEFAULT + NOT NULL + named CHECK", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       createDomain("positive_int", "integer")
         .defaultTo(sql`1`)
         .notNull()
@@ -272,13 +282,13 @@ describe("CREATE DOMAIN — PG emission", () => {
   })
 
   it("complex base type — varchar(120) survives validateDataType", () => {
-    const q = pg.compileDDL(createDomain("short_text", "varchar(120)").notNull().build())
+    const q = compileDDL(pg, createDomain("short_text", "varchar(120)").notNull().build())
     expect(q.sql).toBe(`CREATE DOMAIN "short_text" AS varchar(120) NOT NULL`)
   })
 
   it("hand-rolled AST with empty dataType throws", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "create_domain",
         name: "d",
         dataType: "",
@@ -293,32 +303,32 @@ describe("CREATE DOMAIN — PG emission", () => {
 
 describe("DROP DOMAIN — builder + PG emission", () => {
   it("emits the bare form", () => {
-    const q = pg.compileDDL(dropDomain("positive_int").build())
+    const q = compileDDL(pg, dropDomain("positive_int").build())
     expect(q.sql).toBe(`DROP DOMAIN "positive_int"`)
   })
 
   it("IF EXISTS", () => {
-    const q = pg.compileDDL(dropDomain("positive_int").ifExists().build())
+    const q = compileDDL(pg, dropDomain("positive_int").ifExists().build())
     expect(q.sql).toBe(`DROP DOMAIN IF EXISTS "positive_int"`)
   })
 
   it("CASCADE", () => {
-    const q = pg.compileDDL(dropDomain("positive_int").cascade().build())
+    const q = compileDDL(pg, dropDomain("positive_int").cascade().build())
     expect(q.sql).toBe(`DROP DOMAIN "positive_int" CASCADE`)
   })
 
   it("RESTRICT", () => {
-    const q = pg.compileDDL(dropDomain("positive_int").restrict().build())
+    const q = compileDDL(pg, dropDomain("positive_int").restrict().build())
     expect(q.sql).toBe(`DROP DOMAIN "positive_int" RESTRICT`)
   })
 
   it("multiple names", () => {
-    const q = pg.compileDDL(dropDomain(["a", "b"]).build())
+    const q = compileDDL(pg, dropDomain(["a", "b"]).build())
     expect(q.sql).toBe(`DROP DOMAIN "a", "b"`)
   })
 
   it("IF EXISTS + multiple + CASCADE", () => {
-    const q = pg.compileDDL(dropDomain(["a", "b"]).ifExists().cascade().build())
+    const q = compileDDL(pg, dropDomain(["a", "b"]).ifExists().cascade().build())
     expect(q.sql).toBe(`DROP DOMAIN IF EXISTS "a", "b" CASCADE`)
   })
 
@@ -330,7 +340,7 @@ describe("DROP DOMAIN — builder + PG emission", () => {
 
   it("hand-rolled AST with empty names throws", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "drop_domain",
         names: [],
       }),
@@ -339,7 +349,7 @@ describe("DROP DOMAIN — builder + PG emission", () => {
 
   it("hand-rolled AST with both CASCADE and RESTRICT throws", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "drop_domain",
         names: ["foo"],
         cascade: true,
@@ -374,30 +384,32 @@ describe("ALTER TYPE ADD VALUE — builder shape", () => {
 
 describe("ALTER TYPE ADD VALUE — PG emission", () => {
   it("emits the plain form", () => {
-    const q = pg.compileDDL(alterTypeAddValue("order_status").value("refunded").build())
+    const q = compileDDL(pg, alterTypeAddValue("order_status").value("refunded").build())
     expect(q.sql).toBe(`ALTER TYPE "order_status" ADD VALUE 'refunded'`)
     expect(q.params).toEqual([])
   })
 
   it("emits IF NOT EXISTS", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       alterTypeAddValue("order_status").value("refunded").ifNotExists().build(),
     )
     expect(q.sql).toBe(`ALTER TYPE "order_status" ADD VALUE IF NOT EXISTS 'refunded'`)
   })
 
   it("emits BEFORE", () => {
-    const q = pg.compileDDL(alterTypeAddValue("order_status").value("x").before("paid").build())
+    const q = compileDDL(pg, alterTypeAddValue("order_status").value("x").before("paid").build())
     expect(q.sql).toBe(`ALTER TYPE "order_status" ADD VALUE 'x' BEFORE 'paid'`)
   })
 
   it("emits AFTER", () => {
-    const q = pg.compileDDL(alterTypeAddValue("order_status").value("x").after("paid").build())
+    const q = compileDDL(pg, alterTypeAddValue("order_status").value("x").after("paid").build())
     expect(q.sql).toBe(`ALTER TYPE "order_status" ADD VALUE 'x' AFTER 'paid'`)
   })
 
   it("emits IF NOT EXISTS + AFTER together", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       alterTypeAddValue("order_status").value("x").ifNotExists().after("paid").build(),
     )
     expect(q.sql).toBe(`ALTER TYPE "order_status" ADD VALUE IF NOT EXISTS 'x' AFTER 'paid'`)
@@ -406,23 +418,23 @@ describe("ALTER TYPE ADD VALUE — PG emission", () => {
   it("escapes single quotes in the new value", () => {
     // A label like `O'Brien` must be doubled to `O''Brien` to survive
     // the splice into the SQL literal slot.
-    const q = pg.compileDDL(alterTypeAddValue("names").value("O'Brien").build())
+    const q = compileDDL(pg, alterTypeAddValue("names").value("O'Brien").build())
     expect(q.sql).toBe(`ALTER TYPE "names" ADD VALUE 'O''Brien'`)
   })
 
   it("escapes single quotes in the BEFORE / AFTER existing label too", () => {
-    const q = pg.compileDDL(alterTypeAddValue("names").value("x").after("O'Brien").build())
+    const q = compileDDL(pg, alterTypeAddValue("names").value("x").after("O'Brien").build())
     expect(q.sql).toBe(`ALTER TYPE "names" ADD VALUE 'x' AFTER 'O''Brien'`)
   })
 
   it("escapes backslashes in the new value", () => {
-    const q = pg.compileDDL(alterTypeAddValue("foo").value("a\\b").build())
+    const q = compileDDL(pg, alterTypeAddValue("foo").value("a\\b").build())
     expect(q.sql).toBe(`ALTER TYPE "foo" ADD VALUE 'a\\\\b'`)
   })
 
   it("hand-rolled AST with empty value throws", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "alter_type_add_value",
         name: "e",
         value: "",
@@ -432,7 +444,7 @@ describe("ALTER TYPE ADD VALUE — PG emission", () => {
 
   it("hand-rolled AST with injected type name throws", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "alter_type_add_value",
         name: "e; DROP TABLE users; --",
         value: "x",
@@ -461,13 +473,13 @@ describe("ALTER TYPE RENAME — builder shape", () => {
 
 describe("ALTER TYPE RENAME — PG emission", () => {
   it("emits via the two-arg factory form", () => {
-    const q = pg.compileDDL(alterTypeRename("order_status", "order_state").build())
+    const q = compileDDL(pg, alterTypeRename("order_status", "order_state").build())
     expect(q.sql).toBe(`ALTER TYPE "order_status" RENAME TO "order_state"`)
     expect(q.params).toEqual([])
   })
 
   it("emits via the chained .to() form", () => {
-    const q = pg.compileDDL(alterTypeRename("order_status").to("order_state").build())
+    const q = compileDDL(pg, alterTypeRename("order_status").to("order_state").build())
     expect(q.sql).toBe(`ALTER TYPE "order_status" RENAME TO "order_state"`)
   })
 
@@ -475,13 +487,13 @@ describe("ALTER TYPE RENAME — PG emission", () => {
     // Both identifiers flow through `quoteIdentifier`. The unusual but
     // valid case below — a reserved word that's still a legal SQL
     // identifier — must come back double-quoted on both sides.
-    const q = pg.compileDDL(alterTypeRename("user").to("account").build())
+    const q = compileDDL(pg, alterTypeRename("user").to("account").build())
     expect(q.sql).toBe(`ALTER TYPE "user" RENAME TO "account"`)
   })
 
   it("hand-rolled AST with empty newName throws with a pointer at .to()", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "alter_type_rename",
         name: "e",
         newName: "",
@@ -491,7 +503,7 @@ describe("ALTER TYPE RENAME — PG emission", () => {
 
   it("hand-rolled AST with injected source name throws", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "alter_type_rename",
         name: "e; DROP TABLE users; --",
         newName: "f",
@@ -501,7 +513,7 @@ describe("ALTER TYPE RENAME — PG emission", () => {
 
   it("hand-rolled AST with injected target name throws", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "alter_type_rename",
         name: "e",
         newName: "f; DROP TABLE users; --",
@@ -546,7 +558,8 @@ describe("ALTER TYPE RENAME VALUE — builder shape", () => {
 
 describe("ALTER TYPE RENAME VALUE — PG emission", () => {
   it("emits the plain form", () => {
-    const q = pg.compileDDL(
+    const q = compileDDL(
+      pg,
       alterTypeRenameValue("order_status").from("paid").to("captured").build(),
     )
     expect(q.sql).toBe(`ALTER TYPE "order_status" RENAME VALUE 'paid' TO 'captured'`)
@@ -556,28 +569,28 @@ describe("ALTER TYPE RENAME VALUE — PG emission", () => {
   it("escapes single quotes in the old label", () => {
     // The old label sits in a SQL literal slot — single quotes must
     // double through `escapeStringLiteral` exactly like ADD VALUE.
-    const q = pg.compileDDL(alterTypeRenameValue("names").from("O'Brien").to("Smith").build())
+    const q = compileDDL(pg, alterTypeRenameValue("names").from("O'Brien").to("Smith").build())
     expect(q.sql).toBe(`ALTER TYPE "names" RENAME VALUE 'O''Brien' TO 'Smith'`)
   })
 
   it("escapes single quotes in the new label", () => {
-    const q = pg.compileDDL(alterTypeRenameValue("names").from("alice").to("O'Brien").build())
+    const q = compileDDL(pg, alterTypeRenameValue("names").from("alice").to("O'Brien").build())
     expect(q.sql).toBe(`ALTER TYPE "names" RENAME VALUE 'alice' TO 'O''Brien'`)
   })
 
   it("escapes single quotes on both sides simultaneously", () => {
-    const q = pg.compileDDL(alterTypeRenameValue("names").from("O'Brien").to("O'Hara").build())
+    const q = compileDDL(pg, alterTypeRenameValue("names").from("O'Brien").to("O'Hara").build())
     expect(q.sql).toBe(`ALTER TYPE "names" RENAME VALUE 'O''Brien' TO 'O''Hara'`)
   })
 
   it("escapes backslashes", () => {
-    const q = pg.compileDDL(alterTypeRenameValue("foo").from("a\\b").to("c\\d").build())
+    const q = compileDDL(pg, alterTypeRenameValue("foo").from("a\\b").to("c\\d").build())
     expect(q.sql).toBe(`ALTER TYPE "foo" RENAME VALUE 'a\\\\b' TO 'c\\\\d'`)
   })
 
   it("hand-rolled AST with empty oldValue throws", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "alter_type_rename_value",
         name: "e",
         oldValue: "",
@@ -588,7 +601,7 @@ describe("ALTER TYPE RENAME VALUE — PG emission", () => {
 
   it("hand-rolled AST with empty newValue throws", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "alter_type_rename_value",
         name: "e",
         oldValue: "x",
@@ -599,7 +612,7 @@ describe("ALTER TYPE RENAME VALUE — PG emission", () => {
 
   it("hand-rolled AST with injected type name throws", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "alter_type_rename_value",
         name: "e; DROP TABLE users; --",
         oldValue: "x",
@@ -615,15 +628,15 @@ describe("ALTER TYPE RENAME VALUE — PG emission", () => {
 
 describe("CUSTOM_TYPES is PostgreSQL-only", () => {
   const createEnum = (db: typeof pg) =>
-    db.compileDDL(db.schema.createTypeEnum("e").values("a").build())
-  const dropEnum = (db: typeof pg) => db.compileDDL(db.schema.dropType("e").build())
-  const createDom = (db: typeof pg) => db.compileDDL(db.schema.createDomain("d", "integer").build())
-  const dropDom = (db: typeof pg) => db.compileDDL(db.schema.dropDomain("d").build())
+    compileDDL(db, ddl(db).createTypeEnum("e").values("a").build())
+  const dropEnum = (db: typeof pg) => compileDDL(db, ddl(db).dropType("e").build())
+  const createDom = (db: typeof pg) => compileDDL(db, ddl(db).createDomain("d", "integer").build())
+  const dropDom = (db: typeof pg) => compileDDL(db, ddl(db).dropDomain("d").build())
   const alterAddVal = (db: typeof pg) =>
-    db.compileDDL(db.schema.alterTypeAddValue("e").value("x").build())
-  const alterRename = (db: typeof pg) => db.compileDDL(db.schema.alterTypeRename("e", "f").build())
+    compileDDL(db, ddl(db).alterTypeAddValue("e").value("x").build())
+  const alterRename = (db: typeof pg) => compileDDL(db, ddl(db).alterTypeRename("e", "f").build())
   const alterRenameVal = (db: typeof pg) =>
-    db.compileDDL(db.schema.alterTypeRenameValue("e").from("x").to("y").build())
+    compileDDL(db, ddl(db).alterTypeRenameValue("e").from("x").to("y").build())
 
   it("MySQL: CREATE TYPE AS ENUM refused", () => {
     expect(() => createEnum(my as any)).toThrow(UnsupportedDialectFeatureError)
@@ -861,44 +874,44 @@ describe("Standalone builder classes", () => {
 
 describe("db.compile() routes custom-type nodes through DDLPrinter", () => {
   it("CreateTypeEnumNode round-trips through compile()", () => {
-    const node = pg.schema.createTypeEnum("e").values("a", "b").build()
-    const q = pg.compile(node)
+    const node = ddl(pg).createTypeEnum("e").values("a", "b").build()
+    const q = compileDDL(pg, node)
     expect(q.sql).toBe(`CREATE TYPE "e" AS ENUM ('a', 'b')`)
   })
 
   it("DropTypeNode round-trips through compile()", () => {
-    const node = pg.schema.dropType("e").ifExists().build()
-    const q = pg.compile(node)
+    const node = ddl(pg).dropType("e").ifExists().build()
+    const q = compileDDL(pg, node)
     expect(q.sql).toBe(`DROP TYPE IF EXISTS "e"`)
   })
 
   it("CreateDomainNode round-trips through compile()", () => {
-    const node = pg.schema.createDomain("d", "integer").notNull().build()
-    const q = pg.compile(node)
+    const node = ddl(pg).createDomain("d", "integer").notNull().build()
+    const q = compileDDL(pg, node)
     expect(q.sql).toBe(`CREATE DOMAIN "d" AS integer NOT NULL`)
   })
 
   it("DropDomainNode round-trips through compile()", () => {
-    const node = pg.schema.dropDomain("d").ifExists().build()
-    const q = pg.compile(node)
+    const node = ddl(pg).dropDomain("d").ifExists().build()
+    const q = compileDDL(pg, node)
     expect(q.sql).toBe(`DROP DOMAIN IF EXISTS "d"`)
   })
 
   it("AlterTypeAddValueNode round-trips through compile()", () => {
-    const node = pg.schema.alterTypeAddValue("e").value("x").build()
-    const q = pg.compile(node)
+    const node = ddl(pg).alterTypeAddValue("e").value("x").build()
+    const q = compileDDL(pg, node)
     expect(q.sql).toBe(`ALTER TYPE "e" ADD VALUE 'x'`)
   })
 
   it("AlterTypeRenameNode round-trips through compile()", () => {
-    const node = pg.schema.alterTypeRename("e", "f").build()
-    const q = pg.compile(node)
+    const node = ddl(pg).alterTypeRename("e", "f").build()
+    const q = compileDDL(pg, node)
     expect(q.sql).toBe(`ALTER TYPE "e" RENAME TO "f"`)
   })
 
   it("AlterTypeRenameValueNode round-trips through compile()", () => {
-    const node = pg.schema.alterTypeRenameValue("e").from("x").to("y").build()
-    const q = pg.compile(node)
+    const node = ddl(pg).alterTypeRenameValue("e").from("x").to("y").build()
+    const q = compileDDL(pg, node)
     expect(q.sql).toBe(`ALTER TYPE "e" RENAME VALUE 'x' TO 'y'`)
   })
 })
@@ -910,12 +923,16 @@ describe("db.compile() routes custom-type nodes through DDLPrinter", () => {
 
 describe("PGlite roundtrip — CREATE TYPE AS ENUM + CREATE DOMAIN", () => {
   let pgdb: PGlite
-  let db: ReturnType<typeof sumak<{}>>
+  let db: Sumak<typeof emptySchema, "pg">
 
   beforeAll(async () => {
     pgdb = await sharedPglite()
     await pgdb.waitReady
-    db = sumak({ dialect: pgDialect(), tables: {}, driver: pgliteDriver(pgdb) })
+    db = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({ tables: {} }),
+      driver: pgliteDriver(pgdb),
+    })
   })
 
   afterAll(async () => {
@@ -925,8 +942,9 @@ describe("PGlite roundtrip — CREATE TYPE AS ENUM + CREATE DOMAIN", () => {
   it("creates an enum type, uses it as a column type, accepts/rejects values, drops it", async () => {
     // 1) Create the enum type.
     await pgdb.exec(
-      db.compileDDL(
-        db.schema.createTypeEnum("order_status").values("pending", "paid", "shipped").build(),
+      compileDDL(
+        db,
+        ddl(db).createTypeEnum("order_status").values("pending", "paid", "shipped").build(),
       ).sql,
     )
 
@@ -956,7 +974,7 @@ describe("PGlite roundtrip — CREATE TYPE AS ENUM + CREATE DOMAIN", () => {
 
     // 4) Drop the table first (depends on the type), then the type.
     await pgdb.exec(`DROP TABLE orders`)
-    await pgdb.exec(db.compileDDL(db.schema.dropType("order_status").build()).sql)
+    await pgdb.exec(compileDDL(db, ddl(db).dropType("order_status").build()).sql)
 
     // Verify the type is gone.
     const after = await pgdb.query<{ typname: string }>(
@@ -966,7 +984,7 @@ describe("PGlite roundtrip — CREATE TYPE AS ENUM + CREATE DOMAIN", () => {
   })
 
   it("DROP TYPE IF EXISTS is idempotent", async () => {
-    const sql = db.compileDDL(db.schema.dropType("never_existed").ifExists().build())
+    const sql = compileDDL(db, ddl(db).dropType("never_existed").ifExists().build())
     await pgdb.exec(sql.sql)
     // Second drop must not throw either.
     await pgdb.exec(sql.sql)
@@ -975,8 +993,9 @@ describe("PGlite roundtrip — CREATE TYPE AS ENUM + CREATE DOMAIN", () => {
   it("creates a domain with CHECK, accepts/rejects values, drops it", async () => {
     // 1) Create the domain.
     await pgdb.exec(
-      db.compileDDL(
-        db.schema
+      compileDDL(
+        db,
+        ddl(db)
           .createDomain("positive_int", "integer")
           .notNull()
           .check(sql<boolean>`VALUE > 0`, "positive_int_check")
@@ -1009,13 +1028,14 @@ describe("PGlite roundtrip — CREATE TYPE AS ENUM + CREATE DOMAIN", () => {
 
     // 6) Cleanup.
     await pgdb.exec(`DROP TABLE salaries`)
-    await pgdb.exec(db.compileDDL(db.schema.dropDomain("positive_int").build()).sql)
+    await pgdb.exec(compileDDL(db, ddl(db).dropDomain("positive_int").build()).sql)
   })
 
   it("creates a domain with DEFAULT, the default is observed on insert", async () => {
     await pgdb.exec(
-      db.compileDDL(
-        db.schema
+      compileDDL(
+        db,
+        ddl(db)
           .createDomain("age_dom", "integer")
           .defaultTo(sql`18`)
           .build(),
@@ -1034,7 +1054,7 @@ describe("PGlite roundtrip — CREATE TYPE AS ENUM + CREATE DOMAIN", () => {
     expect(Number(r.rows[0]!.age)).toBe(18)
 
     await pgdb.exec(`DROP TABLE people`)
-    await pgdb.exec(db.compileDDL(db.schema.dropDomain("age_dom").build()).sql)
+    await pgdb.exec(compileDDL(db, ddl(db).dropDomain("age_dom").build()).sql)
   })
 
   // ALTER TYPE ADD VALUE — needs PG 12+ to run inside a transaction.
@@ -1046,12 +1066,12 @@ describe("PGlite roundtrip — CREATE TYPE AS ENUM + CREATE DOMAIN", () => {
   it("ALTER TYPE ADD VALUE — appends a label, becomes a valid enum value", async () => {
     // Seed the type.
     await pgdb.exec(
-      db.compileDDL(db.schema.createTypeEnum("flavor").values("vanilla", "chocolate").build()).sql,
+      compileDDL(db, ddl(db).createTypeEnum("flavor").values("vanilla", "chocolate").build()).sql,
     )
 
     // Extend with a third label.
     await pgdb.exec(
-      db.compileDDL(db.schema.alterTypeAddValue("flavor").value("strawberry").build()).sql,
+      compileDDL(db, ddl(db).alterTypeAddValue("flavor").value("strawberry").build()).sql,
     )
 
     // Inserting the new label must succeed.
@@ -1067,17 +1087,17 @@ describe("PGlite roundtrip — CREATE TYPE AS ENUM + CREATE DOMAIN", () => {
 
     // Cleanup.
     await pgdb.exec(`DROP TABLE cones`)
-    await pgdb.exec(db.compileDDL(db.schema.dropType("flavor").build()).sql)
+    await pgdb.exec(compileDDL(db, ddl(db).dropType("flavor").build()).sql)
   })
 
   it("ALTER TYPE ADD VALUE BEFORE / AFTER orders the new label correctly", async () => {
     await pgdb.exec(
-      db.compileDDL(db.schema.createTypeEnum("priority").values("low", "high").build()).sql,
+      compileDDL(db, ddl(db).createTypeEnum("priority").values("low", "high").build()).sql,
     )
 
     // Insert `medium` between low and high.
     await pgdb.exec(
-      db.compileDDL(db.schema.alterTypeAddValue("priority").value("medium").after("low").build())
+      compileDDL(db, ddl(db).alterTypeAddValue("priority").value("medium").after("low").build())
         .sql,
     )
 
@@ -1091,16 +1111,17 @@ describe("PGlite roundtrip — CREATE TYPE AS ENUM + CREATE DOMAIN", () => {
     )
     expect(rows.rows.map((row) => row.enumlabel)).toEqual(["low", "medium", "high"])
 
-    await pgdb.exec(db.compileDDL(db.schema.dropType("priority").build()).sql)
+    await pgdb.exec(compileDDL(db, ddl(db).dropType("priority").build()).sql)
   })
 
   it("ALTER TYPE ADD VALUE IF NOT EXISTS — idempotent on repeated apply", async () => {
     await pgdb.exec(
-      db.compileDDL(db.schema.createTypeEnum("mood").values("happy", "sad").build()).sql,
+      compileDDL(db, ddl(db).createTypeEnum("mood").values("happy", "sad").build()).sql,
     )
 
-    const stmt = db.compileDDL(
-      db.schema.alterTypeAddValue("mood").value("meh").ifNotExists().build(),
+    const stmt = compileDDL(
+      db,
+      ddl(db).alterTypeAddValue("mood").value("meh").ifNotExists().build(),
     ).sql
 
     // First apply adds the value.
@@ -1116,14 +1137,12 @@ describe("PGlite roundtrip — CREATE TYPE AS ENUM + CREATE DOMAIN", () => {
     )
     expect(rows.rows.map((row) => row.enumlabel)).toEqual(["happy", "sad", "meh"])
 
-    await pgdb.exec(db.compileDDL(db.schema.dropType("mood").build()).sql)
+    await pgdb.exec(compileDDL(db, ddl(db).dropType("mood").build()).sql)
   })
 
   it("ALTER TYPE ADD VALUE — escaped single quote round-trips through PG", async () => {
-    await pgdb.exec(db.compileDDL(db.schema.createTypeEnum("names").values("alice").build()).sql)
-    await pgdb.exec(
-      db.compileDDL(db.schema.alterTypeAddValue("names").value("O'Brien").build()).sql,
-    )
+    await pgdb.exec(compileDDL(db, ddl(db).createTypeEnum("names").values("alice").build()).sql)
+    await pgdb.exec(compileDDL(db, ddl(db).alterTypeAddValue("names").value("O'Brien").build()).sql)
 
     const rows = await pgdb.query<{ enumlabel: string }>(
       `SELECT enumlabel FROM pg_enum
@@ -1133,7 +1152,7 @@ describe("PGlite roundtrip — CREATE TYPE AS ENUM + CREATE DOMAIN", () => {
     )
     expect(rows.rows.map((row) => row.enumlabel)).toEqual(["alice", "O'Brien"])
 
-    await pgdb.exec(db.compileDDL(db.schema.dropType("names").build()).sql)
+    await pgdb.exec(compileDDL(db, ddl(db).dropType("names").build()).sql)
   })
 
   // ALTER TYPE RENAME — fully transactional. The roundtrip below renames
@@ -1146,7 +1165,7 @@ describe("PGlite roundtrip — CREATE TYPE AS ENUM + CREATE DOMAIN", () => {
   //      and accepts inserts under the new type name's alias.
   it("ALTER TYPE RENAME — renames the type, column reference still works", async () => {
     await pgdb.exec(
-      db.compileDDL(db.schema.createTypeEnum("color_old").values("red", "green").build()).sql,
+      compileDDL(db, ddl(db).createTypeEnum("color_old").values("red", "green").build()).sql,
     )
     await pgdb.exec(`
       CREATE TEMP TABLE swatches (
@@ -1157,7 +1176,7 @@ describe("PGlite roundtrip — CREATE TYPE AS ENUM + CREATE DOMAIN", () => {
     await pgdb.exec(`INSERT INTO swatches (c) VALUES ('red'), ('green')`)
 
     // Rename the type.
-    await pgdb.exec(db.compileDDL(db.schema.alterTypeRename("color_old", "color_new").build()).sql)
+    await pgdb.exec(compileDDL(db, ddl(db).alterTypeRename("color_old", "color_new").build()).sql)
 
     // The new name resolves; the old one does not.
     const present = await pgdb.query<{ typname: string }>(
@@ -1177,12 +1196,12 @@ describe("PGlite roundtrip — CREATE TYPE AS ENUM + CREATE DOMAIN", () => {
     expect(after.rows.map((row) => row.c)).toEqual(["red", "green", "red"])
 
     await pgdb.exec(`DROP TABLE swatches`)
-    await pgdb.exec(db.compileDDL(db.schema.dropType("color_new").build()).sql)
+    await pgdb.exec(compileDDL(db, ddl(db).dropType("color_new").build()).sql)
   })
 
   it("ALTER TYPE RENAME VALUE — relabels an enum value in place", async () => {
     await pgdb.exec(
-      db.compileDDL(db.schema.createTypeEnum("paystate").values("pending", "paid").build()).sql,
+      compileDDL(db, ddl(db).createTypeEnum("paystate").values("pending", "paid").build()).sql,
     )
     await pgdb.exec(`
       CREATE TEMP TABLE bills (
@@ -1193,7 +1212,7 @@ describe("PGlite roundtrip — CREATE TYPE AS ENUM + CREATE DOMAIN", () => {
     await pgdb.exec(`INSERT INTO bills (s) VALUES ('pending'), ('paid'), ('paid')`)
 
     await pgdb.exec(
-      db.compileDDL(db.schema.alterTypeRenameValue("paystate").from("paid").to("captured").build())
+      compileDDL(db, ddl(db).alterTypeRenameValue("paystate").from("paid").to("captured").build())
         .sql,
     )
 
@@ -1219,17 +1238,17 @@ describe("PGlite roundtrip — CREATE TYPE AS ENUM + CREATE DOMAIN", () => {
     )
 
     await pgdb.exec(`DROP TABLE bills`)
-    await pgdb.exec(db.compileDDL(db.schema.dropType("paystate").build()).sql)
+    await pgdb.exec(compileDDL(db, ddl(db).dropType("paystate").build()).sql)
   })
 
   it("ALTER TYPE RENAME VALUE — escaped single quote round-trips through PG", async () => {
     await pgdb.exec(
-      db.compileDDL(db.schema.createTypeEnum("vips").values("alice", "bob").build()).sql,
+      compileDDL(db, ddl(db).createTypeEnum("vips").values("alice", "bob").build()).sql,
     )
     // Rename `alice` to `O'Brien` — the single quote in the new label
     // must survive the escape-and-splice round trip.
     await pgdb.exec(
-      db.compileDDL(db.schema.alterTypeRenameValue("vips").from("alice").to("O'Brien").build()).sql,
+      compileDDL(db, ddl(db).alterTypeRenameValue("vips").from("alice").to("O'Brien").build()).sql,
     )
 
     const labels = await pgdb.query<{ enumlabel: string }>(
@@ -1240,6 +1259,6 @@ describe("PGlite roundtrip — CREATE TYPE AS ENUM + CREATE DOMAIN", () => {
     )
     expect(labels.rows.map((row) => row.enumlabel)).toEqual(["O'Brien", "bob"])
 
-    await pgdb.exec(db.compileDDL(db.schema.dropType("vips").build()).sql)
+    await pgdb.exec(compileDDL(db, ddl(db).dropType("vips").build()).sql)
   })
 })

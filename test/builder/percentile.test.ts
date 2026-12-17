@@ -1,36 +1,36 @@
 import { describe, expect, it } from "vitest"
 
-import { typedCol } from "../../src/ast/typed-expression.ts"
-import { percentileCont, percentileDisc, val, withinGroup } from "../../src/builder/eb.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { val } from "../../src/query/expression.ts"
+import { percentileCont, percentileDisc, sqlFn } from "../../src/query/functions.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
-const tables = {
-  requests: {
-    id: serial().primaryKey(),
-    region: text().notNull(),
-    response_ms: integer().notNull(),
+const schema = defineSchema({
+  tables: {
+    requests: {
+      id: serial().primaryKey(),
+      region: text().notNull(),
+      response_ms: integer().notNull(),
+    },
   },
-}
-
-const responseMs = typedCol<number>("response_ms")
+})
 
 describe("PERCENTILE_CONT / PERCENTILE_DISC — PG", () => {
-  const db = sumak({ dialect: pgDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: pgDialect(), schema })
 
   it("PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY response_ms)", () => {
     const q = db
       .selectFrom("requests")
-      .select({
-        p50: withinGroup(percentileCont(0.5), [{ expr: responseMs }]),
-      })
-      .compile(p)
+      .select(({ requests }) => ({
+        p50: percentileCont(0.5).withinGroup(requests.response_ms.asc()),
+      }))
+      .toSQL()
     // Fraction is a numeric literal — printer inlines it (matches what
     // a human would write; PG's planner caches the plan either way).
     expect(q.sql).toContain("PERCENTILE_CONT(0.5)")
@@ -42,10 +42,10 @@ describe("PERCENTILE_CONT / PERCENTILE_DISC — PG", () => {
   it("PERCENTILE_DISC(0.99) WITHIN GROUP (ORDER BY response_ms)", () => {
     const q = db
       .selectFrom("requests")
-      .select({
-        p99: withinGroup(percentileDisc(0.99), [{ expr: responseMs }]),
-      })
-      .compile(p)
+      .select(({ requests }) => ({
+        p99: percentileDisc(0.99).withinGroup(requests.response_ms.asc()),
+      }))
+      .toSQL()
     expect(q.sql).toContain("PERCENTILE_DISC(0.99)")
     expect(q.sql).toContain('WITHIN GROUP (ORDER BY "response_ms" ASC)')
     expect(q.sql).toContain('AS "p99"')
@@ -55,10 +55,10 @@ describe("PERCENTILE_CONT / PERCENTILE_DISC — PG", () => {
   it("supports DESC direction in the WITHIN GROUP order list", () => {
     const q = db
       .selectFrom("requests")
-      .select({
-        p50: withinGroup(percentileCont(0.5), [{ expr: responseMs, direction: "DESC" }]),
-      })
-      .compile(p)
+      .select(({ requests }) => ({
+        p50: percentileCont(0.5).withinGroup(requests.response_ms.desc()),
+      }))
+      .toSQL()
     expect(q.sql).toContain('WITHIN GROUP (ORDER BY "response_ms" DESC)')
   })
 
@@ -66,11 +66,11 @@ describe("PERCENTILE_CONT / PERCENTILE_DISC — PG", () => {
     const q = db
       .selectFrom("requests")
       .select("region")
-      .select({
-        p50: withinGroup(percentileCont(0.5), [{ expr: responseMs }]),
-      })
+      .select(({ requests }) => ({
+        p50: percentileCont(0.5).withinGroup(requests.response_ms.asc()),
+      }))
       .groupBy("region")
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain('"region"')
     expect(q.sql).toContain("PERCENTILE_CONT(0.5)")
     expect(q.sql).toContain("WITHIN GROUP (ORDER BY")
@@ -80,12 +80,12 @@ describe("PERCENTILE_CONT / PERCENTILE_DISC — PG", () => {
   it("dashboard p50/p95/p99 — multiple percentiles in one SELECT", () => {
     const q = db
       .selectFrom("requests")
-      .select({
-        p50: withinGroup(percentileCont(0.5), [{ expr: responseMs }]),
-        p95: withinGroup(percentileCont(0.95), [{ expr: responseMs }]),
-        p99: withinGroup(percentileCont(0.99), [{ expr: responseMs }]),
-      })
-      .compile(p)
+      .select(({ requests }) => ({
+        p50: percentileCont(0.5).withinGroup(requests.response_ms.asc()),
+        p95: percentileCont(0.95).withinGroup(requests.response_ms.asc()),
+        p99: percentileCont(0.99).withinGroup(requests.response_ms.asc()),
+      }))
+      .toSQL()
     expect(q.sql).toContain('AS "p50"')
     expect(q.sql).toContain('AS "p95"')
     expect(q.sql).toContain('AS "p99"')
@@ -98,30 +98,28 @@ describe("PERCENTILE_CONT / PERCENTILE_DISC — PG", () => {
   })
 
   it("percentileCont without withinGroup still compiles (caller error surfaces at PG)", () => {
-    // The builder doesn't force pairing — we mirror PG's grammar
-    // rather than invent a stricter API. A bare PERCENTILE_CONT(0.5)
-    // is technically grammatical SQL; PG rejects it semantically.
+    // A bare PERCENTILE_CONT(0.5) is technically grammatical SQL;
+    // PG rejects it semantically.
     const q = db
       .selectFrom("requests")
-      .select({ p: percentileCont(0.5) as any })
-      .compile(p)
+      .select({ p: percentileCont(0.5) })
+      .toSQL()
     expect(q.sql).toContain("PERCENTILE_CONT(0.5)")
     expect(q.sql).not.toContain("WITHIN GROUP")
   })
 })
 
 describe("PERCENTILE_CONT / PERCENTILE_DISC — MySQL", () => {
-  const db = sumak({ dialect: mysqlDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: mysqlDialect(), schema })
 
   it("throws on MySQL, which has no ordered-set aggregates", () => {
     expect(() =>
       db
         .selectFrom("requests")
-        .select({
-          p50: withinGroup(percentileCont(0.5), [{ expr: responseMs }]),
-        })
-        .compile(p),
+        .select(({ requests }) => ({
+          p50: percentileCont(0.5).withinGroup(requests.response_ms.asc()),
+        }))
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
@@ -129,50 +127,48 @@ describe("PERCENTILE_CONT / PERCENTILE_DISC — MySQL", () => {
     expect(() =>
       db
         .selectFrom("requests")
-        .select({ p: percentileCont(0.5) as any })
-        .compile(p),
+        .select({ p: percentileCont(0.5) })
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 })
 
 describe("PERCENTILE_CONT / PERCENTILE_DISC — MSSQL", () => {
-  const db = sumak({ dialect: mssqlDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: mssqlDialect(), schema })
 
   it("throws on MSSQL, whose PERCENTILE_DISC is a window function that needs OVER", () => {
     expect(() =>
       db
         .selectFrom("requests")
-        .select({
-          p50: withinGroup(percentileDisc(0.5), [{ expr: responseMs }]),
-        })
-        .compile(p),
+        .select(({ requests }) => ({
+          p50: percentileDisc(0.5).withinGroup(requests.response_ms.asc()),
+        }))
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 })
 
 describe("PERCENTILE_CONT / PERCENTILE_DISC — SQLite", () => {
-  const db = sumak({ dialect: sqliteDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: sqliteDialect(), schema })
 
   it("throws UnsupportedDialectFeatureError on SQLite when WITHIN GROUP is used", () => {
     expect(() =>
       db
         .selectFrom("requests")
-        .select({
-          p50: withinGroup(percentileCont(0.5), [{ expr: responseMs }]),
-        })
-        .compile(p),
+        .select(({ requests }) => ({
+          p50: percentileCont(0.5).withinGroup(requests.response_ms.asc()),
+        }))
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("error message names the feature so callers can grep the matrix", () => {
     try {
       db.selectFrom("requests")
-        .select({
-          p: withinGroup(percentileCont(0.5), [{ expr: responseMs }]),
-        })
-        .compile(p)
+        .select(({ requests }) => ({
+          p: percentileCont(0.5).withinGroup(requests.response_ms.asc()),
+        }))
+        .toSQL()
       expect.fail("should have thrown")
     } catch (e) {
       const err = e as Error
@@ -184,29 +180,23 @@ describe("PERCENTILE_CONT / PERCENTILE_DISC — SQLite", () => {
     expect(() =>
       db
         .selectFrom("requests")
-        .select({ p: percentileCont(0.5) as any })
-        .compile(p),
+        .select({ p: percentileCont(0.5) })
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 })
 
 describe("withinGroup composition — independent of percentile helpers", () => {
-  const db = sumak({ dialect: pgDialect(), tables })
-  const p = db.printer()
+  const db = sumak({ dialect: pgDialect(), schema })
 
   it("MODE() WITHIN GROUP (ORDER BY …) — composable on any function", () => {
     // `withinGroup` only attaches the AST clause; it doesn't validate
     // the function name. That keeps the door open for MODE, RANK
     // ordered-set forms, future custom UDF-based ordered aggregates.
-    const mode = withinGroup(
-      // unsafe-but-typed handle to a bare MODE() call
-      { node: { type: "function_call", name: "MODE", args: [] } } as any,
-      [{ expr: val(1) as any }],
-    )
     const q = db
       .selectFrom("requests")
-      .select({ m: mode as any })
-      .compile(p)
+      .select({ m: sqlFn("MODE").withinGroup(val(1)) })
+      .toSQL()
     expect(q.sql).toContain("MODE() WITHIN GROUP (ORDER BY")
   })
 })

@@ -5,8 +5,10 @@ import { createView } from "../../src/builder/ddl/create-view.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { readLiveSchema } from "../../src/migrate/live.ts"
+import { planMigration } from "../../src/migrate/runner.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
+import type { Schema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
@@ -18,9 +20,13 @@ beforeEach(async () => {
 })
 
 const tables = { lsr_items: { id: serial().primaryKey(), name: text().notNull() } }
-const probe = sumak({ dialect: pgDialect(), tables })
-const read = (schema: ReturnType<typeof defineSchema> | typeof tables) => {
-  const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables })
+const probe = sumak({ dialect: pgDialect(), schema: defineSchema({ tables }) })
+const read = (schema: Schema | typeof tables) => {
+  const db = sumak({
+    dialect: pgDialect(),
+    driver: pgliteDriver(pg),
+    schema: defineSchema({ tables }),
+  })
   return readLiveSchema(db, schema)
 }
 
@@ -86,16 +92,25 @@ describe("readLiveSchema — postgres", () => {
     expect(actions.map((a) => a.set.type)).toEqual(["set_data_type", "set_not_null"])
   })
 
-  it("warns about a column-level constraint that is missing from the live table", async () => {
+  it("plans a column-level constraint that is missing from the live table", async () => {
     await pg.exec("CREATE TABLE lsr_items (id serial PRIMARY KEY NOT NULL, name text NOT NULL)")
     const withUnique = {
       lsr_items: { id: serial().primaryKey(), name: text().notNull().unique() },
     }
+    const schema = defineSchema({ tables: withUnique })
     const live = await readLiveSchema(
-      sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: withUnique }),
-      defineSchema({ tables: withUnique }),
+      sumak({
+        dialect: pgDialect(),
+        driver: pgliteDriver(pg),
+        schema: defineSchema({ tables: withUnique }),
+      }),
+      schema,
     )
-    expect(live.warnings.join("\n")).toContain("column-level constraint")
+    expect(live.warnings).toEqual([])
+    const sqls = planMigration(probe, live.before, schema).steps.map((s) => s.sql)
+    expect(sqls).toEqual([
+      'ALTER TABLE "lsr_items" ADD CONSTRAINT "lsr_items_name_key" UNIQUE ("name")',
+    ])
   })
 
   it("warns that materialized view definitions are not compared and lists a live one that is not declared", async () => {

@@ -6,6 +6,7 @@ import type {
   DDLNode,
   DropPolicyNode,
 } from "../ast/ddl-nodes.ts"
+import { policyKey } from "../schema/object-keys.ts"
 import { callNames, canonicalJson } from "./schema-objects.ts"
 
 export type RlsMode = "enable" | "force"
@@ -25,9 +26,7 @@ export interface PolicyDiffOptions {
   droppedFunctions: ReadonlySet<string>
 }
 
-export function policyKey(node: { schema?: string; table: string; name: string }): string {
-  return `${node.schema ?? ""}.${node.table}.${node.name}`
-}
+export { policyKey }
 
 const command = (p: CreatePolicyNode): string => p.forCommand ?? "ALL"
 const roleList = (p: { roles?: string[] }): string => canonicalJson(p.roles ?? [])

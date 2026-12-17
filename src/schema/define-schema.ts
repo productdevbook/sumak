@@ -4,17 +4,25 @@ import type {
   CreateTriggerNode,
   CreateViewNode,
 } from "../ast/ddl-nodes.ts"
+import type { ExpressionNode, SelectNode } from "../ast/nodes.ts"
+import { ASTWalker } from "../ast/walker.ts"
 import type { TypedFunction } from "../builder/ddl/function.ts"
-import { policyKey } from "../migrate/schema-policies.ts"
 import type { RlsMap, RlsMode } from "../migrate/schema-policies.ts"
-import { functionKey, triggerKey } from "../migrate/schema-routines.ts"
-import type { TablesConfig } from "../sumak.ts"
+import type { QueryContext } from "../query/context.ts"
+import type { ExpressionLike, RowSource } from "../query/expression.ts"
+import { SchemaRoot } from "../query/schema-root.ts"
 import type { ColumnBuilder } from "./column.ts"
 import type { NamedEnum } from "./named-enum.ts"
-import { isTableDefinition } from "./table.ts"
+import { functionKey, policyKey, triggerKey } from "./object-keys.ts"
+import type { TablesConfig } from "./schema-types.ts"
+import type { CheckReferences, DbOf } from "./schema-types.ts"
+import { markNormalized, normalizeTableEntry } from "./table.ts"
+import type { NormalizedTable } from "./table.ts"
+import { MaterializedView, RawView, typedPolicy, typedTrigger } from "./typed-ddl.ts"
+import type { TypedPolicy, TypedTrigger } from "./typed-ddl.ts"
 
 export interface SchemaInput<T extends TablesConfig = TablesConfig> {
-  tables: T
+  tables: T & CheckReferences<T>
   enums?: Readonly<Record<string, readonly string[]>> | readonly NamedEnum<string, any>[]
   views?: Readonly<Record<string, CreateViewNode>>
   functions?: readonly (TypedFunction<any, any> | CreateFunctionNode)[]
@@ -23,9 +31,8 @@ export interface SchemaInput<T extends TablesConfig = TablesConfig> {
   policies?: readonly CreatePolicyNode[]
 }
 
-export interface Schema<T extends TablesConfig = TablesConfig> {
-  readonly __brand: "sumak.schema"
-  readonly tables: T
+/** The database objects besides the tables, in the form the migration reads. */
+export interface SchemaObjects {
   readonly enums: Readonly<Record<string, readonly string[]>>
   readonly views: Readonly<Record<string, CreateViewNode>>
   readonly functions: readonly CreateFunctionNode[]
@@ -33,6 +40,72 @@ export interface Schema<T extends TablesConfig = TablesConfig> {
   readonly rls: RlsMap
   readonly policies: readonly CreatePolicyNode[]
 }
+
+type ViewEntry = RowSource<any> | MaterializedView<any> | RawView<any>
+
+type ViewRows<NV> = {
+  readonly [K in keyof NV]: NV[K] extends { readonly __row: infer R } ? R : never
+}
+
+type Readable<T extends TablesConfig, V> = DbOf<T> & V
+
+export interface ViewContext<D, F> {
+  /** Select from the tables and the views defined so far; a defined function is `db.fn.name(...)`. */
+  readonly db: SchemaRoot<D, F>
+  /** Marks a view as materialized (PostgreSQL). `withData: false` creates it empty. */
+  materialized<R>(query: RowSource<R>, options?: { withData?: boolean }): MaterializedView<R>
+  /** A view written as `sql\`...\``, for a definition read from a database. Its rows are `R`; the text cannot say. */
+  fromSql<R = Record<string, unknown>>(query: ExpressionLike<unknown>): RawView<R>
+}
+
+export interface FunctionContext<D, F> {
+  readonly db: SchemaRoot<D, F>
+}
+
+export interface TriggerContext<DB, FnKeys extends string> {
+  createTrigger(name: string): TypedTrigger<DB, FnKeys>
+}
+
+export interface PolicyContext<DB> {
+  createPolicy(name: string): TypedPolicy<DB>
+}
+
+export interface Schema<T extends TablesConfig = any, V = any, F = any> {
+  readonly __brand: "sumak.schema"
+  readonly tables: T
+  /** The tables lowered to the form migrate, introspect and `sumak()` read. Computed once, by `defineSchema`. */
+  readonly normalized: Readonly<Record<string, NormalizedTable>>
+  readonly objects: SchemaObjects
+  /** Type carriers: the tables, the view rows and the functions. */
+  readonly __db: DbOf<T>
+  readonly __views: V
+  readonly __fns: F
+
+  /**
+   * Views, written as queries on the tables and the views before them. A view's row type is the
+   * row of its query. Views are read-only: they are not accepted by insert, update or delete.
+   */
+  views<NV extends Record<string, ViewEntry>>(
+    define: (context: ViewContext<Readable<T, V>, F>) => NV,
+  ): Schema<T, V & ViewRows<NV>, F>
+
+  /** Functions, keyed by the name they are called by: `db.fn.<key>(args)`. */
+  functions<NF extends Record<string, TypedFunction<any, any>>>(
+    define: (context: FunctionContext<Readable<T, V>, F>) => NF,
+  ): Schema<T, V, F & NF>
+
+  triggers(
+    define: (context: TriggerContext<DbOf<T>, keyof F & string>) => readonly CreateTriggerNode[],
+  ): Schema<T, V, F>
+
+  rls(modes: Partial<Record<keyof T & string, RlsMode>>): Schema<T, V, F>
+
+  policies(
+    define: (context: PolicyContext<DbOf<T>>) => readonly CreatePolicyNode[],
+  ): Schema<T, V, F>
+}
+
+export type AnySchema = Schema<any, any, any>
 
 export type SchemaKind = "enums" | "views" | "functions" | "triggers" | "rls" | "policies"
 
@@ -46,29 +119,104 @@ const SCHEMA_KINDS: readonly SchemaKind[] = [
 ]
 
 const declaredKinds = new WeakMap<object, ReadonlySet<SchemaKind>>()
+const keyedFunctions = new WeakMap<object, Readonly<Record<string, CreateFunctionNode>>>()
 
 /**
- * The object kinds a schema manages. A kind is managed when `defineSchema` was given its key,
- * even as an empty list, because `views: []` says "no views" while leaving it out says
- * "views are not mine". A migration drops live objects only of managed kinds.
+ * The object kinds a schema manages. A kind is managed when `defineSchema` was given its key, or
+ * its method was called, even with an empty list: `views: []` says "no views" while leaving it out
+ * says "views are not mine". A migration drops live objects only of managed kinds.
  */
-export function managedKinds(schema: Schema): ReadonlySet<SchemaKind> {
+export function managedKinds(schema: AnySchema): ReadonlySet<SchemaKind> {
   const declared = declaredKinds.get(schema)
   if (declared) return declared
   return new Set(
     SCHEMA_KINDS.filter((k) => {
-      const v = schema[k] as readonly unknown[] | Record<string, unknown>
+      const v = schema.objects[k] as readonly unknown[] | Record<string, unknown>
       return Array.isArray(v) ? v.length > 0 : Object.keys(v).length > 0
     }),
   )
 }
 
-export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Schema<T> {
+/** The functions of a schema by the key they were defined under. */
+export function functionKeys(schema: AnySchema): Readonly<Record<string, CreateFunctionNode>> {
+  return keyedFunctions.get(schema) ?? {}
+}
+
+interface State {
+  readonly tables: TablesConfig
+  readonly normalized: Readonly<Record<string, NormalizedTable>>
+  readonly objects: SchemaObjects
+  readonly kinds: ReadonlySet<SchemaKind>
+  readonly fnKeys: Readonly<Record<string, CreateFunctionNode>>
+}
+
+const detachedContext: QueryContext = {
+  get dialect(): never {
+    throw new Error(
+      "a view is a query to define, not to run: call .build(), not .toSQL() or .many()",
+    )
+  },
+  compile() {
+    throw new Error(
+      "a view is a query to define, not to run: call .build(), not .toSQL() or .many()",
+    )
+  },
+}
+
+/** A view is DDL: a value in it is written into the statement, because DDL carries no parameters. */
+class InlineValues extends ASTWalker {
+  readonly #view: string
+
+  constructor(view: string) {
+    super()
+    this.#view = view
+  }
+
+  override visitExpression(expr: ExpressionNode): ExpressionNode {
+    if (expr.type === "param") {
+      const v = expr.value
+      if (v === null || typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+        return Object.freeze({ type: "literal", value: v })
+      }
+      throw new Error(
+        `defineSchema: view "${this.#view}" binds a ${typeof v} value; a view can hold a string, number, boolean or null — write other values with sql\`...\``,
+      )
+    }
+    if (expr.type === "raw" && expr.params.length > 0) {
+      throw new Error(
+        `defineSchema: view "${this.#view}" has a sql\`...\` with interpolated values; a view body carries no parameters — write the values into the text`,
+      )
+    }
+    return super.visitExpression(expr)
+  }
+}
+
+function viewNode(name: string, entry: ViewEntry): CreateViewNode {
+  if (entry instanceof RawView) {
+    return Object.freeze({ type: "create_view", name, asRaw: entry.node })
+  }
+  const materialized = entry instanceof MaterializedView
+  const query: RowSource<unknown> = materialized ? entry.query : entry
+  if (typeof (query as { build?: unknown }).build !== "function") {
+    throw new Error(
+      `defineSchema: view "${name}" must be a query (db.selectFrom(...)...) or materialized(query)`,
+    )
+  }
+  const select: SelectNode = new InlineValues(name).visitSelect(query.build())
+  const node: CreateViewNode = { type: "create_view", name, asSelect: select }
+  if (materialized) {
+    node.materialized = true
+    if (!entry.withData) node.withData = false
+  }
+  return Object.freeze(node)
+}
+
+function enumsOf(input: SchemaInput<any>["enums"]): Record<string, readonly string[]> {
   const enums: Record<string, readonly string[]> = {}
-  const enumEntries: [string, readonly string[]][] = Array.isArray(input.enums)
-    ? (input.enums as readonly NamedEnum<string, any>[]).map((e) => [e.name, e.values])
-    : Object.entries(input.enums ?? {})
-  for (const [name, values] of enumEntries) {
+  const entries: [string, readonly string[]][] = Array.isArray(input)
+    ? (input as readonly NamedEnum<string, any>[]).map((e) => [e.name, e.values])
+    : Object.entries(input ?? {})
+  for (const [name, values] of entries) {
     if (name in enums) {
       throw new Error(`defineSchema: enum "${name}" is listed twice`)
     }
@@ -77,25 +225,280 @@ export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Sch
     }
     enums[name] = Object.freeze([...values])
   }
-  for (const [tableName, table] of Object.entries(input.tables)) {
-    const columns = (isTableDefinition(table) ? table.columns : table) as Record<
-      string,
-      ColumnBuilder<any, any, any>
-    >
-    for (const [colName, col] of Object.entries(columns)) {
+  return enums
+}
+
+function checkTables(
+  tables: Readonly<Record<string, NormalizedTable>>,
+  enums: Readonly<Record<string, readonly string[]>>,
+): void {
+  const missing = (where: string, table: string, columns: readonly string[]): void => {
+    const target = tables[table]
+    if (!target) {
+      throw new Error(`defineSchema: ${where} references table "${table}", which is not in tables`)
+    }
+    for (const column of columns) {
+      if (!(column in target.columns)) {
+        throw new Error(
+          `defineSchema: ${where} references column "${table}.${column}", which does not exist`,
+        )
+      }
+    }
+  }
+  const own = (where: string, table: string, columns: readonly string[]): void => {
+    for (const column of columns) {
+      if (!(column in tables[table]!.columns)) {
+        throw new Error(
+          `defineSchema: ${where} names column "${column}", which is not in "${table}"`,
+        )
+      }
+    }
+  }
+  for (const [tableName, table] of Object.entries(tables)) {
+    for (const [colName, col] of Object.entries(
+      table.columns as Record<string, ColumnBuilder<any, any, any>>,
+    )) {
       const enumName = col._def.enumName
       if (enumName !== undefined && !(enumName in enums)) {
         throw new Error(
           `defineSchema: column "${tableName}.${colName}" uses enum "${enumName}" which is not listed in enums`,
         )
       }
+      const ref = col._def.references
+      if (ref) missing(`column "${tableName}.${colName}"`, ref.table, [ref.column])
+    }
+    const constraints = table.constraints
+    const keyColumns = (def: unknown): readonly string[] =>
+      Array.isArray(def) ? def : ((def as { columns: readonly string[] }).columns ?? [])
+    if (constraints?.primaryKey) {
+      own(`the primary key of "${tableName}"`, tableName, keyColumns(constraints.primaryKey))
+    }
+    for (const unique of constraints?.uniques ?? []) {
+      own(`a unique constraint of "${tableName}"`, tableName, keyColumns(unique))
+    }
+    for (const fk of constraints?.foreignKeys ?? []) {
+      const where = `the foreign key ${fk.name ? `"${fk.name}" ` : ""}of "${tableName}"`
+      own(where, tableName, fk.columns)
+      missing(where, fk.references.table, fk.references.columns)
+    }
+    for (const index of table.indexes ?? []) {
+      own(
+        `index "${index.name}" of "${tableName}"`,
+        tableName,
+        index.columns.map((c) => (typeof c === "string" ? c : c.column)),
+      )
     }
   }
-  const views: Record<string, CreateViewNode> = {}
+}
+
+function withView(state: State, name: string, node: CreateViewNode, typed: boolean): State {
+  if (typed && name in state.normalized) {
+    throw new Error(`defineSchema: view "${name}" has the name of a table`)
+  }
+  if (name in state.objects.views) {
+    throw new Error(`defineSchema: view "${name}" is defined twice`)
+  }
+  return {
+    ...state,
+    objects: { ...state.objects, views: { ...state.objects.views, [name]: node } },
+  }
+}
+
+function withFunction(state: State, node: CreateFunctionNode, key?: string): State {
+  if (node.type !== "create_function") {
+    throw new Error("defineSchema: functions must be createFunction(...).build() results")
+  }
+  const id = functionKey(node)
+  if (state.objects.functions.some((f) => functionKey(f) === id)) {
+    throw new Error(`defineSchema: function "${id}" is defined twice`)
+  }
+  if (key !== undefined && key in state.fnKeys) {
+    throw new Error(`defineSchema: function key "${key}" is used twice`)
+  }
+  const frozen = Object.freeze({ ...node })
+  return {
+    ...state,
+    objects: { ...state.objects, functions: [...state.objects.functions, frozen] },
+    fnKeys: key === undefined ? state.fnKeys : { ...state.fnKeys, [key]: frozen },
+  }
+}
+
+function withTrigger(state: State, node: CreateTriggerNode, onlyTables: boolean): State {
+  if (node.type !== "create_trigger" || !node.table || !node.functionName) {
+    throw new Error(
+      "defineSchema: triggers must be createTrigger(...).on(table).executeFunction(name).build() results",
+    )
+  }
+  if (onlyTables && !(node.table in state.normalized)) {
+    throw new Error(
+      `defineSchema: trigger "${node.name}" is on "${node.table}", which is not a table of this schema`,
+    )
+  }
+  const key = triggerKey(node)
+  if (state.objects.triggers.some((t) => triggerKey(t) === key)) {
+    throw new Error(`defineSchema: trigger "${node.name}" on "${node.table}" is defined twice`)
+  }
+  return {
+    ...state,
+    objects: {
+      ...state.objects,
+      triggers: [...state.objects.triggers, Object.freeze({ ...node })],
+    },
+  }
+}
+
+function withRls(state: State, table: string, mode: RlsMode, label: string): State {
+  if (!(table in state.normalized)) {
+    throw new Error(`defineSchema: rls table "${table}" is not listed in ${label}`)
+  }
+  if (mode !== "enable" && mode !== "force") {
+    throw new Error(`defineSchema: rls mode for "${table}" must be "enable" or "force"`)
+  }
+  return { ...state, objects: { ...state.objects, rls: { ...state.objects.rls, [table]: mode } } }
+}
+
+function withPolicy(state: State, node: CreatePolicyNode): State {
+  if (node.type !== "create_policy" || !node.table || !node.name) {
+    throw new Error("defineSchema: policies must be createPolicy(name).on(table)...build() results")
+  }
+  if (!(node.table in state.objects.rls)) {
+    throw new Error(
+      `defineSchema: policy "${node.name}" is on "${node.table}" but rls is not enabled for it — add rls: { ${node.table}: "enable" } before the policies, or the policy has no effect`,
+    )
+  }
+  const key = policyKey(node)
+  if (state.objects.policies.some((p) => policyKey(p) === key)) {
+    throw new Error(`defineSchema: policy "${node.name}" on "${node.table}" is defined twice`)
+  }
+  return {
+    ...state,
+    objects: {
+      ...state.objects,
+      policies: [...state.objects.policies, Object.freeze({ ...node })],
+    },
+  }
+}
+
+class SchemaImpl {
+  readonly __brand = "sumak.schema" as const
+  readonly tables: TablesConfig
+  readonly normalized: Readonly<Record<string, NormalizedTable>>
+  readonly objects: SchemaObjects
+
+  constructor(state: State) {
+    this.tables = state.tables
+    this.normalized = state.normalized
+    this.objects = Object.freeze({
+      enums: Object.freeze(state.objects.enums),
+      views: Object.freeze(state.objects.views),
+      functions: Object.freeze(state.objects.functions),
+      triggers: Object.freeze(state.objects.triggers),
+      rls: Object.freeze(state.objects.rls),
+      policies: Object.freeze(state.objects.policies),
+    })
+    declaredKinds.set(this, state.kinds)
+    keyedFunctions.set(this, Object.freeze(state.fnKeys))
+    Object.freeze(this)
+  }
+
+  #state(): State {
+    return {
+      tables: this.tables,
+      normalized: this.normalized,
+      objects: this.objects,
+      kinds: declaredKinds.get(this)!,
+      fnKeys: keyedFunctions.get(this)!,
+    }
+  }
+
+  #root(): SchemaRoot<any, any> {
+    return new SchemaRoot<any, any>(detachedContext, keyedFunctions.get(this))
+  }
+
+  views(define: (context: ViewContext<any, any>) => Record<string, ViewEntry>): SchemaImpl {
+    const entries = define({
+      db: this.#root(),
+      materialized: (query, options) => new MaterializedView(query, options?.withData !== false),
+      fromSql: (query) => {
+        const node = (query as { node?: ExpressionNode }).node
+        if (node?.type !== "raw") {
+          throw new TypeError("fromSql() takes a sql`...` template")
+        }
+        return new RawView(node)
+      },
+    })
+    let state = this.#state()
+    for (const [name, entry] of Object.entries(entries)) {
+      state = withView(state, name, viewNode(name, entry), true)
+    }
+    return new SchemaImpl({ ...state, kinds: new Set([...state.kinds, "views"]) })
+  }
+
+  functions(
+    define: (context: FunctionContext<any, any>) => Record<string, TypedFunction<any, any>>,
+  ): SchemaImpl {
+    const entries = define({ db: this.#root() })
+    let state = this.#state()
+    for (const [key, fn] of Object.entries(entries)) {
+      state = withFunction(state, fn.node, key)
+    }
+    return new SchemaImpl({ ...state, kinds: new Set([...state.kinds, "functions"]) })
+  }
+
+  triggers(
+    define: (context: TriggerContext<any, string>) => readonly CreateTriggerNode[],
+  ): SchemaImpl {
+    const fns = keyedFunctions.get(this)!
+    const nodes = define({ createTrigger: (name) => typedTrigger<any, string>(name, fns) })
+    let state = this.#state()
+    for (const node of nodes) state = withTrigger(state, node, true)
+    return new SchemaImpl({ ...state, kinds: new Set([...state.kinds, "triggers"]) })
+  }
+
+  rls(modes: Readonly<Record<string, RlsMode>>): SchemaImpl {
+    let state = this.#state()
+    for (const [table, mode] of Object.entries(modes)) {
+      if (mode !== undefined) state = withRls(state, table, mode, "tables")
+    }
+    return new SchemaImpl({ ...state, kinds: new Set([...state.kinds, "rls"]) })
+  }
+
+  policies(define: (context: PolicyContext<any>) => readonly CreatePolicyNode[]): SchemaImpl {
+    const nodes = define({ createPolicy: (name) => typedPolicy<any>(name) })
+    let state = this.#state()
+    for (const node of nodes) state = withPolicy(state, node)
+    return new SchemaImpl({ ...state, kinds: new Set([...state.kinds, "policies"]) })
+  }
+}
+
+/**
+ * The one typed description of a database. Tables and enums go in the object; views, functions,
+ * triggers, row level security and policies are chained on, each typed by what came before it.
+ *
+ * A single object literal cannot say the same: a view that reads an earlier view needs that view's
+ * row type before it is written, and one literal gives every property the same moment.
+ */
+export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Schema<T, {}, {}> {
+  const enums = enumsOf(input.enums)
+  const tables = input.tables as TablesConfig
+  const normalized = markNormalized(
+    Object.fromEntries(
+      Object.entries(tables).map(([name, entry]) => [name, normalizeTableEntry(entry)]),
+    ),
+  )
+  checkTables(normalized, enums)
+
+  let state: State = {
+    tables,
+    normalized,
+    objects: { enums, views: {}, functions: [], triggers: [], rls: {}, policies: [] },
+    kinds: new Set(SCHEMA_KINDS.filter((k) => input[k] !== undefined)),
+    fnKeys: {},
+  }
   for (const [name, node] of Object.entries(input.views ?? {})) {
     if (node.type !== "create_view" || (!node.asSelect && !node.asRaw)) {
       throw new Error(
-        `defineSchema: view "${name}" must be a create_view node with a SELECT — use db.schema.createView("${name}").asSelect(select).build()`,
+        `defineSchema: view "${name}" must be a create_view node with a SELECT — use ddl(db).createView("${name}").asSelect(select).build()`,
       )
     }
     if (node.name !== name) {
@@ -103,82 +506,20 @@ export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Sch
         `defineSchema: view key "${name}" does not match its node name "${node.name}"`,
       )
     }
-    views[name] = Object.freeze({ ...node })
+    state = withView(state, name, Object.freeze({ ...node }), false)
   }
-  const functions: CreateFunctionNode[] = []
-  const seenFunctions = new Set<string>()
   for (const entry of input.functions ?? []) {
-    const node = "node" in entry ? entry.node : entry
-    if (node.type !== "create_function") {
-      throw new Error("defineSchema: functions must be createFunction(...).build() results")
-    }
-    const key = functionKey(node)
-    if (seenFunctions.has(key)) {
-      throw new Error(`defineSchema: function "${key}" is defined twice`)
-    }
-    seenFunctions.add(key)
-    functions.push(Object.freeze({ ...node }))
+    state = withFunction(state, "node" in entry ? entry.node : entry)
   }
-  const triggers: CreateTriggerNode[] = []
-  const seenTriggers = new Set<string>()
-  for (const node of input.triggers ?? []) {
-    if (node.type !== "create_trigger" || !node.table || !node.functionName) {
-      throw new Error(
-        "defineSchema: triggers must be createTrigger(...).on(table).executeFunction(name).build() results",
-      )
-    }
-    const key = triggerKey(node)
-    if (seenTriggers.has(key)) {
-      throw new Error(`defineSchema: trigger "${node.name}" on "${node.table}" is defined twice`)
-    }
-    seenTriggers.add(key)
-    triggers.push(Object.freeze({ ...node }))
-  }
-  const rls: Record<string, RlsMode> = {}
+  for (const node of input.triggers ?? []) state = withTrigger(state, node, false)
   for (const [table, mode] of Object.entries(input.rls ?? {})) {
-    if (!(table in input.tables)) {
-      throw new Error(`defineSchema: rls table "${table}" is not listed in tables`)
-    }
-    if (mode !== "enable" && mode !== "force") {
-      throw new Error(`defineSchema: rls mode for "${table}" must be "enable" or "force"`)
-    }
-    rls[table] = mode
+    state = withRls(state, table, mode, "tables")
   }
-  const policies: CreatePolicyNode[] = []
-  const seenPolicies = new Set<string>()
-  for (const node of input.policies ?? []) {
-    if (node.type !== "create_policy" || !node.table || !node.name) {
-      throw new Error(
-        "defineSchema: policies must be createPolicy(name).on(table)...build() results",
-      )
-    }
-    if (!(node.table in rls)) {
-      throw new Error(
-        `defineSchema: policy "${node.name}" is on "${node.table}" but rls is not enabled for it — add rls: { ${node.table}: "enable" } or the policy has no effect`,
-      )
-    }
-    const key = policyKey(node)
-    if (seenPolicies.has(key)) {
-      throw new Error(`defineSchema: policy "${node.name}" on "${node.table}" is defined twice`)
-    }
-    seenPolicies.add(key)
-    policies.push(Object.freeze({ ...node }))
-  }
-  const schema = Object.freeze({
-    __brand: "sumak.schema" as const,
-    tables: input.tables,
-    enums: Object.freeze(enums),
-    views: Object.freeze(views),
-    functions: Object.freeze(functions),
-    triggers: Object.freeze(triggers),
-    rls: Object.freeze(rls),
-    policies: Object.freeze(policies),
-  })
-  declaredKinds.set(schema, new Set(SCHEMA_KINDS.filter((k) => input[k] !== undefined)))
-  return schema
+  for (const node of input.policies ?? []) state = withPolicy(state, node)
+  return new SchemaImpl(state) as unknown as Schema<T, {}, {}>
 }
 
-export function isSchema(value: unknown): value is Schema {
+export function isSchema(value: unknown): value is AnySchema {
   return (
     value !== null &&
     typeof value === "object" &&

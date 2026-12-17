@@ -28,6 +28,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { caslAuthz } from "../../src/plugin/casl.ts"
 import { multiTenant } from "../../src/plugin/factories.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
 // Every slot of every statement node is classified here. Adding a field to a
@@ -152,13 +153,13 @@ const mtDb = (d: keyof typeof dialects = "pg") =>
   sumak({
     dialect: dialects[d](),
     plugins: [multiTenant({ tables: ["orders"], tenantId: () => TENANT })],
-    tables,
+    schema: defineSchema({ tables: tables }),
   })
 const caslDb = (d: "pg" | "mysql" = "pg") =>
   sumak({
     dialect: dialects[d](),
     plugins: [caslAuthz({ ability, subjects: { orders: "Order" } })],
-    tables,
+    schema: defineSchema({ tables: tables }),
   })
 
 const t = (name: string): TableRefNode => ({ type: "table_ref", name })

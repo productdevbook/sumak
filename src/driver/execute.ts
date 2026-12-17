@@ -53,7 +53,7 @@ export class UnexpectedRowCountError extends SumakError {
 export class MissingDriverError extends SumakError {
   constructor() {
     super(
-      "No driver configured. Pass `driver` to `sumak({ dialect, driver, tables })` " +
+      "No driver configured. Pass `driver` to `sumak({ dialect, driver, schema })` " +
         "before calling .execute() / .one() / .many() / .first() / .exec().",
     )
     this.name = "MissingDriverError"

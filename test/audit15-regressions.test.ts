@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest"
 
 import { col, eq, lit } from "../src/ast/expression.ts"
-import { SelectBuilder } from "../src/builder/select.ts"
+import type { SelectNode } from "../src/ast/nodes.ts"
+import { createSelectNode, tableRef } from "../src/ast/nodes.ts"
 import { mssqlDialect } from "../src/dialect/mssql.ts"
 import { sqliteDialect } from "../src/dialect/sqlite.ts"
 import { normalizeExpression } from "../src/normalize/expression.ts"
@@ -9,6 +10,7 @@ import { AuditTimestampPlugin } from "../src/plugin/audit-timestamp.ts"
 import { MssqlPrinter } from "../src/printer/mssql.ts"
 import { PgPrinter } from "../src/printer/pg.ts"
 import { serial, text, timestamptz } from "../src/schema/column.ts"
+import { defineSchema } from "../src/schema/define-schema.ts"
 import { sumak } from "../src/sumak.ts"
 import { parseTableRef } from "../src/utils/table-ref.ts"
 
@@ -51,11 +53,12 @@ describe("Audit #15 regressions", () => {
     })
 
     it("PG still emits TRUE/FALSE (other dialects unchanged)", () => {
-      const q = new SelectBuilder()
-        .columns("*")
-        .from("t")
-        .where(eq(col("active"), lit(true)))
-        .build()
+      const q: SelectNode = {
+        ...createSelectNode(),
+        columns: [{ type: "star" }],
+        from: tableRef("t"),
+        where: eq(col("active"), lit(true)),
+      }
       const r = new PgPrinter().print(q)
       expect(r.sql).toContain("TRUE")
     })
@@ -88,14 +91,16 @@ describe("Audit #15 regressions", () => {
       const db = sumak({
         dialect: mssqlDialect(),
         plugins: [new AuditTimestampPlugin({ tables: ["users"] })],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            name: text(),
-            created_at: timestamptz().nullable(),
-            updated_at: timestamptz().nullable(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              name: text(),
+              created_at: timestamptz(),
+              updated_at: timestamptz(),
+            },
           },
-        },
+        }),
       })
       const r = db
         .insertInto("users")
@@ -109,18 +114,20 @@ describe("Audit #15 regressions", () => {
       const db = sumak({
         dialect: sqliteDialect(),
         plugins: [new AuditTimestampPlugin({ tables: ["users"] })],
-        tables: {
-          users: {
-            id: serial().primaryKey(),
-            name: text(),
-            updated_at: timestamptz().nullable(),
+        schema: defineSchema({
+          tables: {
+            users: {
+              id: serial().primaryKey(),
+              name: text(),
+              updated_at: timestamptz(),
+            },
           },
-        },
+        }),
       })
       const r = db
         .update("users")
         .set({ name: "Bob" })
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL()
       expect(r.sql).toContain("CURRENT_TIMESTAMP")
       expect(r.sql).not.toContain("NOW()")

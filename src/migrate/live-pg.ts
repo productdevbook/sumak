@@ -5,6 +5,7 @@ import type {
   CreateViewNode,
   FunctionArg,
 } from "../ast/ddl-nodes.ts"
+import { compileDDL } from "../builder/ddl/db.ts"
 import { runInTransaction } from "../driver/transaction.ts"
 import type { Driver } from "../driver/types.ts"
 import { introspectPgObjects } from "../introspect/pg-objects.ts"
@@ -17,8 +18,8 @@ import type {
 import { isSchema, managedKinds } from "../schema/define-schema.ts"
 import type { SchemaKind } from "../schema/define-schema.ts"
 import type { NormalizedTable } from "../schema/table.ts"
-import type { Sumak } from "../sumak.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
+import type { MigrationDb } from "./db.ts"
 import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
 import type { SchemaLike } from "./diff.ts"
 import { raw, same } from "./live-shared.ts"
@@ -455,14 +456,14 @@ function compose(
   }
   const objects = mergeObjects(spec, managed, live, scratch, removed, out)
   return {
-    before: { __brand: "sumak.schema", tables, ...objects } as unknown as SchemaLike,
+    before: { __brand: "sumak.schema", tables, objects } as unknown as SchemaLike,
     removals: out.removals,
     warnings: out.warnings,
   }
 }
 
-export async function readLivePg<DB>(
-  db: Sumak<DB>,
+export async function readLivePg(
+  db: MigrationDb,
   desired: SchemaLike,
   namespace: string,
 ): Promise<LiveSchema> {
@@ -483,9 +484,16 @@ export async function readLivePg<DB>(
     scratchTables[name] = { ...t, ...(scratch ? { constraints: scratch } : {}) }
   }
   const scratchDesired = {
-    ...spec,
-    tables: scratchTables,
     __brand: "sumak.schema",
+    tables: scratchTables,
+    objects: {
+      enums: spec.enums,
+      views: spec.views,
+      functions: spec.functions,
+      triggers: spec.triggers,
+      rls: spec.rls,
+      policies: spec.policies,
+    },
   } as unknown as SchemaLike
 
   let result: LiveSchema | undefined
@@ -501,7 +509,7 @@ export async function readLivePg<DB>(
       await tx.execute(`CREATE SCHEMA ${q(scratchName)}`, [])
       await tx.execute(`SET LOCAL search_path TO ${q(scratchName)}, ${q(namespace)}`, [])
       for (const node of diffSchemas({}, scratchDesired)) {
-        const step = db.compileDDL(node)
+        const step = compileDDL(db, node)
         await tx.execute(step.sql, step.params)
       }
       const scratch = await readState(tx, scratchName)

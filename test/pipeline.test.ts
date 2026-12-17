@@ -4,31 +4,34 @@ import { typedAnd, typedCol, typedEq, typedLit } from "../src/ast/typed-expressi
 import { pgDialect } from "../src/dialect/pg.ts"
 import { createRule, optimize } from "../src/optimize/optimizer.ts"
 import { integer, serial, text } from "../src/schema/column.ts"
+import { defineSchema } from "../src/schema/define-schema.ts"
 import { sumak } from "../src/sumak.ts"
 
 describe("7-layer pipeline integration", () => {
   const db = sumak({
     dialect: pgDialect(),
-    tables: {
-      users: {
-        id: serial().primaryKey(),
-        name: text().notNull(),
-        age: integer().defaultTo(0),
+    schema: defineSchema({
+      tables: {
+        users: {
+          id: serial().primaryKey(),
+          name: text().notNull(),
+          age: integer().defaultTo(0),
+        },
+        posts: {
+          id: serial().primaryKey(),
+          title: text().notNull(),
+          user_id: integer().notNull(),
+        },
       },
-      posts: {
-        id: serial().primaryKey(),
-        title: text().notNull(),
-        user_id: integer().notNull(),
-      },
-    },
+    }),
   })
 
   it("keeps parameterized duplicate WHERE predicates", () => {
     const q = db
       .selectFrom("users")
       .select("id", "name")
-      .where(({ name }) => name.eq("Alice"))
-      .where(({ name }) => name.eq("Alice"))
+      .where(({ users }) => users.name.eq("Alice"))
+      .where(({ users }) => users.name.eq("Alice"))
       .toSQL()
 
     // Both survive on purpose. Collapsing them means reading the values, and
@@ -45,12 +48,14 @@ describe("7-layer pipeline integration", () => {
   it("works with plugins + normalization", () => {
     const db2 = sumak({
       dialect: pgDialect(),
-      tables: {
-        users: {
-          id: serial().primaryKey(),
-          name: text().notNull(),
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            name: text().notNull(),
+          },
         },
-      },
+      }),
     })
 
     const q = db2.selectFrom("users").select("id", "name").toSQL()
@@ -69,12 +74,14 @@ describe("7-layer pipeline integration", () => {
     const db2 = sumak({
       dialect: pgDialect(),
       normalize: false,
-      tables: {
-        users: {
-          id: serial().primaryKey(),
-          name: text().notNull(),
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            name: text().notNull(),
+          },
         },
-      },
+      }),
     })
 
     const q = db2.selectFrom("users").select("id").toSQL()
@@ -85,12 +92,14 @@ describe("7-layer pipeline integration", () => {
     const db2 = sumak({
       dialect: pgDialect(),
       optimizeQueries: false,
-      tables: {
-        users: {
-          id: serial().primaryKey(),
-          name: text().notNull(),
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            name: text().notNull(),
+          },
         },
-      },
+      }),
     })
 
     const q = db2.selectFrom("users").select("id").toSQL()
@@ -107,12 +116,14 @@ describe("7-layer pipeline integration", () => {
     const db2 = sumak({
       dialect: pgDialect(),
       rules: [addCommentRule],
-      tables: {
-        users: {
-          id: serial().primaryKey(),
-          name: text().notNull(),
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            name: text().notNull(),
+          },
         },
-      },
+      }),
     })
 
     const q = db2.selectFrom("users").select("id").toSQL()
@@ -124,7 +135,7 @@ describe("7-layer pipeline integration", () => {
     const q = db
       .selectFrom("users")
       .select("id")
-      .where(({ id }) => id.gt(0))
+      .where(({ users }) => users.id.gt(0))
       .toSQL()
 
     expect(q.sql).toContain("WHERE")
@@ -141,38 +152,55 @@ describe("7-layer pipeline integration", () => {
     })
 
     it("normalizes by default", () => {
-      const db2 = sumak({ dialect: pgDialect(), tables })
+      const db2 = sumak({ dialect: pgDialect(), schema: defineSchema({ tables }) })
       expect(db2.selectFrom("users").select("id").where(filter).toSQL().sql).toBe(
         'SELECT "id" FROM "users" WHERE ("id" = 1)',
       )
     })
 
     it("normalize: false leaves the predicate as written", () => {
-      const db2 = sumak({ dialect: pgDialect(), tables, normalize: false })
+      const db2 = sumak({
+        dialect: pgDialect(),
+        schema: defineSchema({ tables }),
+        normalize: false,
+      })
       expect(db2.selectFrom("users").select("id").where(filter).toSQL().sql).toBe(
         'SELECT "id" FROM "users" WHERE (("id" = 1) AND TRUE)',
       )
     })
 
     it("normalize: false still runs the rewrite rules", () => {
-      const db2 = sumak({ dialect: pgDialect(), tables, normalize: false })
+      const db2 = sumak({
+        dialect: pgDialect(),
+        schema: defineSchema({ tables }),
+        normalize: false,
+      })
       const sub = db2.selectFrom("users").selectAll()
-      expect(db2.selectFromSubquery(sub, "u").selectAll().toSQL().sql).toBe(
+      expect(db2.selectFrom(sub.as("u")).selectAll().toSQL().sql).toBe(
         'SELECT * FROM "users" AS "u"',
       )
     })
 
     it("optimize() with normalize: false does not normalize", () => {
-      const db2 = sumak({ dialect: pgDialect(), tables, optimizeQueries: false, normalize: false })
+      const db2 = sumak({
+        dialect: pgDialect(),
+        schema: defineSchema({ tables }),
+        optimizeQueries: false,
+        normalize: false,
+      })
       const node = db2.selectFrom("users").select("id").where(filter).build()
       expect(optimize(node, { normalize: false })).toBe(node)
       expect(optimize(node)).not.toBe(node)
     })
 
     it("custom rules run in addition to the built-in rules", () => {
-      const db2 = sumak({ dialect: pgDialect(), tables, rules: [limitFive] })
+      const db2 = sumak({
+        dialect: pgDialect(),
+        schema: defineSchema({ tables }),
+        rules: [limitFive],
+      })
       const sub = db2.selectFrom("users").selectAll()
-      expect(db2.selectFromSubquery(sub, "u").selectAll().toSQL().sql).toBe(
+      expect(db2.selectFrom(sub.as("u")).selectAll().toSQL().sql).toBe(
         'SELECT * FROM "users" AS "u" LIMIT 5',
       )
     })
@@ -180,12 +208,12 @@ describe("7-layer pipeline integration", () => {
     it("disableRules still switches a built-in rule off next to custom rules", () => {
       const db2 = sumak({
         dialect: pgDialect(),
-        tables,
+        schema: defineSchema({ tables }),
         rules: [limitFive],
         optimizeQueries: { disableRules: ["subquery-flattening"] },
       })
       const sub = db2.selectFrom("users").selectAll()
-      expect(db2.selectFromSubquery(sub, "u").selectAll().toSQL().sql).toBe(
+      expect(db2.selectFrom(sub.as("u")).selectAll().toSQL().sql).toBe(
         'SELECT * FROM (SELECT * FROM "users") AS "u" LIMIT 5',
       )
     })

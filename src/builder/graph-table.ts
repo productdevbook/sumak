@@ -1,7 +1,5 @@
 import type { GraphColumnNode, GraphPatternNode, GraphTableNode } from "../ast/graph-nodes.ts"
 import type { ExpressionNode } from "../ast/nodes.ts"
-import type { Expression } from "../ast/typed-expression.ts"
-import { unwrap } from "../ast/typed-expression.ts"
 
 /**
  * Marker substitution token used inside `GraphPatternNode.pattern` to
@@ -68,8 +66,8 @@ export class GraphTableBuilder {
    * inside the match pattern when filtering on a single element; use
    * this for cross-element joins.
    */
-  where(expr: Expression<boolean>): GraphTableBuilder {
-    return new GraphTableBuilder({ ...this._node, where: unwrap(expr) })
+  where(expr: { readonly node: ExpressionNode }): GraphTableBuilder {
+    return new GraphTableBuilder({ ...this._node, where: expr.node })
   }
 
   /**
@@ -121,6 +119,3 @@ export function graphTable(name: string): GraphTableBuilder {
   }
   return new GraphTableBuilder(empty)
 }
-
-// Silence unused-import lint (we re-export the type internally).
-void ({} as ExpressionNode | undefined)
