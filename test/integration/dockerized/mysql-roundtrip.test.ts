@@ -4,7 +4,7 @@ import { mysqlDialect } from "../../../src/dialect/mysql.ts"
 import type { Driver } from "../../../src/driver/types.ts"
 import { introspectMysql } from "../../../src/introspect/mysql.ts"
 import { applyMigration } from "../../../src/migrate/runner.ts"
-import { integer, serial, text, varchar } from "../../../src/schema/column.ts"
+import { ColumnBuilder, integer, serial, text, varchar } from "../../../src/schema/column.ts"
 import { defineTable } from "../../../src/schema/table.ts"
 import { sumak } from "../../../src/sumak.ts"
 
@@ -71,10 +71,22 @@ describe.skipIf(!enabled)("mysql — real server roundtrip", () => {
         "it_mysql_posts",
         {
           id: serial().primaryKey(),
-          authorId: integer().notNull().references("it_mysql_users", "id"),
+          authorId: new ColumnBuilder<number>("bigint unsigned").notNull(),
+          // MySQL 8 parses a column-level REFERENCES and ignores it.
+          reviewerId: integer().references("it_mysql_users", "id"),
           title: text().notNull(),
         },
-        {},
+        {
+          constraints: {
+            foreignKeys: [
+              {
+                name: "it_mysql_posts_author",
+                columns: ["authorId"],
+                references: { table: "it_mysql_users", columns: ["id"] },
+              },
+            ],
+          },
+        },
       ),
     }
     const db = sumak({ dialect: mysqlDialect(), driver, tables })
@@ -94,6 +106,7 @@ describe.skipIf(!enabled)("mysql — real server roundtrip", () => {
     const fk = postsTable?.columns.find((c) => c.name === "authorId")?.references
     expect(fk?.table).toBe("it_mysql_users")
     expect(fk?.column).toBe("id")
+    expect(postsTable?.columns.find((c) => c.name === "reviewerId")?.references).toBeUndefined()
 
     await db
       .insertInto("it_mysql_users")

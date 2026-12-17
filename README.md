@@ -2563,6 +2563,9 @@ with the live database:
   column is reported, not added; declare it in the table constraints to migrate it;
 - on SQLite, constraints, defaults and column types of an existing table cannot be
   altered;
+- MySQL 8 ignores a column-level `.references()`: no foreign key is created. Declare it
+  in the table's `foreignKeys` constraints, with the referencing column typed
+  `bigint unsigned` when it points at a `serial()`;
 - on MySQL, an existing view is not compared with the schema, so a changed view
   definition is not migrated.
 
