@@ -104,7 +104,7 @@ The public API is the new core in `src/query`. Internals (AST factories, visitor
 
 `sumak`, `sumak/pg`, `sumak/mysql`, `sumak/sqlite`, `sumak/mssql` (dialect and its functions), `sumak/schema`, `sumak/ddl`, `sumak/migrate`, `sumak/introspect`, `sumak/otel`, `sumak/cli`, `sumak/drivers/pg`, `sumak/drivers/mysql2`, `sumak/drivers/better-sqlite3`, `sumak/drivers/mssql`.
 
-DDL is moving off the `Sumak` class: `ddl(db)`, `generateDDL(db, options?)` and `compileDDL(db, node)` from `sumak/ddl` replace `db.schema`, `db.generateDDL()` and `db.compileDDL()`, and `db.compile(node)` takes query and TCL nodes only. The README and MIGRATION.md document the new form; until that change lands, `test/docs/readme-exports.test.ts` fails on those three imports.
+DDL is not on the `Sumak` class: `ddl(db)`, `generateDDL(db, options?)` and `compileDDL(db, node)` come from `sumak/ddl`, and `db.compile(node)` takes query and TCL nodes only.
 
 ### Setup
 
@@ -177,8 +177,7 @@ sumak({
 
 - `RowScopeError` (`plugin`, `table`, `reason`; extends `SecurityError`): another tenant's id written, `INSERT OR REPLACE`, `INSERT … SELECT *`, no column list, or a RIGHT/FULL join after a listed `UPDATE … FROM` / `DELETE … USING` table.
 - `multiTenant({ strict: true })` throws `CrossTenantJoinError` when a listed and an unlisted table meet in one SELECT, on either side; `.crossTenant({ reason })` opts out.
-- A `defineSchema` view whose query reads a scoped table throws `RowScopeError` when selected or joined, unless the view is listed in `tables` (it needs the tenant column) or named in the plugin option `unscopedViews`. (`unscopedViews` is part of the pending change; see core-engineer's PR.)
-- Not covered: raw SQL, graph-table sources, `softDelete` on `UPDATE … FROM` (and on outer joins).
+- A `defineSchema` view whose query reads a scoped table throws `RowScopeError` when selected or joined, unless the view is listed in `tables` (it needs the tenant column) or named in the plugin option `unscopedViews`.- Not covered: raw SQL, graph-table sources, `softDelete` on `UPDATE … FROM` (and on outer joins).
 
 ### Hooks
 

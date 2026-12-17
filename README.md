@@ -2004,7 +2004,10 @@ A view is a stored query, and the database runs it without the plugin. When a qu
 - **List the view in `tables`.** It must have the tenant column; it is then filtered like a table.
 - **Accept it with `unscopedViews`** when it holds data that is not tenant data, or you filter it yourself.
 
-```ts unverified
+```ts
+import { multiTenant, sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
+
 const db = sumak({
   dialect: pgDialect(),
   schema,
