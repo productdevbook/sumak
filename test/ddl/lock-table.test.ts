@@ -2,20 +2,21 @@ import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { LockTableBuilder } from "../../src/builder/ddl/lock-table.ts"
+import { lockTable, compileDDL, ddl } from "../../src/ddl.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
-import { lockTable } from "../legacy.ts"
-import { sumak } from "../legacy.ts"
 
-const pg = sumak({ dialect: pgDialect(), tables: {} })
-const my = sumak({ dialect: mysqlDialect(), tables: {} })
-const sqlite = sumak({ dialect: sqliteDialect(), tables: {} })
-const mssql = sumak({ dialect: mssqlDialect(), tables: {} })
+const pg = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
+const my = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: {} }) })
+const sqlite = sumak({ dialect: sqliteDialect(), schema: defineSchema({ tables: {} }) })
+const mssql = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
 
 describe("LOCK TABLE — builder shape", () => {
   it("lockTable(name) wraps a node with a single table", () => {
@@ -99,111 +100,111 @@ describe("LOCK TABLE — builder shape", () => {
 
 describe("LOCK TABLE — PG emission", () => {
   it("bare statement (no mode, no nowait) — PG defaults to ACCESS EXCLUSIVE", () => {
-    const q = pg.compileDDL(lockTable("orders").build())
+    const q = compileDDL(pg, lockTable("orders").build())
     expect(q.sql).toBe('LOCK TABLE "orders"')
     expect(q.params).toEqual([])
   })
 
   it("IN ACCESS SHARE MODE", () => {
-    expect(pg.compileDDL(lockTable("orders").accessShare().build()).sql).toBe(
+    expect(compileDDL(pg, lockTable("orders").accessShare().build()).sql).toBe(
       'LOCK TABLE "orders" IN ACCESS SHARE MODE',
     )
   })
 
   it("IN ROW SHARE MODE", () => {
-    expect(pg.compileDDL(lockTable("orders").rowShare().build()).sql).toBe(
+    expect(compileDDL(pg, lockTable("orders").rowShare().build()).sql).toBe(
       'LOCK TABLE "orders" IN ROW SHARE MODE',
     )
   })
 
   it("IN ROW EXCLUSIVE MODE", () => {
-    expect(pg.compileDDL(lockTable("orders").rowExclusive().build()).sql).toBe(
+    expect(compileDDL(pg, lockTable("orders").rowExclusive().build()).sql).toBe(
       'LOCK TABLE "orders" IN ROW EXCLUSIVE MODE',
     )
   })
 
   it("IN SHARE UPDATE EXCLUSIVE MODE", () => {
-    expect(pg.compileDDL(lockTable("orders").shareUpdateExclusive().build()).sql).toBe(
+    expect(compileDDL(pg, lockTable("orders").shareUpdateExclusive().build()).sql).toBe(
       'LOCK TABLE "orders" IN SHARE UPDATE EXCLUSIVE MODE',
     )
   })
 
   it("IN SHARE MODE", () => {
-    expect(pg.compileDDL(lockTable("orders").share().build()).sql).toBe(
+    expect(compileDDL(pg, lockTable("orders").share().build()).sql).toBe(
       'LOCK TABLE "orders" IN SHARE MODE',
     )
   })
 
   it("IN SHARE ROW EXCLUSIVE MODE", () => {
-    expect(pg.compileDDL(lockTable("orders").shareRowExclusive().build()).sql).toBe(
+    expect(compileDDL(pg, lockTable("orders").shareRowExclusive().build()).sql).toBe(
       'LOCK TABLE "orders" IN SHARE ROW EXCLUSIVE MODE',
     )
   })
 
   it("IN EXCLUSIVE MODE", () => {
-    expect(pg.compileDDL(lockTable("orders").exclusive().build()).sql).toBe(
+    expect(compileDDL(pg, lockTable("orders").exclusive().build()).sql).toBe(
       'LOCK TABLE "orders" IN EXCLUSIVE MODE',
     )
   })
 
   it("IN ACCESS EXCLUSIVE MODE (explicit)", () => {
     // Same effect as the bare form, but emitted verbatim for audit-trail clarity.
-    expect(pg.compileDDL(lockTable("orders").accessExclusive().build()).sql).toBe(
+    expect(compileDDL(pg, lockTable("orders").accessExclusive().build()).sql).toBe(
       'LOCK TABLE "orders" IN ACCESS EXCLUSIVE MODE',
     )
   })
 
   it("ONLY <name>", () => {
-    expect(pg.compileDDL(lockTable("orders").only().build()).sql).toBe('LOCK TABLE ONLY "orders"')
+    expect(compileDDL(pg, lockTable("orders").only().build()).sql).toBe('LOCK TABLE ONLY "orders"')
   })
 
   it("NOWAIT", () => {
-    expect(pg.compileDDL(lockTable("orders").noWait().build()).sql).toBe(
+    expect(compileDDL(pg, lockTable("orders").noWait().build()).sql).toBe(
       'LOCK TABLE "orders" NOWAIT',
     )
   })
 
   it("ONLY + mode + NOWAIT — all flags", () => {
-    expect(pg.compileDDL(lockTable("orders").only().exclusive().noWait().build()).sql).toBe(
+    expect(compileDDL(pg, lockTable("orders").only().exclusive().noWait().build()).sql).toBe(
       'LOCK TABLE ONLY "orders" IN EXCLUSIVE MODE NOWAIT',
     )
   })
 
   it("multi-table list (comma-separated)", () => {
-    expect(pg.compileDDL(lockTable(["orders", "order_lines"]).build()).sql).toBe(
+    expect(compileDDL(pg, lockTable(["orders", "order_lines"]).build()).sql).toBe(
       'LOCK TABLE "orders", "order_lines"',
     )
   })
 
   it("multi-table with ONLY + mode + NOWAIT", () => {
     expect(
-      pg.compileDDL(lockTable(["orders", "order_lines"]).only().share().noWait().build()).sql,
+      compileDDL(pg, lockTable(["orders", "order_lines"]).only().share().noWait().build()).sql,
     ).toBe('LOCK TABLE ONLY "orders", "order_lines" IN SHARE MODE NOWAIT')
   })
 
   it("identifier quoting — mixed case survives", () => {
-    expect(pg.compileDDL(lockTable("MyOrders").exclusive().build()).sql).toBe(
+    expect(compileDDL(pg, lockTable("MyOrders").exclusive().build()).sql).toBe(
       'LOCK TABLE "MyOrders" IN EXCLUSIVE MODE',
     )
   })
 
   it("identifier quoting — reserved keyword as table name", () => {
-    expect(pg.compileDDL(lockTable("order").build()).sql).toBe('LOCK TABLE "order"')
+    expect(compileDDL(pg, lockTable("order").build()).sql).toBe('LOCK TABLE "order"')
   })
 
-  it("via db.schema.lockTable(...) — single name", () => {
-    const q = pg.compileDDL(pg.schema.lockTable("orders").exclusive().build())
+  it("via ddl(db).lockTable(...) — single name", () => {
+    const q = compileDDL(pg, ddl(pg).lockTable("orders").exclusive().build())
     expect(q.sql).toBe('LOCK TABLE "orders" IN EXCLUSIVE MODE')
   })
 
-  it("via db.schema.lockTable(...) — array", () => {
-    const q = pg.compileDDL(pg.schema.lockTable(["orders", "order_lines"]).share().build())
+  it("via ddl(db).lockTable(...) — array", () => {
+    const q = compileDDL(pg, ddl(pg).lockTable(["orders", "order_lines"]).share().build())
     expect(q.sql).toBe('LOCK TABLE "orders", "order_lines" IN SHARE MODE')
   })
 
   it("rejects an empty tables list on hand-built AST", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "lock_table",
         tables: [],
       }),
@@ -215,8 +216,8 @@ describe("LOCK TABLE — PG emission", () => {
       type: "lock_table",
       tables: ["orders"],
       mode: "GHOST MODE",
-    } as unknown as Parameters<typeof pg.compileDDL>[0]
-    expect(() => pg.compileDDL(bad)).toThrow(
+    } as unknown as Parameters<typeof compileDDL>[1]
+    expect(() => compileDDL(pg, bad)).toThrow(
       /ACCESS SHARE \/ ROW SHARE \/ ROW EXCLUSIVE \/ SHARE UPDATE EXCLUSIVE \/ SHARE \/ SHARE ROW EXCLUSIVE \/ EXCLUSIVE \/ ACCESS EXCLUSIVE/,
     )
   })
@@ -232,8 +233,8 @@ describe("LOCK TABLE — PG emission", () => {
   })
 
   it("db.compile() routes LockTableNode through DDLPrinter", () => {
-    const node = pg.schema.lockTable("orders").exclusive().build()
-    const q = pg.compile(node)
+    const node = ddl(pg).lockTable("orders").exclusive().build()
+    const q = compileDDL(pg, node)
     expect(q.sql).toBe('LOCK TABLE "orders" IN EXCLUSIVE MODE')
   })
 })
@@ -242,20 +243,20 @@ describe("LOCK TABLE — non-PG refusal", () => {
   const node = lockTable("orders").exclusive().build()
 
   it("MySQL refuses", () => {
-    expect(() => my.compileDDL(node)).toThrow(UnsupportedDialectFeatureError)
+    expect(() => compileDDL(my, node)).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("SQLite refuses", () => {
-    expect(() => sqlite.compileDDL(node)).toThrow(UnsupportedDialectFeatureError)
+    expect(() => compileDDL(sqlite, node)).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("MSSQL refuses", () => {
-    expect(() => mssql.compileDDL(node)).toThrow(UnsupportedDialectFeatureError)
+    expect(() => compileDDL(mssql, node)).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("error message names the LOCK TABLE feature", () => {
     try {
-      my.compileDDL(node)
+      compileDDL(my, node)
       throw new Error("unreachable")
     } catch (e) {
       expect((e as Error).message).toMatch(/LOCK TABLE/)
@@ -283,11 +284,15 @@ describe("LOCK TABLE — PGlite roundtrip", () => {
     // transaction blocks'. The PGlite roundtrip exercises the
     // emitted SQL through the real PG parser + runtime to prove the
     // grammar is exact.
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pgdb), tables: {} })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pgdb),
+      schema: defineSchema({ tables: {} }),
+    })
 
     await pgdb.exec("BEGIN")
     try {
-      const lockSql = db.compileDDL(db.schema.lockTable("lock_test").exclusive().build()).sql
+      const lockSql = compileDDL(db, ddl(db).lockTable("lock_test").exclusive().build()).sql
       await pgdb.exec(lockSql)
 
       // Holding the lock; reads we issue ourselves still work.
@@ -300,11 +305,15 @@ describe("LOCK TABLE — PGlite roundtrip", () => {
   })
 
   it("LOCK TABLE IN ACCESS SHARE MODE — lightest lock, allows reads", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pgdb), tables: {} })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pgdb),
+      schema: defineSchema({ tables: {} }),
+    })
 
     await pgdb.exec("BEGIN")
     try {
-      const sql = db.compileDDL(db.schema.lockTable("lock_test").accessShare().build()).sql
+      const sql = compileDDL(db, ddl(db).lockTable("lock_test").accessShare().build()).sql
       await pgdb.exec(sql)
 
       const r = await pgdb.query<{ val: string }>(`SELECT val FROM lock_test ORDER BY id`)
@@ -315,7 +324,11 @@ describe("LOCK TABLE — PGlite roundtrip", () => {
   })
 
   it("multi-table LOCK TABLE acquires both at once", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pgdb), tables: {} })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pgdb),
+      schema: defineSchema({ tables: {} }),
+    })
 
     // Build a second table so the multi-table form has something to bite.
     await pgdb.exec(`CREATE TABLE lock_test_partner (id serial PRIMARY KEY, owner text)`)
@@ -323,8 +336,9 @@ describe("LOCK TABLE — PGlite roundtrip", () => {
 
     await pgdb.exec("BEGIN")
     try {
-      const sql = db.compileDDL(
-        db.schema.lockTable(["lock_test", "lock_test_partner"]).share().build(),
+      const sql = compileDDL(
+        db,
+        ddl(db).lockTable(["lock_test", "lock_test_partner"]).share().build(),
       ).sql
       await pgdb.exec(sql)
 
@@ -345,11 +359,15 @@ describe("LOCK TABLE — PGlite roundtrip", () => {
     // so we can't easily exercise the contention path here. Instead,
     // confirm that the engine accepts the grammar in the no-contention
     // case (where NOWAIT is a no-op).
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pgdb), tables: {} })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pgdb),
+      schema: defineSchema({ tables: {} }),
+    })
 
     await pgdb.exec("BEGIN")
     try {
-      const sql = db.compileDDL(db.schema.lockTable("lock_test").exclusive().noWait().build()).sql
+      const sql = compileDDL(db, ddl(db).lockTable("lock_test").exclusive().noWait().build()).sql
       await pgdb.exec(sql)
     } finally {
       await pgdb.exec("COMMIT")
@@ -361,8 +379,12 @@ describe("LOCK TABLE — PGlite roundtrip", () => {
     // explicit transaction block. We're not testing our printer here,
     // we're documenting the run-time precondition so future-me doesn't
     // get tripped up by it.
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pgdb), tables: {} })
-    const sql = db.compileDDL(db.schema.lockTable("lock_test").build()).sql
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pgdb),
+      schema: defineSchema({ tables: {} }),
+    })
+    const sql = compileDDL(db, ddl(db).lockTable("lock_test").build()).sql
     await expect(pgdb.exec(sql)).rejects.toThrow(/transaction/i)
   })
 })

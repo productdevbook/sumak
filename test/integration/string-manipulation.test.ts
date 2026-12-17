@@ -1,11 +1,12 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { typedCol } from "../../src/ast/typed-expression.ts"
-import { ltrim, overlay, position, replace, reverse, rtrim, val } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { ltrim, overlay, position, replace, reverse, rtrim } from "../../src/pg.ts"
+import { column } from "../../src/query/expression.ts"
 import { serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -47,17 +48,21 @@ const schema = {
   },
 }
 
-const body = typedCol<string>("body")
-const email = typedCol<string>("email")
-const phone = typedCol<string>("phone")
-const title = typedCol<string>("title")
+const body = column<string>("body")
+const email = column<string>("email")
+const phone = column<string>("phone")
+const title = column<string>("title")
 
 describe("string-manipulation builders roundtrip via PGlite", () => {
   it("REPLACE swaps every occurrence of the needle", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("sm_rows")
-      .select({ cleaned: replace(body, val("-"), val(":")) as never })
+      .select({ cleaned: replace(body, "-", ":") })
       .orderBy("id")
       .many()
     expect(rows.map((r) => r.cleaned)).toEqual([
@@ -68,20 +73,28 @@ describe("string-manipulation builders roundtrip via PGlite", () => {
   })
 
   it("POSITION returns 1-based index or 0", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("sm_rows")
-      .select({ at: position(val("@"), email) as never })
+      .select({ at: position("@", email) })
       .orderBy("id")
       .many()
     expect(rows.map((r) => r.at)).toEqual([2, 0, 7])
   })
 
   it("OVERLAY masks a fixed-width slice", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("sm_rows")
-      .select({ masked: overlay(phone, val("***"), 4, 3) as never })
+      .select({ masked: overlay(phone, "***", 4, 3) })
       .orderBy("id")
       .many()
     // Phones: 5551234567, 5559876543, 5550000000
@@ -91,10 +104,14 @@ describe("string-manipulation builders roundtrip via PGlite", () => {
   })
 
   it("OVERLAY without FOR replaces only as many chars as the replacement length", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("sm_rows")
-      .select({ x: overlay(phone, val("X"), 1) as never })
+      .select({ x: overlay(phone, "X", 1) })
       .orderBy("id")
       .limit(1)
       .many()
@@ -103,15 +120,19 @@ describe("string-manipulation builders roundtrip via PGlite", () => {
   })
 
   it("LTRIM / RTRIM strip whitespace with default arg", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("sm_rows")
       .select({
-        l: ltrim(title) as never,
-        r: rtrim(title) as never,
-        both: ltrim(rtrim(title)) as never,
+        l: ltrim(title),
+        r: rtrim(title),
+        both: ltrim(rtrim(title)),
       })
-      .where(({ id }) => id.eq(2))
+      .where(({ sm_rows }) => sm_rows.id.eq(2))
       .many()
     expect(rows[0].l).toBe("spaces  ")
     expect(rows[0].r).toBe("  spaces")
@@ -119,21 +140,29 @@ describe("string-manipulation builders roundtrip via PGlite", () => {
   })
 
   it("LTRIM with chars set strips leading zeros", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("sm_rows")
-      .select({ x: ltrim(title, val("0")) as never })
-      .where(({ id }) => id.eq(3))
+      .select({ x: ltrim(title, "0") })
+      .where(({ sm_rows }) => sm_rows.id.eq(3))
       .many()
     expect(rows[0].x).toBe("abc")
   })
 
   it("REVERSE flips character order", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("sm_rows")
-      .select({ flipped: reverse(title) as never })
-      .where(({ id }) => id.eq(1))
+      .select({ flipped: reverse(title) })
+      .where(({ sm_rows }) => sm_rows.id.eq(1))
       .many()
     expect(rows[0].flipped).toBe("olleh")
   })

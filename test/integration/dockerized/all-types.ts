@@ -24,7 +24,8 @@ import {
   uuid,
   varchar,
 } from "../../../src/schema/column.ts"
-import { sumak } from "../../legacy.ts"
+import { defineSchema } from "../../../src/schema/define-schema.ts"
+import { sumak } from "../../../src/sumak.ts"
 
 export const typeTables = {
   st_serial: { id: serial().primaryKey(), label: varchar(20).notNull() },
@@ -112,7 +113,7 @@ export async function runAllTypes(
   drop: () => Promise<void>,
 ): Promise<TypesOutcome> {
   const name = dialect.name
-  const db = sumak({ dialect, driver, tables: typeTables })
+  const db = sumak({ dialect, driver, schema: defineSchema({ tables: typeTables }) })
   await drop()
   await applyMigration(db, {}, typeTables, { transaction: false })
 

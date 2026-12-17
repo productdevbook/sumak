@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest"
 
+import { generateDDL } from "../../src/ddl.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { boolean, integer, interval, serial, text, varchar } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 describe("ColumnBuilder enhancements", () => {
   it("stores default value", () => {
@@ -70,15 +72,17 @@ describe("generateDDL with enhanced columns", () => {
   it("generates DEFAULT value", () => {
     const db = sumak({
       dialect: pgDialect(),
-      tables: {
-        users: {
-          id: serial().primaryKey(),
-          active: boolean().defaultTo(true),
-          score: integer().defaultTo(0),
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            active: boolean().defaultTo(true),
+            score: integer().defaultTo(0),
+          },
         },
-      },
+      }),
     })
-    const ddl = db.generateDDL()
+    const ddl = generateDDL(db)
     expect(ddl[0]!.sql).toContain("DEFAULT TRUE")
     expect(ddl[0]!.sql).toContain("DEFAULT 0")
   })
@@ -86,14 +90,16 @@ describe("generateDDL with enhanced columns", () => {
   it("generates UNIQUE", () => {
     const db = sumak({
       dialect: pgDialect(),
-      tables: {
-        users: {
-          id: serial().primaryKey(),
-          email: text().notNull().unique(),
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            email: text().notNull().unique(),
+          },
         },
-      },
+      }),
     })
-    const ddl = db.generateDDL()
+    const ddl = generateDDL(db)
     expect(ddl[0]!.sql).toContain("UNIQUE")
     expect(ddl[0]!.sql).not.toContain("NULLS NOT DISTINCT")
   })
@@ -101,42 +107,49 @@ describe("generateDDL with enhanced columns", () => {
   it("generates UNIQUE NULLS NOT DISTINCT on PG when the flag is set", () => {
     const db = sumak({
       dialect: pgDialect(),
-      tables: {
-        users: {
-          id: serial().primaryKey(),
-          email: text().unique({ nullsNotDistinct: true }),
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            email: text().unique({ nullsNotDistinct: true }),
+          },
         },
-      },
+      }),
     })
-    const ddl = db.generateDDL()
+    const ddl = generateDDL(db)
     expect(ddl[0]!.sql).toContain("UNIQUE NULLS NOT DISTINCT")
   })
 
   it("generates ON DELETE CASCADE", () => {
     const db = sumak({
       dialect: pgDialect(),
-      tables: {
-        posts: {
-          id: serial().primaryKey(),
-          userId: integer().references("users", "id").onDelete("CASCADE"),
+      schema: defineSchema({
+        tables: {
+          posts: {
+            id: serial().primaryKey(),
+            userId: integer().references("users", "id").onDelete("CASCADE"),
+          },
+          users: { id: serial().primaryKey() },
         },
-      },
+      }),
     })
-    const ddl = db.generateDDL()
+    const ddl = generateDDL(db)
     expect(ddl[0]!.sql).toContain("ON DELETE CASCADE")
   })
 
   it("generates string DEFAULT", () => {
     const db = sumak({
       dialect: pgDialect(),
-      tables: {
-        config: {
-          id: serial().primaryKey(),
-          locale: varchar(10).defaultTo("en"),
+      schema: defineSchema({
+        tables: {
+          config: {
+            id: serial().primaryKey(),
+            locale: varchar(10).defaultTo("en"),
+          },
         },
-      },
+      }),
     })
-    const ddl = db.generateDDL()
+    const ddl = generateDDL(db)
     expect(ddl[0]!.sql).toContain("DEFAULT 'en'")
   })
 })

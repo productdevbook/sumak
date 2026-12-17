@@ -9,7 +9,7 @@ import { planMigration } from "../../src/migrate/runner.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import type { Schema } from "../../src/schema/define-schema.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -20,9 +20,13 @@ beforeEach(async () => {
 })
 
 const tables = { lsr_items: { id: serial().primaryKey(), name: text().notNull() } }
-const probe = sumak({ dialect: pgDialect(), tables })
+const probe = sumak({ dialect: pgDialect(), schema: defineSchema({ tables }) })
 const read = (schema: Schema | typeof tables) => {
-  const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables })
+  const db = sumak({
+    dialect: pgDialect(),
+    driver: pgliteDriver(pg),
+    schema: defineSchema({ tables }),
+  })
   return readLiveSchema(db, schema)
 }
 
@@ -95,7 +99,11 @@ describe("readLiveSchema — postgres", () => {
     }
     const schema = defineSchema({ tables: withUnique })
     const live = await readLiveSchema(
-      sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: withUnique }),
+      sumak({
+        dialect: pgDialect(),
+        driver: pgliteDriver(pg),
+        schema: defineSchema({ tables: withUnique }),
+      }),
       schema,
     )
     expect(live.warnings).toEqual([])

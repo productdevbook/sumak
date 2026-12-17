@@ -9,8 +9,9 @@ import type { SumakPlugin } from "../../src/plugin/types.ts"
 import type { QueryRoot } from "../../src/query/select.ts"
 import { queryRoot } from "../../src/query/select.ts"
 import { boolean, integer, serial, text } from "../../src/schema/column.ts"
-import type { Sumak } from "../legacy.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import type { ReadableDb } from "../../src/schema/schema-types.ts"
+import { sumak } from "../../src/sumak.ts"
 
 export const tables = {
   users: {
@@ -28,6 +29,7 @@ export const tables = {
     userId: integer().notNull(),
     title: text().notNull(),
     views: integer().notNull(),
+    tenantId: integer(),
   },
   tags: {
     postId: integer().notNull(),
@@ -35,11 +37,13 @@ export const tables = {
   },
 }
 
+const schema = defineSchema({ tables })
+
 export function makeDb(dialect: Dialect, plugins: SumakPlugin[] = []) {
-  return sumak({ dialect, tables, plugins })
+  return sumak({ dialect, schema, plugins })
 }
 
-export type DB = ReturnType<typeof makeDb> extends Sumak<infer D> ? D : never
+export type DB = ReadableDb<typeof schema>
 
 export function makeRoot(dialect: Dialect, plugins: SumakPlugin[] = []): QueryRoot<DB> {
   const db = makeDb(dialect, plugins)

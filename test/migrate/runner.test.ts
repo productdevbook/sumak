@@ -8,8 +8,9 @@ import {
   planMigration,
   runPlan,
 } from "../../src/migrate/runner.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { serial, text } from "../../src/schema/index.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 
 function recordingDriver(): Driver & {
   calls: { kind: "query" | "execute"; sql: string; params: readonly unknown[] }[]
@@ -34,7 +35,7 @@ function recordingDriver(): Driver & {
 
 describe("planMigration", () => {
   it("returns compiled steps + nodes and a destructive-flag summary", () => {
-    const db = sumak({ dialect: pgDialect(), tables: {} })
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
     const plan = planMigration(
       db,
       {},
@@ -46,7 +47,7 @@ describe("planMigration", () => {
   })
 
   it("flags hasDestructiveSteps when allowed drops are in the plan", () => {
-    const db = sumak({ dialect: pgDialect(), tables: {} })
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
     const plan = planMigration(
       db,
       { old_t: { id: serial().primaryKey() } },
@@ -59,7 +60,7 @@ describe("planMigration", () => {
   })
 
   it("does NOT need a driver (planning is pure)", () => {
-    const db = sumak({ dialect: pgDialect(), tables: {} })
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
     expect(() => planMigration(db, {}, { t: { id: serial().primaryKey() } })).not.toThrow()
   })
 })
@@ -67,7 +68,7 @@ describe("planMigration", () => {
 describe("applyMigration / runPlan", () => {
   it("executes each compiled step through driver.execute", async () => {
     const driver = recordingDriver()
-    const db = sumak({ dialect: pgDialect(), driver, tables: {} })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: {} }) })
 
     const result = await applyMigration(
       db,
@@ -91,7 +92,7 @@ describe("applyMigration / runPlan", () => {
 
   it("no-op migration reports applied:0", async () => {
     const driver = recordingDriver()
-    const db = sumak({ dialect: pgDialect(), driver, tables: {} })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: {} }) })
     const schema = { users: { id: serial().primaryKey() } }
     const result = await applyMigration(db, schema, schema)
     expect(result.applied).toBe(0)
@@ -100,7 +101,7 @@ describe("applyMigration / runPlan", () => {
 
   it("transaction: false skips the BEGIN/COMMIT wrapping", async () => {
     const driver = recordingDriver()
-    const db = sumak({ dialect: pgDialect(), driver, tables: {} })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: {} }) })
     await applyMigration(db, {}, { users: { id: serial().primaryKey() } }, { transaction: false })
     const sqls = driver.calls.map((c) => c.sql.toUpperCase())
     expect(sqls.some((s) => s.includes("BEGIN"))).toBe(false)
@@ -108,7 +109,7 @@ describe("applyMigration / runPlan", () => {
   })
 
   it("throws MigrationRequiresDriverError when applying without a driver", async () => {
-    const db = sumak({ dialect: pgDialect(), tables: {} })
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
     await expect(
       applyMigration(db, {}, { users: { id: serial().primaryKey() } }),
     ).rejects.toBeInstanceOf(MigrationRequiresDriverError)
@@ -125,7 +126,7 @@ describe("applyMigration / runPlan", () => {
         return { affected: 0 }
       },
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: {} })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: {} }) })
     await expect(applyMigration(db, {}, { users: { id: serial().primaryKey() } })).rejects.toThrow(
       "mock DDL fail",
     )
@@ -133,7 +134,7 @@ describe("applyMigration / runPlan", () => {
 
   it("runPlan re-executes an already-computed plan", async () => {
     const driver = recordingDriver()
-    const db = sumak({ dialect: pgDialect(), driver, tables: {} })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: {} }) })
     const plan = planMigration(db, {}, { users: { id: serial().primaryKey() } })
 
     const result = await runPlan(db, plan)

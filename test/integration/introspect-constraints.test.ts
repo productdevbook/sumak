@@ -5,8 +5,9 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { introspectPg } from "../../src/introspect/pg.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
 import { integer, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -39,7 +40,7 @@ describe("introspectPg — recovers table-level constraints and indexes", () => 
         { constraints: { primaryKey: ["orderId", "sku"] } },
       ),
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: schema })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: schema }) })
     await applyMigration(db, {}, schema)
 
     const introspected = await introspectPg(driver)
@@ -60,7 +61,7 @@ describe("introspectPg — recovers table-level constraints and indexes", () => 
         },
       ),
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: schema })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: schema }) })
     await applyMigration(db, {}, schema)
 
     const introspected = await introspectPg(driver)
@@ -78,7 +79,7 @@ describe("introspectPg — recovers table-level constraints and indexes", () => 
         { constraints: { checks: [{ name: "ck_ix_price_pos", expression: "price > 0" }] } },
       ),
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: schema })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: schema }) })
     await applyMigration(db, {}, schema)
 
     const introspected = await introspectPg(driver)
@@ -113,7 +114,7 @@ describe("introspectPg — recovers table-level constraints and indexes", () => 
         },
       ),
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: schema })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: schema }) })
     await applyMigration(db, {}, schema)
 
     const introspected = await introspectPg(driver)
@@ -133,7 +134,7 @@ describe("introspectPg — recovers table-level constraints and indexes", () => 
         email: text().notNull().unique(),
       }),
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: schema })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: schema }) })
     await applyMigration(db, {}, schema)
 
     const introspected = await introspectPg(driver)

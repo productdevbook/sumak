@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest"
 
 import { col, eq, lit } from "../src/ast/expression.ts"
-import { SelectBuilder } from "../src/builder/select.ts"
-import { sql } from "../src/builder/sql.ts"
+import type { SelectNode } from "../src/ast/nodes.ts"
+import { createSelectNode, tableRef } from "../src/ast/nodes.ts"
 import { pgDialect } from "../src/dialect/pg.ts"
 import { optimize } from "../src/optimize/optimizer.ts"
 import { MultiTenantPlugin } from "../src/plugin/multi-tenant.ts"
 import { PgPrinter } from "../src/printer/pg.ts"
+import { sql } from "../src/query/sql.ts"
 import { enumType, integer, serial, text } from "../src/schema/column.ts"
-import { sumak } from "./legacy.ts"
+import { defineSchema } from "../src/schema/define-schema.ts"
+import { sumak } from "../src/sumak.ts"
 
 describe("Audit #13 regressions", () => {
   describe("nested sql`` template sentinel renumbering", () => {
@@ -42,14 +44,16 @@ describe("Audit #13 regressions", () => {
     const db = sumak({
       dialect: pgDialect(),
       plugins: [plugin],
-      tables: {
-        users: { id: serial().primaryKey(), name: text(), tenant_id: integer() },
-        posts: { id: serial().primaryKey(), user_id: integer(), tenant_id: integer() },
-      },
+      schema: defineSchema({
+        tables: {
+          users: { id: serial().primaryKey(), name: text(), tenant_id: integer() },
+          posts: { id: serial().primaryKey(), user_id: integer(), tenant_id: integer() },
+        },
+      }),
     })
 
     it("filters tenant_id inside a CTE over a target table", () => {
-      const cte = new SelectBuilder().columns("id", "name").from("users").build()
+      const cte = db.selectFrom("users").select("id", "name")
       const r = db.selectFrom("posts").with("active_users", cte).select("id").toSQL()
       // CTE body must filter tenant_id; without this the outer query
       // was shielded but the CTE leaked every tenant's rows.
@@ -60,7 +64,7 @@ describe("Audit #13 regressions", () => {
     })
 
     it("filter is applied exactly once — not re-injected on re-walk", () => {
-      const cte = new SelectBuilder().columns("id").from("users").build()
+      const cte = db.selectFrom("users").select("id")
       const r = db.selectFrom("posts").with("u", cte).select("id").toSQL()
       // Exactly one `tenant_id = $N` predicate inside the CTE. Without
       // the MultiTenantApplied idempotency flag the walker re-applied
@@ -72,12 +76,20 @@ describe("Audit #13 regressions", () => {
 
   describe("predicate pushdown is safe for OUTER joins", () => {
     it("LEFT JOIN predicate stays in WHERE (not pushed into ON)", () => {
-      const q = new SelectBuilder()
-        .columns("*")
-        .from("a")
-        .leftJoin("b", eq(col("id", "a"), col("a_id", "b")))
-        .where(eq(col("active", "b"), lit(true)))
-        .build()
+      const q: SelectNode = {
+        ...createSelectNode(),
+        columns: [{ type: "star" }],
+        from: tableRef("a"),
+        joins: [
+          {
+            type: "join",
+            joinType: "LEFT",
+            table: tableRef("b"),
+            on: eq(col("id", "a"), col("a_id", "b")),
+          },
+        ],
+        where: eq(col("active", "b"), lit(true)),
+      }
       const optimized = optimize(q)
       const r = new PgPrinter().print(optimized)
       // Filter must remain in WHERE: otherwise NULL-extended unmatched
@@ -89,12 +101,20 @@ describe("Audit #13 regressions", () => {
     })
 
     it("INNER JOIN predicate is still pushed (safe rewrite)", () => {
-      const q = new SelectBuilder()
-        .columns("*")
-        .from("a")
-        .innerJoin("b", eq(col("id", "a"), col("a_id", "b")))
-        .where(eq(col("active", "b"), lit(true)))
-        .build()
+      const q: SelectNode = {
+        ...createSelectNode(),
+        columns: [{ type: "star" }],
+        from: tableRef("a"),
+        joins: [
+          {
+            type: "join",
+            joinType: "INNER",
+            table: tableRef("b"),
+            on: eq(col("id", "a"), col("a_id", "b")),
+          },
+        ],
+        where: eq(col("active", "b"), lit(true)),
+      }
       const optimized = optimize(q)
       const r = new PgPrinter().print(optimized)
       // INNER JOIN WHERE and ON are equivalent — pushdown is still safe.

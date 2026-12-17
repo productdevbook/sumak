@@ -1,16 +1,16 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
 
-import {
-  mssqlDialect,
-  mysqlDialect,
-  pgDialect,
-  sqliteDialect,
-  sumak,
-  FEATURES,
-  serial,
-} from "../legacy.ts"
-import type { Dialect, FeatureName, Supports } from "../legacy.ts"
-import type { Sumak } from "../legacy.ts"
+import { FEATURES } from "../../src/dialect/features.ts"
+import type { FeatureName, Supports } from "../../src/dialect/features.ts"
+import { mssqlDialect } from "../../src/dialect/mssql.ts"
+import { mysqlDialect } from "../../src/dialect/mysql.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
+import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import type { Dialect } from "../../src/dialect/types.ts"
+import { serial } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
+import type { Sumak } from "../../src/sumak.ts"
 
 describe("Dialect<D>", () => {
   it("each factory names its dialect in the type", () => {
@@ -27,19 +27,17 @@ describe("Dialect<D>", () => {
 })
 
 describe("sumak() dialect inference", () => {
-  const tables = { users: { id: serial() } }
+  const schema = defineSchema({ tables: { users: { id: serial() } } })
 
   it("carries the dialect as the second parameter", () => {
-    expectTypeOf(sumak({ dialect: pgDialect(), tables })).toExtend<
-      Sumak<{ users: { id: number } }, "pg">
-    >()
-    const my = sumak({ dialect: mysqlDialect(), tables })
-    expectTypeOf(my).toExtend<Sumak<any, "mysql">>()
-    expectTypeOf(my).not.toExtend<Sumak<any, "pg">>()
+    expectTypeOf(sumak({ dialect: pgDialect(), schema })).toExtend<Sumak<typeof schema, "pg">>()
+    const my = sumak({ dialect: mysqlDialect(), schema })
+    expectTypeOf(my).toExtend<Sumak<typeof schema, "mysql">>()
+    expectTypeOf(my).not.toExtend<Sumak<typeof schema, "pg">>()
   })
 
   it("an annotation without the second parameter still accepts every dialect", () => {
-    const wide: Sumak<{ users: { id: number } }> = sumak({ dialect: sqliteDialect(), tables })
+    const wide: Sumak<typeof schema> = sumak({ dialect: sqliteDialect(), schema })
     expect(wide.dialectName()).toBe("sqlite")
   })
 })

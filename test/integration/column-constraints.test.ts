@@ -6,7 +6,7 @@ import { readLiveSchema } from "../../src/migrate/live.ts"
 import { applyMigration, planMigration } from "../../src/migrate/runner.ts"
 import { integer, serial, varchar } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -30,7 +30,7 @@ const constrained = {
 }
 
 const connect = (tables: Record<string, any>) =>
-  sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables })
+  sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), schema: defineSchema({ tables }) })
 
 const rejects = async (sql: string): Promise<boolean> => {
   try {

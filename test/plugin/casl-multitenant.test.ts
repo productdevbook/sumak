@@ -4,8 +4,9 @@ import { describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { caslAuthz } from "../../src/plugin/casl.ts"
 import { multiTenant } from "../../src/plugin/factories.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { integer, serial, text } from "../../src/schema/index.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 
 // The two plugins both inject WHERE predicates via transformNode.
 // Registration order matters for readability (authz → tenancy is
@@ -35,7 +36,7 @@ describe("caslAuthz + multiTenant interaction", () => {
 
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [
         caslAuthz({ ability, subjects: { posts: "Post" } }),
         multiTenant({ tables: ["posts"], tenantId: () => 7 }),
@@ -57,14 +58,14 @@ describe("caslAuthz + multiTenant interaction", () => {
 
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [
         caslAuthz({ ability, subjects: { posts: "Post" } }),
         multiTenant({ tables: ["posts"], tenantId: () => 3 }),
       ],
     })
 
-    const compiled = db.update("posts").set({ title: "x" }).toSQL()
+    const compiled = db.update("posts").set({ title: "x" }).allRows().toSQL()
 
     expect(compiled.sql).toContain('"authorId"')
     expect(compiled.sql).toContain('"tenant_id"')
@@ -87,7 +88,7 @@ describe("caslAuthz + multiTenant interaction", () => {
 
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [
         caslAuthz({ ability, subjects: { posts: "Post" } }),
         multiTenant({ tables: ["posts"], tenantId: () => 7 }),
@@ -115,7 +116,7 @@ describe("caslAuthz + multiTenant interaction", () => {
 
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [
         caslAuthz({ ability, subjects: { posts: "Post" } }),
         multiTenant({ tables: ["posts"], tenantId: () => 2 }),
@@ -143,7 +144,7 @@ describe("caslAuthz + multiTenant interaction", () => {
 
     const db = sumak({
       dialect: pgDialect(),
-      tables: TABLES,
+      schema: defineSchema({ tables: TABLES }),
       plugins: [
         // Reverse order from the recommended one.
         multiTenant({ tables: ["posts"], tenantId: () => 20 }),

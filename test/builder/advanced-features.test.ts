@@ -1,50 +1,52 @@
 import { describe, expect, it } from "vitest"
 
-import { coalesce, count, val } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { coalesce, count } from "../../src/pg.ts"
+import { val } from "../../src/query/expression.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    users: {
-      id: serial().primaryKey(),
-      name: text().notNull(),
-      nick: text(),
-      age: integer(),
+  schema: defineSchema({
+    tables: {
+      users: {
+        id: serial().primaryKey(),
+        name: text().notNull(),
+        nick: text(),
+        age: integer(),
+      },
     },
-  },
+  }),
 })
-
-const p = db.printer()
 
 describe("Variadic COALESCE", () => {
   it("two args (backward compat)", () => {
     const q = db
       .selectFrom("users")
-      .select({ v: coalesce(val(null) as any, val("default")) })
-      .compile(p)
-    expect(q.sql).toContain("COALESCE(")
-    expect(q.sql).toContain("'default'")
+      .select({ v: coalesce(val(null), val("default")) })
+      .toSQL()
+    expect(q.sql).toContain("COALESCE($1, $2)")
+    expect(q.params).toEqual([null, "default"])
   })
 
   it("three args", () => {
     const q = db
       .selectFrom("users")
-      .select({ v: coalesce(val(null) as any, val(null) as any, val("fallback")) })
-      .compile(p)
-    expect(q.sql).toContain("COALESCE(NULL, NULL, 'fallback')")
+      .select({ v: coalesce(val(null), val(null), val("fallback")) })
+      .toSQL()
+    expect(q.sql).toContain("COALESCE($1, $2, $3)")
+    expect(q.params).toEqual([null, null, "fallback"])
   })
 
   it("four args", () => {
     const q = db
       .selectFrom("users")
-      .select({
-        v: coalesce(val(null) as any, val(null) as any, val(null) as any, val(0) as any),
-      })
-      .compile(p)
-    expect(q.sql).toContain("COALESCE(NULL, NULL, NULL, 0)")
+      .select({ v: coalesce(val(null), val(null), val(null), val(0)) })
+      .toSQL()
+    expect(q.sql).toContain("COALESCE($1, $2, $3, $4)")
+    expect(q.params).toEqual([null, null, null, 0])
   })
 })
 
@@ -53,8 +55,8 @@ describe("IS DISTINCT FROM / IS NOT DISTINCT FROM", () => {
     const q = db
       .selectFrom("users")
       .select("id")
-      .where(({ age }) => age.distinctFrom(null as any))
-      .compile(p)
+      .where(({ users }) => users.age.distinctFrom(null))
+      .toSQL()
     expect(q.sql).toContain("IS DISTINCT FROM")
   })
 
@@ -62,28 +64,34 @@ describe("IS DISTINCT FROM / IS NOT DISTINCT FROM", () => {
     const q = db
       .selectFrom("users")
       .select("id")
-      .where(({ age }) => age.distinctFrom(25, { negate: true }))
-      .compile(p)
+      .where(({ users }) => users.age.distinctFrom(25, { negate: true }))
+      .toSQL()
     expect(q.sql).toContain("IS NOT DISTINCT FROM")
   })
 })
 
 describe("$call() pipe method", () => {
   it("pipes builder through function", () => {
-    const addPagination = (qb: any) => qb.limit(10).offset(20)
-    const q = db.selectFrom("users").select("id", "name").$call(addPagination).compile(p)
+    const q = db
+      .selectFrom("users")
+      .select("id", "name")
+      .$call((qb) => qb.limit(10).offset(20))
+      .toSQL()
     expect(q.sql).toContain("LIMIT")
     expect(q.sql).toContain("OFFSET")
   })
 
   it("reusable query fragment", () => {
-    const onlyActive = (qb: any) => qb.where(({ age }: any) => age.gt(0))
-    const q = db.selectFrom("users").select("id").$call(onlyActive).compile(p)
+    const q = db
+      .selectFrom("users")
+      .select("id")
+      .$call((qb) => qb.where(({ users }) => users.age.gt(0)))
+      .toSQL()
     expect(q.sql).toContain("WHERE")
   })
 })
 
-describe("selectExprs — multiple expressions", () => {
+describe("select with several aliased expressions", () => {
   it("adds multiple aliased expressions", () => {
     const q = db
       .selectFrom("users")
@@ -91,7 +99,7 @@ describe("selectExprs — multiple expressions", () => {
         total: count(),
         greeting: val("hello"),
       })
-      .compile(p)
+      .toSQL()
     expect(q.sql).toContain('"total"')
     expect(q.sql).toContain('"greeting"')
     expect(q.sql).toContain("COUNT(*)")

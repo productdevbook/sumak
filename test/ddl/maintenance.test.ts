@@ -1,15 +1,16 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { analyze, reindex, vacuum, compileDDL, ddl } from "../../src/ddl.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
-import { analyze, reindex, vacuum } from "../legacy.ts"
-import { sumak } from "../legacy.ts"
 
 describe("VACUUM — builder shape", () => {
   it("vacuum() wraps a bare node", () => {
@@ -63,95 +64,96 @@ describe("VACUUM — builder shape", () => {
 })
 
 describe("VACUUM — PG emission", () => {
-  const db = sumak({ dialect: pgDialect(), tables: {} })
+  const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
 
   it("bare statement (database-wide)", () => {
-    expect(db.compileDDL(vacuum().build()).sql).toBe("VACUUM")
+    expect(compileDDL(db, vacuum().build()).sql).toBe("VACUUM")
   })
 
   it("single-table", () => {
-    expect(db.compileDDL(vacuum().table("users").build()).sql).toBe('VACUUM "users"')
+    expect(compileDDL(db, vacuum().table("users").build()).sql).toBe('VACUUM "users"')
   })
 
   it("multi-table", () => {
-    expect(db.compileDDL(vacuum().tables("users", "orders").build()).sql).toBe(
+    expect(compileDDL(db, vacuum().tables("users", "orders").build()).sql).toBe(
       'VACUUM "users", "orders"',
     )
   })
 
   it("VACUUM (ANALYZE) — combined", () => {
-    expect(db.compileDDL(vacuum().analyze().table("users").build()).sql).toBe(
+    expect(compileDDL(db, vacuum().analyze().table("users").build()).sql).toBe(
       'VACUUM (ANALYZE) "users"',
     )
   })
 
   it("VACUUM (FULL)", () => {
-    expect(db.compileDDL(vacuum().full().table("users").build()).sql).toBe('VACUUM (FULL) "users"')
+    expect(compileDDL(db, vacuum().full().table("users").build()).sql).toBe('VACUUM (FULL) "users"')
   })
 
   it("VACUUM (FULL, VERBOSE)", () => {
-    expect(db.compileDDL(vacuum().full().verbose().table("users").build()).sql).toBe(
+    expect(compileDDL(db, vacuum().full().verbose().table("users").build()).sql).toBe(
       'VACUUM (FULL, VERBOSE) "users"',
     )
   })
 
   it("VACUUM (FREEZE, ANALYZE)", () => {
-    expect(db.compileDDL(vacuum().freeze().analyze().table("users").build()).sql).toBe(
+    expect(compileDDL(db, vacuum().freeze().analyze().table("users").build()).sql).toBe(
       'VACUUM (FREEZE, ANALYZE) "users"',
     )
   })
 
   it("VACUUM (SKIP_LOCKED)", () => {
-    expect(db.compileDDL(vacuum().skipLocked().table("users").build()).sql).toBe(
+    expect(compileDDL(db, vacuum().skipLocked().table("users").build()).sql).toBe(
       'VACUUM (SKIP_LOCKED) "users"',
     )
   })
 
   it("VACUUM (TRUNCATE) — explicit true", () => {
-    expect(db.compileDDL(vacuum().truncate().table("users").build()).sql).toBe(
+    expect(compileDDL(db, vacuum().truncate().table("users").build()).sql).toBe(
       'VACUUM (TRUNCATE) "users"',
     )
   })
 
   it("VACUUM (TRUNCATE FALSE) — opt out", () => {
-    expect(db.compileDDL(vacuum().truncate(false).table("users").build()).sql).toBe(
+    expect(compileDDL(db, vacuum().truncate(false).table("users").build()).sql).toBe(
       'VACUUM (TRUNCATE FALSE) "users"',
     )
   })
 
   it("VACUUM (FULL, FREEZE, VERBOSE, ANALYZE, SKIP_LOCKED, TRUNCATE) — every flag", () => {
-    const q = db.compileDDL(
+    const q = compileDDL(
+      db,
       vacuum().full().freeze().verbose().analyze().skipLocked().truncate().table("users").build(),
     )
     expect(q.sql).toBe('VACUUM (FULL, FREEZE, VERBOSE, ANALYZE, SKIP_LOCKED, TRUNCATE) "users"')
   })
 
   it("options without table list", () => {
-    expect(db.compileDDL(vacuum().analyze().build()).sql).toBe("VACUUM (ANALYZE)")
+    expect(compileDDL(db, vacuum().analyze().build()).sql).toBe("VACUUM (ANALYZE)")
   })
 
-  it("via db.schema.vacuum()", () => {
-    const q = db.compileDDL(db.schema.vacuum().analyze().table("users").build())
+  it("via ddl(db).vacuum()", () => {
+    const q = compileDDL(db, ddl(db).vacuum().analyze().table("users").build())
     expect(q.sql).toBe('VACUUM (ANALYZE) "users"')
   })
 })
 
 describe("VACUUM — non-PG refusal", () => {
   it("MySQL refuses", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables: {} })
-    expect(() => db.compileDDL(vacuum().table("users").build())).toThrow(
+    const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: {} }) })
+    expect(() => compileDDL(db, vacuum().table("users").build())).toThrow(
       UnsupportedDialectFeatureError,
     )
   })
 
   it("SQLite refuses", () => {
-    const db = sumak({ dialect: sqliteDialect(), tables: {} })
-    expect(() => db.compileDDL(vacuum().build())).toThrow(UnsupportedDialectFeatureError)
+    const db = sumak({ dialect: sqliteDialect(), schema: defineSchema({ tables: {} }) })
+    expect(() => compileDDL(db, vacuum().build())).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("MSSQL refuses", () => {
-    const db = sumak({ dialect: mssqlDialect(), tables: {} })
-    expect(() => db.compileDDL(vacuum().table("users").build())).toThrow(
+    const db = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
+    expect(() => compileDDL(db, vacuum().table("users").build())).toThrow(
       UnsupportedDialectFeatureError,
     )
   })
@@ -184,62 +186,62 @@ describe("ANALYZE — builder shape", () => {
 })
 
 describe("ANALYZE — PG emission", () => {
-  const db = sumak({ dialect: pgDialect(), tables: {} })
+  const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
 
   it("bare statement (database-wide)", () => {
-    expect(db.compileDDL(analyze().build()).sql).toBe("ANALYZE")
+    expect(compileDDL(db, analyze().build()).sql).toBe("ANALYZE")
   })
 
   it("single-table", () => {
-    expect(db.compileDDL(analyze().table("users").build()).sql).toBe('ANALYZE "users"')
+    expect(compileDDL(db, analyze().table("users").build()).sql).toBe('ANALYZE "users"')
   })
 
   it("multi-table", () => {
-    expect(db.compileDDL(analyze().tables("users", "orders").build()).sql).toBe(
+    expect(compileDDL(db, analyze().tables("users", "orders").build()).sql).toBe(
       'ANALYZE "users", "orders"',
     )
   })
 
   it("ANALYZE (VERBOSE)", () => {
-    expect(db.compileDDL(analyze().verbose().table("users").build()).sql).toBe(
+    expect(compileDDL(db, analyze().verbose().table("users").build()).sql).toBe(
       'ANALYZE (VERBOSE) "users"',
     )
   })
 
   it("ANALYZE (SKIP_LOCKED)", () => {
-    expect(db.compileDDL(analyze().skipLocked().table("users").build()).sql).toBe(
+    expect(compileDDL(db, analyze().skipLocked().table("users").build()).sql).toBe(
       'ANALYZE (SKIP_LOCKED) "users"',
     )
   })
 
   it("ANALYZE (VERBOSE, SKIP_LOCKED)", () => {
-    expect(db.compileDDL(analyze().verbose().skipLocked().table("users").build()).sql).toBe(
+    expect(compileDDL(db, analyze().verbose().skipLocked().table("users").build()).sql).toBe(
       'ANALYZE (VERBOSE, SKIP_LOCKED) "users"',
     )
   })
 
-  it("via db.schema.analyze()", () => {
-    const q = db.compileDDL(db.schema.analyze().table("users").build())
+  it("via ddl(db).analyze()", () => {
+    const q = compileDDL(db, ddl(db).analyze().table("users").build())
     expect(q.sql).toBe('ANALYZE "users"')
   })
 })
 
 describe("ANALYZE — non-PG refusal", () => {
   it("MySQL refuses", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables: {} })
-    expect(() => db.compileDDL(analyze().table("users").build())).toThrow(
+    const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: {} }) })
+    expect(() => compileDDL(db, analyze().table("users").build())).toThrow(
       UnsupportedDialectFeatureError,
     )
   })
 
   it("SQLite refuses", () => {
-    const db = sumak({ dialect: sqliteDialect(), tables: {} })
-    expect(() => db.compileDDL(analyze().build())).toThrow(UnsupportedDialectFeatureError)
+    const db = sumak({ dialect: sqliteDialect(), schema: defineSchema({ tables: {} }) })
+    expect(() => compileDDL(db, analyze().build())).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("MSSQL refuses", () => {
-    const db = sumak({ dialect: mssqlDialect(), tables: {} })
-    expect(() => db.compileDDL(analyze().table("users").build())).toThrow(
+    const db = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
+    expect(() => compileDDL(db, analyze().table("users").build())).toThrow(
       UnsupportedDialectFeatureError,
     )
   })
@@ -283,84 +285,84 @@ describe("REINDEX — builder shape", () => {
 })
 
 describe("REINDEX — PG emission", () => {
-  const db = sumak({ dialect: pgDialect(), tables: {} })
+  const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
 
   it("REINDEX INDEX <name>", () => {
-    const q = db.compileDDL(reindex("INDEX", "users_email_idx").build())
+    const q = compileDDL(db, reindex("INDEX", "users_email_idx").build())
     expect(q.sql).toBe('REINDEX INDEX "users_email_idx"')
   })
 
   it("REINDEX TABLE <name>", () => {
-    const q = db.compileDDL(reindex("TABLE", "users").build())
+    const q = compileDDL(db, reindex("TABLE", "users").build())
     expect(q.sql).toBe('REINDEX TABLE "users"')
   })
 
   it("REINDEX SCHEMA <name>", () => {
-    const q = db.compileDDL(reindex("SCHEMA", "public").build())
+    const q = compileDDL(db, reindex("SCHEMA", "public").build())
     expect(q.sql).toBe('REINDEX SCHEMA "public"')
   })
 
   it("REINDEX DATABASE <name>", () => {
-    const q = db.compileDDL(reindex("DATABASE", "shop").build())
+    const q = compileDDL(db, reindex("DATABASE", "shop").build())
     expect(q.sql).toBe('REINDEX DATABASE "shop"')
   })
 
   it("REINDEX SYSTEM <name>", () => {
-    const q = db.compileDDL(reindex("SYSTEM", "shop").build())
+    const q = compileDDL(db, reindex("SYSTEM", "shop").build())
     expect(q.sql).toBe('REINDEX SYSTEM "shop"')
   })
 
   it("REINDEX TABLE CONCURRENTLY <name>", () => {
-    const q = db.compileDDL(reindex("TABLE", "users").concurrently().build())
+    const q = compileDDL(db, reindex("TABLE", "users").concurrently().build())
     expect(q.sql).toBe('REINDEX TABLE CONCURRENTLY "users"')
   })
 
   it("REINDEX (VERBOSE) TABLE <name>", () => {
-    const q = db.compileDDL(reindex("TABLE", "users").verbose().build())
+    const q = compileDDL(db, reindex("TABLE", "users").verbose().build())
     expect(q.sql).toBe('REINDEX (VERBOSE) TABLE "users"')
   })
 
   it("REINDEX (VERBOSE) TABLE CONCURRENTLY <name>", () => {
-    const q = db.compileDDL(reindex("TABLE", "users").verbose().concurrently().build())
+    const q = compileDDL(db, reindex("TABLE", "users").verbose().concurrently().build())
     expect(q.sql).toBe('REINDEX (VERBOSE) TABLE CONCURRENTLY "users"')
   })
 
   it("name with mixed case gets quoted", () => {
-    const q = db.compileDDL(reindex("TABLE", "MyUsers").build())
+    const q = compileDDL(db, reindex("TABLE", "MyUsers").build())
     expect(q.sql).toBe('REINDEX TABLE "MyUsers"')
   })
 
-  it("via db.schema.reindex()", () => {
-    const q = db.compileDDL(db.schema.reindex("TABLE", "users").concurrently().build())
+  it("via ddl(db).reindex()", () => {
+    const q = compileDDL(db, ddl(db).reindex("TABLE", "users").concurrently().build())
     expect(q.sql).toBe('REINDEX TABLE CONCURRENTLY "users"')
   })
 
   it("rejects an unknown target keyword on hand-built AST", () => {
     const bad = { type: "reindex", target: "FOO", name: "users" } as unknown as Parameters<
-      typeof db.compileDDL
-    >[0]
-    expect(() => db.compileDDL(bad)).toThrow(/INDEX \/ TABLE \/ SCHEMA \/ DATABASE \/ SYSTEM/)
+      typeof compileDDL
+    >[1]
+    expect(() => compileDDL(db, bad)).toThrow(/INDEX \/ TABLE \/ SCHEMA \/ DATABASE \/ SYSTEM/)
   })
 })
 
 describe("REINDEX — non-PG refusal", () => {
   it("MySQL refuses", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables: {} })
-    expect(() => db.compileDDL(reindex("TABLE", "users").build())).toThrow(
+    const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: {} }) })
+    expect(() => compileDDL(db, reindex("TABLE", "users").build())).toThrow(
       UnsupportedDialectFeatureError,
     )
   })
 
   it("SQLite refuses", () => {
-    const db = sumak({ dialect: sqliteDialect(), tables: {} })
-    expect(() => db.compileDDL(reindex("TABLE", "users").build())).toThrow(
+    const db = sumak({ dialect: sqliteDialect(), schema: defineSchema({ tables: {} }) })
+    expect(() => compileDDL(db, reindex("TABLE", "users").build())).toThrow(
       UnsupportedDialectFeatureError,
     )
   })
 
   it("MSSQL refuses", () => {
-    const db = sumak({ dialect: mssqlDialect(), tables: {} })
-    expect(() => db.compileDDL(reindex("TABLE", "users").build())).toThrow(
+    const db = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
+    expect(() => compileDDL(db, reindex("TABLE", "users").build())).toThrow(
       UnsupportedDialectFeatureError,
     )
   })
@@ -378,13 +380,17 @@ describe("VACUUM / ANALYZE / REINDEX — PGlite roundtrip", () => {
   })
 
   it("VACUUM ANALYZE on a real table runs without error", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: {} })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: {} }),
+    })
 
     await pg.query(`CREATE TABLE maintenance_vac_test (id serial PRIMARY KEY, val text)`)
     await pg.query(`INSERT INTO maintenance_vac_test (val) VALUES ('a'), ('b'), ('c')`)
 
     await db.executeCompiledNoRows(
-      db.compileDDL(vacuum().table("maintenance_vac_test").analyze().build()),
+      compileDDL(db, vacuum().table("maintenance_vac_test").analyze().build()),
     )
 
     // The rows are still there — VACUUM doesn't remove live data.
@@ -397,24 +403,32 @@ describe("VACUUM / ANALYZE / REINDEX — PGlite roundtrip", () => {
   })
 
   it("ANALYZE on a real table runs without error", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: {} })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: {} }),
+    })
 
     await pg.query(`CREATE TABLE maintenance_anl_test (id serial PRIMARY KEY, val text)`)
     await pg.query(`INSERT INTO maintenance_anl_test (val) VALUES ('a'), ('b')`)
 
-    await db.executeCompiledNoRows(db.compileDDL(analyze().table("maintenance_anl_test").build()))
+    await db.executeCompiledNoRows(compileDDL(db, analyze().table("maintenance_anl_test").build()))
 
     await pg.query(`DROP TABLE maintenance_anl_test`)
   })
 
   it("REINDEX TABLE on a real table runs without error", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: {} })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: {} }),
+    })
 
     await pg.query(`CREATE TABLE maintenance_rdx_test (id serial PRIMARY KEY, val text)`)
     await pg.query(`CREATE INDEX maintenance_rdx_idx ON maintenance_rdx_test (val)`)
     await pg.query(`INSERT INTO maintenance_rdx_test (val) VALUES ('a'), ('b')`)
 
-    await db.executeCompiledNoRows(db.compileDDL(reindex("TABLE", "maintenance_rdx_test").build()))
+    await db.executeCompiledNoRows(compileDDL(db, reindex("TABLE", "maintenance_rdx_test").build()))
 
     // Index is still usable.
     const r = await pg.query<{ count: string }>(
@@ -426,12 +440,16 @@ describe("VACUUM / ANALYZE / REINDEX — PGlite roundtrip", () => {
   })
 
   it("REINDEX INDEX on a real index runs without error", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: {} })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: {} }),
+    })
 
     await pg.query(`CREATE TABLE maintenance_rdx2_test (id serial PRIMARY KEY, val text)`)
     await pg.query(`CREATE INDEX maintenance_rdx2_idx ON maintenance_rdx2_test (val)`)
 
-    await db.executeCompiledNoRows(db.compileDDL(reindex("INDEX", "maintenance_rdx2_idx").build()))
+    await db.executeCompiledNoRows(compileDDL(db, reindex("INDEX", "maintenance_rdx2_idx").build()))
 
     await pg.query(`DROP TABLE maintenance_rdx2_test`)
   })

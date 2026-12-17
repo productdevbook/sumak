@@ -2,25 +2,28 @@ import { describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    users: {
-      id: serial().primaryKey(),
-      name: text().notNull(),
-      age: integer(),
+  schema: defineSchema({
+    tables: {
+      users: {
+        id: serial().primaryKey(),
+        name: text().notNull(),
+        age: integer(),
+      },
     },
-  },
+  }),
 })
 
-describe("cursorPaginate()", () => {
+describe("cursor()", () => {
   it("first page — no cursor, just LIMIT", () => {
     const q = db
       .selectFrom("users")
       .select("id", "name")
-      .cursorPaginate({ column: "id", pageSize: 20 })
+      .cursor(({ users }) => users.id, { limit: 21 })
       .toSQL()
     expect(q.sql).toContain("LIMIT 21")
     expect(q.sql).not.toContain(">")
@@ -31,7 +34,7 @@ describe("cursorPaginate()", () => {
     const q = db
       .selectFrom("users")
       .select("id", "name")
-      .cursorPaginate({ column: "id", after: 42, pageSize: 10 })
+      .cursor(({ users }) => users.id, { after: 42, limit: 11 })
       .toSQL()
     expect(q.sql).toContain(">")
     expect(q.sql).toContain("ORDER BY")
@@ -44,7 +47,7 @@ describe("cursorPaginate()", () => {
     const q = db
       .selectFrom("users")
       .select("id", "name")
-      .cursorPaginate({ column: "id", before: 100, pageSize: 10 })
+      .cursor(({ users }) => users.id, { before: 100, limit: 11 })
       .toSQL()
     expect(q.sql).toContain("<")
     expect(q.sql).toContain("DESC")
@@ -56,8 +59,8 @@ describe("cursorPaginate()", () => {
     const q = db
       .selectFrom("users")
       .select("id", "name")
-      .where(({ name }) => name.eq("Alice"))
-      .cursorPaginate({ column: "id", after: 5, pageSize: 10 })
+      .where(({ users }) => users.name.eq("Alice"))
+      .cursor(({ users }) => users.id, { after: 5, limit: 11 })
       .toSQL()
     expect(q.sql).toContain("AND")
     expect(q.params).toContain("Alice")
@@ -68,7 +71,7 @@ describe("cursorPaginate()", () => {
     const q = db
       .selectFrom("users")
       .select("id")
-      .cursorPaginate({ column: "id", pageSize: 50 })
+      .cursor(({ users }) => users.id, { limit: 51 })
       .toSQL()
     expect(q.sql).toContain("LIMIT 51")
   })

@@ -60,6 +60,13 @@ describe("sql template", () => {
     expect(sql.lit(1).node).toEqual({ type: "literal", value: 1 })
   })
 
+  it("types a literal as its own value, so it fits a typed operand", () => {
+    const one = sql.lit(1)
+    expectTypeOf(one).toEqualTypeOf<Expression<1>>()
+    expectTypeOf(f.abs(one)).toEqualTypeOf<Expression<number>>()
+    expect(f.abs(one).node).toMatchObject({ args: [{ type: "literal", value: 1 }] })
+  })
+
   it("quotes identifiers and literals the way each dialect does", () => {
     expectSql(
       (q) =>

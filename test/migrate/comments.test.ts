@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { CommentNode, CreateTableNode } from "../../src/ast/ddl-nodes.ts"
+import { compileDDL } from "../../src/ddl.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
@@ -8,9 +9,10 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { integer, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
+import { sumak } from "../../src/sumak.ts"
 import type { SQLDialect } from "../../src/types.ts"
-import { sumak } from "../legacy.ts"
 
 // Object comments — PG and MySQL only. The PG surface is two statements
 // (`COMMENT ON TABLE` and `COMMENT ON COLUMN`); MySQL has an inline
@@ -33,9 +35,9 @@ function dialectFor(name: SQLDialect) {
 }
 
 function compileWith(dialect: SQLDialect, nodes: { type: string }[]): string[] {
-  const db = sumak({ dialect: dialectFor(dialect), tables: {} })
+  const db = sumak({ dialect: dialectFor(dialect), schema: defineSchema({ tables: {} }) })
   return nodes.map(
-    (n) => (db.compileDDL(n as Parameters<typeof db.compileDDL>[0]) as { sql: string }).sql,
+    (n) => (compileDDL(db, n as Parameters<typeof compileDDL>[1]) as { sql: string }).sql,
   )
 }
 

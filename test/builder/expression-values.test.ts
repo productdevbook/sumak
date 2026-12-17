@@ -1,108 +1,101 @@
 import { describe, expect, it } from "vitest"
 
-import { typedAdd, typedCol, typedLit } from "../../src/ast/typed-expression.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
-const tables = {
-  users: { id: serial().primaryKey(), name: text().notNull(), age: integer() },
-  staging: { id: integer(), name: text().notNull(), age: integer() },
-}
+const schema = defineSchema({
+  tables: {
+    users: { id: serial().primaryKey(), name: text().notNull(), age: integer() },
+    staging: { id: integer(), name: text().notNull(), age: integer() },
+  },
+})
 
 describe("Expression values in onConflict DO UPDATE", () => {
-  const values = {
-    name: typedCol<string>("name", "excluded"),
-    age: typedAdd(typedCol<number>("age", "users"), typedLit(1)),
-  }
-
   it("pg prints them as expressions, not parameters", () => {
-    const db = sumak({ dialect: pgDialect(), tables })
+    const db = sumak({ dialect: pgDialect(), schema })
     const q = db
       .insertInto("users")
       .values({ name: "a" })
-      .onConflict({ columns: ["id"], do: { update: values } })
+      .onConflict(["id"])
+      .doUpdate(({ users, excluded }) => ({ name: excluded.name, age: users.age.add(1) }))
       .toSQL()
     expect(q.sql).toBe(
-      'INSERT INTO "users" ("name") VALUES ($1) ON CONFLICT ("id") DO UPDATE SET "name" = "excluded"."name", "age" = ("users"."age" + 1)',
+      'INSERT INTO "users" ("name") VALUES ($1) ON CONFLICT ("id") DO UPDATE SET "name" = "excluded"."name", "age" = ("users"."age" + $2)',
     )
-    expect(q.params).toEqual(["a"])
+    expect(q.params).toEqual(["a", 1])
   })
 
   it("sqlite prints them as expressions, not parameters", () => {
-    const db = sumak({ dialect: sqliteDialect(), tables })
+    const db = sumak({ dialect: sqliteDialect(), schema })
     const q = db
       .insertInto("users")
       .values({ name: "a" })
-      .onConflict({ columns: ["id"], do: { update: values } })
+      .onConflict(["id"])
+      .doUpdate(({ users, excluded }) => ({ name: excluded.name, age: users.age.add(1) }))
       .toSQL()
     expect(q.sql).toBe(
-      'INSERT INTO "users" ("name") VALUES (?) ON CONFLICT ("id") DO UPDATE SET "name" = "excluded"."name", "age" = ("users"."age" + 1)',
+      'INSERT INTO "users" ("name") VALUES (?) ON CONFLICT ("id") DO UPDATE SET "name" = "excluded"."name", "age" = ("users"."age" + ?)',
     )
-    expect(q.params).toEqual(["a"])
+    expect(q.params).toEqual(["a", 1])
   })
 
   it("plain values stay parameters next to expressions", () => {
-    const db = sumak({ dialect: pgDialect(), tables })
+    const db = sumak({ dialect: pgDialect(), schema })
     const q = db
       .insertInto("users")
       .values({ name: "a" })
-      .onConflict({
-        columns: ["id"],
-        do: { update: { name: "b", age: typedAdd(typedCol<number>("age"), typedLit(1)) } },
-      })
+      .onConflict(["id"])
+      .doUpdate(({ users }) => ({ name: "b", age: users.age.add(1) }))
       .toSQL()
     expect(q.sql).toBe(
-      'INSERT INTO "users" ("name") VALUES ($1) ON CONFLICT ("id") DO UPDATE SET "name" = $2, "age" = ("age" + 1)',
+      'INSERT INTO "users" ("name") VALUES ($1) ON CONFLICT ("id") DO UPDATE SET "name" = $2, "age" = ("users"."age" + $3)',
     )
-    expect(q.params).toEqual(["a", "b"])
+    expect(q.params).toEqual(["a", "b", 1])
   })
 })
 
 describe("Expression values in MERGE", () => {
   it("pg prints WHEN MATCHED UPDATE and WHEN NOT MATCHED INSERT values as expressions", () => {
-    const db = sumak({ dialect: pgDialect(), tables })
+    const db = sumak({ dialect: pgDialect(), schema })
     const q = db
-      .mergeInto("users", {
-        source: "staging",
-        alias: "s",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenMatchedThenUpdate({ name: typedCol<string>("name", "s"), age: typedLit(3) })
-      .whenNotMatchedThenInsert({ name: typedCol<string>("name", "s"), age: 4 })
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenMatched()
+      .update(({ s }) => ({ name: s.name, age: 3 }))
+      .whenNotMatched()
+      .insert(({ s }) => ({ name: s.name, age: 4 }))
       .toSQL()
     expect(q.sql).toBe(
-      'MERGE INTO "users" USING "staging" AS "s" ON ("users"."id" = "s"."id") WHEN MATCHED THEN UPDATE SET "name" = "s"."name", "age" = 3 WHEN NOT MATCHED THEN INSERT ("name", "age") VALUES ("s"."name", $1)',
+      'MERGE INTO "users" USING "staging" AS "s" ON ("users"."id" = "s"."id") WHEN MATCHED THEN UPDATE SET "name" = "s"."name", "age" = $1 WHEN NOT MATCHED THEN INSERT ("name", "age") VALUES ("s"."name", $2)',
     )
-    expect(q.params).toEqual([4])
+    expect(q.params).toEqual([3, 4])
   })
 
   it("NOT MATCHED BY SOURCE UPDATE accepts expressions", () => {
-    const db = sumak({ dialect: pgDialect(), tables })
+    const db = sumak({ dialect: pgDialect(), schema })
     const q = db
-      .mergeInto("users", {
-        source: "staging",
-        alias: "s",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenNotMatchedBySourceThenUpdate({ age: typedLit(0) })
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenNotMatchedBySource()
+      .update(({ users }) => ({ age: users.age.mul(0) }))
       .toSQL()
     expect(q.sql).toBe(
-      'MERGE INTO "users" USING "staging" AS "s" ON ("users"."id" = "s"."id") WHEN NOT MATCHED BY SOURCE THEN UPDATE SET "age" = 0',
+      'MERGE INTO "users" USING "staging" AS "s" ON ("users"."id" = "s"."id") WHEN NOT MATCHED BY SOURCE THEN UPDATE SET "age" = ("users"."age" * $1)',
     )
+    expect(q.params).toEqual([0])
   })
 
   it("mssql prints them as expressions too", () => {
-    const db = sumak({ dialect: mssqlDialect(), tables })
+    const db = sumak({ dialect: mssqlDialect(), schema })
     const q = db
-      .mergeInto("users", {
-        source: "staging",
-        alias: "s",
-        on: ({ target, source }) => target.id.eq(source.id),
-      })
-      .whenMatchedThenUpdate({ name: typedCol<string>("name", "s") })
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenMatched()
+      .update(({ s }) => ({ name: s.name }))
       .toSQL()
     expect(q.sql).toContain("UPDATE SET [name] = [s].[name]")
     expect(q.params).toEqual([])

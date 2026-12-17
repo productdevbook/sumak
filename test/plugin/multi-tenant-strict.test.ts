@@ -4,7 +4,8 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { CrossTenantJoinError } from "../../src/errors.ts"
 import { multiTenant } from "../../src/plugin/factories.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 // multiTenant({ strict: true }) makes JOIN coverage an explicit check:
 // a JOIN to a table outside the tenant-aware allow-list either gets
@@ -22,24 +23,26 @@ function build(strict: boolean) {
         strict,
       }),
     ],
-    tables: {
-      orders: {
-        id: serial().primaryKey(),
-        tenant_id: integer().notNull(),
-        customer_name: text().notNull(),
-        currency: text().notNull(),
+    schema: defineSchema({
+      tables: {
+        orders: {
+          id: serial().primaryKey(),
+          tenant_id: integer().notNull(),
+          customer_name: text().notNull(),
+          currency: text().notNull(),
+        },
+        currency_rates: {
+          code: text().primaryKey(),
+          rate: integer().notNull(),
+        },
+        order_lines: {
+          id: serial().primaryKey(),
+          order_id: integer().notNull(),
+          tenant_id: integer().notNull(),
+          qty: integer().notNull(),
+        },
       },
-      currency_rates: {
-        code: text().primaryKey(),
-        rate: integer().notNull(),
-      },
-      order_lines: {
-        id: serial().primaryKey(),
-        order_id: integer().notNull(),
-        tenant_id: integer().notNull(),
-        qty: integer().notNull(),
-      },
-    },
+    }),
   })
 }
 
@@ -73,47 +76,35 @@ describe("multiTenant strict-mode JOIN allow-list", () => {
   it("strict: true — injects tenant_id = ? on JOINs to tenant-aware tables", () => {
     // order_lines is tenant-aware. The plugin should add
     // `order_lines.tenant_id = ?` to the join's ON clause.
-    const db = sumak({
-      dialect: pgDialect(),
-      plugins: [
-        multiTenant({ tables: ["orders", "order_lines"], tenantId: () => 1, strict: true }),
-      ],
-      tables: build(false)._schema
-        ? (build(false)._schema as unknown as Record<
-            string,
-            Record<string, import("../../src/schema/column.ts").ColumnBuilder<any, any, any>>
-          >)
-        : {},
-    })
-    // Fresh schema to keep the test self-contained:
     const db2 = sumak({
       dialect: pgDialect(),
       plugins: [
         multiTenant({ tables: ["orders", "order_lines"], tenantId: () => 7, strict: true }),
       ],
-      tables: {
-        orders: {
-          id: serial().primaryKey(),
-          tenant_id: integer().notNull(),
+      schema: defineSchema({
+        tables: {
+          orders: {
+            id: serial().primaryKey(),
+            tenant_id: integer().notNull(),
+          },
+          order_lines: {
+            id: serial().primaryKey(),
+            order_id: integer().notNull(),
+            tenant_id: integer().notNull(),
+            qty: integer().notNull(),
+          },
         },
-        order_lines: {
-          id: serial().primaryKey(),
-          order_id: integer().notNull(),
-          tenant_id: integer().notNull(),
-          qty: integer().notNull(),
-        },
-      },
+      }),
     })
     const { sql } = db2
       .selectFrom("orders")
       .innerJoin("order_lines", ({ orders, order_lines }) => orders.id.eq(order_lines.order_id))
-      .selectAll()
+      .selectAll("orders")
       .toSQL()
     // Both the main filter and the join guard should be present.
     expect(sql.match(/tenant_id/g)).not.toBeNull()
     // Two occurrences — main WHERE and JOIN ON.
     expect(sql.match(/tenant_id/g)!.length).toBeGreaterThanOrEqual(2)
-    void db // silence unused
   })
 
   it("strict: true — .crossTenant({ reason }) opts the query out of the allow-list check", () => {

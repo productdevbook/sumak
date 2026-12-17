@@ -2,10 +2,11 @@ import { describe, expect, it } from "vitest"
 
 import type { CreatePolicyNode, DDLNode } from "../../src/ast/ddl-nodes.ts"
 import { col, eq, fn, lit } from "../../src/ast/expression.ts"
-import { typedEq } from "../../src/ast/typed-expression.ts"
+import { typedEq, typedLit } from "../../src/ast/typed-expression.ts"
 import { createView } from "../../src/builder/ddl/create-view.ts"
 import { arg, createFunction } from "../../src/builder/ddl/function.ts"
 import { createPolicy } from "../../src/builder/ddl/policy.ts"
+import { compileDDL } from "../../src/ddl.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
@@ -13,11 +14,10 @@ import { DestructiveMigrationError, diffSchemas } from "../../src/migrate/diff.t
 import { planMigration } from "../../src/migrate/runner.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
-import { val } from "../legacy.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 
 const tables = { orders: { id: serial().primaryKey(), owner: text().notNull() } }
-const probe = sumak({ dialect: pgDialect(), tables })
+const probe = sumak({ dialect: pgDialect(), schema: defineSchema({ tables }) })
 
 const mine = eq(col("owner"), lit("me"))
 const policy = (name = "own", patch: Partial<CreatePolicyNode> = {}): CreatePolicyNode => ({
@@ -25,7 +25,7 @@ const policy = (name = "own", patch: Partial<CreatePolicyNode> = {}): CreatePoli
   ...patch,
 })
 
-const sqls = (nodes: readonly DDLNode[]): string[] => nodes.map((n) => probe.compileDDL(n).sql)
+const sqls = (nodes: readonly DDLNode[]): string[] => nodes.map((n) => compileDDL(probe, n).sql)
 const types = (nodes: readonly DDLNode[]): string[] => nodes.map((n) => n.type)
 
 const base = defineSchema({ tables })
@@ -195,7 +195,7 @@ describe("function dependents", () => {
       .args({ o: arg("text") })
       .returns(returns)
       .languageSql()
-      .body(({ o }) => typedEq(o, val("me")))
+      .body(({ o }) => typedEq(o, typedLit("me")))
       .build()
 
   const callsIsMine = createFunction("wrap_mine")
@@ -213,7 +213,7 @@ describe("function dependents", () => {
       probe
         .selectFrom("orders")
         .select("id")
-        .where(({ owner }) => isMine().call({ o: owner }) as never)
+        .where(({ orders }) => isMine().call({ o: orders.owner }) as never)
         .build(),
     )
     .build()
@@ -254,7 +254,7 @@ describe("function dependents", () => {
           .args({ o: arg("text") })
           .returns("boolean")
           .languageSql()
-          .body(({ o }) => typedEq(o, val("you")))
+          .body(({ o }) => typedEq(o, typedLit("you")))
           .build(),
         callsIsMine,
       ],
@@ -299,7 +299,7 @@ describe("function dependents", () => {
 
 describe("non-PG dialects", () => {
   it("refuse rls and policies at compile", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables })
+    const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables }) })
     expect(() => planMigration(db, base, rlsOn(), {})).toThrow(UnsupportedDialectFeatureError)
     expect(() => planMigration(db, {}, rlsOn({ policies: [policy()] }), {})).toThrow(
       UnsupportedDialectFeatureError,

@@ -1,30 +1,32 @@
 import { describe, expect, it } from "vitest"
 
-import { val } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { val } from "../../src/query/expression.ts"
 import { serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 const db = sumak({
   dialect: pgDialect(),
-  tables: {
-    users: {
-      id: serial().primaryKey(),
-      name: text().notNull(),
-      email: text().notNull(),
+  schema: defineSchema({
+    tables: {
+      users: {
+        id: serial().primaryKey(),
+        name: text().notNull(),
+        email: text().notNull(),
+      },
     },
-  },
+  }),
 })
 
-const p = db.printer()
-
-describe("onConflictDoUpdateSet (plain object)", () => {
+describe("onConflict().doUpdate (plain object)", () => {
   it("generates parameterized SET from object", () => {
     const q = db
       .insertInto("users")
       .values({ name: "Alice", email: "a@b.com" })
-      .onConflict({ columns: ["email"], do: { update: { name: "Alice Updated" } } })
-      .compile(p)
+      .onConflict(["email"])
+      .doUpdate({ name: "Alice Updated" })
+      .toSQL()
     expect(q.sql).toContain("ON CONFLICT")
     expect(q.sql).toContain("DO UPDATE SET")
     expect(q.params).toContain("Alice Updated")
@@ -34,8 +36,9 @@ describe("onConflictDoUpdateSet (plain object)", () => {
     const q = db
       .insertInto("users")
       .values({ name: "Alice", email: "a@b.com" })
-      .onConflict({ columns: ["email"], do: { update: { name: "Bob", email: "b@b.com" } } })
-      .compile(p)
+      .onConflict(["email"])
+      .doUpdate({ name: "Bob", email: "b@b.com" })
+      .toSQL()
     expect(q.sql).toContain("DO UPDATE SET")
     expect(q.params).toContain("Bob")
     expect(q.params).toContain("b@b.com")
@@ -45,39 +48,20 @@ describe("onConflictDoUpdateSet (plain object)", () => {
     const q = db
       .insertInto("users")
       .values({ name: "Alice", email: "a@b.com" })
-      .onConflict({
-        columns: ["email"],
-        do: { update: [{ column: "name", value: val("Updated") }] },
-      })
-      .compile(p)
+      .onConflict(["email"])
+      .doUpdate({ name: val("Updated") })
+      .toSQL()
     expect(q.sql).toContain("DO UPDATE SET")
   })
 
-  it(".onConflict({ do: { update: {} } }) throws — no empty SET allowed", () => {
+  it(".doUpdate({}) throws — no empty SET allowed", () => {
     expect(() =>
       db
         .insertInto("users")
         .values({ name: "a", email: "x@x.com" })
-        .onConflict({ columns: ["id"], do: { update: {} } })
+        .onConflict(["id"])
+        .doUpdate({})
         .toSQL(),
-    ).toThrow(/DO UPDATE requires at least one column/i)
-  })
-
-  it(".onConflict() throws when both columns and constraint are provided", () => {
-    expect(() =>
-      db
-        .insertInto("users")
-        .values({ name: "a", email: "x@x.com" })
-        .onConflict({ columns: ["id"], constraint: "x", do: "nothing" } as any),
-    ).toThrow(/exactly one/i)
-  })
-
-  it(".onConflict() throws when neither columns nor constraint is provided", () => {
-    expect(() =>
-      db
-        .insertInto("users")
-        .values({ name: "a", email: "x@x.com" })
-        .onConflict({ do: "nothing" } as any),
-    ).toThrow(/exactly one/i)
+    ).toThrow(/at least one column/i)
   })
 })

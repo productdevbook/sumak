@@ -3,21 +3,26 @@ import { describe, expect, it } from "vitest"
 import { col, eq } from "../src/ast/expression.ts"
 import type { JoinNode, OrderByNode, SelectNode } from "../src/ast/nodes.ts"
 import { createSelectNode, tableRef } from "../src/ast/nodes.ts"
-import { sql } from "../src/builder/sql.ts"
 import { mssqlDialect } from "../src/dialect/mssql.ts"
 import { mysqlDialect } from "../src/dialect/mysql.ts"
 import { pgDialect } from "../src/dialect/pg.ts"
 import { UnsupportedDialectFeatureError } from "../src/errors.ts"
+import { count } from "../src/pg.ts"
 import { MssqlPrinter } from "../src/printer/mssql.ts"
 import { MysqlPrinter } from "../src/printer/mysql.ts"
+import { column } from "../src/query/expression.ts"
+import { sql } from "../src/query/sql.ts"
 import { serial, text } from "../src/schema/column.ts"
-import { sumak } from "./legacy.ts"
+import { defineSchema } from "../src/schema/define-schema.ts"
+import { sumak } from "../src/sumak.ts"
 
 describe("Audit #7 regressions", () => {
   describe("sql`` template sentinel collision", () => {
     const db = sumak({
       dialect: pgDialect(),
-      tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      schema: defineSchema({
+        tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      }),
     })
 
     it("user text containing the old __PARAM_0__ substring is NOT substituted", () => {
@@ -41,7 +46,9 @@ describe("Audit #7 regressions", () => {
   describe("DELETE without WHERE requires explicit .allRows()", () => {
     const db = sumak({
       dialect: pgDialect(),
-      tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      schema: defineSchema({
+        tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      }),
     })
 
     it("throws a helpful error when .where() is omitted", () => {
@@ -56,7 +63,7 @@ describe("Audit #7 regressions", () => {
     it(".where(...).toSQL() still works without .allRows()", () => {
       const q = db
         .deleteFrom("users")
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL()
       expect(q.sql).toContain("WHERE")
     })
@@ -65,13 +72,13 @@ describe("Audit #7 regressions", () => {
   describe("IN with null value split into (IN … OR IS NULL) for 3VL safety", () => {
     const db = sumak({
       dialect: pgDialect(),
-      tables: { users: { id: serial().primaryKey(), name: text() } },
+      schema: defineSchema({ tables: { users: { id: serial().primaryKey(), name: text() } } }),
     })
 
     it("col.in([1, null, 2]) matches both values AND nulls", () => {
       const q = db
         .selectFrom("users")
-        .where(({ id }) => id.in([1, null as any, 2]))
+        .where(({ users }) => users.id.in([1, null as any, 2]))
         .select("id")
         .toSQL()
       expect(q.sql).toContain("IN")
@@ -83,7 +90,7 @@ describe("Audit #7 regressions", () => {
     it("col.in([null]) — only null — reduces to `FALSE OR IS NULL`", () => {
       const q = db
         .selectFrom("users")
-        .where(({ id }) => id.in([null as any]))
+        .where(({ users }) => users.id.in([null as any]))
         .select("id")
         .toSQL()
       expect(q.sql).toContain("IS NULL")
@@ -93,7 +100,7 @@ describe("Audit #7 regressions", () => {
     it("col.in([1, null], { negate: true }) → NOT IN (…) AND IS NOT NULL", () => {
       const q = db
         .selectFrom("users")
-        .where(({ id }) => id.in([1, null as any], { negate: true }))
+        .where(({ users }) => users.id.in([1, null as any], { negate: true }))
         .select("id")
         .toSQL()
       expect(q.sql).toContain("NOT IN")
@@ -105,12 +112,13 @@ describe("Audit #7 regressions", () => {
     it("DELETE ... RETURNING throws UnsupportedDialectFeatureError", () => {
       const db = sumak({
         dialect: mysqlDialect(),
-        tables: { users: { id: serial().primaryKey() } },
+        schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
       })
       expect(() =>
+        // @ts-expect-error RETURNING is not available on mysql
         db
           .deleteFrom("users")
-          .where(({ id }) => id.eq(1))
+          .where(({ users }) => users.id.eq(1))
           .returning("id")
           .toSQL(),
       ).toThrow(UnsupportedDialectFeatureError)
@@ -150,7 +158,7 @@ describe("Audit #7 regressions", () => {
     it("OFFSET without ORDER BY throws a helpful error", () => {
       const db = sumak({
         dialect: mssqlDialect(),
-        tables: { users: { id: serial().primaryKey() } },
+        schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
       })
       const q = db.selectFrom("users").select("id")
       expect(() => q.offset(10).toSQL()).toThrow(/requires ORDER BY/)
@@ -159,7 +167,7 @@ describe("Audit #7 regressions", () => {
     it("OFFSET + ORDER BY works", () => {
       const db = sumak({
         dialect: mssqlDialect(),
-        tables: { users: { id: serial().primaryKey() } },
+        schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
       })
       const r = db.selectFrom("users").select("id").orderBy("id").offset(10).toSQL()
       expect(r.sql).toContain("ORDER BY")
@@ -179,47 +187,48 @@ describe("Audit #7 regressions", () => {
   })
 
   describe("FILTER (WHERE …) aggregate guard on MySQL & MSSQL", () => {
-    it("MySQL FILTER throws UnsupportedDialectFeatureError", async () => {
-      const { count, filter, Col } = await import("../src/builder/eb.ts")
+    it("MySQL FILTER throws UnsupportedDialectFeatureError", () => {
       const db = sumak({
         dialect: mysqlDialect(),
-        tables: {
-          users: { id: serial().primaryKey(), age: serial() },
-        },
+        schema: defineSchema({
+          tables: {
+            users: { id: serial().primaryKey(), age: serial() },
+          },
+        }),
       })
       expect(() =>
         db
           .selectFrom("users")
-          .select({ adults: filter(count(), new Col("age").gt(18)) })
+          .select({ adults: count().filter(column<number>("age").gt(18)) })
           .toSQL(),
       ).toThrow(UnsupportedDialectFeatureError)
     })
 
-    it("MSSQL FILTER throws UnsupportedDialectFeatureError", async () => {
-      const { count, filter, Col } = await import("../src/builder/eb.ts")
+    it("MSSQL FILTER throws UnsupportedDialectFeatureError", () => {
       const db = sumak({
         dialect: mssqlDialect(),
-        tables: {
-          users: { id: serial().primaryKey(), age: serial() },
-        },
+        schema: defineSchema({
+          tables: {
+            users: { id: serial().primaryKey(), age: serial() },
+          },
+        }),
       })
       expect(() =>
         db
           .selectFrom("users")
-          .select({ adults: filter(count(), new Col("age").gt(18)) })
+          .select({ adults: count().filter(column<number>("age").gt(18)) })
           .toSQL(),
       ).toThrow(UnsupportedDialectFeatureError)
     })
 
-    it("PG FILTER still works (PG supports it natively)", async () => {
-      const { count, filter, Col } = await import("../src/builder/eb.ts")
+    it("PG FILTER still works (PG supports it natively)", () => {
       const db = sumak({
         dialect: pgDialect(),
-        tables: { users: { id: serial().primaryKey(), age: serial() } },
+        schema: defineSchema({ tables: { users: { id: serial().primaryKey(), age: serial() } } }),
       })
       const r = db
         .selectFrom("users")
-        .select({ adults: filter(count(), new Col("age").gt(18)) })
+        .select({ adults: count().filter(column<number>("age").gt(18)) })
         .toSQL()
       expect(r.sql).toContain("FILTER (WHERE")
     })

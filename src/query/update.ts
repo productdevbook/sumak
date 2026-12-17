@@ -16,7 +16,7 @@ import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { Aliased, ExpressionLike, RowSource } from "./expression.ts"
-import { OrderTerm, orderNode } from "./expression.ts"
+import { OrderTerm, assertOrderColumn, orderNode } from "./expression.ts"
 import type { AnyOf, Gate, In, Needs } from "./gate.ts"
 import type { Merge, NullRow, Tables, TypeOfColumn, UniqueName } from "./scope.ts"
 import { tableProxies } from "./scope.ts"
@@ -213,6 +213,7 @@ export class UpdateBuilder<
     nulls?: "FIRST" | "LAST",
   ): unknown {
     const self = this as UpdateBuilder<DB, T, S, Dia, O, HasFrom>
+    if (typeof by === "string") assertOrderColumn(by)
     const terms =
       typeof by === "function"
         ? orderingsOf((by as (t: unknown) => unknown)(self.#tables()()), direction, nulls)

@@ -3,26 +3,29 @@ import { describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { OptimisticLockPlugin } from "../../src/plugin/optimistic-lock.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 describe("OptimisticLockPlugin", () => {
   const db = sumak({
     dialect: pgDialect(),
     plugins: [new OptimisticLockPlugin({ tables: ["users"], currentVersion: 3 })],
-    tables: {
-      users: {
-        id: serial().primaryKey(),
-        name: text().notNull(),
-        version: integer().defaultTo(1),
+    schema: defineSchema({
+      tables: {
+        users: {
+          id: serial().primaryKey(),
+          name: text().notNull(),
+          version: integer().defaultTo(1),
+        },
       },
-    },
+    }),
   })
 
   it("UPDATE adds SET version = version + 1", () => {
     const q = db
       .update("users")
       .set({ name: "Bob" })
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     expect(q.sql).toContain('"version"')
     expect(q.sql).toContain("+ 1")
@@ -32,7 +35,7 @@ describe("OptimisticLockPlugin", () => {
     const q = db
       .update("users")
       .set({ name: "Bob" })
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     expect(q.params).toContain(3)
   })
@@ -58,14 +61,17 @@ describe("OptimisticLockPlugin", () => {
     const db2 = sumak({
       dialect: pgDialect(),
       plugins: [new OptimisticLockPlugin({ tables: ["posts"], currentVersion: 1 })],
-      tables: {
-        users: { id: serial().primaryKey(), name: text().notNull() },
-      },
+      schema: defineSchema({
+        tables: {
+          users: { id: serial().primaryKey(), name: text().notNull() },
+          posts: { id: serial().primaryKey(), version: integer().defaultTo(1) },
+        },
+      }),
     })
     const q = db2
       .update("users")
       .set({ name: "Bob" })
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     expect(q.sql).not.toContain("+ 1")
   })
@@ -74,14 +80,16 @@ describe("OptimisticLockPlugin", () => {
     const db2 = sumak({
       dialect: pgDialect(),
       plugins: [new OptimisticLockPlugin({ tables: ["users"], column: "rev", currentVersion: 5 })],
-      tables: {
-        users: { id: serial().primaryKey(), name: text().notNull() },
-      },
+      schema: defineSchema({
+        tables: {
+          users: { id: serial().primaryKey(), name: text().notNull(), rev: integer().defaultTo(1) },
+        },
+      }),
     })
     const q = db2
       .update("users")
       .set({ name: "Bob" })
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     expect(q.sql).toContain('"rev"')
     expect(q.params).toContain(5)
@@ -92,19 +100,21 @@ describe("OptimisticLockPlugin", () => {
     const db2 = sumak({
       dialect: pgDialect(),
       plugins: [new OptimisticLockPlugin({ tables: ["users"], currentVersion: () => version })],
-      tables: {
-        users: {
-          id: serial().primaryKey(),
-          name: text().notNull(),
-          version: integer().defaultTo(1),
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            name: text().notNull(),
+            version: integer().defaultTo(1),
+          },
         },
-      },
+      }),
     })
 
     const q1 = db2
       .update("users")
       .set({ name: "A" })
-      .where(({ id }) => id.eq(1))
+      .where(({ users }) => users.id.eq(1))
       .toSQL()
     expect(q1.params).toContain(3)
 
@@ -112,7 +122,7 @@ describe("OptimisticLockPlugin", () => {
     const q2 = db2
       .update("users")
       .set({ name: "B" })
-      .where(({ id }) => id.eq(2))
+      .where(({ users }) => users.id.eq(2))
       .toSQL()
     expect(q2.params).toContain(7)
   })

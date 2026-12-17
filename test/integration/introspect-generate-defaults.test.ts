@@ -1,12 +1,13 @@
 import { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { sql } from "../../src/builder/sql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { generateSchemaCode, introspectPg } from "../../src/introspect/index.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
+import { sql } from "../../src/query/sql.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import * as schemaFactories from "../../src/schema/index.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -81,7 +82,7 @@ describe("generateSchemaCode defaults and constraints — pglite roundtrip", () 
     const tables = evaluate(generateSchemaCode(before, { includeImport: false })) as any
 
     const driver = pgliteDriver(target)
-    const db = sumak({ dialect: pgDialect(), driver, tables: {} })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: {} }) })
     await applyMigration(db, {}, tables)
     const after = await introspectPg(driver)
 

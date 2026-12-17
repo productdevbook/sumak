@@ -1,16 +1,19 @@
 import { describe, it } from "vitest"
 
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { integer, serial, text } from "../../src/schema/index.ts"
-import { assertParity } from "../helpers/parity-legacy.ts"
+import { assertParity } from "../helpers/parity.ts"
 
-const TABLES = {
-  users: { id: serial().primaryKey(), name: text().notNull() },
-  posts: {
-    id: serial().primaryKey(),
-    title: text().notNull(),
-    userId: integer().notNull().references("users", "id"),
+const schema = defineSchema({
+  tables: {
+    users: { id: serial().primaryKey(), name: text().notNull() },
+    posts: {
+      id: serial().primaryKey(),
+      title: text().notNull(),
+      userId: integer().notNull().references("users", "id"),
+    },
   },
-}
+})
 
 describe("parity: joins + CTEs", () => {
   it("INNER JOIN on two tables", () => {
@@ -19,13 +22,14 @@ describe("parity: joins + CTEs", () => {
         db
           .selectFrom("users")
           .innerJoin("posts", ({ users, posts }) => users.id.eq(posts.userId))
-          .select("id"),
-      TABLES,
+          .select(({ users }) => ({ id: users.id })),
+      schema,
       {
-        pg: `SELECT "id" FROM "users" INNER JOIN "posts" ON ("users"."id" = "posts"."userId")`,
-        mysql: "SELECT `id` FROM `users` INNER JOIN `posts` ON (`users`.`id` = `posts`.`userId`)",
-        sqlite: `SELECT "id" FROM "users" INNER JOIN "posts" ON ("users"."id" = "posts"."userId")`,
-        mssql: `SELECT [id] FROM [users] INNER JOIN [posts] ON ([users].[id] = [posts].[userId])`,
+        pg: `SELECT "users"."id" AS "id" FROM "users" INNER JOIN "posts" ON ("users"."id" = "posts"."userId")`,
+        mysql:
+          "SELECT `users`.`id` AS `id` FROM `users` INNER JOIN `posts` ON (`users`.`id` = `posts`.`userId`)",
+        sqlite: `SELECT "users"."id" AS "id" FROM "users" INNER JOIN "posts" ON ("users"."id" = "posts"."userId")`,
+        mssql: `SELECT [users].[id] AS [id] FROM [users] INNER JOIN [posts] ON ([users].[id] = [posts].[userId])`,
       },
     )
   })
@@ -36,10 +40,10 @@ describe("parity: joins + CTEs", () => {
         db
           .selectFrom("users")
           .leftJoin("posts", ({ users, posts }) => users.id.eq(posts.userId))
-          .selectAll(),
-      TABLES,
+          .selectAll("users"),
+      schema,
       {
-        pg: `SELECT * FROM "users" LEFT JOIN "posts" ON ("users"."id" = "posts"."userId")`,
+        pg: `SELECT "users".* FROM "users" LEFT JOIN "posts" ON ("users"."id" = "posts"."userId")`,
       },
     )
   })
@@ -54,7 +58,7 @@ describe("parity: joins + CTEs", () => {
         const active = db.selectFrom("users").select("id")
         return db.selectFrom("users").selectAll().with("active_users", active)
       },
-      TABLES,
+      schema,
       {
         pg: `WITH "active_users" AS (SELECT "id" FROM "users") SELECT * FROM "users"`,
         mysql: "WITH `active_users` AS (SELECT `id` FROM `users`) SELECT * FROM `users`",

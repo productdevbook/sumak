@@ -99,8 +99,19 @@ function operandNode(value: unknown, method: string): ExpressionNode {
       `.${method}(${String(value)}) compares with NULL, which is never true. Use .isNull() or .isNull({ negate: true }).`,
     )
   }
-  if (isBrandedExpression(value)) return value.node
+  if (isBrandedExpression(value)) {
+    if (isNullParam(value.node)) {
+      throw new TypeError(
+        `.${method}(val(null)) compares with NULL, which is never true. Use .isNull() or .isNull({ negate: true }).`,
+      )
+    }
+    return value.node
+  }
   return autoParam(value)
+}
+
+function isNullParam(node: ExpressionNode): boolean {
+  return node.type === "param" && node.value === null
 }
 
 function frozen<N extends object>(node: N): N {
@@ -246,11 +257,11 @@ export class Expression<T> implements ExpressionLike<T> {
   }
 
   and(this: Expression<boolean>, other: ExpressionLike<boolean>): Expression<boolean> {
-    return boolean(binary("AND", this.node, other.node))
+    return boolean(binary("AND", this.node, expressionNode(other, ".and()")))
   }
 
   or(this: Expression<boolean>, other: ExpressionLike<boolean>): Expression<boolean> {
-    return boolean(binary("OR", this.node, other.node))
+    return boolean(binary("OR", this.node, expressionNode(other, ".or()")))
   }
 
   not(this: Expression<boolean>): Expression<boolean> {
@@ -269,6 +280,16 @@ export class Expression<T> implements ExpressionLike<T> {
     )
   }
 
+  /** PostgreSQL `#>`: the JSON at a dotted path, `"a.b"` becomes `'{a,b}'`. */
+  atPath(path: string): Expression<unknown> {
+    return new Expression(frozen({ type: "json_access", expr: this.node, path, operator: "#>" }))
+  }
+
+  /** PostgreSQL `#>>`: the text at a dotted path. */
+  textPath(path: string): Expression<string | null> {
+    return new Expression(frozen({ type: "json_access", expr: this.node, path, operator: "#>>" }))
+  }
+
   asc(): OrderTerm<T> {
     return new OrderTerm<T>(this.node, "ASC")
   }
@@ -283,7 +304,7 @@ export class Expression<T> implements ExpressionLike<T> {
 
   filter(condition: ExpressionLike<boolean>): Expression<T> {
     const fn = this.#aggregate("filter")
-    return new Expression(frozen({ ...fn, filter: condition.node }))
+    return new Expression(frozen({ ...fn, filter: expressionNode(condition, ".filter()") }))
   }
 
   orderBy(...terms: (OrderTerm<unknown> | ExpressionLike<unknown>)[]): Expression<T> {
@@ -311,7 +332,7 @@ export class Expression<T> implements ExpressionLike<T> {
     const node: WindowFunctionNode = {
       type: "window_function",
       fn,
-      partitionBy: (spec.partitionBy ?? []).map((e) => e.node),
+      partitionBy: (spec.partitionBy ?? []).map((e) => expressionNode(e, "partitionBy")),
       orderBy: (spec.orderBy ?? []).map(orderNode),
       frame: spec.frame,
     }
@@ -338,22 +359,35 @@ export function orderNode(term: OrderTerm<unknown> | ExpressionLike<unknown>): O
   if (term instanceof OrderTerm) {
     return frozen({ expr: term.node, direction: term.direction, nulls: term.nulls })
   }
-  return frozen({ expr: term.node, direction: "ASC" })
+  return frozen({ expr: expressionNode(term, "orderBy"), direction: "ASC" })
 }
 
-export function isExpressionLike(value: unknown): value is ExpressionLike<unknown> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as { node?: { type?: unknown } }).node === "object" &&
-    (value as { node: object | null }).node !== null &&
-    typeof (value as { node: { type?: unknown } }).node.type === "string"
+/** A value that is an expression, by the brand and not by shape: request data may have a `node` key. */
+export function isExpressionValue(value: unknown): value is ExpressionLike<unknown> {
+  return isBrandedExpression(value)
+}
+
+/** The node of an argument that must be an expression; anything else, such as request data, throws. */
+export function expressionNode(value: unknown, where: string): ExpressionNode {
+  if (isBrandedExpression(value)) return value.node
+  throw new TypeError(
+    `${where} expects an expression; got ${value === null ? "null" : typeof value}.`,
+  )
+}
+
+export function assertOrderColumn(column: string): void {
+  if (!/\s/.test(column)) return
+  const words = column.split(/\s+/)
+  throw new Error(
+    `orderBy(${JSON.stringify(column)}) — column names may not contain spaces. ` +
+      "Pass the direction as the second argument: " +
+      `orderBy(${JSON.stringify(words[0])}, "${words[words.length - 1]?.toUpperCase() || "ASC"}")`,
   )
 }
 
 /** Lift a legacy expression (such as `count()`) into the class that has the methods. */
 export function expr<T>(value: ExpressionLike<T>): Expression<T> {
-  return value instanceof Expression ? value : new Expression<T>(value.node)
+  return value instanceof Expression ? value : new Expression<T>(expressionNode(value, "expr()"))
 }
 
 /** A value bound as a parameter. */
@@ -374,7 +408,7 @@ export function or(...predicates: readonly ExpressionLike<boolean>[]): Expressio
 }
 
 export function not(predicate: ExpressionLike<boolean>): Expression<boolean> {
-  return boolean(frozen(rawNot(predicate.node)))
+  return boolean(frozen(rawNot(expressionNode(predicate, "not()"))))
 }
 
 function fold(
@@ -383,8 +417,9 @@ function fold(
   predicates: readonly ExpressionLike<boolean>[],
 ): Expression<boolean> {
   if (predicates.length === 0) return boolean(frozen(rawLit(empty)))
-  let node = predicates[0]!.node
-  for (let i = 1; i < predicates.length; i++) node = binary(op, node, predicates[i]!.node)
+  let node = expressionNode(predicates[0], op)
+  for (let i = 1; i < predicates.length; i++)
+    node = binary(op, node, expressionNode(predicates[i], op))
   return boolean(node)
 }
 

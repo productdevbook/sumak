@@ -1,63 +1,78 @@
 import type { PGlite } from "@electric-sql/pglite"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 
-import { typedCol } from "../../src/ast/typed-expression.ts"
-import { over, sum } from "../../src/builder/eb.ts"
+import type { FrameExclude, FrameKind } from "../../src/ast/nodes.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
-import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { column } from "../../src/query/expression.ts"
+import { sum } from "../../src/query/functions.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
-import { sumak } from "../legacy.ts"
 
-const tables = {
-  events: {
-    id: serial().primaryKey(),
-    user_id: integer().notNull(),
-    bucket: text().notNull(),
-    amount: integer().notNull(),
+const schema = defineSchema({
+  tables: {
+    events: {
+      id: serial().primaryKey(),
+      user_id: integer().notNull(),
+      bucket: text().notNull(),
+      amount: integer().notNull(),
+    },
   },
-}
+})
 
-const pg = sumak({ dialect: pgDialect(), tables })
-const my = sumak({ dialect: mysqlDialect(), tables })
-const sl = sumak({ dialect: sqliteDialect(), tables })
-const ms = sumak({ dialect: mssqlDialect(), tables })
+const pg = sumak({ dialect: pgDialect(), schema })
+const my = sumak({ dialect: mysqlDialect(), schema })
+const sl = sumak({ dialect: sqliteDialect(), schema })
+const ms = sumak({ dialect: mssqlDialect(), schema })
+
+const amount = column<number>("amount")
+const id = column<number>("id")
+const bucket = column<string>("bucket")
+const userId = column<number>("user_id")
+
+const toCurrent = { type: "current_row" } as const
+const fromStart = { type: "unbounded_preceding" } as const
+const toEnd = { type: "unbounded_following" } as const
+
+function running(
+  kind: FrameKind,
+  end: typeof toCurrent | typeof toEnd,
+  exclude?: FrameExclude,
+  by: typeof id | typeof bucket = id,
+  partition = false,
+) {
+  return {
+    running: sum(amount).over({
+      ...(partition ? { partitionBy: [userId] } : {}),
+      orderBy: [by.asc()],
+      frame: { kind, start: fromStart, end, ...(exclude ? { exclude } : {}) },
+    }),
+  }
+}
 
 describe("Window frame EXCLUDE clause — SQL output", () => {
   describe("PostgreSQL emits each EXCLUDE option", () => {
     it("EXCLUDE CURRENT ROW", () => {
       const q = pg
         .selectFrom("events")
-        .select({
-          running: over(sum(typedCol<number>("amount")), (w) =>
-            w
-              .partitionBy("user_id")
-              .orderBy("id")
-              .rows({ type: "unbounded_preceding" }, { type: "current_row" })
-              .exclude("current_row"),
-          ),
-        })
-        .compile(pg.printer())
+        .select(running("ROWS", toCurrent, "current_row", id, true))
+        .toSQL()
       expect(q.sql).toContain(
         "ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW",
       )
+      expect(q.sql).toContain('PARTITION BY "user_id"')
     })
 
     it("EXCLUDE GROUP", () => {
       const q = pg
         .selectFrom("events")
-        .select({
-          running: over(sum(typedCol<number>("amount")), (w) =>
-            w
-              .orderBy("bucket")
-              .rows({ type: "unbounded_preceding" }, { type: "unbounded_following" })
-              .exclude("group"),
-          ),
-        })
-        .compile(pg.printer())
+        .select(running("ROWS", toEnd, "group", bucket))
+        .toSQL()
       expect(q.sql).toContain(
         "ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE GROUP",
       )
@@ -66,15 +81,8 @@ describe("Window frame EXCLUDE clause — SQL output", () => {
     it("EXCLUDE TIES", () => {
       const q = pg
         .selectFrom("events")
-        .select({
-          running: over(sum(typedCol<number>("amount")), (w) =>
-            w
-              .orderBy("bucket")
-              .range({ type: "unbounded_preceding" }, { type: "unbounded_following" })
-              .exclude("ties"),
-          ),
-        })
-        .compile(pg.printer())
+        .select(running("RANGE", toEnd, "ties", bucket))
+        .toSQL()
       expect(q.sql).toContain(
         "RANGE BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING EXCLUDE TIES",
       )
@@ -83,54 +91,18 @@ describe("Window frame EXCLUDE clause — SQL output", () => {
     it("EXCLUDE NO OTHERS (explicit form)", () => {
       const q = pg
         .selectFrom("events")
-        .select({
-          running: over(sum(typedCol<number>("amount")), (w) =>
-            w
-              .orderBy("id")
-              .rows({ type: "unbounded_preceding" }, { type: "current_row" })
-              .exclude("no_others"),
-          ),
-        })
-        .compile(pg.printer())
+        .select(running("ROWS", toCurrent, "no_others"))
+        .toSQL()
       expect(q.sql).toContain("ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE NO OTHERS")
     })
 
     it("composes with GROUPS frame kind", () => {
       const q = pg
         .selectFrom("events")
-        .select({
-          running: over(sum(typedCol<number>("amount")), (w) =>
-            w
-              .orderBy("bucket")
-              .groups({ type: "unbounded_preceding" }, { type: "current_row" })
-              .exclude("current_row"),
-          ),
-        })
-        .compile(pg.printer())
+        .select(running("GROUPS", toCurrent, "current_row", bucket))
+        .toSQL()
       expect(q.sql).toContain(
         "GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW",
-      )
-    })
-
-    it("frame call after exclude preserves the modifier", () => {
-      // .rows(...).exclude(...).rows(...) — the second `.rows()` should
-      // keep the previously-set EXCLUDE, since the SQL grammar puts
-      // EXCLUDE *after* the frame bounds and the builder API doesn't
-      // mandate a specific call order.
-      const q = pg
-        .selectFrom("events")
-        .select({
-          running: over(sum(typedCol<number>("amount")), (w) =>
-            w
-              .orderBy("id")
-              .rows({ type: "preceding", value: 1 })
-              .exclude("current_row")
-              .rows({ type: "unbounded_preceding" }, { type: "current_row" }),
-          ),
-        })
-        .compile(pg.printer())
-      expect(q.sql).toContain(
-        "ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW",
       )
     })
   })
@@ -139,15 +111,8 @@ describe("Window frame EXCLUDE clause — SQL output", () => {
     it("EXCLUDE CURRENT ROW", () => {
       const q = sl
         .selectFrom("events")
-        .select({
-          running: over(sum(typedCol<number>("amount")), (w) =>
-            w
-              .orderBy("id")
-              .rows({ type: "unbounded_preceding" }, { type: "current_row" })
-              .exclude("current_row"),
-          ),
-        })
-        .compile(sl.printer())
+        .select(running("ROWS", toCurrent, "current_row"))
+        .toSQL()
       expect(q.sql).toContain(
         "ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW",
       )
@@ -156,58 +121,29 @@ describe("Window frame EXCLUDE clause — SQL output", () => {
     it("EXCLUDE GROUP", () => {
       const q = sl
         .selectFrom("events")
-        .select({
-          running: over(sum(typedCol<number>("amount")), (w) =>
-            w
-              .orderBy("bucket")
-              .rows({ type: "unbounded_preceding" }, { type: "unbounded_following" })
-              .exclude("group"),
-          ),
-        })
-        .compile(sl.printer())
+        .select(running("ROWS", toEnd, "group", bucket))
+        .toSQL()
       expect(q.sql).toContain("EXCLUDE GROUP")
     })
 
     it("EXCLUDE TIES", () => {
       const q = sl
         .selectFrom("events")
-        .select({
-          running: over(sum(typedCol<number>("amount")), (w) =>
-            w
-              .orderBy("bucket")
-              .range({ type: "unbounded_preceding" }, { type: "unbounded_following" })
-              .exclude("ties"),
-          ),
-        })
-        .compile(sl.printer())
+        .select(running("RANGE", toEnd, "ties", bucket))
+        .toSQL()
       expect(q.sql).toContain("EXCLUDE TIES")
     })
   })
 
   describe("MySQL rejects EXCLUDE — UnsupportedDialectFeatureError", () => {
     it("EXCLUDE CURRENT ROW throws", () => {
-      const q = my.selectFrom("events").select({
-        running: over(sum(typedCol<number>("amount")), (w) =>
-          w
-            .orderBy("id")
-            .rows({ type: "unbounded_preceding" }, { type: "current_row" })
-            .exclude("current_row"),
-        ),
-      })
-      expect(() => q.compile(my.printer())).toThrow(UnsupportedDialectFeatureError)
-      expect(() => q.compile(my.printer())).toThrow(/EXCLUDE frame clause/)
+      const q = my.selectFrom("events").select(running("ROWS", toCurrent, "current_row"))
+      expect(() => q.toSQL()).toThrow(UnsupportedDialectFeatureError)
+      expect(() => q.toSQL()).toThrow(/EXCLUDE frame clause/)
     })
 
     it("plain frame without EXCLUDE still works", () => {
-      const q = my
-        .selectFrom("events")
-        .select({
-          running: over(sum(typedCol<number>("amount")), (w) =>
-            w.orderBy("id").rows({ type: "unbounded_preceding" }, { type: "current_row" }),
-          ),
-        })
-        .compile(my.printer())
-      // Sanity check: MySQL accepts the same frame without the modifier.
+      const q = my.selectFrom("events").select(running("ROWS", toCurrent)).toSQL()
       expect(q.sql).toContain("ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW")
       expect(q.sql).not.toContain("EXCLUDE")
     })
@@ -215,44 +151,15 @@ describe("Window frame EXCLUDE clause — SQL output", () => {
 
   describe("MSSQL rejects EXCLUDE — UnsupportedDialectFeatureError", () => {
     it("EXCLUDE GROUP throws", () => {
-      const q = ms.selectFrom("events").select({
-        running: over(sum(typedCol<number>("amount")), (w) =>
-          w
-            .orderBy("id")
-            .rows({ type: "unbounded_preceding" }, { type: "current_row" })
-            .exclude("group"),
-        ),
-      })
-      expect(() => q.compile(ms.printer())).toThrow(UnsupportedDialectFeatureError)
-      expect(() => q.compile(ms.printer())).toThrow(/EXCLUDE frame clause/)
+      const q = ms.selectFrom("events").select(running("ROWS", toCurrent, "group"))
+      expect(() => q.toSQL()).toThrow(UnsupportedDialectFeatureError)
+      expect(() => q.toSQL()).toThrow(/EXCLUDE frame clause/)
     })
 
     it("plain ROWS frame without EXCLUDE still works", () => {
-      const q = ms
-        .selectFrom("events")
-        .select({
-          running: over(sum(typedCol<number>("amount")), (w) =>
-            w.orderBy("id").rows({ type: "unbounded_preceding" }, { type: "current_row" }),
-          ),
-        })
-        .compile(ms.printer())
+      const q = ms.selectFrom("events").select(running("ROWS", toCurrent)).toSQL()
       expect(q.sql).toContain("ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW")
       expect(q.sql).not.toContain("EXCLUDE")
-    })
-  })
-
-  describe("Builder error surface", () => {
-    it("throws InvalidExpressionError when .exclude() is called before a frame", () => {
-      expect(() =>
-        pg
-          .selectFrom("events")
-          .select({
-            running: over(sum(typedCol<number>("amount")), (w) =>
-              w.orderBy("id").exclude("current_row"),
-            ),
-          })
-          .compile(pg.printer()),
-      ).toThrow(InvalidExpressionError)
     })
   })
 })
@@ -260,7 +167,7 @@ describe("Window frame EXCLUDE clause — SQL output", () => {
 describe("Window frame EXCLUDE — PGlite roundtrip", () => {
   let pglite: PGlite
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     pglite = await sharedPglite()
     await pglite.exec(`
       CREATE TABLE events (
@@ -279,9 +186,7 @@ describe("Window frame EXCLUDE — PGlite roundtrip", () => {
     `)
   })
 
-  afterAll(async () => {
-    await pglite.close()
-  })
+  type Row = { id: number; amount: number; running: number | null }
 
   it("EXCLUDE CURRENT ROW removes the current row from the cumulative sum", async () => {
     // Without EXCLUDE: cumulative sums are 10, 30, 60, 100, 150.
@@ -289,36 +194,19 @@ describe("Window frame EXCLUDE — PGlite roundtrip", () => {
     const baseline = pg
       .selectFrom("events")
       .select("id", "amount")
-      .select({
-        running: over(sum(typedCol<number>("amount")), (w) =>
-          w.orderBy("id").rows({ type: "unbounded_preceding" }, { type: "current_row" }),
-        ),
-      })
+      .select(running("ROWS", toCurrent))
       .orderBy("id")
-      .compile(pg.printer())
+      .toSQL()
 
     const excluded = pg
       .selectFrom("events")
       .select("id", "amount")
-      .select({
-        running: over(sum(typedCol<number>("amount")), (w) =>
-          w
-            .orderBy("id")
-            .rows({ type: "unbounded_preceding" }, { type: "current_row" })
-            .exclude("current_row"),
-        ),
-      })
+      .select(running("ROWS", toCurrent, "current_row"))
       .orderBy("id")
-      .compile(pg.printer())
+      .toSQL()
 
-    const baseRows = await pglite.query<{ id: number; amount: number; running: number | null }>(
-      baseline.sql,
-      baseline.params as any[],
-    )
-    const exRows = await pglite.query<{ id: number; amount: number; running: number | null }>(
-      excluded.sql,
-      excluded.params as any[],
-    )
+    const baseRows = await pglite.query<Row>(baseline.sql, baseline.params as unknown[])
+    const exRows = await pglite.query<Row>(excluded.sql, excluded.params as unknown[])
 
     expect(baseRows.rows.map((r) => Number(r.running))).toEqual([10, 30, 60, 100, 150])
     // First excluded row has no other rows in its frame, so SUM is NULL.
@@ -338,23 +226,11 @@ describe("Window frame EXCLUDE — PGlite roundtrip", () => {
     const q = pg
       .selectFrom("events")
       .select("id", "bucket", "amount")
-      .select({
-        running: over(sum(typedCol<number>("amount")), (w) =>
-          w
-            .orderBy("bucket")
-            .range({ type: "unbounded_preceding" }, { type: "unbounded_following" })
-            .exclude("group"),
-        ),
-      })
+      .select(running("RANGE", toEnd, "group", bucket))
       .orderBy("id")
-      .compile(pg.printer())
+      .toSQL()
 
-    const result = await pglite.query<{
-      id: number
-      bucket: string
-      amount: number
-      running: number
-    }>(q.sql, q.params as any[])
+    const result = await pglite.query<{ id: number; running: number }>(q.sql, q.params as unknown[])
     const byId = Object.fromEntries(result.rows.map((r) => [r.id, Number(r.running)]))
     expect(byId).toEqual({ 1: 120, 2: 120, 3: 80, 4: 80, 5: 100 })
   })
@@ -366,23 +242,11 @@ describe("Window frame EXCLUDE — PGlite roundtrip", () => {
     const q = pg
       .selectFrom("events")
       .select("id", "bucket", "amount")
-      .select({
-        running: over(sum(typedCol<number>("amount")), (w) =>
-          w
-            .orderBy("bucket")
-            .range({ type: "unbounded_preceding" }, { type: "unbounded_following" })
-            .exclude("ties"),
-        ),
-      })
+      .select(running("RANGE", toEnd, "ties", bucket))
       .orderBy("id")
-      .compile(pg.printer())
+      .toSQL()
 
-    const result = await pglite.query<{
-      id: number
-      bucket: string
-      amount: number
-      running: number
-    }>(q.sql, q.params as any[])
+    const result = await pglite.query<{ id: number; running: number }>(q.sql, q.params as unknown[])
     const byId = Object.fromEntries(result.rows.map((r) => [r.id, Number(r.running)]))
     expect(byId).toEqual({ 1: 130, 2: 140, 3: 110, 4: 120, 5: 150 })
   })

@@ -4,7 +4,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
 import { serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -27,7 +28,7 @@ describe("rename — pglite roundtrip", () => {
     const after = {
       rn_people: { id: serial().primaryKey(), name: text().notNull() },
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: after })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: after }) })
     await applyMigration(db, {}, before)
     await db
       .insertInto("rn_people")
@@ -52,7 +53,7 @@ describe("rename — pglite roundtrip", () => {
     const after = {
       rn_new: { id: serial().primaryKey(), title: text().notNull() },
     }
-    const db = sumak({ dialect: pgDialect(), driver, tables: after })
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: after }) })
     await applyMigration(db, {}, before)
     // Seed via the old table (driver-level SQL).
     await db.executeCompiled({

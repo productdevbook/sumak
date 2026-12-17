@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { compileDDL } from "../../src/ddl.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
@@ -7,8 +8,9 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { bigserial, serial } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 
 const dialects = {
   pg: pgDialect,
@@ -19,7 +21,11 @@ const dialects = {
 
 const create = (name: keyof typeof dialects, tables: Record<string, any>): string =>
   diffSchemas({}, tables)
-    .map((node) => sumak({ dialect: dialects[name](), tables }).compileDDL(node).sql)
+    .map(
+      (node) =>
+        compileDDL(sumak({ dialect: dialects[name](), schema: defineSchema({ tables }) }), node)
+          .sql,
+    )
     .join("; ")
 
 describe("serial and bigserial no longer imply a primary key", () => {
@@ -49,9 +55,9 @@ describe("an auto-increment column that is not a key", () => {
   })
 
   it("is refused when the AST asks for AUTO_INCREMENT on a plain integer", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables: {} })
+    const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: {} }) })
     expect(() =>
-      db.compileDDL({
+      compileDDL(db, {
         type: "create_table",
         table: { type: "table_ref", name: "t" },
         columns: [
@@ -104,9 +110,9 @@ describe("mysql serial types", () => {
   })
 
   it("does not repeat AUTO_INCREMENT when autoIncrement is also set", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables: {} })
+    const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: {} }) })
     expect(
-      db.compileDDL({
+      compileDDL(db, {
         type: "create_table",
         table: { type: "table_ref", name: "t" },
         columns: [

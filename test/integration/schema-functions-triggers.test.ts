@@ -1,16 +1,16 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { beforeEach, describe, expect, it } from "vitest"
 
-import { typedCol, typedLte } from "../../src/ast/typed-expression.ts"
 import { createFunction } from "../../src/builder/ddl/function.ts"
 import { triggerScope } from "../../src/builder/ddl/plpgsql.ts"
 import { createTrigger } from "../../src/builder/ddl/trigger.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
+import { column, expr } from "../../src/query/expression.ts"
+import { sql } from "../../src/query/sql.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
-import { val } from "../legacy.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -24,7 +24,7 @@ const tables = {
   sft_items: { id: serial().primaryKey(), name: text().notNull(), price: integer().notNull() },
   sft_audit: { id: serial().primaryKey(), item: text().notNull() },
 }
-const probe = sumak({ dialect: pgDialect(), tables })
+const probe = sumak({ dialect: pgDialect(), schema: defineSchema({ tables }) })
 const scope = triggerScope<{ id: number; name: string; price: number }>(["id", "name", "price"])
 
 const auditFn = (rejectFree: boolean) =>
@@ -32,12 +32,12 @@ const auditFn = (rejectFree: boolean) =>
     .returns("trigger")
     .plpgsql((b) => {
       if (rejectFree) {
-        b.if(typedLte(scope.new.price, val(0)), (t) =>
+        b.if(expr(scope.new.price).lte(sql.lit(0)), (t) =>
           t.raise("exception", "price must be positive"),
         )
       }
       b.exec(probe.insertInto("sft_audit").values({ item: scope.new.name }))
-      b.return(typedCol("new"))
+      b.return(column("new"))
     })
     .buildNode()
 

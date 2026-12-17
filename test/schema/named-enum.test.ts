@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
 
+import { compileDDL } from "../../src/ddl.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { serial } from "../../src/schema/column.ts"
@@ -8,13 +9,13 @@ import type { Schema } from "../../src/schema/define-schema.ts"
 import type { InferSelectModel } from "../../src/schema/index.ts"
 import { namedEnum } from "../../src/schema/named-enum.ts"
 import { defineTable } from "../../src/schema/table.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 
 const userRole = namedEnum("user_role", ["admin", "member"])
 
 function createSql(schema: Schema): string[] {
-  const db = sumak({ dialect: pgDialect(), tables: {} })
-  return diffSchemas({}, schema).map((n) => db.compileDDL(n).sql)
+  const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
+  return diffSchemas({}, schema).map((n) => compileDDL(db, n).sql)
 }
 
 describe("namedEnum", () => {
@@ -35,7 +36,10 @@ describe("namedEnum", () => {
   it("infers the value union on select and insert", () => {
     const db = sumak({
       dialect: pgDialect(),
-      tables: { users: { id: serial(), role: userRole.column().notNull() } },
+      schema: defineSchema({
+        enums: [userRole],
+        tables: { users: { id: serial(), role: userRole.column().notNull() } },
+      }),
     })
     expectTypeOf(userRole.values).toEqualTypeOf<readonly ["admin", "member"]>()
     type Row = InferSelectModel<{ role: ReturnType<ReturnType<typeof userRole.column>["notNull"]> }>

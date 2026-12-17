@@ -5,13 +5,13 @@ import { col, eq, fn, lit } from "../../src/ast/expression.ts"
 import type { ExpressionNode } from "../../src/ast/nodes.ts"
 import { createFunction } from "../../src/builder/ddl/function.ts"
 import { createPolicy } from "../../src/builder/ddl/policy.ts"
-import { sqlFn } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
+import { sqlFn } from "../../src/pg.ts"
+import { sql } from "../../src/query/sql.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
-import { val } from "../legacy.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -28,7 +28,7 @@ const whoami = (returns: string) =>
     .returns(returns)
     .languageSql()
     .stable()
-    .body(() => sqlFn("current_setting", val("app.user")))
+    .body(() => sqlFn("current_setting", sql.lit("app.user")))
     .build()
 
 const ownerPolicy = (using: ExpressionNode = eq(col("owner"), fn("srp_me", []))) =>

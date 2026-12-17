@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { sql } from "../../src/builder/sql.ts"
+import { sql } from "../../src/query/sql.ts"
 import { integer, text } from "../../src/schema/column.ts"
 import { defineTable, isTableDefinition } from "../../src/schema/table.ts"
 

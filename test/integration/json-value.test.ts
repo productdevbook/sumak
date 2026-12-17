@@ -1,11 +1,12 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { typedEq, typedLit } from "../../src/ast/typed-expression.ts"
-import { Col, jsonValue } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { jsonValue } from "../../src/pg.ts"
+import { column } from "../../src/query/expression.ts"
 import { jsonb, serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -46,14 +47,18 @@ const schema = {
   },
 }
 
-const bodyCol = new Col("body")
+const bodyCol = column("body")
 
 describe("JSON_VALUE roundtrip via PGlite (PG 17)", () => {
   it("bare JSON_VALUE returns the scalar as text", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("jv_events")
-      .select({ name: jsonValue<string>(bodyCol, "$.name") as any })
+      .select({ name: jsonValue<string>(bodyCol, "$.name") })
       .orderBy("id")
       .many()
     expect(rows.map((r) => r.name)).toEqual(["alice", "bob", "carol"])
@@ -64,11 +69,15 @@ describe("JSON_VALUE roundtrip via PGlite (PG 17)", () => {
   })
 
   it("RETURNING int casts the extracted value to integer", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("jv_events")
       .select({
-        age: jsonValue<number>(bodyCol, "$.age", { returning: "int" }) as any,
+        age: jsonValue<number>(bodyCol, "$.age", { returning: "int" }),
       })
       .orderBy("id")
       .many()
@@ -77,10 +86,14 @@ describe("JSON_VALUE roundtrip via PGlite (PG 17)", () => {
   })
 
   it("missing key returns NULL (default ON EMPTY behavior)", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("jv_events")
-      .select({ missing: jsonValue<string>(bodyCol, "$.nope") as any })
+      .select({ missing: jsonValue<string>(bodyCol, "$.nope") })
       .orderBy("id")
       .many()
     // SQL:2016 default for a missing path is `NULL ON EMPTY` →
@@ -89,11 +102,15 @@ describe("JSON_VALUE roundtrip via PGlite (PG 17)", () => {
   })
 
   it("RETURNING numeric(10, 2) preserves precision", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("jv_events")
       .select({
-        age: jsonValue(bodyCol, "$.age", { returning: "numeric(10, 2)" }) as any,
+        age: jsonValue(bodyCol, "$.age", { returning: "numeric(10, 2)" }),
       })
       .orderBy("id")
       .many()
@@ -103,11 +120,15 @@ describe("JSON_VALUE roundtrip via PGlite (PG 17)", () => {
   })
 
   it("works in WHERE — JSON_VALUE = literal narrows rows", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: schema })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: schema }),
+    })
     const rows = await db
       .selectFrom("jv_events")
       .select("id")
-      .where(typedEq(jsonValue<string>(bodyCol, "$.name"), typedLit("alice")))
+      .where(() => jsonValue<string>(bodyCol, "$.name").eq("alice"))
       .many()
     expect(rows).toHaveLength(1)
     expect(rows[0].id).toBe(1)

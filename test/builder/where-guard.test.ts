@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest"
 
 import { unwrapPredicate } from "../../src/ast/typed-expression.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { sql } from "../../src/query/sql.ts"
 import { serial, text } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 /**
  * The original silent-no-op bug: calling `.where("col", "=", val)`
@@ -24,14 +26,16 @@ import { sumak } from "../legacy.ts"
 describe("predicate guard — silent .where() bug", () => {
   const db = sumak({
     dialect: pgDialect(),
-    tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+    schema: defineSchema({
+      tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+    }),
   })
 
   describe("unwrapPredicate helper", () => {
     it("accepts an Expression and returns its node", () => {
       const q = db
         .selectFrom("users")
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL()
       expect(q.sql).toContain("WHERE")
       expect(q.params).toEqual([1])
@@ -53,9 +57,10 @@ describe("predicate guard — silent .where() bug", () => {
       expect(() => unwrapPredicate(undefined, ".where()")).toThrow(/Got undefined/)
     })
 
-    it("accepts a plain { node } object — sql`` template returns these without the brand", () => {
-      const ast = { node: { type: "literal", value: 1 } }
-      expect(unwrapPredicate(ast, ".where()")).toEqual(ast.node)
+    it("accepts a sql`` expression and refuses a plain { node } object", () => {
+      const made = sql<boolean>`true`
+      expect(unwrapPredicate(made, ".where()")).toBe(made.node)
+      expect(() => unwrapPredicate({ node: made.node }, ".where()")).toThrow(/Expression<boolean>/)
     })
 
     it("throws on an object with a non-AST-shaped node prop", () => {
@@ -123,8 +128,8 @@ describe("predicate guard — silent .where() bug", () => {
       // way a callback drops a predicate — call it out directly
       // rather than fall through to the generic "Got undefined".
       expect(() =>
-        sel.where(((c: { id: { eq: (n: number) => unknown } }) => {
-          c.id.eq(1)
+        sel.where((({ users }: { users: { id: { eq: (n: number) => unknown } } }) => {
+          users.id.eq(1)
         }) as never),
       ).toThrow(/callback returned undefined/)
     })
@@ -132,8 +137,8 @@ describe("predicate guard — silent .where() bug", () => {
     it("error tells the user about the `return` footgun", () => {
       const sel = db.selectFrom("users")
       try {
-        sel.where(((c: { id: { eq: (n: number) => unknown } }) => {
-          c.id.eq(1)
+        sel.where((({ users }: { users: { id: { eq: (n: number) => unknown } } }) => {
+          users.id.eq(1)
         }) as never)
         throw new Error("expected throw")
       } catch (e) {
@@ -167,7 +172,7 @@ describe("predicate guard — silent .where() bug", () => {
     it("callback form works on DELETE", () => {
       const q = db
         .deleteFrom("users")
-        .where(({ id }) => id.eq(1))
+        .where(({ users }) => users.id.eq(1))
         .toSQL()
       expect(q.sql).toMatch(/WHERE/)
     })

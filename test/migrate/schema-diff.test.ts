@@ -2,22 +2,23 @@ import { describe, expect, it } from "vitest"
 
 import type { DDLNode } from "../../src/ast/ddl-nodes.ts"
 import { createView } from "../../src/builder/ddl/create-view.ts"
+import { compileDDL } from "../../src/ddl.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { DestructiveMigrationError, diffSchemas } from "../../src/migrate/diff.ts"
 import { planMigration } from "../../src/migrate/runner.ts"
+import { EnumMigrationError } from "../../src/migrate/schema-objects.ts"
 import { ColumnBuilder, integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
-import { EnumMigrationError } from "../legacy.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 
 const tables = {
   users: { id: serial().primaryKey(), name: text().notNull(), active: integer() },
   active_users: { id: integer(), name: text() },
   top_users: { id: integer() },
 }
-const probe = sumak({ dialect: pgDialect(), tables })
+const probe = sumak({ dialect: pgDialect(), schema: defineSchema({ tables }) })
 
 const activeUsers = (name = "active_users") =>
   createView(name).asSelect(probe.selectFrom("users").select("id", "name").build()).build()
@@ -25,8 +26,8 @@ const topUsers = () =>
   createView("top_users").asSelect(probe.selectFrom("active_users").select("id").build()).build()
 
 function sqls(nodes: readonly DDLNode[]): string[] {
-  const db = sumak({ dialect: pgDialect(), tables })
-  return nodes.map((n) => db.compileDDL(n).sql)
+  const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables }) })
+  return nodes.map((n) => compileDDL(db, n).sql)
 }
 
 describe("defineSchema", () => {
@@ -178,7 +179,7 @@ describe("enums", () => {
   })
 
   it("throws UnsupportedDialectFeatureError when planning on a non-PG dialect", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables: {} })
+    const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: {} }) })
     expect(() =>
       planMigration(
         db,
@@ -304,7 +305,7 @@ describe("views", () => {
   })
 
   it("keeps views working on MySQL", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables })
+    const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables }) })
     const plan = planMigration(
       db,
       defineSchema({ tables: { users: tables.users } }),

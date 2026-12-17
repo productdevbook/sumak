@@ -1,19 +1,21 @@
 import { describe, expect, it } from "vitest"
 
 import type { AlterTableNode, CreateTableNode, DropTableNode } from "../../src/ast/ddl-nodes.ts"
-import { sql } from "../../src/builder/sql.ts"
+import { compileDDL } from "../../src/ddl.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { DestructiveMigrationError, diffSchemas } from "../../src/migrate/diff.ts"
+import { sql } from "../../src/query/sql.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { boolean, integer, serial, text } from "../../src/schema/index.ts"
 import { defineTable } from "../../src/schema/table.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 
 // Running the DDL through db.compileDDL is the easiest way to confirm
 // the generated nodes print to valid SQL — no in-memory driver needed.
 function compile(nodes: { type: string }[]): string[] {
-  const db = sumak({ dialect: pgDialect(), tables: {} })
+  const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
   return nodes.map(
-    (n) => (db.compileDDL(n as Parameters<typeof db.compileDDL>[0]) as { sql: string }).sql,
+    (n) => (compileDDL(db, n as Parameters<typeof compileDDL>[1]) as { sql: string }).sql,
   )
 }
 

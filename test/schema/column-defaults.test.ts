@@ -1,19 +1,21 @@
 import { describe, expect, it } from "vitest"
 
-import { sql } from "../../src/builder/sql.ts"
+import { compileDDL } from "../../src/ddl.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
+import { sql } from "../../src/query/sql.ts"
 import { boolean, integer, text, timestamp, uuid } from "../../src/schema/column.ts"
-import { sumak } from "../legacy.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 // Expression defaults + literal defaults + GENERATED columns: three
 // separate paths through ColumnDef → ColumnDefinitionNode. Every path
 // needs to land in the CREATE TABLE SQL with the right syntax.
 
 function compile(nodes: { type: string }[]): string[] {
-  const db = sumak({ dialect: pgDialect(), tables: {} })
+  const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
   return nodes.map(
-    (n) => (db.compileDDL(n as Parameters<typeof db.compileDDL>[0]) as { sql: string }).sql,
+    (n) => (compileDDL(db, n as Parameters<typeof compileDDL>[1]) as { sql: string }).sql,
   )
 }
 

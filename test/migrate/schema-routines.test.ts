@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest"
 
 import type { DDLNode } from "../../src/ast/ddl-nodes.ts"
+import { typedAdd, typedLit } from "../../src/ast/typed-expression.ts"
 import { createFunction, arg } from "../../src/builder/ddl/function.ts"
 import { createTrigger } from "../../src/builder/ddl/trigger.ts"
-import { add } from "../../src/builder/eb.ts"
+import { compileDDL } from "../../src/ddl.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
@@ -11,8 +12,7 @@ import { DestructiveMigrationError, diffSchemas } from "../../src/migrate/diff.t
 import { planMigration } from "../../src/migrate/runner.ts"
 import { integer, serial } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
-import { val } from "../legacy.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 
 const tables = { items: { id: serial().primaryKey(), qty: integer() } }
 
@@ -21,22 +21,22 @@ const bump = (name = "bump", n = 1) =>
     .args({ x: arg("integer") })
     .returns("integer")
     .languageSql()
-    .body(({ x }) => add(x, val(n)))
+    .body(({ x }) => typedAdd(x, typedLit(n)))
     .build()
 
 const guard = (n = 1) =>
   createFunction("guard")
     .returns("trigger")
     .plpgsql((b) => {
-      b.return(val(n))
+      b.return(typedLit(n))
     })
 
 const trig = (name = "items_guard", fn = "guard") =>
   createTrigger(name).on("items").before("INSERT").forEachRow().executeFunction(fn).build()
 
 const sql = (nodes: readonly DDLNode[]): string[] => {
-  const db = sumak({ dialect: pgDialect(), tables })
-  return nodes.map((n) => db.compileDDL(n).sql)
+  const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables }) })
+  return nodes.map((n) => compileDDL(db, n).sql)
 }
 const head = (nodes: readonly DDLNode[]): string[] =>
   sql(nodes).map((s) => s.split(" RETURNS ")[0]!.split(" BEFORE ")[0]!)
@@ -129,7 +129,7 @@ describe("function identity and change kind", () => {
         .args({ x: arg("integer"), y: arg("integer") })
         .returns("integer")
         .languageSql()
-        .body(({ x }) => add(x, val(n)))
+        .body(({ x }) => typedAdd(x, typedLit(n)))
         .build()
     const out = diffSchemas(
       defineSchema({ tables, functions: [bump(), wide(1)] }),
@@ -214,7 +214,7 @@ describe("function identity and change kind", () => {
   it("drops and recreates when an argument default changes", () => {
     const withDefault = (n: number) =>
       createFunction("bump")
-        .args({ x: arg("integer", { default: val(n) }) })
+        .args({ x: arg("integer", { default: typedLit(n) }) })
         .returns("integer")
         .languageSql()
         .body(({ x }) => x)
@@ -244,7 +244,7 @@ function base() {
     .args({ x: arg("integer") })
     .returns("integer")
     .languageSql()
-    .body(({ x }) => add(x, val(1)))
+    .body(({ x }) => typedAdd(x, typedLit(1)))
 }
 
 describe("trigger changes", () => {
@@ -315,7 +315,7 @@ describe("trigger changes", () => {
     const widened = createFunction("guard")
       .returns("trigger")
       .plpgsql((b) => {
-        b.return(val(1))
+        b.return(typedLit(1))
       })
       .returns("bigint")
     const out = diffSchemas(withTrigger(), withTrigger(trig(), widened))
@@ -351,7 +351,7 @@ describe("trigger changes", () => {
 
 describe("non-PG dialects", () => {
   it("refuses functions and triggers at plan time", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables })
+    const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables }) })
     expect(() =>
       planMigration(db, empty, defineSchema({ tables, functions: [guard().buildNode()] })),
     ).toThrow(UnsupportedDialectFeatureError)

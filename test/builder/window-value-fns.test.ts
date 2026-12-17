@@ -1,90 +1,105 @@
 import type { PGlite } from "@electric-sql/pglite"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 
-import { typedCol } from "../../src/ast/typed-expression.ts"
-import { firstValue, lastValue, nthValue, over } from "../../src/builder/eb.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
-import { win } from "../../src/ns/win.ts"
+import { column } from "../../src/query/expression.ts"
+import { firstValue, lastValue, nthValue } from "../../src/query/functions.ts"
 import { integer, real, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
-import { sumak } from "../legacy.ts"
 
-const tables = {
-  ticks: {
-    id: serial().primaryKey(),
-    symbol: text().notNull(),
-    ts: integer().notNull(),
-    price: real().notNull(),
+const schema = defineSchema({
+  tables: {
+    ticks: {
+      id: serial().primaryKey(),
+      symbol: text().notNull(),
+      ts: integer().notNull(),
+      price: real().notNull(),
+    },
   },
-}
+})
 
-const price = typedCol<number>("price")
+const price = column<number>("price")
+const symbol = column<string>("symbol")
+const ts = column<number>("ts")
+const unboundedBoth = {
+  kind: "ROWS",
+  start: { type: "unbounded_preceding" },
+  end: { type: "unbounded_following" },
+} as const
 
 // ─── firstValue — all four dialects ───────────────────────────────────
 
 describe("firstValue(expr)", () => {
   it("emits FIRST_VALUE(...) OVER (...) on PG", () => {
-    const db = sumak({ dialect: pgDialect(), tables })
+    const db = sumak({ dialect: pgDialect(), schema })
     const q = db
       .selectFrom("ticks")
       .select({
-        opening: over(firstValue(price), (w) => w.partitionBy("symbol").orderBy("ts")),
+        opening: firstValue(price).over({ partitionBy: [symbol], orderBy: [ts.asc()] }),
       })
-      .compile(db.printer())
+      .toSQL()
     expect(q.sql).toContain('FIRST_VALUE("price") OVER')
     expect(q.sql).toContain('PARTITION BY "symbol"')
     expect(q.sql).toContain('ORDER BY "ts"')
   })
 
   it("emits FIRST_VALUE(...) OVER (...) on MySQL", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables })
+    const db = sumak({ dialect: mysqlDialect(), schema })
     const q = db
       .selectFrom("ticks")
       .select({
-        opening: over(firstValue(price), (w) => w.partitionBy("symbol").orderBy("ts")),
+        opening: firstValue(price).over({ partitionBy: [symbol], orderBy: [ts.asc()] }),
       })
-      .compile(db.printer())
+      .toSQL()
     expect(q.sql).toContain("FIRST_VALUE(`price`) OVER")
   })
 
   it("emits FIRST_VALUE(...) OVER (...) on SQLite", () => {
-    const db = sumak({ dialect: sqliteDialect(), tables })
+    const db = sumak({ dialect: sqliteDialect(), schema })
     const q = db
       .selectFrom("ticks")
       .select({
-        opening: over(firstValue(price), (w) => w.partitionBy("symbol").orderBy("ts")),
+        opening: firstValue(price).over({ partitionBy: [symbol], orderBy: [ts.asc()] }),
       })
-      .compile(db.printer())
+      .toSQL()
     expect(q.sql).toContain('FIRST_VALUE("price") OVER')
   })
 
   it("emits FIRST_VALUE(...) OVER (...) on MSSQL", () => {
-    const db = sumak({ dialect: mssqlDialect(), tables })
+    const db = sumak({ dialect: mssqlDialect(), schema })
     const q = db
       .selectFrom("ticks")
       .select({
-        opening: over(firstValue(price), (w) => w.partitionBy("symbol").orderBy("ts")),
+        opening: firstValue(price).over({ partitionBy: [symbol], orderBy: [ts.asc()] }),
       })
-      .compile(db.printer())
+      .toSQL()
     expect(q.sql).toContain("FIRST_VALUE([price]) OVER")
   })
 
   it("bare firstValue() without over() throws at print time", () => {
-    const db = sumak({ dialect: pgDialect(), tables })
+    const db = sumak({ dialect: pgDialect(), schema })
     expect(() =>
       db
         .selectFrom("ticks")
         .select({ opening: firstValue(price) })
-        .compile(db.printer()),
+        .toSQL(),
     ).toThrow(/FIRST_VALUE is a window function/)
   })
 
-  it("rejects raw JS values — must wrap in val()/typedCol()", () => {
-    expect(() => firstValue(42 as any)).toThrow(TypeError)
+  it("binds a raw JS value as a parameter", () => {
+    const db = sumak({ dialect: pgDialect(), schema })
+    const q = db
+      .selectFrom("ticks")
+      .select({ opening: firstValue(42).over({ orderBy: [ts.asc()] }) })
+      .toSQL()
+    expect(q.sql).toContain("FIRST_VALUE($1) OVER")
+    expect(q.params).toEqual([42])
   })
 })
 
@@ -92,62 +107,61 @@ describe("firstValue(expr)", () => {
 
 describe("lastValue(expr)", () => {
   it("emits LAST_VALUE(...) OVER (...) on PG", () => {
-    const db = sumak({ dialect: pgDialect(), tables })
+    const db = sumak({ dialect: pgDialect(), schema })
     const q = db
       .selectFrom("ticks")
       .select({
-        closing: over(lastValue(price), (w) =>
-          w
-            .partitionBy("symbol")
-            .orderBy("ts")
-            .rows({ type: "unbounded_preceding" }, { type: "unbounded_following" }),
-        ),
+        closing: lastValue(price).over({
+          partitionBy: [symbol],
+          orderBy: [ts.asc()],
+          frame: unboundedBoth,
+        }),
       })
-      .compile(db.printer())
+      .toSQL()
     expect(q.sql).toContain('LAST_VALUE("price") OVER')
     expect(q.sql).toContain("ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING")
   })
 
   it("emits LAST_VALUE(...) OVER (...) on MySQL", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables })
+    const db = sumak({ dialect: mysqlDialect(), schema })
     const q = db
       .selectFrom("ticks")
       .select({
-        closing: over(lastValue(price), (w) => w.partitionBy("symbol").orderBy("ts")),
+        closing: lastValue(price).over({ partitionBy: [symbol], orderBy: [ts.asc()] }),
       })
-      .compile(db.printer())
+      .toSQL()
     expect(q.sql).toContain("LAST_VALUE(`price`) OVER")
   })
 
   it("emits LAST_VALUE(...) OVER (...) on SQLite", () => {
-    const db = sumak({ dialect: sqliteDialect(), tables })
+    const db = sumak({ dialect: sqliteDialect(), schema })
     const q = db
       .selectFrom("ticks")
       .select({
-        closing: over(lastValue(price), (w) => w.partitionBy("symbol").orderBy("ts")),
+        closing: lastValue(price).over({ partitionBy: [symbol], orderBy: [ts.asc()] }),
       })
-      .compile(db.printer())
+      .toSQL()
     expect(q.sql).toContain('LAST_VALUE("price") OVER')
   })
 
   it("emits LAST_VALUE(...) OVER (...) on MSSQL", () => {
-    const db = sumak({ dialect: mssqlDialect(), tables })
+    const db = sumak({ dialect: mssqlDialect(), schema })
     const q = db
       .selectFrom("ticks")
       .select({
-        closing: over(lastValue(price), (w) => w.partitionBy("symbol").orderBy("ts")),
+        closing: lastValue(price).over({ partitionBy: [symbol], orderBy: [ts.asc()] }),
       })
-      .compile(db.printer())
+      .toSQL()
     expect(q.sql).toContain("LAST_VALUE([price]) OVER")
   })
 
   it("bare lastValue() without over() throws at print time", () => {
-    const db = sumak({ dialect: pgDialect(), tables })
+    const db = sumak({ dialect: pgDialect(), schema })
     expect(() =>
       db
         .selectFrom("ticks")
         .select({ closing: lastValue(price) })
-        .compile(db.printer()),
+        .toSQL(),
     ).toThrow(/LAST_VALUE is a window function/)
   })
 })
@@ -156,58 +170,58 @@ describe("lastValue(expr)", () => {
 
 describe("nthValue(expr, n)", () => {
   it("emits NTH_VALUE(expr, n) OVER (...) on PG", () => {
-    const db = sumak({ dialect: pgDialect(), tables })
+    const db = sumak({ dialect: pgDialect(), schema })
     const q = db
       .selectFrom("ticks")
       .select({
-        third: over(nthValue(price, 3), (w) => w.partitionBy("symbol").orderBy("ts")),
+        third: nthValue(price, 3).over({ partitionBy: [symbol], orderBy: [ts.asc()] }),
       })
-      .compile(db.printer())
+      .toSQL()
     expect(q.sql).toContain('NTH_VALUE("price", 3) OVER')
   })
 
   it("emits NTH_VALUE on MySQL", () => {
-    const db = sumak({ dialect: mysqlDialect(), tables })
+    const db = sumak({ dialect: mysqlDialect(), schema })
     const q = db
       .selectFrom("ticks")
       .select({
-        third: over(nthValue(price, 3), (w) => w.partitionBy("symbol").orderBy("ts")),
+        third: nthValue(price, 3).over({ partitionBy: [symbol], orderBy: [ts.asc()] }),
       })
-      .compile(db.printer())
+      .toSQL()
     expect(q.sql).toContain("NTH_VALUE(`price`, 3) OVER")
   })
 
   it("emits NTH_VALUE on SQLite", () => {
-    const db = sumak({ dialect: sqliteDialect(), tables })
+    const db = sumak({ dialect: sqliteDialect(), schema })
     const q = db
       .selectFrom("ticks")
       .select({
-        third: over(nthValue(price, 3), (w) => w.partitionBy("symbol").orderBy("ts")),
+        third: nthValue(price, 3).over({ partitionBy: [symbol], orderBy: [ts.asc()] }),
       })
-      .compile(db.printer())
+      .toSQL()
     expect(q.sql).toContain('NTH_VALUE("price", 3) OVER')
   })
 
   it("throws on MSSQL (NTH_VALUE has no T-SQL equivalent)", () => {
-    const db = sumak({ dialect: mssqlDialect(), tables })
+    const db = sumak({ dialect: mssqlDialect(), schema })
     expect(() =>
       db
         .selectFrom("ticks")
         .select({
-          third: over(nthValue(price, 3), (w) => w.partitionBy("symbol").orderBy("ts")),
+          third: nthValue(price, 3).over({ partitionBy: [symbol], orderBy: [ts.asc()] }),
         })
-        .compile(db.printer()),
+        .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
   })
 
   it("error message on MSSQL names the NTH_VALUE feature label", () => {
-    const db = sumak({ dialect: mssqlDialect(), tables })
+    const db = sumak({ dialect: mssqlDialect(), schema })
     try {
       db.selectFrom("ticks")
         .select({
-          third: over(nthValue(price, 3), (w) => w.partitionBy("symbol").orderBy("ts")),
+          third: nthValue(price, 3).over({ partitionBy: [symbol], orderBy: [ts.asc()] }),
         })
-        .compile(db.printer())
+        .toSQL()
       expect.fail("should have thrown")
     } catch (e) {
       const err = e as Error
@@ -216,44 +230,23 @@ describe("nthValue(expr, n)", () => {
   })
 
   it("bare nthValue() without over() throws at print time", () => {
-    const db = sumak({ dialect: pgDialect(), tables })
+    const db = sumak({ dialect: pgDialect(), schema })
     expect(() =>
       db
         .selectFrom("ticks")
         .select({ third: nthValue(price, 3) })
-        .compile(db.printer()),
+        .toSQL(),
     ).toThrow(/NTH_VALUE is a window function/)
   })
 
-  it("rejects raw JS values for expr", () => {
-    expect(() => nthValue(42 as any, 3)).toThrow(TypeError)
-  })
-})
-
-// ─── win namespace mirror ─────────────────────────────────────────────
-
-describe("win namespace", () => {
-  it("exposes firstValue, lastValue, nthValue mirroring lag/lead", () => {
-    expect(win.firstValue).toBe(firstValue)
-    expect(win.lastValue).toBe(lastValue)
-    expect(win.nthValue).toBe(nthValue)
-  })
-
-  it("win.firstValue inside over() compiles the same SQL as the flat export", () => {
-    const db = sumak({ dialect: pgDialect(), tables })
-    const a = db
+  it("binds a raw JS value for expr as a parameter", () => {
+    const db = sumak({ dialect: pgDialect(), schema })
+    const q = db
       .selectFrom("ticks")
-      .select({
-        opening: over(firstValue(price), (w) => w.partitionBy("symbol").orderBy("ts")),
-      })
-      .compile(db.printer())
-    const b = db
-      .selectFrom("ticks")
-      .select({
-        opening: over(win.firstValue(price), (w) => w.partitionBy("symbol").orderBy("ts")),
-      })
-      .compile(db.printer())
-    expect(a.sql).toBe(b.sql)
+      .select({ third: nthValue(42, 3).over({ orderBy: [ts.asc()] }) })
+      .toSQL()
+    expect(q.sql).toContain("NTH_VALUE($1, 3) OVER")
+    expect(q.params).toEqual([42])
   })
 })
 
@@ -262,7 +255,7 @@ describe("win namespace", () => {
 describe("Window-value functions — PGlite roundtrip", () => {
   let pglite: PGlite
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     pglite = await sharedPglite()
     await pglite.exec(`
       CREATE TABLE ticks (
@@ -281,20 +274,16 @@ describe("Window-value functions — PGlite roundtrip", () => {
     `)
   })
 
-  afterAll(async () => {
-    await pglite.close()
-  })
-
   it("firstValue returns the opening price for the partition", async () => {
-    const db = sumak({ dialect: pgDialect(), tables })
+    const db = sumak({ dialect: pgDialect(), schema })
     const q = db
       .selectFrom("ticks")
       .select("id", "price", "ts")
       .select({
-        opening: over(firstValue(price), (w) => w.partitionBy("symbol").orderBy("ts")),
+        opening: firstValue(price).over({ partitionBy: [symbol], orderBy: [ts.asc()] }),
       })
       .orderBy("ts")
-      .compile(db.printer())
+      .toSQL()
 
     const result = await pglite.query<{ id: number; price: number; opening: number }>(
       q.sql,
@@ -306,22 +295,21 @@ describe("Window-value functions — PGlite roundtrip", () => {
   })
 
   it("lastValue with unbounded frame returns the closing price", async () => {
-    const db = sumak({ dialect: pgDialect(), tables })
+    const db = sumak({ dialect: pgDialect(), schema })
     // Need explicit unbounded-both frame — default RANGE PRECEDING-CURRENT
     // would make LAST_VALUE return the current row's value.
     const q = db
       .selectFrom("ticks")
       .select("id", "price", "ts")
       .select({
-        closing: over(lastValue(price), (w) =>
-          w
-            .partitionBy("symbol")
-            .orderBy("ts")
-            .rows({ type: "unbounded_preceding" }, { type: "unbounded_following" }),
-        ),
+        closing: lastValue(price).over({
+          partitionBy: [symbol],
+          orderBy: [ts.asc()],
+          frame: unboundedBoth,
+        }),
       })
       .orderBy("ts")
-      .compile(db.printer())
+      .toSQL()
 
     const result = await pglite.query<{ id: number; price: number; closing: number }>(
       q.sql,
@@ -333,21 +321,20 @@ describe("Window-value functions — PGlite roundtrip", () => {
   })
 
   it("nthValue picks the Nth value (3rd) from each partition", async () => {
-    const db = sumak({ dialect: pgDialect(), tables })
+    const db = sumak({ dialect: pgDialect(), schema })
     // Use an unbounded-both frame so NTH_VALUE sees the whole partition.
     const q = db
       .selectFrom("ticks")
       .select("id", "price", "ts")
       .select({
-        third: over(nthValue(price, 3), (w) =>
-          w
-            .partitionBy("symbol")
-            .orderBy("ts")
-            .rows({ type: "unbounded_preceding" }, { type: "unbounded_following" }),
-        ),
+        third: nthValue(price, 3).over({
+          partitionBy: [symbol],
+          orderBy: [ts.asc()],
+          frame: unboundedBoth,
+        }),
       })
       .orderBy("ts")
-      .compile(db.printer())
+      .toSQL()
 
     const result = await pglite.query<{ id: number; price: number; third: number | null }>(
       q.sql,

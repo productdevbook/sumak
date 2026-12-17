@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest"
 
-import { mssqlDialect, mysqlDialect, pgDialect, sqliteDialect, sumak, tx } from "../legacy.ts"
-import type { Dialect } from "../legacy.ts"
+import { mssqlDialect } from "../../src/dialect/mssql.ts"
+import { mysqlDialect } from "../../src/dialect/mysql.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
+import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import type { Dialect } from "../../src/dialect/types.ts"
+import { tx } from "../../src/index.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 function makeDb(d: Dialect) {
-  return sumak({ dialect: d, tables: { _unused: {} as any } })
+  return sumak({ dialect: d, schema: defineSchema({ tables: {} }) })
 }
 
 describe("tx namespace — PostgreSQL", () => {

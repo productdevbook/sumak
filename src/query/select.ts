@@ -33,13 +33,15 @@ import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, JoinType, SetOperator } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { QueryContext } from "./context.ts"
-import type { Expression, ExpressionLike, RowSource, WindowSpec } from "./expression.ts"
+import type { ExpressionLike, RowSource, WindowSpec } from "./expression.ts"
 import {
   Aliased,
   OrderTerm,
   and,
-  expr,
-  isExpressionLike,
+  assertOrderColumn,
+  Expression,
+  expressionNode,
+  isExpressionValue,
   or,
   orderNode,
   withAlias,
@@ -199,7 +201,7 @@ function predicateNode(arg: unknown, method: string, tables: () => unknown): Exp
 function expressionsOf(result: unknown, method: string): ExpressionNode[] {
   const list = Array.isArray(result) ? result : [result]
   return list.map((item) => {
-    if (!isExpressionLike(item)) {
+    if (!isExpressionValue(item)) {
       throw new TypeError(
         `${method}() callback must return an expression (or an array of them); got ${item === undefined ? "undefined: is a return missing?" : typeof item}.`,
       )
@@ -212,7 +214,7 @@ function orderingsOf(result: unknown, direction: "ASC" | "DESC", nulls?: "FIRST"
   const list: unknown[] = Array.isArray(result) ? result : [result]
   return list.map((item): OrderByNode => {
     if (item instanceof OrderTerm) return orderNode(item)
-    if (!isExpressionLike(item)) {
+    if (!isExpressionValue(item)) {
       throw new TypeError(
         `orderBy() callback must return an expression, ${"asc()/desc()"} or an array of them; got ${item === undefined ? "undefined: is a return missing?" : typeof item}.`,
       )
@@ -289,7 +291,7 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
       )
     }
     for (const [alias, value] of entries) {
-      if (!isExpressionLike(value)) {
+      if (!isExpressionValue(value)) {
         throw new TypeError(`.select(): "${alias}" is not an expression.`)
       }
       into.push(withAlias(value.node, alias))
@@ -393,6 +395,7 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     nulls?: "FIRST" | "LAST",
   ): SelectBuilder<S, O, D>
   orderBy(by: unknown, direction: "ASC" | "DESC" = "ASC", nulls?: "FIRST" | "LAST"): unknown {
+    if (typeof by === "string") assertOrderColumn(by)
     const terms =
       typeof by === "function"
         ? orderingsOf(by(this.#tables()()), direction, nulls)
@@ -457,7 +460,7 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     const resolved = typeof spec === "function" ? spec(this.#tables()() as Tables<S>) : spec
     const entry: NamedWindow = {
       name,
-      partitionBy: (resolved.partitionBy ?? []).map((e) => e.node),
+      partitionBy: (resolved.partitionBy ?? []).map((e) => expressionNode(e, "partitionBy")),
       orderBy: (resolved.orderBy ?? []).map(orderNode),
       frame: resolved.frame,
       baseName: options?.from,
@@ -601,7 +604,10 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     let alias: string
     let on: unknown
     if (typeof first === "function") {
-      const source = first(this.#tables()()) as DerivedTable<string, unknown>
+      const source = first(this.#tables()())
+      if (!(source instanceof DerivedTable)) {
+        throw new TypeError("A lateral join callback must return a query named with .as().")
+      }
       table = source.node
       alias = source.alias
       on = second
@@ -662,7 +668,9 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     if (keys.length === 0) throw new Error(".cursor() needs at least one ordering key.")
     const backward = page.before !== undefined
     const terms = keys.map((key) =>
-      key instanceof OrderTerm ? key : new OrderTerm<unknown>(key.node, "ASC"),
+      key instanceof OrderTerm
+        ? key
+        : new OrderTerm<unknown>(expressionNode(key, ".cursor()"), "ASC"),
     )
     const given = backward ? page.before : page.after
     let next = this.#next({}) as SelectBuilder<S, O, D>
@@ -873,7 +881,7 @@ function cursorCompare(
   if (value === null || value === undefined) {
     throw new TypeError(`.cursor(): value ${index} is ${String(value)}; a keyset cannot hold NULL.`)
   }
-  return expr(term)[op](value as {})
+  return new Expression(term.node)[op](value as {})
 }
 
 function recursiveCte<N extends string, R, R2, D>(
@@ -920,9 +928,11 @@ export class QueryRoot<D> {
       const ref = parseTableRef(table, alias)
       from = Object.freeze(ref)
       name = ref.alias ?? ref.name
-    } else {
+    } else if (table instanceof DerivedTable || table instanceof GraphSource) {
       from = table.node
       name = table.alias
+    } else {
+      throw new TypeError("selectFrom() takes a table name or a query named with .as().")
     }
     return new SelectBuilder(this.#ctx, {
       from,

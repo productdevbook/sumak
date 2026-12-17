@@ -1,12 +1,13 @@
 import type { Expression as LegacyExpression } from "../ast/typed-expression.ts"
 import { sql as legacySql } from "../builder/sql.ts"
-import { Expression, isExpressionLike } from "./expression.ts"
+import { notifyUnsafeUsage } from "../security.ts"
+import { Expression, isExpressionValue } from "./expression.ts"
 import type { ExpressionLike } from "./expression.ts"
 
 type Interpolated = ExpressionLike<unknown> | string | number | boolean | Date | null
 
 function lift(value: Interpolated): LegacyExpression<never> | string | number | boolean | null {
-  if (isExpressionLike(value)) return value as unknown as LegacyExpression<never>
+  if (isExpressionValue(value)) return value as unknown as LegacyExpression<never>
   return value as string | number | boolean | null
 }
 
@@ -31,11 +32,12 @@ export namespace sql {
   }
 
   /** Raw SQL text with no escaping: never pass user input. */
-  export function unsafe(text: string): Expression<unknown> {
-    return new Expression(legacySql.unsafe(text).node)
+  export function unsafe<T = unknown>(text: string): Expression<T> {
+    notifyUnsafeUsage("unsafeRawExpr", text)
+    return new Expression<T>(legacySql.unsafe(text).node)
   }
 
-  export function lit(value: string | number | boolean | null): Expression<unknown> {
-    return new Expression(legacySql.lit(value).node)
+  export function lit<T extends string | number | boolean | null>(value: T): Expression<T> {
+    return new Expression<T>(legacySql.lit(value).node)
   }
 }

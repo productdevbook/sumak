@@ -2,18 +2,17 @@ import type { PGlite } from "@electric-sql/pglite"
 import { beforeEach, describe, expect, expectTypeOf, it } from "vitest"
 
 import { arg, createFunction } from "../../src/builder/ddl/function.ts"
-import { add } from "../../src/builder/eb.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { readLiveSchema } from "../../src/migrate/live.ts"
 import { applyMigration, planMigration } from "../../src/migrate/runner.ts"
+import { expr } from "../../src/query/expression.ts"
 import { schemaRoot } from "../../src/query/schema-root.ts"
 import { sql } from "../../src/query/sql.ts"
 import { boolean, integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { namedEnum } from "../../src/schema/named-enum.ts"
-import { val } from "../legacy.ts"
-import { sumak } from "../legacy.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -48,7 +47,7 @@ const schema = defineSchema({
       .args({ net: arg("integer") })
       .returns("integer")
       .languageSql()
-      .body(({ net }) => add(net, val(1)))
+      .body(({ net }) => expr(net).add(sql.lit(1)))
       .build(),
     stamp: createFunction("tsc_stamp")
       .returns("trigger")

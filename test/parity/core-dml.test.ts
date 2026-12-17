@@ -1,25 +1,28 @@
 import { describe, it } from "vitest"
 
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { boolean, integer, serial, text } from "../../src/schema/index.ts"
-import { assertParity } from "../helpers/parity-legacy.ts"
+import { assertParity } from "../helpers/parity.ts"
 
 // Dialect parity for core DML — the smallest build chain that exercises
 // identifier quoting + param placeholder style + basic clause ordering.
 // If any of these diverge, every higher-level feature will too.
 
-const TABLES = {
-  users: {
-    id: serial().primaryKey(),
-    name: text().notNull(),
-    age: integer(),
-    active: boolean(),
+const schema = defineSchema({
+  tables: {
+    users: {
+      id: serial().primaryKey(),
+      name: text().notNull(),
+      age: integer(),
+      active: boolean(),
+    },
   },
-}
+})
 
 describe("parity: core DML", () => {
   it("SELECT * FROM users", () => {
-    assertParity((db) => db.selectFrom("users").selectAll(), TABLES, {
+    assertParity((db) => db.selectFrom("users").selectAll(), schema, {
       pg: `SELECT * FROM "users"`,
       mysql: "SELECT * FROM `users`",
       sqlite: `SELECT * FROM "users"`,
@@ -33,8 +36,8 @@ describe("parity: core DML", () => {
         db
           .selectFrom("users")
           .select("id", "name")
-          .where(({ id }) => id.eq(1)),
-      TABLES,
+          .where(({ users }) => users.id.eq(1)),
+      schema,
       {
         pg: { sql: `SELECT "id", "name" FROM "users" WHERE ("id" = $1)`, params: [1] },
         mysql: { sql: "SELECT `id`, `name` FROM `users` WHERE (`id` = ?)", params: [1] },
@@ -45,7 +48,7 @@ describe("parity: core DML", () => {
   })
 
   it("INSERT ... RETURNING works on pg/sqlite, throws on mysql/mssql", () => {
-    assertParity((db) => db.insertInto("users").values({ name: "Alice" }).returning("id"), TABLES, {
+    assertParity((db) => db.insertInto("users").values({ name: "Alice" }).returning("id"), schema, {
       pg: {
         sql: `INSERT INTO "users" ("name") VALUES ($1) RETURNING "id"`,
         params: ["Alice"],
@@ -61,7 +64,7 @@ describe("parity: core DML", () => {
   it("DISTINCT ON is PG-only", () => {
     assertParity(
       (db) => db.selectFrom("users").selectAll().distinctOn("age").orderBy("age"),
-      TABLES,
+      schema,
       {
         pg: `SELECT DISTINCT ON ("age") * FROM "users" ORDER BY "age" ASC`,
         mysql: { throws: UnsupportedDialectFeatureError },
@@ -72,7 +75,7 @@ describe("parity: core DML", () => {
   })
 
   it("LIMIT / OFFSET with literal numbers inlines per dialect", () => {
-    assertParity((db) => db.selectFrom("users").selectAll().limit(10).offset(20), TABLES, {
+    assertParity((db) => db.selectFrom("users").selectAll().limit(10).offset(20), schema, {
       pg: `SELECT * FROM "users" LIMIT 10 OFFSET 20`,
       mysql: "SELECT * FROM `users` LIMIT 10 OFFSET 20",
       sqlite: `SELECT * FROM "users" LIMIT 10 OFFSET 20`,
@@ -87,8 +90,8 @@ describe("parity: core DML", () => {
         db
           .update("users")
           .set({ active: false })
-          .where(({ id }) => id.eq(7)),
-      TABLES,
+          .where(({ users }) => users.id.eq(7)),
+      schema,
       {
         pg: {
           sql: `UPDATE "users" SET "active" = $1 WHERE ("id" = $2)`,
@@ -107,7 +110,7 @@ describe("parity: core DML", () => {
   })
 
   it("DELETE with WHERE", () => {
-    assertParity((db) => db.deleteFrom("users").where(({ id }) => id.eq(99)), TABLES, {
+    assertParity((db) => db.deleteFrom("users").where(({ users }) => users.id.eq(99)), schema, {
       pg: { sql: `DELETE FROM "users" WHERE ("id" = $1)`, params: [99] },
       mysql: { sql: "DELETE FROM `users` WHERE (`id` = ?)", params: [99] },
       sqlite: { sql: `DELETE FROM "users" WHERE ("id" = ?)`, params: [99] },
