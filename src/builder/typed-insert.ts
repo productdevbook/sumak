@@ -82,41 +82,7 @@ export class TypedInsertBuilder<DB, TB extends keyof DB> {
    * Insert a single row. Columns/values inferred from Insertable<DB[TB]>.
    */
   values(row: Insertable<DB[TB]>): TypedInsertBuilder<DB, TB> {
-    const entries = Object.entries(row as Record<string, unknown>)
-    if (entries.length === 0) {
-      throw new Error(
-        ".values({}) requires at least one column — an empty object would produce invalid SQL. " +
-          "Use .defaultValues() if you want `INSERT INTO t DEFAULT VALUES`.",
-      )
-    }
-    const cols = entries.map(([k]) => k)
-    // A branded expression goes in as itself — see InsertBuilder.values.
-    const vals = entries.map((entry) =>
-      isExpression(entry[1]) ? unwrap(entry[1]) : param(0, entry[1]),
-    )
-
-    let builder = this._builder
-    const current = builder.build()
-    // Only set columns on first values() call; subsequent calls must
-    // provide the SAME set of keys in the same order. Silently
-    // producing `VALUES ($1, $2), ($3)` was a real bug.
-    if (current.columns.length === 0) {
-      builder = builder.columns(...cols)
-    } else {
-      if (cols.length !== current.columns.length || cols.some((c, i) => c !== current.columns[i])) {
-        throw new Error(
-          ".values() row shape must match the first row. Expected columns " +
-            `[${current.columns.join(", ")}], got [${cols.join(", ")}]. ` +
-            "If you need different-shape rows, issue separate INSERTs.",
-        )
-      }
-    }
-    builder = new InsertBuilder({
-      ...builder.build(),
-      values: [...builder.build().values, vals],
-    })
-
-    return this._withBuilder(builder)
+    return this._appendRows([row])
   }
 
   /**
@@ -130,7 +96,46 @@ export class TypedInsertBuilder<DB, TB extends keyof DB> {
           "`INSERT INTO t VALUES` with no rows, which is invalid SQL.",
       )
     }
-    return rows.reduce<TypedInsertBuilder<DB, TB>>((acc, row) => acc.values(row), this)
+    return this._appendRows(rows)
+  }
+
+  private _appendRows(rows: Insertable<DB[TB]>[]): TypedInsertBuilder<DB, TB> {
+    const current = this._builder.build()
+    let columns = current.columns
+    const added: ExpressionNode[][] = []
+    for (const row of rows) {
+      const entries = Object.entries(row as Record<string, unknown>)
+      if (entries.length === 0) {
+        throw new Error(
+          ".values({}) requires at least one column — an empty object would produce invalid SQL. " +
+            "Use .defaultValues() if you want `INSERT INTO t DEFAULT VALUES`.",
+        )
+      }
+      const cols = entries.map(([k]) => k)
+      // Only the first row sets the columns; later rows must repeat the same
+      // keys in the same order. Silently producing `VALUES ($1, $2), ($3)`
+      // was a real bug.
+      if (columns.length === 0) {
+        columns = cols
+      } else if (cols.length !== columns.length || cols.some((c, i) => c !== columns[i])) {
+        throw new Error(
+          ".values() row shape must match the first row. Expected columns " +
+            `[${columns.join(", ")}], got [${cols.join(", ")}]. ` +
+            "If you need different-shape rows, issue separate INSERTs.",
+        )
+      }
+      // A branded expression goes in as itself — see InsertBuilder.values.
+      added.push(
+        entries.map((entry) => (isExpression(entry[1]) ? unwrap(entry[1]) : param(0, entry[1]))),
+      )
+    }
+    return this._withBuilder(
+      new InsertBuilder({
+        ...current,
+        columns: current.columns.length === 0 ? [...columns] : current.columns,
+        values: [...current.values, ...added],
+      }),
+    )
   }
 
   /**
@@ -238,7 +243,7 @@ export class TypedInsertBuilder<DB, TB extends keyof DB> {
       | "nothing"
       | {
           update:
-            | Partial<Insertable<DB[TB]>>
+            | { [K in keyof Insertable<DB[TB]>]?: Insertable<DB[TB]>[K] | Expression<any> }
             | { column: keyof DB[TB] & string; value: Expression<any> }[]
         }
   }): TypedInsertBuilder<DB, TB> {
@@ -262,7 +267,7 @@ export class TypedInsertBuilder<DB, TB extends keyof DB> {
     } else {
       set = Object.entries(update as Record<string, unknown>)
         .filter(([, v]) => v !== undefined)
-        .map(([col, v]) => ({ column: col, value: param(0, v) }))
+        .map(([col, v]) => ({ column: col, value: isExpression(v) ? unwrap(v) : param(0, v) }))
     }
 
     if (set.length === 0) {

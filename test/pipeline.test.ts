@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest"
 
+import { typedAnd, typedCol, typedEq, typedLit } from "../src/ast/typed-expression.ts"
 import { pgDialect } from "../src/dialect/pg.ts"
-import { createRule } from "../src/optimize/optimizer.ts"
+import { createRule, optimize } from "../src/optimize/optimizer.ts"
 import { integer, serial, text } from "../src/schema/column.ts"
 import { sumak } from "../src/sumak.ts"
 
@@ -128,5 +129,65 @@ describe("7-layer pipeline integration", () => {
 
     expect(q.sql).toContain("WHERE")
     expect(q.params.length).toBeGreaterThan(0)
+  })
+
+  describe("normalize and optimize options", () => {
+    const tables = { users: { id: serial().primaryKey(), name: text().notNull() } }
+    const filter = typedAnd(typedEq(typedCol<number>("id"), typedLit(1)), typedLit(true))
+    const limitFive = createRule({
+      name: "limit-five",
+      match: (node) => node.type === "select" && !node.limit,
+      apply: (node) => ({ ...node, limit: { type: "literal", value: 5 } }) as typeof node,
+    })
+
+    it("normalizes by default", () => {
+      const db2 = sumak({ dialect: pgDialect(), tables })
+      expect(db2.selectFrom("users").select("id").where(filter).toSQL().sql).toBe(
+        'SELECT "id" FROM "users" WHERE ("id" = 1)',
+      )
+    })
+
+    it("normalize: false leaves the predicate as written", () => {
+      const db2 = sumak({ dialect: pgDialect(), tables, normalize: false })
+      expect(db2.selectFrom("users").select("id").where(filter).toSQL().sql).toBe(
+        'SELECT "id" FROM "users" WHERE (("id" = 1) AND TRUE)',
+      )
+    })
+
+    it("normalize: false still runs the rewrite rules", () => {
+      const db2 = sumak({ dialect: pgDialect(), tables, normalize: false })
+      const sub = db2.selectFrom("users").selectAll()
+      expect(db2.selectFromSubquery(sub, "u").selectAll().toSQL().sql).toBe(
+        'SELECT * FROM "users" AS "u"',
+      )
+    })
+
+    it("optimize() with normalize: false does not normalize", () => {
+      const db2 = sumak({ dialect: pgDialect(), tables, optimizeQueries: false, normalize: false })
+      const node = db2.selectFrom("users").select("id").where(filter).build()
+      expect(optimize(node, { normalize: false })).toBe(node)
+      expect(optimize(node)).not.toBe(node)
+    })
+
+    it("custom rules run in addition to the built-in rules", () => {
+      const db2 = sumak({ dialect: pgDialect(), tables, rules: [limitFive] })
+      const sub = db2.selectFrom("users").selectAll()
+      expect(db2.selectFromSubquery(sub, "u").selectAll().toSQL().sql).toBe(
+        'SELECT * FROM "users" AS "u" LIMIT 5',
+      )
+    })
+
+    it("disableRules still switches a built-in rule off next to custom rules", () => {
+      const db2 = sumak({
+        dialect: pgDialect(),
+        tables,
+        rules: [limitFive],
+        optimizeQueries: { disableRules: ["subquery-flattening"] },
+      })
+      const sub = db2.selectFrom("users").selectAll()
+      expect(db2.selectFromSubquery(sub, "u").selectAll().toSQL().sql).toBe(
+        'SELECT * FROM (SELECT * FROM "users") AS "u" LIMIT 5',
+      )
+    })
   })
 })

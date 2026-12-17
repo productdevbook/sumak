@@ -624,7 +624,7 @@ function signIndex(idx: IndexDef): string {
   return `${cols}|${unique}|${using}|${where}`
 }
 
-function createIndexFromDef(table: string, idx: IndexDef): CreateIndexNode {
+export function createIndexFromDef(table: string, idx: IndexDef): CreateIndexNode {
   const columns = idx.columns.map<{ column: string; direction?: "ASC" | "DESC" }>((c) => {
     if (typeof c === "string") return { column: c }
     return c.direction === undefined
@@ -759,7 +759,7 @@ function columnDefinitionFromDef(name: string, def: ColumnDef): ColumnDefinition
   return node
 }
 
-function createTableFromSchema(name: string, table: NormalizedTable): CreateTableNode {
+export function createTableFromSchema(name: string, table: NormalizedTable): CreateTableNode {
   return {
     type: "create_table",
     table: tableRef(name),

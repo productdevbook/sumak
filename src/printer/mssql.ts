@@ -266,6 +266,9 @@ export class MssqlPrinter extends BasePrinter {
   }
 
   protected override printInsert(node: InsertNode): string {
+    if (node.onDuplicateKeyUpdate && node.onDuplicateKeyUpdate.length > 0) {
+      assertFeature("mssql", "ON_DUPLICATE_KEY_UPDATE")
+    }
     if (node.onConflict) {
       throw new UnsupportedDialectFeatureError(
         "mssql",

@@ -1,7 +1,7 @@
 import { param, star } from "../ast/expression.ts"
 import type { ASTNode, ExpressionNode, MergeNode, SelectNode } from "../ast/nodes.ts"
 import type { Expression } from "../ast/typed-expression.ts"
-import { unwrap } from "../ast/typed-expression.ts"
+import { isExpression, unwrap } from "../ast/typed-expression.ts"
 import type { SumakExecutor } from "../driver/execute.ts"
 import { listenerFor, resultTransformer, runExecute, runQuery } from "../driver/execute.ts"
 import { deriveResultContext } from "../plugin/result-context.ts"
@@ -12,6 +12,12 @@ import type { CompiledQueryFn } from "./compiled.ts"
 import { Col } from "./eb.ts"
 import { MergeBuilder } from "./merge.ts"
 import { compiledFor, compileNode } from "./runners.ts"
+
+type WithExpressions<T> = { [K in keyof T]?: T[K] | Expression<any> }
+
+function valueNode(value: unknown): ExpressionNode {
+  return isExpression(value) ? unwrap(value) : param(0, value)
+}
 
 type MergeProxies<DB, Target extends keyof DB, Source extends keyof DB> = {
   target: { [K in keyof DB[Target] & string]: Col<any> }
@@ -95,13 +101,13 @@ export class TypedMergeBuilder<DB, Target extends keyof DB, Source extends keyof
   }
 
   whenMatchedThenUpdate(
-    values: Updateable<DB[Target]>,
+    values: WithExpressions<Updateable<DB[Target]>>,
     condition?: (proxies: MergeProxies<DB, Target, Source>) => Expression<boolean>,
   ): TypedMergeBuilder<DB, Target, Source> {
     const set: { column: string; value: ExpressionNode }[] = []
     for (const [col, val] of Object.entries(values as Record<string, unknown>)) {
       if (val !== undefined) {
-        set.push({ column: col, value: param(0, val) })
+        set.push({ column: col, value: valueNode(val) })
       }
     }
     if (set.length === 0) {
@@ -130,12 +136,12 @@ export class TypedMergeBuilder<DB, Target extends keyof DB, Source extends keyof
   }
 
   whenNotMatchedThenInsert(
-    row: Insertable<DB[Target]>,
+    row: WithExpressions<Insertable<DB[Target]>>,
     condition?: (proxies: MergeProxies<DB, Target, Source>) => Expression<boolean>,
   ): TypedMergeBuilder<DB, Target, Source> {
     const entries = Object.entries(row as Record<string, unknown>)
     const columns = entries.map(([k]) => k)
-    const values = entries.map((entry) => param(0, entry[1]))
+    const values = entries.map((entry) => valueNode(entry[1]))
     let condExpr: ExpressionNode | undefined
     if (condition) {
       const proxies = createMergeProxies<DB, Target, Source>(this._targetTable, this._sourceAlias)
@@ -152,13 +158,13 @@ export class TypedMergeBuilder<DB, Target extends keyof DB, Source extends keyof
    * `MERGE` at all and will throw at print time.
    */
   whenNotMatchedBySourceThenUpdate(
-    values: Updateable<DB[Target]>,
+    values: WithExpressions<Updateable<DB[Target]>>,
     condition?: (proxies: MergeProxies<DB, Target, Source>) => Expression<boolean>,
   ): TypedMergeBuilder<DB, Target, Source> {
     const set: { column: string; value: ExpressionNode }[] = []
     for (const [col, val] of Object.entries(values as Record<string, unknown>)) {
       if (val !== undefined) {
-        set.push({ column: col, value: param(0, val) })
+        set.push({ column: col, value: valueNode(val) })
       }
     }
     if (set.length === 0) {

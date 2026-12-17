@@ -560,9 +560,7 @@ export class TypedSelectBuilder<DB, TB extends keyof DB, O> {
   innerJoinAs<T extends keyof DB & string, A extends string>(
     table: T,
     alias: A,
-    onCallback: (cols: {
-      [Table in (TB | A) & string]: ColumnProxies<DB, TB>
-    }) => Expression<boolean>,
+    onCallback: (cols: AliasJoinProxies<DB, TB, T, A>) => Expression<boolean>,
   ): TypedSelectBuilder<DB, TB | T, O & SelectRow<DB, T>> {
     const proxies = new Proxy({} as any, {
       get(_target: any, tableName: string) {
@@ -588,9 +586,7 @@ export class TypedSelectBuilder<DB, TB extends keyof DB, O> {
   leftJoinAs<T extends keyof DB & string, A extends string>(
     table: T,
     alias: A,
-    onCallback: (cols: {
-      [Table in (TB | A) & string]: ColumnProxies<DB, TB>
-    }) => Expression<boolean>,
+    onCallback: (cols: AliasJoinProxies<DB, TB, T, A>) => Expression<boolean>,
   ): TypedSelectBuilder<DB, TB | T, O & Nullable<SelectRow<DB, T>>> {
     const proxies = new Proxy({} as any, {
       get(_target: any, tableName: string) {
@@ -904,6 +900,12 @@ export class TypedSelectBuilder<DB, TB extends keyof DB, O> {
 // ── Join helpers ──
 
 import { Col } from "./eb.ts"
+
+type AliasJoinProxies<DB, TB extends keyof DB, T extends keyof DB, A extends string> = {
+  [Name in (TB | A) & string]: Name extends A
+    ? ColumnProxies<DB, T>
+    : ColumnProxies<DB, Name & keyof DB>
+}
 
 type JoinProxies<DB, TB extends keyof DB, T extends keyof DB> = {
   [Table in (TB | T) & string]: ColumnProxies<DB, Table>

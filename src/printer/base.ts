@@ -239,6 +239,9 @@ export class BasePrinter implements Printer {
   }
 
   protected printInsert(node: InsertNode): string {
+    if (node.onDuplicateKeyUpdate && node.onDuplicateKeyUpdate.length > 0) {
+      assertFeature(this.dialect, "ON_DUPLICATE_KEY_UPDATE")
+    }
     const parts: string[] = []
 
     if (node.ctes.length > 0) {
@@ -904,6 +907,7 @@ export class BasePrinter implements Printer {
   protected printTableRef(ref: TableRefNode): string {
     let result = quoteTableRef(ref.name, this.dialect, ref.schema)
     if (ref.temporal) {
+      assertFeature(this.dialect, "TEMPORAL_FOR_SYSTEM_TIME")
       result += ` ${this.printTemporalClause(ref.temporal)}`
     }
     if (ref.alias) {

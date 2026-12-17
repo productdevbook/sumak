@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest"
 
+import { sql } from "../../src/builder/sql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
-import { boolean, integer, serial, text } from "../../src/schema/column.ts"
+import { boolean, integer, serial, text, timestamp } from "../../src/schema/column.ts"
+import { defineTable } from "../../src/schema/table.ts"
 import { sumak } from "../../src/sumak.ts"
 
 describe("generateDDL — auto CREATE TABLE from schema", () => {
@@ -138,5 +140,66 @@ describe("generateDDL — auto CREATE TABLE from schema", () => {
     const db = sumak({ dialect: pgDialect(), tables: {} })
     const ddl = db.generateDDL()
     expect(ddl).toHaveLength(0)
+  })
+
+  it("keeps composite primary keys, checks and indexes", () => {
+    const db = sumak({
+      dialect: pgDialect(),
+      tables: {
+        order_items: defineTable(
+          "order_items",
+          { orderId: integer().notNull(), sku: text().notNull(), qty: integer().notNull() },
+          {
+            constraints: {
+              primaryKey: ["orderId", "sku"],
+              checks: [{ name: "qty_positive", expression: "qty > 0" }],
+            },
+            indexes: [
+              { name: "order_items_sku_idx", columns: ["sku"] },
+              { name: "order_items_qty_uniq", columns: ["qty"], unique: true },
+            ],
+          },
+        ),
+      },
+    })
+
+    expect(db.generateDDL().map((q) => q.sql)).toEqual([
+      'CREATE TABLE "order_items" ("orderId" integer NOT NULL, "sku" text NOT NULL, "qty" integer NOT NULL, PRIMARY KEY ("orderId", "sku"), CONSTRAINT "qty_positive" CHECK (qty > 0))',
+      'CREATE INDEX "order_items_sku_idx" ON "order_items" ("sku")',
+      'CREATE UNIQUE INDEX "order_items_qty_uniq" ON "order_items" ("qty")',
+    ])
+  })
+
+  it("keeps generated columns and expression defaults", () => {
+    const db = sumak({
+      dialect: pgDialect(),
+      tables: {
+        users: defineTable("users", {
+          id: serial().primaryKey(),
+          a: integer(),
+          b: integer(),
+          total: integer().generatedAlwaysAs(sql`a + b`, { stored: true }),
+          created: timestamp().defaultTo(sql`CURRENT_TIMESTAMP`),
+        }),
+      },
+    })
+
+    expect(db.generateDDL().map((q) => q.sql)).toEqual([
+      'CREATE TABLE "users" ("id" serial PRIMARY KEY NOT NULL, "a" integer, "b" integer, "total" integer GENERATED ALWAYS AS (a + b) STORED, "created" timestamp DEFAULT CURRENT_TIMESTAMP)',
+    ])
+  })
+
+  it("ifNotExists applies to the table and to its indexes", () => {
+    const db = sumak({
+      dialect: pgDialect(),
+      tables: {
+        t: defineTable("t", { a: integer() }, { indexes: [{ name: "t_a", columns: ["a"] }] }),
+      },
+    })
+
+    expect(db.generateDDL({ ifNotExists: true }).map((q) => q.sql)).toEqual([
+      'CREATE TABLE IF NOT EXISTS "t" ("a" integer)',
+      'CREATE INDEX IF NOT EXISTS "t_a" ON "t" ("a")',
+    ])
   })
 })

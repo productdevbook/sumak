@@ -26,6 +26,7 @@ export const predicatePushdown: RewriteRule = {
     const whereParts = flattenAnd(s.where)
     const remaining: ExpressionNode[] = []
     const joins = [...s.joins]
+    let pushedAny = false
 
     for (const pred of whereParts) {
       const tables = extractTableRefs(pred)
@@ -52,6 +53,7 @@ export const predicatePushdown: RewriteRule = {
             on: join.on ? { type: "binary_op", op: "AND", left: join.on, right: pred } : pred,
           } as JoinNode
           pushed = true
+          pushedAny = true
           break
         }
       }
@@ -60,6 +62,8 @@ export const predicatePushdown: RewriteRule = {
         remaining.push(pred)
       }
     }
+
+    if (!pushedAny) return node
 
     const newWhere =
       remaining.length > 0
