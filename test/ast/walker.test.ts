@@ -7,7 +7,13 @@ import type {
   SelectNode,
   TableRefNode,
 } from "../../src/ast/nodes.ts"
-import { createSelectNode, tableRef } from "../../src/ast/nodes.ts"
+import {
+  createDeleteNode,
+  createInsertNode,
+  createSelectNode,
+  createUpdateNode,
+  tableRef,
+} from "../../src/ast/nodes.ts"
 import { ASTWalker } from "../../src/ast/walker.ts"
 
 class IdentityWalker extends ASTWalker {}
@@ -137,6 +143,40 @@ describe("ASTWalker", () => {
       // Rewritten column is new.
       expect(out.columns[1]).not.toBe(sel.columns[1])
       expect((out.columns[1] as ColumnRefNode).column).toBe("renamed")
+    })
+  })
+
+  describe("rewriting DML", () => {
+    class Upper extends ASTWalker {
+      override visitExpression(expr: ExpressionNode): ExpressionNode {
+        if (expr.type === "column_ref") return { ...expr, column: expr.column.toUpperCase() }
+        return super.visitExpression(expr)
+      }
+    }
+
+    it("rewrites insert values", () => {
+      const node = {
+        ...createInsertNode(tableRef("users")),
+        columns: ["name"],
+        values: [[col("other_col")]],
+      }
+      const out = new Upper().visitInsert(node)
+      expect((out.values[0]![0] as ColumnRefNode).column).toBe("OTHER_COL")
+    })
+
+    it("rewrites update set values", () => {
+      const node = {
+        ...createUpdateNode(tableRef("users")),
+        set: [{ column: "name", value: col("old_name") }],
+      }
+      const out = new Upper().visitUpdate(node)
+      expect((out.set[0]!.value as ColumnRefNode).column).toBe("OLD_NAME")
+    })
+
+    it("rewrites the delete where clause", () => {
+      const node = { ...createDeleteNode(tableRef("users")), where: col("status") }
+      const out = new Upper().visitDelete(node)
+      expect((out.where as ColumnRefNode).column).toBe("STATUS")
     })
   })
 

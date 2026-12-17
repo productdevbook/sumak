@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import { select } from "../../src/builder/select.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { selectNode } from "../helpers/nodes.ts"
 
 describe("pgDialect", () => {
   it("creates a dialect with name pg", () => {
@@ -12,7 +12,7 @@ describe("pgDialect", () => {
   it("creates a PgPrinter", () => {
     const dialect = pgDialect()
     const printer = dialect.createPrinter()
-    const result = printer.print(select("id").from("users").build())
+    const result = printer.print(selectNode("users", "id"))
     expect(result.sql).toContain('"id"')
   })
 })

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import { select } from "../../src/builder/select.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
+import { selectNode } from "../helpers/nodes.ts"
 
 describe("mysqlDialect", () => {
   it("creates a dialect with name mysql", () => {
@@ -12,7 +12,7 @@ describe("mysqlDialect", () => {
   it("creates a MysqlPrinter", () => {
     const dialect = mysqlDialect()
     const printer = dialect.createPrinter()
-    const result = printer.print(select("id").from("users").build())
+    const result = printer.print(selectNode("users", "id"))
     expect(result.sql).toContain("`id`")
   })
 })
