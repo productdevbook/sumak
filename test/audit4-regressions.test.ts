@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import type { ExpressionNode, SelectNode } from "../src/ast/nodes.ts"
 import { createSelectNode, tableRef } from "../src/ast/nodes.ts"
+import { case_, val } from "../src/builder/eb.ts"
 import { sql } from "../src/builder/sql.ts"
 import { pgDialect } from "../src/dialect/pg.ts"
 import { withSchema } from "../src/plugin/factories.ts"
@@ -85,18 +86,8 @@ describe("Audit #4 regressions", () => {
   describe("sql`` template — complex expression rejection", () => {
     it("throws with a helpful message instead of emitting `(?)`", () => {
       // A case expression is a "complex" node the template can't inline.
-      const complexExpr = {
-        node: {
-          type: "case",
-          whens: [
-            { condition: { type: "literal", value: true }, result: { type: "literal", value: 1 } },
-          ],
-          else_: { type: "literal", value: 0 },
-        },
-      }
-      expect(() => sql`SELECT ${complexExpr as any} FROM t`).toThrow(
-        /cannot inline a case expression/,
-      )
+      const complexExpr = case_().when(val(true), val<number>(1)).else_(val<number>(0)).end()
+      expect(() => sql`SELECT ${complexExpr} FROM t`).toThrow(/cannot inline a case expression/)
     })
   })
 

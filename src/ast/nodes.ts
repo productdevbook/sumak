@@ -778,8 +778,21 @@ export function tableRef(name: string, alias?: string, schema?: string): TableRe
   return Object.freeze({ type: "table_ref" as const, name, alias, schema })
 }
 
+const BUILT_QUERIES = new WeakSet<object>()
+
+/** Records that sumak built this query, so `isBuiltQuery` can tell it from query-shaped user data. */
+export function markBuiltQuery<N extends SelectNode>(node: N): N {
+  BUILT_QUERIES.add(node)
+  return node
+}
+
+/** False for anything that merely looks like a query, such as a parsed JSON request body. */
+export function isBuiltQuery(value: unknown): value is SelectNode {
+  return typeof value === "object" && value !== null && BUILT_QUERIES.has(value)
+}
+
 export function createSelectNode(): SelectNode {
-  return {
+  return markBuiltQuery({
     type: "select",
     distinct: false,
     columns: [],
@@ -787,7 +800,7 @@ export function createSelectNode(): SelectNode {
     groupBy: [],
     orderBy: [],
     ctes: [],
-  }
+  })
 }
 
 export function createInsertNode(table: TableRefNode): InsertNode {

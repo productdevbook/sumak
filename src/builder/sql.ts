@@ -1,4 +1,5 @@
 import type { ExpressionNode, RawNode } from "../ast/nodes.ts"
+import { brandExpression, isExpression } from "../ast/typed-expression.ts"
 import type { Expression } from "../ast/typed-expression.ts"
 import { identSentinel, literalSentinel, paramSentinel } from "../utils/raw-sentinel.ts"
 
@@ -7,7 +8,7 @@ import { identSentinel, literalSentinel, paramSentinel } from "../utils/raw-sent
  *
  * Interpolated values are handled based on their type:
  * - `Expression<T>` → embedded as AST node (printed inline)
- * - Primitive values (string, number, boolean, null) → parameterized
+ * - Everything else → parameterized, including an object that only looks like an expression
  *
  * ```ts
  * sql`SELECT * FROM users WHERE id = ${val(1)}`
@@ -32,10 +33,10 @@ export function sql<T = unknown>(
 
     if (i < values.length) {
       const value = values[i]
-      if (value !== null && typeof value === "object" && "node" in (value as any)) {
+      if (isExpression(value)) {
         // Expression<T> — inline the node's SQL representation
         // We use a placeholder that the printer will replace
-        const exprNode = (value as any).node as ExpressionNode
+        const exprNode = value.node
         if (exprNode.type === "literal") {
           sqlParts.push(literalSentinel(exprNode.value))
         } else if (exprNode.type === "param") {
@@ -88,7 +89,7 @@ export function sql<T = unknown>(
     sql: rawSql,
     params,
   }
-  return { node } as Expression<T>
+  return brandExpression<T>(node)
 }
 
 export namespace sql {
@@ -101,7 +102,7 @@ export namespace sql {
    */
   export function ref(name: string, table?: string): Expression<any> {
     const node: ExpressionNode = { type: "column_ref", column: name, table }
-    return { node } as Expression<any>
+    return brandExpression<any>(node)
   }
 
   /**
@@ -114,7 +115,7 @@ export namespace sql {
       sql: identSentinel(schema ? [schema, name] : [name]),
       params: [],
     }
-    return { node } as Expression<any>
+    return brandExpression<any>(node)
   }
 
   /**
@@ -125,7 +126,7 @@ export namespace sql {
    */
   export function unsafe(str: string): Expression<any> {
     const node: RawNode = { type: "raw", sql: str, params: [] }
-    return { node } as Expression<any>
+    return brandExpression<any>(node)
   }
 
   /**
@@ -133,6 +134,6 @@ export namespace sql {
    */
   export function lit(value: string | number | boolean | null): Expression<any> {
     const node: ExpressionNode = { type: "literal", value }
-    return { node } as Expression<any>
+    return brandExpression<any>(node)
   }
 }

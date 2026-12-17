@@ -13,7 +13,7 @@ import type {
   TemporalClause,
   ValuesClauseNode,
 } from "../ast/nodes.ts"
-import { createSelectNode } from "../ast/nodes.ts"
+import { createSelectNode, markBuiltQuery } from "../ast/nodes.ts"
 import type { JoinType, OrderDirection, SetOperator } from "../types.ts"
 import { parseColumnRef } from "../utils/column-ref.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
@@ -265,7 +265,7 @@ export class SelectBuilder {
   }
 
   build(): SelectNode {
-    return { ...this.node }
+    return markBuiltQuery({ ...this.node })
   }
 }
 
