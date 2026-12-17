@@ -81,6 +81,7 @@ src/
     mysql.ts                # MysqlPrinter (? params, backtick identifiers)
     sqlite.ts               # SqlitePrinter (? params, double-quote identifiers)
     ddl.ts                  # DDLPrinter — CREATE/ALTER/DROP → SQL
+    ddl-types.ts            # column type names per dialect
     tcl.ts                  # TclPrinter — BEGIN/COMMIT/SAVEPOINT → SQL
     formatter.ts            # SQL pretty-printer (keyword-aware)
     document.ts             # Wadler-style document algebra (text/line/nest/group/render) — internal
@@ -117,9 +118,11 @@ src/
     schema-objects.ts       # enum and view diffs, shared canonicalJson / topoOrder / callNames
     schema-routines.ts      # function and trigger diffs (OR REPLACE vs DROP + CREATE, dependents)
     schema-policies.ts      # RLS mode and policy diffs (ALTER vs DROP + CREATE)
-    live.ts                 # readLiveSchema() — live DB as the diff's before side + removals + warnings (PG, SQLite)
+    live.ts                 # readLiveSchema() — live DB as the diff's before side + removals + warnings
     live-pg.ts              # PG reader: desired schema built in a rolled-back scratch schema, both sides compared via the catalog
     live-sqlite.ts          # SQLite reader: same, with prefixed scratch tables
+    live-mysql.ts           # MySQL reader: prefixed TEMPORARY tables on one connection
+    live-mssql.ts           # SQL Server reader: prefixed scratch tables, rolled back
     live-shared.ts          # shared helpers for the live readers
   introspect/
     types.ts                # IntrospectedSchema / Table / Column
@@ -185,7 +188,7 @@ test/
 - **`sumak({ dialect, schema })`** is an alternative to `tables`, typed the same.
 - **`namedEnum(name, values)`** — `.column()` is typed as the union of the values; `defineSchema({ enums: [e] })` or the record form.
 - Removing a view, function, trigger, policy or RLS entry is not gated by `allowDestructive`; `DROP TABLE` / `DROP COLUMN` / `DROP TYPE` are. Enums, functions, triggers, RLS and policies are PG only.
-- **CLI** (`sumak migrate` / `generate`) reads the live PG or SQLite database through `readLiveSchema()`, manages only the kinds `defineSchema` declares, and needs `--allow-destructive` to drop live objects the schema lacks. MySQL / MSSQL migrate only an empty database. `sumak introspect` emits a `defineSchema` module on PG when enums, views, functions, triggers, RLS or policies exist; `CreateViewBuilder.asSql` and `createFunction(…).rawBody` carry the catalog text.
+- **CLI** (`sumak migrate` / `generate`) reads the live database through `readLiveSchema()`, manages only the kinds `defineSchema` declares, and needs `--allow-destructive` to drop live objects the schema lacks. `sumak introspect` emits a `defineSchema` module on PG when enums, views, functions, triggers, RLS or policies exist; `CreateViewBuilder.asSql` and `createFunction(…).rawBody` carry the catalog text.
 - **Build** is tsdown (unbundled ESM + `.d.mts`).
 - Exports: `defineSchema`, `namedEnum`, types `Schema`, `NamedEnum`. See README "Schema as code".
 
@@ -205,10 +208,10 @@ const db = sumak({
 ### Queries
 
 ```typescript
-db.selectFrom("users").select("id", "name").where(...).compile(db.printer())
-db.insertInto("users").values({ name: "Alice" }).returningAll().compile(db.printer())
-db.update("users").set({ active: false }).where(...).compile(db.printer())
-db.deleteFrom("users").where(...).compile(db.printer())
+db.selectFrom("users").select("id", "name").where(...).toSQL()
+db.insertInto("users").values({ name: "Alice" }).returningAll().toSQL()
+db.update("users").set({ active: false }).where(...).toSQL()
+db.deleteFrom("users").where(...).toSQL()
 ```
 
 ### Transactions
@@ -239,6 +242,15 @@ sumak({
   ...
 })
 ```
+
+### Row scoping (#221)
+
+`multiTenant` and `caslAuthz` filter a listed table in every position it can occur (FROM, each JOIN, `UPDATE … FROM`, `DELETE … USING`, upsert `DO UPDATE`, MERGE source and branches, `INSERT … SELECT`) or compilation throws. Shared logic is in `src/plugin/row-scope.ts`. RIGHT/FULL/CROSS joins become a derived table `(SELECT * FROM t WHERE …) AS t`.
+
+- `RowScopeError` (`plugin`, `table`, `reason`; extends `SecurityError`): another tenant's id written, `INSERT OR REPLACE`, `INSERT … SELECT *`, no column list, or a RIGHT/FULL join after a listed `UPDATE … FROM` / `DELETE … USING` table.
+- `multiTenant({ strict: true })` throws `CrossTenantJoinError` when a listed and an unlisted table meet in one SELECT, on either side; `.crossTenant({ reason })` opts out.
+- `db.printer()` runs the full pipeline when the instance has plugins or hooks, so `query.compile(db.printer())` is filtered like `query.toSQL()`.
+- Not covered: raw SQL, graph-table sources, `softDelete` on `UPDATE … FROM` (and on outer joins).
 
 ### Hooks
 

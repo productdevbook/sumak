@@ -59,41 +59,27 @@ describe("printWarnings", () => {
   })
 })
 
-describe("readLive on MySQL and MSSQL", () => {
-  const driverWith = (tables: string[]): Driver => {
-    let first = true
-    return {
-      async query() {
-        if (!first) return []
-        first = false
-        return tables.map((t) => ({ table_name: t, TABLE_NAME: t, name: t }))
+describe("readLive", () => {
+  const read = async (dialect: "mysql" | "mssql", tables: string[]) => {
+    const driver: Driver = {
+      async query(sql) {
+        if (/DATABASE\(\)/.test(sql)) return [{ db: "app" }]
+        return tables.map((name) => ({ name, TABLE_NAME: name, table_name: name }))
       },
       async execute() {
         return { affected: 0 }
       },
     }
-  }
-
-  const read = async (dialect: "mysql" | "mssql", tables: string[]) => {
-    const driver = driverWith(tables)
     const config: SumakConfig = {
       dialect,
       driver: () => driver,
       schema: () => ({ tables: { t: { id: serial() } } }),
     }
     const { db, desired } = await resolveSchema(config, driver)
-    return readLive(config, db, driver, desired)
+    return readLive(config, db, desired)
   }
 
   it.each(["mysql", "mssql"] as const)("treats an empty %s database as before", async (dialect) => {
     expect(await read(dialect, [])).toEqual({ before: {}, removals: [], warnings: [] })
-  })
-
-  it.each(["mysql", "mssql"] as const)("refuses a non-empty %s database", async (dialect) => {
-    const error = await read(dialect, ["legacy"]).catch((e: unknown) => e)
-    expect(error).toBeInstanceOf(CliError)
-    expect((error as Error).message).toContain(
-      `migrating a non-empty database is not supported yet on ${dialect}`,
-    )
   })
 })

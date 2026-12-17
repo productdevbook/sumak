@@ -44,7 +44,7 @@ export async function migrateCommand(
   const searchPath = config.dialect === "pg" ? config.namespace : undefined
 
   if (sub === "plan") {
-    const live = await readLive(config, db, driver, desired)
+    const live = await readLive(config, db, desired)
     printWarnings(live)
     const plan = planMigration(db, live.before, desired, { allowDestructive: true })
     if (plan.steps.length === 0) {
@@ -66,7 +66,7 @@ export async function migrateCommand(
   }
 
   const apply = async (): Promise<void> => {
-    const live = await readLive(config, db, driver, desired)
+    const live = await readLive(config, db, desired)
     printWarnings(live)
     requireDestructive(live, allowDestructive)
     const plan = planMigration(db, live.before, desired, { allowDestructive: true })

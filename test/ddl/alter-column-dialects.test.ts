@@ -140,8 +140,10 @@ describe("ALTER COLUMN per dialect", () => {
         /reset the column to nullable/,
       )
     })
-    it("set_default adds an unnamed default constraint", () => {
-      expect(alter("mssql", setDefault)).toBe("ALTER TABLE [users] ADD DEFAULT 0 FOR [age]")
+    it("set_default drops the existing default constraint, then adds an unnamed one", () => {
+      expect(alter("mssql", setDefault)).toBe(
+        "DECLARE @sumak_drop_default_0 nvarchar(max) = (SELECT N'ALTER TABLE ' + QUOTENAME(OBJECT_SCHEMA_NAME(dc.parent_object_id)) + N'.' + QUOTENAME(OBJECT_NAME(dc.parent_object_id)) + N' DROP CONSTRAINT ' + QUOTENAME(dc.name) FROM sys.default_constraints AS dc JOIN sys.columns AS c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id WHERE dc.parent_object_id = OBJECT_ID(N'[users]') AND c.name = N'age'); IF @sumak_drop_default_0 IS NOT NULL EXEC sp_executesql @sumak_drop_default_0; ALTER TABLE [users] ADD DEFAULT 0 FOR [age]",
+      )
     })
     it("set_data_type without notNull falls back to the definition", () => {
       expect(alter("mssql", { type: "set_data_type", dataType: "int" }, def)).toBe(

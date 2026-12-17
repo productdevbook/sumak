@@ -21,6 +21,12 @@ import type {
  * `database` defaults to the current `DATABASE()` — i.e. whichever
  * schema the driver is currently pointed at.
  */
+function lowerKeys(rows: readonly unknown[]): unknown[] {
+  return rows.map((row) =>
+    Object.fromEntries(Object.entries(row as object).map(([k, v]) => [k.toLowerCase(), v])),
+  )
+}
+
 export async function introspectMysql(
   driver: Driver,
   options: { database?: string } = {},
@@ -30,23 +36,27 @@ export async function introspectMysql(
   const dbClause = database ? `AND table_schema = ?` : `AND table_schema = DATABASE()`
   const params = database ? [database] : []
 
-  const tables = (await driver.query(
-    `SELECT table_name
+  const tables = lowerKeys(
+    await driver.query(
+      `SELECT table_name
        FROM information_schema.tables
        WHERE table_type = 'BASE TABLE' ${dbClause}
        ORDER BY table_name`,
-    params,
-  )) as { table_name: string }[]
+      params,
+    ),
+  ) as { table_name: string }[]
 
-  const columns = (await driver.query(
-    `SELECT
+  const columns = lowerKeys(
+    await driver.query(
+      `SELECT
        table_name, column_name, is_nullable, data_type, column_type,
        column_default, column_key, extra
      FROM information_schema.columns
      WHERE 1=1 ${dbClause}
      ORDER BY table_name, ordinal_position`,
-    params,
-  )) as {
+      params,
+    ),
+  ) as {
     table_name: string
     column_name: string
     is_nullable: "YES" | "NO"
@@ -57,8 +67,9 @@ export async function introspectMysql(
     extra: string
   }[]
 
-  const fks = (await driver.query(
-    `SELECT
+  const fks = lowerKeys(
+    await driver.query(
+      `SELECT
        kcu.table_name            AS from_table,
        kcu.column_name           AS from_column,
        kcu.constraint_name       AS constraint_name,
@@ -73,8 +84,9 @@ export async function introspectMysql(
       AND rc.constraint_schema = kcu.constraint_schema
      WHERE kcu.referenced_table_name IS NOT NULL ${dbClause.replace(/table_schema/g, "kcu.table_schema")}
      ORDER BY kcu.table_name, kcu.constraint_name, kcu.ordinal_position`,
-    params,
-  )) as {
+      params,
+    ),
+  ) as {
     from_table: string
     from_column: string
     constraint_name: string
@@ -128,8 +140,9 @@ export async function introspectMysql(
   // Primary-key and UNIQUE constraints — group columns by constraint
   // name so composite keys round-trip. PRIMARY is always named PRIMARY
   // in MySQL; UNIQUE constraints get their explicit names.
-  const keyRows = (await driver.query(
-    `SELECT tc.table_name, tc.constraint_name, tc.constraint_type, kcu.column_name, kcu.ordinal_position
+  const keyRows = lowerKeys(
+    await driver.query(
+      `SELECT tc.table_name, tc.constraint_name, tc.constraint_type, kcu.column_name, kcu.ordinal_position
        FROM information_schema.table_constraints tc
        JOIN information_schema.key_column_usage kcu
          ON kcu.constraint_name   = tc.constraint_name
@@ -138,8 +151,9 @@ export async function introspectMysql(
        WHERE tc.constraint_type IN ('PRIMARY KEY', 'UNIQUE')
          ${dbClause.replace(/table_schema/g, "tc.table_schema")}
        ORDER BY tc.table_name, tc.constraint_name, kcu.ordinal_position`,
-    params,
-  )) as {
+      params,
+    ),
+  ) as {
     table_name: string
     constraint_name: string
     constraint_type: "PRIMARY KEY" | "UNIQUE"
@@ -180,8 +194,9 @@ export async function introspectMysql(
   // succeeds, and simply report no CHECKs.
   const checksByTable = new Map<string, Array<{ name: string; expression: string }>>()
   try {
-    const checkRows = (await driver.query(
-      `SELECT cc.constraint_name, cc.check_clause, tc.table_name
+    const checkRows = lowerKeys(
+      await driver.query(
+        `SELECT cc.constraint_name, cc.check_clause, tc.table_name
          FROM information_schema.check_constraints cc
          JOIN information_schema.table_constraints tc
            ON tc.constraint_name   = cc.constraint_name
@@ -189,8 +204,9 @@ export async function introspectMysql(
          WHERE tc.constraint_type = 'CHECK'
            ${dbClause.replace(/table_schema/g, "tc.table_schema")}
          ORDER BY tc.table_name, cc.constraint_name`,
-      params,
-    )) as { constraint_name: string; check_clause: string; table_name: string }[]
+        params,
+      ),
+    ) as { constraint_name: string; check_clause: string; table_name: string }[]
     for (const r of checkRows) {
       if (!checksByTable.has(r.table_name)) checksByTable.set(r.table_name, [])
       checksByTable
@@ -204,15 +220,17 @@ export async function introspectMysql(
   // Indexes — skip PRIMARY and UNIQUE-constraint-backed indexes; those
   // round-trip via `constraints`. Group rows by (table, index_name) and
   // order columns by `seq_in_index` so composite indexes come out right.
-  const indexRows = (await driver.query(
-    `SELECT s.table_name, s.index_name, s.column_name, s.seq_in_index,
+  const indexRows = lowerKeys(
+    await driver.query(
+      `SELECT s.table_name, s.index_name, s.column_name, s.seq_in_index,
             s.non_unique, s.index_type
        FROM information_schema.statistics s
        WHERE s.index_name <> 'PRIMARY'
          ${dbClause.replace(/table_schema/g, "s.table_schema")}
        ORDER BY s.table_name, s.index_name, s.seq_in_index`,
-    params,
-  )) as {
+      params,
+    ),
+  ) as {
     table_name: string
     index_name: string
     column_name: string
@@ -254,7 +272,7 @@ export async function introspectMysql(
     const fk = fkMap.get(pkKey)
     const col: IntrospectedColumn = {
       name: row.column_name,
-      dataType: mapMysqlType(row.data_type, isSerial),
+      dataType: mapMysqlType(row.data_type, isSerial, row.column_type),
       nullable: row.is_nullable === "YES",
       isPrimaryKey: row.column_key === "PRI",
       isUnique: row.column_key === "UNI" || uqSingleColumn.has(pkKey),
@@ -391,8 +409,9 @@ function stripOuterParens(expr: string): string {
   return e.slice(1, -1).trim()
 }
 
-function mapMysqlType(dataType: string, isSerial: boolean): string {
+function mapMysqlType(dataType: string, isSerial: boolean, columnType = ""): string {
   const t = dataType.toLowerCase()
+  if (t === "tinyint" && columnType.toLowerCase().startsWith("tinyint(1)")) return "boolean"
   if (isSerial) {
     if (t === "int" || t === "integer") return "serial"
     if (t === "bigint") return "bigserial"
@@ -413,9 +432,6 @@ function mapMysqlType(dataType: string, isSerial: boolean): string {
     case "numeric":
       return "numeric"
     case "tinyint":
-      // MySQL convention: tinyint(1) ≈ boolean. Without the (1) info here
-      // we'd conflate real tiny ints; err toward integer and let users
-      // switch to boolean() manually if needed.
       return "integer"
     case "varchar":
       return "varchar"
