@@ -99,8 +99,19 @@ function operandNode(value: unknown, method: string): ExpressionNode {
       `.${method}(${String(value)}) compares with NULL, which is never true. Use .isNull() or .isNull({ negate: true }).`,
     )
   }
-  if (isBrandedExpression(value)) return value.node
+  if (isBrandedExpression(value)) {
+    if (isNullParam(value.node)) {
+      throw new TypeError(
+        `.${method}(val(null)) compares with NULL, which is never true. Use .isNull() or .isNull({ negate: true }).`,
+      )
+    }
+    return value.node
+  }
   return autoParam(value)
+}
+
+function isNullParam(node: ExpressionNode): boolean {
+  return node.type === "param" && node.value === null
 }
 
 function frozen<N extends object>(node: N): N {
