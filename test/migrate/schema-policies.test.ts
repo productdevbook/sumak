@@ -35,9 +35,9 @@ const rlsOn = (extra: Partial<Parameters<typeof defineSchema>[0]> = {}) =>
 describe("defineSchema rls and policies", () => {
   it("freezes rls and policies", () => {
     const s = rlsOn({ policies: [policy()] })
-    expect(Object.isFrozen(s.rls)).toBe(true)
-    expect(Object.isFrozen(s.policies)).toBe(true)
-    expect(Object.isFrozen(s.policies[0])).toBe(true)
+    expect(Object.isFrozen(s.objects.rls)).toBe(true)
+    expect(Object.isFrozen(s.objects.policies)).toBe(true)
+    expect(Object.isFrozen(s.objects.policies[0])).toBe(true)
   })
 
   it("rejects a policy on a table without rls", () => {
@@ -65,7 +65,7 @@ describe("defineSchema rls and policies", () => {
       rls: { orders: "enable", items: "enable" },
       policies: [policy(), { ...policy(), table: "items" }],
     })
-    expect(s.policies).toHaveLength(2)
+    expect(s.objects.policies).toHaveLength(2)
   })
 })
 

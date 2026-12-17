@@ -41,12 +41,7 @@ export function brandedSchema(
   return {
     __brand: "sumak.schema",
     tables,
-    enums: {},
-    views,
-    functions: [],
-    triggers: [],
-    rls: {},
-    policies: [],
+    objects: { enums: {}, views, functions: [], triggers: [], rls: {}, policies: [] },
   } as unknown as SchemaLike
 }
 

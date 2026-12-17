@@ -51,6 +51,13 @@ export { namedEnum } from "./named-enum.ts"
 export type { NamedEnum } from "./named-enum.ts"
 export type { Schema } from "./define-schema.ts"
 export type {
+  FunctionNames,
+  ReadableDb,
+  TableNames,
+  ViewNames,
+  WritableDb,
+} from "./schema-types.ts"
+export type {
   CheckDef,
   ExcludeDef,
   ExcludeElementDef,

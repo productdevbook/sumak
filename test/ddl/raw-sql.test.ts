@@ -37,7 +37,7 @@ describe("CREATE VIEW ... AS raw SQL", () => {
   it("is accepted by defineSchema", () => {
     const view = new CreateViewBuilder("v").asSql(sql`SELECT 1 AS a`).build()
     const schema = defineSchema({ tables: { t: { id: serial() } }, views: { v: view } })
-    expect(schema.views["v"]).toEqual(view)
+    expect(schema.objects.views["v"]).toEqual(view)
   })
 })
 

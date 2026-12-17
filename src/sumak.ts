@@ -51,7 +51,8 @@ import { MissingDriverError, runExecute, runQuery } from "./driver/execute.ts"
 import { runInTransaction } from "./driver/transaction.ts"
 import type { TransactionOptions } from "./driver/transaction.ts"
 import type { Driver, ExecuteResult, OnQueryListener, Row } from "./driver/types.ts"
-import { createIndexFromDef, createTableFromSchema } from "./migrate/diff.ts"
+import { createIndexFromDef, createTableFromSchema, normalizeSchema } from "./migrate/diff.ts"
+import type { SchemaDef } from "./migrate/diff.ts"
 import { normalizeQuery } from "./normalize/query.ts"
 import type { NormalizeOptions } from "./normalize/types.ts"
 import { optimize } from "./optimize/optimizer.ts"
@@ -67,7 +68,8 @@ import { TclPrinter } from "./printer/tcl.ts"
 import type { Printer } from "./printer/types.ts"
 import type { ColumnBuilder } from "./schema/column.ts"
 import type { Schema } from "./schema/define-schema.ts"
-import { normalizeTableEntry } from "./schema/table.ts"
+import type { TableColumns } from "./schema/schema-types.ts"
+import { isNormalizedRecord } from "./schema/table.ts"
 import type { NormalizedTable, TableConstraints, TableDefinition } from "./schema/table.ts"
 import type { SelectRow } from "./schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "./types.ts"
@@ -83,19 +85,6 @@ type TableInput =
   | TableDefinition<string, Record<string, ColumnBuilder<any, any, any>>>
 
 export type TablesConfig = Record<string, TableInput>
-
-/**
- * Resolve a {@link TableInput} to the columns-map shape that the rest
- * of the type system keys off (SelectRow / InsertRow / UpdateRow all
- * index into this). Raw maps pass through; `TableDefinition` is
- * projected onto its `columns` field.
- */
-type TableColumns<T> =
-  T extends TableDefinition<any, infer Cols>
-    ? Cols
-    : T extends Record<string, ColumnBuilder<any, any, any>>
-      ? T
-      : never
 
 /**
  * Database type derived from a {@link TablesConfig}. Equivalent to
@@ -135,7 +124,7 @@ export interface SumakSchemaConfig<
   T extends TablesConfig,
   D extends SQLDialect = SQLDialect,
 > extends Omit<SumakConfig<T, D>, "tables"> {
-  schema: Schema<T>
+  schema: Schema<T, any, any>
 }
 
 /**
@@ -166,8 +155,8 @@ export function sumak<T extends TablesConfig, D extends SQLDialect = SQLDialect>
 export function sumak<T extends TablesConfig, D extends SQLDialect = SQLDialect>(
   config: SumakConfig<T, D> | SumakSchemaConfig<T, D>,
 ): Sumak<DBFromConfig<T>, D> {
-  const tables = "schema" in config ? config.schema.tables : config.tables
-  const normalized = normalizeTablesInput(tables)
+  const normalized =
+    "schema" in config ? config.schema.normalized : normalizeSchema(config.tables as SchemaDef)
   const instance = new Sumak<DBFromConfig<T>, D>(config.dialect, config.plugins ?? [], normalized, {
     normalize: config.normalize,
     optimizeQueries: config.optimizeQueries,
@@ -177,14 +166,6 @@ export function sumak<T extends TablesConfig, D extends SQLDialect = SQLDialect>
   })
   if ("schema" in config) instance._declaredSchema = config.schema
   return instance
-}
-
-function normalizeTablesInput(tables: TablesConfig): Record<string, NormalizedTable> {
-  const out: Record<string, NormalizedTable> = {}
-  for (const [name, entry] of Object.entries(tables)) {
-    out[name] = normalizeTableEntry(entry)
-  }
-  return out
 }
 
 /**
@@ -229,7 +210,7 @@ export class Sumak<DB, D extends SQLDialect = SQLDialect> {
    * enums, views, functions, triggers, rls and policies back.
    * @internal
    */
-  _declaredSchema?: Schema
+  _declaredSchema?: Schema<any, any, any>
 
   constructor(
     dialect: Dialect<D>,
@@ -1687,6 +1668,7 @@ function normalizeConstructorTables(
     | Record<string, Record<string, ColumnBuilder<any, any, any>>>
     | Record<string, NormalizedTable>,
 ): Record<string, NormalizedTable> {
+  if (isNormalizedRecord(tables)) return tables as Record<string, NormalizedTable>
   const out: Record<string, NormalizedTable> = {}
   for (const [name, entry] of Object.entries(tables)) {
     if (

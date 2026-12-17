@@ -8,6 +8,7 @@ import { readLiveSchema } from "../../src/migrate/live.ts"
 import { planMigration } from "../../src/migrate/runner.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
+import type { Schema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
@@ -20,7 +21,7 @@ beforeEach(async () => {
 
 const tables = { lsr_items: { id: serial().primaryKey(), name: text().notNull() } }
 const probe = sumak({ dialect: pgDialect(), tables })
-const read = (schema: ReturnType<typeof defineSchema> | typeof tables) => {
+const read = (schema: Schema | typeof tables) => {
   const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables })
   return readLiveSchema(db, schema)
 }
