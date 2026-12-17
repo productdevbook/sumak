@@ -38,6 +38,7 @@ import type {
   TableDefinition,
   UniqueDef,
 } from "../schema/table.ts"
+import { columnConstraintName } from "../utils/constraint-name.ts"
 import { callNames, canonicalJson, diffEnums, diffViews, enumsInUse } from "./schema-objects.ts"
 import { diffPolicies } from "./schema-policies.ts"
 import type { PoliciesList, RlsMap } from "./schema-policies.ts"
@@ -135,6 +136,14 @@ export interface DiffOptions {
         | import("../ast/nodes.ts").ExpressionNode
     }
   >
+
+  /**
+   * Diff the column-level `.unique()`, `.references()` and `.check()` of existing columns, as
+   * constraints named after the table and column. Default true; `planMigration` turns it off on
+   * SQLite, which cannot add or drop a constraint on an existing table.
+   * @internal
+   */
+  columnConstraints?: boolean
 }
 
 /**
@@ -195,6 +204,7 @@ export function diffSchemas(
 
   const destructive: DDLNode[] = []
   const additive: DDLNode[] = [...renameTableNodes]
+  const trailing: DDLNode[] = []
 
   const enumDiff = diffEnums(before.enums, after.enums)
   if (enumDiff.removed.length > 0) {
@@ -292,7 +302,9 @@ export function diffSchemas(
       columnRenames,
       typeMigrations,
       opts.allowDestructive === "ignore",
+      opts.columnConstraints !== false,
     )
+    trailing.push(...tableDiff.trailing)
     for (const n of tableDiff.destructive) destructive.push(n)
     for (const n of tableDiff.additive) additive.push(n)
   }
@@ -302,6 +314,7 @@ export function diffSchemas(
   // throw unless the caller is explicit. The "ignore" mode just drops
   // them — handy for seed / dev flows where stale tables don't matter.
   destructive.push(...enumDiff.drop)
+  additive.push(...trailing)
   additive.push(
     ...routineDiff.createFunctions,
     ...viewDiff.create,
@@ -365,6 +378,7 @@ function describeDestructive(nodes: DDLNode[]): string {
 interface TableDiff {
   destructive: DDLNode[]
   additive: DDLNode[]
+  trailing: DDLNode[]
 }
 
 function diffTable(
@@ -374,6 +388,7 @@ function diffTable(
   columnRenames: Record<string, string> = {},
   typeMigrations: Record<string, ExpressionNode> = {},
   skipDestructive = false,
+  columnConstraints = true,
 ): TableDiff {
   // Pull out renames that target this table. The keys are
   // "table.col" — entries whose table prefix doesn't match get
@@ -402,10 +417,11 @@ function diffTable(
   const removed = [...beforeCols].filter((c) => !afterCols.has(c) && !renamedFrom.has(c))
   const shared = [...afterCols].filter((c) => beforeCols.has(c) && !renamedTo.has(c))
 
-  const destructiveActions: AlterTableAction[] = removed.map((c) => ({
-    kind: "drop_column",
-    column: c,
-  }))
+  const removedKeys = columnConstraints ? derivedConstraints(name, before.columns, removed) : []
+  const destructiveActions: AlterTableAction[] = [
+    ...removedKeys.map((c): AlterTableAction => ({ kind: "drop_constraint", name: c.name! })),
+    ...removed.map((c): AlterTableAction => ({ kind: "drop_column", column: c })),
+  ]
 
   const additiveActions: AlterTableAction[] = [...renameActions]
   for (const c of added) {
@@ -447,7 +463,18 @@ function diffTable(
   // same-named constraint; unnamed constraints are matched purely by
   // their body (see `signConstraint`). Splitting additions vs. drops
   // keeps them on either side of the destructive gate.
-  const { dropped, addedConstraints } = diffConstraints(before.constraints, after.constraints)
+  const { dropped, addedConstraints } = diffConstraints(
+    before.constraints,
+    after.constraints,
+    derivedConstraints(name, before.columns, shared),
+    derivedConstraints(name, after.columns, shared),
+  )
+  if (!columnConstraints) {
+    for (const list of [dropped, addedConstraints]) {
+      for (let i = list.length - 1; i >= 0; i--) if (derivedNodes.has(list[i]!)) list.splice(i, 1)
+    }
+  }
+  const trailingActions: AlterTableAction[] = []
   for (const c of dropped) {
     if (c.name === undefined) {
       if (skipDestructive) continue
@@ -459,7 +486,9 @@ function diffTable(
     destructiveActions.push({ kind: "drop_constraint", name: c.name })
   }
   for (const c of addedConstraints) {
-    additiveActions.push({ kind: "add_constraint", constraint: c })
+    const action: AlterTableAction = { kind: "add_constraint", constraint: c }
+    if (c.type === "fk_constraint" && derivedNodes.has(c)) trailingActions.push(action)
+    else additiveActions.push(action)
   }
 
   // Index delta. Key indexes by name (they're required-named). Bodies
@@ -467,7 +496,14 @@ function diffTable(
   // flag change surfaces as DROP + CREATE of the same name.
   const indexDelta = diffIndexes(name, before.indexes, after.indexes)
 
-  const result: TableDiff = { destructive: [], additive: [] }
+  const result: TableDiff = { destructive: [], additive: [], trailing: [] }
+  if (trailingActions.length > 0) {
+    result.trailing.push({
+      type: "alter_table",
+      table: tableRef(name),
+      actions: trailingActions,
+    } satisfies AlterTableNode)
+  }
   if (destructiveActions.length > 0) {
     result.destructive.push({
       type: "alter_table",
@@ -879,9 +915,11 @@ function materializeExclude(def: ExcludeDef): ExcludeConstraintNode {
 function diffConstraints(
   before: TableConstraints | undefined,
   after: TableConstraints | undefined,
+  beforeDerived: readonly TableConstraintNode[] = [],
+  afterDerived: readonly TableConstraintNode[] = [],
 ): { dropped: TableConstraintNode[]; addedConstraints: TableConstraintNode[] } {
-  const beforeNodes = materializeConstraints(before)
-  const afterNodes = materializeConstraints(after)
+  const beforeNodes = [...materializeConstraints(before), ...beforeDerived]
+  const afterNodes = [...materializeConstraints(after), ...afterDerived]
   const beforeMap = new Map(beforeNodes.map((n) => [signConstraint(n), n]))
   const afterMap = new Map(afterNodes.map((n) => [signConstraint(n), n]))
 
@@ -893,7 +931,74 @@ function diffConstraints(
   for (const [sig, node] of afterMap) {
     if (!beforeMap.has(sig)) addedConstraints.push(node)
   }
+  for (const d of dropped.slice()) {
+    if (liveNodes.has(d)) continue
+    const at = addedConstraints.findIndex(
+      (a) =>
+        !liveNodes.has(a) &&
+        (derivedNodes.has(d) || derivedNodes.has(a)) &&
+        signConstraintBody(a, true) === signConstraintBody(d, true),
+    )
+    if (at === -1) continue
+    addedConstraints.splice(at, 1)
+    dropped.splice(dropped.indexOf(d), 1)
+  }
   return { dropped, addedConstraints }
+}
+
+const derivedNodes = new WeakSet<object>()
+
+/**
+ * The constraints a column's own `.unique()`, `.check()` and `.references()` stand for, named
+ * after the table and column. A table-level constraint with the same body is the same key.
+ */
+function derivedConstraints(
+  table: string,
+  columns: NormalizedTable["columns"],
+  names: readonly string[],
+): TableConstraintNode[] {
+  const out: TableConstraintNode[] = []
+  const push = (node: TableConstraintNode): void => {
+    derivedNodes.add(node)
+    out.push(node)
+  }
+  for (const column of names) {
+    const def = columns[column]?._def
+    if (!def) continue
+    if (def.isUnique) {
+      push({
+        type: "unique_constraint",
+        name: columnConstraintName(table, column, "unique"),
+        columns: [column],
+        ...(def.uniqueNullsNotDistinct ? { nullsNotDistinct: true } : {}),
+      })
+    }
+    if (def.check) {
+      push({
+        type: "check_constraint",
+        name: columnConstraintName(table, column, "check"),
+        expression: def.check.node ?? {
+          type: "raw",
+          sql: def.check.sql,
+          params: def.check.params ? [...def.check.params] : [],
+        },
+      })
+    }
+    if (def.references) {
+      push({
+        type: "fk_constraint",
+        name: columnConstraintName(table, column, "foreign_key"),
+        columns: [column],
+        references: {
+          table: def.references.table,
+          columns: [def.references.column],
+          ...(def.references.onDelete ? { onDelete: def.references.onDelete } : {}),
+          ...(def.references.onUpdate ? { onUpdate: def.references.onUpdate } : {}),
+        },
+      })
+    }
+  }
+  return out
 }
 
 /**
@@ -907,8 +1012,8 @@ function signConstraint(node: TableConstraintNode): string {
   return liveNodes.has(node) ? `${sig}|live` : sig
 }
 
-function signConstraintBody(node: TableConstraintNode): string {
-  if (node.name) {
+function signConstraintBody(node: TableConstraintNode, ignoreName = false): string {
+  if (node.name && !ignoreName && !derivedNodes.has(node)) {
     // Named UNIQUE constraints mix the `nullsNotDistinct` flag into the
     // signature so a flip of the flag on a same-named constraint
     // surfaces as drop + add. Named EXCLUDE constraints fold the body
@@ -933,7 +1038,7 @@ function signConstraintBody(node: TableConstraintNode): string {
     case "check_constraint":
       return `check:${JSON.stringify(node.expression)}`
     case "fk_constraint":
-      return `fk:${node.columns.join(",")}->${node.references.table}(${node.references.columns.join(",")})`
+      return `fk:${node.columns.join(",")}->${node.references.table}(${node.references.columns.join(",")})|${node.references.onDelete ?? "NO ACTION"}|${node.references.onUpdate ?? "NO ACTION"}`
     case "exclude_constraint":
       return `exclude:${signExcludeBody(node)}`
   }

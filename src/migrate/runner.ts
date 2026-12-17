@@ -3,6 +3,7 @@ import { SumakError, UnsupportedDialectFeatureError } from "../errors.ts"
 import { mapColumnType } from "../printer/ddl-types.ts"
 import type { Sumak } from "../sumak.ts"
 import type { CompiledQuery } from "../types.ts"
+import { columnConstraintName } from "../utils/constraint-name.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import type { DiffOptions, SchemaLike } from "./diff.ts"
 import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
@@ -76,8 +77,10 @@ export function planMigration<DB>(
   after: SchemaLike,
   opts: MigrationOptions = {},
 ): MigrationPlan {
-  const nodes = diffSchemas(before, after, opts)
-  assertIndexableColumns(db.dialectName(), after)
+  const dialect = db.dialectName()
+  const nodes = diffSchemas(before, after, { ...opts, columnConstraints: dialect !== "sqlite" })
+  assertIndexableColumns(dialect, after)
+  assertTypeChangesUnblocked(dialect, nodes, before)
   const steps = nodes.map((n) => db.compileDDL(n))
   const hasDestructiveSteps = nodes.some(
     (n) =>
@@ -88,6 +91,59 @@ export function planMigration<DB>(
       (n.type === "alter_table" && n.actions.some((a) => a.kind === "drop_column")),
   )
   return Object.freeze({ nodes, steps, hasDestructiveSteps })
+}
+
+function assertTypeChangesUnblocked(
+  dialect: string,
+  nodes: readonly DDLNode[],
+  before: SchemaLike,
+): void {
+  if (dialect !== "mysql" && dialect !== "mssql") return
+  const changed: [string, string][] = []
+  const dropped = new Set<string>()
+  for (const n of nodes) {
+    if (n.type !== "alter_table") continue
+    for (const a of n.actions) {
+      if (a.kind === "alter_column" && a.set.type === "set_data_type") {
+        changed.push([n.table.name, a.column])
+      } else if (a.kind === "drop_constraint") dropped.add(`${n.table.name}.${a.name}`)
+    }
+  }
+  if (changed.length === 0) return
+  const tables = normalizeSchema(splitSchema(before).tables)
+  for (const [table, column] of changed) {
+    for (const [owner, t] of Object.entries(tables)) {
+      const keys: { name?: string; columns: string[]; table: string; refColumns: string[] }[] = [
+        ...(t.constraints?.foreignKeys ?? []).map((f) => ({
+          ...(f.name === undefined ? {} : { name: f.name }),
+          columns: [...f.columns],
+          table: f.references.table,
+          refColumns: [...f.references.columns],
+        })),
+        ...Object.entries(t.columns).flatMap(([c, b]) =>
+          b._def.references
+            ? [
+                {
+                  name: columnConstraintName(owner, c, "foreign_key"),
+                  columns: [c],
+                  table: b._def.references.table,
+                  refColumns: [b._def.references.column],
+                },
+              ]
+            : [],
+        ),
+      ]
+      for (const k of keys) {
+        const uses =
+          (owner === table && k.columns.includes(column)) ||
+          (k.table === table && k.refColumns.includes(column))
+        if (!uses || (k.name !== undefined && dropped.has(`${owner}.${k.name}`))) continue
+        throw new SumakError(
+          `cannot change the type of "${table}"."${column}" on ${dialect}: foreign key ${k.name === undefined ? "" : `"${k.name}" `}on "${owner}" (${k.columns.join(", ")}) → "${k.table}" (${k.refColumns.join(", ")}) uses it, and ${dialect} does not alter a column that a foreign key uses. Drop the foreign key, change both columns, and add it again; no data is touched.`,
+        )
+      }
+    }
+  }
 }
 
 function assertIndexableColumns(dialect: string, after: SchemaLike): void {

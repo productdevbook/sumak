@@ -1,0 +1,319 @@
+import { describe, expect, it } from "vitest"
+
+import { mssqlDialect } from "../../src/dialect/mssql.ts"
+import { mysqlDialect } from "../../src/dialect/mysql.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
+import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import { DestructiveMigrationError, diffSchemas } from "../../src/migrate/diff.ts"
+import { planMigration } from "../../src/migrate/runner.ts"
+import { ColumnBuilder, integer, serial, varchar } from "../../src/schema/column.ts"
+import { defineTable } from "../../src/schema/table.ts"
+import { sumak } from "../../src/sumak.ts"
+
+const dialects = {
+  pg: pgDialect,
+  sqlite: sqliteDialect,
+  mysql: mysqlDialect,
+  mssql: mssqlDialect,
+}
+
+type Name = keyof typeof dialects
+
+function plan(name: Name, from: Record<string, any>, to: Record<string, any>): string[] {
+  const db = sumak({ dialect: dialects[name](), tables: to })
+  return planMigration(db, from, to, { allowDestructive: true }).steps.map((s) => s.sql)
+}
+
+const base = {
+  users: { id: serial().primaryKey(), email: varchar(50) },
+  posts: { id: serial().primaryKey(), authorId: integer(), age: integer() },
+}
+const constrained = {
+  users: { id: serial().primaryKey(), email: varchar(50).unique() },
+  posts: {
+    id: serial().primaryKey(),
+    authorId: integer().references("users", "id"),
+    age: integer().check("age >= 0"),
+  },
+}
+
+describe("column-level constraints added to an existing column", () => {
+  it("pg adds a named constraint for each", () => {
+    expect(plan("pg", base, constrained)).toEqual([
+      'ALTER TABLE "users" ADD CONSTRAINT "users_email_key" UNIQUE ("email")',
+      'ALTER TABLE "posts" ADD CONSTRAINT "posts_age_check" CHECK (age >= 0)',
+      'ALTER TABLE "posts" ADD CONSTRAINT "posts_authorId_fkey" FOREIGN KEY ("authorId") REFERENCES "users" ("id")',
+    ])
+  })
+
+  it("mysql adds a named constraint for each", () => {
+    expect(plan("mysql", base, constrained)).toEqual([
+      "ALTER TABLE `users` ADD CONSTRAINT `users_email_key` UNIQUE (`email`)",
+      "ALTER TABLE `posts` ADD CONSTRAINT `posts_age_check` CHECK (age >= 0)",
+      "ALTER TABLE `posts` ADD CONSTRAINT `posts_authorId_fkey` FOREIGN KEY (`authorId`) REFERENCES `users` (`id`)",
+    ])
+  })
+
+  it("mssql adds a named constraint for each", () => {
+    expect(plan("mssql", base, constrained)).toEqual([
+      "ALTER TABLE [users] ADD CONSTRAINT [users_email_key] UNIQUE ([email])",
+      "ALTER TABLE [posts] ADD CONSTRAINT [posts_age_check] CHECK (age >= 0)",
+      "ALTER TABLE [posts] ADD CONSTRAINT [posts_authorId_fkey] FOREIGN KEY ([authorId]) REFERENCES [users] ([id])",
+    ])
+  })
+
+  it("sqlite plans nothing, since it cannot add a constraint to an existing table", () => {
+    expect(plan("sqlite", base, constrained)).toEqual([])
+    expect(plan("sqlite", constrained, base)).toEqual([])
+  })
+
+  it("diffSchemas returns the constraints as add_constraint actions named after table and column", () => {
+    const nodes = diffSchemas(base, constrained)
+    const added = nodes.flatMap((n) =>
+      n.type === "alter_table"
+        ? n.actions.flatMap((a) =>
+            a.kind === "add_constraint" ? [`${n.table.name}:${a.constraint.name}`] : [],
+          )
+        : [],
+    )
+    expect(added).toEqual([
+      "users:users_email_key",
+      "posts:posts_age_check",
+      "posts:posts_authorId_fkey",
+    ])
+  })
+
+  it("keeps a new foreign key after every column change, so a referenced column has its new type first", () => {
+    const before = {
+      posts: { id: serial().primaryKey(), authorId: integer() },
+      users: { id: new ColumnBuilder("bigint").primaryKey() },
+    }
+    const after = {
+      posts: { id: serial().primaryKey(), authorId: integer().references("users", "id") },
+      users: { id: integer().primaryKey() },
+    }
+    expect(plan("mysql", before, after)).toEqual([
+      "ALTER TABLE `users` MODIFY COLUMN `id` integer NOT NULL",
+      "ALTER TABLE `posts` ADD CONSTRAINT `posts_authorId_fkey` FOREIGN KEY (`authorId`) REFERENCES `users` (`id`)",
+    ])
+  })
+})
+
+describe("column-level constraints removed from an existing column", () => {
+  it("drops them by the same names", () => {
+    expect(plan("pg", constrained, base)).toEqual([
+      'ALTER TABLE "users" DROP CONSTRAINT "users_email_key"',
+      'ALTER TABLE "posts" DROP CONSTRAINT "posts_authorId_fkey", DROP CONSTRAINT "posts_age_check"',
+    ])
+    expect(plan("mysql", constrained, base)).toEqual([
+      "ALTER TABLE `users` DROP CONSTRAINT `users_email_key`",
+      "ALTER TABLE `posts` DROP CONSTRAINT `posts_authorId_fkey`, DROP CONSTRAINT `posts_age_check`",
+    ])
+    expect(plan("mssql", constrained, base)).toEqual([
+      "ALTER TABLE [users] DROP CONSTRAINT [users_email_key]",
+      "ALTER TABLE [posts] DROP CONSTRAINT [posts_authorId_fkey]; ALTER TABLE [posts] DROP CONSTRAINT [posts_age_check]",
+    ])
+  })
+
+  it("is gated by allowDestructive like any other constraint drop", () => {
+    expect(() => diffSchemas(constrained, base)).toThrow(DestructiveMigrationError)
+    expect(diffSchemas(constrained, base, { allowDestructive: "ignore" })).toEqual([])
+  })
+
+  it("drops the constraints of a dropped column before the column", () => {
+    const after = {
+      users: { id: serial().primaryKey() },
+      posts: { id: serial().primaryKey() },
+    }
+    expect(plan("mysql", constrained, after)).toEqual([
+      "ALTER TABLE `users` DROP CONSTRAINT `users_email_key`, DROP COLUMN `email`",
+      "ALTER TABLE `posts` DROP CONSTRAINT `posts_authorId_fkey`, DROP CONSTRAINT `posts_age_check`, DROP COLUMN `authorId`, DROP COLUMN `age`",
+    ])
+  })
+})
+
+describe("a changed column-level constraint", () => {
+  it("drops and adds a foreign key whose action changed", () => {
+    const cascade = {
+      ...constrained,
+      posts: {
+        ...constrained.posts,
+        authorId: integer().references("users", "id").onDelete("CASCADE"),
+      },
+    }
+    expect(plan("pg", constrained, cascade)).toEqual([
+      'ALTER TABLE "posts" DROP CONSTRAINT "posts_authorId_fkey"',
+      'ALTER TABLE "posts" ADD CONSTRAINT "posts_authorId_fkey" FOREIGN KEY ("authorId") REFERENCES "users" ("id") ON DELETE CASCADE',
+    ])
+  })
+
+  it("drops and adds a check whose expression changed", () => {
+    const stricter = {
+      ...constrained,
+      posts: { ...constrained.posts, age: integer().check("age > 0") },
+    }
+    expect(plan("mssql", constrained, stricter)).toEqual([
+      "ALTER TABLE [posts] DROP CONSTRAINT [posts_age_check]",
+      "ALTER TABLE [posts] ADD CONSTRAINT [posts_age_check] CHECK (age > 0)",
+    ])
+  })
+
+  it("plans nothing when nothing changed", () => {
+    for (const name of ["pg", "mysql", "mssql", "sqlite"] as const) {
+      expect(plan(name, constrained, constrained)).toEqual([])
+    }
+  })
+})
+
+describe("column-level and table-level declarations of the same key", () => {
+  const tableLevel = {
+    users: defineTable(
+      "users",
+      { id: serial().primaryKey(), email: varchar(50) },
+      { constraints: { uniques: [["email"]] } },
+    ),
+    posts: defineTable(
+      "posts",
+      { id: serial().primaryKey(), authorId: integer(), age: integer() },
+      {
+        constraints: {
+          foreignKeys: [{ columns: ["authorId"], references: { table: "users", columns: ["id"] } }],
+          checks: [{ expression: "age >= 0" }],
+        },
+      },
+    ),
+  }
+
+  it("are equal", () => {
+    for (const name of ["pg", "mysql", "mssql", "sqlite"] as const) {
+      expect(plan(name, constrained, tableLevel)).toEqual([])
+      expect(plan(name, tableLevel, constrained)).toEqual([])
+    }
+  })
+
+  it("are equal to a named table-level constraint with the same body", () => {
+    const named = {
+      ...tableLevel,
+      posts: defineTable(
+        "posts",
+        { id: serial().primaryKey(), authorId: integer(), age: integer() },
+        {
+          constraints: {
+            foreignKeys: [
+              {
+                name: "fk_author",
+                columns: ["authorId"],
+                references: { table: "users", columns: ["id"] },
+              },
+            ],
+          },
+        },
+      ),
+    }
+    const onlyForeignKey = {
+      ...constrained,
+      posts: {
+        id: serial().primaryKey(),
+        authorId: integer().references("users", "id"),
+        age: integer(),
+      },
+    }
+    expect(plan("pg", onlyForeignKey, named)).toEqual([])
+    expect(plan("pg", named, onlyForeignKey)).toEqual([])
+  })
+
+  it("differ when the foreign key action differs", () => {
+    const cascade = {
+      ...tableLevel,
+      posts: defineTable(
+        "posts",
+        { id: serial().primaryKey(), authorId: integer(), age: integer() },
+        {
+          constraints: {
+            foreignKeys: [
+              {
+                columns: ["authorId"],
+                references: { table: "users", columns: ["id"] },
+                onDelete: "CASCADE" as const,
+              },
+            ],
+            checks: [{ expression: "age >= 0" }],
+          },
+        },
+      ),
+    }
+    expect(() => diffSchemas(constrained, cascade)).toThrow(DestructiveMigrationError)
+  })
+})
+
+describe("a MySQL database created by 0.2.x", () => {
+  const live = {
+    users: { id: new ColumnBuilder("bigint unsigned auto_increment").primaryKey() },
+    posts: { id: serial().primaryKey(), authorId: integer() },
+  }
+  const desired = {
+    users: { id: serial().primaryKey() },
+    posts: { id: serial().primaryKey(), authorId: integer().references("users", "id") },
+  }
+
+  it("plans the change of the unsigned bigint id to int, then the foreign key", () => {
+    expect(plan("mysql", live, desired)).toEqual([
+      "ALTER TABLE `users` MODIFY COLUMN `id` int AUTO_INCREMENT NOT NULL",
+      "ALTER TABLE `posts` ADD CONSTRAINT `posts_authorId_fkey` FOREIGN KEY (`authorId`) REFERENCES `users` (`id`)",
+    ])
+  })
+
+  it("says which foreign key blocks the type change", () => {
+    const withKey = {
+      users: live.users,
+      posts: defineTable(
+        "posts",
+        { id: serial().primaryKey(), authorId: new ColumnBuilder("bigint unsigned") },
+        {
+          constraints: {
+            foreignKeys: [
+              {
+                name: "posts_author",
+                columns: ["authorId"],
+                references: { table: "users", columns: ["id"] },
+              },
+            ],
+          },
+        },
+      ),
+    }
+    const db = sumak({ dialect: mysqlDialect(), tables: desired })
+    expect(() => planMigration(db, withKey, desired)).toThrow(
+      /cannot change the type of "users"\."id" on mysql: foreign key "posts_author" on "posts" \(authorId\)/,
+    )
+  })
+
+  it("does not block when the plan drops that foreign key first", () => {
+    const withKey = {
+      users: live.users,
+      posts: {
+        id: serial().primaryKey(),
+        authorId: new ColumnBuilder("bigint unsigned").references("users", "id"),
+      },
+    }
+    const db = sumak({ dialect: mysqlDialect(), tables: desired })
+    expect(() => planMigration(db, withKey, desired)).toThrow(/posts_authorId_fkey/)
+    const withoutKey = { ...desired, posts: { ...desired.posts, authorId: integer() } }
+    expect(
+      planMigration(db, withKey, withoutKey, { allowDestructive: true }).steps.map((s) => s.sql),
+    ).toEqual([
+      "ALTER TABLE `posts` DROP CONSTRAINT `posts_authorId_fkey`",
+      "ALTER TABLE `users` MODIFY COLUMN `id` int AUTO_INCREMENT NOT NULL",
+      "ALTER TABLE `posts` MODIFY COLUMN `authorId` integer",
+    ])
+  })
+
+  it("lets postgres change the type of a referenced column", () => {
+    const db = sumak({ dialect: pgDialect(), tables: desired })
+    const referenced = {
+      users: live.users,
+      posts: { id: serial().primaryKey(), authorId: integer().references("users", "id") },
+    }
+    expect(() => planMigration(db, referenced, desired)).not.toThrow()
+  })
+})

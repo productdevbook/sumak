@@ -73,7 +73,7 @@ describe("readLive", () => {
     const config: SumakConfig = {
       dialect,
       driver: () => driver,
-      schema: () => ({ tables: { t: { id: serial() } } }),
+      schema: () => ({ tables: { t: { id: serial().primaryKey() } } }),
     }
     const { db, desired } = await resolveSchema(config, driver)
     return readLive(config, db, desired)

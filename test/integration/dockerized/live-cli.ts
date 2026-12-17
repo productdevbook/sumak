@@ -216,11 +216,18 @@ export function describeLiveCli(target: LiveTarget): void {
         expect(stderr).toContain("schema already up to date")
       })
 
-      const quiet = (s: string): string =>
-        s.replace(
-          /^warning: (views that already exist|lcs_audit: column-level constraint).*\n/gm,
-          "",
+      it("creates a column-level foreign key that the database enforces", async () => {
+        await migrate(config(), "up")
+        await conn.exec(
+          "INSERT INTO lcs_users (id, email, name, score) VALUES (1, 'a@x.io', 'a', 0)",
         )
+        await conn.exec("INSERT INTO lcs_audit (id, item, user_id) VALUES (1, 'ok', 1)")
+        await expect(
+          conn.exec("INSERT INTO lcs_audit (id, item, user_id) VALUES (2, 'bad', 999)"),
+        ).rejects.toThrow(/foreign key/i)
+      })
+
+      const quiet = (s: string): string => s.replace(/^warning: views that already exist.*\n/gm, "")
 
       const changes: [string, Variant, string[], boolean][] = [
         ["a column default", { scoreDefault: 5 }, ["alter_table"], false],

@@ -102,7 +102,7 @@ describe("column factories print the dialect's own type names", () => {
 })
 
 describe("serial and bigserial", () => {
-  const serialTable = { t: { id: serial(), label: text() } }
+  const serialTable = { t: { id: serial().primaryKey(), label: text() } }
   const bigserialTable = { t: { id: bigserial().primaryKey() } }
 
   it("pg is unchanged", () => {
@@ -123,18 +123,33 @@ describe("serial and bigserial", () => {
     )
   })
 
-  it("sqlite prints a serial that is not the primary key as a plain integer", () => {
-    expect(create("sqlite", { t: { id: bigserial() } })).toBe(
-      'CREATE TABLE "t" ("id" integer NOT NULL)',
+  it("sqlite refuses a serial that is not the primary key", () => {
+    expect(() => create("sqlite", { t: { id: bigserial() } })).toThrow(
+      UnsupportedDialectFeatureError,
+    )
+    expect(() => create("sqlite", { t: { id: serial() } })).toThrow(/not the primary key/)
+  })
+
+  it("mysql maps serial to int and bigserial to bigint, both AUTO_INCREMENT", () => {
+    expect(create("mysql", serialTable)).toBe(
+      "CREATE TABLE `t` (`id` int PRIMARY KEY AUTO_INCREMENT NOT NULL, `label` text)",
+    )
+    expect(create("mysql", bigserialTable)).toBe(
+      "CREATE TABLE `t` (`id` bigint PRIMARY KEY AUTO_INCREMENT NOT NULL)",
     )
   })
 
-  it("mysql keeps serial and maps bigserial onto it", () => {
-    expect(create("mysql", serialTable)).toBe(
-      "CREATE TABLE `t` (`id` serial PRIMARY KEY NOT NULL, `label` text)",
+  it("mysql accepts a serial that is a unique key and refuses one that is no key", () => {
+    expect(create("mysql", { t: { id: serial().unique() } })).toBe(
+      "CREATE TABLE `t` (`id` int AUTO_INCREMENT NOT NULL, CONSTRAINT `t_id_key` UNIQUE (`id`))",
     )
-    expect(create("mysql", bigserialTable)).toBe(
-      "CREATE TABLE `t` (`id` serial PRIMARY KEY NOT NULL)",
+    expect(() => create("mysql", { t: { id: serial() } })).toThrow(/not a key/)
+  })
+
+  it("pg and mssql keep a serial that is not a key", () => {
+    expect(create("pg", { t: { id: serial() } })).toBe('CREATE TABLE "t" ("id" serial NOT NULL)')
+    expect(create("mssql", { t: { id: serial() } })).toBe(
+      "CREATE TABLE [t] ([id] int IDENTITY(1,1) NOT NULL)",
     )
   })
 
@@ -255,10 +270,10 @@ describe("keys on a column that has no key length", () => {
 
   it("accepts varchar(n) keys", () => {
     expect(create("mysql", { t: { a: varchar(40).unique() } })).toBe(
-      "CREATE TABLE `t` (`a` varchar(40) UNIQUE)",
+      "CREATE TABLE `t` (`a` varchar(40), CONSTRAINT `t_a_key` UNIQUE (`a`))",
     )
     expect(create("mssql", { t: { a: varchar(40).unique() } })).toBe(
-      "CREATE TABLE [t] ([a] nvarchar(40) UNIQUE)",
+      "CREATE TABLE [t] ([a] nvarchar(40) CONSTRAINT [t_a_key] UNIQUE)",
     )
   })
 

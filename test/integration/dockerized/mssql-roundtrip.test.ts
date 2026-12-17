@@ -1,10 +1,12 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { mssqlDialect } from "../../../src/dialect/mssql.ts"
 import type { Driver } from "../../../src/driver/types.ts"
 import { introspectMssql } from "../../../src/introspect/mssql.ts"
-import { applyMigration } from "../../../src/migrate/runner.ts"
+import { readLiveSchema } from "../../../src/migrate/live.ts"
+import { applyMigration, planMigration } from "../../../src/migrate/runner.ts"
 import { integer, serial, text, varchar } from "../../../src/schema/column.ts"
+import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { defineTable } from "../../../src/schema/table.ts"
 import { sumak } from "../../../src/sumak.ts"
 
@@ -52,7 +54,25 @@ afterAll(async () => {
   await pool?.close?.()
 })
 
+const dropAll = async (): Promise<void> => {
+  for (const table of [
+    "it_mssql_keys_posts",
+    "it_mssql_keys_users",
+    "it_mssql_posts",
+    "it_mssql_users",
+  ]) {
+    await driver.execute(`IF OBJECT_ID('${table}', 'U') IS NOT NULL DROP TABLE ${table}`, [])
+  }
+}
+
 describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
+  beforeEach(async () => {
+    await dropAll()
+  })
+  afterEach(async () => {
+    await dropAll()
+  })
+
   it("applies DDL, introspects it back, runs a SELECT", async () => {
     const tables = {
       it_mssql_users: defineTable(
@@ -113,7 +133,122 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
     expect(row?.email).toBe("ada@x.io")
     expect(Number(row?.id)).toBe(1)
 
+    await expect(
+      driver.execute("INSERT INTO it_mssql_posts (authorId, title) VALUES (999, 'x')", []),
+    ).rejects.toThrow(/FOREIGN KEY constraint/i)
+
+    const live = await readLiveSchema(db, defineSchema({ tables }))
+    expect(live.warnings).toEqual([])
+    expect(live.removals).toEqual([])
+    expect(planMigration(db, live.before, defineSchema({ tables })).steps).toEqual([])
+
     await driver.execute("DROP TABLE it_mssql_posts", [])
     await driver.execute("DROP TABLE it_mssql_users", [])
+  })
+
+  const keysBase = {
+    it_mssql_keys_users: { id: serial().primaryKey(), email: varchar(50) },
+    it_mssql_keys_posts: { id: serial().primaryKey(), authorId: integer(), age: integer() },
+  }
+  const keys = {
+    it_mssql_keys_users: { id: serial().primaryKey(), email: varchar(50).unique() },
+    it_mssql_keys_posts: {
+      id: serial().primaryKey(),
+      authorId: integer().references("it_mssql_keys_users", "id"),
+      age: integer().check("age >= 0"),
+    },
+  }
+
+  it("adds unique, references and check to existing columns, enforces them, and plans no changes", async () => {
+    const db = sumak({ dialect: mssqlDialect(), driver, tables: keys })
+    await applyMigration(db, {}, keysBase, { transaction: false })
+    await driver.execute("INSERT INTO it_mssql_keys_users (email) VALUES ('a@x.io')", [])
+
+    const schema = defineSchema({ tables: keys })
+    const live = await readLiveSchema(db, schema)
+    expect(live.warnings).toEqual([])
+    expect(planMigration(db, live.before, schema).steps.map((s) => s.sql)).toEqual([
+      "ALTER TABLE [it_mssql_keys_users] ADD CONSTRAINT [it_mssql_keys_users_email_key] UNIQUE ([email])",
+      "ALTER TABLE [it_mssql_keys_posts] ADD CONSTRAINT [it_mssql_keys_posts_age_check] CHECK (age >= 0)",
+      "ALTER TABLE [it_mssql_keys_posts] ADD CONSTRAINT [it_mssql_keys_posts_authorId_fkey] FOREIGN KEY ([authorId]) REFERENCES [it_mssql_keys_users] ([id])",
+    ])
+    await applyMigration(db, live.before, schema, { transaction: false })
+
+    await expect(
+      driver.execute("INSERT INTO it_mssql_keys_users (email) VALUES ('a@x.io')", []),
+    ).rejects.toThrow(/UNIQUE KEY constraint/i)
+    await expect(
+      driver.execute("INSERT INTO it_mssql_keys_posts (authorId) VALUES (999)", []),
+    ).rejects.toThrow(/FOREIGN KEY constraint/i)
+    await expect(
+      driver.execute("INSERT INTO it_mssql_keys_posts (authorId, age) VALUES (1, -1)", []),
+    ).rejects.toThrow(/CHECK constraint/i)
+    await driver.execute("INSERT INTO it_mssql_keys_posts (authorId, age) VALUES (1, 1)", [])
+
+    const again = await readLiveSchema(db, schema)
+    expect(again.warnings).toEqual([])
+    expect(again.removals).toEqual([])
+    expect(planMigration(db, again.before, schema).steps).toEqual([])
+  })
+
+  it("drops them again when the schema no longer declares them", async () => {
+    const db = sumak({ dialect: mssqlDialect(), driver, tables: keysBase })
+    await applyMigration(db, {}, keys, { transaction: false })
+    await expect(
+      driver.execute("INSERT INTO it_mssql_keys_posts (authorId) VALUES (999)", []),
+    ).rejects.toThrow(/FOREIGN KEY constraint/i)
+
+    await applyMigration(db, keys, keysBase, { allowDestructive: true, transaction: false })
+    await driver.execute("INSERT INTO it_mssql_keys_posts (authorId, age) VALUES (999, -1)", [])
+    await driver.execute("INSERT INTO it_mssql_keys_users (email) VALUES ('a@x.io')", [])
+    await driver.execute("INSERT INTO it_mssql_keys_users (email) VALUES ('a@x.io')", [])
+  })
+
+  it("adds a column with a reference as a real foreign key", async () => {
+    const withColumn = {
+      ...keysBase,
+      it_mssql_keys_posts: {
+        ...keysBase.it_mssql_keys_posts,
+        editorId: integer().references("it_mssql_keys_users", "id"),
+      },
+    }
+    const db = sumak({ dialect: mssqlDialect(), driver, tables: withColumn })
+    await applyMigration(db, {}, keysBase, { transaction: false })
+    await applyMigration(db, keysBase, withColumn, { transaction: false })
+    await expect(
+      driver.execute("INSERT INTO it_mssql_keys_posts (editorId) VALUES (999)", []),
+    ).rejects.toThrow(/FOREIGN KEY constraint/i)
+  })
+
+  it("drops constraints a database created by 0.2.x holds under generated names, by those names", async () => {
+    await driver.execute(
+      "CREATE TABLE it_mssql_keys_users (id int IDENTITY(1,1) PRIMARY KEY NOT NULL, email nvarchar(50) UNIQUE)",
+      [],
+    )
+    await driver.execute(
+      "CREATE TABLE it_mssql_keys_posts (id int IDENTITY(1,1) PRIMARY KEY NOT NULL, authorId int REFERENCES it_mssql_keys_users(id), age int CHECK (age >= 0))",
+      [],
+    )
+    const db = sumak({ dialect: mssqlDialect(), driver, tables: keys })
+    const schema = defineSchema({ tables: keys })
+    const live = await readLiveSchema(db, schema)
+    expect(live.warnings).toEqual([])
+    expect(live.removals).toEqual([])
+    expect(planMigration(db, live.before, schema).steps).toEqual([])
+
+    const without = defineSchema({ tables: keysBase })
+    const liveWithout = await readLiveSchema(db, without)
+    const plan = planMigration(db, liveWithout.before, without, { allowDestructive: true })
+    const sqls = plan.steps.map((s) => s.sql).join("; ")
+    expect(sqls).toMatch(/DROP CONSTRAINT \[UQ__/)
+    expect(sqls).toMatch(/DROP CONSTRAINT \[FK__/)
+    expect(sqls).toMatch(/DROP CONSTRAINT \[CK__/)
+    await applyMigration(db, liveWithout.before, without, {
+      allowDestructive: true,
+      transaction: false,
+    })
+    await driver.execute("INSERT INTO it_mssql_keys_posts (authorId, age) VALUES (999, -1)", [])
+    const after = await readLiveSchema(db, without)
+    expect(planMigration(db, after.before, without).steps).toEqual([])
   })
 })

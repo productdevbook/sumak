@@ -335,7 +335,7 @@ export function smallint(): NullableColumn<number> {
 }
 
 export function serial(): ColumnBuilder<number, number | undefined, number, true> {
-  return new ColumnBuilder("serial", { hasDefault: true, isNotNull: true, isPrimaryKey: true })
+  return new ColumnBuilder("serial", { hasDefault: true, isNotNull: true })
 }
 
 export function bigserial(): ColumnBuilder<bigint, bigint | undefined, bigint, true> {

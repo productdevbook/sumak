@@ -47,7 +47,7 @@ afterEach(() => {
 
 describe("sqlite column types", () => {
   it("inserts without an id into a serial primary key", async () => {
-    const tables = { sct_users: { id: serial(), name: text().notNull() } }
+    const tables = { sct_users: { id: serial().primaryKey(), name: text().notNull() } }
     const db = sumak({ dialect: sqliteDialect(), driver: betterSqlite3Driver(raw), tables })
     await applyMigration(db, {}, tables)
 
@@ -71,7 +71,7 @@ describe("sqlite column types", () => {
   it("stores and reads back a table with every factory type, then plans no changes", async () => {
     const tables = {
       sct_all: {
-        id: serial(),
+        id: serial().primaryKey(),
         c_smallint: smallint().notNull(),
         c_integer: integer().notNull(),
         c_bigint: bigint().notNull(),
@@ -149,7 +149,7 @@ describe("sqlite column types", () => {
   })
 
   it("introspects a rowid alias as serial", async () => {
-    const tables = { sct_intro: { id: serial(), name: text() } }
+    const tables = { sct_intro: { id: serial().primaryKey(), name: text() } }
     const driver = betterSqlite3Driver(raw)
     const db = sumak({ dialect: sqliteDialect(), driver, tables })
     await applyMigration(db, {}, tables)
@@ -162,7 +162,7 @@ describe("sqlite column types", () => {
 
   it("warns about a serial column an older version created, and plans nothing", async () => {
     raw.exec('CREATE TABLE "sct_legacy" ("id" serial PRIMARY KEY NOT NULL, "name" text)')
-    const tables = { sct_legacy: { id: serial(), name: text() } }
+    const tables = { sct_legacy: { id: serial().primaryKey(), name: text() } }
     const db = sumak({ dialect: sqliteDialect(), driver: betterSqlite3Driver(raw), tables })
 
     const live = await readLiveSchema(db, tables)

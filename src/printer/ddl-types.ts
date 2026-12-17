@@ -41,8 +41,10 @@ function mysqlType(type: string): MappedType {
   switch (type) {
     case "text":
       return UNKEYABLE(type)
+    case "serial":
+      return { type: "int", trailing: ["AUTO_INCREMENT"], unkeyable: false }
     case "bigserial":
-      return PLAIN("serial")
+      return { type: "bigint", trailing: ["AUTO_INCREMENT"], unkeyable: false }
     case "jsonb":
       return PLAIN("json")
     case "uuid":
