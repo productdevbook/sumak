@@ -7,6 +7,7 @@ import {
   cast as rawCast,
   not as rawNot,
 } from "../ast/expression.ts"
+import { isBuiltQuery } from "../ast/nodes.ts"
 import type {
   CaseNode,
   ExpressionNode,
@@ -253,6 +254,13 @@ export class Col<T> {
         right: nullCheck,
       }
       return wrap(combined)
+    }
+    if (!isBuiltQuery(values)) {
+      throw new TypeError(
+        ".in() expects an array of values or a query from .build(). Got " +
+          (values === null ? "null" : typeof values) +
+          ". A query-shaped object is refused because user input could inject SQL through it.",
+      )
     }
     return wrap({ type: "in", expr: this._node, values, negated })
   }
