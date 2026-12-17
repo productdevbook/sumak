@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest"
 
+import { compileDDL } from "../../src/ddl.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { integer, serial, varchar } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { columnConstraintName } from "../../src/utils/constraint-name.ts"
-import { sumak } from "../legacy.ts"
 
 const dialects = {
   pg: pgDialect,
@@ -19,8 +21,8 @@ const dialects = {
 type Name = keyof typeof dialects
 
 function ddl(name: Name, from: Record<string, any>, to: Record<string, any>): string[] {
-  const db = sumak({ dialect: dialects[name](), tables: to })
-  return diffSchemas(from, to).map((node) => db.compileDDL(node).sql)
+  const db = sumak({ dialect: dialects[name](), schema: defineSchema({ tables: to }) })
+  return diffSchemas(from, to).map((node) => compileDDL(db, node).sql)
 }
 
 const users = { id: serial().primaryKey(), email: varchar(50).unique() }

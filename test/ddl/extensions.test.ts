@@ -3,34 +3,39 @@ import { btree_gist } from "@electric-sql/pglite/contrib/btree_gist"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { CreateExtensionBuilder, DropExtensionBuilder } from "../../src/builder/ddl/extension.ts"
+import { compileDDL, ddl } from "../../src/ddl.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { SecurityError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { DDLPrinter } from "../../src/printer/ddl.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
+import type { Sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
-import { sumak } from "../legacy.ts"
 
-const pg = sumak({ dialect: pgDialect(), tables: {} })
-const my = sumak({ dialect: mysqlDialect(), tables: {} })
-const sqlite = sumak({ dialect: sqliteDialect(), tables: {} })
-const mssql = sumak({ dialect: mssqlDialect(), tables: {} })
+const emptySchema = defineSchema({ tables: {} })
+
+const pg = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
+const my = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: {} }) })
+const sqlite = sumak({ dialect: sqliteDialect(), schema: defineSchema({ tables: {} }) })
+const mssql = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
 
 describe("CREATE EXTENSION — PostgreSQL", () => {
   it("emits the bare form", () => {
-    const q = pg.compileDDL(pg.schema.createExtension("pgcrypto").build())
+    const q = compileDDL(pg, ddl(pg).createExtension("pgcrypto").build())
     expect(q.sql).toBe('CREATE EXTENSION "pgcrypto"')
     expect(q.params).toEqual([])
   })
 
   it("IF NOT EXISTS", () => {
-    const q = pg.compileDDL(pg.schema.createExtension("btree_gist").ifNotExists().build())
+    const q = compileDDL(pg, ddl(pg).createExtension("btree_gist").ifNotExists().build())
     expect(q.sql).toBe('CREATE EXTENSION IF NOT EXISTS "btree_gist"')
   })
 
   it("SCHEMA", () => {
-    const q = pg.compileDDL(pg.schema.createExtension("pg_trgm").schema("public").build())
+    const q = compileDDL(pg, ddl(pg).createExtension("pg_trgm").schema("public").build())
     expect(q.sql).toBe('CREATE EXTENSION "pg_trgm" SCHEMA "public"')
   })
 
@@ -39,18 +44,19 @@ describe("CREATE EXTENSION — PostgreSQL", () => {
     // because PG `VERSION` accepts a string, not an identifier. The
     // dotted form is why the version validator is looser than the
     // identifier one.
-    const q = pg.compileDDL(pg.schema.createExtension("postgis").version("3.4.2").build())
+    const q = compileDDL(pg, ddl(pg).createExtension("postgis").version("3.4.2").build())
     expect(q.sql).toBe(`CREATE EXTENSION "postgis" VERSION '3.4.2'`)
   })
 
   it("CASCADE", () => {
-    const q = pg.compileDDL(pg.schema.createExtension("postgis").cascade().build())
+    const q = compileDDL(pg, ddl(pg).createExtension("postgis").cascade().build())
     expect(q.sql).toBe('CREATE EXTENSION "postgis" CASCADE')
   })
 
   it("all options combined — IF NOT EXISTS, SCHEMA, VERSION, CASCADE", () => {
-    const q = pg.compileDDL(
-      pg.schema
+    const q = compileDDL(
+      pg,
+      ddl(pg)
         .createExtension("postgis")
         .ifNotExists()
         .schema("public")
@@ -64,14 +70,14 @@ describe("CREATE EXTENSION — PostgreSQL", () => {
   })
 
   it("hyphenated name (uuid-ossp) survives identifier quoting", () => {
-    const q = pg.compileDDL(pg.schema.createExtension("uuid-ossp").build())
+    const q = compileDDL(pg, ddl(pg).createExtension("uuid-ossp").build())
     // The hyphen would otherwise force PG to treat it as `uuid - ossp`,
     // so the identifier slot quoting is what makes this work.
     expect(q.sql).toBe('CREATE EXTENSION "uuid-ossp"')
   })
 
   it("builders are immutable (fluent clone)", () => {
-    const a = pg.schema.createExtension("pgcrypto")
+    const a = ddl(pg).createExtension("pgcrypto")
     const b = a.ifNotExists()
     const c = b.cascade()
     expect(a.build().ifNotExists).toBeUndefined()
@@ -84,33 +90,34 @@ describe("CREATE EXTENSION — PostgreSQL", () => {
 
 describe("DROP EXTENSION — PostgreSQL", () => {
   it("emits the bare form", () => {
-    const q = pg.compileDDL(pg.schema.dropExtension("pgcrypto").build())
+    const q = compileDDL(pg, ddl(pg).dropExtension("pgcrypto").build())
     expect(q.sql).toBe('DROP EXTENSION "pgcrypto"')
   })
 
   it("IF EXISTS", () => {
-    const q = pg.compileDDL(pg.schema.dropExtension("pgcrypto").ifExists().build())
+    const q = compileDDL(pg, ddl(pg).dropExtension("pgcrypto").ifExists().build())
     expect(q.sql).toBe('DROP EXTENSION IF EXISTS "pgcrypto"')
   })
 
   it("CASCADE", () => {
-    const q = pg.compileDDL(pg.schema.dropExtension("pgcrypto").cascade().build())
+    const q = compileDDL(pg, ddl(pg).dropExtension("pgcrypto").cascade().build())
     expect(q.sql).toBe('DROP EXTENSION "pgcrypto" CASCADE')
   })
 
   it("RESTRICT (explicit default)", () => {
-    const q = pg.compileDDL(pg.schema.dropExtension("pgcrypto").restrict().build())
+    const q = compileDDL(pg, ddl(pg).dropExtension("pgcrypto").restrict().build())
     expect(q.sql).toBe('DROP EXTENSION "pgcrypto" RESTRICT')
   })
 
   it("multiple names (comma-separated)", () => {
-    const q = pg.compileDDL(pg.schema.dropExtension(["pgcrypto", "uuid-ossp"]).build())
+    const q = compileDDL(pg, ddl(pg).dropExtension(["pgcrypto", "uuid-ossp"]).build())
     expect(q.sql).toBe('DROP EXTENSION "pgcrypto", "uuid-ossp"')
   })
 
   it("IF EXISTS + multiple names + CASCADE", () => {
-    const q = pg.compileDDL(
-      pg.schema.dropExtension(["pgcrypto", "uuid-ossp"]).ifExists().cascade().build(),
+    const q = compileDDL(
+      pg,
+      ddl(pg).dropExtension(["pgcrypto", "uuid-ossp"]).ifExists().cascade().build(),
     )
     expect(q.sql).toBe('DROP EXTENSION IF EXISTS "pgcrypto", "uuid-ossp" CASCADE')
   })
@@ -119,20 +126,20 @@ describe("DROP EXTENSION — PostgreSQL", () => {
     // The grammar treats CASCADE and RESTRICT as mutually exclusive.
     // The builder normalizes by clearing the other flag, so "last call
     // wins" gives you a printable node.
-    const node = pg.schema.dropExtension("pgcrypto").cascade().restrict().build()
+    const node = ddl(pg).dropExtension("pgcrypto").cascade().restrict().build()
     expect(node.cascade).toBeUndefined()
     expect(node.restrict).toBe(true)
   })
 
   it("calling restrict() then cascade() flips the same way", () => {
-    const node = pg.schema.dropExtension("pgcrypto").restrict().cascade().build()
+    const node = ddl(pg).dropExtension("pgcrypto").restrict().cascade().build()
     expect(node.restrict).toBeUndefined()
     expect(node.cascade).toBe(true)
   })
 
   it("hand-rolled AST with both CASCADE and RESTRICT throws", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "drop_extension",
         names: ["pgcrypto"],
         cascade: true,
@@ -143,7 +150,7 @@ describe("DROP EXTENSION — PostgreSQL", () => {
 
   it("hand-rolled AST with empty names list throws", () => {
     expect(() =>
-      pg.compileDDL({
+      compileDDL(pg, {
         type: "drop_extension",
         names: [],
       }),
@@ -152,8 +159,8 @@ describe("DROP EXTENSION — PostgreSQL", () => {
 })
 
 describe("Extensions are PostgreSQL-only", () => {
-  const create = (db: typeof pg) => db.compileDDL(db.schema.createExtension("pgcrypto").build())
-  const drop = (db: typeof pg) => db.compileDDL(db.schema.dropExtension("pgcrypto").build())
+  const create = (db: typeof pg) => compileDDL(db, ddl(db).createExtension("pgcrypto").build())
+  const drop = (db: typeof pg) => compileDDL(db, ddl(db).dropExtension("pgcrypto").build())
 
   it("MySQL: CREATE EXTENSION refused", () => {
     expect(() => create(my as any)).toThrow(UnsupportedDialectFeatureError)
@@ -279,14 +286,14 @@ describe("Extension-version validator rejects injection", () => {
 
 describe("db.compile() routes Create/DropExtensionNode through DDLPrinter", () => {
   it("CreateExtensionNode round-trips through compile()", () => {
-    const node = pg.schema.createExtension("btree_gist").ifNotExists().build()
-    const q = pg.compile(node)
+    const node = ddl(pg).createExtension("btree_gist").ifNotExists().build()
+    const q = compileDDL(pg, node)
     expect(q.sql).toBe('CREATE EXTENSION IF NOT EXISTS "btree_gist"')
   })
 
   it("DropExtensionNode round-trips through compile()", () => {
-    const node = pg.schema.dropExtension("btree_gist").ifExists().build()
-    const q = pg.compile(node)
+    const node = ddl(pg).dropExtension("btree_gist").ifExists().build()
+    const q = compileDDL(pg, node)
     expect(q.sql).toBe('DROP EXTENSION IF EXISTS "btree_gist"')
   })
 })
@@ -321,7 +328,7 @@ describe("PGlite roundtrip — btree_gist", () => {
   // anything in the grammar is off (missing space, wrong quoting),
   // PGlite would reject at parse time.
   let pgdb: PGlite
-  let db: ReturnType<typeof sumak<{}>>
+  let db: Sumak<typeof emptySchema, "pg">
 
   beforeAll(async () => {
     // PGlite ships extensions as separate npm sub-paths — load
@@ -330,7 +337,11 @@ describe("PGlite roundtrip — btree_gist", () => {
     // PGlite's bundled extension list contains only `plpgsql`.
     pgdb = new PGlite({ extensions: { btree_gist } })
     await pgdb.waitReady
-    db = sumak({ dialect: pgDialect(), tables: {}, driver: pgliteDriver(pgdb) })
+    db = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({ tables: {} }),
+      driver: pgliteDriver(pgdb),
+    })
   })
 
   afterAll(async () => {
@@ -339,7 +350,7 @@ describe("PGlite roundtrip — btree_gist", () => {
 
   it("CREATE EXTENSION IF NOT EXISTS btree_gist; load; DROP EXTENSION", async () => {
     // Create — first call installs it.
-    const createSql = db.compileDDL(db.schema.createExtension("btree_gist").ifNotExists().build())
+    const createSql = compileDDL(db, ddl(db).createExtension("btree_gist").ifNotExists().build())
     await pgdb.exec(createSql.sql)
 
     // Confirm the extension is loaded via the pg_extension catalog.
@@ -362,7 +373,7 @@ describe("PGlite roundtrip — btree_gist", () => {
     `)
 
     // Drop — second call removes it.
-    const dropSql = db.compileDDL(db.schema.dropExtension("btree_gist").cascade().build())
+    const dropSql = compileDDL(db, ddl(db).dropExtension("btree_gist").cascade().build())
     await pgdb.exec(dropSql.sql)
 
     const stillThere = await pgdb.query<{ extname: string }>(
@@ -373,7 +384,7 @@ describe("PGlite roundtrip — btree_gist", () => {
 
   it("IF EXISTS makes drop idempotent", async () => {
     // No-op when the extension isn't there — should not throw.
-    const sql = db.compileDDL(db.schema.dropExtension("btree_gist").ifExists().build())
+    const sql = compileDDL(db, ddl(db).dropExtension("btree_gist").ifExists().build())
     await pgdb.exec(sql.sql)
   })
 

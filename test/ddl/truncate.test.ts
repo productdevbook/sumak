@@ -1,15 +1,16 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { truncate, compileDDL, ddl } from "../../src/ddl.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
-import { truncate } from "../legacy.ts"
-import { sumak } from "../legacy.ts"
 
 describe("TRUNCATE TABLE — builder shape", () => {
   it("truncate(string) wraps a single-table node", () => {
@@ -58,195 +59,196 @@ describe("TRUNCATE TABLE — builder shape", () => {
 })
 
 describe("TRUNCATE TABLE — PG emission", () => {
-  const db = sumak({ dialect: pgDialect(), tables: {} })
+  const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
 
   it("simple form", () => {
-    const q = db.compileDDL(truncate("users").build())
+    const q = compileDDL(db, truncate("users").build())
     expect(q.sql).toBe('TRUNCATE TABLE "users"')
   })
 
   it("schema-qualified", () => {
-    const q = db.compileDDL(truncate({ name: "events", schema: "audit" }).build())
+    const q = compileDDL(db, truncate({ name: "events", schema: "audit" }).build())
     expect(q.sql).toBe('TRUNCATE TABLE "audit"."events"')
   })
 
   it("multi-table list", () => {
-    const q = db.compileDDL(truncate(["users", "orders"]).build())
+    const q = compileDDL(db, truncate(["users", "orders"]).build())
     expect(q.sql).toBe('TRUNCATE TABLE "users", "orders"')
   })
 
   it("ONLY before the table list", () => {
-    const q = db.compileDDL(truncate("events").only().build())
+    const q = compileDDL(db, truncate("events").only().build())
     expect(q.sql).toBe('TRUNCATE TABLE ONLY "events"')
   })
 
   it("RESTART IDENTITY", () => {
-    const q = db.compileDDL(truncate("users").restartIdentity().build())
+    const q = compileDDL(db, truncate("users").restartIdentity().build())
     expect(q.sql).toBe('TRUNCATE TABLE "users" RESTART IDENTITY')
   })
 
   it("CASCADE", () => {
-    const q = db.compileDDL(truncate("users").cascade().build())
+    const q = compileDDL(db, truncate("users").cascade().build())
     expect(q.sql).toBe('TRUNCATE TABLE "users" CASCADE')
   })
 
   it("CONTINUE IDENTITY is the default and emits no keyword", () => {
-    const q = db.compileDDL(truncate("users").continueIdentity().build())
+    const q = compileDDL(db, truncate("users").continueIdentity().build())
     expect(q.sql).toBe('TRUNCATE TABLE "users"')
   })
 
   it("RESTRICT is the default and emits no keyword", () => {
-    const q = db.compileDDL(truncate("users").restrict().build())
+    const q = compileDDL(db, truncate("users").restrict().build())
     expect(q.sql).toBe('TRUNCATE TABLE "users"')
   })
 
   it("all modifiers in combination", () => {
-    const q = db.compileDDL(
+    const q = compileDDL(
+      db,
       truncate(["users", "orders"]).only().restartIdentity().cascade().build(),
     )
     expect(q.sql).toBe('TRUNCATE TABLE ONLY "users", "orders" RESTART IDENTITY CASCADE')
   })
 
-  it("via db.schema.truncate", () => {
-    const q = db.compileDDL(db.schema.truncate("users").build())
+  it("via ddl(db).truncate", () => {
+    const q = compileDDL(db, ddl(db).truncate("users").build())
     expect(q.sql).toBe('TRUNCATE TABLE "users"')
   })
 
-  it("via db.schema.truncate with multi-table list", () => {
-    const q = db.compileDDL(db.schema.truncate(["a", "b", "c"]).restartIdentity().build())
+  it("via ddl(db).truncate with multi-table list", () => {
+    const q = compileDDL(db, ddl(db).truncate(["a", "b", "c"]).restartIdentity().build())
     expect(q.sql).toBe('TRUNCATE TABLE "a", "b", "c" RESTART IDENTITY')
   })
 })
 
 describe("TRUNCATE TABLE — MySQL", () => {
-  const db = sumak({ dialect: mysqlDialect(), tables: {} })
+  const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: {} }) })
 
   it("simple form works", () => {
-    const q = db.compileDDL(truncate("users").build())
+    const q = compileDDL(db, truncate("users").build())
     expect(q.sql).toBe("TRUNCATE TABLE `users`")
   })
 
   it("rejects multi-table list", () => {
-    expect(() => db.compileDDL(truncate(["a", "b"]).build())).toThrow(
+    expect(() => compileDDL(db, truncate(["a", "b"]).build())).toThrow(
       UnsupportedDialectFeatureError,
     )
   })
 
   it("rejects ONLY", () => {
-    expect(() => db.compileDDL(truncate("t").only().build())).toThrow(
+    expect(() => compileDDL(db, truncate("t").only().build())).toThrow(
       UnsupportedDialectFeatureError,
     )
   })
 
   it("rejects RESTART IDENTITY", () => {
-    expect(() => db.compileDDL(truncate("t").restartIdentity().build())).toThrow(
+    expect(() => compileDDL(db, truncate("t").restartIdentity().build())).toThrow(
       UnsupportedDialectFeatureError,
     )
   })
 
   it("rejects CONTINUE IDENTITY", () => {
-    expect(() => db.compileDDL(truncate("t").continueIdentity().build())).toThrow(
+    expect(() => compileDDL(db, truncate("t").continueIdentity().build())).toThrow(
       UnsupportedDialectFeatureError,
     )
   })
 
   it("rejects CASCADE", () => {
-    expect(() => db.compileDDL(truncate("t").cascade().build())).toThrow(
+    expect(() => compileDDL(db, truncate("t").cascade().build())).toThrow(
       UnsupportedDialectFeatureError,
     )
   })
 
   it("rejects RESTRICT", () => {
-    expect(() => db.compileDDL(truncate("t").restrict().build())).toThrow(
+    expect(() => compileDDL(db, truncate("t").restrict().build())).toThrow(
       UnsupportedDialectFeatureError,
     )
   })
 })
 
 describe("TRUNCATE TABLE — MSSQL", () => {
-  const db = sumak({ dialect: mssqlDialect(), tables: {} })
+  const db = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
 
   it("simple form works", () => {
-    const q = db.compileDDL(truncate("users").build())
+    const q = compileDDL(db, truncate("users").build())
     expect(q.sql).toBe("TRUNCATE TABLE [users]")
   })
 
   it("schema-qualified simple form", () => {
-    const q = db.compileDDL(truncate({ name: "events", schema: "audit" }).build())
+    const q = compileDDL(db, truncate({ name: "events", schema: "audit" }).build())
     expect(q.sql).toBe("TRUNCATE TABLE [audit].[events]")
   })
 
   it("rejects multi-table list", () => {
-    expect(() => db.compileDDL(truncate(["a", "b"]).build())).toThrow(
+    expect(() => compileDDL(db, truncate(["a", "b"]).build())).toThrow(
       UnsupportedDialectFeatureError,
     )
   })
 
   it("rejects ONLY", () => {
-    expect(() => db.compileDDL(truncate("t").only().build())).toThrow(
+    expect(() => compileDDL(db, truncate("t").only().build())).toThrow(
       UnsupportedDialectFeatureError,
     )
   })
 
   it("rejects RESTART IDENTITY (use DBCC CHECKIDENT)", () => {
-    expect(() => db.compileDDL(truncate("t").restartIdentity().build())).toThrow(/DBCC CHECKIDENT/)
+    expect(() => compileDDL(db, truncate("t").restartIdentity().build())).toThrow(/DBCC CHECKIDENT/)
   })
 
   it("rejects CASCADE", () => {
-    expect(() => db.compileDDL(truncate("t").cascade().build())).toThrow(
+    expect(() => compileDDL(db, truncate("t").cascade().build())).toThrow(
       UnsupportedDialectFeatureError,
     )
   })
 })
 
 describe("TRUNCATE TABLE — SQLite refusal", () => {
-  const db = sumak({ dialect: sqliteDialect(), tables: {} })
+  const db = sumak({ dialect: sqliteDialect(), schema: defineSchema({ tables: {} }) })
 
   it("refuses with a pointer at DELETE FROM", () => {
-    expect(() => db.compileDDL(truncate("t").build())).toThrow(/deleteFrom/)
+    expect(() => compileDDL(db, truncate("t").build())).toThrow(/deleteFrom/)
   })
 
   it("refuses regardless of modifiers", () => {
-    expect(() => db.compileDDL(truncate("t").cascade().build())).toThrow(
+    expect(() => compileDDL(db, truncate("t").cascade().build())).toThrow(
       UnsupportedDialectFeatureError,
     )
   })
 
   it("refuses the legacy single-table builder too", () => {
-    expect(() => db.compileDDL(db.schema.truncateTable("t").build())).toThrow(
+    expect(() => compileDDL(db, ddl(db).truncateTable("t").build())).toThrow(
       UnsupportedDialectFeatureError,
     )
   })
 })
 
 describe("TRUNCATE TABLE — guard against bad combinations", () => {
-  const db = sumak({ dialect: pgDialect(), tables: {} })
+  const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
 
   it("rejects cascade + restrict set together", () => {
     // The fluent chain replaces them, but a directly-built AST with
     // both set should still fail at print.
     const node = truncate("t").build()
     const bad = { ...node, cascade: true, restrict: true }
-    expect(() => db.compileDDL(bad)).toThrow(/mutually exclusive/)
+    expect(() => compileDDL(db, bad)).toThrow(/mutually exclusive/)
   })
 
   it("rejects restartIdentity + continueIdentity set together", () => {
     const node = truncate("t").build()
     const bad = { ...node, restartIdentity: true, continueIdentity: true }
-    expect(() => db.compileDDL(bad)).toThrow(/mutually exclusive/)
+    expect(() => compileDDL(db, bad)).toThrow(/mutually exclusive/)
   })
 })
 
 describe("TRUNCATE TABLE — back-compat with truncateTable(name)", () => {
   it("still emits the same SQL on PG", () => {
-    const db = sumak({ dialect: pgDialect(), tables: {} })
-    const q = db.compileDDL(db.schema.truncateTable("users").restartIdentity().cascade().build())
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
+    const q = compileDDL(db, ddl(db).truncateTable("users").restartIdentity().cascade().build())
     expect(q.sql).toBe('TRUNCATE TABLE "users" RESTART IDENTITY CASCADE')
   })
 
   it("schema-qualified single-table form works", () => {
-    const db = sumak({ dialect: pgDialect(), tables: {} })
-    const q = db.compileDDL(db.schema.truncateTable("t", "audit").build())
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
+    const q = compileDDL(db, ddl(db).truncateTable("t", "audit").build())
     expect(q.sql).toBe('TRUNCATE TABLE "audit"."t"')
   })
 })
@@ -263,7 +265,11 @@ describe("TRUNCATE TABLE — PGlite roundtrip", () => {
   })
 
   it("inserts rows, truncates, observes count = 0", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: {} })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: {} }),
+    })
 
     await pg.query(`CREATE TABLE truncate_test (id serial PRIMARY KEY, val text)`)
     await pg.query(`INSERT INTO truncate_test (val) VALUES ('a'), ('b'), ('c')`)
@@ -273,7 +279,7 @@ describe("TRUNCATE TABLE — PGlite roundtrip", () => {
     )
     expect(Number(before.rows[0]!.count)).toBe(3)
 
-    await db.executeCompiledNoRows(db.compileDDL(truncate("truncate_test").build()))
+    await db.executeCompiledNoRows(compileDDL(db, truncate("truncate_test").build()))
 
     const after = await pg.query<{ count: string }>(
       `SELECT count(*)::text AS count FROM truncate_test`,
@@ -284,7 +290,11 @@ describe("TRUNCATE TABLE — PGlite roundtrip", () => {
   })
 
   it("RESTART IDENTITY resets the attached sequence", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: {} })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: {} }),
+    })
 
     await pg.query(`CREATE TABLE truncate_seq_test (id serial PRIMARY KEY, val text)`)
     await pg.query(`INSERT INTO truncate_seq_test (val) VALUES ('a'), ('b'), ('c')`)
@@ -293,7 +303,7 @@ describe("TRUNCATE TABLE — PGlite roundtrip", () => {
     expect(beforeIds.rows.map((r) => Number(r.id))).toEqual([1, 2, 3])
 
     await db.executeCompiledNoRows(
-      db.compileDDL(truncate("truncate_seq_test").restartIdentity().build()),
+      compileDDL(db, truncate("truncate_seq_test").restartIdentity().build()),
     )
 
     await pg.query(`INSERT INTO truncate_seq_test (val) VALUES ('x')`)
@@ -305,7 +315,11 @@ describe("TRUNCATE TABLE — PGlite roundtrip", () => {
   })
 
   it("multi-table TRUNCATE empties both", async () => {
-    const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), tables: {} })
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: {} }),
+    })
 
     await pg.query(`CREATE TABLE truncate_multi_a (id serial PRIMARY KEY)`)
     await pg.query(`CREATE TABLE truncate_multi_b (id serial PRIMARY KEY)`)
@@ -314,7 +328,7 @@ describe("TRUNCATE TABLE — PGlite roundtrip", () => {
     await pg.query(`INSERT INTO truncate_multi_b DEFAULT VALUES`)
 
     await db.executeCompiledNoRows(
-      db.compileDDL(truncate(["truncate_multi_a", "truncate_multi_b"]).build()),
+      compileDDL(db, truncate(["truncate_multi_a", "truncate_multi_b"]).build()),
     )
 
     const countA = await pg.query<{ count: string }>(

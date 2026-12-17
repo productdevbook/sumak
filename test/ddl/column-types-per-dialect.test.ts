@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { compileDDL } from "../../src/ddl.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
@@ -31,9 +32,10 @@ import {
   uuid,
   varchar,
 } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
+import { sumak } from "../../src/sumak.ts"
 import { validateDataType } from "../../src/utils/security.ts"
-import { sumak } from "../legacy.ts"
 
 const dialects = {
   pg: pgDialect,
@@ -45,9 +47,9 @@ const dialects = {
 type Name = keyof typeof dialects
 
 function ddl(name: Name, from: Record<string, any>, to: Record<string, any>): string {
-  const db = sumak({ dialect: dialects[name](), tables: to })
+  const db = sumak({ dialect: dialects[name](), schema: defineSchema({ tables: to }) })
   return diffSchemas(from, to)
-    .map((node) => db.compileDDL(node).sql)
+    .map((node) => compileDDL(db, node).sql)
     .join("; ")
 }
 
@@ -166,8 +168,8 @@ describe("serial and bigserial", () => {
   })
 
   it("mssql does not repeat IDENTITY when autoIncrement is also set", () => {
-    const db = sumak({ dialect: mssqlDialect(), tables: {} })
-    const sql = db.compileDDL({
+    const db = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
+    const sql = compileDDL(db, {
       type: "create_table",
       table: { type: "table_ref", name: "t" },
       columns: [{ type: "column_definition", name: "id", dataType: "serial", autoIncrement: true }],
@@ -245,9 +247,9 @@ describe("keys on a column that has no key length", () => {
       UnsupportedDialectFeatureError,
     )
     expect(() => create(name, { t: { a: text().primaryKey() } })).toThrow(/use varchar\(n\)/)
-    const db = sumak({ dialect: dialects[name](), tables: {} })
+    const db = sumak({ dialect: dialects[name](), schema: defineSchema({ tables: {} }) })
     const withConstraint = (type: "pk_constraint" | "unique_constraint") =>
-      db.compileDDL({
+      compileDDL(db, {
         type: "create_table",
         table: { type: "table_ref", name: "t" },
         columns: [
@@ -294,7 +296,7 @@ describe("keys on a column that has no key length", () => {
           { indexes: [{ name: "t_a_idx", columns: ["a"] }] },
         ),
       }
-      const db = sumak({ dialect: dialects[name](), tables: {} })
+      const db = sumak({ dialect: dialects[name](), schema: defineSchema({ tables: {} }) })
       expect(() => planMigration(db, {}, tables as any)).toThrow(UnsupportedDialectFeatureError)
     },
   )
