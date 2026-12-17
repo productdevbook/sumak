@@ -2,22 +2,23 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { mssqlDialect } from "../../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../../src/dialect/mysql.ts"
+import { defineSchema } from "../../../src/schema/define-schema.ts"
+import { sumak } from "../../../src/sumak.ts"
 import {
   FN_CASES,
   FN_FIXTURES,
   FN_TABLES,
   compileCase,
   normalizeRows,
-} from "../../helpers/function-catalog.ts"
+} from "../../helpers/function-cases.ts"
 import { FN_EXPECTED } from "../../helpers/function-expected.ts"
-import { sumak } from "../../legacy.ts"
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
 const enabled = env?.INTEGRATION_DB === "1"
 const DATABASE = "sumak_live_functions"
 
-const mysqlDb = sumak({ dialect: mysqlDialect(), tables: FN_TABLES })
-const mssqlDb = sumak({ dialect: mssqlDialect(), tables: FN_TABLES })
+const mysqlDb = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: FN_TABLES }) })
+const mssqlDb = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: FN_TABLES }) })
 
 let mysqlPool: any
 let mssqlPool: any

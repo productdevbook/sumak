@@ -1,43 +1,87 @@
-import type { Expression as LegacyExpression } from "../ast/typed-expression.ts"
-import { sql as legacySql } from "../builder/sql.ts"
+import type { ExpressionNode, RawNode } from "../ast/nodes.ts"
 import { notifyUnsafeUsage } from "../security.ts"
+import { identSentinel, literalSentinel, paramSentinel } from "../utils/raw-sentinel.ts"
 import { Expression, isExpressionValue } from "./expression.ts"
 import type { ExpressionLike } from "./expression.ts"
 
 type Interpolated = ExpressionLike<unknown> | string | number | boolean | Date | null
 
-function lift(value: Interpolated): LegacyExpression<never> | string | number | boolean | null {
-  if (isExpressionValue(value)) return value as unknown as LegacyExpression<never>
-  return value as string | number | boolean | null
+// oxlint-disable-next-line no-control-regex -- intentional sentinel
+const PARAM_SENTINEL = /\u0000SUMAK_PARAM_(\d+)\u0000/g
+
+function embed(node: ExpressionNode, params: unknown[]): string {
+  switch (node.type) {
+    case "literal":
+      return literalSentinel(node.value)
+    case "param":
+      params.push(node.value)
+      return paramSentinel(params.length - 1)
+    case "column_ref":
+      return identSentinel(node.table ? [node.table, node.column] : [node.column])
+    case "raw": {
+      const offset = params.length
+      params.push(...node.params)
+      return node.sql.replaceAll(
+        PARAM_SENTINEL,
+        (_, n) => `\u0000SUMAK_PARAM_${Number(n) + offset}\u0000`,
+      )
+    }
+    default:
+      throw new TypeError(
+        "sql`` template cannot inline a " +
+          `${node.type} expression. Extract it to a named column ` +
+          "via `.select({ alias: expr })` and reference the alias, or " +
+          "use the builder API directly.",
+      )
+  }
 }
 
 /**
  * Raw SQL with every interpolated value bound as a parameter; an interpolated expression is
- * embedded where it stands.
+ * embedded where it stands. Column references, `sql.ref`, `sql.table` and literals stay
+ * placeholders that the printer fills in, so they are quoted and spelled for the target dialect.
  */
 export function sql<T = unknown>(
   strings: TemplateStringsArray,
   ...values: Interpolated[]
 ): Expression<T> {
-  return new Expression<T>(legacySql<T>(strings, ...values.map(lift)).node)
+  const params: unknown[] = []
+  let text = ""
+  for (let i = 0; i < strings.length; i++) {
+    text += strings[i]!
+    if (i >= values.length) continue
+    const value = values[i]
+    if (isExpressionValue(value)) {
+      text += embed(value.node, params)
+    } else {
+      params.push(value)
+      text += paramSentinel(params.length - 1)
+    }
+  }
+  const node: RawNode = { type: "raw", sql: text, params }
+  return new Expression<T>(node)
 }
 
 export namespace sql {
   export function ref(name: string, table?: string): Expression<unknown> {
-    return new Expression(legacySql.ref(name, table).node)
+    return new Expression({ type: "column_ref", column: name, table })
   }
 
   export function table(name: string, schema?: string): Expression<unknown> {
-    return new Expression(legacySql.table(name, schema).node)
+    return new Expression({
+      type: "raw",
+      sql: identSentinel(schema ? [schema, name] : [name]),
+      params: [],
+    })
   }
 
   /** Raw SQL text with no escaping: never pass user input. */
   export function unsafe<T = unknown>(text: string): Expression<T> {
     notifyUnsafeUsage("unsafeRawExpr", text)
-    return new Expression<T>(legacySql.unsafe(text).node)
+    return new Expression<T>({ type: "raw", sql: text, params: [] })
   }
 
   export function lit<T extends string | number | boolean | null>(value: T): Expression<T> {
-    return new Expression<T>(legacySql.lit(value).node)
+    return new Expression<T>({ type: "literal", value })
   }
 }

@@ -7,7 +7,6 @@ import type {
 import type { ExpressionNode } from "../../ast/nodes.ts"
 import type { Expression } from "../../ast/typed-expression.ts"
 import { brandExpression } from "../../ast/typed-expression.ts"
-import type { Col } from "../eb.ts"
 import { Block } from "./plpgsql.ts"
 
 /**
@@ -191,7 +190,7 @@ type ArgsMap<A extends Record<string, FunctionArgSpec>> = {
  */
 export interface TypedFunction<Args extends Record<string, unknown>, Ret> {
   readonly node: CreateFunctionNode
-  call(args: { [K in keyof Args]: Expression<Args[K]> | Col<Args[K]> | Args[K] }): Expression<Ret>
+  call(args: { [K in keyof Args]: Expression<Args[K]> | Args[K] }): Expression<Ret>
 }
 
 const EMPTY_ARGS: Record<string, FunctionArgSpec> = {}
@@ -569,16 +568,6 @@ function unwrapMaybeExpression(value: Expression<unknown> | ExpressionNode): Exp
 }
 
 function toExpressionNode(value: Expression<unknown> | unknown): ExpressionNode {
-  // A Col from a where/select callback carries its node as _node; checked by shape because
-  // importing Col from eb.ts would make this module part of an import cycle.
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    "_node" in value &&
-    typeof (value as { _node?: unknown })._node === "object"
-  ) {
-    return (value as { _node: ExpressionNode })._node
-  }
   if (
     typeof value === "object" &&
     value !== null &&

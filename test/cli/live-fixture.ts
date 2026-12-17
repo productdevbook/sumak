@@ -5,9 +5,10 @@ import { createFunction } from "../../src/builder/ddl/function.ts"
 import { triggerScope } from "../../src/builder/ddl/plpgsql.ts"
 import { createPolicy } from "../../src/builder/ddl/policy.ts"
 import { createTrigger } from "../../src/builder/ddl/trigger.ts"
-import { sqlFn, unsafeRawExpr, val } from "../../src/builder/eb.ts"
-import { sql } from "../../src/builder/sql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { val } from "../../src/query/expression.ts"
+import { sqlFn } from "../../src/query/functions.ts"
+import { sql } from "../../src/query/sql.ts"
 import { integer, serial, text, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { namedEnum } from "../../src/schema/named-enum.ts"
@@ -112,7 +113,7 @@ export function buildSchema(v: Variant = {}) {
       probe
         .selectFrom("lcl_orders")
         .select("order_no")
-        .where(() => unsafeRawExpr(`qty > ${v.viewMin ?? 5}`))
+        .where(() => sql.unsafe<boolean>(`qty > ${v.viewMin ?? 5}`))
         .build(),
     )
     .build()

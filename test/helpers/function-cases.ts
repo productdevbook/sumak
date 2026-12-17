@@ -294,3 +294,101 @@ export function compileCase(db: AnyDb, c: FnCase): { sql: string; params: readon
   if (c.grouped) q = q.groupBy("id").orderBy("id")
   return q.toSQL()
 }
+
+const ROWS = [
+  [
+    1,
+    "héllo wörld",
+    "  pad  ",
+    -7,
+    2.5,
+    "2024-03-15 10:30:45",
+    '{"a":{"b":1},"tags":[1,2],"name":"x"}',
+    1,
+    "a",
+  ],
+  [2, "abc", "xx", 4, -1.5, "2024-01-01 00:00:00", "{}", 0, ""],
+  [3, "abc", "yy", 9, 0.25, "2024-01-02 00:00:00", "{}", 1, ""],
+] as const
+
+const quote = (value: string): string => `'${value.replaceAll("'", "''")}'`
+
+const rowValues = (flag: (b: number) => string, tagValue: (t: string) => string): string =>
+  ROWS.map(
+    (r) =>
+      `(${r[0]}, ${quote(r[1])}, ${quote(r[2])}, NULL, ${r[3]}, ${r[4]}, ${quote(r[5])}, ${quote(r[6])}, ${flag(r[7])}, ${tagValue(r[8])})`,
+  ).join(", ")
+
+const DOCS = "(1, 'hello world'), (2, 'goodbye moon'), (3, 'hello there')"
+const COLUMNS = "(id, s, pad, nul, n, x, d, j, b, tags)"
+
+export const FN_FIXTURES: Record<SQLDialect, readonly string[]> = {
+  pg: [
+    "DROP TABLE IF EXISTS fn_rows; DROP TABLE IF EXISTS fn_docs; DROP SEQUENCE IF EXISTS fn_seq",
+    "CREATE TABLE fn_rows (id int PRIMARY KEY, s text, pad text, nul text, n int, x double precision, d timestamp, j jsonb, b boolean, tags text[])",
+    `INSERT INTO fn_rows ${COLUMNS} VALUES ${rowValues(
+      (b) => (b ? "true" : "false"),
+      (t) => (t ? `'{${t}}'` : "'{}'"),
+    )}`,
+    "CREATE TABLE fn_docs (id int PRIMARY KEY, s text)",
+    `INSERT INTO fn_docs VALUES ${DOCS}`,
+    "CREATE SEQUENCE fn_seq",
+  ],
+  sqlite: [
+    "DROP TABLE IF EXISTS fn_rows",
+    "DROP TABLE IF EXISTS fn_docs",
+    "CREATE TABLE fn_rows (id integer PRIMARY KEY, s text, pad text, nul text, n integer, x real, d text, j text, b integer, tags text)",
+    `INSERT INTO fn_rows ${COLUMNS} VALUES ${rowValues(String, quote)}`,
+    "CREATE VIRTUAL TABLE fn_docs USING fts5(id UNINDEXED, s)",
+    `INSERT INTO fn_docs VALUES ${DOCS}`,
+  ],
+  mysql: [
+    "DROP TABLE IF EXISTS fn_rows",
+    "DROP TABLE IF EXISTS fn_docs",
+    "CREATE TABLE fn_rows (id int PRIMARY KEY, s varchar(100), pad varchar(100), nul varchar(100), n int, x double, d datetime, j json, b boolean, tags text) DEFAULT CHARSET utf8mb4",
+    `INSERT INTO fn_rows ${COLUMNS} VALUES ${rowValues(String, quote)}`,
+    "CREATE TABLE fn_docs (id int PRIMARY KEY, s varchar(200), FULLTEXT (s)) DEFAULT CHARSET utf8mb4",
+    `INSERT INTO fn_docs VALUES ${DOCS}`,
+  ],
+  mssql: [
+    "IF OBJECT_ID('fn_rows') IS NOT NULL DROP TABLE fn_rows",
+    "IF OBJECT_ID('fn_docs') IS NOT NULL DROP TABLE fn_docs",
+    "CREATE TABLE fn_rows (id int PRIMARY KEY, s nvarchar(100), pad nvarchar(100), nul nvarchar(100), n int, x float, d datetime2, j nvarchar(max), b bit, tags nvarchar(100))",
+    `INSERT INTO fn_rows ${COLUMNS} VALUES ${rowValues(String, (t) => `N'${t}'`).replaceAll("'héllo wörld'", "N'héllo wörld'")}`,
+    "CREATE TABLE fn_docs (id int PRIMARY KEY, s nvarchar(200))",
+    `INSERT INTO fn_docs VALUES ${DOCS}`,
+  ],
+}
+
+export function normalizeValue(value: unknown): unknown {
+  if (value === null || value === undefined) return null
+  if (typeof value === "bigint") return Number(value)
+  if (typeof value === "boolean") return value ? 1 : 0
+  if (typeof value === "number") return Number(value.toFixed(9))
+  if (value instanceof Date) return value.toISOString()
+  if (Array.isArray(value)) return value.map(normalizeValue)
+  if (typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([k, x]) => [k, normalizeValue(x)]),
+    )
+  }
+  const text = String(value)
+  if (/^-?\d+(\.\d+)?$/.test(text)) return Number(Number(text).toFixed(9))
+  if (/^[{[]/.test(text)) {
+    try {
+      return normalizeValue(JSON.parse(text))
+    } catch {
+      return text
+    }
+  }
+  return text
+}
+
+export function normalizeRows(c: FnCase, rows: readonly Record<string, unknown>[]): unknown[] {
+  return rows.map((r) => {
+    const value = normalizeValue(Object.values(r)[0])
+    return c.kind === "timestamp" && typeof value === "string"
+      ? value.slice(0, 19).replace("T", " ")
+      : value
+  })
+}

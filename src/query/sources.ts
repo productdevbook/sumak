@@ -1,8 +1,7 @@
 import { cast as rawCast, param as rawParam } from "../ast/expression.ts"
 import type { GraphTableNode } from "../ast/graph-nodes.ts"
 import type { ExpressionNode, ValuesClauseNode } from "../ast/nodes.ts"
-import type { Expression as LegacyExpression } from "../ast/typed-expression.ts"
-import { GraphTableBuilder, graphTable as legacyGraphTable } from "../builder/graph-table.ts"
+import { GraphTableBuilder, graphTable as graphTableBuilder } from "../builder/graph-table.ts"
 import { InvalidExpressionError } from "../errors.ts"
 import type { ExpressionLike } from "./expression.ts"
 import { DerivedTable, GraphSource } from "./select.ts"
@@ -71,7 +70,7 @@ export class GraphTable<Row extends GraphRow> {
   }
 
   where(predicate: ExpressionLike<boolean | null>): GraphTable<Row> {
-    return new GraphTable(this.#builder.where(predicate as unknown as LegacyExpression<boolean>))
+    return new GraphTable(this.#builder.where(predicate))
   }
 
   /** The projected columns: output name -> pattern expression. Their values are `unknown` until typed(). */
@@ -93,5 +92,5 @@ export class GraphTable<Row extends GraphRow> {
 }
 
 export function graphTable(graph: string): GraphTable<GraphRow> {
-  return new GraphTable<GraphRow>(legacyGraphTable(graph))
+  return new GraphTable<GraphRow>(graphTableBuilder(graph))
 }

@@ -18,7 +18,7 @@ import { brandExpression, isExpression as isBrandedExpression } from "../ast/typ
 import type { PlaceholderMarker } from "../builder/compiled.ts"
 import { InvalidExpressionError } from "../errors.ts"
 
-/** Anything that carries an AST node and a phantom value type: this class, and the legacy `Expression<T>`. */
+/** Anything that carries an AST node and a phantom value type: this class, and the branded `Expression<T>` of ast/typed-expression. */
 export interface ExpressionLike<T> {
   readonly __type: T
   readonly node: ExpressionNode
@@ -49,7 +49,7 @@ export interface WindowSpec {
 
 export type JsonKey<T, K extends string> = NonNullable<T> extends Record<K, infer V> ? V : unknown
 
-// The brand is a module-private symbol of the legacy typed-expression module; reading it off a
+// The brand is a module-private symbol of ast/typed-expression; reading it off a
 // branded value lets these instances pass `isExpression()` without exporting it.
 const BRAND = Object.getOwnPropertySymbols(brandExpression({ type: "literal", value: null }))[0]!
 
@@ -388,7 +388,7 @@ export function assertOrderColumn(column: string): void {
   )
 }
 
-/** Lift a legacy expression (such as `count()`) into the class that has the methods. */
+/** Lift a branded expression (such as `count()`) into the class that has the methods. */
 export function expr<T>(value: ExpressionLike<T>): Expression<T> {
   return value instanceof Expression ? value : new Expression<T>(expressionNode(value, "expr()"))
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import { sql } from "../../src/builder/sql.ts"
 import { expr, and, exists, column } from "../../src/query/expression.ts"
+import { sql } from "../../src/query/sql.ts"
 import { expectWrite, roots } from "./write-fixture.ts"
 
 describe("UPDATE SQL on every dialect", () => {

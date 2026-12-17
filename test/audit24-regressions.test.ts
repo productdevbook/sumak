@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest"
 
 import type { InsertNode, JsonAccessNode, SelectNode } from "../src/ast/nodes.ts"
 import { createInsertNode, createSelectNode } from "../src/ast/nodes.ts"
-import { coalesce } from "../src/builder/eb.ts"
 import { MssqlPrinter } from "../src/printer/mssql.ts"
 import { MysqlPrinter } from "../src/printer/mysql.ts"
 import { SqlitePrinter } from "../src/printer/sqlite.ts"
@@ -21,21 +20,6 @@ const selectJsonAccess = (op: "->" | "->>", path: string): SelectNode => ({
 })
 
 describe("Audit #24 regressions", () => {
-  describe("coalesce() requires at least one argument", () => {
-    it("coalesce() with zero args throws at builder time", () => {
-      expect(() => coalesce()).toThrow(/requires at least one argument/)
-    })
-
-    it("coalesce(x) with one arg still works", () => {
-      const r = coalesce({ node: { type: "literal", value: 1 } } as any)
-      expect((r as any).node).toEqual({
-        type: "function_call",
-        name: "COALESCE",
-        args: [{ type: "literal", value: 1 }],
-      })
-    })
-  })
-
   describe("MSSQL OUTPUT drops table qualifier on star (pseudo-tables only)", () => {
     it("INSERT ... RETURNING star('orders') → OUTPUT INSERTED.*", () => {
       const node: InsertNode = {
