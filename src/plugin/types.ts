@@ -85,6 +85,12 @@ export interface SumakPlugin {
   transformNode?(node: ASTNode): ASTNode
 
   /**
+   * Transform the whole statement once, after every plugin's `transformNode` has run on it and on
+   * the statements nested in it. For a rewrite that needs to see the enclosing statements.
+   */
+  transformTree?(node: ASTNode): ASTNode
+
+  /**
    * Transform result rows after execution. The second parameter carries
    * AST context (source table, per-column table map). It's optional on
    * the caller side, so plugins using the old `(rows) => rows` shape

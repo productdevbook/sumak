@@ -33,7 +33,6 @@ hooks can be given as `sumak({ hooks })`, and `db.use(...plugins)` forks hooks s
 - `Col` proxies and `col("x")` strings with no table: the new scope needs the table or alias, so a test about unqualified column resolution has to say which table it means.
 - Untyped builders (`SelectBuilder` over `any`): the new builders are typed by the schema; tests that built nodes from arbitrary strings should use `src/ast` factories or `sql`.
 - `compile(printer)` with a custom printer: gone; print through the dialect or construct the printer class directly in `test/printer`.
-- `withSchema` on CTE-name references: the plugin also prefixes CTE names; dotted names are left alone.
 - A plugin test that relied on a misspelled table silently matching nothing now has to expect the construction error.
 - `generateDDL` covers tables and indexes only (as before); enums, views and functions go through `compileDDL` of `schema.objects`.
 
