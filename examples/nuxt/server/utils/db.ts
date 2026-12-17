@@ -19,10 +19,12 @@ const baseDb = sumak({ dialect: pgDialect(), driver: pgDriver(pool), tables })
 
 /**
  * Request-scoped DB handle. Every route handler calls `dbFor(tid)`
- * with the tenant id pulled from the session; multiTenant strict
- * mode injects `WHERE tenantId = $tid` on every query and rejects
- * cross-tenant inserts at compile time.
+ * with the tenant id pulled from the session; multiTenant injects
+ * `WHERE tenantId = $tid` on every query on a listed table and throws
+ * RowScopeError when a write sets another tenant's id.
  */
 export function dbFor(tenantId: number) {
-  return baseDb.use(multiTenant({ tenantId, strict: true }))
+  return baseDb.use(
+    multiTenant({ tables: Object.keys(tables), column: "tenantId", tenantId, strict: true }),
+  )
 }

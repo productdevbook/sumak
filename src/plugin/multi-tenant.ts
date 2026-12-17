@@ -75,6 +75,11 @@ export class MultiTenantPlugin implements SumakPlugin {
      */
     strict?: boolean
   }) {
+    if (!Array.isArray(config.tables) || config.tables.length === 0) {
+      throw new TypeError(
+        "multiTenant: `tables` must list at least one table — without it no query is filtered.",
+      )
+    }
     this.tables = new Set(config.tables)
     this.column = config.column ?? "tenant_id"
     this.getTenantId =

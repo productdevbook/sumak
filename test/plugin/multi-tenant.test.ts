@@ -6,6 +6,12 @@ import { integer, serial, text } from "../../src/schema/column.ts"
 import { sumak } from "../../src/sumak.ts"
 
 describe("MultiTenantPlugin", () => {
+  it("refuses a config that would filter nothing", () => {
+    expect(() => new MultiTenantPlugin({ tables: [], tenantId: 1 })).toThrow(/at least one table/)
+    // @ts-expect-error tables is required; plain JS callers can still omit it
+    expect(() => new MultiTenantPlugin({ tenantId: 1 })).toThrow(/at least one table/)
+  })
+
   const db = sumak({
     dialect: pgDialect(),
     plugins: [new MultiTenantPlugin({ tables: ["users", "posts"], tenantId: 42 })],
