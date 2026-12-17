@@ -43,7 +43,12 @@ jobs:
 
       # bun publish cannot attach npm provenance, so publishing stays on npm.
       - name: 📦 Publish to npm
-        run: npm publish --provenance --access public
+        run: |
+          case "$GITHUB_REF_NAME" in
+            *-*) tag=next ;;
+            *) tag=latest ;;
+          esac
+          npm publish --provenance --access public --tag "$tag"
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
