@@ -1,6 +1,6 @@
 # Migrating from sumak 0.2.x
 
-This guide covers every breaking change between 0.2.x and the next major release. No version number is decided yet; "the next major" means the branch this guide ships with. Code marked **Before** is 0.2.x. Code marked **After** compiles against the next major.
+This guide covers every breaking change between 0.2.x and 0.3. Code marked **Before** is 0.2.x. Code marked **After** compiles against 0.3.
 
 Order of work that usually works: [setup](#setup), [select](#select), [write](#write), [functions](#functions), [DDL and migrations](#ddl-and-migrations), [plugins](#plugins), [types](#types). Run `tsc` after each step; most breaks are type errors with a message that names the new form.
 
@@ -61,7 +61,7 @@ const mysqlShop = sumak({ dialect: mysqlDialect(), schema })
 
 ### Other entries
 
-| 0.2.x import                                                                  | Next major                                                              |
+| 0.2.x import                                                                  | 0.3                                                                     |
 | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | `diffSchemas`, `planMigration`, `applyMigration`, `runPlan`, `readLiveSchema` | `"sumak/migrate"`                                                       |
 | `introspect`, `generateSchemaCode`, `introspectPg` and the others             | `"sumak/introspect"`                                                    |
@@ -274,7 +274,7 @@ Every function is exported by name from the dialect entry. Some changed shape.
 
 <a id="function-names"></a>
 
-| 0.2.x                                                                              | Next major                                                                        |
+| 0.2.x                                                                              | 0.3                                                                               |
 | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | `win.rowNumber`, `win.rank`, `win.denseRank`, `win.lag`, `win.lead`, `win.ntile` … | `rowNumber`, `rank`, `denseRank`, `lag`, `lead`, `ntile` …                        |
 | `over(fn, (w) => w.partitionBy(a).orderBy(b))`                                     | `fn.over({ partitionBy: [a], orderBy: [b] })`                                     |

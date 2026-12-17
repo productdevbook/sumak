@@ -133,7 +133,7 @@ const adults = await db
 ```
 
 > [!NOTE]
-> Coming from sumak 0.2.x? The API changed in the next major. See [MIGRATION.md](./MIGRATION.md) for every breaking change with before and after code.
+> Coming from sumak 0.2.x? The API changed in 0.3. See [MIGRATION.md](./MIGRATION.md) for every breaking change with before and after code.
 
 The examples below use the schema above, the PostgreSQL dialect, and `db` as defined here, unless a section says otherwise.
 
