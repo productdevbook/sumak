@@ -41,7 +41,7 @@ exports[`bench scenarios produce equivalent SQL > cte-with-join > snapshot of ge
     "params": [
       0,
     ],
-    "sql": "WITH "recent_posts" AS (SELECT "id", "authorId" FROM "posts" WHERE ("published" > $1)) SELECT "users"."id", "users"."name" FROM "users" INNER JOIN "recent_posts" ON ("users"."id" = "recent_posts"."authorId")",
+    "sql": "WITH "recent_posts" AS (SELECT "id", "authorId" FROM "posts" WHERE ("published" > $1)) SELECT "users"."id" AS "id", "users"."name" AS "name" FROM "users" INNER JOIN "recent_posts" ON ("users"."id" = "recent_posts"."authorId")",
   },
 }
 `;
@@ -81,7 +81,7 @@ exports[`bench scenarios produce equivalent SQL > insert-from-select > snapshot 
   },
   "sumak": {
     "params": [],
-    "sql": "INSERT INTO "users" SELECT "id", "name", "email", "createdAt" FROM "users"",
+    "sql": "INSERT INTO "users" ("id", "name", "email", "createdAt") SELECT "id", "name", "email", "createdAt" FROM "users"",
   },
 }
 `;
@@ -1382,7 +1382,7 @@ exports[`bench scenarios produce equivalent SQL > join-2-tables > snapshot of ge
   },
   "sumak": {
     "params": [],
-    "sql": "SELECT "posts"."id", "posts"."title", "users"."name" FROM "posts" INNER JOIN "users" ON ("posts"."authorId" = "users"."id")",
+    "sql": "SELECT "posts"."id" AS "id", "posts"."title" AS "title", "users"."name" AS "name" FROM "posts" INNER JOIN "users" ON ("posts"."authorId" = "users"."id")",
   },
 }
 `;
@@ -1399,7 +1399,7 @@ exports[`bench scenarios produce equivalent SQL > left-join-3-tables > snapshot 
   },
   "sumak": {
     "params": [],
-    "sql": "SELECT "comments"."id", "posts"."title", "users"."name" FROM "comments" LEFT JOIN "posts" ON ("comments"."postId" = "posts"."id") LEFT JOIN "users" ON ("comments"."authorId" = "users"."id")",
+    "sql": "SELECT "comments"."id" AS "id", "posts"."title" AS "title", "users"."name" AS "name" FROM "comments" LEFT JOIN "posts" ON ("comments"."postId" = "posts"."id") LEFT JOIN "users" ON ("comments"."authorId" = "users"."id")",
   },
 }
 `;
