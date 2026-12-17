@@ -280,6 +280,16 @@ export class Expression<T> implements ExpressionLike<T> {
     )
   }
 
+  /** PostgreSQL `#>`: the JSON at a dotted path, `"a.b"` becomes `'{a,b}'`. */
+  atPath(path: string): Expression<unknown> {
+    return new Expression(frozen({ type: "json_access", expr: this.node, path, operator: "#>" }))
+  }
+
+  /** PostgreSQL `#>>`: the text at a dotted path. */
+  textPath(path: string): Expression<string | null> {
+    return new Expression(frozen({ type: "json_access", expr: this.node, path, operator: "#>>" }))
+  }
+
   asc(): OrderTerm<T> {
     return new OrderTerm<T>(this.node, "ASC")
   }
