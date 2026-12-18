@@ -20,8 +20,7 @@ import { SumakError } from "./errors.ts"
 import { normalizeQuery } from "./normalize/query.ts"
 import type { NormalizeOptions } from "./normalize/types.ts"
 import { optimize } from "./optimize/optimizer.ts"
-import { BUILTIN_RULES } from "./optimize/rules.ts"
-import type { OptimizeOptions, RewriteRule } from "./optimize/types.ts"
+import type { OptimizeOptions } from "./optimize/types.ts"
 import { Hookable } from "./plugin/hooks.ts"
 import type { HookName, SumakHooks } from "./plugin/hooks.ts"
 import { PluginManager } from "./plugin/plugin-manager.ts"
@@ -68,12 +67,10 @@ export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDial
    * params, durationMs?, rowCount?, error? }`. Errors it throws are swallowed.
    */
   onQuery?: OnQueryListener
-  /** AST normalization (NbE). Default: true */
+  /** Exact normalisation of the final statement (flatten AND/OR, drop TRUE conjuncts, int32 folding). Default: true */
   normalize?: boolean | NormalizeOptions
-  /** AST optimization (rewrite rules). Default: true */
-  optimizeQueries?: boolean | OptimizeOptions
-  /** Custom rewrite rules, run after the built-in ones. */
-  rules?: RewriteRule[]
+  /** Rewrite rules to run on every statement before the plugins. None by default. */
+  optimize?: OptimizeOptions
 }
 
 interface Core {
@@ -83,8 +80,7 @@ interface Core {
   readonly manager: PluginManager
   readonly hooks: Hookable
   readonly normalize: NormalizeOptions | false
-  readonly optimize: OptimizeOptions | false
-  readonly rules: readonly RewriteRule[]
+  readonly optimize: OptimizeOptions | undefined
   readonly onQuery: OnQueryListener | undefined
   readonly pluginOnQuery: OnQueryListener[]
   combinedOnQuery?: OnQueryListener
@@ -120,13 +116,7 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
         : typeof config.normalize === "object"
           ? config.normalize
           : {},
-    optimize:
-      config.optimizeQueries === false
-        ? false
-        : typeof config.optimizeQueries === "object"
-          ? config.optimizeQueries
-          : {},
-    rules: config.rules ?? [],
+    optimize: config.optimize,
     onQuery: config.onQuery,
     pluginOnQuery: [],
   }
@@ -328,7 +318,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     )
   }
 
-  /** Compile an AST node through plugins, hooks, normalize, optimize and the printer. */
+  /** Compile an AST node through hooks, opt-in rules, plugins, normalisation and the printer. */
   compile(node: ASTNode | TclNode): CompiledQuery {
     return compileWith(this.#core, node)
   }
@@ -445,15 +435,8 @@ function compileWith(core: Core, node: ASTNode | TclNode): CompiledQuery {
   const before = core.hooks.callHook("query:before", { node: ast, table })
   if (before) ast = before
 
-  if (core.optimize !== false) {
-    ast = optimize(ast, {
-      ...core.optimize,
-      rules: [...(core.optimize.rules ?? BUILTIN_RULES), ...core.rules],
-      normalize: core.normalize,
-    })
-  } else if (core.normalize !== false) {
-    ast = normalizeQuery(ast, core.normalize)
-  }
+  if (core.optimize) ast = optimize(ast, core.optimize)
+  if (core.normalize !== false) ast = normalizeQuery(ast, core.normalize)
 
   let query = core.dialect.createPrinter().print(ast)
   const after = core.hooks.callHook("query:after", { node: ast, table, query })

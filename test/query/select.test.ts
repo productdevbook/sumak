@@ -114,19 +114,19 @@ describe("SELECT SQL on every dialect", () => {
           .where(({ posts }) => posts.views.gt(5)),
       {
         pg: [
-          'SELECT "users"."id" AS "id", "posts"."title" AS "title" FROM "users" INNER JOIN "posts" ON (("posts"."userId" = "users"."id") AND ("posts"."views" > $1))',
+          'SELECT "users"."id" AS "id", "posts"."title" AS "title" FROM "users" INNER JOIN "posts" ON ("posts"."userId" = "users"."id") WHERE ("posts"."views" > $1)',
           [5],
         ],
         mysql: [
-          "SELECT `users`.`id` AS `id`, `posts`.`title` AS `title` FROM `users` INNER JOIN `posts` ON ((`posts`.`userId` = `users`.`id`) AND (`posts`.`views` > ?))",
+          "SELECT `users`.`id` AS `id`, `posts`.`title` AS `title` FROM `users` INNER JOIN `posts` ON (`posts`.`userId` = `users`.`id`) WHERE (`posts`.`views` > ?)",
           [5],
         ],
         sqlite: [
-          'SELECT "users"."id" AS "id", "posts"."title" AS "title" FROM "users" INNER JOIN "posts" ON (("posts"."userId" = "users"."id") AND ("posts"."views" > ?))',
+          'SELECT "users"."id" AS "id", "posts"."title" AS "title" FROM "users" INNER JOIN "posts" ON ("posts"."userId" = "users"."id") WHERE ("posts"."views" > ?)',
           [5],
         ],
         mssql: [
-          "SELECT [users].[id] AS [id], [posts].[title] AS [title] FROM [users] INNER JOIN [posts] ON (([posts].[userId] = [users].[id]) AND ([posts].[views] > @p0))",
+          "SELECT [users].[id] AS [id], [posts].[title] AS [title] FROM [users] INNER JOIN [posts] ON ([posts].[userId] = [users].[id]) WHERE ([posts].[views] > @p0)",
           [5],
         ],
       },

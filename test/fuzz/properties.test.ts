@@ -18,7 +18,6 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { SumakError } from "../../src/errors.ts"
 import { normalizeExpression } from "../../src/normalize/expression.ts"
 import { normalizeQuery } from "../../src/normalize/query.ts"
-import { optimize } from "../../src/optimize/optimizer.ts"
 
 // Property-based tests for the normalize / optimize / print
 // pipeline. The structural fuzzer in `ast-fuzz.test.ts` asserts that
@@ -30,9 +29,8 @@ import { optimize } from "../../src/optimize/optimizer.ts"
 //     already-normalized expression should be a no-op (or at least
 //     produce a structurally equal result).
 //
-//   - optimize fixpoint: the rewrite-rules optimizer claims to run
-//     to fixed point. Running it again over its own output should
-//     produce a structurally equal result.
+//   - normalize keeps every parameter: no pass may lower the number of
+//     parameters, or of distinct parameter values, in WHERE and HAVING.
 //
 //   - printer determinism: the same AST printed twice through fresh
 //     printers must produce identical SQL + params. Hidden mutable
@@ -183,23 +181,6 @@ function paramValues(node: unknown, out: unknown[] = []): unknown[] {
 function distinctCount(values: unknown[]): number {
   return new Set(values.map((v) => `${typeof v}:${String(v)}`)).size
 }
-
-describe("optimize idempotence", () => {
-  // The optimizer's rewrite-rule phase runs to fixed point and so
-  // does the surrounding normalize step (after PR-this), so the
-  // whole pipeline is now strictly idempotent — running it twice
-  // produces a structurally equal result.
-  it("optimize(optimize(q)) ≡ optimize(q) for random SELECTs", () => {
-    fc.assert(
-      fc.property(selectArb, (sel) => {
-        const once = optimize(sel)
-        const twice = optimize(once)
-        expect(twice).toEqual(once)
-      }),
-      { numRuns: 200 },
-    )
-  })
-})
 
 describe("printer determinism", () => {
   // The same AST, printed twice through fresh printers, must produce

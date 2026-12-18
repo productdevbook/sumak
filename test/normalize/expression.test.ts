@@ -58,11 +58,10 @@ describe("normalizeExpression", () => {
       expect((result as BinaryOpNode).op).toBe("OR")
     })
 
-    it("x OR false → x", () => {
+    it("x OR false is left as written", () => {
       const expr = or(eq(col("a"), lit(1)), lit(false) as ExpressionNode)
       const result = normalizeExpression(expr)
-      expect(result.type).toBe("binary_op")
-      expect((result as BinaryOpNode).op).toBe("=")
+      expect(result).toBe(expr)
     })
   })
 
@@ -117,71 +116,43 @@ describe("normalizeExpression", () => {
     })
   })
 
-  describe("simplify negation", () => {
-    it("NOT NOT x → x", () => {
+  describe("passes that are not exact are absent", () => {
+    it("NOT NOT x is left as written", () => {
       const inner = eq(col("a"), lit(1))
       const expr: ExpressionNode = {
         type: "unary_op",
         op: "NOT",
-        operand: {
-          type: "unary_op",
-          op: "NOT",
-          operand: inner,
-          position: "prefix",
-        },
+        operand: { type: "unary_op", op: "NOT", operand: inner, position: "prefix" },
         position: "prefix",
       }
-      const result = normalizeExpression(expr)
-      expect(result.type).toBe("binary_op")
-      expect((result as BinaryOpNode).op).toBe("=")
+      expect(normalizeExpression(expr)).toBe(expr)
     })
 
-    it("NOT true → false", () => {
-      const expr: ExpressionNode = {
-        type: "unary_op",
-        op: "NOT",
-        operand: lit(true),
-        position: "prefix",
-      }
-      const result = normalizeExpression(expr)
-      expect(result.type).toBe("literal")
-      expect((result as LiteralNode).value).toBe(false)
-    })
-
-    it("NOT (x IS NULL) → x IS NOT NULL", () => {
-      const expr: ExpressionNode = {
-        type: "unary_op",
-        op: "NOT",
-        operand: { type: "is_null", expr: col("a"), negated: false },
-        position: "prefix",
-      }
-      const result = normalizeExpression(expr)
-      expect(result.type).toBe("is_null")
-      expect(result.type === "is_null" && result.negated).toBe(true)
-    })
-  })
-
-  describe("normalize comparison direction", () => {
-    it("1 = x → x = 1 (literal on right)", () => {
+    it("1 = x keeps the literal on the left", () => {
       const expr = eq(lit(1), col("a"))
-      const result = normalizeExpression(expr)
-      expect(result.type).toBe("binary_op")
-      const r = result as BinaryOpNode
-      expect(r.left.type).toBe("column_ref")
-      expect(r.right.type).toBe("literal")
+      expect(normalizeExpression(expr)).toBe(expr)
     })
 
-    it("5 > x → x < 5 (flips comparison)", () => {
-      const expr: BinaryOpNode = {
+    it("does not fold floating point", () => {
+      const expr: BinaryOpNode = { type: "binary_op", op: "+", left: lit(0.1), right: lit(0.2) }
+      expect(normalizeExpression(expr)).toBe(expr)
+    })
+
+    it("does not fold integers outside int32", () => {
+      const over: BinaryOpNode = {
         type: "binary_op",
-        op: ">",
-        left: lit(5),
-        right: col("a"),
+        op: "+",
+        left: lit(2147483647),
+        right: lit(1),
       }
-      const result = normalizeExpression(expr)
-      const r = result as BinaryOpNode
-      expect(r.op).toBe("<")
-      expect(r.left.type).toBe("column_ref")
+      const big: BinaryOpNode = { type: "binary_op", op: "*", left: lit(3000000000), right: lit(1) }
+      expect(normalizeExpression(over)).toBe(over)
+      expect(normalizeExpression(big)).toBe(big)
+    })
+
+    it("folds integer subtraction within int32", () => {
+      const expr: BinaryOpNode = { type: "binary_op", op: "-", left: lit(10), right: lit(4) }
+      expect(normalizeExpression(expr)).toEqual({ type: "literal", value: 6 })
     })
   })
 

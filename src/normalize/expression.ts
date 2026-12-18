@@ -1,20 +1,15 @@
-import type { BinaryOpNode, ExpressionNode, LiteralNode, UnaryOpNode } from "../ast/nodes.ts"
+import type { BinaryOpNode, ExpressionNode, LiteralNode } from "../ast/nodes.ts"
 import { mapPreserve } from "../ast/walker.ts"
 import { assertNever } from "../errors.ts"
 import type { CNF, NormalizeOptions } from "./types.ts"
 import { DEFAULT_NORMALIZE_OPTIONS } from "./types.ts"
 
 /**
- * Normalize an expression node using NbE (Normalization by Evaluation).
- *
- * Pipeline: Expression → evaluate (semantic domain) → reify (canonical AST)
- *
- * Transformations:
+ * Normalize an expression node. Only exact passes, so a normalised predicate selects the same
+ * rows on every dialect and keeps every parameter:
  * - Flatten nested AND/OR
- * - Simplify tautologies: `x AND true → x`, `x OR false → x`
- * - Fold constants: `1 + 2 → 3`
- * - Simplify negation: `NOT NOT x → x`, `NOT true → false`
- * - Normalize comparison direction: `1 = x → x = 1` (literal always on right)
+ * - Drop constant TRUE conjuncts: `x AND true → x`
+ * - Fold integer arithmetic within int32: `1 + 2 → 3`
  */
 // Run the simplify/fold/flatten sweep until it stops
 // rewriting. Capped iteration count over `while (changed)` so a
@@ -32,7 +27,6 @@ export function normalizeExpression(expr: ExpressionNode, opts?: NormalizeOption
 
   for (let i = 0; i < NORMALIZE_FIXPOINT_PASSES; i++) {
     const previous = result
-    if (o.simplifyNegation) result = simplifyNegation(result)
     if (o.foldConstants) result = foldConstants(result)
     if (o.simplifyTautologies) result = simplifyTautologies(result)
     if (o.flattenLogical) result = flattenLogical(result)
@@ -187,40 +181,13 @@ function simplifyTautologies(expr: ExpressionNode): ExpressionNode {
     return left === e.left && right === e.right ? e : { ...e, left, right }
   }
 
-  if (e.op === "OR") {
-    if (isFalse(left)) return right
-    if (isFalse(right)) return left
-    return left === e.left && right === e.right ? e : { ...e, left, right }
-  }
-
   return left === e.left && right === e.right ? e : { ...e, left, right }
 }
 
-// ── Simplify negation ──
-
-function simplifyNegation(expr: ExpressionNode): ExpressionNode {
-  if (expr.type === "unary_op") {
-    const u = expr as UnaryOpNode
-    if (u.op === "NOT") {
-      const inner = simplifyNegation(u.operand)
-      // NOT NOT x → x
-      if (inner.type === "unary_op" && (inner as UnaryOpNode).op === "NOT") {
-        return (inner as UnaryOpNode).operand
-      }
-      // NOT true → false, NOT false → true
-      if (isTrue(inner)) return { type: "literal", value: false }
-      if (isFalse(inner)) return { type: "literal", value: true }
-      // NOT (x IS NULL) → x IS NOT NULL
-      if (inner.type === "is_null") {
-        return { ...inner, negated: !inner.negated }
-      }
-      return inner === u.operand ? u : { ...u, operand: inner }
-    }
-  }
-  return recurse(expr, simplifyNegation)
-}
-
 // ── Constant folding ──
+
+const INT32_MIN = -2147483648
+const INT32_MAX = 2147483647
 
 function foldConstants(expr: ExpressionNode): ExpressionNode {
   if (expr.type !== "binary_op") return recurse(expr, foldConstants)
@@ -229,92 +196,50 @@ function foldConstants(expr: ExpressionNode): ExpressionNode {
   const left = foldConstants(e.left)
   const right = foldConstants(e.right)
 
-  // Only fold when both sides are numeric literals
   if (left.type === "literal" && right.type === "literal") {
-    const lv = (left as LiteralNode).value
-    const rv = (right as LiteralNode).value
-    if (typeof lv === "number" && typeof rv === "number") {
-      const folded = foldNumeric(e.op, lv, rv)
-      if (folded !== undefined) return { type: "literal", value: folded }
-    }
-    // Refuse to fold `||` at normalize time. Dialect semantics diverge:
-    //   pg / sqlite: string concat (`'a' || 'b' → 'ab'`).
-    //   mysql (default sql_mode, no PIPES_AS_CONCAT): logical OR
-    //     (`'0' || '0' → 0`, string-to-number coerced).
-    //   mssql: `||` is not an operator at all.
-    // The normalizer has no dialect context, so folding here would
-    // silently change meaning on MySQL and hide the parse error the
-    // driver would otherwise surface on MSSQL.
-  }
-
-  // Normalize comparison: literal on right (1 = x → x = 1)
-  if (isComparisonOp(e.op) && left.type === "literal" && right.type !== "literal") {
-    return { type: "binary_op", op: flipComparison(e.op), left: right, right: left }
+    const folded = foldInt32(e.op, (left as LiteralNode).value, (right as LiteralNode).value)
+    if (folded !== undefined) return { type: "literal", value: folded }
   }
 
   return left === e.left && right === e.right ? e : { ...e, left, right }
 }
 
-function foldNumeric(op: string, l: number, r: number): number | boolean | undefined {
+// Only integer arithmetic every dialect computes exactly: floats round per dialect and type,
+// `/` and `%` differ between integer and decimal division, and a result outside int32 would
+// overflow (or not) depending on the column type.
+function foldInt32(op: string, l: unknown, r: unknown): number | undefined {
+  if (!isInt32(l) || !isInt32(r)) return undefined
+  let result: number
   switch (op) {
     case "+":
-      return l + r
+      result = l + r
+      break
     case "-":
-      return l - r
+      result = l - r
+      break
     case "*":
-      return l * r
-    case "/":
-    case "%": {
-      // SQL integer division truncates: `5 / 2 = 2` on pg / mysql /
-      // sqlite / mssql. JS's `/` is float division → `5 / 2 = 2.5`.
-      // Folding `5/2 → 2.5` silently changes the row set if the result
-      // is compared to an integer column. Refuse to fold `/` and `%`
-      // when both operands are integers; float/float is safe because
-      // SQL already does float division there.
-      if (r === 0) return undefined
-      if (Number.isInteger(l) && Number.isInteger(r)) return undefined
-      return op === "/" ? l / r : l % r
-    }
+      result = l * r
+      break
     default:
       return undefined
   }
+  return isInt32(result) ? result : undefined
 }
 
-function isComparisonOp(op: string): boolean {
+function isInt32(value: unknown): value is number {
   return (
-    op === "=" ||
-    op === "!=" ||
-    op === "<>" ||
-    op === "<" ||
-    op === ">" ||
-    op === "<=" ||
-    op === ">="
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    !Object.is(value, -0) &&
+    value >= INT32_MIN &&
+    value <= INT32_MAX
   )
-}
-
-function flipComparison(op: string): string {
-  switch (op) {
-    case "<":
-      return ">"
-    case ">":
-      return "<"
-    case "<=":
-      return ">="
-    case ">=":
-      return "<="
-    default:
-      return op // =, !=, <> are symmetric
-  }
 }
 
 // ── Helpers ──
 
 function isTrue(expr: ExpressionNode): boolean {
   return expr.type === "literal" && (expr as LiteralNode).value === true
-}
-
-function isFalse(expr: ExpressionNode): boolean {
-  return expr.type === "literal" && (expr as LiteralNode).value === false
 }
 
 /**

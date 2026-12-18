@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import { col, eq, lit } from "../src/ast/expression.ts"
-import type { SelectNode } from "../src/ast/nodes.ts"
-import { createSelectNode, tableRef } from "../src/ast/nodes.ts"
 import { pgDialect } from "../src/dialect/pg.ts"
-import { optimize } from "../src/optimize/optimizer.ts"
 import { MultiTenantPlugin } from "../src/plugin/multi-tenant.ts"
-import { PgPrinter } from "../src/printer/pg.ts"
 import { sql } from "../src/query/sql.ts"
 import { enumType, integer, serial, text } from "../src/schema/column.ts"
 import { defineSchema } from "../src/schema/define-schema.ts"
@@ -71,55 +66,6 @@ describe("Audit #13 regressions", () => {
       // the plugin on recursion and emitted `tenant_id=$1 AND tenant_id=$2`.
       const matches = r.sql.match(/"tenant_id" = \$\d+/g) ?? []
       expect(matches).toHaveLength(1)
-    })
-  })
-
-  describe("predicate pushdown is safe for OUTER joins", () => {
-    it("LEFT JOIN predicate stays in WHERE (not pushed into ON)", () => {
-      const q: SelectNode = {
-        ...createSelectNode(),
-        columns: [{ type: "star" }],
-        from: tableRef("a"),
-        joins: [
-          {
-            type: "join",
-            joinType: "LEFT",
-            table: tableRef("b"),
-            on: eq(col("id", "a"), col("a_id", "b")),
-          },
-        ],
-        where: eq(col("active", "b"), lit(true)),
-      }
-      const optimized = optimize(q)
-      const r = new PgPrinter().print(optimized)
-      // Filter must remain in WHERE: otherwise NULL-extended unmatched
-      // rows (allowed by LEFT JOIN) survive, changing the row count.
-      expect(r.sql).toContain("WHERE")
-      expect(r.sql).toContain('"b"."active" = TRUE')
-      // The ON clause must NOT have been extended with `AND (b.active = TRUE)`.
-      expect(r.sql).not.toMatch(/ON \(.*AND.*"b"\."active".*\)/)
-    })
-
-    it("INNER JOIN predicate is still pushed (safe rewrite)", () => {
-      const q: SelectNode = {
-        ...createSelectNode(),
-        columns: [{ type: "star" }],
-        from: tableRef("a"),
-        joins: [
-          {
-            type: "join",
-            joinType: "INNER",
-            table: tableRef("b"),
-            on: eq(col("id", "a"), col("a_id", "b")),
-          },
-        ],
-        where: eq(col("active", "b"), lit(true)),
-      }
-      const optimized = optimize(q)
-      const r = new PgPrinter().print(optimized)
-      // INNER JOIN WHERE and ON are equivalent — pushdown is still safe.
-      expect(r.sql).toContain('AND ("b"."active" = TRUE)')
-      expect(r.sql).not.toContain("WHERE")
     })
   })
 

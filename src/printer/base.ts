@@ -1027,6 +1027,9 @@ export class BasePrinter implements Printer {
           "Use .innerJoin(t, on) / .leftJoin(t, on) / …, or .crossJoin(t) for an unconditional cross product.",
       )
     }
+    if (node.on && node.joinType === "CROSS") {
+      throw new Error("CROSS JOIN cannot have an ON condition; use .innerJoin(t, on) to filter it.")
+    }
     const parts: string[] = []
     const lateral = node.lateral ? " LATERAL" : ""
     parts.push(`${node.joinType} JOIN${lateral}`)
