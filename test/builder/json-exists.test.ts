@@ -90,7 +90,7 @@ describe("JSON_EXISTS — MSSQL", () => {
       .selectFrom("events")
       .select({ has: jsonExists(bodyCol, "$.email") })
       .toSQL()
-    expect(q.sql).toContain("(JSON_PATH_EXISTS([body], '$.email') = 1)")
+    expect(q.sql).toContain("(JSON_PATH_EXISTS([body], N'$.email') = 1)")
   })
 })
 

@@ -183,17 +183,12 @@ describe("regexpMatches — PG", () => {
     expect(q.sql).toContain(`REGEXP_MATCHES("body", 'https?://[^ ]+', 'g')`)
   })
 
-  it("doubles backslashes in the pattern (sumak's literal-escape policy)", () => {
-    // `\d` from JS -> `\\d` in SQL after escapeStringLiteral. The
-    // user is responsible for choosing a regex syntax that
-    // round-trips through this policy — PG's `[[:digit:]]` or a bare
-    // `[0-9]` survive intact, `\d` does not.
+  it("keeps a backslash in the pattern as written", () => {
     const q = db
       .selectFrom("posts")
       .select({ urls: regexpMatches(body, "\\d") })
       .toSQL()
-    // The actual SQL emit has two literal backslashes:
-    expect(q.sql).toContain(`REGEXP_MATCHES("body", '\\\\d')`)
+    expect(q.sql).toContain(`REGEXP_MATCHES("body", '\\d')`)
   })
 })
 

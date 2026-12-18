@@ -43,20 +43,111 @@ const DATETRUNC_UNITS: Readonly<Record<string, string>> = {
   microseconds: "microsecond",
 }
 
+const CONDITION_OPS: ReadonlySet<string> = new Set([
+  "AND",
+  "OR",
+  "=",
+  "!=",
+  "<>",
+  "<",
+  ">",
+  "<=",
+  ">=",
+  "LIKE",
+  "NOT LIKE",
+  "ILIKE",
+  "NOT ILIKE",
+  "IS",
+  "IS NOT",
+  "IS DISTINCT FROM",
+  "IS NOT DISTINCT FROM",
+])
+
+function isLogical(node: ExpressionNode): boolean {
+  return (
+    (node.type === "binary_op" && (node.op === "AND" || node.op === "OR")) ||
+    (node.type === "unary_op" && node.op.toUpperCase() === "NOT")
+  )
+}
+
+function isCondition(node: ExpressionNode): boolean {
+  switch (node.type) {
+    case "binary_op":
+      return CONDITION_OPS.has(node.op.toUpperCase())
+    case "unary_op":
+      return node.op.toUpperCase() === "NOT"
+    case "between":
+    case "in":
+    case "is_null":
+    case "is_json":
+    case "exists":
+    case "full_text_search":
+      return true
+    default:
+      return false
+  }
+}
+
 export class MssqlPrinter extends BasePrinter {
   constructor() {
     super("mssql")
   }
 
   #output: { prefix: string; target: string } | undefined
+  #position: "predicate" | "value" = "value"
 
   protected override printSelect(node: SelectNode): string {
     const outer = this.#output
+    const position = this.#position
     this.#output = undefined
+    this.#position = "value"
     try {
       return this.#printSelectBody(node)
     } finally {
       this.#output = outer
+      this.#position = position
+    }
+  }
+
+  /**
+   * SQL Server has no boolean type: a condition is not a value and a value is not a condition.
+   * Where a truth value is needed (WHERE, ON, HAVING, CASE WHEN, operands of AND / OR / NOT) a
+   * boolean literal or column is spelled as a comparison; where a value is needed (select list,
+   * SET, VALUES, arguments, ORDER BY) a comparison is spelled as CASE WHEN … THEN 1 ELSE 0 END.
+   */
+  protected override printPredicate(node: ExpressionNode): string {
+    const outer = this.#position
+    this.#position = "predicate"
+    try {
+      return this.printExpression(node)
+    } finally {
+      this.#position = outer
+    }
+  }
+
+  protected override printExpression(node: ExpressionNode): string {
+    const position = this.#position
+    this.#position = isLogical(node) ? "predicate" : "value"
+    try {
+      if (position === "predicate") {
+        if (node.type === "literal" && typeof node.value === "boolean") {
+          return node.value ? "(1=1)" : "(1=0)"
+        }
+        if (node.type === "column_ref" && node.alias === undefined) {
+          return `(${super.printExpression(node)} = 1)`
+        }
+      } else if (isCondition(node)) {
+        const alias = node.type === "full_text_search" ? node.alias : undefined
+        const bare: ExpressionNode =
+          node.type === "full_text_search" ? { ...node, alias: undefined } : node
+        const asValue = `CASE WHEN ${super.printExpression(bare)} THEN 1 ELSE 0 END`
+        return alias === undefined
+          ? asValue
+          : `${asValue} AS ${quoteIdentifier(alias, this.dialect)}`
+      }
+      return super.printExpression(node)
+    } finally {
+      this.#position = position
     }
   }
 
@@ -160,7 +251,7 @@ export class MssqlPrinter extends BasePrinter {
     }
 
     if (node.where) {
-      parts.push("WHERE", this.printExpression(node.where))
+      parts.push("WHERE", this.printPredicate(node.where))
     }
 
     if (node.groupBy.length > 0) {
@@ -168,7 +259,7 @@ export class MssqlPrinter extends BasePrinter {
     }
 
     if (node.having) {
-      parts.push("HAVING", this.printExpression(node.having))
+      parts.push("HAVING", this.printPredicate(node.having))
     }
 
     // MSSQL: UNION / INTERSECT / EXCEPT come between HAVING and ORDER BY —
@@ -423,7 +514,7 @@ export class MssqlPrinter extends BasePrinter {
     }
 
     if (node.where) {
-      parts.push("WHERE", this.printExpression(node.where))
+      parts.push("WHERE", this.printPredicate(node.where))
     }
 
     return parts.join(" ")
@@ -463,7 +554,7 @@ export class MssqlPrinter extends BasePrinter {
       }
       parts.push("FROM", this.printTableRef(node.table))
       for (const join of node.joins) parts.push(this.printJoin(join))
-      if (node.where) parts.push("WHERE", this.printExpression(node.where))
+      if (node.where) parts.push("WHERE", this.printPredicate(node.where))
       return parts.join(" ")
     }
 
@@ -475,7 +566,7 @@ export class MssqlPrinter extends BasePrinter {
     }
 
     if (node.where) {
-      parts.push("WHERE", this.printExpression(node.where))
+      parts.push("WHERE", this.printPredicate(node.where))
     }
 
     return parts.join(" ")
@@ -760,10 +851,12 @@ export class MssqlPrinter extends BasePrinter {
     )
   }
 
-  /** MSSQL has no ANY/ALL quantified comparison. */
-  protected override printQuantified(_node: QuantifiedExprNode): string {
-    assertFeature("mssql", "QUANTIFIED_SUBQUERY")
-    return "" // unreachable — assertFeature throws
+  /** SQL Server takes `ANY` / `ALL` over a subquery only, not over an array or a bound parameter. */
+  protected override printQuantified(node: QuantifiedExprNode): string {
+    if (node.operand.type !== "subquery") {
+      assertFeature("mssql", "QUANTIFIED_ARRAY")
+    }
+    return super.printQuantified(node)
   }
 
   /**
@@ -794,16 +887,13 @@ export class MssqlPrinter extends BasePrinter {
    * (`MERGE_ACTION()` is a function, `$action` is a pseudo-column).
    *
    * Positioning: SQL Server's grammar puts `OUTPUT` between the last
-   * `WHEN` clause and the (mandatory) closing semicolon — we emit
+   * `WHEN` clause and the mandatory closing semicolon — we emit
    * everything up to and including the WHENs via the base printer,
-   * then append `OUTPUT <cols>`. Other MSSQL-specific MERGE
-   * requirements (the trailing `;`) are the driver's job, not the
-   * printer's; SQL Server tolerates the missing semicolon at parse
-   * but the standard practice is to add one externally.
+   * then append `OUTPUT <cols>` and the `;` SQL Server requires.
    */
   protected override printMerge(node: MergeNode): string {
     if (node.returning.length === 0) {
-      return super.printMerge(node)
+      return `${super.printMerge(node)};`
     }
     assertFeature("mssql", "MERGE_RETURNING")
     // Print the rest of the statement via the base printer with an
@@ -812,6 +902,6 @@ export class MssqlPrinter extends BasePrinter {
     // for the MERGE skeleton (target / source / ON / WHENs / CTEs)
     // and avoids duplicating that logic.
     const baseSql = super.printMerge({ ...node, returning: [] })
-    return `${baseSql} OUTPUT ${this._mergeOutputCols(node.returning, node.target)}`
+    return `${baseSql} OUTPUT ${this._mergeOutputCols(node.returning, node.target)};`
   }
 }

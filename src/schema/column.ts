@@ -1,7 +1,7 @@
 import type { ForeignKeyAction } from "../ast/ddl-nodes.ts"
 import type { ExpressionNode } from "../ast/nodes.ts"
 import type { Expression } from "../ast/typed-expression.ts"
-import { escapeStringLiteral } from "../utils/security.ts"
+import { quoteStringLiteral } from "../utils/security.ts"
 
 /**
  * Column-level CHECK constraint metadata. Captured on the builder and
@@ -422,7 +422,7 @@ export function bytea(): NullableColumn<Uint8Array> {
 }
 
 export function enumType<T extends string>(...values: [T, ...T[]]): NullableColumn<T> {
-  const escaped = values.map((v) => `'${escapeStringLiteral(v)}'`).join(",")
+  const escaped = values.map((v) => quoteStringLiteral(v, "mysql")).join(",")
   return new ColumnBuilder(`enum(${escaped})`)
 }
 

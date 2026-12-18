@@ -98,7 +98,7 @@ describe("JSON_QUERY — MSSQL", () => {
       .selectFrom("events")
       .select({ addr: jsonQuery(bodyCol, "$.address") })
       .toSQL()
-    expect(q.sql).toContain("JSON_QUERY([body], '$.address')")
+    expect(q.sql).toContain("JSON_QUERY([body], N'$.address')")
   })
 
   it("RETURNING clause is refused on MSSQL — wrap with CAST instead", () => {

@@ -72,6 +72,8 @@ export {
   jsonBuildObject,
   grouping,
   rollup,
+  anyOf,
+  allOf,
   tuple,
   textSearch,
   sqlFn,

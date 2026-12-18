@@ -48,7 +48,7 @@ describe("Audit #24 regressions", () => {
   describe("MySQL / SQLite JSON `->` uses JSONPath ($.path / $[n])", () => {
     it("MySQL at('name') → `data`->'$.name'", () => {
       const r = new MysqlPrinter().print(selectJsonAccess("->", "name"))
-      expect(r.sql).toContain("->'$.name'")
+      expect(r.sql).toContain(`->'$."name"'`)
       expect(r.sql).not.toMatch(/->'name'/)
     })
 
@@ -60,13 +60,13 @@ describe("Audit #24 regressions", () => {
 
     it("SQLite ->> name → \"data\"->>'$.name'", () => {
       const r = new SqlitePrinter().print(selectJsonAccess("->>", "name"))
-      expect(r.sql).toContain("->>'$.name'")
+      expect(r.sql).toContain(`->>'$."name"'`)
     })
 
     it("embedded single quote in path key is escape-doubled", () => {
       // e.g. `at("a'b")` should still land as a well-formed literal.
       const r = new MysqlPrinter().print(selectJsonAccess("->", "a'b"))
-      expect(r.sql).toContain("->'$.a''b'")
+      expect(r.sql).toContain(`->'$."a''b"'`)
     })
   })
 })

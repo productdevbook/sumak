@@ -23,7 +23,7 @@ describe("MERGE SQL on every dialect", () => {
           throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
         },
         mssql: [
-          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN UPDATE SET [name] = [s].[name] WHEN NOT MATCHED THEN INSERT ([name], [email], [age], [tenant_id]) VALUES ([s].[name], [s].[email], [s].[age], @p0)",
+          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN UPDATE SET [name] = [s].[name] WHEN NOT MATCHED THEN INSERT ([name], [email], [age], [tenant_id]) VALUES ([s].[name], [s].[email], [s].[age], @p0);",
           [1],
         ],
       },
@@ -47,7 +47,7 @@ describe("MERGE SQL on every dialect", () => {
           throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
         },
         mssql: [
-          "MERGE INTO [users] USING [staging] AS [staging] ON ([staging].[email] = [users].[email]) WHEN MATCHED THEN DELETE",
+          "MERGE INTO [users] USING [staging] AS [staging] ON ([staging].[email] = [users].[email]) WHEN MATCHED THEN DELETE;",
         ],
       },
     )
@@ -70,7 +70,7 @@ describe("MERGE SQL on every dialect", () => {
           throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
         },
         mssql: [
-          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE",
+          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE;",
         ],
       },
     )
@@ -93,7 +93,7 @@ describe("MERGE SQL on every dialect", () => {
           throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
         },
         mssql: [
-          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED AND ([s].[age] > [users].[age]) THEN UPDATE SET [age] = [s].[age]",
+          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED AND ([s].[age] > [users].[age]) THEN UPDATE SET [age] = [s].[age];",
         ],
       },
     )
@@ -117,7 +117,7 @@ describe("MERGE SQL on every dialect", () => {
           throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
         },
         mssql: [
-          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN UPDATE SET [active] = @p0",
+          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN UPDATE SET [active] = @p0;",
           [false],
         ],
       },
@@ -142,7 +142,7 @@ describe("MERGE SQL on every dialect", () => {
           throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
         },
         mssql: [
-          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN NOT MATCHED AND ([s].[age] >= @p0) THEN INSERT ([name], [age], [tenant_id]) VALUES ([s].[name], [s].[age], @p1)",
+          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN NOT MATCHED AND ([s].[age] >= @p0) THEN INSERT ([name], [age], [tenant_id]) VALUES ([s].[name], [s].[age], @p1);",
           [18, 1],
         ],
       },
@@ -167,7 +167,7 @@ describe("MERGE SQL on every dialect", () => {
           throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
         },
         mssql: [
-          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN NOT MATCHED THEN INSERT ([name], [age], [tenant_id]) VALUES (@p0, @p1, @p2)",
+          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN NOT MATCHED THEN INSERT ([name], [age], [tenant_id]) VALUES (@p0, @p1, @p2);",
           ["new", 1, 1],
         ],
       },
@@ -191,7 +191,7 @@ describe("MERGE SQL on every dialect", () => {
           throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
         },
         mssql: [
-          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN NOT MATCHED BY SOURCE THEN DELETE",
+          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN NOT MATCHED BY SOURCE THEN DELETE;",
         ],
       },
     )
@@ -215,7 +215,7 @@ describe("MERGE SQL on every dialect", () => {
           throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
         },
         mssql: [
-          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN NOT MATCHED BY SOURCE AND ([users].[active] = @p0) THEN UPDATE SET [age] = ([users].[age] - @p1)",
+          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN NOT MATCHED BY SOURCE AND ([users].[active] = @p0) THEN UPDATE SET [age] = ([users].[age] - @p1);",
           [true, 1],
         ],
       },
@@ -247,7 +247,7 @@ describe("MERGE SQL on every dialect", () => {
           throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
         },
         mssql: [
-          "MERGE INTO [users] USING (SELECT [email], [name] FROM [staging] WHERE ([age] > @p0)) AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN UPDATE SET [name] = [s].[name]",
+          "MERGE INTO [users] USING (SELECT [email], [name] FROM [staging] WHERE ([age] > @p0)) AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN UPDATE SET [name] = [s].[name];",
           [18],
         ],
       },
@@ -272,7 +272,7 @@ describe("MERGE SQL on every dialect", () => {
           throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
         },
         mssql: [
-          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE OUTPUT INSERTED.[id]",
+          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE OUTPUT INSERTED.[id];",
         ],
       },
     )
@@ -296,7 +296,7 @@ describe("MERGE SQL on every dialect", () => {
           throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
         },
         mssql: [
-          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE OUTPUT INSERTED.*",
+          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE OUTPUT INSERTED.*;",
         ],
       },
     )
@@ -343,7 +343,7 @@ describe("MERGE SQL on every dialect", () => {
           throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
         },
         mssql: [
-          "WITH [c] AS (SELECT [email] FROM [staging]) MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE",
+          "WITH [c] AS (SELECT [email] FROM [staging]) MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE;",
         ],
       },
     )

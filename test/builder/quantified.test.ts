@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, expectTypeOf, it } from "vitest"
 
 import { quantified } from "../../src/ast/function-nodes.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
@@ -8,6 +8,8 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { PgPrinter } from "../../src/printer/pg.ts"
 import { column, val } from "../../src/query/expression.ts"
+import * as mssqlFunctions from "../../src/query/functions-mssql.ts"
+import * as sqliteFunctions from "../../src/query/functions-sqlite.ts"
 import { allOf, anyOf, array } from "../../src/query/functions.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -111,17 +113,42 @@ describe("SQLite — ANY/ALL rejected entirely", () => {
   })
 })
 
-describe("MSSQL — ANY/ALL rejected entirely", () => {
+describe("MSSQL — ANY/ALL over a subquery", () => {
   const db = sumak({ dialect: mssqlDialect(), schema })
 
-  it("anyOf(subquery) throws UnsupportedDialectFeatureError", () => {
+  it("allOf(subquery) prints > ALL (SELECT …)", () => {
+    const { sql } = db
+      .selectFrom("users")
+      .where(({ users }) => users.age.gt(allOf(db.selectFrom("admins").select("id"))))
+      .select("id")
+      .toSQL()
+    expect(sql).toBe("SELECT [id] FROM [users] WHERE ([age] > ALL (SELECT [id] FROM [admins]))")
+  })
+
+  it("anyOf(subquery) prints = ANY (SELECT …)", () => {
+    const { sql } = db
+      .selectFrom("users")
+      .where(({ users }) => users.id.eq(anyOf(db.selectFrom("admins").select("id"))))
+      .select("id")
+      .toSQL()
+    expect(sql).toBe("SELECT [id] FROM [users] WHERE ([id] = ANY (SELECT [id] FROM [admins]))")
+  })
+
+  it("an array operand still throws QUANTIFIED_ARRAY", () => {
     expect(() =>
       db
         .selectFrom("users")
-        .where(({ users }) => users.id.eq(anyOf(db.selectFrom("admins").select("id"))))
+        .where(({ users }) => users.role.eq(anyOf(array(["a"]))))
         .selectAll()
         .toSQL(),
-    ).toThrow(UnsupportedDialectFeatureError)
+    ).toThrow(/ANY\/ALL array operand is not supported in mssql/)
+  })
+
+  it("is exported by the sumak/mssql entry and not by the sqlite one", () => {
+    expectTypeOf(mssqlFunctions.anyOf).toBeFunction()
+    expectTypeOf(mssqlFunctions.allOf).toBeFunction()
+    // @ts-expect-error SQLite has no ANY/ALL
+    void sqliteFunctions.anyOf
   })
 })
 

@@ -264,7 +264,7 @@ describe("SQL functions per dialect", () => {
         (q) => q.selectFrom("events").select(({ events: e }) => ({ x: f.stringAgg(e.name, ", ") })),
         {
           pg: ['SELECT STRING_AGG("name", \', \') AS "x" FROM "events"'],
-          mssql: ["SELECT STRING_AGG([name], ', ') AS [x] FROM [events]"],
+          mssql: ["SELECT STRING_AGG([name], N', ') AS [x] FROM [events]"],
         },
       )
     })
@@ -278,7 +278,7 @@ describe("SQL functions per dialect", () => {
         {
           pg: ['SELECT STRING_AGG("name", \', \' ORDER BY "name" DESC) AS "x" FROM "events"'],
           mssql: [
-            "SELECT STRING_AGG([name], ', ') WITHIN GROUP (ORDER BY [name] DESC) AS [x] FROM [events]",
+            "SELECT STRING_AGG([name], N', ') WITHIN GROUP (ORDER BY [name] DESC) AS [x] FROM [events]",
           ],
         },
       )
@@ -1235,7 +1235,7 @@ describe("SQL functions per dialect", () => {
           pg: ['SELECT JSON_VALUE("doc", \'$.name\') AS "x" FROM "events"'],
           mysql: ["SELECT JSON_VALUE(`doc`, '$.name') AS `x` FROM `events`"],
           sqlite: { throws: "JSON_VALUE function is not supported in sqlite" },
-          mssql: ["SELECT JSON_VALUE([doc], '$.name') AS [x] FROM [events]"],
+          mssql: ["SELECT JSON_VALUE([doc], N'$.name') AS [x] FROM [events]"],
         },
       )
     })
@@ -1248,7 +1248,7 @@ describe("SQL functions per dialect", () => {
           pg: ['SELECT JSON_QUERY("doc", \'$.tags\') AS "x" FROM "events"'],
           mysql: { throws: "JSON_QUERY function is not supported in mysql" },
           sqlite: { throws: "JSON_QUERY function is not supported in sqlite" },
-          mssql: ["SELECT JSON_QUERY([doc], '$.tags') AS [x] FROM [events]"],
+          mssql: ["SELECT JSON_QUERY([doc], N'$.tags') AS [x] FROM [events]"],
         },
       )
     })
@@ -1261,7 +1261,7 @@ describe("SQL functions per dialect", () => {
           pg: ['SELECT JSON_EXISTS("doc", \'$.name\') AS "x" FROM "events"'],
           mysql: ["SELECT JSON_CONTAINS_PATH(`doc`, 'one', '$.name') AS `x` FROM `events`"],
           sqlite: ['SELECT (json_type("doc", \'$.name\') IS NOT NULL) AS "x" FROM "events"'],
-          mssql: ["SELECT (JSON_PATH_EXISTS([doc], '$.name') = 1) AS [x] FROM [events]"],
+          mssql: ["SELECT (JSON_PATH_EXISTS([doc], N'$.name') = 1) AS [x] FROM [events]"],
         },
       )
     })
@@ -1428,7 +1428,7 @@ describe("SQL functions per dialect", () => {
           pg: ['SELECT ("points" = ANY ($1)) AS "x" FROM "events"', [[1, 2, 3]]],
           mysql: { throws: "ANY/ALL array operand is not supported in mysql" },
           sqlite: { throws: "ANY/ALL subquery is not supported in sqlite" },
-          mssql: { throws: "ANY/ALL subquery is not supported in mssql" },
+          mssql: { throws: "ANY/ALL array operand is not supported in mssql" },
         },
       )
     })
@@ -1441,7 +1441,7 @@ describe("SQL functions per dialect", () => {
           pg: ['SELECT ("points" > ALL ($1)) AS "x" FROM "events"', [[1, 2]]],
           mysql: { throws: "ANY/ALL array operand is not supported in mysql" },
           sqlite: { throws: "ANY/ALL subquery is not supported in sqlite" },
-          mssql: { throws: "ANY/ALL subquery is not supported in mssql" },
+          mssql: { throws: "ANY/ALL array operand is not supported in mssql" },
         },
       )
     })
@@ -1473,7 +1473,10 @@ describe("SQL functions per dialect", () => {
           ],
           mysql: ["SELECT MATCH(`name`, `label`) AGAINST(?) AS `x` FROM `events`", ["sql"]],
           sqlite: ['SELECT ("name" MATCH ?) AS "x" FROM "events"', ["sql"]],
-          mssql: ["SELECT CONTAINS(([name], [label]), @p0) AS [x] FROM [events]", ["sql"]],
+          mssql: [
+            "SELECT CASE WHEN CONTAINS(([name], [label]), @p0) THEN 1 ELSE 0 END AS [x] FROM [events]",
+            ["sql"],
+          ],
         },
       )
     })

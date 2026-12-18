@@ -130,7 +130,7 @@ describe("JSON_VALUE — MSSQL", () => {
       .selectFrom("events")
       .select({ name: jsonValue(bodyCol, "$.name") })
       .toSQL()
-    expect(q.sql).toContain("JSON_VALUE([body], '$.name')")
+    expect(q.sql).toContain("JSON_VALUE([body], N'$.name')")
   })
 
   it("RETURNING clause is refused on MSSQL — wrap with CAST instead", () => {

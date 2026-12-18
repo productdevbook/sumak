@@ -63,6 +63,8 @@ export {
   jsonQuery,
   jsonExists,
   jsonBuildObject,
+  anyOf,
+  allOf,
   groupingSets,
   grouping,
   cube,

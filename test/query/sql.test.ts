@@ -88,7 +88,7 @@ describe("sql template", () => {
           ["p"],
         ],
         mssql: [
-          "SELECT [events].[name] || 'abc' || [events].[label] || @p0 AS [x], (select count(*) from [public].[items]) AS [y] FROM [events]",
+          "SELECT [events].[name] || N'abc' || [events].[label] || @p0 AS [x], (select count(*) from [public].[items]) AS [y] FROM [events]",
           ["p"],
         ],
       },

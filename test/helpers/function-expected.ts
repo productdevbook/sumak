@@ -68,7 +68,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: ["héllo wörld-héllo wörld"],
     },
     mssql: {
-      sql: "SELECT CONCAT([s], '-', [s]) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      sql: "SELECT CONCAT([s], N'-', [s]) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
       params: [1],
       value: ["héllo wörld-héllo wörld"],
     },
@@ -198,7 +198,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: ["llo wörld"],
     },
     mssql: {
-      sql: "SELECT LTRIM([s], 'hé') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      sql: "SELECT LTRIM([s], N'hé') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
       params: [1],
       value: ["llo wörld"],
     },
@@ -218,7 +218,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: ["héllo wör"],
     },
     mssql: {
-      sql: "SELECT RTRIM([s], 'dl') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      sql: "SELECT RTRIM([s], N'dl') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
       params: [1],
       value: ["héllo wör"],
     },
@@ -284,7 +284,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: ["héLLo wörLd"],
     },
     mssql: {
-      sql: "SELECT REPLACE([s], 'l', 'L') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      sql: "SELECT REPLACE([s], N'l', N'L') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
       params: [1],
       value: ["héLLo wörLd"],
     },
@@ -306,7 +306,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: [7],
     },
     mssql: {
-      sql: "SELECT CHARINDEX('w', [s]) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      sql: "SELECT CHARINDEX(N'w', [s]) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
       params: [1],
       value: [7],
     },
@@ -328,7 +328,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: [0],
     },
     mssql: {
-      sql: "SELECT CHARINDEX('z', [s]) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      sql: "SELECT CHARINDEX(N'z', [s]) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
       params: [1],
       value: [0],
     },
@@ -1006,7 +1006,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: ["héllo wörld"],
     },
     mssql: {
-      sql: "SELECT NULLIF([s], 'abc') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      sql: "SELECT NULLIF([s], N'abc') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
       params: [1],
       value: ["héllo wörld"],
     },
@@ -1138,7 +1138,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: [2024],
     },
     mssql: {
-      sql: "SELECT CAST(CAST('2024-03-15 10:30:45' AS datetime2) AS nvarchar(max)) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      sql: "SELECT CAST(CAST(N'2024-03-15 10:30:45' AS datetime2) AS nvarchar(max)) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
       params: [1],
       value: ["2024-03-15 10:30:45"],
     },
@@ -1596,7 +1596,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       unsupported: "JSON_VALUE function",
     },
     mssql: {
-      sql: "SELECT JSON_VALUE([j], '$.name') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      sql: "SELECT JSON_VALUE([j], N'$.name') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
       params: [1],
       value: ["x"],
     },
@@ -1618,7 +1618,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       unsupported: "JSON_QUERY function",
     },
     mssql: {
-      sql: "SELECT JSON_QUERY([j], '$.a') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      sql: "SELECT JSON_QUERY([j], N'$.a') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
       params: [1],
       value: [
         {
@@ -1644,7 +1644,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: [1, 0, 0],
     },
     mssql: {
-      sql: "SELECT CASE WHEN (JSON_PATH_EXISTS([j], '$.name') = 1) THEN 1 ELSE 0 END AS [v] FROM [fn_rows] ORDER BY [id] ASC",
+      sql: "SELECT CASE WHEN (JSON_PATH_EXISTS([j], N'$.name') = 1) THEN 1 ELSE 0 END AS [v] FROM [fn_rows] ORDER BY [id] ASC",
       params: [],
       value: [1, 0, 0],
     },
@@ -1722,7 +1722,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       ],
     },
     mysql: {
-      sql: "SELECT `j`->'$.a' AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      sql: "SELECT `j`->'$.\"a\"' AS `v` FROM `fn_rows` WHERE (`id` = ?)",
       params: [1],
       value: [
         {
@@ -1731,7 +1731,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       ],
     },
     sqlite: {
-      sql: 'SELECT "j"->\'$.a\' AS "v" FROM "fn_rows" WHERE ("id" = ?)',
+      sql: 'SELECT "j"->\'$."a"\' AS "v" FROM "fn_rows" WHERE ("id" = ?)',
       params: [1],
       value: [
         {
@@ -1751,12 +1751,12 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: ["x"],
     },
     mysql: {
-      sql: "SELECT `j`->>'$.name' AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      sql: "SELECT `j`->>'$.\"name\"' AS `v` FROM `fn_rows` WHERE (`id` = ?)",
       params: [1],
       value: ["x"],
     },
     sqlite: {
-      sql: 'SELECT "j"->>\'$.name\' AS "v" FROM "fn_rows" WHERE ("id" = ?)',
+      sql: 'SELECT "j"->>\'$."name"\' AS "v" FROM "fn_rows" WHERE ("id" = ?)',
       params: [1],
       value: ["x"],
     },
@@ -1835,7 +1835,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       ],
     },
     mssql: {
-      sql: "SELECT JSON_OBJECT('k': [s], 'n': [n]) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      sql: "SELECT JSON_OBJECT(N'k': [s], N'n': [n]) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
       params: [1],
       value: [
         {
@@ -1917,7 +1917,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       params: [],
     },
     mssql: {
-      sql: "SELECT CASE WHEN CONTAINS(([s]), 'hello') THEN 1 ELSE 0 END AS [v] FROM [fn_docs] ORDER BY [id] ASC",
+      sql: "SELECT CASE WHEN CONTAINS(([s]), N'hello') THEN 1 ELSE 0 END AS [v] FROM [fn_docs] ORDER BY [id] ASC",
       params: [],
     },
   },
@@ -2445,7 +2445,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: ["héllo wörld,abc,abc"],
     },
     mssql: {
-      sql: "SELECT STRING_AGG([s], ',') WITHIN GROUP (ORDER BY [id] ASC) AS [v] FROM [fn_rows]",
+      sql: "SELECT STRING_AGG([s], N',') WITHIN GROUP (ORDER BY [id] ASC) AS [v] FROM [fn_rows]",
       params: [],
       value: ["héllo wörld,abc,abc"],
     },
@@ -2467,7 +2467,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: ["abc,abc,héllo wörld"],
     },
     mssql: {
-      sql: "SELECT STRING_AGG([s], ',') WITHIN GROUP (ORDER BY [id] DESC) AS [v] FROM [fn_rows]",
+      sql: "SELECT STRING_AGG([s], N',') WITHIN GROUP (ORDER BY [id] DESC) AS [v] FROM [fn_rows]",
       params: [],
       value: ["abc,abc,héllo wörld"],
     },
@@ -3210,7 +3210,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: ["it's"],
     },
     mssql: {
-      sql: "SELECT 'it''s' AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      sql: "SELECT N'it''s' AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
       params: [1],
       value: ["it's"],
     },

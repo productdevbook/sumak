@@ -132,7 +132,7 @@ describe("sql template pieces print per dialect", () => {
         pg: "TRUE 'it''s' NULL",
         sqlite: "TRUE 'it''s' NULL",
         mysql: "TRUE 'it''s' NULL",
-        mssql: "1 'it''s' NULL",
+        mssql: "1 N'it''s' NULL",
       },
     ],
     [

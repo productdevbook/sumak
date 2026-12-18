@@ -58,7 +58,7 @@ import { columnConstraintName } from "../utils/constraint-name.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { resolveRawSentinels } from "../utils/raw-sentinel.ts"
 import {
-  escapeStringLiteral,
+  quoteStringLiteral,
   validateDataType,
   validateExtensionName,
   validateExtensionVersion,
@@ -246,7 +246,7 @@ export class DDLPrinter {
     }
     if (node.version !== undefined) {
       validateExtensionVersion(node.version)
-      parts.push("VERSION", `'${escapeStringLiteral(node.version)}'`)
+      parts.push("VERSION", quoteStringLiteral(node.version, this.dialect))
     }
     if (node.cascade) parts.push("CASCADE")
     return parts.join(" ")
@@ -287,7 +287,7 @@ export class DDLPrinter {
     // (alphanumerics + underscore, no hyphens) since enum type names
     // don't have the legacy hyphen carve-out that `validateExtensionName`
     // does. Anything outside the regex is rejected as injection.
-    const escaped = node.values.map((v) => `'${escapeStringLiteral(v)}'`).join(", ")
+    const escaped = node.values.map((v) => quoteStringLiteral(v, this.dialect)).join(", ")
     return `CREATE TYPE ${this.quoteTypeName(node.name)} AS ENUM (${escaped})`
   }
 
@@ -376,9 +376,9 @@ export class DDLPrinter {
     }
     const parts: string[] = ["ALTER TYPE", this.quoteTypeName(node.name), "ADD VALUE"]
     if (node.ifNotExists) parts.push("IF NOT EXISTS")
-    parts.push(`'${escapeStringLiteral(node.value)}'`)
+    parts.push(quoteStringLiteral(node.value, this.dialect))
     if (node.position) {
-      parts.push(node.position.kind, `'${escapeStringLiteral(node.position.existing)}'`)
+      parts.push(node.position.kind, quoteStringLiteral(node.position.existing, this.dialect))
     }
     return parts.join(" ")
   }
@@ -429,9 +429,9 @@ export class DDLPrinter {
       "ALTER TYPE",
       quoteIdentifier(node.name, this.dialect),
       "RENAME VALUE",
-      `'${escapeStringLiteral(node.oldValue)}'`,
+      quoteStringLiteral(node.oldValue, this.dialect),
       "TO",
-      `'${escapeStringLiteral(node.newValue)}'`,
+      quoteStringLiteral(node.newValue, this.dialect),
     ].join(" ")
   }
 
@@ -588,7 +588,7 @@ export class DDLPrinter {
     // CREATE TABLE would be a parse error or a no-op depending on the
     // engine, so we omit on those dialects too).
     if (col.comment !== undefined && this.dialect === "mysql") {
-      parts.push("COMMENT", `'${escapeStringLiteral(col.comment)}'`)
+      parts.push("COMMENT", quoteStringLiteral(col.comment, this.dialect))
     }
     return parts.join(" ")
   }
@@ -776,7 +776,7 @@ export class DDLPrinter {
               ? `${node.table.schema}.${node.table.name}.${action.from}`
               : `${node.table.name}.${action.from}`
             standalone.push(
-              `EXEC sp_rename N'${escapeStringLiteral(target)}', N'${escapeStringLiteral(action.to)}', N'COLUMN'`,
+              `EXEC sp_rename ${quoteStringLiteral(target, "mssql")}, ${quoteStringLiteral(action.to, "mssql")}, N'COLUMN'`,
             )
           } else {
             clauses.push(
@@ -791,7 +791,7 @@ export class DDLPrinter {
               ? `${node.table.schema}.${node.table.name}`
               : node.table.name
             standalone.push(
-              `EXEC sp_rename N'${escapeStringLiteral(target)}', N'${escapeStringLiteral(action.to)}'`,
+              `EXEC sp_rename ${quoteStringLiteral(target, "mssql")}, ${quoteStringLiteral(action.to, "mssql")}`,
             )
           } else {
             clauses.push(`RENAME TO ${quoteIdentifier(action.to, this.dialect)}`)
@@ -920,7 +920,7 @@ export class DDLPrinter {
 
   private printMssqlDropDefault(table: TableRefNode, column: string, n: number): string {
     const variable = `@sumak_drop_default_${n}`
-    const literal = (s: string) => `N'${s.replaceAll("'", "''")}'`
+    const literal = (s: string) => quoteStringLiteral(s, "mssql")
     const target = quoteTableRef(table.name, "mssql", table.schema)
     return (
       `DECLARE ${variable} nvarchar(max) = (SELECT N'ALTER TABLE ' + QUOTENAME(OBJECT_SCHEMA_NAME(dc.parent_object_id)) + N'.' + QUOTENAME(OBJECT_NAME(dc.parent_object_id)) + N' DROP CONSTRAINT ' + QUOTENAME(dc.name) ` +
@@ -1348,7 +1348,7 @@ export class DDLPrinter {
       // covers it.
       assertFeature(this.dialect, "OBJECT_COMMENTS")
     }
-    const literal = node.comment === null ? "NULL" : `'${escapeStringLiteral(node.comment)}'`
+    const literal = node.comment === null ? "NULL" : quoteStringLiteral(node.comment, this.dialect)
 
     if (this.dialect === "pg") {
       if (node.target === "table") {
@@ -1369,7 +1369,8 @@ export class DDLPrinter {
     // point the caller at the inline form on CREATE TABLE / the
     // typed-builder ALTER COLUMN path (future work).
     if (node.target === "table") {
-      const valueLiteral = node.comment === null ? "''" : `'${escapeStringLiteral(node.comment)}'`
+      const valueLiteral =
+        node.comment === null ? "''" : quoteStringLiteral(node.comment, this.dialect)
       return `ALTER TABLE ${quoteIdentifier(node.tableName, this.dialect)} COMMENT = ${valueLiteral}`
     }
     throw new UnsupportedDialectFeatureError(
@@ -1837,7 +1838,7 @@ export class DDLPrinter {
    *    The query form is rejected (PG itself doesn't allow it).
    *  - `direction === "to"` accepts exactly one of `table` / `query`
    *    (mutually exclusive) and requires `source === "STDOUT"`.
-   *  - Option strings flow through `escapeStringLiteral` to keep the
+   *  - Option strings flow through `quoteStringLiteral` to keep the
    *    `'…'` literal slot tight against injection.
    *
    * Options are emitted in a stable order — `FORMAT, FREEZE, DELIMITER,
@@ -1980,11 +1981,11 @@ export class DDLPrinter {
     }
 
     if (o.delimiter !== undefined) {
-      out.push(`DELIMITER '${escapeStringLiteral(o.delimiter)}'`)
+      out.push(`DELIMITER ${quoteStringLiteral(o.delimiter, this.dialect)}`)
     }
 
     if (o.nullString !== undefined) {
-      out.push(`NULL '${escapeStringLiteral(o.nullString)}'`)
+      out.push(`NULL ${quoteStringLiteral(o.nullString, this.dialect)}`)
     }
 
     if (o.header !== undefined) {
@@ -2001,15 +2002,15 @@ export class DDLPrinter {
     }
 
     if (o.quote !== undefined) {
-      out.push(`QUOTE '${escapeStringLiteral(o.quote)}'`)
+      out.push(`QUOTE ${quoteStringLiteral(o.quote, this.dialect)}`)
     }
 
     if (o.escape !== undefined) {
-      out.push(`ESCAPE '${escapeStringLiteral(o.escape)}'`)
+      out.push(`ESCAPE ${quoteStringLiteral(o.escape, this.dialect)}`)
     }
 
     if (o.encoding !== undefined) {
-      out.push(`ENCODING '${escapeStringLiteral(o.encoding)}'`)
+      out.push(`ENCODING ${quoteStringLiteral(o.encoding, this.dialect)}`)
     }
 
     return out
@@ -2048,16 +2049,14 @@ export class DDLPrinter {
    *
    * Channel name flows through `validateFunctionName` then
    * `quoteIdentifier`; the optional payload is escaped through
-   * `escapeStringLiteral` (which doubles `'` and escapes `\` for the
-   * MySQL `BACKSLASH_ESCAPES` defence — irrelevant on PG, but uniform
-   * with every other string-literal slot in the printer).
+   * `quoteStringLiteral`, like every other string-literal slot in the printer.
    */
   private printNotify(node: NotifyNode): string {
     assertFeature(this.dialect, "PUBSUB")
     validateFunctionName(node.channel)
     const head = `NOTIFY ${quoteIdentifier(node.channel, this.dialect)}`
     if (node.payload === undefined) return head
-    return `${head}, '${escapeStringLiteral(node.payload)}'`
+    return `${head}, ${quoteStringLiteral(node.payload, this.dialect)}`
   }
 
   /**
@@ -2421,7 +2420,7 @@ export class DDLPrinter {
         return `CONTINUE${this.labelRef(statement.label)}${this.when(statement.when)};`
       case "plpgsql_raise": {
         const level = statement.level.toUpperCase()
-        const parts = [`RAISE ${level} ${`'${escapeStringLiteral(statement.message)}'`}`]
+        const parts = [`RAISE ${level} ${quoteStringLiteral(statement.message, this.dialect)}`]
         if (statement.using !== undefined && statement.using.length > 0) {
           const using = statement.using
             .map((u) => `${u.option} = ${this.printExpr(u.value)}`)
@@ -2652,7 +2651,7 @@ export class DDLPrinter {
           return node.value ? "TRUE" : "FALSE"
         }
         if (typeof node.value === "number") return String(node.value)
-        return `'${escapeStringLiteral(String(node.value))}'`
+        return quoteStringLiteral(String(node.value), this.dialect)
       case "raw": {
         const baseIndex = this.params.length
         for (const value of node.params) {

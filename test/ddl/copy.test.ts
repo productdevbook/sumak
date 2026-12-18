@@ -196,12 +196,9 @@ describe("COPY — PG emission", () => {
   })
 
   it("COPY FROM STDIN with custom DELIMITER + NULL", () => {
-    // The JS string `"\\N"` is a two-char string `\N` — the
-    // `escapeStringLiteral` helper doubles the backslash to ANSI-SQL
-    // form, so the emitted SQL has `\\N` (four characters in the
-    // source, two backslashes + N on the wire).
+    // PostgreSQL reads a backslash in a standard string as itself, so `\N` goes out unchanged.
     const q = compileDDL(pg, copyFrom("users").delimiter("|").null("\\N").build())
-    expect(q.sql).toBe(`COPY "users" FROM STDIN WITH (DELIMITER '|', NULL '\\\\N')`)
+    expect(q.sql).toBe(`COPY "users" FROM STDIN WITH (DELIMITER '|', NULL '\\N')`)
   })
 
   it("COPY FROM STDIN with FREEZE", () => {
@@ -228,7 +225,7 @@ describe("COPY — PG emission", () => {
         .build(),
     )
     expect(q.sql).toBe(
-      `COPY "users" FROM STDIN WITH (FORMAT csv, DELIMITER ',', NULL '', HEADER true, QUOTE '"', ESCAPE '\\\\', ENCODING 'UTF8')`,
+      `COPY "users" FROM STDIN WITH (FORMAT csv, DELIMITER ',', NULL '', HEADER true, QUOTE '"', ESCAPE '\\', ENCODING 'UTF8')`,
     )
   })
 

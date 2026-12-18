@@ -193,12 +193,9 @@ describe("NOTIFY — PG emission", () => {
     )
   })
 
-  it("payload with backslash — doubled (MySQL backslash-escape defence)", () => {
-    // Backslashes are doubled by escapeStringLiteral to neutralise
-    // MySQL's BACKSLASH_ESCAPES sql_mode (irrelevant on PG itself but
-    // uniform with every other string-literal slot in the printer).
+  it("payload with backslash — kept as written", () => {
     expect(compileDDL(pg, notify("audit").payload("C:\\Windows").build()).sql).toBe(
-      `NOTIFY "audit", 'C:\\\\Windows'`,
+      `NOTIFY "audit", 'C:\\Windows'`,
     )
   })
 

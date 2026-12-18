@@ -700,11 +700,11 @@ describe("SELECT SQL on every dialect", () => {
           [1, 2, 1],
         ],
         mysql: [
-          "SELECT ((`age` + ?) * ?) AS `next`, CAST(`id` AS CHAR) AS `text`, `email`->>'$.name' AS `name` FROM `users` WHERE ((`age` - ?) > `id`)",
+          "SELECT ((`age` + ?) * ?) AS `next`, CAST(`id` AS CHAR) AS `text`, `email`->>'$.\"name\"' AS `name` FROM `users` WHERE ((`age` - ?) > `id`)",
           [1, 2, 1],
         ],
         sqlite: [
-          'SELECT (("age" + ?) * ?) AS "next", CAST("id" AS text) AS "text", "email"->>\'$.name\' AS "name" FROM "users" WHERE (("age" - ?) > "id")',
+          'SELECT (("age" + ?) * ?) AS "next", CAST("id" AS text) AS "text", "email"->>\'$."name"\' AS "name" FROM "users" WHERE (("age" - ?) > "id")',
           [1, 2, 1],
         ],
         mssql: {

@@ -55,7 +55,7 @@ import { bindParam } from "../utils/bind.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { formatParam } from "../utils/param.ts"
 import { resolveRawSentinels } from "../utils/raw-sentinel.ts"
-import { escapeStringLiteral, validateDataType, validateFunctionName } from "../utils/security.ts"
+import { quoteStringLiteral, validateDataType, validateFunctionName } from "../utils/security.ts"
 import { castTypeFor } from "./cast-types.ts"
 import {
   FUNCTION_FEATURES,
@@ -179,7 +179,7 @@ export class BasePrinter implements Printer {
     }
 
     if (node.where) {
-      parts.push("WHERE", this.printExpression(node.where))
+      parts.push("WHERE", this.printPredicate(node.where))
     }
 
     if (node.groupBy.length > 0) {
@@ -187,7 +187,7 @@ export class BasePrinter implements Printer {
     }
 
     if (node.having) {
-      parts.push("HAVING", this.printExpression(node.having))
+      parts.push("HAVING", this.printPredicate(node.having))
     }
 
     // `WINDOW name AS (...)` lives between HAVING and ORDER BY in the
@@ -364,7 +364,7 @@ export class BasePrinter implements Printer {
     }
 
     if (node.where) {
-      parts.push("WHERE", this.printExpression(node.where))
+      parts.push("WHERE", this.printPredicate(node.where))
     }
 
     return parts.join(" ")
@@ -396,7 +396,7 @@ export class BasePrinter implements Printer {
     }
 
     if (node.where) {
-      parts.push("WHERE", this.printExpression(node.where))
+      parts.push("WHERE", this.printPredicate(node.where))
     }
 
     if (node.orderBy && node.orderBy.length > 0) {
@@ -432,7 +432,7 @@ export class BasePrinter implements Printer {
     }
 
     if (node.where) {
-      parts.push("WHERE", this.printExpression(node.where))
+      parts.push("WHERE", this.printPredicate(node.where))
     }
 
     if (node.orderBy && node.orderBy.length > 0) {
@@ -448,6 +448,11 @@ export class BasePrinter implements Printer {
     }
 
     return parts.join(" ")
+  }
+
+  /** An expression in a position that needs a truth value (WHERE, HAVING, ON, FILTER, CASE WHEN). */
+  protected printPredicate(node: ExpressionNode): string {
+    return this.printExpression(node)
   }
 
   protected printExpression(node: ExpressionNode): string {
@@ -597,7 +602,7 @@ export class BasePrinter implements Printer {
     if (node.value === null) return "NULL"
     if (typeof node.value === "boolean") return node.value ? "TRUE" : "FALSE"
     if (typeof node.value === "number") return String(node.value)
-    return `'${escapeStringLiteral(String(node.value))}'`
+    return quoteStringLiteral(String(node.value), this.dialect)
   }
 
   protected printBinaryOp(node: BinaryOpNode): string {
@@ -772,7 +777,7 @@ export class BasePrinter implements Printer {
       result += ` WITHIN GROUP (ORDER BY ${node.withinGroup.map((o) => this.printOrderBy(o)).join(", ")})`
     }
     if (node.filter) {
-      result += ` FILTER (WHERE ${this.printExpression(node.filter)})`
+      result += ` FILTER (WHERE ${this.printPredicate(node.filter)})`
     }
     return this.withAlias(node, result)
   }
@@ -910,7 +915,7 @@ export class BasePrinter implements Printer {
     for (const when of node.whens) {
       parts.push(
         "WHEN",
-        this.printExpression(when.condition),
+        node.operand ? this.printExpression(when.condition) : this.printPredicate(when.condition),
         "THEN",
         this.printExpression(when.result),
       )
@@ -1035,7 +1040,7 @@ export class BasePrinter implements Printer {
     }
 
     if (node.on) {
-      parts.push("ON", this.printExpression(node.on))
+      parts.push("ON", this.printPredicate(node.on))
     }
 
     return parts.join(" ")
@@ -1242,7 +1247,7 @@ export class BasePrinter implements Printer {
     }
 
     parts.push("AS", quoteIdentifier(node.sourceAlias, this.dialect))
-    parts.push("ON", this.printExpression(node.on))
+    parts.push("ON", this.printPredicate(node.on))
 
     for (const when of node.whens) {
       if (when.type === "matched") {
@@ -1269,7 +1274,7 @@ export class BasePrinter implements Printer {
   protected printMergeWhenMatched(when: MergeWhenMatched): string {
     const parts: string[] = ["WHEN MATCHED"]
     if (when.condition) {
-      parts.push("AND", this.printExpression(when.condition))
+      parts.push("AND", this.printPredicate(when.condition))
     }
     if (when.action === "delete") {
       parts.push("THEN DELETE")
@@ -1286,7 +1291,7 @@ export class BasePrinter implements Printer {
   protected printMergeWhenNotMatched(when: MergeWhenNotMatched): string {
     const parts: string[] = ["WHEN NOT MATCHED"]
     if (when.condition) {
-      parts.push("AND", this.printExpression(when.condition))
+      parts.push("AND", this.printPredicate(when.condition))
     }
     parts.push("THEN INSERT")
     parts.push(`(${when.columns.map((c) => quoteIdentifier(c, this.dialect)).join(", ")})`)
@@ -1297,7 +1302,7 @@ export class BasePrinter implements Printer {
   protected printMergeWhenNotMatchedBySource(when: MergeWhenNotMatchedBySource): string {
     const parts: string[] = ["WHEN NOT MATCHED BY SOURCE"]
     if (when.condition) {
-      parts.push("AND", this.printExpression(when.condition))
+      parts.push("AND", this.printPredicate(when.condition))
     }
     if (when.action === "delete") {
       parts.push("THEN DELETE")
@@ -1335,9 +1340,9 @@ export class BasePrinter implements Printer {
     // Default: PostgreSQL style — to_tsvector(cols) @@ to_tsquery(query)
     const cols = node.columns.map((c) => this.printExpression(c)).join(" || ' ' || ")
     // `language` is emitted as a SQL string literal. Escape to prevent
-    // breakout: without `escapeStringLiteral` any `'` in the config
+    // breakout: without escaping any `'` in the config
     // name (or deliberately crafted input) terminates the literal.
-    const lang = node.language ? `'${escapeStringLiteral(node.language)}', ` : ""
+    const lang = node.language ? `${quoteStringLiteral(node.language, this.dialect)}, ` : ""
     let result = `(to_tsvector(${lang}${cols}) @@ to_tsquery(${lang}${this.printExpression(node.query)}))`
     if (node.alias) {
       result += ` AS ${quoteIdentifier(node.alias, this.dialect)}`

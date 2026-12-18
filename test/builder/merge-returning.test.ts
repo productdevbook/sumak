@@ -102,7 +102,7 @@ describe("MergeNode.returning (printer surface)", () => {
 
     const r = mssqlPrinter.print(node)
     expect(r.sql).not.toContain("RETURNING")
-    expect(r.sql).toMatch(/WHEN MATCHED THEN UPDATE SET .* OUTPUT INSERTED\.\[id\]$/s)
+    expect(r.sql).toMatch(/WHEN MATCHED THEN UPDATE SET .* OUTPUT INSERTED\.\[id\];$/s)
     expect(r.params).toEqual(["Bob"])
   })
 
@@ -222,7 +222,7 @@ describe("MergeBuilder.returning", () => {
 describe("MergeBuilder.returning — MSSQL OUTPUT", () => {
   it("MSSQL: returning('id') compiles to OUTPUT INSERTED.[id]", () => {
     const q = mergeNode(mssqlDb).whenMatched().update({ name: "renamed" }).returning("id").toSQL()
-    expect(q.sql).toMatch(/OUTPUT INSERTED\.\[id\]$/)
+    expect(q.sql).toMatch(/OUTPUT INSERTED\.\[id\];$/)
   })
 
   it("MSSQL: returning({ action: mergeActionMssql() }) emits OUTPUT $action AS [action]", () => {

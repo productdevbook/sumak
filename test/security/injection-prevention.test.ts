@@ -206,13 +206,12 @@ describe("SQL Injection Prevention", () => {
   })
 
   describe("Backslash escaping (MySQL CVE-2026-33442)", () => {
-    it("escapes backslashes in string literals via printer", () => {
+    it("keeps a backslash as written on PostgreSQL", () => {
       const q = db
         .selectFrom("users")
         .select({ v: sql.lit("a\\b") })
         .toSQL()
-      // Backslash should be doubled: a\b → a\\b
-      expect(q.sql).toContain("'a\\\\b'")
+      expect(q.sql).toContain("'a\\b'")
     })
 
     it("escapes single quotes in string literals via printer", () => {
@@ -225,6 +224,12 @@ describe("SQL Injection Prevention", () => {
     })
 
     it("escapes backslashes in sql tagged template literals", () => {
+      const expected = {
+        pg: "'test\\'' OR 1=1 --'",
+        sqlite: "'test\\'' OR 1=1 --'",
+        mssql: "N'test\\'' OR 1=1 --'",
+        mysql: "'test\\\\'' OR 1=1 --'",
+      } as const
       for (const dialect of [pgDialect(), mysqlDialect(), sqliteDialect(), mssqlDialect()]) {
         const q = sumak({
           dialect,
@@ -233,7 +238,7 @@ describe("SQL Injection Prevention", () => {
           .selectFrom("users")
           .select({ v: sql`${sql.lit("test\\' OR 1=1 --")}` })
           .toSQL()
-        expect(q.sql).toContain("'test\\\\'' OR 1=1 --'")
+        expect(q.sql).toContain(expected[dialect.name])
         expect(q.params).toEqual([])
       }
     })

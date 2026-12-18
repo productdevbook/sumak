@@ -6,6 +6,7 @@ import { isSchema, managedKinds } from "../schema/define-schema.ts"
 import type { SchemaKind } from "../schema/define-schema.ts"
 import type { NormalizedTable } from "../schema/table.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
+import { quoteStringLiteral } from "../utils/security.ts"
 import type { MigrationDb } from "./db.ts"
 import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
 import type { SchemaLike } from "./diff.ts"
@@ -60,7 +61,7 @@ function liveColumn(r: ShowColumn): LiveColumn {
     notNull: text(r.Null).toUpperCase() === "NO",
     ...(dflt === undefined
       ? {}
-      : { default: generated ? dflt : `'${dflt.replaceAll("'", "''")}'` }),
+      : { default: generated ? dflt : quoteStringLiteral(dflt, "mysql") }),
   }
 }
 
