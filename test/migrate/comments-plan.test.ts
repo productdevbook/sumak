@@ -5,13 +5,14 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { Dialect } from "../../src/dialect/types.ts"
+import type { SchemaLike } from "../../src/migrate/diff.ts"
 import { planMigration } from "../../src/migrate/runner.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import { sumak } from "../../src/sumak.ts"
 
-function plan(dialect: Dialect, before: object, after: object): string[] {
+function plan(dialect: Dialect, before: SchemaLike, after: SchemaLike): string[] {
   const db = sumak({ dialect, schema: defineSchema({ tables: {} }) })
   return planMigration(db, before, after).steps.map((s) => s.sql)
 }

@@ -6,6 +6,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { Dialect } from "../../src/dialect/types.ts"
 import { SumakError } from "../../src/errors.ts"
+import type { DiffOptions, SchemaLike } from "../../src/migrate/diff.ts"
 import { planMigration } from "../../src/migrate/runner.ts"
 import { sql } from "../../src/query/sql.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
@@ -14,7 +15,7 @@ import { sumak } from "../../src/sumak.ts"
 
 const before = { t: { id: serial().primaryKey() } }
 
-function plan(dialect: Dialect, after: object, backfill?: object): string[] {
+function plan(dialect: Dialect, after: SchemaLike, backfill?: DiffOptions["backfill"]): string[] {
   const db = sumak({ dialect, schema: defineSchema({ tables: {} }) })
   return planMigration(db, before, after, backfill ? { backfill } : {}).steps.map((s) => s.sql)
 }
