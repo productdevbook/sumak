@@ -44,6 +44,7 @@ import {
   predicateOf,
   starNode,
   unqualifyStatement,
+  writeTarget,
 } from "./write.ts"
 
 type Row<DB, T extends keyof DB & string> = SelectRow<DB, T>
@@ -104,7 +105,12 @@ export class UpdateBuilder<
   set(
     values: UpdateRow<DB[T]> | ((tables: Tables<S>) => UpdateRow<DB[T]>),
   ): UpdateBuilder<DB, T, S, Dia, O, HasFrom> {
-    const added = assignments(values, this.#tables(), ".set")
+    const added = assignments(
+      values,
+      this.#tables(),
+      ".set",
+      writeTarget(this.#ctx, this.#state.table),
+    )
     return this.#next({ set: mergeAssignments(this.#state.set, added) })
   }
 

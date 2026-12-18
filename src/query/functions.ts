@@ -2,6 +2,7 @@ import { param as rawParam } from "../ast/expression.ts"
 import * as nodes from "../ast/function-nodes.ts"
 import type { DateIntervalUnit } from "../ast/function-nodes.ts"
 import type { ExpressionNode, FullTextSearchMode } from "../ast/nodes.ts"
+import { Bound } from "../utils/bind.ts"
 import { Expression, expressionNode, isExpressionValue, scalar } from "./expression.ts"
 import type { ExpressionLike, RowSource, SingleColumn } from "./expression.ts"
 
@@ -29,7 +30,7 @@ type Element<V> = NonNullable<V> extends readonly (infer E)[] ? E : never
 
 function node(value: unknown): ExpressionNode {
   if (isExpressionValue(value)) return value.node
-  return Object.freeze(rawParam(0, value))
+  return Object.freeze(rawParam(0, Array.isArray(value) ? new Bound("array", value) : value))
 }
 
 function wrap<R>(expression: ExpressionNode): Expression<R> {

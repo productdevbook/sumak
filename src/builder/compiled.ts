@@ -184,7 +184,7 @@ function bind<P extends Record<string, unknown>>(
   sql: string,
   slots: { index: number; name: string }[],
   baseParams: unknown[],
-  coerce: (value: unknown) => unknown,
+  coerce: (value: unknown, position: number) => unknown,
 ): CompiledQueryFn<P> {
   if (slots.length === 0) {
     return function execute(): CompiledQuery {
@@ -198,20 +198,23 @@ function bind<P extends Record<string, unknown>>(
     switch (names.length) {
       case 1:
         return function execute(params: P): CompiledQuery {
-          return { sql, params: [coerce(params[a as string])] }
+          return { sql, params: [coerce(params[a as string], 1)] }
         } as unknown as CompiledQueryFn<P>
       case 2:
         return function execute(params: P): CompiledQuery {
-          return { sql, params: [coerce(params[a as string]), coerce(params[b as string])] }
+          return {
+            sql,
+            params: [coerce(params[a as string], 1), coerce(params[b as string], 2)],
+          }
         } as unknown as CompiledQueryFn<P>
       case 3:
         return function execute(params: P): CompiledQuery {
           return {
             sql,
             params: [
-              coerce(params[a as string]),
-              coerce(params[b as string]),
-              coerce(params[c as string]),
+              coerce(params[a as string], 1),
+              coerce(params[b as string], 2),
+              coerce(params[c as string], 3),
             ],
           }
         } as unknown as CompiledQueryFn<P>
@@ -220,17 +223,17 @@ function bind<P extends Record<string, unknown>>(
           return {
             sql,
             params: [
-              coerce(params[a as string]),
-              coerce(params[b as string]),
-              coerce(params[c as string]),
-              coerce(params[d as string]),
+              coerce(params[a as string], 1),
+              coerce(params[b as string], 2),
+              coerce(params[c as string], 3),
+              coerce(params[d as string], 4),
             ],
           }
         } as unknown as CompiledQueryFn<P>
       default:
         return function execute(params: P): CompiledQuery {
           const filled: unknown[] = []
-          for (const name of names) filled.push(coerce(params[name]))
+          for (const name of names) filled.push(coerce(params[name], filled.length + 1))
           return { sql, params: filled }
         } as unknown as CompiledQueryFn<P>
     }
@@ -239,7 +242,7 @@ function bind<P extends Record<string, unknown>>(
   return function execute(params: P): CompiledQuery {
     const filled = baseParams.slice()
     for (const slot of slots) {
-      filled[slot.index] = coerce(params[slot.name])
+      filled[slot.index] = coerce(params[slot.name], slot.index + 1)
     }
     return { sql, params: filled }
   } as unknown as CompiledQueryFn<P>

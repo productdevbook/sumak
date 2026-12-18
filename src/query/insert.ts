@@ -34,9 +34,11 @@ import type {
   Returned,
   UpdateRow,
   WriteContext,
+  WriteTarget,
 } from "./write.ts"
 import {
   DEFAULT_NODE,
+  checkWritable,
   Runner,
   assignments,
   deepFreeze,
@@ -45,6 +47,7 @@ import {
   starNode,
   stripAlias,
   valueNode,
+  writeTarget,
 } from "./write.ts"
 
 type Row<DB, T extends keyof DB & string> = SelectRow<DB, T>
@@ -191,6 +194,7 @@ export class InsertBuilder<
         ".values([]) requires at least one row: an empty array would emit an INSERT with no VALUES.",
       )
     }
+    const target = writeTarget(this.#ctx, this.#state.table)
     const added = list.map((row) => {
       if (typeof row !== "object" || row === null || Array.isArray(row)) {
         throw new TypeError(".values() takes a row object or an array of them.")
@@ -198,7 +202,8 @@ export class InsertBuilder<
       const entries: (readonly [string, ExpressionNode])[] = []
       for (const [column, value] of Object.entries(row)) {
         if (value === undefined) continue
-        entries.push([column, valueNode(value)])
+        checkWritable(target, column)
+        entries.push([column, valueNode(value, target, column)])
       }
       return entries
     })
@@ -268,8 +273,11 @@ export class InsertBuilder<
     } else {
       resolved = { constraint: (target as { constraint: string }).constraint }
     }
-    return new ConflictBuilder<DB, T, Dia, O, boolean>(self.#state.alias, resolved, (conflict) =>
-      self.#next({ conflict }),
+    return new ConflictBuilder<DB, T, Dia, O, boolean>(
+      self.#state.alias,
+      resolved,
+      (conflict) => self.#next({ conflict }),
+      writeTarget(self.#ctx, self.#state.table),
     )
   }
 
@@ -467,12 +475,19 @@ export class ConflictBuilder<
   readonly #alias: string
   readonly #target: Target | undefined
   readonly #done: (conflict: Conflict) => unknown
+  readonly #write: WriteTarget | undefined
 
   /** @internal */
-  constructor(alias: string, target: Target | undefined, done: (conflict: Conflict) => unknown) {
+  constructor(
+    alias: string,
+    target: Target | undefined,
+    done: (conflict: Conflict) => unknown,
+    write?: WriteTarget,
+  ) {
     this.#alias = alias
     this.#target = target
     this.#done = done
+    this.#write = write
   }
 
   doNothing(): InsertBuilder<DB, T, Dia, O> {
@@ -499,7 +514,7 @@ export class ConflictBuilder<
       )
     }
     const tables = () => tableProxies([self.#alias, "excluded"])
-    const assigned = assignments(set, tables, "doUpdate")
+    const assigned = assignments(set, tables, "doUpdate", self.#write)
     const condition =
       where === undefined
         ? undefined

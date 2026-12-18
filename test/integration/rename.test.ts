@@ -29,11 +29,13 @@ describe("rename — pglite roundtrip", () => {
       rn_people: { id: serial().primaryKey(), name: text().notNull() },
     }
     const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: after }) })
+    const dbBefore = sumak({
+      dialect: pgDialect(),
+      driver,
+      schema: defineSchema({ tables: before }),
+    })
     await applyMigration(db, {}, before)
-    await db
-      .insertInto("rn_people")
-      .values({ id: 1, user_name: "Alice" } as any)
-      .exec()
+    await dbBefore.insertInto("rn_people").values({ id: 1, user_name: "Alice" }).exec()
 
     await applyMigration(db, before, after, {
       renames: { columns: { "rn_people.user_name": "name" } },
