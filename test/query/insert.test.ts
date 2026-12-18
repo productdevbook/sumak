@@ -716,10 +716,7 @@ describe("INSERT SQL on every dialect", () => {
           'WITH "s" AS (SELECT "name" FROM "staging") INSERT INTO "users" ("name", "age", "tenant_id") VALUES ($1, $2, $3)',
           ["Ann", 30, 1],
         ],
-        mysql: [
-          "WITH `s` AS (SELECT `name` FROM `staging`) INSERT INTO `users` (`name`, `age`, `tenant_id`) VALUES (?, ?, ?)",
-          ["Ann", 30, 1],
-        ],
+        mysql: { throws: "use fromSelect" },
         sqlite: [
           'WITH "s" AS (SELECT "name" FROM "staging") INSERT INTO "users" ("name", "age", "tenant_id") VALUES (?, ?, ?)',
           ["Ann", 30, 1],
@@ -728,6 +725,105 @@ describe("INSERT SQL on every dialect", () => {
           "WITH [s] AS (SELECT [name] FROM [staging]) INSERT INTO [users] ([name], [age], [tenant_id]) VALUES (@p0, @p1, @p2)",
           ["Ann", 30, 1],
         ],
+      },
+    )
+  })
+
+  it("a CTE in front of fromSelect", () => {
+    expectWrite(
+      (w, q) =>
+        w
+          .insertInto("users")
+          .with("s", q.selectFrom("staging").select("name"))
+          .fromSelect(
+            ["name", "age", "tenant_id"],
+            q
+              .selectFrom("s")
+              .select("name")
+              .select({ age: val(1), tenant_id: val(7) }),
+          ),
+      {
+        pg: [
+          'WITH "s" AS (SELECT "name" FROM "staging") INSERT INTO "users" ("name", "age", "tenant_id") SELECT "name", $1 AS "age", $2 AS "tenant_id" FROM "s"',
+          [1, 7],
+        ],
+        mysql: [
+          "INSERT INTO `users` (`name`, `age`, `tenant_id`) WITH `s` AS (SELECT `name` FROM `staging`) SELECT `name`, ? AS `age`, ? AS `tenant_id` FROM `s`",
+          [1, 7],
+        ],
+        sqlite: [
+          'WITH "s" AS (SELECT "name" FROM "staging") INSERT INTO "users" ("name", "age", "tenant_id") SELECT "name", ? AS "age", ? AS "tenant_id" FROM "s"',
+          [1, 7],
+        ],
+        mssql: [
+          "WITH [s] AS (SELECT [name] FROM [staging]) INSERT INTO [users] ([name], [age], [tenant_id]) SELECT [name], @p0 AS [age], @p1 AS [tenant_id] FROM [s]",
+          [1, 7],
+        ],
+      },
+    )
+  })
+
+  it("onConflict after fromSelect keeps SQLite's parser out of the join", () => {
+    expectWrite(
+      (w, q) =>
+        w
+          .insertInto("users")
+          .fromSelect(
+            ["name", "age", "tenant_id"],
+            q
+              .selectFrom("staging")
+              .select("name", "age")
+              .select({ tenant_id: val(7) }),
+          )
+          .onConflict(["id"])
+          .doNothing(),
+      {
+        pg: [
+          'INSERT INTO "users" ("name", "age", "tenant_id") SELECT "name", "age", $1 AS "tenant_id" FROM "staging" ON CONFLICT ("id") DO NOTHING',
+          [7],
+        ],
+        mysql: [
+          "INSERT INTO `users` (`name`, `age`, `tenant_id`) SELECT `name`, `age`, ? AS `tenant_id` FROM `staging` ON DUPLICATE KEY UPDATE `id` = `id`",
+          [7],
+        ],
+        sqlite: [
+          'INSERT INTO "users" ("name", "age", "tenant_id") SELECT "name", "age", ? AS "tenant_id" FROM "staging" WHERE true ON CONFLICT ("id") DO NOTHING',
+          [7],
+        ],
+        mssql: { throws: "ON CONFLICT (use MERGE for upsert in MSSQL) is not supported in mssql" },
+      },
+    )
+  })
+
+  it("onConflict after a filtered fromSelect adds nothing", () => {
+    expectWrite(
+      (w, q) =>
+        w
+          .insertInto("users")
+          .fromSelect(
+            ["name", "age", "tenant_id"],
+            q
+              .selectFrom("staging")
+              .where(({ staging }) => staging.age.gt(18))
+              .select("name", "age")
+              .select({ tenant_id: val(7) }),
+          )
+          .onConflict(["id"])
+          .doNothing(),
+      {
+        pg: [
+          'INSERT INTO "users" ("name", "age", "tenant_id") SELECT "name", "age", $1 AS "tenant_id" FROM "staging" WHERE ("age" > $2) ON CONFLICT ("id") DO NOTHING',
+          [7, 18],
+        ],
+        mysql: [
+          "INSERT INTO `users` (`name`, `age`, `tenant_id`) SELECT `name`, `age`, ? AS `tenant_id` FROM `staging` WHERE (`age` > ?) ON DUPLICATE KEY UPDATE `id` = `id`",
+          [7, 18],
+        ],
+        sqlite: [
+          'INSERT INTO "users" ("name", "age", "tenant_id") SELECT "name", "age", ? AS "tenant_id" FROM "staging" WHERE ("age" > ?) ON CONFLICT ("id") DO NOTHING',
+          [7, 18],
+        ],
+        mssql: { throws: "ON CONFLICT (use MERGE for upsert in MSSQL) is not supported in mssql" },
       },
     )
   })

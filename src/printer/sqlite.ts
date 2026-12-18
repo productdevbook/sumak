@@ -74,6 +74,22 @@ export class SqlitePrinter extends BasePrinter {
       // and would not parse.
       assertFeature("sqlite", "INSERT_OVERRIDING")
     }
+    const source = node.source
+    if (
+      node.onConflict &&
+      source &&
+      !source.where &&
+      !source.setOp &&
+      source.groupBy.length === 0 &&
+      !source.having &&
+      source.orderBy.length === 0 &&
+      !source.limit
+    ) {
+      return super.printInsert({
+        ...node,
+        source: { ...source, where: { type: "raw", sql: "true", params: [] } },
+      })
+    }
     return super.printInsert(node)
   }
 

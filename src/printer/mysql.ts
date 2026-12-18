@@ -60,6 +60,16 @@ export class MysqlPrinter extends BasePrinter {
       assertFeature("mysql", "INSERT_OVERRIDING")
     }
 
+    if (node.ctes.length > 0 && !node.source) {
+      throw new UnsupportedDialectFeatureError(
+        "mysql",
+        "WITH in front of INSERT … VALUES (MySQL takes a CTE only inside INSERT … SELECT: use fromSelect)",
+      )
+    }
+    if (node.source && node.ctes.length > 0) {
+      return this.printInsertWithCtes(node)
+    }
+
     // MySQL spells INSERT ... DEFAULT VALUES as an empty column list and an empty row.
     let sql = node.defaultValues
       ? super
@@ -75,6 +85,15 @@ export class MysqlPrinter extends BasePrinter {
     }
 
     return sql
+  }
+
+  private printInsertWithCtes(node: InsertNode): string {
+    const source = node.source!
+    return this.printInsert({
+      ...node,
+      ctes: [],
+      source: { ...source, ctes: [...node.ctes, ...source.ctes] },
+    })
   }
 
   protected override printGroupBy(items: readonly ExpressionNode[]): string {
