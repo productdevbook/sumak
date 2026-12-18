@@ -1722,7 +1722,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       ],
     },
     mysql: {
-      sql: "SELECT `j`->'$."a"' AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      sql: "SELECT `j`->'$.\"a\"' AS `v` FROM `fn_rows` WHERE (`id` = ?)",
       params: [1],
       value: [
         {
@@ -1751,7 +1751,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: ["x"],
     },
     mysql: {
-      sql: "SELECT `j`->>'$."name"' AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      sql: "SELECT `j`->>'$.\"name\"' AS `v` FROM `fn_rows` WHERE (`id` = ?)",
       params: [1],
       value: ["x"],
     },
