@@ -116,7 +116,9 @@ describe("sumak migrate against a live SQLite database", () => {
     const indexPlan = await migrate(forVariant({ unique: true }), "plan")
     expect(indexPlan).toContain('DROP INDEX IF EXISTS "sl_users_name_idx"')
     expect(indexPlan).toContain('CREATE UNIQUE INDEX "sl_users_name_idx"')
-    expect(indexPlan.match(/^-- /gm)).toHaveLength(2)
+    expect(indexPlan.match(/^-- (?!destructive)/gm)).toHaveLength(2)
+    expect(indexPlan).toContain("-- drop_index\n-- destructive\nDROP INDEX")
+    expect(indexPlan.match(/^-- destructive$/gm)).toHaveLength(1)
     await migrate(forVariant({ unique: true }), "up")
     expect(await migrate(forVariant({ unique: true }), "plan")).toBe("-- no changes\n")
 
