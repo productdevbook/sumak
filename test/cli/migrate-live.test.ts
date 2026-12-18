@@ -1,6 +1,7 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { parseArgs } from "../../src/cli/args.ts"
 import { generateCommand } from "../../src/cli/commands/generate.ts"
 import { migrateCommand } from "../../src/cli/commands/migrate.ts"
 import type { SchemaSource, SumakConfig } from "../../src/cli/config.ts"
@@ -145,6 +146,17 @@ describe("sumak migrate against a live PostgreSQL database", () => {
       expect(await scratchSchemas()).toEqual([])
     },
   )
+
+  it("prints the plan and applies nothing for `migrate --allow-destructive plan`", async () => {
+    const parsed = parseArgs(["migrate", "--allow-destructive", "plan"])
+    stdout = ""
+    await migrateCommand(forSchema(), { flags: parsed.flags, positional: parsed.positional })
+    expect(stepTypes(stdout)).toContain("create_table")
+    expect(stdout).toContain("CREATE TABLE")
+    expect(await exists("lcl_big_orders")).toBe(false)
+    expect(await scratchSchemas()).toEqual([])
+    expect(stderr).not.toContain("applied")
+  })
 
   it("keeps the schema objects when config.schema() returns a sumak() instance", async () => {
     await migrate(forSchema(), "up")
