@@ -408,7 +408,23 @@ function compileWith(core: Core, node: ASTNode | TclNode): CompiledQuery {
     return new TclPrinter(core.dialect.name).print(node as TclNode)
   }
 
-  let ast = core.manager.transformNode(node as ASTNode)
+  let ast = runBeforeHooks(core, node as ASTNode)
+  if (core.optimize) ast = optimize(ast, core.optimize)
+  ast = core.manager.transformNode(ast)
+  if (core.normalize !== false) ast = normalizeQuery(ast, core.normalize)
+
+  let query = core.dialect.createPrinter().print(ast)
+  const after = core.hooks.callHook("query:after", {
+    node: ast,
+    table: extractTableName(ast),
+    query,
+  })
+  if (after) query = after
+  return query
+}
+
+function runBeforeHooks(core: Core, node: ASTNode): ASTNode {
+  let ast = node
   const table = extractTableName(ast)
   switch (ast.type) {
     case "select": {
@@ -434,14 +450,7 @@ function compileWith(core: Core, node: ASTNode | TclNode): CompiledQuery {
   }
   const before = core.hooks.callHook("query:before", { node: ast, table })
   if (before) ast = before
-
-  if (core.optimize) ast = optimize(ast, core.optimize)
-  if (core.normalize !== false) ast = normalizeQuery(ast, core.normalize)
-
-  let query = core.dialect.createPrinter().print(ast)
-  const after = core.hooks.callHook("query:after", { node: ast, table, query })
-  if (after) query = after
-  return query
+  return ast
 }
 
 const DDL_NODE_TYPES = new Set<string>([
