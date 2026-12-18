@@ -39,8 +39,8 @@ export interface MigrationOptions extends DiffOptions {
   /**
    * When true, wrap the whole migration in a single transaction via
    * `db.transaction()`. Recommended — if any statement fails, everything
-   * rolls back. Requires a driver. Defaults to true when a driver is
-   * configured, false otherwise.
+   * rolls back. Requires a driver. Defaults to true. Ignored on a dialect whose DDL is not
+   * transactional (MySQL): no BEGIN or COMMIT is sent there.
    */
   transaction?: boolean
 
@@ -204,16 +204,16 @@ export async function runPlan(
   const useLock = opts.lock ?? true
 
   const run = async (): Promise<ApplyResult> => {
-    const useTransaction = opts.transaction ?? true
+    const useTransaction = db.transactionalDdl() && (opts.transaction ?? true)
     const searchPath = searchPathStep(db, opts)
     if (useTransaction && driver) {
       return db.transaction(async (tx) => {
         if (searchPath) await tx.executeCompiledNoRows(searchPath)
-        return executeSteps(tx, plan.steps)
+        return executeSteps(tx, plan.steps, { transactional: true, dialect: db.dialectName() })
       })
     }
     if (searchPath) await db.executeCompiledNoRows(searchPath)
-    return executeSteps(db, plan.steps)
+    return executeSteps(db, plan.steps, { transactional: false, dialect: db.dialectName() })
   }
 
   if (!useLock) return run()
@@ -253,7 +253,7 @@ function searchPathStep(db: MigrationDb, opts: MigrationOptions): CompiledQuery 
   if (db.dialectName() !== "pg" || opts.searchPath === undefined || opts.searchPath === "public") {
     return undefined
   }
-  const scope = (opts.transaction ?? true) ? "LOCAL " : ""
+  const scope = db.transactionalDdl() && (opts.transaction ?? true) ? "LOCAL " : ""
   return { sql: `SET ${scope}search_path TO ${quoteIdentifier(opts.searchPath, "pg")}`, params: [] }
 }
 
@@ -297,13 +297,69 @@ function escapeSqlString(s: string): string {
 async function executeSteps(
   db: MigrationDb,
   steps: readonly CompiledQuery[],
+  ctx: { transactional: boolean; dialect: string },
 ): Promise<ApplyResult> {
   const statements: string[] = []
-  for (const step of steps) {
-    await db.executeCompiledNoRows(step)
+  for (const [index, step] of steps.entries()) {
+    try {
+      await db.executeCompiledNoRows(step)
+    } catch (cause) {
+      throw new MigrationStepError({
+        index,
+        total: steps.length,
+        sql: step.sql,
+        applied: ctx.transactional ? [] : statements,
+        transactional: ctx.transactional,
+        dialect: ctx.dialect,
+        cause,
+      })
+    }
     statements.push(step.sql)
   }
   return { applied: steps.length, statements }
+}
+
+/**
+ * Thrown by `applyMigration` / `runPlan` when a step fails. `cause` is the driver's error,
+ * unchanged. `index` is the zero-based position in `plan.steps`. `applied` lists the statements that
+ * stay applied: none when the run was wrapped in a transaction (it was rolled back), every earlier
+ * statement when it was not.
+ */
+export class MigrationStepError extends SumakError {
+  readonly index: number
+  readonly total: number
+  readonly sql: string
+  readonly applied: string[]
+  readonly transactional: boolean
+
+  constructor(args: {
+    index: number
+    total: number
+    sql: string
+    applied: readonly string[]
+    transactional: boolean
+    dialect: string
+    cause: unknown
+  }) {
+    const n = args.applied.length
+    const tail = args.transactional
+      ? "rolled back, nothing from this migration stays applied"
+      : n === 0
+        ? "no earlier statement ran"
+        : `${n} earlier statement${n === 1 ? "" : "s"} stay${n === 1 ? "s" : ""} applied because ${
+            args.dialect === "mysql"
+              ? "mysql DDL is not transactional"
+              : "the migration ran without a transaction"
+          }`
+    super(`step ${args.index + 1}/${args.total} failed: ${args.sql}; ${tail}`)
+    this.name = "MigrationStepError"
+    this.index = args.index
+    this.total = args.total
+    this.sql = args.sql
+    this.applied = [...args.applied]
+    this.transactional = args.transactional
+    this.cause = args.cause
+  }
 }
 
 /**

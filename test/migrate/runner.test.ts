@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest"
 
+import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import type { Driver } from "../../src/driver/types.ts"
 import {
   applyMigration,
   MigrationRequiresDriverError,
+  MigrationStepError,
   planMigration,
   runPlan,
 } from "../../src/migrate/runner.ts"
@@ -127,9 +129,90 @@ describe("applyMigration / runPlan", () => {
       },
     }
     const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: {} }) })
-    await expect(applyMigration(db, {}, { users: { id: serial().primaryKey() } })).rejects.toThrow(
-      "mock DDL fail",
+    const error = await applyMigration(db, {}, { users: { id: serial().primaryKey() } }).catch(
+      (e: unknown) => e,
     )
+    expect(error).toBeInstanceOf(MigrationStepError)
+    expect((error as MigrationStepError).cause).toBeInstanceOf(Error)
+    expect(((error as MigrationStepError).cause as Error).message).toBe("mock DDL fail")
+  })
+
+  describe("a failing step", () => {
+    const after = {
+      a: { id: serial().primaryKey() },
+      b: { id: serial().primaryKey() },
+      c: { id: serial().primaryKey() },
+    }
+    const failure = new Error("boom")
+
+    function failingDriver(): ReturnType<typeof recordingDriver> {
+      const driver = recordingDriver()
+      const execute = driver.execute.bind(driver)
+      driver.execute = async (sql, params) => {
+        if (sql.includes('"c"') || sql.includes("`c`")) throw failure
+        return execute(sql, params)
+      }
+      return driver
+    }
+
+    it("on mysql sends no BEGIN or COMMIT and reports what stays applied", async () => {
+      const driver = failingDriver()
+      const db = sumak({ dialect: mysqlDialect(), driver, schema: defineSchema({ tables: {} }) })
+      const error = (await applyMigration(db, {}, after).catch(
+        (e: unknown) => e,
+      )) as MigrationStepError
+      expect(error).toBeInstanceOf(MigrationStepError)
+      expect(error.index).toBe(2)
+      expect(error.total).toBe(3)
+      expect(error.transactional).toBe(false)
+      expect(error.applied).toHaveLength(2)
+      expect(error.sql).toMatch(/^CREATE TABLE/)
+      expect(error.message).toBe(
+        `step 3/3 failed: ${error.sql}; 2 earlier statements stay applied because mysql DDL is not transactional`,
+      )
+      expect(error.cause).toBe(failure)
+      const sqls = driver.calls.map((c) => c.sql.toUpperCase())
+      expect(sqls.some((s) => s.startsWith("BEGIN") || s.startsWith("COMMIT"))).toBe(false)
+    })
+
+    it("on mysql ignores transaction: true", async () => {
+      const driver = recordingDriver()
+      const db = sumak({ dialect: mysqlDialect(), driver, schema: defineSchema({ tables: {} }) })
+      await applyMigration(db, {}, after, { transaction: true })
+      const sqls = driver.calls.map((c) => c.sql.toUpperCase())
+      expect(sqls.some((s) => s.startsWith("BEGIN") || s.startsWith("COMMIT"))).toBe(false)
+    })
+
+    it("on pg reports a rollback and nothing applied", async () => {
+      const driver = failingDriver()
+      const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: {} }) })
+      const error = (await applyMigration(db, {}, after).catch(
+        (e: unknown) => e,
+      )) as MigrationStepError
+      expect(error).toBeInstanceOf(MigrationStepError)
+      expect(error.transactional).toBe(true)
+      expect(error.applied).toEqual([])
+      expect(error.message).toBe(
+        `step 3/3 failed: ${error.sql}; rolled back, nothing from this migration stays applied`,
+      )
+      expect(error.cause).toBe(failure)
+    })
+
+    it("on pg without a transaction lists the statements that stay applied", async () => {
+      const db = sumak({
+        dialect: pgDialect(),
+        driver: failingDriver(),
+        schema: defineSchema({ tables: {} }),
+      })
+      const error = (await applyMigration(db, {}, after, { transaction: false }).catch(
+        (e: unknown) => e,
+      )) as MigrationStepError
+      expect(error.transactional).toBe(false)
+      expect(error.applied).toHaveLength(2)
+      expect(error.message).toContain(
+        "2 earlier statements stay applied because the migration ran without a transaction",
+      )
+    })
   })
 
   it("runPlan re-executes an already-computed plan", async () => {

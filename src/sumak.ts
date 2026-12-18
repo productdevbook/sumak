@@ -309,6 +309,10 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     return this.#core.dialect.name as D
   }
 
+  transactionalDdl(): boolean {
+    return this.#core.dialect.transactionalDdl
+  }
+
   onQuery(): OnQueryListener | undefined {
     const core = this.#core
     if (core.pluginOnQuery.length === 0) return core.onQuery

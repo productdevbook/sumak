@@ -28,6 +28,7 @@ import type { Dialect } from "./types.ts"
 export function mssqlDialect(): Dialect<"mssql"> {
   return {
     name: "mssql",
+    transactionalDdl: true,
     createPrinter() {
       return new MssqlPrinter()
     },

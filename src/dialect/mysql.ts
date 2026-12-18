@@ -26,6 +26,7 @@ import type { Dialect } from "./types.ts"
 export function mysqlDialect(): Dialect<"mysql"> {
   return {
     name: "mysql",
+    transactionalDdl: false,
     createPrinter() {
       return new MysqlPrinter()
     },

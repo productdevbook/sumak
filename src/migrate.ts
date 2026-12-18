@@ -12,6 +12,7 @@ export type { MigrationDb } from "./migrate/db.ts"
 export {
   applyMigration,
   MigrationRequiresDriverError,
+  MigrationStepError,
   planMigration,
   runPlan,
 } from "./migrate/runner.ts"
