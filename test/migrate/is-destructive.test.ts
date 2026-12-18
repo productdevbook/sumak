@@ -22,6 +22,7 @@ const verdict: Record<DDLNode["type"], boolean> = {
   create_schema: false,
   drop_schema: true,
   comment_on: false,
+  backfill_column: false,
   create_sequence: false,
   drop_sequence: true,
   alter_sequence: false,

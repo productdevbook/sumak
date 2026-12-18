@@ -142,6 +142,23 @@ export interface DiffOptions {
   >
 
   /**
+   * Values for a NOT NULL column without a default that is added to an existing table. Keys are
+   * `"<table>.<column>"` like `renames.columns`:
+   *
+   * ```ts
+   * diffSchemas(before, after, { backfill: { "users.nickname": sql`''` } })
+   * ```
+   *
+   * The column is added nullable, every row is set to the expression, then the column is made
+   * NOT NULL. SQLite cannot change nullability, so there the expression becomes the column's
+   * default and the column is added NOT NULL in one step. Without an entry the diff throws.
+   */
+  backfill?: Record<
+    string,
+    { node: import("../ast/nodes.ts").ExpressionNode } | import("../ast/nodes.ts").ExpressionNode
+  >
+
+  /**
    * Diff the column-level `.unique()`, `.references()` and `.check()` of existing columns, as
    * constraints named after the table and column. Default true; `planMigration` turns it off on
    * SQLite, which cannot add or drop a constraint on an existing table.
@@ -310,6 +327,10 @@ export function diffSchemas(
         : (using as ExpressionNode)
     typeMigrations[key] = node
   }
+  const backfills: Record<string, ExpressionNode> = {}
+  for (const [key, entry] of Object.entries(opts.backfill ?? {})) {
+    backfills[key] = "node" in entry ? entry.node : entry
+  }
   for (const t of shared) {
     const tableDiff = diffTable(
       t,
@@ -320,6 +341,7 @@ export function diffSchemas(
       opts.allowDestructive === "ignore",
       opts.columnConstraints !== false,
       opts.dialect,
+      backfills,
     )
     trailing.push(...tableDiff.trailing)
     dropKeys.push(...tableDiff.dropKeys)
@@ -485,6 +507,7 @@ function diffTable(
   skipDestructive = false,
   columnConstraints = true,
   dialect?: SQLDialect,
+  backfills: Record<string, ExpressionNode> = {},
 ): TableDiff {
   // Pull out renames that target this table. The keys are
   // "table.col" — entries whose table prefix doesn't match get
@@ -531,11 +554,37 @@ function diffTable(
       a.set.type === "set_data_type" &&
       a.set.narrowing === true
     )
+  const backfillNodes: DDLNode[] = []
+  const backfillActions: AlterTableAction[] = []
   for (const c of added) {
-    additiveActions.push({
-      kind: "add_column",
-      column: columnDefinitionFromBuilder(c, after.columns[c]!),
-    })
+    const def = after.columns[c]!._def
+    const column = columnDefinitionFromBuilder(c, after.columns[c]!)
+    if (needsBackfill(def)) {
+      const value = backfills[`${name}.${c}`]
+      if (value === undefined) {
+        throw new SumakError(
+          `"${name}"."${c}" is NOT NULL with no default; add .defaultTo() or a backfill: { "${name}.${c}": sql\`…\` }`,
+        )
+      }
+      if (dialect === "sqlite") {
+        column.defaultTo = value
+      } else {
+        delete column.notNull
+        backfillNodes.push({
+          type: "backfill_column",
+          table: tableRef(name),
+          column: c,
+          value,
+        })
+        backfillActions.push({
+          kind: "alter_column",
+          column: c,
+          set: { type: "set_not_null" },
+          definition: column,
+        })
+      }
+    }
+    additiveActions.push({ kind: "add_column", column })
   }
   // Shared columns (no rename involved): straight attribute diff.
   // `typeMigrations` keys on `"<table>.<column>"`; look the entry up
@@ -651,6 +700,14 @@ function diffTable(
       type: "alter_table",
       table: tableRef(name),
       actions: additiveActions,
+    } satisfies AlterTableNode)
+  }
+  result.additive.push(...backfillNodes)
+  if (backfillActions.length > 0) {
+    result.additive.push({
+      type: "alter_table",
+      table: tableRef(name),
+      actions: backfillActions,
     } satisfies AlterTableNode)
   }
   for (const n of indexDelta.added) result.additive.push(n)
@@ -878,6 +935,17 @@ const INTEGER_RANK: Record<string, number> = {
   bigint: 4,
   int8: 4,
   bigserial: 4,
+}
+
+function needsBackfill(def: ColumnDef): boolean {
+  return (
+    def.isNotNull &&
+    !def.hasDefault &&
+    !def.isPrimaryKey &&
+    !def.isGenerated &&
+    def.generated === undefined &&
+    !/serial$/i.test(def.dataType)
+  )
 }
 
 function parseType(type: string): { base: string; args: number[] } {

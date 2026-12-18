@@ -138,6 +138,8 @@ export class DDLPrinter {
         return this.printDropSchema(node)
       case "comment_on":
         return this.printCommentOn(node)
+      case "backfill_column":
+        return `UPDATE ${quoteTableRef(node.table.name, this.dialect, node.table.schema)} SET ${quoteIdentifier(node.column, this.dialect)} = ${this.printExpr(node.value)}`
       case "create_sequence":
         return this.printCreateSequence(node)
       case "drop_sequence":

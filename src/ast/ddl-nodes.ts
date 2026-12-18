@@ -1710,7 +1710,19 @@ export interface DropTriggerNode {
 
 // ── Union of all DDL nodes ──
 
+/**
+ * `UPDATE <table> SET <column> = <value>` with no WHERE, planned between ADD COLUMN and SET NOT NULL
+ * to fill a new NOT NULL column that has no default.
+ */
+export interface BackfillColumnNode {
+  type: "backfill_column"
+  table: TableRefNode
+  column: string
+  value: ExpressionNode
+}
+
 export type DDLNode =
+  | BackfillColumnNode
   | CreateTableNode
   | AlterTableNode
   | DropTableNode

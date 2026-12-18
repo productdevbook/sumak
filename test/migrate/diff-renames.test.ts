@@ -125,7 +125,7 @@ describe("diffSchemas — explicit renames", () => {
       t: {
         id: serial().primaryKey(),
         old_col: text().notNull(), // still present
-        new_col: text().notNull(), // freshly added
+        new_col: text(), // freshly added
       },
     }
     const nodes = diffSchemas(before, after, {
@@ -153,7 +153,7 @@ describe("diffSchemas — mixed renames + structural changes", () => {
         id: serial().primaryKey(),
         name: text().notNull(), // renamed from user_name
         age: integer(), // NOT NULL dropped
-        email: text().notNull(), // brand new
+        email: text(), // brand new
       },
     }
     const nodes = diffSchemas(before, after, {
