@@ -154,7 +154,7 @@ function rebuild(core: Core, plugins: readonly SumakPlugin[], hooks: Hookable): 
 }
 
 export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
-  extends SchemaRoot<ReadableDb<S>, S["__fns"]>
+  extends SchemaRoot<ReadableDb<S>, S["__fns"], D>
   implements SumakExecutor
 {
   readonly #core: Core

@@ -24,6 +24,10 @@ export class SqlitePrinter extends BasePrinter {
     super("sqlite")
   }
 
+  protected override groupSetOperand(sql: string): string {
+    return `SELECT * FROM (${sql})`
+  }
+
   protected override printSelect(node: SelectNode): string {
     if (node.distinctOn) {
       assertFeature("sqlite", "DISTINCT_ON")

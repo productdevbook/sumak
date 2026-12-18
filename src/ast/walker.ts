@@ -200,7 +200,9 @@ export class ASTWalker {
     query: SelectNode,
   ): NonNullable<SelectNode["setOp"]> {
     const newQuery = this.visitSelect(query)
-    return newQuery === query ? setOp : { ...setOp, query: newQuery }
+    const left = setOp.left ? this.visitSelectSetOp(setOp.left, setOp.left.query) : undefined
+    if (newQuery === query && left === setOp.left) return setOp
+    return left ? { ...setOp, query: newQuery, left } : { ...setOp, query: newQuery }
   }
 
   visitInsert(node: InsertNode): InsertNode {
