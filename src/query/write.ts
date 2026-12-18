@@ -9,6 +9,7 @@ import type {
   MergeNode,
   OrderByNode,
   SelectNode,
+  TableRefNode,
   UpdateNode,
 } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
@@ -26,9 +27,12 @@ import {
 } from "../driver/execute.ts"
 import type { SumakExecutor } from "../driver/execute.ts"
 import type { ExecuteResult } from "../driver/types.ts"
+import { SumakError } from "../errors.ts"
 import { deriveResultContext } from "../plugin/result-context.ts"
+import type { ColumnBuilder } from "../schema/column.ts"
 import type { InsertType, UpdateType } from "../schema/types.ts"
 import type { CompiledQuery } from "../types.ts"
+import { Bound } from "../utils/bind.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { QueryContext } from "./context.ts"
 import type { ExpressionLike } from "./expression.ts"
@@ -152,10 +156,59 @@ export function and(
   return left ? Object.freeze({ type: "binary_op", op, left, right }) : right
 }
 
-/** A value of a write as an AST node: an expression goes in as itself, anything else is bound. */
-export function valueNode(value: unknown): ExpressionNode {
+/** The table a write targets, as far as the schema describes it; `undefined` when it is not in the schema. */
+export interface WriteTarget {
+  readonly table: string
+  readonly columns: Readonly<Record<string, ColumnBuilder<any, any, any>>>
+}
+
+export function writeTarget(ctx: QueryContext, ref: TableRefNode): WriteTarget | undefined {
+  const tables = ctx.schema?.normalized
+  if (!tables) return undefined
+  const key = ref.schema ? `${ref.schema}.${ref.name}` : ref.name
+  const found = Object.hasOwn(tables, key) ? tables[key] : undefined
+  return found ? { table: ref.name, columns: found.columns } : undefined
+}
+
+function columnOf(target: WriteTarget, column: string): ColumnBuilder<any, any, any> | undefined {
+  return Object.hasOwn(target.columns, column) ? target.columns[column] : undefined
+}
+
+const JSON_TYPES: ReadonlySet<string> = new Set(["json", "jsonb"])
+
+function isPlainJson(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false
+  if (Array.isArray(value)) return true
+  const proto = Object.getPrototypeOf(value) as unknown
+  return proto === Object.prototype || proto === null
+}
+
+/**
+ * A value of a write as an AST node: an expression goes in as itself, anything else is bound.
+ * With a target, the column must exist and be writable, and an object written to a JSON column
+ * is bound as its JSON text.
+ */
+export function valueNode(value: unknown, target?: WriteTarget, column?: string): ExpressionNode {
   if (isExpressionValue(value)) return value.node
+  if (target !== undefined && column !== undefined) {
+    const def = columnOf(target, column)
+    if (def !== undefined && JSON_TYPES.has(def._def.dataType) && isPlainJson(value)) {
+      return Object.freeze(rawParam(0, new Bound("json", value)))
+    }
+  }
   return Object.freeze(rawParam(0, value))
+}
+
+/** Refuses a column the schema does not have, or one the database computes. */
+export function checkWritable(target: WriteTarget | undefined, column: string): void {
+  if (target === undefined) return
+  const def = columnOf(target, column)
+  if (def === undefined) {
+    throw new SumakError(`"${column}" is not a column of "${target.table}"`)
+  }
+  if (def._def.isGenerated) {
+    throw new SumakError(`"${column}" of "${target.table}" is generated and cannot be written`)
+  }
 }
 
 export const DEFAULT_NODE: ExpressionNode = Object.freeze({
@@ -178,6 +231,7 @@ export function assignments(
   input: unknown,
   tables: () => unknown,
   method: string,
+  target?: WriteTarget,
 ): { column: string; value: ExpressionNode }[] {
   const resolved =
     typeof input === "function" ? (input as (t: unknown) => unknown)(tables()) : input
@@ -189,7 +243,8 @@ export function assignments(
   const out: { column: string; value: ExpressionNode }[] = []
   for (const [column, value] of Object.entries(resolved)) {
     if (value === undefined) continue
-    out.push({ column, value: valueNode(value) })
+    checkWritable(target, column)
+    out.push({ column, value: valueNode(value, target, column) })
   }
   if (out.length === 0) {
     throw new Error(

@@ -1,5 +1,6 @@
 import type { ASTNode, ExpressionNode, InsertNode, UpdateNode } from "../ast/nodes.ts"
 import { ValidationError } from "../errors.ts"
+import { unwrapBound } from "../utils/bind.ts"
 import type { SumakPlugin } from "./types.ts"
 
 /**
@@ -162,7 +163,7 @@ export function validators(config: ValidatorsConfig): SumakPlugin {
     validators: Validator[],
   ): void {
     if (value.type !== "param") return
-    runValidators(table, column, value.value, validators)
+    runValidators(table, column, unwrapBound(value.value), validators)
   }
 
   function transformInsert(node: InsertNode): InsertNode {

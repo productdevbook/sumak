@@ -14,6 +14,7 @@ import type { Supports } from "../dialect/features.ts"
 import type { ExecuteResult } from "../driver/types.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
+import { nonNegativeInteger } from "../utils/integer.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { Aliased, ExpressionLike, RowSource } from "./expression.ts"
 import { OrderTerm, assertOrderColumn, orderNode } from "./expression.ts"
@@ -44,6 +45,7 @@ import {
   predicateOf,
   starNode,
   unqualifyStatement,
+  writeTarget,
 } from "./write.ts"
 
 type Row<DB, T extends keyof DB & string> = SelectRow<DB, T>
@@ -104,7 +106,12 @@ export class UpdateBuilder<
   set(
     values: UpdateRow<DB[T]> | ((tables: Tables<S>) => UpdateRow<DB[T]>),
   ): UpdateBuilder<DB, T, S, Dia, O, HasFrom> {
-    const added = assignments(values, this.#tables(), ".set")
+    const added = assignments(
+      values,
+      this.#tables(),
+      ".set",
+      writeTarget(this.#ctx, this.#state.table),
+    )
     return this.#next({ set: mergeAssignments(this.#state.set, added) })
   }
 
@@ -235,7 +242,7 @@ export class UpdateBuilder<
   ): UpdateBuilder<DB, T, S, Dia, O, HasFrom>
   limit(this: unknown, n: number): unknown {
     return (this as UpdateBuilder<DB, T, S, Dia, O, HasFrom>).#next({
-      limit: Object.freeze({ type: "literal", value: n }),
+      limit: Object.freeze({ type: "literal", value: nonNegativeInteger(n, ".limit()") }),
     })
   }
 

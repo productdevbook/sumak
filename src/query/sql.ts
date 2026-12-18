@@ -1,5 +1,7 @@
+import { param as rawParam } from "../ast/expression.ts"
 import type { ExpressionNode, RawNode } from "../ast/nodes.ts"
 import { notifyUnsafeUsage } from "../security.ts"
+import { Bound } from "../utils/bind.ts"
 import { identSentinel, literalSentinel, paramSentinel } from "../utils/raw-sentinel.ts"
 import { Expression, isExpressionValue } from "./expression.ts"
 import type { ExpressionLike } from "./expression.ts"
@@ -73,6 +75,16 @@ export namespace sql {
       sql: identSentinel(schema ? [schema, name] : [name]),
       params: [],
     })
+  }
+
+  /** A JSON value, bound as one parameter holding its JSON text. */
+  export function json<T = unknown>(value: T): Expression<T> {
+    return new Expression<T>(Object.freeze(rawParam(0, new Bound("json", value))))
+  }
+
+  /** A PostgreSQL array value, bound as one parameter. */
+  export function array<T>(values: readonly T[]): Expression<T[]> {
+    return new Expression<T[]>(Object.freeze(rawParam(0, new Bound("array", values))))
   }
 
   /** Raw SQL text with no escaping: never pass user input. */

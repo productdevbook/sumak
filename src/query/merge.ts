@@ -28,15 +28,18 @@ import type {
   Returned,
   UpdateRow,
   WriteContext,
+  WriteTarget,
 } from "./write.ts"
 import {
   Runner,
   assignments,
+  checkWritable,
   deepFreeze,
   fieldNodes,
   predicateOf,
   starNode,
   valueNode,
+  writeTarget,
 } from "./write.ts"
 
 type Row<DB, T extends keyof DB & string> = SelectRow<DB, T>
@@ -175,6 +178,10 @@ export class MergeBuilder<
     return new MergeBuilder<DB, T, TS, SS, Dia, O2>(this.#ctx, { ...this.#state, ...patch })
   }
 
+  #write(): WriteTarget | undefined {
+    return writeTarget(this.#ctx, this.#state.target)
+  }
+
   #add(when: When): MergeBuilder<DB, T, TS, SS, Dia, O> {
     return this.#next({ whens: [...this.#state.whens, when] })
   }
@@ -203,22 +210,28 @@ export class MergeBuilder<
 
   whenMatched(condition?: Predicate<Merge<TS, SS>>): MatchedClause<DB, T, TS, SS, Dia, O> {
     const cond = this.#condition(condition, undefined, ".whenMatched")
-    return new MatchedClause<DB, T, TS, SS, Dia, O>(this.#tables(), (action, set) =>
-      this.#add({ type: "matched", condition: cond, action, set }),
+    return new MatchedClause<DB, T, TS, SS, Dia, O>(
+      this.#tables(),
+      (action, set) => this.#add({ type: "matched", condition: cond, action, set }),
+      this.#write(),
     )
   }
 
   whenNotMatched(condition?: Predicate<SS>): NotMatchedClause<DB, T, TS, SS, Dia, O> {
     const cond = this.#condition(condition, "source", ".whenNotMatched")
-    return new NotMatchedClause<DB, T, TS, SS, Dia, O>(this.#tables("source"), (columns, values) =>
-      this.#add({ type: "not_matched", condition: cond, columns, values }),
+    return new NotMatchedClause<DB, T, TS, SS, Dia, O>(
+      this.#tables("source"),
+      (columns, values) => this.#add({ type: "not_matched", condition: cond, columns, values }),
+      this.#write(),
     )
   }
 
   whenNotMatchedBySource(condition?: Predicate<TS>): BySourceClause<DB, T, TS, SS, Dia, O> {
     const cond = this.#condition(condition, "target", ".whenNotMatchedBySource")
-    return new BySourceClause<DB, T, TS, SS, Dia, O>(this.#tables("target"), (action, set) =>
-      this.#add({ type: "not_matched_by_source", condition: cond, action, set }),
+    return new BySourceClause<DB, T, TS, SS, Dia, O>(
+      this.#tables("target"),
+      (action, set) => this.#add({ type: "not_matched_by_source", condition: cond, action, set }),
+      this.#write(),
     )
   }
 
@@ -327,14 +340,17 @@ type Assigned = { column: string; value: ExpressionNode }[]
 export class MatchedClause<DB, T extends keyof DB & string, TS, SS, Dia extends SQLDialect, O> {
   readonly #tables: () => unknown
   readonly #done: (action: "update" | "delete", set?: Assigned) => unknown
+  readonly #write: WriteTarget | undefined
 
   /** @internal */
   constructor(
     tables: () => unknown,
     done: (action: "update" | "delete", set?: Assigned) => unknown,
+    write?: WriteTarget,
   ) {
     this.#tables = tables
     this.#done = done
+    this.#write = write
   }
 
   update(
@@ -342,7 +358,7 @@ export class MatchedClause<DB, T extends keyof DB & string, TS, SS, Dia extends 
   ): MergeBuilder<DB, T, TS, SS, Dia, O> {
     return this.#done(
       "update",
-      assignments(set, this.#tables, ".whenMatched().update"),
+      assignments(set, this.#tables, ".whenMatched().update", this.#write),
     ) as MergeBuilder<DB, T, TS, SS, Dia, O>
   }
 
@@ -354,14 +370,17 @@ export class MatchedClause<DB, T extends keyof DB & string, TS, SS, Dia extends 
 export class BySourceClause<DB, T extends keyof DB & string, TS, SS, Dia extends SQLDialect, O> {
   readonly #tables: () => unknown
   readonly #done: (action: "update" | "delete", set?: Assigned) => unknown
+  readonly #write: WriteTarget | undefined
 
   /** @internal */
   constructor(
     tables: () => unknown,
     done: (action: "update" | "delete", set?: Assigned) => unknown,
+    write?: WriteTarget,
   ) {
     this.#tables = tables
     this.#done = done
+    this.#write = write
   }
 
   update(
@@ -369,7 +388,7 @@ export class BySourceClause<DB, T extends keyof DB & string, TS, SS, Dia extends
   ): MergeBuilder<DB, T, TS, SS, Dia, O> {
     return this.#done(
       "update",
-      assignments(set, this.#tables, ".whenNotMatchedBySource().update"),
+      assignments(set, this.#tables, ".whenNotMatchedBySource().update", this.#write),
     ) as MergeBuilder<DB, T, TS, SS, Dia, O>
   }
 
@@ -381,14 +400,17 @@ export class BySourceClause<DB, T extends keyof DB & string, TS, SS, Dia extends
 export class NotMatchedClause<DB, T extends keyof DB & string, TS, SS, Dia extends SQLDialect, O> {
   readonly #tables: () => unknown
   readonly #done: (columns: string[], values: ExpressionNode[]) => unknown
+  readonly #write: WriteTarget | undefined
 
   /** @internal */
   constructor(
     tables: () => unknown,
     done: (columns: string[], values: ExpressionNode[]) => unknown,
+    write?: WriteTarget,
   ) {
     this.#tables = tables
     this.#done = done
+    this.#write = write
   }
 
   insert(
@@ -405,9 +427,10 @@ export class NotMatchedClause<DB, T extends keyof DB & string, TS, SS, Dia exten
     if (entries.length === 0) {
       throw new Error(".whenNotMatched().insert({}) needs at least one column.")
     }
+    for (const [column] of entries) checkWritable(this.#write, column)
     return this.#done(
       entries.map(([c]) => c),
-      entries.map(([, v]) => valueNode(v)),
+      entries.map(([c, v]) => valueNode(v, this.#write, c)),
     ) as MergeBuilder<DB, T, TS, SS, Dia, O>
   }
 }

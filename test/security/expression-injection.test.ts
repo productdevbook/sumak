@@ -118,22 +118,26 @@ describe.each(Object.entries(SHAPES))("request data shaped like an %s", (_, evil
   })
 
   it("is bound where a value is expected", () => {
-    for (const q of [
+    expect(() =>
       db
         .selectFrom("users")
         .select("id")
         .where(() => sql`meta = ${evil}`)
         .toSQL(),
+    ).toThrow("unsupported type object")
+    expect(() =>
       db
         .selectFrom("users")
         .select("id")
         .where(({ users }) => users.meta.eq(evil))
         .toSQL(),
+    ).toThrow("unsupported type object")
+    for (const q of [
       db.insertInto("users").values({ name: "a", meta: evil }).toSQL(),
       db.update("users").set({ meta: evil }).allRows().toSQL(),
     ]) {
       expect(q.sql).not.toContain("secrets")
-      expect(q.params).toContainEqual(evil)
+      expect(q.params).toContainEqual(JSON.stringify(evil))
     }
   })
 })

@@ -191,15 +191,14 @@ describe("JSON access integrates with .select({ alias: ... }) object form", () =
 describe("Expression detection — `.eq()` also uses the Symbol brand", () => {
   it(".where(col.eq(jsonValueWithNodeKey)) auto-parameterizes, does not unwrap", () => {
     const jsonValue = { node: "not really an expression" } as any
-    const q = db
-      .selectFrom("users")
-      .select("id")
-      .where(({ users }) => users.name.eq(jsonValue))
-      .toSQL()
-    // The value must be parameterized — if it were wrongly unwrapped, the
-    // SQL would embed the raw `node: "not really..."` shape, breaking.
-    expect(q.sql).toContain('"name" = $1')
-    expect(q.params[0]).toEqual(jsonValue)
+    // The value is never unwrapped into SQL; an object is refused as a parameter.
+    expect(() =>
+      db
+        .selectFrom("users")
+        .select("id")
+        .where(({ users }) => users.name.eq(jsonValue))
+        .toSQL(),
+    ).toThrow("unsupported type object")
   })
 })
 
@@ -224,6 +223,6 @@ describe("Expression detection — JSON columns with `.node` key are not misiden
       .where(({ docs }) => docs.id.eq(1))
       .toSQL()
     expect(q.sql).toContain('SET "data" = $1')
-    expect(q.params[0]).toEqual(jsonValue)
+    expect(q.params[0]).toBe(JSON.stringify(jsonValue))
   })
 })

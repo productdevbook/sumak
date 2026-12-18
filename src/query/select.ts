@@ -33,6 +33,7 @@ import {
 import { deriveResultContext } from "../plugin/result-context.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, JoinType, SetOperator, SQLDialect } from "../types.ts"
+import { checkFrame, nonNegativeInteger } from "../utils/integer.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { QueryContext } from "./context.ts"
 import type { ExpressionLike, RowSource, WindowSpec } from "./expression.ts"
@@ -180,6 +181,8 @@ interface State {
   readonly windows: Chain<NamedWindow> | undefined
   readonly flags: number
   readonly softDeleteMode: SoftDeleteMode | undefined
+  /** A `before` page runs in reverse order; its rows are turned back to the order of an `after` page. */
+  readonly reversed: boolean
 }
 
 function attachSetOp(query: SelectNode, next: { op: SetOperator; query: SelectNode }): SelectNode {
@@ -410,16 +413,18 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   }
 
   limit(n: number): SelectBuilder<S, O, D, Dia> {
-    return this.#next({ limit: Object.freeze(literal(n)) })
+    return this.#next({ limit: Object.freeze(literal(nonNegativeInteger(n, ".limit()"))) })
   }
 
   offset(n: number): SelectBuilder<S, O, D, Dia> {
-    return this.#next({ offset: Object.freeze(literal(n)) })
+    return this.#next({ offset: Object.freeze(literal(nonNegativeInteger(n, ".offset()"))) })
   }
 
   forSystemTime(clause: TemporalClause): SelectBuilder<S, O, D, Dia> {
     const from = this.#state.from
-    if (from.type !== "table_ref") return this
+    if (from.type !== "table_ref") {
+      throw new Error("forSystemTime() applies to a table source")
+    }
     return this.#next({ from: Object.freeze({ ...from, temporal: clause }) })
   }
 
@@ -462,6 +467,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     options?: { from?: string },
   ): SelectBuilder<S, O, D, Dia> {
     const resolved = typeof spec === "function" ? spec(this.#tables()() as Tables<S>) : spec
+    checkFrame(resolved.frame)
     const entry: NamedWindow = {
       name,
       partitionBy: (resolved.partitionBy ?? []).map((e) => expressionNode(e, "partitionBy")),
@@ -688,6 +694,9 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     if (page.after !== undefined && page.before !== undefined) {
       throw new Error(".cursor() takes after or before, not both.")
     }
+    if (this.#state.orderBy !== undefined) {
+      throw new Error("cursor() sets ORDER BY itself; remove the earlier orderBy()")
+    }
     const returned: unknown = by(this.#tables()() as Tables<S>)
     const keys = (Array.isArray(returned) ? returned : [returned]) as Ordering[]
     if (keys.length === 0) throw new Error(".cursor() needs at least one ordering key.")
@@ -717,7 +726,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
         orderBy: push(next.#state.orderBy, Object.freeze({ expr: term.node, direction })),
       })
     }
-    return next.limit(page.limit)
+    return next.limit(page.limit).#next({ reversed: backward })
   }
 
   withRecursive<N extends string, R, R2>(
@@ -810,7 +819,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
       options,
       listenerFor(exec),
     )
-    return rows as unknown as O[]
+    return (this.#state.reversed ? rows.toReversed() : rows) as unknown as O[]
   }
 
   async one(options?: { signal?: AbortSignal }): Promise<O> {
@@ -827,6 +836,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   }
 
   async first(options?: { signal?: AbortSignal }): Promise<O | null> {
+    if (this.#state.reversed) return ((await this.many(options)).at(0) ?? null) as O | null
     const exec = this.#executor()
     const ast = this.build()
     const row = await runFirst(
@@ -842,6 +852,10 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   async *stream(options?: { signal?: AbortSignal }): AsyncIterable<O> {
     const exec = this.#executor()
     const ast = this.build()
+    if (this.#state.reversed) {
+      for (const row of (await this.many(options)) as O[]) yield row
+      return
+    }
     for await (const row of runStream(
       exec.driver(),
       this.#ctx.compile(ast),
@@ -974,6 +988,7 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
       windows: undefined,
       flags: 0,
       softDeleteMode: undefined,
+      reversed: false,
     })
   }
 

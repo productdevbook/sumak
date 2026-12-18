@@ -53,6 +53,7 @@ import type { ASTNode, ExpressionNode, SelectNode, TableRefNode } from "../ast/n
 import { assertFeature } from "../dialect/features.ts"
 import { UnsupportedDialectFeatureError } from "../errors.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
+import { bindParam } from "../utils/bind.ts"
 import { columnConstraintName } from "../utils/constraint-name.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { resolveRawSentinels } from "../utils/raw-sentinel.ts"
@@ -2654,7 +2655,9 @@ export class DDLPrinter {
         return `'${escapeStringLiteral(String(node.value))}'`
       case "raw": {
         const baseIndex = this.params.length
-        this.params.push(...node.params)
+        for (const value of node.params) {
+          this.params.push(bindParam(value, this.params.length + 1, this.dialect))
+        }
         return resolveRawSentinels(node.sql, this.dialect, baseIndex, (value) =>
           this.printExpr({ type: "literal", value }),
         )
@@ -2688,7 +2691,7 @@ export class DDLPrinter {
         // the driver expects, so push the param and emit the matching
         // placeholder. Keeps the param-binding contract consistent
         // between DML and DDL.
-        this.params.push(node.value)
+        this.params.push(bindParam(node.value, this.params.length + 1, this.dialect))
         const idx = this.params.length
         return this.dialect === "pg" ? `$${idx}` : "?"
       }

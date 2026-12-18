@@ -47,9 +47,11 @@ import type {
   MergeWhenNotMatched,
   MergeWhenNotMatchedBySource,
 } from "../ast/nodes.ts"
+import { isPlaceholder } from "../builder/compiled.ts"
 import { assertFeature } from "../dialect/features.ts"
 import { assertNever, UnsupportedDialectFeatureError } from "../errors.ts"
 import type { CompiledQuery, SetOperator, SQLDialect } from "../types.ts"
+import { bindParam } from "../utils/bind.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { formatParam } from "../utils/param.ts"
 import { resolveRawSentinels } from "../utils/raw-sentinel.ts"
@@ -776,27 +778,21 @@ export class BasePrinter implements Printer {
   }
 
   protected printParam(node: ParamNode): string {
-    this.params.push(this.coerceParamValue(node.value))
+    this.params.push(this.bindValue(node.value))
     return formatParam(this.params.length - 1, this.dialect)
   }
 
   /**
-   * Convert special JS values into shapes the underlying drivers accept.
-   *
-   * - `bigint` → string. `node-postgres` / `postgres.js` / mysql2 all
-   *   reject a bare `BigInt` because their serializer can't handle it;
-   *   passing the decimal string form lets the driver treat it as a
-   *   bigint parameter. This is the path drivers themselves recommend.
-   *
-   * Other types pass through unchanged. Extend here if new edge-case
-   * conversions are needed (e.g. `Temporal.*`, `Buffer`, etc.).
+   * The value a driver receives for the next parameter: only plain values pass (see `bindParam`),
+   * and a `bigint` becomes its decimal string because `pg` and mysql2 reject a bare one. A
+   * compiled-query placeholder stays as it is until it is filled and checked there.
    */
-  protected coerceParamValue(value: unknown): unknown {
-    if (typeof value === "bigint") return value.toString()
-    return value
+  protected bindValue(value: unknown): unknown {
+    if (isPlaceholder(value)) return value
+    return bindParam(value, this.params.length + 1, this.dialect)
   }
 
-  coerceParam = (value: unknown): unknown => this.coerceParamValue(value)
+  coerceParam = (value: unknown, position = 1): unknown => bindParam(value, position, this.dialect)
 
   protected printRaw(node: RawNode): string {
     // `sql` tagged templates leave NUL-delimited sentinels (`raw-sentinel.ts`)
@@ -805,7 +801,7 @@ export class BasePrinter implements Printer {
     // params from the current `this.params` length so they interleave
     // correctly with surrounding param positions.
     const baseIndex = this.params.length
-    this.params.push(...node.params)
+    for (const value of node.params) this.params.push(this.bindValue(value))
     return resolveRawSentinels(node.sql, this.dialect, baseIndex, (value) =>
       this.printLiteral({ type: "literal", value }),
     )
@@ -866,7 +862,7 @@ export class BasePrinter implements Printer {
         const placeholders: string[] = []
         for (let i = 0; i < len; i++) {
           const p = values[i] as ParamNode
-          this.params.push(this.coerceParamValue(p.value))
+          this.params.push(this.bindValue(p.value))
           placeholders.push(formatParam(this.params.length - 1, this.dialect))
         }
         return `(${this.printExpression(node.expr)} ${neg}IN (${placeholders.join(", ")}))`
@@ -991,7 +987,7 @@ export class BasePrinter implements Printer {
     }
     let result = pieces[0] ?? ""
     for (let i = 0; i < pattern.paramValues.length; i++) {
-      this.params.push(pattern.paramValues[i])
+      this.params.push(this.bindValue(pattern.paramValues[i]))
       result += formatParam(this.params.length - 1, this.dialect) + (pieces[i + 1] ?? "")
     }
     return result
