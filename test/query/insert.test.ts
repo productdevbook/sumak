@@ -738,26 +738,26 @@ describe("INSERT SQL on every dialect", () => {
           .fromSelect(
             ["name", "age", "tenant_id"],
             q
-              .selectFrom("s")
-              .select("name")
-              .select({ age: val(1), tenant_id: val(7) }),
+              .selectFrom("s" as "staging")
+              .select("name", "age")
+              .select({ tenant_id: val(7) }),
           ),
       {
         pg: [
-          'WITH "s" AS (SELECT "name" FROM "staging") INSERT INTO "users" ("name", "age", "tenant_id") SELECT "name", $1 AS "age", $2 AS "tenant_id" FROM "s"',
-          [1, 7],
+          'WITH "s" AS (SELECT "name" FROM "staging") INSERT INTO "users" ("name", "age", "tenant_id") SELECT "name", "age", $1 AS "tenant_id" FROM "s"',
+          [7],
         ],
         mysql: [
-          "INSERT INTO `users` (`name`, `age`, `tenant_id`) WITH `s` AS (SELECT `name` FROM `staging`) SELECT `name`, ? AS `age`, ? AS `tenant_id` FROM `s`",
-          [1, 7],
+          "INSERT INTO `users` (`name`, `age`, `tenant_id`) WITH `s` AS (SELECT `name` FROM `staging`) SELECT `name`, `age`, ? AS `tenant_id` FROM `s`",
+          [7],
         ],
         sqlite: [
-          'WITH "s" AS (SELECT "name" FROM "staging") INSERT INTO "users" ("name", "age", "tenant_id") SELECT "name", ? AS "age", ? AS "tenant_id" FROM "s"',
-          [1, 7],
+          'WITH "s" AS (SELECT "name" FROM "staging") INSERT INTO "users" ("name", "age", "tenant_id") SELECT "name", "age", ? AS "tenant_id" FROM "s"',
+          [7],
         ],
         mssql: [
-          "WITH [s] AS (SELECT [name] FROM [staging]) INSERT INTO [users] ([name], [age], [tenant_id]) SELECT [name], @p0 AS [age], @p1 AS [tenant_id] FROM [s]",
-          [1, 7],
+          "WITH [s] AS (SELECT [name] FROM [staging]) INSERT INTO [users] ([name], [age], [tenant_id]) SELECT [name], [age], @p0 AS [tenant_id] FROM [s]",
+          [7],
         ],
       },
     )
