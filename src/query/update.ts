@@ -14,6 +14,7 @@ import type { Supports } from "../dialect/features.ts"
 import type { ExecuteResult } from "../driver/types.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
+import { nonNegativeInteger } from "../utils/integer.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { Aliased, ExpressionLike, RowSource } from "./expression.ts"
 import { OrderTerm, assertOrderColumn, orderNode } from "./expression.ts"
@@ -241,7 +242,7 @@ export class UpdateBuilder<
   ): UpdateBuilder<DB, T, S, Dia, O, HasFrom>
   limit(this: unknown, n: number): unknown {
     return (this as UpdateBuilder<DB, T, S, Dia, O, HasFrom>).#next({
-      limit: Object.freeze({ type: "literal", value: n }),
+      limit: Object.freeze({ type: "literal", value: nonNegativeInteger(n, ".limit()") }),
     })
   }
 

@@ -17,6 +17,7 @@ import type {
 import { brandExpression, isExpression as isBrandedExpression } from "../ast/typed-expression.ts"
 import type { PlaceholderMarker } from "../builder/compiled.ts"
 import { InvalidExpressionError } from "../errors.ts"
+import { checkFrame } from "../utils/integer.ts"
 
 /** Anything that carries an AST node and a phantom value type: this class, and the branded `Expression<T>` of ast/typed-expression. */
 export interface ExpressionLike<T> {
@@ -332,6 +333,7 @@ export class Expression<T> implements ExpressionLike<T> {
       }
       return new Expression(frozen(named))
     }
+    checkFrame(spec.frame)
     const node: WindowFunctionNode = {
       type: "window_function",
       fn,

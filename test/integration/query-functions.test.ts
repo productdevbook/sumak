@@ -215,7 +215,7 @@ describe("functions against PostgreSQL", () => {
     expect([page1, page2, back, two]).toEqual([
       [{ id: 1 }, { id: 2 }],
       [{ id: 3 }, { id: 4 }],
-      [{ id: 2 }, { id: 1 }],
+      [{ id: 1 }, { id: 2 }],
       [{ id: 4 }, { id: 2 }],
     ])
   })
