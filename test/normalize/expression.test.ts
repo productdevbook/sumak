@@ -25,16 +25,14 @@ describe("normalizeExpression", () => {
     })
   })
 
-  describe("deduplicate predicates", () => {
-    it("removes duplicate AND clauses", () => {
+  describe("repeated predicates", () => {
+    it("keeps every AND clause, also a repeated one", () => {
       const a = eq(col("a"), lit(1))
       const b = eq(col("b"), lit(2))
-      const expr = and(a, and(b, eq(col("a"), lit(1)))) // a=1 AND b=2 AND a=1
+      const expr = and(a, and(b, eq(col("a"), lit(1))))
       const result = normalizeExpression(expr)
 
-      // Should only have a=1 AND b=2 (two clauses, not three)
-      const parts = flattenAndResult(result)
-      expect(parts.length).toBe(2)
+      expect(flattenAndResult(result).length).toBe(3)
     })
   })
 
@@ -46,18 +44,18 @@ describe("normalizeExpression", () => {
       expect((result as BinaryOpNode).op).toBe("=")
     })
 
-    it("x AND false → false", () => {
+    it("x AND false keeps x, so no parameter is lost", () => {
       const expr = and(eq(col("a"), lit(1)), lit(false) as ExpressionNode)
       const result = normalizeExpression(expr)
-      expect(result.type).toBe("literal")
-      expect((result as LiteralNode).value).toBe(false)
+      expect(result.type).toBe("binary_op")
+      expect((result as BinaryOpNode).op).toBe("AND")
     })
 
-    it("x OR true → true", () => {
+    it("x OR true keeps x, so no parameter is lost", () => {
       const expr = or(eq(col("a"), lit(1)), lit(true) as ExpressionNode)
       const result = normalizeExpression(expr)
-      expect(result.type).toBe("literal")
-      expect((result as LiteralNode).value).toBe(true)
+      expect(result.type).toBe("binary_op")
+      expect((result as BinaryOpNode).op).toBe("OR")
     })
 
     it("x OR false → x", () => {

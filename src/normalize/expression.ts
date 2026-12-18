@@ -1,10 +1,4 @@
-import type {
-  BinaryOpNode,
-  ExpressionNode,
-  LiteralNode,
-  SelectNode,
-  UnaryOpNode,
-} from "../ast/nodes.ts"
+import type { BinaryOpNode, ExpressionNode, LiteralNode, UnaryOpNode } from "../ast/nodes.ts"
 import { mapPreserve } from "../ast/walker.ts"
 import { assertNever } from "../errors.ts"
 import type { CNF, NormalizeOptions } from "./types.ts"
@@ -17,14 +11,12 @@ import { DEFAULT_NORMALIZE_OPTIONS } from "./types.ts"
  *
  * Transformations:
  * - Flatten nested AND/OR
- * - Remove duplicate predicates
  * - Simplify tautologies: `x AND true → x`, `x OR false → x`
- * - Simplify contradictions: `x AND false → false`, `x OR true → true`
  * - Fold constants: `1 + 2 → 3`
  * - Simplify negation: `NOT NOT x → x`, `NOT true → false`
  * - Normalize comparison direction: `1 = x → x = 1` (literal always on right)
  */
-// Run the simplify/fold/flatten/dedupe sweep until it stops
+// Run the simplify/fold/flatten sweep until it stops
 // rewriting. Capped iteration count over `while (changed)` so a
 // future rewrite-rule bug that loops between two shapes can't take
 // user-facing compile down with it. Identity is checked via `===`;
@@ -44,7 +36,6 @@ export function normalizeExpression(expr: ExpressionNode, opts?: NormalizeOption
     if (o.foldConstants) result = foldConstants(result)
     if (o.simplifyTautologies) result = simplifyTautologies(result)
     if (o.flattenLogical) result = flattenLogical(result)
-    if (o.deduplicatePredicates) result = deduplicatePredicates(result)
     if (result === previous) break
   }
 
@@ -181,39 +172,6 @@ export function flattenLogical(expr: ExpressionNode): ExpressionNode {
   return recurse(expr, flattenLogical)
 }
 
-// ── Deduplicate predicates ──
-
-/**
- * Remove duplicate AND clauses.
- * `a = 1 AND b = 2 AND a = 1` → `a = 1 AND b = 2`
- */
-export function deduplicatePredicates(expr: ExpressionNode): ExpressionNode {
-  if (expr.type !== "binary_op" || (expr as BinaryOpNode).op !== "AND") return expr
-
-  const parts = flattenAnd(expr)
-  const seen = new Set<string>()
-  const unique: ExpressionNode[] = []
-
-  for (const p of parts) {
-    const key = exprFingerprint(p)
-    if (!seen.has(key)) {
-      seen.add(key)
-      unique.push(p)
-    }
-  }
-
-  if (unique.length === 0) return { type: "literal", value: true }
-  // Nothing dedup'd — return input verbatim so a `result === previous`
-  // check upstream short-circuits the no-op case.
-  if (unique.length === parts.length) return expr
-  return unique.reduce((acc: ExpressionNode, p) => ({
-    type: "binary_op",
-    op: "AND",
-    left: acc,
-    right: p,
-  }))
-}
-
 // ── Simplify tautologies ──
 
 function simplifyTautologies(expr: ExpressionNode): ExpressionNode {
@@ -224,18 +182,12 @@ function simplifyTautologies(expr: ExpressionNode): ExpressionNode {
   const right = simplifyTautologies(e.right)
 
   if (e.op === "AND") {
-    // x AND true → x
     if (isTrue(left)) return right
     if (isTrue(right)) return left
-    // x AND false → false
-    if (isFalse(left) || isFalse(right)) return { type: "literal", value: false }
     return left === e.left && right === e.right ? e : { ...e, left, right }
   }
 
   if (e.op === "OR") {
-    // x OR true → true
-    if (isTrue(left) || isTrue(right)) return { type: "literal", value: true }
-    // x OR false → x
     if (isFalse(left)) return right
     if (isFalse(right)) return left
     return left === e.left && right === e.right ? e : { ...e, left, right }
@@ -363,118 +315,6 @@ function isTrue(expr: ExpressionNode): boolean {
 
 function isFalse(expr: ExpressionNode): boolean {
   return expr.type === "literal" && (expr as LiteralNode).value === false
-}
-
-let paramOccurrence = 0
-
-/**
- * Structural fingerprint for deduplication.
- * Produces a canonical string for an expression node.
- */
-function exprFingerprint(expr: ExpressionNode): string {
-  switch (expr.type) {
-    case "column_ref":
-      return `col:${expr.table ?? ""}:${expr.column}`
-    case "literal":
-      return `lit:${String(expr.value)}`
-    case "param":
-      // Unique per occurrence, never the value. Two parameters must never
-      // dedupe: the emitted SQL would depend on what the caller passed, which
-      // costs the database its prepared-statement plan and makes one call site
-      // emit several different texts.
-      return `param:#${paramOccurrence++}`
-    case "binary_op":
-      return `bin:${expr.op}:${exprFingerprint(expr.left)}:${exprFingerprint(expr.right)}`
-    case "unary_op":
-      return `un:${expr.op}:${exprFingerprint(expr.operand)}`
-    case "is_null":
-      return `isnull:${expr.negated}:${exprFingerprint(expr.expr)}`
-    case "is_json":
-      return `isjson:${expr.negated}:${expr.kind ?? ""}:${exprFingerprint(expr.expr)}`
-    case "between":
-      return `between:${expr.negated}:${exprFingerprint(expr.expr)}:${exprFingerprint(expr.low)}:${exprFingerprint(expr.high)}`
-    case "in":
-      if (Array.isArray(expr.values)) {
-        const values = expr.values
-        // Arity plus one occurrence stamp stands in for N identical
-        // `param:#n` fingerprints, so a 100-value IN(...) costs one counter
-        // bump instead of 100 fingerprint calls.
-        let allParams = true
-        for (let i = 0; i < values.length; i++) {
-          if (values[i]!.type !== "param") {
-            allParams = false
-            break
-          }
-        }
-        if (allParams) {
-          return `in:${expr.negated}:${exprFingerprint(expr.expr)}:p${values.length}#${paramOccurrence++}`
-        }
-        return `in:${expr.negated}:${exprFingerprint(expr.expr)}:[${values.map(exprFingerprint).join(",")}]`
-      }
-      return `in:${expr.negated}:${exprFingerprint(expr.expr)}:subq`
-    case "function_call":
-      return `fn:${expr.name}:${expr.distinct ?? false}:[${expr.args.map(exprFingerprint).join(",")}]:rt=${expr.returningType ?? ""}`
-    case "cast":
-      return `cast:${expr.dataType}:${exprFingerprint(expr.expr)}`
-    case "case":
-      return `case:${expr.operand ? exprFingerprint(expr.operand) : ""}:${expr.whens
-        .map((w) => `${exprFingerprint(w.condition)}=>${exprFingerprint(w.result)}`)
-        .join(",")}:${expr.else_ ? exprFingerprint(expr.else_) : ""}`
-    case "exists":
-      return `exists:${expr.negated}:${selectFingerprint(expr.query)}`
-    case "star":
-      return `star:${expr.table ?? ""}`
-    case "raw":
-      return `raw:${expr.sql}`
-    case "subquery":
-      return `subq:${expr.alias ?? ""}:${selectFingerprint(expr.query)}`
-    case "json_access":
-      return `json:${expr.operator}:${expr.path}:${exprFingerprint(expr.expr)}`
-    case "array_expr":
-      return `arr:[${expr.elements.map(exprFingerprint).join(",")}]`
-    case "tuple":
-      return `tup:[${expr.elements.map(exprFingerprint).join(",")}]`
-    case "aliased_expr":
-      return `alias:${expr.alias}:${exprFingerprint(expr.expr)}`
-    case "full_text_search":
-      return `fts:${expr.mode ?? ""}:${expr.language ?? ""}:${expr.columns.map(exprFingerprint).join(",")}:${exprFingerprint(expr.query)}`
-    case "window_function":
-      return `win:${exprFingerprint(expr.fn)}:${expr.partitionBy.map(exprFingerprint).join(",")}:${expr.orderBy.map((o) => `${exprFingerprint(o.expr)}:${o.direction}`).join(",")}`
-    case "quantified":
-      return `q:${expr.quantifier}:${exprFingerprint(expr.operand)}`
-    case "grouping":
-      return `grp:${expr.kind}:${expr.sets.map((s) => s.map(exprFingerprint).join(",")).join(";")}`
-    case "date_interval":
-      // Include amount + unit in the fingerprint so two intervals on the
-      // same expression but with different magnitudes / units dedup as
-      // distinct predicates (e.g. `created_at + INTERVAL '1 day'` and
-      // `created_at + INTERVAL '7 days'`).
-      return `dint:${expr.amount}:${expr.unit}:${exprFingerprint(expr.expr)}`
-    default:
-      return assertNever(expr, "exprFingerprint")
-  }
-}
-
-/**
- * Shallow-ish structural fingerprint for a SELECT node — enough to
- * distinguish two different subqueries / EXISTS predicates for
- * deduplication. Recurses into WHERE and the table reference; the
- * column/order/group-by lists are folded into a count+types summary
- * so very large subqueries don't blow up fingerprint length.
- */
-function selectFingerprint(q: SelectNode): string {
-  const from = q.from
-    ? q.from.type === "table_ref"
-      ? `t:${q.from.name}:${q.from.alias ?? ""}`
-      : from_extraKind(q.from)
-    : "none"
-  const where = q.where ? exprFingerprint(q.where) : "no-where"
-  const cols = q.columns.map((c) => c.type).join(",")
-  return `sel(${from}|${where}|cols=${cols})`
-}
-
-function from_extraKind(from: { type: string }): string {
-  return `other:${from.type}`
 }
 
 /**

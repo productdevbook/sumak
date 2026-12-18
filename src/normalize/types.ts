@@ -29,8 +29,6 @@ export interface CNF {
 export interface NormalizeOptions {
   /** Flatten nested AND/OR into CNF. Default: true */
   flattenLogical?: boolean
-  /** Remove duplicate predicates. Default: true */
-  deduplicatePredicates?: boolean
   /** Simplify tautologies (WHERE true) and contradictions (WHERE false). Default: true */
   simplifyTautologies?: boolean
   /** Fold constant expressions (1 + 2 → 3). Default: true */
@@ -41,7 +39,6 @@ export interface NormalizeOptions {
 
 export const DEFAULT_NORMALIZE_OPTIONS: Required<NormalizeOptions> = {
   flattenLogical: true,
-  deduplicatePredicates: true,
   simplifyTautologies: true,
   foldConstants: true,
   simplifyNegation: true,

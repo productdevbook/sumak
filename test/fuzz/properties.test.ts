@@ -138,6 +138,52 @@ describe("normalize idempotence (query)", () => {
   })
 })
 
+describe("normalize keeps every parameter", () => {
+  it("never lowers the number of parameters or of distinct parameter values in WHERE and HAVING", () => {
+    fc.assert(
+      fc.property(exprArb, exprArb, (where, having) => {
+        const sel: SelectNode = {
+          ...createSelectNode(),
+          from: tableRef("users"),
+          columns: [{ type: "star" }],
+          where,
+          having,
+        }
+        const out = normalizeQuery(sel) as SelectNode
+        for (const [before, after] of [
+          [sel.where, out.where],
+          [sel.having, out.having],
+        ]) {
+          const b = paramValues(before)
+          const a = paramValues(after)
+          expect(a.length).toBeGreaterThanOrEqual(b.length)
+          expect(distinctCount(a)).toBeGreaterThanOrEqual(distinctCount(b))
+        }
+      }),
+      { numRuns: 500 },
+    )
+  })
+})
+
+function paramValues(node: unknown, out: unknown[] = []): unknown[] {
+  if (Array.isArray(node)) {
+    for (const item of node) paramValues(item, out)
+    return out
+  }
+  if (typeof node !== "object" || node === null) return out
+  const record = node as Record<string, unknown>
+  if (record.type === "param") {
+    out.push(record.value)
+    return out
+  }
+  for (const value of Object.values(record)) paramValues(value, out)
+  return out
+}
+
+function distinctCount(values: unknown[]): number {
+  return new Set(values.map((v) => `${typeof v}:${String(v)}`)).size
+}
+
 describe("optimize idempotence", () => {
   // The optimizer's rewrite-rule phase runs to fixed point and so
   // does the surrounding normalize step (after PR-this), so the

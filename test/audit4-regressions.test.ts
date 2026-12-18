@@ -171,9 +171,9 @@ describe("Audit #4 regressions", () => {
     })
   })
 
-  describe("deduplicatePredicates — EXISTS / subquery fingerprints include body", () => {
+  describe("normalize — EXISTS predicates over different subqueries", () => {
     it("two different EXISTS predicates are not collapsed", async () => {
-      const { deduplicatePredicates } = await import("../src/normalize/expression.ts")
+      const { normalizeExpression } = await import("../src/normalize/expression.ts")
       const left: ExpressionNode = {
         type: "exists",
         negated: false,
@@ -193,8 +193,7 @@ describe("Audit #4 regressions", () => {
         },
       }
       const and: ExpressionNode = { type: "binary_op", op: "AND", left, right }
-      const after = deduplicatePredicates(and)
-      // Still an AND — the two EXISTS have different bodies, must not merge.
+      const after = normalizeExpression(and)
       expect(after.type).toBe("binary_op")
     })
   })
