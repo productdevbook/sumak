@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import type { Driver } from "../../src/driver/types.ts"
+import { SumakError } from "../../src/errors.ts"
 import {
   applyMigration,
   MigrationRequiresDriverError,
@@ -175,12 +176,27 @@ describe("applyMigration / runPlan", () => {
       expect(sqls.some((s) => s.startsWith("BEGIN") || s.startsWith("COMMIT"))).toBe(false)
     })
 
-    it("on mysql ignores transaction: true", async () => {
+    it("on mysql refuses transaction: true before anything runs", async () => {
       const driver = recordingDriver()
       const db = sumak({ dialect: mysqlDialect(), driver, schema: defineSchema({ tables: {} }) })
-      await applyMigration(db, {}, after, { transaction: true })
-      const sqls = driver.calls.map((c) => c.sql.toUpperCase())
-      expect(sqls.some((s) => s.startsWith("BEGIN") || s.startsWith("COMMIT"))).toBe(false)
+      const error = await applyMigration(db, {}, after, { transaction: true }).catch(
+        (e: unknown) => e,
+      )
+      expect(error).toBeInstanceOf(SumakError)
+      expect((error as Error).message).toBe(
+        "MySQL commits each DDL statement on its own; a migration cannot run in one transaction there. Remove transaction: true.",
+      )
+      expect(driver.calls).toHaveLength(0)
+    })
+
+    it("on mysql defaults to no transaction and accepts transaction: false", async () => {
+      for (const opts of [{}, { transaction: false }]) {
+        const driver = recordingDriver()
+        const db = sumak({ dialect: mysqlDialect(), driver, schema: defineSchema({ tables: {} }) })
+        await applyMigration(db, {}, after, opts)
+        const sqls = driver.calls.map((c) => c.sql.toUpperCase())
+        expect(sqls.some((s) => s.startsWith("BEGIN") || s.startsWith("COMMIT"))).toBe(false)
+      }
     })
 
     it("on pg reports a rollback and nothing applied", async () => {

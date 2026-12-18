@@ -39,8 +39,8 @@ export interface MigrationOptions extends DiffOptions {
   /**
    * When true, wrap the whole migration in a single transaction via
    * `db.transaction()`. Recommended — if any statement fails, everything
-   * rolls back. Requires a driver. Defaults to true. Ignored on a dialect whose DDL is not
-   * transactional (MySQL): no BEGIN or COMMIT is sent there.
+   * rolls back. Requires a driver. Defaults to true where DDL is transactional and to false on MySQL; an
+   * explicit true on MySQL throws SumakError.
    */
   transaction?: boolean
 
@@ -193,6 +193,12 @@ export async function runPlan(
   plan: MigrationPlan,
   opts: MigrationOptions = {},
 ): Promise<ApplyResult> {
+  if (opts.transaction === true && !db.transactionalDdl()) {
+    const name = db.dialectName() === "mysql" ? "MySQL" : db.dialectName()
+    throw new SumakError(
+      `${name} commits each DDL statement on its own; a migration cannot run in one transaction there. Remove transaction: true.`,
+    )
+  }
   if (plan.steps.length === 0) {
     return { applied: 0, statements: [] }
   }
@@ -204,7 +210,7 @@ export async function runPlan(
   const useLock = opts.lock ?? true
 
   const run = async (): Promise<ApplyResult> => {
-    const useTransaction = db.transactionalDdl() && (opts.transaction ?? true)
+    const useTransaction = opts.transaction ?? db.transactionalDdl()
     const searchPath = searchPathStep(db, opts)
     if (useTransaction && driver) {
       return db.transaction(async (tx) => {
