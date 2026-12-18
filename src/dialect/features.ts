@@ -210,13 +210,13 @@ export const FEATURES = {
   },
   /**
    * `col <op> ANY/ALL (subquery)`. PG supports all six comparison
-   * ops; MySQL 8 supports the subquery-operand form; MSSQL and
-   * SQLite reject both.
+   * ops; MySQL 8 and SQL Server support the subquery-operand form;
+   * SQLite rejects both.
    */
-  QUANTIFIED_SUBQUERY: { label: "ANY/ALL subquery", dialects: ["pg", "mysql"] },
+  QUANTIFIED_SUBQUERY: { label: "ANY/ALL subquery", dialects: ["pg", "mysql", "mssql"] },
   /**
    * `col <op> ANY/ALL (ARRAY[...])` — array-operand form. PG only;
-   * MySQL accepts subquery form but not this one.
+   * MySQL and SQL Server accept the subquery form but not this one.
    */
   QUANTIFIED_ARRAY: { label: "ANY/ALL array operand", dialects: ["pg"] },
 

@@ -852,10 +852,12 @@ export class MssqlPrinter extends BasePrinter {
     )
   }
 
-  /** MSSQL has no ANY/ALL quantified comparison. */
-  protected override printQuantified(_node: QuantifiedExprNode): string {
-    assertFeature("mssql", "QUANTIFIED_SUBQUERY")
-    return "" // unreachable — assertFeature throws
+  /** SQL Server takes `ANY` / `ALL` over a subquery only, not over an array or a bound parameter. */
+  protected override printQuantified(node: QuantifiedExprNode): string {
+    if (node.operand.type !== "subquery") {
+      assertFeature("mssql", "QUANTIFIED_ARRAY")
+    }
+    return super.printQuantified(node)
   }
 
   /**

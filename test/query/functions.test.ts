@@ -1428,7 +1428,7 @@ describe("SQL functions per dialect", () => {
           pg: ['SELECT ("points" = ANY ($1)) AS "x" FROM "events"', [[1, 2, 3]]],
           mysql: { throws: "ANY/ALL array operand is not supported in mysql" },
           sqlite: { throws: "ANY/ALL subquery is not supported in sqlite" },
-          mssql: { throws: "ANY/ALL subquery is not supported in mssql" },
+          mssql: { throws: "ANY/ALL array operand is not supported in mssql" },
         },
       )
     })
@@ -1441,7 +1441,7 @@ describe("SQL functions per dialect", () => {
           pg: ['SELECT ("points" > ALL ($1)) AS "x" FROM "events"', [[1, 2]]],
           mysql: { throws: "ANY/ALL array operand is not supported in mysql" },
           sqlite: { throws: "ANY/ALL subquery is not supported in sqlite" },
-          mssql: { throws: "ANY/ALL subquery is not supported in mssql" },
+          mssql: { throws: "ANY/ALL array operand is not supported in mssql" },
         },
       )
     })
