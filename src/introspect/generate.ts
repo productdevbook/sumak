@@ -92,7 +92,7 @@ export function generateSchemaCode(schema: IntrospectedSchema, opts: GenerateOpt
     usedFactories.add("namedEnum")
     for (const e of enums) {
       preamble.push(
-        `${indent}const ${enumConsts.get(e.name)!} = namedEnum(${JSON.stringify(e.name)}, ${JSON.stringify(e.values)})`,
+        `${indent}const ${enumConsts.get(e.name)!} = namedEnum(${str(e.name)}, ${str(e.values)})`,
       )
     }
     preamble.push("")
@@ -131,14 +131,14 @@ export function generateSchemaCode(schema: IntrospectedSchema, opts: GenerateOpt
   for (const t of triggers) {
     if (!tableNames.has(t.table)) {
       chain.push(
-        `${indent}  // TODO: trigger ${JSON.stringify(t.name)} on ${JSON.stringify(t.table)} left out: it is not a table of this schema`,
+        `${indent}  // TODO: trigger ${str(t.name)} on ${str(t.table)} left out: it is not a table of this schema`,
       )
     }
   }
   const rls = Object.entries(schema.rls ?? {}).filter(([table]) => tableNames.has(table))
   if (rls.length > 0) {
     chain.push(
-      `${indent}  .rls({ ${rls.map(([table, mode]) => `${identifier(table)}: "${mode}"`).join(", ")} })`,
+      `${indent}  .rls({ ${rls.map(([table, mode]) => `${identifier(table)}: ${str(mode)}`).join(", ")} })`,
     )
   }
   const rlsTables = new Set(rls.map(([table]) => table))
@@ -152,7 +152,7 @@ export function generateSchemaCode(schema: IntrospectedSchema, opts: GenerateOpt
   for (const p of policies) {
     if (!rlsTables.has(p.table)) {
       chain.push(
-        `${indent}  // TODO: policy ${JSON.stringify(p.name)} on ${JSON.stringify(p.table)} left out: row level security is not enabled on the table`,
+        `${indent}  // TODO: policy ${str(p.name)} on ${str(p.table)} left out: row level security is not enabled on the table`,
       )
     }
   }
@@ -199,7 +199,7 @@ function renderTables(
     const wrapped = compositePk !== undefined || checks.length > 0
     if (wrapped) {
       usedFactories.add("defineTable")
-      lines.push(`${indent}  ${identifier(t.name)}: defineTable(${JSON.stringify(t.name)}, {`)
+      lines.push(`${indent}  ${identifier(t.name)}: defineTable(${str(t.name)}, {`)
     } else {
       lines.push(`${indent}  ${identifier(t.name)}: {`)
     }
@@ -238,8 +238,19 @@ function enumConstNames(enums: readonly IntrospectedEnum[]): Map<string, string>
   return out
 }
 
+/** A JSON string literal that is also safe inside a `//` comment: U+2028 and U+2029 end a comment line. */
+function str(value: unknown): string {
+  return (JSON.stringify(value) ?? "undefined")
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029")
+}
+
 function templateText(text: string): string {
-  return text.replaceAll("\\", "\\\\").replaceAll("`", "\\`").replaceAll("${", "\\${")
+  return text
+    .replaceAll("\\", "\\\\")
+    .replaceAll("`", "\\`")
+    .replaceAll("${", "\\${")
+    .replaceAll("\r", "\\r")
 }
 
 function sqlTemplate(text: string, usage: Usage): string {
@@ -266,27 +277,27 @@ function renderFunction(
 ): string[] {
   usage.sumak.add("createFunction")
   const head = f.schema
-    ? `createFunction(${JSON.stringify(f.name)}, ${JSON.stringify(f.schema)})`
-    : `createFunction(${JSON.stringify(f.name)})`
+    ? `createFunction(${str(f.name)}, ${str(f.schema)})`
+    : `createFunction(${str(f.name)})`
   const lines = [`${indent}${identifier(key)}: ${head}`]
   if (f.args.length > 0) {
     usage.sumak.add("arg")
     const args = f.args.map((a) => {
       const options = [
         ...(a.default === undefined ? [] : [`default: ${sqlTemplate(a.default, usage)}`]),
-        ...(a.mode === undefined ? [] : [`mode: "${a.mode}"`]),
+        ...(a.mode === undefined ? [] : [`mode: ${str(a.mode)}`]),
       ]
       const opt = options.length > 0 ? `, { ${options.join(", ")} }` : ""
-      return `${identifier(a.name)}: arg(${JSON.stringify(a.type)}${opt})`
+      return `${identifier(a.name)}: arg(${str(a.type)}${opt})`
     })
     lines.push(`${indent}  .args({ ${args.join(", ")} })`)
   }
-  lines.push(`${indent}  .returns(${JSON.stringify(f.returns)})`)
+  lines.push(`${indent}  .returns(${str(f.returns)})`)
   lines.push(`${indent}  .${f.language === "sql" ? "languageSql" : "languagePlpgsql"}()`)
   if (f.volatility) lines.push(`${indent}  .${f.volatility}()`)
   if (f.strict) lines.push(`${indent}  .strict()`)
-  if (f.parallel) lines.push(`${indent}  .parallel("${f.parallel}")`)
-  if (f.security) lines.push(`${indent}  .security("${f.security}")`)
+  if (f.parallel) lines.push(`${indent}  .parallel(${str(f.parallel)})`)
+  if (f.security) lines.push(`${indent}  .security(${str(f.security)})`)
   lines.push(`${indent}  .rawBody(\`${templateText(f.body)}\`)`)
   lines.push(`${indent}  .build(),`)
   return lines
@@ -301,17 +312,15 @@ function renderTrigger(
   indent: string,
   usage: Usage,
 ): string[] {
-  const on = t.schema
-    ? `${JSON.stringify(t.table)}, ${JSON.stringify(t.schema)}`
-    : JSON.stringify(t.table)
+  const on = t.schema ? `${str(t.table)}, ${str(t.schema)}` : str(t.table)
   const lines = [
-    `${indent}createTrigger(${JSON.stringify(t.name)})`,
+    `${indent}createTrigger(${str(t.name)})`,
     `${indent}  .on(${on})`,
-    `${indent}  .${TIMING_METHOD[t.timing]}(${JSON.stringify(t.events[0])})`,
+    `${indent}  .${TIMING_METHOD[t.timing]}(${str(t.events[0])})`,
   ]
   if (t.events.length > 1 || t.updateOf) {
-    const updateOf = t.updateOf ? `, { updateOf: ${JSON.stringify(t.updateOf)} }` : ""
-    lines.push(`${indent}  .withEvents(${JSON.stringify(t.events)}${updateOf})`)
+    const updateOf = t.updateOf ? `, { updateOf: ${str(t.updateOf)} }` : ""
+    lines.push(`${indent}  .withEvents(${str(t.events)}${updateOf})`)
   }
   lines.push(`${indent}  .${t.forEach === "ROW" ? "forEachRow" : "forEachStatement"}()`)
   if (t.when !== undefined) lines.push(`${indent}  .when(${sqlTemplate(t.when, usage)})`)
@@ -320,11 +329,11 @@ function renderTrigger(
   )
   const fn =
     managed >= 0
-      ? JSON.stringify(functionKeys[managed])
+      ? str(functionKeys[managed])
       : t.functionSchema
-        ? `{ name: ${JSON.stringify(t.functionName)}, schema: ${JSON.stringify(t.functionSchema)} }`
-        : `{ name: ${JSON.stringify(t.functionName)} }`
-  const fnArgs = (t.functionArgs ?? []).map((a) => `, ${JSON.stringify(a)}`).join("")
+        ? `{ name: ${str(t.functionName)}, schema: ${str(t.functionSchema)} }`
+        : `{ name: ${str(t.functionName)} }`
+  const fnArgs = (t.functionArgs ?? []).map((a) => `, ${str(a)}`).join("")
   lines.push(`${indent}  .executeFunction(${fn}${fnArgs})`)
   if (t.constraint) {
     lines.push(
@@ -338,14 +347,11 @@ function renderTrigger(
 }
 
 function renderPolicy(p: IntrospectedPolicy, indent: string, usage: Usage): string[] {
-  const on = p.schema
-    ? `${JSON.stringify(p.table)}, ${JSON.stringify(p.schema)}`
-    : JSON.stringify(p.table)
-  const lines = [`${indent}createPolicy(${JSON.stringify(p.name)})`, `${indent}  .on(${on})`]
+  const on = p.schema ? `${str(p.table)}, ${str(p.schema)}` : str(p.table)
+  const lines = [`${indent}createPolicy(${str(p.name)})`, `${indent}  .on(${on})`]
   if (!p.permissive) lines.push(`${indent}  .restrictive()`)
-  if (p.command !== "ALL") lines.push(`${indent}  .for("${p.command}")`)
-  if (p.roles.length > 0)
-    lines.push(`${indent}  .to(${p.roles.map((r) => JSON.stringify(r)).join(", ")})`)
+  if (p.command !== "ALL") lines.push(`${indent}  .for(${str(p.command)})`)
+  if (p.roles.length > 0) lines.push(`${indent}  .to(${p.roles.map((r) => str(r)).join(", ")})`)
   if (p.using !== undefined) lines.push(`${indent}  .using(${sqlTemplate(p.using, usage)})`)
   if (p.withCheck !== undefined)
     lines.push(`${indent}  .withCheck(${sqlTemplate(p.withCheck, usage)})`)
@@ -360,10 +366,10 @@ function renderTableOptions(
 ): string[] {
   const lines = [`${indent}  }, {`, `${indent}    constraints: {`]
   if (compositePk) {
-    const cols = `[${compositePk.columns.map((c) => JSON.stringify(c)).join(", ")}]`
+    const cols = `[${compositePk.columns.map((c) => str(c)).join(", ")}]`
     lines.push(
       compositePk.name
-        ? `${indent}      primaryKey: { name: ${JSON.stringify(compositePk.name)}, columns: ${cols} },`
+        ? `${indent}      primaryKey: { name: ${str(compositePk.name)}, columns: ${cols} },`
         : `${indent}      primaryKey: ${cols},`,
     )
   }
@@ -371,8 +377,8 @@ function renderTableOptions(
   if (checks.length > 0) {
     lines.push(`${indent}      checks: [`)
     for (const ck of checks) {
-      const name = ck.name ? `name: ${JSON.stringify(ck.name)}, ` : ""
-      lines.push(`${indent}        { ${name}expression: ${JSON.stringify(ck.expression)} },`)
+      const name = ck.name ? `name: ${str(ck.name)}, ` : ""
+      lines.push(`${indent}        { ${name}expression: ${str(ck.expression)} },`)
     }
     lines.push(`${indent}      ],`)
   }
@@ -388,15 +394,17 @@ function renderColumn(
   enumConsts: ReadonlyMap<string, string>,
 ): { code: string; factory?: string; todo?: string } {
   const enumConst = c.enumName === undefined ? undefined : enumConsts.get(c.enumName)
-  const factory = enumConst === undefined ? c.dataType : undefined
+  const knownType = /^[A-Za-z_][A-Za-z0-9_]*$/.test(c.dataType)
+  const dataType = knownType ? c.dataType : "text"
+  const factory = enumConst === undefined ? dataType : undefined
   const isPrimaryKey = c.isPrimaryKey && !inCompositePk
-  const parts: string[] = [enumConst === undefined ? `${c.dataType}()` : `${enumConst}.column()`]
+  const parts: string[] = [enumConst === undefined ? `${dataType}()` : `${enumConst}.column()`]
   if (isPrimaryKey) parts.push(".primaryKey()")
   if (c.isUnique && !isPrimaryKey) parts.push(".unique()")
   if (!c.nullable && !isPrimaryKey) {
     parts.push(".notNull()")
   }
-  let todo: string | undefined
+  let todo: string | undefined = knownType ? undefined : `TYPE ${c.dataType.replace(/\s+/g, " ")}`
   const def = renderDefault(c, dialect)
   if (def.kind === "code") {
     parts.push(def.code)
@@ -405,9 +413,9 @@ function renderColumn(
     todo = `DEFAULT ${def.raw.replace(/\s+/g, " ")}`
   }
   if (c.references) {
-    parts.push(`.references("${c.references.table}", "${c.references.column}")`)
+    parts.push(`.references(${str(c.references.table)}, ${str(c.references.column)})`)
     if (c.references.onDelete && c.references.onDelete !== "NO ACTION") {
-      parts.push(`.onDelete("${c.references.onDelete}")`)
+      parts.push(`.onDelete(${str(c.references.onDelete)})`)
     }
   }
   const out: { code: string; factory?: string; todo?: string } = { code: parts.join("") }
@@ -467,7 +475,7 @@ function renderDefault(c: IntrospectedColumn, dialect: Dialect): DefaultRender {
 
   if (SQL_DEFAULTS[dialect].test(text)) {
     if (dialect === "mysql" && !TEMPORAL_TYPES.has(c.dataType)) return unknown
-    return { kind: "code", code: `.defaultTo(sql\`${text}\`)`, usesSql: true }
+    return { kind: "code", code: `.defaultTo(sql\`${templateText(text)}\`)`, usesSql: true }
   }
 
   const literal = parseLiteral(text, c, dialect)
@@ -500,7 +508,7 @@ function parseLiteral(
     if (!m) return undefined
     const value = m[1]!.replaceAll("''", "'")
     if (NUMERIC_TYPES.has(type)) return NUMBER.test(value) && cast ? numberCode(value) : undefined
-    if (TEXTUAL_TYPES.has(type) || c.enumName !== undefined) return JSON.stringify(value)
+    if (TEXTUAL_TYPES.has(type) || c.enumName !== undefined) return str(value)
     return undefined
   }
 
@@ -513,14 +521,14 @@ function parseLiteral(
   if (NUMERIC_TYPES.has(type)) return NUMBER.test(text) ? numberCode(text) : undefined
   if (dialect === "mysql") {
     if (text.includes("'")) return undefined
-    if (type === "text" || type === "varchar" || type === "char") return JSON.stringify(text)
-    if (TEMPORAL_TYPES.has(type) && /^[\d\-: .]+$/.test(text)) return JSON.stringify(text)
+    if (type === "text" || type === "varchar" || type === "char") return str(text)
+    if (TEMPORAL_TYPES.has(type) && /^[\d\-: .]+$/.test(text)) return str(text)
     return undefined
   }
   const m = QUOTED.exec(text)
   if (!m) return undefined
   if (!TEXTUAL_TYPES.has(type)) return undefined
-  return JSON.stringify(m[1]!.replaceAll("''", "'"))
+  return str(m[1]!.replaceAll("''", "'"))
 }
 
 function numberCode(text: string): string | undefined {
@@ -561,5 +569,5 @@ function closingIndex(text: string): number {
  * wrapped in double quotes.
  */
 function identifier(name: string): string {
-  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : JSON.stringify(name)
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : str(name)
 }
