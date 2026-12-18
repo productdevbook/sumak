@@ -193,6 +193,27 @@ describe("a set-operation operand with its own WITH", () => {
     )
   })
 
+  it("refuses a hoisted name that would shadow a table another operand reads", () => {
+    const withPosts = (q: (typeof roots)["pg"]) =>
+      q.with("posts", q.selectFrom("users").select("id")).selectFrom("posts").select("id")
+    for (const name of ["pg", "mssql"] as const) {
+      const q = roots[name]
+      const compound = posts(q).union(withPosts(q))
+      expect(() => compound.toSQL()).toThrow(SumakError)
+      expect(() => compound.toSQL()).toThrow(
+        'the CTE "posts" of operand 2 would shadow table "posts" read by operand 1; rename the CTE',
+      )
+    }
+    const safe = (q: (typeof roots)["pg"]) =>
+      posts(q).union(q.with("x", q.selectFrom("users").select("id")).selectFrom("x").select("id"))
+    expect(safe(roots.pg).toSQL().sql).toBe(
+      'WITH "x" AS (SELECT "id" FROM "users") SELECT "id" FROM "posts" UNION SELECT "id" FROM "x"',
+    )
+    expect(safe(roots.mssql).toSQL().sql).toBe(
+      "WITH [x] AS (SELECT [id] FROM [users]) SELECT [id] FROM [posts] UNION SELECT [id] FROM [x]",
+    )
+  })
+
   it("throws a SumakError naming both operands when the bodies differ", () => {
     const q = roots.pg
     const first = q.with("x", q.selectFrom("posts").select("id")).selectFrom("x").select("id")
