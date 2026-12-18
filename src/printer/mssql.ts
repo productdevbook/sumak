@@ -138,10 +138,9 @@ export class MssqlPrinter extends BasePrinter {
         }
       } else if (isCondition(node)) {
         const alias = node.type === "full_text_search" ? node.alias : undefined
-        const body = super.printExpression(
-          alias === undefined ? node : { ...node, alias: undefined },
-        )
-        const asValue = `CASE WHEN ${body} THEN 1 ELSE 0 END`
+        const bare: ExpressionNode =
+          node.type === "full_text_search" ? { ...node, alias: undefined } : node
+        const asValue = `CASE WHEN ${super.printExpression(bare)} THEN 1 ELSE 0 END`
         return alias === undefined
           ? asValue
           : `${asValue} AS ${quoteIdentifier(alias, this.dialect)}`

@@ -135,7 +135,7 @@ describe("MSSQL: conditions and values are different things", () => {
     const mark = { pg: "$1", mysql: "?", sqlite: "?" } as const
 
     for (const name of ["pg", "mysql", "sqlite"] as const) {
-      const db = others[name]
+      const db = others[name] as unknown as typeof mssql
       const q = quote[name]
 
       it(`${name}: empty or(), a boolean column and a comparison print as before`, () => {
