@@ -55,7 +55,7 @@ import { bindParam } from "../utils/bind.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { formatParam } from "../utils/param.ts"
 import { resolveRawSentinels } from "../utils/raw-sentinel.ts"
-import { escapeStringLiteral, validateDataType, validateFunctionName } from "../utils/security.ts"
+import { quoteStringLiteral, validateDataType, validateFunctionName } from "../utils/security.ts"
 import { castTypeFor } from "./cast-types.ts"
 import {
   FUNCTION_FEATURES,
@@ -597,7 +597,7 @@ export class BasePrinter implements Printer {
     if (node.value === null) return "NULL"
     if (typeof node.value === "boolean") return node.value ? "TRUE" : "FALSE"
     if (typeof node.value === "number") return String(node.value)
-    return `'${escapeStringLiteral(String(node.value))}'`
+    return quoteStringLiteral(String(node.value), this.dialect)
   }
 
   protected printBinaryOp(node: BinaryOpNode): string {
@@ -1335,9 +1335,9 @@ export class BasePrinter implements Printer {
     // Default: PostgreSQL style — to_tsvector(cols) @@ to_tsquery(query)
     const cols = node.columns.map((c) => this.printExpression(c)).join(" || ' ' || ")
     // `language` is emitted as a SQL string literal. Escape to prevent
-    // breakout: without `escapeStringLiteral` any `'` in the config
+    // breakout: without escaping any `'` in the config
     // name (or deliberately crafted input) terminates the literal.
-    const lang = node.language ? `'${escapeStringLiteral(node.language)}', ` : ""
+    const lang = node.language ? `${quoteStringLiteral(node.language, this.dialect)}, ` : ""
     let result = `(to_tsvector(${lang}${cols}) @@ to_tsquery(${lang}${this.printExpression(node.query)}))`
     if (node.alias) {
       result += ` AS ${quoteIdentifier(node.alias, this.dialect)}`

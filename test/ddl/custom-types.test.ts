@@ -103,11 +103,9 @@ describe("CREATE TYPE AS ENUM — PG emission", () => {
     expect(q.sql).toBe(`CREATE TYPE "name" AS ENUM ('O''Brien', 'ok')`)
   })
 
-  it("escapes backslashes in label values (MySQL backslash-escape safety)", () => {
-    // Doubled by escapeStringLiteral — defensive against PG running in a
-    // mode that interprets backslashes.
+  it("keeps a backslash in a label as written", () => {
     const q = compileDDL(pg, createTypeEnum("foo").values("a\\b").build())
-    expect(q.sql).toBe(`CREATE TYPE "foo" AS ENUM ('a\\\\b')`)
+    expect(q.sql).toBe(`CREATE TYPE "foo" AS ENUM ('a\\b')`)
   })
 
   it("preserves declared order (which is the sort order in PG)", () => {
@@ -427,9 +425,9 @@ describe("ALTER TYPE ADD VALUE — PG emission", () => {
     expect(q.sql).toBe(`ALTER TYPE "names" ADD VALUE 'x' AFTER 'O''Brien'`)
   })
 
-  it("escapes backslashes in the new value", () => {
+  it("keeps a backslash in the new value as written", () => {
     const q = compileDDL(pg, alterTypeAddValue("foo").value("a\\b").build())
-    expect(q.sql).toBe(`ALTER TYPE "foo" ADD VALUE 'a\\\\b'`)
+    expect(q.sql).toBe(`ALTER TYPE "foo" ADD VALUE 'a\\b'`)
   })
 
   it("hand-rolled AST with empty value throws", () => {
@@ -583,9 +581,9 @@ describe("ALTER TYPE RENAME VALUE — PG emission", () => {
     expect(q.sql).toBe(`ALTER TYPE "names" RENAME VALUE 'O''Brien' TO 'O''Hara'`)
   })
 
-  it("escapes backslashes", () => {
+  it("keeps backslashes as written", () => {
     const q = compileDDL(pg, alterTypeRenameValue("foo").from("a\\b").to("c\\d").build())
-    expect(q.sql).toBe(`ALTER TYPE "foo" RENAME VALUE 'a\\\\b' TO 'c\\\\d'`)
+    expect(q.sql).toBe(`ALTER TYPE "foo" RENAME VALUE 'a\\b' TO 'c\\d'`)
   })
 
   it("hand-rolled AST with empty oldValue throws", () => {

@@ -19,7 +19,7 @@ import type {
 import { assertFeature } from "../dialect/features.ts"
 import { UnsupportedDialectFeatureError } from "../errors.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
-import { escapeStringLiteral } from "../utils/security.ts"
+import { jsonPathLiteral } from "../utils/json-path.ts"
 import { BasePrinter } from "./base.ts"
 
 export class MysqlPrinter extends BasePrinter {
@@ -310,11 +310,7 @@ export class MysqlPrinter extends BasePrinter {
         `${node.operator} JSON path operator — use JSON_EXTRACT(expr, '$.a.b') or chained '->' on MySQL`,
       )
     }
-    // Rewrite single-segment path to JSONPath. `at("0")` → `$[0]`,
-    // `at("name")` → `$.name`. Escape embedded quotes with the usual
-    // single-quote doubling.
-    const seg = /^\d+$/.test(node.path) ? `[${node.path}]` : `.${node.path}`
-    const pathLiteral = `'$${escapeStringLiteral(seg)}'`
+    const pathLiteral = jsonPathLiteral(node.path, "mysql")
     const result = `${this.printExpression(node.expr)}${node.operator}${pathLiteral}`
     return node.alias ? `${result} AS ${quoteIdentifier(node.alias, this.dialect)}` : result
   }

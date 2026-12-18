@@ -1,15 +1,25 @@
 import { SecurityError } from "../errors.ts"
+import type { SQLDialect } from "../types.ts"
 
 /**
- * Escapes a string value for safe embedding in a SQL string literal.
- * Handles both single-quote doubling (ANSI SQL) and backslash escaping (MySQL default).
- *
- * This covers the MySQL `BACKSLASH_ESCAPES` sql_mode (enabled by default)
- * where `\'` terminates a string literal, allowing injection even when
- * single quotes are doubled. See: Kysely CVE-2026-33442.
+ * Escapes a string value for embedding between the quotes of a SQL string literal.
+ * Single quotes are doubled on every dialect. MySQL also doubles backslashes, because its
+ * default sql_mode reads `\'` as an escaped quote (Kysely CVE-2026-33442); PostgreSQL, SQLite
+ * and SQL Server store a backslash as written. A NUL character cannot be stored by any of them.
  */
-export function escapeStringLiteral(value: string): string {
-  return value.replaceAll("\\", "\\\\").replaceAll("'", "''")
+export function escapeStringLiteral(value: string, dialect: SQLDialect): string {
+  if (value.includes("\0")) {
+    throw new SecurityError(
+      `A string literal contains a NUL character, which ${dialect} cannot store. Remove it from the value.`,
+    )
+  }
+  const quoted = value.replaceAll("'", "''")
+  return dialect === "mysql" ? quoted.replaceAll("\\", "\\\\") : quoted
+}
+
+/** A complete string literal: `'…'`, or `N'…'` on SQL Server so non-ASCII text survives. */
+export function quoteStringLiteral(value: string, dialect: SQLDialect): string {
+  return `${dialect === "mssql" ? "N" : ""}'${escapeStringLiteral(value, dialect)}'`
 }
 
 /**

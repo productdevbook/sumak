@@ -16,7 +16,7 @@ import type {
 import { assertFeature } from "../dialect/features.ts"
 import { UnsupportedDialectFeatureError } from "../errors.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
-import { escapeStringLiteral } from "../utils/security.ts"
+import { jsonPathLiteral } from "../utils/json-path.ts"
 import { BasePrinter } from "./base.ts"
 
 export class SqlitePrinter extends BasePrinter {
@@ -156,8 +156,7 @@ export class SqlitePrinter extends BasePrinter {
         `${node.operator} JSON path operator — use json_extract(expr, '$.a.b') or chained '->' on SQLite`,
       )
     }
-    const seg = /^\d+$/.test(node.path) ? `[${node.path}]` : `.${node.path}`
-    const pathLiteral = `'$${escapeStringLiteral(seg)}'`
+    const pathLiteral = jsonPathLiteral(node.path, "sqlite")
     const result = `${this.printExpression(node.expr)}${node.operator}${pathLiteral}`
     return node.alias ? `${result} AS ${quoteIdentifier(node.alias, this.dialect)}` : result
   }
