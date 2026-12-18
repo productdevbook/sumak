@@ -70,6 +70,23 @@ describe("MysqlPrinter", () => {
     expect(joinIdx).toBeLessThan(setIdx)
   })
 
+  it("UPDATE ... JOIN qualifies SET columns with the target's alias", () => {
+    const node = {
+      ...updateNode("users"),
+      table: { type: "table_ref" as const, name: "users", alias: "u" },
+      joins: [
+        {
+          type: "join" as const,
+          joinType: "INNER" as const,
+          table: { type: "table_ref" as const, name: "orders" },
+          on: eq(col("id"), col("user_id")),
+        },
+      ],
+      set: [{ column: "name", value: param(0, "Bob") }],
+    }
+    expect(printer.print(node).sql).toContain("SET `u`.`name` = ?")
+  })
+
   it("UPDATE ... FROM is rejected on MySQL with a helpful error", () => {
     const node = {
       ...updateNode("users"),

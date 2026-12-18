@@ -16,7 +16,7 @@ import type {
 } from "../ast/nodes.ts"
 import { assertFeature } from "../dialect/features.ts"
 import { UnsupportedDialectFeatureError } from "../errors.ts"
-import { quoteIdentifier } from "../utils/identifier.ts"
+import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { escapeStringLiteral } from "../utils/security.ts"
 import { BasePrinter } from "./base.ts"
 
@@ -123,23 +123,30 @@ export class MysqlPrinter extends BasePrinter {
     }
     if (node.joins.length === 0) return super.printUpdate(node)
 
+    if ((node.orderBy && node.orderBy.length > 0) || node.limit) {
+      throw new UnsupportedDialectFeatureError(
+        "mysql",
+        "ORDER BY / LIMIT on a multi-table UPDATE (MySQL refuses them when the UPDATE has a JOIN)",
+      )
+    }
+
     const parts: string[] = []
     if (node.ctes.length > 0) parts.push(this.printCTEs(node.ctes))
 
     parts.push("UPDATE", this.printTableRef(node.table))
     for (const join of node.joins) parts.push(this.printJoin(join))
 
+    const target = node.table.alias
+      ? quoteIdentifier(node.table.alias, this.dialect)
+      : quoteTableRef(node.table.name, this.dialect, node.table.schema)
     parts.push("SET")
     const sets = node.set.map(
-      (s) => `${quoteIdentifier(s.column, this.dialect)} = ${this.printExpression(s.value)}`,
+      (s) =>
+        `${target}.${quoteIdentifier(s.column, this.dialect)} = ${this.printExpression(s.value)}`,
     )
     parts.push(sets.join(", "))
 
     if (node.where) parts.push("WHERE", this.printExpression(node.where))
-    if (node.orderBy && node.orderBy.length > 0) {
-      parts.push("ORDER BY", node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
-    }
-    if (node.limit) parts.push("LIMIT", this.printExpression(node.limit))
 
     return parts.join(" ")
   }

@@ -357,7 +357,7 @@ describe("UPDATE and DELETE with other tables", () => {
       }),
     )
     expect(q.sql).toBe(
-      "UPDATE `posts` INNER JOIN `comments` ON ((`comments`.`postId` = `posts`.`id`) AND (`comments`.`userId` = ?)) SET `total` = ? WHERE (`posts`.`authorId` = ?)",
+      "UPDATE `posts` INNER JOIN `comments` ON ((`comments`.`postId` = `posts`.`id`) AND (`comments`.`userId` = ?)) SET `posts`.`total` = ? WHERE (`posts`.`authorId` = ?)",
     )
     expect(q.params).toEqual([11, 5, 2])
   })
@@ -370,7 +370,7 @@ describe("UPDATE and DELETE with other tables", () => {
       }),
     )
     expect(q.sql).toBe(
-      "UPDATE `plans` RIGHT JOIN (SELECT * FROM `posts` WHERE (`posts`.`authorId` = ?)) AS `posts` ON (`plans`.`id` = `posts`.`id`) SET `total` = ?",
+      "UPDATE `plans` RIGHT JOIN (SELECT * FROM `posts` WHERE (`posts`.`authorId` = ?)) AS `posts` ON (`plans`.`id` = `posts`.`id`) SET `plans`.`total` = ?",
     )
     expect(q.params).toEqual([1, 5])
   })
