@@ -357,7 +357,7 @@ describe("MssqlPrinter", () => {
         ctes: [],
       }
       expect(printer().print(node).sql).toBe(
-        "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE OUTPUT INSERTED.[id], (INSERTED.[age] + [s].[age])",
+        "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE OUTPUT INSERTED.[id], (INSERTED.[age] + [s].[age]);",
       )
     })
   })

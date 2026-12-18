@@ -886,16 +886,13 @@ export class MssqlPrinter extends BasePrinter {
    * (`MERGE_ACTION()` is a function, `$action` is a pseudo-column).
    *
    * Positioning: SQL Server's grammar puts `OUTPUT` between the last
-   * `WHEN` clause and the (mandatory) closing semicolon — we emit
+   * `WHEN` clause and the mandatory closing semicolon — we emit
    * everything up to and including the WHENs via the base printer,
-   * then append `OUTPUT <cols>`. Other MSSQL-specific MERGE
-   * requirements (the trailing `;`) are the driver's job, not the
-   * printer's; SQL Server tolerates the missing semicolon at parse
-   * but the standard practice is to add one externally.
+   * then append `OUTPUT <cols>` and the `;` SQL Server requires.
    */
   protected override printMerge(node: MergeNode): string {
     if (node.returning.length === 0) {
-      return super.printMerge(node)
+      return `${super.printMerge(node)};`
     }
     assertFeature("mssql", "MERGE_RETURNING")
     // Print the rest of the statement via the base printer with an
@@ -904,6 +901,6 @@ export class MssqlPrinter extends BasePrinter {
     // for the MERGE skeleton (target / source / ON / WHENs / CTEs)
     // and avoids duplicating that logic.
     const baseSql = super.printMerge({ ...node, returning: [] })
-    return `${baseSql} OUTPUT ${this._mergeOutputCols(node.returning, node.target)}`
+    return `${baseSql} OUTPUT ${this._mergeOutputCols(node.returning, node.target)};`
   }
 }

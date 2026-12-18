@@ -234,7 +234,7 @@ describe("RETURNING / OUTPUT over several tables", () => {
           throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
         },
         mssql: [
-          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN UPDATE SET [name] = @p0 OUTPUT INSERTED.[id] AS [id], [s].[name] AS [who], (INSERTED.[age] + @p1) AS [next]",
+          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN UPDATE SET [name] = @p0 OUTPUT INSERTED.[id] AS [id], [s].[name] AS [who], (INSERTED.[age] + @p1) AS [next];",
           ["x", 1],
         ],
       },
@@ -259,7 +259,7 @@ describe("RETURNING / OUTPUT over several tables", () => {
           throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
         },
         mssql: [
-          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE OUTPUT INSERTED.[id]",
+          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE OUTPUT INSERTED.[id];",
         ],
       },
     )
@@ -283,7 +283,7 @@ describe("RETURNING / OUTPUT over several tables", () => {
           throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
         },
         mssql: [
-          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE OUTPUT INSERTED.*",
+          "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE OUTPUT INSERTED.*;",
         ],
       },
     )
