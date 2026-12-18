@@ -9,6 +9,7 @@ import type {
   NamedWindow,
   OrderByNode,
   SelectNode,
+  SetOperation,
   SoftDeleteMode,
   SubqueryNode,
   TableRefNode,
@@ -20,6 +21,7 @@ import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { CompiledQueryFn } from "../builder/compiled.ts"
 import { ExplainBuilder } from "../builder/explain.ts"
 import { compiledFor } from "../builder/runners.ts"
+import type { Supports } from "../dialect/features.ts"
 import {
   listenerFor,
   resultTransformer,
@@ -30,7 +32,7 @@ import {
 } from "../driver/execute.ts"
 import { deriveResultContext } from "../plugin/result-context.ts"
 import type { SelectRow } from "../schema/types.ts"
-import type { CompiledQuery, JoinType, SetOperator } from "../types.ts"
+import type { CompiledQuery, JoinType, SetOperator, SQLDialect } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { QueryContext } from "./context.ts"
 import type { ExpressionLike, RowSource, WindowSpec } from "./expression.ts"
@@ -47,6 +49,7 @@ import {
   withAlias,
 } from "./expression.ts"
 import { deepFreeze } from "./freeze.ts"
+import type { Gate } from "./gate.ts"
 import type {
   AllColumns,
   AmbiguousName,
@@ -180,11 +183,10 @@ interface State {
 }
 
 function attachSetOp(query: SelectNode, next: { op: SetOperator; query: SelectNode }): SelectNode {
-  if (!query.setOp) return { ...query, setOp: next }
-  return {
-    ...query,
-    setOp: { op: query.setOp.op, query: attachSetOp(query.setOp.query, next) },
-  }
+  const setOp: SetOperation = query.setOp
+    ? { op: next.op, query: next.query, left: query.setOp }
+    : { op: next.op, query: next.query }
+  return { ...query, setOp }
 }
 
 function literal(value: number): ExpressionNode {
@@ -225,7 +227,7 @@ function orderingsOf(result: unknown, direction: "ASC" | "DESC", nulls?: "FIRST"
   })
 }
 
-export class SelectBuilder<S, O, D> implements RowSource<O> {
+export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> implements RowSource<O> {
   declare readonly __row: O
   readonly #ctx: QueryContext
   readonly #state: State
@@ -237,8 +239,8 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     this.#state = state
   }
 
-  #next<S2 = S, O2 = O, D2 = D>(patch: Partial<State>): SelectBuilder<S2, O2, D2> {
-    return new SelectBuilder<S2, O2, D2>(this.#ctx, { ...this.#state, ...patch })
+  #next<S2 = S, O2 = O, D2 = D>(patch: Partial<State>): SelectBuilder<S2, O2, D2, Dia> {
+    return new SelectBuilder<S2, O2, D2, Dia>(this.#ctx, { ...this.#state, ...patch })
   }
 
   #tables(extra?: string): () => unknown {
@@ -251,16 +253,16 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
 
   select<R extends Record<string, ExpressionLike<unknown>>>(
     fields: (tables: Tables<S>) => R,
-  ): SelectBuilder<S, Merge<O, FieldTypes<R>>, D>
+  ): SelectBuilder<S, Merge<O, FieldTypes<R>>, D, Dia>
   select<R extends Record<string, ExpressionLike<unknown>>>(
     fields: R,
-  ): SelectBuilder<S, Merge<O, FieldTypes<R>>, D>
+  ): SelectBuilder<S, Merge<O, FieldTypes<R>>, D, Dia>
   select<A extends Aliased<unknown, string>[]>(
     ...items: A
-  ): SelectBuilder<S, Merge<O, AliasedFields<A>>, D>
+  ): SelectBuilder<S, Merge<O, AliasedFields<A>>, D, Dia>
   select<K extends ColumnName<S>>(
     ...names: (K & Unambiguous<S, NoColumns, K>)[]
-  ): SelectBuilder<S, Merge<O, { [P in K]: TypeOfColumn<S, P> }>, D>
+  ): SelectBuilder<S, Merge<O, { [P in K]: TypeOfColumn<S, P> }>, D, Dia>
   select(...args: unknown[]): unknown {
     if (args.length === 0) throw new Error(".select() requires at least one column or expression.")
     const first = args[0]
@@ -301,37 +303,37 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
   }
 
   selectAll(
-    this: NoDuplicateColumns<S, SelectBuilder<S, O, D>>,
-  ): SelectBuilder<S, Merge<O, AllColumns<S>>, D>
-  selectAll<A extends keyof S & string>(table: A): SelectBuilder<S, Merge<O, S[A]>, D>
+    this: NoDuplicateColumns<S, SelectBuilder<S, O, D, Dia>>,
+  ): SelectBuilder<S, Merge<O, AllColumns<S>>, D, Dia>
+  selectAll<A extends keyof S & string>(table: A): SelectBuilder<S, Merge<O, S[A]>, D, Dia>
   selectAll(this: unknown, table?: string): unknown {
-    const self = this as SelectBuilder<S, O, D>
+    const self = this as SelectBuilder<S, O, D, Dia>
     const node: ExpressionNode = Object.freeze({ type: "star", table })
     return self.#next({ columns: push(self.#state.columns, node) })
   }
 
-  includeDeleted(): SelectBuilder<S, O, D> {
+  includeDeleted(): SelectBuilder<S, O, D, Dia> {
     return this.#next({ softDeleteMode: "include" })
   }
 
-  onlyDeleted(): SelectBuilder<S, O, D> {
+  onlyDeleted(): SelectBuilder<S, O, D, Dia> {
     return this.#next({ softDeleteMode: "only" })
   }
 
-  crossTenant(_opts: { reason: string }): SelectBuilder<S, O, D> {
+  crossTenant(_opts: { reason: string }): SelectBuilder<S, O, D, Dia> {
     return this.#next({ flags: this.#state.flags | QueryFlags.CrossTenantOptOut })
   }
 
-  distinct(): SelectBuilder<S, O, D> {
+  distinct(): SelectBuilder<S, O, D, Dia> {
     return this.#next({ distinct: true })
   }
 
   distinctOn<C extends ColumnName<S> | (keyof O & string)>(
     ...names: (C & Unambiguous<S, O, C>)[]
-  ): SelectBuilder<S, O, D>
+  ): SelectBuilder<S, O, D, Dia>
   distinctOn(
     by: (tables: Tables<S>) => ExpressionLike<unknown> | ExpressionLike<unknown>[],
-  ): SelectBuilder<S, O, D>
+  ): SelectBuilder<S, O, D, Dia>
   distinctOn(...args: unknown[]): unknown {
     const nodes =
       typeof args[0] === "function"
@@ -340,7 +342,7 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     return this.#next({ distinct: true, distinctOn: nodes })
   }
 
-  where(predicate: Predicate<S>): SelectBuilder<S, O, D> {
+  where(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia> {
     const node = predicateNode(predicate, ".where", this.#tables())
     const current = this.#state.where
     return this.#next({
@@ -350,7 +352,7 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     })
   }
 
-  orWhere(predicate: Predicate<S>): SelectBuilder<S, O, D> {
+  orWhere(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia> {
     const node = predicateNode(predicate, ".orWhere", this.#tables())
     const current = this.#state.where
     return this.#next({
@@ -360,7 +362,7 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     })
   }
 
-  having(predicate: Predicate<S>): SelectBuilder<S, O, D> {
+  having(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia> {
     const node = predicateNode(predicate, ".having", this.#tables())
     const current = this.#state.having
     return this.#next({
@@ -372,10 +374,10 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
 
   groupBy<C extends ColumnName<S> | (keyof O & string)>(
     ...names: (C & Unambiguous<S, O, C>)[]
-  ): SelectBuilder<S, O, D>
+  ): SelectBuilder<S, O, D, Dia>
   groupBy(
     by: (tables: Tables<S>) => ExpressionLike<unknown> | ExpressionLike<unknown>[],
-  ): SelectBuilder<S, O, D>
+  ): SelectBuilder<S, O, D, Dia>
   groupBy(...args: unknown[]): unknown {
     const nodes =
       typeof args[0] === "function"
@@ -390,12 +392,12 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     column: C & Unambiguous<S, O, C>,
     direction?: "ASC" | "DESC",
     nulls?: "FIRST" | "LAST",
-  ): SelectBuilder<S, O, D>
+  ): SelectBuilder<S, O, D, Dia>
   orderBy(
     by: (tables: Tables<S>) => Ordering | Ordering[],
     direction?: "ASC" | "DESC",
     nulls?: "FIRST" | "LAST",
-  ): SelectBuilder<S, O, D>
+  ): SelectBuilder<S, O, D, Dia>
   orderBy(by: unknown, direction: "ASC" | "DESC" = "ASC", nulls?: "FIRST" | "LAST"): unknown {
     if (typeof by === "string") assertOrderColumn(by)
     const terms =
@@ -407,15 +409,15 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     return this.#next({ orderBy })
   }
 
-  limit(n: number): SelectBuilder<S, O, D> {
+  limit(n: number): SelectBuilder<S, O, D, Dia> {
     return this.#next({ limit: Object.freeze(literal(n)) })
   }
 
-  offset(n: number): SelectBuilder<S, O, D> {
+  offset(n: number): SelectBuilder<S, O, D, Dia> {
     return this.#next({ offset: Object.freeze(literal(n)) })
   }
 
-  forSystemTime(clause: TemporalClause): SelectBuilder<S, O, D> {
+  forSystemTime(clause: TemporalClause): SelectBuilder<S, O, D, Dia> {
     const from = this.#state.from
     if (from.type !== "table_ref") return this
     return this.#next({ from: Object.freeze({ ...from, temporal: clause }) })
@@ -426,7 +428,7 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     skipLocked?: boolean
     noWait?: boolean
     of?: (keyof S & string)[]
-  }): SelectBuilder<S, O, D> {
+  }): SelectBuilder<S, O, D, Dia> {
     if (options.skipLocked === true && options.noWait === true) {
       throw new Error(".lock() cannot set both skipLocked and noWait: SQL only allows one.")
     }
@@ -449,7 +451,7 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     name: N,
     query: RowSource<R>,
     options?: { recursive?: boolean },
-  ): SelectBuilder<S, O, D & { [K in N]: R }> {
+  ): SelectBuilder<S, O, D & { [K in N]: R }, Dia> {
     const cte: CTENode = { name, query: query.build(), recursive: options?.recursive === true }
     return this.#next({ ctes: push(this.#state.ctes, cte) })
   }
@@ -458,7 +460,7 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     name: string,
     spec: WindowSpec | ((tables: Tables<S>) => WindowSpec),
     options?: { from?: string },
-  ): SelectBuilder<S, O, D> {
+  ): SelectBuilder<S, O, D, Dia> {
     const resolved = typeof spec === "function" ? spec(this.#tables()() as Tables<S>) : spec
     const entry: NamedWindow = {
       name,
@@ -470,31 +472,39 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     return this.#next({ windows: push(this.#state.windows, entry) })
   }
 
-  union<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D> {
+  union<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia> {
     return this.#setOp("UNION", query)
   }
 
-  unionAll<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D> {
+  unionAll<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia> {
     return this.#setOp("UNION ALL", query)
   }
 
-  intersect<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D> {
+  intersect<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia> {
     return this.#setOp("INTERSECT", query)
   }
 
-  intersectAll<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D> {
-    return this.#setOp("INTERSECT ALL", query)
+  intersectAll<R>(
+    this: Gate<Dia, Supports<Dia, "INTERSECT_ALL">, "INTERSECT ALL">,
+    query: RowSource<R> & SetOpMatch<O, R>,
+  ): SelectBuilder<S, O, D, Dia>
+  intersectAll(this: unknown, query: RowSource<unknown>): unknown {
+    return (this as SelectBuilder<S, O, D, Dia>).#setOp("INTERSECT ALL", query)
   }
 
-  except<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D> {
+  except<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia> {
     return this.#setOp("EXCEPT", query)
   }
 
-  exceptAll<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D> {
-    return this.#setOp("EXCEPT ALL", query)
+  exceptAll<R>(
+    this: Gate<Dia, Supports<Dia, "EXCEPT_ALL">, "EXCEPT ALL">,
+    query: RowSource<R> & SetOpMatch<O, R>,
+  ): SelectBuilder<S, O, D, Dia>
+  exceptAll(this: unknown, query: RowSource<unknown>): unknown {
+    return (this as SelectBuilder<S, O, D, Dia>).#setOp("EXCEPT ALL", query)
   }
 
-  #setOp(op: SetOperator, query: RowSource<unknown>): SelectBuilder<S, O, D> {
+  #setOp(op: SetOperator, query: RowSource<unknown>): SelectBuilder<S, O, D, Dia> {
     return this.#next({ setOps: push(this.#state.setOps, { op, query: query.build() }) })
   }
 
@@ -503,16 +513,16 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     on: (
       tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>,
     ) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<S, TableAlias<T>, SelectRow<D, T>>, O, D>
+  ): SelectBuilder<Joined<S, TableAlias<T>, SelectRow<D, T>>, O, D, Dia>
   innerJoin<T extends keyof D & string, A extends string>(
     table: T,
     alias: Exclude<A, keyof S>,
     on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<S, A, SelectRow<D, T>>, O, D>
+  ): SelectBuilder<Joined<S, A, SelectRow<D, T>>, O, D, Dia>
   innerJoin<A extends string, R>(
     source: DerivedTable<Exclude<A, keyof S>, R>,
     on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<S, A, R>, O, D>
+  ): SelectBuilder<Joined<S, A, R>, O, D, Dia>
   innerJoin(...args: unknown[]): unknown {
     return this.#join("INNER", args)
   }
@@ -522,16 +532,16 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     on: (
       tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>,
     ) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<S, TableAlias<T>, NullRow<SelectRow<D, T>>>, O, D>
+  ): SelectBuilder<Joined<S, TableAlias<T>, NullRow<SelectRow<D, T>>>, O, D, Dia>
   leftJoin<T extends keyof D & string, A extends string>(
     table: T,
     alias: Exclude<A, keyof S>,
     on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<S, A, NullRow<SelectRow<D, T>>>, O, D>
+  ): SelectBuilder<Joined<S, A, NullRow<SelectRow<D, T>>>, O, D, Dia>
   leftJoin<A extends string, R>(
     source: DerivedTable<Exclude<A, keyof S>, R>,
     on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<S, A, NullRow<R>>, O, D>
+  ): SelectBuilder<Joined<S, A, NullRow<R>>, O, D, Dia>
   leftJoin(...args: unknown[]): unknown {
     return this.#join("LEFT", args)
   }
@@ -541,16 +551,16 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     on: (
       tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>,
     ) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<NullScope<S>, TableAlias<T>, SelectRow<D, T>>, O, D>
+  ): SelectBuilder<Joined<NullScope<S>, TableAlias<T>, SelectRow<D, T>>, O, D, Dia>
   rightJoin<T extends keyof D & string, A extends string>(
     table: T,
     alias: Exclude<A, keyof S>,
     on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<NullScope<S>, A, SelectRow<D, T>>, O, D>
+  ): SelectBuilder<Joined<NullScope<S>, A, SelectRow<D, T>>, O, D, Dia>
   rightJoin<A extends string, R>(
     source: DerivedTable<Exclude<A, keyof S>, R>,
     on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<NullScope<S>, A, R>, O, D>
+  ): SelectBuilder<Joined<NullScope<S>, A, R>, O, D, Dia>
   rightJoin(...args: unknown[]): unknown {
     return this.#join("RIGHT", args)
   }
@@ -560,30 +570,30 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     on: (
       tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>,
     ) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<NullScope<S>, TableAlias<T>, NullRow<SelectRow<D, T>>>, O, D>
+  ): SelectBuilder<Joined<NullScope<S>, TableAlias<T>, NullRow<SelectRow<D, T>>>, O, D, Dia>
   fullJoin<T extends keyof D & string, A extends string>(
     table: T,
     alias: Exclude<A, keyof S>,
     on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<NullScope<S>, A, NullRow<SelectRow<D, T>>>, O, D>
+  ): SelectBuilder<Joined<NullScope<S>, A, NullRow<SelectRow<D, T>>>, O, D, Dia>
   fullJoin<A extends string, R>(
     source: DerivedTable<Exclude<A, keyof S>, R>,
     on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<NullScope<S>, A, NullRow<R>>, O, D>
+  ): SelectBuilder<Joined<NullScope<S>, A, NullRow<R>>, O, D, Dia>
   fullJoin(...args: unknown[]): unknown {
     return this.#join("FULL", args)
   }
 
   crossJoin<T extends keyof D & string>(
     table: T & Fresh<S, T>,
-  ): SelectBuilder<Joined<S, TableAlias<T>, SelectRow<D, T>>, O, D>
+  ): SelectBuilder<Joined<S, TableAlias<T>, SelectRow<D, T>>, O, D, Dia>
   crossJoin<T extends keyof D & string, A extends string>(
     table: T,
     alias: Exclude<A, keyof S>,
-  ): SelectBuilder<Joined<S, A, SelectRow<D, T>>, O, D>
+  ): SelectBuilder<Joined<S, A, SelectRow<D, T>>, O, D, Dia>
   crossJoin<A extends string, R>(
     source: DerivedTable<Exclude<A, keyof S>, R>,
-  ): SelectBuilder<Joined<S, A, R>, O, D>
+  ): SelectBuilder<Joined<S, A, R>, O, D, Dia>
   crossJoin(...args: unknown[]): unknown {
     return this.#join("CROSS", args)
   }
@@ -591,24 +601,29 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
   innerJoinLateral<A extends string, R>(
     source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>,
     on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<S, A, R>, O, D> {
-    return this.#join("INNER", [source, on], true) as SelectBuilder<Joined<S, A, R>, O, D>
+  ): SelectBuilder<Joined<S, A, R>, O, D, Dia> {
+    return this.#join("INNER", [source, on], true) as SelectBuilder<Joined<S, A, R>, O, D, Dia>
   }
 
   leftJoinLateral<A extends string, R>(
     source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>,
     on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<S, A, NullRow<R>>, O, D> {
-    return this.#join("LEFT", [source, on], true) as SelectBuilder<Joined<S, A, NullRow<R>>, O, D>
+  ): SelectBuilder<Joined<S, A, NullRow<R>>, O, D, Dia> {
+    return this.#join("LEFT", [source, on], true) as SelectBuilder<
+      Joined<S, A, NullRow<R>>,
+      O,
+      D,
+      Dia
+    >
   }
 
   crossJoinLateral<A extends string, R>(
     source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>,
-  ): SelectBuilder<Joined<S, A, R>, O, D> {
-    return this.#join("CROSS", [source], true) as SelectBuilder<Joined<S, A, R>, O, D>
+  ): SelectBuilder<Joined<S, A, R>, O, D, Dia> {
+    return this.#join("CROSS", [source], true) as SelectBuilder<Joined<S, A, R>, O, D, Dia>
   }
 
-  #join(type: JoinType, args: unknown[], lateral = false): SelectBuilder<unknown, O, D> {
+  #join(type: JoinType, args: unknown[], lateral = false): SelectBuilder<unknown, O, D, Dia> {
     const [first, second, third] = args
     let table: TableRefNode | SubqueryNode | ValuesClauseNode
     let alias: string
@@ -657,9 +672,9 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
 
   $if<O2>(
     condition: boolean,
-    apply: (query: SelectBuilder<S, O, D>) => SelectBuilder<S, O2, D>,
-  ): SelectBuilder<S, IfRow<O, O2>, D> {
-    return (condition ? apply(this) : this) as unknown as SelectBuilder<S, IfRow<O, O2>, D>
+    apply: (query: SelectBuilder<S, O, D, Dia>) => SelectBuilder<S, O2, D, Dia>,
+  ): SelectBuilder<S, IfRow<O, O2>, D, Dia> {
+    return (condition ? apply(this) : this) as unknown as SelectBuilder<S, IfRow<O, O2>, D, Dia>
   }
 
   /**
@@ -669,7 +684,7 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
   cursor<const K extends Ordering | readonly Ordering[]>(
     by: (tables: Tables<S>) => K,
     page: { after?: CursorValue<K>; before?: CursorValue<K>; limit: number },
-  ): SelectBuilder<S, O, D> {
+  ): SelectBuilder<S, O, D, Dia> {
     if (page.after !== undefined && page.before !== undefined) {
       throw new Error(".cursor() takes after or before, not both.")
     }
@@ -683,7 +698,7 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
         : new OrderTerm<unknown>(expressionNode(key, ".cursor()"), "ASC"),
     )
     const given = backward ? page.before : page.after
-    let next = this.#next({}) as SelectBuilder<S, O, D>
+    let next = this.#next({}) as SelectBuilder<S, O, D, Dia>
     if (given !== undefined) {
       const values = (Array.isArray(returned) ? given : [given]) as unknown[]
       if (values.length !== terms.length) {
@@ -708,42 +723,42 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
   withRecursive<N extends string, R, R2>(
     name: N,
     seed: RowSource<R>,
-    step: (root: QueryRoot<D & { [K in N]: R }>) => RowSource<R2> & StepMatch<R, R2>,
+    step: (root: QueryRoot<D & { [K in N]: R }, Dia>) => RowSource<R2> & StepMatch<R, R2>,
     options?: { distinct?: boolean },
-  ): SelectBuilder<S, O, D & { [K in N]: R }> {
+  ): SelectBuilder<S, O, D & { [K in N]: R }, Dia> {
     const cte = recursiveCte(this.#ctx, name, seed, step, options)
     return this.#next<S, O, D & { [K in N]: R }>({ ctes: push(this.#state.ctes, cte) })
   }
 
-  clearWhere(): SelectBuilder<S, O, D> {
+  clearWhere(): SelectBuilder<S, O, D, Dia> {
     return this.#next({ where: undefined })
   }
 
-  clearOrderBy(): SelectBuilder<S, O, D> {
+  clearOrderBy(): SelectBuilder<S, O, D, Dia> {
     return this.#next({ orderBy: undefined })
   }
 
-  clearLimit(): SelectBuilder<S, O, D> {
+  clearLimit(): SelectBuilder<S, O, D, Dia> {
     return this.#next({ limit: undefined })
   }
 
-  clearOffset(): SelectBuilder<S, O, D> {
+  clearOffset(): SelectBuilder<S, O, D, Dia> {
     return this.#next({ offset: undefined })
   }
 
-  clearGroupBy(): SelectBuilder<S, O, D> {
+  clearGroupBy(): SelectBuilder<S, O, D, Dia> {
     return this.#next({ groupBy: undefined })
   }
 
-  clearHaving(): SelectBuilder<S, O, D> {
+  clearHaving(): SelectBuilder<S, O, D, Dia> {
     return this.#next({ having: undefined })
   }
 
-  clearSelect(): SelectBuilder<S, NoColumns, D> {
+  clearSelect(): SelectBuilder<S, NoColumns, D, Dia> {
     return this.#next<S, NoColumns, D>({ columns: undefined })
   }
 
-  $call<R>(fn: (query: SelectBuilder<S, O, D>) => R): R {
+  $call<R>(fn: (query: SelectBuilder<S, O, D, Dia>) => R): R {
     return fn(this)
   }
 
@@ -773,14 +788,9 @@ export class SelectBuilder<S, O, D> implements RowSource<O> {
     if (st.windows) node.windows = toArray(st.windows)
     if (st.flags !== 0) node.flags = st.flags
     if (st.softDeleteMode) node.softDeleteMode = st.softDeleteMode
-    const setOps = toArray(st.setOps)
-    if (setOps.length > 0) {
-      let chain = setOps[0]!
-      for (let i = 1; i < setOps.length; i++) {
-        chain = { op: chain.op, query: attachSetOp(chain.query, setOps[i]!) }
-      }
-      node.setOp = chain
-    }
+    let compound: SelectNode = node
+    for (const next of toArray(st.setOps)) compound = attachSetOp(compound, next)
+    if (compound.setOp) node.setOp = compound.setOp
     const finished = st.sourceCount === 1 ? unqualify(node, toArray(st.aliases)[0]!) : node
     this.#built = deepFreeze(finished)
     return this.#built
@@ -894,14 +904,14 @@ function cursorCompare(
   return new Expression(term.node)[op](value as {})
 }
 
-function recursiveCte<N extends string, R, R2, D>(
+function recursiveCte<N extends string, R, R2, D, Dia extends SQLDialect>(
   ctx: QueryContext,
   name: N,
   seed: RowSource<R>,
-  step: (root: QueryRoot<D & { [K in N]: R }>) => RowSource<R2> & StepMatch<R, R2>,
+  step: (root: QueryRoot<D & { [K in N]: R }, Dia>) => RowSource<R2> & StepMatch<R, R2>,
   options: { distinct?: boolean } | undefined,
 ): CTENode {
-  const inner = step(new QueryRoot<D & { [K in N]: R }>(ctx))
+  const inner = step(new QueryRoot<D & { [K in N]: R }, Dia>(ctx))
   const query = attachSetOp(seed.build(), {
     op: options?.distinct === true ? "UNION" : "UNION ALL",
     query: inner.build(),
@@ -909,7 +919,7 @@ function recursiveCte<N extends string, R, R2, D>(
   return { name, query: deepFreeze(query), recursive: true }
 }
 
-export class QueryRoot<D> {
+export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
   readonly #ctx: QueryContext
   readonly #ctes: Chain<CTENode> | undefined
 
@@ -920,14 +930,14 @@ export class QueryRoot<D> {
 
   selectFrom<T extends keyof D & string>(
     table: T,
-  ): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T> }, NoColumns, D>
+  ): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T> }, NoColumns, D, Dia>
   selectFrom<T extends keyof D & string, A extends string>(
     table: T,
     alias: A,
-  ): SelectBuilder<{ [K in A]: SelectRow<D, T> }, NoColumns, D>
+  ): SelectBuilder<{ [K in A]: SelectRow<D, T> }, NoColumns, D, Dia>
   selectFrom<A extends string, R>(
     source: DerivedTable<A, R> | GraphSource<A, R>,
-  ): SelectBuilder<{ [K in A]: R }, NoColumns, D>
+  ): SelectBuilder<{ [K in A]: R }, NoColumns, D, Dia>
   selectFrom(
     table: string | DerivedTable<string, unknown> | GraphSource<string, unknown>,
     alias?: string,
@@ -970,23 +980,25 @@ export class QueryRoot<D> {
   withRecursive<N extends string, R, R2>(
     name: N,
     seed: RowSource<R>,
-    step: (root: QueryRoot<D & { [K in N]: R }>) => RowSource<R2> & StepMatch<R, R2>,
+    step: (root: QueryRoot<D & { [K in N]: R }, Dia>) => RowSource<R2> & StepMatch<R, R2>,
     options?: { distinct?: boolean },
-  ): QueryRoot<D & { [K in N]: R }> {
+  ): QueryRoot<D & { [K in N]: R }, Dia> {
     const cte = recursiveCte(this.#ctx, name, seed, step, options)
-    return new QueryRoot<D & { [K in N]: R }>(this.#ctx, push(this.#ctes, cte))
+    return new QueryRoot<D & { [K in N]: R }, Dia>(this.#ctx, push(this.#ctes, cte))
   }
 
   with<N extends string, R>(
     name: N,
     query: RowSource<R>,
     options?: { recursive?: boolean },
-  ): QueryRoot<D & { [K in N]: R }> {
+  ): QueryRoot<D & { [K in N]: R }, Dia> {
     const cte: CTENode = { name, query: query.build(), recursive: options?.recursive === true }
-    return new QueryRoot<D & { [K in N]: R }>(this.#ctx, push(this.#ctes, cte))
+    return new QueryRoot<D & { [K in N]: R }, Dia>(this.#ctx, push(this.#ctes, cte))
   }
 }
 
-export function queryRoot<D>(ctx: QueryContext): QueryRoot<D> {
-  return new QueryRoot<D>(ctx)
+export function queryRoot<D, Dia extends SQLDialect = SQLDialect>(
+  ctx: QueryContext,
+): QueryRoot<D, Dia> {
+  return new QueryRoot<D, Dia>(ctx)
 }

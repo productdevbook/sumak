@@ -5,6 +5,7 @@ import type { TypedFunction } from "../builder/ddl/function.ts"
 import type { AnySchema } from "../schema/define-schema.ts"
 import { functionKeys } from "../schema/define-schema.ts"
 import type { ReadableDb } from "../schema/schema-types.ts"
+import type { SQLDialect } from "../types.ts"
 import type { QueryContext } from "./context.ts"
 import { Expression, isExpressionValue } from "./expression.ts"
 import type { ExpressionLike } from "./expression.ts"
@@ -43,7 +44,7 @@ function callsOf(fns: Readonly<Record<string, CreateFunctionNode>>): unknown {
 }
 
 /** A `QueryRoot` that also carries the schema's functions as `fn`. */
-export class SchemaRoot<D, F> extends QueryRoot<D> {
+export class SchemaRoot<D, F, Dia extends SQLDialect = SQLDialect> extends QueryRoot<D, Dia> {
   readonly fn: FnCalls<F>
 
   constructor(ctx: QueryContext, fns: Readonly<Record<string, CreateFunctionNode>> = {}) {

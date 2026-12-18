@@ -369,7 +369,9 @@ export class MultiTenantPlugin implements SumakPlugin {
     if (at !== -1 && !this.isCurrentTenant(select.columns[at]!, tenantId)) {
       this.refuse(table, `it writes ${this.column} with something other than the current tenant id`)
     }
-    if (select.setOp) this.checkBranches(table, select.setOp.query, columns, at, tenantId)
+    for (let op = select.setOp; op; op = op.left) {
+      this.checkBranches(table, op.query, columns, at, tenantId)
+    }
   }
 
   private scopeConflict(

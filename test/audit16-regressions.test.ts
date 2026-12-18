@@ -165,6 +165,7 @@ describe("Audit #16 regressions", () => {
         orderBy: [
           { expr: { type: "column_ref" as const, column: "id" }, direction: "ASC" as const },
         ],
+        limit: { type: "literal" as const, value: 5 },
       }
       const q = {
         ...selectNode("posts"),
@@ -174,8 +175,19 @@ describe("Audit #16 regressions", () => {
         ],
       }
       const r = new MssqlPrinter().print(q)
-      // Inner carries ORDER BY → parens required; outer ORDER BY follows.
-      expect(r.sql).toMatch(/UNION \(SELECT .* ORDER BY \[id\] ASC\) ORDER BY \[id\] DESC/)
+      expect(r.sql).toMatch(/UNION \(SELECT .* ORDER BY \[id\] ASC.*\) ORDER BY \[id\] DESC/)
+    })
+
+    it("MSSQL refuses an ordered UNION arm without TOP or OFFSET", async () => {
+      const { MssqlPrinter } = await import("../src/printer/mssql.ts")
+      const inner = {
+        ...selectNode("posts"),
+        orderBy: [
+          { expr: { type: "column_ref" as const, column: "id" }, direction: "ASC" as const },
+        ],
+      }
+      const q = { ...selectNode("posts"), setOp: { op: "UNION" as const, query: inner } }
+      expect(() => new MssqlPrinter().print(q)).toThrow(/ORDER BY in a set-operation operand/)
     })
   })
 

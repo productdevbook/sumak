@@ -546,6 +546,19 @@ export type QueryFlags = number
  */
 export type SoftDeleteMode = "include" | "only"
 
+/**
+ * A compound query is a left-deep tree. The carrier `SelectNode` is the leftmost operand
+ * (its own ORDER BY / LIMIT / OFFSET apply to the whole result); `query` is the right operand
+ * of the last operation and `left` holds the operations applied before it, so
+ * `a.union(b).intersect(c)` is `{ op: INTERSECT, query: c, left: { op: UNION, query: b } }`.
+ * A right operand that is itself a compound is a grouped operand.
+ */
+export interface SetOperation {
+  op: SetOperator
+  query: SelectNode
+  left?: SetOperation
+}
+
 export interface SelectNode {
   type: "select"
   distinct: boolean
@@ -560,7 +573,7 @@ export interface SelectNode {
   limit?: ExpressionNode
   offset?: ExpressionNode
   ctes: CTENode[]
-  setOp?: { op: SetOperator; query: SelectNode }
+  setOp?: SetOperation
   lock?: LockClause
   /**
    * `WINDOW w AS (...), w2 AS (w ORDER BY ...)` clause — SQL:2003 named

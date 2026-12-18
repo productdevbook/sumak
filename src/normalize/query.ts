@@ -4,6 +4,7 @@ import type {
   ExpressionNode,
   MergeNode,
   SelectNode,
+  SetOperation,
   UpdateNode,
 } from "../ast/nodes.ts"
 import { assertNever } from "../errors.ts"
@@ -120,15 +121,8 @@ function normalizeSelect(node: SelectNode, opts: Required<NormalizeOptions>): Se
     return j
   })
 
-  let setOpChanged = false
-  let newSetOp = node.setOp
-  if (node.setOp) {
-    const q = normalizeSelect(node.setOp.query, opts)
-    if (q !== node.setOp.query) {
-      setOpChanged = true
-      newSetOp = { ...node.setOp, query: q }
-    }
-  }
+  const newSetOp = node.setOp ? normalizeSetOperation(node.setOp, opts) : node.setOp
+  const setOpChanged = newSetOp !== node.setOp
 
   let ctesChanged = false
   const newCtes = node.ctes.map((cte) => {
@@ -151,6 +145,16 @@ function normalizeSelect(node: SelectNode, opts: Required<NormalizeOptions>): Se
     setOp: setOpChanged ? newSetOp : node.setOp,
     ctes: ctesChanged ? newCtes : node.ctes,
   }
+}
+
+function normalizeSetOperation(
+  setOp: SetOperation,
+  opts: Required<NormalizeOptions>,
+): SetOperation {
+  const query = normalizeSelect(setOp.query, opts)
+  const left = setOp.left ? normalizeSetOperation(setOp.left, opts) : undefined
+  if (query === setOp.query && left === setOp.left) return setOp
+  return left ? { ...setOp, query, left } : { ...setOp, query }
 }
 
 function normalizeUpdate(node: UpdateNode, opts: Required<NormalizeOptions>): UpdateNode {

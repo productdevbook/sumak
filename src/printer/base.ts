@@ -49,7 +49,7 @@ import type {
 } from "../ast/nodes.ts"
 import { assertFeature } from "../dialect/features.ts"
 import { assertNever, UnsupportedDialectFeatureError } from "../errors.ts"
-import type { CompiledQuery, SQLDialect } from "../types.ts"
+import type { CompiledQuery, SetOperator, SQLDialect } from "../types.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { formatParam } from "../utils/param.ts"
 import { resolveRawSentinels } from "../utils/raw-sentinel.ts"
@@ -61,6 +61,13 @@ import {
   STANDARD_FUNCTIONS,
   WINDOW_ONLY_FUNCTIONS,
 } from "./function-tables.ts"
+import {
+  collectSetOperationCtes,
+  hasPagination,
+  setOperations,
+  setOperatorLevel,
+  withoutCtes,
+} from "./set-operation.ts"
 import type { Printer } from "./types.ts"
 
 export class BasePrinter implements Printer {
@@ -132,9 +139,11 @@ export class BasePrinter implements Printer {
   protected printSelect(node: SelectNode): string {
     const parts: string[] = []
 
-    if (node.ctes.length > 0) {
-      parts.push(this.printCTEs(node.ctes))
+    const ctes = node.setOp ? collectSetOperationCtes(node) : node.ctes
+    if (ctes.length > 0) {
+      parts.push(this.printCTEs(ctes))
     }
+    const bodyStart = parts.length
 
     parts.push("SELECT")
 
@@ -203,17 +212,7 @@ export class BasePrinter implements Printer {
         parts.push("OFFSET", this.printExpression(node.offset))
       }
     } else {
-      // When the right-hand operand of a set-op carries its own
-      // ORDER BY / LIMIT / OFFSET, the ANSI form requires the inner
-      // SELECT to be wrapped in parens so the clauses bind to it and
-      // not to the combined result. Without parens every engine
-      // (pg / mysql / sqlite / mssql) either errors at parse time or
-      // silently reassigns the clause to the outer query.
-      const inner = node.setOp.query
-      const innerHasPagination =
-        inner.orderBy.length > 0 || inner.limit !== undefined || inner.offset !== undefined
-      const printedInner = this.printSelect(inner)
-      parts.push(node.setOp.op, innerHasPagination ? `(${printedInner})` : printedInner)
+      parts.push(this.printSetOperations(parts.splice(bodyStart).join(" "), node))
       if (node.orderBy.length > 0) {
         parts.push("ORDER BY", node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
       }
@@ -238,6 +237,41 @@ export class BasePrinter implements Printer {
     }
 
     return parts.join(" ")
+  }
+
+  /**
+   * Prints `body` (the leftmost operand) combined with the operations of `node.setOp` in the order
+   * they were applied. The left side is grouped whenever the operator level changes and a
+   * right operand that is itself compound or paginated is grouped, so no engine's precedence
+   * decides what a query means.
+   */
+  protected printSetOperations(body: string, node: SelectNode): string {
+    let sql = body
+    let previous: SetOperator | undefined
+    for (const operation of setOperations(node)) {
+      this.assertSetOperator(operation.op)
+      const left =
+        previous !== undefined && setOperatorLevel(previous) !== setOperatorLevel(operation.op)
+          ? this.groupSetOperand(sql)
+          : sql
+      sql = `${left} ${operation.op} ${this.printSetOperand(operation.query)}`
+      previous = operation.op
+    }
+    return sql
+  }
+
+  protected assertSetOperator(op: SetOperator): void {
+    if (op === "INTERSECT ALL") assertFeature(this.dialect, "INTERSECT_ALL")
+    if (op === "EXCEPT ALL") assertFeature(this.dialect, "EXCEPT_ALL")
+  }
+
+  protected groupSetOperand(sql: string): string {
+    return `(${sql})`
+  }
+
+  protected printSetOperand(query: SelectNode): string {
+    const sql = this.printSelect(withoutCtes(query))
+    return query.setOp || hasPagination(query) ? this.groupSetOperand(sql) : sql
   }
 
   protected printInsert(node: InsertNode): string {

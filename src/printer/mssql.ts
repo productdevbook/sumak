@@ -26,6 +26,7 @@ import { assertFeature } from "../dialect/features.ts"
 import { UnsupportedDialectFeatureError } from "../errors.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import { BasePrinter } from "./base.ts"
+import { collectSetOperationCtes } from "./set-operation.ts"
 
 const DATETRUNC_UNITS: Readonly<Record<string, string>> = {
   year: "year",
@@ -85,12 +86,24 @@ export class MssqlPrinter extends BasePrinter {
     }
   }
 
+  protected override printSetOperand(query: SelectNode): string {
+    if (query.orderBy.length > 0 && !query.limit && !query.offset) {
+      throw new UnsupportedDialectFeatureError(
+        "mssql",
+        "ORDER BY in a set-operation operand (SQL Server accepts it only with TOP or OFFSET/FETCH; add .limit() to the operand or order the combined result)",
+      )
+    }
+    return super.printSetOperand(query)
+  }
+
   #printSelectBody(node: SelectNode): string {
     const parts: string[] = []
 
-    if (node.ctes.length > 0) {
-      parts.push(this.printCTEs(node.ctes))
+    const ctes = node.setOp ? collectSetOperationCtes(node) : node.ctes
+    if (ctes.length > 0) {
+      parts.push(this.printCTEs(ctes))
     }
+    const bodyStart = parts.length
 
     if (node.distinctOn) {
       assertFeature("mssql", "DISTINCT_ON")
@@ -163,15 +176,7 @@ export class MssqlPrinter extends BasePrinter {
     // result, not to the left arm. Emitting OFFSET/FETCH before the
     // set-op was invalid SQL (SQL Server rejects the statement).
     if (node.setOp) {
-      // Wrap the inner SELECT in parens when it carries its own
-      // ORDER BY / OFFSET / FETCH (LIMIT) — without parens those
-      // clauses bind to the combined result on SQL Server, not to
-      // the inner arm, silently changing what the caller asked for.
-      const inner = node.setOp.query
-      const innerHasPagination =
-        inner.orderBy.length > 0 || inner.limit !== undefined || inner.offset !== undefined
-      const printedInner = this.printSelect(inner)
-      parts.push(node.setOp.op, innerHasPagination ? `(${printedInner})` : printedInner)
+      parts.push(this.printSetOperations(parts.splice(bodyStart).join(" "), node))
     }
 
     if (node.orderBy.length > 0) {
