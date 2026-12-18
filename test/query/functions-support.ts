@@ -121,6 +121,7 @@ export const SUPPORT: Record<Exclude<FunctionName, "case_" | "caseOn">, Needs> =
   groupingSets: needs("GROUPING_SETS"),
   cube: needs("GROUPING_CUBE"),
   rollup: needs("GROUPING_ROLLUP"),
+  grouping: needs("GROUPING_FN"),
   tuple: "all",
   textSearch: "all",
   sqlFn: "all",

@@ -64,6 +64,7 @@ export {
   jsonExists,
   jsonBuildObject,
   groupingSets,
+  grouping,
   cube,
   rollup,
   tuple,

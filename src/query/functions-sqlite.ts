@@ -56,8 +56,6 @@ export {
   jsonExists,
   toJson,
   jsonBuildObject,
-  cube,
-  rollup,
   tuple,
   textSearch,
   sqlFn,

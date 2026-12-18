@@ -220,23 +220,17 @@ export const FEATURES = {
    */
   QUANTIFIED_ARRAY: { label: "ANY/ALL array operand", dialects: ["pg"] },
 
-  /**
-   * `GROUP BY GROUPING SETS ((a, b), (a), ())`. PG + MSSQL only.
-   * MySQL has no `GROUPING SETS` construct; SQLite added CUBE and
-   * ROLLUP in 3.46 but not GROUPING SETS.
-   */
+  /** `GROUP BY GROUPING SETS ((a, b), (a), ())`. PG + MSSQL only; MySQL and SQLite have no such construct. */
   GROUPING_SETS: { label: "GROUPING SETS", dialects: ["pg", "mssql"] },
-  /** `GROUP BY CUBE(a, b)`. PG + MSSQL + SQLite 3.46+. */
-  GROUPING_CUBE: { label: "CUBE", dialects: ["pg", "mssql", "sqlite"] },
+  /** `GROUP BY CUBE(a, b)`. PG + MSSQL only; SQLite has no CUBE and MySQL has no CUBE form. */
+  GROUPING_CUBE: { label: "CUBE", dialects: ["pg", "mssql"] },
   /**
-   * `GROUP BY ROLLUP(a, b)`. PG + MSSQL + SQLite 3.46+. MySQL has
-   * the same semantics under a different syntax (`GROUP BY a, b WITH
-   * ROLLUP`) — not surfaced via `GROUPING_ROLLUP` because emitting
-   * the standard form on MySQL would fail at parse. MySQL users can
-   * write `WITH ROLLUP` via `sql.unsafe` today; a dedicated
-   * builder switch is a follow-up.
+   * `GROUP BY ROLLUP(a, b)`. PG + MSSQL. MySQL prints `GROUP BY a, b WITH
+   * ROLLUP` when ROLLUP is the only GROUP BY item. SQLite has no ROLLUP.
    */
-  GROUPING_ROLLUP: { label: "ROLLUP", dialects: ["pg", "mssql", "sqlite"] },
+  GROUPING_ROLLUP: { label: "ROLLUP", dialects: ["pg", "mssql", "mysql"] },
+  /** `GROUPING(col)` — tells a subtotal row from a data row. SQLite has none. */
+  GROUPING_FN: { label: "GROUPING", dialects: ["pg", "mysql", "mssql"] },
   JSON_ARROW: { label: "-> / ->> JSON operators", dialects: ["pg", "mysql", "sqlite"] },
   JSON_PATH_ARROW: { label: "#> / #>> JSON path operators", dialects: ["pg"] },
   JSONB: { label: "JSONB", dialects: ["pg"] },

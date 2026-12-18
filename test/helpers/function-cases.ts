@@ -194,6 +194,11 @@ export const FN_CASES: readonly FnCase[] = [
     feature: "ANY_VALUE_FN",
     grouped: true,
   }),
+  aggregate("grouping", () => f.grouping(column<number>("id")), {
+    feature: "GROUPING_FN",
+    grouped: true,
+    liveSkip: ["mysql"],
+  }),
   aggregate("stringAgg", () => f.stringAgg(s, ",").orderBy(column("id")), {
     feature: "STRING_AGG",
   }),

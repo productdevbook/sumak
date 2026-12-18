@@ -748,6 +748,11 @@ export function groupingSets(
   )
 }
 
+/** 1 on a subtotal row where the column was rolled up, 0 on a row that has its value. */
+export function grouping(...columns: [GroupingItem, ...GroupingItem[]]): Expression<number> {
+  return wrap(nodes.groupingOf(...columns.map((e) => expressionNode(e, "grouping()"))))
+}
+
 export function cube(...columns: GroupingItem[]): Expression<unknown> {
   return wrap(nodes.cube(...columns.map((e) => expressionNode(e, "cube()"))))
 }

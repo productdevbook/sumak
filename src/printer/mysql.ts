@@ -3,9 +3,11 @@ import type {
   BinaryOpNode,
   DateIntervalNode,
   DeleteNode,
+  ExpressionNode,
   FrameSpec,
   FullTextSearchNode,
   FunctionCallNode,
+  GroupingExprNode,
   InsertNode,
   IsJsonNode,
   JoinNode,
@@ -73,6 +75,27 @@ export class MysqlPrinter extends BasePrinter {
     }
 
     return sql
+  }
+
+  protected override printGroupBy(items: readonly ExpressionNode[]): string {
+    const only = items.length === 1 ? items[0] : undefined
+    if (only?.type === "grouping" && only.kind === "rollup") {
+      return `${only.sets
+        .flat()
+        .map((e) => this.printExpression(e))
+        .join(", ")} WITH ROLLUP`
+    }
+    return super.printGroupBy(items)
+  }
+
+  protected override printGrouping(node: GroupingExprNode): string {
+    if (node.kind === "rollup") {
+      throw new UnsupportedDialectFeatureError(
+        "mysql",
+        "ROLLUP beside other GROUP BY items (MySQL prints it as GROUP BY … WITH ROLLUP, so it must be the only item)",
+      )
+    }
+    return super.printGrouping(node)
   }
 
   protected override printSelect(node: SelectNode): string {

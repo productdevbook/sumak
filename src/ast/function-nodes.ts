@@ -770,6 +770,11 @@ export function anyValue(expr: ExpressionNode): ExpressionNode {
   return rawFn("ANY_VALUE", [expr])
 }
 
+export function groupingOf(...exprs: ExpressionNode[]): ExpressionNode {
+  assertMinArity("grouping", exprs, 1)
+  return rawFn("GROUPING", exprs)
+}
+
 export function jsonAgg(expr: ExpressionNode): ExpressionNode {
   return rawFn("JSON_AGG", [expr])
 }
