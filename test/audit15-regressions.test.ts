@@ -49,7 +49,7 @@ describe("Audit #15 regressions", () => {
         distinct: false,
         where: { type: "literal", value: false },
       })
-      expect(r.sql).toContain("WHERE 0")
+      expect(r.sql).toContain("WHERE (1=0)")
     })
 
     it("PG still emits TRUE/FALSE (other dialects unchanged)", () => {

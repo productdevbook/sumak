@@ -1473,7 +1473,10 @@ describe("SQL functions per dialect", () => {
           ],
           mysql: ["SELECT MATCH(`name`, `label`) AGAINST(?) AS `x` FROM `events`", ["sql"]],
           sqlite: ['SELECT ("name" MATCH ?) AS "x" FROM "events"', ["sql"]],
-          mssql: ["SELECT CONTAINS(([name], [label]), @p0) AS [x] FROM [events]", ["sql"]],
+          mssql: [
+            "SELECT CASE WHEN CONTAINS(([name], [label]), @p0) THEN 1 ELSE 0 END AS [x] FROM [events]",
+            ["sql"],
+          ],
         },
       )
     })
