@@ -16,7 +16,7 @@ describe("parseArgs", () => {
   })
 
   it("supports --flag value (space-separated)", () => {
-    const r = parseArgs(["migrate", "--out", "schema.sql"])
+    const r = parseArgs(["introspect", "--out", "schema.sql"])
     expect(r.flags.out).toBe("schema.sql")
   })
 
