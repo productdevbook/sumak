@@ -24,19 +24,19 @@ import { loadConfig } from "./load-config.ts"
  *   --help                print this help
  */
 export async function runCli(argv: readonly string[]): Promise<number> {
-  const args = parseArgs(argv)
-
-  if (args.flags.help === true || args.command === "help" || args.command === undefined) {
-    printHelp()
-    return args.command ? 0 : 1
-  }
-
-  const configPath = resolve(
-    process.cwd(),
-    typeof args.flags.config === "string" ? args.flags.config : "sumak.config.ts",
-  )
-
   try {
+    const args = parseArgs(argv)
+
+    if (args.flags.help === true || args.command === "help" || args.command === undefined) {
+      printHelp()
+      return args.command ? 0 : 1
+    }
+
+    const configPath = resolve(
+      process.cwd(),
+      typeof args.flags.config === "string" ? args.flags.config : "sumak.config.ts",
+    )
+
     const config = await loadConfig(configPath)
     const forwardedArgs = { flags: args.flags, positional: args.positional }
     switch (args.command) {

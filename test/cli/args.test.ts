@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { parseArgs } from "../../src/cli/args.ts"
+import { CliError } from "../../src/cli/errors.ts"
 
 describe("parseArgs", () => {
   it("splits positional args from the subcommand", () => {
@@ -33,6 +34,50 @@ describe("parseArgs", () => {
     const r = parseArgs(["migrate", "--help", "--config=x"])
     expect(r.flags.help).toBe(true)
     expect(r.flags.config).toBe("x")
+  })
+
+  it("never lets a boolean flag consume the subcommand", () => {
+    const r = parseArgs(["migrate", "--allow-destructive", "plan"])
+    expect(r.command).toBe("migrate")
+    expect(r.positional).toEqual(["plan"])
+    expect(r.flags["allow-destructive"]).toBe(true)
+  })
+
+  it("accepts --flag=true and --flag=false on boolean flags", () => {
+    expect(parseArgs(["migrate", "--allow-destructive=true"]).flags["allow-destructive"]).toBe(true)
+    expect(parseArgs(["migrate", "--allow-destructive=false"]).flags["allow-destructive"]).toBe(
+      false,
+    )
+    expect(() => parseArgs(["migrate", "--allow-destructive=yes"])).toThrow(
+      '--allow-destructive takes true or false, got "yes"',
+    )
+  })
+
+  it("finds the command after a global value flag", () => {
+    const r = parseArgs(["--config", "x.ts", "migrate", "--allow-destructive", "plan"])
+    expect(r.command).toBe("migrate")
+    expect(r.positional).toEqual(["plan"])
+    expect(r.flags.config).toBe("x.ts")
+  })
+
+  it("rejects an unknown flag and suggests the closest one", () => {
+    expect(() => parseArgs(["migrate", "--allow-destrucive"])).toThrow(CliError)
+    expect(() => parseArgs(["migrate", "--allow-destrucive"])).toThrow(
+      "unknown flag --allow-destrucive (did you mean --allow-destructive?)",
+    )
+    expect(() => parseArgs(["migrate", "--zzzzzzzz"])).toThrow(/^unknown flag --zzzzzzzz$/)
+  })
+
+  it("rejects a flag that belongs to another command", () => {
+    expect(() => parseArgs(["migrate", "--out", "a.sql"])).toThrow("unknown flag --out")
+  })
+
+  it("fails a value flag that has no value", () => {
+    expect(() => parseArgs(["generate", "--out"])).toThrow("--out needs a value")
+    expect(() => parseArgs(["generate", "--out", "--allow-destructive"])).toThrow(
+      "--out needs a value",
+    )
+    expect(() => parseArgs(["generate", "--out="])).toThrow("--out needs a value")
   })
 
   it("returns command: undefined for empty argv", () => {

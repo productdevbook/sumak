@@ -124,3 +124,19 @@ describe("runCli — unknown command", () => {
     expect(stderrBuf).toMatch(/Unknown command: frobnicate/)
   })
 })
+
+describe("runCli — flags", () => {
+  it("exits 1 for an unknown flag and names the closest one", async () => {
+    const code = await runCli(["migrate", "plan", "--allow-destrucive"])
+    expect(code).toBe(1)
+    expect(stderrBuf).toBe(
+      "error: unknown flag --allow-destrucive (did you mean --allow-destructive?)\n",
+    )
+  })
+
+  it("exits 1 when --out has no value", async () => {
+    const code = await runCli(["generate", "--out"])
+    expect(code).toBe(1)
+    expect(stderrBuf).toBe("error: --out needs a value\n")
+  })
+})
