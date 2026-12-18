@@ -3,9 +3,11 @@ import type {
   BinaryOpNode,
   DateIntervalNode,
   DeleteNode,
+  ExpressionNode,
   FrameSpec,
   FullTextSearchNode,
   FunctionCallNode,
+  GroupingExprNode,
   InsertNode,
   IsJsonNode,
   JoinNode,
@@ -16,7 +18,7 @@ import type {
 } from "../ast/nodes.ts"
 import { assertFeature } from "../dialect/features.ts"
 import { UnsupportedDialectFeatureError } from "../errors.ts"
-import { quoteIdentifier } from "../utils/identifier.ts"
+import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { escapeStringLiteral } from "../utils/security.ts"
 import { BasePrinter } from "./base.ts"
 
@@ -58,6 +60,16 @@ export class MysqlPrinter extends BasePrinter {
       assertFeature("mysql", "INSERT_OVERRIDING")
     }
 
+    if (node.ctes.length > 0 && !node.source) {
+      throw new UnsupportedDialectFeatureError(
+        "mysql",
+        "WITH in front of INSERT … VALUES (MySQL takes a CTE only inside INSERT … SELECT: use fromSelect)",
+      )
+    }
+    if (node.source && node.ctes.length > 0) {
+      return this.printInsertWithCtes(node)
+    }
+
     // MySQL spells INSERT ... DEFAULT VALUES as an empty column list and an empty row.
     let sql = node.defaultValues
       ? super
@@ -73,6 +85,36 @@ export class MysqlPrinter extends BasePrinter {
     }
 
     return sql
+  }
+
+  private printInsertWithCtes(node: InsertNode): string {
+    const source = node.source!
+    return this.printInsert({
+      ...node,
+      ctes: [],
+      source: { ...source, ctes: [...node.ctes, ...source.ctes] },
+    })
+  }
+
+  protected override printGroupBy(items: readonly ExpressionNode[]): string {
+    const only = items.length === 1 ? items[0] : undefined
+    if (only?.type === "grouping" && only.kind === "rollup") {
+      return `${only.sets
+        .flat()
+        .map((e) => this.printExpression(e))
+        .join(", ")} WITH ROLLUP`
+    }
+    return super.printGroupBy(items)
+  }
+
+  protected override printGrouping(node: GroupingExprNode): string {
+    if (node.kind === "rollup") {
+      throw new UnsupportedDialectFeatureError(
+        "mysql",
+        "ROLLUP beside other GROUP BY items (MySQL prints it as GROUP BY … WITH ROLLUP, so it must be the only item)",
+      )
+    }
+    return super.printGrouping(node)
   }
 
   protected override printSelect(node: SelectNode): string {
@@ -123,23 +165,30 @@ export class MysqlPrinter extends BasePrinter {
     }
     if (node.joins.length === 0) return super.printUpdate(node)
 
+    if ((node.orderBy && node.orderBy.length > 0) || node.limit) {
+      throw new UnsupportedDialectFeatureError(
+        "mysql",
+        "ORDER BY / LIMIT on a multi-table UPDATE (MySQL refuses them when the UPDATE has a JOIN)",
+      )
+    }
+
     const parts: string[] = []
     if (node.ctes.length > 0) parts.push(this.printCTEs(node.ctes))
 
     parts.push("UPDATE", this.printTableRef(node.table))
     for (const join of node.joins) parts.push(this.printJoin(join))
 
+    const target = node.table.alias
+      ? quoteIdentifier(node.table.alias, this.dialect)
+      : quoteTableRef(node.table.name, this.dialect, node.table.schema)
     parts.push("SET")
     const sets = node.set.map(
-      (s) => `${quoteIdentifier(s.column, this.dialect)} = ${this.printExpression(s.value)}`,
+      (s) =>
+        `${target}.${quoteIdentifier(s.column, this.dialect)} = ${this.printExpression(s.value)}`,
     )
     parts.push(sets.join(", "))
 
     if (node.where) parts.push("WHERE", this.printExpression(node.where))
-    if (node.orderBy && node.orderBy.length > 0) {
-      parts.push("ORDER BY", node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
-    }
-    if (node.limit) parts.push("LIMIT", this.printExpression(node.limit))
 
     return parts.join(" ")
   }

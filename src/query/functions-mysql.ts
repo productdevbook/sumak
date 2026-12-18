@@ -70,6 +70,8 @@ export {
   jsonValue,
   jsonExists,
   jsonBuildObject,
+  grouping,
+  rollup,
   tuple,
   textSearch,
   sqlFn,

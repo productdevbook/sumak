@@ -269,7 +269,7 @@ describe("UPDATE SQL on every dialect", () => {
       {
         pg: { throws: "UPDATE ... JOIN on pg needs .from(table) first." },
         mysql: [
-          "UPDATE `users` INNER JOIN `posts` AS `p` ON (`p`.`user_id` = `users`.`id`) SET `name` = `p`.`title` WHERE (`p`.`views` > ?)",
+          "UPDATE `users` INNER JOIN `posts` AS `p` ON (`p`.`user_id` = `users`.`id`) SET `users`.`name` = `p`.`title` WHERE (`p`.`views` > ?)",
           [10],
         ],
         sqlite: { throws: "UPDATE ... JOIN on sqlite needs .from(table) first." },
@@ -289,12 +289,25 @@ describe("UPDATE SQL on every dialect", () => {
       {
         pg: { throws: "UPDATE ... JOIN on pg needs .from(table) first." },
         mysql: [
-          "UPDATE `users` LEFT JOIN `posts` AS `p` ON (`p`.`user_id` = `users`.`id`) SET `active` = ? WHERE (`p`.`id` IS NULL)",
+          "UPDATE `users` LEFT JOIN `posts` AS `p` ON (`p`.`user_id` = `users`.`id`) SET `users`.`active` = ? WHERE (`p`.`id` IS NULL)",
           [false],
         ],
         sqlite: { throws: "UPDATE ... JOIN on sqlite needs .from(table) first." },
         mssql: { throws: "UPDATE ... JOIN on mssql needs .from(table) first." },
       },
+    )
+  })
+
+  it("orderBy or limit on a joined UPDATE throws on mysql", () => {
+    const joined = () =>
+      roots.mysql
+        .update("users")
+        .innerJoin("posts", "p", ({ users, p }) => p.user_id.eq(users.id))
+        .set({ active: false })
+        .where(({ p }) => p.views.gt(10))
+    expect(() => joined().limit(1).toSQL()).toThrow("ORDER BY / LIMIT on a multi-table UPDATE")
+    expect(() => joined().orderBy("age").toSQL()).toThrow(
+      "ORDER BY / LIMIT on a multi-table UPDATE",
     )
   })
 

@@ -448,7 +448,7 @@ describe("UPDATE and DELETE with other tables", () => {
       }),
     )
     expect(q.sql).toBe(
-      "UPDATE `orders` INNER JOIN `lines` ON ((`lines`.`order_id` = `orders`.`id`) AND (`lines`.`tenant_id` = ?)) SET `total` = ? WHERE (`orders`.`tenant_id` = ?)",
+      "UPDATE `orders` INNER JOIN `lines` ON ((`lines`.`order_id` = `orders`.`id`) AND (`lines`.`tenant_id` = ?)) SET `orders`.`total` = ? WHERE (`orders`.`tenant_id` = ?)",
     )
     expect(q.params).toEqual([1, 5, 1])
   })
@@ -461,7 +461,7 @@ describe("UPDATE and DELETE with other tables", () => {
       }),
     )
     expect(q.sql).toBe(
-      "UPDATE `plans` RIGHT JOIN (SELECT * FROM `orders` WHERE (`orders`.`tenant_id` = ?)) AS `orders` ON (`orders`.`plan_id` = `plans`.`id`) SET `total` = ?",
+      "UPDATE `plans` RIGHT JOIN (SELECT * FROM `orders` WHERE (`orders`.`tenant_id` = ?)) AS `orders` ON (`orders`.`plan_id` = `plans`.`id`) SET `plans`.`total` = ?",
     )
     expect(q.params).toEqual([1, 5])
   })

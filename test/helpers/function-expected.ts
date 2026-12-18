@@ -2409,6 +2409,25 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       unsupported: "ANY_VALUE",
     },
   },
+  grouping: {
+    pg: {
+      sql: 'SELECT GROUPING("id") AS "v" FROM "fn_rows" GROUP BY "id" ORDER BY "id" ASC',
+      params: [],
+      value: [0, 0, 0],
+    },
+    mysql: {
+      sql: "SELECT GROUPING(`id`) AS `v` FROM `fn_rows` GROUP BY `id` ORDER BY `id` ASC",
+      params: [],
+    },
+    sqlite: {
+      unsupported: "GROUPING",
+    },
+    mssql: {
+      sql: "SELECT GROUPING([id]) AS [v] FROM [fn_rows] GROUP BY [id] ORDER BY [id] ASC",
+      params: [],
+      value: [0, 0, 0],
+    },
+  },
   stringAgg: {
     pg: {
       sql: 'SELECT STRING_AGG("s", \',\' ORDER BY "id" ASC) AS "v" FROM "fn_rows"',

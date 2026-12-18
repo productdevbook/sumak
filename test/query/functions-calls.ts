@@ -118,6 +118,7 @@ export const CALLS: Record<keyof typeof SUPPORT, Call> = {
   groupingSets: (e) => f.groupingSets([[e.id], [e.name]]),
   cube: (e) => f.cube(e.id, e.name),
   rollup: (e) => f.rollup(e.id, e.name),
+  grouping: (e) => f.grouping(e.id),
   tuple: (e) => f.tuple(e.id, e.name),
   textSearch: (e) => f.textSearch([e.name, e.label], "sql"),
   sqlFn: (e) => f.sqlFn("abs", e.points),
@@ -126,12 +127,19 @@ export const CALLS: Record<keyof typeof SUPPORT, Call> = {
   mergeActionMssql: () => f.mergeActionMssql(),
 }
 
+const GROUP_BY_ONLY = ["groupingSets", "cube", "rollup"]
+
 export function compiles(name: keyof typeof CALLS, dialect: SQLDialect): boolean {
   try {
-    roots[dialect]
-      .selectFrom("events")
-      .select(({ events: e }) => ({ x: CALLS[name](e) }))
-      .toSQL()
+    const events = roots[dialect].selectFrom("events")
+    if (GROUP_BY_ONLY.includes(name)) {
+      events
+        .select("id")
+        .groupBy(({ events: e }) => CALLS[name](e))
+        .toSQL()
+    } else {
+      events.select(({ events: e }) => ({ x: CALLS[name](e) })).toSQL()
+    }
     return true
   } catch (error) {
     if (error instanceof Error && error.name === "UnsupportedDialectFeatureError") return false

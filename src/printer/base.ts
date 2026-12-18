@@ -181,7 +181,7 @@ export class BasePrinter implements Printer {
     }
 
     if (node.groupBy.length > 0) {
-      parts.push("GROUP BY", node.groupBy.map((g) => this.printExpression(g)).join(", "))
+      parts.push("GROUP BY", this.printGroupBy(node.groupBy))
     }
 
     if (node.having) {
@@ -272,6 +272,10 @@ export class BasePrinter implements Printer {
   protected printSetOperand(query: SelectNode): string {
     const sql = this.printSelect(withoutCtes(query))
     return query.setOp || hasPagination(query) ? this.groupSetOperand(sql) : sql
+  }
+
+  protected printGroupBy(items: readonly ExpressionNode[]): string {
+    return items.map((g) => this.printExpression(g)).join(", ")
   }
 
   protected printInsert(node: InsertNode): string {
@@ -503,9 +507,8 @@ export class BasePrinter implements Printer {
 
   /**
    * `GROUPING SETS (...)`, `CUBE(...)`, `ROLLUP(...)`. PG / MSSQL
-   * accept all three; SQLite has CUBE / ROLLUP only (3.46+);
-   * MySQL overrides this in its printer to emit the `WITH ROLLUP`
-   * suffix form. Sets inside `GROUPING SETS` are parenthesised
+   * accept all three; SQLite has none of them; MySQL prints ROLLUP
+   * as the `WITH ROLLUP` suffix (see its printGroupBy). Sets inside `GROUPING SETS` are parenthesised
    * tuples; CUBE and ROLLUP flatten to a single comma-separated
    * list. The builder guarantees at least one group and at least
    * one element per group for CUBE / ROLLUP; the empty tuple is

@@ -107,6 +107,7 @@ export {
   anyOf,
   allOf,
   groupingSets,
+  grouping,
   cube,
   rollup,
   tuple,
