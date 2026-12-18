@@ -7,7 +7,7 @@ import { columnConstraintName } from "../utils/constraint-name.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import type { MigrationDb } from "./db.ts"
 import type { DiffOptions, SchemaLike } from "./diff.ts"
-import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
+import { diffSchemas, isDestructive, normalizeSchema, splitSchema } from "./diff.ts"
 
 /**
  * A planned migration — the diff output, each DDL node compiled to
@@ -18,7 +18,7 @@ export interface MigrationPlan {
   readonly nodes: readonly DDLNode[]
   /** Compiled (sql, params) for each node, same order. */
   readonly steps: readonly CompiledQuery[]
-  /** True iff the plan contains DROP TABLE / DROP COLUMN / etc. */
+  /** True iff a step is destructive by {@link isDestructive}: a drop, a truncate or a narrowed column type. */
   readonly hasDestructiveSteps: boolean
 }
 
@@ -79,18 +79,15 @@ export function planMigration(
   opts: MigrationOptions = {},
 ): MigrationPlan {
   const dialect = db.dialectName()
-  const nodes = diffSchemas(before, after, { ...opts, columnConstraints: dialect !== "sqlite" })
+  const nodes = diffSchemas(before, after, {
+    ...opts,
+    columnConstraints: dialect !== "sqlite",
+    dialect,
+  })
   assertIndexableColumns(dialect, after)
   assertTypeChangesUnblocked(dialect, nodes, before)
   const steps = nodes.map((n) => compileDDL(db, n))
-  const hasDestructiveSteps = nodes.some(
-    (n) =>
-      n.type === "drop_table" ||
-      n.type === "drop_type" ||
-      n.type === "drop_schema" ||
-      n.type === "truncate_table" ||
-      (n.type === "alter_table" && n.actions.some((a) => a.kind === "drop_column")),
-  )
+  const hasDestructiveSteps = nodes.some(isDestructive)
   return Object.freeze({ nodes, steps, hasDestructiveSteps })
 }
 

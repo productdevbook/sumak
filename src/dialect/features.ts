@@ -474,13 +474,12 @@ export const FEATURES = {
    * `COMMENT ON TABLE` / `COMMENT ON COLUMN` (PG syntax) and the
    * equivalent MySQL forms (`ALTER TABLE … COMMENT = '…'` for table
    * comments; inline `<col_def> COMMENT '…'` for column comments
-   * inside `CREATE TABLE`). PG and MySQL only — MSSQL uses the
-   * separate `sp_addextendedproperty` stored procedure (out of scope)
-   * and SQLite has no equivalent at all (the keyword is accepted as a
-   * no-op in some grammars but not portably). The DDL printer refuses
-   * on the unsupported dialects rather than emit silent no-ops.
+   * inside `CREATE TABLE`), and on SQL Server the `MS_Description` extended
+   * property set through `sp_addextendedproperty` / `sp_updateextendedproperty`.
+   * SQLite has no equivalent at all, so the DDL printer refuses a
+   * comment node there and the migration diff plans no comment step.
    */
-  OBJECT_COMMENTS: { label: "COMMENT ON TABLE / COLUMN", dialects: ["pg", "mysql"] },
+  OBJECT_COMMENTS: { label: "COMMENT ON TABLE / COLUMN", dialects: ["pg", "mysql", "mssql"] },
   /**
    * `CREATE SEQUENCE` / `DROP SEQUENCE` — first-class sequence objects.
    * PG and MSSQL both ship a standard-compliant grammar (PG's superset

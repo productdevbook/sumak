@@ -17,6 +17,7 @@ import type {
 } from "../ast/ddl-nodes.ts"
 import type { ExpressionNode } from "../ast/nodes.ts"
 import { tableRef } from "../ast/nodes.ts"
+import { SumakError } from "../errors.ts"
 import type { ColumnBuilder, ColumnDef } from "../schema/column.ts"
 import { isSchema } from "../schema/define-schema.ts"
 import type { Schema } from "../schema/define-schema.ts"
@@ -39,6 +40,7 @@ import type {
   TableDefinition,
   UniqueDef,
 } from "../schema/table.ts"
+import type { SQLDialect } from "../types.ts"
 import { columnConstraintName } from "../utils/constraint-name.ts"
 import { callNames, canonicalJson, diffEnums, diffViews, enumsInUse } from "./schema-objects.ts"
 import { diffPolicies } from "./schema-policies.ts"
@@ -91,16 +93,17 @@ export interface DiffOptions {
    * ```ts
    * diffSchemas(before, after, {
    *   renames: {
-   *     columns: { "users.old_name": "users.new_name" },
+   *     columns: { "users.old_name": "new_name" },
    *     tables:  { "posts": "articles" },
    *   },
    * })
    * ```
    *
-   * Format: `"<table>.<column>"` for columns, `"<old_table>"` for
-   * tables. Unknown keys (column not in before, target already in
-   * after) are ignored with a silent no-op — the caller's migration
-   * history survives schema drift between environments.
+   * Format: `"<table>.<old_column>": "<new_column>"` for columns (the table is the one
+   * named in the after schema), `"<old_table>"` for tables. A column entry whose old column
+   * is not in the before schema, or whose new column is not in the after schema, throws
+   * {@link MigrationRenameError}; an entry that is already applied (new column present, old
+   * absent in the before schema) is skipped, so a migration history survives replays.
    */
   renames?: {
     /** `{ "table.old_col": "table.new_col" }`. Table is implied by the old key. */
@@ -145,6 +148,13 @@ export interface DiffOptions {
    * @internal
    */
   columnConstraints?: boolean
+
+  /**
+   * The dialect the steps will print on. `planMigration` sets it so comment steps are planned
+   * only where the dialect stores comments; without it the diff plans the PostgreSQL form.
+   * @internal
+   */
+  dialect?: SQLDialect
 }
 
 /**
@@ -152,9 +162,10 @@ export interface DiffOptions {
  *
  * Ordering is chosen so the migration is safe to apply as a single
  * transaction on PG:
- *   1. DROP FK constraints that reference tables about to be dropped.
+ *   1. DROP CONSTRAINT / DROP INDEX on surviving tables, and the indexes of tables about to be
+ *      dropped (this releases every foreign key that points at a dropped table or column).
  *   2. DROP columns on surviving tables.
- *   3. DROP tables no longer present.
+ *   3. DROP tables no longer present, a table that references another dropped table first.
  *   4. CREATE new tables (with their FKs; FK targets already exist by
  *      virtue of depth-first creation below).
  *   5. ADD columns to surviving tables.
@@ -196,6 +207,8 @@ export function diffSchemas(
     }
   }
 
+  assertColumnRenames(opts.renames?.columns ?? {}, beforeAfterRename, afterNorm)
+
   const beforeTables = new Set(Object.keys(beforeAfterRename))
   const afterTables = new Set(Object.keys(afterNorm))
 
@@ -203,7 +216,9 @@ export function diffSchemas(
   const added = [...afterTables].filter((t) => !beforeTables.has(t))
   const shared = [...afterTables].filter((t) => beforeTables.has(t))
 
-  const destructive: DDLNode[] = []
+  const dropKeys: DDLNode[] = []
+  const dropColumns: DDLNode[] = []
+  const dropTables: DDLNode[] = []
   const additive: DDLNode[] = [...renameTableNodes]
   const trailing: DDLNode[] = []
 
@@ -237,7 +252,7 @@ export function diffSchemas(
   // the plan). Shared-table index changes are handled below per-table.
   for (const t of removed) {
     for (const idx of beforeAfterRename[t]!.indexes ?? []) {
-      destructive.push({
+      dropKeys.push({
         type: "drop_index",
         name: idx.name,
         table: t,
@@ -247,8 +262,8 @@ export function diffSchemas(
   }
 
   // ── DROP TABLES ───────────────────────────────────────────────
-  for (const t of removed) {
-    destructive.push({
+  for (const t of topoSortForCreation(removed, beforeAfterRename).reverse()) {
+    dropTables.push({
       type: "drop_table",
       table: tableRef(t),
       ifExists: true,
@@ -278,7 +293,7 @@ export function diffSchemas(
   // create still emits a separate node — MySQL's printer rewrites it
   // to `ALTER TABLE … COMMENT = …`; on PG it's the canonical form.)
   for (const t of createdInOrder) {
-    additive.push(...commentNodesForTable(t, undefined, afterNorm[t]!))
+    additive.push(...commentNodesForTable(t, undefined, afterNorm[t]!, opts.dialect))
   }
 
   // ── ALTER (per shared table) ──────────────────────────────────
@@ -304,9 +319,11 @@ export function diffSchemas(
       typeMigrations,
       opts.allowDestructive === "ignore",
       opts.columnConstraints !== false,
+      opts.dialect,
     )
     trailing.push(...tableDiff.trailing)
-    for (const n of tableDiff.destructive) destructive.push(n)
+    dropKeys.push(...tableDiff.dropKeys)
+    dropColumns.push(...tableDiff.dropColumns)
     for (const n of tableDiff.additive) additive.push(n)
   }
 
@@ -314,7 +331,7 @@ export function diffSchemas(
   // we still emit the DDL (so the caller can inspect a plan) but
   // throw unless the caller is explicit. The "ignore" mode just drops
   // them — handy for seed / dev flows where stale tables don't matter.
-  destructive.push(...enumDiff.drop)
+  const destructive: DDLNode[] = [...dropKeys, ...dropColumns, ...dropTables, ...enumDiff.drop]
   additive.push(...trailing)
   additive.push(
     ...routineDiff.createFunctions,
@@ -330,17 +347,54 @@ export function diffSchemas(
     ...viewDiff.dropFirst,
     ...routineDiff.dropFunctions,
   ]
-  if (destructive.length > 0) {
+  if ([...destructive, ...additive].some(isDestructive)) {
     if (opts.allowDestructive === true) {
       // OK, merge.
     } else if (opts.allowDestructive === "ignore") {
       return [...dropFirst, ...additive]
     } else {
-      throw new DestructiveMigrationError(describeDestructive(destructive))
+      throw new DestructiveMigrationError(
+        describeDestructive([...destructive, ...additive].filter(isDestructive)),
+      )
     }
   }
 
   return [...dropFirst, ...destructive, ...additive]
+}
+
+/**
+ * Thrown when a `renames.columns` entry names a column or table the schemas do not contain, so a
+ * typo cannot silently turn a rename into DROP COLUMN + ADD COLUMN.
+ */
+export class MigrationRenameError extends SumakError {
+  constructor(key: string, reason: string) {
+    super(`renames.columns["${key}"]: ${reason}`)
+    this.name = "MigrationRenameError"
+  }
+}
+
+function assertColumnRenames(
+  renames: Record<string, string>,
+  before: Record<string, NormalizedTable>,
+  after: Record<string, NormalizedTable>,
+): void {
+  for (const [key, target] of Object.entries(renames)) {
+    const dot = key.indexOf(".")
+    if (dot <= 0 || dot === key.length - 1) {
+      throw new MigrationRenameError(key, 'key must be "<table>.<column>"')
+    }
+    const table = key.slice(0, dot)
+    const column = key.slice(dot + 1)
+    const from = before[table]?.columns
+    if (!from) throw new MigrationRenameError(key, "column not in the before schema")
+    if (!(column in from)) {
+      if (target in from) continue
+      throw new MigrationRenameError(key, "column not in the before schema")
+    }
+    if (!after[table] || !(target in after[table].columns)) {
+      throw new MigrationRenameError(key, `target column "${target}" not in the after schema`)
+    }
+  }
 }
 
 /**
@@ -363,21 +417,61 @@ function describeDestructive(nodes: DDLNode[]): string {
     .map((n) => {
       if (n.type === "drop_table") return `DROP TABLE ${n.table.name}`
       if (n.type === "drop_type") return `DROP TYPE ${n.names.join(", ")}`
+      if (n.type === "drop_index") return `DROP INDEX ${n.name}`
       if (n.type === "alter_table") {
         const drops = n.actions
           .filter((a) => a.kind === "drop_column")
           .map((a) => `${n.table.name}.${(a as { kind: "drop_column"; column: string }).column}`)
-        return drops.length ? `DROP COLUMN ${drops.join(", ")}` : `ALTER TABLE ${n.table.name}`
+        if (drops.length) return `DROP COLUMN ${drops.join(", ")}`
+        const keys = n.actions.flatMap((a) => (a.kind === "drop_constraint" ? [a.name] : []))
+        if (keys.length)
+          return `DROP CONSTRAINT ${keys.map((k) => `${n.table.name}.${k}`).join(", ")}`
+        const narrowed = n.actions.flatMap((a) =>
+          a.kind === "alter_column" && a.set.type === "set_data_type" && a.set.narrowing
+            ? [a.column]
+            : [],
+        )
+        if (narrowed.length) {
+          return `NARROW TYPE ${narrowed.map((c) => `${n.table.name}.${c}`).join(", ")}`
+        }
+        return `ALTER TABLE ${n.table.name}`
       }
       return n.type
     })
     .join("\n  ")
 }
 
+/**
+ * Whether a step can lose data or schema the caller may not expect: dropping a table, column,
+ * index, constraint, type or schema, truncating, or narrowing a column's type. The diff gate,
+ * `MigrationPlan.hasDestructiveSteps` and the CLI all read this one definition.
+ */
+export function isDestructive(node: DDLNode): boolean {
+  switch (node.type) {
+    case "drop_table":
+    case "drop_type":
+    case "drop_schema":
+    case "drop_index":
+    case "drop_sequence":
+    case "truncate_table":
+      return true
+    case "alter_table":
+      return node.actions.some(
+        (a) =>
+          a.kind === "drop_column" ||
+          a.kind === "drop_constraint" ||
+          (a.kind === "alter_column" && a.set.type === "set_data_type" && a.set.narrowing === true),
+      )
+    default:
+      return false
+  }
+}
+
 // ── Per-table diff ──
 
 interface TableDiff {
-  destructive: DDLNode[]
+  dropKeys: DDLNode[]
+  dropColumns: DDLNode[]
   additive: DDLNode[]
   trailing: DDLNode[]
 }
@@ -390,6 +484,7 @@ function diffTable(
   typeMigrations: Record<string, ExpressionNode> = {},
   skipDestructive = false,
   columnConstraints = true,
+  dialect?: SQLDialect,
 ): TableDiff {
   // Pull out renames that target this table. The keys are
   // "table.col" — entries whose table prefix doesn't match get
@@ -419,12 +514,23 @@ function diffTable(
   const shared = [...afterCols].filter((c) => beforeCols.has(c) && !renamedTo.has(c))
 
   const removedKeys = columnConstraints ? derivedConstraints(name, before.columns, removed) : []
-  const destructiveActions: AlterTableAction[] = [
-    ...removedKeys.map((c): AlterTableAction => ({ kind: "drop_constraint", name: c.name! })),
-    ...removed.map((c): AlterTableAction => ({ kind: "drop_column", column: c })),
-  ]
+  const keyActions: AlterTableAction[] = removedKeys.map((c): AlterTableAction => ({
+    kind: "drop_constraint",
+    name: c.name!,
+  }))
+  const columnActions: AlterTableAction[] = removed.map((c): AlterTableAction => ({
+    kind: "drop_column",
+    column: c,
+  }))
 
   const additiveActions: AlterTableAction[] = [...renameActions]
+  const keepNarrowing = (a: AlterTableAction): boolean =>
+    !(
+      skipDestructive &&
+      a.kind === "alter_column" &&
+      a.set.type === "set_data_type" &&
+      a.set.narrowing === true
+    )
   for (const c of added) {
     additiveActions.push({
       kind: "add_column",
@@ -443,6 +549,18 @@ function diffTable(
         typeMigrations[`${name}.${c}`],
       ),
     )
+  }
+  if (dialect === "mysql") {
+    for (const c of shared) {
+      if (before.columns[c]!._def.comment !== after.columns[c]!._def.comment) {
+        additiveActions.push({
+          kind: "alter_column",
+          column: c,
+          set: { type: "set_comment" },
+          definition: columnDefinitionFromBuilder(c, after.columns[c]!),
+        })
+      }
+    }
   }
   // Renamed columns: attribute diff uses the before-column's def
   // and the after-column's def under the new name. Emit ALTER
@@ -476,6 +594,7 @@ function diffTable(
     }
   }
   const trailingActions: AlterTableAction[] = []
+  const skippedDrops = new Set<string>()
   for (const c of dropped) {
     if (c.name === undefined) {
       if (skipDestructive) continue
@@ -484,9 +603,13 @@ function diffTable(
           `DROP CONSTRAINT needs a name — give the constraint a \`name\` in the "before" schema`,
       )
     }
-    destructiveActions.push({ kind: "drop_constraint", name: c.name })
+    keyActions.push({ kind: "drop_constraint", name: c.name })
+  }
+  if (skipDestructive) {
+    for (const c of dropped) if (c.name !== undefined) skippedDrops.add(c.name)
   }
   for (const c of addedConstraints) {
+    if (c.name !== undefined && skippedDrops.has(c.name)) continue
     const action: AlterTableAction = { kind: "add_constraint", constraint: c }
     if (c.type === "fk_constraint" && derivedNodes.has(c)) trailingActions.push(action)
     else additiveActions.push(action)
@@ -496,8 +619,11 @@ function diffTable(
   // are compared via canonical signature, so a column-set or `unique`
   // flag change surfaces as DROP + CREATE of the same name.
   const indexDelta = diffIndexes(name, before.indexes, after.indexes)
+  for (let i = additiveActions.length - 1; i >= 0; i--) {
+    if (!keepNarrowing(additiveActions[i]!)) additiveActions.splice(i, 1)
+  }
 
-  const result: TableDiff = { destructive: [], additive: [], trailing: [] }
+  const result: TableDiff = { dropKeys: [], dropColumns: [], additive: [], trailing: [] }
   if (trailingActions.length > 0) {
     result.trailing.push({
       type: "alter_table",
@@ -505,14 +631,21 @@ function diffTable(
       actions: trailingActions,
     } satisfies AlterTableNode)
   }
-  if (destructiveActions.length > 0) {
-    result.destructive.push({
+  if (keyActions.length > 0) {
+    result.dropKeys.push({
       type: "alter_table",
       table: tableRef(name),
-      actions: destructiveActions,
+      actions: keyActions,
     } satisfies AlterTableNode)
   }
-  for (const n of indexDelta.dropped) result.destructive.push(n)
+  for (const n of indexDelta.dropped) result.dropKeys.push(n)
+  if (columnActions.length > 0) {
+    result.dropColumns.push({
+      type: "alter_table",
+      table: tableRef(name),
+      actions: columnActions,
+    } satisfies AlterTableNode)
+  }
   if (additiveActions.length > 0) {
     result.additive.push({
       type: "alter_table",
@@ -525,7 +658,7 @@ function diffTable(
   // ── COMMENT ON diff for the shared table ──────────────────────
   // Comment changes never qualify as destructive — they're metadata
   // only — so they always land on the additive side.
-  for (const n of commentNodesForTable(name, before, after)) result.additive.push(n)
+  for (const n of commentNodesForTable(name, before, after, dialect)) result.additive.push(n)
   return result
 }
 
@@ -550,7 +683,9 @@ function commentNodesForTable(
   name: string,
   before: NormalizedTable | undefined,
   after: NormalizedTable,
+  dialect?: SQLDialect,
 ): CommentNode[] {
+  if (dialect === "sqlite") return []
   const out: CommentNode[] = []
   // Table-level comment.
   const beforeTableComment = before?.comment
@@ -561,8 +696,10 @@ function commentNodesForTable(
       target: "table",
       tableName: name,
       comment: afterTableComment ?? null,
+      ...(beforeTableComment === undefined ? {} : { replaces: true }),
     })
   }
+  if (dialect === "mysql") return out
 
   // Per-column comments. On the create path (before === undefined) we
   // emit a CommentNode for every column that has a non-empty comment.
@@ -597,6 +734,7 @@ function commentNodesForTable(
         tableName: name,
         columnName: col,
         comment: afterComment ?? null,
+        ...(beforeComment === undefined ? {} : { replaces: true }),
       })
     }
   }
@@ -695,14 +833,13 @@ function alterActionsForColumn(
     actions.push({
       kind: "alter_column",
       column: name,
-      set: typeMigration
-        ? {
-            type: "set_data_type",
-            dataType: after.dataType,
-            using: typeMigration,
-            notNull: after.isNotNull,
-          }
-        : { type: "set_data_type", dataType: after.dataType, notNull: after.isNotNull },
+      set: {
+        type: "set_data_type",
+        dataType: after.dataType,
+        ...(typeMigration ? { using: typeMigration } : {}),
+        notNull: after.isNotNull,
+        ...(narrowsType(before.dataType, after.dataType) ? { narrowing: true } : {}),
+      },
       definition,
     })
   }
@@ -728,6 +865,54 @@ function alterActionsForColumn(
     }
   }
   return actions
+}
+
+const INTEGER_RANK: Record<string, number> = {
+  tinyint: 1,
+  smallint: 2,
+  int2: 2,
+  integer: 3,
+  int: 3,
+  int4: 3,
+  serial: 3,
+  bigint: 4,
+  int8: 4,
+  bigserial: 4,
+}
+
+function parseType(type: string): { base: string; args: number[] } {
+  const m = /^\s*([a-z0-9_ ]+?)\s*(?:\(([^)]*)\))?\s*$/i.exec(type)
+  if (!m) return { base: type.trim().toLowerCase(), args: [] }
+  const args = (m[2] ?? "")
+    .split(",")
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n))
+  return { base: m[1]!.toLowerCase(), args }
+}
+
+/** True only when the move from `from` to `to` can certainly refuse or truncate stored values. */
+function narrowsType(from: string, to: string): boolean {
+  const a = parseType(from)
+  const b = parseType(to)
+  const ia = INTEGER_RANK[a.base]
+  const ib = INTEGER_RANK[b.base]
+  if (ia !== undefined && ib !== undefined) return ib < ia
+  const chars = new Set(["varchar", "character varying", "char", "character", "nvarchar", "nchar"])
+  const aChar = chars.has(a.base) || a.base === "text"
+  const bChar = chars.has(b.base) || b.base === "text"
+  if (aChar && bChar) {
+    const la = a.base === "text" || a.args[0] === undefined ? Infinity : a.args[0]
+    const lb = b.base === "text" || b.args[0] === undefined ? Infinity : b.args[0]
+    return lb < la
+  }
+  if (["numeric", "decimal"].includes(a.base) && ["numeric", "decimal"].includes(b.base)) {
+    const pa = a.args[0] ?? Infinity
+    const pb = b.args[0] ?? Infinity
+    const sa = a.args[1] ?? 0
+    const sb = b.args[1] ?? 0
+    return pb < pa || sb < sa
+  }
+  return false
 }
 
 function defaultNodeFromDef(def: ColumnDef): ExpressionNode | undefined {
@@ -1015,21 +1200,7 @@ function signConstraint(node: TableConstraintNode): string {
 
 function signConstraintBody(node: TableConstraintNode, ignoreName = false): string {
   if (node.name && !ignoreName && !derivedNodes.has(node)) {
-    // Named UNIQUE constraints mix the `nullsNotDistinct` flag into the
-    // signature so a flip of the flag on a same-named constraint
-    // surfaces as drop + add. Named EXCLUDE constraints fold the body
-    // (method + elements + where) into the signature for the same
-    // reason — a change to any of those is a different constraint and
-    // must replay as drop + add. Other named constraints still key on
-    // name alone — same name in both before & after is treated as the
-    // same logical constraint regardless of body changes.
-    if (node.type === "unique_constraint" && node.nullsNotDistinct) {
-      return `${node.type}:${node.name}|nnd`
-    }
-    if (node.type === "exclude_constraint") {
-      return `${node.type}:${node.name}|${signExcludeBody(node)}`
-    }
-    return `${node.type}:${node.name}`
+    return `${node.type}:${node.name}|${signConstraintBody(node, true)}`
   }
   switch (node.type) {
     case "pk_constraint":

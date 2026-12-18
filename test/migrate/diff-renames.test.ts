@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest"
 
 import type { AlterTableNode } from "../../src/ast/ddl-nodes.ts"
-import { diffSchemas } from "../../src/migrate/diff.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
+import { diffSchemas, MigrationRenameError } from "../../src/migrate/diff.ts"
+import { planMigration } from "../../src/migrate/runner.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 
 describe("diffSchemas — explicit renames", () => {
   it("turns a column drop + add into a single RENAME COLUMN", () => {
@@ -60,14 +64,54 @@ describe("diffSchemas — explicit renames", () => {
     expect(kinds).toContain("alter_column")
   })
 
-  it("unknown rename keys are silent no-ops", () => {
-    // The old schema doesn't have "ghost" — the rename map entry has
-    // no referent. Diff should proceed as if the entry wasn't there.
+  it("a rename entry whose old column is missing throws", () => {
+    const before = { users: { id: serial().primaryKey(), name: text() } }
+    const after = { users: { id: serial().primaryKey(), full_name: text() } }
+    const run = () =>
+      diffSchemas(before, after, { renames: { columns: { "users.nme": "full_name" } } })
+    expect(run).toThrow(MigrationRenameError)
+    expect(run).toThrow('renames.columns["users.nme"]: column not in the before schema')
+  })
+
+  it("a rename entry on an unknown table throws", () => {
     const before = { users: { id: serial().primaryKey() } }
-    const after = { users: { id: serial().primaryKey() } }
-    expect(() =>
-      diffSchemas(before, after, { renames: { columns: { "users.ghost": "gone" } } }),
-    ).not.toThrow()
+    expect(() => diffSchemas(before, before, { renames: { columns: { "ghost.a": "b" } } })).toThrow(
+      'renames.columns["ghost.a"]: column not in the before schema',
+    )
+  })
+
+  it("a rename entry whose new column is not in the after schema throws", () => {
+    const before = { users: { id: serial().primaryKey(), a: text() } }
+    const after = { users: { id: serial().primaryKey(), b: text() } }
+    expect(() => diffSchemas(before, after, { renames: { columns: { "users.a": "c" } } })).toThrow(
+      'renames.columns["users.a"]: target column "c" not in the after schema',
+    )
+  })
+
+  it("a malformed rename key throws", () => {
+    const t = { users: { id: serial().primaryKey() } }
+    expect(() => diffSchemas(t, t, { renames: { columns: { users: "x" } } })).toThrow(
+      MigrationRenameError,
+    )
+  })
+
+  it("an entry that is already applied is a no-op", () => {
+    const applied = { users: { id: serial().primaryKey(), name: text() } }
+    expect(
+      diffSchemas(applied, applied, { renames: { columns: { "users.nme": "name" } } }),
+    ).toEqual([])
+  })
+
+  it("a valid rename still prints RENAME COLUMN", () => {
+    const before = { users: { id: serial().primaryKey(), user_name: text() } }
+    const after = { users: { id: serial().primaryKey(), name: text() } }
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
+    const plan = planMigration(db, before, after, {
+      renames: { columns: { "users.user_name": "name" } },
+    })
+    expect(plan.steps.map((s) => s.sql)).toEqual([
+      'ALTER TABLE "users" RENAME COLUMN "user_name" TO "name"',
+    ])
   })
 
   it("rename with target column also added fresh — entry is ambiguous, ignored", () => {

@@ -348,25 +348,30 @@ describe("comments — refused dialects", () => {
     expect(() => compileWith("sqlite", [node])).toThrow(UnsupportedDialectFeatureError)
   })
 
-  it("MSSQL refuses a standalone COMMENT ON TABLE", () => {
+  it("MSSQL stores a table comment as an extended property", () => {
     const node: CommentNode = {
       type: "comment_on",
       target: "table",
       tableName: "users",
-      comment: "ignored",
+      comment: "kept",
     }
-    expect(() => compileWith("mssql", [node])).toThrow(UnsupportedDialectFeatureError)
+    expect(compileWith("mssql", [node])[0]).toBe(
+      "EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'kept', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users'",
+    )
   })
 
-  it("MSSQL refuses a standalone COMMENT ON COLUMN", () => {
+  it("MSSQL stores a column comment as an extended property", () => {
     const node: CommentNode = {
       type: "comment_on",
       target: "column",
       tableName: "users",
       columnName: "email",
-      comment: "ignored",
+      comment: "kept",
+      replaces: true,
     }
-    expect(() => compileWith("mssql", [node])).toThrow(UnsupportedDialectFeatureError)
+    expect(compileWith("mssql", [node])[0]).toBe(
+      "EXEC sp_updateextendedproperty @name = N'MS_Description', @value = N'kept', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users', @level2type = N'COLUMN', @level2name = N'email'",
+    )
   })
 
   it("SQLite omits the inline column comment from CREATE TABLE rather than emit junk", () => {
