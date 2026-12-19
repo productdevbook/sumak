@@ -35,6 +35,15 @@ export class TransactionClosedError extends SumakError {
   }
 }
 
+export class ConnectionClosedError extends SumakError {
+  constructor() {
+    super(
+      "this connection has been released; use the instance passed to db.connection() only inside its callback",
+    )
+    this.name = "ConnectionClosedError"
+  }
+}
+
 export class EmptyQueryError extends SumakError {
   constructor(queryType: string, missing?: string) {
     const detail = missing

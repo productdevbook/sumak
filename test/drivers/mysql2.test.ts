@@ -149,4 +149,15 @@ describe("mysql2Driver", () => {
       expect([pool.released, pool.destroyed]).toEqual([0, 1])
     },
   )
+
+  it("pin — one connection, released afterwards; a bare connection is single", async () => {
+    const pool = mockPool({})
+    await mysql2Driver(pool).pin!(async (conn) => {
+      await conn.execute("SELECT GET_LOCK('a', -1)", [])
+      await conn.execute("SELECT RELEASE_LOCK('a')", [])
+    }, {})
+    expect(pool.connLog).toHaveLength(2)
+    expect(pool.released).toBe(1)
+    expect(mysql2Driver({ query: pool.query })).toMatchObject({ connection: "single" })
+  })
 })

@@ -97,6 +97,7 @@ export async function runInTransaction<T>(
 ): Promise<T> {
   return runTransaction({
     driver,
+    pin: undefined,
     dialect,
     options: {},
     listener: undefined,
@@ -165,6 +166,7 @@ async function beginCommit<T>(
   dialect: SQLDialect,
   options: TransactionOptions,
   signal: AbortSignal | undefined,
+  parent: Scope | undefined,
   fn: (scope: Scope) => Promise<T>,
   settled: () => void,
 ): Promise<T> {
@@ -195,7 +197,7 @@ async function beginCommit<T>(
     await reset()
     throw new AbortError()
   }
-  const scope = new Scope("transaction", 1, driver, undefined, signal)
+  const scope = new Scope("transaction", (parent?.depth ?? 0) + 1, driver, parent, signal)
   let value: T
   try {
     value = await runScoped(scope, () => fn(scope), settled)
@@ -220,24 +222,29 @@ async function beginCommit<T>(
 }
 
 /**
- * `db.transaction()` at depth 0. Options are checked against the
+ * `db.transaction()` at depth 0, or on a pinned instance (`pin`). Options are checked against the
  * dialect before anything is acquired; a pooled driver without `transaction()` is refused.
  */
 export async function runTransaction<T>(args: {
   driver: Driver
+  pin: Scope | undefined
   dialect: SQLDialect
   options: TransactionOptions & { readonly signal?: AbortSignal }
   listener: OnQueryListener | undefined
   fn: (scope: Scope) => Promise<T>
 }): Promise<T> {
-  const { driver, dialect, fn } = args
+  const { driver, pin, dialect, fn } = args
   const signal = args.options.signal
   const options = pickTransactionOptions(args.options)
   if (signal?.aborted) throw new AbortError()
   assertTransactionOptions(dialect, options)
 
   let inner: (settled: () => void) => Promise<T>
-  if (driver.transaction) {
+  if (pin) {
+    pin.check()
+    inner = (settled) =>
+      pin.hold(() => beginCommit(pin.driver, dialect, options, signal, pin, fn, settled))
+  } else if (driver.transaction) {
     inner = (settled) =>
       withDriverLock(driver, signal, () =>
         driver.transaction!(
@@ -251,7 +258,7 @@ export async function runTransaction<T>(args: {
   } else if (driver.connection === "single") {
     inner = (settled) =>
       withDriverLock(driver, signal, () =>
-        beginCommit(driver, dialect, options, signal, fn, settled),
+        beginCommit(driver, dialect, options, signal, undefined, fn, settled),
       )
   } else {
     throw new TransactionNotSupportedError()
@@ -295,5 +302,28 @@ export async function runSavepoint<T>(
       }
       throw err
     }
+  })
+}
+
+/** `db.connection(fn)`: one connection for the whole callback, without a transaction. */
+export async function runPinned<T>(
+  driver: Driver,
+  signal: AbortSignal | undefined,
+  fn: (scope: Scope) => Promise<T>,
+): Promise<T> {
+  if (signal?.aborted) throw new AbortError()
+  if (!driver.pin && driver.connection !== "single") {
+    throw new SumakError(
+      'this driver cannot pin a connection; implement Driver.pin() or declare connection: "single"',
+    )
+  }
+  return untilSettled(signal, (settled) => {
+    const scoped = async (conn: Driver): Promise<T> => {
+      const scope = new Scope("pin", 0, conn, undefined, signal)
+      return runScoped(scope, () => fn(scope), settled)
+    }
+    return withDriverLock(driver, signal, () =>
+      driver.pin ? driver.pin(scoped, signal ? { signal } : {}) : scoped(driver),
+    )
   })
 }

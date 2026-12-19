@@ -1,4 +1,4 @@
-import { TransactionClosedError } from "../errors.ts"
+import { ConnectionClosedError, TransactionClosedError } from "../errors.ts"
 import { AbortError, isAbortError } from "./types.ts"
 import type { Driver, DriverCallOptions, Row } from "./types.ts"
 
@@ -71,7 +71,7 @@ const gated = new WeakMap<Driver, Driver>()
 
 /**
  * The driver an instance outside any scope sends its statements through: on a single-connection
- * driver every call waits for the lock a transaction holds.
+ * driver every call waits for the lock a transaction or a pinned scope holds.
  */
 export function gatedDriver(driver: Driver): Driver {
   if (driver.connection !== "single") return driver
@@ -112,10 +112,10 @@ export function gatedDriver(driver: Driver): Driver {
 
 const NEVER = new Promise<void>(() => {})
 
-export type ScopeKind = "transaction" | "savepoint"
+export type ScopeKind = "transaction" | "savepoint" | "pin"
 
 /**
- * One transaction or savepoint. Statements through its `facade` run one at a
+ * One transaction, savepoint or pinned connection. Statements through its `facade` run one at a
  * time in call order on `driver`, the connection the scope is bound to; once the scope ends or
  * is aborted they are refused.
  */
@@ -178,7 +178,9 @@ export class Scope {
   /** Throws when the scope can no longer reach its connection. */
   check(): void {
     if (this.isAborted()) throw new AbortError()
-    if (this.#closed) throw new TransactionClosedError()
+    if (this.#closed) {
+      throw this.kind === "pin" ? new ConnectionClosedError() : new TransactionClosedError()
+    }
   }
 
   close(): void {
@@ -193,7 +195,7 @@ export class Scope {
     else this.parent?.markFailed(error)
   }
 
-  /** Run `fn` holding this scope's statement queue, as a savepoint does. */
+  /** Run `fn` holding this scope's statement queue, as a savepoint or a nested scope does. */
   async hold<T>(fn: () => Promise<T>): Promise<T> {
     this.check()
     const release = await this.#turn.acquire()
@@ -279,7 +281,7 @@ export class Scope {
       return await call()
     } catch (err) {
       // A statement given up on after it was sent may or may not have run.
-      if (own?.aborted && isAbortError(err)) this.failed ??= { error: err }
+      if (this.kind !== "pin" && own?.aborted && isAbortError(err)) this.failed ??= { error: err }
       throw err
     } finally {
       release()

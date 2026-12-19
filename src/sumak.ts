@@ -8,7 +8,7 @@ import { MissingDriverError, runExecute, runQuery } from "./driver/execute.ts"
 import type { SumakExecutor } from "./driver/execute.ts"
 import { gatedDriver } from "./driver/scope.ts"
 import type { Scope } from "./driver/scope.ts"
-import { runSavepoint, runTransaction } from "./driver/transaction.ts"
+import { runPinned, runSavepoint, runTransaction } from "./driver/transaction.ts"
 import type {
   Driver,
   ExecuteResult,
@@ -257,17 +257,37 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   ): Promise<T> {
     const scope = this.#scope
     const scoped = (s: Scope): Promise<T> => fn(new Sumak<S, D>(this.#core, this.#driver, s))
-    if (scope) {
+    if (scope && scope.kind !== "pin") {
       return runSavepoint(scope, this.#core.dialect.name, options, this.onQuery(), scoped)
     }
-    if (!this.#driver) throw new MissingDriverError()
+    if (!scope && !this.#driver) throw new MissingDriverError()
     return runTransaction({
-      driver: this.#driver,
+      driver: scope ? scope.driver : this.#driver!,
+      pin: scope,
       dialect: this.#core.dialect.name,
       options,
       listener: this.onQuery(),
       fn: scoped,
     })
+  }
+
+  /**
+   * Run a block on one connection without a transaction; the callback gets the same typed object,
+   * bound to that connection until the block settles. Inside a transaction it is the transaction's
+   * own object.
+   */
+  async connection<T>(
+    fn: (conn: Sumak<S, D>) => Promise<T>,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<T> {
+    if (this.#scope) {
+      this.#scope.check()
+      return fn(this)
+    }
+    if (!this.#driver) throw new MissingDriverError()
+    return runPinned(this.#driver, options.signal, (s) =>
+      fn(new Sumak<S, D>(this.#core, this.#driver, s)),
+    )
   }
 
   /** A new instance with more plugins; this one is unchanged. */

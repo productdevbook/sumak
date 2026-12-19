@@ -4,6 +4,7 @@ import { attachRollbackError, beginStatements } from "../driver/transaction.ts"
 import type {
   Driver,
   DriverCallOptions,
+  DriverPinOptions,
   DriverTransactionOptions,
   ExecuteResult,
   Row,
@@ -50,7 +51,7 @@ export interface Mysql2Connection extends Mysql2Queryable {
 /**
  * Adapt a `mysql2/promise` Pool (or any {@link Mysql2Pool}-shaped object) to sumak's
  * {@link Driver}. mysql2 uses `?` placeholders, which sumak's MySQL printer already emits, so
- * params flow through unchanged. A pool gets `transaction()`; a single connection
+ * params flow through unchanged. A pool gets `transaction()` and `pin()`; a single connection
  * (no `getConnection()`) is declared `connection: "single"`.
  *
  * ```ts
@@ -169,6 +170,9 @@ export function mysql2Driver(pool: Mysql2Pool | Mysql2Queryable): Driver {
         await send("COMMIT")
         return result
       })
+    },
+    async pin<T>(fn: (conn: Driver) => Promise<T>, options: DriverPinOptions = {}): Promise<T> {
+      return checkout(options.signal, (conn, on) => fn(bind(conn, on)))
     },
   }
 }

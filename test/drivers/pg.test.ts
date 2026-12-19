@@ -148,6 +148,19 @@ describe("pgDriver", () => {
     expect(pool.clients[0]!.released).toEqual([undefined])
   })
 
+  it("pin — one client for the callback, no statement of its own", async () => {
+    const pool = mockPgPool()
+    await pgDriver(pool).pin!(async (conn) => {
+      await conn.query("SELECT 1", [])
+      await conn.execute("SELECT 2", [])
+    }, {})
+    expect(pool.log).toEqual([
+      { client: 1, sql: "SELECT 1" },
+      { client: 1, sql: "SELECT 2" },
+    ])
+    expect(pool.clients[0]!.released).toEqual([undefined])
+  })
+
   it("aborted signal rejects with AbortError before the pool is queried", async () => {
     const pool = mockPool({ SELECT: [{ id: 1 }] })
     const driver = pgDriver(pool)

@@ -96,6 +96,10 @@ export interface DriverTransactionOptions extends TransactionOptions {
   readonly signal?: AbortSignal
 }
 
+export interface DriverPinOptions {
+  readonly signal?: AbortSignal
+}
+
 export interface Driver {
   /**
    * `"single"`: one connection serves every call, so sumak may send BEGIN / COMMIT itself and
@@ -129,6 +133,12 @@ export interface Driver {
    * `db.transaction()` needs `connection: "single"`.
    */
   transaction?<T>(fn: (tx: Driver) => Promise<T>, options: DriverTransactionOptions): Promise<T>
+
+  /**
+   * Optional: acquire one connection, call `fn` with a driver bound to it, and release it when
+   * `fn` settles; used by `db.connection()`. Sends no statement of its own.
+   */
+  pin?<T>(fn: (conn: Driver) => Promise<T>, options: DriverPinOptions): Promise<T>
 
   /**
    * Optional: row-by-row streaming. When present, sumak's

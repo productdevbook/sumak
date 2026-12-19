@@ -4,6 +4,7 @@ import { attachRollbackError, beginStatements } from "../driver/transaction.ts"
 import type {
   Driver,
   DriverCallOptions,
+  DriverPinOptions,
   DriverTransactionOptions,
   ExecuteResult,
   Row,
@@ -41,7 +42,7 @@ export interface PgStatement {
 
 /**
  * `pg.Pool` exposes `connect()`, which hands back a client that must be `release()`-d. A
- * transaction checks one out for its whole span.
+ * transaction or a pinned scope checks one out for its whole span.
  */
 export interface PgPool extends PgQueryable {
   connect(): Promise<PgClient>
@@ -68,7 +69,7 @@ function assertCommitted(result: { command?: string }): void {
 
 /**
  * Adapt a `pg.Pool` (or any object with the {@link PgPool} / {@link PgQueryable} shape) to
- * sumak's {@link Driver} contract. A pool gets `transaction()`; a single client
+ * sumak's {@link Driver} contract. A pool gets `transaction()` and `pin()`; a single client
  * (`pg.Client`, or anything without `connect()`) is declared `connection: "single"`.
  *
  * ```ts
@@ -174,6 +175,9 @@ export function pgDriver(pool: PgPool | PgQueryable): Driver {
         assertCommitted(await send("COMMIT"))
         return result
       })
+    },
+    async pin<T>(fn: (conn: Driver) => Promise<T>, options: DriverPinOptions = {}): Promise<T> {
+      return checkout(options.signal, (client, on) => fn(bind(client, on)))
     },
   }
 }

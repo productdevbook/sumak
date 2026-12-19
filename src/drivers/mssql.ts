@@ -8,6 +8,7 @@ import {
 import type {
   Driver,
   DriverCallOptions,
+  DriverPinOptions,
   DriverTransactionOptions,
   ExecuteResult,
   Row,
@@ -64,6 +65,13 @@ export interface MssqlTransaction {
 export interface MssqlPool {
   request(): MssqlRequest
   transaction(): MssqlTransaction
+  /**
+   * The `mssql` package's `ConnectionPool.acquire()` / `release()`. When both are present the
+   * driver has `pin()`: requests are made on the one acquired connection.
+   */
+  acquire?(requester: unknown): Promise<unknown>
+  release?(connection: unknown): unknown
+  readonly config?: unknown
 }
 
 const ISOLATION_LEVEL: Record<NonNullable<TransactionOptions["isolation"]>, number> = {
@@ -192,5 +200,47 @@ export function mssqlDriver(pool: MssqlPool): Driver {
     return result
   }
 
-  return { ...base, transaction }
+  const { acquire, release } = pool
+  if (typeof acquire !== "function" || typeof release !== "function") {
+    return { ...base, transaction }
+  }
+
+  const pin = async <T>(
+    fn: (conn: Driver) => Promise<T>,
+    options: DriverPinOptions = {},
+  ): Promise<T> => {
+    const signal = options.signal
+    if (signal?.aborted) throw new AbortError()
+    const probe = pool.request()
+    const connection = await acquire.call(pool, probe)
+    const on = lease(signal)
+    // A request whose parent lends it the acquired connection: the package's Request asks its
+    // parent for a connection and gives it back after each statement.
+    const parent = {
+      connected: true,
+      config: pool.config,
+      acquire(
+        _requester: unknown,
+        callback?: (err: unknown, conn?: unknown, config?: unknown) => void,
+      ): unknown {
+        if (!callback) return Promise.resolve(connection)
+        queueMicrotask(() => callback(null, connection, pool.config))
+        return parent
+      },
+      release(): unknown {
+        return parent
+      },
+    }
+    const Request = probe.constructor as new (parent: unknown) => MssqlRequest
+    try {
+      if (signal?.aborted) throw new AbortError()
+      return await fn(bind(() => new Request(parent), on))
+    } finally {
+      // The package's pool closes a connection marked this way when it is given back.
+      if (await on.finish()) (connection as { hasError?: boolean }).hasError = true
+      release.call(pool, connection)
+    }
+  }
+
+  return { ...base, transaction, pin }
 }

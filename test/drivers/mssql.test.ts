@@ -141,6 +141,49 @@ describe("mssqlDriver", () => {
     ).rejects.toBe("x")
   })
 
+  it("pin — every statement runs on the one acquired connection, text without params as a batch", async () => {
+    const log: [string, unknown, string][] = []
+    const released: unknown[] = []
+    class Request {
+      constructor(readonly parent: { acquire(r: unknown): Promise<unknown> }) {}
+      input() {
+        return this
+      }
+      async #run(kind: string, sql: string) {
+        log.push([kind, await this.parent.acquire(this), sql])
+        return { recordset: [], rowsAffected: [0] }
+      }
+      query(sql: string) {
+        return this.#run("query", sql)
+      }
+      batch(sql: string) {
+        return this.#run("batch", sql)
+      }
+    }
+    let connections = 0
+    const pool = {
+      request: (): Request => new Request(pool),
+      transaction(): never {
+        throw new Error("not used")
+      },
+      acquire: async (_: unknown): Promise<unknown> => ({ id: ++connections }),
+      release(connection: unknown) {
+        released.push(connection)
+      },
+    }
+    await usersDb("mssql", mssqlDriver(pool)).connection(async (conn) => {
+      await conn.transaction(async (trx) => {
+        await trx.insertInto("users").values({ name: "a" }).exec()
+      })
+    })
+    expect(log).toEqual([
+      ["batch", { id: 1 }, "BEGIN TRANSACTION"],
+      ["query", { id: 1 }, "INSERT INTO [users] ([name]) VALUES (@p0)"],
+      ["batch", { id: 1 }, "COMMIT TRANSACTION"],
+    ])
+    expect(released).toEqual([{ id: 1 }])
+  })
+
   it("AbortSignal — calls request.cancel() when the signal fires mid-flight", async () => {
     // Build a request where the query never resolves so we can
     // deterministically observe the abort path. `.cancel()` is the
