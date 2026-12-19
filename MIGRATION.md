@@ -23,7 +23,7 @@ Three guides, newest first: [0.4 to 0.5](#04-to-05), [0.3 to 0.4](#03-to-04) and
 
 ## 0.4 to 0.5
 
-0.5 is not released yet. This guide lists the changes merged on main so far and grows with each one. Run `tsc`, then your tests: the changes below that throw do so when the query is built or run, not at import time.
+0.5 gives every error a code, every name one entry, and every value the type its column declares. Run `tsc`, then your tests: the changes below that throw do so when the query is built or run, not at import time.
 
 ### Errors
 
