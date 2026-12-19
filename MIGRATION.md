@@ -13,6 +13,7 @@ Four guides, newest first: [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.
   - [Enumerated text columns](#enumerated-text-columns)
   - [Dialect versions](#dialect-versions)
   - [Statement and name limits](#statement-and-name-limits)
+  - [MySQL upserts read the row alias](#mysql-upserts-read-the-row-alias)
 - [0.4 to 0.5](#04-to-05)
   - [Errors](#errors)
   - [Entries and names](#entries-and-names)

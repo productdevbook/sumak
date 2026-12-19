@@ -155,8 +155,7 @@ export class MysqlPrinter extends BasePrinter {
           .replace(/ VALUES \(\)$/, " () VALUES ()")
       : super.printInsert(statement)
 
-    if (alias !== undefined && !statement.source)
-      sql += ` AS ${quoteIdentifier(alias, this.dialect)}`
+    if (alias !== undefined && !statement.source) sql += ` AS ${quoteAlias(alias, this.dialect)}`
     if (updates.length > 0) {
       const sets = updates
         .map((s) => `${quoteIdentifier(s.column, this.dialect)} = ${this.printExpression(s.value)}`)
