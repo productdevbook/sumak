@@ -1,6 +1,8 @@
 import type { ForeignKeyAction } from "../ast/ddl-nodes.ts"
 import type { ExpressionNode } from "../ast/nodes.ts"
 import type { Expression } from "../ast/typed-expression.ts"
+import { InvalidSchemaError } from "../errors.ts"
+import type { SQLDialect } from "../types.ts"
 import { quoteStringLiteral } from "../utils/security.ts"
 import {
   bigintCodec,
@@ -51,6 +53,8 @@ export interface GeneratedDef {
 
 export interface ColumnDef {
   readonly dataType: string
+  /** Set by `customType`: the type per dialect. A dialect without an entry is refused when DDL is printed. */
+  readonly dialectTypes?: Partial<Record<SQLDialect, string>>
   readonly isNotNull: boolean
   readonly hasDefault: boolean
   /** Literal default value. Set when the caller wrote `.defaultTo(123)`. */
@@ -133,6 +137,22 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
       isGenerated: false,
       ...def,
     }
+  }
+
+  /**
+   * Narrows the select, insert and update types of the column to `V` and changes nothing else:
+   * not the DDL, not the codec. A `.references()` column is typed by its own factory, so write
+   * `$type` on the referencing column too.
+   *
+   * ```ts
+   * import { text } from "sumak/schema"
+   *
+   * type UserId = string & { readonly __brand: "UserId" }
+   * text().$type<UserId>()
+   * ```
+   */
+  $type<V extends NonNullable<S>>(): ColumnBuilder<Retype<S, V>, Retype<I, V>, Retype<U, V>, D, R> {
+    return this as any
   }
 
   notNull(): ColumnBuilder<
@@ -348,6 +368,8 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
   }
 }
 
+type Retype<X, V> = V | (null extends X ? null : never) | (undefined extends X ? undefined : never)
+
 /** What a column factory returns: nullable, optional on insert and update until `.notNull()` or `.primaryKey()`. */
 export type NullableColumn<T, I = T, U = I> = ColumnBuilder<
   T | null,
@@ -496,4 +518,70 @@ export function enumType<T extends string>(...values: [T, ...T[]]): NullableColu
 
 export function interval(): NullableColumn<string> {
   return new ColumnBuilder("interval")
+}
+
+/** A database type name for every dialect, or one per dialect. */
+export type DbType = string | Partial<Record<SQLDialect, string>>
+
+const DIALECTS: readonly SQLDialect[] = ["pg", "mysql", "sqlite", "mssql"]
+
+function dialectTypesOf(type: DbType): Partial<Record<SQLDialect, string>> {
+  if (typeof type === "string") {
+    if (type.trim() === "") throw new InvalidSchemaError("customType: dataType is empty")
+    return Object.fromEntries(DIALECTS.map((d) => [d, type]))
+  }
+  const entries = Object.entries(type).filter(([, v]) => v !== undefined)
+  if (entries.length === 0) throw new InvalidSchemaError("customType: dataType names no dialect")
+  for (const [dialect, name] of entries) {
+    if (
+      !DIALECTS.includes(dialect as SQLDialect) ||
+      typeof name !== "string" ||
+      name.trim() === ""
+    ) {
+      throw new InvalidSchemaError(`customType: dataType has no type name for "${dialect}"`)
+    }
+  }
+  return Object.fromEntries(entries)
+}
+
+/**
+ * A column factory for a type the built-in factories do not have. A string `dataType` is used on
+ * every dialect; a record is used per dialect, and printing DDL for a dialect it lacks throws
+ * `UnsupportedDialectFeatureError`. Queries on the column compile on every dialect.
+ *
+ * ```ts
+ * import { customType } from "sumak"
+ *
+ * const citext = customType<{ data: string }>({ dataType: { pg: "citext", mysql: "varchar(255)" } })
+ * const email = citext().notNull()
+ * ```
+ */
+export function customType<D extends { data: unknown; config?: unknown }>(spec: {
+  dataType: DbType | ((config: D["config"]) => DbType)
+  codec?: Codec<D["data"]>
+}): D extends { config: infer C }
+  ? (config: C) => NullableColumn<D["data"]>
+  : () => NullableColumn<D["data"]> {
+  if (spec === null || typeof spec !== "object" || spec.dataType === undefined) {
+    throw new InvalidSchemaError("customType: dataType is required")
+  }
+  for (const key of Object.keys(spec)) {
+    if (key !== "dataType" && key !== "codec") {
+      throw new InvalidSchemaError(
+        `customType: unknown option "${key}"; it takes dataType and codec`,
+      )
+    }
+  }
+  const build = (config?: unknown): NullableColumn<D["data"]> => {
+    const type =
+      typeof spec.dataType === "function" ? spec.dataType(config as D["config"]) : spec.dataType
+    const dialectTypes = dialectTypesOf(type)
+    const name = dialectTypes.pg ?? Object.values(dialectTypes)[0]!
+    return new ColumnBuilder(name, {
+      dialectTypes,
+      ...(spec.codec === undefined ? {} : { codec: spec.codec as Codec }),
+    }) as NullableColumn<D["data"]>
+  }
+  if (typeof spec.dataType !== "function") dialectTypesOf(spec.dataType)
+  return build as any
 }

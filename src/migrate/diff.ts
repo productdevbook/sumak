@@ -18,6 +18,7 @@ import type {
 import type { ExpressionNode } from "../ast/nodes.ts"
 import { tableRef } from "../ast/nodes.ts"
 import { SumakError, InvalidMigrationPlanError } from "../errors.ts"
+import { mapColumnType } from "../printer/ddl-types.ts"
 import type { ColumnBuilder, ColumnDef } from "../schema/column.ts"
 import { isSchema } from "../schema/define-schema.ts"
 import type { Schema } from "../schema/define-schema.ts"
@@ -235,6 +236,7 @@ export function diffSchemas(
   }
 
   assertColumnRenames(opts.renames?.columns ?? {}, beforeAfterRename, afterNorm)
+  if (opts.dialect !== undefined) assertColumnTypes(opts.dialect, afterNorm)
 
   const beforeTables = new Set(Object.keys(beforeAfterRename))
   const afterTables = new Set(Object.keys(afterNorm))
@@ -608,6 +610,7 @@ function diffTable(
         before.columns[c]!._def,
         after.columns[c]!._def,
         typeMigrations[`${name}.${c}`],
+        dialect,
       ),
     )
   }
@@ -633,6 +636,7 @@ function diffTable(
         before.columns[oldName]!._def,
         after.columns[newName]!._def,
         typeMigrations[`${name}.${newName}`],
+        dialect,
       ),
     )
   }
@@ -890,21 +894,55 @@ export function createIndexFromDef(table: string, idx: IndexDef): CreateIndexNod
   return node
 }
 
+function assertColumnTypes(dialect: SQLDialect, tables: Record<string, NormalizedTable>): void {
+  for (const table of Object.values(tables)) {
+    for (const column of Object.values(table.columns)) {
+      const def = column._def
+      if (def.dialectTypes !== undefined) mapColumnType(dialect, def.dataType, def.dialectTypes)
+    }
+  }
+}
+
+function typeChanged(
+  before: ColumnDef,
+  after: ColumnDef,
+  dialect: SQLDialect | undefined,
+): boolean {
+  const own = before.dialectTypes
+  const next = after.dialectTypes
+  if (own === undefined && next === undefined) return before.dataType !== after.dataType
+  if (dialect === undefined) {
+    const names = ["pg", "mysql", "sqlite", "mssql"] as const
+    return names.some((d) =>
+      (own ?? next)![d] !== undefined || next?.[d] !== undefined
+        ? (own === undefined ? before.dataType : own[d]) !==
+          (next === undefined ? after.dataType : next[d])
+        : false,
+    )
+  }
+  return (
+    mapColumnType(dialect, before.dataType, before.dialectTypes).type !==
+    mapColumnType(dialect, after.dataType, after.dialectTypes).type
+  )
+}
+
 function alterActionsForColumn(
   name: string,
   before: ColumnDef,
   after: ColumnDef,
-  typeMigration?: ExpressionNode,
+  typeMigration: ExpressionNode | undefined,
+  dialect: SQLDialect | undefined,
 ): AlterTableAction[] {
   const actions: AlterTableAction[] = []
   const definition = columnDefinitionFromDef(name, after)
-  if (before.dataType !== after.dataType) {
+  if (typeChanged(before, after, dialect)) {
     actions.push({
       kind: "alter_column",
       column: name,
       set: {
         type: "set_data_type",
         dataType: after.dataType,
+        ...(after.dialectTypes === undefined ? {} : { dialectTypes: after.dialectTypes }),
         ...(typeMigration ? { using: typeMigration } : {}),
         notNull: after.isNotNull,
         ...(narrowsType(before.dataType, after.dataType) ? { narrowing: true } : {}),
@@ -1021,6 +1059,7 @@ function columnDefinitionFromDef(name: string, def: ColumnDef): ColumnDefinition
     name,
     dataType: def.dataType,
   }
+  if (def.dialectTypes !== undefined) node.dialectTypes = { ...def.dialectTypes }
   if (def.isNotNull) node.notNull = true
   if (def.isPrimaryKey) node.primaryKey = true
   if (def.isUnique) node.unique = true

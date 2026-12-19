@@ -481,7 +481,7 @@ export class DDLPrinter {
     // sqlite / mssql, shipping a plain PK column that required explicit
     // IDs at INSERT time. Each dialect has a different spelling; do
     // the translation here so `.autoIncrement()` behaves consistently.
-    const mapped = mapColumnType(this.dialect, col.dataType)
+    const mapped = mapColumnType(this.dialect, col.dataType, col.dialectTypes)
     let dataType = mapped.type
     const trailingTokens: string[] = [...mapped.trailing]
     if (mapped.unkeyable && (col.primaryKey || col.unique)) {
@@ -648,7 +648,7 @@ export class DDLPrinter {
   private assertKeyColumns(node: CreateTableNode): void {
     if (this.dialect !== "mysql" && this.dialect !== "mssql") return
     const types = new Map(
-      node.columns.map((c) => [c.name, mapColumnType(this.dialect, c.dataType)]),
+      node.columns.map((c) => [c.name, mapColumnType(this.dialect, c.dataType, c.dialectTypes)]),
     )
     for (const c of node.constraints) {
       if (c.type !== "pk_constraint" && c.type !== "unique_constraint") continue
@@ -966,7 +966,7 @@ export class DDLPrinter {
     if (this.dialect === "mssql") {
       switch (set.type) {
         case "set_data_type": {
-          const type = mapColumnType("mssql", set.dataType).type
+          const type = mapColumnType("mssql", set.dataType, set.dialectTypes).type
           validateDataType(type)
           const notNull = set.notNull ?? (definition ? definition.notNull === true : undefined)
           if (notNull === undefined) {
@@ -987,7 +987,7 @@ export class DDLPrinter {
               `ALTER COLUMN ${set.type} (SQL Server needs the column type restated: ALTER COLUMN <type> [NOT] NULL; set \`definition\` on the alter_column action)`,
             )
           }
-          const type = mapColumnType("mssql", definition.dataType).type
+          const type = mapColumnType("mssql", definition.dataType, definition.dialectTypes).type
           validateDataType(type)
           return `ALTER COLUMN ${col} ${type} ${set.type === "set_not_null" ? "NOT NULL" : "NULL"}`
         case "drop_default":
@@ -1017,11 +1017,16 @@ export class DDLPrinter {
       case "drop_default":
         sub.push("DROP DEFAULT")
         break
-      case "set_data_type":
-        validateDataType(set.dataType)
-        sub.push("SET DATA TYPE", set.dataType)
+      case "set_data_type": {
+        const type =
+          set.dialectTypes === undefined
+            ? set.dataType
+            : mapColumnType(this.dialect, set.dataType, set.dialectTypes).type
+        validateDataType(type)
+        sub.push("SET DATA TYPE", type)
         if (set.using) sub.push("USING", this.printExpr(set.using))
         break
+      }
       case "set_comment":
         throw new UnsupportedDialectFeatureError(
           this.dialect,

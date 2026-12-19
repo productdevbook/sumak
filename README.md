@@ -227,6 +227,41 @@ Every column has a codec: what a value becomes when it is bound against the colu
 
 Rows are decoded from the schema before `result:transform` hooks and result plugins run: a selected column, an aliased one, a joined one, `select *` and `returning` all resolve to their column. `count()` is a number on every database, `sum()` and `avg()` are numbers, and the result of `jsonAgg`, `jsonBuildObject` and `toJson` is parsed where the driver returns text (SQLite, SQL Server). A value that cannot be decoded throws `ResultDecodeError` (`SUMAK_RESULT_DECODE`) with the `table`, `column` and codec, never the value. A column or expression sumak cannot resolve, and the rows of `db.raw` and `executeCompiled`, are returned as the driver gave them. [MIGRATION.md](./MIGRATION.md#values-in-and-out) lists what each database returned before.
 
+#### Custom column types and `$type`
+
+`customType` makes a column factory for a database type the built-in factories do not have. `dataType` is one name for every dialect, or a name per dialect; `codec` says how a value is bound and read back.
+
+```ts
+import { customType, defineSchema, serial, text } from "sumak"
+
+const citext = customType<{ data: string }>({ dataType: { pg: "citext", mysql: "varchar(255)" } })
+const vector = customType<{ data: number[]; config: number }>({
+  dataType: (n) => ({ pg: `vector(${n})` }),
+  codec: {
+    name: "vector",
+    encode: (v) => `[${v.join(",")}]`,
+    decode: (v) => JSON.parse(String(v)) as number[],
+  },
+})
+
+type UserId = string & { readonly __brand: "UserId" }
+
+const schema = defineSchema({
+  tables: {
+    users: {
+      id: serial().primaryKey(),
+      email: citext().notNull().unique(),
+      ref: text().$type<UserId>(),
+      embedding: vector(3),
+    },
+  },
+})
+```
+
+A dialect that `dataType` names no type for throws `UnsupportedDialectFeatureError` when DDL is printed (`generateDDL`, `diffSchemas`, `planMigration`); queries on the column still compile. A spec without `dataType` throws `InvalidSchemaError`.
+
+`$type<V>()` narrows the select, insert and update types of a column to `V`, which must extend the column's type. It changes neither the DDL nor the codec. A brand does not travel through `.references()`: a foreign-key column is typed by its own factory, so write `$type<UserId>()` on the referencing column too.
+
 ### Row types (`InferSelectModel`, etc.)
 
 Three helpers give the row shapes of one table, for function arguments, API responses and form payloads:

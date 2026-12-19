@@ -111,7 +111,11 @@ class Annotate extends ASTWalker {
     if (!Object.hasOwn(table.columns, ref.column)) return undefined
     const def = table.columns[ref.column]!._def
     if (def.codec === undefined && !this.#typed) return undefined
-    return { codec: def.codec, dataType: def.dataType, label: `${name}.${ref.column}` }
+    return {
+      codec: def.codec,
+      dataType: def.dialectTypes?.mssql ?? def.dataType,
+      label: `${name}.${ref.column}`,
+    }
   }
 
   #annotated(

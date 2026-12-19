@@ -159,7 +159,7 @@ function assertIndexableColumns(dialect: string, after: SchemaLike): void {
         const name = typeof entry === "string" ? entry : entry.column
         const builder = table.columns[name]
         if (!builder) continue
-        const mapped = mapColumnType(dialect, builder._def.dataType)
+        const mapped = mapColumnType(dialect, builder._def.dataType, builder._def.dialectTypes)
         if (mapped.unkeyable) {
           throw new UnsupportedDialectFeatureError(
             dialect,

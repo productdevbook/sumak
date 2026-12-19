@@ -24,6 +24,7 @@ export {
   bytea,
   char,
   ColumnBuilder,
+  customType,
   date,
   doublePrecision,
   enumType,
