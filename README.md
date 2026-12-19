@@ -536,6 +536,18 @@ db.selectFrom("users")
 // params: ["A%","%@spam.test","a%"]
 ```
 
+`%` and `_` in the pattern are wildcards. To match user text literally, run it through `escapeLike(text, escape = "\\")` and pass the same character as `escape`: `like` then prints `ESCAPE '<c>'` on every database, so the pattern means the same everywhere. Without `escape`, PostgreSQL, MySQL and MariaDB read a backslash as the escape and SQLite and SQL Server have none. `escapeLike` also escapes `[`, a wildcard on SQL Server. An `escape` that is not one character, is NUL, or is `%`, `_` or `[` throws `InvalidArgumentError`.
+
+```ts
+import { escapeLike } from "sumak"
+
+db.selectFrom("users")
+  .select("id")
+  .where(({ users }) => users.name.like(`${escapeLike(term, "!")}%`, { escape: "!" }))
+  .toSQL()
+// SELECT "id" FROM "users" WHERE ("name" LIKE $1 ESCAPE '!')
+```
+
 ### Range and lists
 
 ```ts
@@ -1327,7 +1339,7 @@ db.deleteFrom("posts").allRows().toSQL()
 
 ## ON CONFLICT / Upsert
 
-One method for every database: `onConflict(columns)` then `doNothing()` or `doUpdate(set, where?)`. It prints `ON CONFLICT` on PostgreSQL and SQLite and `ON DUPLICATE KEY UPDATE` on MySQL; on SQL Server it does not compile (use MERGE). `{ constraint }` is PostgreSQL only. The callback of `doUpdate` sees the table and `excluded`, the row that was not inserted.
+One method for every database: `onConflict(columns)` then `doNothing()` or `doUpdate(set, where?)`. It prints `ON CONFLICT` on PostgreSQL and SQLite and `ON DUPLICATE KEY UPDATE` on MySQL; on SQL Server it does not compile (use MERGE). `{ constraint }` is PostgreSQL only. The callback of `doUpdate` sees the table and `excluded`, the row that was not inserted. On MySQL `excluded.name` prints through the row alias, `INSERT ... VALUES (...) AS `new`ON DUPLICATE KEY UPDATE`name`=`new`.`name``, and an `INSERT ... SELECT` is wrapped as a derived table named `new`; the alias is `new_` when the table is called `new`. MariaDB has no alias and prints `VALUES(`name`)`.
 
 ```ts
 db.insertInto("users")

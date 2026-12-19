@@ -532,7 +532,7 @@ describe("INSERT SQL on every dialect", () => {
           ["Ann", 30, 1, 1],
         ],
         mysql: [
-          "INSERT INTO `users` (`name`, `age`, `tenant_id`) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE `name` = VALUES(`name`), `age` = (`users`.`age` + ?)",
+          "INSERT INTO `users` (`name`, `age`, `tenant_id`) VALUES (?, ?, ?) AS `new` ON DUPLICATE KEY UPDATE `name` = `new`.`name`, `age` = (`users`.`age` + ?)",
           ["Ann", 30, 1, 1],
         ],
         sqlite: [

@@ -235,7 +235,7 @@ describe("$onUpdate", () => {
     )
     const my = sumak({ dialect: mysqlDialect(), schema })
     expect((upsert(my as never) as { sql: string }).sql).toBe(
-      "INSERT INTO `notes` (`id`, `note_body`, `nick_name`, `edit_count`) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE `note_body` = VALUES(`note_body`), `touched_at` = ?",
+      "INSERT INTO `notes` (`id`, `note_body`, `nick_name`, `edit_count`) VALUES (?, ?, ?, ?) AS `new` ON DUPLICATE KEY UPDATE `note_body` = `new`.`note_body`, `touched_at` = ?",
     )
   })
 

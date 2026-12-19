@@ -95,6 +95,9 @@ src/schema/
 src/utils/
   bind.ts constraint-name.ts edit-distance.ts identifier.ts integer.ts json-path.ts limits.ts
   param.ts raw-sentinel.ts security.ts table-ref.ts utf8.ts
+
+  bind.ts constraint-name.ts edit-distance.ts identifier.ts integer.ts json-path.ts like.ts param.ts
+  raw-sentinel.ts security.ts table-ref.ts
 ```
 
 <!-- tree:end -->

@@ -522,7 +522,7 @@ describe("write builders through the plugin pipeline", () => {
           ["Ann", 30, 1, 1],
         ],
         mysql: [
-          "INSERT INTO `users` (`name`, `age`, `tenant_id`) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE `name` = CASE WHEN (`tenant_id` = ?) THEN VALUES(`name`) ELSE `name` END",
+          "INSERT INTO `users` (`name`, `age`, `tenant_id`) VALUES (?, ?, ?) AS `new` ON DUPLICATE KEY UPDATE `name` = CASE WHEN (`users`.`tenant_id` = ?) THEN `new`.`name` ELSE `users`.`name` END",
           ["Ann", 30, 1, 1],
         ],
         sqlite: [
@@ -603,7 +603,7 @@ describe("write builders through the plugin pipeline", () => {
           ["Ann", 30, 1],
         ],
         mysql: [
-          "INSERT INTO `users` (`name`, `age`, `tenant_id`, `created_at`, `updated_at`) VALUES (?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE `name` = VALUES(`name`)",
+          "INSERT INTO `users` (`name`, `age`, `tenant_id`, `created_at`, `updated_at`) VALUES (?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) AS `new` ON DUPLICATE KEY UPDATE `name` = `new`.`name`",
           ["Ann", 30, 1],
         ],
         sqlite: [

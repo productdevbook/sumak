@@ -263,6 +263,10 @@ for (let i = 0; i < rows.length; i += 5000) {
 - Constraint names that sumak generates (`<table>_<column>_key`, `_check`, `_fkey`) are at most 63 UTF-8 bytes on every database; a longer one is cut to 54 bytes, `_` and 8 hex digits of its hash. An ASCII name is the same as before. A name with non-ASCII letters that is 63 characters or less but more than 63 bytes is now shortened too. A live database that holds the old name, the whole name or the name PostgreSQL cut gets no migration step: constraints are matched by what they say, not by name. Only a constraint a migration adds gets the new name.
 - New exports: `ParameterLimitError` and `IdentifierTooLongError`.
 
+### MySQL upserts read the row alias
+
+The SQL text of a MySQL upsert changes, the rows it writes do not. `.doUpdate(({ excluded }) => ...)` is unchanged. On MySQL it prints `INSERT ... VALUES (...) AS \`new\` ON DUPLICATE KEY UPDATE \`name\` = \`new\`.\`name\``instead of`VALUES(\`name\`)`; the alias is `new_`when the table is called`new`. A stored column in the update is qualified with the table name. An `INSERT ... SELECT`whose update reads`excluded`is wrapped as a derived table named`new`. MariaDB keeps `VALUES(\`name\`)`. A test that compares the printed SQL of a MySQL upsert has to expect the new text.
+
 ## 0.4 to 0.5
 
 0.5 gives every error a code, every name one entry, and every value the type its column declares. Run `tsc`, then your tests: the changes below that throw do so when the query is built or run, not at import time.

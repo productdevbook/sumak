@@ -8,7 +8,6 @@ import type {
   TableRefNode,
 } from "../ast/nodes.ts"
 import { unwrapPredicate } from "../ast/typed-expression.ts"
-import { ASTWalker } from "../ast/walker.ts"
 import type { CompiledQueryFn } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
@@ -112,19 +111,6 @@ export interface InsertState {
   readonly insertMode: InsertMode | undefined
   readonly overriding: "SYSTEM" | "USER" | undefined
   readonly ctes: readonly CTENode[]
-}
-
-class ExcludedToValues extends ASTWalker {
-  override visitExpression(expr: ExpressionNode): ExpressionNode {
-    if (expr.type === "column_ref" && expr.table === "excluded") {
-      return Object.freeze({
-        type: "function_call",
-        name: "VALUES",
-        args: [Object.freeze({ type: "column_ref", column: expr.column })],
-      }) as ExpressionNode
-    }
-    return super.visitExpression(expr)
-  }
 }
 
 function outputName(node: ExpressionNode): string | undefined {
@@ -641,7 +627,6 @@ export class InsertBuilder<
         ".doUpdate(set, where) (ON DUPLICATE KEY UPDATE cannot take a condition)",
       )
     }
-    const rewrite = new ExcludedToValues()
     if (action.kind === "nothing") {
       const column = target?.columns?.[0] ?? node.columns[0]
       if (column === undefined) {
@@ -657,7 +642,7 @@ export class InsertBuilder<
     }
     node.onDuplicateKeyUpdate = action.set.map((s) => ({
       column: s.column,
-      value: rewrite.visitExpression(s.value),
+      value: s.value,
     }))
   }
 

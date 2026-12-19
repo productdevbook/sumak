@@ -69,6 +69,7 @@ export interface BinaryOpNode {
   op: string
   left: ExpressionNode
   right: ExpressionNode
+  escape?: string
 }
 
 export interface UnaryOpNode {
