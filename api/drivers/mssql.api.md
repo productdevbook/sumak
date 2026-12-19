@@ -68,7 +68,7 @@ export interface MssqlRequest {
 ````ts
 export interface MssqlResult {
   recordset?: Record<string, unknown>[];
-  recordsets?: Record<string, unknown>[][];
+  recordsets?: unknown;
   rowsAffected: number[];
 }
 ````
@@ -81,7 +81,7 @@ export interface MssqlResult {
 ````ts
 export interface MssqlTransaction {
   /** `level` is one of the `mssql` package's `ISOLATION_LEVEL` numbers. */
-  begin(level?: number): Promise<void>;
+  begin(level?: number): Promise<unknown>;
   commit(): Promise<void>;
   rollback(): Promise<void>;
   request(): MssqlRequest;

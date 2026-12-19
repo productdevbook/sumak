@@ -119,7 +119,7 @@ async function run(query: {
   sql: string
   params: readonly unknown[]
 }): Promise<{ rows: Record<string, unknown>[] }> {
-  const [rows] = await pool.query(query.sql, query.params)
+  const [rows] = await pool.query(query.sql, [...query.params])
   if (Array.isArray(rows)) return { rows: rows as Record<string, unknown>[] }
   return { rows: [] }
 }

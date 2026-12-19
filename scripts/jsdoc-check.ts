@@ -121,13 +121,7 @@ const failures: string[] = []
 
 // A sample that is right but fails because of a defect in the code it documents. An entry that no
 // longer matches an error fails the check, so it is removed when the defect is fixed.
-const knownDefects: { file: string; message: string }[] = [
-  {
-    file: "src/drivers/mysql2.ts",
-    message:
-      "Argument of type 'Pool' is not assignable to parameter of type 'Mysql2Pool | Mysql2Queryable'",
-  },
-]
+const knownDefects: { file: string; message: string }[] = []
 
 function sourceFiles(): string[] {
   const out = spawnSync("git", ["ls-files", "src"], { encoding: "utf8" })

@@ -14,5 +14,5 @@
     "stripInternal": true
   },
   "include": ["src", "test", "bench"],
-  "exclude": ["dist", "node_modules"]
+  "exclude": ["dist", "node_modules", "test/types/clients"]
 }

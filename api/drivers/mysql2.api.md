@@ -60,7 +60,7 @@ export interface Mysql2Pool extends Mysql2Queryable {
  * import and lets tests hand in a mock with the same three methods.
  */
 export interface Mysql2Queryable {
-  query(sql: string, values?: readonly unknown[]): Promise<[Record<string, unknown>[] | Mysql2OkPacket, unknown]>;
+  query(sql: string, values?: unknown[]): Promise<[Record<string, unknown>[] | Mysql2OkPacket, unknown]>;
 }
 ````
 
