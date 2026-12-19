@@ -222,7 +222,7 @@ SQL Server names unique, check and foreign-key constraints `<table>_<column>_key
 ## Build & Scripts
 
 ```bash
-bun install            # package manager: bun (bun.lock)
+bun install            # package manager: bun 1.5 (bun.lock); TypeScript 7.1
 bun run build          # tsdown (rolldown), unbundled ESM + .d.mts per src file
 bun run dev            # vitest watch
 bun run lint           # oxlint + oxfmt --check
