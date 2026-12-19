@@ -20,6 +20,11 @@ describe("parseArgs", () => {
     expect(r.flags.out).toBe("schema.sql")
   })
 
+  it("takes --roles as a value on introspect", () => {
+    expect(parseArgs(["introspect", "--roles", "a,b"]).flags.roles).toBe("a,b")
+    expect(() => parseArgs(["migrate", "--roles", "a"])).toThrow(CliError)
+  })
+
   it("treats a bare --flag as boolean true", () => {
     const r = parseArgs(["migrate", "--help"])
     expect(r.flags.help).toBe(true)

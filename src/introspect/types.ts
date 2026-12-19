@@ -177,6 +177,37 @@ export interface IntrospectedSequence {
   readonly cycle: boolean
 }
 
+/** A role named by the caller of `introspect`. */
+export interface IntrospectedRole {
+  readonly name: string
+  readonly login: boolean
+  readonly superuser: boolean
+  readonly createdb: boolean
+  readonly createrole: boolean
+  readonly inherit: boolean
+  readonly replication: boolean
+  readonly bypassrls: boolean
+  /** `-1` is no limit. */
+  readonly connectionLimit: number
+}
+
+/** The table privileges one introspected role holds on one introspected table. */
+export interface IntrospectedGrant {
+  readonly table: string
+  /** The namespace, when it is not the first one introspected. */
+  readonly schema?: string
+  readonly role: string
+  readonly privileges: readonly (
+    | "SELECT"
+    | "INSERT"
+    | "UPDATE"
+    | "DELETE"
+    | "TRUNCATE"
+    | "REFERENCES"
+    | "TRIGGER"
+  )[]
+}
+
 export interface IntrospectedSchema {
   readonly dialect: "pg" | "mysql" | "sqlite" | "mssql"
   readonly tables: readonly IntrospectedTable[]
@@ -186,6 +217,10 @@ export interface IntrospectedSchema {
    */
   readonly schemas?: readonly string[]
   readonly sequences?: readonly IntrospectedSequence[]
+  /** PostgreSQL, for the roles the caller named. */
+  readonly roles?: readonly IntrospectedRole[]
+  /** PostgreSQL: the privileges of those roles on the introspected tables. */
+  readonly grants?: readonly IntrospectedGrant[]
   /** PostgreSQL only; the other dialects leave the schema objects below out. */
   readonly enums?: readonly IntrospectedEnum[]
   /** In dependency order: a view comes after the views it selects from. */

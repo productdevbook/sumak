@@ -1,9 +1,11 @@
 import type { Driver } from "../driver/types.ts"
 import { InvalidArgumentError } from "../errors.ts"
 import { introspectPgObjects } from "./pg-objects.ts"
+import { readGrantRows, readRoleRows, TABLE_PRIVILEGES } from "./pg-roles.ts"
 import type {
   IntrospectedColumn,
   IntrospectedConstraints,
+  IntrospectedGrant,
   IntrospectedIndex,
   IntrospectedIndexColumn,
   IntrospectedSchema,
@@ -32,9 +34,68 @@ import type {
  */
 export async function introspectPg(
   driver: Driver,
-  options: { schema?: string | readonly string[] } = {},
+  options: { schema?: string | readonly string[]; roles?: readonly string[] } = {},
 ): Promise<IntrospectedSchema> {
+  const base = await introspectNamespaces(driver, options.schema)
+  const names = options.roles ?? []
+  if (names.length === 0) return base
   const requested = options.schema
+  const namespaces = typeof requested === "object" ? requested : [requested ?? "public"]
+  return withRoles(driver, base, namespaces, names)
+}
+
+async function withRoles(
+  driver: Driver,
+  base: IntrospectedSchema,
+  namespaces: readonly string[],
+  names: readonly string[],
+): Promise<IntrospectedSchema> {
+  const roles = await readRoleRows(driver, names)
+  const found = new Set(roles.map((r) => r.name))
+  const missing = names.filter((n) => !found.has(n))
+  if (missing.length > 0) {
+    throw new InvalidArgumentError(
+      `introspect: role ${missing.map((n) => `"${n}"`).join(", ")} does not exist`,
+    )
+  }
+  const rows = await readGrantRows(driver, namespaces, names)
+  const grants = new Map<
+    string,
+    {
+      entry: Omit<IntrospectedGrant, "privileges">
+      list: IntrospectedGrant["privileges"][number][]
+    }
+  >()
+  for (const r of rows) {
+    const id = `${r.role}\0${r.namespace}\0${r.table}`
+    let g = grants.get(id)
+    if (g === undefined) {
+      g = {
+        entry: {
+          table: r.table,
+          ...(r.namespace === namespaces[0] ? {} : { schema: r.namespace }),
+          role: r.role,
+        },
+        list: [],
+      }
+      grants.set(id, g)
+    }
+    g.list.push(r.privilege)
+  }
+  for (const g of grants.values()) {
+    g.list.sort((a, b) => TABLE_PRIVILEGES.indexOf(a) - TABLE_PRIVILEGES.indexOf(b))
+  }
+  return {
+    ...base,
+    roles,
+    grants: [...grants.values()].map((g) => ({ ...g.entry, privileges: g.list })),
+  }
+}
+
+async function introspectNamespaces(
+  driver: Driver,
+  requested: string | readonly string[] | undefined,
+): Promise<IntrospectedSchema> {
   if (requested === undefined || typeof requested === "string") {
     return introspectNamespace(driver, requested ?? "public", undefined)
   }

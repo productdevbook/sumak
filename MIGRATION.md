@@ -5,6 +5,7 @@ Four guides, newest first: [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.
 - [0.5 to 0.6](#05-to-06)
   - [Column names](#column-names)
   - [Namespaces](#namespaces)
+  - [Roles and grants](#roles-and-grants)
   - [Plugins](#plugins)
 - [0.4 to 0.5](#04-to-05)
   - [Errors](#errors)
@@ -116,6 +117,16 @@ const schema = defineSchema({
 - `ColumnBuilder` has a sixth type parameter (`true` after `generatedAlwaysAsIdentity()`); code that names `ColumnBuilder<S, I, U, D, R>` is unchanged.
 - `DDLNode` has a `reset_identity` node, `AlterColumnSet` has `add_identity`, `set_identity` and `drop_identity`, `DropSequenceNode` has `ownedByIdentity`, and `ColumnDefinitionNode` has `identity`. A `switch` over `DDLNode["type"]` that is exhaustive needs the new case.
 - `IntrospectedColumn` has `identity`.
+
+### Roles and grants
+
+**`roles` and `grants` are new, PostgreSQL only; no 0.5 program changes.** `role()` and `grant()` come from `sumak`. Two type-level changes can touch code that names the types:
+
+- `Schema<T, V, F>` gains a fourth parameter `R` (the roles, default `any`); `PolicyContext<DB>` and `TypedPolicy<DB>` gain `R` as well. A schema that lists `roles` types a policy's `.to(...)` by them; one that does not takes any string, as before.
+- `DDLNode` gains `create_role`, `alter_role`, `drop_role`, `grant` and `revoke`, `FEATURES` gains `ROLES`, and `SchemaObjects` gains `roles` and `grants`. `db.compile()` refuses the new nodes like every DDL node.
+
+- Dropping a role is destructive and happens only in a plan between two schema values; the live reader and the CLI read only the roles a schema lists and never drop one.
+- `introspect()` takes `roles` (PostgreSQL), `IntrospectedSchema` gains `roles` and `grants`, and `sumak introspect` takes `--roles a,b`.
 
 ### Plugins
 

@@ -1,10 +1,13 @@
 import { camel, roundTrips, snake as snakeOf } from "../schema/name-map.ts"
+import { resolveRole, TABLE_PRIVILEGES } from "../schema/role.ts"
 import { resolveSequence } from "../schema/sequence.ts"
 import type {
   IntrospectedColumn,
   IntrospectedEnum,
   IntrospectedFunction,
+  IntrospectedGrant,
   IntrospectedPolicy,
+  IntrospectedRole,
   IntrospectedSchema,
   IntrospectedSequence,
   IntrospectedTable,
@@ -104,10 +107,14 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
   const names = naming(schema, opts.casing ?? "auto")
   const namespaces = schema.schemas ?? []
   const sequences = schema.sequences ?? []
+  const roles = schema.roles ?? []
+  const grants = schema.grants ?? []
   const hasObjects =
     names.snake ||
     namespaces.length > 0 ||
     sequences.length > 0 ||
+    roles.length > 0 ||
+    grants.length > 0 ||
     (schema.enums?.length ?? 0) > 0 ||
     (schema.views?.length ?? 0) > 0 ||
     (schema.functions?.length ?? 0) > 0 ||
@@ -145,6 +152,18 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
     body.push(`${indent}  sequences: {`)
     for (const sq of sequences) body.push(...renderSequence(sq, indent + "    "))
     body.push(`${indent}  },`)
+  }
+  if (roles.length > 0) {
+    usedFactories.add("role")
+    body.push(`${indent}  roles: {`)
+    for (const r of roles) body.push(`${indent}    ${identifier(r.name)}: ${renderRole(r)},`)
+    body.push(`${indent}  },`)
+  }
+  if (grants.length > 0) {
+    usedFactories.add("grant")
+    body.push(`${indent}  grants: [`)
+    for (const g of grants) body.push(`${indent}    ${renderGrant(g)},`)
+    body.push(`${indent}  ],`)
   }
 
   const enums = schema.enums ?? []
@@ -205,7 +224,10 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
   }
   const rlsTables = new Set(rls.map(([table]) => table))
   const policies = schema.policies ?? []
-  const kept = policies.filter((p) => rlsTables.has(p.table))
+  const listedRoles = new Set(roles.map((r) => r.name))
+  const namesUnlisted = (p: IntrospectedPolicy): string[] =>
+    roles.length === 0 ? [] : p.roles.filter((r) => !listedRoles.has(r))
+  const kept = policies.filter((p) => rlsTables.has(p.table) && namesUnlisted(p).length === 0)
   if (kept.length > 0) {
     chain.push(`${indent}  .policies(({ createPolicy }) => [`)
     for (const p of kept) chain.push(...renderPolicy(p, indent + "    ", usage))
@@ -215,6 +237,16 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
     if (!rlsTables.has(p.table)) {
       chain.push(
         `${indent}  // TODO: policy ${str(p.name)} on ${str(p.table)} left out: row level security is not enabled on the table`,
+      )
+    } else if (namesUnlisted(p).length > 0) {
+      chain.push(
+        `${indent}  // TODO: policy ${str(p.name)} on ${str(p.table)} left out: it is to ${namesUnlisted(
+          p,
+        )
+          .map((r) => str(r))
+          .join(
+            ", ",
+          )}, which ${namesUnlisted(p).length === 1 ? "is" : "are"} not in roles (pass ${namesUnlisted(p).length === 1 ? "it" : "them"} to introspect's roles option)`,
       )
     }
   }
@@ -240,6 +272,35 @@ function qualifyTables(schema: IntrospectedSchema): IntrospectedSchema {
       return { ...rest, name: `${t.schema}.${t.name}` }
     }),
   }
+}
+
+function renderRole(r: IntrospectedRole): string {
+  const defaults = resolveRole({})
+  const fields: string[] = []
+  for (const key of [
+    "login",
+    "superuser",
+    "createdb",
+    "createrole",
+    "inherit",
+    "replication",
+    "bypassrls",
+    "connectionLimit",
+  ] as const) {
+    if (r[key] !== defaults[key]) fields.push(`${key}: ${String(r[key])}`)
+  }
+  return `role(${fields.length === 0 ? "" : `{ ${fields.join(", ")} }`})`
+}
+
+function renderGrant(g: IntrospectedGrant): string {
+  const key = g.schema === undefined ? g.table : `${g.schema}.${g.table}`
+  const all = TABLE_PRIVILEGES.every((p) => g.privileges.includes(p))
+  const privileges = all
+    ? str("ALL")
+    : g.privileges.length === 1
+      ? str(g.privileges[0]!)
+      : str([...g.privileges])
+  return `grant(${privileges}, ${str(key)}).to(${str(g.role)})`
 }
 
 function renderSequence(sq: IntrospectedSequence, indent: string): string[] {

@@ -14,7 +14,7 @@ const GLOBAL_FLAGS: FlagSpec = { config: "value", help: "boolean" }
 
 const COMMAND_FLAGS: Readonly<Record<string, FlagSpec>> = {
   migrate: { "allow-destructive": "boolean", transaction: "boolean", lock: "boolean" },
-  introspect: { out: "value", print: "boolean", casing: "value" },
+  introspect: { out: "value", print: "boolean", casing: "value", roles: "value" },
   generate: { out: "value", "allow-destructive": "boolean" },
 }
 

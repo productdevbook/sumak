@@ -7,6 +7,7 @@ import {
   createSequenceNode,
   ownedByNode,
 } from "../../migrate/schema-namespaces.ts"
+import { createRoleNode, diffGrants } from "../../migrate/schema-roles.ts"
 import { DDLPrinter } from "../../printer/ddl.ts"
 import { withoutCatalogTables } from "../../schema/catalog.ts"
 import type { AnySchema } from "../../schema/define-schema.ts"
@@ -48,7 +49,12 @@ export function generateDDL(
     schemas,
     sequences: lowered.sequences,
     tables: Object.keys(tables),
+    roles: db.definition.objects.roles ?? {},
+    grants: db.definition.objects.grants ?? [],
   })
+  for (const [name, def] of Object.entries(db.definition.objects.roles ?? {})) {
+    results.push(printer.print(createRoleNode(name, def)))
+  }
   for (const name of schemas) {
     const node: DDLNode = ifNotExists
       ? { type: "create_schema", name, ifNotExists: true }
@@ -70,5 +76,7 @@ export function generateDDL(
   for (const [key, def] of Object.entries(lowered.sequences)) {
     if (def.ownedBy !== undefined) results.push(printer.print(ownedByNode(key, def)))
   }
+  const grants = diffGrants([], db.definition.objects.grants ?? [], new Set()).grant
+  for (const node of grants) results.push(printer.print(node))
   return results
 }

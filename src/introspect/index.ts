@@ -1,5 +1,5 @@
 import type { Driver } from "../driver/types.ts"
-import { InvalidArgumentError } from "../errors.ts"
+import { InvalidArgumentError, UnsupportedDialectFeatureError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
 import { generateSchemaCode } from "./generate.ts"
 import { introspectMssql } from "./mssql.ts"
@@ -25,11 +25,22 @@ import type { IntrospectedSchema } from "./types.ts"
 export async function introspect(
   driver: Driver,
   dialect: SQLDialect,
-  options: { schema?: string | readonly string[]; database?: string } = {},
+  options: {
+    schema?: string | readonly string[]
+    database?: string
+    /** PostgreSQL: the roles to read, and their grants on the introspected tables. */
+    roles?: readonly string[]
+  } = {},
 ): Promise<IntrospectedSchema> {
+  if (dialect !== "pg" && (options.roles?.length ?? 0) > 0) {
+    throw new UnsupportedDialectFeatureError(dialect, "introspecting roles")
+  }
   switch (dialect) {
     case "pg":
-      return introspectPg(driver, { schema: options.schema })
+      return introspectPg(driver, {
+        schema: options.schema,
+        ...(options.roles === undefined ? {} : { roles: options.roles }),
+      })
     case "mysql":
       return introspectMysql(driver, { database: options.database })
     case "sqlite":
@@ -53,7 +64,9 @@ export type {
   IntrospectedEnum,
   IntrospectedFunction,
   IntrospectedFunctionArg,
+  IntrospectedGrant,
   IntrospectedPolicy,
+  IntrospectedRole,
   IntrospectedSchema,
   IntrospectedSequence,
   IntrospectedTable,

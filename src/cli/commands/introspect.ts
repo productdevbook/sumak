@@ -18,6 +18,7 @@ import { CliError } from "../errors.ts"
  *   --out <path>   override outFile
  *   --print        force stdout even when outFile is set
  *   --casing <m>   auto (default), snake_case or none: how column keys are written
+ *   --roles a,b    PostgreSQL: also read these roles and their grants on the tables
  */
 export async function introspectCommand(
   config: CliConfig,
@@ -27,6 +28,17 @@ export async function introspectCommand(
   },
 ): Promise<void> {
   const driver = await config.driver()
+  const rolesFlag = args.flags.roles
+  const roles =
+    typeof rolesFlag === "string"
+      ? rolesFlag
+          .split(",")
+          .map((r) => r.trim())
+          .filter((r) => r !== "")
+      : []
+  if (roles.length > 0 && config.dialect !== "pg") {
+    throw new CliError("SUMAK_CLI_USAGE", "--roles is PostgreSQL only")
+  }
   // Dispatch on dialect; each reader returns the normalised
   // IntrospectedSchema shape which generateSchemaCode turns into
   // ready-to-write sumak source.
@@ -38,6 +50,7 @@ export async function introspectCommand(
             config.namespaces === undefined || config.namespaces.length === 0
               ? config.namespace
               : [config.namespace ?? "public", ...config.namespaces],
+          ...(roles.length === 0 ? {} : { roles }),
         })
       case "mysql":
         return introspectMysql(driver, { database: config.namespace })

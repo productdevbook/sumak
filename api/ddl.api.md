@@ -2478,6 +2478,8 @@ export interface CreateViewNode {
 ````ts
 /** @experimental */
 export type DDLNode = BackfillColumnNode | ResetIdentityNode | CreateTableNode | AlterTableNode | DropTableNode | CreateIndexNode | DropIndexNode | CreateViewNode | DropViewNode | RefreshMaterializedViewNode | TruncateTableNode | CreateSchemaNode | DropSchemaNode | CommentNode | CreateSequenceNode | DropSequenceNode | AlterSequenceNode | VacuumNode | AnalyzeNode | ReindexNode | CreatePolicyNode | DropPolicyNode | AlterPolicyNode | CreateExtensionNode | DropExtensionNode | CreateTypeEnumNode | DropTypeNode | CreateDomainNode | DropDomainNode | AlterTypeAddValueNode | AlterTypeRenameNode | AlterTypeRenameValueNode | LockTableNode | CopyNode | ListenNode | UnlistenNode | NotifyNode | CreateFunctionNode | DropFunctionNode | CreateTriggerNode | DropTriggerNode;
+
+export type DDLNode = RoleDDLNode | BackfillColumnNode | CreateTableNode | AlterTableNode | DropTableNode | CreateIndexNode | DropIndexNode | CreateViewNode | DropViewNode | RefreshMaterializedViewNode | TruncateTableNode | CreateSchemaNode | DropSchemaNode | CommentNode | CreateSequenceNode | DropSequenceNode | AlterSequenceNode | VacuumNode | AnalyzeNode | ReindexNode | CreatePolicyNode | DropPolicyNode | AlterPolicyNode | CreateExtensionNode | DropExtensionNode | CreateTypeEnumNode | DropTypeNode | CreateDomainNode | DropDomainNode | AlterTypeAddValueNode | AlterTypeRenameNode | AlterTypeRenameValueNode | LockTableNode | CopyNode | ListenNode | UnlistenNode | NotifyNode | CreateFunctionNode | DropFunctionNode | CreateTriggerNode | DropTriggerNode;
 ````
 
 ## DdlDb

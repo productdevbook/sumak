@@ -94,6 +94,10 @@ export interface IntrospectedSchema {
    */
   readonly schemas?: readonly string[];
   readonly sequences?: readonly IntrospectedSequence[];
+  /** PostgreSQL, for the roles the caller named. */
+  readonly roles?: readonly IntrospectedRole[];
+  /** PostgreSQL: the privileges of those roles on the introspected tables. */
+  readonly grants?: readonly IntrospectedGrant[];
   /** PostgreSQL only; the other dialects leave the schema objects below out. */
   readonly enums?: readonly IntrospectedEnum[];
   /** In dependency order: a view comes after the views it selects from. */
@@ -190,6 +194,8 @@ export declare function generateSchemaCode(input: IntrospectedSchema, opts?: Gen
 export declare function introspect(driver: Driver, dialect: SQLDialect, options?: {
   schema?: string | readonly string[];
   database?: string;
+  /** PostgreSQL: the roles to read, and their grants on the introspected tables. */
+  roles?: readonly string[];
 }): Promise<IntrospectedSchema>;
 ````
 
@@ -248,6 +254,7 @@ export declare function introspectMysql(driver: Driver, options?: {
  */
 export declare function introspectPg(driver: Driver, options?: {
   schema?: string | readonly string[];
+  roles?: readonly string[];
 }): Promise<IntrospectedSchema>;
 ````
 

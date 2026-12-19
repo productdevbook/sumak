@@ -594,6 +594,11 @@ const DDL_NODE_TYPES = new Set<string>([
   "drop_function",
   "create_trigger",
   "drop_trigger",
+  "create_role",
+  "alter_role",
+  "drop_role",
+  "grant",
+  "revoke",
 ])
 
 function extractTableName(node: ASTNode, schema: AnySchema): string | undefined {

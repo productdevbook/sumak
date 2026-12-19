@@ -14,11 +14,20 @@ function assertNoNamespaces(dialect: "mysql" | "sqlite", desired: SchemaLike): v
     schemas: spec.schemas,
     sequences: spec.sequences,
     tables: Object.keys(normalizeSchema(spec.tables)),
+    roles: spec.roles,
+    grants: spec.grants,
   })
 }
 
 function assertSingleNamespace(desired: SchemaLike): void {
   const spec = splitSchema(desired)
+  assertNamespacesSupported("mssql", {
+    schemas: [],
+    sequences: spec.sequences,
+    tables: [],
+    roles: spec.roles,
+    grants: spec.grants,
+  })
   const qualified = Object.keys(normalizeSchema(spec.tables)).some((key) => key.includes("."))
   if (spec.schemas.length > 0 || qualified) {
     throw new UnsupportedDialectFeatureError(

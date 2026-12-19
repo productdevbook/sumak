@@ -9,14 +9,18 @@ import { compileDDL } from "../builder/ddl/db.ts"
 import { runInTransaction } from "../driver/transaction.ts"
 import type { Driver } from "../driver/types.ts"
 import { introspectPgObjects } from "../introspect/pg-objects.ts"
+import { readGrantRows, readRoleRows } from "../introspect/pg-roles.ts"
 import type {
   IntrospectedFunction,
   IntrospectedPolicy,
+  IntrospectedRole,
   IntrospectedSchema,
   IntrospectedTrigger,
 } from "../introspect/types.ts"
 import { isSchema, managedKinds } from "../schema/define-schema.ts"
 import type { SchemaKind } from "../schema/define-schema.ts"
+import { sameRole } from "../schema/role.ts"
+import type { GrantDef, RoleDef } from "../schema/role.ts"
 import { sameSequence } from "../schema/sequence.ts"
 import type { SequenceDef, SequenceType } from "../schema/sequence.ts"
 import type { NormalizedTable } from "../schema/table.ts"
@@ -30,6 +34,7 @@ import { mergeTable, nameConstraints, removedTable } from "./live-tables.ts"
 import type { Entry, LiveConstraint, LiveTable } from "./live-tables.ts"
 import type { LiveSchema } from "./live.ts"
 import { MigrationRequiresDriverError } from "./runner.ts"
+import { createRoleNode } from "./schema-roles.ts"
 
 type Objects = Required<
   Pick<IntrospectedSchema, "enums" | "views" | "functions" | "triggers" | "rls" | "policies">
@@ -484,6 +489,49 @@ function mergeSequences(
   return sequences
 }
 
+const toRoleDef = (r: IntrospectedRole): RoleDef => ({
+  __brand: "sumak.role",
+  login: r.login,
+  superuser: r.superuser,
+  inherit: r.inherit,
+  createdb: r.createdb,
+  createrole: r.createrole,
+  replication: r.replication,
+  bypassrls: r.bypassrls,
+  connectionLimit: r.connectionLimit,
+})
+
+async function readRoles(driver: Driver, names: readonly string[]): Promise<Map<string, RoleDef>> {
+  return new Map((await readRoleRows(driver, names)).map((r) => [r.name, toRoleDef(r)]))
+}
+
+async function readGrants(
+  driver: Driver,
+  namespaces: readonly string[],
+  roles: readonly string[],
+  qualify: Qualify,
+): Promise<GrantDef[]> {
+  const rows = await readGrantRows(driver, namespaces, roles)
+  return rows.map((r) => ({
+    __brand: "sumak.grant",
+    privileges: [r.privilege],
+    table: qualify(r.namespace, r.table),
+    role: r.role,
+  }))
+}
+
+function mergeRoles(
+  spec: ReturnType<typeof splitSchema>,
+  live: ReadonlyMap<string, RoleDef>,
+): Record<string, RoleDef> {
+  const roles: Record<string, RoleDef> = {}
+  for (const [name, def] of live) {
+    const user = spec.roles[name]
+    roles[name] = user !== undefined && sameRole(user, def) ? user : def
+  }
+  return roles
+}
+
 interface SequenceRow {
   ns: string
   name: string
@@ -542,6 +590,8 @@ function compose(
   entriesByTable: Map<string, Entry[]>,
   sequences: readonly LiveSequence[],
   schemas: readonly string[],
+  roles: ReadonlyMap<string, RoleDef>,
+  grants: readonly GrantDef[],
 ): LiveSchema {
   const out: Outcome = { removals: [], warnings: [] }
   const desiredTables = normalizeSchema(spec.tables)
@@ -576,6 +626,8 @@ function compose(
     ...mergeObjects(spec, managed, live, scratch, removed, out),
     schemas,
     sequences: mergeSequences(spec, managed, sequences, out),
+    roles: mergeRoles(spec, roles),
+    grants,
   }
   return {
     before: { __brand: "sumak.schema", tables, objects } as unknown as SchemaLike,
@@ -612,6 +664,8 @@ export async function readLivePg(
     objects: {
       schemas: spec.schemas,
       sequences: spec.sequences,
+      roles: {},
+      grants: [],
       enums: spec.enums,
       views: spec.views,
       functions: spec.functions,
@@ -636,7 +690,17 @@ export async function readLivePg(
       const liveSequences = managed.has("sequences")
         ? await readSequences(tx, [namespace, ...present], liveKey)
         : []
-      if (isEmpty(live, managed) && present.length === 0 && liveSequences.length === 0) {
+      const roleNames = managed.has("roles") ? Object.keys(spec.roles) : []
+      const liveRoles = await readRoles(tx, roleNames)
+      const liveGrants = managed.has("grants")
+        ? await readGrants(tx, [namespace, ...present], roleNames, liveKey)
+        : []
+      if (
+        isEmpty(live, managed) &&
+        present.length === 0 &&
+        liveSequences.length === 0 &&
+        liveRoles.size === 0
+      ) {
         result = { before: {}, removals: [], warnings: [] }
         throw new RolledBack()
       }
@@ -646,6 +710,11 @@ export async function readLivePg(
         await tx.execute(`ALTER SCHEMA ${q(ns)} RENAME TO ${q(`${scratchName}_live${i}`)}`, [])
       }
       await tx.execute(`SET LOCAL search_path TO ${q(scratchName)}, ${q(namespace)}`, [])
+      for (const name of roleNames) {
+        if (!liveRoles.has(name)) {
+          await tx.execute(compileDDL(db, createRoleNode(name, spec.roles[name]!)).sql, [])
+        }
+      }
       for (const node of diffSchemas({}, scratchDesired)) {
         const step = compileDDL(db, node)
         await tx.execute(step.sql, step.params)
@@ -657,7 +726,17 @@ export async function readLivePg(
           scratch.tables.set(key, table)
         }
       }
-      result = compose(spec, managed, live, scratch, entriesByTable, liveSequences, present)
+      result = compose(
+        spec,
+        managed,
+        live,
+        scratch,
+        entriesByTable,
+        liveSequences,
+        present,
+        liveRoles,
+        liveGrants,
+      )
       throw new RolledBack()
     })
   } catch (err) {

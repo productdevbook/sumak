@@ -3112,12 +3112,41 @@ const schema = defineSchema({
 
 `readLiveSchema` reads the default namespace and every listed one (option `namespaces`, default the `schemas` of the schema; the CLI takes `namespaces` in its config) and returns qualified keys. A namespace the schema does not list is not read and not touched. `readLiveSchema` over namespaces is PostgreSQL only. `introspect(driver, "pg", { schema: ["public", "billing"] })` reads several namespaces; `generateSchemaCode` then writes `schemas`, the qualified keys and the sequences no column owns.
 
+### Roles and grants
+
+`roles` and `grants` describe PostgreSQL roles and their privileges on tables. `role()` takes `login`, `superuser`, `createdb`, `createrole`, `inherit`, `replication`, `bypassrls` and `connectionLimit`; there is no password option, a secret does not belong in a schema or a migration file. `grant(privileges, tableKey).to(roleKey)` takes `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `REFERENCES`, `TRIGGER` or `ALL`, one or a list; column-level grants are not managed.
+
+```ts
+import { defineSchema, grant, integer, role, serial, sql } from "sumak"
+
+const schema = defineSchema({
+  roles: { app_user: role({ login: false }), report_reader: role({ login: true }) },
+  grants: [
+    grant(["SELECT", "INSERT"], "orders").to("app_user"),
+    grant("SELECT", "orders").to("report_reader"),
+  ],
+  tables: { orders: { id: serial().primaryKey(), total: integer() } },
+})
+  .rls({ orders: "enable" })
+  .policies(({ createPolicy }) => [
+    createPolicy("own")
+      .on("orders")
+      .to("app_user")
+      .using(sql`true`)
+      .build(),
+  ])
+```
+
+The plan creates the roles first, then the tables, then the grants and the policies that name the roles; it drops in the reverse order, revoking a role's grants before `DROP ROLE`. Once a schema lists `roles`, a policy's `.to(...)` takes only those keys and `public`, `current_user` and `session_user` (a type error otherwise, and `InvalidSchemaError` in JavaScript); a schema without `roles` takes any name. A grant to a role the schema does not list, or on a table it does not have, throws.
+
+Roles belong to the whole database cluster, so `readLiveSchema` and the CLI read only the roles the schema lists, and never drop one: a role is dropped (`DROP ROLE`, behind `allowDestructive`) only in a plan between two schema values, where the removal is known. Removing a grant is `REVOKE` and is not gated. `DROP OWNED` and `REASSIGN OWNED` are never printed, so a role that still owns an object is refused by the database (`MigrationStepError`). `ALL` is the seven table privileges; the privileges a table's owner holds on its own table are not read back as grants. Other dialects throw `UnsupportedDialectFeatureError`. `introspect(driver, "pg", { roles: ["app_user"] })` (CLI: `sumak introspect --roles app_user`) reads those roles and their grants on the introspected tables, and `generateSchemaCode` writes `roles` and `grants`; a policy to a role that was not asked for is left out with a `// TODO` line.
+
 ### Tables in another database
 
 `defineTable(name, columns, { catalog })` declares a table that lives in another database of the same server. It is typed and queryable, and it is outside the migration: `diffSchemas`, `planMigration`, `readLiveSchema`, `generateDDL` and the CLI never create, alter, drop, read or compare it, and a foreign key that points at it throws `InvalidSchemaError`. A plain table and a table with a catalog may print the same schema-qualified name.
 
 ```ts
-import { defineSchema, defineTable, integer, serial } from "sumak/schema"
+import { defineSchema, defineTable, integer, serial } from "sumak"
 
 const schema = defineSchema({
   tables: {

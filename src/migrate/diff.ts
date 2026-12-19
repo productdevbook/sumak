@@ -26,6 +26,7 @@ import { withoutCatalogTables } from "../schema/catalog.ts"
 import type { ColumnBuilder, ColumnDef } from "../schema/column.ts"
 import { isSchema } from "../schema/define-schema.ts"
 import type { Schema } from "../schema/define-schema.ts"
+import type { GrantDef } from "../schema/role.ts"
 import { splitTableKey } from "../schema/table-key.ts"
 import {
   isNormalizedRecord,
@@ -55,6 +56,8 @@ import type { SequencesMap } from "./schema-namespaces.ts"
 import { callNames, canonicalJson, diffEnums, diffViews, enumsInUse } from "./schema-objects.ts"
 import { diffPolicies } from "./schema-policies.ts"
 import type { PoliciesList, RlsMap } from "./schema-policies.ts"
+import { diffGrants, diffRoles } from "./schema-roles.ts"
+import type { RolesMap } from "./schema-roles.ts"
 import { diffRoutines } from "./schema-routines.ts"
 
 /**
@@ -272,9 +275,12 @@ export function diffSchemas(
   const additive: DDLNode[] = []
   const trailing: DDLNode[] = []
   const ignoreNamespaceRemovals = opts.allowDestructive === "ignore"
+  const roleDiff = diffRoles(before.roles, after.roles, ignoreNamespaceRemovals)
   const namespaceDiff = diffNamespaces(before.schemas, after.schemas, ignoreNamespaceRemovals)
   const sequenceDiff = diffSequences(before.sequences, after.sequences, ignoreNamespaceRemovals)
   additive.push(
+    ...roleDiff.create,
+    ...roleDiff.alter,
     ...namespaceDiff.create,
     ...sequenceDiff.create,
     ...sequenceDiff.alter,
@@ -299,6 +305,18 @@ export function diffSchemas(
   const routineDiff = diffRoutines(before, after, { ignoreRemovals, removedTables })
   if (!ignoreRemovals) assertNoDanglingCalls(before, after)
   const viewDiff = diffViews(before.views, after.views, ignoreRemovals, routineDiff.droppedNames)
+  const renamedTables = new Map(
+    Object.entries(tableRenames).filter(
+      ([from, to]) => from !== to && afterNorm[to] && !afterNorm[from],
+    ),
+  )
+  const grantDiff = diffGrants(
+    before.grants.map((g) =>
+      renamedTables.has(g.table) ? { ...g, table: renamedTables.get(g.table)! } : g,
+    ),
+    after.grants,
+    removedTables,
+  )
   const policyDiff = diffPolicies(before, after, {
     ignoreRemovals,
     removedTables,
@@ -400,6 +418,7 @@ export function diffSchemas(
     ...namespaceDiff.drop,
   ]
   additive.push(...trailing)
+  additive.push(...grantDiff.grant)
   additive.push(
     ...routineDiff.createFunctions,
     ...viewDiff.create,
@@ -408,25 +427,27 @@ export function diffSchemas(
     ...policyDiff.createPolicies,
   )
   const dropFirst = [
+    ...grantDiff.revoke,
     ...policyDiff.dropPolicies,
     ...policyDiff.dropRls,
     ...routineDiff.dropTriggers,
     ...viewDiff.dropFirst,
     ...routineDiff.dropFunctions,
   ]
-  if ([...destructive, ...additive].some(isDestructive)) {
+  const last = roleDiff.drop
+  if ([...destructive, ...additive, ...last].some(isDestructive)) {
     if (opts.allowDestructive === true) {
       // OK, merge.
     } else if (opts.allowDestructive === "ignore") {
       return [...dropFirst, ...additive]
     } else {
       throw new DestructiveMigrationError(
-        describeDestructive([...destructive, ...additive].filter(isDestructive)),
+        describeDestructive([...destructive, ...additive, ...last].filter(isDestructive)),
       )
     }
   }
 
-  return [...dropFirst, ...destructive, ...additive]
+  return [...dropFirst, ...destructive, ...additive, ...last]
 }
 
 /**
@@ -494,6 +515,7 @@ function describeDestructive(nodes: DDLNode[]): string {
       if (n.type === "drop_sequence")
         return `DROP SEQUENCE ${n.schema ? `${n.schema}.` : ""}${n.name}`
       if (n.type === "drop_schema") return `DROP SCHEMA ${n.name}`
+      if (n.type === "drop_role") return `DROP ROLE ${n.name}`
       if (n.type === "drop_index") return `DROP INDEX ${n.name}`
       if (n.type === "alter_table") {
         const drops = n.actions
@@ -534,6 +556,7 @@ export function isDestructive(node: DDLNode): boolean {
     case "drop_table":
     case "drop_type":
     case "drop_schema":
+    case "drop_role":
     case "drop_index":
     case "truncate_table":
       return true
@@ -1635,6 +1658,8 @@ export function splitSchema(input: SchemaLike): {
   tables: SchemaDef
   schemas: readonly string[]
   sequences: SequencesMap
+  roles: RolesMap
+  grants: readonly GrantDef[]
   enums: Readonly<Record<string, readonly string[]>>
   views: Readonly<Record<string, CreateViewNode>>
   functions: readonly CreateFunctionNode[]
@@ -1648,6 +1673,8 @@ export function splitSchema(input: SchemaLike): {
       tables: withoutCatalogTables((lowered.normalized ?? input.tables) as SchemaDef),
       schemas: input.objects.schemas ?? [],
       sequences: lowered.sequences,
+      roles: input.objects.roles ?? {},
+      grants: input.objects.grants ?? [],
       enums: input.objects.enums,
       views: lowered.views,
       functions: input.objects.functions,
@@ -1660,6 +1687,8 @@ export function splitSchema(input: SchemaLike): {
     tables: withoutCatalogTables(input as SchemaDef),
     schemas: [],
     sequences: {},
+    roles: {},
+    grants: [],
     enums: {},
     views: {},
     functions: [],
