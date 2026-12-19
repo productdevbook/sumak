@@ -6,6 +6,7 @@ import type {
   MergeNode,
   SelectNode,
   SoftDeleteMode,
+  TableRefNode,
   UpdateNode,
 } from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
@@ -18,6 +19,8 @@ import {
   sourceName,
 } from "./row-scope.ts"
 import type { RowScope } from "./row-scope.ts"
+import { tableKey } from "./table-key.ts"
+import type { TableKeys } from "./table-key.ts"
 import type { PluginSchema, PluginTargets, SumakPlugin } from "./types.ts"
 
 /**
@@ -95,11 +98,13 @@ export class SoftDeletePlugin implements SumakPlugin {
   readonly #tables: ReadonlySet<string>
   readonly #column: string
   readonly #flag: SoftDeleteFlag
-  readonly targets: PluginTargets
   readonly #config: SoftDeletePluginConfig
+  readonly #known: TableKeys | undefined
+  readonly targets: PluginTargets
 
-  constructor(config: SoftDeletePluginConfig) {
+  constructor(config: SoftDeletePluginConfig, known?: TableKeys) {
     this.#config = config
+    this.#known = known
     this.targets = {
       tables: [...config.tables],
       columns:
@@ -116,6 +121,14 @@ export class SoftDeletePlugin implements SumakPlugin {
     if (this.#config.column !== undefined) return this
     const column = defaultKey(schema, "softDelete", "column", this.#config.tables, this.#column)
     return new SoftDeletePlugin({ ...this.#config, column })
+  }
+
+  forTables(tables: TableKeys): SumakPlugin {
+    return new SoftDeletePlugin(this.#config, tables)
+  }
+
+  #listed(ref: TableRefNode): boolean {
+    return this.#tables.has(tableKey(ref, this.#known ?? this.#tables))
   }
 
   /** Read the resolved configuration. Used by `db.softDelete()` / `db.restore()`. */
@@ -153,7 +166,7 @@ export class SoftDeletePlugin implements SumakPlugin {
       flag: QueryFlags.SoftDeleteApplied,
       predicate: (table, qualifier, action, own) => {
         // `deleteFrom()` on a listed table is a hard delete.
-        if (!this.#tables.has(table.name) || action === "delete") return undefined
+        if (!this.#listed(table) || action === "delete") return undefined
         return this.#condition(qualifier, own && mode === "only")
       },
     }
@@ -212,7 +225,7 @@ export class SoftDeletePlugin implements SumakPlugin {
         ? (deriveTable(this.#scope(undefined), node.source, "read") ?? node.source)
         : node.source
     const applied = flags | QueryFlags.SoftDeleteApplied
-    if (!this.#tables.has(node.target.name)) {
+    if (!this.#listed(node.target)) {
       return source === node.source ? node : { ...node, source, flags: applied }
     }
     const alive = this.#condition(sourceName(node.target), false)

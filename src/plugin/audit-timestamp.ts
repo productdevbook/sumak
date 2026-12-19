@@ -5,9 +5,12 @@ import type {
   InsertNode,
   MergeNode,
   MergeWhenNotMatched,
+  TableRefNode,
   UpdateNode,
 } from "../ast/nodes.ts"
 import { defaultKey } from "./bind.ts"
+import { tableKey } from "./table-key.ts"
+import type { TableKeys } from "./table-key.ts"
 import type { PluginSchema, PluginTargets, SumakPlugin } from "./types.ts"
 
 export interface AuditTimestampConfig {
@@ -69,11 +72,13 @@ export class AuditTimestampPlugin implements SumakPlugin {
   private getUserId: (() => unknown) | undefined
   private createdBy: string
   private updatedBy: string
-  readonly targets: PluginTargets
   private readonly config: AuditTimestampConfig
+  private readonly known: TableKeys | undefined
+  readonly targets: PluginTargets
 
-  constructor(config: AuditTimestampConfig) {
+  constructor(config: AuditTimestampConfig, known?: TableKeys) {
     this.config = config
+    this.known = known
     this.tables = new Set(config.tables)
     this.targets = {
       tables: [...config.tables],
@@ -135,12 +140,16 @@ export class AuditTimestampPlugin implements SumakPlugin {
     }
   }
 
-  private isTargetTable(tableName: string): boolean {
-    return this.tables.has(tableName)
+  forTables(tables: TableKeys): SumakPlugin {
+    return new AuditTimestampPlugin(this.config, tables)
+  }
+
+  private isTargetTable(ref: TableRefNode): boolean {
+    return this.tables.has(tableKey(ref, this.known ?? this.tables))
   }
 
   private transformInsert(node: InsertNode): InsertNode {
-    if (!this.isTargetTable(node.table.name)) return node
+    if (!this.isTargetTable(node.table)) return node
 
     const now = fn("CURRENT_TIMESTAMP", [])
     const userId = this.userIdExpr()
@@ -159,7 +168,7 @@ export class AuditTimestampPlugin implements SumakPlugin {
   }
 
   private transformUpdate(node: UpdateNode): UpdateNode {
-    if (!this.isTargetTable(node.table.name)) return node
+    if (!this.isTargetTable(node.table)) return node
 
     const now = fn("CURRENT_TIMESTAMP", [])
     const userId = this.userIdExpr()
@@ -186,7 +195,7 @@ export class AuditTimestampPlugin implements SumakPlugin {
    *   (no rows written).
    */
   private transformMerge(node: MergeNode): MergeNode {
-    if (!this.isTargetTable(node.target.name)) return node
+    if (!this.isTargetTable(node.target)) return node
     const now = fn("CURRENT_TIMESTAMP", [])
     const userId = this.userIdExpr()
     const whens = node.whens.map((w) => {

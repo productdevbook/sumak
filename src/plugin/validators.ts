@@ -1,6 +1,8 @@
 import type { ASTNode, ExpressionNode, InsertNode, UpdateNode } from "../ast/nodes.ts"
 import { ValidationError } from "../errors.ts"
 import { unwrapBound } from "../utils/bind.ts"
+import { tableKey } from "./table-key.ts"
+import type { TableKeys } from "./table-key.ts"
 import type { SumakPlugin } from "./types.ts"
 
 /**
@@ -136,6 +138,10 @@ function runValidators(
  *   `return true` on `value === null`.
  */
 export function validators(config: ValidatorsConfig): SumakPlugin {
+  return validatorsFor(config, undefined)
+}
+
+function validatorsFor(config: ValidatorsConfig, known: TableKeys | undefined): SumakPlugin {
   // Pre-build a Map<table, Map<column, Validator[]>> so per-row lookups
   // are O(1) regardless of how the user typed the config object. We
   // also normalise the "single validator" form into a single-element
@@ -148,6 +154,7 @@ export function validators(config: ValidatorsConfig): SumakPlugin {
     }
     if (m.size > 0) tables.set(table, m)
   }
+  const keys = known ?? new Set(tables.keys())
 
   /**
    * Run the configured validators for a single (column, value) pair.
@@ -166,7 +173,8 @@ export function validators(config: ValidatorsConfig): SumakPlugin {
   }
 
   function transformInsert(node: InsertNode): InsertNode {
-    const cols = tables.get(node.table.name)
+    const table = tableKey(node.table, keys)
+    const cols = tables.get(table)
     if (!cols) return node
     if (node.columns.length === 0 || node.values.length === 0) return node
 
@@ -181,27 +189,29 @@ export function validators(config: ValidatorsConfig): SumakPlugin {
         if (!spec) continue
         const v = row[i]
         if (!v) continue
-        checkValue(node.table.name, node.columns[i]!, v, spec)
+        checkValue(table, node.columns[i]!, v, spec)
       }
     }
     return node
   }
 
   function transformUpdate(node: UpdateNode): UpdateNode {
-    const cols = tables.get(node.table.name)
+    const table = tableKey(node.table, keys)
+    const cols = tables.get(table)
     if (!cols) return node
     if (node.set.length === 0) return node
 
     for (const s of node.set) {
       const spec = cols.get(s.column)
       if (!spec) continue
-      checkValue(node.table.name, s.column, s.value, spec)
+      checkValue(table, s.column, s.value, spec)
     }
     return node
   }
 
   return {
     name: "validators",
+    forTables: (tableKeys) => validatorsFor(config, tableKeys),
     targets: {
       tables: [...tables.keys()],
       columns: [...tables].flatMap(([table, cols]) =>

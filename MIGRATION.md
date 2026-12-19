@@ -11,6 +11,7 @@ Four guides, newest first: [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.
   - [Entries and names](#entries-and-names)
   - [Type errors](#type-errors)
   - [Values in and out](#values-in-and-out)
+  - [0.5.1: plugins and tables whose key names a schema](#051-plugins-and-tables-whose-key-names-a-schema)
 - [0.3 to 0.4](#03-to-04)
   - [Queries and printing](#queries-and-printing)
   - [Pipeline and plugins](#pipeline-and-plugins)
@@ -354,6 +355,14 @@ Before, node-postgres wrote a `Date` as local time with the process offset, mysq
 - The `pg` adapter takes a client or pool whose `query` accepts a `types` option (`node-postgres` does). A mock that does not read it is unaffected.
 
 **SQL Server parameters are typed.** The printer fills `CompiledQuery.paramTypes` (the type `ParamType`) for a value compared with, or written to, a `varchar(n)`, `char(n)`, `timestamp`, `bigint`/`bigserial` or `numeric(p, s)` column (up to 15 digits). It is parallel to `params`, `undefined` where the column is not known, and absent on the other dialects and when nothing is typed, so a test that compares a whole compiled SQL Server query with `toEqual({ sql, params })` now sees the extra key. `mssqlDriver(pool, { types })` takes the `mssql` module and binds those parameters as `VarChar(n)`, `Char(n)`, `DateTime2`, `BigInt` and `Decimal(p, s)`; a text value that is not ASCII is bound as `NVarChar(n)` / `NChar(n)` so nothing is lost on an `nvarchar` column. A `datetime2` now keeps its milliseconds; an untyped `Date` is a `DateTime`, rounded to 3.33 ms. Without `types` every parameter is bound untyped as before, except that a `Uint8Array` is wrapped in a `Buffer` (the package bound it as `NVarChar`). `DriverCallOptions.paramTypes` carries the types to a driver you wrote.
+
+### 0.5.1: plugins and tables whose key names a schema
+
+**Update if a table key holds a schema, such as `"billing.invoices"`, and a plugin lists it.** Up to 0.5.0 `multiTenant`, `caslAuthz`, `softDelete`, `audit`, `optimisticLock`, `defaults`, `validators`, `normalizeStrings` and `subjectType` compared only the last part of the name, so the plugin did nothing on such a table: reads and writes were not filtered by tenant, ability or `deleted_at`. Tables with a plain key were not affected.
+
+- A plugin now matches exactly the key it lists. `tables: ["invoices"]` also matched `"billing.invoices"` by accident; when the schema has both, list both.
+- The `table` that hooks and `result:transform` get is the key, `"billing.invoices"`, not `"invoices"`.
+- A plain key that `withSchema` qualifies still matches.
 
 ## 0.3 to 0.4
 

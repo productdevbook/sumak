@@ -10,6 +10,8 @@ import type {
 } from "../ast/nodes.ts"
 import { ASTWalker, mapPreserve } from "../ast/walker.ts"
 import { RowScopeError } from "../errors.ts"
+import { tableKey } from "./table-key.ts"
+import type { TableKeys } from "./table-key.ts"
 import type { PluginViews } from "./types.ts"
 
 export type ScopeAction = "read" | "update" | "delete"
@@ -215,15 +217,17 @@ export function scopeDmlSources(args: {
   return { joins: scopeJoins(scope, joins, "read"), where }
 }
 
-function referencedTables(node: unknown, into: Set<string>): void {
+function referencedTables(node: unknown, keys: TableKeys, into: Set<string>): void {
   if (Array.isArray(node)) {
-    for (const item of node) referencedTables(item, into)
+    for (const item of node) referencedTables(item, keys, into)
     return
   }
   if (typeof node !== "object" || node === null) return
   const record = node as Record<string, unknown>
-  if (record.type === "table_ref" && typeof record.name === "string") into.add(record.name)
-  for (const value of Object.values(record)) referencedTables(value, into)
+  if (record.type === "table_ref" && typeof record.name === "string") {
+    into.add(tableKey(record as unknown as TableRefNode, keys))
+  }
+  for (const value of Object.values(record)) referencedTables(value, keys, into)
 }
 
 function directSources(node: ASTNode): TableRefNode[] {
@@ -262,22 +266,23 @@ export function viewGuard(args: {
   scopedNames: readonly string[]
   accepted: readonly string[]
   views: PluginViews
+  keys: TableKeys
 }): (node: ASTNode) => void {
-  const { plugin, option, views } = args
+  const { plugin, option, views, keys } = args
   const accepted = new Set(args.accepted)
   const memo = new Map<string, boolean>()
 
   const leaks = (name: string, path: ReadonlySet<string>): boolean => {
     const known = memo.get(name)
     if (known !== undefined) return known
-    const view = views[name]
+    const view = Object.hasOwn(views, name) ? views[name] : undefined
     if (view === undefined || path.has(name)) return false
     let result: boolean
     if (view.asSelect === undefined) {
       result = args.scopedNames.length > 0
     } else {
       const refs = new Set<string>()
-      referencedTables(view.asSelect, refs)
+      referencedTables(view.asSelect, keys, refs)
       const next = new Set(path).add(name)
       result = [...refs].some((r) => args.scoped(r) || leaks(r, next))
     }
@@ -287,8 +292,8 @@ export function viewGuard(args: {
 
   return (node) => {
     for (const ref of directSources(node)) {
-      const name = ref.name
-      if (views[name] === undefined || args.scoped(name) || accepted.has(name)) continue
+      const name = tableKey(ref, keys)
+      if (!Object.hasOwn(views, name) || args.scoped(name) || accepted.has(name)) continue
       if (leaks(name, new Set())) {
         throw new RowScopeError({
           plugin,

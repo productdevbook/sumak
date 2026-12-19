@@ -2,6 +2,7 @@ import { InvalidConfigError } from "../errors.ts"
 import type { AnySchema } from "../schema/define-schema.ts"
 import { nameMapOf } from "../schema/define-schema.ts"
 import { pluginSchema } from "./bind.ts"
+import { schemaTableKeys } from "./table-key.ts"
 import type { SumakPlugin } from "./types.ts"
 
 /**
@@ -56,7 +57,7 @@ export function validatePluginTargets(schema: AnySchema, plugins: readonly Sumak
 }
 
 /**
- * Validates the plugins against the schema and hands each its views.
+ * Validates the plugins against the schema and hands each its table keys and views.
  *
  * @internal
  */
@@ -65,5 +66,9 @@ export function adoptPlugins(schema: AnySchema, plugins: readonly SumakPlugin[])
   const bound = plugins.map((p) => p.bind?.(view) ?? p)
   validatePluginTargets(schema, bound)
   const views = schema.objects.views
-  return bound.map((p) => p.forViews?.(views) ?? p)
+  const keys = schemaTableKeys(schema)!
+  return bound.map((p) => {
+    const keyed = p.forTables?.(keys) ?? p
+    return keyed.forViews?.(views) ?? keyed
+  })
 }
