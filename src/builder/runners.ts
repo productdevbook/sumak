@@ -8,6 +8,7 @@ import {
   runOne,
   runQuery,
 } from "../driver/execute.ts"
+import type { CompileFn } from "../plugin/late-bound.ts"
 import { deriveResultContext } from "../plugin/result-context.ts"
 import type { Printer } from "../printer/types.ts"
 import type { CompiledQuery } from "../types.ts"
@@ -26,11 +27,15 @@ import { compileQuery } from "./compiled.ts"
 export function runnersFor<P extends Record<string, unknown>, Row>(
   executor: SumakExecutor,
   ast: ASTNode,
-): (bind: (params: P) => CompiledQuery, statementName: string) => CompiledRunners<P, Row> {
+): (
+  bind: (params: P) => CompiledQuery,
+  statementName: string | undefined,
+) => CompiledRunners<P, Row> {
   const ctx = deriveResultContext(ast)
   return (bind, statementName) => {
     // Carried on every call so the driver can keep the statement prepared. The
-    // SQL text behind this name is fixed, so there is nothing to invalidate.
+    // SQL text behind this name is fixed, so there is nothing to invalidate; a
+    // query compiled per call has no name because its text can change.
     const withName = (options?: { signal?: AbortSignal }) => ({ ...options, statementName })
     return {
       many: async (params, options) =>
@@ -94,7 +99,7 @@ export function compiledFor<P extends Record<string, unknown>, Row>(
   ast: ASTNode,
   entryPoint: string,
   printer: Printer | undefined,
-  compile: ((node: ASTNode) => CompiledQuery) | undefined,
+  compile: CompileFn | undefined,
   executor: SumakExecutor | undefined,
 ): CompiledQueryFn<P, Row> {
   if (!printer) {

@@ -8,10 +8,14 @@ import type {
   MergeWhenNotMatched,
   OnConflictNode,
   SelectNode,
+  SetOperation,
   UpdateNode,
 } from "../ast/nodes.ts"
 import { createSelectNode, QueryFlags } from "../ast/nodes.ts"
+import { mapPreserve } from "../ast/walker.ts"
+import { isPlaceholder } from "../builder/compiled.ts"
 import { CrossTenantJoinError, RowScopeError } from "../errors.ts"
+import { currentBinding, LateValue } from "./late-bound.ts"
 import {
   deriveTable,
   scopeDmlSources,
@@ -46,6 +50,10 @@ export interface MultiTenantConfig {
   unscopedViews?: string[]
 }
 
+function replaceAt<T>(list: T[], at: number, next: (value: T) => T): T[] {
+  return at === -1 ? list : list.map((value, i) => (i === at ? next(value) : value))
+}
+
 function sameTenant(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true
   return a instanceof Date && b instanceof Date && a.getTime() === b.getTime()
@@ -72,7 +80,8 @@ function sameTenant(a: unknown, b: unknown): boolean {
  *   stays in ON and also guards WHEN NOT MATCHED BY SOURCE.
  *
  * `tenantId` accepts a value OR a function that returns the value per-query.
- * Use a function for per-request tenant resolution (JWT, session, etc.):
+ * Use a function for per-request tenant resolution (JWT, session, etc.); a compiled query reads it
+ * at every call. An id of `undefined` or `null` throws {@link RowScopeError}.
  *
  * ```ts
  * new MultiTenantPlugin({
@@ -85,7 +94,8 @@ export class MultiTenantPlugin implements SumakPlugin {
   readonly name = "multi-tenant"
   private tables: ReadonlySet<string>
   private column: string
-  private getTenantId: () => unknown
+  private readonly readTenantId: () => unknown
+  private readonly perRequest: boolean
   private strict: boolean
   readonly targets: PluginTargets
 
@@ -119,10 +129,8 @@ export class MultiTenantPlugin implements SumakPlugin {
           : config.tables.map((table) => ({ table, column: config.column! })),
     }
     this.column = config.column ?? "tenant_id"
-    this.getTenantId =
-      typeof config.tenantId === "function"
-        ? (config.tenantId as () => unknown)
-        : () => config.tenantId
+    this.perRequest = typeof config.tenantId === "function"
+    this.readTenantId = this.perRequest ? (config.tenantId as () => unknown) : () => config.tenantId
     this.strict = config.strict ?? false
   }
 
@@ -156,7 +164,9 @@ export class MultiTenantPlugin implements SumakPlugin {
     plugin: "multiTenant",
     flag: QueryFlags.MultiTenantApplied,
     predicate: (table, qualifier) =>
-      this.isTargetTable(table.name) ? this.tenantCondition(qualifier) : undefined,
+      this.isTargetTable(table.name)
+        ? this.tenantCondition(qualifier, this.tenantId(table.name))
+        : undefined,
   }
 
   /**
@@ -165,37 +175,62 @@ export class MultiTenantPlugin implements SumakPlugin {
    * would be ambiguous across them — and omitted for a single table so the
    * common case stays readable.
    */
-  private tenantCondition(
-    qualifier?: string,
-    tenantId: unknown = this.getTenantId(),
-  ): ExpressionNode {
+  private tenantCondition(qualifier: string | undefined, tenantId: unknown): ExpressionNode {
     const ref: ExpressionNode = qualifier
       ? { type: "column_ref", table: qualifier, column: this.column }
       : col(this.column)
     return eq(ref, param(0, tenantId))
   }
 
-  private isCurrentTenant(expr: ExpressionNode, tenantId: unknown): boolean {
-    return (expr.type === "param" || expr.type === "literal") && sameTenant(expr.value, tenantId)
+  private readId(table: string): unknown {
+    const id = this.readTenantId()
+    if (id === undefined || id === null) this.refuse(table, `tenantId() returned ${id}`)
+    return id
+  }
+
+  /** The id to bind for `table`: read now, or per call when a compiled query reuses the statement. */
+  private tenantId(table: string): unknown {
+    return this.perRequest && currentBinding()
+      ? new LateValue(() => this.readId(table))
+      : this.readId(table)
+  }
+
+  /**
+   * A value the statement itself writes to the tenant column. It must be the current id; with a
+   * late-bound id that can only be told when the query is called, so the check moves there.
+   */
+  private ownTenant(table: string, expr: ExpressionNode, tenantId: unknown): ExpressionNode {
+    const foreign = `it writes ${this.column} with something other than the current tenant id`
+    if ((expr.type !== "param" && expr.type !== "literal") || isPlaceholder(expr.value)) {
+      return this.refuse(table, foreign)
+    }
+    const written: unknown = expr.value
+    if (!(tenantId instanceof LateValue)) {
+      return sameTenant(written, tenantId) ? expr : this.refuse(table, foreign)
+    }
+    return param(
+      0,
+      new LateValue(() => {
+        const id = tenantId.read()
+        return sameTenant(written, id) ? id : this.refuse(table, foreign)
+      }),
+    )
   }
 
   private refuse(table: string, reason: string): never {
     throw new RowScopeError({ plugin: "multiTenant", table, reason })
   }
 
-  private assertWritesCurrentTenant(
+  private ownAssignments(
     table: string,
     set: { column: string; value: ExpressionNode }[],
     tenantId: unknown,
-  ): void {
-    for (const s of set) {
-      if (s.column === this.column && !this.isCurrentTenant(s.value, tenantId)) {
-        this.refuse(
-          table,
-          `it writes ${this.column} with something other than the current tenant id`,
-        )
-      }
-    }
+  ): { column: string; value: ExpressionNode }[] {
+    return mapPreserve(set, (s) => {
+      if (s.column !== this.column) return s
+      const value = this.ownTenant(table, s.value, tenantId)
+      return value === s.value ? s : { ...s, value }
+    })
   }
 
   private transformSelect(node: SelectNode): SelectNode {
@@ -224,9 +259,10 @@ export class MultiTenantPlugin implements SumakPlugin {
   private transformUpdate(node: UpdateNode): UpdateNode {
     const flags = node.flags ?? 0
     if (flags & QueryFlags.MultiTenantApplied) return node
-    if (this.isTargetTable(node.table.name)) {
-      this.assertWritesCurrentTenant(node.table.name, node.set, this.getTenantId())
-    }
+    const table = node.table.name
+    const set = this.isTargetTable(table)
+      ? this.ownAssignments(table, node.set, this.tenantId(table))
+      : node.set
     const scoped = scopeDmlSources({
       scope: this.scope,
       target: node.table,
@@ -236,7 +272,7 @@ export class MultiTenantPlugin implements SumakPlugin {
       targetAction: "update",
     })
     if (scoped.joins === node.joins && scoped.where === node.where) return node
-    return { ...node, ...scoped, flags: flags | QueryFlags.MultiTenantApplied }
+    return { ...node, ...scoped, set, flags: flags | QueryFlags.MultiTenantApplied }
   }
 
   private transformDelete(node: DeleteNode): DeleteNode {
@@ -263,7 +299,7 @@ export class MultiTenantPlugin implements SumakPlugin {
       this.refuse(table, "INSERT OR REPLACE deletes the conflicting row whichever tenant owns it")
     }
 
-    const tenantId = this.getTenantId()
+    const tenantId = this.tenantId(table)
     const tenantParam = (): ExpressionNode => param(0, tenantId)
     let columns = node.columns
     let values = node.values
@@ -286,14 +322,9 @@ export class MultiTenantPlugin implements SumakPlugin {
         columns = [...columns, this.column]
         values = values.map((row) => [...row, tenantParam()])
       } else {
-        for (const row of values) {
-          if (!this.isCurrentTenant(row[at]!, tenantId)) {
-            this.refuse(
-              table,
-              `it writes ${this.column} with something other than the current tenant id`,
-            )
-          }
-        }
+        values = mapPreserve(values, (row) =>
+          replaceAt(row, at, (value) => this.ownTenant(table, value, tenantId)),
+        )
       }
     }
 
@@ -339,8 +370,8 @@ export class MultiTenantPlugin implements SumakPlugin {
     if (columns.length === 0) {
       this.refuse(table, "INSERT ... SELECT without a column list cannot be given a tenant column")
     }
-    this.checkBranches(table, select, columns, at, tenantId)
-    if (at !== -1) return select
+    const owned = this.ownBranches(table, select, columns, at, tenantId)
+    if (at !== -1) return owned
     if (!select.setOp) return { ...select, columns: [...select.columns, param(0, tenantId)] }
     return {
       ...createSelectNode(),
@@ -350,13 +381,13 @@ export class MultiTenantPlugin implements SumakPlugin {
     }
   }
 
-  private checkBranches(
+  private ownBranches(
     table: string,
     select: SelectNode,
     columns: string[],
     at: number,
     tenantId: unknown,
-  ): void {
+  ): SelectNode {
     if (select.columns.length === 0 || select.columns.some((c) => c.type === "star")) {
       this.refuse(table, "INSERT ... SELECT * cannot be given a tenant column; list the columns")
     }
@@ -366,12 +397,14 @@ export class MultiTenantPlugin implements SumakPlugin {
         `the SELECT projects ${select.columns.length} columns for ${columns.length} insert columns`,
       )
     }
-    if (at !== -1 && !this.isCurrentTenant(select.columns[at]!, tenantId)) {
-      this.refuse(table, `it writes ${this.column} with something other than the current tenant id`)
-    }
-    for (let op = select.setOp; op; op = op.left) {
-      this.checkBranches(table, op.query, columns, at, tenantId)
-    }
+    const projected = replaceAt(select.columns, at, (c) => this.ownTenant(table, c, tenantId))
+    const ownOp = (op: SetOperation): SetOperation => ({
+      ...op,
+      query: this.ownBranches(table, op.query, columns, at, tenantId),
+      ...(op.left ? { left: ownOp(op.left) } : {}),
+    })
+    const setOp = select.setOp && ownOp(select.setOp)
+    return { ...select, columns: projected, ...(setOp ? { setOp } : {}) }
   }
 
   private scopeConflict(
@@ -381,9 +414,13 @@ export class MultiTenantPlugin implements SumakPlugin {
     tenantId: unknown,
   ): OnConflictNode {
     if (onConflict.action === "nothing") return onConflict
-    this.assertWritesCurrentTenant(table, onConflict.action.set, tenantId)
+    const set = this.ownAssignments(table, onConflict.action.set, tenantId)
     const guard = this.tenantCondition(qualifier, tenantId)
-    return { ...onConflict, where: onConflict.where ? and(onConflict.where, guard) : guard }
+    return {
+      ...onConflict,
+      action: { set },
+      where: onConflict.where ? and(onConflict.where, guard) : guard,
+    }
   }
 
   private scopeDuplicateKey(
@@ -392,8 +429,7 @@ export class MultiTenantPlugin implements SumakPlugin {
     qualifier: string | undefined,
     tenantId: unknown,
   ): { column: string; value: ExpressionNode }[] {
-    this.assertWritesCurrentTenant(table, updates, tenantId)
-    return updates.map((u) =>
+    return this.ownAssignments(table, updates, tenantId).map((u) =>
       u.column === this.column
         ? u
         : {
@@ -435,28 +471,27 @@ export class MultiTenantPlugin implements SumakPlugin {
       return { ...node, source, flags: flags | QueryFlags.MultiTenantApplied }
     }
 
-    const tenantId = this.getTenantId()
     const target = node.target.name
+    const tenantId = this.tenantId(target)
     const guard = (): ExpressionNode => this.tenantCondition(sourceName(node.target), tenantId)
 
     const whens = node.whens.map((w) => {
       if (w.type === "matched") {
-        if (w.action === "update" && w.set) this.assertWritesCurrentTenant(target, w.set, tenantId)
-        return w
+        if (w.action !== "update" || !w.set) return w
+        return { ...w, set: this.ownAssignments(target, w.set, tenantId) }
       }
       if (w.type === "not_matched_by_source") {
-        if (w.action === "update" && w.set) this.assertWritesCurrentTenant(target, w.set, tenantId)
-        return { ...w, condition: w.condition ? and(w.condition, guard()) : guard() }
+        const set = w.set && this.ownAssignments(target, w.set, tenantId)
+        return {
+          ...w,
+          ...(set ? { set } : {}),
+          condition: w.condition ? and(w.condition, guard()) : guard(),
+        }
       }
       const at = w.columns.indexOf(this.column)
       if (at !== -1) {
-        if (!this.isCurrentTenant(w.values[at]!, tenantId)) {
-          this.refuse(
-            target,
-            `it writes ${this.column} with something other than the current tenant id`,
-          )
-        }
-        return w
+        const values = replaceAt(w.values, at, (v) => this.ownTenant(target, v, tenantId))
+        return { ...w, values }
       }
       const patched: MergeWhenNotMatched = {
         ...w,

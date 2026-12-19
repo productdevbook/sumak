@@ -1,6 +1,7 @@
-import type { ASTNode, ExplainNode } from "../ast/nodes.ts"
+import type { ExplainNode } from "../ast/nodes.ts"
 import type { SumakExecutor } from "../driver/execute.ts"
 import { listenerFor, runQuery } from "../driver/execute.ts"
+import type { CompileFn } from "../plugin/late-bound.ts"
 import type { Printer } from "../printer/types.ts"
 import type { CompiledQuery } from "../types.ts"
 import type { CompiledQueryFn } from "./compiled.ts"
@@ -18,16 +19,11 @@ export class ExplainBuilder {
   /** @internal */
   readonly _printer?: Printer
   /** @internal */
-  readonly _compile?: (node: ASTNode) => CompiledQuery
+  readonly _compile?: CompileFn
   /** @internal */
   readonly _executor?: SumakExecutor
 
-  constructor(
-    node: ExplainNode,
-    printer?: Printer,
-    compile?: (node: ASTNode) => CompiledQuery,
-    executor?: SumakExecutor,
-  ) {
+  constructor(node: ExplainNode, printer?: Printer, compile?: CompileFn, executor?: SumakExecutor) {
     this._node = node
     this._printer = printer
     this._compile = compile

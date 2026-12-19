@@ -1,0 +1,34 @@
+import type { ASTNode } from "../ast/nodes.ts"
+import type { CompiledQuery } from "../types.ts"
+
+/** A parameter value read when a compiled query is called, not when it is compiled. */
+export class LateValue {
+  constructor(readonly read: () => unknown) {}
+}
+
+/** How a compiled query wants its per-request values, filled in while the plugins run. */
+export interface Binding {
+  /** Set when the SQL itself depends on the request, so every call has to compile again. */
+  perCall: boolean
+}
+
+/** `binding` is given by a query compiled once and called many times, and omitted otherwise. */
+export type CompileFn = (node: ASTNode, binding?: Binding) => CompiledQuery
+
+let current: Binding | undefined
+
+/** Run the plugins for a statement; a nested compile inside them starts with its own binding. */
+export function withBinding<T>(binding: Binding | undefined, run: () => T): T {
+  const outer = current
+  current = binding
+  try {
+    return run()
+  } finally {
+    current = outer
+  }
+}
+
+/** The binding of the compiled query being built, or `undefined` when the statement runs at once. */
+export function currentBinding(): Binding | undefined {
+  return current
+}

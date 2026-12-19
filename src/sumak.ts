@@ -24,6 +24,8 @@ import type { OptimizeOptions } from "./optimize/types.ts"
 import { assertFiltersRows } from "./plugin/all-rows.ts"
 import { Hookable } from "./plugin/hooks.ts"
 import type { HookName, SumakHooks } from "./plugin/hooks.ts"
+import { withBinding } from "./plugin/late-bound.ts"
+import type { Binding } from "./plugin/late-bound.ts"
 import { PluginManager } from "./plugin/plugin-manager.ts"
 import { SoftDeletePlugin } from "./plugin/soft-delete.ts"
 import type { ResultContext, SumakPlugin } from "./plugin/types.ts"
@@ -169,7 +171,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   constructor(core: Core, driver?: Driver, scope?: Scope) {
     const ctx: { -readonly [K in keyof QueryContext]: QueryContext[K] } = {
       dialect: core.dialect,
-      compile: (node) => compileWith(core, node),
+      compile: (node, binding) => compileWith(core, node, binding),
       schema: core.schema,
       softDelete: (table) => resolveSoftDelete(core, table),
     }
@@ -314,7 +316,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     return compileQuery<P, R>(
       query.node,
       this.#core.dialect.createPrinter(),
-      (node) => this.compile(node),
+      (node, binding) => compileWith(this.#core, node, binding),
       runnersFor<P, R>(this, query.node),
     )
   }
@@ -399,7 +401,7 @@ function resolveSoftDelete(core: Core, table: string) {
   return { column: cfg.column, flag: cfg.flag }
 }
 
-function compileWith(core: Core, node: ASTNode | TclNode): CompiledQuery {
+function compileWith(core: Core, node: ASTNode | TclNode, binding?: Binding): CompiledQuery {
   if (DDL_NODE_TYPES.has(node.type)) {
     throw new SumakError(
       `db.compile() takes query and transaction nodes; compile a "${node.type}" node with compileDDL(db, node) from "sumak/ddl".`,
@@ -411,7 +413,8 @@ function compileWith(core: Core, node: ASTNode | TclNode): CompiledQuery {
 
   let ast = runBeforeHooks(core, node as ASTNode)
   if (core.optimize) ast = optimize(ast, core.optimize)
-  ast = core.manager.transformNode(ast)
+  const scoped = ast
+  ast = withBinding(binding, () => core.manager.transformNode(scoped))
   if (core.normalize !== false) ast = normalizeQuery(ast, core.normalize)
 
   assertFiltersRows(ast, core.dialect.name)

@@ -444,7 +444,7 @@ export class Runner<O> {
     return new ExplainBuilder(
       node,
       this.#ctx.dialect.createPrinter(),
-      (n: ASTNode) => this.#ctx.compile(n),
+      this.#ctx.compile,
       this.#ctx.executor,
     )
   }
