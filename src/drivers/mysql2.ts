@@ -1,3 +1,4 @@
+import { insertIdOf, isInsertStatement } from "../driver/insert-id.ts"
 import { lease } from "../driver/lease.ts"
 import type { Lease } from "../driver/lease.ts"
 import { attachRollbackError, beginStatements } from "../driver/transaction.ts"
@@ -32,7 +33,7 @@ export interface Mysql2Queryable {
  */
 export interface Mysql2OkPacket {
   affectedRows: number
-  insertId?: number | bigint
+  insertId?: number | bigint | string
 }
 
 export interface Mysql2Pool extends Mysql2Queryable {
@@ -96,7 +97,11 @@ export function mysql2Driver(pool: Mysql2Pool | Mysql2Queryable): Driver {
     const task = sent.then(([result]) => {
       if (Array.isArray(result)) return { affected: result.length } satisfies ExecuteResult
       const ok = result as Mysql2OkPacket
-      return { affected: ok.affectedRows ?? 0 } satisfies ExecuteResult
+      const affected = ok.affectedRows ?? 0
+      const insertId = affected > 0 && isInsertStatement(sql) ? insertIdOf(ok.insertId) : undefined
+      return (
+        insertId === undefined ? { affected } : { affected, insertId }
+      ) satisfies ExecuteResult
     })
     return withSignal(opts?.signal, task)
   }

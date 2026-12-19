@@ -31,7 +31,7 @@ export interface Mysql2Connection extends Mysql2Queryable {
  */
 export interface Mysql2OkPacket {
   affectedRows: number;
-  insertId?: number | bigint;
+  insertId?: number | bigint | string;
 }
 ````
 

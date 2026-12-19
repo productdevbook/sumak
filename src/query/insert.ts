@@ -65,6 +65,10 @@ type Scope<DB, T extends keyof DB & string> = { [K in TableAlias<T>]: Row<DB, T>
 
 type ConflictScope<DB, T extends keyof DB & string> = Merge<Scope<DB, T>, { excluded: Row<DB, T> }>
 
+type InsertResult<D extends SQLDialect> = [D] extends ["pg" | "mssql"]
+  ? Omit<ExecuteResult, "insertId">
+  : ExecuteResult
+
 type CanReturn<D extends SQLDialect> = AnyOf<Supports<D, "RETURNING">, In<D, "mssql">>
 
 type CanUpsert<D extends SQLDialect> = AnyOf<
@@ -644,6 +648,10 @@ export class InsertBuilder<
    * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
    * `driver`; without one it throws `MissingDriverError`.
    *
+   * On MySQL and SQLite the result also has `insertId`, the generated id of a plain INSERT
+   * (no conflict clause) that inserted a row: the first id of a multi-row insert on MySQL, the
+   * last on SQLite. PostgreSQL and SQL Server have no `insertId`; use `.returning()` there.
+   *
    * @example
    * ```ts
    * const { affected } = await db.insertInto("users")
@@ -653,8 +661,15 @@ export class InsertBuilder<
    * // params: ["Ada", "ada@example.com"]
    * ```
    */
-  exec(options?: { signal?: AbortSignal }): Promise<ExecuteResult> {
-    return this.#runner().exec(options)
+  async exec(options?: { signal?: AbortSignal }): Promise<InsertResult<Dia>> {
+    const result = await this.#runner().exec(options)
+    if (result.insertId === undefined) return result as InsertResult<Dia>
+    const node = this.build()
+    const plain =
+      (node.insertMode === undefined || node.insertMode === "INSERT") &&
+      node.onConflict === undefined &&
+      node.onDuplicateKeyUpdate === undefined
+    return (plain ? result : { affected: result.affected }) as InsertResult<Dia>
   }
 
   /**
