@@ -2596,7 +2596,7 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL })
 const live = sumak({ dialect: pgDialect(), schema, driver: pgDriver(pool) })
 ```
 
-On SQL Server, pass the `mssql` module as `types` and every parameter that meets a known column is bound as that column's type (`VarChar(n)`, `DateTime2`, `BigInt`, `Decimal(p, s)`), so a `datetime2` keeps its milliseconds and an index on a `varchar` column stays usable. The types are in `CompiledQuery.paramTypes`:
+On SQL Server, pass the `mssql` module as `types` and every parameter that meets a known column is bound as that column's type (`VarChar(n)`, `DateTime2`, `BigInt`, `Decimal(p, s)`), so a `datetime2` keeps its milliseconds and an index on a `varchar` column stays usable. A value the column type would cut or round (41 characters for a `varchar(40)`) is bound untyped. The types are in `CompiledQuery.paramTypes`:
 
 ```ts
 import sql from "mssql"

@@ -101,6 +101,13 @@ export interface MssqlDriverOptions {
 const INTEGER = /^-?\d+$/
 const UNZONED_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?$/
 
+/** Whether a decimal keeps every digit of the value; a value it would round or refuse does not fit. */
+const fits = (text: string, precision: number, scale: number): boolean => {
+  const digits = /^-?0*(\d*)(?:\.(\d*?)0*)?$/.exec(text)
+  if (digits === null) return false
+  return digits[1]!.length <= precision - scale && (digits[2] ?? "").length <= scale
+}
+
 const isAscii = (text: string): boolean => {
   for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) > 127) return false
   return true
@@ -153,7 +160,7 @@ export function mssqlDriver(pool: MssqlPool, options: MssqlDriverOptions = {}): 
     switch (type.kind) {
       case "varchar":
       case "char": {
-        if (typeof value !== "string") return undefined
+        if (typeof value !== "string" || value.length > type.length) return undefined
         const ascii = isAscii(value)
         const make =
           type.kind === "varchar"
@@ -179,6 +186,7 @@ export function mssqlDriver(pool: MssqlPool, options: MssqlDriverOptions = {}): 
         return undefined
       case "decimal":
         if (typeof value !== "string" && typeof value !== "number") return undefined
+        if (!fits(String(value), type.precision, type.scale)) return undefined
         return [types.Decimal(type.precision, type.scale), value]
     }
   }

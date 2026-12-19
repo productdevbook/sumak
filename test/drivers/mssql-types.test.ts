@@ -108,6 +108,23 @@ describe("mssqlDriver typed parameters", () => {
     expect(pool.inputs).toEqual([["p0", "123456789012345678.50"]])
   })
 
+  it("leaves a value its column type would cut or round untyped", async () => {
+    const pool = mockPool()
+    const long = "a".repeat(41)
+    await dbOver(pool)
+      .selectFrom("items")
+      .select("id")
+      .where(({ items }) => items.name.eq(long).or(items.price.gt("12.345")))
+      .where(({ items }) => items.price.lt("123456789.5").or(items.price.eq("00012.3400")))
+      .many()
+    expect(pool.inputs).toEqual([
+      ["p0", long],
+      ["p1", "12.345"],
+      ["p2", "123456789.5"],
+      ["p3", ["Decimal", 10, 2], "00012.3400"],
+    ])
+  })
+
   it("types the values of an INSERT through execute()", async () => {
     const pool = mockPool()
     await dbOver(pool)
