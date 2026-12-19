@@ -10,7 +10,8 @@ export function injectedBy(expr: ExpressionNode): string | undefined {
 }
 
 export function markInjected(expr: ExpressionNode, plugin: string): ExpressionNode {
-  return { ...expr, injectedBy: plugin } as ExpressionNode
+  const injected: Injected = { injectedBy: plugin }
+  return { ...expr, ...injected }
 }
 
 function isAnd(expr: ExpressionNode): expr is BinaryOpNode {

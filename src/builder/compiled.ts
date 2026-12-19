@@ -276,10 +276,7 @@ function bind<P extends Record<string, unknown>>(
   return function execute(params: P): CompiledQuery {
     const filled = baseParams.slice()
     for (const slot of slots) {
-      filled[slot.index] = coerce(
-        slot.late ? slot.late.read() : params[slot.name],
-        slot.index + 1,
-      )
+      filled[slot.index] = coerce(slot.late ? slot.late.read() : params[slot.name], slot.index + 1)
     }
     return { sql, params: filled }
   }

@@ -50,6 +50,7 @@ import type {
 import { isPlaceholder } from "../builder/compiled.ts"
 import { assertFeature } from "../dialect/features.ts"
 import { assertNever, UnsupportedDialectFeatureError } from "../errors.ts"
+import { LateValue } from "../plugin/late-bound.ts"
 import type { CompiledQuery, SetOperator, SQLDialect } from "../types.ts"
 import { bindParam } from "../utils/bind.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
@@ -605,11 +606,6 @@ export class BasePrinter implements Printer {
     return quoteStringLiteral(String(node.value), this.dialect)
   }
 
-  /** An expression where the grammar wants a condition (WHERE, HAVING, ON, AND/OR/NOT operands). */
-  protected printPredicate(node: ExpressionNode): string {
-    return this.printExpression(node)
-  }
-
   protected printBinaryOp(node: BinaryOpNode): string {
     if (node.op === "@>" || node.op === "<@" || node.op === "&&") {
       assertFeature(this.dialect, "ARRAY_CONTAINS_OPS")
@@ -641,11 +637,11 @@ export class BasePrinter implements Printer {
       }
       // `cur` is the deepest left operand. Print it first so its
       // params get the lowest indices.
-      let result = this.printPredicate(cur)
+      let result = this.printExpression(cur)
       // Right operands were pushed right-to-left as we descended;
       // iterate the array in reverse to print them left-to-right.
       for (let i = rightNodes.length - 1; i >= 0; i--) {
-        const rightStr = this.printPredicate(rightNodes[i]!)
+        const rightStr = this.printExpression(rightNodes[i]!)
         result = `(${result} ${op} ${rightStr})`
       }
       return result
@@ -657,9 +653,7 @@ export class BasePrinter implements Printer {
     if (node.position === "postfix") {
       return `(${this.printExpression(node.operand)} ${node.op})`
     }
-    const operand =
-      node.op === "NOT" ? this.printPredicate(node.operand) : this.printExpression(node.operand)
-    return `(${node.op} ${operand})`
+    return `(${node.op} ${this.printExpression(node.operand)})`
   }
 
   protected printFunctionCall(node: FunctionCallNode): string {
@@ -797,10 +791,10 @@ export class BasePrinter implements Printer {
   /**
    * The value a driver receives for the next parameter: only plain values pass (see `bindParam`),
    * and a `bigint` becomes its decimal string because `pg` and mysql2 reject a bare one. A
-   * compiled-query placeholder stays as it is until it is filled and checked there.
+   * compiled query's placeholder or late value stays as it is until it is filled and checked there.
    */
   protected bindValue(value: unknown): unknown {
-    if (isPlaceholder(value)) return value
+    if (isPlaceholder(value) || value instanceof LateValue) return value
     return bindParam(value, this.params.length + 1, this.dialect)
   }
 

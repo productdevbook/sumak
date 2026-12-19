@@ -334,14 +334,6 @@ export class MssqlPrinter extends BasePrinter {
     return super.printLiteral(node)
   }
 
-  /** SQL Server has no boolean literals: `WHERE 0` is a syntax error. */
-  protected override printPredicate(node: ExpressionNode): string {
-    if (node.type === "literal" && typeof node.value === "boolean") {
-      return node.value ? "(1=1)" : "(1=0)"
-    }
-    return super.printPredicate(node)
-  }
-
   /**
    * SQL Server has no `EXPLAIN` keyword; query plans are obtained via
    * session-scoped `SET SHOWPLAN_ALL ON` (text plan) / `SET STATISTICS
