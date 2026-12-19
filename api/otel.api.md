@@ -158,12 +158,20 @@ export declare function combineListeners(...listeners: OnQueryListener[]): OnQue
  * ```ts
  * import { trace } from "@opentelemetry/api"
  * import { sumak } from "sumak"
+ * import { pgDriver } from "sumak/drivers/pg"
  * import { createOtelListener } from "sumak/otel"
+ * import { pgDialect } from "sumak/pg"
+ * import { Pool } from "pg"
  *
  * const tracer = trace.getTracer("myapp")
  * const onQuery = createOtelListener({ tracer, dbSystem: "postgresql" })
  *
- * const db = sumak({ dialect: pgDialect(), driver, tables, onQuery })
+ * const db = sumak({
+ *   dialect: pgDialect(),
+ *   driver: pgDriver(new Pool()),
+ *   schema,
+ *   onQuery,
+ * })
  * ```
  *
  * For composition with an existing logger, use

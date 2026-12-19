@@ -44,11 +44,19 @@ const builtinMasks: Record<string, MaskFunction> = {
  * custom mask functions.
  *
  * ```ts
- * const plugin = new DataMaskingPlugin({
- *   rules: [
- *     { column: "email", mask: "email" },
- *     { column: "phone", mask: "phone" },
- *     { column: "name", mask: "partial" },
+ * import { dataMasking, sumak } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * const db = sumak({
+ *   dialect: pgDialect(),
+ *   schema,
+ *   plugins: [
+ *     dataMasking({
+ *       rules: [
+ *         { column: "email", mask: "email" },
+ *         { column: "name", mask: "partial" },
+ *       ],
+ *     }),
  *   ],
  * })
  * ```

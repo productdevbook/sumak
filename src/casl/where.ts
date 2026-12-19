@@ -91,12 +91,13 @@ export interface AbilityLike {
  *
  * ```ts
  * import { caslToSumakWhere } from "sumak"
+ * import type { AbilityLike } from "sumak"
  *
- * // No extra import needed — we walk `ability.rulesFor(...)` directly.
+ * declare const ability: AbilityLike
+ *
  * const where = caslToSumakWhere({ ability, action: "read", subject: "Post" })
  *
- * const rows = await db.selectFrom("posts").where(() => where).many()
- * // → SELECT ... FROM posts WHERE (authorId = $1 OR published = $2)
+ * db.selectFrom("posts").select("id").where(() => where).toSQL()
  * ```
  *
  * ## Algorithm

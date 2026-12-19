@@ -80,9 +80,10 @@ export interface Mysql2Queryable {
  * import { createPool } from "mysql2/promise"
  * import { sumak } from "sumak"
  * import { mysql2Driver } from "sumak/drivers/mysql2"
+ * import { mysqlDialect } from "sumak/mysql"
  *
  * const pool = createPool({ uri: process.env.DATABASE_URL })
- * const db = sumak({ dialect: mysqlDialect(), driver: mysql2Driver(pool), tables })
+ * const db = sumak({ dialect: mysqlDialect(), driver: mysql2Driver(pool), schema })
  * ```
  *
  * Transactions are begun as text (`SET TRANSACTION …`, `START TRANSACTION …`) on the checked-out

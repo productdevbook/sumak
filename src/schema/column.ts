@@ -133,9 +133,12 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
    * Two call shapes:
    *
    * ```ts
-   * boolean().defaultTo(true)                        // literal
-   * timestamp().defaultTo(sql`CURRENT_TIMESTAMP`)    // expression
-   * uuid().defaultTo(sql`gen_random_uuid()`)         // PG expression
+   * import { sql } from "sumak"
+   * import { boolean, timestamp, uuid } from "sumak/schema"
+   *
+   * boolean().defaultTo(true) // literal
+   * timestamp().defaultTo(sql`CURRENT_TIMESTAMP`) // expression
+   * uuid().defaultTo(sql`gen_random_uuid()`) // PG expression
    * ```
    *
    * When a sumak `Expression` is passed, the AST node is preserved
@@ -220,8 +223,10 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
    * `UnsupportedDialectFeatureError` at print time.
    *
    * ```ts
-   * text().unique()                              // default — NULLs distinct
-   * text().unique({ nullsNotDistinct: true })   // at most one NULL row
+   * import { text } from "sumak/schema"
+   *
+   * text().unique() // default: NULLs are distinct
+   * text().unique({ nullsNotDistinct: true }) // at most one NULL row
    * ```
    */
   unique(opts?: { nullsNotDistinct?: boolean }): ColumnBuilder<S, I, U, D, R> {
@@ -267,8 +272,11 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
    * Two shapes:
    *
    * ```ts
-   * integer().check(sql`age >= 0`)                  // Expression form
-   * integer().check("age >= 0", { name: "ck_age" }) // raw SQL + opt name
+   * import { sql } from "sumak"
+   * import { integer } from "sumak/schema"
+   *
+   * integer().check(sql`age >= 0`) // Expression form
+   * integer().check("age >= 0", { name: "ck_age" }) // raw SQL and an optional name
    * ```
    *
    * The constraint is emitted inline in `CREATE TABLE` and materialized
@@ -293,7 +301,9 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
    * sumak doesn't bridge.
    *
    * ```ts
-   * email: text().notNull().comment("Primary contact; case-folded on insert")
+   * import { text } from "sumak/schema"
+   *
+   * const email = text().notNull().comment("Primary contact; case-folded on insert")
    * ```
    *
    * The comment string is escaped for safe embedding in the SQL

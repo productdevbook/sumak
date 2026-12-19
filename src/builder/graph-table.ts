@@ -19,13 +19,14 @@ export const GRAPH_PARAM_TOKEN = "\x00SUMAK_GRAPH_PARAM\x00"
  * quantifiers, and path variables are deferred.
  *
  * ```ts
- * const g = db.graphTable("social_graph")
+ * const g = db
+ *   .graphTable("social_graph")
  *   .match`(p:Person)-[:FOLLOWS]->(f:Person) WHERE p.name = ${"Alice"}`
  *   .columns({ follower: "p.name", followee: "f.name" })
  *   .as("g")
  *
- * // Use as a subquery source in SELECT:
- * db.selectFromGraph(g).select("follower", "followee").toSQL()
+ * // Use it as the source of a SELECT:
+ * db.selectFrom(g).select("follower", "followee").toSQL()
  * ```
  *
  * Standard SQL:2023 emits `FROM GRAPH_TABLE(social_graph MATCH ... COLUMNS (...))`.
@@ -45,7 +46,9 @@ export class GraphTableBuilder {
    * the pattern string itself is kept opaque — we do not parse it.
    *
    * ```ts
-   * .match`(p:Person)-[:FOLLOWS]->(f:Person) WHERE p.name = ${userName}`
+   * declare const userName: string
+   *
+   * db.graphTable("social_graph").match`(p:Person)-[:FOLLOWS]->(f:Person) WHERE p.name = ${userName}`
    * ```
    */
   match(strings: TemplateStringsArray, ...values: unknown[]): GraphTableBuilder {
@@ -78,7 +81,7 @@ export class GraphTableBuilder {
    * out of the graph table and use it in the outer SELECT.
    *
    * ```ts
-   * .columns({ follower: "p.name", followee: "f.name" })
+   * db.graphTable("social_graph").columns({ follower: "p.name", followee: "f.name" })
    * ```
    */
   columns(aliased: Record<string, string>): GraphTableBuilder {

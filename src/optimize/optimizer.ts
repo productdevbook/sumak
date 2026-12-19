@@ -26,12 +26,17 @@ function applyRules(node: ASTNode, rules: readonly RewriteRule[]): ASTNode {
  * Create a custom rewrite rule.
  *
  * ```ts
- * const myRule = createRule({
- *   name: "my-optimization",
- *   match: (node) => node.type === "select" && hasPattern(node),
- *   apply: (node) => transformPattern(node),
+ * import { createRule, sumak } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * // Matches every SELECT and returns it unchanged. A real rule returns a new node.
+ * const keepSelects = createRule({
+ *   name: "keep-selects",
+ *   match: (node) => node.type === "select",
+ *   apply: (node) => node,
  * })
- * sumak({ dialect, schema, optimize: { rules: [myRule] } })
+ *
+ * const db = sumak({ dialect: pgDialect(), schema, optimize: { rules: [keepSelects] } })
  * ```
  */
 export function createRule(rule: RewriteRule): RewriteRule {

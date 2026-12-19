@@ -92,15 +92,48 @@ export class DeleteBuilder<
       tableProxies(extra === undefined ? this.#state.aliases : [...this.#state.aliases, extra])
   }
 
+  /**
+   * Adds a condition; several calls are joined with AND. A DELETE needs `where()` or
+   * `allRows()`.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users").where(({ users }) => users.id.eq(1)).toSQL()
+   * // DELETE FROM "users" WHERE ("id" = $1)
+   * // params: [1]
+   * ```
+   */
   where(predicate: Predicate<S>): DeleteBuilder<DB, T, S, Dia, O> {
     const node = predicateOf(predicate, ".where", this.#tables(), unwrapPredicate)
     return this.#next({ where: and(this.#state.where, "AND", node) })
   }
 
+  /**
+   * Deletes every row on purpose. A DELETE with neither `where()` nor `allRows()` throws
+   * `AllRowsError`.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users").allRows().toSQL()
+   * // DELETE FROM "users"
+   * ```
+   */
   allRows(): DeleteBuilder<DB, T, S, Dia, O> {
     return this.#next({ allRows: true })
   }
 
+  /**
+   * Adds a table to read in `WHERE`: `DELETE ... USING` (PostgreSQL).
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users")
+   *   .using("posts")
+   *   .where(({ users, posts }) => posts.userId.eq(users.id))
+   *   .toSQL()
+   * // DELETE FROM "users" USING "posts" WHERE ("posts"."userId" = "users"."id")
+   * ```
+   */
   using<N extends Exclude<keyof DB & string, keyof S>>(
     this: Gate<Dia, In<Dia, "pg">, "DELETE ... USING">,
     table: N,
@@ -127,6 +160,20 @@ export class DeleteBuilder<
     return self.#next({ using: Object.freeze(ref), aliases: [...self.#state.aliases, name] })
   }
 
+  /**
+   * Joins a table into the delete (MySQL), or into the `using()` table (PostgreSQL).
+   *
+   * @example
+   * ```ts
+   * mysqlDb.deleteFrom("users")
+   *   .innerJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .where(({ posts }) => posts.published.eq(false))
+   *   .toSQL()
+   * // MySQL: DELETE `users` FROM `users` INNER JOIN `posts` ON (`posts`.`userId` =
+   * //   `users`.`id`) WHERE (`posts`.`published` = ?)
+   * // params: [false]
+   * ```
+   */
   innerJoin<N extends Exclude<keyof DB & string, keyof S>>(
     this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">,
     table: N,
@@ -142,6 +189,19 @@ export class DeleteBuilder<
     return (this as DeleteBuilder<DB, T, S, Dia, O>).#join("INNER", args)
   }
 
+  /**
+   * Left-joins a table into the delete (MySQL), or into the `using()` table (PostgreSQL).
+   *
+   * @example
+   * ```ts
+   * mysqlDb.deleteFrom("users")
+   *   .leftJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .where(({ posts }) => posts.id.isNull())
+   *   .toSQL()
+   * // MySQL: DELETE `users` FROM `users` LEFT JOIN `posts` ON (`posts`.`userId` = `users`.`id`)
+   * //   WHERE (`posts`.`id` IS NULL)
+   * ```
+   */
   leftJoin<N extends Exclude<keyof DB & string, keyof S>>(
     this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">,
     table: N,
@@ -171,6 +231,20 @@ export class DeleteBuilder<
     })
   }
 
+  /**
+   * Orders the rows a delete with a `limit()` reaches. MySQL and SQLite only.
+   *
+   * @example
+   * ```ts
+   * mysqlDb.deleteFrom("users")
+   *   .where(({ users }) => users.active.eq(false))
+   *   .orderBy("age")
+   *   .limit(10)
+   *   .toSQL()
+   * // MySQL: DELETE FROM `users` WHERE (`active` = ?) ORDER BY `age` ASC LIMIT 10
+   * // params: [false]
+   * ```
+   */
   orderBy(
     this: Needs<Dia, "UPDATE_ORDER_LIMIT", "DELETE ... ORDER BY">,
     column: UniqueName<S>,
@@ -206,6 +280,19 @@ export class DeleteBuilder<
     return self.#next({ orderBy: [...self.#state.orderBy, ...terms] })
   }
 
+  /**
+   * Limits how many rows the delete removes. MySQL and SQLite only.
+   *
+   * @example
+   * ```ts
+   * mysqlDb.deleteFrom("users")
+   *   .where(({ users }) => users.active.eq(false))
+   *   .limit(10)
+   *   .toSQL()
+   * // MySQL: DELETE FROM `users` WHERE (`active` = ?) LIMIT 10
+   * // params: [false]
+   * ```
+   */
   limit(
     this: Needs<Dia, "UPDATE_ORDER_LIMIT", "DELETE ... LIMIT">,
     n: number,
@@ -216,6 +303,20 @@ export class DeleteBuilder<
     })
   }
 
+  /**
+   * Returns the named columns of the deleted rows. It makes `many()`, `one()` and `first()`
+   * available.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "name")
+   *   .toSQL()
+   * // DELETE FROM "users" WHERE ("id" = $1) RETURNING "id", "name"
+   * // params: [1]
+   * ```
+   */
   returning<K extends UniqueName<S>>(
     this: Gate<Dia, CanReturn<Dia>, "RETURNING">,
     ...names: K[]
@@ -238,6 +339,16 @@ export class DeleteBuilder<
     return self.#next({ returning: [...self.#state.returning, ...nodes] })
   }
 
+  /**
+   * Returns every column of the deleted rows.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users").where(({ users }) => users.id.eq(1)).returningAll().toSQL()
+   * // DELETE FROM "users" WHERE ("id" = $1) RETURNING *
+   * // params: [1]
+   * ```
+   */
   returningAll(
     this: Gate<Dia, CanReturn<Dia>, "RETURNING">,
   ): DeleteBuilder<DB, T, S, Dia, Merge<Base<O>, Row<DB, T>>>
@@ -246,6 +357,20 @@ export class DeleteBuilder<
     return self.#next({ returning: [...self.#state.returning, starNode(self.#state.alias)] })
   }
 
+  /**
+   * Adds a common table expression to the statement.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users")
+   *   .with("authors", db.selectFrom("posts").select("userId"))
+   *   .where(({ users }) => users.id.eq(1))
+   *   .toSQL()
+   * // WITH "authors" AS (SELECT "userId" FROM "posts") DELETE FROM "users" WHERE ("id" =
+   * //   $1)
+   * // params: [1]
+   * ```
+   */
   with<N extends string, R>(
     name: N,
     query: RowSource<R>,
@@ -261,10 +386,34 @@ export class DeleteBuilder<
     >
   }
 
+  /**
+   * Passes the builder to `fn` and returns what `fn` returns. Use it to keep a reusable
+   * piece of a query in a function.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users").$call((q) => q.where(({ users }) => users.id.eq(1))).toSQL()
+   * // DELETE FROM "users" WHERE ("id" = $1)
+   * // params: [1]
+   * ```
+   */
   $call<R>(fn: (query: DeleteBuilder<DB, T, S, Dia, O>) => R): R {
     return fn(this)
   }
 
+  /**
+   * Applies `apply` only when `condition` is true.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .$if(true, (q) => q.where(({ users }) => users.age.gte(18)))
+   *   .toSQL()
+   * // DELETE FROM "users" WHERE (("id" = $1) AND ("age" >= $2))
+   * // params: [1, 18]
+   * ```
+   */
   $if(
     condition: boolean,
     apply: (query: DeleteBuilder<DB, T, S, Dia, O>) => DeleteBuilder<DB, T, S, Dia, O>,
@@ -272,6 +421,17 @@ export class DeleteBuilder<
     return condition ? apply(this) : this
   }
 
+  /**
+   * Returns the frozen statement node. `db.compile(node)` prints it.
+   *
+   * @example
+   * ```ts
+   * const node = db.deleteFrom("users").where(({ users }) => users.id.eq(1)).build()
+   * db.compile(node)
+   * // DELETE FROM "users" WHERE ("id" = $1)
+   * // params: [1]
+   * ```
+   */
   build(): DeleteNode {
     if (this.#built) return this.#built
     const st = this.#state
@@ -303,29 +463,103 @@ export class DeleteBuilder<
     return this.#built
   }
 
+  /**
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users").where(({ users }) => users.id.eq(1)).toSQL()
+   * // DELETE FROM "users" WHERE ("id" = $1)
+   * // params: [1]
+   * ```
+   */
   toSQL(): CompiledQuery {
     return this.#runner().toSQL()
   }
 
+  /**
+   * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
+   * `driver`; without one it throws `MissingDriverError`.
+   *
+   * @example
+   * ```ts
+   * const { affected } = await db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .exec()
+   * // DELETE FROM "users" WHERE ("id" = $1)
+   * // params: [1]
+   * ```
+   */
   exec(options?: { signal?: AbortSignal }): Promise<ExecuteResult> {
     return this.#runner().exec(options)
   }
 
+  /**
+   * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
+   * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
+   *
+   * @example
+   * ```ts
+   * const rows = await db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .many()
+   * // DELETE FROM "users" WHERE ("id" = $1) RETURNING "id"
+   * // params: [1]
+   * ```
+   */
   many(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O[]>
   many(this: unknown, options?: { signal?: AbortSignal }): unknown {
     return (this as DeleteBuilder<DB, T, S, Dia, O>).#runner().many(options)
   }
 
+  /**
+   * Runs the statement and returns the one row it must return: `NotFoundError` for none,
+   * `TooManyRowsError` for more. Needs `.returning(...)` first.
+   *
+   * @example
+   * ```ts
+   * const row = await db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .one()
+   * // DELETE FROM "users" WHERE ("id" = $1) RETURNING "id"
+   * // params: [1]
+   * ```
+   */
   one(this: Returned<O>, options?: OneOptions): Promise<O>
   one(this: unknown, options?: OneOptions): unknown {
     return (this as DeleteBuilder<DB, T, S, Dia, O>).#runner().one(options)
   }
 
+  /**
+   * Runs the statement and returns its first row, or `null`. Needs `.returning(...)` first.
+   *
+   * @example
+   * ```ts
+   * const row = await db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .first()
+   * // DELETE FROM "users" WHERE ("id" = $1) RETURNING "id"
+   * // params: [1]
+   * ```
+   */
   first(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O | null>
   first(this: unknown, options?: { signal?: AbortSignal }): unknown {
     return (this as DeleteBuilder<DB, T, S, Dia, O>).#runner().first(options)
   }
 
+  /**
+   * Returns an `EXPLAIN` of the statement.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users").where(({ users }) => users.id.eq(1)).explain().toSQL()
+   * // EXPLAIN DELETE FROM "users" WHERE ("id" = $1)
+   * // params: [1]
+   * ```
+   */
   explain(options?: {
     analyze?: boolean
     format?: "TEXT" | "JSON" | "YAML" | "XML"
@@ -333,6 +567,19 @@ export class DeleteBuilder<
     return this.#runner().explain(options)
   }
 
+  /**
+   * Builds the SQL once. The returned function fills the `placeholder()` values and returns
+   * `{ sql, params }`.
+   *
+   * @example
+   * ```ts
+   * const remove = db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(placeholder("id")))
+   *   .toCompiled<{ id: number }>()
+   * remove({ id: 1 })
+   * // DELETE FROM "users" WHERE ("id" = $1)
+   * ```
+   */
   toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P, O> {
     return this.#runner().toCompiled<P>()
   }

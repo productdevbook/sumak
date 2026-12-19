@@ -86,9 +86,15 @@ function sameTenant(a: unknown, b: unknown): boolean {
  * at every call. An id of `undefined` or `null` throws {@link RowScopeError}.
  *
  * ```ts
- * new MultiTenantPlugin({
- *   tables: ["users", "posts"],
- *   tenantId: () => getCurrentTenantId(),
+ * import { multiTenant, sumak } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * declare function getCurrentTenantId(): number
+ *
+ * const db = sumak({
+ *   dialect: pgDialect(),
+ *   schema,
+ *   plugins: [multiTenant({ tables: ["users", "posts"], tenantId: () => getCurrentTenantId() })],
  * })
  * ```
  *

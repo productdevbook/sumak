@@ -35,12 +35,12 @@ export interface BetterSqlite3Statement {
  * import Database from "better-sqlite3"
  * import { sumak } from "sumak"
  * import { betterSqlite3Driver } from "sumak/drivers/better-sqlite3"
+ * import { sqliteDialect } from "sumak/sqlite"
  *
- * const db = new Database(":memory:")
- * const s = sumak({
+ * const db = sumak({
  *   dialect: sqliteDialect(),
- *   driver: betterSqlite3Driver(db),
- *   tables,
+ *   driver: betterSqlite3Driver(new Database(":memory:")),
+ *   schema,
  * })
  * ```
  *

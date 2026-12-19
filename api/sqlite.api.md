@@ -553,12 +553,14 @@ export declare function sqlFn<T = unknown>(name: string, ...args: Arg<unknown>[]
  * 3.40. The `RETURNING` clause works from SQLite 3.35.
  *
  * ```ts
- * import { sumak, sqliteDialect } from "sumak"
+ * import { defineSchema, serial, sumak, text } from "sumak"
+ * import { sqliteDialect } from "sumak/sqlite"
  *
- * const db = sumak({
- *   dialect: sqliteDialect(),
- *   tables: { ... },
+ * const schema = defineSchema({
+ *   tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
  * })
+ *
+ * const db = sumak({ dialect: sqliteDialect(), schema })
  * ```
  *
  * Pair with `better-sqlite3` via the `sumak/drivers/better-sqlite3`

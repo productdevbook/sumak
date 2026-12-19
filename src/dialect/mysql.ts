@@ -12,12 +12,14 @@ import type { Dialect } from "./types.ts"
  * `ON CONFLICT`, `JSON_EXTRACT` instead of `->>`.
  *
  * ```ts
- * import { sumak, mysqlDialect } from "sumak"
+ * import { defineSchema, serial, sumak, text } from "sumak"
+ * import { mysqlDialect } from "sumak/mysql"
  *
- * const db = sumak({
- *   dialect: mysqlDialect(),
- *   tables: { ... },
+ * const schema = defineSchema({
+ *   tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
  * })
+ *
+ * const db = sumak({ dialect: mysqlDialect(), schema })
  * ```
  *
  * Pair with `mysql2` via the `sumak/drivers/mysql2` adapter for

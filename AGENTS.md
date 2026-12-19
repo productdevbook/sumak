@@ -33,61 +33,95 @@ User Code
 
 ## Project Structure
 
+The tree below is generated from `git ls-files src`: `bun run agents:tree` rewrites it, and `bun run agents:check` (a CI step) fails when it is stale or when a path named in backticks in this file does not exist.
+
+<!-- tree:start -->
+
 ```
 src/
-  index.ts                  # Main entry: sumak(), defineSchema(), columns, expression helpers, plugin factories, errors, Driver types
-  sumak.ts                  # sumak() factory + Sumak<S, D> class (extends SchemaRoot); compile() takes query and TCL nodes
-  pg.ts mysql.ts sqlite.ts mssql.ts   # Sub-paths: the dialect factory, Dialect<D> and the SQL functions that exist on that database
-  schema.ts                 # Sub-path sumak/schema: schema and column types
-  ddl.ts                    # Sub-path sumak/ddl: DDL builders (tables, indexes, views, functions, triggers, policies, ...)
-  migrate.ts                # Sub-path sumak/migrate: diffSchemas, planMigration, applyMigration, runPlan, readLiveSchema
-  introspect.ts             # Sub-path sumak/introspect: introspect(), generateSchemaCode()
-  otel.ts                   # Sub-path sumak/otel: createOtelListener
-  security.ts               # unsafe-SQL warning hooks
-  errors.ts                 # Custom error classes
-  types.ts                  # Shared types (CompiledQuery, SQLDialect, ...)
-  query/                    # The query layer the public API is built on
-    select.ts insert.ts update.ts delete.ts merge.ts soft-delete.ts   # immutable builders typed by schema and dialect
-    schema-root.ts write-root.ts   # db.selectFrom / insertInto / ..., db.fn, views
-    scope.ts                # the alias-to-row scope every callback receives
-    expression.ts           # the one Expression<T> class (eq, add, cast, at, over, ...)
-    functions.ts functions-{portable,pg,mysql,sqlite,mssql}.ts   # SQL functions, defined once, exported per dialect
-    sql.ts sources.ts       # sql template, sql.unsafe, values(), graphTable()
-    gate.ts                 # Gate / Needs / In: a method a dialect lacks has a this-type error
-  dialect/
-    pg.ts mysql.ts sqlite.ts mssql.ts   # dialect factories
-    features.ts             # FEATURES matrix, Supports<D, F>, supportsFeature, assertFeature, dialectsForFeature
-    types.ts                # Dialect<D>
-  schema/
-    define-schema.ts        # defineSchema() + chained .views/.functions/.triggers/.rls/.policies; Schema<T, V, F>
-    named-enum.ts           # namedEnum(name, values)
-    column.ts               # column factories; nullable unless .notNull() / .primaryKey(); serial() is not a primary key
-    table.ts typed-ddl.ts schema-types.ts type-utils.ts types.ts index.ts
-  ast/                      # AST nodes (frozen), DDL and TCL nodes, walker (internal)
-  builder/                  # DDL builders (builder/ddl/), compiled queries, runners, explain, graph table
-  printer/                  # BasePrinter + per-dialect printers, DDL printer, TCL printer
-  plugin/                   # Plugin factories (softDelete, audit, multiTenant, caslAuthz, ...), PluginManager, hooks, validate-targets.ts
-                            #   row-scope.ts (shared filter for every table position), all-rows.ts (the WHERE check),
-                            #   late-bound.ts (per-call tenant id and ability for compiled queries)
-  casl/                     # ucast-to-ast, caslToSumakWhere
-  driver/                   # Driver interface, execute, transaction (BEGIN / savepoint / pin)
-                            #   scope.ts (one transaction, savepoint or pinned connection; FIFO lock for single-connection drivers)
-                            #   lease.ts (a pooled connection: destroyed after a failed COMMIT/ROLLBACK or an abort mid-statement)
-  drivers/                  # pg, mysql2, better-sqlite3, mssql adapters (sumak/drivers/*)
-  migrate/                  # diff, runner, schema-objects/routines/policies, live readers per dialect
-  introspect/               # catalog readers per dialect, generateSchemaCode
-  cli/                      # sumak migrate / generate / introspect; defineConfig (sumak/cli)
-  normalize/ optimize/      # exact NbE normalization; opt-in rewrite rules (createRule)
-  ns/tx.ts                  # tx: TCL node factories (public)
-  utils/                    # bind.ts (the parameter rule: plain values, sql.json, sql.array), integer.ts, json-path.ts, identifier.ts
-test/
-  helpers/nodes.ts          # hand-built select/insert/update/delete nodes for printer and plugin tests
-  docs/readme-exports.test.ts   # every README import and called name must be exported or declared
-  (mirrors src/: query, builder, printer, dialect, plugin, schema, migrate, introspect, cli, drivers, ...)
-  integration/              # PGlite round trips; mysql.test.ts is env-gated (MYSQL_URL)
-  parity/ fuzz/ security/   # cross-dialect cases, fast-check AST fuzzer, injection audit
-  audit{3..24}-regressions.test.ts   # post-release regression pins
+  ddl.ts errors.ts index.ts introspect.ts migrate.ts mssql.ts mysql.ts otel.ts pg.ts schema.ts
+  security.ts sqlite.ts sumak.ts types.ts
+src/ast/
+  ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts injected.ts mssql-action.ts nodes.ts
+  tcl-nodes.ts typed-expression.ts walker.ts
+src/builder/
+  compiled.ts explain.ts graph-table.ts runners.ts
+src/builder/ddl/
+  alter-sequence.ts alter-table.ts copy.ts create-index.ts create-sequence.ts create-table.ts
+  create-view.ts custom-types.ts db.ts drop.ts extension.ts function.ts lock-table.ts maintenance.ts
+  plpgsql.ts policy.ts pubsub.ts schema-builder.ts schema.ts trigger.ts truncate.ts
+src/casl/
+  ucast-to-ast.ts where.ts
+src/cli/
+  args.ts config.ts dialect.ts errors.ts index.ts load-config.ts main.ts node-globals.d.ts
+  schema-source.ts
+src/cli/commands/
+  generate.ts introspect.ts live.ts migrate.ts
+src/dialect/
+  features.ts mssql.ts mysql.ts pg.ts sqlite.ts types.ts
+src/driver/
+  execute.ts lease.ts scope.ts transaction.ts types.ts
+src/drivers/
+  better-sqlite3.ts mssql.ts mysql2.ts pg.ts
+src/introspect/
+  generate.ts index.ts mssql.ts mysql.ts pg-objects.ts pg.ts sqlite.ts types.ts
+src/migrate/
+  db.ts diff.ts live-mssql.ts live-mysql.ts live-pg.ts live-shared.ts live-sql.ts live-sqlite.ts
+  live-tables.ts live.ts runner.ts schema-objects.ts schema-policies.ts schema-routines.ts
+src/normalize/
+  expression.ts index.ts query.ts types.ts
+src/ns/
+  tx.ts
+src/optimize/
+  index.ts optimizer.ts rules.ts types.ts
+src/plugin/
+  all-rows.ts audit-timestamp.ts camel-case.ts casl.ts data-masking.ts debug-logger.ts defaults.ts
+  factories.ts hooks.ts late-bound.ts multi-tenant.ts normalize-strings.ts optimistic-lock.ts
+  plugin-manager.ts query-limit.ts result-context.ts row-scope.ts soft-delete.ts subject-type.ts
+  types.ts validate-targets.ts validators.ts with-schema.ts
+src/printer/
+  base.ts cast-types.ts ddl-types.ts ddl.ts function-tables.ts mssql.ts mysql.ts pg.ts
+  set-operation.ts sqlite.ts tcl.ts types.ts
+src/query/
+  context.ts delete.ts expression.ts freeze.ts functions-mssql.ts functions-mysql.ts functions-pg.ts
+  functions-portable.ts functions-sqlite.ts functions.ts gate.ts insert.ts merge.ts raw.ts
+  schema-root.ts scope.ts select.ts soft-delete.ts sources.ts sql.ts update.ts write-root.ts
+  write.ts
+src/schema/
+  column.ts define-schema.ts index.ts named-enum.ts object-keys.ts schema-types.ts table.ts
+  typed-ddl.ts types.ts
+src/utils/
+  bind.ts constraint-name.ts edit-distance.ts identifier.ts integer.ts json-path.ts param.ts
+  raw-sentinel.ts security.ts table-ref.ts
 ```
+
+<!-- tree:end -->
+
+What the directories hold:
+
+- `src/index.ts`: the main entry: `sumak()`, `defineSchema()`, columns, expression helpers, plugin factories, errors, Driver types.
+- `src/sumak.ts`: the `sumak()` factory and the `Sumak<S, D>` class (extends `SchemaRoot`); `compile()` takes query and TCL nodes.
+- `src/pg.ts`, `src/mysql.ts`, `src/sqlite.ts`, `src/mssql.ts`: sub-paths with the dialect factory, `Dialect<D>` and the SQL functions that exist on that database.
+- `src/schema.ts`, `src/ddl.ts`, `src/migrate.ts`, `src/introspect.ts`, `src/otel.ts`: the sub-paths `sumak/schema`, `sumak/ddl`, `sumak/migrate`, `sumak/introspect` and `sumak/otel`.
+- `src/security.ts`, `src/errors.ts`, `src/types.ts`: unsafe-SQL warning hooks, the error classes, shared types.
+- `src/query/`: the query layer the public API is built on: the immutable builders (`select.ts`, `insert.ts`, `update.ts`, `delete.ts`, `merge.ts`, `soft-delete.ts`), `schema-root.ts` and `write-root.ts` (`db.selectFrom`, `insertInto`, `db.fn`, views), `scope.ts` (the alias-to-row scope every callback receives), `expression.ts` (the one `Expression<T>` class), `functions.ts` and `functions-<dialect>.ts` (SQL functions, defined once, exported per dialect), `sql.ts` and `sources.ts` (the `sql` template, `sql.unsafe`, `values()`, `graphTable()`), `gate.ts` (a method a dialect lacks has a this-type error).
+- `src/dialect/`: the dialect factories, `features.ts` (the FEATURES matrix, `Supports<D, F>`, `supportsFeature`, `assertFeature`, `dialectsForFeature`) and `types.ts` (`Dialect<D>`).
+- `src/schema/`: `define-schema.ts` (`defineSchema()` and the chained `.views/.functions/.triggers/.rls/.policies`), `named-enum.ts`, `column.ts` (column factories: nullable unless `.notNull()` or `.primaryKey()`; `serial()` is not a primary key).
+- `src/ast/`: AST nodes (frozen), DDL and TCL nodes, the walker (internal).
+- `src/builder/`: DDL builders (`src/builder/ddl/`), compiled queries, runners, explain, graph table.
+- `src/printer/`: `BasePrinter`, the per-dialect printers, the DDL printer, the TCL printer.
+- `src/plugin/`: plugin factories (`softDelete`, `audit`, `multiTenant`, `caslAuthz`, ...), `PluginManager`, hooks, `validate-targets.ts`, `row-scope.ts` (the shared filter for every table position), `all-rows.ts` (the WHERE check), `late-bound.ts` (per-call tenant id and ability for compiled queries).
+- `src/casl/`: `ucast-to-ast.ts` and `caslToSumakWhere`.
+- `src/driver/`: the Driver interface, `execute.ts`, `transaction.ts` (BEGIN, savepoint, pin), `scope.ts` (one transaction, savepoint or pinned connection; a FIFO lock for single-connection drivers), `lease.ts` (a pooled connection: destroyed after a failed COMMIT/ROLLBACK or an abort mid-statement).
+- `src/drivers/`: the pg, mysql2, better-sqlite3 and mssql adapters (`sumak/drivers/*`).
+- `src/migrate/`: diff, runner, schema objects, routines, policies, live readers per dialect.
+- `src/introspect/`: catalog readers per dialect, `generateSchemaCode`.
+- `src/cli/`: `sumak migrate / generate / introspect` and `defineConfig` (`sumak/cli`).
+- `src/normalize/`, `src/optimize/`: exact NbE normalization; opt-in rewrite rules (`createRule`).
+- `src/ns/tx.ts`: `tx`, the TCL node factories (public).
+- `src/utils/`: `bind.ts` (the parameter rule: plain values, `sql.json`, `sql.array`), `integer.ts`, `json-path.ts`, `identifier.ts`.
+- `test/` mirrors `src/`. `test/helpers/nodes.ts` holds hand-built select/insert/update/delete nodes for printer and plugin tests; `test/docs/readme-exports.test.ts` checks that every README import and called name is exported or declared; `test/integration/` runs PGlite round trips (`mysql.test.ts` is gated on `MYSQL_URL`); `test/parity/`, `test/fuzz/` and `test/security/` hold the cross-dialect cases, the fast-check AST fuzzer and the injection audit.
+- `scripts/`: `api-report.ts` (the API report in `api/`), `error-table.ts`, `jsdoc-check.ts` (type-checks every `ts` fence in the JSDoc of `src/`), `agents-tree.ts` (this file's tree).
 
 ## Public API
 
@@ -230,6 +264,9 @@ bun run lint:fix       # oxlint --fix + oxfmt
 bun run fmt            # oxfmt
 bun run test           # lint && typecheck && vitest run
 bun run typecheck      # tsc --noEmit
+bun run api            # rewrite api/*.api.md from dist/*.d.mts (after bun run build); api:check fails on a diff
+bun run test:jsdoc     # type-check every ts fence in src JSDoc against dist/ (after bun run build)
+bun run agents:tree    # rewrite the file tree in this file from git ls-files src; agents:check fails when it is stale
 bun run release        # test && build && bumpp (tag push triggers npm publish in CI)
 ```
 

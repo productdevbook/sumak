@@ -260,6 +260,20 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     }
   }
 
+  /**
+   * Chooses the columns: names, an object of aliased expressions, or a callback that gets
+   * the scope. Each call adds columns; the row type holds only what was selected.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id", "name").toSQL()
+   * // SELECT "id", "name" FROM "users"
+   *
+   * db.selectFrom("users").select(({ users }) => ({ nextAge: users.age.add(1) })).toSQL()
+   * // SELECT ("age" + $1) AS "nextAge" FROM "users"
+   * // params: [1]
+   * ```
+   */
   select<R extends Record<string, ExpressionLike<unknown>>>(
     fields: (tables: Tables<S>) => R,
   ): SelectBuilder<S, Merge<O, FieldTypes<R>>, D, Dia>
@@ -314,6 +328,15 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     }
   }
 
+  /**
+   * Selects every column of the query, or of one table in it when a table name is given.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").selectAll().toSQL()
+   * // SELECT * FROM "users"
+   * ```
+   */
   selectAll(
     this: NoDuplicateColumns<S, SelectBuilder<S, O, D, Dia>>,
   ): SelectBuilder<S, Merge<O, AllColumns<S>>, D, Dia>
@@ -324,22 +347,81 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return self.#next({ columns: push(self.#state.columns, node) })
   }
 
+  /**
+   * Reads soft-deleted rows too. With the `softDelete` plugin a read adds `deletedAt IS
+   * NULL` unless this is called.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.selectFrom("users").select("id").includeDeleted().toSQL()
+   * // SELECT "id" FROM "users"
+   * ```
+   */
   includeDeleted(): SelectBuilder<S, O, D, Dia> {
     return this.#next({ softDeleteMode: "include" })
   }
 
+  /**
+   * Reads only the soft-deleted rows: the `softDelete` plugin adds `deletedAt IS NOT NULL`.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.selectFrom("users").select("id").onlyDeleted().toSQL()
+   * // SELECT "id" FROM "users" WHERE ("deletedAt" IS NOT NULL)
+   * ```
+   */
   onlyDeleted(): SelectBuilder<S, O, D, Dia> {
     return this.#next({ softDeleteMode: "only" })
   }
 
+  /**
+   * Opts this query out of the `multiTenant({ strict: true })` check that stops a listed and
+   * an unlisted table meeting in one SELECT. Listed tables stay filtered. Give the reason.
+   *
+   * @example
+   * ```ts
+   * tenantDb
+   *   .selectFrom("posts")
+   *   .innerJoin("users", ({ users, posts }) => users.id.eq(posts.userId))
+   *   .select("title", "name")
+   *   .crossTenant({ reason: "users is shared reference data" })
+   *   .toSQL()
+   * // SELECT "title", "name" FROM "posts" INNER JOIN "users" ON ("users"."id" =
+   * //   "posts"."userId") WHERE ("posts"."tenantId" = $1)
+   * // params: [1]
+   * ```
+   */
   crossTenant(_opts: { reason: string }): SelectBuilder<S, O, D, Dia> {
     return this.#next({ flags: this.#state.flags | QueryFlags.CrossTenantOptOut })
   }
 
+  /**
+   * Removes duplicate rows: `SELECT DISTINCT`.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("name").distinct().toSQL()
+   * // SELECT DISTINCT "name" FROM "users"
+   * ```
+   */
   distinct(): SelectBuilder<S, O, D, Dia> {
     return this.#next({ distinct: true })
   }
 
+  /**
+   * Keeps the first row of each group of the named columns (`DISTINCT ON`, PostgreSQL).
+   * Order by the same columns to choose which row is first.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("posts")
+   *   .select("userId", "title")
+   *   .distinctOn("userId")
+   *   .orderBy("userId")
+   *   .toSQL()
+   * // SELECT DISTINCT ON ("userId") "userId", "title" FROM "posts" ORDER BY "userId" ASC
+   * ```
+   */
   distinctOn<C extends ColumnName<S> | (keyof O & string)>(
     ...names: (C & Unambiguous<S, O, C>)[]
   ): SelectBuilder<S, O, D, Dia>
@@ -354,6 +436,16 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return this.#next({ distinct: true, distinctOn: nodes })
   }
 
+  /**
+   * Adds a condition. The callback gets the scope; several calls are joined with AND.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").where(({ users }) => users.age.gte(18)).toSQL()
+   * // SELECT "id" FROM "users" WHERE ("age" >= $1)
+   * // params: [18]
+   * ```
+   */
   where(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia> {
     const node = predicateNode(predicate, ".where", this.#tables())
     const current = this.#state.where
@@ -364,6 +456,20 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     })
   }
 
+  /**
+   * Adds a condition joined to the earlier `where()` with OR.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .where(({ users }) => users.active.eq(true))
+   *   .orWhere(({ users }) => users.age.gt(65))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" WHERE (("active" = $1) OR ("age" > $2))
+   * // params: [true, 65]
+   * ```
+   */
   orWhere(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia> {
     const node = predicateNode(predicate, ".orWhere", this.#tables())
     const current = this.#state.where
@@ -374,6 +480,21 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     })
   }
 
+  /**
+   * Filters groups after `groupBy()`. Several calls are joined with AND.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("posts")
+   *   .select(({ posts }) => ({ userId: posts.userId, total: count() }))
+   *   .groupBy("userId")
+   *   .having(() => count().gt(1))
+   *   .toSQL()
+   * // SELECT "userId" AS "userId", COUNT(*) AS "total" FROM "posts" GROUP BY "userId"
+   * //   HAVING (COUNT(*) > $1)
+   * // params: [1]
+   * ```
+   */
   having(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia> {
     const node = predicateNode(predicate, ".having", this.#tables())
     const current = this.#state.having
@@ -384,6 +505,18 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     })
   }
 
+  /**
+   * Groups rows by columns or by the expressions a callback returns.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("posts")
+   *   .select(({ posts }) => ({ userId: posts.userId, total: count() }))
+   *   .groupBy("userId")
+   *   .toSQL()
+   * // SELECT "userId" AS "userId", COUNT(*) AS "total" FROM "posts" GROUP BY "userId"
+   * ```
+   */
   groupBy<C extends ColumnName<S> | (keyof O & string)>(
     ...names: (C & Unambiguous<S, O, C>)[]
   ): SelectBuilder<S, O, D, Dia>
@@ -400,6 +533,21 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return this.#next({ groupBy })
   }
 
+  /**
+   * Orders the rows by a column, or by the orderings a callback returns (`.asc()`,
+   * `.desc()`). Direction and NULLS FIRST/LAST are the second and third argument of the
+   * column form.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id", "name")
+   *   .orderBy("name")
+   *   .orderBy(({ users }) => users.age.desc())
+   *   .toSQL()
+   * // SELECT "id", "name" FROM "users" ORDER BY "name" ASC, "age" DESC
+   * ```
+   */
   orderBy<C extends ColumnName<S> | (keyof O & string)>(
     column: C & Unambiguous<S, O, C>,
     direction?: "ASC" | "DESC",
@@ -421,14 +569,41 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return this.#next({ orderBy })
   }
 
+  /**
+   * Returns at most `n` rows. `n` is a non-negative integer.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").limit(10).toSQL()
+   * // SELECT "id" FROM "users" LIMIT 10
+   * ```
+   */
   limit(n: number): SelectBuilder<S, O, D, Dia> {
     return this.#next({ limit: Object.freeze(literal(nonNegativeInteger(n, ".limit()"))) })
   }
 
+  /**
+   * Skips the first `n` rows. `n` is a non-negative integer.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").orderBy("id").limit(10).offset(20).toSQL()
+   * // SELECT "id" FROM "users" ORDER BY "id" ASC LIMIT 10 OFFSET 20
+   * ```
+   */
   offset(n: number): SelectBuilder<S, O, D, Dia> {
     return this.#next({ offset: Object.freeze(literal(nonNegativeInteger(n, ".offset()"))) })
   }
 
+  /**
+   * Reads a system-versioned (temporal) table as it was at a time. SQL Server only.
+   *
+   * @example
+   * ```ts
+   * mssqlDb.selectFrom("users").forSystemTime({ kind: "all" }).toSQL()
+   * // SQL Server: SELECT * FROM [users] FOR SYSTEM_TIME ALL
+   * ```
+   */
   forSystemTime(clause: TemporalClause): SelectBuilder<S, O, D, Dia> {
     const from = this.#state.from
     if (from.type !== "table_ref") {
@@ -437,6 +612,21 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return this.#next({ from: Object.freeze({ ...from, temporal: clause }) })
   }
 
+  /**
+   * Locks the selected rows: `FOR UPDATE`, `FOR SHARE`, `FOR NO KEY UPDATE` or `FOR KEY
+   * SHARE`. `skipLocked` and `noWait` are exclusive.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .where(({ users }) => users.active.eq(true))
+   *   .lock({ mode: "update", skipLocked: true })
+   *   .toSQL()
+   * // SELECT "id" FROM "users" WHERE ("active" = $1) FOR UPDATE SKIP LOCKED
+   * // params: [true]
+   * ```
+   */
   lock(options: {
     mode: "update" | "share" | "no_key_update" | "key_share"
     skipLocked?: boolean
@@ -463,6 +653,21 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return this.#next({ lock })
   }
 
+  /**
+   * Adds a common table expression the query can read: its name joins the tables the
+   * callbacks see.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .with("authors", db.selectFrom("posts").select("userId"))
+   *   .innerJoin("authors", ({ users, authors }) => authors.userId.eq(users.id))
+   *   .select("name")
+   *   .toSQL()
+   * // WITH "authors" AS (SELECT "userId" FROM "posts") SELECT "name" FROM "users" INNER
+   * //   JOIN "authors" ON ("authors"."userId" = "users"."id")
+   * ```
+   */
   with<N extends string, R>(
     name: N,
     query: RowSource<R>,
@@ -472,6 +677,20 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return this.#next({ ctes: push(this.#state.ctes, cte) })
   }
 
+  /**
+   * Defines a named window that `.over("name")` refers to. `from` builds on another named
+   * window.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("posts")
+   *   .select(({ posts }) => ({ userId: posts.userId, running: count().over("w") }))
+   *   .window("w", ({ posts }) => ({ partitionBy: [posts.userId], orderBy: [posts.id.asc()] }))
+   *   .toSQL()
+   * // SELECT "userId" AS "userId", COUNT(*) OVER "w" AS "running" FROM "posts" WINDOW
+   * //   "w" AS (PARTITION BY "userId" ORDER BY "id" ASC)
+   * ```
+   */
   window(
     name: string,
     spec: WindowSpec | ((tables: Tables<S>) => WindowSpec),
@@ -489,18 +708,63 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return this.#next({ windows: push(this.#state.windows, entry) })
   }
 
+  /**
+   * Appends `UNION` with another query that returns the same row shape.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").union(db.selectFrom("posts").select("id")).toSQL()
+   * // SELECT "id" FROM "users" UNION SELECT "id" FROM "posts"
+   * ```
+   */
   union<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia> {
     return this.#setOp("UNION", query)
   }
 
+  /**
+   * Appends `UNION ALL` with another query that returns the same row shape.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .unionAll(db.selectFrom("posts").select("id"))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" UNION ALL SELECT "id" FROM "posts"
+   * ```
+   */
   unionAll<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia> {
     return this.#setOp("UNION ALL", query)
   }
 
+  /**
+   * Appends `INTERSECT` with another query that returns the same row shape.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .intersect(db.selectFrom("posts").select("id"))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" INTERSECT SELECT "id" FROM "posts"
+   * ```
+   */
   intersect<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia> {
     return this.#setOp("INTERSECT", query)
   }
 
+  /**
+   * Appends `INTERSECT ALL` with another query that returns the same row shape.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .intersectAll(db.selectFrom("posts").select("id"))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" INTERSECT ALL SELECT "id" FROM "posts"
+   * ```
+   */
   intersectAll<R>(
     this: Gate<Dia, Supports<Dia, "INTERSECT_ALL">, "INTERSECT ALL">,
     query: RowSource<R> & SetOpMatch<O, R>,
@@ -509,10 +773,31 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return (this as SelectBuilder<S, O, D, Dia>).#setOp("INTERSECT ALL", query)
   }
 
+  /**
+   * Appends `EXCEPT` with another query that returns the same row shape.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").except(db.selectFrom("posts").select("id")).toSQL()
+   * // SELECT "id" FROM "users" EXCEPT SELECT "id" FROM "posts"
+   * ```
+   */
   except<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia> {
     return this.#setOp("EXCEPT", query)
   }
 
+  /**
+   * Appends `EXCEPT ALL` with another query that returns the same row shape.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .exceptAll(db.selectFrom("posts").select("id"))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" EXCEPT ALL SELECT "id" FROM "posts"
+   * ```
+   */
   exceptAll<R>(
     this: Gate<Dia, Supports<Dia, "EXCEPT_ALL">, "EXCEPT ALL">,
     query: RowSource<R> & SetOpMatch<O, R>,
@@ -525,6 +810,20 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return this.#next({ setOps: push(this.#state.setOps, { op, query: query.build() }) })
   }
 
+  /**
+   * Adds a `INNER JOIN`. Give the table, optionally an alias, and the ON condition; or join
+   * a query named with `.as()`. The row type of a nullable side becomes nullable.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .innerJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .select("name", "title")
+   *   .toSQL()
+   * // SELECT "name", "title" FROM "users" INNER JOIN "posts" ON ("posts"."userId" =
+   * //   "users"."id")
+   * ```
+   */
   innerJoin<T extends keyof D & string>(
     table: T & Fresh<S, T>,
     on: (
@@ -544,6 +843,20 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return this.#join("INNER", args)
   }
 
+  /**
+   * Adds a `LEFT JOIN`. Give the table, optionally an alias, and the ON condition; or join a
+   * query named with `.as()`. The row type of a nullable side becomes nullable.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .leftJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .select("name", "title")
+   *   .toSQL()
+   * // SELECT "name", "title" FROM "users" LEFT JOIN "posts" ON ("posts"."userId" =
+   * //   "users"."id")
+   * ```
+   */
   leftJoin<T extends keyof D & string>(
     table: T & Fresh<S, T>,
     on: (
@@ -563,6 +876,20 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return this.#join("LEFT", args)
   }
 
+  /**
+   * Adds a `RIGHT JOIN`. Give the table, optionally an alias, and the ON condition; or join
+   * a query named with `.as()`. The row type of a nullable side becomes nullable.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .rightJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .select("name", "title")
+   *   .toSQL()
+   * // SELECT "name", "title" FROM "users" RIGHT JOIN "posts" ON ("posts"."userId" =
+   * //   "users"."id")
+   * ```
+   */
   rightJoin<T extends keyof D & string>(
     table: T & Fresh<S, T>,
     on: (
@@ -582,6 +909,20 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return this.#join("RIGHT", args)
   }
 
+  /**
+   * Adds a `FULL JOIN`. Give the table, optionally an alias, and the ON condition; or join a
+   * query named with `.as()`. The row type of a nullable side becomes nullable.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .fullJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .select("name", "title")
+   *   .toSQL()
+   * // SELECT "name", "title" FROM "users" FULL JOIN "posts" ON ("posts"."userId" =
+   * //   "users"."id")
+   * ```
+   */
   fullJoin<T extends keyof D & string>(
     table: T & Fresh<S, T>,
     on: (
@@ -601,6 +942,15 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return this.#join("FULL", args)
   }
 
+  /**
+   * Adds a `CROSS JOIN`, which has no ON condition. Give the table and optionally an alias.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").crossJoin("posts").select("name", "title").toSQL()
+   * // SELECT "name", "title" FROM "users" CROSS JOIN "posts"
+   * ```
+   */
   crossJoin<T extends keyof D & string>(
     table: T & Fresh<S, T>,
   ): SelectBuilder<Joined<S, TableAlias<T>, SelectRow<D, T>>, O, D, Dia>
@@ -615,6 +965,23 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return this.#join("CROSS", args)
   }
 
+  /**
+   * Adds a `INNER JOIN LATERAL` of a query that may read the tables to its left. The
+   * callback returns a query named with `.as()`.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .innerJoinLateral(({ users }) =>
+   *     db.selectFrom("posts").select("title").where(({ posts }) => posts.userId.eq(users.id)).limit(1).as("latest"),
+   *     () => sql<boolean>`true`,
+   *   )
+   *   .select("name", "title")
+   *   .toSQL()
+   * // SELECT "name", "title" FROM "users" INNER JOIN LATERAL (SELECT "title" FROM
+   * //   "posts" WHERE ("userId" = "users"."id") LIMIT 1) AS "latest" ON true
+   * ```
+   */
   innerJoinLateral<A extends string, R>(
     source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>,
     on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
@@ -622,6 +989,23 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return this.#join("INNER", [source, on], true) as SelectBuilder<Joined<S, A, R>, O, D, Dia>
   }
 
+  /**
+   * Adds a `LEFT JOIN LATERAL` of a query that may read the tables to its left. The callback
+   * returns a query named with `.as()`.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .leftJoinLateral(({ users }) =>
+   *     db.selectFrom("posts").select("title").where(({ posts }) => posts.userId.eq(users.id)).limit(1).as("latest"),
+   *     () => sql<boolean>`true`,
+   *   )
+   *   .select("name", "title")
+   *   .toSQL()
+   * // SELECT "name", "title" FROM "users" LEFT JOIN LATERAL (SELECT "title" FROM "posts"
+   * //   WHERE ("userId" = "users"."id") LIMIT 1) AS "latest" ON true
+   * ```
+   */
   leftJoinLateral<A extends string, R>(
     source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>,
     on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
@@ -634,6 +1018,22 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     >
   }
 
+  /**
+   * Adds a `CROSS JOIN LATERAL` of a query that may read the tables to its left. The
+   * callback returns a query named with `.as()`.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .crossJoinLateral(({ users }) =>
+   *     db.selectFrom("posts").select("title").where(({ posts }) => posts.userId.eq(users.id)).limit(1).as("latest"),
+   *   )
+   *   .select("name", "title")
+   *   .toSQL()
+   * // SELECT "name", "title" FROM "users" CROSS JOIN LATERAL (SELECT "title" FROM
+   * //   "posts" WHERE ("userId" = "users"."id") LIMIT 1) AS "latest"
+   * ```
+   */
   crossJoinLateral<A extends string, R>(
     source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>,
   ): SelectBuilder<Joined<S, A, R>, O, D, Dia> {
@@ -689,6 +1089,21 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     })
   }
 
+  /**
+   * Applies `apply` only when `condition` is true. Columns it adds are optional in the row
+   * type.
+   *
+   * @example
+   * ```ts
+   * const onlyActive = true
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .$if(onlyActive, (q) => q.where(({ users }) => users.active.eq(true)))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" WHERE ("active" = $1)
+   * // params: [true]
+   * ```
+   */
   $if<O2>(
     condition: boolean,
     apply: (query: SelectBuilder<S, O, D, Dia>) => SelectBuilder<S, O2, D, Dia>,
@@ -697,8 +1112,19 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   }
 
   /**
-   * Keyset pagination on the ordering keys: the page after (or before) the last row seen. Several
-   * keys expand to `a > ? OR (a = ? AND b > ?)`, which every dialect accepts.
+   * Keyset pagination on the ordering keys: the page after (or before) the last row seen.
+   * Several keys expand to `a > ? OR (a = ? AND b > ?)`, which every dialect accepts. It
+   * sets ORDER BY itself.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id", "name")
+   *   .cursor(({ users }) => users.id.asc(), { after: 10, limit: 20 })
+   *   .toSQL()
+   * // SELECT "id", "name" FROM "users" WHERE ("id" > $1) ORDER BY "id" ASC LIMIT 20
+   * // params: [10]
+   * ```
    */
   cursor<const K extends Ordering | readonly Ordering[]>(
     by: (tables: Tables<S>) => K,
@@ -746,6 +1172,28 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return next.limit(page.limit).#next({ reversed: backward })
   }
 
+  /**
+   * Adds a recursive common table expression: the seed query, then a step that reads the CTE
+   * itself. Rows are combined with `UNION ALL`, or `UNION` with `{ distinct: true }`.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .withRecursive(
+   *     "nums",
+   *     db.selectFrom("users").select(({ users }) => ({ n: users.age })),
+   *     (self) =>
+   *       self.selectFrom("nums").select(({ nums }) => ({ n: nums.n.add(1) })).where(({ nums }) => nums.n.lt(10)),
+   *   )
+   *   .innerJoin("nums", ({ users, nums }) => nums.n.eq(users.age))
+   *   .select("id")
+   *   .toSQL()
+   * // WITH RECURSIVE "nums" AS (SELECT "age" AS "n" FROM "users" UNION ALL SELECT ("n" +
+   * //   $1) AS "n" FROM "nums" WHERE ("n" < $2)) SELECT "id" FROM "users" INNER JOIN
+   * //   "nums" ON ("nums"."n" = "users"."age")
+   * // params: [1, 10]
+   * ```
+   */
   withRecursive<N extends string, R, R2>(
     name: N,
     seed: RowSource<R>,
@@ -756,42 +1204,149 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return this.#next<S, O, D & { [K in N]: R }>({ ctes: push(this.#state.ctes, cte) })
   }
 
+  /**
+   * Removes every `where()` and `orWhere()` condition added so far.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .where(({ users }) => users.age.gte(18))
+   *   .clearWhere()
+   *   .toSQL()
+   * // SELECT "id" FROM "users"
+   * ```
+   */
   clearWhere(): SelectBuilder<S, O, D, Dia> {
     return this.#next({ where: undefined })
   }
 
+  /**
+   * Removes the ordering added so far.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").orderBy("name").clearOrderBy().toSQL()
+   * // SELECT "id" FROM "users"
+   * ```
+   */
   clearOrderBy(): SelectBuilder<S, O, D, Dia> {
     return this.#next({ orderBy: undefined })
   }
 
+  /**
+   * Removes the limit.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").limit(10).clearLimit().toSQL()
+   * // SELECT "id" FROM "users"
+   * ```
+   */
   clearLimit(): SelectBuilder<S, O, D, Dia> {
     return this.#next({ limit: undefined })
   }
 
+  /**
+   * Removes the offset.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").limit(10).offset(20).clearOffset().toSQL()
+   * // SELECT "id" FROM "users" LIMIT 10
+   * ```
+   */
   clearOffset(): SelectBuilder<S, O, D, Dia> {
     return this.#next({ offset: undefined })
   }
 
+  /**
+   * Removes the grouping.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("posts").select("userId").groupBy("userId").clearGroupBy().toSQL()
+   * // SELECT "userId" FROM "posts"
+   * ```
+   */
   clearGroupBy(): SelectBuilder<S, O, D, Dia> {
     return this.#next({ groupBy: undefined })
   }
 
+  /**
+   * Removes the HAVING conditions.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("posts")
+   *   .select("userId")
+   *   .groupBy("userId")
+   *   .having(() => count().gt(1))
+   *   .clearHaving()
+   *   .toSQL()
+   * // SELECT "userId" FROM "posts" GROUP BY "userId"
+   * ```
+   */
   clearHaving(): SelectBuilder<S, O, D, Dia> {
     return this.#next({ having: undefined })
   }
 
+  /**
+   * Removes the selected columns, so a different set can be chosen. The row type is empty
+   * until `select()` is called again.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").clearSelect().select("name").toSQL()
+   * // SELECT "name" FROM "users"
+   * ```
+   */
   clearSelect(): SelectBuilder<S, NoColumns, D, Dia> {
     return this.#next<S, NoColumns, D>({ columns: undefined })
   }
 
+  /**
+   * Passes the builder to `fn` and returns what `fn` returns. Use it to keep a reusable
+   * piece of a query in a function.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .$call((q) => q.where(({ users }) => users.active.eq(true)))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" WHERE ("active" = $1)
+   * // params: [true]
+   * ```
+   */
   $call<R>(fn: (query: SelectBuilder<S, O, D, Dia>) => R): R {
     return fn(this)
   }
 
+  /**
+   * Names the query so it can be a source: `selectFrom()` and the joins take the result.
+   *
+   * @example
+   * ```ts
+   * const latest = db.selectFrom("posts").select("userId", "title").as("latest")
+   * db.selectFrom(latest).select("title").toSQL()
+   * // SELECT "title" FROM (SELECT "userId", "title" FROM "posts") AS "latest"
+   * ```
+   */
   as<A extends string>(alias: A): DerivedTable<A, O> {
     return new DerivedTable<A, O>(alias, this.build())
   }
 
+  /**
+   * Returns the frozen query node. `db.compile(node)` prints it.
+   *
+   * @example
+   * ```ts
+   * const node = db.selectFrom("users").select("id").build()
+   * db.compile(node)
+   * // SELECT "id" FROM "users"
+   * ```
+   */
   build(): SelectNode {
     if (this.#built) return this.#built
     const st = this.#state
@@ -822,10 +1377,30 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return this.#built
   }
 
+  /**
+   * Compiles the query to `{ sql, params }`. Nothing is sent to the database.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").where(({ users }) => users.age.gte(18)).toSQL()
+   * // SELECT "id" FROM "users" WHERE ("age" >= $1)
+   * // params: [18]
+   * ```
+   */
   toSQL(): CompiledQuery {
     return this.#ctx.compile(this.build())
   }
 
+  /**
+   * Runs the query and returns every row. Needs a `driver`; without one it throws
+   * `MissingDriverError`.
+   *
+   * @example
+   * ```ts
+   * const rows = await db.selectFrom("users").select("id", "name").many()
+   * // SELECT "id", "name" FROM "users"
+   * ```
+   */
   async many(options?: { signal?: AbortSignal }): Promise<O[]> {
     const exec = this.#executor()
     const ast = this.build()
@@ -839,6 +1414,20 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return (this.#state.reversed ? rows.toReversed() : rows) as unknown as O[]
   }
 
+  /**
+   * Runs the query and returns the one row it must produce: `NotFoundError` for none,
+   * `TooManyRowsError` for more. `error` replaces the thrown error.
+   *
+   * @example
+   * ```ts
+   * const user = await db.selectFrom("users")
+   *   .select("id", "name")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .one()
+   * // SELECT "id", "name" FROM "users" WHERE ("id" = $1)
+   * // params: [1]
+   * ```
+   */
   async one(options?: OneOptions): Promise<O> {
     const exec = this.#executor()
     const ast = this.build()
@@ -852,6 +1441,15 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return row as unknown as O
   }
 
+  /**
+   * Runs the query and returns the first row, or `null` when there is none.
+   *
+   * @example
+   * ```ts
+   * const user = await db.selectFrom("users").select("id", "name").orderBy("id").first()
+   * // SELECT "id", "name" FROM "users" ORDER BY "id" ASC
+   * ```
+   */
   async first(options?: { signal?: AbortSignal }): Promise<O | null> {
     if (this.#state.reversed) return ((await this.many(options)).at(0) ?? null) as O | null
     const exec = this.#executor()
@@ -866,6 +1464,17 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return row as unknown as O | null
   }
 
+  /**
+   * Runs the query and yields rows one at a time. The driver must support streaming.
+   *
+   * @example
+   * ```ts
+   * for await (const row of db.selectFrom("users").select("id", "name").stream()) {
+   *   console.log(row.name)
+   * }
+   * // SELECT "id", "name" FROM "users"
+   * ```
+   */
   async *stream(options?: { signal?: AbortSignal }): AsyncIterable<O> {
     const exec = this.#executor()
     const ast = this.build()
@@ -884,6 +1493,15 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     }
   }
 
+  /**
+   * Returns an `EXPLAIN` of the query. `analyze` runs it and reports real timings.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").explain({ analyze: true }).toSQL()
+   * // EXPLAIN ANALYZE SELECT "id" FROM "users"
+   * ```
+   */
   explain(options?: {
     analyze?: boolean
     format?: "TEXT" | "JSON" | "YAML" | "XML"
@@ -902,6 +1520,21 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     )
   }
 
+  /**
+   * Builds the SQL once. The returned function fills the `placeholder()` values and returns
+   * `{ sql, params }`.
+   *
+   * @example
+   * ```ts
+   * const byId = db
+   *   .selectFrom("users")
+   *   .select("id", "name")
+   *   .where(({ users }) => users.id.eq(placeholder("id")))
+   *   .toCompiled<{ id: number }>()
+   * byId({ id: 7 })
+   * // SELECT "id", "name" FROM "users" WHERE ("id" = $1)
+   * ```
+   */
   toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P, O> {
     return compiledFor<P, O>(
       this.build(),
@@ -959,6 +1592,18 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
     this.#ctes = ctes
   }
 
+  /**
+   * Starts a SELECT. Give a table, optionally with an alias, or a query named with `.as()`.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").toSQL()
+   * // SELECT "id" FROM "users"
+   *
+   * db.selectFrom("users", "u").select("id").toSQL()
+   * // SELECT "id" FROM "users" AS "u"
+   * ```
+   */
   selectFrom<T extends keyof D & string>(
     table: T,
   ): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T> }, NoColumns, D, Dia>
@@ -1009,6 +1654,26 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
     })
   }
 
+  /**
+   * Starts a query that has a recursive common table expression: the seed, then a step that
+   * reads the CTE.
+   *
+   * @example
+   * ```ts
+   * db.withRecursive(
+   *   "nums",
+   *   db.selectFrom("users").select(({ users }) => ({ n: users.age })),
+   *   (self) =>
+   *     self.selectFrom("nums").select(({ nums }) => ({ n: nums.n.add(1) })).where(({ nums }) => nums.n.lt(10)),
+   * )
+   *   .selectFrom("nums")
+   *   .select("n")
+   *   .toSQL()
+   * // WITH RECURSIVE "nums" AS (SELECT "age" AS "n" FROM "users" UNION ALL SELECT ("n" +
+   * //   $1) AS "n" FROM "nums" WHERE ("n" < $2)) SELECT "n" FROM "nums"
+   * // params: [1, 10]
+   * ```
+   */
   withRecursive<N extends string, R, R2>(
     name: N,
     seed: RowSource<R>,
@@ -1019,6 +1684,18 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
     return new QueryRoot<D & { [K in N]: R }, Dia>(this.#ctx, push(this.#ctes, cte))
   }
 
+  /**
+   * Starts a query that has a common table expression. The query reads it by name.
+   *
+   * @example
+   * ```ts
+   * db.with("authors", db.selectFrom("posts").select("userId"))
+   *   .selectFrom("authors")
+   *   .select("userId")
+   *   .toSQL()
+   * // WITH "authors" AS (SELECT "userId" FROM "posts") SELECT "userId" FROM "authors"
+   * ```
+   */
   with<N extends string, R>(
     name: N,
     query: RowSource<R>,

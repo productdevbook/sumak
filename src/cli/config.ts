@@ -12,12 +12,14 @@ export type SchemaSource = Schema<any> | Sumak<any, any>
  *
  * ```ts
  * // sumak.config.ts
- * import { defineConfig } from "sumak/cli"
- * import { pgDialect } from "sumak/pg"
- * import { pgDriver } from "sumak/drivers/pg"
  * import { Pool } from "pg"
+ * import { defineSchema, serial, text } from "sumak"
+ * import { defineConfig } from "sumak/cli"
+ * import { pgDriver } from "sumak/drivers/pg"
  *
- * import { schema } from "./src/schema.ts"
+ * const schema = defineSchema({
+ *   tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+ * })
  *
  * export default defineConfig({
  *   dialect: "pg",

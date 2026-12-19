@@ -189,9 +189,18 @@ export interface CaslAuthzConfig<DB = Record<string, unknown>> {
    * `AsyncLocalStorage` populated at the request boundary:
    *
    * ```ts
+   * import { AsyncLocalStorage } from "node:async_hooks"
+   * import { MissingContextError, caslAuthz, sumak } from "sumak"
+   * import type { AbilityLike } from "sumak"
+   * import { pgDialect } from "sumak/pg"
+   *
+   * declare function buildAbility(user: unknown): AbilityLike
+   *
    * const abilityCtx = new AsyncLocalStorage<AbilityLike>()
    *
    * const db = sumak({
+   *   dialect: pgDialect(),
+   *   schema,
    *   plugins: [
    *     caslAuthz({
    *       ability: () => {
@@ -205,7 +214,7 @@ export interface CaslAuthzConfig<DB = Record<string, unknown>> {
    * })
    *
    * // request handler
-   * abilityCtx.run(buildAbility(req.user), () => handleRequest(req, db))
+   * abilityCtx.run(buildAbility({ id: 1 }), () => db.selectFrom("posts").select("id").toSQL())
    * ```
    *
    * Anything with a `rulesFor(action, subject)` method satisfies
@@ -298,9 +307,12 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    * Two call shapes:
    *
    * ```ts
-   * boolean().defaultTo(true)                        // literal
-   * timestamp().defaultTo(sql`CURRENT_TIMESTAMP`)    // expression
-   * uuid().defaultTo(sql`gen_random_uuid()`)         // PG expression
+   * import { sql } from "sumak"
+   * import { boolean, timestamp, uuid } from "sumak/schema"
+   *
+   * boolean().defaultTo(true) // literal
+   * timestamp().defaultTo(sql`CURRENT_TIMESTAMP`) // expression
+   * uuid().defaultTo(sql`gen_random_uuid()`) // PG expression
    * ```
    *
    * When a sumak `Expression` is passed, the AST node is preserved
@@ -338,8 +350,10 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    * `UnsupportedDialectFeatureError` at print time.
    *
    * ```ts
-   * text().unique()                              // default — NULLs distinct
-   * text().unique({ nullsNotDistinct: true })   // at most one NULL row
+   * import { text } from "sumak/schema"
+   *
+   * text().unique() // default: NULLs are distinct
+   * text().unique({ nullsNotDistinct: true }) // at most one NULL row
    * ```
    */
   unique(opts?: {
@@ -354,8 +368,11 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    * Two shapes:
    *
    * ```ts
-   * integer().check(sql`age >= 0`)                  // Expression form
-   * integer().check("age >= 0", { name: "ck_age" }) // raw SQL + opt name
+   * import { sql } from "sumak"
+   * import { integer } from "sumak/schema"
+   *
+   * integer().check(sql`age >= 0`) // Expression form
+   * integer().check("age >= 0", { name: "ck_age" }) // raw SQL and an optional name
    * ```
    *
    * The constraint is emitted inline in `CREATE TABLE` and materialized
@@ -375,7 +392,9 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    * sumak doesn't bridge.
    *
    * ```ts
-   * email: text().notNull().comment("Primary contact; case-folded on insert")
+   * import { text } from "sumak/schema"
+   *
+   * const email = text().notNull().comment("Primary contact; case-folded on insert")
    * ```
    *
    * The comment string is escaped for safe embedding in the SQL
@@ -735,43 +754,290 @@ export type DefaultsConfig = Readonly<Record<string, TableDefaults>>;
 ````ts
 export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia extends SQLDialect, O = NoReturning> {
   #private;
+  /**
+   * Adds a condition; several calls are joined with AND. A DELETE needs `where()` or
+   * `allRows()`.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users").where(({ users }) => users.id.eq(1)).toSQL()
+   * // DELETE FROM "users" WHERE ("id" = $1)
+   * // params: [1]
+   * ```
+   */
   where(predicate: Predicate<S>): DeleteBuilder<DB, T, S, Dia, O>;
+  /**
+   * Deletes every row on purpose. A DELETE with neither `where()` nor `allRows()` throws
+   * `AllRowsError`.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users").allRows().toSQL()
+   * // DELETE FROM "users"
+   * ```
+   */
   allRows(): DeleteBuilder<DB, T, S, Dia, O>;
+  /**
+   * Adds a table to read in `WHERE`: `DELETE ... USING` (PostgreSQL).
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users")
+   *   .using("posts")
+   *   .where(({ users, posts }) => posts.userId.eq(users.id))
+   *   .toSQL()
+   * // DELETE FROM "users" USING "posts" WHERE ("posts"."userId" = "users"."id")
+   * ```
+   */
   using<N extends Exclude<keyof DB & string, keyof S>>(this: Gate<Dia, In<Dia, "pg">, "DELETE ... USING">, table: N): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O>;
   using<N extends keyof DB & string, A extends string>(this: Gate<Dia, In<Dia, "pg">, "DELETE ... USING">, table: N, alias: Exclude<A, keyof S>): DeleteBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O>;
+  /**
+   * Joins a table into the delete (MySQL), or into the `using()` table (PostgreSQL).
+   *
+   * @example
+   * ```ts
+   * mysqlDb.deleteFrom("users")
+   *   .innerJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .where(({ posts }) => posts.published.eq(false))
+   *   .toSQL()
+   * // MySQL: DELETE `users` FROM `users` INNER JOIN `posts` ON (`posts`.`userId` =
+   * //   `users`.`id`) WHERE (`posts`.`published` = ?)
+   * // params: [false]
+   * ```
+   */
   innerJoin<N extends Exclude<keyof DB & string, keyof S>>(this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">, table: N, on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O>;
   innerJoin<N extends keyof DB & string, A extends string>(this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">, table: N, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O>;
+  /**
+   * Left-joins a table into the delete (MySQL), or into the `using()` table (PostgreSQL).
+   *
+   * @example
+   * ```ts
+   * mysqlDb.deleteFrom("users")
+   *   .leftJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .where(({ posts }) => posts.id.isNull())
+   *   .toSQL()
+   * // MySQL: DELETE `users` FROM `users` LEFT JOIN `posts` ON (`posts`.`userId` = `users`.`id`)
+   * //   WHERE (`posts`.`id` IS NULL)
+   * ```
+   */
   leftJoin<N extends Exclude<keyof DB & string, keyof S>>(this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">, table: N, on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, NullRow<Row<DB, N>>>, Dia, O>;
   leftJoin<N extends keyof DB & string, A extends string>(this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">, table: N, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, A, NullRow<Row<DB, N>>>, Dia, O>;
+  /**
+   * Orders the rows a delete with a `limit()` reaches. MySQL and SQLite only.
+   *
+   * @example
+   * ```ts
+   * mysqlDb.deleteFrom("users")
+   *   .where(({ users }) => users.active.eq(false))
+   *   .orderBy("age")
+   *   .limit(10)
+   *   .toSQL()
+   * // MySQL: DELETE FROM `users` WHERE (`active` = ?) ORDER BY `age` ASC LIMIT 10
+   * // params: [false]
+   * ```
+   */
   orderBy(this: Needs<Dia, "UPDATE_ORDER_LIMIT", "DELETE ... ORDER BY">, column: UniqueName<S>, direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): DeleteBuilder<DB, T, S, Dia, O>;
   orderBy(this: Needs<Dia, "UPDATE_ORDER_LIMIT", "DELETE ... ORDER BY">, by: (tables: Tables<S>) => Ordering | Ordering[], direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): DeleteBuilder<DB, T, S, Dia, O>;
+  /**
+   * Limits how many rows the delete removes. MySQL and SQLite only.
+   *
+   * @example
+   * ```ts
+   * mysqlDb.deleteFrom("users")
+   *   .where(({ users }) => users.active.eq(false))
+   *   .limit(10)
+   *   .toSQL()
+   * // MySQL: DELETE FROM `users` WHERE (`active` = ?) LIMIT 10
+   * // params: [false]
+   * ```
+   */
   limit(this: Needs<Dia, "UPDATE_ORDER_LIMIT", "DELETE ... LIMIT">, n: number): DeleteBuilder<DB, T, S, Dia, O>;
+  /**
+   * Returns the named columns of the deleted rows. It makes `many()`, `one()` and `first()`
+   * available.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "name")
+   *   .toSQL()
+   * // DELETE FROM "users" WHERE ("id" = $1) RETURNING "id", "name"
+   * // params: [1]
+   * ```
+   */
   returning<K extends UniqueName<S>>(this: Gate<Dia, CanReturn<Dia>, "RETURNING">, ...names: K[]): DeleteBuilder<DB, T, S, Dia, Merge<Base<O>, { [P in K]: TypeOfColumn<S, P>; }>>;
   returning<R extends Record<string, ExpressionLike<unknown>>>(this: Gate<Dia, CanReturn<Dia>, "RETURNING">, fields: (tables: Tables<S>) => R): DeleteBuilder<DB, T, S, Dia, Merge<Base<O>, FieldTypes<R>>>;
   returning<R extends Record<string, ExpressionLike<unknown>>>(this: Gate<Dia, CanReturn<Dia>, "RETURNING">, fields: R): DeleteBuilder<DB, T, S, Dia, Merge<Base<O>, FieldTypes<R>>>;
   returning<A extends Aliased<unknown, string>[]>(this: Gate<Dia, CanReturn<Dia>, "RETURNING">, ...items: A): DeleteBuilder<DB, T, S, Dia, Merge<Base<O>, AliasedFields<A>>>;
+  /**
+   * Returns every column of the deleted rows.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users").where(({ users }) => users.id.eq(1)).returningAll().toSQL()
+   * // DELETE FROM "users" WHERE ("id" = $1) RETURNING *
+   * // params: [1]
+   * ```
+   */
   returningAll(this: Gate<Dia, CanReturn<Dia>, "RETURNING">): DeleteBuilder<DB, T, S, Dia, Merge<Base<O>, Row<DB, T>>>;
+  /**
+   * Adds a common table expression to the statement.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users")
+   *   .with("authors", db.selectFrom("posts").select("userId"))
+   *   .where(({ users }) => users.id.eq(1))
+   *   .toSQL()
+   * // WITH "authors" AS (SELECT "userId" FROM "posts") DELETE FROM "users" WHERE ("id" =
+   * //   $1)
+   * // params: [1]
+   * ```
+   */
   with<N extends string, R>(name: N, query: RowSource<R>, options?: {
     recursive?: boolean;
   }): DeleteBuilder<DB & { [K in N]: R; }, T, S, Dia, O>;
+  /**
+   * Passes the builder to `fn` and returns what `fn` returns. Use it to keep a reusable
+   * piece of a query in a function.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users").$call((q) => q.where(({ users }) => users.id.eq(1))).toSQL()
+   * // DELETE FROM "users" WHERE ("id" = $1)
+   * // params: [1]
+   * ```
+   */
   $call<R>(fn: (query: DeleteBuilder<DB, T, S, Dia, O>) => R): R;
+  /**
+   * Applies `apply` only when `condition` is true.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .$if(true, (q) => q.where(({ users }) => users.age.gte(18)))
+   *   .toSQL()
+   * // DELETE FROM "users" WHERE (("id" = $1) AND ("age" >= $2))
+   * // params: [1, 18]
+   * ```
+   */
   $if(condition: boolean, apply: (query: DeleteBuilder<DB, T, S, Dia, O>) => DeleteBuilder<DB, T, S, Dia, O>): DeleteBuilder<DB, T, S, Dia, O>;
+  /**
+   * Returns the frozen statement node. `db.compile(node)` prints it.
+   *
+   * @example
+   * ```ts
+   * const node = db.deleteFrom("users").where(({ users }) => users.id.eq(1)).build()
+   * db.compile(node)
+   * // DELETE FROM "users" WHERE ("id" = $1)
+   * // params: [1]
+   * ```
+   */
   build(): DeleteNode;
+  /**
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users").where(({ users }) => users.id.eq(1)).toSQL()
+   * // DELETE FROM "users" WHERE ("id" = $1)
+   * // params: [1]
+   * ```
+   */
   toSQL(): CompiledQuery;
+  /**
+   * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
+   * `driver`; without one it throws `MissingDriverError`.
+   *
+   * @example
+   * ```ts
+   * const { affected } = await db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .exec()
+   * // DELETE FROM "users" WHERE ("id" = $1)
+   * // params: [1]
+   * ```
+   */
   exec(options?: {
     signal?: AbortSignal;
   }): Promise<ExecuteResult>;
+  /**
+   * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
+   * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
+   *
+   * @example
+   * ```ts
+   * const rows = await db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .many()
+   * // DELETE FROM "users" WHERE ("id" = $1) RETURNING "id"
+   * // params: [1]
+   * ```
+   */
   many(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O[]>;
+  /**
+   * Runs the statement and returns the one row it must return: `NotFoundError` for none,
+   * `TooManyRowsError` for more. Needs `.returning(...)` first.
+   *
+   * @example
+   * ```ts
+   * const row = await db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .one()
+   * // DELETE FROM "users" WHERE ("id" = $1) RETURNING "id"
+   * // params: [1]
+   * ```
+   */
   one(this: Returned<O>, options?: OneOptions): Promise<O>;
+  /**
+   * Runs the statement and returns its first row, or `null`. Needs `.returning(...)` first.
+   *
+   * @example
+   * ```ts
+   * const row = await db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .first()
+   * // DELETE FROM "users" WHERE ("id" = $1) RETURNING "id"
+   * // params: [1]
+   * ```
+   */
   first(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O | null>;
+  /**
+   * Returns an `EXPLAIN` of the statement.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users").where(({ users }) => users.id.eq(1)).explain().toSQL()
+   * // EXPLAIN DELETE FROM "users" WHERE ("id" = $1)
+   * // params: [1]
+   * ```
+   */
   explain(options?: {
     analyze?: boolean;
     format?: "TEXT" | "JSON" | "YAML" | "XML";
   }): ExplainBuilder;
+  /**
+   * Builds the SQL once. The returned function fills the `placeholder()` values and returns
+   * `{ sql, params }`.
+   *
+   * @example
+   * ```ts
+   * const remove = db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(placeholder("id")))
+   *   .toCompiled<{ id: number }>()
+   * remove({ id: 1 })
+   * // DELETE FROM "users" WHERE ("id" = $1)
+   * ```
+   */
   toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P, O>;
 }
 ````
@@ -904,7 +1170,7 @@ export interface Driver {
  * optional — implementing `Driver` directly is 5–15 lines of glue.
  *
  * ```ts
- * // Example: a minimal node-postgres adapter (no dep on pg in sumak).
+ * // A minimal node-postgres adapter (sumak has no dependency on pg).
  * import { Pool } from "pg"
  * import type { Driver } from "sumak"
  *
@@ -1008,17 +1274,25 @@ export declare class EmptyQueryError extends SumakError {
  * use case is range-overlap exclusion for booking systems:
  *
  * ```ts
- * defineTable("bookings", { ... }, {
- *   constraints: {
- *     excludes: [{
- *       method: "gist",
- *       elements: [
- *         { expr: "room",   operator: "=" },
- *         { expr: "during", operator: "&&" },
+ * import { defineTable, integer, text } from "sumak/schema"
+ *
+ * defineTable(
+ *   "bookings",
+ *   { room: integer().notNull(), during: text().notNull() },
+ *   {
+ *     constraints: {
+ *       excludes: [
+ *         {
+ *           method: "gist",
+ *           elements: [
+ *             { expr: "room", operator: "=" },
+ *             { expr: "during", operator: "&&" },
+ *           ],
+ *         },
  *       ],
- *     }],
+ *     },
  *   },
- * })
+ * )
  * ```
  *
  * `method` defaults to `gist` at the printer (the only access method
@@ -2333,6 +2607,10 @@ export interface IndexDef {
  * Optional columns: nullable or has a default. Generated-always columns are left out.
  *
  * ```ts
+ * import { serial, text } from "sumak/schema"
+ * import type { InferInsertModel } from "sumak/schema"
+ *
+ * const tables = { users: { id: serial(), name: text().notNull() } }
  * type NewUser = InferInsertModel<typeof tables.users>
  * // = { id?: number, name: string }
  * ```
@@ -2350,6 +2628,9 @@ export type InferInsertModel<T> = { [K in keyof T as IsRequired<T[K]> extends tr
  * Infer a SELECT row type from a column map.
  *
  * ```ts
+ * import { serial, text } from "sumak/schema"
+ * import type { InferSelectModel } from "sumak/schema"
+ *
  * const tables = { users: { id: serial(), name: text().notNull() } }
  * type User = InferSelectModel<typeof tables.users>
  * // = { id: number, name: string }
@@ -2369,10 +2650,16 @@ export type InferSelectModel<T> = { [K in keyof T]: SelectType<T[K]>; };
  * Used to build the DB type.
  *
  * ```ts
+ * import { defineTable, serial, text } from "sumak/schema"
+ * import type { InferTable } from "sumak/schema"
+ *
+ * const usersTable = defineTable("users", { id: serial().primaryKey(), name: text().notNull() })
+ * const postsTable = defineTable("posts", { id: serial().primaryKey(), title: text().notNull() })
+ *
  * type DB = {
- *   users: InferTable<typeof usersTable>;
- *   posts: InferTable<typeof postsTable>;
- * };
+ *   users: InferTable<typeof usersTable>
+ *   posts: InferTable<typeof postsTable>
+ * }
  * ```
  */
 export type InferTable<T extends TableDefinition> = T extends TableDefinition<any, infer Cols> ? { [K in keyof Cols]: Cols[K] extends ColumnBuilder<infer S, infer I, infer U> ? ColumnType<S, I, U> : never; } : never;
@@ -2388,6 +2675,10 @@ export type InferTable<T extends TableDefinition> = T extends TableDefinition<an
  * Infer an UPDATE row type. Every column becomes optional; generated-always columns are left out.
  *
  * ```ts
+ * import { serial, text } from "sumak/schema"
+ * import type { InferUpdateModel } from "sumak/schema"
+ *
+ * const tables = { users: { id: serial(), name: text().notNull() } }
  * type UserUpdate = InferUpdateModel<typeof tables.users>
  * // = { id?: number, name?: string }
  * ```
@@ -2403,44 +2694,323 @@ export type InferUpdateModel<T> = { [K in keyof T as [UpdateType<T[K]>] extends 
 ````ts
 export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends SQLDialect, O = NoReturning> {
   #private;
+  /**
+   * Sets the rows to insert: one object, or an array of them. A column left out takes its
+   * default; `undefined` is skipped.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users")
+   *   .values([{ name: "Ada", email: "ada@example.com" }, { name: "Bob", email: "bob@example.com" }])
+   *   .toSQL()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2), ($3, $4)
+   * // params: ["Ada", "ada@example.com", "Bob", "bob@example.com"]
+   * ```
+   */
   values(rows: InsertRow<DB[T]> | readonly InsertRow<DB[T]>[]): InsertBuilder<DB, T, Dia, O>;
+  /**
+   * Inserts the rows of a query: name the columns, then give a query that returns them.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("posts")
+   *   .fromSelect(["userId", "title"], db.selectFrom("users").select(({ users }) => ({ userId: users.id, title: users.name })))
+   *   .toSQL()
+   * // INSERT INTO "posts" ("userId", "title") SELECT "id" AS "userId", "name" AS "title"
+   * //   FROM "users"
+   * ```
+   */
   fromSelect<K extends InsertColumns<DB[T]>, R>(columns: readonly [K, ...K[]], query: RowSource<R> & FitsInsert<DB[T], K, R>): InsertBuilder<DB, T, Dia, O>;
+  /**
+   * Inserts one row of defaults: `INSERT ... DEFAULT VALUES`.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("posts").defaultValues().toSQL()
+   * // INSERT INTO "posts" DEFAULT VALUES
+   * ```
+   */
   defaultValues(): InsertBuilder<DB, T, Dia, O>;
+  /**
+   * Skips a row that breaks a unique constraint: `INSERT OR IGNORE` (SQLite) or `INSERT
+   * IGNORE` (MySQL). PostgreSQL uses `onConflict().doNothing()`.
+   *
+   * @example
+   * ```ts
+   * sqliteDb.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .orIgnore()
+   *   .toSQL()
+   * // SQLite: INSERT OR IGNORE INTO "users" ("name", "email") VALUES (?, ?)
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
   orIgnore(this: Gate<Dia, Supports<Dia, "INSERT_OR_IGNORE">, "INSERT OR IGNORE">): InsertBuilder<DB, T, Dia, O>;
+  /**
+   * Replaces a row that breaks a unique constraint: `INSERT OR REPLACE` (SQLite) or
+   * `REPLACE` (MySQL).
+   *
+   * @example
+   * ```ts
+   * sqliteDb.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .orReplace()
+   *   .toSQL()
+   * // SQLite: INSERT OR REPLACE INTO "users" ("name", "email") VALUES (?, ?)
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
   orReplace(this: Gate<Dia, Supports<Dia, "INSERT_OR_IGNORE">, "INSERT OR REPLACE">): InsertBuilder<DB, T, Dia, O>;
+  /**
+   * Lets the insert write a `GENERATED ALWAYS` identity column: `OVERRIDING SYSTEM VALUE`
+   * (PostgreSQL).
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users")
+   *   .values({ id: 1, name: "Ada", email: "ada@example.com" })
+   *   .overridingSystemValue()
+   *   .toSQL()
+   * // INSERT INTO "users" ("id", "name", "email") OVERRIDING SYSTEM VALUE VALUES ($1,
+   * //   $2, $3)
+   * // params: [1, "Ada", "ada@example.com"]
+   * ```
+   */
   overridingSystemValue(this: Gate<Dia, Supports<Dia, "INSERT_OVERRIDING">, "OVERRIDING SYSTEM VALUE">): InsertBuilder<DB, T, Dia, O>;
+  /**
+   * Lets a `GENERATED BY DEFAULT` identity column take its own value over the one given:
+   * `OVERRIDING USER VALUE` (PostgreSQL).
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users")
+   *   .values({ id: 1, name: "Ada", email: "ada@example.com" })
+   *   .overridingUserValue()
+   *   .toSQL()
+   * // INSERT INTO "users" ("id", "name", "email") OVERRIDING USER VALUE VALUES ($1, $2,
+   * //   $3)
+   * // params: [1, "Ada", "ada@example.com"]
+   * ```
+   */
   overridingUserValue(this: Gate<Dia, Supports<Dia, "INSERT_OVERRIDING">, "OVERRIDING USER VALUE">): InsertBuilder<DB, T, Dia, O>;
+  /**
+   * Starts an upsert for a unique violation. Name the columns (or `{ constraint }` on
+   * PostgreSQL), then finish with `.doNothing()` or `.doUpdate(...)`. MySQL prints `ON
+   * DUPLICATE KEY UPDATE`.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .onConflict(["email"])
+   *   .doNothing()
+   *   .toSQL()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) ON CONFLICT ("email") DO
+   * //   NOTHING
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
   onConflict(this: Gate<Dia, Supports<Dia, "ON_CONFLICT_CONSTRAINT">, "ON CONFLICT ON CONSTRAINT">, target: {
     constraint: string;
   }): ConflictBuilder<DB, T, Dia, O, true>;
   onConflict(this: Gate<Dia, CanUpsert<Dia>, "ON CONFLICT">): ConflictBuilder<DB, T, Dia, O, false>;
   onConflict(this: Gate<Dia, CanUpsert<Dia>, "ON CONFLICT">, target: readonly [keyof DB[T] & string, ...(keyof DB[T] & string)[]]): ConflictBuilder<DB, T, Dia, O, true>;
+  /**
+   * Returns the named columns of the inserted rows. It makes `many()`, `one()` and `first()`
+   * available.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .returning("id", "name")
+   *   .toSQL()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING "id", "name"
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
   returning<K extends UniqueName<Scope<DB, T>>>(this: Gate<Dia, CanReturn<Dia>, "RETURNING">, ...names: K[]): InsertBuilder<DB, T, Dia, Merge<Base<O>, { [P in K]: TypeOfColumn<Scope<DB, T>, P>; }>>;
   returning<R extends Record<string, ExpressionLike<unknown>>>(this: Gate<Dia, CanReturn<Dia>, "RETURNING">, fields: (tables: Tables<Scope<DB, T>>) => R): InsertBuilder<DB, T, Dia, Merge<Base<O>, FieldTypes<R>>>;
   returning<R extends Record<string, ExpressionLike<unknown>>>(this: Gate<Dia, CanReturn<Dia>, "RETURNING">, fields: R): InsertBuilder<DB, T, Dia, Merge<Base<O>, FieldTypes<R>>>;
   returning<A extends Aliased<unknown, string>[]>(this: Gate<Dia, CanReturn<Dia>, "RETURNING">, ...items: A): InsertBuilder<DB, T, Dia, Merge<Base<O>, AliasedFields<A>>>;
+  /**
+   * Returns every column of the inserted rows.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .returningAll()
+   *   .toSQL()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING *
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
   returningAll(this: Gate<Dia, CanReturn<Dia>, "RETURNING">): InsertBuilder<DB, T, Dia, Merge<Base<O>, Row<DB, T>>>;
+  /**
+   * Adds a common table expression to the statement.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("posts")
+   *   .with("authors", db.selectFrom("users").select("id"))
+   *   .values({ userId: 1, title: "Hello" })
+   *   .toSQL()
+   * // WITH "authors" AS (SELECT "id" FROM "users") INSERT INTO "posts" ("userId",
+   * //   "title") VALUES ($1, $2)
+   * // params: [1, "Hello"]
+   * ```
+   */
   with<N extends string, R>(name: N, query: RowSource<R>, options?: {
     recursive?: boolean;
   }): InsertBuilder<DB & { [K in N]: R; }, T, Dia, O>;
+  /**
+   * Passes the builder to `fn` and returns what `fn` returns. Use it to keep a reusable
+   * piece of a query in a function.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users")
+   *   .$call((q) => q.values({ name: "Ada", email: "ada@example.com" }))
+   *   .toSQL()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2)
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
   $call<R>(fn: (query: InsertBuilder<DB, T, Dia, O>) => R): R;
+  /**
+   * Applies `apply` only when `condition` is true.
+   *
+   * @example
+   * ```ts
+   * sqliteDb.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .$if(true, (q) => q.orIgnore())
+   *   .toSQL()
+   * // SQLite: INSERT OR IGNORE INTO "users" ("name", "email") VALUES (?, ?)
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
   $if(condition: boolean, apply: (query: InsertBuilder<DB, T, Dia, O>) => InsertBuilder<DB, T, Dia, O>): InsertBuilder<DB, T, Dia, O>;
+  /**
+   * Returns the frozen statement node. `db.compile(node)` prints it.
+   *
+   * @example
+   * ```ts
+   * const node = db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .build()
+   * db.compile(node)
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2)
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
   build(): InsertNode;
+  /**
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).toSQL()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2)
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
   toSQL(): CompiledQuery;
+  /**
+   * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
+   * `driver`; without one it throws `MissingDriverError`.
+   *
+   * @example
+   * ```ts
+   * const { affected } = await db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .exec()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2)
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
   exec(options?: {
     signal?: AbortSignal;
   }): Promise<ExecuteResult>;
+  /**
+   * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
+   * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
+   *
+   * @example
+   * ```ts
+   * const rows = await db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .returning("id")
+   *   .many()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING "id"
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
   many(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O[]>;
+  /**
+   * Runs the statement and returns the one row it must return: `NotFoundError` for none,
+   * `TooManyRowsError` for more. Needs `.returning(...)` first.
+   *
+   * @example
+   * ```ts
+   * const row = await db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .returning("id")
+   *   .one()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING "id"
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
   one(this: Returned<O>, options?: OneOptions): Promise<O>;
+  /**
+   * Runs the statement and returns its first row, or `null`. Needs `.returning(...)` first.
+   *
+   * @example
+   * ```ts
+   * const row = await db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .returning("id")
+   *   .first()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING "id"
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
   first(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O | null>;
+  /**
+   * Returns an `EXPLAIN` of the statement.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .explain()
+   *   .toSQL()
+   * // EXPLAIN INSERT INTO "users" ("name", "email") VALUES ($1, $2)
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
   explain(options?: {
     analyze?: boolean;
     format?: "TEXT" | "JSON" | "YAML" | "XML";
   }): ExplainBuilder;
+  /**
+   * Builds the SQL once. The returned function fills the `placeholder()` values and returns
+   * `{ sql, params }`.
+   *
+   * @example
+   * ```ts
+   * const insert = db.insertInto("users")
+   *   .values({ name: placeholder("name"), email: placeholder("email") })
+   *   .toCompiled<{ name: string; email: string }>()
+   * insert({ name: "Ada", email: "ada@example.com" })
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2)
+   * ```
+   */
   toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P, O>;
 }
 ````
@@ -2649,32 +3219,275 @@ export declare class InvalidSchemaError extends SumakError {
 ````ts
 export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia extends SQLDialect, O = NoReturning> {
   #private;
+  /**
+   * Adds a `WHEN MATCHED` branch, optionally with a condition. Finish it with `update()` or
+   * `delete()`.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1
+   * // params: [true]
+   * ```
+   */
   whenMatched(condition?: Predicate<Merge<TS, SS>>): MatchedClause<DB, T, TS, SS, Dia, O>;
+  /**
+   * Adds a `WHEN NOT MATCHED` branch for source rows with no target row. Finish it with
+   * `insert()`.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenNotMatched()
+   *   .insert(({ posts }) => ({ name: posts.title, email: posts.title }))
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN NOT MATCHED THEN INSERT ("name", "email") VALUES ("posts"."title",
+   * //   "posts"."title")
+   * ```
+   */
   whenNotMatched(condition?: Predicate<SS>): NotMatchedClause<DB, T, TS, SS, Dia, O>;
+  /**
+   * Adds a `WHEN NOT MATCHED BY SOURCE` branch for target rows with no source row. Finish it
+   * with `update()` or `delete()`.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenNotMatchedBySource()
+   *   .delete()
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN NOT MATCHED BY SOURCE THEN DELETE
+   * ```
+   */
   whenNotMatchedBySource(condition?: Predicate<TS>): BySourceClause<DB, T, TS, SS, Dia, O>;
+  /**
+   * Returns the named columns of the affected rows (PostgreSQL 17). It makes `many()`,
+   * `one()` and `first()` available.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .returning("name")
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1 RETURNING "name"
+   * // params: [true]
+   * ```
+   */
   returning<K extends UniqueName<Merge<TS, SS>>>(this: CanReturn<Dia>, ...names: K[]): MergeBuilder<DB, T, TS, SS, Dia, Merge<Base<O>, { [P in K]: TypeOfColumn<Merge<TS, SS>, P>; }>>;
   returning<R extends Record<string, ExpressionLike<unknown>>>(this: CanReturn<Dia>, fields: (tables: Tables<Merge<TS, SS>>) => R): MergeBuilder<DB, T, TS, SS, Dia, Merge<Base<O>, FieldTypes<R>>>;
   returning<R extends Record<string, ExpressionLike<unknown>>>(this: CanReturn<Dia>, fields: R): MergeBuilder<DB, T, TS, SS, Dia, Merge<Base<O>, FieldTypes<R>>>;
   returning<A extends Aliased<unknown, string>[]>(this: CanReturn<Dia>, ...items: A): MergeBuilder<DB, T, TS, SS, Dia, Merge<Base<O>, AliasedFields<A>>>;
+  /**
+   * Returns every column of the affected rows (PostgreSQL 17).
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .returningAll()
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1 RETURNING "users".*
+   * // params: [true]
+   * ```
+   */
   returningAll(this: CanReturn<Dia>): MergeBuilder<DB, T, TS, SS, Dia, Merge<Base<O>, Row<DB, T>>>;
+  /**
+   * Passes the builder to `fn` and returns what `fn` returns. Use it to keep a reusable
+   * piece of a query in a function.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .$call((q) => q.whenNotMatchedBySource().delete())
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1 WHEN NOT MATCHED BY SOURCE THEN DELETE
+   * // params: [true]
+   * ```
+   */
   $call<R>(fn: (query: MergeBuilder<DB, T, TS, SS, Dia, O>) => R): R;
+  /**
+   * Applies `apply` only when `condition` is true.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .$if(true, (q) => q.whenNotMatchedBySource().delete())
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1 WHEN NOT MATCHED BY SOURCE THEN DELETE
+   * // params: [true]
+   * ```
+   */
   $if(condition: boolean, apply: (query: MergeBuilder<DB, T, TS, SS, Dia, O>) => MergeBuilder<DB, T, TS, SS, Dia, O>): MergeBuilder<DB, T, TS, SS, Dia, O>;
+  /**
+   * Returns the frozen statement node. `db.compile(node)` prints it.
+   *
+   * @example
+   * ```ts
+   * const node = db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .build()
+   * db.compile(node)
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1
+   * // params: [true]
+   * ```
+   */
   build(): MergeNode;
+  /**
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1
+   * // params: [true]
+   * ```
+   */
   toSQL(): CompiledQuery;
+  /**
+   * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
+   * `driver`; without one it throws `MissingDriverError`.
+   *
+   * @example
+   * ```ts
+   * const { affected } = await db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .exec()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1
+   * // params: [true]
+   * ```
+   */
   exec(options?: {
     signal?: AbortSignal;
   }): Promise<ExecuteResult>;
+  /**
+   * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
+   * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
+   *
+   * @example
+   * ```ts
+   * const rows = await db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .returning("name")
+   *   .many()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1 RETURNING "name"
+   * // params: [true]
+   * ```
+   */
   many(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O[]>;
+  /**
+   * Runs the statement and returns the one row it must return: `NotFoundError` for none,
+   * `TooManyRowsError` for more. Needs `.returning(...)` first.
+   *
+   * @example
+   * ```ts
+   * const row = await db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .returning("name")
+   *   .one()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1 RETURNING "name"
+   * // params: [true]
+   * ```
+   */
   one(this: Returned<O>, options?: OneOptions): Promise<O>;
+  /**
+   * Runs the statement and returns its first row, or `null`. Needs `.returning(...)` first.
+   *
+   * @example
+   * ```ts
+   * const row = await db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .returning("name")
+   *   .first()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1 RETURNING "name"
+   * // params: [true]
+   * ```
+   */
   first(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O | null>;
+  /**
+   * Returns an `EXPLAIN` of the statement.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .explain()
+   *   .toSQL()
+   * // EXPLAIN MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" =
+   * //   "users"."id") WHEN MATCHED THEN UPDATE SET "active" = $1
+   * // params: [true]
+   * ```
+   */
   explain(options?: {
     analyze?: boolean;
     format?: "TEXT" | "JSON" | "YAML" | "XML";
   }): ExplainBuilder;
+  /**
+   * Builds the SQL once. The returned function fills the `placeholder()` values and returns
+   * `{ sql, params }`.
+   *
+   * @example
+   * ```ts
+   * const sync = db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .toCompiled()
+   * sync({})
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1
+   * // params: [true]
+   * ```
+   */
   toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P, O>;
 }
 ````
@@ -2720,9 +3533,41 @@ export interface MergeNode {
 ````ts
 export declare class MergeTarget<DB, T extends keyof DB & string, Dia extends SQLDialect> {
   #private;
+  /**
+   * Adds a common table expression to the statement.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .with("authors", db.selectFrom("posts").select("userId"))
+   *   .using("authors", ({ users, authors }) => authors.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .toSQL()
+   * // WITH "authors" AS (SELECT "userId" FROM "posts") MERGE INTO "users" USING
+   * //   "authors" AS "authors" ON ("authors"."userId" = "users"."id") WHEN MATCHED THEN
+   * //   UPDATE SET "active" = $1
+   * // params: [true]
+   * ```
+   */
   with<N extends string, R>(name: N, query: RowSource<R>, options?: {
     recursive?: boolean;
   }): MergeTarget<DB & { [K in N]: R; }, T, Dia>;
+  /**
+   * Names the source rows and the ON condition: a table (optionally with an alias) or a
+   * query named with `.as()`. PostgreSQL 15 and SQL Server.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", "p", ({ users, p }) => p.userId.eq(users.id))
+   *   .whenMatched()
+   *   .delete()
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "p" ON ("p"."userId" = "users"."id") WHEN
+   * //   MATCHED THEN DELETE
+   * ```
+   */
   using<N extends keyof DB & string>(source: N, on: (tables: Tables<Merge<{ [K in TableAlias<T>]: Row<DB, T>; }, { [K in TableAlias<N>]: Row<DB, N>; }>>) => ExpressionLike<boolean | null>): MergeBuilder<DB, T, { [K in TableAlias<T>]: Row<DB, T>; }, { [K in TableAlias<N>]: Row<DB, N>; }, Dia>;
   using<N extends keyof DB & string, A extends string>(source: N, alias: Exclude<A, TableAlias<T>>, on: (tables: Tables<Merge<{ [K in TableAlias<T>]: Row<DB, T>; }, { [K in A]: Row<DB, N>; }>>) => ExpressionLike<boolean | null>): MergeBuilder<DB, T, { [K in TableAlias<T>]: Row<DB, T>; }, { [K in A]: Row<DB, N>; }, Dia>;
   using<A extends string, R>(source: DerivedTable<Exclude<A, TableAlias<T>>, R>, on: (tables: Tables<Merge<{ [K in TableAlias<T>]: Row<DB, T>; }, { [K in A]: R; }>>) => ExpressionLike<boolean | null>): MergeBuilder<DB, T, { [K in TableAlias<T>]: Row<DB, T>; }, { [K in A]: R; }, Dia>;
@@ -3158,12 +4003,56 @@ export type QueryFlags = number;
 export declare class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
   #private;
   constructor(ctx: QueryContext, ctes?: Chain<CTENode>);
+  /**
+   * Starts a SELECT. Give a table, optionally with an alias, or a query named with `.as()`.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").toSQL()
+   * // SELECT "id" FROM "users"
+   *
+   * db.selectFrom("users", "u").select("id").toSQL()
+   * // SELECT "id" FROM "users" AS "u"
+   * ```
+   */
   selectFrom<T extends keyof D & string>(table: T): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T>; }, NoColumns, D, Dia>;
   selectFrom<T extends keyof D & string, A extends string>(table: T, alias: A): SelectBuilder<{ [K in A]: SelectRow<D, T>; }, NoColumns, D, Dia>;
   selectFrom<A extends string, R>(source: DerivedTable<A, R> | GraphSource<A, R>): SelectBuilder<{ [K in A]: R; }, NoColumns, D, Dia>;
+  /**
+   * Starts a query that has a recursive common table expression: the seed, then a step that
+   * reads the CTE.
+   *
+   * @example
+   * ```ts
+   * db.withRecursive(
+   *   "nums",
+   *   db.selectFrom("users").select(({ users }) => ({ n: users.age })),
+   *   (self) =>
+   *     self.selectFrom("nums").select(({ nums }) => ({ n: nums.n.add(1) })).where(({ nums }) => nums.n.lt(10)),
+   * )
+   *   .selectFrom("nums")
+   *   .select("n")
+   *   .toSQL()
+   * // WITH RECURSIVE "nums" AS (SELECT "age" AS "n" FROM "users" UNION ALL SELECT ("n" +
+   * //   $1) AS "n" FROM "nums" WHERE ("n" < $2)) SELECT "n" FROM "nums"
+   * // params: [1, 10]
+   * ```
+   */
   withRecursive<N extends string, R, R2>(name: N, seed: RowSource<R>, step: (root: QueryRoot<D & { [K in N]: R; }, Dia>) => RowSource<R2> & StepMatch<R, R2>, options?: {
     distinct?: boolean;
   }): QueryRoot<D & { [K in N]: R; }, Dia>;
+  /**
+   * Starts a query that has a common table expression. The query reads it by name.
+   *
+   * @example
+   * ```ts
+   * db.with("authors", db.selectFrom("posts").select("userId"))
+   *   .selectFrom("authors")
+   *   .select("userId")
+   *   .toSQL()
+   * // WITH "authors" AS (SELECT "userId" FROM "posts") SELECT "userId" FROM "authors"
+   * ```
+   */
   with<N extends string, R>(name: N, query: RowSource<R>, options?: {
     recursive?: boolean;
   }): QueryRoot<D & { [K in N]: R; }, Dia>;
@@ -3399,104 +4288,737 @@ export declare abstract class SecurityError extends SumakError {}
 export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> implements RowSource<O> {
   #private;
   readonly __row: O;
+  /**
+   * Chooses the columns: names, an object of aliased expressions, or a callback that gets
+   * the scope. Each call adds columns; the row type holds only what was selected.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id", "name").toSQL()
+   * // SELECT "id", "name" FROM "users"
+   *
+   * db.selectFrom("users").select(({ users }) => ({ nextAge: users.age.add(1) })).toSQL()
+   * // SELECT ("age" + $1) AS "nextAge" FROM "users"
+   * // params: [1]
+   * ```
+   */
   select<R extends Record<string, ExpressionLike<unknown>>>(fields: (tables: Tables<S>) => R): SelectBuilder<S, Merge<O, FieldTypes<R>>, D, Dia>;
   select<R extends Record<string, ExpressionLike<unknown>>>(fields: R): SelectBuilder<S, Merge<O, FieldTypes<R>>, D, Dia>;
   select<A extends Aliased<unknown, string>[]>(...items: A): SelectBuilder<S, Merge<O, AliasedFields<A>>, D, Dia>;
   select<K extends ColumnName<S>>(...names: (K & Unambiguous<S, NoColumns, K>)[]): SelectBuilder<S, Merge<O, { [P in K]: TypeOfColumn<S, P>; }>, D, Dia>;
+  /**
+   * Selects every column of the query, or of one table in it when a table name is given.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").selectAll().toSQL()
+   * // SELECT * FROM "users"
+   * ```
+   */
   selectAll(this: NoDuplicateColumns<S, SelectBuilder<S, O, D, Dia>>): SelectBuilder<S, Merge<O, AllColumns<S>>, D, Dia>;
   selectAll<A extends keyof S & string>(table: A): SelectBuilder<S, Merge<O, S[A]>, D, Dia>;
+  /**
+   * Reads soft-deleted rows too. With the `softDelete` plugin a read adds `deletedAt IS
+   * NULL` unless this is called.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.selectFrom("users").select("id").includeDeleted().toSQL()
+   * // SELECT "id" FROM "users"
+   * ```
+   */
   includeDeleted(): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Reads only the soft-deleted rows: the `softDelete` plugin adds `deletedAt IS NOT NULL`.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.selectFrom("users").select("id").onlyDeleted().toSQL()
+   * // SELECT "id" FROM "users" WHERE ("deletedAt" IS NOT NULL)
+   * ```
+   */
   onlyDeleted(): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Opts this query out of the `multiTenant({ strict: true })` check that stops a listed and
+   * an unlisted table meeting in one SELECT. Listed tables stay filtered. Give the reason.
+   *
+   * @example
+   * ```ts
+   * tenantDb
+   *   .selectFrom("posts")
+   *   .innerJoin("users", ({ users, posts }) => users.id.eq(posts.userId))
+   *   .select("title", "name")
+   *   .crossTenant({ reason: "users is shared reference data" })
+   *   .toSQL()
+   * // SELECT "title", "name" FROM "posts" INNER JOIN "users" ON ("users"."id" =
+   * //   "posts"."userId") WHERE ("posts"."tenantId" = $1)
+   * // params: [1]
+   * ```
+   */
   crossTenant(_opts: {
     reason: string;
   }): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Removes duplicate rows: `SELECT DISTINCT`.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("name").distinct().toSQL()
+   * // SELECT DISTINCT "name" FROM "users"
+   * ```
+   */
   distinct(): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Keeps the first row of each group of the named columns (`DISTINCT ON`, PostgreSQL).
+   * Order by the same columns to choose which row is first.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("posts")
+   *   .select("userId", "title")
+   *   .distinctOn("userId")
+   *   .orderBy("userId")
+   *   .toSQL()
+   * // SELECT DISTINCT ON ("userId") "userId", "title" FROM "posts" ORDER BY "userId" ASC
+   * ```
+   */
   distinctOn<C extends ColumnName<S> | (keyof O & string)>(...names: (C & Unambiguous<S, O, C>)[]): SelectBuilder<S, O, D, Dia>;
   distinctOn(by: (tables: Tables<S>) => ExpressionLike<unknown> | ExpressionLike<unknown>[]): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Adds a condition. The callback gets the scope; several calls are joined with AND.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").where(({ users }) => users.age.gte(18)).toSQL()
+   * // SELECT "id" FROM "users" WHERE ("age" >= $1)
+   * // params: [18]
+   * ```
+   */
   where(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Adds a condition joined to the earlier `where()` with OR.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .where(({ users }) => users.active.eq(true))
+   *   .orWhere(({ users }) => users.age.gt(65))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" WHERE (("active" = $1) OR ("age" > $2))
+   * // params: [true, 65]
+   * ```
+   */
   orWhere(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Filters groups after `groupBy()`. Several calls are joined with AND.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("posts")
+   *   .select(({ posts }) => ({ userId: posts.userId, total: count() }))
+   *   .groupBy("userId")
+   *   .having(() => count().gt(1))
+   *   .toSQL()
+   * // SELECT "userId" AS "userId", COUNT(*) AS "total" FROM "posts" GROUP BY "userId"
+   * //   HAVING (COUNT(*) > $1)
+   * // params: [1]
+   * ```
+   */
   having(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Groups rows by columns or by the expressions a callback returns.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("posts")
+   *   .select(({ posts }) => ({ userId: posts.userId, total: count() }))
+   *   .groupBy("userId")
+   *   .toSQL()
+   * // SELECT "userId" AS "userId", COUNT(*) AS "total" FROM "posts" GROUP BY "userId"
+   * ```
+   */
   groupBy<C extends ColumnName<S> | (keyof O & string)>(...names: (C & Unambiguous<S, O, C>)[]): SelectBuilder<S, O, D, Dia>;
   groupBy(by: (tables: Tables<S>) => ExpressionLike<unknown> | ExpressionLike<unknown>[]): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Orders the rows by a column, or by the orderings a callback returns (`.asc()`,
+   * `.desc()`). Direction and NULLS FIRST/LAST are the second and third argument of the
+   * column form.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id", "name")
+   *   .orderBy("name")
+   *   .orderBy(({ users }) => users.age.desc())
+   *   .toSQL()
+   * // SELECT "id", "name" FROM "users" ORDER BY "name" ASC, "age" DESC
+   * ```
+   */
   orderBy<C extends ColumnName<S> | (keyof O & string)>(column: C & Unambiguous<S, O, C>, direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): SelectBuilder<S, O, D, Dia>;
   orderBy(by: (tables: Tables<S>) => Ordering | Ordering[], direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Returns at most `n` rows. `n` is a non-negative integer.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").limit(10).toSQL()
+   * // SELECT "id" FROM "users" LIMIT 10
+   * ```
+   */
   limit(n: number): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Skips the first `n` rows. `n` is a non-negative integer.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").orderBy("id").limit(10).offset(20).toSQL()
+   * // SELECT "id" FROM "users" ORDER BY "id" ASC LIMIT 10 OFFSET 20
+   * ```
+   */
   offset(n: number): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Reads a system-versioned (temporal) table as it was at a time. SQL Server only.
+   *
+   * @example
+   * ```ts
+   * mssqlDb.selectFrom("users").forSystemTime({ kind: "all" }).toSQL()
+   * // SQL Server: SELECT * FROM [users] FOR SYSTEM_TIME ALL
+   * ```
+   */
   forSystemTime(clause: TemporalClause): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Locks the selected rows: `FOR UPDATE`, `FOR SHARE`, `FOR NO KEY UPDATE` or `FOR KEY
+   * SHARE`. `skipLocked` and `noWait` are exclusive.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .where(({ users }) => users.active.eq(true))
+   *   .lock({ mode: "update", skipLocked: true })
+   *   .toSQL()
+   * // SELECT "id" FROM "users" WHERE ("active" = $1) FOR UPDATE SKIP LOCKED
+   * // params: [true]
+   * ```
+   */
   lock(options: {
     mode: "update" | "share" | "no_key_update" | "key_share";
     skipLocked?: boolean;
     noWait?: boolean;
     of?: (keyof S & string)[];
   }): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Adds a common table expression the query can read: its name joins the tables the
+   * callbacks see.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .with("authors", db.selectFrom("posts").select("userId"))
+   *   .innerJoin("authors", ({ users, authors }) => authors.userId.eq(users.id))
+   *   .select("name")
+   *   .toSQL()
+   * // WITH "authors" AS (SELECT "userId" FROM "posts") SELECT "name" FROM "users" INNER
+   * //   JOIN "authors" ON ("authors"."userId" = "users"."id")
+   * ```
+   */
   with<N extends string, R>(name: N, query: RowSource<R>, options?: {
     recursive?: boolean;
   }): SelectBuilder<S, O, D & { [K in N]: R; }, Dia>;
+  /**
+   * Defines a named window that `.over("name")` refers to. `from` builds on another named
+   * window.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("posts")
+   *   .select(({ posts }) => ({ userId: posts.userId, running: count().over("w") }))
+   *   .window("w", ({ posts }) => ({ partitionBy: [posts.userId], orderBy: [posts.id.asc()] }))
+   *   .toSQL()
+   * // SELECT "userId" AS "userId", COUNT(*) OVER "w" AS "running" FROM "posts" WINDOW
+   * //   "w" AS (PARTITION BY "userId" ORDER BY "id" ASC)
+   * ```
+   */
   window(name: string, spec: WindowSpec | ((tables: Tables<S>) => WindowSpec), options?: {
     from?: string;
   }): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Appends `UNION` with another query that returns the same row shape.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").union(db.selectFrom("posts").select("id")).toSQL()
+   * // SELECT "id" FROM "users" UNION SELECT "id" FROM "posts"
+   * ```
+   */
   union<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Appends `UNION ALL` with another query that returns the same row shape.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .unionAll(db.selectFrom("posts").select("id"))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" UNION ALL SELECT "id" FROM "posts"
+   * ```
+   */
   unionAll<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Appends `INTERSECT` with another query that returns the same row shape.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .intersect(db.selectFrom("posts").select("id"))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" INTERSECT SELECT "id" FROM "posts"
+   * ```
+   */
   intersect<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Appends `INTERSECT ALL` with another query that returns the same row shape.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .intersectAll(db.selectFrom("posts").select("id"))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" INTERSECT ALL SELECT "id" FROM "posts"
+   * ```
+   */
   intersectAll<R>(this: Gate<Dia, Supports<Dia, "INTERSECT_ALL">, "INTERSECT ALL">, query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Appends `EXCEPT` with another query that returns the same row shape.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").except(db.selectFrom("posts").select("id")).toSQL()
+   * // SELECT "id" FROM "users" EXCEPT SELECT "id" FROM "posts"
+   * ```
+   */
   except<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Appends `EXCEPT ALL` with another query that returns the same row shape.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .exceptAll(db.selectFrom("posts").select("id"))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" EXCEPT ALL SELECT "id" FROM "posts"
+   * ```
+   */
   exceptAll<R>(this: Gate<Dia, Supports<Dia, "EXCEPT_ALL">, "EXCEPT ALL">, query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Adds a `INNER JOIN`. Give the table, optionally an alias, and the ON condition; or join
+   * a query named with `.as()`. The row type of a nullable side becomes nullable.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .innerJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .select("name", "title")
+   *   .toSQL()
+   * // SELECT "name", "title" FROM "users" INNER JOIN "posts" ON ("posts"."userId" =
+   * //   "users"."id")
+   * ```
+   */
   innerJoin<T extends keyof D & string>(table: T & Fresh<S, T>, on: (tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, TableAlias<T>, SelectRow<D, T>>, O, D, Dia>;
   innerJoin<T extends keyof D & string, A extends string>(table: T, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, SelectRow<D, T>>, O, D, Dia>;
   innerJoin<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>, on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, R>, O, D, Dia>;
+  /**
+   * Adds a `LEFT JOIN`. Give the table, optionally an alias, and the ON condition; or join a
+   * query named with `.as()`. The row type of a nullable side becomes nullable.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .leftJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .select("name", "title")
+   *   .toSQL()
+   * // SELECT "name", "title" FROM "users" LEFT JOIN "posts" ON ("posts"."userId" =
+   * //   "users"."id")
+   * ```
+   */
   leftJoin<T extends keyof D & string>(table: T & Fresh<S, T>, on: (tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, TableAlias<T>, NullRow<SelectRow<D, T>>>, O, D, Dia>;
   leftJoin<T extends keyof D & string, A extends string>(table: T, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, NullRow<SelectRow<D, T>>>, O, D, Dia>;
   leftJoin<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>, on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, NullRow<R>>, O, D, Dia>;
+  /**
+   * Adds a `RIGHT JOIN`. Give the table, optionally an alias, and the ON condition; or join
+   * a query named with `.as()`. The row type of a nullable side becomes nullable.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .rightJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .select("name", "title")
+   *   .toSQL()
+   * // SELECT "name", "title" FROM "users" RIGHT JOIN "posts" ON ("posts"."userId" =
+   * //   "users"."id")
+   * ```
+   */
   rightJoin<T extends keyof D & string>(table: T & Fresh<S, T>, on: (tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<NullScope<S>, TableAlias<T>, SelectRow<D, T>>, O, D, Dia>;
   rightJoin<T extends keyof D & string, A extends string>(table: T, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<NullScope<S>, A, SelectRow<D, T>>, O, D, Dia>;
   rightJoin<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>, on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<NullScope<S>, A, R>, O, D, Dia>;
+  /**
+   * Adds a `FULL JOIN`. Give the table, optionally an alias, and the ON condition; or join a
+   * query named with `.as()`. The row type of a nullable side becomes nullable.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .fullJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .select("name", "title")
+   *   .toSQL()
+   * // SELECT "name", "title" FROM "users" FULL JOIN "posts" ON ("posts"."userId" =
+   * //   "users"."id")
+   * ```
+   */
   fullJoin<T extends keyof D & string>(table: T & Fresh<S, T>, on: (tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<NullScope<S>, TableAlias<T>, NullRow<SelectRow<D, T>>>, O, D, Dia>;
   fullJoin<T extends keyof D & string, A extends string>(table: T, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<NullScope<S>, A, NullRow<SelectRow<D, T>>>, O, D, Dia>;
   fullJoin<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>, on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<NullScope<S>, A, NullRow<R>>, O, D, Dia>;
+  /**
+   * Adds a `CROSS JOIN`, which has no ON condition. Give the table and optionally an alias.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").crossJoin("posts").select("name", "title").toSQL()
+   * // SELECT "name", "title" FROM "users" CROSS JOIN "posts"
+   * ```
+   */
   crossJoin<T extends keyof D & string>(table: T & Fresh<S, T>): SelectBuilder<Joined<S, TableAlias<T>, SelectRow<D, T>>, O, D, Dia>;
   crossJoin<T extends keyof D & string, A extends string>(table: T, alias: Exclude<A, keyof S>): SelectBuilder<Joined<S, A, SelectRow<D, T>>, O, D, Dia>;
   crossJoin<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>): SelectBuilder<Joined<S, A, R>, O, D, Dia>;
+  /**
+   * Adds a `INNER JOIN LATERAL` of a query that may read the tables to its left. The
+   * callback returns a query named with `.as()`.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .innerJoinLateral(({ users }) =>
+   *     db.selectFrom("posts").select("title").where(({ posts }) => posts.userId.eq(users.id)).limit(1).as("latest"),
+   *     () => sql<boolean>`true`,
+   *   )
+   *   .select("name", "title")
+   *   .toSQL()
+   * // SELECT "name", "title" FROM "users" INNER JOIN LATERAL (SELECT "title" FROM
+   * //   "posts" WHERE ("userId" = "users"."id") LIMIT 1) AS "latest" ON true
+   * ```
+   */
   innerJoinLateral<A extends string, R>(source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>, on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, R>, O, D, Dia>;
+  /**
+   * Adds a `LEFT JOIN LATERAL` of a query that may read the tables to its left. The callback
+   * returns a query named with `.as()`.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .leftJoinLateral(({ users }) =>
+   *     db.selectFrom("posts").select("title").where(({ posts }) => posts.userId.eq(users.id)).limit(1).as("latest"),
+   *     () => sql<boolean>`true`,
+   *   )
+   *   .select("name", "title")
+   *   .toSQL()
+   * // SELECT "name", "title" FROM "users" LEFT JOIN LATERAL (SELECT "title" FROM "posts"
+   * //   WHERE ("userId" = "users"."id") LIMIT 1) AS "latest" ON true
+   * ```
+   */
   leftJoinLateral<A extends string, R>(source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>, on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, NullRow<R>>, O, D, Dia>;
+  /**
+   * Adds a `CROSS JOIN LATERAL` of a query that may read the tables to its left. The
+   * callback returns a query named with `.as()`.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .crossJoinLateral(({ users }) =>
+   *     db.selectFrom("posts").select("title").where(({ posts }) => posts.userId.eq(users.id)).limit(1).as("latest"),
+   *   )
+   *   .select("name", "title")
+   *   .toSQL()
+   * // SELECT "name", "title" FROM "users" CROSS JOIN LATERAL (SELECT "title" FROM
+   * //   "posts" WHERE ("userId" = "users"."id") LIMIT 1) AS "latest"
+   * ```
+   */
   crossJoinLateral<A extends string, R>(source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>): SelectBuilder<Joined<S, A, R>, O, D, Dia>;
+  /**
+   * Applies `apply` only when `condition` is true. Columns it adds are optional in the row
+   * type.
+   *
+   * @example
+   * ```ts
+   * const onlyActive = true
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .$if(onlyActive, (q) => q.where(({ users }) => users.active.eq(true)))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" WHERE ("active" = $1)
+   * // params: [true]
+   * ```
+   */
   $if<O2>(condition: boolean, apply: (query: SelectBuilder<S, O, D, Dia>) => SelectBuilder<S, O2, D, Dia>): SelectBuilder<S, IfRow<O, O2>, D, Dia>;
   /**
-   * Keyset pagination on the ordering keys: the page after (or before) the last row seen. Several
-   * keys expand to `a > ? OR (a = ? AND b > ?)`, which every dialect accepts.
+   * Keyset pagination on the ordering keys: the page after (or before) the last row seen.
+   * Several keys expand to `a > ? OR (a = ? AND b > ?)`, which every dialect accepts. It
+   * sets ORDER BY itself.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id", "name")
+   *   .cursor(({ users }) => users.id.asc(), { after: 10, limit: 20 })
+   *   .toSQL()
+   * // SELECT "id", "name" FROM "users" WHERE ("id" > $1) ORDER BY "id" ASC LIMIT 20
+   * // params: [10]
+   * ```
    */
   cursor<const K extends Ordering | readonly Ordering[]>(by: (tables: Tables<S>) => K, page: {
     after?: CursorValue<K>;
     before?: CursorValue<K>;
     limit: number;
   }): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Adds a recursive common table expression: the seed query, then a step that reads the CTE
+   * itself. Rows are combined with `UNION ALL`, or `UNION` with `{ distinct: true }`.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .withRecursive(
+   *     "nums",
+   *     db.selectFrom("users").select(({ users }) => ({ n: users.age })),
+   *     (self) =>
+   *       self.selectFrom("nums").select(({ nums }) => ({ n: nums.n.add(1) })).where(({ nums }) => nums.n.lt(10)),
+   *   )
+   *   .innerJoin("nums", ({ users, nums }) => nums.n.eq(users.age))
+   *   .select("id")
+   *   .toSQL()
+   * // WITH RECURSIVE "nums" AS (SELECT "age" AS "n" FROM "users" UNION ALL SELECT ("n" +
+   * //   $1) AS "n" FROM "nums" WHERE ("n" < $2)) SELECT "id" FROM "users" INNER JOIN
+   * //   "nums" ON ("nums"."n" = "users"."age")
+   * // params: [1, 10]
+   * ```
+   */
   withRecursive<N extends string, R, R2>(name: N, seed: RowSource<R>, step: (root: QueryRoot<D & { [K in N]: R; }, Dia>) => RowSource<R2> & StepMatch<R, R2>, options?: {
     distinct?: boolean;
   }): SelectBuilder<S, O, D & { [K in N]: R; }, Dia>;
+  /**
+   * Removes every `where()` and `orWhere()` condition added so far.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .where(({ users }) => users.age.gte(18))
+   *   .clearWhere()
+   *   .toSQL()
+   * // SELECT "id" FROM "users"
+   * ```
+   */
   clearWhere(): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Removes the ordering added so far.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").orderBy("name").clearOrderBy().toSQL()
+   * // SELECT "id" FROM "users"
+   * ```
+   */
   clearOrderBy(): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Removes the limit.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").limit(10).clearLimit().toSQL()
+   * // SELECT "id" FROM "users"
+   * ```
+   */
   clearLimit(): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Removes the offset.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").limit(10).offset(20).clearOffset().toSQL()
+   * // SELECT "id" FROM "users" LIMIT 10
+   * ```
+   */
   clearOffset(): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Removes the grouping.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("posts").select("userId").groupBy("userId").clearGroupBy().toSQL()
+   * // SELECT "userId" FROM "posts"
+   * ```
+   */
   clearGroupBy(): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Removes the HAVING conditions.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("posts")
+   *   .select("userId")
+   *   .groupBy("userId")
+   *   .having(() => count().gt(1))
+   *   .clearHaving()
+   *   .toSQL()
+   * // SELECT "userId" FROM "posts" GROUP BY "userId"
+   * ```
+   */
   clearHaving(): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Removes the selected columns, so a different set can be chosen. The row type is empty
+   * until `select()` is called again.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").clearSelect().select("name").toSQL()
+   * // SELECT "name" FROM "users"
+   * ```
+   */
   clearSelect(): SelectBuilder<S, NoColumns, D, Dia>;
+  /**
+   * Passes the builder to `fn` and returns what `fn` returns. Use it to keep a reusable
+   * piece of a query in a function.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .$call((q) => q.where(({ users }) => users.active.eq(true)))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" WHERE ("active" = $1)
+   * // params: [true]
+   * ```
+   */
   $call<R>(fn: (query: SelectBuilder<S, O, D, Dia>) => R): R;
+  /**
+   * Names the query so it can be a source: `selectFrom()` and the joins take the result.
+   *
+   * @example
+   * ```ts
+   * const latest = db.selectFrom("posts").select("userId", "title").as("latest")
+   * db.selectFrom(latest).select("title").toSQL()
+   * // SELECT "title" FROM (SELECT "userId", "title" FROM "posts") AS "latest"
+   * ```
+   */
   as<A extends string>(alias: A): DerivedTable<A, O>;
+  /**
+   * Returns the frozen query node. `db.compile(node)` prints it.
+   *
+   * @example
+   * ```ts
+   * const node = db.selectFrom("users").select("id").build()
+   * db.compile(node)
+   * // SELECT "id" FROM "users"
+   * ```
+   */
   build(): SelectNode;
+  /**
+   * Compiles the query to `{ sql, params }`. Nothing is sent to the database.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").where(({ users }) => users.age.gte(18)).toSQL()
+   * // SELECT "id" FROM "users" WHERE ("age" >= $1)
+   * // params: [18]
+   * ```
+   */
   toSQL(): CompiledQuery;
+  /**
+   * Runs the query and returns every row. Needs a `driver`; without one it throws
+   * `MissingDriverError`.
+   *
+   * @example
+   * ```ts
+   * const rows = await db.selectFrom("users").select("id", "name").many()
+   * // SELECT "id", "name" FROM "users"
+   * ```
+   */
   many(options?: {
     signal?: AbortSignal;
   }): Promise<O[]>;
+  /**
+   * Runs the query and returns the one row it must produce: `NotFoundError` for none,
+   * `TooManyRowsError` for more. `error` replaces the thrown error.
+   *
+   * @example
+   * ```ts
+   * const user = await db.selectFrom("users")
+   *   .select("id", "name")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .one()
+   * // SELECT "id", "name" FROM "users" WHERE ("id" = $1)
+   * // params: [1]
+   * ```
+   */
   one(options?: OneOptions): Promise<O>;
+  /**
+   * Runs the query and returns the first row, or `null` when there is none.
+   *
+   * @example
+   * ```ts
+   * const user = await db.selectFrom("users").select("id", "name").orderBy("id").first()
+   * // SELECT "id", "name" FROM "users" ORDER BY "id" ASC
+   * ```
+   */
   first(options?: {
     signal?: AbortSignal;
   }): Promise<O | null>;
+  /**
+   * Runs the query and yields rows one at a time. The driver must support streaming.
+   *
+   * @example
+   * ```ts
+   * for await (const row of db.selectFrom("users").select("id", "name").stream()) {
+   *   console.log(row.name)
+   * }
+   * // SELECT "id", "name" FROM "users"
+   * ```
+   */
   stream(options?: {
     signal?: AbortSignal;
   }): AsyncIterable<O>;
+  /**
+   * Returns an `EXPLAIN` of the query. `analyze` runs it and reports real timings.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").explain({ analyze: true }).toSQL()
+   * // EXPLAIN ANALYZE SELECT "id" FROM "users"
+   * ```
+   */
   explain(options?: {
     analyze?: boolean;
     format?: "TEXT" | "JSON" | "YAML" | "XML";
   }): ExplainBuilder;
+  /**
+   * Builds the SQL once. The returned function fills the `placeholder()` values and returns
+   * `{ sql, params }`.
+   *
+   * @example
+   * ```ts
+   * const byId = db
+   *   .selectFrom("users")
+   *   .select("id", "name")
+   *   .where(({ users }) => users.id.eq(placeholder("id")))
+   *   .toCompiled<{ id: number }>()
+   * byId({ id: 7 })
+   * // SELECT "id", "name" FROM "users" WHERE ("id" = $1)
+   * ```
+   */
   toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P, O>;
 }
 ````
@@ -3589,25 +5111,168 @@ export interface SetTransactionOptions {
  */
 export declare class SoftDeleteBuilder<DB, T extends keyof DB & string, Dia extends SQLDialect, O = NoReturning> {
   #private;
+  /**
+   * Adds a condition; several calls are joined with AND. A soft delete needs `where()` or
+   * `allRows()`.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.softDelete("users").where(({ users }) => users.id.eq(1)).toSQL()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL))
+   * // params: [1]
+   * ```
+   */
   where(predicate: Predicate<Scope<DB, T>>): SoftDeleteBuilder<DB, T, Dia, O>;
+  /**
+   * Soft-deletes every row on purpose.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.softDelete("users").allRows().toSQL()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE ("deletedAt" IS NULL)
+   * ```
+   */
   allRows(): SoftDeleteBuilder<DB, T, Dia, O>;
+  /**
+   * Returns the named columns of the soft-deleted rows.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .toSQL()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL)) RETURNING "id"
+   * // params: [1]
+   * ```
+   */
   returning<K extends UniqueName<Scope<DB, T>>>(this: Gate<Dia, CanReturn<Dia>, "RETURNING">, ...names: K[]): SoftDeleteBuilder<DB, T, Dia, Merge<Base<O>, { [P in K]: TypeOfColumn<Scope<DB, T>, P>; }>>;
   returning<R extends Record<string, ExpressionLike<unknown>>>(this: Gate<Dia, CanReturn<Dia>, "RETURNING">, fields: (tables: Tables<Scope<DB, T>>) => R): SoftDeleteBuilder<DB, T, Dia, Merge<Base<O>, FieldTypes<R>>>;
   returning<R extends Record<string, ExpressionLike<unknown>>>(this: Gate<Dia, CanReturn<Dia>, "RETURNING">, fields: R): SoftDeleteBuilder<DB, T, Dia, Merge<Base<O>, FieldTypes<R>>>;
   returning<A extends Aliased<unknown, string>[]>(this: Gate<Dia, CanReturn<Dia>, "RETURNING">, ...items: A): SoftDeleteBuilder<DB, T, Dia, Merge<Base<O>, AliasedFields<A>>>;
+  /**
+   * Returns every column of the soft-deleted rows.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returningAll()
+   *   .toSQL()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL)) RETURNING *
+   * // params: [1]
+   * ```
+   */
   returningAll(this: Gate<Dia, CanReturn<Dia>, "RETURNING">): SoftDeleteBuilder<DB, T, Dia, Merge<Base<O>, Row<DB, T>>>;
+  /**
+   * Returns the frozen statement node. `db.compile(node)` prints it.
+   *
+   * @example
+   * ```ts
+   * const node = softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .build()
+   * db.compile(node)
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL))
+   * // params: [1]
+   * ```
+   */
   build(): UpdateNode;
+  /**
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.softDelete("users").where(({ users }) => users.id.eq(1)).toSQL()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL))
+   * // params: [1]
+   * ```
+   */
   toSQL(): CompiledQuery;
+  /**
+   * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
+   * `driver`; without one it throws `MissingDriverError`.
+   *
+   * @example
+   * ```ts
+   * const { affected } = await softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .exec()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL))
+   * // params: [1]
+   * ```
+   */
   exec(options?: {
     signal?: AbortSignal;
   }): Promise<ExecuteResult>;
+  /**
+   * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
+   * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
+   *
+   * @example
+   * ```ts
+   * const rows = await softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .many()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL)) RETURNING "id"
+   * // params: [1]
+   * ```
+   */
   many(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O[]>;
+  /**
+   * Runs the statement and returns the one row it must return: `NotFoundError` for none,
+   * `TooManyRowsError` for more. Needs `.returning(...)` first.
+   *
+   * @example
+   * ```ts
+   * const row = await softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .one()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL)) RETURNING "id"
+   * // params: [1]
+   * ```
+   */
   one(this: Returned<O>, options?: OneOptions): Promise<O>;
+  /**
+   * Runs the statement and returns its first row, or `null`. Needs `.returning(...)` first.
+   *
+   * @example
+   * ```ts
+   * const row = await softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .first()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL)) RETURNING "id"
+   * // params: [1]
+   * ```
+   */
   first(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O | null>;
+  /**
+   * Returns an `EXPLAIN` of the statement.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.softDelete("users").where(({ users }) => users.id.eq(1)).explain().toSQL()
+   * // EXPLAIN UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL))
+   * // params: [1]
+   * ```
+   */
   explain(options?: {
     analyze?: boolean;
     format?: "TEXT" | "JSON" | "YAML" | "XML";
@@ -4274,46 +5939,366 @@ export declare class UnsupportedDialectFeatureError extends SumakError {
 ````ts
 export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia extends SQLDialect, O = NoReturning, HasFrom extends boolean = false> {
   #private;
+  /**
+   * Sets the columns to change: an object, or a callback that gets the scope to compute from
+   * other columns. Several calls merge.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set(({ users }) => ({ age: users.age.add(1) }))
+   *   .where(({ users }) => users.id.eq(1))
+   *   .toSQL()
+   * // UPDATE "users" SET "age" = ("age" + $1) WHERE ("id" = $2)
+   * // params: [1, 1]
+   * ```
+   */
   set(values: UpdateRow<DB[T]> | ((tables: Tables<S>) => UpdateRow<DB[T]>)): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
+  /**
+   * Adds a condition; several calls are joined with AND. An UPDATE needs `where()` or
+   * `allRows()`.
+   *
+   * @example
+   * ```ts
+   * db.update("users").set({ active: false }).where(({ users }) => users.id.eq(1)).toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+   * // params: [false, 1]
+   * ```
+   */
   where(predicate: Predicate<S>): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
+  /**
+   * Updates every row on purpose. An UPDATE with neither `where()` nor `allRows()` throws
+   * `AllRowsError`.
+   *
+   * @example
+   * ```ts
+   * db.update("users").set({ active: false }).allRows().toSQL()
+   * // UPDATE "users" SET "active" = $1
+   * // params: [false]
+   * ```
+   */
   allRows(): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
+  /**
+   * Lets the update reach soft-deleted rows. With the `softDelete` plugin it otherwise adds
+   * `deletedAt IS NULL`.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .includeDeleted()
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+   * // params: [false, 1]
+   * ```
+   */
   includeDeleted(): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
+  /**
+   * Limits the update to soft-deleted rows.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.update("users")
+   *   .set({ active: true })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .onlyDeleted()
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE (("id" = $2) AND ("deletedAt" IS NOT NULL))
+   * // params: [true, 1]
+   * ```
+   */
   onlyDeleted(): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
+  /**
+   * Adds a table to read in `SET` and `WHERE`: `UPDATE ... FROM`. Not on MySQL, which joins
+   * instead.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .from("posts")
+   *   .where(({ users, posts }) => posts.userId.eq(users.id))
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 FROM "posts" WHERE ("posts"."userId" =
+   * //   "users"."id")
+   * // params: [false]
+   * ```
+   */
   from<N extends keyof DB & string>(this: Gate<Dia, In<Dia, "pg" | "sqlite" | "mssql">, "UPDATE ... FROM">, table: N): UpdateBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O, true>;
   from<N extends keyof DB & string, A extends string>(this: Gate<Dia, In<Dia, "pg" | "sqlite" | "mssql">, "UPDATE ... FROM">, table: N, alias: Exclude<A, keyof S>): UpdateBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O, true>;
+  /**
+   * Joins a table into the update. On MySQL it follows `update()`; on the other dialects
+   * call `from()` first.
+   *
+   * @example
+   * ```ts
+   * mysqlDb.update("users")
+   *   .innerJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .set({ active: false })
+   *   .where(({ posts }) => posts.published.eq(false))
+   *   .toSQL()
+   * // MySQL: UPDATE `users` INNER JOIN `posts` ON (`posts`.`userId` = `users`.`id`) SET
+   * //   `users`.`active` = ? WHERE (`posts`.`published` = ?)
+   * // params: [false, false]
+   * ```
+   */
   innerJoin<N extends Exclude<keyof DB & string, keyof S>>(this: JoinGate<Dia, HasFrom>, table: N, on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>): UpdateBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O, HasFrom>;
   innerJoin<N extends keyof DB & string, A extends string>(this: JoinGate<Dia, HasFrom>, table: N, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>): UpdateBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O, HasFrom>;
+  /**
+   * Left-joins a table into the update. On MySQL it follows `update()`; on the other
+   * dialects call `from()` first.
+   *
+   * @example
+   * ```ts
+   * mysqlDb.update("users")
+   *   .leftJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .set({ active: false })
+   *   .where(({ posts }) => posts.id.isNull())
+   *   .toSQL()
+   * // MySQL: UPDATE `users` LEFT JOIN `posts` ON (`posts`.`userId` = `users`.`id`) SET
+   * //   `users`.`active` = ? WHERE (`posts`.`id` IS NULL)
+   * // params: [false]
+   * ```
+   */
   leftJoin<N extends Exclude<keyof DB & string, keyof S>>(this: JoinGate<Dia, HasFrom>, table: N, on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>): UpdateBuilder<DB, T, Joined<S, TableAlias<N>, NullRow<Row<DB, N>>>, Dia, O, HasFrom>;
   leftJoin<N extends keyof DB & string, A extends string>(this: JoinGate<Dia, HasFrom>, table: N, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>): UpdateBuilder<DB, T, Joined<S, A, NullRow<Row<DB, N>>>, Dia, O, HasFrom>;
+  /**
+   * Orders the rows an update with a `limit()` reaches. MySQL and SQLite only.
+   *
+   * @example
+   * ```ts
+   * mysqlDb.update("users")
+   *   .set({ active: false })
+   *   .allRows()
+   *   .orderBy("age")
+   *   .limit(10)
+   *   .toSQL()
+   * // MySQL: UPDATE `users` SET `active` = ? ORDER BY `age` ASC LIMIT 10
+   * // params: [false]
+   * ```
+   */
   orderBy(this: Needs<Dia, "UPDATE_ORDER_LIMIT", "UPDATE ... ORDER BY">, column: UniqueName<S>, direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
   orderBy(this: Needs<Dia, "UPDATE_ORDER_LIMIT", "UPDATE ... ORDER BY">, by: (tables: Tables<S>) => Ordering | Ordering[], direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
+  /**
+   * Limits how many rows the update changes. MySQL and SQLite only.
+   *
+   * @example
+   * ```ts
+   * mysqlDb.update("users").set({ active: false }).allRows().limit(10).toSQL()
+   * // MySQL: UPDATE `users` SET `active` = ? LIMIT 10
+   * // params: [false]
+   * ```
+   */
   limit(this: Needs<Dia, "UPDATE_ORDER_LIMIT", "UPDATE ... LIMIT">, n: number): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
+  /**
+   * Returns the named columns of the updated rows. It makes `many()`, `one()` and `first()`
+   * available.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "active")
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2) RETURNING "id", "active"
+   * // params: [false, 1]
+   * ```
+   */
   returning<K extends UniqueName<S>>(this: Gate<Dia, CanReturn<Dia>, "RETURNING">, ...names: K[]): UpdateBuilder<DB, T, S, Dia, Merge<Base<O>, { [P in K]: TypeOfColumn<S, P>; }>, HasFrom>;
   returning<R extends Record<string, ExpressionLike<unknown>>>(this: Gate<Dia, CanReturn<Dia>, "RETURNING">, fields: (tables: Tables<S>) => R): UpdateBuilder<DB, T, S, Dia, Merge<Base<O>, FieldTypes<R>>, HasFrom>;
   returning<R extends Record<string, ExpressionLike<unknown>>>(this: Gate<Dia, CanReturn<Dia>, "RETURNING">, fields: R): UpdateBuilder<DB, T, S, Dia, Merge<Base<O>, FieldTypes<R>>, HasFrom>;
   returning<A extends Aliased<unknown, string>[]>(this: Gate<Dia, CanReturn<Dia>, "RETURNING">, ...items: A): UpdateBuilder<DB, T, S, Dia, Merge<Base<O>, AliasedFields<A>>, HasFrom>;
+  /**
+   * Returns every column of the updated rows.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returningAll()
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2) RETURNING *
+   * // params: [false, 1]
+   * ```
+   */
   returningAll(this: Gate<Dia, CanReturn<Dia>, "RETURNING">): UpdateBuilder<DB, T, S, Dia, Merge<Base<O>, Row<DB, T>>, HasFrom>;
+  /**
+   * Adds a common table expression to the statement.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .with("authors", db.selectFrom("posts").select("userId"))
+   *   .set({ active: true })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .toSQL()
+   * // WITH "authors" AS (SELECT "userId" FROM "posts") UPDATE "users" SET "active" = $1
+   * //   WHERE ("id" = $2)
+   * // params: [true, 1]
+   * ```
+   */
   with<N extends string, R>(name: N, query: RowSource<R>, options?: {
     recursive?: boolean;
   }): UpdateBuilder<DB & { [K in N]: R; }, T, S, Dia, O, HasFrom>;
+  /**
+   * Passes the builder to `fn` and returns what `fn` returns. Use it to keep a reusable
+   * piece of a query in a function.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .$call((q) => q.where(({ users }) => users.id.eq(1)))
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+   * // params: [false, 1]
+   * ```
+   */
   $call<R>(fn: (query: UpdateBuilder<DB, T, S, Dia, O, HasFrom>) => R): R;
+  /**
+   * Applies `apply` only when `condition` is true.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .$if(true, (q) => q.where(({ users }) => users.age.gte(18)))
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE (("id" = $2) AND ("age" >= $3))
+   * // params: [false, 1, 18]
+   * ```
+   */
   $if(condition: boolean, apply: (query: UpdateBuilder<DB, T, S, Dia, O, HasFrom>) => UpdateBuilder<DB, T, S, Dia, O, HasFrom>): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
+  /**
+   * Returns the frozen statement node. `db.compile(node)` prints it.
+   *
+   * @example
+   * ```ts
+   * const node = db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .build()
+   * db.compile(node)
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+   * // params: [false, 1]
+   * ```
+   */
   build(): UpdateNode;
+  /**
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
+   *
+   * @example
+   * ```ts
+   * db.update("users").set({ active: false }).where(({ users }) => users.id.eq(1)).toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+   * // params: [false, 1]
+   * ```
+   */
   toSQL(): CompiledQuery;
+  /**
+   * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
+   * `driver`; without one it throws `MissingDriverError`.
+   *
+   * @example
+   * ```ts
+   * const { affected } = await db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .exec()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+   * // params: [false, 1]
+   * ```
+   */
   exec(options?: {
     signal?: AbortSignal;
   }): Promise<ExecuteResult>;
+  /**
+   * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
+   * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
+   *
+   * @example
+   * ```ts
+   * const rows = await db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .many()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2) RETURNING "id"
+   * // params: [false, 1]
+   * ```
+   */
   many(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O[]>;
+  /**
+   * Runs the statement and returns the one row it must return: `NotFoundError` for none,
+   * `TooManyRowsError` for more. Needs `.returning(...)` first.
+   *
+   * @example
+   * ```ts
+   * const row = await db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .one()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2) RETURNING "id"
+   * // params: [false, 1]
+   * ```
+   */
   one(this: Returned<O>, options?: OneOptions): Promise<O>;
+  /**
+   * Runs the statement and returns its first row, or `null`. Needs `.returning(...)` first.
+   *
+   * @example
+   * ```ts
+   * const row = await db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .first()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2) RETURNING "id"
+   * // params: [false, 1]
+   * ```
+   */
   first(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O | null>;
+  /**
+   * Returns an `EXPLAIN` of the statement.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .explain()
+   *   .toSQL()
+   * // EXPLAIN UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+   * // params: [false, 1]
+   * ```
+   */
   explain(options?: {
     analyze?: boolean;
     format?: "TEXT" | "JSON" | "YAML" | "XML";
   }): ExplainBuilder;
+  /**
+   * Builds the SQL once. The returned function fills the `placeholder()` values and returns
+   * `{ sql, params }`.
+   *
+   * @example
+   * ```ts
+   * const deactivate = db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(placeholder("id")))
+   *   .toCompiled<{ id: number }>()
+   * deactivate({ id: 1 })
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+   * ```
+   */
   toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P, O>;
 }
 ````
@@ -4552,26 +6537,29 @@ export declare function camelCase(): SumakPlugin;
  * {@link CaslAuthzConfig} for the full contract.
  *
  * ```ts
- * import { caslAuthz } from "sumak"
+ * import { caslAuthz, multiTenant, sumak } from "sumak"
+ * import type { AbilityLike } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * declare const ability: AbilityLike
+ * declare const ctx: { tenantId: number }
  *
  * const db = sumak({
  *   dialect: pgDialect(),
- *   tables,
+ *   schema,
  *   plugins: [
  *     caslAuthz({
  *       ability,
  *       subjects: { posts: "Post", users: "User" },
  *       onForbidden: "throw",
  *     }),
- *     // Register multi-tenant AFTER caslAuthz — authz first, tenancy
- *     // narrows further.
+ *     // Register multiTenant after caslAuthz: authz first, tenancy narrows further.
  *     multiTenant({ tables: ["posts", "users"], tenantId: () => ctx.tenantId }),
  *   ],
  * })
  *
- * // Now every SELECT on `posts` silently picks up the CASL WHERE.
- * const rows = await db.selectFrom("posts").many()
- * // → SELECT ... FROM posts WHERE (casl-derived) AND tenant_id = ?
+ * // Every SELECT on "posts" picks up the CASL WHERE and the tenant filter.
+ * db.selectFrom("posts").select("id").toSQL()
  * ```
  */
 export declare function caslAuthz<DB = Record<string, unknown>>(config: CaslAuthzConfig<DB>): SumakPlugin;
@@ -4590,12 +6578,13 @@ export declare function caslAuthz<DB = Record<string, unknown>>(config: CaslAuth
  *
  * ```ts
  * import { caslToSumakWhere } from "sumak"
+ * import type { AbilityLike } from "sumak"
  *
- * // No extra import needed — we walk `ability.rulesFor(...)` directly.
+ * declare const ability: AbilityLike
+ *
  * const where = caslToSumakWhere({ ability, action: "read", subject: "Post" })
  *
- * const rows = await db.selectFrom("posts").where(() => where).many()
- * // → SELECT ... FROM posts WHERE (authorId = $1 OR published = $2)
+ * db.selectFrom("posts").select("id").where(() => where).toSQL()
  * ```
  *
  * ## Algorithm
@@ -4665,12 +6654,17 @@ export declare function column<T = unknown>(name: string, table?: string): Expre
  * Create a custom rewrite rule.
  *
  * ```ts
- * const myRule = createRule({
- *   name: "my-optimization",
- *   match: (node) => node.type === "select" && hasPattern(node),
- *   apply: (node) => transformPattern(node),
+ * import { createRule, sumak } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * // Matches every SELECT and returns it unchanged. A real rule returns a new node.
+ * const keepSelects = createRule({
+ *   name: "keep-selects",
+ *   match: (node) => node.type === "select",
+ *   apply: (node) => node,
  * })
- * sumak({ dialect, schema, optimize: { rules: [myRule] } })
+ *
+ * const db = sumak({ dialect: pgDialect(), schema, optimize: { rules: [keepSelects] } })
  * ```
  */
 export declare function createRule(rule: RewriteRule): RewriteRule;
@@ -4738,12 +6732,14 @@ export declare function defineSchema<T extends TablesConfig>(input: SchemaInput<
  * Define a table schema with typed columns.
  *
  * ```ts
+ * import { boolean, defineTable, integer, serial, text } from "sumak/schema"
+ *
  * const users = defineTable("users", {
  *   id: serial().primaryKey(),
  *   name: text().notNull(),
  *   email: text().notNull(),
  *   active: boolean().defaultTo(true),
- * });
+ * })
  *
  * const orderItems = defineTable(
  *   "order_items",
@@ -4978,12 +6974,14 @@ export declare function or(...predicates: readonly ExpressionLike<boolean | null
  * ```ts
  * import { placeholder } from "sumak"
  *
- * const q = db.selectFrom("users")
- *   .where(({ id }) => id.eq(placeholder("id")))
- *   .toCompiled()
+ * const q = db
+ *   .selectFrom("users")
+ *   .select("id")
+ *   .where(({ users }) => users.id.eq(placeholder("id")))
+ *   .toCompiled<{ id: number }>()
  *
- * q({ id: 1 })  // { sql: '...', params: [1] }
- * q({ id: 99 }) // { sql: '...', params: [99] } — same SQL, different params
+ * q({ id: 1 }) // { sql: 'SELECT "id" FROM "users" WHERE ("id" = $1)', params: [1] }
+ * q({ id: 99 }) // the same SQL, params: [99]
  * ```
  */
 export declare function placeholder(name: string): PlaceholderMarker;
@@ -5068,16 +7066,19 @@ export declare function smallint(): NullableColumn<number>;
  * options as plain objects, and get better tree-shaking.
  *
  * ```ts
- * import { sumak, softDelete, audit, multiTenant } from "sumak"
+ * import { audit, multiTenant, softDelete, sumak } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * declare const ctx: { tenantId: number }
  *
  * const db = sumak({
  *   dialect: pgDialect(),
+ *   schema,
  *   plugins: [
  *     softDelete({ tables: ["users"] }),
  *     audit({ tables: ["users"] }),
  *     multiTenant({ tables: ["users"], tenantId: () => ctx.tenantId }),
  *   ],
- *   tables: { ... },
  * })
  * ```
  */
@@ -5123,15 +7124,20 @@ export declare namespace sql {
  * without the caller manually calling `as(row, "Message")`.
  *
  * ```ts
+ * import { subjectType, sumak } from "sumak"
+ * import { pgDriver } from "sumak/drivers/pg"
+ * import { pgDialect } from "sumak/pg"
+ * import { Pool } from "pg"
+ *
  * const db = sumak({
  *   dialect: pgDialect(),
- *   driver: pgDriver(pool),
- *   plugins: [subjectType({ tables: { messages: "Message", users: "User" } })],
- *   tables: { messages: { … }, users: { … } },
+ *   driver: pgDriver(new Pool()),
+ *   schema,
+ *   plugins: [subjectType({ tables: { users: "User", posts: "Post" } })],
  * })
  *
- * const msg = await db.selectFrom("messages").where(({ id }) => id.eq(1)).one()
- * // msg.__typename === "Message" → CASL can now match rules that reference "Message"
+ * const user = await db.selectFrom("users").select("id").where(({ users }) => users.id.eq(1)).one()
+ * // user.__typename === "User": CASL can match rules that name "User"
  * ```
  *
  * **Scope.** The plugin stamps rows with the primary target table's
@@ -5162,6 +7168,9 @@ export declare function subjectType<DB = Record<string, unknown>>(config: Subjec
  * and views of the schema, writes only its tables.
  *
  * ```ts
+ * import { sumak } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
  * const db = sumak({ dialect: pgDialect(), schema })
  * db.selectFrom("users").select("id").where(({ users }) => users.id.eq(1)).toSQL()
  * ```

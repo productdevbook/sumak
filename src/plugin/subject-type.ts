@@ -33,15 +33,20 @@ export interface SubjectTypeConfig<DB = Record<string, unknown>> {
  * without the caller manually calling `as(row, "Message")`.
  *
  * ```ts
+ * import { subjectType, sumak } from "sumak"
+ * import { pgDriver } from "sumak/drivers/pg"
+ * import { pgDialect } from "sumak/pg"
+ * import { Pool } from "pg"
+ *
  * const db = sumak({
  *   dialect: pgDialect(),
- *   driver: pgDriver(pool),
- *   plugins: [subjectType({ tables: { messages: "Message", users: "User" } })],
- *   tables: { messages: { … }, users: { … } },
+ *   driver: pgDriver(new Pool()),
+ *   schema,
+ *   plugins: [subjectType({ tables: { users: "User", posts: "Post" } })],
  * })
  *
- * const msg = await db.selectFrom("messages").where(({ id }) => id.eq(1)).one()
- * // msg.__typename === "Message" → CASL can now match rules that reference "Message"
+ * const user = await db.selectFrom("users").select("id").where(({ users }) => users.id.eq(1)).one()
+ * // user.__typename === "User": CASL can match rules that name "User"
  * ```
  *
  * **Scope.** The plugin stamps rows with the primary target table's

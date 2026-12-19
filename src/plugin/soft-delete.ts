@@ -54,22 +54,28 @@ export interface SoftDeletePluginConfig {
  * separately keeps its own mode.
  *
  * ```ts
- * sumak({
- *   plugins: [softDelete({ tables: ["users"] })],
- *   ...
+ * import { softDelete, sumak } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * const db = sumak({
+ *   dialect: pgDialect(),
+ *   schema,
+ *   plugins: [softDelete({ tables: ["users"], column: "deletedAt" })],
  * })
  *
- * db.selectFrom("users").toSQL()
- * // SELECT * FROM "users" WHERE "deleted_at" IS NULL
+ * db.selectFrom("users").select("id").toSQL()
+ * // SELECT "id" FROM "users" WHERE ("deletedAt" IS NULL)
  *
- * db.selectFrom("users").includeDeleted().toSQL()
- * // SELECT * FROM "users"
+ * db.selectFrom("users").select("id").includeDeleted().toSQL()
+ * // SELECT "id" FROM "users"
  *
- * db.softDelete("users").where(({ id }) => id.eq(1)).toSQL()
- * // UPDATE "users" SET "deleted_at" = CURRENT_TIMESTAMP WHERE ("id" = $1) AND "deleted_at" IS NULL
+ * db.softDelete("users").where(({ users }) => users.id.eq(1)).toSQL()
+ * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP
+ * //   WHERE (("id" = $1) AND ("deletedAt" IS NULL))
  *
- * db.restore("users").where(({ id }) => id.eq(1)).toSQL()
- * // UPDATE "users" SET "deleted_at" = NULL WHERE ("id" = $1) AND "deleted_at" IS NOT NULL
+ * db.restore("users").where(({ users }) => users.id.eq(1)).toSQL()
+ * // UPDATE "users" SET "deletedAt" = NULL
+ * //   WHERE (("id" = $1) AND ("deletedAt" IS NOT NULL))
  * ```
  */
 /**

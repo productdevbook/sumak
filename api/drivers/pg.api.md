@@ -90,9 +90,10 @@ export interface PgStatement {
  * import { Pool } from "pg"
  * import { sumak } from "sumak"
  * import { pgDriver } from "sumak/drivers/pg"
+ * import { pgDialect } from "sumak/pg"
  *
  * const pool = new Pool({ connectionString: process.env.DATABASE_URL })
- * const db = sumak({ dialect: pgDialect(), driver: pgDriver(pool), tables })
+ * const db = sumak({ dialect: pgDialect(), driver: pgDriver(pool), schema })
  * ```
  */
 export declare function pgDriver(pool: PgPool | PgQueryable): Driver;

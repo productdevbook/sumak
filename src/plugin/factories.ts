@@ -25,16 +25,19 @@ import { WithSchemaPlugin } from "./with-schema.ts"
  * options as plain objects, and get better tree-shaking.
  *
  * ```ts
- * import { sumak, softDelete, audit, multiTenant } from "sumak"
+ * import { audit, multiTenant, softDelete, sumak } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * declare const ctx: { tenantId: number }
  *
  * const db = sumak({
  *   dialect: pgDialect(),
+ *   schema,
  *   plugins: [
  *     softDelete({ tables: ["users"] }),
  *     audit({ tables: ["users"] }),
  *     multiTenant({ tables: ["users"], tenantId: () => ctx.tenantId }),
  *   ],
- *   tables: { ... },
  * })
  * ```
  */

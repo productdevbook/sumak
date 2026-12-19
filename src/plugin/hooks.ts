@@ -50,11 +50,9 @@ export type HookName = keyof SumakHooks
  * Hookable system — register and execute hooks.
  *
  * ```ts
- * const hooks = new Hookable();
- * hooks.hook("select:before", (ctx) => {
- *   // Add soft delete filter
- *   return { ...ctx.node, where: addSoftDelete(ctx.node.where) };
- * });
+ * db.hook("select:before", (ctx) => {
+ *   console.log("compiling a SELECT on", ctx.table)
+ * })
  * ```
  *
  * @internal

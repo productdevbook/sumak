@@ -58,6 +58,9 @@ export type UnqualifiedName<K extends string> = K extends `${string}.${infer C}`
  * Infer a SELECT row type from a column map.
  *
  * ```ts
+ * import { serial, text } from "sumak/schema"
+ * import type { InferSelectModel } from "sumak/schema"
+ *
  * const tables = { users: { id: serial(), name: text().notNull() } }
  * type User = InferSelectModel<typeof tables.users>
  * // = { id: number, name: string }
@@ -73,6 +76,10 @@ export type InferSelectModel<T> = {
  * Optional columns: nullable or has a default. Generated-always columns are left out.
  *
  * ```ts
+ * import { serial, text } from "sumak/schema"
+ * import type { InferInsertModel } from "sumak/schema"
+ *
+ * const tables = { users: { id: serial(), name: text().notNull() } }
  * type NewUser = InferInsertModel<typeof tables.users>
  * // = { id?: number, name: string }
  * ```
@@ -97,6 +104,10 @@ export type Writable<T> = T | import("../ast/typed-expression.ts").Expression<T>
  * Infer an UPDATE row type. Every column becomes optional; generated-always columns are left out.
  *
  * ```ts
+ * import { serial, text } from "sumak/schema"
+ * import type { InferUpdateModel } from "sumak/schema"
+ *
+ * const tables = { users: { id: serial(), name: text().notNull() } }
  * type UserUpdate = InferUpdateModel<typeof tables.users>
  * // = { id?: number, name?: string }
  * ```

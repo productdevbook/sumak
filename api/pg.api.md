@@ -804,12 +804,14 @@ export declare function percentileDisc(fraction: number): Expression<number | nu
  * search, window-frame `RANGE` / `GROUPS`, `IS DISTINCT FROM`, MERGE).
  *
  * ```ts
- * import { sumak, pgDialect } from "sumak"
+ * import { defineSchema, serial, sumak, text } from "sumak"
+ * import { pgDialect } from "sumak/pg"
  *
- * const db = sumak({
- *   dialect: pgDialect(),
- *   tables: { ... },
+ * const schema = defineSchema({
+ *   tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
  * })
+ *
+ * const db = sumak({ dialect: pgDialect(), schema })
  * ```
  *
  * Pair with a `pg` (`node-postgres`) or `postgres` (`postgres.js`) driver

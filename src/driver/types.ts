@@ -26,7 +26,7 @@ export interface ExecuteResult {
  * optional — implementing `Driver` directly is 5–15 lines of glue.
  *
  * ```ts
- * // Example: a minimal node-postgres adapter (no dep on pg in sumak).
+ * // A minimal node-postgres adapter (sumak has no dependency on pg).
  * import { Pool } from "pg"
  * import type { Driver } from "sumak"
  *

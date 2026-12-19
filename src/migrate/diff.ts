@@ -91,11 +91,14 @@ export interface DiffOptions {
    * actions into a single `ALTER TABLE … RENAME COLUMN`:
    *
    * ```ts
+   * import { defineSchema, serial, text } from "sumak"
+   * import { diffSchemas } from "sumak/migrate"
+   *
+   * const before = defineSchema({ tables: { users: { id: serial().primaryKey(), old_name: text() } } })
+   * const after = defineSchema({ tables: { users: { id: serial().primaryKey(), new_name: text() } } })
+   *
    * diffSchemas(before, after, {
-   *   renames: {
-   *     columns: { "users.old_name": "new_name" },
-   *     tables:  { "posts": "articles" },
-   *   },
+   *   renames: { columns: { "users.old_name": "new_name" } },
    * })
    * ```
    *
@@ -106,7 +109,7 @@ export interface DiffOptions {
    * absent in the before schema) is skipped, so a migration history survives replays.
    */
   renames?: {
-    /** `{ "table.old_col": "table.new_col" }`. Table is implied by the old key. */
+    /** `{ "table.old_col": "new_col" }`. The table is the one in the key. */
     columns?: Record<string, string>
     /** `{ "old_table": "new_table" }`. */
     tables?: Record<string, string>
@@ -119,6 +122,9 @@ export interface DiffOptions {
    * `USING` expression:
    *
    * ```ts
+   * import { sql } from "sumak"
+   * import { diffSchemas } from "sumak/migrate"
+   *
    * diffSchemas(before, after, {
    *   typeMigrations: {
    *     "users.age": { using: sql`age::int` },
@@ -146,6 +152,9 @@ export interface DiffOptions {
    * `"<table>.<column>"` like `renames.columns`:
    *
    * ```ts
+   * import { sql } from "sumak"
+   * import { diffSchemas } from "sumak/migrate"
+   *
    * diffSchemas(before, after, { backfill: { "users.nickname": sql`''` } })
    * ```
    *

@@ -41,6 +41,9 @@ function unwrapPredicate(expr: ExpressionNode | Expression<boolean>): Expression
  * or a raw `ExpressionNode`.
  *
  * ```ts
+ * import { createPolicy } from "sumak/ddl"
+ * import { sql } from "sumak"
+ *
  * createPolicy("tenant_isolation")
  *   .on("orders")
  *   .for("ALL")
@@ -219,6 +222,9 @@ export function dropPolicy(name: string): DropPolicyBuilder {
  * `.permissive()` / `.restrictive()` / `.for(...)` methods here.
  *
  * ```ts
+ * import { alterPolicy } from "sumak/ddl"
+ * import { sql } from "sumak"
+ *
  * alterPolicy("tenant_isolation")
  *   .on("orders")
  *   .using(sql`tenant_id = current_setting('app.tenant_id')::int`)

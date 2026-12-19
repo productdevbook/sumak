@@ -86,11 +86,12 @@ function runValidators(
  * the DB sees the row.
  *
  * ```ts
- * import { sumak, validators, ValidationError, pgDialect } from "sumak"
+ * import { ValidationError, sumak, validators } from "sumak"
+ * import { pgDialect } from "sumak/pg"
  *
  * const db = sumak({
  *   dialect: pgDialect(),
- *   tables: { users },
+ *   schema,
  *   plugins: [
  *     validators({
  *       users: {
@@ -98,16 +99,14 @@ function runValidators(
  *           (v) => (typeof v === "string" && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) || "invalid email",
  *           (v) => (typeof v === "string" && v.length <= 255) || "email too long",
  *         ],
- *         age: [
- *           (v) => (typeof v === "number" && v >= 0 && v <= 150) || "age out of range",
- *         ],
+ *         age: [(v) => (typeof v === "number" && v >= 0 && v <= 150) || "age out of range"],
  *       },
  *     }),
  *   ],
  * })
  *
- * // Throws ValidationError("users.email: invalid email") at toSQL()/compile time.
- * db.insertInto("users").values({ email: "not-an-email" }).toSQL()
+ * // Throws ValidationError("users.email: invalid email") at toSQL() and compile time.
+ * db.insertInto("users").values({ name: "Ann", email: "not-an-email" }).toSQL()
  * ```
  *
  * Behaviour rules:
