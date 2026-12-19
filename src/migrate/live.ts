@@ -1,3 +1,4 @@
+import { UnsupportedDialectFeatureError } from "../errors.ts"
 import type { MigrationDb } from "./db.ts"
 import type { SchemaLike } from "./diff.ts"
 import { readLiveMssql } from "./live-mssql.ts"
@@ -57,6 +58,6 @@ export async function readLiveSchema(
     case "mssql":
       return readLiveMssql(db, desired, options.namespace ?? "dbo")
     default:
-      throw new Error(`readLiveSchema: unknown dialect ${db.dialectName()}`)
+      throw new UnsupportedDialectFeatureError(db.dialectName(), "readLiveSchema")
   }
 }

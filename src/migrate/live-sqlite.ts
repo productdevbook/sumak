@@ -11,6 +11,7 @@ import type { SchemaLike } from "./diff.ts"
 import { liveBuilder, mergedColumn, same } from "./live-shared.ts"
 import type { LiveColumn, Outcome } from "./live-shared.ts"
 import type { LiveSchema } from "./live.ts"
+import { MigrationRequiresDriverError } from "./runner.ts"
 
 const PREFIX = "__sumak_scratch_"
 
@@ -143,8 +144,7 @@ function liveIndex(name: string, intro: IntrospectedTable): IndexDef {
 
 export async function readLiveSqlite(db: MigrationDb, desired: SchemaLike): Promise<LiveSchema> {
   const driver = db.driverOrNull()
-  if (!driver)
-    throw new Error("readLiveSchema needs a driver — pass `driver` to `sumak({ … , driver })`")
+  if (!driver) throw new MigrationRequiresDriverError("readLiveSchema")
   const spec = splitSchema(desired)
   const desiredTables = normalizeSchema(spec.tables)
   const strip = (s: string): string => s.replaceAll(PREFIX, "")

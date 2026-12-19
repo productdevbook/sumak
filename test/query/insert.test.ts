@@ -62,7 +62,7 @@ describe("INSERT SQL on every dialect", () => {
           ["Ann", 30, 1, "a@x.io", "Bob", 31, 1, "admin"],
         ],
         sqlite: {
-          throws: ".values() rows omit different columns, and SQLite has no DEFAULT in VA",
+          throws: ".values() rows that omit different columns (SQLite has no DEFAULT in VA",
         },
         mssql: [
           "INSERT INTO [users] ([name], [age], [tenant_id], [email], [role]) VALUES (@p0, @p1, @p2, @p3, DEFAULT), (@p4, @p5, @p6, DEFAULT, @p7)",
@@ -586,7 +586,10 @@ describe("INSERT SQL on every dialect", () => {
           'INSERT INTO "users" ("name", "age", "tenant_id") VALUES ($1, $2, $3) ON CONFLICT ("id") DO UPDATE SET "name" = "excluded"."name" WHERE ("users"."age" < "excluded"."age")',
           ["Ann", 30, 1],
         ],
-        mysql: { throws: ".doUpdate(set, where) has no MySQL form: ON DUPLICATE KEY UPDATE canno" },
+        mysql: {
+          throws:
+            ".doUpdate(set, where) (ON DUPLICATE KEY UPDATE cannot take a condition) is not supported in mysql",
+        },
         sqlite: [
           'INSERT INTO "users" ("name", "age", "tenant_id") VALUES (?, ?, ?) ON CONFLICT ("id") DO UPDATE SET "name" = "excluded"."name" WHERE ("users"."age" < "excluded"."age")',
           ["Ann", 30, 1],

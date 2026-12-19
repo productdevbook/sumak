@@ -1,4 +1,6 @@
 import type { ASTNode } from "../ast/nodes.ts"
+import type { OneOptions } from "../driver/execute.ts"
+import { MissingDriverError } from "../driver/execute.ts"
 import { LateValue } from "../plugin/late-bound.ts"
 import type { Binding, CompileFn } from "../plugin/late-bound.ts"
 import type { Printer } from "../printer/types.ts"
@@ -87,7 +89,7 @@ export interface CompiledQueryFn<P extends Record<string, unknown>, Row = unknow
    */
   many(params: P, options?: { signal?: AbortSignal }): Promise<Row[]>
   /** Run the query and return the one row, or throw if that is not what came back. */
-  one(params: P, options?: { signal?: AbortSignal }): Promise<Row>
+  one(params: P, options?: OneOptions): Promise<Row>
   /** Run the query and return the first row, or null. */
   first(params: P, options?: { signal?: AbortSignal }): Promise<Row | null>
   /** Run the query for its effect and return the number of rows it touched. */
@@ -175,21 +177,15 @@ export function compileQuery<P extends Record<string, unknown>, Row = unknown>(
   // methods are present and say so, which reads better than being absent.
   // Rejects rather than throwing: these are declared to return a promise, and
   // a caller who only awaits should not have to also wrap the call.
-  const missing = (name: string) => () =>
-    Promise.reject(
-      new Error(
-        `${name}() on a compiled query needs an instance with a driver — ` +
-          "build it from db.selectFrom(...) rather than from a bare AST.",
-      ),
-    )
+  const missing = () => Promise.reject(new MissingDriverError())
   const run = runners?.(
     (params) => (fn as unknown as (p: P) => CompiledQuery)(params),
     once ? statementName : undefined,
   )
-  Object.defineProperty(fn, "many", { value: run?.many ?? missing("many") })
-  Object.defineProperty(fn, "one", { value: run?.one ?? missing("one") })
-  Object.defineProperty(fn, "first", { value: run?.first ?? missing("first") })
-  Object.defineProperty(fn, "run", { value: run?.run ?? missing("run") })
+  Object.defineProperty(fn, "many", { value: run?.many ?? missing })
+  Object.defineProperty(fn, "one", { value: run?.one ?? missing })
+  Object.defineProperty(fn, "first", { value: run?.first ?? missing })
+  Object.defineProperty(fn, "run", { value: run?.run ?? missing })
 
   return fn
 }
@@ -202,7 +198,7 @@ export function compileQuery<P extends Record<string, unknown>, Row = unknown>(
  */
 export interface CompiledRunners<P extends Record<string, unknown>, Row> {
   many(params: P, options?: { signal?: AbortSignal }): Promise<Row[]>
-  one(params: P, options?: { signal?: AbortSignal }): Promise<Row>
+  one(params: P, options?: OneOptions): Promise<Row>
   first(params: P, options?: { signal?: AbortSignal }): Promise<Row | null>
   run(params: P, options?: { signal?: AbortSignal }): Promise<number>
 }

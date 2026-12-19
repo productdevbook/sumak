@@ -1,6 +1,6 @@
 import { injectedBy } from "../ast/injected.ts"
 import type { ASTNode, ExpressionNode } from "../ast/nodes.ts"
-import { SumakError } from "../errors.ts"
+import { AllRowsError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
 import { quoteTableRef } from "../utils/identifier.ts"
 
@@ -65,8 +65,5 @@ export function assertFiltersRows(node: ASTNode, dialect: SQLDialect): void {
   if (statement.type !== "update" && statement.type !== "delete") return
   if (statement.allRows || filtersRows(statement.where)) return
   const table = quoteTableRef(statement.table.name, dialect, statement.table.schema)
-  const verb = statement.type === "update" ? "UPDATE" : "DELETE FROM"
-  throw new SumakError(
-    `${verb} ${table} has no WHERE after compilation; call .allRows() to write every row`,
-  )
+  throw new AllRowsError({ statement: statement.type === "update" ? "UPDATE" : "DELETE", table })
 }

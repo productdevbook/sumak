@@ -7,6 +7,7 @@ import type {
 import type { ExpressionNode, SelectNode } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
 import type { TypedFunction } from "../builder/ddl/function.ts"
+import { InvalidArgumentError, InvalidSchemaError } from "../errors.ts"
 import type { RlsMap, RlsMode } from "../migrate/schema-policies.ts"
 import type { QueryContext } from "../query/context.ts"
 import type { ExpressionLike, RowSource } from "../query/expression.ts"
@@ -152,12 +153,12 @@ interface State {
 
 const detachedContext: QueryContext = {
   get dialect(): never {
-    throw new Error(
+    throw new InvalidSchemaError(
       "a view is a query to define, not to run: call .build(), not .toSQL() or .many()",
     )
   },
   compile() {
-    throw new Error(
+    throw new InvalidSchemaError(
       "a view is a query to define, not to run: call .build(), not .toSQL() or .many()",
     )
   },
@@ -178,12 +179,12 @@ class InlineValues extends ASTWalker {
       if (v === null || typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
         return Object.freeze({ type: "literal", value: v })
       }
-      throw new Error(
+      throw new InvalidSchemaError(
         `defineSchema: view "${this.#view}" binds a ${typeof v} value; a view can hold a string, number, boolean or null — write other values with sql\`...\``,
       )
     }
     if (expr.type === "raw" && expr.params.length > 0) {
-      throw new Error(
+      throw new InvalidSchemaError(
         `defineSchema: view "${this.#view}" has a sql\`...\` with interpolated values; a view body carries no parameters — write the values into the text`,
       )
     }
@@ -198,7 +199,7 @@ function viewNode(name: string, entry: ViewEntry): CreateViewNode {
   const materialized = entry instanceof MaterializedView
   const query: RowSource<unknown> = materialized ? entry.query : entry
   if (typeof (query as { build?: unknown }).build !== "function") {
-    throw new Error(
+    throw new InvalidSchemaError(
       `defineSchema: view "${name}" must be a query (db.selectFrom(...)...) or materialized(query)`,
     )
   }
@@ -218,10 +219,10 @@ function enumsOf(input: SchemaInput<any>["enums"]): Record<string, readonly stri
     : Object.entries(input ?? {})
   for (const [name, values] of entries) {
     if (name in enums) {
-      throw new Error(`defineSchema: enum "${name}" is listed twice`)
+      throw new InvalidSchemaError(`defineSchema: enum "${name}" is listed twice`)
     }
     if (new Set(values).size !== values.length) {
-      throw new Error(`defineSchema: enum "${name}" has duplicate values`)
+      throw new InvalidSchemaError(`defineSchema: enum "${name}" has duplicate values`)
     }
     enums[name] = Object.freeze([...values])
   }
@@ -235,11 +236,13 @@ function checkTables(
   const missing = (where: string, table: string, columns: readonly string[]): void => {
     const target = tables[table]
     if (!target) {
-      throw new Error(`defineSchema: ${where} references table "${table}", which is not in tables`)
+      throw new InvalidSchemaError(
+        `defineSchema: ${where} references table "${table}", which is not in tables`,
+      )
     }
     for (const column of columns) {
       if (!(column in target.columns)) {
-        throw new Error(
+        throw new InvalidSchemaError(
           `defineSchema: ${where} references column "${table}.${column}", which does not exist`,
         )
       }
@@ -248,7 +251,7 @@ function checkTables(
   const own = (where: string, table: string, columns: readonly string[]): void => {
     for (const column of columns) {
       if (!(column in tables[table]!.columns)) {
-        throw new Error(
+        throw new InvalidSchemaError(
           `defineSchema: ${where} names column "${column}", which is not in "${table}"`,
         )
       }
@@ -260,7 +263,7 @@ function checkTables(
     )) {
       const enumName = col._def.enumName
       if (enumName !== undefined && !(enumName in enums)) {
-        throw new Error(
+        throw new InvalidSchemaError(
           `defineSchema: column "${tableName}.${colName}" uses enum "${enumName}" which is not listed in enums`,
         )
       }
@@ -293,10 +296,10 @@ function checkTables(
 
 function withView(state: State, name: string, node: CreateViewNode, typed: boolean): State {
   if (typed && name in state.normalized) {
-    throw new Error(`defineSchema: view "${name}" has the name of a table`)
+    throw new InvalidSchemaError(`defineSchema: view "${name}" has the name of a table`)
   }
   if (name in state.objects.views) {
-    throw new Error(`defineSchema: view "${name}" is defined twice`)
+    throw new InvalidSchemaError(`defineSchema: view "${name}" is defined twice`)
   }
   return {
     ...state,
@@ -306,14 +309,16 @@ function withView(state: State, name: string, node: CreateViewNode, typed: boole
 
 function withFunction(state: State, node: CreateFunctionNode, key?: string): State {
   if (node.type !== "create_function") {
-    throw new Error("defineSchema: functions must be createFunction(...).build() results")
+    throw new InvalidSchemaError(
+      "defineSchema: functions must be createFunction(...).build() results",
+    )
   }
   const id = functionKey(node)
   if (state.objects.functions.some((f) => functionKey(f) === id)) {
-    throw new Error(`defineSchema: function "${id}" is defined twice`)
+    throw new InvalidSchemaError(`defineSchema: function "${id}" is defined twice`)
   }
   if (key !== undefined && key in state.fnKeys) {
-    throw new Error(`defineSchema: function key "${key}" is used twice`)
+    throw new InvalidSchemaError(`defineSchema: function key "${key}" is used twice`)
   }
   const frozen = Object.freeze({ ...node })
   return {
@@ -325,18 +330,20 @@ function withFunction(state: State, node: CreateFunctionNode, key?: string): Sta
 
 function withTrigger(state: State, node: CreateTriggerNode, onlyTables: boolean): State {
   if (node.type !== "create_trigger" || !node.table || !node.functionName) {
-    throw new Error(
+    throw new InvalidSchemaError(
       "defineSchema: triggers must be createTrigger(...).on(table).executeFunction(name).build() results",
     )
   }
   if (onlyTables && !(node.table in state.normalized)) {
-    throw new Error(
+    throw new InvalidSchemaError(
       `defineSchema: trigger "${node.name}" is on "${node.table}", which is not a table of this schema`,
     )
   }
   const key = triggerKey(node)
   if (state.objects.triggers.some((t) => triggerKey(t) === key)) {
-    throw new Error(`defineSchema: trigger "${node.name}" on "${node.table}" is defined twice`)
+    throw new InvalidSchemaError(
+      `defineSchema: trigger "${node.name}" on "${node.table}" is defined twice`,
+    )
   }
   return {
     ...state,
@@ -349,26 +356,32 @@ function withTrigger(state: State, node: CreateTriggerNode, onlyTables: boolean)
 
 function withRls(state: State, table: string, mode: RlsMode, label: string): State {
   if (!(table in state.normalized)) {
-    throw new Error(`defineSchema: rls table "${table}" is not listed in ${label}`)
+    throw new InvalidSchemaError(`defineSchema: rls table "${table}" is not listed in ${label}`)
   }
   if (mode !== "enable" && mode !== "force") {
-    throw new Error(`defineSchema: rls mode for "${table}" must be "enable" or "force"`)
+    throw new InvalidSchemaError(
+      `defineSchema: rls mode for "${table}" must be "enable" or "force"`,
+    )
   }
   return { ...state, objects: { ...state.objects, rls: { ...state.objects.rls, [table]: mode } } }
 }
 
 function withPolicy(state: State, node: CreatePolicyNode): State {
   if (node.type !== "create_policy" || !node.table || !node.name) {
-    throw new Error("defineSchema: policies must be createPolicy(name).on(table)...build() results")
+    throw new InvalidSchemaError(
+      "defineSchema: policies must be createPolicy(name).on(table)...build() results",
+    )
   }
   if (!(node.table in state.objects.rls)) {
-    throw new Error(
+    throw new InvalidSchemaError(
       `defineSchema: policy "${node.name}" is on "${node.table}" but rls is not enabled for it — add rls: { ${node.table}: "enable" } before the policies, or the policy has no effect`,
     )
   }
   const key = policyKey(node)
   if (state.objects.policies.some((p) => policyKey(p) === key)) {
-    throw new Error(`defineSchema: policy "${node.name}" on "${node.table}" is defined twice`)
+    throw new InvalidSchemaError(
+      `defineSchema: policy "${node.name}" on "${node.table}" is defined twice`,
+    )
   }
   return {
     ...state,
@@ -422,7 +435,7 @@ class SchemaImpl {
       fromSql: (query) => {
         const node = (query as { node?: ExpressionNode }).node
         if (node?.type !== "raw") {
-          throw new TypeError("fromSql() takes a sql`...` template")
+          throw new InvalidArgumentError("fromSql() takes a sql`...` template")
         }
         return new RawView(node)
       },
@@ -497,12 +510,12 @@ export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Sch
   }
   for (const [name, node] of Object.entries(input.views ?? {})) {
     if (node.type !== "create_view" || (!node.asSelect && !node.asRaw)) {
-      throw new Error(
+      throw new InvalidSchemaError(
         `defineSchema: view "${name}" must be a create_view node with a SELECT — use ddl(db).createView("${name}").asSelect(select).build()`,
       )
     }
     if (node.name !== name) {
-      throw new Error(
+      throw new InvalidSchemaError(
         `defineSchema: view key "${name}" does not match its node name "${node.name}"`,
       )
     }

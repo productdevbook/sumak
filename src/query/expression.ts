@@ -16,7 +16,7 @@ import type {
 } from "../ast/nodes.ts"
 import { brandExpression, isExpression as isBrandedExpression } from "../ast/typed-expression.ts"
 import type { PlaceholderMarker } from "../builder/compiled.ts"
-import { InvalidExpressionError } from "../errors.ts"
+import { InvalidExpressionError, InvalidArgumentError } from "../errors.ts"
 import { checkFrame } from "../utils/integer.ts"
 
 /** Anything that carries an AST node and a phantom value type: this class, and the branded `Expression<T>` of ast/typed-expression. */
@@ -96,13 +96,13 @@ function binary(op: string, left: ExpressionNode, right: ExpressionNode): Expres
 
 function operandNode(value: unknown, method: string): ExpressionNode {
   if (value === null || value === undefined) {
-    throw new TypeError(
+    throw new InvalidArgumentError(
       `.${method}(${String(value)}) compares with NULL, which is never true. Use .isNull() or .isNull({ negate: true }).`,
     )
   }
   if (isBrandedExpression(value)) {
     if (isNullParam(value.node)) {
-      throw new TypeError(
+      throw new InvalidArgumentError(
         `.${method}(val(null)) compares with NULL, which is never true. Use .isNull() or .isNull({ negate: true }).`,
       )
     }
@@ -375,7 +375,7 @@ export function isExpressionValue(value: unknown): value is ExpressionLike<unkno
 /** The node of an argument that must be an expression; anything else, such as request data, throws. */
 export function expressionNode(value: unknown, where: string): ExpressionNode {
   if (isBrandedExpression(value)) return value.node
-  throw new TypeError(
+  throw new InvalidArgumentError(
     `${where} expects an expression; got ${value === null ? "null" : typeof value}.`,
   )
 }
@@ -383,7 +383,7 @@ export function expressionNode(value: unknown, where: string): ExpressionNode {
 export function assertOrderColumn(column: string): void {
   if (!/\s/.test(column)) return
   const words = column.split(/\s+/)
-  throw new Error(
+  throw new InvalidArgumentError(
     `orderBy(${JSON.stringify(column)}) — column names may not contain spaces. ` +
       "Pass the direction as the second argument: " +
       `orderBy(${JSON.stringify(words[0])}, "${words[words.length - 1]?.toUpperCase() || "ASC"}")`,

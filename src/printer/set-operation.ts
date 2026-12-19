@@ -1,5 +1,5 @@
 import type { CTENode, SelectNode, SetOperation } from "../ast/nodes.ts"
-import { SumakError } from "../errors.ts"
+import { ConflictingClausesError } from "../errors.ts"
 import type { SetOperator } from "../types.ts"
 
 /** @internal */
@@ -65,7 +65,7 @@ export function collectSetOperationCtes(node: SelectNode): CTENode[] {
         JSON.stringify([seen.cte.query, seen.cte.recursive]) !==
           JSON.stringify([cte.query, cte.recursive])
       ) {
-        throw new SumakError(
+        throw new ConflictingClausesError(
           `The WITH name "${cte.name}" is defined with different queries by operand ${seen.operand} and operand ${at} of a set operation; rename one of them.`,
         )
       }
@@ -77,7 +77,7 @@ export function collectSetOperationCtes(node: SelectNode): CTENode[] {
     for (const name of owner.defines) {
       const j = operands.findIndex((o, k) => k !== i && !o.defines.has(name) && o.reads.has(name))
       if (j !== -1) {
-        throw new SumakError(
+        throw new ConflictingClausesError(
           `the CTE "${name}" of operand ${i + 1} would shadow table "${name}" read by operand ${j + 1}; rename the CTE`,
         )
       }

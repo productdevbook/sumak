@@ -5,7 +5,9 @@ import { QueryFlags } from "../ast/nodes.ts"
 import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
+import type { OneOptions } from "../driver/execute.ts"
 import type { ExecuteResult } from "../driver/types.ts"
+import { InvalidConfigError } from "../errors.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import type { Aliased, ExpressionLike } from "./expression.ts"
@@ -176,8 +178,8 @@ export class SoftDeleteBuilder<
     return (this as SoftDeleteBuilder<DB, T, Dia, O>).#runner().many(options)
   }
 
-  one(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O>
-  one(this: unknown, options?: { signal?: AbortSignal }): unknown {
+  one(this: Returned<O>, options?: OneOptions): Promise<O>
+  one(this: unknown, options?: OneOptions): unknown {
     return (this as SoftDeleteBuilder<DB, T, Dia, O>).#runner().one(options)
   }
 
@@ -204,7 +206,7 @@ export function softDeleteOf<DB, T extends keyof DB & string, Dia extends SQLDia
   kind: SoftDeleteKind,
 ): SoftDeleteBuilder<DB, T, Dia> {
   if (!ctx.softDelete) {
-    throw new Error(
+    throw new InvalidConfigError(
       `softDelete()/restore() requires the softDelete plugin to be registered.\n  Add it in sumak({ plugins: [softDelete({ tables: ["${table}"] })] }).`,
     )
   }

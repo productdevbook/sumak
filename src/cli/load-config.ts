@@ -20,6 +20,7 @@ export async function loadConfig(path: string): Promise<CliConfig> {
     mod = (await import(url)) as { default?: unknown } & Record<string, unknown>
   } catch (cause) {
     throw new CliError(
+      "SUMAK_CLI_CONFIG",
       `Failed to load config at ${path}: ${(cause as Error).message}.\n` +
         `On Node < 24, compile .ts configs to .mjs first (or use tsx).`,
       { cause },
@@ -30,17 +31,20 @@ export async function loadConfig(path: string): Promise<CliConfig> {
   // for commonjs interop.
   const raw = mod.default ?? mod.config ?? mod
   if (!raw || typeof raw !== "object") {
-    throw new CliError(`Config at ${path} must export a SumakConfig object as default.`)
+    throw new CliError(
+      "SUMAK_CLI_CONFIG",
+      `Config at ${path} must export a SumakConfig object as default.`,
+    )
   }
   const cfg = raw as CliConfig
   if (typeof cfg.dialect !== "string") {
-    throw new CliError(`Config at ${path} is missing a string \`dialect\`.`)
+    throw new CliError("SUMAK_CLI_CONFIG", `Config at ${path} is missing a string \`dialect\`.`)
   }
   if (typeof cfg.driver !== "function") {
-    throw new CliError(`Config at ${path} is missing a \`driver()\` factory.`)
+    throw new CliError("SUMAK_CLI_CONFIG", `Config at ${path} is missing a \`driver()\` factory.`)
   }
   if (typeof cfg.schema !== "function") {
-    throw new CliError(`Config at ${path} is missing a \`schema()\` factory.`)
+    throw new CliError("SUMAK_CLI_CONFIG", `Config at ${path} is missing a \`schema()\` factory.`)
   }
   return cfg
 }

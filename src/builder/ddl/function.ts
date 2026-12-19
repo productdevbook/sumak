@@ -7,6 +7,7 @@ import type {
 import type { ExpressionNode } from "../../ast/nodes.ts"
 import type { Expression } from "../../ast/typed-expression.ts"
 import { brandExpression, isExpression } from "../../ast/typed-expression.ts"
+import { InvalidArgumentError, InvalidDdlError } from "../../errors.ts"
 import { Block } from "./plpgsql.ts"
 
 /**
@@ -462,17 +463,17 @@ export class CreateFunctionBuilder<
    * that want to inspect the AST without compiling. */
   buildNode(): CreateFunctionNode {
     if (this._returns === undefined) {
-      throw new Error(
+      throw new InvalidDdlError(
         `CREATE FUNCTION "${this._name}": .returns(<type>) is required before .build().`,
       )
     }
     if (this._language === undefined) {
-      throw new Error(
+      throw new InvalidDdlError(
         `CREATE FUNCTION "${this._name}": .languageSql() or .languagePlpgsql() is required before .build().`,
       )
     }
     if (this._body === undefined) {
-      throw new Error(
+      throw new InvalidDdlError(
         `CREATE FUNCTION "${this._name}": .body(callback) is required before .build().`,
       )
     }
@@ -583,7 +584,7 @@ function toExpressionNode(value: Expression<unknown> | unknown): ExpressionNode 
   ) {
     return { type: "literal", value }
   }
-  throw new TypeError(
+  throw new InvalidArgumentError(
     `Function .call(): unsupported argument value of type ${typeof value}. ` +
       "Pass either an Expression<T> (e.g. val(...), typedCol(...)) or a primitive " +
       "scalar (string / number / boolean / null).",

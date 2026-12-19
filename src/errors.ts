@@ -1,25 +1,105 @@
-export class SumakError extends Error {
-  constructor(message: string) {
-    super(message)
+export type SumakErrorCode =
+  | "SUMAK_QUERY_EMPTY"
+  | "SUMAK_QUERY_CONFLICT"
+  | "SUMAK_QUERY_INVALID"
+  | "SUMAK_QUERY_UNKNOWN_COLUMN"
+  | "SUMAK_QUERY_GENERATED_COLUMN"
+  | "SUMAK_QUERY_UNKNOWN_ALIAS"
+  | "SUMAK_QUERY_ALL_ROWS"
+  | "SUMAK_QUERY_NO_RETURNING"
+  | "SUMAK_ARG_INVALID"
+  | "SUMAK_EXPR_INVALID"
+  | "SUMAK_AST_INVALID"
+  | "SUMAK_AST_UNREACHABLE"
+  | "SUMAK_INTERNAL_BUG"
+  | "SUMAK_DDL_INVALID"
+  | "SUMAK_DIALECT_UNSUPPORTED"
+  | "SUMAK_PARAM_TYPE"
+  | "SUMAK_SECURITY_UNSAFE_INPUT"
+  | "SUMAK_ROW_SCOPE"
+  | "SUMAK_ROW_CROSS_TENANT_JOIN"
+  | "SUMAK_CONFIG_INVALID"
+  | "SUMAK_CONTEXT_MISSING"
+  | "SUMAK_SCHEMA_INVALID"
+  | "SUMAK_VALIDATION_FAILED"
+  | "SUMAK_CASL_FORBIDDEN"
+  | "SUMAK_CASL_UNSUPPORTED_OPERATOR"
+  | "SUMAK_CASL_NO_AST"
+  | "SUMAK_DRIVER_MISSING"
+  | "SUMAK_DRIVER_UNSUPPORTED"
+  | "SUMAK_TX_UNSUPPORTED"
+  | "SUMAK_TX_CLOSED"
+  | "SUMAK_TX_NESTED_OPTIONS"
+  | "SUMAK_TX_ROLLED_BACK"
+  | "SUMAK_TX_CLOSE"
+  | "SUMAK_CONNECTION_CLOSED"
+  | "SUMAK_CONNECTION_UNSUPPORTED"
+  | "SUMAK_RUN_ABORTED"
+  | "SUMAK_RUN_TIMEOUT"
+  | "SUMAK_ROW_NOT_FOUND"
+  | "SUMAK_ROW_TOO_MANY"
+  | "SUMAK_DB_UNIQUE"
+  | "SUMAK_DB_FOREIGN_KEY"
+  | "SUMAK_DB_NOT_NULL"
+  | "SUMAK_DB_CHECK"
+  | "SUMAK_DB_SERIALIZATION"
+  | "SUMAK_DB_DEADLOCK"
+  | "SUMAK_DB_TIMEOUT"
+  | "SUMAK_DB_CANCELLED"
+  | "SUMAK_DB_CONNECTION"
+  | "SUMAK_DB_UNKNOWN"
+  | "SUMAK_MIGRATE_STEP_FAILED"
+  | "SUMAK_MIGRATE_DRIVER_REQUIRED"
+  | "SUMAK_MIGRATE_RENAME"
+  | "SUMAK_MIGRATE_DESTRUCTIVE"
+  | "SUMAK_MIGRATE_ENUM"
+  | "SUMAK_MIGRATE_PLAN_INVALID"
+  | "SUMAK_MIGRATE_WOULD_FAIL"
+  | "SUMAK_MIGRATE_LOCK_TIMEOUT"
+  | "SUMAK_CLI_USAGE"
+  | "SUMAK_CLI_CONFIG"
+  | "SUMAK_CLI_REFUSED"
+  | "SUMAK_DIALECT_PARAM_LIMIT"
+  | "SUMAK_DIALECT_IDENTIFIER_LENGTH"
+  | "SUMAK_RESULT_NOT_SCOPED"
+  | "SUMAK_VALIDATION_ROW"
+  | "SUMAK_CURSOR_INVALID"
+
+/**
+ * Base of every error sumak creates. Never constructed itself: each subclass
+ * declares the `code` that stays stable for the life of the major version.
+ */
+export abstract class SumakError extends Error {
+  abstract readonly code: SumakErrorCode
+  constructor(message: string, options?: { readonly cause?: unknown }) {
+    super(message, options)
     this.name = "SumakError"
   }
 }
 
+/** An expression or function call is malformed: wrong argument count, an empty `case_()`, an unknown `extract()` field. */
 export class InvalidExpressionError extends SumakError {
-  constructor(message: string) {
-    super(message)
+  readonly code = "SUMAK_EXPR_INVALID"
+  constructor(message: string, options?: { readonly cause?: unknown }) {
+    super(message, options)
     this.name = "InvalidExpressionError"
   }
 }
 
 export class UnsupportedDialectFeatureError extends SumakError {
+  readonly code = "SUMAK_DIALECT_UNSUPPORTED"
+  readonly dialect: string
+  readonly feature: string
   constructor(dialect: string, feature: string) {
     super(`${feature} is not supported in ${dialect}`)
     this.name = "UnsupportedDialectFeatureError"
+    this.dialect = dialect
+    this.feature = feature
   }
 }
 
 export class TransactionNotSupportedError extends SumakError {
+  readonly code = "SUMAK_TX_UNSUPPORTED"
   constructor() {
     super(
       'this driver may run statements on several connections; implement Driver.transaction() or declare connection: "single"',
@@ -29,6 +109,7 @@ export class TransactionNotSupportedError extends SumakError {
 }
 
 export class TransactionClosedError extends SumakError {
+  readonly code = "SUMAK_TX_CLOSED"
   constructor() {
     super("this transaction has ended; use the instance passed to the callback only inside it")
     this.name = "TransactionClosedError"
@@ -36,6 +117,7 @@ export class TransactionClosedError extends SumakError {
 }
 
 export class ConnectionClosedError extends SumakError {
+  readonly code = "SUMAK_CONNECTION_CLOSED"
   constructor() {
     super(
       "this connection has been released; use the instance passed to db.connection() only inside its callback",
@@ -44,20 +126,200 @@ export class ConnectionClosedError extends SumakError {
   }
 }
 
+export class NestedTransactionOptionsError extends SumakError {
+  readonly code = "SUMAK_TX_NESTED_OPTIONS"
+  constructor() {
+    super(
+      "a nested transaction is a savepoint and takes no options; set them on the outermost db.transaction()",
+    )
+    this.name = "NestedTransactionOptionsError"
+  }
+}
+
+export class TransactionRolledBackError extends SumakError {
+  readonly code = "SUMAK_TX_ROLLED_BACK"
+  constructor() {
+    super(
+      "COMMIT was rolled back by the server because an earlier statement in this transaction failed",
+    )
+    this.name = "TransactionRolledBackError"
+  }
+}
+
+export class ConnectionNotSupportedError extends SumakError {
+  readonly code = "SUMAK_CONNECTION_UNSUPPORTED"
+  constructor(
+    message = 'this driver cannot pin a connection; implement Driver.pin() or declare connection: "single"',
+  ) {
+    super(message)
+    this.name = "ConnectionNotSupportedError"
+  }
+}
+
+/** A builder or `build()` lacks something the statement needs: no column, no row, no WHEN branch. */
 export class EmptyQueryError extends SumakError {
-  constructor(queryType: string, missing?: string) {
-    const detail = missing
-      ? `missing required clause — ${missing} must be set first`
-      : "missing required clauses"
-    super(`Cannot build ${queryType}: ${detail}`)
+  readonly code = "SUMAK_QUERY_EMPTY"
+  constructor(message: string, options?: { readonly cause?: unknown }) {
+    super(message, options)
     this.name = "EmptyQueryError"
   }
 }
 
-export class SecurityError extends SumakError {
-  constructor(message: string) {
-    super(message)
-    this.name = "SecurityError"
+/** Two parts of one statement exclude each other or repeat a name. */
+export class ConflictingClausesError extends SumakError {
+  readonly code = "SUMAK_QUERY_CONFLICT"
+  constructor(message: string, options?: { readonly cause?: unknown }) {
+    super(message, options)
+    this.name = "ConflictingClausesError"
+  }
+}
+
+/** The parts of a statement are valid and the statement is not. */
+export class InvalidQueryError extends SumakError {
+  readonly code = "SUMAK_QUERY_INVALID"
+  constructor(message: string, options?: { readonly cause?: unknown }) {
+    super(message, options)
+    this.name = "InvalidQueryError"
+  }
+}
+
+export class UnknownColumnError extends SumakError {
+  readonly code = "SUMAK_QUERY_UNKNOWN_COLUMN"
+  readonly table: string
+  readonly column: string
+  constructor(args: { table: string; column: string }) {
+    super(`"${args.column}" is not a column of "${args.table}"`)
+    this.name = "UnknownColumnError"
+    this.table = args.table
+    this.column = args.column
+  }
+}
+
+export class GeneratedColumnError extends SumakError {
+  readonly code = "SUMAK_QUERY_GENERATED_COLUMN"
+  readonly table: string
+  readonly column: string
+  constructor(args: { table: string; column: string }) {
+    super(`"${args.column}" of "${args.table}" is generated and cannot be written`)
+    this.name = "GeneratedColumnError"
+    this.table = args.table
+    this.column = args.column
+  }
+}
+
+export class UnknownAliasError extends SumakError {
+  readonly code = "SUMAK_QUERY_UNKNOWN_ALIAS"
+  readonly alias: string
+  constructor(args: { alias: string; inScope: readonly string[] }) {
+    super(
+      `"${args.alias}" is not a table in scope here. In scope: ${args.inScope.map((a) => `"${a}"`).join(", ")}.`,
+    )
+    this.name = "UnknownAliasError"
+    this.alias = args.alias
+  }
+}
+
+export class AllRowsError extends SumakError {
+  readonly code = "SUMAK_QUERY_ALL_ROWS"
+  readonly statement: "UPDATE" | "DELETE"
+  readonly table: string
+  constructor(args: { statement: "UPDATE" | "DELETE"; table: string }) {
+    const verb = args.statement === "UPDATE" ? "UPDATE" : "DELETE FROM"
+    super(
+      `${verb} ${args.table} has no WHERE after compilation; call .allRows() to write every row`,
+    )
+    this.name = "AllRowsError"
+    this.statement = args.statement
+    this.table = args.table
+  }
+}
+
+export class NoReturningError extends SumakError {
+  readonly code = "SUMAK_QUERY_NO_RETURNING"
+  constructor(statement: string) {
+    super(`${statement.toUpperCase()} without RETURNING has no rows; use .exec()`)
+    this.name = "NoReturningError"
+  }
+}
+
+/** A call got a value of the wrong type or shape. */
+export class InvalidArgumentError extends SumakError {
+  readonly code = "SUMAK_ARG_INVALID"
+  constructor(message: string, options?: { readonly cause?: unknown }) {
+    super(message, options)
+    this.name = "InvalidArgumentError"
+  }
+}
+
+/** A hand-built or plugin-built AST cannot be printed. */
+export class InvalidNodeError extends SumakError {
+  readonly code = "SUMAK_AST_INVALID"
+  constructor(message: string, options?: { readonly cause?: unknown }) {
+    super(message, options)
+    this.name = "InvalidNodeError"
+  }
+}
+
+/**
+ * Thrown when an AST traversal reaches a node type it doesn't handle.
+ *
+ * Paired with {@link assertNever} / `const _: never = node` patterns in
+ * switch statements: if a new variant is added to an AST union without
+ * updating every switch, the compiler errors at the `never` assignment.
+ * This error is the runtime backstop for the rare case where a node
+ * slips through (e.g. a plugin synthesizes a shape the type system
+ * didn't cover).
+ */
+export class UnreachableNodeError extends SumakError {
+  readonly code = "SUMAK_AST_UNREACHABLE"
+  constructor(node: { type?: string } | unknown, context?: string) {
+    const kind =
+      node && typeof node === "object" && "type" in node
+        ? String((node as { type: unknown }).type)
+        : typeof node
+    const prefix = context ? `${context}: ` : ""
+    super(`${prefix}unhandled AST node kind "${kind}"`)
+    this.name = "UnreachableNodeError"
+  }
+}
+
+/** An invariant of sumak itself failed; never caused by user input. */
+export class InternalError extends SumakError {
+  readonly code = "SUMAK_INTERNAL_BUG"
+  constructor(what: string) {
+    super(
+      `internal error: ${what}. This is a sumak bug; report it at https://github.com/productdevbook/sumak/issues`,
+    )
+    this.name = "InternalError"
+  }
+}
+
+/** A DDL builder or node is incomplete or contradictory. */
+export class InvalidDdlError extends SumakError {
+  readonly code = "SUMAK_DDL_INVALID"
+  constructor(message: string, options?: { readonly cause?: unknown }) {
+    super(message, options)
+    this.name = "InvalidDdlError"
+  }
+}
+
+export class InvalidParameterError extends SumakError {
+  readonly code = "SUMAK_PARAM_TYPE"
+  readonly position: number
+  constructor(args: { position: number; message: string }) {
+    super(args.message)
+    this.name = "InvalidParameterError"
+    this.position = args.position
+  }
+}
+
+export abstract class SecurityError extends SumakError {}
+
+export class UnsafeInputError extends SecurityError {
+  readonly code = "SUMAK_SECURITY_UNSAFE_INPUT"
+  constructor(message: string, options?: { readonly cause?: unknown }) {
+    super(message, options)
+    this.name = "UnsafeInputError"
   }
 }
 
@@ -70,6 +332,7 @@ export class SecurityError extends SumakError {
  * use the `.crossTenant({ reason })` builder escape hatch.
  */
 export class CrossTenantJoinError extends SecurityError {
+  readonly code = "SUMAK_ROW_CROSS_TENANT_JOIN"
   readonly table: string
   readonly joinedTable: string
   constructor(args: { table: string; joinedTable: string }) {
@@ -92,6 +355,7 @@ export class CrossTenantJoinError extends SecurityError {
  * SQL that silently reads or changes rows outside the caller's scope.
  */
 export class RowScopeError extends SecurityError {
+  readonly code = "SUMAK_ROW_SCOPE"
   readonly plugin: string
   readonly table: string
   readonly reason: string
@@ -101,6 +365,53 @@ export class RowScopeError extends SecurityError {
     this.plugin = args.plugin
     this.table = args.table
     this.reason = args.reason
+  }
+}
+
+/** The migration plan cannot be built from these two schemas. */
+export class InvalidMigrationPlanError extends SumakError {
+  readonly code = "SUMAK_MIGRATE_PLAN_INVALID"
+  constructor(message: string, options?: { readonly cause?: unknown }) {
+    super(message, options)
+    this.name = "InvalidMigrationPlanError"
+  }
+}
+
+/** A CASL rule has conditions but no `ast`. */
+export class MissingCaslAstError extends SumakError {
+  readonly code = "SUMAK_CASL_NO_AST"
+  constructor(message: string, options?: { readonly cause?: unknown }) {
+    super(message, options)
+    this.name = "MissingCaslAstError"
+  }
+}
+
+/** `sumak()`, a plugin, `db.use()` or a migration option is wrong. */
+export class InvalidConfigError extends SumakError {
+  readonly code = "SUMAK_CONFIG_INVALID"
+  readonly option?: string
+  constructor(message: string, option?: string) {
+    super(message)
+    this.name = "InvalidConfigError"
+    if (option !== undefined) this.option = option
+  }
+}
+
+/** A plugin needs request context that is not there. */
+export class MissingContextError extends SumakError {
+  readonly code = "SUMAK_CONTEXT_MISSING"
+  constructor(message: string, options?: { readonly cause?: unknown }) {
+    super(message, options)
+    this.name = "MissingContextError"
+  }
+}
+
+/** `defineSchema()` and its chained calls got a contradiction. */
+export class InvalidSchemaError extends SumakError {
+  readonly code = "SUMAK_SCHEMA_INVALID"
+  constructor(message: string, options?: { readonly cause?: unknown }) {
+    super(message, options)
+    this.name = "InvalidSchemaError"
   }
 }
 
@@ -117,6 +428,7 @@ export class RowScopeError extends SecurityError {
  * the query reaches the database — so bad input never costs a round trip.
  */
 export class ValidationError extends SumakError {
+  readonly code = "SUMAK_VALIDATION_FAILED"
   readonly table: string
   readonly column: string
   readonly value: unknown
@@ -126,28 +438,6 @@ export class ValidationError extends SumakError {
     this.table = args.table
     this.column = args.column
     this.value = args.value
-  }
-}
-
-/**
- * Thrown when an AST traversal reaches a node type it doesn't handle.
- *
- * Paired with {@link assertNever} / `const _: never = node` patterns in
- * switch statements: if a new variant is added to an AST union without
- * updating every switch, the compiler errors at the `never` assignment.
- * This error is the runtime backstop for the rare case where a node
- * slips through (e.g. a plugin synthesizes a shape the type system
- * didn't cover).
- */
-export class UnreachableNodeError extends SumakError {
-  constructor(node: { type?: string } | unknown, context?: string) {
-    const kind =
-      node && typeof node === "object" && "type" in node
-        ? String((node as { type: unknown }).type)
-        : typeof node
-    const prefix = context ? `${context}: ` : ""
-    super(`${prefix}unhandled AST node kind "${kind}"`)
-    this.name = "UnreachableNodeError"
   }
 }
 

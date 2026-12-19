@@ -35,14 +35,51 @@ export interface SumakExecutor {
 export type { ASTNode }
 
 /**
- * Thrown by `.one()` when the query returned zero rows or more than one
- * row. The message tells the caller which it was.
+ * What `.one()` throws when the statement did not return exactly one row:
+ * {@link NotFoundError} for none, {@link TooManyRowsError} for more.
  */
-export class UnexpectedRowCountError extends SumakError {
-  constructor(expected: "exactly one", actual: number) {
-    super(`expected ${expected} row, got ${actual}`)
+export abstract class UnexpectedRowCountError extends SumakError {
+  /** Rows the statement returned. */
+  readonly rowCount: number
+  /** The statement text with placeholders and no parameter values. */
+  readonly sql: string
+  constructor(message: string, rowCount: number, sql: string) {
+    super(message)
     this.name = "UnexpectedRowCountError"
+    this.rowCount = rowCount
+    this.sql = sql
   }
+}
+
+function clip(sql: string): string {
+  return sql.length > 200 ? `${sql.slice(0, 200)}…` : sql
+}
+
+export class NotFoundError extends UnexpectedRowCountError {
+  readonly code = "SUMAK_ROW_NOT_FOUND"
+  declare readonly rowCount: 0
+  constructor(sql: string) {
+    super(`.one() found 0 rows for: ${clip(sql)}. Use .first() if the row may be missing.`, 0, sql)
+    this.name = "NotFoundError"
+  }
+}
+
+export class TooManyRowsError extends UnexpectedRowCountError {
+  readonly code = "SUMAK_ROW_TOO_MANY"
+  constructor(rowCount: number, sql: string) {
+    super(
+      `.one() found ${rowCount} rows for: ${clip(sql)}. Add .where() or .limit(1), or use .first() to take the first row.`,
+      rowCount,
+      sql,
+    )
+    this.name = "TooManyRowsError"
+  }
+}
+
+export interface OneOptions {
+  signal?: AbortSignal
+  /** Returns what `.one()` throws instead of {@link NotFoundError} / {@link TooManyRowsError}. */
+  error?: (found: { rowCount: number; sql: string }) => unknown
 }
 
 /**
@@ -51,10 +88,11 @@ export class UnexpectedRowCountError extends SumakError {
  * and compile SQL without a driver — `.execute()` et al. need one.
  */
 export class MissingDriverError extends SumakError {
+  readonly code = "SUMAK_DRIVER_MISSING"
   constructor() {
     super(
       "No driver configured. Pass `driver` to `sumak({ dialect, driver, schema })` " +
-        "before calling .execute() / .one() / .many() / .first() / .exec().",
+        "before calling .one() / .many() / .first() / .exec().",
     )
     this.name = "MissingDriverError"
   }
@@ -216,14 +254,20 @@ export async function runOne(
   driver: Driver,
   query: CompiledQuery,
   transform: RowTransformer,
-  options?: DriverCallOptions,
+  options?: DriverCallOptions & Pick<OneOptions, "error">,
   listener?: OnQueryListener,
 ): Promise<Row> {
-  const rows = await runQuery(driver, query, transform, options, listener)
-  if (rows.length !== 1) {
-    throw new UnexpectedRowCountError("exactly one", rows.length)
+  let call: DriverCallOptions | undefined = options
+  let error: OneOptions["error"]
+  if (options !== undefined && "error" in options) {
+    ;({ error, ...call } = options)
   }
-  return rows[0]!
+  const rows = await runQuery(driver, query, transform, call, listener)
+  if (rows.length === 1) return rows[0]!
+  if (error !== undefined) throw error({ rowCount: rows.length, sql: query.sql })
+  throw rows.length === 0
+    ? new NotFoundError(query.sql)
+    : new TooManyRowsError(rows.length, query.sql)
 }
 
 /**

@@ -59,7 +59,9 @@ describe("a compiled query runs", () => {
       .toCompiled<{ name: string }>()
 
     expect((await byName.one({ name: "ada" })).name).toBe("ada")
-    await expect(byName.one({ name: "nobody" })).rejects.toThrow(/expected exactly one row/)
+    await expect(byName.one({ name: "nobody" })).rejects.toThrow(
+      /^\.one\(\) found 0 rows for: .*Use \.first\(\) if the row may be missing\.$/,
+    )
   })
 
   it("returns the first row or null", async () => {
@@ -110,7 +112,7 @@ describe("a compiled query runs", () => {
     )
 
     expect(compiled.sql).toContain("SELECT")
-    await expect(compiled.many({})).rejects.toThrow(/needs an instance with a driver/)
+    await expect(compiled.many({})).rejects.toThrow(/No driver configured/)
   })
 
   it("runs a compiled INSERT, UPDATE and DELETE", async () => {

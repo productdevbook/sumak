@@ -1,5 +1,6 @@
 import { param as rawParam } from "../ast/expression.ts"
 import type { ExpressionNode, RawNode } from "../ast/nodes.ts"
+import { InvalidArgumentError } from "../errors.ts"
 import { notifyUnsafeUsage } from "../security.ts"
 import { Bound } from "../utils/bind.ts"
 import { identSentinel, literalSentinel, paramSentinel } from "../utils/raw-sentinel.ts"
@@ -29,7 +30,7 @@ function embed(node: ExpressionNode, params: unknown[]): string {
       )
     }
     default:
-      throw new TypeError(
+      throw new InvalidArgumentError(
         "sql`` template cannot inline a " +
           `${node.type} expression. Extract it to a named column ` +
           "via `.select({ alias: expr })` and reference the alias, or " +

@@ -23,7 +23,7 @@ import type {
   WindowFunctionNode,
 } from "../ast/nodes.ts"
 import { assertFeature } from "../dialect/features.ts"
-import { UnsupportedDialectFeatureError } from "../errors.ts"
+import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import { BasePrinter } from "./base.ts"
 import { collectSetOperationCtes } from "./set-operation.ts"
@@ -744,7 +744,9 @@ export class MssqlPrinter extends BasePrinter {
       case "JSON_EXISTS": {
         const [doc, path] = node.args
         if (!doc || !path || node.args.length !== 2) {
-          throw new Error("JSON_EXISTS requires exactly two arguments (document, path)")
+          throw new InvalidExpressionError(
+            "JSON_EXISTS requires exactly two arguments (document, path)",
+          )
         }
         return this.withAlias(
           node,
@@ -756,7 +758,8 @@ export class MssqlPrinter extends BasePrinter {
         for (let i = 0; i < node.args.length; i += 2) {
           const key = node.args[i]
           const value = node.args[i + 1]
-          if (!key || !value) throw new Error("JSON_BUILD_OBJECT requires key/value pairs")
+          if (!key || !value)
+            throw new InvalidExpressionError("JSON_BUILD_OBJECT requires key/value pairs")
           pairs.push(`${this.printExpression(key)}: ${this.printExpression(value)}`)
         }
         return this.withAlias(node, `JSON_OBJECT(${pairs.join(", ")})`)
@@ -797,7 +800,7 @@ export class MssqlPrinter extends BasePrinter {
   private printMssqlExtract(node: FunctionCallNode): string {
     const field = node.extractField!
     const arg = node.args[0]
-    if (!arg) throw new Error("EXTRACT requires exactly one expression argument")
+    if (!arg) throw new InvalidExpressionError("EXTRACT requires exactly one expression argument")
     const x = (): string => this.printExpression(arg)
     switch (field) {
       case "YEAR":
@@ -828,7 +831,7 @@ export class MssqlPrinter extends BasePrinter {
   private printDateTrunc(node: FunctionCallNode): string {
     const [unitArg, ts] = node.args
     if (!unitArg || !ts || unitArg.type !== "literal" || typeof unitArg.value !== "string") {
-      throw new Error("DATE_TRUNC requires a unit literal and a timestamp")
+      throw new InvalidExpressionError("DATE_TRUNC requires a unit literal and a timestamp")
     }
     const unit = DATETRUNC_UNITS[unitArg.value.toLowerCase()]
     if (unit === undefined) {

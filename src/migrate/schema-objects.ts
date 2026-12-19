@@ -6,8 +6,10 @@ import type {
   DropTypeNode,
   DropViewNode,
 } from "../ast/ddl-nodes.ts"
+import { SumakError } from "../errors.ts"
 
-export class EnumMigrationError extends Error {
+export class EnumMigrationError extends SumakError {
+  readonly code = "SUMAK_MIGRATE_ENUM"
   constructor(message: string) {
     super(message)
     this.name = "EnumMigrationError"

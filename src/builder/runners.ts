@@ -8,6 +8,7 @@ import {
   runOne,
   runQuery,
 } from "../driver/execute.ts"
+import { InternalError } from "../errors.ts"
 import type { CompileFn } from "../plugin/late-bound.ts"
 import { deriveResultContext } from "../plugin/result-context.ts"
 import type { Printer } from "../printer/types.ts"
@@ -36,7 +37,10 @@ export function runnersFor<P extends Record<string, unknown>, Row>(
     // Carried on every call so the driver can keep the statement prepared. The
     // SQL text behind this name is fixed, so there is nothing to invalidate; a
     // query compiled per call has no name because its text can change.
-    const withName = (options?: { signal?: AbortSignal }) => ({ ...options, statementName })
+    const withName = <T extends { signal?: AbortSignal }>(options?: T) => ({
+      ...options,
+      statementName,
+    })
     return {
       many: async (params, options) =>
         (await runQuery(
@@ -90,7 +94,7 @@ export function compileNode(
 ): CompiledQuery {
   if (compile) return compile(ast)
   if (!printer) {
-    throw new Error(`toSQL() requires a printer. Use ${entryPoint} to construct the builder.`)
+    throw new InternalError(`toSQL() has no printer; ${entryPoint} did not wire one`)
   }
   return printer.print(ast)
 }
@@ -103,7 +107,7 @@ export function compiledFor<P extends Record<string, unknown>, Row>(
   executor: SumakExecutor | undefined,
 ): CompiledQueryFn<P, Row> {
   if (!printer) {
-    throw new Error(`toCompiled() requires a printer. Use ${entryPoint} to construct the builder.`)
+    throw new InternalError(`toCompiled() has no printer; ${entryPoint} did not wire one`)
   }
   return executor === undefined
     ? compileQuery<P, Row>(ast, printer, compile)

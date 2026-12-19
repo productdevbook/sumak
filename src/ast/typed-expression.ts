@@ -1,3 +1,4 @@
+import { InvalidArgumentError } from "../errors.ts"
 import {
   and as rawAnd,
   between as rawBetween,
@@ -116,7 +117,7 @@ export function unwrapPredicate(value: unknown, method: string): ExpressionNode 
   // `users.id.foo(1)` that doesn't exist). Give that
   // explanation directly instead of reciting the generic shapes.
   if (isCallbackContext && value === undefined) {
-    throw new TypeError(
+    throw new InvalidArgumentError(
       `${method} — your callback returned undefined. ` +
         "Most likely either (a) the arrow body is missing a `return` " +
         "(e.g. `({ users }) => { users.id.eq(1) }` instead of `({ users }) => users.id.eq(1)`) " +
@@ -135,7 +136,7 @@ export function unwrapPredicate(value: unknown, method: string): ExpressionNode 
           : value === undefined
             ? "undefined"
             : typeof value
-  throw new TypeError(
+  throw new InvalidArgumentError(
     `${method} expected an Expression<boolean> or a callback returning one. Got ${got}. ` +
       `Use the callback form: ${bare}(({ users }) => users.id.eq(value))`,
   )

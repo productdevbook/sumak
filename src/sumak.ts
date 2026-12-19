@@ -16,7 +16,7 @@ import type {
   Row,
   TransactionOptions,
 } from "./driver/types.ts"
-import { SumakError } from "./errors.ts"
+import { InvalidArgumentError, InvalidConfigError } from "./errors.ts"
 import { normalizeQuery } from "./normalize/query.ts"
 import type { NormalizeOptions } from "./normalize/types.ts"
 import { optimize } from "./optimize/optimizer.ts"
@@ -52,28 +52,73 @@ import type { AnySchema } from "./schema/define-schema.ts"
 import type { ReadableDb, TableNames, WritableDb } from "./schema/schema-types.ts"
 import type { SelectRow } from "./schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "./types.ts"
+import { editDistance } from "./utils/edit-distance.ts"
 
 export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDialect> {
+  /** The database dialect: `pgDialect()`, `mysqlDialect()`, `sqliteDialect()` or `mssqlDialect()`. Required. */
   dialect: Dialect<D>
-  /** The `defineSchema()` value: the one description of the database. */
+  /** The `defineSchema()` value: the one description of the database. Required. */
   schema: S
+  /** Plugins, applied in order. Default: `[]` */
   plugins?: SumakPlugin[]
-  /** Lifecycle hooks registered at construction; `db.hook()` adds more later. */
+  /** Lifecycle hooks registered at construction; `db.hook()` adds more later. Default: none */
   hooks?: { [K in HookName]?: SumakHooks[K] }
   /**
    * Optional database driver: enables `.many()` / `.one()` / `.first()` / `.exec()` on builders
-   * and `db.transaction()`. Without it sumak still builds SQL; you execute it yourself.
+   * and `db.transaction()`. Without it sumak still builds SQL; you execute it yourself. Default: none
    */
   driver?: Driver
   /**
    * Called synchronously around every driver call with `{ phase: "start" | "end" | "error", sql,
-   * params, durationMs?, rowCount?, error? }`. Errors it throws are swallowed.
+   * params, durationMs?, rowCount?, error? }`. Errors it throws are swallowed. Default: none
    */
   onQuery?: OnQueryListener
   /** Exact normalisation of the final statement (flatten AND/OR, drop TRUE conjuncts, int32 folding). Default: true */
   normalize?: boolean | NormalizeOptions
-  /** Rewrite rules to run on every statement before the plugins. None by default. */
+  /** Rewrite rules to run on every statement before the plugins. Default: none, no rule runs */
   optimize?: OptimizeOptions
+}
+
+const CONFIG_KEYS: Record<keyof SumakConfig<AnySchema>, true> = {
+  dialect: true,
+  schema: true,
+  plugins: true,
+  hooks: true,
+  driver: true,
+  onQuery: true,
+  normalize: true,
+  optimize: true,
+}
+
+const REMOVED_KEYS: Readonly<Record<string, string>> = {
+  tables: "pass schema: defineSchema({ tables })",
+  optimizeQueries: "use optimize: { rules }; there are no built-in rules to switch off",
+  rules: "pass optimize: { rules }",
+}
+
+function assertKnownOptions(config: object): void {
+  const known = Object.keys(CONFIG_KEYS)
+  for (const key of Object.keys(config)) {
+    if (Object.hasOwn(CONFIG_KEYS, key)) continue
+    if (Object.hasOwn(REMOVED_KEYS, key)) {
+      throw new InvalidConfigError(`unknown option "${key}": ${REMOVED_KEYS[key]}`, key)
+    }
+    let best: string | undefined
+    let bestDistance = 3
+    for (const candidate of known) {
+      const d = editDistance(key, candidate)
+      if (d < bestDistance) {
+        best = candidate
+        bestDistance = d
+      }
+    }
+    throw new InvalidConfigError(
+      best === undefined
+        ? `unknown option "${key}"; the options are ${known.join(", ")}`
+        : `unknown option "${key}" (did you mean "${best}"?)`,
+      key,
+    )
+  }
 }
 
 interface Core {
@@ -101,8 +146,9 @@ interface Core {
 export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
   config: SumakConfig<S, D>,
 ): Sumak<S, D> {
+  assertKnownOptions(config)
   if (!isSchema(config.schema)) {
-    throw new SumakError(
+    throw new InvalidConfigError(
       "sumak() needs a schema: sumak({ dialect, schema: defineSchema({ tables }) }).",
     )
   }
@@ -385,14 +431,14 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
 function resolveSoftDelete(core: Core, table: string) {
   const plugin = core.manager.getByInstance(SoftDeletePlugin)
   if (!plugin) {
-    throw new Error(
+    throw new InvalidConfigError(
       `db.softDelete()/restore() requires the softDelete plugin to be registered.\n` +
         `  Add it in sumak({ plugins: [softDelete({ tables: ["${table}"] })] }).`,
     )
   }
   const cfg = plugin.getConfig()
   if (!cfg.tables.has(table)) {
-    throw new Error(
+    throw new InvalidConfigError(
       `Table "${table}" is not configured for soft-delete.\n` +
         `  Add it to softDelete({ tables: [...] }); currently configured: ` +
         `[${[...cfg.tables].map((t) => `"${t}"`).join(", ")}].`,
@@ -403,7 +449,7 @@ function resolveSoftDelete(core: Core, table: string) {
 
 function compileWith(core: Core, node: ASTNode | TclNode, binding?: Binding): CompiledQuery {
   if (DDL_NODE_TYPES.has(node.type)) {
-    throw new SumakError(
+    throw new InvalidArgumentError(
       `db.compile() takes query and transaction nodes; compile a "${node.type}" node with compileDDL(db, node) from "sumak/ddl".`,
     )
   }

@@ -7,7 +7,7 @@ import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
-import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { UnsupportedDialectFeatureError, InvalidArgumentError } from "../../src/errors.ts"
 import { integer } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
@@ -306,7 +306,7 @@ describe("CREATE FUNCTION — call-site type inference", () => {
     const raw = { type: "raw", sql: "(SELECT pw FROM secrets)", params: [] }
     for (const body of [{ node: raw }, { _node: raw }]) {
       const x = JSON.parse(JSON.stringify(body))
-      expect(() => inc.call({ x })).toThrow(TypeError)
+      expect(() => inc.call({ x })).toThrow(InvalidArgumentError)
     }
   })
 

@@ -52,7 +52,7 @@ describe("values() with an array of rows", () => {
     )
     const lite = sumak({ dialect: sqliteDialect(), schema: db.definition })
     expect(() => lite.insertInto("users").values(rows).toSQL()).toThrow(
-      /rows omit different columns, and SQLite has no DEFAULT in VALUES/,
+      /rows that omit different columns \(SQLite has no DEFAULT in VALUES/,
     )
   })
 

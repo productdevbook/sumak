@@ -2,6 +2,7 @@ import type { CreateViewNode } from "../ast/ddl-nodes.ts"
 import { compileDDL } from "../builder/ddl/db.ts"
 import { runInTransaction } from "../driver/transaction.ts"
 import type { Driver } from "../driver/types.ts"
+import { ConnectionNotSupportedError, InvalidConfigError } from "../errors.ts"
 import { isSchema, managedKinds } from "../schema/define-schema.ts"
 import type { SchemaKind } from "../schema/define-schema.ts"
 import type { NormalizedTable } from "../schema/table.ts"
@@ -22,6 +23,7 @@ import {
 import { nameConstraints } from "./live-tables.ts"
 import type { Entry, LiveConstraint, LiveIndex, LiveTable } from "./live-tables.ts"
 import type { LiveSchema } from "./live.ts"
+import { MigrationRequiresDriverError } from "./runner.ts"
 
 const PREFIX = "__sumak_t_"
 
@@ -219,8 +221,7 @@ export async function readLiveMysql(
   namespace: string | undefined,
 ): Promise<LiveSchema> {
   const driver = db.driverOrNull()
-  if (!driver)
-    throw new Error("readLiveSchema needs a driver — pass `driver` to `sumak({ … , driver })`")
+  if (!driver) throw new MigrationRequiresDriverError("readLiveSchema")
   const spec = splitSchema(desired)
   const managed: ReadonlySet<SchemaKind> = isSchema(desired) ? managedKinds(desired) : new Set()
   const desiredTables = normalizeSchema(spec.tables)
@@ -229,7 +230,7 @@ export async function readLiveMysql(
     namespace ??
     text(((await driver.query("SELECT DATABASE() AS db", [])) as { db: unknown }[])[0]?.db)
   if (!database) {
-    throw new Error(
+    throw new InvalidConfigError(
       "readLiveSchema: no database is selected on the mysql connection; select one or set `namespace`",
     )
   }
@@ -253,7 +254,7 @@ export async function readLiveMysql(
   }
 
   if (!driver.transaction && driver.connection !== "single") {
-    throw new Error(
+    throw new ConnectionNotSupportedError(
       'readLiveSchema on mysql needs a driver with `transaction()` or `connection: "single"`: the scratch tables exist on one connection only, and a pool gives each call a different one',
     )
   }

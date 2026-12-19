@@ -1,6 +1,7 @@
 import type { CreateTriggerNode, DropTriggerNode } from "../../ast/ddl-nodes.ts"
 import type { ExpressionNode } from "../../ast/nodes.ts"
 import type { Expression } from "../../ast/typed-expression.ts"
+import { InvalidDdlError } from "../../errors.ts"
 
 type TriggerEvent = "INSERT" | "UPDATE" | "DELETE" | "TRUNCATE"
 
@@ -104,7 +105,7 @@ export class CreateTriggerBuilder {
    */
   withEvents(events: TriggerEvent[], opts: { updateOf?: string[] } = {}): CreateTriggerBuilder {
     if (events.length === 0) {
-      throw new Error(
+      throw new InvalidDdlError(
         `CREATE TRIGGER "${this.node.name}": .withEvents([]) requires at least one event.`,
       )
     }
@@ -121,7 +122,7 @@ export class CreateTriggerBuilder {
   ): CreateTriggerBuilder {
     const updateOf = updateOfCols.length > 0 ? [...updateOfCols] : undefined
     if (updateOf && !events.includes("UPDATE")) {
-      throw new Error(
+      throw new InvalidDdlError(
         `CREATE TRIGGER "${this.node.name}": UPDATE OF column list is only valid with the UPDATE event.`,
       )
     }

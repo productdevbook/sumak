@@ -65,6 +65,26 @@ export interface CliConfig {
 }
 ````
 
+## CliError
+
+- stability: stable
+- declared in: dist/cli/errors.d.mts
+
+````ts
+/**
+ * Thrown for user-facing CLI failures — a bad config, a missing file,
+ * a driver that refused to connect. The CLI catches `CliError` and
+ * prints only the message; any other throw gets a full stack trace
+ * so genuine bugs still surface.
+ */
+export declare class CliError extends SumakError {
+  readonly code: CliErrorCode;
+  constructor(code: CliErrorCode, message: string, options?: {
+    readonly cause?: unknown;
+  });
+}
+````
+
 ## defineConfig
 
 - stability: stable

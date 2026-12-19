@@ -14,7 +14,7 @@ import type {
 import { createSelectNode, QueryFlags } from "../ast/nodes.ts"
 import { mapPreserve } from "../ast/walker.ts"
 import { isPlaceholder } from "../builder/compiled.ts"
-import { CrossTenantJoinError, RowScopeError } from "../errors.ts"
+import { CrossTenantJoinError, RowScopeError, InvalidConfigError } from "../errors.ts"
 import { currentBinding, LateValue } from "./late-bound.ts"
 import {
   deriveTable,
@@ -108,7 +108,7 @@ export class MultiTenantPlugin implements SumakPlugin {
 
   constructor(config: MultiTenantConfig, views?: PluginViews) {
     if (!Array.isArray(config.tables) || config.tables.length === 0) {
-      throw new TypeError(
+      throw new InvalidConfigError(
         "multiTenant: `tables` must list at least one table — without it no query is filtered.",
       )
     }

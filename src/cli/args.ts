@@ -1,3 +1,4 @@
+import { editDistance } from "../utils/edit-distance.ts"
 import { CliError } from "./errors.ts"
 
 export interface ParsedArgs {
@@ -32,34 +33,18 @@ function specFor(command: string | undefined): Record<string, FlagKind> {
   return Object.assign({}, GLOBAL_FLAGS, ...Object.values(COMMAND_FLAGS))
 }
 
-function distance(a: string, b: string): number {
-  let prev = Array.from({ length: b.length + 1 }, (_, j) => j)
-  for (let i = 1; i <= a.length; i++) {
-    const row = [i]
-    for (let j = 1; j <= b.length; j++) {
-      row[j] = Math.min(
-        prev[j]! + 1,
-        row[j - 1]! + 1,
-        prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1),
-      )
-    }
-    prev = row
-  }
-  return prev[b.length]!
-}
-
 function unknownFlag(name: string, spec: FlagSpec): CliError {
   let best: string | undefined
   let bestDistance = 3
   for (const candidate of Object.keys(spec)) {
-    const d = distance(name, candidate)
+    const d = editDistance(name, candidate)
     if (d < bestDistance) {
       best = candidate
       bestDistance = d
     }
   }
   const hint = best === undefined ? "" : ` (did you mean --${best}?)`
-  return new CliError(`unknown flag --${name}${hint}`)
+  return new CliError("SUMAK_CLI_USAGE", `unknown flag --${name}${hint}`)
 }
 
 /**
@@ -93,18 +78,18 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     if (kind === "boolean") {
       if (inline === undefined || inline === "true") flags[name] = true
       else if (inline === "false") flags[name] = false
-      else throw new CliError(`--${name} takes true or false, got "${inline}"`)
+      else throw new CliError("SUMAK_CLI_USAGE", `--${name} takes true or false, got "${inline}"`)
       continue
     }
 
     if (inline !== undefined) {
-      if (inline === "") throw new CliError(`--${name} needs a value`)
+      if (inline === "") throw new CliError("SUMAK_CLI_USAGE", `--${name} needs a value`)
       flags[name] = inline
       continue
     }
     const next = argv[i + 1]
     if (next === undefined || next.startsWith("--")) {
-      throw new CliError(`--${name} needs a value`)
+      throw new CliError("SUMAK_CLI_USAGE", `--${name} needs a value`)
     }
     flags[name] = next
     i++

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { InvalidArgumentError } from "../../src/errors.ts"
 import { count, rowNumber } from "../../src/query/functions.ts"
 import { expectSql, roots } from "./functions-fixture.ts"
 import { roots as writeRoots } from "./write-fixture.ts"
@@ -14,23 +15,23 @@ const bad = [
 ] as const
 
 describe.each(Object.entries(roots))("limit and offset on %s", (_, root) => {
-  it.each(bad)("limit(%s) throws a RangeError", (value, shown) => {
+  it.each(bad)("limit(%s) throws InvalidArgumentError", (value, shown) => {
     const run = () =>
       root
         .selectFrom("events")
         .select("id")
         .limit(value as never)
-    expect(run).toThrow(RangeError)
+    expect(run).toThrow(InvalidArgumentError)
     expect(run).toThrow(`.limit() needs a non-negative integer, got ${shown}`)
   })
 
-  it.each(bad)("offset(%s) throws a RangeError", (value, shown) => {
+  it.each(bad)("offset(%s) throws InvalidArgumentError", (value, shown) => {
     const run = () =>
       root
         .selectFrom("events")
         .select("id")
         .offset(value as never)
-    expect(run).toThrow(RangeError)
+    expect(run).toThrow(InvalidArgumentError)
     expect(run).toThrow(`.offset() needs a non-negative integer, got ${shown}`)
   })
 
@@ -108,13 +109,15 @@ describe("window frame offsets", () => {
 
   it.each(bad)("an offset of %s throws", (value) => {
     for (const type of ["preceding", "following"] as const) {
-      expect(() => count().over({ orderBy: [], frame: frame(type, value) })).toThrow(RangeError)
+      expect(() => count().over({ orderBy: [], frame: frame(type, value) })).toThrow(
+        InvalidArgumentError,
+      )
       expect(() =>
         roots.pg
           .selectFrom("events")
           .select("id")
           .window("w", { frame: frame(type, value) }),
-      ).toThrow(RangeError)
+      ).toThrow(InvalidArgumentError)
     }
   })
 

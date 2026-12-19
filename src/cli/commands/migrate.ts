@@ -38,7 +38,10 @@ export async function migrateCommand(
 ): Promise<void> {
   const sub = args.positional[0] ?? "up"
   if (sub !== "up" && sub !== "plan") {
-    throw new CliError(`Unknown migrate subcommand: ${sub}. Expected \`up\` or \`plan\`.`)
+    throw new CliError(
+      "SUMAK_CLI_USAGE",
+      `Unknown migrate subcommand: ${sub}. Expected \`up\` or \`plan\`.`,
+    )
   }
 
   const driver = await config.driver()

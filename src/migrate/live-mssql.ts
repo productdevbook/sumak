@@ -20,6 +20,7 @@ import {
 import { nameConstraints } from "./live-tables.ts"
 import type { Entry, LiveConstraint, LiveIndex, LiveTable } from "./live-tables.ts"
 import type { LiveSchema } from "./live.ts"
+import { MigrationRequiresDriverError } from "./runner.ts"
 
 const PREFIX = "__sumak_t_"
 
@@ -280,8 +281,7 @@ export async function readLiveMssql(
   schema: string,
 ): Promise<LiveSchema> {
   const driver = db.driverOrNull()
-  if (!driver)
-    throw new Error("readLiveSchema needs a driver — pass `driver` to `sumak({ … , driver })`")
+  if (!driver) throw new MigrationRequiresDriverError("readLiveSchema")
   const spec = splitSchema(desired)
   const managed: ReadonlySet<SchemaKind> = isSchema(desired) ? managedKinds(desired) : new Set()
   const desiredTables = normalizeSchema(spec.tables)

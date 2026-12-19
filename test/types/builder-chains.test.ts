@@ -109,9 +109,13 @@ describe("execute methods: signal accepted on each", () => {
     expectTypeOf(db.selectFrom("users").many)
       .parameter(0)
       .toEqualTypeOf<{ signal?: AbortSignal } | undefined>()
-    expectTypeOf(db.selectFrom("users").one)
-      .parameter(0)
-      .toEqualTypeOf<{ signal?: AbortSignal } | undefined>()
+    expectTypeOf(db.selectFrom("users").one).parameter(0).toEqualTypeOf<
+      | {
+          signal?: AbortSignal
+          error?: (found: { rowCount: number; sql: string }) => unknown
+        }
+      | undefined
+    >()
     expectTypeOf(db.selectFrom("users").first)
       .parameter(0)
       .toEqualTypeOf<{ signal?: AbortSignal } | undefined>()

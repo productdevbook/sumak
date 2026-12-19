@@ -25,6 +25,7 @@ export function removalList(live: LiveSchema): string {
 export function requireDestructive(live: LiveSchema, allowDestructive: boolean): void {
   if (live.removals.length === 0 || allowDestructive) return
   throw new CliError(
+    "SUMAK_CLI_REFUSED",
     `the database has objects the schema does not contain; nothing was changed. Pass --allow-destructive to drop them:\n${removalList(live)}`,
   )
 }

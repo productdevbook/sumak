@@ -51,7 +51,7 @@ import type {
 import { isStatementBlock } from "../ast/ddl-nodes.ts"
 import type { ASTNode, ExpressionNode, SelectNode, TableRefNode } from "../ast/nodes.ts"
 import { assertFeature } from "../dialect/features.ts"
-import { UnsupportedDialectFeatureError } from "../errors.ts"
+import { UnsupportedDialectFeatureError, InternalError, InvalidDdlError } from "../errors.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { bindParam } from "../utils/bind.ts"
 import { columnConstraintName } from "../utils/constraint-name.ts"
@@ -266,13 +266,13 @@ export class DDLPrinter {
       // The builder constructor always seeds at least one name, but a
       // hand-rolled AST could land here. PG would reject `DROP EXTENSION
       // ;` with a syntax error — surface that as a clearer message.
-      throw new Error("DROP EXTENSION requires at least one extension name.")
+      throw new InvalidDdlError("DROP EXTENSION requires at least one extension name.")
     }
     if (node.cascade && node.restrict) {
       // The builder normalizes this to "last call wins" but a
       // hand-built node could still set both flags. PG would error
       // anyway; bail with a useful diagnostic before emitting.
-      throw new Error("DROP EXTENSION: CASCADE and RESTRICT are mutually exclusive.")
+      throw new InvalidDdlError("DROP EXTENSION: CASCADE and RESTRICT are mutually exclusive.")
     }
     for (const n of node.names) validateExtensionName(n)
     const parts: string[] = ["DROP EXTENSION"]
@@ -309,10 +309,10 @@ export class DDLPrinter {
   private printDropType(node: DropTypeNode): string {
     assertFeature(this.dialect, "CUSTOM_TYPES")
     if (node.names.length === 0) {
-      throw new Error("DROP TYPE requires at least one type name.")
+      throw new InvalidDdlError("DROP TYPE requires at least one type name.")
     }
     if (node.cascade && node.restrict) {
-      throw new Error("DROP TYPE: CASCADE and RESTRICT are mutually exclusive.")
+      throw new InvalidDdlError("DROP TYPE: CASCADE and RESTRICT are mutually exclusive.")
     }
     const parts: string[] = ["DROP TYPE"]
     if (node.ifExists) parts.push("IF EXISTS")
@@ -325,7 +325,7 @@ export class DDLPrinter {
   private printCreateDomain(node: CreateDomainNode): string {
     assertFeature(this.dialect, "CUSTOM_TYPES")
     if (!node.dataType) {
-      throw new Error(
+      throw new InvalidDdlError(
         `CREATE DOMAIN "${node.name}" requires a base data type — call .dataType(...) before compiling.`,
       )
     }
@@ -354,10 +354,10 @@ export class DDLPrinter {
   private printDropDomain(node: DropDomainNode): string {
     assertFeature(this.dialect, "CUSTOM_TYPES")
     if (node.names.length === 0) {
-      throw new Error("DROP DOMAIN requires at least one domain name.")
+      throw new InvalidDdlError("DROP DOMAIN requires at least one domain name.")
     }
     if (node.cascade && node.restrict) {
-      throw new Error("DROP DOMAIN: CASCADE and RESTRICT are mutually exclusive.")
+      throw new InvalidDdlError("DROP DOMAIN: CASCADE and RESTRICT are mutually exclusive.")
     }
     for (const n of node.names) validateFunctionName(n)
     const parts: string[] = ["DROP DOMAIN"]
@@ -378,7 +378,7 @@ export class DDLPrinter {
       // pointer at the missing call rather than emit `ADD VALUE ''` (which
       // PG would accept as a literal empty-string label — almost
       // certainly not what the caller meant).
-      throw new Error(
+      throw new InvalidDdlError(
         `ALTER TYPE "${node.name}" ADD VALUE requires a non-empty value — call .value(...) before compiling.`,
       )
     }
@@ -399,7 +399,7 @@ export class DDLPrinter {
       // builders seed `newName: ""` and require `.to(...)`. Refuse here
       // rather than emit `RENAME TO ""` (which PG would reject as a
       // bad identifier anyway, with a less helpful message).
-      throw new Error(
+      throw new InvalidDdlError(
         `ALTER TYPE "${node.name}" RENAME TO requires a non-empty target name — pass it to alterTypeRename(name, newName) or call .to(...) before compiling.`,
       )
     }
@@ -423,12 +423,12 @@ export class DDLPrinter {
       // Refuse with a pointer at `.from(...)` rather than emit a
       // literal empty-string label (which PG would treat as a real
       // search target — almost certainly not what the caller meant).
-      throw new Error(
+      throw new InvalidDdlError(
         `ALTER TYPE "${node.name}" RENAME VALUE requires a non-empty old value — call .from(...) before compiling.`,
       )
     }
     if (node.newValue === "") {
-      throw new Error(
+      throw new InvalidDdlError(
         `ALTER TYPE "${node.name}" RENAME VALUE requires a non-empty new value — call .to(...) before compiling.`,
       )
     }
@@ -1118,7 +1118,7 @@ export class DDLPrinter {
       // PG / MySQL reject the combination; most dialects treat the two
       // as mutually exclusive. Catch it at print time rather than ship
       // a statement the database will refuse.
-      throw new Error(
+      throw new InvalidDdlError(
         "CREATE VIEW: OR REPLACE / OR ALTER and IF NOT EXISTS are mutually exclusive — " +
           "pick one (OR REPLACE/ALTER overwrites, IF NOT EXISTS leaves the existing view).",
       )
@@ -1127,7 +1127,7 @@ export class DDLPrinter {
       // The two flags are mutually exclusive — `orReplace` is the
       // PG/MySQL form, `orAlter` is the MSSQL form. Setting both is
       // a builder-side mistake (e.g. chaining both methods).
-      throw new Error(
+      throw new InvalidDdlError(
         "CREATE VIEW: .orReplace() (PG/MySQL) and .orAlter() (MSSQL) " +
           "are mutually exclusive — pick the one matching your dialect.",
       )
@@ -1188,7 +1188,7 @@ export class DDLPrinter {
     }
 
     if (!node.asSelect && !node.asRaw) {
-      throw new Error(
+      throw new InvalidDdlError(
         `CREATE VIEW "${node.name}" requires an AS SELECT clause. ` +
           "Call .asSelect(query) on the view builder before compiling.",
       )
@@ -1242,9 +1242,8 @@ export class DDLPrinter {
    */
   private renderSelect(node: SelectNode): string {
     if (!this.selectPrinter) {
-      throw new Error(
-        "DDLPrinter: CREATE TABLE ... AS SELECT / CREATE VIEW AS requires a SELECT printer. " +
-          "Use compileDDL(db, node) or generateDDL(db) from sumak/ddl so the dialect's printer is wired up.",
+      throw new InternalError(
+        "DDLPrinter has no SELECT printer for CREATE TABLE ... AS SELECT / CREATE VIEW AS",
       )
     }
     const rendered = this.selectPrinter(node)
@@ -1288,13 +1287,15 @@ export class DDLPrinter {
       )
     }
     if (node.tables.length === 0) {
-      throw new Error("TRUNCATE TABLE requires at least one table.")
+      throw new InvalidDdlError("TRUNCATE TABLE requires at least one table.")
     }
     if (node.cascade && node.restrict) {
-      throw new Error("TRUNCATE TABLE: cascade and restrict are mutually exclusive — set only one.")
+      throw new InvalidDdlError(
+        "TRUNCATE TABLE: cascade and restrict are mutually exclusive — set only one.",
+      )
     }
     if (node.restartIdentity && node.continueIdentity) {
-      throw new Error(
+      throw new InvalidDdlError(
         "TRUNCATE TABLE: restartIdentity and continueIdentity are mutually exclusive — set only one.",
       )
     }
@@ -1367,7 +1368,9 @@ export class DDLPrinter {
       }
       // Column comment: requires the column name.
       if (!node.columnName) {
-        throw new Error("CommentNode target='column' requires columnName — got undefined.")
+        throw new InvalidDdlError(
+          "CommentNode target='column' requires columnName — got undefined.",
+        )
       }
       return `COMMENT ON COLUMN ${quoteIdentifier(node.tableName, this.dialect)}.${quoteIdentifier(node.columnName, this.dialect)} IS ${literal}`
     }
@@ -1393,7 +1396,7 @@ export class DDLPrinter {
   private printMssqlComment(node: CommentNode): string {
     const lit = (s: string): string => quoteStringLiteral(s, "mssql")
     if (node.target === "column" && !node.columnName) {
-      throw new Error("CommentNode target='column' requires columnName — got undefined.")
+      throw new InvalidDdlError("CommentNode target='column' requires columnName — got undefined.")
     }
     const proc =
       node.comment === null
@@ -1600,7 +1603,7 @@ export class DDLPrinter {
     // empty option list at parse, and a clearer error helps the caller
     // notice a no-op builder chain.
     if (!this.hasAnyAlterSequenceOption(node)) {
-      throw new Error(
+      throw new InvalidDdlError(
         "ALTER SEQUENCE requires at least one option — set increment / restart / cache / cycle / etc. before compiling.",
       )
     }
@@ -1708,7 +1711,9 @@ export class DDLPrinter {
    */
   private assertFiniteInteger(field: string, value: number): void {
     if (!Number.isFinite(value) || !Number.isInteger(value)) {
-      throw new Error(`SEQUENCE: ${field} must be a finite integer, got ${String(value)}.`)
+      throw new InvalidDdlError(
+        `SEQUENCE: ${field} must be a finite integer, got ${String(value)}.`,
+      )
     }
   }
 
@@ -1793,7 +1798,7 @@ export class DDLPrinter {
       case "SYSTEM":
         break
       default:
-        throw new Error(
+        throw new InvalidDdlError(
           `REINDEX: target must be one of INDEX / TABLE / SCHEMA / DATABASE / SYSTEM — got "${String(
             (node as { target: string }).target,
           )}".`,
@@ -1830,7 +1835,7 @@ export class DDLPrinter {
   private printLockTable(node: LockTableNode): string {
     assertFeature(this.dialect, "LOCK_TABLE_STMT")
     if (node.tables.length === 0) {
-      throw new Error("LOCK TABLE requires at least one table name.")
+      throw new InvalidDdlError("LOCK TABLE requires at least one table name.")
     }
     if (node.mode !== undefined) {
       switch (node.mode) {
@@ -1844,7 +1849,7 @@ export class DDLPrinter {
         case "ACCESS EXCLUSIVE":
           break
         default:
-          throw new Error(
+          throw new InvalidDdlError(
             `LOCK TABLE: mode must be one of ACCESS SHARE / ROW SHARE / ROW EXCLUSIVE / SHARE UPDATE EXCLUSIVE / SHARE / SHARE ROW EXCLUSIVE / EXCLUSIVE / ACCESS EXCLUSIVE — got "${String(
               (node as { mode: string }).mode,
             )}".`,
@@ -1898,7 +1903,7 @@ export class DDLPrinter {
     }
 
     if (node.direction !== "from" && node.direction !== "to") {
-      throw new Error(
+      throw new InvalidDdlError(
         `COPY: direction must be "from" or "to" — got "${String(
           (node as { direction: string }).direction,
         )}".`,
@@ -1910,31 +1915,33 @@ export class DDLPrinter {
     // file path or PROGRAM token) bails up front.
     if (node.direction === "from") {
       if (node.source !== "STDIN") {
-        throw new Error(
+        throw new InvalidDdlError(
           `COPY FROM: source must be "STDIN" (file paths and PROGRAM are deferred) — got "${String(
             (node as { source: string }).source,
           )}".`,
         )
       }
       if (node.query) {
-        throw new Error("COPY FROM does not accept a query — pass a table instead.")
+        throw new InvalidDdlError("COPY FROM does not accept a query — pass a table instead.")
       }
       if (!node.table) {
-        throw new Error("COPY FROM requires a table — call copyFrom(table) at the call site.")
+        throw new InvalidDdlError(
+          "COPY FROM requires a table — call copyFrom(table) at the call site.",
+        )
       }
     } else {
       if (node.source !== "STDOUT") {
-        throw new Error(
+        throw new InvalidDdlError(
           `COPY TO: source must be "STDOUT" (file paths and PROGRAM are deferred) — got "${String(
             (node as { source: string }).source,
           )}".`,
         )
       }
       if (node.table && node.query) {
-        throw new Error("COPY TO: table and query are mutually exclusive — set only one.")
+        throw new InvalidDdlError("COPY TO: table and query are mutually exclusive — set only one.")
       }
       if (!node.table && !node.query) {
-        throw new Error(
+        throw new InvalidDdlError(
           "COPY TO requires either a table or a query — call copyTo(table) or .query(select) at the call site.",
         )
       }
@@ -1942,7 +1949,7 @@ export class DDLPrinter {
         // Defensive — `.query()` clears the table side, but a
         // hand-built AST could still set both. PG would reject the
         // statement; surface a clearer message here.
-        throw new Error(
+        throw new InvalidDdlError(
           "COPY TO: column list is only valid with the table form, not the query form.",
         )
       }
@@ -2001,7 +2008,7 @@ export class DDLPrinter {
           out.push(`FORMAT ${o.format.toLowerCase()}`)
           break
         default:
-          throw new Error(
+          throw new InvalidDdlError(
             `COPY: format must be one of TEXT / CSV / BINARY — got "${String(
               (o as { format: string }).format,
             )}".`,
@@ -2011,7 +2018,7 @@ export class DDLPrinter {
 
     if (o.freeze) {
       if (node.direction !== "from") {
-        throw new Error("COPY: FREEZE is only valid on COPY FROM.")
+        throw new InvalidDdlError("COPY: FREEZE is only valid on COPY FROM.")
       }
       out.push("FREEZE")
     }
@@ -2027,13 +2034,15 @@ export class DDLPrinter {
     if (o.header !== undefined) {
       if (o.header === "MATCH") {
         if (node.direction !== "from") {
-          throw new Error("COPY: HEADER MATCH is only valid on COPY FROM.")
+          throw new InvalidDdlError("COPY: HEADER MATCH is only valid on COPY FROM.")
         }
         out.push("HEADER MATCH")
       } else if (typeof o.header === "boolean") {
         out.push(`HEADER ${o.header ? "true" : "false"}`)
       } else {
-        throw new Error(`COPY: header must be a boolean or "MATCH" — got "${String(o.header)}".`)
+        throw new InvalidDdlError(
+          `COPY: header must be a boolean or "MATCH" — got "${String(o.header)}".`,
+        )
       }
     }
 
@@ -2120,12 +2129,12 @@ export class DDLPrinter {
   private printCreatePolicy(node: CreatePolicyNode): string {
     assertFeature(this.dialect, "ROW_LEVEL_SECURITY")
     if (node.permissive && node.restrictive) {
-      throw new Error(
+      throw new InvalidDdlError(
         "CREATE POLICY: permissive and restrictive are mutually exclusive — set only one.",
       )
     }
     if (!node.table) {
-      throw new Error(
+      throw new InvalidDdlError(
         `CREATE POLICY "${node.name}" requires a target table — call .on(table) before compiling.`,
       )
     }
@@ -2150,7 +2159,7 @@ export class DDLPrinter {
           parts.push("FOR", node.forCommand)
           break
         default:
-          throw new Error(
+          throw new InvalidDdlError(
             `CREATE POLICY: forCommand must be one of ALL / SELECT / INSERT / UPDATE / DELETE — got "${String(
               (node as { forCommand: string }).forCommand,
             )}".`,
@@ -2181,7 +2190,7 @@ export class DDLPrinter {
   private printDropPolicy(node: DropPolicyNode): string {
     assertFeature(this.dialect, "ROW_LEVEL_SECURITY")
     if (!node.table) {
-      throw new Error(
+      throw new InvalidDdlError(
         `DROP POLICY "${node.name}" requires a target table — call .on(table) before compiling.`,
       )
     }
@@ -2210,7 +2219,7 @@ export class DDLPrinter {
   private printAlterPolicy(node: AlterPolicyNode): string {
     assertFeature(this.dialect, "ROW_LEVEL_SECURITY")
     if (!node.table) {
-      throw new Error(
+      throw new InvalidDdlError(
         `ALTER POLICY "${node.name}" requires a target table — call .on(table) before compiling.`,
       )
     }
@@ -2220,13 +2229,13 @@ export class DDLPrinter {
     const hasWithCheck = node.withCheck !== undefined
     const hasModify = hasRoles || hasUsing || hasWithCheck
     if (hasRename && hasModify) {
-      throw new Error(
+      throw new InvalidDdlError(
         `ALTER POLICY "${node.name}": RENAME TO and the modify-form clauses ` +
           `(TO / USING / WITH CHECK) are mutually exclusive — set only one form per statement.`,
       )
     }
     if (!hasRename && !hasModify) {
-      throw new Error(
+      throw new InvalidDdlError(
         `ALTER POLICY "${node.name}" requires at least one clause — ` +
           `set .renameTo(...), .to(...), .using(...), or .withCheck(...).`,
       )
@@ -2248,7 +2257,7 @@ export class DDLPrinter {
       // Empty array is a builder-side mistake — PG would emit `TO`
       // without role names and reject the statement.
       if (node.roles!.length === 0) {
-        throw new Error(
+        throw new InvalidDdlError(
           `ALTER POLICY "${node.name}": .to(...) requires at least one role name — ` +
             `pass undefined (skip the call) to leave roles unchanged.`,
         )
@@ -2301,7 +2310,7 @@ export class DDLPrinter {
     validateFunctionName(node.name)
     validateDataType(node.returns)
     if (node.immutable && node.stable) {
-      throw new Error(
+      throw new InvalidDdlError(
         `CREATE FUNCTION "${node.name}": IMMUTABLE and STABLE are mutually exclusive — set only one volatility.`,
       )
     }
@@ -2317,7 +2326,7 @@ export class DDLPrinter {
     parts.push("RETURNS", node.returns)
 
     if (node.language !== "sql" && node.language !== "plpgsql") {
-      throw new Error(
+      throw new InvalidDdlError(
         `CREATE FUNCTION "${node.name}": language must be "sql" or "plpgsql", got ${JSON.stringify(node.language)}.`,
       )
     }
@@ -2334,7 +2343,7 @@ export class DDLPrinter {
         node.parallel !== "restricted" &&
         node.parallel !== "unsafe"
       ) {
-        throw new Error(
+        throw new InvalidDdlError(
           `CREATE FUNCTION "${node.name}": parallel must be "safe" / "restricted" / "unsafe".`,
         )
       }
@@ -2343,7 +2352,9 @@ export class DDLPrinter {
 
     if (node.security !== undefined) {
       if (node.security !== "definer" && node.security !== "invoker") {
-        throw new Error(`CREATE FUNCTION "${node.name}": security must be "definer" or "invoker".`)
+        throw new InvalidDdlError(
+          `CREATE FUNCTION "${node.name}": security must be "definer" or "invoker".`,
+        )
       }
       parts.push("SECURITY", node.security === "definer" ? "DEFINER" : "INVOKER")
     }
@@ -2355,7 +2366,7 @@ export class DDLPrinter {
 
     if (isStatementBlock(node.body)) {
       if (node.language !== "plpgsql") {
-        throw new Error(
+        throw new InvalidDdlError(
           `CREATE FUNCTION "${node.name}": a statement body needs LANGUAGE plpgsql — ` +
             "call .languagePlpgsql(), or give an expression body for LANGUAGE sql.",
         )
@@ -2486,14 +2497,13 @@ export class DDLPrinter {
    */
   private printEmbedded(node: ASTNode): string {
     if (!this.selectPrinter) {
-      throw new Error(
-        "DDLPrinter: a statement inside a function body requires a SELECT printer. " +
-          "Use compileDDL(db, node) or generateDDL(db) from sumak/ddl so the dialect's printer is wired up.",
+      throw new InternalError(
+        "DDLPrinter has no SELECT printer for a statement inside a function body",
       )
     }
     const rendered = this.selectPrinter(node as SelectNode)
     if (rendered.params.length > 0) {
-      throw new Error(
+      throw new InvalidDdlError(
         "A statement inside a plpgsql body cannot carry parameters — inside $$ … $$ a " +
           "placeholder names the function's own argument. Reference the argument or a " +
           "declared variable by name.",
@@ -2521,7 +2531,7 @@ export class DDLPrinter {
   /** Render one entry in the `CREATE FUNCTION` parameter list. */
   private renderFunctionArg(fnName: string, arg: FunctionArg): string {
     if (!arg.name) {
-      throw new Error(
+      throw new InvalidDdlError(
         `CREATE FUNCTION "${fnName}": every argument needs a name (got an empty string).`,
       )
     }
@@ -2530,7 +2540,7 @@ export class DDLPrinter {
     const parts: string[] = []
     if (arg.mode !== undefined && arg.mode !== "IN") {
       if (arg.mode !== "OUT" && arg.mode !== "INOUT" && arg.mode !== "VARIADIC") {
-        throw new Error(
+        throw new InvalidDdlError(
           `CREATE FUNCTION "${fnName}": argument mode must be IN / OUT / INOUT / VARIADIC, got ${JSON.stringify(arg.mode)}.`,
         )
       }
@@ -2569,10 +2579,12 @@ export class DDLPrinter {
     assertFeature(this.dialect, "CREATE_TRIGGER")
     validateFunctionName(node.name)
     if (!node.table) {
-      throw new Error(`CREATE TRIGGER "${node.name}": .on(table) is required before compiling.`)
+      throw new InvalidDdlError(
+        `CREATE TRIGGER "${node.name}": .on(table) is required before compiling.`,
+      )
     }
     if (!node.functionName) {
-      throw new Error(
+      throw new InvalidDdlError(
         `CREATE TRIGGER "${node.name}": .executeFunction(name) is required before compiling.`,
       )
     }
@@ -2581,28 +2593,28 @@ export class DDLPrinter {
       validateFunctionName(node.functionSchema)
     }
     if (!node.events || node.events.length === 0) {
-      throw new Error(
+      throw new InvalidDdlError(
         `CREATE TRIGGER "${node.name}": at least one event (INSERT / UPDATE / DELETE / TRUNCATE) is required.`,
       )
     }
     if (node.timing !== "BEFORE" && node.timing !== "AFTER" && node.timing !== "INSTEAD OF") {
-      throw new Error(
+      throw new InvalidDdlError(
         `CREATE TRIGGER "${node.name}": timing must be BEFORE / AFTER / INSTEAD OF, got ${JSON.stringify(node.timing)}.`,
       )
     }
     if (node.forEach !== "ROW" && node.forEach !== "STATEMENT") {
-      throw new Error(
+      throw new InvalidDdlError(
         `CREATE TRIGGER "${node.name}": forEach must be ROW or STATEMENT, got ${JSON.stringify(node.forEach)}.`,
       )
     }
     if (node.updateOf && node.updateOf.length > 0 && !node.events.includes("UPDATE")) {
-      throw new Error(
+      throw new InvalidDdlError(
         `CREATE TRIGGER "${node.name}": UPDATE OF column list is only valid with the UPDATE event.`,
       )
     }
     for (const e of node.events) {
       if (e !== "INSERT" && e !== "UPDATE" && e !== "DELETE" && e !== "TRUNCATE") {
-        throw new Error(
+        throw new InvalidDdlError(
           `CREATE TRIGGER "${node.name}": event must be INSERT / UPDATE / DELETE / TRUNCATE, got ${JSON.stringify(e)}.`,
         )
       }
@@ -2610,12 +2622,12 @@ export class DDLPrinter {
     if (node.constraint?.deferrable) {
       // PG: `CONSTRAINT TRIGGER` must be AFTER + FOR EACH ROW.
       if (node.timing !== "AFTER") {
-        throw new Error(
+        throw new InvalidDdlError(
           `CREATE CONSTRAINT TRIGGER "${node.name}": timing must be AFTER (constraint triggers fire at commit / row time).`,
         )
       }
       if (node.forEach !== "ROW") {
-        throw new Error(
+        throw new InvalidDdlError(
           `CREATE CONSTRAINT TRIGGER "${node.name}": granularity must be FOR EACH ROW.`,
         )
       }
@@ -2664,7 +2676,9 @@ export class DDLPrinter {
     assertFeature(this.dialect, "CREATE_TRIGGER")
     validateFunctionName(node.name)
     if (!node.table) {
-      throw new Error(`DROP TRIGGER "${node.name}": .on(table) is required before compiling.`)
+      throw new InvalidDdlError(
+        `DROP TRIGGER "${node.name}": .on(table) is required before compiling.`,
+      )
     }
     const parts: string[] = ["DROP TRIGGER"]
     if (node.ifExists) parts.push("IF EXISTS")
@@ -2761,7 +2775,7 @@ export class DDLPrinter {
           // Subquery IN is not supportable in a DDL expression context
           // without bringing the full BasePrinter.printSelect pipeline
           // along — refuse and point at raw SQL.
-          throw new Error(
+          throw new InvalidDdlError(
             "DDLPrinter: IN (subquery) is not supported in DDL contexts — use raw SQL.",
           )
         }
@@ -2774,7 +2788,7 @@ export class DDLPrinter {
         // (which becomes a literal question-mark in the SQL text and
         // either breaks the driver or — worse — silently binds an
         // unrelated parameter). Pushes the user at a supported form.
-        throw new Error(
+        throw new InvalidDdlError(
           `DDLPrinter does not support expression type "${(node as { type: string }).type}" ` +
             "in DDL contexts (CHECK/DEFAULT/WHERE). Use sql`<raw sql>` via sql.unsafe() for complex expressions.",
         )
