@@ -182,7 +182,7 @@ const schema = defineSchema({
 - `.references("table", "column")` is a foreign key. Both names are checked against the schema.
 - Also: `.unique()`, `.check()`, `.onDelete()`, `.onUpdate()`, `.comment()`. Table level constraints, composite keys and indexes go through `defineTable(name, columns, { constraints, indexes })`.
 
-The factories are `integer`, `bigint`, `smallint`, `serial`, `bigserial`, `text`, `varchar`, `char`, `boolean`, `timestamp`, `timestamptz`, `date`, `time`, `interval`, `uuid`, `json`, `jsonb`, `numeric`, `real`, `doublePrecision`, `bytea` and `enumType`. They are also exported from `sumak/schema`.
+The factories are `integer`, `bigint`, `smallint`, `serial`, `bigserial`, `text`, `varchar`, `char`, `boolean`, `timestamp`, `timestamptz`, `date`, `time`, `interval`, `uuid`, `json`, `jsonb`, `numeric`, `real`, `doublePrecision`, `bytea` and `enumType`. `sumak/schema` re-exports them; that entry is deprecated and goes in 0.6.
 
 ### Row types (`InferSelectModel`, etc.)
 
@@ -2665,7 +2665,7 @@ const user = await db
   .selectFrom("users")
   .select("id", "name")
   .where(({ users }) => users.id.eq(1))
-  .one() // Row; throws unless exactly one row came back
+  .one() // Row; NotFoundError for no row, TooManyRowsError for more than one
 const found = await db
   .selectFrom("users")
   .select("id", "name")
@@ -2692,6 +2692,8 @@ for await (const row of db.selectFrom("users").select("id").stream()) {
 ```
 
 Every execute method takes `{ signal }` to cancel the query with an `AbortSignal` (`AbortError` is thrown, and `withSignal` is exported for drivers). Without a driver, `.many()` / `.one()` / `.first()` / `.exec()` throw `MissingDriverError`; `.toSQL()` still works.
+
+`.many()`, `.one()` and `.first()` on an INSERT, UPDATE, DELETE or MERGE need `returning()` or `returningAll()`. Without it the call is a type error, and a JavaScript caller gets `NoReturningError` before anything is sent: `INSERT without RETURNING has no rows; use .exec()`. `.one()` throws `NotFoundError` for no row and `TooManyRowsError` for more than one; `.first()` returns `null` for no row.
 
 `onQuery` is called around every driver call with `{ phase: "start" | "end" | "error", sql, params, durationMs?, rowCount?, error? }`. The `sumak/otel` entry has `createOtelListener` to turn these events into spans.
 

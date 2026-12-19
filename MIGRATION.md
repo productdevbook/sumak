@@ -1,7 +1,11 @@
 # Migrating sumak
 
-Two guides, newest first: [0.3 to 0.4](#03-to-04) and [0.2 to 0.3](#02-to-03). Code marked **Before** is the old version. Code marked **After** compiles against the new one.
+Three guides, newest first: [0.4 to 0.5](#04-to-05), [0.3 to 0.4](#03-to-04) and [0.2 to 0.3](#02-to-03). Code marked **Before** is the old version. Code marked **After** compiles against the new one.
 
+- [0.4 to 0.5](#04-to-05)
+  - [Errors](#errors)
+  - [Entries and names](#entries-and-names)
+  - [Type errors](#type-errors)
 - [0.3 to 0.4](#03-to-04)
   - [Queries and printing](#queries-and-printing)
   - [Pipeline and plugins](#pipeline-and-plugins)
@@ -15,6 +19,159 @@ Two guides, newest first: [0.3 to 0.4](#03-to-04) and [0.2 to 0.3](#02-to-03). C
   - [DDL and migrations](#ddl-and-migrations)
   - [Plugins](#plugins)
   - [Types](#types)
+
+## 0.4 to 0.5
+
+0.5 is not released yet. This guide lists the changes merged on main so far and grows with each one. Run `tsc`, then your tests: the changes below that throw do so when the query is built or run, not at import time.
+
+### Errors
+
+**Every error has a stable `code`.** Every error sumak throws extends `SumakError` and has one `code`, such as `SUMAK_QUERY_ALL_ROWS`. `AbortError`, the migration errors and `CliError` are included. Switch on the code or the class, not on the message: many messages changed. The codes are listed in the [README](./README.md#error-model), and `SumakErrorCode` is their union. `SumakError`, `SecurityError` and `UnexpectedRowCountError` are abstract now: `instanceof` still works, `new` does not.
+
+**Builders throw `InvalidArgumentError` where they threw `RangeError` or `TypeError`.** `limit(-1)` is one case.
+
+**Before**
+
+```ts old
+try {
+  db.selectFrom("users").select("id").limit(n)
+} catch (e) {
+  if (e instanceof RangeError) badRequest()
+}
+```
+
+**After**
+
+```ts
+import { InvalidArgumentError } from "sumak"
+
+try {
+  db.selectFrom("users").select("id").limit(n)
+} catch (e) {
+  if (e instanceof InvalidArgumentError) badRequest()
+}
+```
+
+`limit(-1)` throws `.limit() needs a non-negative integer, got -1` with the code `SUMAK_ARG_INVALID`.
+
+**`.one()` throws `NotFoundError` or `TooManyRowsError`.** Both extend `UnexpectedRowCountError`, carry `rowCount` and the `sql`, and say what to do. `.one({ error })` throws what you return instead.
+
+**Before**
+
+```ts old
+try {
+  await db
+    .selectFrom("users")
+    .select("id")
+    .where(({ users }) => users.id.eq(id))
+    .one()
+} catch (e) {
+  if (e instanceof UnexpectedRowCountError) notFound() // "expected exactly one row, got 0"
+}
+```
+
+**After**
+
+```ts
+import { NotFoundError } from "sumak"
+
+try {
+  await db
+    .selectFrom("users")
+    .select("id")
+    .where(({ users }) => users.id.eq(id))
+    .one()
+} catch (e) {
+  if (e instanceof NotFoundError) notFound()
+}
+
+// or throw your own error:
+await db
+  .selectFrom("users")
+  .select("id")
+  .where(({ users }) => users.id.eq(id))
+  .one({ error: () => new Error("no such user") })
+```
+
+Without `error`, an empty result throws `NotFoundError`: `.one() found 0 rows for: SELECT "id" FROM "users" WHERE ("id" = $1). Use .first() if the row may be missing.`, and more than one row throws `TooManyRowsError`. The message holds the statement text without parameter values.
+
+**`sumak()` refuses an option it does not know.** 0.4 ignored it. It throws `InvalidConfigError` (`SUMAK_CONFIG_INVALID`) with the nearest known name when there is one. A removed option says what replaced it.
+
+**Before**
+
+```ts old
+const db = sumak({ dialect: pgDialect(), schema, optimise: { rules: [myRule] } })
+```
+
+**After**
+
+```ts
+const db = sumak({ dialect: pgDialect(), schema, optimize: { rules: [myRule] } })
+```
+
+The first version throws `unknown option "optimise" (did you mean "optimize"?)`. `tables` throws `unknown option "tables": pass schema: defineSchema({ tables })`; `optimizeQueries` and `rules` throw a message that points to `optimize: { rules }`. The options are `dialect`, `schema`, `plugins`, `hooks`, `driver`, `onQuery`, `normalize` and `optimize`.
+
+**Rows from a write without RETURNING.** `.many()`, `.one()` and `.first()` on an INSERT, UPDATE, DELETE or MERGE without `returning()` or `returningAll()` were already type errors. A caller that gets past the types (plain JavaScript, a cast) now gets `NoReturningError` (`SUMAK_QUERY_NO_RETURNING`) before anything is sent: `INSERT without RETURNING has no rows; use .exec()`. Use `.exec()`, or add `returning()`.
+
+**Constructors changed.** This matters only if you construct these classes yourself.
+
+| Class                          | 0.4                     | 0.5                               |
+| ------------------------------ | ----------------------- | --------------------------------- |
+| `EmptyQueryError`              | `(queryType, missing?)` | `(message, options?)`             |
+| `MigrationRequiresDriverError` | `()`                    | `(operation)`                     |
+| `CliError`                     | `(message, options?)`   | `(code, message, options?)`       |
+| `AbortError`                   | extends `Error`         | extends `SumakError`, same `name` |
+
+A table name that is not in scope throws `UnknownAliasError` where it threw a plain `Error`, and `SecurityError` is thrown as its subclass `UnsafeInputError`.
+
+### Entries and names
+
+Each name lives in one entry. `api/<entry>.api.md` lists every export of every entry and CI fails when it and the build differ; `bun run api` rewrites it.
+
+| Name                                                                                                                                                                                                                     | 0.4                           | 0.5                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------ |
+| `DDLNode` (type)                                                                                                                                                                                                         | `sumak` and `sumak/ddl`       | `sumak/ddl` only                                                                                 |
+| `SumakConfig` from `sumak/cli`                                                                                                                                                                                           | the CLI config type           | `CliConfig`. `SumakConfig` is the config of `sumak()`, from `sumak`                              |
+| `ColumnBuilder`, `CheckDef`, `ExcludeDef`, `ExcludeElementDef`, `ForeignKeyDef`, `FunctionNames`, `IndexColumn`, `IndexDef`, `PrimaryKeyDef`, `TableConstraints`, `TableNames`, `TableOptions`, `UniqueDef`, `ViewNames` | `sumak/schema` only           | `sumak`                                                                                          |
+| the `sumak/schema` entry                                                                                                                                                                                                 | stable                        | a deprecated re-export of `sumak`; removed in 0.6                                                |
+| `Selectable`, `Insertable`, `Updateable`                                                                                                                                                                                 | the row types                 | deprecated aliases of `InferSelectModel`, `InferInsertModel`, `InferUpdateModel`; removed in 0.6 |
+| `AnyColumn`, `ColumnName`, `FullSelectModel`, `QualifiedColumn`, `ResolveColumnType`, `SelectResult`, `TableName`                                                                                                        | in the internal schema barrel | removed (no entry exported them)                                                                 |
+
+New names:
+
+- `sumak`: the error classes `AllRowsError`, `ConflictingClausesError`, `ConnectionNotSupportedError`, `GeneratedColumnError`, `InternalError`, `InvalidArgumentError`, `InvalidConfigError`, `InvalidDdlError`, `InvalidNodeError`, `InvalidParameterError`, `InvalidQueryError`, `InvalidSchemaError`, `MissingCaslAstError`, `MissingContextError`, `NestedTransactionOptionsError`, `NoReturningError`, `NotFoundError`, `TooManyRowsError`, `TransactionRolledBackError`, `UnknownAliasError`, `UnknownColumnError`, `UnreachableNodeError` and `UnsafeInputError`; the types `SumakErrorCode` and `OneOptions`.
+- `sumak/migrate`: `InvalidMigrationPlanError`.
+- `sumak/cli`: `CliError`.
+
+**Before**
+
+```ts old
+import type { DDLNode } from "sumak"
+import { ColumnBuilder } from "sumak/schema"
+```
+
+**After**
+
+```ts
+import { ColumnBuilder } from "sumak"
+import type { DDLNode } from "sumak/ddl"
+```
+
+### Type errors
+
+**An ambiguous column names the tables that have it.** The refusals of the type system all use one `Problem<"…">` type; only the text of this one changed.
+
+**Before**
+
+```text
+ambiguous column: name the table with a callback
+```
+
+**After**
+
+```text
+ambiguous column "id": users.id and posts.id; select it with a callback
+```
 
 ## 0.3 to 0.4
 
