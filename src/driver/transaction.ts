@@ -1,116 +1,152 @@
-import type { BeginNode, CommitNode, RollbackNode } from "../ast/tcl-nodes.ts"
+import type { BeginNode, TclNode } from "../ast/tcl-nodes.ts"
+import {
+  SumakError,
+  TransactionNotSupportedError,
+  UnsupportedDialectFeatureError,
+} from "../errors.ts"
 import { TclPrinter } from "../printer/tcl.ts"
 import type { SQLDialect } from "../types.ts"
-import { allocQueryEventId } from "./execute.ts"
-import type { Driver, OnQueryListener, QueryEvent } from "./types.ts"
+import { allocQueryEventId, runExecute } from "./execute.ts"
+import { Scope, runScoped, untilSettled, withDriverLock } from "./scope.ts"
+import { AbortError } from "./types.ts"
+import type { Driver, OnQueryListener, QueryEvent, TransactionOptions } from "./types.ts"
+
+export type { TransactionOptions } from "./types.ts"
 
 /**
- * Options for {@link runInTransaction} / `db.transaction()`.
- *
- * Mirrors the `tx.begin(opts)` shape — what you'd hand to the TCL
- * printer directly — so the same option vocabulary covers both the
- * "emit SQL" and "actually run a transaction" paths.
+ * Refuse an option the dialect cannot honour. `false` and `undefined` ask for the default and
+ * pass everywhere.
  */
-export interface TransactionOptions {
-  isolation?:
-    | "READ UNCOMMITTED"
-    | "READ COMMITTED"
-    | "REPEATABLE READ"
-    | "SERIALIZABLE"
-    | "SNAPSHOT"
-  readOnly?: boolean
-  deferrable?: boolean
-  consistentSnapshot?: boolean
-  locking?: "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE"
+export function assertTransactionOptions(dialect: SQLDialect, options: TransactionOptions): void {
+  const refuse = (feature: string): never => {
+    throw new UnsupportedDialectFeatureError(dialect, `transaction option ${feature}`)
+  }
+  if (options.isolation !== undefined) {
+    if (dialect === "sqlite") refuse('"isolation"')
+    if (options.isolation === "SNAPSHOT" && dialect !== "mssql") refuse('isolation: "SNAPSHOT"')
+  }
+  if (options.readOnly === true && (dialect === "sqlite" || dialect === "mssql"))
+    refuse('"readOnly"')
+  if (options.deferrable === true && dialect !== "pg") refuse('"deferrable"')
+  if (options.consistentSnapshot === true && dialect !== "mysql") refuse('"consistentSnapshot"')
+  if (options.locking !== undefined && dialect !== "sqlite") refuse('"locking"')
+}
+
+/** The statements that begin a transaction with `options`, in the order they are sent. */
+export function beginStatements(dialect: SQLDialect, options: TransactionOptions): string[] {
+  assertTransactionOptions(dialect, options)
+  const printer = new TclPrinter(dialect)
+  const out: string[] = []
+  const begin: BeginNode = { type: "tcl_begin" }
+  if (options.isolation !== undefined) {
+    if (dialect === "mysql" || dialect === "mssql") {
+      out.push(printer.print({ type: "tcl_set_transaction", isolation: options.isolation }).sql)
+    } else begin.isolation = options.isolation
+  }
+  if (options.readOnly !== undefined && (dialect === "pg" || dialect === "mysql")) {
+    begin.access = options.readOnly ? "READ ONLY" : "READ WRITE"
+  }
+  if (options.deferrable) begin.deferrable = true
+  if (options.consistentSnapshot) begin.consistentSnapshot = true
+  if (dialect === "sqlite") begin.locking = options.locking ?? "IMMEDIATE"
+  out.push(printer.print(begin).sql)
+  return out
+}
+
+/** SQL Server keeps `SET TRANSACTION ISOLATION LEVEL` for the session; this puts the default back. */
+export function isolationReset(
+  dialect: SQLDialect,
+  options: TransactionOptions,
+): string | undefined {
+  return dialect === "mssql" && options.isolation !== undefined
+    ? "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"
+    : undefined
 }
 
 /**
- * Run `fn` inside a transaction. Preference order:
- *
- *   1. If the driver provides a `transaction(fn)` method, use it. This
- *      is the safest path: the driver owns how a connection is pinned
- *      to the scope and how BEGIN/COMMIT/ROLLBACK actually fire.
- *      `fn` receives a scoped Driver whose `query`/`execute` calls run
- *      inside the transaction.
- *
- *   2. Otherwise, emit BEGIN / COMMIT / ROLLBACK on the existing driver
- *      via `driver.execute`. This works for many drivers (pg, sqlite,
- *      mysql2 with a single-connection pool) but is NOT safe for any
- *      driver that multiplexes connections per call — `fn` may run on
- *      a different connection than BEGIN did, silently bypassing the
- *      transaction. Drivers that fan out across connections should
- *      implement `transaction()` themselves.
- *
- * Commits on resolve; rolls back on throw (then rethrows).
+ * Keep the callback's error as it was thrown; an `Error` that can take it gets the ROLLBACK
+ * failure on `rollbackError`.
+ */
+export function attachRollbackError(error: unknown, rollbackError: unknown): void {
+  if (!(error instanceof Error) || Object.isFrozen(error)) return
+  try {
+    ;(error as Error & { rollbackError?: unknown }).rollbackError = rollbackError
+  } catch {
+    // A sealed or proxied error keeps its own shape.
+  }
+}
+
+function pickTransactionOptions(options: TransactionOptions): TransactionOptions {
+  const out: { -readonly [K in keyof TransactionOptions]: TransactionOptions[K] } = {}
+  if (options.isolation !== undefined) out.isolation = options.isolation
+  if (options.readOnly !== undefined) out.readOnly = options.readOnly
+  if (options.deferrable !== undefined) out.deferrable = options.deferrable
+  if (options.consistentSnapshot !== undefined) out.consistentSnapshot = options.consistentSnapshot
+  if (options.locking !== undefined) out.locking = options.locking
+  return out
+}
+
+/**
+ * Run `fn` inside a transaction on a bare driver, by the rules of {@link runTransaction}. Used by
+ * the live-schema readers, which hold a driver rather than an instance.
  */
 export async function runInTransaction<T>(
   driver: Driver,
   dialect: SQLDialect,
   fn: (tx: Driver) => Promise<T>,
-  opts: TransactionOptions & { signal?: AbortSignal; onQuery?: OnQueryListener } = {},
 ): Promise<T> {
-  if (driver.transaction) {
-    return runWithTxEvents(opts.onQuery, (wrappedFn) =>
-      driver.transaction!(wrappedFn, opts.signal ? { signal: opts.signal } : undefined),
-    )(fn)
-  }
-  return manualTransaction(driver, dialect, fn, opts)
+  return runTransaction({
+    driver,
+    dialect,
+    options: {},
+    listener: undefined,
+    fn: (scope) => fn(scope.facade),
+  })
 }
 
 /**
- * Wrap the transactional path in begin / commit / rollback observability
- * events. Shared by the delegated-driver path ({@link runInTransaction})
- * and the manual TCL path ({@link manualTransaction}) so observers see
- * the same lifecycle regardless of which branch the driver lands on.
+ * Wrap a transaction in begin / commit / rollback observability events with one id. Statements
+ * inside it keep their own events.
  */
-function runWithTxEvents(
+export async function runWithTxEvents<T>(
   listener: OnQueryListener | undefined,
-  runTx: <T>(fn: (tx: Driver) => Promise<T>) => Promise<T>,
-) {
-  return async <T>(fn: (tx: Driver) => Promise<T>): Promise<T> => {
-    const id = allocQueryEventId()
-    const emit = (event: QueryEvent): void => {
-      if (!listener) return
-      try {
-        listener(event)
-      } catch {
-        // Observability must never take down a query.
-      }
+  run: () => Promise<T>,
+): Promise<T> {
+  const id = allocQueryEventId()
+  const emit = (event: QueryEvent): void => {
+    if (!listener) return
+    try {
+      listener(event)
+    } catch {
+      // Observability must never take down a query.
     }
-    const start = now()
+  }
+  const start = now()
+  emit({ phase: "start", kind: "transaction", sql: "BEGIN", params: [], id, txPhase: "begin" })
+  try {
+    const result = await run()
     emit({
-      phase: "start",
+      phase: "end",
       kind: "transaction",
-      sql: "BEGIN",
+      sql: "COMMIT",
       params: [],
       id,
-      txPhase: "begin",
+      durationMs: now() - start,
+      txPhase: "commit",
     })
-    try {
-      const result = await runTx(fn)
-      emit({
-        phase: "end",
-        kind: "transaction",
-        sql: "COMMIT",
-        params: [],
-        id,
-        durationMs: now() - start,
-        txPhase: "commit",
-      })
-      return result
-    } catch (err) {
-      emit({
-        phase: "error",
-        kind: "transaction",
-        sql: "ROLLBACK",
-        params: [],
-        id,
-        durationMs: now() - start,
-        txPhase: "rollback",
-        error: err,
-      })
-      throw err
-    }
+    return result
+  } catch (err) {
+    emit({
+      phase: "error",
+      kind: "transaction",
+      sql: "ROLLBACK",
+      params: [],
+      id,
+      durationMs: now() - start,
+      txPhase: "rollback",
+      error: err,
+    })
+    throw err
   }
 }
 
@@ -121,47 +157,143 @@ function now(): number {
 }
 
 /**
- * Emit BEGIN / COMMIT / ROLLBACK on the shared driver. Exposed for
- * drivers that want to reuse the sumak TCL pipeline but still own
- * the scoping (e.g. a custom pool wrapper that picks a connection
- * for the whole scope but can't implement `.transaction` directly).
+ * BEGIN, the callback and COMMIT or ROLLBACK, all sent by sumak through `driver.execute`. Only
+ * sound when every call reaches one connection.
  */
-async function manualTransaction<T>(
+async function beginCommit<T>(
   driver: Driver,
   dialect: SQLDialect,
-  fn: (tx: Driver) => Promise<T>,
-  opts: TransactionOptions & { onQuery?: OnQueryListener },
+  options: TransactionOptions,
+  signal: AbortSignal | undefined,
+  fn: (scope: Scope) => Promise<T>,
+  settled: () => void,
 ): Promise<T> {
+  if (signal?.aborted) throw new AbortError()
   const printer = new TclPrinter(dialect)
-  const beginNode: BeginNode = { type: "tcl_begin" }
-  if (opts.isolation) beginNode.isolation = opts.isolation
-  if (opts.readOnly !== undefined) beginNode.access = opts.readOnly ? "READ ONLY" : "READ WRITE"
-  if (opts.deferrable) beginNode.deferrable = true
-  if (opts.consistentSnapshot) beginNode.consistentSnapshot = true
-  if (opts.locking) beginNode.locking = opts.locking
-
-  const commitNode: CommitNode = { type: "tcl_commit" }
-  const rollbackNode: RollbackNode = { type: "tcl_rollback" }
-
-  return runWithTxEvents(opts.onQuery, async (body) => {
-    const begin = printer.print(beginNode)
-    await driver.execute(begin.sql, begin.params)
+  const send = (sql: string): Promise<unknown> => driver.execute(sql, [])
+  const end = (node: TclNode): Promise<unknown> => send(printer.print(node).sql)
+  const reset = async (): Promise<void> => {
+    const sql = isolationReset(dialect, options)
+    if (!sql) return
     try {
-      const result = await body(driver)
-      const commit = printer.print(commitNode)
-      await driver.execute(commit.sql, commit.params)
-      return result
+      await send(sql)
+    } catch {
+      // The transaction has ended either way; a broken session fails its next statement.
+    }
+  }
+  const rollbackQuietly = async (): Promise<void> => {
+    try {
+      await end({ type: "tcl_rollback" })
+    } catch {
+      // Nothing was asked of this transaction yet.
+    }
+  }
+
+  for (const sql of beginStatements(dialect, options)) await send(sql)
+  if (signal?.aborted) {
+    await rollbackQuietly()
+    await reset()
+    throw new AbortError()
+  }
+  const scope = new Scope("transaction", 1, driver, undefined, signal)
+  let value: T
+  try {
+    value = await runScoped(scope, () => fn(scope), settled)
+  } catch (err) {
+    try {
+      await end({ type: "tcl_rollback" })
+    } catch (rollbackError) {
+      attachRollbackError(err, rollbackError)
+    }
+    await reset()
+    throw err
+  }
+  try {
+    await end({ type: "tcl_commit" })
+  } catch (err) {
+    await rollbackQuietly()
+    await reset()
+    throw err
+  }
+  await reset()
+  return value
+}
+
+/**
+ * `db.transaction()` at depth 0. Options are checked against the
+ * dialect before anything is acquired; a pooled driver without `transaction()` is refused.
+ */
+export async function runTransaction<T>(args: {
+  driver: Driver
+  dialect: SQLDialect
+  options: TransactionOptions & { readonly signal?: AbortSignal }
+  listener: OnQueryListener | undefined
+  fn: (scope: Scope) => Promise<T>
+}): Promise<T> {
+  const { driver, dialect, fn } = args
+  const signal = args.options.signal
+  const options = pickTransactionOptions(args.options)
+  if (signal?.aborted) throw new AbortError()
+  assertTransactionOptions(dialect, options)
+
+  let inner: (settled: () => void) => Promise<T>
+  if (driver.transaction) {
+    inner = (settled) =>
+      withDriverLock(driver, signal, () =>
+        driver.transaction!(
+          async (tx) => {
+            const scope = new Scope("transaction", 1, tx, undefined, signal)
+            return runScoped(scope, () => fn(scope), settled)
+          },
+          signal ? { ...options, signal } : options,
+        ),
+      )
+  } else if (driver.connection === "single") {
+    inner = (settled) =>
+      withDriverLock(driver, signal, () =>
+        beginCommit(driver, dialect, options, signal, fn, settled),
+      )
+  } else {
+    throw new TransactionNotSupportedError()
+  }
+  return runWithTxEvents(args.listener, () => untilSettled(signal, inner))
+}
+
+/** `trx.transaction(fn)` inside a transaction: a savepoint on the transaction's connection. */
+export async function runSavepoint<T>(
+  parent: Scope,
+  dialect: SQLDialect,
+  options: object,
+  listener: OnQueryListener | undefined,
+  fn: (scope: Scope) => Promise<T>,
+): Promise<T> {
+  parent.check()
+  if (Object.values(options).some((v) => v !== undefined)) {
+    throw new SumakError(
+      "a nested transaction is a savepoint and takes no options; set them on the outermost db.transaction()",
+    )
+  }
+  const name = `sumak_sp_${parent.depth}`
+  const printer = new TclPrinter(dialect)
+  const send = (node: TclNode): Promise<unknown> =>
+    runExecute(parent.driver, printer.print(node), undefined, listener)
+  return parent.hold(async () => {
+    await send({ type: "tcl_savepoint", name })
+    const child = new Scope("savepoint", parent.depth + 1, parent.driver, parent)
+    try {
+      const value = await runScoped(child, () => fn(child))
+      if (dialect !== "mssql") await send({ type: "tcl_release_savepoint", name })
+      return value
     } catch (err) {
-      const rollback = printer.print(rollbackNode)
-      try {
-        await driver.execute(rollback.sql, rollback.params)
-      } catch (rollbackErr) {
-        // Surface the original error; attach the rollback failure so
-        // observability doesn't lose it. Prefer the user's error — the
-        // rollback failure is almost always a downstream consequence.
-        ;(err as Error & { rollbackError?: unknown }).rollbackError = rollbackErr
+      if (!parent.isAborted()) {
+        try {
+          await send({ type: "tcl_rollback", toSavepoint: name })
+        } catch (rollbackError) {
+          attachRollbackError(err, rollbackError)
+          parent.markFailed(err)
+        }
       }
       throw err
     }
-  })(fn)
+  })
 }

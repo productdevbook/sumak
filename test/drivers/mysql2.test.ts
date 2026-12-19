@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { mysql2Driver } from "../../src/drivers/mysql2.ts"
+import { usersDb } from "../driver/recording-driver.ts"
 
 // mysql2's promise pool returns `[rowsOrOkPacket, fields]`. The adapter
 // has to discriminate: rows come back as an array, OK packets come
@@ -11,11 +12,12 @@ type Query = { sql: string; params: readonly unknown[] }
 function mockPool(opts: {
   rowsByPrefix?: Record<string, Record<string, unknown>[]>
   okByPrefix?: Record<string, { affectedRows: number }>
+  failOn?: RegExp
 }) {
   const log: Query[] = []
   const connLog: Query[] = []
   let released = 0
-  const events: string[] = []
+  let destroyed = 0
 
   function result(sql: string): Record<string, unknown>[] | { affectedRows: number } {
     for (const [prefix, r] of Object.entries(opts.rowsByPrefix ?? {})) {
@@ -30,9 +32,11 @@ function mockPool(opts: {
   const pool = {
     log,
     connLog,
-    events,
     get released() {
       return released
+    },
+    get destroyed() {
+      return destroyed
     },
     async query(
       sql: string,
@@ -48,19 +52,14 @@ function mockPool(opts: {
           values?: readonly unknown[],
         ): Promise<[Record<string, unknown>[] | { affectedRows: number }, unknown]> {
           connLog.push({ sql, params: values ?? [] })
+          if (opts.failOn?.test(sql)) throw new Error(`mock fail: ${sql}`)
           return [result(sql), []]
-        },
-        async beginTransaction() {
-          events.push("BEGIN")
-        },
-        async commit() {
-          events.push("COMMIT")
-        },
-        async rollback() {
-          events.push("ROLLBACK")
         },
         release() {
           released++
+        },
+        destroy() {
+          destroyed++
         },
       }
     },
@@ -97,28 +96,57 @@ describe("mysql2Driver", () => {
     expect(r).toEqual({ affected: 2 })
   })
 
-  it("transaction — delegates to beginTransaction/commit on resolve", async () => {
+  it("transaction — START TRANSACTION / COMMIT on one connection, which is released", async () => {
     const pool = mockPool({ rowsByPrefix: { SELECT: [{ ok: 1 }] } })
-    const driver = mysql2Driver(pool)
-    const result = await driver.transaction!(async (tx) => {
-      const rows = await tx.query("SELECT 1 AS ok", [])
-      expect(rows).toEqual([{ ok: 1 }])
+    const result = await mysql2Driver(pool).transaction!(async (tx) => {
+      expect(await tx.query("SELECT 1 AS ok", [])).toEqual([{ ok: 1 }])
       return 42
-    })
+    }, {})
     expect(result).toBe(42)
-    expect(pool.events).toEqual(["BEGIN", "COMMIT"])
+    expect(pool.connLog.map((q) => q.sql)).toEqual([
+      "START TRANSACTION",
+      "SELECT 1 AS ok",
+      "COMMIT",
+    ])
+    expect(pool.log).toEqual([])
     expect(pool.released).toBe(1)
+  })
+
+  it("transaction — the options are sent on the same connection", async () => {
+    const pool = mockPool({})
+    await usersDb("mysql", mysql2Driver(pool)).transaction(async () => {}, {
+      isolation: "SERIALIZABLE",
+      readOnly: true,
+      consistentSnapshot: true,
+    })
+    expect(pool.connLog.map((q) => q.sql)).toEqual([
+      "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE",
+      "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY",
+      "COMMIT",
+    ])
   })
 
   it("transaction — rollback on throw", async () => {
     const pool = mockPool({})
-    const driver = mysql2Driver(pool)
     await expect(
-      driver.transaction!(async () => {
+      mysql2Driver(pool).transaction!(async () => {
         throw new Error("boom")
-      }),
+      }, {}),
     ).rejects.toThrow("boom")
-    expect(pool.events).toEqual(["BEGIN", "ROLLBACK"])
+    expect(pool.connLog.map((q) => q.sql)).toEqual(["START TRANSACTION", "ROLLBACK"])
     expect(pool.released).toBe(1)
   })
+
+  it.each([/^ROLLBACK/, /^COMMIT/])(
+    "transaction — %s failing destroys the connection",
+    async (failOn) => {
+      const pool = mockPool({ failOn })
+      await expect(
+        mysql2Driver(pool).transaction!(async () => {
+          if (failOn.test("ROLLBACK")) throw "x"
+        }, {}),
+      ).rejects.toEqual(failOn.test("ROLLBACK") ? "x" : new Error("mock fail: COMMIT"))
+      expect([pool.released, pool.destroyed]).toEqual([0, 1])
+    },
+  )
 })

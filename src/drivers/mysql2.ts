@@ -1,5 +1,14 @@
-import type { Driver, DriverCallOptions, ExecuteResult, Row } from "../driver/types.ts"
-import { withSignal } from "../driver/types.ts"
+import { lease } from "../driver/lease.ts"
+import type { Lease } from "../driver/lease.ts"
+import { attachRollbackError, beginStatements } from "../driver/transaction.ts"
+import type {
+  Driver,
+  DriverCallOptions,
+  DriverTransactionOptions,
+  ExecuteResult,
+  Row,
+} from "../driver/types.ts"
+import { AbortError, withSignal } from "../driver/types.ts"
 
 /**
  * Narrow slice of `mysql2`'s promise pool surface. The real package
@@ -29,22 +38,20 @@ export interface Mysql2Pool extends Mysql2Queryable {
   getConnection(): Promise<Mysql2Connection>
 }
 
+/**
+ * A connection checked out of the pool. `destroy()` closes it instead of handing it back, for a
+ * connection whose transaction state is unknown.
+ */
 export interface Mysql2Connection extends Mysql2Queryable {
-  beginTransaction(): Promise<void>
-  commit(): Promise<void>
-  rollback(): Promise<void>
   release(): void
-}
-
-export interface Mysql2DriverOptions {
-  readonly captureTransactions?: boolean
+  destroy(): void
 }
 
 /**
- * Adapt a `mysql2/promise` Pool (or any {@link Mysql2Pool}-shaped
- * object) to sumak's {@link Driver}. mysql2 uses `?` placeholders, which
- * sumak's MySQL printer already emits, so params flow through
- * unchanged.
+ * Adapt a `mysql2/promise` Pool (or any {@link Mysql2Pool}-shaped object) to sumak's
+ * {@link Driver}. mysql2 uses `?` placeholders, which sumak's MySQL printer already emits, so
+ * params flow through unchanged. A pool gets `transaction()`; a single connection
+ * (no `getConnection()`) is declared `connection: "single"`.
  *
  * ```ts
  * import { createPool } from "mysql2/promise"
@@ -55,24 +62,20 @@ export interface Mysql2DriverOptions {
  * const db = sumak({ dialect: mysqlDialect(), driver: mysql2Driver(pool), tables })
  * ```
  *
- * mysql2's Connection speaks `beginTransaction` / `commit` / `rollback`
- * directly (no textual BEGIN), so we delegate to those when the caller
- * opts into {@link Driver.transaction}. Leaving `captureTransactions`
- * off falls back to sumak's default TCL emission on the shared pool.
+ * Transactions are begun as text (`SET TRANSACTION …`, `START TRANSACTION …`) on the checked-out
+ * connection, because `beginTransaction()` takes no options.
  */
-export function mysql2Driver(
-  pool: Mysql2Pool | Mysql2Queryable,
-  options: Mysql2DriverOptions = {},
-): Driver {
-  const captureTx = options.captureTransactions ?? true
-
+export function mysql2Driver(pool: Mysql2Pool | Mysql2Queryable): Driver {
   const runQuery = async (
     client: Mysql2Queryable,
     sql: string,
     params: readonly unknown[],
     opts: DriverCallOptions | undefined,
+    on?: Lease,
   ): Promise<Row[]> => {
-    const task = client.query(sql, params).then(([rows]) => {
+    const sent = client.query(sql, params)
+    on?.track(sent, sql)
+    const task = sent.then(([rows]) => {
       if (!Array.isArray(rows)) return [] as Row[]
       return rows as Row[]
     })
@@ -84,8 +87,11 @@ export function mysql2Driver(
     sql: string,
     params: readonly unknown[],
     opts: DriverCallOptions | undefined,
+    on?: Lease,
   ): Promise<ExecuteResult> => {
-    const task = client.query(sql, params).then(([result]) => {
+    const sent = client.query(sql, params)
+    on?.track(sent, sql)
+    const task = sent.then(([result]) => {
       if (Array.isArray(result)) return { affected: result.length } satisfies ExecuteResult
       const ok = result as Mysql2OkPacket
       return { affected: ok.affectedRows ?? 0 } satisfies ExecuteResult
@@ -93,47 +99,76 @@ export function mysql2Driver(
     return withSignal(opts?.signal, task)
   }
 
-  const base: Driver = {
-    async query(sql, params, options) {
-      return runQuery(pool, sql, params, options)
+  const bind = (client: Mysql2Queryable, on?: Lease): Driver => ({
+    async query(sql, params, opts) {
+      return runQuery(client, sql, params, opts, on)
     },
-    async execute(sql, params, options) {
-      return runExecute(pool, sql, params, options)
+    async execute(sql, params, opts) {
+      return runExecute(client, sql, params, opts, on)
     },
-  }
+  })
 
-  if (!captureTx || !("getConnection" in pool) || typeof pool.getConnection !== "function") {
-    return base
+  const base = bind(pool)
+
+  if (!("getConnection" in pool) || typeof pool.getConnection !== "function") {
+    return { ...base, connection: "single" }
+  }
+  const source = pool as Mysql2Pool
+
+  const checkout = async <T>(
+    signal: AbortSignal | undefined,
+    use: (conn: Mysql2Connection, on: Lease) => Promise<T>,
+  ): Promise<T> => {
+    if (signal?.aborted) throw new AbortError()
+    const conn = await source.getConnection()
+    const on = lease(signal)
+    try {
+      if (signal?.aborted) throw new AbortError()
+      return await use(conn, on)
+    } finally {
+      if (await on.finish()) conn.destroy()
+      else conn.release()
+    }
   }
 
   return {
     ...base,
-    async transaction<T>(fn: (tx: Driver) => Promise<T>, options?: DriverCallOptions): Promise<T> {
-      const conn = await (pool as Mysql2Pool).getConnection()
-      const scoped: Driver = {
-        async query(sql, params, opts) {
-          return runQuery(conn, sql, params, opts ?? options)
-        },
-        async execute(sql, params, opts) {
-          return runExecute(conn, sql, params, opts ?? options)
-        },
-      }
-      await conn.beginTransaction()
-      try {
-        const result = await withSignal(options?.signal, fn(scoped))
-        await conn.commit()
-        return result
-      } catch (err) {
-        try {
-          await conn.rollback()
-        } catch {
-          // As with pg, an already-broken connection may reject
-          // ROLLBACK; the original error wins.
+    connection: "pooled",
+    async transaction<T>(
+      fn: (tx: Driver) => Promise<T>,
+      options: DriverTransactionOptions = {},
+    ): Promise<T> {
+      const begin = beginStatements("mysql", options)
+      return checkout(options.signal, async (conn, on) => {
+        const send = async (sql: string): Promise<void> => {
+          try {
+            await conn.query(sql, [])
+          } catch (err) {
+            on.discard()
+            throw err
+          }
         }
-        throw err
-      } finally {
-        conn.release()
-      }
+        for (const sql of begin) await send(sql)
+        if (options.signal?.aborted) {
+          await send("ROLLBACK")
+          throw new AbortError()
+        }
+        let result: T
+        try {
+          result = await fn(bind(conn, on))
+        } catch (err) {
+          await on.settled()
+          try {
+            await send("ROLLBACK")
+          } catch (rollbackError) {
+            attachRollbackError(err, rollbackError)
+          }
+          throw err
+        }
+        await on.settled()
+        await send("COMMIT")
+        return result
+      })
     },
   }
 }

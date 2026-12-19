@@ -252,9 +252,9 @@ export async function readLiveMysql(
     return { before: {}, removals: [], warnings: [] }
   }
 
-  if (!driver.transaction) {
+  if (!driver.transaction && driver.connection !== "single") {
     throw new Error(
-      "readLiveSchema on mysql needs a driver with `transaction()`: the scratch tables exist on one connection only, and a pool gives each call a different one",
+      'readLiveSchema on mysql needs a driver with `transaction()` or `connection: "single"`: the scratch tables exist on one connection only, and a pool gives each call a different one',
     )
   }
 

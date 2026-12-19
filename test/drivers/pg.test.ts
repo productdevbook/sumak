@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { pgDriver } from "../../src/drivers/pg.ts"
+import { mockPgPool, usersDb } from "../driver/recording-driver.ts"
 
 // Exercise the pg adapter against a hand-rolled pool that matches the
 // tiny `PgPool` interface sumak consumes. We assert two things here:
@@ -72,7 +73,7 @@ describe("pgDriver", () => {
       const rows = await tx.query("SELECT 1 AS ok", [])
       expect(rows).toEqual([{ ok: 1 }])
       return "done"
-    })
+    }, {})
     expect(result).toBe("done")
     const sqls = pool.clientLog.map((q) => q.sql)
     expect(sqls).toEqual(["BEGIN", "SELECT 1 AS ok", "COMMIT"])
@@ -86,17 +87,65 @@ describe("pgDriver", () => {
     await expect(
       driver.transaction!(async () => {
         throw bomb
-      }),
+      }, {}),
     ).rejects.toBe(bomb)
     const sqls = pool.clientLog.map((q) => q.sql)
     expect(sqls).toEqual(["BEGIN", "ROLLBACK"])
     expect(pool.released).toBe(1)
   })
 
-  it("captureTransactions: false — base driver has no transaction override", () => {
-    const pool = mockPool()
-    const driver = pgDriver(pool, { captureTransactions: false })
-    expect(driver.transaction).toBeUndefined()
+  it("a pool is pooled; a client, pg.Client included, is a single connection", () => {
+    const query = mockPool().query
+    expect(pgDriver(mockPool())).toMatchObject({ connection: "pooled" })
+    const pgClient = { query, connect: async () => {}, processID: null }
+    for (const client of [{ query }, pgClient as unknown as { query: typeof query }]) {
+      const driver = pgDriver(client)
+      expect(driver.connection).toBe("single")
+      expect(driver.transaction).toBeUndefined()
+    }
+  })
+
+  it("transaction — the options reach BEGIN", async () => {
+    const pool = mockPgPool()
+    await usersDb("pg", pgDriver(pool)).transaction(async () => {}, {
+      isolation: "SERIALIZABLE",
+      readOnly: true,
+      deferrable: true,
+    })
+    expect(pool.sql()).toEqual([
+      "BEGIN ISOLATION LEVEL SERIALIZABLE READ ONLY DEFERRABLE",
+      "COMMIT",
+    ])
+  })
+
+  it("transaction — a failed ROLLBACK destroys the client and keeps the thrown value", async () => {
+    const error = new Error("boom")
+    for (const thrown of ["x", error]) {
+      const pool = mockPgPool({ failOn: /^ROLLBACK/ })
+      await expect(
+        usersDb("pg", pgDriver(pool)).transaction(async () => {
+          throw thrown
+        }),
+      ).rejects.toBe(thrown)
+      expect(pool.clients[0]!.released).toEqual([true])
+    }
+    expect(error).toHaveProperty("rollbackError.message", "mock fail: ROLLBACK")
+  })
+
+  it("transaction — a failed COMMIT rejects and destroys the client", async () => {
+    const pool = mockPgPool({ failOn: /^COMMIT/ })
+    await expect(usersDb("pg", pgDriver(pool)).transaction(async () => {})).rejects.toThrow(
+      "mock fail: COMMIT",
+    )
+    expect(pool.clients[0]!.released).toEqual([true])
+  })
+
+  it("transaction — a COMMIT the server answered with ROLLBACK rejects", async () => {
+    const pool = mockPgPool({ commitCommand: "ROLLBACK" })
+    await expect(usersDb("pg", pgDriver(pool)).transaction(async () => {})).rejects.toThrow(
+      "COMMIT was rolled back by the server because an earlier statement in this transaction failed",
+    )
+    expect(pool.clients[0]!.released).toEqual([undefined])
   })
 
   it("aborted signal rejects with AbortError before the pool is queried", async () => {

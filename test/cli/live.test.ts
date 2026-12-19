@@ -63,6 +63,7 @@ describe("printWarnings", () => {
 describe("readLive", () => {
   const read = async (dialect: "mysql" | "mssql", tables: string[]) => {
     const driver: Driver = {
+      connection: "single",
       async query(sql) {
         if (/DATABASE\(\)/.test(sql)) return [{ db: "app" }]
         return tables.map((name) => ({ name, TABLE_NAME: name, table_name: name }))

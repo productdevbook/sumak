@@ -17,6 +17,7 @@ import { sumak } from "../../src/sumak.ts"
 // records its call and returns the canned result the test supplied.
 function makeDriver(opts: { rows?: Row[]; affected?: number; shouldThrow?: () => Error }): Driver {
   return {
+    connection: "single",
     async query() {
       if (opts.shouldThrow) throw opts.shouldThrow()
       return opts.rows ?? []

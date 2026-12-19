@@ -79,7 +79,31 @@ export interface DriverCallOptions {
   readonly statementName?: string
 }
 
+export interface TransactionOptions {
+  readonly isolation?:
+    | "READ UNCOMMITTED"
+    | "READ COMMITTED"
+    | "REPEATABLE READ"
+    | "SERIALIZABLE"
+    | "SNAPSHOT"
+  readonly readOnly?: boolean
+  readonly deferrable?: boolean
+  readonly consistentSnapshot?: boolean
+  readonly locking?: "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE"
+}
+
+export interface DriverTransactionOptions extends TransactionOptions {
+  readonly signal?: AbortSignal
+}
+
 export interface Driver {
+  /**
+   * `"single"`: one connection serves every call, so sumak may send BEGIN / COMMIT itself and
+   * serialises callers. Default `"pooled"`: calls may land on different connections, and
+   * `db.transaction()` needs {@link Driver.transaction}.
+   */
+  readonly connection?: "single" | "pooled"
+
   /**
    * Run a statement and return every row. Used for SELECT, and for
    * INSERT/UPDATE/DELETE when `RETURNING` was requested.
@@ -97,21 +121,14 @@ export interface Driver {
   ): Promise<ExecuteResult>
 
   /**
-   * Optional: begin a transaction and return a scoped `Driver` whose
-   * `query` and `execute` calls run inside it. If absent, sumak falls
-   * back to emitting BEGIN/COMMIT/ROLLBACK as ordinary statements on
-   * the parent driver — works, but may share the driver's connection
-   * pool semantics (e.g. pg's auto-commit per pool.query).
-   *
-   * The returned function receives a scoped driver and must resolve
-   * with the caller's result; sumak calls COMMIT on resolve and
-   * ROLLBACK on throw.
-   *
-   * If an `AbortSignal` fires while the transaction is open, sumak
-   * aborts the in-flight statement (driver-permitting) and calls
-   * ROLLBACK. The `fn` reject propagates to the caller.
+   * Optional: acquire one connection, begin a transaction with every option of `options` (or
+   * reject before sending anything), call `fn` once with a driver bound to that connection,
+   * COMMIT when it resolves and ROLLBACK when it rejects, then release the connection. A
+   * connection whose COMMIT or ROLLBACK failed, or that had a statement in flight when
+   * `options.signal` fired, is destroyed instead of returned to the pool. Without this method
+   * `db.transaction()` needs `connection: "single"`.
    */
-  transaction?<T>(fn: (tx: Driver) => Promise<T>, options?: DriverCallOptions): Promise<T>
+  transaction?<T>(fn: (tx: Driver) => Promise<T>, options: DriverTransactionOptions): Promise<T>
 
   /**
    * Optional: row-by-row streaming. When present, sumak's

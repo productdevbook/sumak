@@ -6,9 +6,16 @@ import { runnersFor } from "./builder/runners.ts"
 import type { Dialect } from "./dialect/types.ts"
 import { MissingDriverError, runExecute, runQuery } from "./driver/execute.ts"
 import type { SumakExecutor } from "./driver/execute.ts"
-import { runInTransaction } from "./driver/transaction.ts"
-import type { TransactionOptions } from "./driver/transaction.ts"
-import type { Driver, ExecuteResult, OnQueryListener, Row } from "./driver/types.ts"
+import { gatedDriver } from "./driver/scope.ts"
+import type { Scope } from "./driver/scope.ts"
+import { runSavepoint, runTransaction } from "./driver/transaction.ts"
+import type {
+  Driver,
+  ExecuteResult,
+  OnQueryListener,
+  Row,
+  TransactionOptions,
+} from "./driver/types.ts"
 import { SumakError } from "./errors.ts"
 import { normalizeQuery } from "./normalize/query.ts"
 import type { NormalizeOptions } from "./normalize/types.ts"
@@ -159,6 +166,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
 {
   readonly #core: Core
   readonly #driver: Driver | undefined
+  readonly #scope: Scope | undefined
   readonly #write: WriteRoot<WritableDb<S>, D>
   readonly #ctx: QueryContext
 
@@ -167,7 +175,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   readonly dialect: Dialect<D>
 
   /** @internal Use `sumak()`. */
-  constructor(core: Core, driver?: Driver) {
+  constructor(core: Core, driver?: Driver, scope?: Scope) {
     const ctx: { -readonly [K in keyof QueryContext]: QueryContext[K] } = {
       dialect: core.dialect,
       compile: (node) => compileWith(core, node),
@@ -178,6 +186,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     ctx.executor = this
     this.#core = core
     this.#driver = driver
+    this.#scope = scope
     this.#ctx = ctx
     this.#write = writeRoot<WritableDb<S>, D>(ctx)
     this.definition = core.schema as S
@@ -239,18 +248,26 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
 
   /**
    * Run a block inside a database transaction; commits when it resolves, rolls back when it
-   * throws. The callback gets the same typed object, bound to the transaction's connection.
+   * throws. The callback gets the same typed object, bound to the transaction's connection; it
+   * refuses every call once the block has ended. Called on that object, it opens a savepoint.
    */
   async transaction<T>(
     fn: (tx: Sumak<S, D>) => Promise<T>,
-    opts: TransactionOptions = {},
+    options: TransactionOptions & { readonly signal?: AbortSignal } = {},
   ): Promise<T> {
-    return runInTransaction(
-      this.driver(),
-      this.#core.dialect.name,
-      async (scoped) => fn(new Sumak<S, D>(this.#core, scoped)),
-      { ...opts, onQuery: this.onQuery() },
-    )
+    const scope = this.#scope
+    const scoped = (s: Scope): Promise<T> => fn(new Sumak<S, D>(this.#core, this.#driver, s))
+    if (scope) {
+      return runSavepoint(scope, this.#core.dialect.name, options, this.onQuery(), scoped)
+    }
+    if (!this.#driver) throw new MissingDriverError()
+    return runTransaction({
+      driver: this.#driver,
+      dialect: this.#core.dialect.name,
+      options,
+      listener: this.onQuery(),
+      fn: scoped,
+    })
   }
 
   /** A new instance with more plugins; this one is unchanged. */
@@ -258,7 +275,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     const adopted = adoptPlugins(this.#core.schema, plugins)
     const core = rebuild(this.#core, [...this.#core.plugins, ...adopted], this.#core.hooks.fork())
     runSetup(core, adopted)
-    return new Sumak<S, D>(core, this.#driver)
+    return new Sumak<S, D>(core, this.#driver, this.#scope)
   }
 
   /** A new instance whose unqualified table names are prefixed with `schema`; `"audit.logs"` is left alone. */
@@ -268,7 +285,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
       [...this.#core.plugins, new WithSchemaPlugin(schema)],
       this.#core.hooks,
     )
-    return new Sumak<S, D>(core, this.#driver)
+    return new Sumak<S, D>(core, this.#driver, this.#scope)
   }
 
   /** Register a hook handler. Returns the function that removes it. */
@@ -297,12 +314,13 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   }
 
   driver(): Driver {
+    if (this.#scope) return this.#scope.facade
     if (!this.#driver) throw new MissingDriverError()
-    return this.#driver
+    return gatedDriver(this.#driver)
   }
 
   driverOrNull(): Driver | undefined {
-    return this.#driver
+    return this.#scope ? this.#scope.facade : this.#driver
   }
 
   dialectName(): D {

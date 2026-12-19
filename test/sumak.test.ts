@@ -38,6 +38,7 @@ const db = sumak({ dialect: pgDialect(), schema })
 function recordingDriver(): { driver: Driver; log: string[] } {
   const log: string[] = []
   const driver: Driver = {
+    connection: "single",
     async query(sql, params) {
       log.push(`query ${sql} ${JSON.stringify(params)}`)
       return [{ id: 1, name: "a" }]

@@ -21,6 +21,7 @@ function recordingDriver(
   }[] = []
   return {
     calls,
+    connection: "single",
     async query(sql, params) {
       calls.push({ kind: "query", sql, params })
       if (failOn?.(sql)) throw new Error(`mock fail: ${sql}`)
@@ -83,6 +84,41 @@ describe("db.transaction (manual BEGIN/COMMIT path)", () => {
     expect(begin).toContain("SERIALIZABLE")
     expect(begin).toContain("READ ONLY")
   })
+
+  it.each([
+    ["rollback", "ROLLBACK"],
+    ["commit", "COMMIT"],
+  ])("surfaces the right error when the %s fails", async (_, statement) => {
+    const driver = recordingDriver([], (sql) => sql === statement)
+    const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: TABLES }) })
+    const boom = new Error("boom")
+    const run = db.transaction(async () => {
+      if (statement === "ROLLBACK") throw boom
+    })
+    const error = await run.catch((e: unknown) => e)
+    if (statement === "ROLLBACK") {
+      expect(error).toBe(boom)
+      expect(boom).toHaveProperty("rollbackError.message", "mock fail: ROLLBACK")
+    } else expect((error as Error).message).toBe("mock fail: COMMIT")
+  })
+
+  it.each(["x", undefined, Object.freeze(new Error("frozen"))])(
+    "rethrows %s unchanged when the ROLLBACK fails too",
+    async (thrown) => {
+      const driver = recordingDriver([], (sql) => sql === "ROLLBACK")
+      const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: TABLES }) })
+      const caught = await db
+        .transaction(async () => {
+          throw thrown
+        })
+        .then(
+          () => "resolved",
+          (e: unknown) => ({ e }),
+        )
+      expect(caught).toEqual({ e: thrown })
+      expect((caught as { e: unknown }).e).toBe(thrown)
+    },
+  )
 
   it("throws MissingDriverError when the Sumak instance has no driver", async () => {
     const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: TABLES }) })

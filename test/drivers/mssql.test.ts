@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { mssqlDriver } from "../../src/drivers/mssql.ts"
+import { usersDb } from "../driver/recording-driver.ts"
 
 // The `mssql` package binds positional params via `request.input("p0",
 // value)` — the adapter has to build up the request that way. The
@@ -14,6 +15,7 @@ interface Recorded {
 function mockPool(opts: {
   recordsetByPrefix?: Record<string, Record<string, unknown>[]>
   affectedByPrefix?: Record<string, number>
+  failOn?: "commit" | "rollback"
 }) {
   const requests: Recorded[] = []
   const txEvents: string[] = []
@@ -53,14 +55,16 @@ function mockPool(opts: {
     request: makeRequest,
     transaction() {
       return {
-        async begin() {
-          txEvents.push("BEGIN")
+        async begin(level?: number) {
+          txEvents.push(level === undefined ? "BEGIN" : `BEGIN ${level}`)
         },
         async commit() {
           txEvents.push("COMMIT")
+          if (opts.failOn === "commit") throw new Error("mock fail: commit")
         },
         async rollback() {
           txEvents.push("ROLLBACK")
+          if (opts.failOn === "rollback") throw new Error("mock fail: rollback")
         },
         request() {
           txRequestCount++
@@ -98,7 +102,7 @@ describe("mssqlDriver", () => {
     const result = await driver.transaction!(async (tx) => {
       await tx.query("SELECT 1 AS ok", [])
       return "done"
-    })
+    }, {})
     expect(result).toBe("done")
     expect(pool.txEvents).toEqual(["BEGIN", "COMMIT"])
     expect(pool.txRequestCount).toBe(1)
@@ -110,9 +114,31 @@ describe("mssqlDriver", () => {
     await expect(
       driver.transaction!(async () => {
         throw new Error("boom")
-      }),
+      }, {}),
     ).rejects.toThrow("boom")
     expect(pool.txEvents).toEqual(["BEGIN", "ROLLBACK"])
+  })
+
+  it("transaction — begin() receives the isolation level, which is reset before the end", async () => {
+    const pool = mockPool({})
+    await usersDb("mssql", mssqlDriver(pool)).transaction(async () => {}, {
+      isolation: "SERIALIZABLE",
+    })
+    expect(pool.txEvents).toEqual(["BEGIN 4", "COMMIT"])
+    expect(pool.requests.map((r) => r.sql)).toEqual([
+      "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+    ])
+  })
+
+  it("transaction — a failing commit rejects; a failing rollback keeps the thrown value", async () => {
+    await expect(
+      mssqlDriver(mockPool({ failOn: "commit" })).transaction!(async () => {}, {}),
+    ).rejects.toThrow("mock fail: commit")
+    await expect(
+      mssqlDriver(mockPool({ failOn: "rollback" })).transaction!(async () => {
+        throw "x"
+      }, {}),
+    ).rejects.toBe("x")
   })
 
   it("AbortSignal — calls request.cancel() when the signal fires mid-flight", async () => {

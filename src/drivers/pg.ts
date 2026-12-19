@@ -1,5 +1,15 @@
-import type { Driver, DriverCallOptions, ExecuteResult, Row } from "../driver/types.ts"
-import { withSignal } from "../driver/types.ts"
+import { lease } from "../driver/lease.ts"
+import type { Lease } from "../driver/lease.ts"
+import { attachRollbackError, beginStatements } from "../driver/transaction.ts"
+import type {
+  Driver,
+  DriverCallOptions,
+  DriverTransactionOptions,
+  ExecuteResult,
+  Row,
+} from "../driver/types.ts"
+import { AbortError, withSignal } from "../driver/types.ts"
+import { SumakError } from "../errors.ts"
 
 /**
  * Shape of the bits of `pg.Pool` / `pg.Client` / `pg.PoolClient` that
@@ -19,7 +29,7 @@ export interface PgQueryable {
   query(
     sql: string | PgStatement,
     values?: readonly unknown[],
-  ): Promise<{ rows: Record<string, unknown>[]; rowCount: number | null }>
+  ): Promise<{ rows: Record<string, unknown>[]; rowCount: number | null; command?: string }>
 }
 
 /** A named statement, in the shape `node-postgres` expects. */
@@ -30,39 +40,36 @@ export interface PgStatement {
 }
 
 /**
- * `pg.Pool` exposes `connect()` which hands back a PoolClient that must
- * be `release()`-ed. sumak uses this when the caller opts into
- * transactions: one client is checked out for the BEGIN..COMMIT span so
- * every statement runs on the same connection.
+ * `pg.Pool` exposes `connect()`, which hands back a client that must be `release()`-d. A
+ * transaction checks one out for its whole span.
  */
 export interface PgPool extends PgQueryable {
   connect(): Promise<PgClient>
 }
 
 /**
- * A checked-out pool client. Same `query` surface as the pool plus
- * `release()` to return it to the pool.
+ * A checked-out pool client. `release(true)` (or an error) destroys it instead of returning it
+ * to the pool.
  */
 export interface PgClient extends PgQueryable {
   release(err?: Error | boolean): void
 }
 
 /**
- * Options for {@link pgDriver}.
- *
- * `captureTransactions` (default: true) switches `db.transaction(...)`
- * onto a dedicated PoolClient via `BEGIN` / `COMMIT` / `ROLLBACK`. Set
- * it to `false` if you're wiring savepoints yourself or if the passed
- * object is already a single client where pool checkout doesn't
- * apply — sumak will then emit TCL statements on the shared queryable.
+ * PostgreSQL answers COMMIT with ROLLBACK when a statement of the transaction failed, and
+ * node-postgres resolves that as a success.
  */
-export interface PgDriverOptions {
-  readonly captureTransactions?: boolean
+function assertCommitted(result: { command?: string }): void {
+  if (result.command !== "ROLLBACK") return
+  throw new SumakError(
+    "COMMIT was rolled back by the server because an earlier statement in this transaction failed",
+  )
 }
 
 /**
- * Adapt a `pg.Pool` (or any object with the {@link PgPool} /
- * {@link PgQueryable} shape) to sumak's {@link Driver} contract.
+ * Adapt a `pg.Pool` (or any object with the {@link PgPool} / {@link PgQueryable} shape) to
+ * sumak's {@link Driver} contract. A pool gets `transaction()`; a single client
+ * (`pg.Client`, or anything without `connect()`) is declared `connection: "single"`.
  *
  * ```ts
  * import { Pool } from "pg"
@@ -73,86 +80,100 @@ export interface PgDriverOptions {
  * const db = sumak({ dialect: pgDialect(), driver: pgDriver(pool), tables })
  * ```
  */
-export function pgDriver(pool: PgPool | PgQueryable, options: PgDriverOptions = {}): Driver {
-  const captureTx = options.captureTransactions ?? true
-
+export function pgDriver(pool: PgPool | PgQueryable): Driver {
   const run = async (
     client: PgQueryable,
     sql: string,
     params: readonly unknown[],
     opts: DriverCallOptions | undefined,
+    on?: Lease,
   ): Promise<{ rows: Row[]; rowCount: number }> => {
-    // node-postgres doesn't expose per-request cancellation on its
-    // public API (cancellation requires a separate control connection
-    // to `pg_cancel_backend`). As a pragmatic default we race the
-    // query against the signal so the caller's promise rejects
-    // promptly; the underlying connection finishes whatever it's
-    // doing in the background. Callers that need true wire-level
-    // cancellation should pull the client out of the pool and issue
-    // `pg_cancel_backend` themselves.
-    // A named statement is parsed and planned once per connection and reused
-    // afterwards. The name only arrives when the caller knows the SQL text is
-    // fixed — a compiled query — so there is nothing to invalidate.
+    // node-postgres has no per-request cancellation on its public API, so the query is raced
+    // against the signal; the connection finishes the statement in the background.
     const sent =
       opts?.statementName === undefined
         ? client.query(sql, params)
         : client.query({ name: opts.statementName, text: sql, values: params })
-    const inflight = sent.then((r) => ({
-      rows: r.rows,
-      rowCount: r.rowCount ?? 0,
-    }))
+    on?.track(sent, sql)
+    const inflight = sent.then((r) => {
+      if (sql === "COMMIT") assertCommitted(r)
+      return { rows: r.rows, rowCount: r.rowCount ?? 0 }
+    })
     return withSignal(opts?.signal, inflight)
   }
 
-  const base: Driver = {
-    async query(sql, params, options) {
-      const { rows } = await run(pool, sql, params, options)
+  const bind = (client: PgQueryable, on?: Lease): Driver => ({
+    async query(sql, params, opts) {
+      const { rows } = await run(client, sql, params, opts, on)
       return rows
     },
-    async execute(sql, params, options) {
-      const { rowCount } = await run(pool, sql, params, options)
+    async execute(sql, params, opts) {
+      const { rowCount } = await run(client, sql, params, opts, on)
       return { affected: rowCount } satisfies ExecuteResult
     },
-  }
+  })
 
-  if (!captureTx || !("connect" in pool) || typeof pool.connect !== "function") {
-    return base
+  const base = bind(pool)
+
+  if (!("connect" in pool) || typeof pool.connect !== "function" || "processID" in pool) {
+    return { ...base, connection: "single" }
+  }
+  const source = pool as PgPool
+
+  const checkout = async <T>(
+    signal: AbortSignal | undefined,
+    use: (client: PgClient, on: Lease) => Promise<T>,
+  ): Promise<T> => {
+    if (signal?.aborted) throw new AbortError()
+    const client = await source.connect()
+    const on = lease(signal)
+    try {
+      if (signal?.aborted) throw new AbortError()
+      return await use(client, on)
+    } finally {
+      if (await on.finish()) client.release(true)
+      else client.release()
+    }
   }
 
   return {
     ...base,
-    async transaction<T>(fn: (tx: Driver) => Promise<T>, options?: DriverCallOptions): Promise<T> {
-      const client = await (pool as PgPool).connect()
-      // Wrap the client as a scoped Driver that shares the same
-      // connection for the life of the transaction. No nested
-      // transaction support at this layer — callers who want
-      // savepoints can use sumak's `tx.savepoint(...)` directly.
-      const scoped: Driver = {
-        async query(sql, params, opts) {
-          const { rows } = await run(client, sql, params, opts ?? options)
-          return rows
-        },
-        async execute(sql, params, opts) {
-          const { rowCount } = await run(client, sql, params, opts ?? options)
-          return { affected: rowCount } satisfies ExecuteResult
-        },
-      }
-      await client.query("BEGIN", [])
-      try {
-        const result = await withSignal(options?.signal, fn(scoped))
-        await client.query("COMMIT", [])
-        return result
-      } catch (err) {
-        try {
-          await client.query("ROLLBACK", [])
-        } catch {
-          // ROLLBACK can fail when the connection is already broken;
-          // surface the original error rather than the rollback one.
+    connection: "pooled",
+    async transaction<T>(
+      fn: (tx: Driver) => Promise<T>,
+      options: DriverTransactionOptions = {},
+    ): Promise<T> {
+      const begin = beginStatements("pg", options)
+      return checkout(options.signal, async (client, on) => {
+        const send = async (sql: string) => {
+          try {
+            return await client.query(sql, [])
+          } catch (err) {
+            on.discard()
+            throw err
+          }
         }
-        throw err
-      } finally {
-        client.release()
-      }
+        for (const sql of begin) await send(sql)
+        if (options.signal?.aborted) {
+          await send("ROLLBACK")
+          throw new AbortError()
+        }
+        let result: T
+        try {
+          result = await fn(bind(client, on))
+        } catch (err) {
+          await on.settled()
+          try {
+            await send("ROLLBACK")
+          } catch (rollbackError) {
+            attachRollbackError(err, rollbackError)
+          }
+          throw err
+        }
+        await on.settled()
+        assertCommitted(await send("COMMIT"))
+        return result
+      })
     },
   }
 }
