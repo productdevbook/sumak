@@ -63,9 +63,9 @@ describe("InsertBuilder: .values() and .returning()", () => {
     db.insertInto("users").values({ email: "a@x" })
   })
 
-  it(".exec() returns ExecuteResult", () => {
+  it(".exec() returns the affected count and, on PostgreSQL, no insertId", () => {
     const q = db.insertInto("users").values({ name: "a", email: "a@x" })
-    expectTypeOf<Awaited<ReturnType<typeof q.exec>>>().toEqualTypeOf<ExecuteResult>()
+    expectTypeOf<Awaited<ReturnType<typeof q.exec>>>().toEqualTypeOf<{ affected: number }>()
   })
 
   it(".returning('id', 'name') narrows to those keys", () => {

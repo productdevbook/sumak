@@ -1346,6 +1346,12 @@ export interface ExcludeElementDef {
 export interface ExecuteResult {
   /** Rows affected by the statement (INSERT/UPDATE/DELETE). */
   affected: number;
+  /**
+   * The generated id of an INSERT, on MySQL and SQLite only. MySQL reports the first id of a
+   * multi-row insert, SQLite the last. A `number` when it is a safe integer, a `bigint`
+   * otherwise. Absent for any statement but an INSERT that inserted a row.
+   */
+  insertId?: number | bigint;
 }
 ````
 
@@ -2921,6 +2927,10 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
    * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
    * `driver`; without one it throws `MissingDriverError`.
    *
+   * On MySQL and SQLite the result also has `insertId`, the generated id of a plain INSERT
+   * (no conflict clause) that inserted a row: the first id of a multi-row insert on MySQL, the
+   * last on SQLite. PostgreSQL and SQL Server have no `insertId`; use `.returning()` there.
+   *
    * @example
    * ```ts
    * const { affected } = await db.insertInto("users")
@@ -2932,7 +2942,7 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
    */
   exec(options?: {
     signal?: AbortSignal;
-  }): Promise<ExecuteResult>;
+  }): Promise<InsertResult<Dia>>;
   /**
    * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
    * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.

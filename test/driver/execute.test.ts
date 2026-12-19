@@ -116,9 +116,9 @@ describe("driver adapter", () => {
       expect(found.code).toBe("SUMAK_ROW_NOT_FOUND")
       expect(found.name).toBe("NotFoundError")
       expect(found.rowCount).toBe(0)
-      expect(found.sql).toBe('SELECT "id" FROM "users" WHERE ("id" = $1)')
+      expect(found.sql).toBe('SELECT "id" FROM "users" WHERE ("id" = $1) LIMIT 2')
       expect(found.message).toBe(
-        '.one() found 0 rows for: SELECT "id" FROM "users" WHERE ("id" = $1). Use .first() if the row may be missing.',
+        '.one() found 0 rows for: SELECT "id" FROM "users" WHERE ("id" = $1) LIMIT 2. Use .first() if the row may be missing.',
       )
       expect(found.message).not.toContain("99")
     })
@@ -142,7 +142,7 @@ describe("driver adapter", () => {
       expect(many.code).toBe("SUMAK_ROW_TOO_MANY")
       expect(many.rowCount).toBe(2)
       expect(many.message).toBe(
-        '.one() found 2 rows for: SELECT "id" FROM "users". Add .where() or .limit(1), or use .first() to take the first row.',
+        '.one() found 2 rows for: SELECT "id" FROM "users" LIMIT 2. Add .where() or .limit(1), or use .first() to take the first row.',
       )
     })
 

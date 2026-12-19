@@ -32,6 +32,8 @@ export interface BetterSqlite3Statement {
     changes: number;
     lastInsertRowid: number | bigint;
   };
+  /** Present on the real statement; makes `lastInsertRowid` exact beyond 2^53. */
+  safeIntegers?(toggleState?: boolean): unknown;
   /**
    * better-sqlite3's `.iterate(...params)` returns a synchronous
    * iterator that pulls one row at a time from the native cursor.

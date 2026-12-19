@@ -173,6 +173,25 @@ ambiguous column: name the table with a callback
 ambiguous column "id": users.id and posts.id; select it with a callback
 ```
 
+### Rows and ids
+
+**`.first()` and `.one()` bound the query.** A SELECT with no limit and no set operation is sent with `LIMIT 1` (`.first()`) or `LIMIT 2` (`.one()`); SQL Server prints `TOP 1` and `TOP 2`. An explicit `.limit()` is kept. `.toSQL()` is unchanged. What changes is the text the driver receives, so an `onQuery` listener, a statement log or a test that compares the sent SQL sees the limit, and `NotFoundError.sql`, `TooManyRowsError.sql` and the SQL in their messages carry it. `TooManyRowsError.rowCount` is at most 2.
+
+**`ExecuteResult` has an optional `insertId`.** `.exec()` on an INSERT returns `{ affected, insertId }` on MySQL and SQLite; the member does not exist in the type on PostgreSQL and SQL Server, where `.returning()` is the way to read the id. A custom `Driver` may return `insertId` from `execute()`. `insertId` is set only for a plain INSERT (no `ON CONFLICT`, `ON DUPLICATE KEY`, `OR IGNORE` or `OR REPLACE`) that inserted a row.
+
+**Before**
+
+```ts old
+const { affected } = await db.insertInto("users").values({ name: "Ada" }).exec()
+const row = await db.insertInto("users").values({ name: "Ada" }).returning("id").one()
+```
+
+**After**
+
+```ts norun
+const { affected, insertId } = await mysqlDb.insertInto("users").values({ name: "Ada" }).exec()
+```
+
 ## 0.3 to 0.4
 
 0.4 fixes SQL that was wrong, rows that were wrong, row-scope bypasses and transactions. Most breaking changes turn something that printed the wrong SQL, or ran against the wrong rows, into an error. Run `tsc`, then run your tests and your migrations once: the changes below that throw do so at compile time of the query, not at import time.

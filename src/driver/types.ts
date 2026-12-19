@@ -15,6 +15,12 @@ export type Row = Record<string, unknown>
 export interface ExecuteResult {
   /** Rows affected by the statement (INSERT/UPDATE/DELETE). */
   affected: number
+  /**
+   * The generated id of an INSERT, on MySQL and SQLite only. MySQL reports the first id of a
+   * multi-row insert, SQLite the last. A `number` when it is a safe integer, a `bigint`
+   * otherwise. Absent for any statement but an INSERT that inserted a row.
+   */
+  insertId?: number | bigint
 }
 
 /**

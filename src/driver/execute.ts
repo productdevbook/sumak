@@ -1,4 +1,4 @@
-import type { ASTNode } from "../ast/nodes.ts"
+import type { ASTNode, SelectNode } from "../ast/nodes.ts"
 import { SumakError } from "../errors.ts"
 import type { ResultContext } from "../plugin/types.ts"
 import type { CompiledQuery } from "../types.ts"
@@ -74,6 +74,20 @@ export class TooManyRowsError extends UnexpectedRowCountError {
     )
     this.name = "TooManyRowsError"
   }
+}
+
+/**
+ * The statement a row-limited read sends: a SELECT with no LIMIT and no set operation gets
+ * `LIMIT n`; anything else is returned as it is.
+ */
+export function bounded(ast: ASTNode, n: number): ASTNode {
+  if (ast.type !== "select") return ast
+  const select = ast as SelectNode
+  if (select.limit !== undefined || select.setOp !== undefined) return ast
+  return Object.freeze({
+    ...select,
+    limit: Object.freeze({ type: "literal", value: n }),
+  }) as ASTNode
 }
 
 export interface OneOptions {

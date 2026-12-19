@@ -1,3 +1,4 @@
+import { insertIdOf, isInsertStatement } from "../driver/insert-id.ts"
 import type { Driver, DriverCallOptions, ExecuteResult, Row } from "../driver/types.ts"
 import { AbortError } from "../driver/types.ts"
 
@@ -15,6 +16,8 @@ export interface BetterSqlite3Database {
 export interface BetterSqlite3Statement {
   all(...params: unknown[]): Record<string, unknown>[]
   run(...params: unknown[]): { changes: number; lastInsertRowid: number | bigint }
+  /** Present on the real statement; makes `lastInsertRowid` exact beyond 2^53. */
+  safeIntegers?(toggleState?: boolean): unknown
   /**
    * better-sqlite3's `.iterate(...params)` returns a synchronous
    * iterator that pulls one row at a time from the native cursor.
@@ -63,11 +66,12 @@ export function betterSqlite3Driver(db: BetterSqlite3Database): Driver {
 
   const runExecute = (sql: string, params: readonly unknown[]): ExecuteResult => {
     const stmt = db.prepare(sql)
-    // `.run()` returns `{ changes, lastInsertRowid }`. sumak's
-    // ExecuteResult only surfaces `affected` today; lastInsertRowid is
-    // exposed via `RETURNING id` patterns or a follow-up query.
+    const insert = isInsertStatement(sql)
+    if (insert) stmt.safeIntegers?.(true)
     const r = stmt.run(...params)
-    return { affected: r.changes }
+    const affected = Number(r.changes)
+    const insertId = affected > 0 && insert ? insertIdOf(r.lastInsertRowid) : undefined
+    return insertId === undefined ? { affected } : { affected, insertId }
   }
 
   return {

@@ -1,6 +1,7 @@
 import type { ASTNode } from "../ast/nodes.ts"
 import type { SumakExecutor } from "../driver/execute.ts"
 import {
+  bounded,
   listenerFor,
   resultTransformer,
   runExecute,
@@ -28,11 +29,36 @@ import { compileQuery } from "./compiled.ts"
 export function runnersFor<P extends Record<string, unknown>, Row>(
   executor: SumakExecutor,
   ast: ASTNode,
+  printer: Printer,
+  compile: CompileFn | undefined,
 ): (
   bind: (params: P) => CompiledQuery,
   statementName: string | undefined,
 ) => CompiledRunners<P, Row> {
   const ctx = deriveResultContext(ast)
+  const limited = new Map<number, CompiledQueryFn<P, Row> | null>()
+  const limitedBy = (n: number): CompiledQueryFn<P, Row> | null => {
+    let fn = limited.get(n)
+    if (fn === undefined) {
+      const node = bounded(ast, n)
+      fn = node === ast ? null : compileQuery<P, Row>(node, printer, compile)
+      limited.set(n, fn)
+    }
+    return fn
+  }
+  const rowsOf = (
+    n: number,
+    bind: (params: P) => CompiledQuery,
+    statementName: string | undefined,
+  ): { bind: (params: P) => CompiledQuery; statementName: string | undefined } => {
+    const fn = limitedBy(n)
+    if (fn === null) return { bind, statementName }
+    const fixed = Object.getOwnPropertyDescriptor(fn, "sql")?.value !== undefined
+    return {
+      bind: fn as unknown as (params: P) => CompiledQuery,
+      statementName: fixed ? fn.statementName : undefined,
+    }
+  }
   return (bind, statementName) => {
     // Carried on every call so the driver can keep the statement prepared. The
     // SQL text behind this name is fixed, so there is nothing to invalidate; a
@@ -50,22 +76,26 @@ export function runnersFor<P extends Record<string, unknown>, Row>(
           withName(options),
           listenerFor(executor),
         )) as unknown as Row[],
-      one: async (params, options) =>
-        (await runOne(
+      one: async (params, options) => {
+        const by = rowsOf(2, bind, statementName)
+        return (await runOne(
           executor.driver(),
-          bind(params),
+          by.bind(params),
           resultTransformer(executor, ctx),
-          withName(options),
+          { ...options, statementName: by.statementName },
           listenerFor(executor),
-        )) as unknown as Row,
-      first: async (params, options) =>
-        (await runFirst(
+        )) as unknown as Row
+      },
+      first: async (params, options) => {
+        const by = rowsOf(1, bind, statementName)
+        return (await runFirst(
           executor.driver(),
-          bind(params),
+          by.bind(params),
           resultTransformer(executor, ctx),
-          withName(options),
+          { ...options, statementName: by.statementName },
           listenerFor(executor),
-        )) as unknown as Row | null,
+        )) as unknown as Row | null
+      },
       run: async (params, options) =>
         (
           await runExecute(
@@ -111,5 +141,10 @@ export function compiledFor<P extends Record<string, unknown>, Row>(
   }
   return executor === undefined
     ? compileQuery<P, Row>(ast, printer, compile)
-    : compileQuery<P, Row>(ast, printer, compile, runnersFor<P, Row>(executor, ast))
+    : compileQuery<P, Row>(
+        ast,
+        printer,
+        compile,
+        runnersFor<P, Row>(executor, ast, printer, compile),
+      )
 }

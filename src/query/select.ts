@@ -23,6 +23,7 @@ import { compiledFor } from "../builder/runners.ts"
 import type { Supports } from "../dialect/features.ts"
 import type { OneOptions } from "../driver/execute.ts"
 import {
+  bounded,
   listenerFor,
   resultTransformer,
   runFirst,
@@ -1430,7 +1431,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    */
   async one(options?: OneOptions): Promise<O> {
     const exec = this.#executor()
-    const ast = this.build()
+    const ast = bounded(this.build(), 2)
     const row = await runOne(
       exec.driver(),
       this.#ctx.compile(ast),
@@ -1453,7 +1454,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   async first(options?: { signal?: AbortSignal }): Promise<O | null> {
     if (this.#state.reversed) return ((await this.many(options)).at(0) ?? null) as O | null
     const exec = this.#executor()
-    const ast = this.build()
+    const ast = bounded(this.build(), 1)
     const row = await runFirst(
       exec.driver(),
       this.#ctx.compile(ast),
