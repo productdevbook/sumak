@@ -133,7 +133,7 @@ const adults = await db
 ```
 
 > [!NOTE]
-> Coming from sumak 0.3? 0.4 fixes wrong SQL, wrong rows, row-scope bypasses and transactions, and some of that breaks code. See [MIGRATION.md](./MIGRATION.md#03-to-04). From 0.2.x, see [MIGRATION.md](./MIGRATION.md#02-to-03). Both list every breaking change with before and after code.
+> Coming from sumak 0.4? In 0.5 every value has the type its column declares (`date()` is a string, `bigint()` a `bigint`, `numeric()` a string), every error has a code and every name has one entry. See [MIGRATION.md](./MIGRATION.md#04-to-05); it also has the guides [from 0.3](./MIGRATION.md#03-to-04) and [from 0.2](./MIGRATION.md#02-to-03), with every breaking change before and after.
 
 The examples below use the schema above, the PostgreSQL dialect, and `db` as defined here, unless a section says otherwise.
 
