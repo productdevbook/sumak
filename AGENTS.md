@@ -42,8 +42,8 @@ src/
   ddl.ts errors.ts index.ts introspect.ts migrate.ts mssql.ts mysql.ts otel.ts pg.ts schema.ts
   security.ts sqlite.ts sumak.ts types.ts
 src/ast/
-  ddl-nodes.ts ddl-nodes.ts ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts injected.ts
-  mssql-action.ts nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
+  ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts injected.ts mssql-action.ts nodes.ts
+  tcl-nodes.ts typed-expression.ts walker.ts
 src/builder/
   compiled.ts explain.ts graph-table.ts runners.ts
 src/builder/ddl/
@@ -66,8 +66,8 @@ src/drivers/
 src/introspect/
   generate.ts index.ts mssql.ts mysql.ts pg-objects.ts pg.ts sqlite.ts types.ts
 src/migrate/
-  db.ts diff.ts diff.ts diff.ts live-mssql.ts live-mysql.ts live-pg.ts live-shared.ts live-sql.ts
-  live-sqlite.ts live-tables.ts live.ts lower.ts runner.ts schema-namespaces.ts schema-objects.ts
+  db.ts diff.ts live-mssql.ts live-mysql.ts live-pg.ts live-shared.ts live-sql.ts live-sqlite.ts
+  live-tables.ts live.ts lower.ts runner.ts schema-namespaces.ts schema-objects.ts
   schema-policies.ts schema-routines.ts
 src/normalize/
   expression.ts index.ts query.ts types.ts
