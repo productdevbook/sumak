@@ -40,6 +40,7 @@ import type { QueryContext } from "./query/context.ts"
 import type { DeleteBuilder } from "./query/delete.ts"
 import type { Needs } from "./query/gate.ts"
 import type { InsertBuilder } from "./query/insert.ts"
+import { mapNames } from "./query/map-names.ts"
 import type { MergeTarget } from "./query/merge.ts"
 import { annotateParams } from "./query/param-codecs.ts"
 import { RawStatement } from "./query/raw.ts"
@@ -52,7 +53,7 @@ import { sql } from "./query/sql.ts"
 import type { UpdateBuilder } from "./query/update.ts"
 import { writeRoot } from "./query/write-root.ts"
 import type { WriteRoot } from "./query/write-root.ts"
-import { functionKeys, isSchema } from "./schema/define-schema.ts"
+import { functionKeys, isSchema, nameMapOf } from "./schema/define-schema.ts"
 import type { AnySchema } from "./schema/define-schema.ts"
 import type { ReadableDb, TableNames, WritableDb } from "./schema/schema-types.ts"
 import type { SelectRow } from "./schema/types.ts"
@@ -504,6 +505,7 @@ function compileWith(core: Core, node: ASTNode | TclNode, binding?: Binding): Co
 
   assertFiltersRows(ast, core.dialect.name)
   ast = annotateParams(ast, core.schema.normalized, core.dialect.name)
+  ast = mapNames(ast, nameMapOf(core.schema))
 
   let query = core.dialect.createPrinter().print(ast)
   const after = core.hooks.callHook("query:after", {

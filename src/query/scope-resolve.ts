@@ -5,6 +5,7 @@ import type {
   SelectNode,
   SubqueryNode,
   TableRefNode,
+  ValuesClauseNode,
 } from "../ast/nodes.ts"
 
 type Ref = TableRefNode | SubqueryNode | JoinNode["table"] | SelectNode["from"] | undefined
@@ -58,6 +59,7 @@ export function scopeOf<T, D>(
   tables: Readonly<Record<string, T>>,
   ctes: ReadonlyMap<string, D | undefined>,
   derive?: (query: SelectNode) => D,
+  values?: (clause: ValuesClauseNode) => D,
 ): Scope<T, D> {
   const scope: Scope<T, D> = { sources: new Map(), opaque: false }
   for (const ref of refs) {
@@ -65,6 +67,10 @@ export function scopeOf<T, D>(
     if (ref.type === "subquery") {
       if (ref.alias === undefined || derive === undefined) scope.opaque = true
       else scope.sources.set(ref.alias, { kind: "derived", outputs: derive(ref.query) })
+      continue
+    }
+    if (ref.type === "values_clause" && values !== undefined) {
+      scope.sources.set(ref.alias, { kind: "derived", outputs: values(ref) })
       continue
     }
     if (ref.type !== "table_ref") {

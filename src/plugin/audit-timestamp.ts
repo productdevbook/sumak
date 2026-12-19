@@ -7,7 +7,8 @@ import type {
   MergeWhenNotMatched,
   UpdateNode,
 } from "../ast/nodes.ts"
-import type { PluginTargets, SumakPlugin } from "./types.ts"
+import { defaultKey } from "./bind.ts"
+import type { PluginSchema, PluginTargets, SumakPlugin } from "./types.ts"
 
 export interface AuditTimestampConfig {
   tables: string[]
@@ -69,8 +70,10 @@ export class AuditTimestampPlugin implements SumakPlugin {
   private createdBy: string
   private updatedBy: string
   readonly targets: PluginTargets
+  private readonly config: AuditTimestampConfig
 
   constructor(config: AuditTimestampConfig) {
+    this.config = config
     this.tables = new Set(config.tables)
     this.targets = {
       tables: [...config.tables],
@@ -85,6 +88,25 @@ export class AuditTimestampPlugin implements SumakPlugin {
     this.getUserId = config.userId
     this.createdBy = config.createdBy ?? "created_by"
     this.updatedBy = config.updatedBy ?? "updated_by"
+  }
+
+  bind(schema: PluginSchema): SumakPlugin {
+    const { config } = this
+    const tables = config.tables
+    const resolve = (option: string, given: string | undefined, databaseName: string): string =>
+      given ?? defaultKey(schema, "audit", option, tables, databaseName)
+    const withUser = config.userId !== undefined
+    return new AuditTimestampPlugin({
+      ...config,
+      createdAt: resolve("createdAt", config.createdAt, this.createdAt),
+      updatedAt: resolve("updatedAt", config.updatedAt, this.updatedAt),
+      ...(withUser
+        ? {
+            createdBy: resolve("createdBy", config.createdBy, this.createdBy),
+            updatedBy: resolve("updatedBy", config.updatedBy, this.updatedBy),
+          }
+        : {}),
+    })
   }
 
   /**

@@ -13,17 +13,24 @@ import type { QueryContext } from "../query/context.ts"
 import type { ExpressionLike, RowSource } from "../query/expression.ts"
 import { SchemaRoot } from "../query/schema-root.ts"
 import type { ColumnBuilder } from "./column.ts"
+import { buildNameMap } from "./name-map.ts"
+import type { Casing, NameMap } from "./name-map.ts"
 import type { NamedEnum } from "./named-enum.ts"
 import { functionKey, policyKey, triggerKey } from "./object-keys.ts"
 import type { TablesConfig } from "./schema-types.ts"
 import type { CheckReferences, DbOf } from "./schema-types.ts"
-import { markNormalized, normalizeTableEntry } from "./table.ts"
+import { isTableDefinition, markNormalized, normalizeTableEntry } from "./table.ts"
 import type { NormalizedTable } from "./table.ts"
 import { MaterializedView, RawView, typedPolicy, typedTrigger } from "./typed-ddl.ts"
 import type { TypedPolicy, TypedTrigger } from "./typed-ddl.ts"
 
 export interface SchemaInput<T extends TablesConfig = TablesConfig> {
   tables: T & CheckReferences<T>
+  /**
+   * How a column key is spelled in the database: `"snake_case"` prints `createdAt` as
+   * `created_at`; `.name()` on a column wins. Default: `"none"`, the key is the name.
+   */
+  casing?: Casing
   enums?: Readonly<Record<string, readonly string[]>> | readonly NamedEnum<string, any>[]
   views?: Readonly<Record<string, CreateViewNode>>
   functions?: readonly (TypedFunction<any, any> | CreateFunctionNode)[]
@@ -143,7 +150,26 @@ export function functionKeys(schema: AnySchema): Readonly<Record<string, CreateF
   return keyedFunctions.get(schema) ?? {}
 }
 
+const INPUT_KEYS: ReadonlySet<string> = new Set([
+  "tables",
+  "casing",
+  "enums",
+  "views",
+  "functions",
+  "triggers",
+  "rls",
+  "policies",
+])
+
+const nameMaps = new WeakMap<object, NameMap>()
+
+/** What each column key of a schema prints; the schema value of a `sumak()` instance carries it. */
+export function nameMapOf(schema: AnySchema): NameMap {
+  return nameMaps.get(schema) ?? buildNameMap(schema.normalized, "none", schema.objects.views)
+}
+
 interface State {
+  readonly casing: Casing
   readonly tables: TablesConfig
   readonly normalized: Readonly<Record<string, NormalizedTable>>
   readonly objects: SchemaObjects
@@ -410,12 +436,14 @@ class SchemaImpl {
       policies: Object.freeze(state.objects.policies),
     })
     declaredKinds.set(this, state.kinds)
+    nameMaps.set(this, buildNameMap(state.normalized, state.casing, state.objects.views))
     keyedFunctions.set(this, Object.freeze(state.fnKeys))
     Object.freeze(this)
   }
 
   #state(): State {
     return {
+      casing: nameMaps.get(this)!.casing,
       tables: this.tables,
       normalized: this.normalized,
       objects: this.objects,
@@ -492,6 +520,24 @@ class SchemaImpl {
  * row type before it is written, and one literal gives every property the same moment.
  */
 export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Schema<T, {}, {}> {
+  for (const key of Object.keys(input)) {
+    if (!INPUT_KEYS.has(key)) {
+      throw new InvalidSchemaError(
+        `defineSchema: unknown key "${key}"; the keys are ${[...INPUT_KEYS].join(", ")}`,
+      )
+    }
+  }
+  const casing = input.casing ?? "none"
+  if (casing !== "snake_case" && casing !== "none") {
+    throw new InvalidSchemaError(`defineSchema: casing must be "snake_case" or "none"`)
+  }
+  for (const [key, entry] of Object.entries(input.tables as TablesConfig)) {
+    if (isTableDefinition(entry) && entry.name !== key) {
+      throw new InvalidSchemaError(
+        `defineSchema: defineTable("${entry.name}") is stored under the key "${key}"; the key is the table's name`,
+      )
+    }
+  }
   const enums = enumsOf(input.enums)
   const tables = input.tables as TablesConfig
   const normalized = markNormalized(
@@ -502,6 +548,7 @@ export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Sch
   checkTables(normalized, enums)
 
   let state: State = {
+    casing,
     tables,
     normalized,
     objects: { enums, views: {}, functions: [], triggers: [], rls: {}, policies: [] },

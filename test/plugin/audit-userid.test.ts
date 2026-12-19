@@ -92,6 +92,8 @@ describe("audit — userId injection", () => {
             title: text().notNull(),
             author_id: integer(),
             last_editor_id: integer(),
+            created_at: timestamp(),
+            updated_at: timestamp(),
           },
         },
       }),
