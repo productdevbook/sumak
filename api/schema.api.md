@@ -48,9 +48,12 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    * Two call shapes:
    *
    * ```ts
-   * boolean().defaultTo(true)                        // literal
-   * timestamp().defaultTo(sql`CURRENT_TIMESTAMP`)    // expression
-   * uuid().defaultTo(sql`gen_random_uuid()`)         // PG expression
+   * import { sql } from "sumak"
+   * import { boolean, timestamp, uuid } from "sumak/schema"
+   *
+   * boolean().defaultTo(true) // literal
+   * timestamp().defaultTo(sql`CURRENT_TIMESTAMP`) // expression
+   * uuid().defaultTo(sql`gen_random_uuid()`) // PG expression
    * ```
    *
    * When a sumak `Expression` is passed, the AST node is preserved
@@ -88,8 +91,10 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    * `UnsupportedDialectFeatureError` at print time.
    *
    * ```ts
-   * text().unique()                              // default — NULLs distinct
-   * text().unique({ nullsNotDistinct: true })   // at most one NULL row
+   * import { text } from "sumak/schema"
+   *
+   * text().unique() // default: NULLs are distinct
+   * text().unique({ nullsNotDistinct: true }) // at most one NULL row
    * ```
    */
   unique(opts?: {
@@ -104,8 +109,11 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    * Two shapes:
    *
    * ```ts
-   * integer().check(sql`age >= 0`)                  // Expression form
-   * integer().check("age >= 0", { name: "ck_age" }) // raw SQL + opt name
+   * import { sql } from "sumak"
+   * import { integer } from "sumak/schema"
+   *
+   * integer().check(sql`age >= 0`) // Expression form
+   * integer().check("age >= 0", { name: "ck_age" }) // raw SQL and an optional name
    * ```
    *
    * The constraint is emitted inline in `CREATE TABLE` and materialized
@@ -125,7 +133,9 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    * sumak doesn't bridge.
    *
    * ```ts
-   * email: text().notNull().comment("Primary contact; case-folded on insert")
+   * import { text } from "sumak/schema"
+   *
+   * const email = text().notNull().comment("Primary contact; case-folded on insert")
    * ```
    *
    * The comment string is escaped for safe embedding in the SQL
@@ -230,17 +240,25 @@ export interface ColumnType<S, I = S, U = I> {
  * use case is range-overlap exclusion for booking systems:
  *
  * ```ts
- * defineTable("bookings", { ... }, {
- *   constraints: {
- *     excludes: [{
- *       method: "gist",
- *       elements: [
- *         { expr: "room",   operator: "=" },
- *         { expr: "during", operator: "&&" },
+ * import { defineTable, integer, text } from "sumak/schema"
+ *
+ * defineTable(
+ *   "bookings",
+ *   { room: integer().notNull(), during: text().notNull() },
+ *   {
+ *     constraints: {
+ *       excludes: [
+ *         {
+ *           method: "gist",
+ *           elements: [
+ *             { expr: "room", operator: "=" },
+ *             { expr: "during", operator: "&&" },
+ *           ],
+ *         },
  *       ],
- *     }],
+ *     },
  *   },
- * })
+ * )
  * ```
  *
  * `method` defaults to `gist` at the printer (the only access method
@@ -400,6 +418,10 @@ export interface IndexDef {
  * Optional columns: nullable or has a default. Generated-always columns are left out.
  *
  * ```ts
+ * import { serial, text } from "sumak/schema"
+ * import type { InferInsertModel } from "sumak/schema"
+ *
+ * const tables = { users: { id: serial(), name: text().notNull() } }
  * type NewUser = InferInsertModel<typeof tables.users>
  * // = { id?: number, name: string }
  * ```
@@ -417,6 +439,9 @@ export type InferInsertModel<T> = { [K in keyof T as IsRequired<T[K]> extends tr
  * Infer a SELECT row type from a column map.
  *
  * ```ts
+ * import { serial, text } from "sumak/schema"
+ * import type { InferSelectModel } from "sumak/schema"
+ *
  * const tables = { users: { id: serial(), name: text().notNull() } }
  * type User = InferSelectModel<typeof tables.users>
  * // = { id: number, name: string }
@@ -436,10 +461,16 @@ export type InferSelectModel<T> = { [K in keyof T]: SelectType<T[K]>; };
  * Used to build the DB type.
  *
  * ```ts
+ * import { defineTable, serial, text } from "sumak/schema"
+ * import type { InferTable } from "sumak/schema"
+ *
+ * const usersTable = defineTable("users", { id: serial().primaryKey(), name: text().notNull() })
+ * const postsTable = defineTable("posts", { id: serial().primaryKey(), title: text().notNull() })
+ *
  * type DB = {
- *   users: InferTable<typeof usersTable>;
- *   posts: InferTable<typeof postsTable>;
- * };
+ *   users: InferTable<typeof usersTable>
+ *   posts: InferTable<typeof postsTable>
+ * }
  * ```
  */
 export type InferTable<T extends TableDefinition> = T extends TableDefinition<any, infer Cols> ? { [K in keyof Cols]: Cols[K] extends ColumnBuilder<infer S, infer I, infer U> ? ColumnType<S, I, U> : never; } : never;
@@ -455,6 +486,10 @@ export type InferTable<T extends TableDefinition> = T extends TableDefinition<an
  * Infer an UPDATE row type. Every column becomes optional; generated-always columns are left out.
  *
  * ```ts
+ * import { serial, text } from "sumak/schema"
+ * import type { InferUpdateModel } from "sumak/schema"
+ *
+ * const tables = { users: { id: serial(), name: text().notNull() } }
  * type UserUpdate = InferUpdateModel<typeof tables.users>
  * // = { id?: number, name?: string }
  * ```
@@ -810,12 +845,14 @@ export declare function defineSchema<T extends TablesConfig>(input: SchemaInput<
  * Define a table schema with typed columns.
  *
  * ```ts
+ * import { boolean, defineTable, integer, serial, text } from "sumak/schema"
+ *
  * const users = defineTable("users", {
  *   id: serial().primaryKey(),
  *   name: text().notNull(),
  *   email: text().notNull(),
  *   active: boolean().defaultTo(true),
- * });
+ * })
  *
  * const orderItems = defineTable(
  *   "order_items",

@@ -76,6 +76,23 @@ export class MergeTarget<DB, T extends keyof DB & string, Dia extends SQLDialect
     this.#ctes = ctes
   }
 
+  /**
+   * Adds a common table expression to the statement.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .with("authors", db.selectFrom("posts").select("userId"))
+   *   .using("authors", ({ users, authors }) => authors.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .toSQL()
+   * // WITH "authors" AS (SELECT "userId" FROM "posts") MERGE INTO "users" USING
+   * //   "authors" AS "authors" ON ("authors"."userId" = "users"."id") WHEN MATCHED THEN
+   * //   UPDATE SET "active" = $1
+   * // params: [true]
+   * ```
+   */
   with<N extends string, R>(
     name: N,
     query: RowSource<R>,
@@ -88,6 +105,21 @@ export class MergeTarget<DB, T extends keyof DB & string, Dia extends SQLDialect
     ])
   }
 
+  /**
+   * Names the source rows and the ON condition: a table (optionally with an alias) or a
+   * query named with `.as()`. PostgreSQL 15 and SQL Server.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", "p", ({ users, p }) => p.userId.eq(users.id))
+   *   .whenMatched()
+   *   .delete()
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "p" ON ("p"."userId" = "users"."id") WHEN
+   * //   MATCHED THEN DELETE
+   * ```
+   */
   using<N extends keyof DB & string>(
     source: N,
     on: (
@@ -215,6 +247,22 @@ export class MergeBuilder<
       : predicateOf(condition, method, this.#tables(only), unwrapPredicate)
   }
 
+  /**
+   * Adds a `WHEN MATCHED` branch, optionally with a condition. Finish it with `update()` or
+   * `delete()`.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1
+   * // params: [true]
+   * ```
+   */
   whenMatched(condition?: Predicate<Merge<TS, SS>>): MatchedClause<DB, T, TS, SS, Dia, O> {
     const cond = this.#condition(condition, undefined, ".whenMatched")
     return new MatchedClause<DB, T, TS, SS, Dia, O>(
@@ -224,6 +272,22 @@ export class MergeBuilder<
     )
   }
 
+  /**
+   * Adds a `WHEN NOT MATCHED` branch for source rows with no target row. Finish it with
+   * `insert()`.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenNotMatched()
+   *   .insert(({ posts }) => ({ name: posts.title, email: posts.title }))
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN NOT MATCHED THEN INSERT ("name", "email") VALUES ("posts"."title",
+   * //   "posts"."title")
+   * ```
+   */
   whenNotMatched(condition?: Predicate<SS>): NotMatchedClause<DB, T, TS, SS, Dia, O> {
     const cond = this.#condition(condition, "source", ".whenNotMatched")
     return new NotMatchedClause<DB, T, TS, SS, Dia, O>(
@@ -233,6 +297,21 @@ export class MergeBuilder<
     )
   }
 
+  /**
+   * Adds a `WHEN NOT MATCHED BY SOURCE` branch for target rows with no source row. Finish it
+   * with `update()` or `delete()`.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenNotMatchedBySource()
+   *   .delete()
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN NOT MATCHED BY SOURCE THEN DELETE
+   * ```
+   */
   whenNotMatchedBySource(condition?: Predicate<TS>): BySourceClause<DB, T, TS, SS, Dia, O> {
     const cond = this.#condition(condition, "target", ".whenNotMatchedBySource")
     return new BySourceClause<DB, T, TS, SS, Dia, O>(
@@ -242,6 +321,23 @@ export class MergeBuilder<
     )
   }
 
+  /**
+   * Returns the named columns of the affected rows (PostgreSQL 17). It makes `many()`,
+   * `one()` and `first()` available.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .returning("name")
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1 RETURNING "name"
+   * // params: [true]
+   * ```
+   */
   returning<K extends UniqueName<Merge<TS, SS>>>(
     this: CanReturn<Dia>,
     ...names: K[]
@@ -264,16 +360,65 @@ export class MergeBuilder<
     return self.#next({ returning: [...self.#state.returning, ...nodes] })
   }
 
+  /**
+   * Returns every column of the affected rows (PostgreSQL 17).
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .returningAll()
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1 RETURNING "users".*
+   * // params: [true]
+   * ```
+   */
   returningAll(this: CanReturn<Dia>): MergeBuilder<DB, T, TS, SS, Dia, Merge<Base<O>, Row<DB, T>>>
   returningAll(this: unknown): unknown {
     const self = this as MergeBuilder<DB, T, TS, SS, Dia, O>
     return self.#next({ returning: [...self.#state.returning, starNode(self.#state.targetAlias)] })
   }
 
+  /**
+   * Passes the builder to `fn` and returns what `fn` returns. Use it to keep a reusable
+   * piece of a query in a function.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .$call((q) => q.whenNotMatchedBySource().delete())
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1 WHEN NOT MATCHED BY SOURCE THEN DELETE
+   * // params: [true]
+   * ```
+   */
   $call<R>(fn: (query: MergeBuilder<DB, T, TS, SS, Dia, O>) => R): R {
     return fn(this)
   }
 
+  /**
+   * Applies `apply` only when `condition` is true.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .$if(true, (q) => q.whenNotMatchedBySource().delete())
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1 WHEN NOT MATCHED BY SOURCE THEN DELETE
+   * // params: [true]
+   * ```
+   */
   $if(
     condition: boolean,
     apply: (query: MergeBuilder<DB, T, TS, SS, Dia, O>) => MergeBuilder<DB, T, TS, SS, Dia, O>,
@@ -281,6 +426,22 @@ export class MergeBuilder<
     return condition ? apply(this) : this
   }
 
+  /**
+   * Returns the frozen statement node. `db.compile(node)` prints it.
+   *
+   * @example
+   * ```ts
+   * const node = db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .build()
+   * db.compile(node)
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1
+   * // params: [true]
+   * ```
+   */
   build(): MergeNode {
     if (this.#built) return this.#built
     const st = this.#state
@@ -303,29 +464,126 @@ export class MergeBuilder<
     return this.#built
   }
 
+  /**
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1
+   * // params: [true]
+   * ```
+   */
   toSQL(): CompiledQuery {
     return this.#runner().toSQL()
   }
 
+  /**
+   * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
+   * `driver`; without one it throws `MissingDriverError`.
+   *
+   * @example
+   * ```ts
+   * const { affected } = await db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .exec()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1
+   * // params: [true]
+   * ```
+   */
   exec(options?: { signal?: AbortSignal }): Promise<ExecuteResult> {
     return this.#runner().exec(options)
   }
 
+  /**
+   * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
+   * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
+   *
+   * @example
+   * ```ts
+   * const rows = await db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .returning("name")
+   *   .many()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1 RETURNING "name"
+   * // params: [true]
+   * ```
+   */
   many(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O[]>
   many(this: unknown, options?: { signal?: AbortSignal }): unknown {
     return (this as MergeBuilder<DB, T, TS, SS, Dia, O>).#runner().many(options)
   }
 
+  /**
+   * Runs the statement and returns the one row it must return: `NotFoundError` for none,
+   * `TooManyRowsError` for more. Needs `.returning(...)` first.
+   *
+   * @example
+   * ```ts
+   * const row = await db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .returning("name")
+   *   .one()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1 RETURNING "name"
+   * // params: [true]
+   * ```
+   */
   one(this: Returned<O>, options?: OneOptions): Promise<O>
   one(this: unknown, options?: OneOptions): unknown {
     return (this as MergeBuilder<DB, T, TS, SS, Dia, O>).#runner().one(options)
   }
 
+  /**
+   * Runs the statement and returns its first row, or `null`. Needs `.returning(...)` first.
+   *
+   * @example
+   * ```ts
+   * const row = await db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .returning("name")
+   *   .first()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1 RETURNING "name"
+   * // params: [true]
+   * ```
+   */
   first(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O | null>
   first(this: unknown, options?: { signal?: AbortSignal }): unknown {
     return (this as MergeBuilder<DB, T, TS, SS, Dia, O>).#runner().first(options)
   }
 
+  /**
+   * Returns an `EXPLAIN` of the statement.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .explain()
+   *   .toSQL()
+   * // EXPLAIN MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" =
+   * //   "users"."id") WHEN MATCHED THEN UPDATE SET "active" = $1
+   * // params: [true]
+   * ```
+   */
   explain(options?: {
     analyze?: boolean
     format?: "TEXT" | "JSON" | "YAML" | "XML"
@@ -333,6 +591,23 @@ export class MergeBuilder<
     return this.#runner().explain(options)
   }
 
+  /**
+   * Builds the SQL once. The returned function fills the `placeholder()` values and returns
+   * `{ sql, params }`.
+   *
+   * @example
+   * ```ts
+   * const sync = db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .toCompiled()
+   * sync({})
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1
+   * // params: [true]
+   * ```
+   */
   toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P, O> {
     return this.#runner().toCompiled<P>()
   }
@@ -360,6 +635,21 @@ export class MatchedClause<DB, T extends keyof DB & string, TS, SS, Dia extends 
     this.#write = write
   }
 
+  /**
+   * Ends the branch: the matched target row is updated.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1
+   * // params: [true]
+   * ```
+   */
   update(
     set: UpdateRow<DB[T]> | ((tables: Tables<Merge<TS, SS>>) => UpdateRow<DB[T]>),
   ): MergeBuilder<DB, T, TS, SS, Dia, O> {
@@ -369,6 +659,20 @@ export class MatchedClause<DB, T extends keyof DB & string, TS, SS, Dia extends 
     ) as MergeBuilder<DB, T, TS, SS, Dia, O>
   }
 
+  /**
+   * Ends the branch: the matched target row is deleted.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .delete()
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN DELETE
+   * ```
+   */
   delete(): MergeBuilder<DB, T, TS, SS, Dia, O> {
     return this.#done("delete") as MergeBuilder<DB, T, TS, SS, Dia, O>
   }
@@ -390,6 +694,21 @@ export class BySourceClause<DB, T extends keyof DB & string, TS, SS, Dia extends
     this.#write = write
   }
 
+  /**
+   * Ends the branch: a target row with no source row is updated.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenNotMatchedBySource()
+   *   .update({ active: false })
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN NOT MATCHED BY SOURCE THEN UPDATE SET "active" = $1
+   * // params: [false]
+   * ```
+   */
   update(
     set: UpdateRow<DB[T]> | ((tables: Tables<TS>) => UpdateRow<DB[T]>),
   ): MergeBuilder<DB, T, TS, SS, Dia, O> {
@@ -399,6 +718,20 @@ export class BySourceClause<DB, T extends keyof DB & string, TS, SS, Dia extends
     ) as MergeBuilder<DB, T, TS, SS, Dia, O>
   }
 
+  /**
+   * Ends the branch: a target row with no source row is deleted.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenNotMatchedBySource()
+   *   .delete()
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN NOT MATCHED BY SOURCE THEN DELETE
+   * ```
+   */
   delete(): MergeBuilder<DB, T, TS, SS, Dia, O> {
     return this.#done("delete") as MergeBuilder<DB, T, TS, SS, Dia, O>
   }
@@ -420,6 +753,22 @@ export class NotMatchedClause<DB, T extends keyof DB & string, TS, SS, Dia exten
     this.#write = write
   }
 
+  /**
+   * Ends the branch: a source row with no target row is inserted. The callback gets the
+   * source scope.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenNotMatched()
+   *   .insert(({ posts }) => ({ name: posts.title, email: posts.title }))
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN NOT MATCHED THEN INSERT ("name", "email") VALUES ("posts"."title",
+   * //   "posts"."title")
+   * ```
+   */
   insert(
     row: InsertRow<DB[T]> | ((tables: Tables<SS>) => InsertRow<DB[T]>),
   ): MergeBuilder<DB, T, TS, SS, Dia, O> {

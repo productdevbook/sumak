@@ -39,6 +39,8 @@ function cloneOptions(opts: CopyOptions | undefined): CopyOptions | undefined {
  * Common shapes:
  *
  * ```ts
+ * import { copyFrom } from "sumak/ddl"
+ *
  * // Bare TEXT-format import (PG default — tabs between fields, \N for NULL).
  * copyFrom("users").build()
  *   // COPY "users" FROM STDIN
@@ -243,6 +245,8 @@ export class CopyFromBuilder {
  *    query the same way they do for `CREATE VIEW AS SELECT`.
  *
  * ```ts
+ * import { copyTo } from "sumak/ddl"
+ *
  * // Plain export — every column, default format.
  * copyTo("users").build()
  *   // COPY "users" TO STDOUT
@@ -252,8 +256,11 @@ export class CopyFromBuilder {
  *   // COPY "users" TO STDOUT WITH (FORMAT csv, HEADER true)
  *
  * // Filtered export via the query form.
- * copyTo("users").query(db.selectFrom("users").where(...)).csv().build()
- *   // COPY (SELECT ... FROM "users" WHERE ...) TO STDOUT WITH (FORMAT csv)
+ * copyTo("users")
+ *   .query(db.selectFrom("users").select("id").where(({ users }) => users.active.eq(true)))
+ *   .csv()
+ *   .build()
+ *   // COPY (SELECT "id" FROM "users" WHERE ("active" = $1)) TO STDOUT WITH (FORMAT csv)
  * ```
  *
  * PG only. The DDL printer refuses on every non-PG dialect via the
@@ -431,6 +438,8 @@ export class CopyToBuilder {
  * Factory for {@link CopyFromBuilder} — bulk import direction.
  *
  * ```ts
+ * import { copyFrom } from "sumak/ddl"
+ *
  * copyFrom("users").csv().header().build()
  *   // COPY "users" FROM STDIN WITH (FORMAT csv, HEADER true)
  * ```
@@ -443,6 +452,8 @@ export function copyFrom(table: string): CopyFromBuilder {
  * Factory for {@link CopyToBuilder} — bulk export direction.
  *
  * ```ts
+ * import { copyTo } from "sumak/ddl"
+ *
  * copyTo("users").csv().header().build()
  *   // COPY "users" TO STDOUT WITH (FORMAT csv, HEADER true)
  * ```

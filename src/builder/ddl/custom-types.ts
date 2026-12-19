@@ -33,6 +33,8 @@ function unwrapExpression<T>(expr: ExpressionNode | Expression<T>): ExpressionNo
  * enum's declared sequence, not lexicographic text.
  *
  * ```ts
+ * import { ddl } from "sumak/ddl"
+ *
  * ddl(db).createTypeEnum("order_status").values("pending", "paid", "shipped").build()
  * // CREATE TYPE "order_status" AS ENUM ('pending', 'paid', 'shipped')
  *
@@ -90,6 +92,8 @@ export class CreateTypeEnumBuilder {
  * Factory for {@link CreateTypeEnumBuilder}.
  *
  * ```ts
+ * import { createTypeEnum } from "sumak/ddl"
+ *
  * createTypeEnum("status").values("a", "b").build()
  * ```
  */
@@ -108,6 +112,8 @@ export function createTypeEnum(name: string): CreateTypeEnumBuilder {
  * about it — last call wins).
  *
  * ```ts
+ * import { ddl } from "sumak/ddl"
+ *
  * ddl(db).dropType("order_status").ifExists().build()
  * // DROP TYPE IF EXISTS "order_status"
  *
@@ -184,6 +190,9 @@ export function dropType(name: string | string[]): DropTypeBuilder {
  *    `sql\`VALUE > 0\``.
  *
  * ```ts
+ * import { createDomain } from "sumak/ddl"
+ * import { sql } from "sumak"
+ *
  * createDomain("positive_int", "integer")
  *   .notNull()
  *   .check(sql<boolean>`VALUE > 0`, "positive_int_check")
@@ -272,6 +281,9 @@ export class CreateDomainBuilder {
  * Factory for {@link CreateDomainBuilder}.
  *
  * ```ts
+ * import { createDomain } from "sumak/ddl"
+ * import { sql } from "sumak"
+ *
  * createDomain("positive_int", "integer").check(sql`VALUE > 0`).build()
  * ```
  */
@@ -288,6 +300,8 @@ export function createDomain(name: string, dataType?: string): CreateDomainBuild
  * "last call wins" way.
  *
  * ```ts
+ * import { ddl } from "sumak/ddl"
+ *
  * ddl(db).dropDomain("positive_int").ifExists().build()
  * // DROP DOMAIN IF EXISTS "positive_int"
  * ```
@@ -350,10 +364,12 @@ export function dropDomain(name: string | string[]): DropDomainBuilder {
  * almost always the right default for new states added over time).
  *
  * ```ts
+ * import { ddl } from "sumak/ddl"
+ *
  * ddl(db).alterTypeAddValue("order_status").value("refunded").build()
  * // ALTER TYPE "order_status" ADD VALUE 'refunded'
  *
- * db.schema
+ * ddl(db)
  *   .alterTypeAddValue("order_status")
  *   .value("processing")
  *   .after("paid")
@@ -446,6 +462,8 @@ export class AlterTypeAddValueBuilder {
  * Factory for {@link AlterTypeAddValueBuilder}.
  *
  * ```ts
+ * import { alterTypeAddValue } from "sumak/ddl"
+ *
  * alterTypeAddValue("order_status").value("refunded").after("shipped").build()
  * ```
  */
@@ -463,6 +481,8 @@ export function alterTypeAddValue(name: string): AlterTypeAddValueBuilder {
  * single tuple update on `pg_type`) and fully transactional.
  *
  * ```ts
+ * import { ddl } from "sumak/ddl"
+ *
  * ddl(db).alterTypeRename("order_status", "order_state").build()
  * // ALTER TYPE "order_status" RENAME TO "order_state"
  *
@@ -525,6 +545,8 @@ export class AlterTypeRenameBuilder {
  * `.to(...)` when staging the rename target separately.
  *
  * ```ts
+ * import { alterTypeRename } from "sumak/ddl"
+ *
  * alterTypeRename("order_status", "order_state").build()
  * // or
  * alterTypeRename("order_status").to("order_state").build()
@@ -544,6 +566,8 @@ export function alterTypeRename(name: string, newName?: string): AlterTypeRename
  * operation with no table rewrite.
  *
  * ```ts
+ * import { ddl } from "sumak/ddl"
+ *
  * ddl(db).alterTypeRenameValue("order_status").from("paid").to("captured").build()
  * // ALTER TYPE "order_status" RENAME VALUE 'paid' TO 'captured'
  * ```
@@ -611,6 +635,8 @@ export class AlterTypeRenameValueBuilder {
  * Factory for {@link AlterTypeRenameValueBuilder}.
  *
  * ```ts
+ * import { alterTypeRenameValue } from "sumak/ddl"
+ *
  * alterTypeRenameValue("order_status").from("paid").to("captured").build()
  * ```
  */

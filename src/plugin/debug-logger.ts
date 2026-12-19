@@ -139,11 +139,12 @@ function defaultSink(useColor: boolean): (entry: DebugLogEntry) => void {
  *   it.
  *
  * ```ts
- * import { sumak, debugLogger, pgDialect } from "sumak"
+ * import { debugLogger, sumak } from "sumak"
+ * import { pgDialect } from "sumak/pg"
  *
  * const db = sumak({
  *   dialect: pgDialect(),
- *   tables,
+ *   schema,
  *   plugins: [
  *     debugLogger({
  *       filter: (entry) => !entry.sql.startsWith("SELECT 1"),

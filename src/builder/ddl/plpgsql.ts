@@ -58,8 +58,17 @@ export class Block {
    * Declare a variable and get a reference to it.
    *
    * ```ts
-   * const total = b.declare<number>("total", "numeric", { initial: val(0) })
-   * b.assign(total, add(total, args.price))
+   * import { expr, val } from "sumak"
+   * import { arg, createFunction } from "sumak/ddl"
+   *
+   * createFunction("running_total")
+   *   .args({ price: arg("numeric") })
+   *   .returns("numeric")
+   *   .plpgsql((b, { price }) => {
+   *     const total = b.declare<number>("total", "numeric", { initial: val(0) })
+   *     b.assign(total, expr(total).add(expr(price)))
+   *     b.return(total)
+   *   })
    * ```
    */
   declare<T = unknown>(
@@ -87,8 +96,17 @@ export class Block {
    * `IF … THEN … END IF`, with `.elseIf(...)` and `.else(...)` on the result.
    *
    * ```ts
-   * b.if(gt(args.price, val(0)), (t) => t.return(args.price))
-   *   .else((e) => e.raise("exception", "price must be positive"))
+   * import { expr, val } from "sumak"
+   * import { arg, createFunction } from "sumak/ddl"
+   *
+   * createFunction("positive_price")
+   *   .args({ price: arg("numeric") })
+   *   .returns("numeric")
+   *   .plpgsql((b, { price }) => {
+   *     b.if(expr(price).gt(0), (t) => t.return(price)).else((e) =>
+   *       e.raise("exception", "price must be positive"),
+   *     )
+   *   })
    * ```
    */
   if(condition: Value<boolean>, then: (block: Block) => void): IfChain {

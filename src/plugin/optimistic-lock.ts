@@ -22,16 +22,22 @@ export interface OptimisticLockConfig {
  * Use a function when the version varies per row/request:
  *
  * ```ts
+ * import { optimisticLock, sumak } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
  * let rowVersion = 3
- * const plugin = new OptimisticLockPlugin({
- *   tables: ["users"],
- *   currentVersion: () => rowVersion,
+ *
+ * const db = sumak({
+ *   dialect: pgDialect(),
+ *   schema,
+ *   plugins: [optimisticLock({ tables: ["users"], currentVersion: () => rowVersion })],
  * })
  *
- * // Before each update, set rowVersion to the row's current version
- * rowVersion = fetchedRow.version
- * db.update("users").set({ name: "Bob" }).where(...).toSQL()
- * // UPDATE ... SET "version" = "version" + 1 WHERE ... AND "version" = $N
+ * // Before an update, set rowVersion to the version of the row you read.
+ * db.update("users").set({ name: "Bob" }).where(({ users }) => users.id.eq(1)).toSQL()
+ * // UPDATE "users" SET "name" = $1, "version" = ("version" + 1)
+ * //   WHERE (("id" = $2) AND ("version" = $3))
+ * // params: ["Bob", 1, 3]
  * ```
  *
  * @internal

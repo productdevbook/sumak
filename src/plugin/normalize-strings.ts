@@ -113,17 +113,18 @@ function rewriteParam(node: ParamNode, spec: NormalizeTransformSpec): ParamNode 
  * indexable.
  *
  * ```ts
- * import { normalizeStrings } from "sumak"
+ * import { normalizeStrings, sumak } from "sumak"
+ * import { pgDialect } from "sumak/pg"
  *
  * const db = sumak({
  *   dialect: pgDialect(),
- *   tables: { users },
+ *   schema,
  *   plugins: [
  *     normalizeStrings({
  *       users: {
  *         email: ["trim", "lower"],
- *         name:  "trim",
- *         bio:   ["trim", "emptyToNull"],
+ *         name: "trim",
+ *         bio: ["trim", "emptyToNull"],
  *       },
  *     }),
  *   ],

@@ -49,34 +49,34 @@ export type DefaultsConfig = Readonly<Record<string, TableDefaults>>
  *   on some calls by returning `null`.
  *
  * ```ts
- * import { defaults } from "sumak"
+ * import { defaults, sumak } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * declare function currentTenant(): number
+ * declare function currentUser(): number
  *
  * const db = sumak({
  *   dialect: pgDialect(),
- *   tables: { users, posts },
+ *   schema,
  *   plugins: [
  *     defaults({
  *       users: {
- *         tenantId: () => requestContext().tenantId,
- *         createdBy: () => currentUserId(),
- *       },
- *       posts: {
- *         authorId: () => currentUserId(),
- *         tenantId: () => requestContext().tenantId,
+ *         tenantId: () => currentTenant(),
+ *         createdBy: () => currentUser(),
  *       },
  *     }),
  *   ],
  * })
  *
- * // User omits tenantId / createdBy — plugin injects.
- * db.insertInto("users").values({ name: "Alice" }).toSQL()
- * // INSERT INTO "users" ("name", "tenantId", "createdBy") VALUES ($1, $2, $3)
- * // params: ["Alice", <from-context>, <from-user>]
+ * // The insert leaves out tenantId and createdBy: the plugin fills them.
+ * db.insertInto("users").values({ name: "Alice", email: "alice@example.com" }).toSQL()
+ * // INSERT INTO "users" ("name", "email", "tenantId", "createdBy") VALUES ($1, $2, $3, $4)
+ * // params: ["Alice", "alice@example.com", <tenant>, <user>]
  *
- * // Explicit values are respected — thunk is *not* called.
- * db.insertInto("users").values({ name: "Bob", tenantId: 99 }).toSQL()
- * // INSERT INTO "users" ("name", "tenantId", "createdBy") VALUES ($1, $2, $3)
- * // params: ["Bob", 99, <from-user>]
+ * // A value given in the insert is kept: its thunk is not called.
+ * db.insertInto("users").values({ name: "Bob", email: "bob@example.com", tenantId: 99 }).toSQL()
+ * // INSERT INTO "users" ("name", "email", "tenantId", "createdBy") VALUES ($1, $2, $3, $4)
+ * // params: ["Bob", "bob@example.com", 99, <user>]
  * ```
  *
  * Behaviour rules:

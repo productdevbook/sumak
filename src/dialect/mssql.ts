@@ -14,12 +14,14 @@ import type { Dialect } from "./types.ts"
  * for timestamps.
  *
  * ```ts
- * import { sumak, mssqlDialect } from "sumak"
+ * import { defineSchema, serial, sumak, text } from "sumak"
+ * import { mssqlDialect } from "sumak/mssql"
  *
- * const db = sumak({
- *   dialect: mssqlDialect(),
- *   tables: { ... },
+ * const schema = defineSchema({
+ *   tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
  * })
+ *
+ * const db = sumak({ dialect: mssqlDialect(), schema })
  * ```
  *
  * Pair with the `mssql` (`node-mssql`) package via the

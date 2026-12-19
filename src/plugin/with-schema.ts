@@ -135,8 +135,13 @@ class SchemaQualifier extends ASTWalker {
  * Plugin that prepends a schema name to all table references.
  *
  * ```ts
- * const plugin = new WithSchemaPlugin("public");
- * // SELECT * FROM "users" → SELECT * FROM "public"."users"
+ * import { sumak, withSchema } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * const db = sumak({ dialect: pgDialect(), schema, plugins: [withSchema("public")] })
+ *
+ * db.selectFrom("users").select("id").toSQL()
+ * // SELECT "id" FROM "public"."users"
  * ```
  *
  * A name that an enclosing WITH declares is a CTE, not a table, and is left alone at any depth.

@@ -9,9 +9,13 @@ export interface QueryLimitConfig {
  * Plugin that auto-injects a LIMIT on SELECT queries that don't already have one.
  *
  * ```ts
- * const plugin = new QueryLimitPlugin({ maxRows: 500 })
- * // SELECT * FROM "users"
- * // → SELECT * FROM "users" LIMIT 500
+ * import { queryLimit, sumak } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * const db = sumak({ dialect: pgDialect(), schema, plugins: [queryLimit({ maxRows: 500 })] })
+ *
+ * db.selectFrom("users").select("id").toSQL()
+ * // SELECT "id" FROM "users" LIMIT 500
  * ```
  *
  * @internal

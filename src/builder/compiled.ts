@@ -13,14 +13,15 @@ let statementCounter = 0
  * Used by compiled queries to mark positions where runtime values will be injected.
  *
  * ```ts
- * const findUser = db.selectFrom("users")
+ * const findUser = db
+ *   .selectFrom("users")
  *   .select("id", "name")
- *   .where(({ id }) => id.eq(placeholder("userId")))
- *   .toCompiled()
+ *   .where(({ users }) => users.id.eq(placeholder("userId")))
+ *   .toCompiled<{ userId: number }>()
  *
- * // Runtime — no AST walk, just fills params:
+ * // At run time there is no AST walk: the call only fills the parameters.
  * findUser({ userId: 42 })
- * // → { sql: 'SELECT "id", "name" FROM "users" WHERE "id" = $1', params: [42] }
+ * // { sql: 'SELECT "id", "name" FROM "users" WHERE ("id" = $1)', params: [42] }
  * ```
  */
 export interface PlaceholderNode {
@@ -42,12 +43,14 @@ export interface PlaceholderMarker {
  * ```ts
  * import { placeholder } from "sumak"
  *
- * const q = db.selectFrom("users")
- *   .where(({ id }) => id.eq(placeholder("id")))
- *   .toCompiled()
+ * const q = db
+ *   .selectFrom("users")
+ *   .select("id")
+ *   .where(({ users }) => users.id.eq(placeholder("id")))
+ *   .toCompiled<{ id: number }>()
  *
- * q({ id: 1 })  // { sql: '...', params: [1] }
- * q({ id: 99 }) // { sql: '...', params: [99] } — same SQL, different params
+ * q({ id: 1 }) // { sql: 'SELECT "id" FROM "users" WHERE ("id" = $1)', params: [1] }
+ * q({ id: 99 }) // the same SQL, params: [99]
  * ```
  */
 export function placeholder(name: string): PlaceholderMarker {

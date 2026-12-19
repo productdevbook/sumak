@@ -29,11 +29,15 @@ type TriggerEvent = "INSERT" | "UPDATE" | "DELETE" | "TRUNCATE"
  *    fire at commit time rather than statement time.
  *
  * ```ts
- * pg.schema.createTrigger("audit_users_updated")
+ * import { ddl } from "sumak/ddl"
+ * import { sql } from "sumak"
+ *
+ * ddl(db)
+ *   .createTrigger("audit_users_updated")
  *   .on("users")
  *   .after("UPDATE", "email", "phone")
  *   .forEachRow()
- *   .when(sql\`NEW."email" IS DISTINCT FROM OLD."email"\`)
+ *   .when(sql`NEW."email" IS DISTINCT FROM OLD."email"`)
  *   .executeFunction("log_user_change")
  *   .build()
  * ```

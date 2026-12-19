@@ -106,9 +106,18 @@ export interface CaslAuthzConfig<DB = Record<string, unknown>> {
    * `AsyncLocalStorage` populated at the request boundary:
    *
    * ```ts
+   * import { AsyncLocalStorage } from "node:async_hooks"
+   * import { MissingContextError, caslAuthz, sumak } from "sumak"
+   * import type { AbilityLike } from "sumak"
+   * import { pgDialect } from "sumak/pg"
+   *
+   * declare function buildAbility(user: unknown): AbilityLike
+   *
    * const abilityCtx = new AsyncLocalStorage<AbilityLike>()
    *
    * const db = sumak({
+   *   dialect: pgDialect(),
+   *   schema,
    *   plugins: [
    *     caslAuthz({
    *       ability: () => {
@@ -122,7 +131,7 @@ export interface CaslAuthzConfig<DB = Record<string, unknown>> {
    * })
    *
    * // request handler
-   * abilityCtx.run(buildAbility(req.user), () => handleRequest(req, db))
+   * abilityCtx.run(buildAbility({ id: 1 }), () => db.selectFrom("posts").select("id").toSQL())
    * ```
    *
    * Anything with a `rulesFor(action, subject)` method satisfies
@@ -174,26 +183,29 @@ export interface CaslAuthzConfig<DB = Record<string, unknown>> {
  * {@link CaslAuthzConfig} for the full contract.
  *
  * ```ts
- * import { caslAuthz } from "sumak"
+ * import { caslAuthz, multiTenant, sumak } from "sumak"
+ * import type { AbilityLike } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * declare const ability: AbilityLike
+ * declare const ctx: { tenantId: number }
  *
  * const db = sumak({
  *   dialect: pgDialect(),
- *   tables,
+ *   schema,
  *   plugins: [
  *     caslAuthz({
  *       ability,
  *       subjects: { posts: "Post", users: "User" },
  *       onForbidden: "throw",
  *     }),
- *     // Register multi-tenant AFTER caslAuthz — authz first, tenancy
- *     // narrows further.
+ *     // Register multiTenant after caslAuthz: authz first, tenancy narrows further.
  *     multiTenant({ tables: ["posts", "users"], tenantId: () => ctx.tenantId }),
  *   ],
  * })
  *
- * // Now every SELECT on `posts` silently picks up the CASL WHERE.
- * const rows = await db.selectFrom("posts").many()
- * // → SELECT ... FROM posts WHERE (casl-derived) AND tenant_id = ?
+ * // Every SELECT on "posts" picks up the CASL WHERE and the tenant filter.
+ * db.selectFrom("posts").select("id").toSQL()
  * ```
  */
 export function caslAuthz<DB = Record<string, unknown>>(config: CaslAuthzConfig<DB>): SumakPlugin {

@@ -98,15 +98,50 @@ export class SoftDeleteBuilder<
     return () => tableProxies([this.#state.table.split(".").pop()!])
   }
 
+  /**
+   * Adds a condition; several calls are joined with AND. A soft delete needs `where()` or
+   * `allRows()`.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.softDelete("users").where(({ users }) => users.id.eq(1)).toSQL()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL))
+   * // params: [1]
+   * ```
+   */
   where(predicate: Predicate<Scope<DB, T>>): SoftDeleteBuilder<DB, T, Dia, O> {
     const node = predicateOf(predicate, ".where", this.#tables(), unwrapPredicate)
     return this.#next({ where: and(this.#state.where, "AND", node) })
   }
 
+  /**
+   * Soft-deletes every row on purpose.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.softDelete("users").allRows().toSQL()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE ("deletedAt" IS NULL)
+   * ```
+   */
   allRows(): SoftDeleteBuilder<DB, T, Dia, O> {
     return this.#next({ allRows: true })
   }
 
+  /**
+   * Returns the named columns of the soft-deleted rows.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .toSQL()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL)) RETURNING "id"
+   * // params: [1]
+   * ```
+   */
   returning<K extends UniqueName<Scope<DB, T>>>(
     this: Gate<Dia, CanReturn<Dia>, "RETURNING">,
     ...names: K[]
@@ -129,6 +164,20 @@ export class SoftDeleteBuilder<
     return self.#next({ returning: [...self.#state.returning, ...nodes] })
   }
 
+  /**
+   * Returns every column of the soft-deleted rows.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returningAll()
+   *   .toSQL()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL)) RETURNING *
+   * // params: [1]
+   * ```
+   */
   returningAll(
     this: Gate<Dia, CanReturn<Dia>, "RETURNING">,
   ): SoftDeleteBuilder<DB, T, Dia, Merge<Base<O>, Row<DB, T>>>
@@ -137,6 +186,20 @@ export class SoftDeleteBuilder<
     return self.#next({ returning: [...self.#state.returning, starNode()] })
   }
 
+  /**
+   * Returns the frozen statement node. `db.compile(node)` prints it.
+   *
+   * @example
+   * ```ts
+   * const node = softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .build()
+   * db.compile(node)
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL))
+   * // params: [1]
+   * ```
+   */
   build(): UpdateNode {
     if (this.#built) return this.#built
     const st = this.#state
@@ -165,29 +228,109 @@ export class SoftDeleteBuilder<
     return this.#built
   }
 
+  /**
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.softDelete("users").where(({ users }) => users.id.eq(1)).toSQL()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL))
+   * // params: [1]
+   * ```
+   */
   toSQL(): CompiledQuery {
     return this.#runner().toSQL()
   }
 
+  /**
+   * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
+   * `driver`; without one it throws `MissingDriverError`.
+   *
+   * @example
+   * ```ts
+   * const { affected } = await softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .exec()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL))
+   * // params: [1]
+   * ```
+   */
   exec(options?: { signal?: AbortSignal }): Promise<ExecuteResult> {
     return this.#runner().exec(options)
   }
 
+  /**
+   * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
+   * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
+   *
+   * @example
+   * ```ts
+   * const rows = await softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .many()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL)) RETURNING "id"
+   * // params: [1]
+   * ```
+   */
   many(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O[]>
   many(this: unknown, options?: { signal?: AbortSignal }): unknown {
     return (this as SoftDeleteBuilder<DB, T, Dia, O>).#runner().many(options)
   }
 
+  /**
+   * Runs the statement and returns the one row it must return: `NotFoundError` for none,
+   * `TooManyRowsError` for more. Needs `.returning(...)` first.
+   *
+   * @example
+   * ```ts
+   * const row = await softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .one()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL)) RETURNING "id"
+   * // params: [1]
+   * ```
+   */
   one(this: Returned<O>, options?: OneOptions): Promise<O>
   one(this: unknown, options?: OneOptions): unknown {
     return (this as SoftDeleteBuilder<DB, T, Dia, O>).#runner().one(options)
   }
 
+  /**
+   * Runs the statement and returns its first row, or `null`. Needs `.returning(...)` first.
+   *
+   * @example
+   * ```ts
+   * const row = await softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .first()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL)) RETURNING "id"
+   * // params: [1]
+   * ```
+   */
   first(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O | null>
   first(this: unknown, options?: { signal?: AbortSignal }): unknown {
     return (this as SoftDeleteBuilder<DB, T, Dia, O>).#runner().first(options)
   }
 
+  /**
+   * Returns an `EXPLAIN` of the statement.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.softDelete("users").where(({ users }) => users.id.eq(1)).explain().toSQL()
+   * // EXPLAIN UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL))
+   * // params: [1]
+   * ```
+   */
   explain(options?: {
     analyze?: boolean
     format?: "TEXT" | "JSON" | "YAML" | "XML"

@@ -106,6 +106,20 @@ export class UpdateBuilder<
       tableProxies(extra === undefined ? this.#state.aliases : [...this.#state.aliases, extra])
   }
 
+  /**
+   * Sets the columns to change: an object, or a callback that gets the scope to compute from
+   * other columns. Several calls merge.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set(({ users }) => ({ age: users.age.add(1) }))
+   *   .where(({ users }) => users.id.eq(1))
+   *   .toSQL()
+   * // UPDATE "users" SET "age" = ("age" + $1) WHERE ("id" = $2)
+   * // params: [1, 1]
+   * ```
+   */
   set(
     values: UpdateRow<DB[T]> | ((tables: Tables<S>) => UpdateRow<DB[T]>),
   ): UpdateBuilder<DB, T, S, Dia, O, HasFrom> {
@@ -118,23 +132,90 @@ export class UpdateBuilder<
     return this.#next({ set: mergeAssignments(this.#state.set, added) })
   }
 
+  /**
+   * Adds a condition; several calls are joined with AND. An UPDATE needs `where()` or
+   * `allRows()`.
+   *
+   * @example
+   * ```ts
+   * db.update("users").set({ active: false }).where(({ users }) => users.id.eq(1)).toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+   * // params: [false, 1]
+   * ```
+   */
   where(predicate: Predicate<S>): UpdateBuilder<DB, T, S, Dia, O, HasFrom> {
     const node = predicateOf(predicate, ".where", this.#tables(), unwrapPredicate)
     return this.#next({ where: and(this.#state.where, "AND", node) })
   }
 
+  /**
+   * Updates every row on purpose. An UPDATE with neither `where()` nor `allRows()` throws
+   * `AllRowsError`.
+   *
+   * @example
+   * ```ts
+   * db.update("users").set({ active: false }).allRows().toSQL()
+   * // UPDATE "users" SET "active" = $1
+   * // params: [false]
+   * ```
+   */
   allRows(): UpdateBuilder<DB, T, S, Dia, O, HasFrom> {
     return this.#next({ allRows: true })
   }
 
+  /**
+   * Lets the update reach soft-deleted rows. With the `softDelete` plugin it otherwise adds
+   * `deletedAt IS NULL`.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .includeDeleted()
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+   * // params: [false, 1]
+   * ```
+   */
   includeDeleted(): UpdateBuilder<DB, T, S, Dia, O, HasFrom> {
     return this.#next({ softDeleteMode: "include" })
   }
 
+  /**
+   * Limits the update to soft-deleted rows.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.update("users")
+   *   .set({ active: true })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .onlyDeleted()
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE (("id" = $2) AND ("deletedAt" IS NOT NULL))
+   * // params: [true, 1]
+   * ```
+   */
   onlyDeleted(): UpdateBuilder<DB, T, S, Dia, O, HasFrom> {
     return this.#next({ softDeleteMode: "only" })
   }
 
+  /**
+   * Adds a table to read in `SET` and `WHERE`: `UPDATE ... FROM`. Not on MySQL, which joins
+   * instead.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .from("posts")
+   *   .where(({ users, posts }) => posts.userId.eq(users.id))
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 FROM "posts" WHERE ("posts"."userId" =
+   * //   "users"."id")
+   * // params: [false]
+   * ```
+   */
   from<N extends keyof DB & string>(
     this: Gate<Dia, In<Dia, "pg" | "sqlite" | "mssql">, "UPDATE ... FROM">,
     table: N,
@@ -164,6 +245,22 @@ export class UpdateBuilder<
     })
   }
 
+  /**
+   * Joins a table into the update. On MySQL it follows `update()`; on the other dialects
+   * call `from()` first.
+   *
+   * @example
+   * ```ts
+   * mysqlDb.update("users")
+   *   .innerJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .set({ active: false })
+   *   .where(({ posts }) => posts.published.eq(false))
+   *   .toSQL()
+   * // MySQL: UPDATE `users` INNER JOIN `posts` ON (`posts`.`userId` = `users`.`id`) SET
+   * //   `users`.`active` = ? WHERE (`posts`.`published` = ?)
+   * // params: [false, false]
+   * ```
+   */
   innerJoin<N extends Exclude<keyof DB & string, keyof S>>(
     this: JoinGate<Dia, HasFrom>,
     table: N,
@@ -179,6 +276,22 @@ export class UpdateBuilder<
     return (this as UpdateBuilder<DB, T, S, Dia, O, HasFrom>).#join("INNER", args)
   }
 
+  /**
+   * Left-joins a table into the update. On MySQL it follows `update()`; on the other
+   * dialects call `from()` first.
+   *
+   * @example
+   * ```ts
+   * mysqlDb.update("users")
+   *   .leftJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .set({ active: false })
+   *   .where(({ posts }) => posts.id.isNull())
+   *   .toSQL()
+   * // MySQL: UPDATE `users` LEFT JOIN `posts` ON (`posts`.`userId` = `users`.`id`) SET
+   * //   `users`.`active` = ? WHERE (`posts`.`id` IS NULL)
+   * // params: [false]
+   * ```
+   */
   leftJoin<N extends Exclude<keyof DB & string, keyof S>>(
     this: JoinGate<Dia, HasFrom>,
     table: N,
@@ -208,6 +321,21 @@ export class UpdateBuilder<
     })
   }
 
+  /**
+   * Orders the rows an update with a `limit()` reaches. MySQL and SQLite only.
+   *
+   * @example
+   * ```ts
+   * mysqlDb.update("users")
+   *   .set({ active: false })
+   *   .allRows()
+   *   .orderBy("age")
+   *   .limit(10)
+   *   .toSQL()
+   * // MySQL: UPDATE `users` SET `active` = ? ORDER BY `age` ASC LIMIT 10
+   * // params: [false]
+   * ```
+   */
   orderBy(
     this: Needs<Dia, "UPDATE_ORDER_LIMIT", "UPDATE ... ORDER BY">,
     column: UniqueName<S>,
@@ -243,6 +371,16 @@ export class UpdateBuilder<
     return self.#next({ orderBy: [...self.#state.orderBy, ...terms] })
   }
 
+  /**
+   * Limits how many rows the update changes. MySQL and SQLite only.
+   *
+   * @example
+   * ```ts
+   * mysqlDb.update("users").set({ active: false }).allRows().limit(10).toSQL()
+   * // MySQL: UPDATE `users` SET `active` = ? LIMIT 10
+   * // params: [false]
+   * ```
+   */
   limit(
     this: Needs<Dia, "UPDATE_ORDER_LIMIT", "UPDATE ... LIMIT">,
     n: number,
@@ -253,6 +391,21 @@ export class UpdateBuilder<
     })
   }
 
+  /**
+   * Returns the named columns of the updated rows. It makes `many()`, `one()` and `first()`
+   * available.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "active")
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2) RETURNING "id", "active"
+   * // params: [false, 1]
+   * ```
+   */
   returning<K extends UniqueName<S>>(
     this: Gate<Dia, CanReturn<Dia>, "RETURNING">,
     ...names: K[]
@@ -275,6 +428,20 @@ export class UpdateBuilder<
     return self.#next({ returning: [...self.#state.returning, ...nodes] })
   }
 
+  /**
+   * Returns every column of the updated rows.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returningAll()
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2) RETURNING *
+   * // params: [false, 1]
+   * ```
+   */
   returningAll(
     this: Gate<Dia, CanReturn<Dia>, "RETURNING">,
   ): UpdateBuilder<DB, T, S, Dia, Merge<Base<O>, Row<DB, T>>, HasFrom>
@@ -283,6 +450,21 @@ export class UpdateBuilder<
     return self.#next({ returning: [...self.#state.returning, starNode(self.#state.alias)] })
   }
 
+  /**
+   * Adds a common table expression to the statement.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .with("authors", db.selectFrom("posts").select("userId"))
+   *   .set({ active: true })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .toSQL()
+   * // WITH "authors" AS (SELECT "userId" FROM "posts") UPDATE "users" SET "active" = $1
+   * //   WHERE ("id" = $2)
+   * // params: [true, 1]
+   * ```
+   */
   with<N extends string, R>(
     name: N,
     query: RowSource<R>,
@@ -299,10 +481,38 @@ export class UpdateBuilder<
     >
   }
 
+  /**
+   * Passes the builder to `fn` and returns what `fn` returns. Use it to keep a reusable
+   * piece of a query in a function.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .$call((q) => q.where(({ users }) => users.id.eq(1)))
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+   * // params: [false, 1]
+   * ```
+   */
   $call<R>(fn: (query: UpdateBuilder<DB, T, S, Dia, O, HasFrom>) => R): R {
     return fn(this)
   }
 
+  /**
+   * Applies `apply` only when `condition` is true.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .$if(true, (q) => q.where(({ users }) => users.age.gte(18)))
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE (("id" = $2) AND ("age" >= $3))
+   * // params: [false, 1, 18]
+   * ```
+   */
   $if(
     condition: boolean,
     apply: (
@@ -312,6 +522,20 @@ export class UpdateBuilder<
     return condition ? apply(this) : this
   }
 
+  /**
+   * Returns the frozen statement node. `db.compile(node)` prints it.
+   *
+   * @example
+   * ```ts
+   * const node = db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .build()
+   * db.compile(node)
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+   * // params: [false, 1]
+   * ```
+   */
   build(): UpdateNode {
     if (this.#built) return this.#built
     const st = this.#state
@@ -342,29 +566,111 @@ export class UpdateBuilder<
     return this.#built
   }
 
+  /**
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
+   *
+   * @example
+   * ```ts
+   * db.update("users").set({ active: false }).where(({ users }) => users.id.eq(1)).toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+   * // params: [false, 1]
+   * ```
+   */
   toSQL(): CompiledQuery {
     return this.#runner().toSQL()
   }
 
+  /**
+   * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
+   * `driver`; without one it throws `MissingDriverError`.
+   *
+   * @example
+   * ```ts
+   * const { affected } = await db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .exec()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+   * // params: [false, 1]
+   * ```
+   */
   exec(options?: { signal?: AbortSignal }): Promise<ExecuteResult> {
     return this.#runner().exec(options)
   }
 
+  /**
+   * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
+   * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
+   *
+   * @example
+   * ```ts
+   * const rows = await db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .many()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2) RETURNING "id"
+   * // params: [false, 1]
+   * ```
+   */
   many(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O[]>
   many(this: unknown, options?: { signal?: AbortSignal }): unknown {
     return (this as UpdateBuilder<DB, T, S, Dia, O, HasFrom>).#runner().many(options)
   }
 
+  /**
+   * Runs the statement and returns the one row it must return: `NotFoundError` for none,
+   * `TooManyRowsError` for more. Needs `.returning(...)` first.
+   *
+   * @example
+   * ```ts
+   * const row = await db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .one()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2) RETURNING "id"
+   * // params: [false, 1]
+   * ```
+   */
   one(this: Returned<O>, options?: OneOptions): Promise<O>
   one(this: unknown, options?: OneOptions): unknown {
     return (this as UpdateBuilder<DB, T, S, Dia, O, HasFrom>).#runner().one(options)
   }
 
+  /**
+   * Runs the statement and returns its first row, or `null`. Needs `.returning(...)` first.
+   *
+   * @example
+   * ```ts
+   * const row = await db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .first()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2) RETURNING "id"
+   * // params: [false, 1]
+   * ```
+   */
   first(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O | null>
   first(this: unknown, options?: { signal?: AbortSignal }): unknown {
     return (this as UpdateBuilder<DB, T, S, Dia, O, HasFrom>).#runner().first(options)
   }
 
+  /**
+   * Returns an `EXPLAIN` of the statement.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .explain()
+   *   .toSQL()
+   * // EXPLAIN UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+   * // params: [false, 1]
+   * ```
+   */
   explain(options?: {
     analyze?: boolean
     format?: "TEXT" | "JSON" | "YAML" | "XML"
@@ -372,6 +678,20 @@ export class UpdateBuilder<
     return this.#runner().explain(options)
   }
 
+  /**
+   * Builds the SQL once. The returned function fills the `placeholder()` values and returns
+   * `{ sql, params }`.
+   *
+   * @example
+   * ```ts
+   * const deactivate = db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(placeholder("id")))
+   *   .toCompiled<{ id: number }>()
+   * deactivate({ id: 1 })
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+   * ```
+   */
   toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P, O> {
     return this.#runner().toCompiled<P>()
   }

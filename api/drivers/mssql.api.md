@@ -104,9 +104,10 @@ export interface MssqlTransaction {
  * import sql from "mssql"
  * import { sumak } from "sumak"
  * import { mssqlDriver } from "sumak/drivers/mssql"
+ * import { mssqlDialect } from "sumak/mssql"
  *
- * const pool = await sql.connect(connString)
- * const db = sumak({ dialect: mssqlDialect(), driver: mssqlDriver(pool), tables })
+ * const pool = await sql.connect(process.env.DATABASE_URL!)
+ * const db = sumak({ dialect: mssqlDialect(), driver: mssqlDriver(pool), schema })
  * ```
  *
  * Transactions go through the package's Transaction object, `begin(level)` carrying the

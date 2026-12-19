@@ -5,6 +5,8 @@ import type { CreateExtensionNode, DropExtensionNode } from "../../ast/ddl-nodes
  *   [ WITH ] [ SCHEMA schema ] [ VERSION 'version' ] [ CASCADE ]`.
  *
  * ```ts
+ * import { ddl } from "sumak/ddl"
+ *
  * ddl(db).createExtension("btree_gist").ifNotExists().build()
  * // CREATE EXTENSION IF NOT EXISTS "btree_gist"
  *
@@ -63,6 +65,8 @@ export class CreateExtensionBuilder {
  * recently set one (the builder doesn't try to be clever about it).
  *
  * ```ts
+ * import { ddl } from "sumak/ddl"
+ *
  * ddl(db).dropExtension("btree_gist").ifExists().build()
  * // DROP EXTENSION IF EXISTS "btree_gist"
  *

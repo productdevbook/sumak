@@ -34,12 +34,16 @@ jobs:
         run: bun install --frozen-lockfile
       - name: 👀 Lint
         run: bun run lint
+      - name: 🌳 AGENTS.md tree
+        run: bun run agents:check
       - name: 🔍 Typecheck
         run: bun run typecheck
       - name: 🚀 Build
         run: bun run build
       - name: 📋 API report
         run: bun run api:check
+      - name: 📝 JSDoc samples
+        run: bun run test:jsdoc
       - name: 🧪 Test
         run: bunx vitest run
 

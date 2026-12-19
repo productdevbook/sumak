@@ -27,6 +27,8 @@ import type { AnalyzeNode, ReindexNode, VacuumNode } from "../../ast/ddl-nodes.t
  * sites with the same options serialise to the same SQL string.
  *
  * ```ts
+ * import { vacuum } from "sumak/ddl"
+ *
  * vacuum().build()
  *   // VACUUM
  *
@@ -118,6 +120,8 @@ export function vacuum(): VacuumBuilder {
  *  - `.skipLocked()` — `SKIP_LOCKED` (PG 12+).
  *
  * ```ts
+ * import { analyze } from "sumak/ddl"
+ *
  * analyze().build()
  *   // ANALYZE
  *
@@ -184,6 +188,8 @@ export function analyze(): AnalyzeBuilder {
  * can't run inside a transaction.
  *
  * ```ts
+ * import { reindex } from "sumak/ddl"
+ *
  * reindex("INDEX", "users_email_idx").build()
  *   // REINDEX INDEX "users_email_idx"
  *
@@ -251,6 +257,8 @@ export class ReindexBuilder {
  * error on every PG version).
  *
  * ```ts
+ * import { reindex } from "sumak/ddl"
+ *
  * reindex("TABLE", "users").build()
  *   // REINDEX TABLE "users"
  * ```

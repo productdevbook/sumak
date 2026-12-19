@@ -25,6 +25,8 @@ export type LockMode = NonNullable<LockTableNode["mode"]>
  * with a caught error to detect contention.
  *
  * ```ts
+ * import { lockTable } from "sumak/ddl"
+ *
  * lockTable("orders").build()
  *   // LOCK TABLE "orders"
  *
@@ -160,6 +162,8 @@ export class LockTableBuilder {
  * statement, so the AST and printer preserve that.
  *
  * ```ts
+ * import { lockTable } from "sumak/ddl"
+ *
  * lockTable("orders").exclusive().build()
  *   // LOCK TABLE "orders" IN EXCLUSIVE MODE
  *

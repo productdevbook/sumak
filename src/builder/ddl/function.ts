@@ -119,10 +119,15 @@ export interface FunctionArgSpec<T = unknown, S extends string = string> {
  * Build one entry in a `CREATE FUNCTION` arg list.
  *
  * ```ts
+ * import { val } from "sumak"
+ * import { arg } from "sumak/ddl"
+ *
+ * type Price = number & { readonly brand: "Price" }
+ *
  * arg("numeric")
  * arg("numeric", { default: val(0.2) })
  * arg("integer", { mode: "INOUT" })
- * arg<MyBrand>("text")
+ * arg<"numeric", Price>("numeric")
  * ```
  *
  * `T` defaults to the {@link SqlToTs} mapping of `sqlType` — pass an
@@ -177,16 +182,18 @@ type ArgsMap<A extends Record<string, FunctionArgSpec>> = {
  * type-checked against the declared signature.
  *
  * ```ts
- * const taxes = pg.schema.createFunction("compute_taxes")
+ * import { expr } from "sumak"
+ * import { arg, createFunction } from "sumak/ddl"
+ *
+ * const taxes = createFunction("compute_taxes")
  *   .args({ price: arg("numeric"), tax: arg("numeric") })
  *   .returns("numeric")
  *   .languageSql()
- *   .body(({ price, tax }) => mul(price, add(val(1), tax)))
+ *   .body(({ price, tax }) => expr(price).mul(expr(tax).add(1)))
  *   .build()
  *
- * // taxes.node — the CreateFunctionNode (feed to db.compileDDL)
- * // taxes.call({ price: typedCol("price"), tax: val(0.18) })
- * //   → Expression<number>
+ * // taxes.node is the CreateFunctionNode: compileDDL(db, taxes.node) prints it.
+ * // taxes.call({ price: 100, tax: 0.18 }) is an Expression<number>.
  * ```
  */
 export interface TypedFunction<Args extends Record<string, unknown>, Ret> {
@@ -207,11 +214,14 @@ const EMPTY_ARGS: Record<string, FunctionArgSpec> = {}
  * one source of type truth.
  *
  * ```ts
- * const taxes = pg.schema.createFunction("compute_taxes")
+ * import { expr, val } from "sumak"
+ * import { arg, createFunction } from "sumak/ddl"
+ *
+ * const taxes = createFunction("compute_taxes")
  *   .args({ price: arg("numeric"), tax: arg("numeric", { default: val(0.2) }) })
  *   .returns("numeric")
  *   .languageSql()
- *   .body(({ price, tax }) => mul(price, add(val(1), tax)))
+ *   .body(({ price, tax }) => expr(price).mul(expr(tax).add(1)))
  *   .build()
  * ```
  *
@@ -374,12 +384,15 @@ export class CreateFunctionBuilder<
    * than as a string that happens to be SQL:
    *
    * ```ts
+   * import { expr, val } from "sumak"
+   * import { arg, createFunction } from "sumak/ddl"
+   *
    * createFunction("compute_taxes")
-   *   .args({ price: "numeric", tax: { type: "numeric", defaultValue: val(0.2) } })
+   *   .args({ price: arg("numeric"), tax: arg("numeric", { default: val(0.2) }) })
    *   .returns("numeric")
    *   .plpgsql((b, { price, tax }) => {
-   *     b.if(lte(price, val(0)), (t) => t.raise("exception", "price must be positive"))
-   *     b.return(mul(price, add(val(1), tax)))
+   *     b.if(expr(price).lte(0), (t) => t.raise("exception", "price must be positive"))
+   *     b.return(expr(price).mul(expr(tax).add(1)))
    *   })
    * ```
    *

@@ -139,6 +139,9 @@ interface Core {
  * and views of the schema, writes only its tables.
  *
  * ```ts
+ * import { sumak } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
  * const db = sumak({ dialect: pgDialect(), schema })
  * db.selectFrom("users").select("id").where(({ users }) => users.id.eq(1)).toSQL()
  * ```

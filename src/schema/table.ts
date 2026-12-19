@@ -81,17 +81,25 @@ export interface ExcludeElementDef {
  * use case is range-overlap exclusion for booking systems:
  *
  * ```ts
- * defineTable("bookings", { ... }, {
- *   constraints: {
- *     excludes: [{
- *       method: "gist",
- *       elements: [
- *         { expr: "room",   operator: "=" },
- *         { expr: "during", operator: "&&" },
+ * import { defineTable, integer, text } from "sumak/schema"
+ *
+ * defineTable(
+ *   "bookings",
+ *   { room: integer().notNull(), during: text().notNull() },
+ *   {
+ *     constraints: {
+ *       excludes: [
+ *         {
+ *           method: "gist",
+ *           elements: [
+ *             { expr: "room", operator: "=" },
+ *             { expr: "during", operator: "&&" },
+ *           ],
+ *         },
  *       ],
- *     }],
+ *     },
  *   },
- * })
+ * )
  * ```
  *
  * `method` defaults to `gist` at the printer (the only access method
@@ -194,12 +202,14 @@ export interface TableDefinition<
  * Define a table schema with typed columns.
  *
  * ```ts
+ * import { boolean, defineTable, integer, serial, text } from "sumak/schema"
+ *
  * const users = defineTable("users", {
  *   id: serial().primaryKey(),
  *   name: text().notNull(),
  *   email: text().notNull(),
  *   active: boolean().defaultTo(true),
- * });
+ * })
  *
  * const orderItems = defineTable(
  *   "order_items",
@@ -428,10 +438,16 @@ export function normalizeExcludeDef(def: ExcludeDef): {
  * Used to build the DB type.
  *
  * ```ts
+ * import { defineTable, serial, text } from "sumak/schema"
+ * import type { InferTable } from "sumak/schema"
+ *
+ * const usersTable = defineTable("users", { id: serial().primaryKey(), name: text().notNull() })
+ * const postsTable = defineTable("posts", { id: serial().primaryKey(), title: text().notNull() })
+ *
  * type DB = {
- *   users: InferTable<typeof usersTable>;
- *   posts: InferTable<typeof postsTable>;
- * };
+ *   users: InferTable<typeof usersTable>
+ *   posts: InferTable<typeof postsTable>
+ * }
  * ```
  */
 export type InferTable<T extends TableDefinition> =

@@ -11,6 +11,8 @@ import type { ListenNode, NotifyNode, UnlistenNode } from "../../ast/ddl-nodes.t
  * disconnects.
  *
  * ```ts
+ * import { listen } from "sumak/ddl"
+ *
  * listen("cache_invalidation").build()
  *   // LISTEN "cache_invalidation"
  * ```
@@ -56,6 +58,8 @@ export class ListenBuilder {
  * Factory for {@link ListenBuilder}.
  *
  * ```ts
+ * import { listen } from "sumak/ddl"
+ *
  * listen("orders_changed").build()
  *   // LISTEN "orders_changed"
  * ```
@@ -74,6 +78,8 @@ export function listen(channel: string): ListenBuilder {
  * next caller doesn't inherit a polluted subscription set.
  *
  * ```ts
+ * import { unlisten } from "sumak/ddl"
+ *
  * unlisten("cache_invalidation").build()
  *   // UNLISTEN "cache_invalidation"
  *
@@ -122,6 +128,8 @@ export class UnlistenBuilder {
  * literal `"*"` wildcard.
  *
  * ```ts
+ * import { unlisten } from "sumak/ddl"
+ *
  * unlisten("orders_changed").build()
  *   // UNLISTEN "orders_changed"
  *
@@ -152,6 +160,8 @@ export function unlisten(channel: string): UnlistenBuilder {
  * pre-check it.
  *
  * ```ts
+ * import { notify } from "sumak/ddl"
+ *
  * notify("cache_invalidation").build()
  *   // NOTIFY "cache_invalidation"
  *
@@ -211,6 +221,8 @@ export class NotifyBuilder {
  * Factory for {@link NotifyBuilder}.
  *
  * ```ts
+ * import { notify } from "sumak/ddl"
+ *
  * notify("orders_changed").payload("123").build()
  *   // NOTIFY "orders_changed", '123'
  * ```

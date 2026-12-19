@@ -48,9 +48,14 @@ export interface AuditTimestampConfig {
  * MySQL/PG-only and fails on MSSQL and SQLite.
  *
  * ```ts
- * const plugin = new AuditTimestampPlugin({ tables: ["users", "posts"] })
- * // INSERT INTO "users" ("name") VALUES ('Ada')
- * // → INSERT INTO "users" ("name", "created_at", "updated_at") VALUES ('Ada', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+ * import { audit, sumak } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * const db = sumak({ dialect: pgDialect(), schema, plugins: [audit({ tables: ["users", "posts"] })] })
+ *
+ * db.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).toSQL()
+ * // INSERT INTO "users" ("name", "email", "created_at", "updated_at")
+ * //   VALUES ($1, $2, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
  * ```
  *
  * @internal

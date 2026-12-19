@@ -152,8 +152,12 @@ export declare function generateSchemaCode(schema: IntrospectedSchema, opts?: Ge
  * `src/introspect/<name>.ts` — this is the umbrella entry point.
  *
  * ```ts
- * const schema = await introspect(pgDriver(pool), "pg", { schema: "public" })
- * const code = generateSchemaCode(schema)  // → ready-to-write .ts source
+ * import { Pool } from "pg"
+ * import { pgDriver } from "sumak/drivers/pg"
+ * import { generateSchemaCode, introspect } from "sumak/introspect"
+ *
+ * const schema = await introspect(pgDriver(new Pool()), "pg", { schema: "public" })
+ * const code = generateSchemaCode(schema) // ready-to-write .ts source
  * ```
  */
 export declare function introspect(driver: Driver, dialect: SQLDialect, options?: {

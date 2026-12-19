@@ -4,6 +4,8 @@ import type { CreateSchemaNode, DropSchemaNode } from "../../ast/ddl-nodes.ts"
  * Builder for `CREATE SCHEMA name [IF NOT EXISTS] [AUTHORIZATION role]`.
  *
  * ```ts
+ * import { ddl } from "sumak/ddl"
+ *
  * ddl(db).createSchema("audit").ifNotExists().build()
  * // CREATE SCHEMA IF NOT EXISTS "audit"
  *
@@ -41,6 +43,8 @@ export class CreateSchemaBuilder {
  * Builder for `DROP SCHEMA [IF EXISTS] name [CASCADE]`.
  *
  * ```ts
+ * import { ddl } from "sumak/ddl"
+ *
  * ddl(db).dropSchema("audit").ifExists().cascade().build()
  * // DROP SCHEMA IF EXISTS "audit" CASCADE
  * ```

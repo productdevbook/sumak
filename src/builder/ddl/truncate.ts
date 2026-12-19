@@ -27,6 +27,8 @@ export type TruncateTableArg = string | { name: string; schema?: string }
  * surfaces the conflict (rather than silently picking a winner).
  *
  * ```ts
+ * import { compileDDL, truncate } from "sumak/ddl"
+ *
  * // Single table, default behaviour:
  * compileDDL(db, truncate("users").build())
  *   // PG: TRUNCATE TABLE "users"
@@ -124,6 +126,8 @@ export class TruncateBuilder {
  * full PG grammar exposed via fluent methods.
  *
  * ```ts
+ * import { truncate } from "sumak/ddl"
+ *
  * truncate("users").build()
  * truncate(["users", "orders"]).cascade().build()
  * truncate({ name: "events", schema: "audit" }).only().build()
