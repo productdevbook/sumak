@@ -18,6 +18,13 @@ function parseType(dataType: string): ParsedType | undefined {
   return { base: m[1]!, args: m[2] ?? "", zone, array }
 }
 
+export function isJsonType(dataType: string): boolean {
+  const parsed = parseType(dataType)
+  return (
+    parsed !== undefined && !parsed.array && (parsed.base === "json" || parsed.base === "jsonb")
+  )
+}
+
 const withArgs = (name: string, args: string): string => (args ? `${name}(${args})` : name)
 
 function mysqlCastType(p: ParsedType): string | undefined {

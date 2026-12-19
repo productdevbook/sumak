@@ -61,6 +61,18 @@ export type ExtractField = "year" | "month" | "day" | "hour" | "minute" | "secon
 export type Maybe<A, R> = null extends Of<A> ? R | null : R;
 ````
 
+## MssqlOptions
+
+- stability: stable
+- declared in: dist/dialect/mssql.d.mts
+
+````ts
+export interface MssqlOptions {
+  /** The oldest SQL Server you run: the product year (`2022`) or the product version (`"16.0.4135.4"`). Use the lower of the server version and the database compatibility level. The default is SQL Server 2019. */
+  readonly version?: number | string;
+}
+````
+
 ## Of
 
 - stability: stable
@@ -527,7 +539,7 @@ export declare function money(): NullableColumn<string, string | number, string 
  * Pair with the `mssql` (`node-mssql`) package via the
  * `sumak/drivers/mssql` adapter for end-to-end execution.
  */
-export declare function mssqlDialect(): Dialect<"mssql">;
+export declare function mssqlDialect(options?: MssqlOptions): Dialect<"mssql">;
 ````
 
 ## now

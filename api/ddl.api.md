@@ -2489,6 +2489,8 @@ export type DDLNode = RoleDDLNode | BackfillColumnNode | ResetIdentityNode | Cre
 /** What the DDL functions need of a `sumak()` instance. */
 export interface DdlDb {
   dialectName(): SQLDialect;
+  /** The dialect with its version, so features newer than the minimum are checked. */
+  readonly dialect?: DialectLike;
   /** Compiles the SELECT inside CREATE VIEW, so plugins apply to it. */
   compile(node: ASTNode): CompiledQuery;
 }

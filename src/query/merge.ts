@@ -330,7 +330,7 @@ export class MergeBuilder<
    *
    * @example
    * ```ts
-   * db.mergeInto("users")
+   * db17.mergeInto("users")
    *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
    *   .whenMatched()
    *   .update({ active: true })
@@ -368,7 +368,7 @@ export class MergeBuilder<
    *
    * @example
    * ```ts
-   * db.mergeInto("users")
+   * db17.mergeInto("users")
    *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
    *   .whenMatched()
    *   .update({ active: true })
@@ -534,7 +534,7 @@ export class MergeBuilder<
    *
    * @example
    * ```ts
-   * const rows = await db.mergeInto("users")
+   * const rows = await db17.mergeInto("users")
    *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
    *   .whenMatched()
    *   .update({ active: true })
@@ -556,7 +556,7 @@ export class MergeBuilder<
    *
    * @example
    * ```ts
-   * const row = await db.mergeInto("users")
+   * const row = await db17.mergeInto("users")
    *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
    *   .whenMatched()
    *   .update({ active: true })
@@ -577,7 +577,7 @@ export class MergeBuilder<
    *
    * @example
    * ```ts
-   * const row = await db.mergeInto("users")
+   * const row = await db17.mergeInto("users")
    *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
    *   .whenMatched()
    *   .update({ active: true })

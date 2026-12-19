@@ -53,6 +53,7 @@ import type {
 import { isStatementBlock } from "../ast/ddl-nodes.ts"
 import type { ASTNode, ExpressionNode, SelectNode, TableRefNode } from "../ast/nodes.ts"
 import { assertFeature } from "../dialect/features.ts"
+import type { DialectLike } from "../dialect/types.ts"
 import { UnsupportedDialectFeatureError, InternalError, InvalidDdlError } from "../errors.ts"
 import type { IdentityDef } from "../schema/column.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
@@ -131,12 +132,18 @@ function isMysqlModify(set: AlterColumnSet, definition: ColumnDefinitionNode | u
 /** @internal */
 export class DDLPrinter {
   private dialect: SQLDialect
+  private info: DialectLike
   private params: unknown[] = []
   private selectPrinter?: SelectPrinter
 
-  constructor(dialect: SQLDialect, selectPrinter?: SelectPrinter) {
+  constructor(dialect: SQLDialect, selectPrinter?: SelectPrinter, info?: DialectLike) {
     this.dialect = dialect
+    this.info = info ?? dialect
     this.selectPrinter = selectPrinter
+  }
+
+  private isMariadb(): boolean {
+    return typeof this.info !== "string" && this.info.engine === "mariadb"
   }
 
   print(node: DDLNode): CompiledQuery {
@@ -279,7 +286,7 @@ export class DDLPrinter {
     // surface anything comparable in SQL at all (SQLite loads
     // extensions through the C API, not a SQL statement). Refuse
     // up front rather than emit DDL the engine will reject.
-    assertFeature(this.dialect, "EXTENSIONS")
+    assertFeature(this.info, "EXTENSIONS")
     // Name lands unquoted (PG-style identifier) but we still gate it
     // through a stricter regex than `quoteIdentifier` would — the
     // unquoted-identifier slot can't safely hold attacker-controlled
@@ -301,7 +308,7 @@ export class DDLPrinter {
   }
 
   private printDropExtension(node: DropExtensionNode): string {
-    assertFeature(this.dialect, "EXTENSIONS")
+    assertFeature(this.info, "EXTENSIONS")
     if (node.names.length === 0) {
       // The builder constructor always seeds at least one name, but a
       // hand-rolled AST could land here. PG would reject `DROP EXTENSION
@@ -329,7 +336,7 @@ export class DDLPrinter {
     // type; MSSQL's `CREATE TYPE` is an entirely different shape
     // (`AS TABLE` or `FROM existing_type`). Refuse up front rather
     // than emit DDL the engine will reject.
-    assertFeature(this.dialect, "CUSTOM_TYPES")
+    assertFeature(this.info, "CUSTOM_TYPES")
     // Names land in the identifier slot — quoted by `quoteIdentifier`,
     // but we still gate via the stricter `validateFunctionName` regex
     // (alphanumerics + underscore, no hyphens) since enum type names
@@ -347,7 +354,7 @@ export class DDLPrinter {
   }
 
   private printDropType(node: DropTypeNode): string {
-    assertFeature(this.dialect, "CUSTOM_TYPES")
+    assertFeature(this.info, "CUSTOM_TYPES")
     if (node.names.length === 0) {
       throw new InvalidDdlError("DROP TYPE requires at least one type name.")
     }
@@ -363,7 +370,7 @@ export class DDLPrinter {
   }
 
   private printCreateDomain(node: CreateDomainNode): string {
-    assertFeature(this.dialect, "CUSTOM_TYPES")
+    assertFeature(this.info, "CUSTOM_TYPES")
     if (!node.dataType) {
       throw new InvalidDdlError(
         `CREATE DOMAIN "${node.name}" requires a base data type — call .dataType(...) before compiling.`,
@@ -392,7 +399,7 @@ export class DDLPrinter {
   }
 
   private printDropDomain(node: DropDomainNode): string {
-    assertFeature(this.dialect, "CUSTOM_TYPES")
+    assertFeature(this.info, "CUSTOM_TYPES")
     if (node.names.length === 0) {
       throw new InvalidDdlError("DROP DOMAIN requires at least one domain name.")
     }
@@ -412,7 +419,7 @@ export class DDLPrinter {
     // Shares the `CUSTOM_TYPES` feature gate with `CREATE TYPE AS ENUM`
     // — the statement only exists on PG and only makes sense on a type
     // created via that shape.
-    assertFeature(this.dialect, "CUSTOM_TYPES")
+    assertFeature(this.info, "CUSTOM_TYPES")
     if (node.value === "") {
       // Builders seed `value: ""` and require `.value(...)`; refuse with a
       // pointer at the missing call rather than emit `ADD VALUE ''` (which
@@ -433,7 +440,7 @@ export class DDLPrinter {
 
   private printAlterTypeRename(node: AlterTypeRenameNode): string {
     // Same feature gate as the other ALTER TYPE forms: PG only.
-    assertFeature(this.dialect, "CUSTOM_TYPES")
+    assertFeature(this.info, "CUSTOM_TYPES")
     if (node.newName === "") {
       // Mirrors the `AlterTypeAddValueNode` empty-value diagnostic —
       // builders seed `newName: ""` and require `.to(...)`. Refuse here
@@ -458,7 +465,7 @@ export class DDLPrinter {
     // but the dialect-level `CUSTOM_TYPES` flag is granular enough for
     // the cross-dialect refusal; older PG versions raise their own
     // syntax error if the server doesn't recognize the form.
-    assertFeature(this.dialect, "CUSTOM_TYPES")
+    assertFeature(this.info, "CUSTOM_TYPES")
     if (node.oldValue === "") {
       // Refuse with a pointer at `.from(...)` rather than emit a
       // literal empty-string label (which PG would treat as a real
@@ -676,7 +683,15 @@ export class DDLPrinter {
       }
     }
     if (col.defaultTo) parts.push("DEFAULT", this.printDefault(col.defaultTo, dataType))
-    if (col.check) {
+    if (col.check && named && this.isMariadb()) {
+      ctx.tableLevel.push(
+        this.printConstraint({
+          type: "check_constraint",
+          name: columnConstraintName(ctx.table, col.name, "check"),
+          expression: col.check,
+        }),
+      )
+    } else if (col.check) {
       if (named) parts.push("CONSTRAINT", this.constraintName(ctx.table, col.name, "check"))
       parts.push("CHECK", `(${this.printExpr(col.check)})`)
     }
@@ -839,7 +854,7 @@ export class DDLPrinter {
    * expressed via the partial-index API.
    */
   private printExcludeConstraint(c: ExcludeConstraintNode, namePrefix: string): string {
-    assertFeature(this.dialect, "EXCLUDE_CONSTRAINTS")
+    assertFeature(this.info, "EXCLUDE_CONSTRAINTS")
     const method = c.method ?? "gist"
     // Method is an identifier — same shape as `CREATE INDEX … USING <method>`.
     validateFunctionName(method)
@@ -965,7 +980,7 @@ export class DDLPrinter {
             this.dialect === "mssql" &&
             (action.set.type === "drop_default" || action.set.type === "set_default")
           ) {
-            assertFeature(this.dialect, "ALTER_COLUMN")
+            assertFeature(this.info, "ALTER_COLUMN")
             verbatim.add(clauses.length)
             clauses.push(this.printMssqlDropDefault(node.table, action.column, dropDefaults++))
             if (action.set.type === "drop_default") break
@@ -984,7 +999,7 @@ export class DDLPrinter {
           // toggling per-row access control on a table. Refuse early
           // so the error points at the builder call rather than
           // surfacing as a parse failure at the engine.
-          assertFeature(this.dialect, "ROW_LEVEL_SECURITY")
+          assertFeature(this.info, "ROW_LEVEL_SECURITY")
           switch (action.mode) {
             case "enable":
               clauses.push("ENABLE ROW LEVEL SECURITY")
@@ -1101,7 +1116,7 @@ export class DDLPrinter {
     set: AlterColumnSet,
     definition?: ColumnDefinitionNode,
   ): string {
-    assertFeature(this.dialect, "ALTER_COLUMN")
+    assertFeature(this.info, "ALTER_COLUMN")
     const col = quoteIdentifier(column, this.dialect)
 
     if (
@@ -1254,7 +1269,7 @@ export class DDLPrinter {
     parts.push(quoteIdentifier(node.name, this.dialect))
     parts.push("ON", quoteTableRef(node.table, this.dialect, node.schema))
 
-    if (node.using !== undefined) assertFeature(this.dialect, "INDEX_METHOD")
+    if (node.using !== undefined) assertFeature(this.info, "INDEX_METHOD")
     if (node.using !== undefined && this.dialect === "pg") {
       validateFunctionName(node.using)
       parts.push("USING", node.using)
@@ -1275,14 +1290,14 @@ export class DDLPrinter {
     }
 
     if (node.include !== undefined && node.include.length > 0) {
-      assertFeature(this.dialect, "INDEX_INCLUDE")
+      assertFeature(this.info, "INDEX_INCLUDE")
       parts.push(
         `INCLUDE (${node.include.map((c) => quoteIdentifier(c, this.dialect)).join(", ")})`,
       )
     }
 
     if (node.with !== undefined && Object.keys(node.with).length > 0) {
-      assertFeature(this.dialect, "INDEX_STORAGE_PARAMS")
+      assertFeature(this.info, "INDEX_STORAGE_PARAMS")
       const params = Object.entries(node.with).map(([key, value]) => {
         validateFunctionName(key)
         return `${key} = ${this.printStorageValue(key, value)}`
@@ -1299,7 +1314,7 @@ export class DDLPrinter {
       // BIT-typed columns only via `IS NOT NULL`, etc.) — rather than
       // emit something MSSQL parses but silently rejects on edge cases,
       // we refuse and point at the dialect-specific recipe.
-      assertFeature(this.dialect, "PARTIAL_INDEX")
+      assertFeature(this.info, "PARTIAL_INDEX")
       parts.push("WHERE", this.printExpr(node.where))
     }
     return parts.join(" ")
@@ -1313,13 +1328,13 @@ export class DDLPrinter {
     }
     let s: string
     if (c.expression !== undefined) {
-      assertFeature(this.dialect, "INDEX_EXPRESSIONS")
+      assertFeature(this.info, "INDEX_EXPRESSIONS")
       s = `(${this.printExpr(c.expression)})`
     } else {
       s = quoteIdentifier(c.column!, this.dialect)
     }
     if (c.prefix !== undefined) {
-      assertFeature(this.dialect, "INDEX_PREFIX_LENGTH")
+      assertFeature(this.info, "INDEX_PREFIX_LENGTH")
       if (c.expression !== undefined || !Number.isSafeInteger(c.prefix) || c.prefix < 1) {
         throw new InvalidDdlError(
           "CREATE INDEX: prefix is a positive integer length of a column, not of an expression",
@@ -1328,16 +1343,16 @@ export class DDLPrinter {
       s += `(${c.prefix})`
     }
     if (c.collate !== undefined) {
-      assertFeature(this.dialect, "INDEX_COLLATE")
+      assertFeature(this.info, "INDEX_COLLATE")
       s += ` COLLATE ${this.quoteIndexName(c.collate)}`
     }
     if (c.opclass !== undefined) {
-      assertFeature(this.dialect, "INDEX_OPCLASS")
+      assertFeature(this.info, "INDEX_OPCLASS")
       s += ` ${this.quoteIndexName(c.opclass)}`
     }
     if (c.direction) s += ` ${c.direction}`
     if (c.nulls !== undefined) {
-      assertFeature(this.dialect, "INDEX_NULLS_ORDER")
+      assertFeature(this.info, "INDEX_NULLS_ORDER")
       s += c.nulls === "first" ? " NULLS FIRST" : " NULLS LAST"
     }
     return s
@@ -1489,14 +1504,14 @@ export class DDLPrinter {
     // `REFRESH MATERIALIZED VIEW` is PG-only — MySQL / SQLite / MSSQL
     // have no materialized views in the first place. Refuse via the
     // matrix rather than emit SQL the driver rejects at parse.
-    assertFeature(this.dialect, "MATERIALIZED_VIEW")
+    assertFeature(this.info, "MATERIALIZED_VIEW")
     const parts: string[] = ["REFRESH MATERIALIZED VIEW"]
     if (node.concurrently) {
       // `CONCURRENTLY` requires a UNIQUE index on the view's projected
       // rows; without it PG raises at execution time, not at parse. We
       // don't have the catalog to check that here, so emit the keyword
       // verbatim and let PG surface the runtime error.
-      assertFeature(this.dialect, "MATERIALIZED_VIEW_CONCURRENT_REFRESH")
+      assertFeature(this.info, "MATERIALIZED_VIEW_CONCURRENT_REFRESH")
       parts.push("CONCURRENTLY")
     }
     const viewName = node.schema
@@ -1637,7 +1652,7 @@ export class DDLPrinter {
 
   private printCommentOn(node: CommentNode): string {
     if (this.dialect === "mssql") return this.printMssqlComment(node)
-    if (this.dialect === "sqlite") assertFeature(this.dialect, "OBJECT_COMMENTS")
+    if (this.dialect === "sqlite") assertFeature(this.info, "OBJECT_COMMENTS")
     const literal = node.comment === null ? "NULL" : quoteStringLiteral(node.comment, this.dialect)
 
     if (this.dialect === "pg") {
@@ -1716,7 +1731,7 @@ export class DDLPrinter {
    */
   private printCreateSequence(node: CreateSequenceNode): string {
     // Refuse on MySQL / SQLite — neither has a sequence object at all.
-    assertFeature(this.dialect, "SEQUENCES")
+    assertFeature(this.info, "SEQUENCES")
     if (node.ifNotExists && this.dialect === "mssql") {
       throw new UnsupportedDialectFeatureError(
         "mssql",
@@ -1797,7 +1812,7 @@ export class DDLPrinter {
    * dialect.
    */
   private printDropSequence(node: DropSequenceNode): string {
-    assertFeature(this.dialect, "SEQUENCES")
+    assertFeature(this.info, "SEQUENCES")
     const parts: string[] = ["DROP SEQUENCE"]
     if (node.ifExists) parts.push("IF EXISTS")
     parts.push(this.qualifiedName(node.name, node.schema))
@@ -1839,7 +1854,7 @@ export class DDLPrinter {
    * rather than a cryptic database error.
    */
   private printAlterSequence(node: AlterSequenceNode): string {
-    assertFeature(this.dialect, "SEQUENCES")
+    assertFeature(this.info, "SEQUENCES")
 
     // MSSQL-only refusals on ALTER SEQUENCE clauses.
     if (this.dialect === "mssql") {
@@ -2009,7 +2024,7 @@ export class DDLPrinter {
    * is set.
    */
   private printVacuum(node: VacuumNode): string {
-    assertFeature(this.dialect, "VACUUM_STMT")
+    assertFeature(this.info, "VACUUM_STMT")
     const options: string[] = []
     if (node.full) options.push("FULL")
     if (node.freeze) options.push("FREEZE")
@@ -2036,7 +2051,7 @@ export class DDLPrinter {
    * SQLite / MSSQL.
    */
   private printAnalyze(node: AnalyzeNode): string {
-    assertFeature(this.dialect, "ANALYZE_STMT")
+    assertFeature(this.info, "ANALYZE_STMT")
     const options: string[] = []
     if (node.verbose) options.push("VERBOSE")
     if (node.skipLocked) options.push("SKIP_LOCKED")
@@ -2064,7 +2079,7 @@ export class DDLPrinter {
    * Unicode all survive verbatim.
    */
   private printReindex(node: ReindexNode): string {
-    assertFeature(this.dialect, "REINDEX_STMT")
+    assertFeature(this.info, "REINDEX_STMT")
     // Defensive — the AST type narrows this, but a hand-built node
     // could smuggle in anything via `as unknown`. Surface a clear
     // error rather than emit a string PG will silently misinterpret.
@@ -2111,7 +2126,7 @@ export class DDLPrinter {
    * reads cleaner in audit trails and matches what `pg_dump` emits.
    */
   private printLockTable(node: LockTableNode): string {
-    assertFeature(this.dialect, "LOCK_TABLE_STMT")
+    assertFeature(this.info, "LOCK_TABLE_STMT")
     if (node.tables.length === 0) {
       throw new InvalidDdlError("LOCK TABLE requires at least one table name.")
     }
@@ -2347,7 +2362,7 @@ export class DDLPrinter {
    * case and reserved keywords survive.
    */
   private printListen(node: ListenNode): string {
-    assertFeature(this.dialect, "PUBSUB")
+    assertFeature(this.info, "PUBSUB")
     validateFunctionName(node.channel)
     return `LISTEN ${quoteIdentifier(node.channel, this.dialect)}`
   }
@@ -2361,7 +2376,7 @@ export class DDLPrinter {
    * `quoteIdentifier`.
    */
   private printUnlisten(node: UnlistenNode): string {
-    assertFeature(this.dialect, "PUBSUB")
+    assertFeature(this.info, "PUBSUB")
     if (node.channel === "*") return "UNLISTEN *"
     validateFunctionName(node.channel)
     return `UNLISTEN ${quoteIdentifier(node.channel, this.dialect)}`
@@ -2375,7 +2390,7 @@ export class DDLPrinter {
    * `quoteStringLiteral`, like every other string-literal slot in the printer.
    */
   private printNotify(node: NotifyNode): string {
-    assertFeature(this.dialect, "PUBSUB")
+    assertFeature(this.info, "PUBSUB")
     validateFunctionName(node.channel)
     const head = `NOTIFY ${quoteIdentifier(node.channel, this.dialect)}`
     if (node.payload === undefined) return head
@@ -2405,7 +2420,7 @@ export class DDLPrinter {
    * `SESSION_USER`, which PG accepts as bare keywords.
    */
   private printCreatePolicy(node: CreatePolicyNode): string {
-    assertFeature(this.dialect, "ROW_LEVEL_SECURITY")
+    assertFeature(this.info, "ROW_LEVEL_SECURITY")
     if (node.permissive && node.restrictive) {
       throw new InvalidDdlError(
         "CREATE POLICY: permissive and restrictive are mutually exclusive — set only one.",
@@ -2466,7 +2481,7 @@ export class DDLPrinter {
    * only.
    */
   private printDropPolicy(node: DropPolicyNode): string {
-    assertFeature(this.dialect, "ROW_LEVEL_SECURITY")
+    assertFeature(this.info, "ROW_LEVEL_SECURITY")
     if (!node.table) {
       throw new InvalidDdlError(
         `DROP POLICY "${node.name}" requires a target table — call .on(table) before compiling.`,
@@ -2495,7 +2510,7 @@ export class DDLPrinter {
    * clearer error than PG's "syntax error" when none is set.
    */
   private printAlterPolicy(node: AlterPolicyNode): string {
-    assertFeature(this.dialect, "ROW_LEVEL_SECURITY")
+    assertFeature(this.info, "ROW_LEVEL_SECURITY")
     if (!node.table) {
       throw new InvalidDdlError(
         `ALTER POLICY "${node.name}" requires a target table — call .on(table) before compiling.`,
@@ -2584,7 +2599,7 @@ export class DDLPrinter {
    * function calls.
    */
   private printCreateFunction(node: CreateFunctionNode): string {
-    assertFeature(this.dialect, "CREATE_FUNCTION")
+    assertFeature(this.info, "CREATE_FUNCTION")
     validateFunctionName(node.name)
     validateDataType(node.returns)
     if (node.immutable && node.stable) {
@@ -2833,7 +2848,7 @@ export class DDLPrinter {
   }
 
   private printDropFunction(node: DropFunctionNode): string {
-    assertFeature(this.dialect, "CREATE_FUNCTION")
+    assertFeature(this.info, "CREATE_FUNCTION")
     validateFunctionName(node.name)
     const parts: string[] = ["DROP FUNCTION"]
     if (node.ifExists) parts.push("IF EXISTS")
@@ -2854,7 +2869,7 @@ export class DDLPrinter {
    * [WHEN (expr)] EXECUTE FUNCTION "fn"(args)`.
    */
   private printCreateTrigger(node: CreateTriggerNode): string {
-    assertFeature(this.dialect, "CREATE_TRIGGER")
+    assertFeature(this.info, "CREATE_TRIGGER")
     validateFunctionName(node.name)
     if (!node.table) {
       throw new InvalidDdlError(
@@ -2951,7 +2966,7 @@ export class DDLPrinter {
   }
 
   private printDropTrigger(node: DropTriggerNode): string {
-    assertFeature(this.dialect, "CREATE_TRIGGER")
+    assertFeature(this.info, "CREATE_TRIGGER")
     validateFunctionName(node.name)
     if (!node.table) {
       throw new InvalidDdlError(

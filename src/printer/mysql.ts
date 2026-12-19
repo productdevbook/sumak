@@ -15,8 +15,11 @@ import type {
   QuantifiedExprNode,
   SelectNode,
   UpdateNode,
+  ValuesClauseNode,
 } from "../ast/nodes.ts"
 import { assertFeature } from "../dialect/features.ts"
+import type { Dialect } from "../dialect/types.ts"
+import { versionAtLeast } from "../dialect/version.ts"
 import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
@@ -24,13 +27,46 @@ import { BasePrinter } from "./base.ts"
 
 /** @internal */
 export class MysqlPrinter extends BasePrinter {
-  constructor() {
-    super("mysql")
+  constructor(dialect?: Dialect) {
+    super("mysql", dialect)
+  }
+
+  private get mariadb(): boolean {
+    return typeof this.info !== "string" && this.info.engine === "mariadb"
+  }
+
+  private atLeast(since: string): boolean {
+    return typeof this.info === "string" || versionAtLeast(this.info.version, since)
+  }
+
+  protected override printLockMode(mode: string): string {
+    return this.mariadb && mode === "SHARE" ? "LOCK IN SHARE MODE" : super.printLockMode(mode)
+  }
+
+  /**
+   * MySQL wants `VALUES ROW(…)`. MariaDB takes `VALUES (…)` and, from 11.8, a column list on a
+   * derived table; before that the rows are a UNION ALL of SELECTs that name the columns.
+   */
+  protected override printValuesClause(node: ValuesClauseNode): string {
+    const alias = quoteIdentifier(node.alias, this.dialect)
+    const columns = node.columnAliases.map((c) => quoteIdentifier(c, this.dialect))
+    const row = (cells: readonly ExpressionNode[]): string[] =>
+      cells.map((e) => this.printExpression(e))
+    if (!this.mariadb) {
+      const rows = node.rows.map((r) => `ROW(${row(r).join(", ")})`).join(", ")
+      return `(VALUES ${rows}) AS ${alias} (${columns.join(", ")})`
+    }
+    if (this.atLeast("11.8")) return super.printValuesClause(node)
+    const selects = node.rows.map((r, i) => {
+      const cells = row(r).map((c, j) => (i === 0 ? `${c} AS ${columns[j]}` : c))
+      return `SELECT ${cells.join(", ")}`
+    })
+    return `(${selects.join(" UNION ALL ")}) AS ${alias}`
   }
 
   protected override printInsert(node: InsertNode): string {
     if (node.returning.length > 0) {
-      assertFeature("mysql", "RETURNING")
+      assertFeature(this.info, "RETURNING")
     }
     if (node.ctes.some((c) => c.recursive)) {
       throw new UnsupportedDialectFeatureError(
@@ -58,7 +94,7 @@ export class MysqlPrinter extends BasePrinter {
       // MySQL has no `OVERRIDING` clause. AUTO_INCREMENT columns
       // accept user values directly, so this clause is also semantically
       // unnecessary — refuse with a hint rather than silently emit it.
-      assertFeature("mysql", "INSERT_OVERRIDING")
+      assertFeature(this.info, "INSERT_OVERRIDING")
     }
 
     if (node.ctes.length > 0 && !node.source) {
@@ -120,7 +156,7 @@ export class MysqlPrinter extends BasePrinter {
 
   protected override printSelect(node: SelectNode): string {
     if (node.distinctOn) {
-      assertFeature("mysql", "DISTINCT_ON")
+      assertFeature(this.info, "DISTINCT_ON")
     }
     // MySQL 8.0 supports `FOR UPDATE` and `FOR SHARE` only. PG's finer-
     // grained lock modes (`NO KEY UPDATE`, `KEY SHARE`) are unknown to
@@ -150,8 +186,12 @@ export class MysqlPrinter extends BasePrinter {
    */
   protected override printUpdate(node: UpdateNode): string {
     if (node.returning.length > 0) {
-      assertFeature("mysql", "RETURNING_UPDATE")
+      assertFeature(this.info, "RETURNING_UPDATE")
+      if (node.joins.length > 0) {
+        throw new UnsupportedDialectFeatureError("mariadb", "RETURNING on a multi-table UPDATE")
+      }
     }
+    if (node.ctes.length > 0) assertFeature(this.info, "WITH_BEFORE_UPDATE_DELETE")
     if (node.ctes.some((c) => c.recursive)) {
       throw new UnsupportedDialectFeatureError(
         "mysql",
@@ -219,7 +259,7 @@ export class MysqlPrinter extends BasePrinter {
       throw new UnsupportedDialectFeatureError("mysql", "GROUPS window frame (use ROWS or RANGE)")
     }
     if (frame.exclude !== undefined) {
-      assertFeature("mysql", "FRAME_EXCLUDE")
+      assertFeature(this.info, "FRAME_EXCLUDE")
     }
     return super.printFrameSpec(frame)
   }
@@ -241,7 +281,7 @@ export class MysqlPrinter extends BasePrinter {
    */
   protected override printQuantified(node: QuantifiedExprNode): string {
     if (node.operand.type !== "subquery") {
-      assertFeature("mysql", "QUANTIFIED_ARRAY")
+      assertFeature(this.info, "QUANTIFIED_ARRAY")
     }
     return super.printQuantified(node)
   }
@@ -261,7 +301,12 @@ export class MysqlPrinter extends BasePrinter {
    */
   protected override printExplain(node: import("../ast/nodes.ts").ExplainNode): string {
     const parts: string[] = ["EXPLAIN"]
-    if (node.analyze) parts.push("ANALYZE")
+    if (node.analyze) {
+      assertFeature(this.info, "EXPLAIN_ANALYZE")
+      parts.push("ANALYZE")
+    }
+    if (node.format === "TREE") assertFeature(this.info, "EXPLAIN_TREE")
+    if (node.format === "JSON") assertFeature(this.info, "EXPLAIN_JSON")
     if (node.format) {
       if (node.format === "YAML" || node.format === "XML") {
         throw new UnsupportedDialectFeatureError(
@@ -311,6 +356,7 @@ export class MysqlPrinter extends BasePrinter {
         `${node.operator} JSON path operator — use JSON_EXTRACT(expr, '$.a.b') or chained '->' on MySQL`,
       )
     }
+    assertFeature(this.info, "JSON_ARROW")
     const pathLiteral = jsonPathLiteral(node.path, "mysql")
     const result = `${this.printExpression(node.expr)}${node.operator}${pathLiteral}`
     return node.alias ? `${result} AS ${quoteIdentifier(node.alias, this.dialect)}` : result
@@ -319,8 +365,12 @@ export class MysqlPrinter extends BasePrinter {
   /** MySQL does not support `DELETE … RETURNING` — PG / SQLite 3.35+ only. */
   protected override printDelete(node: DeleteNode): string {
     if (node.returning.length > 0) {
-      assertFeature("mysql", "RETURNING_DELETE")
+      assertFeature(this.info, "RETURNING_DELETE")
+      if (node.joins.length > 0) {
+        throw new UnsupportedDialectFeatureError("mariadb", "RETURNING on a multi-table DELETE")
+      }
     }
+    if (node.ctes.length > 0) assertFeature(this.info, "WITH_BEFORE_UPDATE_DELETE")
     if (node.ctes.some((c) => c.recursive)) {
       throw new UnsupportedDialectFeatureError(
         "mysql",
@@ -362,6 +412,7 @@ export class MysqlPrinter extends BasePrinter {
    * joins. Refuse rather than emit invalid SQL.
    */
   protected override printJoin(node: JoinNode): string {
+    if (node.lateral) assertFeature(this.info, "LATERAL_JOIN")
     if (node.joinType === "FULL") {
       throw new UnsupportedDialectFeatureError(
         "mysql",
@@ -514,7 +565,7 @@ export class MysqlPrinter extends BasePrinter {
   }
 
   protected override printIsJson(node: IsJsonNode): string {
-    if (node.kind !== undefined && node.kind !== "value") assertFeature("mysql", "IS_JSON_KIND")
+    if (node.kind !== undefined && node.kind !== "value") assertFeature(this.info, "IS_JSON_KIND")
     const valid = `JSON_VALID(${this.printExpression(node.expr)})`
     return node.negated ? `(NOT ${valid})` : valid
   }

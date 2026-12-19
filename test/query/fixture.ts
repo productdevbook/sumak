@@ -51,10 +51,10 @@ export function makeRoot(dialect: Dialect, plugins: SumakPlugin[] = []): QueryRo
 }
 
 export const dialects = {
-  pg: pgDialect(),
+  pg: pgDialect({ version: 17 as number }),
   mysql: mysqlDialect(),
   sqlite: sqliteDialect(),
-  mssql: mssqlDialect(),
+  mssql: mssqlDialect({ version: 2022 }),
 } as const
 
 export const roots = {

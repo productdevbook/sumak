@@ -27,7 +27,7 @@ const bodyCol = column<unknown>("body")
 const rawCol = column<string>("raw")
 
 describe("JSON_VALUE — PG", () => {
-  const db = sumak({ dialect: pgDialect(), schema })
+  const db = sumak({ dialect: pgDialect({ version: 17 }), schema })
 
   it("basic shape: JSON_VALUE(col, '$.path')", () => {
     const q = db
@@ -123,7 +123,7 @@ describe("JSON_VALUE — MySQL", () => {
 })
 
 describe("JSON_VALUE — MSSQL", () => {
-  const db = sumak({ dialect: mssqlDialect(), schema })
+  const db = sumak({ dialect: mssqlDialect({ version: 2022 }), schema })
 
   it("emits JSON_VALUE on MSSQL with [bracket] quoting", () => {
     const q = db
@@ -191,7 +191,7 @@ describe("JSON_VALUE — SQLite refuses", () => {
 })
 
 describe("JSON_VALUE — security guards", () => {
-  const db = sumak({ dialect: pgDialect(), schema })
+  const db = sumak({ dialect: pgDialect({ version: 17 }), schema })
 
   it("rejects an injection-shaped RETURNING type at print time", () => {
     expect(() =>

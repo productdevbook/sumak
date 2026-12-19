@@ -12,9 +12,9 @@ import { sumak } from "../../src/sumak.ts"
 import { columnConstraintName } from "../../src/utils/constraint-name.ts"
 
 const dialects = {
-  pg: pgDialect,
+  pg: () => pgDialect(),
   sqlite: sqliteDialect,
-  mysql: mysqlDialect,
+  mysql: () => mysqlDialect(),
   mssql: mssqlDialect,
 }
 

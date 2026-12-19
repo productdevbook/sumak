@@ -14,8 +14,8 @@ const schema = defineSchema({
 })
 
 const dialects: Record<SQLDialect, () => Dialect> = {
-  pg: pgDialect,
-  mysql: mysqlDialect,
+  pg: () => pgDialect(),
+  mysql: () => mysqlDialect(),
   sqlite: sqliteDialect,
   mssql: mssqlDialect,
 }

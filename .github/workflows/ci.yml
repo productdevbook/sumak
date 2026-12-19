@@ -104,3 +104,76 @@ jobs:
           test/integration/dockerized/function-roundtrip.test.ts
           test/integration/dockerized/pg-types-roundtrip.test.ts
           test/integration/mysql.test.ts
+          test/integration/dockerized/pg-versions.test.ts
+
+  live-postgres:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["15", "19"]
+    services:
+      postgres:
+        image: pgvector/pgvector:pg${{ matrix.postgres }}
+        env:
+          POSTGRES_PASSWORD: sumak
+        ports:
+          - 5433:5432
+    env:
+      INTEGRATION_DB: "1"
+      WAIT_FOR: postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: 📦 Install dependencies
+        run: bun install --frozen-lockfile
+      - name: 🔌 Install the database driver
+        run: bun add --no-save pg
+      - name: ⏳ Wait for PostgreSQL
+        run: node .github/scripts/wait-for-databases.mjs
+      - name: 🧪 Feature matrix and types on PostgreSQL ${{ matrix.postgres }}
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/pg-versions.test.ts
+          test/integration/dockerized/pg-types-roundtrip.test.ts
+
+  live-mariadb:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mariadb: ["10.11", "latest"]
+    services:
+      mariadb:
+        image: mariadb:${{ matrix.mariadb }}
+        env:
+          MARIADB_ROOT_PASSWORD: sumak
+          MARIADB_DATABASE: sumak_test
+        ports:
+          - 3308:3306
+    env:
+      INTEGRATION_DB: "1"
+      WAIT_FOR: mariadb
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: 📦 Install dependencies
+        run: bun install --frozen-lockfile
+      - name: 🔌 Install the database driver
+        run: bun add --no-save mysql2
+      - name: ⏳ Wait for MariaDB
+        run: node .github/scripts/wait-for-databases.mjs
+      - name: 🧪 MariaDB ${{ matrix.mariadb }}
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/mariadb.test.ts

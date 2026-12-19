@@ -24,7 +24,7 @@ const schema = defineSchema({
 })
 
 describe("IS JSON predicate — PG", () => {
-  const db = sumak({ dialect: pgDialect(), schema })
+  const db = sumak({ dialect: pgDialect({ version: 17 }), schema })
 
   it("Col.isJson() emits (col IS JSON) — bare form, no kind", () => {
     const q = db.selectFrom("events").where(({ events }) => events.payload.isJson())
@@ -101,7 +101,7 @@ describe("IS JSON predicate — MySQL", () => {
 })
 
 describe("IS JSON predicate — MSSQL", () => {
-  const db = sumak({ dialect: mssqlDialect(), schema })
+  const db = sumak({ dialect: mssqlDialect({ version: 2022 }), schema })
 
   it("emits ISJSON(x) = 1 on MSSQL", () => {
     const q = db.selectFrom("events").where(({ events }) => events.payload.isJson())

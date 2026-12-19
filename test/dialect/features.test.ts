@@ -6,6 +6,10 @@ import {
   FEATURES,
   supportsFeature,
 } from "../../src/dialect/features.ts"
+import { mssqlDialect } from "../../src/dialect/mssql.ts"
+import { mysqlDialect } from "../../src/dialect/mysql.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
+import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import type { SQLDialect } from "../../src/types.ts"
 
@@ -33,8 +37,33 @@ describe("dialect feature matrix", () => {
   })
 
   it("ALTER_TABLE_CONSTRAINTS names the SQLite version that added it", () => {
-    expect(FEATURES.ALTER_TABLE_CONSTRAINTS.since).toEqual({ sqlite: "3.53.0" })
+    expect(FEATURES.ALTER_TABLE_CONSTRAINTS.since.sqlite).toBe("3.53.0")
     expect(FEATURES.ALTER_TABLE_CONSTRAINTS.dialects).toContain("sqlite")
+  })
+
+  it("every feature has a hint that is one sentence", () => {
+    for (const [key, def] of Object.entries(FEATURES)) {
+      expect(def.hint.trim().length, `feature ${key} has no hint`).toBeGreaterThan(0)
+      expect(def.hint.endsWith("."), `hint of ${key} ends with a full stop`).toBe(true)
+    }
+  })
+
+  it("dialects lists exactly the dialect names that have an engine key in since", () => {
+    for (const [key, def] of Object.entries(FEATURES)) {
+      const since = def.since as Partial<Record<string, string>>
+      const named = ALL_DIALECTS.filter((d) => since[d] !== undefined)
+      expect([...def.dialects].sort(), `feature ${key}`).toEqual(named.sort())
+    }
+  })
+
+  it("every since value is a version of its engine and every key an engine", () => {
+    const engines = ["pg", "mysql", "mariadb", "sqlite", "mssql"]
+    for (const [key, def] of Object.entries(FEATURES)) {
+      for (const [engine, since] of Object.entries(def.since)) {
+        expect(engines, `feature ${key}`).toContain(engine)
+        expect(since, `feature ${key} on ${engine}`).toMatch(/^\d+(\.\d+){0,2}$/)
+      }
+    }
   })
 
   it("feature keys are unique (enforced by TS Record but assert)", () => {
@@ -64,6 +93,35 @@ describe("dialect feature matrix", () => {
       expect(() => assertFeature("pg", "RETURNING")).not.toThrow()
     })
 
+    it("names the hint and the engines that have the feature", () => {
+      expect.assertions(5)
+      try {
+        assertFeature("mysql", "FULL_OUTER_JOIN")
+      } catch (err) {
+        const e = err as UnsupportedDialectFeatureError
+        expect(e.message).toBe(
+          "FULL OUTER JOIN is not supported in mysql 8.4. Use a UNION of a LEFT JOIN and a RIGHT JOIN. Run on pg, sqlite or mssql.",
+        )
+        expect(e.dialect).toBe("mysql")
+        expect(e.feature).toBe("FULL OUTER JOIN")
+        expect(e.alternatives).toEqual(["pg", "sqlite", "mssql"])
+        expect(e.since).toBeUndefined()
+      }
+    })
+
+    it("says which version has a feature that is only too new", () => {
+      expect.assertions(4)
+      try {
+        assertFeature(pgDialect(), "MERGE_RETURNING")
+      } catch (err) {
+        const e = err as UnsupportedDialectFeatureError
+        expect(e.message).toContain("needs PostgreSQL 17 or later; this dialect is 15.")
+        expect(e.since).toBe("17")
+        expect(e.dialect).toBe("pg")
+        expect(e.alternatives).toEqual(["mssql"])
+      }
+    })
+
     it("throws UnsupportedDialectFeatureError with feature label in message", () => {
       expect(() => assertFeature("mysql", "RETURNING")).toThrow(UnsupportedDialectFeatureError)
       try {
@@ -71,6 +129,53 @@ describe("dialect feature matrix", () => {
       } catch (err) {
         expect((err as Error).message).toContain("RETURNING")
         expect((err as Error).message).toContain("mysql")
+      }
+    })
+  })
+
+  describe("supportsFeature reads the dialect value", () => {
+    it("a name means the oldest supported version", () => {
+      expect(supportsFeature("pg", "MERGE_RETURNING")).toBe(false)
+      expect(supportsFeature("pg", "ANY_VALUE_FN")).toBe(false)
+      expect(supportsFeature("sqlite", "ALTER_TABLE_CONSTRAINTS")).toBe(false)
+    })
+
+    it("a dialect value reads its version", () => {
+      expect(supportsFeature(pgDialect({ version: 17 }), "MERGE_RETURNING")).toBe(true)
+      expect(supportsFeature(pgDialect({ version: 16 }), "MERGE_RETURNING")).toBe(false)
+      expect(supportsFeature(pgDialect({ version: 16 }), "ANY_VALUE_FN")).toBe(true)
+      expect(supportsFeature(mssqlDialect({ version: 2022 }), "DATE_TRUNC_FN")).toBe(true)
+      expect(supportsFeature(mssqlDialect(), "DATE_TRUNC_FN")).toBe(false)
+      expect(supportsFeature(sqliteDialect({ version: "3.53" }), "ALTER_TABLE_CONSTRAINTS")).toBe(
+        true,
+      )
+    })
+
+    it("a dialect value reads its flavor", () => {
+      const mariadb = mysqlDialect({ flavor: "mariadb" })
+      expect(supportsFeature(mysqlDialect(), "RETURNING")).toBe(false)
+      expect(supportsFeature(mariadb, "RETURNING")).toBe(true)
+      expect(supportsFeature(mariadb, "RETURNING_DELETE")).toBe(true)
+      expect(supportsFeature(mariadb, "RETURNING_UPDATE")).toBe(false)
+      expect(
+        supportsFeature(mysqlDialect({ flavor: "mariadb", version: "13.0" }), "RETURNING_UPDATE"),
+      ).toBe(true)
+      expect(supportsFeature(mariadb, "LATERAL_JOIN")).toBe(false)
+      expect(supportsFeature(mysqlDialect(), "LATERAL_JOIN")).toBe(true)
+      expect(supportsFeature(mariadb, "JSON_QUERY_FN")).toBe(true)
+      expect(supportsFeature(mysqlDialect(), "JSON_QUERY_FN")).toBe(false)
+      expect(supportsFeature(mariadb, "JSON_ARROW")).toBe(false)
+      expect(
+        supportsFeature(mysqlDialect({ flavor: "mariadb", version: "13.1" }), "JSON_ARROW"),
+      ).toBe(true)
+      expect(supportsFeature(mariadb, "ANY_VALUE_FN")).toBe(false)
+      expect(supportsFeature(mariadb, "CAST_AS_JSON")).toBe(false)
+    })
+
+    it("Dialect.supports is the same answer", () => {
+      const pg17 = pgDialect({ version: 17 })
+      for (const name of Object.keys(FEATURES) as (keyof typeof FEATURES)[]) {
+        expect(pg17.supports(name)).toBe(supportsFeature(pg17, name))
       }
     })
   })

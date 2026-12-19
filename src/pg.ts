@@ -1,4 +1,5 @@
 export { pgDialect } from "./dialect/pg.ts"
+export type { PgOptions } from "./dialect/pg.ts"
 export * from "./query/functions-pg.ts"
 export {
   cidr,

@@ -23,6 +23,7 @@ import type {
   WindowFunctionNode,
 } from "../ast/nodes.ts"
 import { assertFeature } from "../dialect/features.ts"
+import type { Dialect } from "../dialect/types.ts"
 import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import { BasePrinter } from "./base.ts"
@@ -90,8 +91,8 @@ function isCondition(node: ExpressionNode): boolean {
 
 /** @internal */
 export class MssqlPrinter extends BasePrinter {
-  constructor() {
-    super("mssql")
+  constructor(dialect?: Dialect) {
+    super("mssql", dialect)
   }
 
   #output: { prefix: string; target: string } | undefined
@@ -198,7 +199,7 @@ export class MssqlPrinter extends BasePrinter {
     const bodyStart = parts.length
 
     if (node.distinctOn) {
-      assertFeature("mssql", "DISTINCT_ON")
+      assertFeature(this.info, "DISTINCT_ON")
     }
 
     // SQL Server supports OVER but not the SQL:2003 named `WINDOW` clause —
@@ -414,14 +415,14 @@ export class MssqlPrinter extends BasePrinter {
    */
   protected override printFrameSpec(frame: FrameSpec): string {
     if (frame.exclude !== undefined) {
-      assertFeature("mssql", "FRAME_EXCLUDE")
+      assertFeature(this.info, "FRAME_EXCLUDE")
     }
     return super.printFrameSpec(frame)
   }
 
   protected override printInsert(node: InsertNode): string {
     if (node.onDuplicateKeyUpdate && node.onDuplicateKeyUpdate.length > 0) {
-      assertFeature("mssql", "ON_DUPLICATE_KEY_UPDATE")
+      assertFeature(this.info, "ON_DUPLICATE_KEY_UPDATE")
     }
     if (node.onConflict) {
       throw new UnsupportedDialectFeatureError(
@@ -440,7 +441,7 @@ export class MssqlPrinter extends BasePrinter {
       // is `SET IDENTITY_INSERT <table> ON`, but that's a separate
       // statement with session-scoped state — silently rewriting one
       // into the other would surprise callers.
-      assertFeature("mssql", "INSERT_OVERRIDING")
+      assertFeature(this.info, "INSERT_OVERRIDING")
     }
 
     const parts: string[] = []
@@ -843,7 +844,7 @@ export class MssqlPrinter extends BasePrinter {
   protected override printIsJson(node: IsJsonNode): string {
     const kind =
       node.kind === undefined || node.kind === "value" ? "" : `, ${node.kind.toUpperCase()}`
-    if (kind !== "") assertFeature("mssql", "IS_JSON_KIND")
+    if (kind !== "") assertFeature(this.info, "IS_JSON_KIND")
     return `(ISJSON(${this.printExpression(node.expr)}${kind}) = ${node.negated ? 0 : 1})`
   }
 
@@ -858,7 +859,7 @@ export class MssqlPrinter extends BasePrinter {
   /** SQL Server takes `ANY` / `ALL` over a subquery only, not over an array or a bound parameter. */
   protected override printQuantified(node: QuantifiedExprNode): string {
     if (node.operand.type !== "subquery") {
-      assertFeature("mssql", "QUANTIFIED_ARRAY")
+      assertFeature(this.info, "QUANTIFIED_ARRAY")
     }
     return super.printQuantified(node)
   }
@@ -899,7 +900,7 @@ export class MssqlPrinter extends BasePrinter {
     if (node.returning.length === 0) {
       return `${super.printMerge(node)};`
     }
-    assertFeature("mssql", "MERGE_RETURNING")
+    assertFeature(this.info, "MERGE_RETURNING")
     // Print the rest of the statement via the base printer with an
     // empty returning slot, then append the MSSQL-flavored OUTPUT
     // tail. This keeps the base printer the single source of truth

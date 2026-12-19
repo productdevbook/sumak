@@ -22,7 +22,7 @@ const schema = defineSchema({
 
 describe("ANY_VALUE aggregate", () => {
   it("emits ANY_VALUE(expr) on PG", () => {
-    const db = sumak({ dialect: pgDialect(), schema })
+    const db = sumak({ dialect: pgDialect({ version: 17 }), schema })
     const q = db
       .selectFrom("orders")
       .select({ city: anyValue(val("Istanbul")) })
@@ -52,7 +52,7 @@ describe("ANY_VALUE aggregate", () => {
   })
 
   it("composes with GROUP BY in a typical functional-dependency query", () => {
-    const db = sumak({ dialect: pgDialect(), schema })
+    const db = sumak({ dialect: pgDialect({ version: 17 }), schema })
     const q = db
       .selectFrom("orders")
       .select("customer_id")
@@ -64,7 +64,7 @@ describe("ANY_VALUE aggregate", () => {
   })
 
   it("uppercases ANY_VALUE in the emitted SQL (STANDARD_FUNCTIONS path)", () => {
-    const db = sumak({ dialect: pgDialect(), schema })
+    const db = sumak({ dialect: pgDialect({ version: 17 }), schema })
     const q = db
       .selectFrom("orders")
       .select({ pick: anyValue(val(1)) })
@@ -74,7 +74,7 @@ describe("ANY_VALUE aggregate", () => {
   })
 
   it("binds a raw JS value as a parameter", () => {
-    const db = sumak({ dialect: pgDialect(), schema })
+    const db = sumak({ dialect: pgDialect({ version: 17 }), schema })
     const q = db
       .selectFrom("orders")
       .select({ pick: anyValue(42) })

@@ -27,8 +27,8 @@ export const namedTables = {
 export const namedSchema = defineSchema({ casing: "snake_case", tables: namedTables })
 
 const factories = {
-  pg: pgDialect,
-  mysql: mysqlDialect,
+  pg: () => pgDialect(),
+  mysql: () => mysqlDialect(),
   sqlite: sqliteDialect,
   mssql: mssqlDialect,
 } as const

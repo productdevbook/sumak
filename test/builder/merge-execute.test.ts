@@ -26,7 +26,7 @@ let db: ReturnType<typeof make>
 
 function make(engine: PGlite) {
   return sumak({
-    dialect: pgDialect(),
+    dialect: pgDialect({ version: 17 }),
     driver: pgliteDriver(engine),
     schema,
   })
@@ -97,7 +97,7 @@ describe("MERGE runs", () => {
 
   it("says what is missing when there is no driver", async () => {
     const detached = sumak({
-      dialect: pgDialect(),
+      dialect: pgDialect({ version: 17 }),
       schema,
     })
       .mergeInto("users")
@@ -120,7 +120,7 @@ describe("EXPLAIN reads its plan", () => {
 
   it("still compiles without a driver, and says so when run", async () => {
     const detached = sumak({
-      dialect: pgDialect(),
+      dialect: pgDialect({ version: 17 }),
       schema: defineSchema({
         tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
       }),

@@ -38,9 +38,9 @@ import { sumak } from "../../src/sumak.ts"
 import { validateDataType } from "../../src/utils/security.ts"
 
 const dialects = {
-  pg: pgDialect,
+  pg: () => pgDialect(),
   sqlite: sqliteDialect,
-  mysql: mysqlDialect,
+  mysql: () => mysqlDialect(),
   mssql: mssqlDialect,
 }
 

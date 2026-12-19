@@ -24,7 +24,7 @@ const bodyCol = column<object>("body")
 const rawCol = column<string>("raw")
 
 describe("JSON_EXISTS — PG", () => {
-  const db = sumak({ dialect: pgDialect(), schema })
+  const db = sumak({ dialect: pgDialect({ version: 17 }), schema })
 
   it("basic shape: JSON_EXISTS(col, '$.path')", () => {
     const q = db
@@ -83,7 +83,7 @@ describe("JSON_EXISTS — PG", () => {
 })
 
 describe("JSON_EXISTS — MSSQL", () => {
-  const db = sumak({ dialect: mssqlDialect(), schema })
+  const db = sumak({ dialect: mssqlDialect({ version: 2022 }), schema })
 
   it("emits JSON_PATH_EXISTS(...) = 1, since T-SQL has no JSON_EXISTS", () => {
     const q = db

@@ -1,0 +1,50 @@
+import { InvalidConfigError } from "../errors.ts"
+import type { Printer } from "../printer/types.ts"
+import type { SQLDialect } from "../types.ts"
+import { capabilitiesFor } from "./capabilities.ts"
+import { supportsFeature } from "./features.ts"
+import type { Dialect } from "./types.ts"
+import { engineOf, MINIMUM_VERSIONS, parseVersion } from "./version.ts"
+
+export function rejectOptions(
+  engine: SQLDialect,
+  options: object | undefined,
+  allowed: readonly string[],
+): void {
+  if (options === undefined) return
+  if (typeof options !== "object" || options === null) {
+    throw new InvalidConfigError(`${engine}Dialect() takes an options object`, "dialect")
+  }
+  for (const key of Object.keys(options)) {
+    if (!allowed.includes(key)) {
+      throw new InvalidConfigError(
+        `${engine}Dialect() has no option "${key}"; its options are ${allowed.join(", ")}`,
+        `dialect.${key}`,
+      )
+    }
+  }
+}
+
+export function makeDialect<D extends SQLDialect>(
+  name: SQLDialect,
+  flavor: "mysql" | "mariadb" | undefined,
+  given: unknown,
+  printer: (dialect: Dialect) => Printer,
+): Dialect<D> {
+  const engine = engineOf(name, flavor)
+  const versionGiven = given !== undefined
+  const version = versionGiven ? parseVersion(engine, given) : MINIMUM_VERSIONS[engine]
+  const capabilities = capabilitiesFor(engine, version)
+  const dialect: Dialect = Object.freeze({
+    name,
+    flavor,
+    engine,
+    version,
+    versionGiven,
+    capabilities,
+    transactionalDdl: capabilities.transactionalDdl,
+    supports: (feature: Parameters<Dialect["supports"]>[0]) => supportsFeature(dialect, feature),
+    createPrinter: () => printer(dialect),
+  })
+  return dialect as Dialect<D>
+}

@@ -151,7 +151,11 @@ const ability = (() => {
   return b.build()
 })()
 
-const dialects = { pg: pgDialect, mysql: mysqlDialect, mssql: mssqlDialect }
+const dialects = {
+  pg: () => pgDialect({ version: 17 as number }),
+  mysql: () => mysqlDialect(),
+  mssql: () => mssqlDialect({ version: 2022 }),
+}
 const mtDb = (d: keyof typeof dialects = "pg") =>
   sumak({
     dialect: dialects[d](),

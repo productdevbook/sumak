@@ -252,11 +252,9 @@ describe("INTERSECT ALL and EXCEPT ALL", () => {
     }
     const except: SelectNode = { ...node("a"), setOp: { op: "EXCEPT ALL", query: node("b") } }
     expect(() => new SqlitePrinter().print(intersect)).toThrow(
-      new UnsupportedDialectFeatureError("sqlite", "INTERSECT ALL"),
+      "INTERSECT ALL is not supported in sqlite",
     )
-    expect(() => new MssqlPrinter().print(except)).toThrow(
-      new UnsupportedDialectFeatureError("mssql", "EXCEPT ALL"),
-    )
+    expect(() => new MssqlPrinter().print(except)).toThrow("EXCEPT ALL is not supported in mssql")
   })
 
   it("do not type-check on sqlite and mssql", () => {

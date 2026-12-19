@@ -71,6 +71,18 @@ export type Maybe<A, R> = null extends Of<A> ? R | null : R;
 export type Of<A> = A extends ExpressionLike<infer V> ? V : Widen<A>;
 ````
 
+## PgOptions
+
+- stability: stable
+- declared in: dist/dialect/pg.d.mts
+
+````ts
+export interface PgOptions {
+  /** The oldest server you run: `17`, `"17"` or `"17.2"`. The default is PostgreSQL 15. */
+  readonly version?: number | string;
+}
+````
+
 ## abs
 
 - stability: stable
@@ -897,13 +909,13 @@ export declare function percentileDisc(fraction: number): Expression<number | nu
  *   tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
  * })
  *
- * const db = sumak({ dialect: pgDialect(), schema })
+ * const db = sumak({ dialect: pgDialect({ version: 17 }), schema })
  * ```
  *
  * Pair with a `pg` (`node-postgres`) or `postgres` (`postgres.js`) driver
  * via the `sumak/drivers/pg` adapter for end-to-end execution.
  */
-export declare function pgDialect(): Dialect<"pg">;
+export declare function pgDialect<const O extends PgOptions = {}>(options?: O): Dialect<PgOf<O>>;
 ````
 
 ## pi

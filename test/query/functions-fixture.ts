@@ -44,10 +44,10 @@ export function makeRoot(dialect: Dialect): QueryRoot<DB> {
 }
 
 export const dialects = {
-  pg: pgDialect(),
+  pg: pgDialect({ version: 17 }),
   mysql: mysqlDialect(),
   sqlite: sqliteDialect(),
-  mssql: mssqlDialect(),
+  mssql: mssqlDialect({ version: 2022 }),
 } as const
 
 export const roots = {

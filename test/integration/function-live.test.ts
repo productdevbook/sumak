@@ -15,7 +15,10 @@ import {
 import { FN_EXPECTED } from "../helpers/function-expected.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
-const pgDb = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: FN_TABLES }) })
+const pgDb = sumak({
+  dialect: pgDialect({ version: 19 }),
+  schema: defineSchema({ tables: FN_TABLES }),
+})
 const sqliteDb = sumak({ dialect: sqliteDialect(), schema: defineSchema({ tables: FN_TABLES }) })
 
 interface SqliteHandle {

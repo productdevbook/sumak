@@ -47,8 +47,8 @@ const compound = (db: ReturnType<typeof make>) =>
 
 describe("every operand of a.union(b).intersect(c) is filtered", () => {
   const dialects: Record<string, () => Dialect<SQLDialect>> = {
-    pg: pgDialect,
-    mysql: mysqlDialect,
+    pg: () => pgDialect(),
+    mysql: () => mysqlDialect(),
     sqlite: sqliteDialect,
     mssql: mssqlDialect,
   }

@@ -1,5 +1,11 @@
 import { MssqlPrinter } from "../printer/mssql.ts"
+import { makeDialect, rejectOptions } from "./make.ts"
 import type { Dialect } from "./types.ts"
+
+export interface MssqlOptions {
+  /** The oldest SQL Server you run: the product year (`2022`) or the product version (`"16.0.4135.4"`). Use the lower of the server version and the database compatibility level. The default is SQL Server 2019. */
+  readonly version?: number | string
+}
 
 /**
  * Microsoft SQL Server dialect factory.
@@ -27,12 +33,7 @@ import type { Dialect } from "./types.ts"
  * Pair with the `mssql` (`node-mssql`) package via the
  * `sumak/drivers/mssql` adapter for end-to-end execution.
  */
-export function mssqlDialect(): Dialect<"mssql"> {
-  return {
-    name: "mssql",
-    transactionalDdl: true,
-    createPrinter() {
-      return new MssqlPrinter()
-    },
-  }
+export function mssqlDialect(options?: MssqlOptions): Dialect<"mssql"> {
+  rejectOptions("mssql", options, ["version"])
+  return makeDialect<"mssql">("mssql", undefined, options?.version, (d) => new MssqlPrinter(d))
 }
