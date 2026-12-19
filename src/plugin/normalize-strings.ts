@@ -6,6 +6,8 @@ import type {
   ParamNode,
   UpdateNode,
 } from "../ast/nodes.ts"
+import { tableKey } from "./table-key.ts"
+import type { TableKeys } from "./table-key.ts"
 import type { SumakPlugin } from "./types.ts"
 
 /**
@@ -142,6 +144,13 @@ function rewriteParam(node: ParamNode, spec: NormalizeTransformSpec): ParamNode 
  * `(value: string) => string | null` custom functions.
  */
 export function normalizeStrings(config: NormalizeStringsConfig): SumakPlugin {
+  return normalizeStringsFor(config, undefined)
+}
+
+function normalizeStringsFor(
+  config: NormalizeStringsConfig,
+  known: TableKeys | undefined,
+): SumakPlugin {
   // Normalise the config to a Map<table, Map<column, spec>> so per-row
   // lookups are O(1) regardless of how the user typed the object out.
   const tables = new Map<string, Map<string, NormalizeTransformSpec>>()
@@ -152,6 +161,7 @@ export function normalizeStrings(config: NormalizeStringsConfig): SumakPlugin {
     }
     tables.set(table, m)
   }
+  const keys = known ?? new Set(tables.keys())
 
   /**
    * Rewrite a single ExpressionNode in-place-of: if it's a string-valued
@@ -171,7 +181,7 @@ export function normalizeStrings(config: NormalizeStringsConfig): SumakPlugin {
   }
 
   function transformInsert(node: InsertNode): InsertNode {
-    const cols = tables.get(node.table.name)
+    const cols = tables.get(tableKey(node.table, keys))
     if (!cols) return node
     if (node.columns.length === 0 || node.values.length === 0) return node
 
@@ -186,7 +196,7 @@ export function normalizeStrings(config: NormalizeStringsConfig): SumakPlugin {
   }
 
   function transformUpdate(node: UpdateNode): UpdateNode {
-    const cols = tables.get(node.table.name)
+    const cols = tables.get(tableKey(node.table, keys))
     if (!cols) return node
     if (node.set.length === 0) return node
 
@@ -203,7 +213,7 @@ export function normalizeStrings(config: NormalizeStringsConfig): SumakPlugin {
   }
 
   function transformMerge(node: MergeNode): MergeNode {
-    const cols = tables.get(node.target.name)
+    const cols = tables.get(tableKey(node.target, keys))
     if (!cols) return node
     let changed = false
     const whens = node.whens.map((w) => {
@@ -243,6 +253,7 @@ export function normalizeStrings(config: NormalizeStringsConfig): SumakPlugin {
 
   return {
     name: "normalize-strings",
+    forTables: (tableKeys) => normalizeStringsFor(config, tableKeys),
     targets: {
       tables: [...tables.keys()],
       columns: [...tables].flatMap(([table, cols]) =>

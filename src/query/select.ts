@@ -39,6 +39,7 @@ import {
   InvalidArgumentError,
 } from "../errors.ts"
 import { deriveResultContext } from "../plugin/result-context.ts"
+import { schemaTableKeys } from "../plugin/table-key.ts"
 import type { Problem } from "../schema/schema-types.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, JoinType, SetOperator, SQLDialect } from "../types.ts"
@@ -1408,7 +1409,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     const rows = await runQuery(
       exec.driver(),
       this.#ctx.compile(ast),
-      resultTransformer(exec, deriveResultContext(ast)),
+      resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
       options,
       listenerFor(exec),
     )
@@ -1435,7 +1436,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     const row = await runOne(
       exec.driver(),
       this.#ctx.compile(ast),
-      resultTransformer(exec, deriveResultContext(ast)),
+      resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
       options,
       listenerFor(exec),
     )
@@ -1458,7 +1459,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     const row = await runFirst(
       exec.driver(),
       this.#ctx.compile(ast),
-      resultTransformer(exec, deriveResultContext(ast)),
+      resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
       options,
       listenerFor(exec),
     )
@@ -1491,7 +1492,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     for await (const row of runStream(
       exec.driver(),
       this.#ctx.compile(ast),
-      resultTransformer(exec, deriveResultContext(ast)),
+      resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
       options,
       listenerFor(exec),
     )) {

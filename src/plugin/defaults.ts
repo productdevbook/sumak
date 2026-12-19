@@ -1,5 +1,7 @@
 import { param } from "../ast/expression.ts"
 import type { ASTNode, ExpressionNode, InsertNode } from "../ast/nodes.ts"
+import { tableKey } from "./table-key.ts"
+import type { TableKeys } from "./table-key.ts"
 import type { SumakPlugin } from "./types.ts"
 
 /**
@@ -100,6 +102,10 @@ export type DefaultsConfig = Readonly<Record<string, TableDefaults>>
  *   projection without restructuring the source query.
  */
 export function defaults(config: DefaultsConfig): SumakPlugin {
+  return defaultsFor(config, undefined)
+}
+
+function defaultsFor(config: DefaultsConfig, known: TableKeys | undefined): SumakPlugin {
   // Pre-build a Map<table, Map<column, thunk>> for O(1) lookup. The
   // user's config keys can be insertion-ordered objects with thousands
   // of entries; we don't want to re-iterate them per query.
@@ -111,6 +117,7 @@ export function defaults(config: DefaultsConfig): SumakPlugin {
     }
     if (m.size > 0) tables.set(table, m)
   }
+  const keys = known ?? new Set(tables.keys())
 
   /**
    * Inject defaults into a single-batch INSERT.
@@ -131,7 +138,7 @@ export function defaults(config: DefaultsConfig): SumakPlugin {
    *     entirely — the user's original INSERT is preserved.
    */
   function transformInsert(node: InsertNode): InsertNode {
-    const cols = tables.get(node.table.name)
+    const cols = tables.get(tableKey(node.table, keys))
     if (!cols) return node
     // INSERT … SELECT or INSERT … DEFAULT VALUES — no row tuples to
     // augment. We don't try to rewrite the source SELECT; the
@@ -196,6 +203,7 @@ export function defaults(config: DefaultsConfig): SumakPlugin {
 
   return {
     name: "defaults",
+    forTables: (tableKeys) => defaultsFor(config, tableKeys),
     targets: {
       tables: [...tables.keys()],
       columns: [...tables].flatMap(([table, cols]) =>

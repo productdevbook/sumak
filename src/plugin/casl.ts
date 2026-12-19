@@ -6,6 +6,7 @@ import type {
   InsertNode,
   MergeNode,
   SelectNode,
+  TableRefNode,
   UpdateNode,
 } from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
@@ -25,6 +26,8 @@ import {
   viewGuard,
 } from "./row-scope.ts"
 import type { RowScope, ScopeAction } from "./row-scope.ts"
+import { tableKey } from "./table-key.ts"
+import type { TableKeys } from "./table-key.ts"
 import type { PluginViews, SumakPlugin } from "./types.ts"
 
 /**
@@ -239,8 +242,18 @@ function assertReadBeforeAssigned(
   }
 }
 
-function buildCasl<DB>(config: CaslAuthzConfig<DB>, views?: PluginViews): SumakPlugin {
-  const subjects = config.subjects as Readonly<Record<string, string | undefined>>
+function buildCasl<DB>(
+  config: CaslAuthzConfig<DB>,
+  views?: PluginViews,
+  known?: TableKeys,
+): SumakPlugin {
+  const subjects = new Map(
+    Object.entries(config.subjects as Readonly<Record<string, string | undefined>>).flatMap(
+      ([table, subject]) => (subject === undefined ? [] : [[table, subject] as const]),
+    ),
+  )
+  const keys: TableKeys = known ?? new Set(subjects.keys())
+  const keyOf = (ref: TableRefNode): string => tableKey(ref, keys)
   const selectAction = config.actions?.select ?? "read"
   const updateAction = config.actions?.update ?? "update"
   const deleteAction = config.actions?.delete ?? "delete"
@@ -274,7 +287,7 @@ function buildCasl<DB>(config: CaslAuthzConfig<DB>, views?: PluginViews): SumakP
   // to TRUE (unconditional can). Forbidden throws, or becomes `FALSE` under
   // `onForbidden: "empty"`.
   function whereFor(table: string, action: ScopeAction): ExpressionNode | undefined {
-    const subject = subjects[table]
+    const subject = subjects.get(table)
     if (subject === undefined) return undefined
     const node = buildWhereNode(resolveAbility(table), actionNames[action], subject)
     if (node === null) {
@@ -289,7 +302,7 @@ function buildCasl<DB>(config: CaslAuthzConfig<DB>, views?: PluginViews): SumakP
     plugin: "caslAuthz",
     flag: QueryFlags.CaslAuthzApplied,
     predicate(table, qualifier, action) {
-      const predicate = whereFor(table.name, action)
+      const predicate = whereFor(keyOf(table), action)
       return predicate && qualifyColumns(predicate, qualifier)
     },
   }
@@ -299,10 +312,11 @@ function buildCasl<DB>(config: CaslAuthzConfig<DB>, views?: PluginViews): SumakP
     viewGuard({
       plugin: "caslAuthz",
       option: "`subjects`",
-      scoped: (name) => subjects[name] !== undefined,
-      scopedNames: Object.keys(subjects),
+      scoped: (name) => subjects.has(name),
+      scopedNames: [...subjects.keys()],
       accepted: config.unscopedViews ?? [],
       views,
+      keys,
     })
 
   function scoped<N extends { flags?: number }>(node: N): N {
@@ -348,10 +362,10 @@ function buildCasl<DB>(config: CaslAuthzConfig<DB>, views?: PluginViews): SumakP
   // (DO UPDATE, ON DUPLICATE KEY UPDATE) are authorised as an UPDATE.
   function transformInsert(node: InsertNode): InsertNode {
     if ((node.flags ?? 0) & QueryFlags.CaslAuthzApplied) return node
-    if (node.insertMode === "INSERT OR REPLACE" && subjects[node.table.name] !== undefined) {
+    if (node.insertMode === "INSERT OR REPLACE" && subjects.has(keyOf(node.table))) {
       throw new RowScopeError({
         plugin: "caslAuthz",
-        table: node.table.name,
+        table: keyOf(node.table),
         reason: "INSERT OR REPLACE deletes the conflicting row without checking the delete rule",
       })
     }
@@ -372,7 +386,7 @@ function buildCasl<DB>(config: CaslAuthzConfig<DB>, views?: PluginViews): SumakP
         true,
       )
       if (predicate) {
-        assertReadBeforeAssigned(node.table.name, predicate, onDuplicateKeyUpdate)
+        assertReadBeforeAssigned(keyOf(node.table), predicate, onDuplicateKeyUpdate)
         onDuplicateKeyUpdate = onDuplicateKeyUpdate.map((u) => ({
           column: u.column,
           value: {
@@ -408,8 +422,12 @@ function buildCasl<DB>(config: CaslAuthzConfig<DB>, views?: PluginViews): SumakP
 
   return {
     name: "caslAuthz",
-    targets: { tables: Object.keys(subjects), views: [...(config.unscopedViews ?? [])] },
-    forViews: (v) => buildCasl(config, v),
+    targets: {
+      tables: Object.keys(config.subjects as object),
+      views: [...(config.unscopedViews ?? [])],
+    },
+    forTables: (tables) => buildCasl(config, views, tables),
+    forViews: (v) => buildCasl(config, v, known),
     transformNode(node: ASTNode): ASTNode {
       guard?.(node)
       switch (node.type) {

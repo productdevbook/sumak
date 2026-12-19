@@ -37,6 +37,7 @@ import {
   InvalidArgumentError,
 } from "../errors.ts"
 import { deriveResultContext } from "../plugin/result-context.ts"
+import { schemaTableKeys } from "../plugin/table-key.ts"
 import type { ColumnBuilder } from "../schema/column.ts"
 import type { Problem } from "../schema/schema-types.ts"
 import type { InsertType, UpdateType } from "../schema/types.ts"
@@ -394,7 +395,7 @@ export class Runner<O> {
     const rows = await runQuery(
       exec.driver(),
       this.#ctx.compile(ast),
-      resultTransformer(exec, deriveResultContext(ast)),
+      resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
       options,
       listenerFor(exec),
     )
@@ -407,7 +408,7 @@ export class Runner<O> {
     const row = await runOne(
       exec.driver(),
       this.#ctx.compile(ast),
-      resultTransformer(exec, deriveResultContext(ast)),
+      resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
       options,
       listenerFor(exec),
     )
@@ -420,7 +421,7 @@ export class Runner<O> {
     const row = await runFirst(
       exec.driver(),
       this.#ctx.compile(ast),
-      resultTransformer(exec, deriveResultContext(ast)),
+      resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
       options,
       listenerFor(exec),
     )

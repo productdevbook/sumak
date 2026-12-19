@@ -78,7 +78,7 @@ src/plugin/
   all-rows.ts audit-timestamp.ts camel-case.ts casl.ts data-masking.ts debug-logger.ts defaults.ts
   factories.ts hooks.ts late-bound.ts multi-tenant.ts normalize-strings.ts optimistic-lock.ts
   plugin-manager.ts query-limit.ts result-context.ts row-scope.ts soft-delete.ts subject-type.ts
-  types.ts validate-targets.ts validators.ts with-schema.ts
+  table-key.ts types.ts validate-targets.ts validators.ts with-schema.ts
 src/printer/
   base.ts cast-types.ts ddl-types.ts ddl.ts function-tables.ts mssql.ts mysql.ts pg.ts
   set-operation.ts sqlite.ts tcl.ts types.ts

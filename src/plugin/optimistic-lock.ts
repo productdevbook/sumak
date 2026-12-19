@@ -1,6 +1,8 @@
 import { and, binOp, col, eq, param } from "../ast/expression.ts"
-import type { ASTNode, InsertNode, UpdateNode } from "../ast/nodes.ts"
+import type { ASTNode, InsertNode, TableRefNode, UpdateNode } from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
+import { tableKey } from "./table-key.ts"
+import type { TableKeys } from "./table-key.ts"
 import type { PluginTargets, SumakPlugin } from "./types.ts"
 
 export interface OptimisticLockConfig {
@@ -48,9 +50,13 @@ export class OptimisticLockPlugin implements SumakPlugin {
   private column: string
   private getVersion: () => number
   private initialVersion: number
+  private readonly config: OptimisticLockConfig
+  private readonly known: TableKeys | undefined
   readonly targets: PluginTargets
 
-  constructor(config: OptimisticLockConfig) {
+  constructor(config: OptimisticLockConfig, known?: TableKeys) {
+    this.config = config
+    this.known = known
     this.tables = new Set(config.tables)
     this.targets = {
       tables: [...config.tables],
@@ -63,6 +69,14 @@ export class OptimisticLockPlugin implements SumakPlugin {
     const curr = config.currentVersion ?? 1
     this.getVersion = typeof curr === "function" ? curr : () => curr as number
     this.initialVersion = config.initialVersion ?? 1
+  }
+
+  forTables(tables: TableKeys): SumakPlugin {
+    return new OptimisticLockPlugin(this.config, tables)
+  }
+
+  private isTarget(ref: TableRefNode): boolean {
+    return this.tables.has(tableKey(ref, this.known ?? this.tables))
   }
 
   transformNode(node: ASTNode): ASTNode {
@@ -79,7 +93,7 @@ export class OptimisticLockPlugin implements SumakPlugin {
    * flags.
    */
   private transformInsert(node: InsertNode): InsertNode {
-    if (!this.tables.has(node.table.name)) return node
+    if (!this.isTarget(node.table)) return node
     const flags = node.flags ?? 0
     if (flags & QueryFlags.OptimisticLockApplied) return node
     // If the caller already provides the version column, don't
@@ -96,7 +110,7 @@ export class OptimisticLockPlugin implements SumakPlugin {
   }
 
   private transformUpdate(node: UpdateNode): UpdateNode {
-    if (!this.tables.has(node.table.name)) return node
+    if (!this.isTarget(node.table)) return node
     const flags = node.flags ?? 0
     // Idempotent — double registration or re-compile would otherwise
     // emit `SET version = version + 1, version = version + 1` (duplicate

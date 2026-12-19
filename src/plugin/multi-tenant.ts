@@ -9,6 +9,7 @@ import type {
   OnConflictNode,
   SelectNode,
   SetOperation,
+  TableRefNode,
   UpdateNode,
 } from "../ast/nodes.ts"
 import { createSelectNode, QueryFlags } from "../ast/nodes.ts"
@@ -26,6 +27,8 @@ import {
   viewGuard,
 } from "./row-scope.ts"
 import type { RowScope } from "./row-scope.ts"
+import { tableKey } from "./table-key.ts"
+import type { TableKeys } from "./table-key.ts"
 import type { PluginTargets, PluginViews, SumakPlugin } from "./types.ts"
 
 export interface MultiTenantConfig {
@@ -111,14 +114,18 @@ export class MultiTenantPlugin implements SumakPlugin {
 
   private readonly config: MultiTenantConfig
   private readonly guard: ((node: ASTNode) => void) | undefined
+  private readonly known: TableKeys | undefined
+  private readonly views: PluginViews | undefined
 
-  constructor(config: MultiTenantConfig, views?: PluginViews) {
+  constructor(config: MultiTenantConfig, views?: PluginViews, known?: TableKeys) {
     if (!Array.isArray(config.tables) || config.tables.length === 0) {
       throw new InvalidConfigError(
         "multiTenant: `tables` must list at least one table — without it no query is filtered.",
       )
     }
     this.config = config
+    this.known = known
+    this.views = views
     this.tables = new Set(config.tables)
     this.guard =
       views &&
@@ -129,6 +136,7 @@ export class MultiTenantPlugin implements SumakPlugin {
         scopedNames: config.tables,
         accepted: config.unscopedViews ?? [],
         views,
+        keys: known ?? this.tables,
       })
     this.targets = {
       tables: [...config.tables],
@@ -144,8 +152,12 @@ export class MultiTenantPlugin implements SumakPlugin {
     this.strict = config.strict ?? false
   }
 
+  forTables(tables: TableKeys): SumakPlugin {
+    return new MultiTenantPlugin(this.config, this.views, tables)
+  }
+
   forViews(views: PluginViews): SumakPlugin {
-    return new MultiTenantPlugin(this.config, views)
+    return new MultiTenantPlugin(this.config, views, this.known)
   }
 
   transformNode(node: ASTNode): ASTNode {
@@ -166,16 +178,20 @@ export class MultiTenantPlugin implements SumakPlugin {
     }
   }
 
-  private isTargetTable(tableName: string): boolean {
-    return this.tables.has(tableName)
+  private keyOf(ref: TableRefNode): string {
+    return tableKey(ref, this.known ?? this.tables)
+  }
+
+  private isTargetTable(ref: TableRefNode): boolean {
+    return this.tables.has(this.keyOf(ref))
   }
 
   private readonly scope: RowScope = {
     plugin: "multiTenant",
     flag: QueryFlags.MultiTenantApplied,
     predicate: (table, qualifier) =>
-      this.isTargetTable(table.name)
-        ? this.tenantCondition(qualifier, this.tenantId(table.name))
+      this.isTargetTable(table)
+        ? this.tenantCondition(qualifier, this.tenantId(this.keyOf(table)))
         : undefined,
   }
 
@@ -267,11 +283,12 @@ export class MultiTenantPlugin implements SumakPlugin {
   }
 
   private assertNoCrossTenantJoin(node: SelectNode): void {
-    const names = [node.from, ...node.joins.map((j) => j.table)].flatMap(
-      (source) => sourceTable(source)?.name ?? [],
-    )
-    const listed = names.find((n) => this.isTargetTable(n))
-    const unlisted = names.find((n) => !this.isTargetTable(n))
+    const names = [node.from, ...node.joins.map((j) => j.table)].flatMap((source) => {
+      const ref = sourceTable(source)
+      return ref === undefined ? [] : [{ key: this.keyOf(ref), listed: this.isTargetTable(ref) }]
+    })
+    const listed = names.find((n) => n.listed)?.key
+    const unlisted = names.find((n) => !n.listed)?.key
     if (listed !== undefined && unlisted !== undefined) {
       throw new CrossTenantJoinError({ table: listed, joinedTable: unlisted })
     }
@@ -280,8 +297,8 @@ export class MultiTenantPlugin implements SumakPlugin {
   private transformUpdate(node: UpdateNode): UpdateNode {
     const flags = node.flags ?? 0
     if (flags & QueryFlags.MultiTenantApplied) return node
-    const table = node.table.name
-    const set = this.isTargetTable(table)
+    const table = this.keyOf(node.table)
+    const set = this.isTargetTable(node.table)
       ? this.ownAssignments(table, node.set, this.tenantId(table))
       : node.set
     const scoped = scopeDmlSources({
@@ -314,8 +331,8 @@ export class MultiTenantPlugin implements SumakPlugin {
   private transformInsert(node: InsertNode): InsertNode {
     const flags = node.flags ?? 0
     if (flags & QueryFlags.MultiTenantApplied) return node
-    const table = node.table.name
-    if (!this.isTargetTable(table)) return node
+    const table = this.keyOf(node.table)
+    if (!this.isTargetTable(node.table)) return node
     if (node.insertMode === "INSERT OR REPLACE") {
       this.refuse(table, "INSERT OR REPLACE deletes the conflicting row whichever tenant owns it")
     }
@@ -482,9 +499,9 @@ export class MultiTenantPlugin implements SumakPlugin {
   private transformMerge(node: MergeNode): MergeNode {
     const flags = node.flags ?? 0
     if (flags & QueryFlags.MultiTenantApplied) return node
-    const targetListed = this.isTargetTable(node.target.name)
+    const targetListed = this.isTargetTable(node.target)
     const source =
-      node.source.type === "table_ref" && this.isTargetTable(node.source.name)
+      node.source.type === "table_ref" && this.isTargetTable(node.source)
         ? (deriveTable(this.scope, node.source, "read") ?? node.source)
         : node.source
     if (!targetListed && source === node.source) return node
@@ -492,7 +509,7 @@ export class MultiTenantPlugin implements SumakPlugin {
       return { ...node, source, flags: flags | QueryFlags.MultiTenantApplied }
     }
 
-    const target = node.target.name
+    const target = this.keyOf(node.target)
     const tenantId = this.tenantId(target)
     const guard = (): ExpressionNode => this.tenantCondition(sourceName(node.target), tenantId)
 
