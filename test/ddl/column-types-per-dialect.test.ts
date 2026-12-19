@@ -211,7 +211,7 @@ describe("adding and altering columns", () => {
 describe("a type name that is not a factory's is printed as written", () => {
   const raw = {
     t: {
-      a: new ColumnBuilder("citext"),
+      a: new ColumnBuilder("money"),
       b: new ColumnBuilder("TEXT"),
       c: new ColumnBuilder("VARCHAR(10)"),
     },
@@ -219,7 +219,7 @@ describe("a type name that is not a factory's is printed as written", () => {
 
   it.each(["sqlite", "mysql", "mssql", "pg"] as const)("%s", (name) => {
     const sql = create(name, raw)
-    expect(sql).toContain("citext")
+    expect(sql).toContain("money")
     expect(sql).toContain(" TEXT")
     expect(sql).toContain(" VARCHAR(10)")
   })

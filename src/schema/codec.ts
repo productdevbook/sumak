@@ -346,3 +346,143 @@ export function encodeParam(
     throw new InvalidParameterError({ position, message: `${subject} ${error.message}` })
   }
 }
+
+function isList(value: unknown): value is unknown[] {
+  return Array.isArray(value)
+}
+
+/** Reads a PostgreSQL array literal such as `{1,NULL,"a b",{2}}` into nested arrays of strings. */
+export function parseArrayLiteral(codec: string, text: string): unknown[] {
+  let i = 0
+  const bad = (): never => {
+    throw fail(codec, "the driver returned text that is not a PostgreSQL array")
+  }
+  const list = (): unknown[] => {
+    if (text[i] !== "{") bad()
+    i++
+    const out: unknown[] = []
+    if (text[i] === "}") {
+      i++
+      return out
+    }
+    for (;;) {
+      const c = text[i]
+      if (c === "{") {
+        out.push(list())
+      } else if (c === '"') {
+        i++
+        let s = ""
+        while (i < text.length && text[i] !== '"') {
+          if (text[i] === "\\") i++
+          s += text[i] ?? ""
+          i++
+        }
+        if (text[i] !== '"') bad()
+        i++
+        out.push(s)
+      } else {
+        const start = i
+        while (i < text.length && text[i] !== "," && text[i] !== "}") i++
+        const s = text.slice(start, i)
+        if (s === "") bad()
+        out.push(s === "NULL" ? null : s)
+      }
+      if (text[i] === ",") {
+        i++
+        continue
+      }
+      if (text[i] === "}") {
+        i++
+        return out
+      }
+      bad()
+    }
+  }
+  const result = list()
+  if (i !== text.length) bad()
+  return result
+}
+
+function mapNested(
+  value: unknown[],
+  depth: number,
+  dims: number,
+  leaf: (v: unknown) => unknown,
+  nest: boolean,
+): unknown[] {
+  return value.map((v) => {
+    if (v === null || v === undefined) return v
+    if (isList(v) && (depth < dims || !nest)) return mapNested(v, depth + 1, dims, leaf, nest)
+    return leaf(v)
+  })
+}
+
+/** An array column of `dims` dimensions: the element codec runs on every element, a NULL stays NULL. @internal */
+export function arrayCodec(element: Codec | undefined, dims: number): Codec<unknown[]> {
+  const name = `${element?.name ?? "value"}[]`
+  return {
+    name,
+    encode(value, dialect) {
+      if (!isList(value)) throw refuse("takes an array")
+      const leaf =
+        element === undefined ? (v: unknown) => v : (v: unknown) => element.encode(v, dialect)
+      return new Bound(
+        "array",
+        mapNested(value, 1, dims, leaf, element !== undefined),
+      ) as unknown as Wire
+    },
+    decode(value, dialect) {
+      let list: unknown
+      if (typeof value === "string") list = parseArrayLiteral(name, value)
+      else if (isList(value)) list = value
+      else if (typeof value === "object" && value !== null && !(value instanceof Uint8Array)) {
+        list = Object.keys(value)
+          .filter((k) => /^\d+$/.test(k))
+          .sort((a, b) => Number(a) - Number(b))
+          .map((k) => (value as Record<string, unknown>)[k])
+      } else throw fail(name, `the driver returned a ${typeof value}, not an array`)
+      const leaf =
+        element === undefined ? (v: unknown) => v : (v: unknown) => element.decode(v, dialect)
+      return mapNested(list as unknown[], 1, dims, leaf, element !== undefined)
+    },
+  }
+}
+
+/** A pgvector value: `[1,2,3]` on the wire, `number[]` in the application. @internal */
+export function vectorCodec(size: number): Codec<number[]> {
+  const takes = `takes an array of ${size} finite numbers`
+  return {
+    name: `vector(${size})`,
+    encode(value) {
+      if (
+        !Array.isArray(value) ||
+        value.length !== size ||
+        !value.every((n) => typeof n === "number" && Number.isFinite(n))
+      ) {
+        throw refuse(takes)
+      }
+      return `[${value.join(",")}]`
+    },
+    decode(value) {
+      let items: unknown
+      if (typeof value === "string") {
+        const text = value.trim()
+        if (!text.startsWith("[") || !text.endsWith("]")) {
+          throw fail(`vector(${size})`, "the text is not a vector")
+        }
+        const inner = text.slice(1, -1).trim()
+        items = inner === "" ? [] : inner.split(",").map((s) => (s.trim() === "" ? NaN : Number(s)))
+      } else items = value
+      if (
+        !Array.isArray(items) ||
+        !items.every((n) => typeof n === "number" && Number.isFinite(n))
+      ) {
+        throw fail(`vector(${size})`, "the value is not a list of finite numbers")
+      }
+      if (items.length !== size) {
+        throw fail(`vector(${size})`, `the vector has ${items.length} elements, the column ${size}`)
+      }
+      return items
+    },
+  }
+}

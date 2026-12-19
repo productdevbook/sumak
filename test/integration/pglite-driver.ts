@@ -8,11 +8,12 @@ import type { Driver } from "../../src/driver/types.ts"
  * `pg` or a real Postgres into the dev loop.
  *
  * PGlite returns rows with typed fields (strings, numbers, booleans,
- * dates, JSON…) already unpacked (a `timestamp` and a `date` as text, as the node-postgres adapter reads them), which matches what
+ * dates, JSON…) already unpacked (a `timestamp`, a `date` and arrays of them as text, as the node-postgres adapter reads them), which matches what
  * {@link Driver.query} expects. Params use `$1`-style placeholders, so
  * the pg dialect's printer output plugs straight in.
  */
-const AS_TEXT = { 1114: (value: string) => value, 1082: (value: string) => value }
+const text = (value: string) => value
+const AS_TEXT = { 1114: text, 1082: text, 1115: text, 1182: text }
 
 export function pgliteDriver(pg: PGlite): Driver {
   return {

@@ -46,6 +46,7 @@ import type {
 } from "../schema/table.ts"
 import type { SQLDialect } from "../types.ts"
 import { columnConstraintName } from "../utils/constraint-name.ts"
+import { quoteStringLiteral } from "../utils/security.ts"
 import { lowerSchema } from "./lower.ts"
 import { assertNamespacesSupported, diffNamespaces, diffSequences } from "./schema-namespaces.ts"
 import type { SequencesMap } from "./schema-namespaces.ts"
@@ -1119,8 +1120,31 @@ function defaultNodeFromDef(def: ColumnDef): ExpressionNode | undefined {
     if (v === null || typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
       return { type: "literal", value: v }
     }
+    if (Array.isArray(v)) return arrayDefault(v)
   }
   return undefined
+}
+
+function arrayDefault(values: readonly unknown[]): ExpressionNode | undefined {
+  const text = arrayLiteral(values)
+  return text === undefined
+    ? undefined
+    : { type: "raw", sql: quoteStringLiteral(text, "pg"), params: [] }
+}
+
+function arrayLiteral(values: readonly unknown[]): string | undefined {
+  const parts: string[] = []
+  for (const v of values) {
+    if (Array.isArray(v)) {
+      const nested = arrayLiteral(v)
+      if (nested === undefined) return undefined
+      parts.push(nested)
+    } else if (v === null) parts.push("NULL")
+    else if (typeof v === "string") parts.push(`"${v.replace(/[\\"]/g, "\\$&")}"`)
+    else if (typeof v === "number" || typeof v === "boolean") parts.push(String(v))
+    else return undefined
+  }
+  return `{${parts.join(",")}}`
 }
 
 // ── Column builder → AST ──

@@ -26,7 +26,7 @@ describe("pgDriver reads timestamp, date and interval as text", () => {
     const c = client()
     await pgDriver(c).query("select 1", [])
     const types = typesOf(c.calls[0]!)
-    for (const oid of [1114, 1082, 1186])
+    for (const oid of [1114, 1082, 1186, 1115, 1182, 1187])
       expect(types.getTypeParser(oid)("2024-01-01")).toBe("2024-01-01")
   })
 

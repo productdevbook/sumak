@@ -29,6 +29,19 @@ await Promise.all([
     await connection.query("SELECT 1")
     await connection.end()
   }),
+  until("postgres", async () => {
+    const { Client } = require("pg")
+    const client = new Client({
+      host: "127.0.0.1",
+      port: 5433,
+      user: "postgres",
+      password: "sumak",
+      database: "postgres",
+    })
+    await client.connect()
+    await client.query("SELECT 1")
+    await client.end()
+  }),
   until("mssql", async () => {
     const mssql = require("mssql")
     const pool = new mssql.ConnectionPool({

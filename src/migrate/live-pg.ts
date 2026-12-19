@@ -85,7 +85,7 @@ async function readState(
         [ns],
       ),
       driver.query(
-        `SELECT c.relname AS tbl, a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type,
+        `SELECT c.relname AS tbl, a.attname AS name, format_type(a.atttypid, a.atttypmod) || repeat('[]', greatest(a.attndims - 1, 0)) AS type,
               a.attnotnull AS not_null, pg_get_expr(d.adbin, d.adrelid) AS dflt
          FROM ${baseTables}
          JOIN pg_attribute a ON a.attrelid = c.oid
