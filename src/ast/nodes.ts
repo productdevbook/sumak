@@ -69,6 +69,7 @@ export interface BinaryOpNode {
   op: string
   left: ExpressionNode
   right: ExpressionNode
+  escape?: string
 }
 
 export interface UnaryOpNode {
@@ -175,6 +176,7 @@ export interface SubqueryNode {
   type: "subquery"
   query: SelectNode
   alias?: string
+  columnAliases?: string[]
 }
 
 export interface BetweenNode {

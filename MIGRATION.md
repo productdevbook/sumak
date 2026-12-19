@@ -13,6 +13,7 @@ Four guides, newest first: [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.
   - [Enumerated text columns](#enumerated-text-columns)
   - [Dialect versions](#dialect-versions)
   - [Statement and name limits](#statement-and-name-limits)
+  - [MySQL upserts read the row alias](#mysql-upserts-read-the-row-alias)
 - [0.4 to 0.5](#04-to-05)
   - [Errors](#errors)
   - [Entries and names](#entries-and-names)
@@ -262,6 +263,27 @@ for (let i = 0; i < rows.length; i += 5000) {
 - `IdentifierTooLongError` (`SUMAK_DIALECT_IDENTIFIER_LENGTH`) has `dialect`, `identifier`, `limit` and `unit` (`"bytes"` on PostgreSQL, `"characters"` elsewhere). A name you wrote is never shortened. Rename it, or give the column a shorter `.name()`.
 - Constraint names that sumak generates (`<table>_<column>_key`, `_check`, `_fkey`) are at most 63 UTF-8 bytes on every database; a longer one is cut to 54 bytes, `_` and 8 hex digits of its hash. An ASCII name is the same as before. A name with non-ASCII letters that is 63 characters or less but more than 63 bytes is now shortened too. A live database that holds the old name, the whole name or the name PostgreSQL cut gets no migration step: constraints are matched by what they say, not by name. Only a constraint a migration adds gets the new name.
 - New exports: `ParameterLimitError` and `IdentifierTooLongError`.
+
+### MySQL upserts read the row alias
+
+The SQL text of a MySQL upsert changes; the rows it writes do not, and `.doUpdate(({ excluded }) => ...)` is unchanged. A test that compares the printed SQL has to expect the new text.
+
+**Before**
+
+```sql
+INSERT INTO `users` (`name`) VALUES (?) ON DUPLICATE KEY UPDATE `name` = VALUES(`name`)
+```
+
+**After**
+
+```sql
+INSERT INTO `users` (`name`) VALUES (?) AS `new` ON DUPLICATE KEY UPDATE `name` = `new`.`name`
+```
+
+- The alias is `new_` when the table is called `new`.
+- A stored column in the update is qualified with the table name.
+- An `INSERT ... SELECT` whose update reads `excluded` selects from `(<source>) AS new (<target columns>)`; the source is printed unchanged. With no column list it keeps `VALUES(c)`.
+- MariaDB keeps `VALUES(c)`.
 
 ## 0.4 to 0.5
 

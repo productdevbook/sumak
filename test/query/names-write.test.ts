@@ -129,7 +129,7 @@ describe("upserts map the conflict target and the excluded row", () => {
     )
   })
 
-  it("ON DUPLICATE KEY UPDATE prints VALUES(col) with the database name", () => {
+  it("ON DUPLICATE KEY UPDATE reads the row alias with the database name", () => {
     const q = namedDb("mysql")
       .insertInto("users")
       .values({ userName: "a", orgId: 1 })
@@ -137,7 +137,7 @@ describe("upserts map the conflict target and the excluded row", () => {
       .doUpdate(({ excluded }) => ({ orgId: excluded.orgId }))
       .toSQL()
     expect(q.sql).toBe(
-      "INSERT INTO `users` (`user_name`, `org_id`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `org_id` = VALUES(`org_id`)",
+      "INSERT INTO `users` (`user_name`, `org_id`) VALUES (?, ?) AS `new` ON DUPLICATE KEY UPDATE `org_id` = `new`.`org_id`",
     )
   })
 

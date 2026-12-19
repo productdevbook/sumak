@@ -18,6 +18,7 @@ import { brandExpression, isExpression as isBrandedExpression } from "../ast/typ
 import type { PlaceholderMarker } from "../builder/compiled.ts"
 import { InvalidExpressionError, InvalidArgumentError } from "../errors.ts"
 import { checkFrame } from "../utils/integer.ts"
+import { assertLikeEscape } from "../utils/like.ts"
 
 /** Anything that carries an AST node and a phantom value type: this class, and the branded `Expression<T>` of ast/typed-expression. */
 export interface ExpressionLike<T> {
@@ -154,12 +155,15 @@ export class Expression<T> implements ExpressionLike<T> {
   like(
     this: Expression<string | null>,
     pattern: string,
-    opts?: { negate?: boolean; insensitive?: boolean },
+    opts?: { negate?: boolean; insensitive?: boolean; escape?: string },
   ): Expression<boolean> {
     const negate = opts?.negate === true
     const insensitive = opts?.insensitive === true
     const op = negate ? (insensitive ? "NOT ILIKE" : "NOT LIKE") : insensitive ? "ILIKE" : "LIKE"
-    return boolean(binary(op, this.node, autoParam(pattern)))
+    const node = binary(op, this.node, autoParam(pattern))
+    if (opts?.escape === undefined) return boolean(node)
+    assertLikeEscape(opts.escape)
+    return boolean(Object.freeze({ ...node, escape: opts.escape }) as ExpressionNode)
   }
 
   in(

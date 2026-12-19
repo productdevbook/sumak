@@ -1611,6 +1611,7 @@ export declare class Expression<T> implements ExpressionLike<T> {
   like(this: Expression<string | null>, pattern: string, opts?: {
     negate?: boolean;
     insensitive?: boolean;
+    escape?: string;
   }): Expression<boolean>;
   in(values: readonly (T | null)[] | RowSource<Record<string, T>>, opts?: {
     negate?: boolean;
@@ -8138,6 +8139,28 @@ export declare function doublePrecision(): NullableColumn<number>;
 ````ts
 /** The same as `text().oneOf(values)`. */
 export declare function enumType<T extends string>(...values: [T, ...T[]]): NullableColumn<T>;
+````
+
+## escapeLike
+
+- stability: stable
+- declared in: dist/utils/like.d.mts
+
+````ts
+/**
+ * Puts `escape` in front of `%`, `_`, `[` and `escape` itself, so user text matches literally in a
+ * pattern given to `like(pattern, { escape })`. SQL Server reads `[` as a wildcard; on the other
+ * databases the escaped bracket matches the same character.
+ *
+ * @example
+ * ```ts
+ * import { escapeLike } from "sumak"
+ *
+ * escapeLike("50%_off") // "50\\%\\_off"
+ * escapeLike("a_b", "!") // "a!_b"
+ * ```
+ */
+export declare function escapeLike(text: string, escape?: string): string;
 ````
 
 ## exists

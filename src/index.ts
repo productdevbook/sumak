@@ -95,6 +95,7 @@ export type {
   RowSource,
 } from "./query/expression.ts"
 export { sql } from "./query/sql.ts"
+export { escapeLike } from "./utils/like.ts"
 export { placeholder } from "./builder/compiled.ts"
 export type { CompiledQueryFn, PlaceholderMarker } from "./builder/compiled.ts"
 

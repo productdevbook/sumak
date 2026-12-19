@@ -665,7 +665,11 @@ export class BasePrinter implements Printer {
       }
       return result
     }
-    return `(${this.printExpression(node.left)} ${node.op} ${this.printExpression(node.right)})`
+    const left = this.printExpression(node.left)
+    const right = this.printExpression(node.right)
+    const escape =
+      node.escape === undefined ? "" : ` ESCAPE ${quoteStringLiteral(node.escape, this.dialect)}`
+    return `(${left} ${node.op} ${right}${escape})`
   }
 
   protected printUnaryOp(node: UnaryOpNode): string {
@@ -846,6 +850,9 @@ export class BasePrinter implements Printer {
     let result = `(${this.printSelect(node.query)})`
     if (node.alias) {
       result += ` AS ${quoteAlias(node.alias, this.dialect)}`
+      if (node.columnAliases?.length) {
+        result += ` (${node.columnAliases.map((c) => quoteIdentifier(c, this.dialect)).join(", ")})`
+      }
     }
     return result
   }

@@ -1,6 +1,8 @@
+import { createSelectNode } from "../ast/nodes.ts"
 import type {
   ArrayExprNode,
   BinaryOpNode,
+  ColumnRefNode,
   DateIntervalNode,
   DeleteNode,
   ExpressionNode,
@@ -14,9 +16,11 @@ import type {
   OrderByNode,
   QuantifiedExprNode,
   SelectNode,
+  SubqueryNode,
   UpdateNode,
   ValuesClauseNode,
 } from "../ast/nodes.ts"
+import { ASTWalker } from "../ast/walker.ts"
 import { assertFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
 import { versionAtLeast } from "../dialect/version.ts"
@@ -24,6 +28,41 @@ import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../error
 import { quoteAlias, quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
 import { BasePrinter } from "./base.ts"
+
+class ExcludedRefs extends ASTWalker {
+  found = false
+  readonly #replace: (ref: ColumnRefNode) => ExpressionNode
+  readonly #qualifier: string | undefined
+  #depth = 0
+
+  constructor(replace: (ref: ColumnRefNode) => ExpressionNode, qualifier?: string) {
+    super()
+    this.#replace = replace
+    this.#qualifier = qualifier
+  }
+
+  override visitSelect(node: SelectNode): SelectNode {
+    this.#depth++
+    try {
+      return super.visitSelect(node)
+    } finally {
+      this.#depth--
+    }
+  }
+
+  override visitExpression(expr: ExpressionNode): ExpressionNode {
+    if (expr.type === "column_ref") {
+      if (expr.table === "excluded") {
+        this.found = true
+        return this.#replace(expr)
+      }
+      if (expr.table === undefined && this.#qualifier !== undefined && this.#depth === 0) {
+        return Object.freeze({ ...expr, table: this.#qualifier })
+      }
+    }
+    return super.visitExpression(expr)
+  }
+}
 
 /** @internal */
 export class MysqlPrinter extends BasePrinter {
@@ -107,21 +146,94 @@ export class MysqlPrinter extends BasePrinter {
       return this.printInsertWithCtes(node)
     }
 
-    // MySQL spells INSERT ... DEFAULT VALUES as an empty column list and an empty row.
-    let sql = node.defaultValues
-      ? super
-          .printInsert({ ...node, defaultValues: false, columns: [], values: [[]] })
-          .replace(/ VALUES \(\)$/, " () VALUES ()")
-      : super.printInsert(node)
+    const { statement, updates, alias } = this.withRowAlias(node)
 
-    if (node.onDuplicateKeyUpdate && node.onDuplicateKeyUpdate.length > 0) {
-      const sets = node.onDuplicateKeyUpdate
+    // MySQL spells INSERT ... DEFAULT VALUES as an empty column list and an empty row.
+    let sql = statement.defaultValues
+      ? super
+          .printInsert({ ...statement, defaultValues: false, columns: [], values: [[]] })
+          .replace(/ VALUES \(\)$/, " () VALUES ()")
+      : super.printInsert(statement)
+
+    if (alias !== undefined && !statement.source) sql += ` AS ${quoteAlias(alias, this.dialect)}`
+    if (updates.length > 0) {
+      const sets = updates
         .map((s) => `${quoteIdentifier(s.column, this.dialect)} = ${this.printExpression(s.value)}`)
         .join(", ")
       sql += ` ON DUPLICATE KEY UPDATE ${sets}`
     }
+    if (node.returning.length > 0) sql += ` RETURNING ${this.printReturning(node.returning)}`
 
     return sql
+  }
+
+  /**
+   * `excluded.c` is the row the statement tried to insert. MySQL reads it through a row alias after
+   * the VALUES list, or through a derived table with a column list when the rows come from a
+   * SELECT. MariaDB has neither, and an INSERT with no column list has no names to give the
+   * derived table: both keep `VALUES(c)`. The alias is `new`, or `new_` if the target has that
+   * name. With an alias in scope an unqualified column is ambiguous, so the stored row is read
+   * through the target's own name.
+   */
+  private withRowAlias(node: InsertNode): {
+    statement: InsertNode
+    updates: readonly { column: string; value: ExpressionNode }[]
+    alias: string | undefined
+  } {
+    const updates = node.onDuplicateKeyUpdate ?? []
+    const statement = { ...node, returning: [] }
+    if (this.mariadb || (node.source && node.columns.length === 0)) {
+      const rewrite = new ExcludedRefs((ref) =>
+        Object.freeze({
+          type: "function_call",
+          name: "VALUES",
+          args: [Object.freeze({ type: "column_ref", column: ref.column })],
+        } as FunctionCallNode),
+      )
+      return {
+        statement,
+        updates: updates.map((s) => ({ ...s, value: rewrite.visitExpression(s.value) })),
+        alias: undefined,
+      }
+    }
+    const probe = new ExcludedRefs((ref) => ref)
+    for (const s of updates) probe.visitExpression(s.value)
+    if (!probe.found) return { statement, updates, alias: undefined }
+
+    const taken = new Set(
+      [node.table.name, node.table.alias ?? node.table.name].map((n) => n.toLowerCase()),
+    )
+    let alias = "new"
+    while (taken.has(alias.toLowerCase())) alias += "_"
+    const rewrite = new ExcludedRefs(
+      (ref) => Object.freeze({ type: "column_ref", table: alias, column: ref.column }),
+      node.table.alias ?? node.table.name,
+    )
+    const rewritten = updates.map((s) => ({ ...s, value: rewrite.visitExpression(s.value) }))
+    if (!node.source) return { statement, updates: rewritten, alias }
+    return {
+      statement: { ...statement, source: this.deriveSource(node, alias) },
+      updates: rewritten,
+      alias,
+    }
+  }
+
+  private deriveSource(node: InsertNode, alias: string): SelectNode {
+    const source = node.source!
+    const derived: SubqueryNode = Object.freeze({
+      type: "subquery",
+      query: { ...source, ctes: [] },
+      alias,
+      columnAliases: [...node.columns],
+    })
+    return Object.freeze({
+      ...createSelectNode(),
+      columns: node.columns.map(
+        (c) => Object.freeze({ type: "column_ref", table: alias, column: c }) as ExpressionNode,
+      ),
+      from: derived,
+      ctes: source.ctes,
+    })
   }
 
   private printInsertWithCtes(node: InsertNode): string {
