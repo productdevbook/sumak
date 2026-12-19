@@ -64,7 +64,7 @@ describe("Dialect.capabilities", () => {
 
   it("mssql", () => {
     expect(mssqlDialect().capabilities).toEqual({
-      maxParameters: 2100,
+      maxParameters: 2098,
       maxIdentifierLength: 128,
       identifierLengthUnit: "characters",
       maxAliasLength: 128,
@@ -95,7 +95,7 @@ describe("Dialect.capabilities", () => {
   it("db.dialect.capabilities reads the dialect of the instance", () => {
     const schema = defineSchema({ tables: { t: { id: serial().primaryKey() } } })
     const db = sumak({ dialect: mssqlDialect(), schema })
-    expect(db.dialect.capabilities.maxParameters).toBe(2100)
+    expect(db.dialect.capabilities.maxParameters).toBe(2098)
     expect(db.dialect.capabilities.upsert).toBe("merge")
   })
 })

@@ -232,7 +232,7 @@ Other changes with it:
 
 | Limit                           | PostgreSQL | MySQL, MariaDB | SQLite | SQL Server |
 | ------------------------------- | ---------- | -------------- | ------ | ---------- |
-| Bound values in one statement   | 65535      | 65535          | 32766  | 2100       |
+| Bound values in one statement   | 65535      | 65535          | 32766  | 2098       |
 | Rows in one `INSERT ... VALUES` | none       | none           | none   | 1000       |
 | A table, column or index name   | 63 bytes   | 64 characters  | none   | 128 chars  |
 | An alias                        | 63 bytes   | 255 characters | none   | 128 chars  |
@@ -256,6 +256,7 @@ for (let i = 0; i < rows.length; i += 5000) {
 }
 ```
 
+- SQL Server accepts 2100 parameters, and the driver spends two of them on `sp_executesql`, so a statement can bind 2098.
 - `ParameterLimitError` (`SUMAK_DIALECT_PARAM_LIMIT`) has `dialect`, `limit`, `count` and `kind` (`"parameters"`, or `"rows"` for the 1000 rows of SQL Server). `LIMIT` and `OFFSET` are printed as numbers and are not counted.
 - `sumak({ maxParameters })` sets the limit, a positive integer. Lower it for a pooler or proxy that allows less; raise it only when you know your server allows more. `db.dialect.capabilities` is not changed.
 - `IdentifierTooLongError` (`SUMAK_DIALECT_IDENTIFIER_LENGTH`) has `dialect`, `identifier`, `limit` and `unit` (`"bytes"` on PostgreSQL, `"characters"` elsewhere). A name you wrote is never shortened. Rename it, or give the column a shorter `.name()`.

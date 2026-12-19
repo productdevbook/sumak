@@ -309,4 +309,29 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
     )
     expect(stored?.at).toBe("2024-03-10T12:34:56.1290000")
   })
+
+  it("binds as many parameters as sumak allows, and the server refuses one more", async () => {
+    const schema = defineSchema({ tables: { it_mssql_limit: { id: integer().primaryKey() } } })
+    const run = (count: number, maxParameters?: number) => {
+      const db = sumak({
+        dialect: mssqlDialect(),
+        driver,
+        schema,
+        ...(maxParameters === undefined ? {} : { maxParameters }),
+      })
+      return db
+        .selectFrom("it_mssql_limit")
+        .select("id")
+        .where(({ it_mssql_limit }) =>
+          it_mssql_limit.id.in(Array.from({ length: count }, (_, i) => i)),
+        )
+        .many()
+    }
+    await driver.execute("DROP TABLE IF EXISTS it_mssql_limit", [])
+    await driver.execute("CREATE TABLE it_mssql_limit (id int PRIMARY KEY)", [])
+    const { maxParameters } = mssqlDialect().capabilities
+    expect(await run(maxParameters)).toEqual([])
+    await expect(run(maxParameters + 1, maxParameters + 1)).rejects.toThrow(/too many parameters/)
+    await driver.execute("DROP TABLE it_mssql_limit", [])
+  })
 })

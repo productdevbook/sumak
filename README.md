@@ -1495,7 +1495,7 @@ A feature newer than the version throws `UnsupportedDialectFeatureError` at comp
 `db.dialect.capabilities` is a frozen record of the limits and forms of the database (`maxParameters`, `maxIdentifierLength`, `maxRowsPerValues`, `nativeBoolean`, `returning`, `upsert`, `transactionalDdl`, ...). sumak does not enforce it yet.
 
 ```ts
-db.dialect.capabilities.maxParameters // 65535 on PostgreSQL and MySQL, 32766 on SQLite, 2100 on SQL Server
+db.dialect.capabilities.maxParameters // 65535 on PostgreSQL and MySQL, 32766 on SQLite, 2098 on SQL Server
 db.dialect.capabilities.nativeBoolean // true on PostgreSQL only
 ```
 
@@ -2982,7 +2982,7 @@ Every execute method takes `{ signal }` to cancel the query with an `AbortSignal
 
 ### Limits
 
-A statement that binds more values than the database accepts throws `ParameterLimitError` when it is compiled, before anything is sent: `INSERT INTO "users" binds 70000 parameters; pg allows 65535. Split the rows into several inserts`. The limits are 65535 on PostgreSQL, MySQL and MariaDB, 32766 on SQLite and 2100 on SQL Server, which also accepts at most 1000 rows in one `INSERT ... VALUES` (`kind: "rows"`). `LIMIT` and `OFFSET` are printed as numbers and do not count. `sumak({ maxParameters })` sets another limit, for a pooler that allows less or a server that allows more. `db.compile()`, `.toSQL()`, `.toCompiled()` and `db.prepared()` all check once, when the statement is compiled; a compiled query is not checked again on each call.
+A statement that binds more values than the database accepts throws `ParameterLimitError` when it is compiled, before anything is sent: `INSERT INTO "users" binds 70000 parameters; pg allows 65535. Split the rows into several inserts`. The limits are 65535 on PostgreSQL, MySQL and MariaDB, 32766 on SQLite and 2098 on SQL Server, which also accepts at most 1000 rows in one `INSERT ... VALUES` (`kind: "rows"`). `LIMIT` and `OFFSET` are printed as numbers and do not count. `sumak({ maxParameters })` sets another limit, for a pooler that allows less or a server that allows more. `db.compile()`, `.toSQL()`, `.toCompiled()` and `db.prepared()` all check once, when the statement is compiled; a compiled query is not checked again on each call.
 
 A name longer than the database allows throws `IdentifierTooLongError` when the SQL is printed: 63 bytes on PostgreSQL (a longer name would be cut silently), 64 characters on MySQL and MariaDB, 128 on SQL Server; aliases may be 63 bytes, 255 characters and 128 characters. SQLite has no limit. The error has the `unit` it counted in. Names that sumak generates for column constraints stay within 63 bytes: a longer one becomes a 54-byte prefix, `_` and 8 hex digits, the same on every run.
 

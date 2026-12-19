@@ -90,7 +90,7 @@ export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDial
   /**
    * The most values one statement may bind; a longer one throws `ParameterLimitError` when it is
    * compiled. Set it lower for a pooler or proxy that limits less than the database. Default: the
-   * database's own limit (PostgreSQL 65535, MySQL and MariaDB 65535, SQLite 32766, SQL Server 2100)
+   * database's own limit (PostgreSQL 65535, MySQL and MariaDB 65535, SQLite 32766, SQL Server 2098)
    */
   maxParameters?: number
 }

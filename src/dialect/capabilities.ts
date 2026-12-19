@@ -68,7 +68,8 @@ const sqlite = freeze({
   transactionalDdl: true,
 })
 const mssql = freeze({
-  maxParameters: 2100,
+  // The server takes 2100, and sp_executesql, which the driver calls, uses two of them.
+  maxParameters: 2098,
   maxIdentifierLength: 128,
   identifierLengthUnit: "characters",
   maxAliasLength: 128,

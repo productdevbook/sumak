@@ -108,19 +108,19 @@ describe("the bind-parameter limit", () => {
       limit: 32766,
       count: 32767,
     })
-    expect(selectIn(make("mssql"), 2100).toSQL().params).toHaveLength(2100)
-    expect(catchError(() => selectIn(make("mssql"), 2101).toSQL())).toMatchObject({
+    expect(selectIn(make("mssql"), 2098).toSQL().params).toHaveLength(2098)
+    expect(catchError(() => selectIn(make("mssql"), 2099).toSQL())).toMatchObject({
       dialect: "mssql",
-      limit: 2100,
-      count: 2101,
+      limit: 2098,
+      count: 2099,
       kind: "parameters",
     })
   })
 
   it("is checked by every way to SQL: toCompiled and db.compile", () => {
     const db = make("mssql")
-    expect(() => selectIn(db, 2101).toCompiled()).toThrow(ParameterLimitError)
-    expect(() => db.compile(selectIn(db, 2101).build())).toThrow(ParameterLimitError)
+    expect(() => selectIn(db, 2099).toCompiled()).toThrow(ParameterLimitError)
+    expect(() => db.compile(selectIn(db, 2099).build())).toThrow(ParameterLimitError)
   })
 
   it("can be lowered and raised with maxParameters", () => {
