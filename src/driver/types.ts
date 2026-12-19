@@ -1,5 +1,5 @@
 import { SumakError } from "../errors.ts"
-import type { CompiledQuery } from "../types.ts"
+import type { CompiledQuery, ParamType } from "../types.ts"
 
 /**
  * A single row returned from the database. Shape depends on the query's
@@ -84,6 +84,11 @@ export interface DriverCallOptions {
    * Drivers that cannot do this ignore it, and the query runs as it always did.
    */
   readonly statementName?: string
+  /**
+   * The database type of each parameter where the printer knows the column (SQL Server only),
+   * parallel to the parameters; a driver that cannot use it ignores it.
+   */
+  readonly paramTypes?: readonly (ParamType | undefined)[]
   /** What the rows will need, so a driver can choose client options; a driver may ignore it. */
   readonly hints?: {
     /** A column decodes to a `bigint`: read integers exactly. */

@@ -6,7 +6,7 @@
 export { sumak, Sumak } from "./sumak.ts"
 export type { SumakConfig } from "./sumak.ts"
 export type { Dialect } from "./dialect/types.ts"
-export type { CompiledQuery, SQLDialect } from "./types.ts"
+export type { CompiledQuery, ParamType, SQLDialect } from "./types.ts"
 export { assertFeature, dialectsForFeature, FEATURES, supportsFeature } from "./dialect/features.ts"
 export type { FeatureKey, FeatureName, Supports } from "./dialect/features.ts"
 

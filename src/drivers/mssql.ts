@@ -15,6 +15,7 @@ import type {
   TransactionOptions,
 } from "../driver/types.ts"
 import { AbortError, withSignal } from "../driver/types.ts"
+import type { ParamType } from "../types.ts"
 
 export interface MssqlResult {
   recordset?: Record<string, unknown>[]
@@ -31,6 +32,8 @@ export interface MssqlResult {
  */
 export interface MssqlRequest {
   input(name: string, value: unknown): MssqlRequest
+  /** The form that names the parameter's SQL Server type: `input("p0", sql.VarChar(40), value)`. */
+  input(name: string, type: unknown, value: unknown): MssqlRequest
   /**
    * `mssql`'s real `.query<T>(sql)` takes a generic to annotate the
    * row type; sumak doesn't need it and declares the erased form so a
@@ -74,6 +77,44 @@ export interface MssqlPool {
   readonly config?: unknown
 }
 
+/**
+ * The type constructors of the `mssql` package: pass the module itself (`import sql from "mssql"`).
+ * With them the driver binds a parameter as the type of the column it is compared with or
+ * written to, which keeps the milliseconds of a `datetime2` (an untyped `Date` is a `DateTime`,
+ * rounded to 3.33 ms) and the index of a `varchar` column usable.
+ */
+export interface MssqlTypes {
+  VarChar(length?: number): unknown
+  NVarChar(length?: number): unknown
+  Char(length?: number): unknown
+  NChar(length?: number): unknown
+  Decimal(precision?: number, scale?: number): unknown
+  readonly DateTime2: unknown
+  readonly BigInt: unknown
+}
+
+export interface MssqlDriverOptions {
+  /** The `mssql` module; without it every parameter is bound untyped. */
+  readonly types?: MssqlTypes
+}
+
+const INTEGER = /^-?\d+$/
+const UNZONED_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?$/
+
+const isAscii = (text: string): boolean => {
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) > 127) return false
+  return true
+}
+
+const bufferOf = (bytes: Uint8Array): Uint8Array => {
+  const node = (
+    globalThis as {
+      Buffer?: { from(buffer: ArrayBufferLike, offset: number, length: number): Uint8Array }
+    }
+  ).Buffer
+  return node === undefined ? bytes : node.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+}
+
 const ISOLATION_LEVEL: Record<NonNullable<TransactionOptions["isolation"]>, number> = {
   "READ UNCOMMITTED": 1,
   "READ COMMITTED": 2,
@@ -95,17 +136,73 @@ const ISOLATION_LEVEL: Record<NonNullable<TransactionOptions["isolation"]>, numb
  * import { mssqlDialect } from "sumak/mssql"
  *
  * const pool = await sql.connect(process.env.DATABASE_URL!)
- * const db = sumak({ dialect: mssqlDialect(), driver: mssqlDriver(pool), schema })
+ * const db = sumak({ dialect: mssqlDialect(), driver: mssqlDriver(pool, { types: sql }), schema })
  * ```
  *
  * Transactions go through the package's Transaction object, `begin(level)` carrying the
  * isolation level; a level other than the default is set back to READ COMMITTED before the
  * transaction ends, so it does not outlive it on the pooled connection.
  */
-export function mssqlDriver(pool: MssqlPool): Driver {
-  const bindParams = (request: MssqlRequest, params: readonly unknown[]): MssqlRequest => {
+export function mssqlDriver(pool: MssqlPool, options: MssqlDriverOptions = {}): Driver {
+  const types = options.types
+  const utc =
+    (pool.config as { options?: { useUTC?: boolean } } | undefined)?.options?.useUTC !== false
+
+  const typedInput = (type: ParamType, value: unknown): [unknown, unknown] | undefined => {
+    if (types === undefined) return undefined
+    switch (type.kind) {
+      case "varchar":
+      case "char": {
+        if (typeof value !== "string") return undefined
+        const ascii = isAscii(value)
+        const make =
+          type.kind === "varchar"
+            ? ascii
+              ? types.VarChar
+              : types.NVarChar
+            : ascii
+              ? types.Char
+              : types.NChar
+        return [make.call(types, type.length), value]
+      }
+      case "datetime2":
+        if (!utc) return undefined
+        if (value instanceof Date) return [types.DateTime2, value]
+        if (typeof value === "string" && UNZONED_ISO.test(value)) {
+          return [types.DateTime2, new Date(`${value}Z`)]
+        }
+        return undefined
+      case "bigint":
+        if (typeof value === "bigint" || (typeof value === "string" && INTEGER.test(value))) {
+          return [types.BigInt, value]
+        }
+        return undefined
+      case "decimal":
+        if (typeof value !== "string" && typeof value !== "number") return undefined
+        return [types.Decimal(type.precision, type.scale), value]
+    }
+  }
+
+  const bindParams = (
+    request: MssqlRequest,
+    params: readonly unknown[],
+    opts?: DriverCallOptions,
+  ): MssqlRequest => {
+    const paramTypes = opts?.paramTypes
     for (let i = 0; i < params.length; i++) {
-      request.input(`p${i}`, params[i])
+      let value = params[i]
+      const type = paramTypes?.[i]
+      const typed = type === undefined ? undefined : typedInput(type, value)
+      if (typed !== undefined) {
+        request.input(`p${i}`, typed[0], typed[1])
+        continue
+      }
+      if (value instanceof Date && types !== undefined && utc) {
+        request.input(`p${i}`, types.DateTime2, value)
+        continue
+      }
+      if (value instanceof Uint8Array) value = bufferOf(value)
+      request.input(`p${i}`, value)
     }
     return request
   }
@@ -120,7 +217,7 @@ export function mssqlDriver(pool: MssqlPool): Driver {
     opts: DriverCallOptions | undefined,
     on?: Lease,
   ): Promise<Row[]> => {
-    const request = bindParams(requestFactory(), params)
+    const request = bindParams(requestFactory(), params, opts)
     const sent = request.query(sql)
     on?.track(sent, sql)
     const task = sent.then((r) => (r.recordset ?? []) as Row[])
@@ -134,7 +231,7 @@ export function mssqlDriver(pool: MssqlPool): Driver {
     opts: DriverCallOptions | undefined,
     on?: Lease,
   ): Promise<ExecuteResult> => {
-    const request = bindParams(requestFactory(), params)
+    const request = bindParams(requestFactory(), params, opts)
     const sent = on && params.length === 0 ? sendBatch(request, sql) : request.query(sql)
     on?.track(sent, sql)
     const task = sent.then((r) => {

@@ -153,7 +153,16 @@ export function compileQuery<P extends Record<string, unknown>, Row = unknown>(
     // Use full pipeline if available, otherwise just printer
     const compiled = compileFn ? compileFn(node, binding) : printer.print(node)
     const { slots, baseParams } = slotsOf(compiled.params)
-    return { sql: compiled.sql, fill: bind<P>(compiled.sql, slots, baseParams, coerce) }
+    const fill = bind<P>(compiled.sql, slots, baseParams, coerce)
+    const { paramTypes } = compiled
+    if (paramTypes === undefined) return { sql: compiled.sql, fill }
+    return {
+      sql: compiled.sql,
+      fill: (params) => {
+        const { sql, params: filled } = fill(params)
+        return { sql, params: filled, paramTypes }
+      },
+    }
   }
 
   const binding: Binding = { perCall: false }

@@ -2596,6 +2596,15 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL })
 const live = sumak({ dialect: pgDialect(), schema, driver: pgDriver(pool) })
 ```
 
+On SQL Server, pass the `mssql` module as `types` and every parameter that meets a known column is bound as that column's type (`VarChar(n)`, `DateTime2`, `BigInt`, `Decimal(p, s)`), so a `datetime2` keeps its milliseconds and an index on a `varchar` column stays usable. The types are in `CompiledQuery.paramTypes`:
+
+```ts
+import sql from "mssql"
+import { mssqlDriver } from "sumak/drivers/mssql"
+
+const driver = mssqlDriver(await sql.connect(process.env.DATABASE_URL!), { types: sql })
+```
+
 A driver is any object with `query(sql, params)` and `execute(sql, params)`, plus one thing about its connections. For a single client, declare `connection: "single"`:
 
 ```ts

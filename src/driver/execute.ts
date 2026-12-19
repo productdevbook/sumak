@@ -210,6 +210,19 @@ async function withEvents<T>(
   }
 }
 
+function callOptions(
+  query: CompiledQuery,
+  options: DriverCallOptions | undefined,
+  hints?: DriverCallOptions["hints"],
+): DriverCallOptions | undefined {
+  if (hints === undefined && query.paramTypes === undefined) return options
+  return {
+    ...options,
+    ...(hints === undefined ? {} : { hints }),
+    ...(query.paramTypes === undefined ? {} : { paramTypes: query.paramTypes }),
+  }
+}
+
 /**
  * Run a compiled query that is expected to return rows (SELECT, or
  * INSERT/UPDATE/DELETE RETURNING), apply row transforms, and return
@@ -222,7 +235,7 @@ export async function runQuery(
   options?: DriverCallOptions,
   listener?: OnQueryListener,
 ): Promise<Row[]> {
-  const call = transform.hints === undefined ? options : { ...options, hints: transform.hints }
+  const call = callOptions(query, options, transform.hints)
   const rows = await withEvents(
     listener,
     "query",
@@ -269,7 +282,7 @@ export async function runExecute(
     "execute",
     query.sql,
     query.params,
-    () => driver.execute(query.sql, query.params, options),
+    () => driver.execute(query.sql, query.params, callOptions(query, options)),
     (r) => ({ affected: r.affected }),
   )
 }
@@ -334,7 +347,7 @@ export async function* runStream(
 ): AsyncIterable<Row> {
   const id = allocQueryEventId()
   const start = perfNow()
-  const call = transform.hints === undefined ? options : { ...options, hints: transform.hints }
+  const call = callOptions(query, options, transform.hints)
   emit(listener, {
     phase: "start",
     kind: "query",

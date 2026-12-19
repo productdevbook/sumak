@@ -237,6 +237,9 @@ Before, node-postgres wrote a `Date` as local time with the process offset, mysq
 - A `bigint()` or `bigserial()` column is a `bigint` at run time, as its type always said: `id: 1n`, not `1`.
 - A non-plain object (a `Map`, a class instance) written to a JSON column throws; a plain object, an array and a primitive are written as JSON text.
 - New exports: `ResultDecodeError`, the type `Codec`; `ColumnDef.codec`; `DriverCallOptions.hints`.
+
+**SQL Server parameters are typed.** The printer fills `CompiledQuery.paramTypes` (the type `ParamType`) for a value compared with, or written to, a `varchar(n)`, `char(n)`, `timestamp`, `bigint`/`bigserial` or `numeric(p, s)` column (up to 15 digits). It is parallel to `params`, `undefined` where the column is not known, and absent on the other dialects and when nothing is typed, so a test that compares a whole compiled SQL Server query with `toEqual({ sql, params })` now sees the extra key. `mssqlDriver(pool, { types })` takes the `mssql` module and binds those parameters as `VarChar(n)`, `Char(n)`, `DateTime2`, `BigInt` and `Decimal(p, s)`; a text value that is not ASCII is bound as `NVarChar(n)` / `NChar(n)` so nothing is lost on an `nvarchar` column. A `datetime2` now keeps its milliseconds; an untyped `Date` is a `DateTime`, rounded to 3.33 ms. Without `types` every parameter is bound untyped as before, except that a `Uint8Array` is wrapped in a `Buffer` (the package bound it as `NVarChar`). `DriverCallOptions.paramTypes` carries the types to a driver you wrote.
+
 - The `pg` adapter takes a client or pool whose `query` accepts a `types` option (`node-postgres` does). A mock that does not read it is unaffected.
 
 ## 0.3 to 0.4
