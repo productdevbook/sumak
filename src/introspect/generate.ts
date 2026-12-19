@@ -69,7 +69,7 @@ export function generateSchemaCode(schema: IntrospectedSchema, opts: GenerateOpt
   const varName = opts.varName ?? (hasObjects ? "schema" : "tables")
 
   const usedFactories = new Set<string>()
-  const usage: Usage = { sql: false, sumak: new Set() }
+  const usage: Usage = { sql: false, ddl: new Set() }
   const enumConsts = enumConstNames(schema.enums ?? [])
 
   if (!hasObjects) {
@@ -102,7 +102,7 @@ export function generateSchemaCode(schema: IntrospectedSchema, opts: GenerateOpt
   const functions = schema.functions ?? []
   const functionKeys = functionKeyNames(functions)
   if (functions.length > 0) {
-    usage.sumak.add("createFunction")
+    usage.ddl.add("createFunction")
     chain.push(`${indent}  .functions(() => ({`)
     functions.forEach((f, i) =>
       chain.push(...renderFunction(f, functionKeys[i]!, indent + "    ", usage)),
@@ -169,14 +169,15 @@ export function generateSchemaCode(schema: IntrospectedSchema, opts: GenerateOpt
 
 interface Usage {
   sql: boolean
-  sumak: Set<string>
+  ddl: Set<string>
 }
 
 function renderImports(factories: ReadonlySet<string>, usage: Usage): string {
-  const sumak = [...usage.sumak, ...(usage.sql ? ["sql"] : [])].sort()
+  const main = [...factories, ...(usage.sql ? ["sql"] : [])].sort()
+  const ddl = [...usage.ddl].sort()
   return (
-    `import { ${[...factories].sort().join(", ")} } from "sumak"\n` +
-    (sumak.length > 0 ? `import { ${sumak.join(", ")} } from "sumak"\n` : "") +
+    `import { ${main.join(", ")} } from "sumak"\n` +
+    (ddl.length > 0 ? `import { ${ddl.join(", ")} } from "sumak/ddl"\n` : "") +
     "\n"
   )
 }
@@ -275,13 +276,13 @@ function renderFunction(
   indent: string,
   usage: Usage,
 ): string[] {
-  usage.sumak.add("createFunction")
+  usage.ddl.add("createFunction")
   const head = f.schema
     ? `createFunction(${str(f.name)}, ${str(f.schema)})`
     : `createFunction(${str(f.name)})`
   const lines = [`${indent}${identifier(key)}: ${head}`]
   if (f.args.length > 0) {
-    usage.sumak.add("arg")
+    usage.ddl.add("arg")
     const args = f.args.map((a) => {
       const options = [
         ...(a.default === undefined ? [] : [`default: ${sqlTemplate(a.default, usage)}`]),

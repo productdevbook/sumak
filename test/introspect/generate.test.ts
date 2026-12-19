@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
 
+import * as ddlEntry from "../../src/ddl.ts"
+import * as mainEntry from "../../src/index.ts"
 import { generateSchemaCode } from "../../src/introspect/generate.ts"
 import type { IntrospectedSchema } from "../../src/introspect/types.ts"
 
@@ -248,12 +250,12 @@ describe("generateSchemaCode", () => {
       const code = render(dialect, type, raw)
       const text = raw.replace(/^\((.*)\)$/, "$1")
       expect(code).toContain(`c: ${type}().notNull().defaultTo(sql\`${text}\`),`)
-      expect(code).toContain(`import { sql } from "sumak"`)
+      expect(code).toMatch(/^import \{ [^}]*\bsql\b[^}]* \} from "sumak"$/m)
       expect(code).not.toContain("TODO")
     })
 
     it("does not import sql when no expression default is used", () => {
-      expect(render("pg", "integer", "1")).not.toContain('from "sumak"\n')
+      expect(render("pg", "integer", "1")).not.toMatch(/import \{[^}]*\bsql\b/)
     })
 
     it.each([
@@ -419,8 +421,13 @@ describe("generateSchemaCode — schema objects", () => {
 
   it("emits a defineSchema module with enums as namedEnum constants", () => {
     const code = generateSchemaCode(schema)
-    expect(code).toContain('import { defineSchema, namedEnum, serial, text } from "sumak"')
-    expect(code).toContain('import { arg, createFunction, sql } from "sumak"')
+    expect(code).toContain('import { defineSchema, namedEnum, serial, sql, text } from "sumak"')
+    expect(code).toContain('import { arg, createFunction } from "sumak/ddl"')
+    for (const [, names, entry] of code.matchAll(/^import \{ (.+) \} from "(.+)"$/gm)) {
+      const exported = entry === "sumak/ddl" ? ddlEntry : mainEntry
+      for (const name of names!.split(", "))
+        expect(exported, `${name} from ${entry}`).toHaveProperty(name)
+    }
     expect(code).toContain('const order_statusEnum = namedEnum("order_status", ["new","done"])')
     expect(code).toContain("export const schema = defineSchema({")
     expect(code).toContain('status: order_statusEnum.column().notNull().defaultTo("new"),')
@@ -524,8 +531,8 @@ describe("generateSchemaCode — schema objects", () => {
     })
     expect(code).toBe(
       [
-        'import { defineSchema, serial, text } from "sumak"',
-        'import { createFunction, sql } from "sumak"',
+        'import { defineSchema, serial, sql, text } from "sumak"',
+        'import { createFunction } from "sumak/ddl"',
         "",
         "export const schema = defineSchema({",
         "  tables: {",

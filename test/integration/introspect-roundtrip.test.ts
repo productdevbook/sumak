@@ -89,7 +89,7 @@ describe("introspect roundtrip (pglite)", () => {
     const schema = await introspectPg(driver)
     const code = generateSchemaCode(schema)
     // Smoke-check: the import list is present and every column shows up.
-    expect(code).toContain('from "sumak/schema"')
+    expect(code).toContain('from "sumak"')
     expect(code).toContain("users: {")
     expect(code).toContain("posts: {")
     expect(code).toContain("id: serial().primaryKey()")
