@@ -179,7 +179,7 @@ ambiguous column "id": users.id and posts.id; select it with a callback
 
 ### Queries and printing
 
-**Parameters are plain values.** A parameter is `null`, a boolean, a finite number, a bigint, a string, a valid `Date` or a `Uint8Array`. An object, an array or a query used to reach the driver, and mysql2 expands an object into SQL text.
+**Parameters are plain values.** A parameter is `null`, a boolean, a finite number, a bigint, a string, a valid `Date` or a `Uint8Array`. An object, an array or a query used to reach the driver, and older mysql2 versions expand an object into SQL text.
 
 **Before**
 

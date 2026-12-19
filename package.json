@@ -113,13 +113,17 @@
     "fmt": "oxfmt .",
     "test:jsdoc": "node scripts/jsdoc-check.ts",
     "test": "bun run lint && bun run typecheck && vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p test/types/clients",
     "release": "bun run test && bun run build && bumpp --commit --tag --push --all",
     "prepack": "bun run build"
   },
   "devDependencies": {
     "@casl/ability": "^7.1.4",
     "@electric-sql/pglite": "^0.6.3",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/mssql": "^12.3.2",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
     "@vitest/coverage-v8": "^5.1.2",
     "better-sqlite3": "^13.2.0",
     "bumpp": "^12.3.0",

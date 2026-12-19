@@ -961,7 +961,7 @@ db.raw`SELECT * FROM users WHERE id = ${1}`.toSQL()
 
 ### Parameters
 
-A parameter is `null`, a boolean, a finite number, a bigint, a string, a valid `Date` or a `Uint8Array`. A bigint is sent as its decimal string. Anything else throws when the query is compiled, because a driver may read an object or an array as SQL text (mysql2 expands an object into SQL fragments).
+A parameter is `null`, a boolean, a finite number, a bigint, a string, a valid `Date` or a `Uint8Array`. A bigint is sent as its decimal string. Anything else throws when the query is compiled, because a driver may read an object or an array as SQL text (older mysql2 versions expand an object into SQL fragments).
 
 - **JSON.** `sql.json(value)` binds JSON text. A json column in `values()` and `set()` takes the object directly, also bound as JSON text.
 - **PostgreSQL arrays.** `sql.array(values)`. The arguments of array functions are wrapped for you. On the other databases it throws.

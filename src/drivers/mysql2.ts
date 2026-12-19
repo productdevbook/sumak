@@ -21,7 +21,7 @@ import { AbortError, withSignal } from "../driver/types.ts"
 export interface Mysql2Queryable {
   query(
     sql: string,
-    values?: readonly unknown[],
+    values?: unknown[],
   ): Promise<[Record<string, unknown>[] | Mysql2OkPacket, unknown]>
 }
 
@@ -75,7 +75,7 @@ export function mysql2Driver(pool: Mysql2Pool | Mysql2Queryable): Driver {
     opts: DriverCallOptions | undefined,
     on?: Lease,
   ): Promise<Row[]> => {
-    const sent = client.query(sql, params)
+    const sent = client.query(sql, [...params])
     on?.track(sent, sql)
     const task = sent.then(([rows]) => {
       if (!Array.isArray(rows)) return [] as Row[]
@@ -91,7 +91,7 @@ export function mysql2Driver(pool: Mysql2Pool | Mysql2Queryable): Driver {
     opts: DriverCallOptions | undefined,
     on?: Lease,
   ): Promise<ExecuteResult> => {
-    const sent = client.query(sql, params)
+    const sent = client.query(sql, [...params])
     on?.track(sent, sql)
     const task = sent.then(([result]) => {
       if (Array.isArray(result)) return { affected: result.length } satisfies ExecuteResult
