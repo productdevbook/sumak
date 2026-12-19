@@ -105,20 +105,26 @@ describe("planned steps", () => {
     ])
   })
 
-  it("mysql keeps one ALTER TABLE", () => {
-    const before = make({ oldName: text() })
-    const after = make({ newName: text(), added: text() })
+  it("mysql batches all but renames", () => {
+    const before = make({ oldName: integer() })
+    const after = make({ newName: bigint(), added: text() })
     const db = sumak({ dialect: mysqlDialect(), schema: after })
     const plan = planMigration(db, before, after, {
       renames: { columns: { "rows.old_name": "new_name" } },
     })
     expect(plan.steps.map((s) => s.sql)).toEqual([
-      "ALTER TABLE `rows` RENAME COLUMN `old_name` TO `new_name`, ADD COLUMN `added` text",
+      "ALTER TABLE `rows` RENAME COLUMN `old_name` TO `new_name`",
+      "ALTER TABLE `rows` ADD COLUMN `added` text, MODIFY COLUMN `new_name` bigint",
     ])
   })
 
   it("mysql changes a text default with MODIFY", () => {
-    const before = make({ note: text(), code: integer(), state: text().oneOf(["a", "b"]), at: timestamp() })
+    const before = make({
+      note: text(),
+      code: integer(),
+      state: text().oneOf(["a", "b"]),
+      at: timestamp(),
+    })
     const after = make({
       note: text().defaultTo("x"),
       code: integer().defaultTo(1),

@@ -100,15 +100,19 @@ export function planMigration(
 
 /**
  * A step is one statement: some drivers take no more. SQLite and SQL Server allow one action per
- * ALTER TABLE, and PostgreSQL a rename only on its own.
+ * ALTER TABLE, PostgreSQL a rename only on its own, and MySQL no rename next to a change that uses
+ * the new name.
  */
 function oneStatementEach(node: DDLNode, dialect: string): DDLNode[] {
-  if (node.type !== "alter_table" || node.actions.length < 2 || dialect === "mysql") return [node]
+  if (node.type !== "alter_table" || node.actions.length < 2) return [node]
   const groups: AlterTableAction[][] = []
   let open: AlterTableAction[] | undefined
   for (const action of node.actions) {
     const alone =
-      dialect !== "pg" || action.kind === "rename_column" || action.kind === "rename_table"
+      dialect === "sqlite" ||
+      dialect === "mssql" ||
+      action.kind === "rename_column" ||
+      action.kind === "rename_table"
     if (alone) {
       groups.push([action])
       open = undefined

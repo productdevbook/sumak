@@ -134,7 +134,7 @@ const schema = defineSchema({
 
 ### Migration plans
 
-**Every step of a plan is one statement.** Adding, dropping or renaming several columns of one table was one step: on SQLite the driver refused it, and on PostgreSQL a rename next to another change was a syntax error. `plan.steps` and `plan.nodes` now hold one entry per statement, so a plan can have more steps than before; MySQL keeps one `ALTER TABLE`.
+**Every step of a plan is one statement.** Adding, dropping or renaming several columns of one table was one step: on SQLite the driver refused it, and on PostgreSQL a rename next to another change was a syntax error. `plan.steps` and `plan.nodes` now hold one entry per statement, so a plan can have more steps than before; PostgreSQL and MySQL still batch everything but renames.
 
 - A `bigint` default (`bigint().defaultTo(0n)`) and an object default of a JSON column were left out of the DDL without a message. They are printed now, so a live table made by an older version can plan a `SET DEFAULT`.
 - `.defaultTo()` with a value that has no SQL form here, such as a `Date`, throws `InvalidSchemaError` when DDL is planned or printed: write it as `.defaultTo(sql\`...\`)`, or use `.$defaultFn()`.

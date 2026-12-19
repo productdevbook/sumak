@@ -10,7 +10,7 @@ import { mysql2Driver } from "../../../src/drivers/mysql2.ts"
 import { UnsupportedDialectFeatureError } from "../../../src/errors.ts"
 import { readLiveSchema } from "../../../src/migrate/live.ts"
 import { applyMigration, planMigration } from "../../../src/migrate/runner.ts"
-import { bigint, integer, interval, json, text } from "../../../src/schema/column.ts"
+import { bigint, integer, interval, json, text, varchar } from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { sumak } from "../../../src/sumak.ts"
 import { expectedRow, runAllTypes } from "./all-types.ts"
@@ -130,7 +130,7 @@ describe.skipIf(!enabled)("every column factory on a real server", () => {
     async (_name, dialect, driver) => {
       const make = (columns: Record<string, any>) =>
         defineSchema({ tables: { st_defaults: { id: integer().primaryKey(), ...columns } } })
-      const before = make({ old_name: text(), gone_a: text(), gone_b: text() })
+      const before = make({ old_name: varchar(10), gone_a: text(), gone_b: text() })
       const after = make({
         new_name: text(),
         label: text().notNull().defaultTo("it's"),

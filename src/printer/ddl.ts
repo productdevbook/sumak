@@ -876,6 +876,13 @@ export class DDLPrinter {
     const clauses: string[] = []
     const standalone: string[] = []
     const verbatim = new Set<number>()
+    // MySQL refuses MODIFY and ALTER COLUMN on one column in the same statement.
+    const modified = new Set<string>()
+    if (this.dialect === "mysql") {
+      for (const a of node.actions) {
+        if (a.kind === "alter_column" && isMysqlModify(a.set, a.definition)) modified.add(a.column)
+      }
+    }
     const modifies = new Map<
       string,
       { index: number; sets: AlterColumnSet[]; definition?: ColumnDefinitionNode }
@@ -939,7 +946,7 @@ export class DDLPrinter {
           break
         }
         case "alter_column": {
-          if (this.dialect === "mysql" && isMysqlModify(action.set, action.definition)) {
+          if (modified.has(action.column)) {
             const pending = modifies.get(action.column)
             if (pending) {
               pending.sets.push(action.set)
@@ -1004,14 +1011,15 @@ export class DDLPrinter {
     const statements: string[] = []
     if (clauses.length > 0) {
       // pg and MySQL both accept comma-separated multi-action ALTER TABLE
-      // (atomic; the ANSI form), except that pg takes a rename only on its own.
+      // (atomic; the ANSI form), except that pg takes a rename only on its own
+      // and MySQL none next to a change that uses the new name.
       // SQLite permits only one action per
       // ALTER TABLE; MSSQL permits multiples only within a subset
       // (ADD COLUMN, DROP COLUMN) — safer to emit one-per-statement.
       const renames = node.actions.some(
         (a) => a.kind === "rename_column" || a.kind === "rename_table",
       )
-      const canBatch = this.dialect === "mysql" || (this.dialect === "pg" && !renames)
+      const canBatch = (this.dialect === "mysql" || this.dialect === "pg") && !renames
       if (canBatch) {
         statements.push(`ALTER TABLE ${tableName} ${clauses.join(", ")}`)
       } else {
