@@ -648,6 +648,8 @@ export interface UpdateNode {
   flags?: QueryFlags
   /** User-specified soft-delete filter mode. Unset = normal filter. */
   softDeleteMode?: SoftDeleteMode
+  /** The statement may write every row: set by `.allRows()`, checked after the plugins have run. */
+  allRows?: boolean
 }
 
 export interface DeleteNode {
@@ -662,6 +664,8 @@ export interface DeleteNode {
   limit?: ExpressionNode
   /** @see QueryFlags */
   flags?: QueryFlags
+  /** The statement may write every row: set by `.allRows()`, checked after the plugins have run. */
+  allRows?: boolean
 }
 
 export interface MergeWhenMatched {

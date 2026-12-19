@@ -138,9 +138,9 @@ const sub = (query: SelectNode, alias?: string): SubqueryNode => ({
   alias,
 })
 const upd = (table: TableRefNode, set: UpdateNode["set"], extra: Partial<UpdateNode> = {}) =>
-  ({ ...createUpdateNode(table), set, ...extra }) satisfies UpdateNode
+  ({ ...createUpdateNode(table), set, allRows: true, ...extra }) satisfies UpdateNode
 const del = (table: TableRefNode, extra: Partial<DeleteNode> = {}) =>
-  ({ ...createDeleteNode(table), ...extra }) satisfies DeleteNode
+  ({ ...createDeleteNode(table), allRows: true, ...extra }) satisfies DeleteNode
 const ins = (table: TableRefNode, extra: Partial<InsertNode> = {}) =>
   ({ ...createInsertNode(table), ...extra }) satisfies InsertNode
 const merge = (

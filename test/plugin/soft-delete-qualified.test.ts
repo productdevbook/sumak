@@ -25,6 +25,7 @@ const t = (name: string, alias?: string): TableRefNode => ({ type: "table_ref", 
 const update = (extra: object) => ({
   ...createUpdateNode(t("users")),
   set: [{ column: "name", value: param(0, "x") }],
+  allRows: true,
   ...extra,
 })
 

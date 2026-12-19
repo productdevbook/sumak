@@ -116,10 +116,12 @@ const sub = (query: SelectNode, alias?: string) => ({ type: "subquery" as const,
 const upd = (table: TableRefNode, extra: Partial<UpdateNode> = {}): UpdateNode => ({
   ...createUpdateNode(table),
   set: [{ column: "total", value: param(0, 5) }],
+  allRows: true,
   ...extra,
 })
 const del = (table: TableRefNode, extra: Partial<DeleteNode> = {}): DeleteNode => ({
   ...createDeleteNode(table),
+  allRows: true,
   ...extra,
 })
 const ins = (table: TableRefNode, extra: Partial<InsertNode> = {}): InsertNode => ({

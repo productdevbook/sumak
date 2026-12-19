@@ -103,6 +103,7 @@ const kinds = {
     limit: "nested",
     flags: "none",
     softDeleteMode: "none",
+    allRows: "none",
   } satisfies Record<keyof UpdateNode, Kind>,
   delete: {
     type: "none",
@@ -115,6 +116,7 @@ const kinds = {
     orderBy: "nested",
     limit: "nested",
     flags: "none",
+    allRows: "none",
   } satisfies Record<keyof DeleteNode, Kind>,
   merge: {
     type: "none",
@@ -189,10 +191,12 @@ const exists = (): ExpressionNode => ({ type: "exists", query: inner(), negated:
 const upd = (extra: Partial<UpdateNode> = {}): UpdateNode => ({
   ...createUpdateNode(t("plans")),
   set: [{ column: "name", value: param(0, "x") }],
+  allRows: true,
   ...extra,
 })
 const del = (extra: Partial<DeleteNode> = {}): DeleteNode => ({
   ...createDeleteNode(t("plans")),
+  allRows: true,
   ...extra,
 })
 const ins = (extra: Partial<InsertNode> = {}): InsertNode => ({

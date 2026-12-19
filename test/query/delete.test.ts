@@ -31,10 +31,22 @@ describe("DELETE SQL on every dialect", () => {
 
   it("without where it throws", () => {
     expectWrite((w) => w.deleteFrom("users"), {
-      pg: { throws: "DELETE without a WHERE clause would remove every row in the table. Add" },
-      mysql: { throws: "DELETE without a WHERE clause would remove every row in the table. Add" },
-      sqlite: { throws: "DELETE without a WHERE clause would remove every row in the table. Add" },
-      mssql: { throws: "DELETE without a WHERE clause would remove every row in the table. Add" },
+      pg: {
+        throws:
+          'DELETE FROM "users" has no WHERE after compilation; call .allRows() to write every row',
+      },
+      mysql: {
+        throws:
+          "DELETE FROM `users` has no WHERE after compilation; call .allRows() to write every row",
+      },
+      sqlite: {
+        throws:
+          'DELETE FROM "users" has no WHERE after compilation; call .allRows() to write every row',
+      },
+      mssql: {
+        throws:
+          "DELETE FROM [users] has no WHERE after compilation; call .allRows() to write every row",
+      },
     })
   })
 

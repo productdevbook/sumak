@@ -21,6 +21,7 @@ import { normalizeQuery } from "./normalize/query.ts"
 import type { NormalizeOptions } from "./normalize/types.ts"
 import { optimize } from "./optimize/optimizer.ts"
 import type { OptimizeOptions } from "./optimize/types.ts"
+import { assertFiltersRows } from "./plugin/all-rows.ts"
 import { Hookable } from "./plugin/hooks.ts"
 import type { HookName, SumakHooks } from "./plugin/hooks.ts"
 import { PluginManager } from "./plugin/plugin-manager.ts"
@@ -412,6 +413,8 @@ function compileWith(core: Core, node: ASTNode | TclNode): CompiledQuery {
   if (core.optimize) ast = optimize(ast, core.optimize)
   ast = core.manager.transformNode(ast)
   if (core.normalize !== false) ast = normalizeQuery(ast, core.normalize)
+
+  assertFiltersRows(ast, core.dialect.name)
 
   let query = core.dialect.createPrinter().print(ast)
   const after = core.hooks.callHook("query:after", {

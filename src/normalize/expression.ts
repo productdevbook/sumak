@@ -1,3 +1,4 @@
+import { injectedBy, markInjected } from "../ast/injected.ts"
 import type { BinaryOpNode, ExpressionNode, LiteralNode } from "../ast/nodes.ts"
 import { mapPreserve } from "../ast/walker.ts"
 import { assertNever } from "../errors.ts"
@@ -155,12 +156,14 @@ export function flattenLogical(expr: ExpressionNode): ExpressionNode {
     if (!anyChanged && isLeftLeaningChain(e, op)) {
       return e
     }
-    return parts.reduce((acc: ExpressionNode, p) => ({
+    const flat = parts.reduce((acc: ExpressionNode, p) => ({
       type: "binary_op",
       op,
       left: acc,
       right: p,
     }))
+    const plugin = injectedBy(e)
+    return plugin === undefined ? flat : markInjected(flat, plugin)
   }
 
   return recurse(expr, flattenLogical)

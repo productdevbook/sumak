@@ -269,12 +269,6 @@ export class DeleteBuilder<
   build(): DeleteNode {
     if (this.#built) return this.#built
     const st = this.#state
-    if (st.where === undefined && !st.allRows) {
-      throw new Error(
-        "DELETE without a WHERE clause would remove every row in the table. " +
-          "Add .where(...) or, if that is intentional, call .allRows() to opt in.",
-      )
-    }
     let node: DeleteNode = {
       type: "delete",
       table: st.table,
@@ -283,6 +277,7 @@ export class DeleteBuilder<
       joins: [...st.joins],
     }
     if (st.where) node.where = st.where
+    if (st.allRows) node.allRows = true
     if (st.using) node.using = st.using
     if (st.orderBy.length > 0 || st.limit) {
       const dialect = this.#ctx.dialect.name
