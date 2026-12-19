@@ -561,6 +561,7 @@ const DDL_NODE_TYPES = new Set<string>([
   "drop_schema",
   "comment_on",
   "backfill_column",
+  "reset_identity",
   "create_sequence",
   "drop_sequence",
   "alter_sequence",

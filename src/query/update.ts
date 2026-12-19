@@ -44,7 +44,9 @@ import {
   fieldNodes,
   joinOf,
   orderingsOf,
+  hasThunks,
   mergeAssignments,
+  onUpdateAssignments,
   predicateOf,
   starNode,
   unqualifyStatement,
@@ -547,10 +549,17 @@ export class UpdateBuilder<
         `UPDATE ... JOIN on ${this.#ctx.dialect.name} needs .from(table) first.`,
       )
     }
+    const target = writeTarget(this.#ctx, st.table)
     let node: UpdateNode = {
       type: "update",
       table: st.table,
-      set: [...st.set],
+      set: [
+        ...st.set,
+        ...onUpdateAssignments(
+          target,
+          st.set.map((s) => s.column),
+        ),
+      ],
       returning: [...st.returning],
       joins: [...st.joins],
       ctes: [...st.ctes],
@@ -562,8 +571,9 @@ export class UpdateBuilder<
     if (st.limit) node.limit = st.limit
     if (st.softDeleteMode) node.softDeleteMode = st.softDeleteMode
     if (st.aliases.length === 1) node = unqualifyStatement(node, st.alias)
-    this.#built = deepFreeze(node)
-    return this.#built
+    const built = deepFreeze(node)
+    if (!hasThunks(target, "onUpdateFn")) this.#built = built
+    return built
   }
 
   /**

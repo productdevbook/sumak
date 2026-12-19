@@ -422,7 +422,7 @@ export declare function diffSchemas(beforeInput: SchemaLike, afterInput: SchemaL
 ````ts
 /**
  * Whether a step can lose data or schema the caller may not expect: dropping a table, column,
- * index, constraint, type or schema, truncating, or narrowing a column's type. The diff gate,
+ * index, constraint, type or schema, truncating, dropping an identity, or narrowing a column's type. The diff gate,
  * `MigrationPlan.hasDestructiveSteps` and the CLI all read this one definition.
  */
 export declare function isDestructive(node: DDLNode): boolean;

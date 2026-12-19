@@ -64,6 +64,12 @@ export interface IntrospectedColumn {
   readonly isPrimaryKey: boolean;
   readonly isUnique: boolean;
   readonly defaultExpression?: string;
+  /** An identity column; `startWith` and `incrementBy` are set only when they are not 1. */
+  readonly identity?: {
+    readonly kind: "always" | "byDefault";
+    readonly startWith?: string;
+    readonly incrementBy?: string;
+  };
   readonly references?: {
     readonly table: string;
     readonly column: string;

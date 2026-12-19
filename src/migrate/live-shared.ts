@@ -8,6 +8,7 @@ export interface LiveColumn {
   type: string
   notNull: boolean
   default?: string
+  identity?: "always" | "byDefault"
 }
 
 export interface Outcome {
@@ -23,6 +24,7 @@ export function liveBuilder(c: LiveColumn): ColumnBuilder<unknown> {
   return new ColumnBuilder(c.type, {
     isNotNull: c.notNull,
     ...(c.default === undefined ? {} : { hasDefault: true, defaultExpression: raw(c.default) }),
+    ...(c.identity === undefined ? {} : { identity: { kind: c.identity, options: {} } }),
   })
 }
 
@@ -38,6 +40,12 @@ export function mergedColumn(
   let def: ColumnDef = user._def
   if (live.type !== scratch.type) def = { ...def, dataType: live.type }
   if (live.notNull !== scratch.notNull) def = { ...def, isNotNull: live.notNull }
+  if (live.identity !== scratch.identity) {
+    const next: Record<string, unknown> = { ...def }
+    if (live.identity === undefined) delete next.identity
+    else next.identity = { kind: live.identity, options: {} }
+    def = next as unknown as ColumnDef
+  }
   if (!def.isGenerated && live.default !== scratch.default) {
     const next: Record<string, unknown> = { ...def }
     delete next.defaultValue

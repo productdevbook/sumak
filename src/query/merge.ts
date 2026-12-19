@@ -41,6 +41,9 @@ import {
   Runner,
   assignments,
   checkWritable,
+  defaultEntries,
+  hasThunks,
+  onUpdateAssignments,
   deepFreeze,
   fieldNodes,
   predicateOf,
@@ -456,12 +459,34 @@ export class MergeBuilder<
       source: st.source,
       sourceAlias: st.sourceAlias,
       on: st.on,
-      whens: [...st.whens],
+      whens: st.whens.map((when) => this.#withApplicationValues(when)),
       returning: [...st.returning],
       ctes: [...st.ctes],
     }
-    this.#built = deepFreeze(node)
-    return this.#built
+    const built = deepFreeze(node)
+    const target = this.#write()
+    if (!hasThunks(target, "defaultFn") && !hasThunks(target, "onUpdateFn")) this.#built = built
+    return built
+  }
+
+  #withApplicationValues(when: When): When {
+    const target = this.#write()
+    if (when.type === "not_matched") {
+      const added = defaultEntries(target, when.columns)
+      if (added.length === 0) return when
+      return {
+        ...when,
+        columns: [...when.columns, ...added.map(([column]) => column)],
+        values: [...when.values, ...added.map(([, value]) => value)],
+      }
+    }
+    if (when.action !== "update") return when
+    const set = when.set ?? []
+    const added = onUpdateAssignments(
+      target,
+      set.map((s) => s.column),
+    )
+    return added.length === 0 ? when : { ...when, set: [...set, ...added] }
   }
 
   /**

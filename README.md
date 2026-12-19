@@ -178,7 +178,7 @@ const schema = defineSchema({
 ```
 
 - `serial()` and `bigserial()` are auto-increment integers. They are **not** a primary key: write `serial().primaryKey()`.
-- `.defaultTo(value)` makes the column optional on insert. `.generatedAlwaysAs(expression)` leaves it out of insert and update.
+- `.defaultTo(value)` makes the column optional on insert. `.generatedAlwaysAs(expression)` leaves it out of insert and update. `.generatedAlwaysAsIdentity()`, `.generatedByDefaultAsIdentity()`, `.$defaultFn()` and `.$onUpdate()` are below.
 - `.references("table", "column")` is a foreign key. Both names are checked against the schema.
 - Also: `.unique()`, `.check()`, `.onDelete()`, `.onUpdate()`, `.comment()`. Table level constraints, composite keys and indexes go through `defineTable(name, columns, { constraints, indexes })`.
 
@@ -1118,6 +1118,69 @@ db.selectFrom("users")
 
 To find every place raw SQL enters a codebase, scan the AST in CI with `findRawNodes(node)` / `hasRawNodes(node)` (both take the node from `.build()`), or install `setUnsafeWarnHandler(handler)` in development to be told when `unsafeSqlFn` runs.
 
+#### Identity columns
+
+`integer()`, `smallint()` and `bigint()` can be identity columns: the database numbers the rows. The column is NOT NULL and is not a primary key by itself.
+
+```ts
+import { bigint, defineSchema, integer, text } from "sumak"
+
+const schema = defineSchema({
+  tables: {
+    tickets: {
+      id: integer().generatedAlwaysAsIdentity({ startWith: 1000 }).primaryKey(),
+      ref: bigint().generatedByDefaultAsIdentity(),
+      title: text().notNull(),
+    },
+  },
+})
+// PostgreSQL: "id" integer GENERATED ALWAYS AS IDENTITY (START WITH 1000) PRIMARY KEY NOT NULL
+// SQL Server: [id] int IDENTITY(1000,1) PRIMARY KEY NOT NULL
+```
+
+- `generatedAlwaysAsIdentity()`: the column is absent from insert and update rows, like `generatedAlwaysAs`; writing it throws `GeneratedColumnError`. `.overridingSystemValue()` before `.values()` lets an insert give it (PostgreSQL).
+- `generatedByDefaultAsIdentity()`: optional on insert, writable on update. PostgreSQL only; SQL Server refuses it when DDL is printed (an IDENTITY column there refuses a value), and the message names `generatedAlwaysAsIdentity()`.
+- Options: `startWith`, `incrementBy`; PostgreSQL also `minValue`, `maxValue`, `cache` and `cycle`. SQL Server takes the first two and throws `UnsupportedDialectFeatureError` for the rest. MySQL and SQLite throw it for any identity column and name `serial()`.
+- A column cannot be an identity and also have `.defaultTo()` or `generatedAlwaysAs()`: `defineSchema()` throws `InvalidSchemaError`.
+- A migration compares the kind (always or by default), not the options: they are creation parameters. A `serial` that becomes an identity column is four steps in one plan, not gated by `allowDestructive`: `DROP DEFAULT`, `DROP SEQUENCE`, `ADD GENERATED` and a `setval` that moves the sequence past the rows that exist. `ALWAYS` and `BY DEFAULT` swap with `SET GENERATED`. An identity column that becomes a `serial` throws `InvalidMigrationPlanError`; one that becomes a plain column is `DROP IDENTITY` and needs `allowDestructive`. SQL Server cannot add or change an IDENTITY in place (`InvalidMigrationPlanError`: rebuild the table); its `IDENTITY(1,1)` is a `serial()`.
+- `introspectPg` and `sumak introspect` write `generatedAlwaysAsIdentity()` or `generatedByDefaultAsIdentity()`, with `startWith` and `incrementBy` when they are not 1.
+
+#### Application-side defaults
+
+`$defaultFn(fn)` makes the column optional on insert and binds `fn()` once per row that lacks it. `$onUpdate(fn)` appends `column = fn()` to every UPDATE, upsert update, MERGE update, `softDelete()` and `restore()` that does not set the column. The value goes through the column's codec like any other.
+
+```ts
+import { defineSchema, text, timestamp, uuid } from "sumak"
+
+const schema = defineSchema({
+  casing: "snake_case",
+  tables: {
+    notes: {
+      id: uuid()
+        .notNull()
+        .$defaultFn(() => crypto.randomUUID())
+        .primaryKey(),
+      body: text().notNull(),
+      updatedAt: timestamp().$onUpdate(() => new Date()),
+    },
+  },
+})
+
+db.insertInto("notes").values({ body: "hi" }).toSQL()
+// INSERT INTO "notes" ("body", "id") VALUES ($1, $2)
+db.update("notes")
+  .set({ body: "yo" })
+  .where(({ notes }) => notes.body.eq("hi"))
+  .toSQL()
+// UPDATE "notes" SET "body" = $1, "updated_at" = $2 WHERE ("body" = $3)
+```
+
+- The function runs when the statement is built (`toSQL()`, `.many()`, `.exec()`, `.stream()`), once per row, never when the builder is made. A key in the row wins, `null` included; a key whose value is `undefined` counts as absent. A function that returns `undefined` throws `InvalidParameterError` naming the column; one that throws propagates.
+- In a `toCompiled()` query or `db.prepared()` the value is read at each call, and `.sql` shows a placeholder.
+- It does not run for `insertInto().fromSelect()`, `.defaultValues()`, `onConflict().doNothing()` or DELETE.
+- Neither changes the DDL, the diff or the introspected code. `$defaultFn` may be combined with `.defaultTo()`: the function wins when the call omits the column.
+- `audit()` stamps `updated_at` with `CURRENT_TIMESTAMP` in SQL and skips a column the statement already sets; use `audit()` or `$onUpdate` for a column, not both.
+
 ## INSERT
 
 `values` takes one row or an array of rows. Columns that are generated, have a default or are nullable may be left out; the others are required by the type. Rows in one call may omit different optional columns: the gap is filled with `DEFAULT`. `values()`, `set()`, `doUpdate` and MERGE refuse a column the schema does not have and a generated column.
@@ -1160,7 +1223,7 @@ db.insertInto("posts")
 // INSERT INTO "posts" ("userId", "title") SELECT "id" AS "userId", "name" AS "title" FROM "users"
 ```
 
-`.defaultValues()`, `.orIgnore()` and `.orReplace()` (SQLite), `.overridingSystemValue()` and `.overridingUserValue()` (PostgreSQL) cover the remaining forms. `returning`, `returningAll` and the row-returning `many` / `one` / `first` exist where the database has `RETURNING` (PostgreSQL, SQLite) or `OUTPUT` (SQL Server, printed for you). On MySQL they do not compile.
+`.defaultValues()`, `.orIgnore()` and `.orReplace()` (SQLite), `.overridingSystemValue()` and `.overridingUserValue()` (PostgreSQL) cover the remaining forms. Call `.overridingSystemValue()` before `.values()` to give a `generatedAlwaysAsIdentity()` column. `returning`, `returningAll` and the row-returning `many` / `one` / `first` exist where the database has `RETURNING` (PostgreSQL, SQLite) or `OUTPUT` (SQL Server, printed for you). On MySQL they do not compile.
 
 ## UPDATE
 

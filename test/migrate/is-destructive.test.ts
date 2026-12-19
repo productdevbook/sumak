@@ -23,6 +23,7 @@ const verdict: Record<DDLNode["type"], boolean> = {
   drop_schema: true,
   comment_on: false,
   backfill_column: false,
+  reset_identity: false,
   create_sequence: false,
   drop_sequence: true,
   alter_sequence: false,
@@ -85,8 +86,21 @@ describe("isDestructive", () => {
       true,
     ],
     [{ kind: "set_rls", mode: "enable" }, false],
+    [{ kind: "alter_column", column: "a", set: { type: "add_identity", identity: {} } }, false],
+    [
+      { kind: "alter_column", column: "a", set: { type: "set_identity", kind: "byDefault" } },
+      false,
+    ],
+    [{ kind: "alter_column", column: "a", set: { type: "drop_identity" } }, true],
   ])("alter_table action %j -> %s", (action, expected) => {
     expect(isDestructive(alter(action))).toBe(expected)
+  })
+})
+
+describe("dropping the sequence of a serial that became an identity", () => {
+  it("is not destructive", () => {
+    expect(isDestructive({ type: "drop_sequence", name: "s", ownedByIdentity: true })).toBe(false)
+    expect(isDestructive({ type: "drop_sequence", name: "s" })).toBe(true)
   })
 })
 

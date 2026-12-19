@@ -30,9 +30,12 @@ import {
   and,
   deepFreeze,
   fieldNodes,
+  hasThunks,
+  onUpdateAssignments,
   predicateOf,
   starNode,
   unqualifyStatement,
+  writeTarget,
 } from "./write.ts"
 
 type Row<DB, T extends keyof DB & string> = SelectRow<DB, T>
@@ -206,15 +209,20 @@ export class SoftDeleteBuilder<
     const race = markInjected(racePredicate(this.#cfg, this.#kind), "soft-delete")
     const parts = st.table.split(".")
     const name = parts.pop()!
+    const table = Object.freeze({
+      type: "table_ref" as const,
+      name,
+      alias: undefined,
+      schema: parts.length > 0 ? parts.join(".") : undefined,
+    })
+    const target = writeTarget(this.#ctx, table)
     const built: UpdateNode = {
       type: "update",
-      table: Object.freeze({
-        type: "table_ref",
-        name,
-        alias: undefined,
-        schema: parts.length > 0 ? parts.join(".") : undefined,
-      }),
-      set: [{ column: this.#cfg.column, value: setValue(this.#cfg, this.#kind) }],
+      table,
+      set: [
+        { column: this.#cfg.column, value: setValue(this.#cfg, this.#kind) },
+        ...onUpdateAssignments(target, [this.#cfg.column]),
+      ],
       where: st.where ? and(st.where, "AND", race) : race,
       returning: [...st.returning],
       joins: [],
@@ -224,8 +232,9 @@ export class SoftDeleteBuilder<
     if (st.allRows) built.allRows = true
     if (this.#kind === "restore") built.softDeleteMode = "include"
     const node = unqualifyStatement(built, name)
-    this.#built = deepFreeze(node)
-    return this.#built
+    const frozen = deepFreeze(node)
+    if (!hasThunks(target, "onUpdateFn")) this.#built = frozen
+    return frozen
   }
 
   /**

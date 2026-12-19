@@ -42,12 +42,17 @@ import type {
   Predicate,
   Returned,
   UpdateRow,
+  WithSystemOverride,
   WriteContext,
   WriteTarget,
 } from "./write.ts"
 import {
   DEFAULT_NODE,
+  checkIdentityWrites,
   checkWritable,
+  defaultEntries,
+  hasThunks,
+  onUpdateAssignments,
   Runner,
   assignments,
   deepFreeze,
@@ -226,7 +231,7 @@ export class InsertBuilder<
       const entries: (readonly [string, ExpressionNode])[] = []
       for (const [column, value] of Object.entries(row)) {
         if (value === undefined) continue
-        checkWritable(target, column)
+        checkWritable(target, column, true)
         entries.push([column, valueNode(value, target, column)])
       }
       return entries
@@ -322,8 +327,8 @@ export class InsertBuilder<
    * @example
    * ```ts
    * db.insertInto("users")
-   *   .values({ id: 1, name: "Ada", email: "ada@example.com" })
    *   .overridingSystemValue()
+   *   .values({ id: 1, name: "Ada", email: "ada@example.com" })
    *   .toSQL()
    * // INSERT INTO "users" ("id", "name", "email") OVERRIDING SYSTEM VALUE VALUES ($1,
    * //   $2, $3)
@@ -332,7 +337,7 @@ export class InsertBuilder<
    */
   overridingSystemValue(
     this: Gate<Dia, Supports<Dia, "INSERT_OVERRIDING">, "OVERRIDING SYSTEM VALUE">,
-  ): InsertBuilder<DB, T, Dia, O>
+  ): InsertBuilder<WithSystemOverride<DB, T>, T, Dia, O>
   overridingSystemValue(this: unknown): unknown {
     return (this as InsertBuilder<DB, T, Dia, O>).#next({ overriding: "SYSTEM" })
   }
@@ -541,6 +546,7 @@ export class InsertBuilder<
   build(): InsertNode {
     if (this.#built) return this.#built
     const st = this.#state
+    const target = writeTarget(this.#ctx, st.table)
     let columns: string[] = []
     let values: ExpressionNode[][] = []
     let source: SelectNode | undefined
@@ -548,8 +554,15 @@ export class InsertBuilder<
       columns = [...st.source.columns]
       source = alignColumns(st.source.columns, st.source.query)
     } else if (st.rows.length > 0) {
+      const rows = st.rows.map((row) => [
+        ...row,
+        ...defaultEntries(
+          target,
+          row.map(([c]) => c),
+        ),
+      ])
       const seen = new Set<string>()
-      for (const row of st.rows) for (const [c] of row) seen.add(c)
+      for (const row of rows) for (const [c] of row) seen.add(c)
       columns = [...seen]
       if (columns.length === 0) {
         throw new EmptyQueryError(
@@ -557,14 +570,15 @@ export class InsertBuilder<
             "Use .defaultValues() for `INSERT ... DEFAULT VALUES`.",
         )
       }
-      const missing = st.rows.some((row) => row.length !== columns.length)
+      checkIdentityWrites(target, columns, st.overriding)
+      const missing = rows.some((row) => row.length !== columns.length)
       if (missing && this.#ctx.dialect.name === "sqlite") {
         throw new UnsupportedDialectFeatureError(
           "sqlite",
           ".values() rows that omit different columns (SQLite has no DEFAULT in VALUES: give every row the same columns, or insert the rows separately)",
         )
       }
-      values = st.rows.map((row) => {
+      values = rows.map((row) => {
         const byColumn = new Map(row)
         return columns.map((c) => byColumn.get(c) ?? DEFAULT_NODE)
       })
@@ -585,13 +599,30 @@ export class InsertBuilder<
     if (st.defaultValues) node.defaultValues = true
     if (st.insertMode) node.insertMode = st.insertMode
     if (st.overriding) node.overriding = st.overriding
-    if (st.conflict) this.#applyConflict(node, st.conflict)
-    this.#built = deepFreeze(node)
-    return this.#built
+    if (st.conflict) this.#applyConflict(node, st.conflict, target)
+    const built = deepFreeze(node)
+    const dynamic =
+      (st.rows.length > 0 && hasThunks(target, "defaultFn")) ||
+      (st.conflict?.action.kind === "update" && hasThunks(target, "onUpdateFn"))
+    if (!dynamic) this.#built = built
+    return built
   }
 
-  #applyConflict(node: InsertNode, conflict: Conflict): void {
-    const { target, action } = conflict
+  #applyConflict(node: InsertNode, conflict: Conflict, written: WriteTarget | undefined): void {
+    const { target } = conflict
+    const action: Action =
+      conflict.action.kind === "update"
+        ? {
+            ...conflict.action,
+            set: [
+              ...conflict.action.set,
+              ...onUpdateAssignments(
+                written,
+                conflict.action.set.map((s) => s.column),
+              ),
+            ],
+          }
+        : conflict.action
     if (target?.constraint !== undefined)
       assertFeature(this.#ctx.dialect.name, "ON_CONFLICT_CONSTRAINT")
     if (this.#ctx.dialect.name !== "mysql") {

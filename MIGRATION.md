@@ -104,6 +104,18 @@ const schema = defineSchema({
 - `generateSchemaCode` and `sumak introspect` emit `.array(n)` for an array column, import the PostgreSQL factories from `sumak/pg`, and write a PostgreSQL type with no factory as a `customType` declared at the top of the file; a type name it has no factory for was written as a call to a name that did not exist (`money()`). `IntrospectedColumn` gains `arrayDims`, `typeArgs` and `customType`.
 - `validateDataType` accepts up to six `[]` suffixes; it accepted one.
 
+### Identity and application-side defaults
+
+**Identity columns and `$defaultFn` / `$onUpdate` are new; these existing behaviours change.**
+
+- `audit()` skips a column that the INSERT or UPDATE already sets. Before, it appended `created_at`, `updated_at`, `created_by` and `updated_by` again, and PostgreSQL refused the statement (`multiple assignments to same column`). A call that sets `updated_at` itself now keeps its value.
+- A live PostgreSQL identity column used to be read as a plain `integer` column; it is now an identity column. A schema that declares it with `serial()` gave no step and now throws `InvalidMigrationPlanError`; one that declares it with `integer().primaryKey()` plans `DROP IDENTITY`, which needs `allowDestructive`: declare `generatedAlwaysAsIdentity()` or `generatedByDefaultAsIdentity()` instead. `introspect` writes them.
+- A SQL Server `IDENTITY` with a seed or an increment other than 1, or on `smallint`, is introspected as `generatedAlwaysAsIdentity({ startWith, incrementBy })`, not `serial()`. `IDENTITY(1,1)` on `int` and `bigint` stays `serial()`.
+- `overridingSystemValue()` now widens the row of the insert by the `generatedAlwaysAsIdentity()` columns of the table, so call it before `.values()`; a column that is not identity is unaffected. At runtime an identity-always column in an INSERT throws `GeneratedColumnError` unless `overridingSystemValue()` was called.
+- `ColumnBuilder` has a sixth type parameter (`true` after `generatedAlwaysAsIdentity()`); code that names `ColumnBuilder<S, I, U, D, R>` is unchanged.
+- `DDLNode` has a `reset_identity` node, `AlterColumnSet` has `add_identity`, `set_identity` and `drop_identity`, `DropSequenceNode` has `ownedByIdentity`, and `ColumnDefinitionNode` has `identity`. A `switch` over `DDLNode["type"]` that is exhaustive needs the new case.
+- `IntrospectedColumn` has `identity`.
+
 ### Plugins
 
 **A plugin's default column is a database name and must exist.** `softDelete`, `multiTenant`, `optimisticLock` and `audit` resolve `deleted_at`, `tenant_id`, `version`, `created_at`, `updated_at`, `created_by` and `updated_by` through the name map on every listed table. A missing one throws `InvalidConfigError` at `sumak()` and `db.use()`; name another column with the plugin's `column`, `createdAt`, `updatedAt`, `createdBy` or `updatedBy` option, which takes a key. `SumakPlugin` gains an optional `bind(schema)`.

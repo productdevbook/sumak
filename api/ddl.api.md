@@ -2477,7 +2477,7 @@ export interface CreateViewNode {
 
 ````ts
 /** @experimental */
-export type DDLNode = BackfillColumnNode | CreateTableNode | AlterTableNode | DropTableNode | CreateIndexNode | DropIndexNode | CreateViewNode | DropViewNode | RefreshMaterializedViewNode | TruncateTableNode | CreateSchemaNode | DropSchemaNode | CommentNode | CreateSequenceNode | DropSequenceNode | AlterSequenceNode | VacuumNode | AnalyzeNode | ReindexNode | CreatePolicyNode | DropPolicyNode | AlterPolicyNode | CreateExtensionNode | DropExtensionNode | CreateTypeEnumNode | DropTypeNode | CreateDomainNode | DropDomainNode | AlterTypeAddValueNode | AlterTypeRenameNode | AlterTypeRenameValueNode | LockTableNode | CopyNode | ListenNode | UnlistenNode | NotifyNode | CreateFunctionNode | DropFunctionNode | CreateTriggerNode | DropTriggerNode;
+export type DDLNode = BackfillColumnNode | ResetIdentityNode | CreateTableNode | AlterTableNode | DropTableNode | CreateIndexNode | DropIndexNode | CreateViewNode | DropViewNode | RefreshMaterializedViewNode | TruncateTableNode | CreateSchemaNode | DropSchemaNode | CommentNode | CreateSequenceNode | DropSequenceNode | AlterSequenceNode | VacuumNode | AnalyzeNode | ReindexNode | CreatePolicyNode | DropPolicyNode | AlterPolicyNode | CreateExtensionNode | DropExtensionNode | CreateTypeEnumNode | DropTypeNode | CreateDomainNode | DropDomainNode | AlterTypeAddValueNode | AlterTypeRenameNode | AlterTypeRenameValueNode | LockTableNode | CopyNode | ListenNode | UnlistenNode | NotifyNode | CreateFunctionNode | DropFunctionNode | CreateTriggerNode | DropTriggerNode;
 ````
 
 ## DdlDb
@@ -2812,6 +2812,12 @@ export interface DropSequenceNode {
    * are); the printer refuses if set on that dialect.
    */
   cascade?: boolean;
+  /**
+   * Set by the diff on the sequence of a serial column that became an identity column: its
+   * numbers continue in the identity, so dropping it loses nothing and needs no
+   * `allowDestructive`.
+   */
+  ownedByIdentity?: boolean;
 }
 ````
 

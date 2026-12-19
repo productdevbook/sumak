@@ -39,6 +39,50 @@ describe("AuditTimestampPlugin", () => {
     expect(q.sql).toContain("CURRENT_TIMESTAMP")
   })
 
+  it("INSERT skips a stamp column the row already sets", () => {
+    const q = db
+      .insertInto("users")
+      .values({ name: "Alice", updated_at: new Date(0) as any })
+      .toSQL()
+    expect(q.sql).toBe(
+      'INSERT INTO "users" ("name", "updated_at", "created_at") VALUES ($1, $2, CURRENT_TIMESTAMP)',
+    )
+    expect(q.params).toEqual(["Alice", "1970-01-01T00:00:00.000Z"])
+  })
+
+  it("UPDATE skips updated_at when the call sets it", () => {
+    const q = db
+      .update("users")
+      .set({ name: "Bob", updated_at: new Date(0) as any })
+      .where(({ users }) => users.id.eq(1))
+      .toSQL()
+    expect(q.sql).toBe('UPDATE "users" SET "name" = $1, "updated_at" = $2 WHERE ("id" = $3)')
+  })
+
+  it("stamps a column that a $defaultFn or $onUpdate leaves alone, and not one they set", () => {
+    const withFns = sumak({
+      dialect: pgDialect(),
+      plugins: [new AuditTimestampPlugin({ tables: ["users"] })],
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            name: text().notNull(),
+            created_at: timestamptz(),
+            updated_at: timestamptz().$onUpdate(() => new Date(0)),
+          },
+        },
+      }),
+    })
+    const q = withFns
+      .update("users")
+      .set({ name: "Bob" })
+      .where(({ users }) => users.id.eq(1))
+      .toSQL()
+    expect(q.sql).toBe('UPDATE "users" SET "name" = $1, "updated_at" = $2 WHERE ("id" = $3)')
+    expect(q.params).toEqual(["Bob", "1970-01-01T00:00:00.000Z", 1])
+  })
+
   it("SELECT is not affected", () => {
     const q = db.selectFrom("users").select("id").toSQL()
     expect(q.sql).not.toContain("CURRENT_TIMESTAMP")

@@ -1,3 +1,4 @@
+import type { IdentityDef } from "../schema/column.ts"
 import type { SQLDialect } from "../types.ts"
 import type { ASTNode, ExpressionNode, RawNode, SelectNode, TableRefNode } from "./nodes.ts"
 
@@ -26,6 +27,8 @@ export interface ColumnDefinitionNode {
   uniqueNullsNotDistinct?: boolean
   check?: ExpressionNode
   autoIncrement?: boolean
+  /** `GENERATED { ALWAYS | BY DEFAULT } AS IDENTITY` on PostgreSQL, `IDENTITY(seed, increment)` on SQL Server; the other dialects refuse it. */
+  identity?: IdentityDef
   references?: {
     table: string
     /** The namespace of `table`; the default namespace when absent. */
@@ -210,6 +213,11 @@ export type AlterColumnSet =
    * column definition, so the printer folds this into one `MODIFY COLUMN` from `definition`.
    */
   | { type: "set_comment" }
+  /** PostgreSQL `ADD GENERATED { ALWAYS | BY DEFAULT } AS IDENTITY [(options)]`. */
+  | { type: "add_identity"; identity: IdentityDef }
+  /** PostgreSQL `SET GENERATED { ALWAYS | BY DEFAULT }`. */
+  | { type: "set_identity"; kind: IdentityDef["kind"] }
+  | { type: "drop_identity" }
   | {
       type: "set_data_type"
       dataType: string
@@ -607,6 +615,12 @@ export interface DropSequenceNode {
    * are); the printer refuses if set on that dialect.
    */
   cascade?: boolean
+  /**
+   * Set by the diff on the sequence of a serial column that became an identity column: its
+   * numbers continue in the identity, so dropping it loses nothing and needs no
+   * `allowDestructive`.
+   */
+  ownedByIdentity?: boolean
 }
 
 // ── ALTER SEQUENCE ──
@@ -1809,9 +1823,22 @@ export interface BackfillColumnNode {
   value: ExpressionNode
 }
 
+/**
+ * Sets the sequence of an identity column to one past the largest value in the column, so the next
+ * generated value does not collide with the rows that exist. PostgreSQL only; planned after a serial
+ * column becomes an identity column.
+ */
+export interface ResetIdentityNode {
+  type: "reset_identity"
+  table: TableRefNode
+  column: string
+  options?: IdentityDef["options"]
+}
+
 /** @experimental */
 export type DDLNode =
   | BackfillColumnNode
+  | ResetIdentityNode
   | CreateTableNode
   | AlterTableNode
   | DropTableNode

@@ -1,4 +1,5 @@
 import type {
+  AlterColumnSet,
   AlterTableAction,
   AlterTableNode,
   ColumnDefinitionNode,
@@ -509,6 +510,12 @@ function describeDestructive(nodes: DDLNode[]): string {
         if (narrowed.length) {
           return `NARROW TYPE ${narrowed.map((c) => `${n.table.name}.${c}`).join(", ")}`
         }
+        const identities = n.actions.flatMap((a) =>
+          a.kind === "alter_column" && a.set.type === "drop_identity" ? [a.column] : [],
+        )
+        if (identities.length) {
+          return `DROP IDENTITY ${identities.map((c) => `${n.table.name}.${c}`).join(", ")}`
+        }
         return `ALTER TABLE ${n.table.name}`
       }
       return n.type
@@ -518,7 +525,7 @@ function describeDestructive(nodes: DDLNode[]): string {
 
 /**
  * Whether a step can lose data or schema the caller may not expect: dropping a table, column,
- * index, constraint, type or schema, truncating, or narrowing a column's type. The diff gate,
+ * index, constraint, type or schema, truncating, dropping an identity, or narrowing a column's type. The diff gate,
  * `MigrationPlan.hasDestructiveSteps` and the CLI all read this one definition.
  */
 export function isDestructive(node: DDLNode): boolean {
@@ -527,15 +534,18 @@ export function isDestructive(node: DDLNode): boolean {
     case "drop_type":
     case "drop_schema":
     case "drop_index":
-    case "drop_sequence":
     case "truncate_table":
       return true
+    case "drop_sequence":
+      return node.ownedByIdentity !== true
     case "alter_table":
       return node.actions.some(
         (a) =>
           a.kind === "drop_column" ||
           a.kind === "drop_constraint" ||
-          (a.kind === "alter_column" && a.set.type === "set_data_type" && a.set.narrowing === true),
+          (a.kind === "alter_column" &&
+            (a.set.type === "drop_identity" ||
+              (a.set.type === "set_data_type" && a.set.narrowing === true))),
       )
     default:
       return false
@@ -619,6 +629,7 @@ function diffTable(
       a.set.narrowing === true
     )
   const backfillNodes: DDLNode[] = []
+  const identityNodes: DDLNode[] = []
   const backfillActions: AlterTableAction[] = []
   for (const c of added) {
     const def = after.columns[c]!._def
@@ -661,6 +672,8 @@ function diffTable(
         after.columns[c]!._def,
         typeMigrations[`${name}.${c}`],
         dialect,
+        name,
+        identityNodes,
       ),
     )
   }
@@ -687,6 +700,8 @@ function diffTable(
         after.columns[newName]!._def,
         typeMigrations[`${name}.${newName}`],
         dialect,
+        name,
+        identityNodes,
       ),
     )
   }
@@ -776,6 +791,7 @@ function diffTable(
       actions: backfillActions,
     } satisfies AlterTableNode)
   }
+  result.additive.push(...identityNodes.filter((n) => !(skipDestructive && isDestructive(n))))
   for (const n of indexDelta.added) result.additive.push(n)
 
   // ── COMMENT ON diff for the shared table ──────────────────────
@@ -1006,16 +1022,159 @@ function typeChanged(
   )
 }
 
+const SERIAL_TYPE = /^(small|big)?serial$/i
+const SERIAL_BASE: Record<string, string> = {
+  serial: "integer",
+  bigserial: "bigint",
+  smallserial: "smallint",
+  int: "integer",
+  int4: "integer",
+  int8: "bigint",
+  int2: "smallint",
+}
+
+function integerBase(def: ColumnDef): string {
+  const type = def.dataType.trim().toLowerCase()
+  return SERIAL_BASE[type] ?? type
+}
+
+function nextvalOf(def: ColumnDef): string | undefined {
+  const node = def.defaultExpression
+  if (node?.type !== "raw") return undefined
+  return /^nextval\('(.+)'::regclass\)$/i.exec(node.sql.trim())?.[1]
+}
+
+function isSerialColumn(def: ColumnDef): boolean {
+  return (
+    def.identity === undefined && (SERIAL_TYPE.test(def.dataType) || nextvalOf(def) !== undefined)
+  )
+}
+
+function splitQualified(name: string): { name: string; schema?: string } {
+  const parts: string[] = []
+  let current = ""
+  let quoted = false
+  for (let i = 0; i < name.length; i++) {
+    const ch = name[i]!
+    if (ch === '"') {
+      if (quoted && name[i + 1] === '"') {
+        current += '"'
+        i++
+      } else quoted = !quoted
+    } else if (ch === "." && !quoted) {
+      parts.push(current)
+      current = ""
+    } else current += ch
+  }
+  parts.push(current)
+  const last = parts.pop()!
+  return parts.length === 0 ? { name: last } : { name: last, schema: parts.join(".") }
+}
+
+/**
+ * The steps that change a column between serial, identity and plain, in the order PostgreSQL
+ * needs. Returns whether the generic default handling must be skipped because the steps drop the
+ * serial's default themselves.
+ */
+function identitySteps(
+  table: string,
+  column: string,
+  before: ColumnDef,
+  after: ColumnDef,
+  dialect: SQLDialect | undefined,
+  follow: DDLNode[],
+): boolean {
+  const target = `"${table}"."${column}"`
+  const serial = isSerialColumn(before)
+  if (after.identity === undefined) {
+    if (before.identity === undefined) return false
+    if (isSerialColumn(after) || SERIAL_TYPE.test(after.dataType)) {
+      throw new InvalidMigrationPlanError(
+        `cannot turn the identity column ${target} into a serial column: declare it with generatedAlwaysAsIdentity() or generatedByDefaultAsIdentity() to keep the identity`,
+      )
+    }
+    if (dialect === "mssql") {
+      throw new InvalidMigrationPlanError(
+        `cannot remove the IDENTITY of ${target} on mssql: rebuild the table`,
+      )
+    }
+    follow.push(alterColumn(table, column, { type: "drop_identity" }))
+    return false
+  }
+  if (before.identity !== undefined) {
+    if (before.identity.kind !== after.identity.kind) {
+      if (dialect === "mssql") {
+        throw new InvalidMigrationPlanError(
+          `cannot change the identity kind of ${target} on mssql: rebuild the table`,
+        )
+      }
+      follow.push(alterColumn(table, column, { type: "set_identity", kind: after.identity.kind }))
+    }
+    return false
+  }
+  if (dialect === "mssql") {
+    const { startWith = 1, incrementBy = 1 } = after.identity.options
+    if (!serial || BigInt(startWith) !== 1n || BigInt(incrementBy) !== 1n) {
+      throw new InvalidMigrationPlanError(
+        `cannot add or change the IDENTITY of ${target} on mssql: rebuild the table`,
+      )
+    }
+    return true
+  }
+  if (serial) {
+    const sequence = splitQualified(nextvalOf(before) ?? `${table}_${column}_seq`)
+    follow.push(
+      alterColumn(table, column, { type: "drop_default" }),
+      {
+        type: "drop_sequence",
+        name: sequence.name,
+        ...(sequence.schema === undefined ? {} : { schema: sequence.schema }),
+        ifExists: true,
+        ownedByIdentity: true,
+      },
+      alterColumn(table, column, { type: "add_identity", identity: after.identity }),
+      {
+        type: "reset_identity",
+        table: tableRefOf(table),
+        column,
+        options: after.identity.options,
+      },
+    )
+    return true
+  }
+  follow.push(alterColumn(table, column, { type: "add_identity", identity: after.identity }), {
+    type: "reset_identity",
+    table: tableRefOf(table),
+    column,
+    options: after.identity.options,
+  })
+  return false
+}
+
+function alterColumn(table: string, column: string, set: AlterColumnSet): AlterTableNode {
+  return {
+    type: "alter_table",
+    table: tableRefOf(table),
+    actions: [{ kind: "alter_column", column, set }],
+  }
+}
+
 function alterActionsForColumn(
   name: string,
   before: ColumnDef,
   after: ColumnDef,
   typeMigration: ExpressionNode | undefined,
   dialect: SQLDialect | undefined,
+  table: string,
+  follow: DDLNode[],
 ): AlterTableAction[] {
   const actions: AlterTableAction[] = []
   const definition = columnDefinitionFromDef(name, after)
-  if (typeChanged(before, after, dialect)) {
+  const fromSerial = identitySteps(table, name, before, after, dialect, follow)
+  const typeDiffers = fromSerial
+    ? integerBase(before) !== integerBase(after)
+    : typeChanged(before, after, dialect)
+  if (typeDiffers) {
     actions.push({
       kind: "alter_column",
       column: name,
@@ -1038,6 +1197,7 @@ function alterActionsForColumn(
       definition,
     })
   }
+  if (fromSerial) return actions
   if (before.hasDefault && !after.hasDefault) {
     actions.push({ kind: "alter_column", column: name, set: { type: "drop_default" }, definition })
   } else if (after.hasDefault) {
@@ -1074,6 +1234,7 @@ function needsBackfill(def: ColumnDef): boolean {
     !def.isPrimaryKey &&
     !def.isGenerated &&
     def.generated === undefined &&
+    def.identity === undefined &&
     !/serial$/i.test(def.dataType)
   )
 }
@@ -1167,6 +1328,8 @@ function columnDefinitionFromDef(name: string, def: ColumnDef): ColumnDefinition
   if (def.isPrimaryKey) node.primaryKey = true
   if (def.isUnique) node.unique = true
   if (def.uniqueNullsNotDistinct) node.uniqueNullsNotDistinct = true
+  if (def.identity)
+    node.identity = { kind: def.identity.kind, options: { ...def.identity.options } }
   if (def.references) {
     const { schema, name } = splitTableKey(def.references.table)
     node.references = {

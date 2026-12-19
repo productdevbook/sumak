@@ -123,7 +123,10 @@ async function introspectNamespace(
        c.numeric_precision,
        c.numeric_scale,
        pa.attndims,
-       pa.formatted
+       pa.formatted,
+       c.identity_generation,
+       c.identity_start,
+       c.identity_increment
      FROM information_schema.columns c
      LEFT JOIN (
        SELECT cl.relname, a.attname, a.attndims, format_type(a.atttypid, a.atttypmod) AS formatted
@@ -148,6 +151,9 @@ async function introspectNamespace(
     numeric_scale: number | null
     attndims: number | null
     formatted: string | null
+    identity_generation: "ALWAYS" | "BY DEFAULT" | null
+    identity_start: string | null
+    identity_increment: string | null
   }[]
 
   const pkRows = (await driver.query(
@@ -401,6 +407,20 @@ async function introspectNamespace(
       isPrimaryKey: pkSet.has(pkKey),
       isUnique: uqSet.has(pkKey),
       defaultExpression: row.column_default ?? undefined,
+      ...(row.identity_generation === null
+        ? {}
+        : {
+            identity: {
+              kind:
+                row.identity_generation === "ALWAYS" ? ("always" as const) : ("byDefault" as const),
+              ...(row.identity_start === null || row.identity_start === "1"
+                ? {}
+                : { startWith: row.identity_start }),
+              ...(row.identity_increment === null || row.identity_increment === "1"
+                ? {}
+                : { incrementBy: row.identity_increment }),
+            },
+          }),
       references: fk
         ? {
             table: fk.to_table,
