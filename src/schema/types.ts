@@ -58,8 +58,8 @@ export type UnqualifiedName<K extends string> = K extends `${string}.${infer C}`
  * Infer a SELECT row type from a column map.
  *
  * ```ts
- * import { serial, text } from "sumak/schema"
- * import type { InferSelectModel } from "sumak/schema"
+ * import { serial, text } from "sumak"
+ * import type { InferSelectModel } from "sumak"
  *
  * const tables = { users: { id: serial(), name: text().notNull() } }
  * type User = InferSelectModel<typeof tables.users>
@@ -76,8 +76,8 @@ export type InferSelectModel<T> = {
  * Optional columns: nullable or has a default. Generated-always columns are left out.
  *
  * ```ts
- * import { serial, text } from "sumak/schema"
- * import type { InferInsertModel } from "sumak/schema"
+ * import { serial, text } from "sumak"
+ * import type { InferInsertModel } from "sumak"
  *
  * const tables = { users: { id: serial(), name: text().notNull() } }
  * type NewUser = InferInsertModel<typeof tables.users>
@@ -104,8 +104,8 @@ export type Writable<T> = T | import("../ast/typed-expression.ts").Expression<T>
  * Infer an UPDATE row type. Every column becomes optional; generated-always columns are left out.
  *
  * ```ts
- * import { serial, text } from "sumak/schema"
- * import type { InferUpdateModel } from "sumak/schema"
+ * import { serial, text } from "sumak"
+ * import type { InferUpdateModel } from "sumak"
  *
  * const tables = { users: { id: serial(), name: text().notNull() } }
  * type UserUpdate = InferUpdateModel<typeof tables.users>
@@ -115,15 +115,6 @@ export type Writable<T> = T | import("../ast/typed-expression.ts").Expression<T>
 export type InferUpdateModel<T> = {
   [K in keyof T as [UpdateType<T[K]>] extends [never] ? never : K]?: Writable<UpdateType<T[K]>>
 }
-
-/** @deprecated Use {@link InferSelectModel}. Removed in 0.6. */
-export type Selectable<T> = InferSelectModel<T>
-
-/** @deprecated Use {@link InferInsertModel}. Removed in 0.6. */
-export type Insertable<T> = InferInsertModel<T>
-
-/** @deprecated Use {@link InferUpdateModel}. Removed in 0.6. */
-export type Updateable<T> = InferUpdateModel<T>
 
 /**
  * A column is required on INSERT if its InsertType does NOT include undefined or never.

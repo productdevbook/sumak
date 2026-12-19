@@ -60,10 +60,6 @@
       "types": "./dist/sqlite.d.mts",
       "default": "./dist/sqlite.mjs"
     },
-    "./schema": {
-      "types": "./dist/schema.d.mts",
-      "default": "./dist/schema.mjs"
-    },
     "./ddl": {
       "types": "./dist/ddl.d.mts",
       "default": "./dist/ddl.mjs"

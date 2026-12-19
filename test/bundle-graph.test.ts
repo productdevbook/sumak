@@ -44,14 +44,7 @@ describe("what importing sumak bundles", () => {
     expect(reachable("src/pg.ts")).toContain("src/printer/base.ts")
   })
 
-  it.each([
-    "src/index.ts",
-    "src/pg.ts",
-    "src/mysql.ts",
-    "src/sqlite.ts",
-    "src/mssql.ts",
-    "src/schema.ts",
-  ])(
+  it.each(["src/index.ts", "src/pg.ts", "src/mysql.ts", "src/sqlite.ts", "src/mssql.ts"])(
     "%s does not reach the DDL printer, the DDL schema builder, migrate or introspect",
     (entry) => {
       expect(reachable(entry).filter(heavy)).toEqual([])

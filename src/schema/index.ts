@@ -6,13 +6,10 @@ export type {
   InferInsertModel,
   InferSelectModel,
   InferUpdateModel,
-  Insertable,
   InsertType,
   Nullable,
-  Selectable,
   SelectType,
   SelectRow,
-  Updateable,
   UpdateType,
 } from "./types.ts"
 
