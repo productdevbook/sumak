@@ -104,6 +104,34 @@ export interface BeginOptions {
 }
 ````
 
+## Capabilities
+
+- stability: stable
+- declared in: dist/dialect/capabilities.d.mts
+
+````ts
+export interface Capabilities {
+  /** Bound values in one statement. */
+  readonly maxParameters: number;
+  /** The longest name of a table, column or index; `null` when the database states none. */
+  readonly maxIdentifierLength: number | null;
+  readonly identifierLengthUnit: "bytes" | "characters" | null;
+  /** The longest alias, where it differs from an object name. */
+  readonly maxAliasLength: number | null;
+  /** Rows in one `INSERT … VALUES`; `null` when the database states none. */
+  readonly maxRowsPerValues: number | null;
+  readonly nativeBoolean: boolean;
+  readonly returning: {
+    readonly insert: boolean;
+    readonly update: boolean;
+    readonly delete: boolean;
+  };
+  readonly upsert: "on-conflict" | "on-duplicate" | "merge";
+  /** True when a failed transaction also undoes the DDL it ran. */
+  readonly transactionalDdl: boolean;
+}
+````
+
 ## CaslAuthzConfig
 
 - stability: stable
@@ -1231,10 +1259,34 @@ export declare class DerivedTable<A extends string, R> {
 
 ````ts
 export interface Dialect<D extends SQLDialect = SQLDialect> {
-  name: D;
+  readonly name: D;
+  /** Set on the MySQL dialect only: `"mariadb"` when the server is MariaDB. */
+  readonly flavor: "mysql" | "mariadb" | undefined;
+  /** `"mariadb"` for the MariaDB flavor, else the dialect name. */
+  readonly engine: Engine;
+  /** The version given, or the oldest one sumak supports. For SQL Server the major is the product year. */
+  readonly version: DialectVersion;
+  /** False when the minimum was assumed. */
+  readonly versionGiven: boolean;
+  readonly capabilities: Capabilities;
   /** True when a failed transaction also undoes the DDL it ran. MySQL commits implicitly on DDL. */
-  transactionalDdl: boolean;
+  readonly transactionalDdl: boolean;
+  /** True when the feature exists at this dialect's version. */
+  supports(feature: FeatureName): boolean;
   createPrinter(): Printer;
+}
+````
+
+## DialectVersion
+
+- stability: stable
+- declared in: dist/dialect/version.d.mts
+
+````ts
+export interface DialectVersion {
+  readonly raw: string;
+  readonly major: number;
+  readonly minor: number;
 }
 ````
 
@@ -1414,6 +1466,15 @@ export declare class EmptyQueryError extends SumakError {
     readonly cause?: unknown;
   });
 }
+````
+
+## Engine
+
+- stability: stable
+- declared in: dist/dialect/version.d.mts
+
+````ts
+export type Engine = "pg" | "mysql" | "mariadb" | "sqlite" | "mssql";
 ````
 
 ## ExcludeDef
@@ -1627,66 +1688,148 @@ export declare const FEATURES: {
   readonly RETURNING: {
     readonly label: "RETURNING";
     readonly dialects: readonly ["pg", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mariadb: "10.5";
+      readonly sqlite: "3.35";
+    };
+    readonly hint: "Read the row back with a SELECT in the same transaction, or use `insertId` on MySQL.";
   };
   readonly RETURNING_UPDATE: {
     readonly label: "RETURNING on UPDATE";
     readonly dialects: readonly ["pg", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mariadb: "13.0";
+      readonly sqlite: "3.35";
+    };
+    readonly hint: "Read the rows back with a SELECT in the same transaction.";
   };
   readonly RETURNING_DELETE: {
     readonly label: "RETURNING on DELETE";
     readonly dialects: readonly ["pg", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.35";
+    };
+    readonly hint: "Select the rows first, then delete them, in one transaction.";
   };
   readonly UPDATE_ORDER_LIMIT: {
     readonly label: "UPDATE with ORDER BY / LIMIT";
     readonly dialects: readonly ["mysql", "sqlite"];
+    readonly since: {
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.45";
+    };
+    readonly hint: "Filter with `WHERE id IN (SELECT id … ORDER BY … LIMIT n)`.";
   };
   readonly DISTINCT_ON: {
     readonly label: "DISTINCT ON";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use ROW_NUMBER() OVER (PARTITION BY …) in a subquery and keep row 1.";
   };
   readonly INTERSECT_ALL: {
     readonly label: "INTERSECT ALL";
     readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.5";
+    };
+    readonly hint: "Use INTERSECT, which removes duplicates.";
   };
   readonly EXCEPT_ALL: {
     readonly label: "EXCEPT ALL";
     readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.5";
+    };
+    readonly hint: "Use EXCEPT, which removes duplicates.";
   };
   readonly BETWEEN_SYMMETRIC: {
     readonly label: "BETWEEN SYMMETRIC";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Write the two comparisons with the smaller bound first.";
   };
   readonly IS_DISTINCT_FROM: {
     readonly label: "IS DISTINCT FROM";
     readonly dialects: readonly ["pg", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly sqlite: "3.39";
+    };
+    readonly hint: "Write `(a = b OR (a IS NULL AND b IS NULL))`.";
   };
   readonly ILIKE: {
     readonly label: "ILIKE";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use LIKE on `lower(a)` and a lower-case pattern.";
   };
   readonly LATERAL_JOIN: {
     readonly label: "LATERAL JOIN";
     readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+    };
+    readonly hint: "Use a correlated subquery or a window function.";
   };
   readonly FULL_OUTER_JOIN: {
     readonly label: "FULL OUTER JOIN";
     readonly dialects: readonly ["pg", "mssql", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly sqlite: "3.39";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Use a UNION of a LEFT JOIN and a RIGHT JOIN.";
   };
   readonly ON_CONFLICT: {
     readonly label: "ON CONFLICT";
     readonly dialects: readonly ["pg", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly sqlite: "3.24";
+    };
+    readonly hint: "Use ON DUPLICATE KEY UPDATE on MySQL and MariaDB, MERGE on SQL Server.";
   };
   readonly ON_CONFLICT_CONSTRAINT: {
     readonly label: "ON CONFLICT ON CONSTRAINT";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Name the conflict columns instead of the constraint.";
   };
   readonly ON_DUPLICATE_KEY_UPDATE: {
     readonly label: "ON DUPLICATE KEY UPDATE";
     readonly dialects: readonly ["mysql"];
+    readonly since: {
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+    };
+    readonly hint: "Use ON CONFLICT on PostgreSQL and SQLite, MERGE on SQL Server.";
   };
   readonly INSERT_OR_IGNORE: {
     readonly label: "INSERT OR IGNORE / OR REPLACE";
     readonly dialects: readonly ["sqlite"];
+    readonly since: {
+      readonly sqlite: "3.45";
+    };
+    readonly hint: "Use `onConflict(...).doNothing()`.";
   };
   /**
    * `OVERRIDING { SYSTEM | USER } VALUE` on INSERT — SQL:2003 clause
@@ -1700,10 +1843,19 @@ export declare const FEATURES: {
   readonly INSERT_OVERRIDING: {
     readonly label: "OVERRIDING SYSTEM/USER VALUE";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Insert the identity value only where the database allows it.";
   };
   readonly MERGE_STATEMENT: {
     readonly label: "MERGE";
     readonly dialects: readonly ["pg", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Use ON CONFLICT or ON DUPLICATE KEY UPDATE, or separate statements in one transaction.";
   };
   /**
    * `RETURNING` projection on MERGE — PG 17+ accepts the standard
@@ -1717,42 +1869,102 @@ export declare const FEATURES: {
   readonly MERGE_RETURNING: {
     readonly label: "RETURNING / OUTPUT on MERGE";
     readonly dialects: readonly ["pg", "mssql"];
+    readonly since: {
+      readonly pg: "17";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Read the rows back with a SELECT after the MERGE, or use PostgreSQL 17 or SQL Server.";
   };
   readonly FOR_UPDATE: {
     readonly label: "FOR UPDATE/SHARE";
     readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+    };
+    readonly hint: "Lock by writing inside a transaction.";
   };
   readonly FOR_NO_KEY_UPDATE: {
     readonly label: "FOR NO KEY UPDATE / FOR KEY SHARE";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use FOR UPDATE or FOR SHARE.";
   };
   readonly FOR_UPDATE_OF: {
     readonly label: "FOR UPDATE OF";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use plain FOR UPDATE.";
   };
   readonly SKIP_LOCKED: {
     readonly label: "SKIP LOCKED";
     readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.6";
+    };
+    readonly hint: "Remove the modifier; no portable form exists.";
   };
   readonly NOWAIT: {
     readonly label: "NOWAIT";
     readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+    };
+    readonly hint: "Remove the modifier; no portable form exists.";
   };
   readonly WINDOW_FUNCTIONS: {
     readonly label: "window functions";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.25";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Compute the value in a subquery, or in the application.";
   };
   readonly WINDOW_FRAME_ROWS: {
     readonly label: "ROWS frame";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.25";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Remove the frame clause.";
   };
   readonly WINDOW_FRAME_RANGE: {
     readonly label: "RANGE frame";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.25";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Remove the frame clause.";
   };
   readonly WINDOW_FRAME_GROUPS: {
     readonly label: "GROUPS frame";
     readonly dialects: readonly ["pg", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly sqlite: "3.28";
+    };
+    readonly hint: "Use ROWS or RANGE.";
   };
   /**
    * `EXCLUDE { CURRENT ROW | GROUP | TIES | NO OTHERS }` frame-exclude
@@ -1762,10 +1974,20 @@ export declare const FEATURES: {
   readonly FRAME_EXCLUDE: {
     readonly label: "EXCLUDE frame clause";
     readonly dialects: readonly ["pg", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly sqlite: "3.28";
+    };
+    readonly hint: "Remove the EXCLUDE clause.";
   };
   readonly FILTER_WHERE: {
     readonly label: "aggregate FILTER (WHERE …)";
     readonly dialects: readonly ["pg", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly sqlite: "3.30";
+    };
+    readonly hint: "Use `SUM(CASE WHEN … THEN x END)`.";
   };
   /**
    * `STRING_AGG(expr, sep [ORDER BY …])`. PG and SQLite (3.44+) have it
@@ -1777,14 +1999,32 @@ export declare const FEATURES: {
   readonly STRING_AGG: {
     readonly label: "STRING_AGG";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.44";
+      readonly mssql: "2017";
+    };
+    readonly hint: "Use GROUP_CONCAT on MySQL and SQLite.";
   };
   readonly GROUP_CONCAT: {
     readonly label: "GROUP_CONCAT";
     readonly dialects: readonly ["mysql", "sqlite"];
+    readonly since: {
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.45";
+    };
+    readonly hint: "Use STRING_AGG.";
   };
   readonly ARRAY_AGG: {
     readonly label: "ARRAY_AGG";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use JSON_ARRAYAGG or STRING_AGG.";
   };
   /**
    * `JSON_AGG(expr)` — rows into a JSON array. PG has `JSON_AGG`; MySQL
@@ -1794,6 +2034,13 @@ export declare const FEATURES: {
   readonly JSON_AGG_FN: {
     readonly label: "JSON_AGG";
     readonly dialects: readonly ["pg", "mysql", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.45";
+    };
+    readonly hint: "Aggregate the rows in the application.";
   };
   /**
    * `ANY_VALUE(expr)` — PG 16+ and MySQL 8. SQLite and MSSQL have no such
@@ -1803,6 +2050,11 @@ export declare const FEATURES: {
   readonly ANY_VALUE_FN: {
     readonly label: "ANY_VALUE";
     readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "16";
+      readonly mysql: "8.4";
+    };
+    readonly hint: "Use MIN() or MAX() on the column, or add it to GROUP BY.";
   };
   /**
    * SQL standard ordered-set aggregates — `PERCENTILE_CONT`,
@@ -1813,6 +2065,10 @@ export declare const FEATURES: {
   readonly ORDERED_SET_AGGREGATES: {
     readonly label: "ordered-set aggregates (WITHIN GROUP)";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Compute the value with a window function.";
   };
   /**
    * Univariate statistical aggregates under the **standard names**
@@ -1824,6 +2080,13 @@ export declare const FEATURES: {
   readonly STDDEV_FN: {
     readonly label: "STDDEV / STDDEV_POP / STDDEV_SAMP";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Compute it from SUM and COUNT in the query.";
   };
   /**
    * See {@link STDDEV_FN}. MSSQL prints `VAR` / `VARP`; MySQL's own
@@ -1832,6 +2095,13 @@ export declare const FEATURES: {
   readonly VARIANCE_FN: {
     readonly label: "VARIANCE / VAR_POP / VAR_SAMP";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Compute it from SUM and COUNT in the query.";
   };
   /**
    * Bivariate linear-regression aggregates — `CORR`, `COVAR_POP`,
@@ -1845,6 +2115,10 @@ export declare const FEATURES: {
   readonly LINEAR_REGRESSION_AGG: {
     readonly label: "linear-regression aggregates (CORR / COVAR_* / REGR_*)";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Compute it with SUM and COUNT in the query.";
   };
   /**
    * Bitwise aggregates `BIT_AND(int)` / `BIT_OR(int)` — reduce a column
@@ -1855,6 +2129,12 @@ export declare const FEATURES: {
   readonly BIT_AGGREGATES: {
     readonly label: "BIT_AND / BIT_OR aggregates";
     readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+    };
+    readonly hint: "Aggregate the rows in the application.";
   };
   /**
    * `BIT_XOR(int)` aggregate — bitwise XOR fold. PG 14+ and MySQL ship
@@ -1863,6 +2143,12 @@ export declare const FEATURES: {
   readonly BIT_XOR_AGG: {
     readonly label: "BIT_XOR aggregate";
     readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+    };
+    readonly hint: "Aggregate the rows in the application.";
   };
   /**
    * Boolean aggregates `BOOL_AND(bool)` / `BOOL_OR(bool)` — reduce a
@@ -1874,6 +2160,10 @@ export declare const FEATURES: {
   readonly BOOL_AGGREGATES: {
     readonly label: "BOOL_AND / BOOL_OR aggregates";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use `MIN(CASE WHEN x THEN 1 ELSE 0 END) = 1`.";
   };
   /**
    * `NTH_VALUE(expr, n)` window function — the Nth value in the window
@@ -1885,14 +2175,29 @@ export declare const FEATURES: {
   readonly NTH_VALUE_FN: {
     readonly label: "NTH_VALUE window function";
     readonly dialects: readonly ["pg", "mysql", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.45";
+    };
+    readonly hint: "Number the rows with ROW_NUMBER() OVER (…) in a subquery and keep row n.";
   };
   readonly ARRAY_LITERALS: {
     readonly label: "ARRAY[...]";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use a JSON array or a child table.";
   };
   readonly ARRAY_CONTAINS_OPS: {
     readonly label: "array operators (@>, <@, &&)";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use a JSON column or a child table.";
   };
   /**
    * PG array function-call helpers — `array_append`, `array_prepend`,
@@ -1908,6 +2213,10 @@ export declare const FEATURES: {
   readonly PG_ARRAY_FNS: {
     readonly label: "PostgreSQL array functions (array_append / array_cat / unnest / …)";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use a JSON column or a child table.";
   };
   /**
    * `col <op> ANY/ALL (subquery)`. PG supports all six comparison
@@ -1917,6 +2226,13 @@ export declare const FEATURES: {
   readonly QUANTIFIED_SUBQUERY: {
     readonly label: "ANY/ALL subquery";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Use IN or EXISTS.";
   };
   /**
    * `col <op> ANY/ALL (ARRAY[...])` — array-operand form. PG only;
@@ -1925,16 +2241,30 @@ export declare const FEATURES: {
   readonly QUANTIFIED_ARRAY: {
     readonly label: "ANY/ALL array operand";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use `IN (…)`.";
   };
   /** `GROUP BY GROUPING SETS ((a, b), (a), ())`. PG + MSSQL only; MySQL and SQLite have no such construct. */
   readonly GROUPING_SETS: {
     readonly label: "GROUPING SETS";
     readonly dialects: readonly ["pg", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Use a UNION ALL of the GROUP BY queries.";
   };
   /** `GROUP BY CUBE(a, b)`. PG + MSSQL only; SQLite has no CUBE and MySQL has no CUBE form. */
   readonly GROUPING_CUBE: {
     readonly label: "CUBE";
     readonly dialects: readonly ["pg", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Use a UNION ALL of the GROUP BY queries.";
   };
   /**
    * `GROUP BY ROLLUP(a, b)`. PG + MSSQL. MySQL prints `GROUP BY a, b WITH
@@ -1943,23 +2273,51 @@ export declare const FEATURES: {
   readonly GROUPING_ROLLUP: {
     readonly label: "ROLLUP";
     readonly dialects: readonly ["pg", "mssql", "mysql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Use a UNION ALL of the GROUP BY queries.";
   };
   /** `GROUPING(col)` — tells a subtotal row from a data row. SQLite has none. */
   readonly GROUPING_FN: {
     readonly label: "GROUPING";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Test the column for NULL.";
   };
   readonly JSON_ARROW: {
     readonly label: "-> / ->> JSON operators";
     readonly dialects: readonly ["pg", "mysql", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "13.1";
+      readonly sqlite: "3.38";
+    };
+    readonly hint: "Use `jsonValue()` or the JSON function of the dialect.";
   };
   readonly JSON_PATH_ARROW: {
     readonly label: "#> / #>> JSON path operators";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Chain `->` one key at a time.";
   };
   readonly JSONB: {
     readonly label: "JSONB";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use a `json` column.";
   };
   /**
    * `expr IS [NOT] JSON` — SQL:2016 predicate. PG 16+ has it natively; MySQL
@@ -1969,6 +2327,14 @@ export declare const FEATURES: {
   readonly IS_JSON_PREDICATE: {
     readonly label: "IS JSON predicate";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly since: {
+      readonly pg: "16";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.45";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Check with the dialect JSON validity function in `sql`.";
   };
   /**
    * The `SCALAR` / `ARRAY` / `OBJECT` kind of `IS JSON`. PG 16+ and MSSQL 2022
@@ -1977,6 +2343,11 @@ export declare const FEATURES: {
   readonly IS_JSON_KIND: {
     readonly label: "IS JSON SCALAR / ARRAY / OBJECT";
     readonly dialects: readonly ["pg", "mssql"];
+    readonly since: {
+      readonly pg: "16";
+      readonly mssql: "2022";
+    };
+    readonly hint: "Use IS JSON without the SCALAR, ARRAY or OBJECT kind.";
   };
   /**
    * `JSON_VALUE(json_expr, '$.path' [RETURNING type])` — SQL:2016
@@ -1990,6 +2361,13 @@ export declare const FEATURES: {
   readonly JSON_VALUE_FN: {
     readonly label: "JSON_VALUE function";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
+    readonly since: {
+      readonly pg: "17";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly mssql: "2016";
+    };
+    readonly hint: "Use `->>`.";
   };
   /**
    * `JSON_QUERY(json_expr, '$.path' [RETURNING type])` — SQL:2016
@@ -2002,6 +2380,12 @@ export declare const FEATURES: {
   readonly JSON_QUERY_FN: {
     readonly label: "JSON_QUERY function";
     readonly dialects: readonly ["pg", "mssql"];
+    readonly since: {
+      readonly pg: "17";
+      readonly mariadb: "10.11";
+      readonly mssql: "2016";
+    };
+    readonly hint: "Use `->`.";
   };
   /**
    * `JSON_EXISTS(json_expr, '$.path')` — SQL:2016 boolean predicate
@@ -2013,6 +2397,14 @@ export declare const FEATURES: {
   readonly JSON_EXISTS_FN: {
     readonly label: "JSON_EXISTS function";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly since: {
+      readonly pg: "17";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.45";
+      readonly mssql: "2022";
+    };
+    readonly hint: "Use the JSON path operators or `jsonValue()`.";
   };
   /**
    * `JSON_BUILD_OBJECT(k, v, …)` — PG. MySQL prints `JSON_OBJECT(k, v, …)`,
@@ -2021,6 +2413,14 @@ export declare const FEATURES: {
   readonly JSON_BUILD_OBJECT_FN: {
     readonly label: "JSON_BUILD_OBJECT";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.45";
+      readonly mssql: "2022";
+    };
+    readonly hint: "Build the object in the application.";
   };
   /**
    * `TO_JSON(expr)` — PG. SQLite prints `json_quote(expr)`. MySQL's
@@ -2029,22 +2429,44 @@ export declare const FEATURES: {
   readonly TO_JSON_FN: {
     readonly label: "TO_JSON";
     readonly dialects: readonly ["pg", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly sqlite: "3.45";
+    };
+    readonly hint: "Use JSON_OBJECT or a cast.";
   };
   readonly FTS_TSVECTOR: {
     readonly label: "to_tsvector / to_tsquery";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use MATCH AGAINST, FTS5 or CONTAINS on the other databases.";
   };
   readonly FTS_MATCH: {
     readonly label: "MATCH AGAINST";
     readonly dialects: readonly ["mysql"];
+    readonly since: {
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+    };
+    readonly hint: "Use the full-text search of the database you run.";
   };
   readonly FTS_SQLITE_MATCH: {
     readonly label: "FTS5 MATCH";
     readonly dialects: readonly ["sqlite"];
+    readonly since: {
+      readonly sqlite: "3.45";
+    };
+    readonly hint: "Use the full-text search of the database you run.";
   };
   readonly FTS_MSSQL_CONTAINS: {
     readonly label: "CONTAINS";
     readonly dialects: readonly ["mssql"];
+    readonly since: {
+      readonly mssql: "2019";
+    };
+    readonly hint: "Use the full-text search of the database you run.";
   };
   /**
    * `REGEXP_REPLACE(haystack, pattern, replacement[, flags])` —
@@ -2061,6 +2483,12 @@ export declare const FEATURES: {
   readonly REGEXP_REPLACE_FN: {
     readonly label: "REGEXP_REPLACE";
     readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+    };
+    readonly hint: "Replace in the application.";
   };
   /**
    * `REGEXP_LIKE(haystack, pattern[, flags])` — boolean regex test.
@@ -2075,6 +2503,11 @@ export declare const FEATURES: {
   readonly REGEXP_LIKE_FN: {
     readonly label: "REGEXP_LIKE";
     readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+    };
+    readonly hint: "Use the REGEXP operator, or filter in the application.";
   };
   /**
    * PG `regexp_matches(haystack, pattern[, flags])` — returns a
@@ -2086,6 +2519,10 @@ export declare const FEATURES: {
   readonly REGEXP_MATCHES_FN: {
     readonly label: "REGEXP_MATCHES";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use REGEXP_SUBSTR.";
   };
   /**
    * `REGEXP_SUBSTR(haystack, pattern[, position[, occurrence[,
@@ -2098,6 +2535,12 @@ export declare const FEATURES: {
   readonly REGEXP_SUBSTR_FN: {
     readonly label: "REGEXP_SUBSTR";
     readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+    };
+    readonly hint: "Match in the application.";
   };
   /**
    * SQL standard `OVERLAY(<target> PLACING <repl> FROM <from> [FOR
@@ -2108,11 +2551,22 @@ export declare const FEATURES: {
   readonly OVERLAY_FN: {
     readonly label: "OVERLAY";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use SUBSTRING and concatenation.";
   };
   /** `REVERSE(str)`. SQLite has no such function. */
   readonly REVERSE_FN: {
     readonly label: "REVERSE";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Reverse the string in the application.";
   };
   /**
    * `LTRIM(str, chars)` / `RTRIM(str, chars)` with a character-set argument.
@@ -2122,16 +2576,48 @@ export declare const FEATURES: {
   readonly TRIM_CHARS_ARG: {
     readonly label: "LTRIM / RTRIM with a character set";
     readonly dialects: readonly ["pg", "sqlite", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly sqlite: "3.45";
+      readonly mssql: "2022";
+    };
+    readonly hint: "Use TRIM(… FROM …), or REPLACE.";
   };
-  /** `CURRENT_USER` / `SESSION_USER` / `SYSTEM_USER`. SQLite has none. */
+  /** `CURRENT_USER` / `SESSION_USER`. SQLite has none. */
   readonly USER_FNS: {
-    readonly label: "CURRENT_USER / SESSION_USER / SYSTEM_USER";
+    readonly label: "CURRENT_USER / SESSION_USER";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Read the user in the application.";
+  };
+  /** `SYSTEM_USER`: PostgreSQL has it from 16. SQLite has none. */
+  readonly SYSTEM_USER_FN: {
+    readonly label: "SYSTEM_USER";
+    readonly dialects: readonly ["pg", "mysql", "mssql"];
+    readonly since: {
+      readonly pg: "16";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Use CURRENT_USER, or read the user in the application.";
   };
   /** `LOCALTIME` / `LOCALTIMESTAMP`. SQLite has neither. */
   readonly LOCAL_TIME_FNS: {
     readonly label: "LOCALTIME / LOCALTIMESTAMP";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Pass the time as a parameter.";
   };
   /**
    * SQL standard `EXTRACT(<field> FROM <expr>)`. All four dialects
@@ -2145,6 +2631,14 @@ export declare const FEATURES: {
   readonly EXTRACT_FN: {
     readonly label: "EXTRACT";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.45";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Use the date function of the database through `sql`.";
   };
   /**
    * PG `DATE_TRUNC(unit, ts)` — round a timestamp down to the named
@@ -2155,6 +2649,11 @@ export declare const FEATURES: {
   readonly DATE_TRUNC_FN: {
     readonly label: "DATE_TRUNC";
     readonly dialects: readonly ["pg", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mssql: "2022";
+    };
+    readonly hint: "Use DATE_FORMAT, strftime or DATEADD/DATEDIFF.";
   };
   /**
    * PG `AGE(end, start)` / `AGE(now, start)` — returns an interval
@@ -2165,6 +2664,10 @@ export declare const FEATURES: {
   readonly AGE_FN: {
     readonly label: "AGE";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Subtract the two timestamps.";
   };
   /**
    * `PI()` — the niladic constant function. PG / MySQL / MSSQL ship it
@@ -2174,6 +2677,14 @@ export declare const FEATURES: {
   readonly PI_FN: {
     readonly label: "PI()";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.45";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Pass the constant as a parameter.";
   };
   /**
    * Trigonometric and angle-unit-conversion built-ins — `SIN`, `COS`,
@@ -2188,27 +2699,69 @@ export declare const FEATURES: {
   readonly TRIGONOMETRY_FNS: {
     readonly label: "SIN / COS / TAN / DEGREES / RADIANS";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.45";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Compute the value in the application.";
   };
   readonly TEMPORAL_FOR_SYSTEM_TIME: {
     readonly label: "FOR SYSTEM_TIME (SQL:2011 temporal tables)";
     readonly dialects: readonly ["mssql"];
+    readonly since: {
+      readonly mssql: "2016";
+    };
+    readonly hint: "Keep a history table.";
   };
   readonly IF_NOT_EXISTS_TABLE: {
     readonly label: "CREATE TABLE IF NOT EXISTS";
     readonly dialects: readonly ["pg", "mysql", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.45";
+    };
+    readonly hint: "Check the catalog first.";
   };
   readonly IF_EXISTS_DROP: {
     readonly label: "DROP ... IF EXISTS";
     readonly dialects: readonly ["pg", "mysql", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.45";
+    };
+    readonly hint: "Check the catalog first.";
   };
   readonly RENAME_COLUMN: {
     readonly label: "ALTER TABLE RENAME COLUMN";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.45";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Add the new column, copy the data and drop the old one.";
   };
   /** `CREATE VIEW … AS <select>`. SQL standard — every dialect ships it. */
   readonly CREATE_VIEW: {
     readonly label: "CREATE VIEW";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.45";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Run the query itself.";
   };
   /**
    * `CREATE OR REPLACE VIEW` — PG / MySQL / SQLite emit the standard
@@ -2224,10 +2777,20 @@ export declare const FEATURES: {
   readonly OR_REPLACE_VIEW: {
     readonly label: "CREATE OR REPLACE VIEW";
     readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+    };
+    readonly hint: "Drop the view, then create it.";
   };
   readonly MATERIALIZED_VIEW: {
     readonly label: "MATERIALIZED VIEW";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use a table that you refresh.";
   };
   /**
    * `REFRESH MATERIALIZED VIEW CONCURRENTLY` — PG only. Requires a
@@ -2239,50 +2802,106 @@ export declare const FEATURES: {
   readonly MATERIALIZED_VIEW_CONCURRENT_REFRESH: {
     readonly label: "REFRESH MATERIALIZED VIEW CONCURRENTLY";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Refresh without CONCURRENTLY.";
   };
   readonly GIN_INDEX: {
     readonly label: "GIN index";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use a plain index.";
   };
   readonly GIST_INDEX: {
     readonly label: "GIST index";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use a plain index.";
   };
   readonly PARTIAL_INDEX: {
     readonly label: "partial index (WHERE)";
     readonly dialects: readonly ["pg", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly sqlite: "3.45";
+    };
+    readonly hint: "Index the whole table.";
   };
   readonly INDEX_INCLUDE: {
     readonly label: "index INCLUDE columns";
     readonly dialects: readonly ["pg", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Put the column in the key.";
   };
   readonly INDEX_OPCLASS: {
     readonly label: "index operator class";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Remove the operator class.";
   };
   readonly INDEX_NULLS_ORDER: {
     readonly label: "index NULLS FIRST / LAST";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Remove NULLS FIRST / LAST.";
   };
   readonly INDEX_STORAGE_PARAMS: {
     readonly label: "index storage parameters (WITH)";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Remove the storage parameters.";
   };
   readonly INDEX_PREFIX_LENGTH: {
     readonly label: "index prefix length";
     readonly dialects: readonly ["mysql"];
+    readonly since: {
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+    };
+    readonly hint: "Remove the prefix length.";
   };
   readonly INDEX_EXPRESSIONS: {
     readonly label: "expression index";
     readonly dialects: readonly ["pg", "mysql", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly sqlite: "3.45";
+    };
+    readonly hint: "Add a generated column and index it.";
   };
   readonly INDEX_COLLATE: {
     readonly label: "index column COLLATE";
     readonly dialects: readonly ["pg", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly sqlite: "3.45";
+    };
+    readonly hint: "Set the collation on the column.";
   };
   readonly INDEX_METHOD: {
     readonly label: "index method (USING)";
     readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+    };
+    readonly hint: "Remove USING.";
   };
   /**
    * PG `EXCLUDE` table-level constraint — a generalization of UNIQUE
@@ -2297,10 +2916,18 @@ export declare const FEATURES: {
   readonly EXCLUDE_CONSTRAINTS: {
     readonly label: "EXCLUDE constraint";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use a unique index.";
   };
   readonly CASCADE_DROP: {
     readonly label: "DROP ... CASCADE";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Drop the dependent objects first.";
   };
   /**
    * `COMMENT ON TABLE` / `COMMENT ON COLUMN` (PG syntax) and the
@@ -2314,6 +2941,13 @@ export declare const FEATURES: {
   readonly OBJECT_COMMENTS: {
     readonly label: "COMMENT ON TABLE / COLUMN";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Keep the comment in the schema only.";
   };
   /**
    * `CREATE SEQUENCE` / `DROP SEQUENCE` — first-class sequence objects.
@@ -2327,6 +2961,11 @@ export declare const FEATURES: {
   readonly SEQUENCES: {
     readonly label: "CREATE SEQUENCE / DROP SEQUENCE";
     readonly dialects: readonly ["pg", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Use an identity column.";
   };
   /**
    * Runtime sequence helpers — `nextval('seq')`, `currval('seq')`,
@@ -2339,6 +2978,10 @@ export declare const FEATURES: {
   readonly SEQUENCE_FNS: {
     readonly label: "nextval / currval / setval";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use an identity column.";
   };
   /**
    * `TRUNCATE [TABLE] <name>` — fast row-removal DDL. PG, MySQL, and
@@ -2351,6 +2994,13 @@ export declare const FEATURES: {
   readonly TRUNCATE_TABLE: {
     readonly label: "TRUNCATE TABLE";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Use DELETE without a WHERE and `.allRows()`.";
   };
   /**
    * PostgreSQL-specific TRUNCATE modifiers — multi-table list, `ONLY`,
@@ -2364,6 +3014,10 @@ export declare const FEATURES: {
   readonly TRUNCATE_PG_OPTIONS: {
     readonly label: "TRUNCATE multi-table / ONLY / RESTART IDENTITY / CASCADE";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Truncate one table at a time.";
   };
   /**
    * `VACUUM` — reclaim row storage left over by dead tuples (and,
@@ -2378,6 +3032,10 @@ export declare const FEATURES: {
   readonly VACUUM_STMT: {
     readonly label: "VACUUM";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Run the maintenance command with the tool of your database.";
   };
   /**
    * `ANALYZE` — refresh planner stats. PG only under this exact shape
@@ -2389,6 +3047,10 @@ export declare const FEATURES: {
   readonly ANALYZE_STMT: {
     readonly label: "ANALYZE";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Run the maintenance command with the tool of your database.";
   };
   /**
    * `REINDEX` — rebuild indexes. PG only under this exact grammar
@@ -2401,6 +3063,10 @@ export declare const FEATURES: {
   readonly REINDEX_STMT: {
     readonly label: "REINDEX";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Rebuild the index with the tool of your database.";
   };
   /**
    * Row Level Security — `ALTER TABLE … ENABLE / DISABLE / FORCE / NO
@@ -2415,11 +3081,19 @@ export declare const FEATURES: {
   readonly ROW_LEVEL_SECURITY: {
     readonly label: "Row Level Security";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Filter in the query with a plugin.";
   };
   /** `CREATE ROLE` / `ALTER ROLE` / `DROP ROLE` and `GRANT` / `REVOKE` on tables. */
   readonly ROLES: {
     readonly label: "roles and grants";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Manage roles outside sumak.";
   };
   /**
    * `CREATE EXTENSION` / `DROP EXTENSION` — load and unload contrib
@@ -2433,6 +3107,10 @@ export declare const FEATURES: {
   readonly EXTENSIONS: {
     readonly label: "CREATE/DROP EXTENSION";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Install the extension outside sumak.";
   };
   /**
    * `ALTER TABLE … ALTER COLUMN` actions. SQLite has no ALTER COLUMN
@@ -2442,6 +3120,13 @@ export declare const FEATURES: {
   readonly ALTER_COLUMN: {
     readonly label: "ALTER COLUMN";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Rebuild the table.";
   };
   /**
    * `ALTER TABLE … ADD CONSTRAINT` and `DROP CONSTRAINT`. SQLite has them for CHECK and NOT NULL
@@ -2452,8 +3137,13 @@ export declare const FEATURES: {
     readonly label: "ALTER TABLE ADD / DROP CONSTRAINT";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
     readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
       readonly sqlite: "3.53.0";
+      readonly mssql: "2019";
     };
+    readonly hint: "Rebuild the table, or use SQLite 3.53 or later.";
   };
   /**
    * `CREATE TYPE … AS ENUM`, `DROP TYPE`, `CREATE DOMAIN`, `DROP
@@ -2462,6 +3152,10 @@ export declare const FEATURES: {
   readonly CUSTOM_TYPES: {
     readonly label: "CREATE TYPE / CREATE DOMAIN";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use a CHECK constraint or a lookup table.";
   };
   /**
    * `LOCK TABLE [ONLY] name [, …] [IN lock_mode MODE] [NOWAIT]` —
@@ -2470,6 +3164,10 @@ export declare const FEATURES: {
   readonly LOCK_TABLE_STMT: {
     readonly label: "LOCK TABLE";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Lock rows with FOR UPDATE inside a transaction.";
   };
   /**
    * `COPY table FROM STDIN` / `COPY { table | (query) } TO STDOUT`
@@ -2488,6 +3186,10 @@ export declare const FEATURES: {
   readonly COPY_STMT: {
     readonly label: "COPY";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use the bulk loader of your driver.";
   };
   /**
    * `CREATE FUNCTION` with a typed expression body (ADR 005, Phase 1).
@@ -2501,6 +3203,10 @@ export declare const FEATURES: {
   readonly CREATE_FUNCTION: {
     readonly label: "CREATE FUNCTION (PG typed body)";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Create the function with the tool of your database.";
   };
   /**
    * `CREATE TRIGGER` as standalone DDL referencing a function by name
@@ -2513,6 +3219,10 @@ export declare const FEATURES: {
   readonly CREATE_TRIGGER: {
     readonly label: "CREATE TRIGGER (PG)";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Create the trigger with the tool of your database.";
   };
   /**
    * `LISTEN <channel>` / `UNLISTEN <channel | *>` / `NOTIFY <channel> [,
@@ -2526,62 +3236,176 @@ export declare const FEATURES: {
   readonly PUBSUB: {
     readonly label: "LISTEN / NOTIFY / UNLISTEN";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use a queue, or poll.";
   };
   readonly TX_ISOLATION_INLINE: {
     readonly label: "inline BEGIN ISOLATION LEVEL";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Pass the isolation level to db.transaction().";
   };
   readonly TX_READ_ONLY_INLINE: {
     readonly label: "inline BEGIN READ ONLY";
     readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+    };
+    readonly hint: "Open the transaction, then run SET TRANSACTION READ ONLY where it exists.";
   };
   readonly TX_COMMIT_CHAIN: {
     readonly label: "COMMIT AND CHAIN";
     readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+    };
+    readonly hint: "Commit, then begin.";
   };
   readonly TX_ROLLBACK_CHAIN: {
     readonly label: "ROLLBACK AND CHAIN";
     readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+    };
+    readonly hint: "Roll back, then begin.";
   };
   readonly TX_CONSISTENT_SNAPSHOT: {
     readonly label: "WITH CONSISTENT SNAPSHOT";
     readonly dialects: readonly ["mysql"];
+    readonly since: {
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+    };
+    readonly hint: "Use a REPEATABLE READ transaction.";
   };
   readonly TX_SQLITE_LOCKING: {
     readonly label: "SQLite BEGIN DEFERRED/IMMEDIATE/EXCLUSIVE";
     readonly dialects: readonly ["sqlite"];
+    readonly since: {
+      readonly sqlite: "3.45";
+    };
+    readonly hint: "Use a plain BEGIN.";
   };
   readonly TX_DEFERRABLE: {
     readonly label: "DEFERRABLE transaction";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Remove the DEFERRABLE option.";
   };
   readonly TX_RELEASE_SAVEPOINT: {
     readonly label: "RELEASE SAVEPOINT";
     readonly dialects: readonly ["pg", "mysql", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.45";
+    };
+    readonly hint: "Skip the release; the savepoint ends with the transaction.";
   };
   readonly TX_SNAPSHOT_ISOLATION: {
     readonly label: "SNAPSHOT isolation";
     readonly dialects: readonly ["mssql"];
+    readonly since: {
+      readonly mssql: "2019";
+    };
+    readonly hint: "Use another isolation level.";
   };
   readonly EXPLAIN_ANALYZE: {
     readonly label: "EXPLAIN ANALYZE";
-    readonly dialects: readonly ["pg", "mysql", "sqlite"];
+    readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.0.18";
+    };
+    readonly hint: "Use EXPLAIN without ANALYZE.";
   };
   readonly EXPLAIN_JSON: {
     readonly label: "EXPLAIN (FORMAT JSON)";
     readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+    };
+    readonly hint: "Use the default format.";
   };
   readonly EXPLAIN_YAML: {
     readonly label: "EXPLAIN (FORMAT YAML)";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use `json`.";
   };
   readonly EXPLAIN_XML: {
     readonly label: "EXPLAIN (FORMAT XML)";
     readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use `json`.";
   };
   readonly EXPLAIN_TREE: {
     readonly label: "EXPLAIN TREE";
     readonly dialects: readonly ["mysql"];
+    readonly since: {
+      readonly mysql: "8.4";
+    };
+    readonly hint: "Use the default format.";
+  };
+  /**
+   * `CAST(x AS JSON)`. MariaDB stores `json` as `longtext` and has no such cast.
+   */
+  readonly CAST_AS_JSON: {
+    readonly label: "CAST(… AS JSON)";
+    readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly sqlite: "3.45";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Bind the value with sql.json(), or write it to a json column.";
+  };
+  /**
+   * `JSON_VALUE(doc, path RETURNING type)`. MariaDB's `JSON_VALUE` has no `RETURNING` clause.
+   */
+  readonly JSON_RETURNING_CLAUSE: {
+    readonly label: "JSON_VALUE … RETURNING type";
+    readonly dialects: readonly ["pg", "mysql"];
+    readonly since: {
+      readonly pg: "17";
+      readonly mysql: "8.4";
+    };
+    readonly hint: "Wrap the call: CAST(JSON_VALUE(…) AS type).";
+  };
+  /**
+   * A `WITH` clause in front of `UPDATE` or `DELETE`. MariaDB has it from 13.0.
+   */
+  readonly WITH_BEFORE_UPDATE_DELETE: {
+    readonly label: "WITH in front of UPDATE or DELETE";
+    readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "13.0";
+      readonly sqlite: "3.45";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Write the subquery inline, or select the ids first and update in a second statement.";
   };
 };
 ````
@@ -3504,7 +4328,7 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    *
    * @example
    * ```ts
-   * db.mergeInto("users")
+   * db17.mergeInto("users")
    *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
    *   .whenMatched()
    *   .update({ active: true })
@@ -3524,7 +4348,7 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    *
    * @example
    * ```ts
-   * db.mergeInto("users")
+   * db17.mergeInto("users")
    *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
    *   .whenMatched()
    *   .update({ active: true })
@@ -3629,7 +4453,7 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    *
    * @example
    * ```ts
-   * const rows = await db.mergeInto("users")
+   * const rows = await db17.mergeInto("users")
    *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
    *   .whenMatched()
    *   .update({ active: true })
@@ -3649,7 +4473,7 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    *
    * @example
    * ```ts
-   * const row = await db.mergeInto("users")
+   * const row = await db17.mergeInto("users")
    *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
    *   .whenMatched()
    *   .update({ active: true })
@@ -3666,7 +4490,7 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    *
    * @example
    * ```ts
-   * const row = await db.mergeInto("users")
+   * const row = await db17.mergeInto("users")
    *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
    *   .whenMatched()
    *   .update({ active: true })
@@ -5971,8 +6795,12 @@ export interface SumakPluginSetupContext {
 - declared in: dist/dialect/features.d.mts
 
 ````ts
-/** True when feature `F` is supported by dialect `D`, resolved at the type level. */
-export type Supports<D extends SQLDialect, F extends FeatureName> = D extends (typeof FEATURES)[F]["dialects"][number] ? true : false;
+/**
+ * True when feature `F` is supported by dialect `D`, resolved at the type level. A dialect created
+ * with a literal `version` (and, for MySQL, `flavor`) is read for the features in {@link TypedSince};
+ * every other feature is checked when the statement is printed.
+ */
+export type Supports<D extends SQLDialect, F extends FeatureName> = D extends SQLDialect ? F extends keyof TypedSince ? EngineOf<D> extends (infer E extends keyof TypedSince[F]) ? E extends keyof Known ? AtLeast<D, E, TypedSince[F][E] & string> : BaseSupports<D, F> : BaseSupports<D, F> : BaseSupports<D, F> : never;
 ````
 
 ## TableConstraints
@@ -6357,9 +7185,18 @@ export declare class UnsupportedCaslOperatorError extends SumakError {
 ````ts
 export declare class UnsupportedDialectFeatureError extends SumakError {
   readonly code = "SUMAK_DIALECT_UNSUPPORTED";
+  /** The engine: `"pg"`, `"mysql"`, `"mariadb"`, `"sqlite"` or `"mssql"`. */
   readonly dialect: string;
   readonly feature: string;
-  constructor(dialect: string, feature: string);
+  /** The engines that have the feature. */
+  readonly alternatives: readonly string[];
+  /** The first version that has the feature, when this version is older. */
+  readonly since?: string;
+  constructor(dialect: string, feature: string, details?: {
+    readonly message?: string;
+    readonly alternatives?: readonly string[];
+    readonly since?: string;
+  });
 }
 ````
 
@@ -6896,11 +7733,11 @@ export declare function and(...predicates: readonly ExpressionLike<boolean | nul
 
 ````ts
 /**
- * Throw {@link UnsupportedDialectFeatureError} if `dialect` is not in the
- * feature's supported list. Use at the printer entry point for any
- * clause that has unambiguous per-dialect availability.
+ * Throw {@link UnsupportedDialectFeatureError} if the dialect does not have the feature at its
+ * version. Use at the printer entry point for any clause that has unambiguous per-dialect
+ * availability.
  */
-export declare function assertFeature(dialect: SQLDialect, feature: FeatureKey): void;
+export declare function assertFeature(dialect: DialectLike, feature: FeatureKey): void;
 ````
 
 ## audit
@@ -7694,8 +8531,11 @@ export declare function sumak<S extends AnySchema, D extends SQLDialect = SQLDia
 - declared in: dist/dialect/features.d.mts
 
 ````ts
-/** True iff `dialect` appears in the feature's supported list. */
-export declare function supportsFeature(dialect: SQLDialect, feature: FeatureKey): boolean;
+/**
+ * True when the feature exists at the dialect's version. A dialect name means the oldest version
+ * sumak supports; a `Dialect` value reads its own `version` and, for MySQL, its flavor.
+ */
+export declare function supportsFeature(dialect: DialectLike, feature: FeatureKey): boolean;
 ````
 
 ## text

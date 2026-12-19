@@ -35,6 +35,7 @@ export const schema = defineSchema({
 })
 
 export const db = sumak({ dialect: pgDialect(), schema })
+export const db17 = sumak({ dialect: pgDialect({ version: 17 }), schema })
 export const before = schema
 export const after = schema
 export const sqliteDb = sumak({ dialect: sqliteDialect(), schema })
@@ -105,6 +106,7 @@ function headerFor(fence: Fence): string {
   const used = (name: string) => new RegExp(`\\b${name}\\b`).test(fence.code)
   const names = [
     "db",
+    "db17",
     "schema",
     "sqliteDb",
     "mysqlDb",

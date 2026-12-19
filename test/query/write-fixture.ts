@@ -100,7 +100,7 @@ export function makeWrite<D extends SQLDialect>(
 }
 
 export const dialects = {
-  pg: pgDialect(),
+  pg: pgDialect({ version: 17 }),
   mysql: mysqlDialect(),
   sqlite: sqliteDialect(),
   mssql: mssqlDialect(),

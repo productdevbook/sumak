@@ -48,8 +48,8 @@ export type ParityExpectation =
 export type ParityMatrix = Partial<Record<SQLDialect, ParityExpectation>>
 
 const DIALECT_FACTORIES = {
-  pg: pgDialect,
-  mysql: mysqlDialect,
+  pg: () => pgDialect(),
+  mysql: () => mysqlDialect(),
   sqlite: sqliteDialect,
   mssql: mssqlDialect,
 } as const

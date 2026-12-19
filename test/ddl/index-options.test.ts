@@ -14,8 +14,8 @@ import { defineTable } from "../../src/schema/table.ts"
 import { sumak } from "../../src/sumak.ts"
 
 const dialects = {
-  pg: pgDialect,
-  mysql: mysqlDialect,
+  pg: () => pgDialect(),
+  mysql: () => mysqlDialect(),
   sqlite: sqliteDialect,
   mssql: mssqlDialect,
 } as const

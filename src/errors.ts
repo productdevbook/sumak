@@ -89,13 +89,28 @@ export class InvalidExpressionError extends SumakError {
 
 export class UnsupportedDialectFeatureError extends SumakError {
   readonly code = "SUMAK_DIALECT_UNSUPPORTED"
+  /** The engine: `"pg"`, `"mysql"`, `"mariadb"`, `"sqlite"` or `"mssql"`. */
   readonly dialect: string
   readonly feature: string
-  constructor(dialect: string, feature: string) {
-    super(`${feature} is not supported in ${dialect}`)
+  /** The engines that have the feature. */
+  readonly alternatives: readonly string[]
+  /** The first version that has the feature, when this version is older. */
+  readonly since?: string
+  constructor(
+    dialect: string,
+    feature: string,
+    details?: {
+      readonly message?: string
+      readonly alternatives?: readonly string[]
+      readonly since?: string
+    },
+  ) {
+    super(details?.message ?? `${feature} is not supported in ${dialect}`)
     this.name = "UnsupportedDialectFeatureError"
     this.dialect = dialect
     this.feature = feature
+    this.alternatives = Object.freeze([...(details?.alternatives ?? [])])
+    if (details?.since !== undefined) this.since = details.since
   }
 }
 

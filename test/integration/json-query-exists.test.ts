@@ -50,7 +50,7 @@ const bodyCol = column<object>("body")
 describe("JSON_QUERY roundtrip via PGlite (PG 17)", () => {
   it("bare JSON_QUERY returns the sub-document as JSON", async () => {
     const db = sumak({
-      dialect: pgDialect(),
+      dialect: pgDialect({ version: 19 }),
       driver: pgliteDriver(pg),
       schema: defineSchema({ tables: schema }),
     })
@@ -68,7 +68,7 @@ describe("JSON_QUERY roundtrip via PGlite (PG 17)", () => {
 
   it("RETURNING jsonb is explicit and round-trips identically", async () => {
     const db = sumak({
-      dialect: pgDialect(),
+      dialect: pgDialect({ version: 19 }),
       driver: pgliteDriver(pg),
       schema: defineSchema({ tables: schema }),
     })
@@ -85,7 +85,7 @@ describe("JSON_QUERY roundtrip via PGlite (PG 17)", () => {
 
   it("array path extraction", async () => {
     const db = sumak({
-      dialect: pgDialect(),
+      dialect: pgDialect({ version: 19 }),
       driver: pgliteDriver(pg),
       schema: defineSchema({ tables: schema }),
     })
@@ -105,7 +105,7 @@ describe("JSON_QUERY roundtrip via PGlite (PG 17)", () => {
 describe("JSON_EXISTS roundtrip via PGlite (PG 17)", () => {
   it("returns boolean — true when path resolves, false otherwise", async () => {
     const db = sumak({
-      dialect: pgDialect(),
+      dialect: pgDialect({ version: 19 }),
       driver: pgliteDriver(pg),
       schema: defineSchema({ tables: schema }),
     })
@@ -123,7 +123,7 @@ describe("JSON_EXISTS roundtrip via PGlite (PG 17)", () => {
 
   it("works in WHERE — JSON_EXISTS narrows rows", async () => {
     const db = sumak({
-      dialect: pgDialect(),
+      dialect: pgDialect({ version: 19 }),
       driver: pgliteDriver(pg),
       schema: defineSchema({ tables: schema }),
     })
@@ -139,7 +139,7 @@ describe("JSON_EXISTS roundtrip via PGlite (PG 17)", () => {
 
   it("missing path returns false", async () => {
     const db = sumak({
-      dialect: pgDialect(),
+      dialect: pgDialect({ version: 19 }),
       driver: pgliteDriver(pg),
       schema: defineSchema({ tables: schema }),
     })

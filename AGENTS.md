@@ -58,7 +58,7 @@ src/cli/
 src/cli/commands/
   generate.ts introspect.ts live.ts migrate.ts
 src/dialect/
-  features.ts mssql.ts mysql.ts pg.ts sqlite.ts types.ts
+  capabilities.ts features.ts make.ts mssql.ts mysql.ts pg.ts sqlite.ts types.ts version.ts
 src/driver/
   execute.ts insert-id.ts lease.ts result-plan.ts result-sources.ts scope.ts transaction.ts types.ts
 src/drivers/

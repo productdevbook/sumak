@@ -15,8 +15,8 @@ import { sumak } from "../../src/sumak.ts"
 import type { SQLDialect } from "../../src/types.ts"
 
 const dialects: Record<SQLDialect, () => Dialect> = {
-  pg: pgDialect,
-  mysql: mysqlDialect,
+  pg: () => pgDialect(),
+  mysql: () => mysqlDialect(),
   mssql: mssqlDialect,
   sqlite: sqliteDialect,
 }

@@ -61,6 +61,20 @@ export type ExtractField = "year" | "month" | "day" | "hour" | "minute" | "secon
 export type Maybe<A, R> = null extends Of<A> ? R | null : R;
 ````
 
+## MysqlOptions
+
+- stability: stable
+- declared in: dist/dialect/mysql.d.mts
+
+````ts
+export interface MysqlOptions {
+  /** `"mariadb"` for a MariaDB server. The default is `"mysql"`. */
+  readonly flavor?: "mysql" | "mariadb";
+  /** The oldest server you run, as a string: `"8.4"` or `"11.4"`. The default is MySQL 8.4 and MariaDB 10.11. */
+  readonly version?: string;
+}
+````
+
 ## Of
 
 - stability: stable
@@ -508,8 +522,7 @@ export declare function min<A extends Arg<unknown>>(x: A): Expression<Of<A> | nu
  *
  * Identifier quoting uses backticks (`` `id` ``), parameter placeholders
  * are `?` (positional), and the printer respects MySQL's quirks: no
- * `RETURNING` (MariaDB has it, MySQL doesn't; sumak refuses the feature
- * to keep the cross-target story honest), no `DISTINCT ON`, no
+ * `RETURNING` (MariaDB has it: pass `flavor: "mariadb"`), no `DISTINCT ON`, no
  * `LATERAL`, `INSERT … ON DUPLICATE KEY UPDATE` instead of PG's
  * `ON CONFLICT`, `JSON_EXTRACT` instead of `->>`.
  *
@@ -527,7 +540,7 @@ export declare function min<A extends Arg<unknown>>(x: A): Expression<Of<A> | nu
  * Pair with `mysql2` via the `sumak/drivers/mysql2` adapter for
  * end-to-end execution.
  */
-export declare function mysqlDialect(): Dialect<"mysql">;
+export declare function mysqlDialect<const O extends MysqlOptions = {}>(options?: O): Dialect<MysqlOf<O>>;
 ````
 
 ## now

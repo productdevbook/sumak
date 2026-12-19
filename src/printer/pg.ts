@@ -1,12 +1,13 @@
 import type { DeleteNode, InsertNode, UpdateNode } from "../ast/nodes.ts"
 import { assertFeature } from "../dialect/features.ts"
+import type { Dialect } from "../dialect/types.ts"
 import { UnsupportedDialectFeatureError } from "../errors.ts"
 import { BasePrinter } from "./base.ts"
 
 /** @internal */
 export class PgPrinter extends BasePrinter {
-  constructor() {
-    super("pg")
+  constructor(dialect?: Dialect) {
+    super("pg", dialect)
   }
 
   protected override printInsert(node: InsertNode): string {
@@ -23,7 +24,7 @@ export class PgPrinter extends BasePrinter {
 
   protected override printUpdate(node: UpdateNode): string {
     if (node.limit || (node.orderBy && node.orderBy.length > 0)) {
-      assertFeature("pg", "UPDATE_ORDER_LIMIT")
+      assertFeature(this.info, "UPDATE_ORDER_LIMIT")
     }
     return super.printUpdate(node)
   }

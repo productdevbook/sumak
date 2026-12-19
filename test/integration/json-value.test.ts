@@ -52,7 +52,7 @@ const bodyCol = column("body")
 describe("JSON_VALUE roundtrip via PGlite (PG 17)", () => {
   it("bare JSON_VALUE returns the scalar as text", async () => {
     const db = sumak({
-      dialect: pgDialect(),
+      dialect: pgDialect({ version: 19 }),
       driver: pgliteDriver(pg),
       schema: defineSchema({ tables: schema }),
     })
@@ -70,7 +70,7 @@ describe("JSON_VALUE roundtrip via PGlite (PG 17)", () => {
 
   it("RETURNING int casts the extracted value to integer", async () => {
     const db = sumak({
-      dialect: pgDialect(),
+      dialect: pgDialect({ version: 19 }),
       driver: pgliteDriver(pg),
       schema: defineSchema({ tables: schema }),
     })
@@ -87,7 +87,7 @@ describe("JSON_VALUE roundtrip via PGlite (PG 17)", () => {
 
   it("missing key returns NULL (default ON EMPTY behavior)", async () => {
     const db = sumak({
-      dialect: pgDialect(),
+      dialect: pgDialect({ version: 19 }),
       driver: pgliteDriver(pg),
       schema: defineSchema({ tables: schema }),
     })
@@ -103,7 +103,7 @@ describe("JSON_VALUE roundtrip via PGlite (PG 17)", () => {
 
   it("RETURNING numeric(10, 2) preserves precision", async () => {
     const db = sumak({
-      dialect: pgDialect(),
+      dialect: pgDialect({ version: 19 }),
       driver: pgliteDriver(pg),
       schema: defineSchema({ tables: schema }),
     })
@@ -121,7 +121,7 @@ describe("JSON_VALUE roundtrip via PGlite (PG 17)", () => {
 
   it("works in WHERE — JSON_VALUE = literal narrows rows", async () => {
     const db = sumak({
-      dialect: pgDialect(),
+      dialect: pgDialect({ version: 19 }),
       driver: pgliteDriver(pg),
       schema: defineSchema({ tables: schema }),
     })

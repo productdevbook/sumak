@@ -249,6 +249,10 @@ export const FN_CASES: readonly FnCase[] = [
     feature: "USER_FNS",
     kind: "opaque",
   }),
+  scalar("sqlFn/SYSTEM_USER", () => f.sqlFn("SYSTEM_USER"), {
+    feature: "SYSTEM_USER_FN",
+    kind: "opaque",
+  }),
   scalar("sqlFn/LOCALTIMESTAMP", () => f.sqlFn("LOCALTIMESTAMP"), {
     feature: "LOCAL_TIME_FNS",
     kind: "opaque",

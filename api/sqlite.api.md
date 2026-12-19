@@ -71,6 +71,18 @@ export type Maybe<A, R> = null extends Of<A> ? R | null : R;
 export type Of<A> = A extends ExpressionLike<infer V> ? V : Widen<A>;
 ````
 
+## SqliteOptions
+
+- stability: stable
+- declared in: dist/dialect/sqlite.d.mts
+
+````ts
+export interface SqliteOptions {
+  /** The oldest SQLite you run, as a string such as `"3.45"`. The default is 3.45. */
+  readonly version?: string;
+}
+````
+
 ## abs
 
 - stability: stable
@@ -576,7 +588,7 @@ export declare function sqlFn<T = unknown>(name: string, ...args: Arg<unknown>[]
  * Pair with `better-sqlite3` via the `sumak/drivers/better-sqlite3`
  * adapter for end-to-end execution.
  */
-export declare function sqliteDialect(): Dialect<"sqlite">;
+export declare function sqliteDialect(options?: SqliteOptions): Dialect<"sqlite">;
 ````
 
 ## sqrt

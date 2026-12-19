@@ -11,10 +11,13 @@ import { FN_CASES, FN_TABLES, compileCase } from "../helpers/function-cases.ts"
 import { FN_EXPECTED } from "../helpers/function-expected.ts"
 
 const dbs = {
-  pg: sumak({ dialect: pgDialect(), schema: defineSchema({ tables: FN_TABLES }) }),
+  pg: sumak({ dialect: pgDialect({ version: 17 }), schema: defineSchema({ tables: FN_TABLES }) }),
   mysql: sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: FN_TABLES }) }),
   sqlite: sumak({ dialect: sqliteDialect(), schema: defineSchema({ tables: FN_TABLES }) }),
-  mssql: sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: FN_TABLES }) }),
+  mssql: sumak({
+    dialect: mssqlDialect({ version: 2022 }),
+    schema: defineSchema({ tables: FN_TABLES }),
+  }),
 }
 
 describe("function names and forms per dialect", () => {

@@ -1,13 +1,33 @@
+import { InvalidConfigError } from "../errors.ts"
 import { MysqlPrinter } from "../printer/mysql.ts"
-import type { Dialect } from "./types.ts"
+import { makeDialect, rejectOptions } from "./make.ts"
+import type { Branded, Dialect } from "./types.ts"
+
+export interface MysqlOptions {
+  /** `"mariadb"` for a MariaDB server. The default is `"mysql"`. */
+  readonly flavor?: "mysql" | "mariadb"
+  /** The oldest server you run, as a string: `"8.4"` or `"11.4"`. The default is MySQL 8.4 and MariaDB 10.11. */
+  readonly version?: string
+}
+
+type MariadbKnown = ["10.11", "11.4", "11.8", "12.3", "13.0", "13.1", "13.2"]
+type MajorMinor<S extends string> = S extends `${infer A}.${infer B}.${string}` ? `${A}.${B}` : S
+type MariadbBrand<O extends MysqlOptions> = O extends { readonly version: infer V extends string }
+  ? MajorMinor<V> extends infer M extends MariadbKnown[number]
+    ? Branded<"mysql", "mariadb", M>
+    : Branded<"mysql", "mariadb", "10.11">
+  : Branded<"mysql", "mariadb", "10.11">
+
+export type MysqlOf<O extends MysqlOptions> = O extends { readonly flavor: "mariadb" }
+  ? MariadbBrand<O>
+  : "mysql"
 
 /**
  * MySQL / MariaDB dialect factory.
  *
  * Identifier quoting uses backticks (`` `id` ``), parameter placeholders
  * are `?` (positional), and the printer respects MySQL's quirks: no
- * `RETURNING` (MariaDB has it, MySQL doesn't; sumak refuses the feature
- * to keep the cross-target story honest), no `DISTINCT ON`, no
+ * `RETURNING` (MariaDB has it: pass `flavor: "mariadb"`), no `DISTINCT ON`, no
  * `LATERAL`, `INSERT … ON DUPLICATE KEY UPDATE` instead of PG's
  * `ON CONFLICT`, `JSON_EXTRACT` instead of `->>`.
  *
@@ -25,12 +45,19 @@ import type { Dialect } from "./types.ts"
  * Pair with `mysql2` via the `sumak/drivers/mysql2` adapter for
  * end-to-end execution.
  */
-export function mysqlDialect(): Dialect<"mysql"> {
-  return {
-    name: "mysql",
-    transactionalDdl: false,
-    createPrinter() {
-      return new MysqlPrinter()
-    },
+export function mysqlDialect<const O extends MysqlOptions = {}>(options?: O): Dialect<MysqlOf<O>> {
+  const flavor = options?.flavor
+  if (flavor !== undefined && flavor !== "mysql" && flavor !== "mariadb") {
+    throw new InvalidConfigError(
+      `unknown MySQL flavor ${JSON.stringify(flavor)}; use "mysql" or "mariadb"`,
+      "dialect.flavor",
+    )
   }
+  rejectOptions("mysql", options, ["flavor", "version"])
+  return makeDialect<MysqlOf<O>>(
+    "mysql",
+    flavor ?? "mysql",
+    options?.version,
+    (d) => new MysqlPrinter(d),
+  )
 }

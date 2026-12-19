@@ -1,5 +1,6 @@
 import type { DDLNode } from "../../ast/ddl-nodes.ts"
 import type { ASTNode } from "../../ast/nodes.ts"
+import type { DialectLike } from "../../dialect/types.ts"
 import { createIndexFromDef, createTableFromSchema } from "../../migrate/diff.ts"
 import { lowerSchema } from "../../migrate/lower.ts"
 import {
@@ -17,6 +18,8 @@ import { SchemaBuilder } from "./schema-builder.ts"
 /** What the DDL functions need of a `sumak()` instance. */
 export interface DdlDb {
   dialectName(): SQLDialect
+  /** The dialect with its version, so features newer than the minimum are checked. */
+  readonly dialect?: DialectLike
   /** Compiles the SELECT inside CREATE VIEW, so plugins apply to it. */
   compile(node: ASTNode): CompiledQuery
 }
@@ -28,7 +31,7 @@ export function ddl(db: Pick<DdlDb, "dialectName">): SchemaBuilder {
 
 /** Compile a DDL node to SQL for the dialect of `db`. */
 export function compileDDL(db: DdlDb, node: DDLNode): CompiledQuery {
-  return new DDLPrinter(db.dialectName(), (select) => db.compile(select)).print(node)
+  return new DDLPrinter(db.dialectName(), (select) => db.compile(select), db.dialect).print(node)
 }
 
 /**
@@ -40,7 +43,7 @@ export function generateDDL(
   options?: { ifNotExists?: boolean },
 ): CompiledQuery[] {
   const results: CompiledQuery[] = []
-  const printer = new DDLPrinter(db.dialectName(), (select) => db.compile(select))
+  const printer = new DDLPrinter(db.dialectName(), (select) => db.compile(select), db.dialect)
   const ifNotExists = options?.ifNotExists === true
   const lowered = lowerSchema(db.definition)
   const tables = withoutCatalogTables(lowered.normalized)

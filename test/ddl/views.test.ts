@@ -24,8 +24,8 @@ const schema = {
 
 describe("CREATE VIEW — basic cross-dialect", () => {
   for (const [label, dialect, openQ, closeQ] of [
-    ["pg", pgDialect, '"', '"'],
-    ["mysql", mysqlDialect, "`", "`"],
+    ["pg", () => pgDialect(), '"', '"'],
+    ["mysql", () => mysqlDialect(), "`", "`"],
     ["sqlite", sqliteDialect, '"', '"'],
     ["mssql", mssqlDialect, "[", "]"],
   ] as const) {
@@ -79,7 +79,11 @@ describe("CREATE VIEW — OR REPLACE / OR ALTER dialect divergence", () => {
   })
 
   it("PG/MySQL/SQLite refuse .orAlter() (MSSQL-only)", () => {
-    for (const dialect of [pgDialect, mysqlDialect, sqliteDialect] as const) {
+    for (const dialect of [
+      () => pgDialect(),
+      () => mysqlDialect(),
+      () => sqliteDialect(),
+    ] as const) {
       const db = sumak({ dialect: dialect(), schema: defineSchema({ tables: schema }) })
       const sel = db.selectFrom("users").select("id").build()
       expect(() => compileDDL(db, ddl(db).createView("v").orAlter().asSelect(sel).build())).toThrow(
@@ -115,7 +119,11 @@ describe("CREATE VIEW — OR REPLACE / OR ALTER dialect divergence", () => {
 
 describe("CREATE VIEW — IF NOT EXISTS", () => {
   it("PG / MySQL / SQLite emit IF NOT EXISTS", () => {
-    for (const dialect of [pgDialect, mysqlDialect, sqliteDialect] as const) {
+    for (const dialect of [
+      () => pgDialect(),
+      () => mysqlDialect(),
+      () => sqliteDialect(),
+    ] as const) {
       const db = sumak({ dialect: dialect(), schema: defineSchema({ tables: schema }) })
       const sel = db.selectFrom("users").select("id").build()
       const q = compileDDL(db, ddl(db).createView("v").ifNotExists().asSelect(sel).build())
@@ -213,8 +221,8 @@ describe("REFRESH MATERIALIZED VIEW — PG only", () => {
 
 describe("DROP VIEW — cross-dialect", () => {
   for (const [label, dialect, openQ, closeQ] of [
-    ["pg", pgDialect, '"', '"'],
-    ["mysql", mysqlDialect, "`", "`"],
+    ["pg", () => pgDialect(), '"', '"'],
+    ["mysql", () => mysqlDialect(), "`", "`"],
     ["sqlite", sqliteDialect, '"', '"'],
     ["mssql", mssqlDialect, "[", "]"],
   ] as const) {
@@ -226,7 +234,11 @@ describe("DROP VIEW — cross-dialect", () => {
   }
 
   it("PG / MySQL / SQLite emit DROP VIEW IF EXISTS", () => {
-    for (const dialect of [pgDialect, mysqlDialect, sqliteDialect] as const) {
+    for (const dialect of [
+      () => pgDialect(),
+      () => mysqlDialect(),
+      () => sqliteDialect(),
+    ] as const) {
       const db = sumak({ dialect: dialect(), schema: defineSchema({ tables: {} }) })
       const q = compileDDL(db, ddl(db).dropView("v").ifExists().build())
       expect(q.sql).toContain("IF EXISTS")

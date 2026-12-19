@@ -23,7 +23,7 @@ const schema = defineSchema({
 })
 
 describe("extract — PG", () => {
-  const db = sumak({ dialect: pgDialect(), schema })
+  const db = sumak({ dialect: pgDialect({ version: 17 }), schema })
 
   it("extract('year', col) emits EXTRACT(YEAR FROM col)", () => {
     const q = db
@@ -130,7 +130,7 @@ describe("extract — SQLite", () => {
 })
 
 describe("extract — MSSQL", () => {
-  const db = sumak({ dialect: mssqlDialect(), schema })
+  const db = sumak({ dialect: mssqlDialect({ version: 2022 }), schema })
 
   it("rewrites EXTRACT(YEAR FROM col) to DATEPART on MSSQL", () => {
     const q = db
@@ -151,7 +151,7 @@ describe("extract — MSSQL", () => {
 })
 
 describe("dateTrunc — PG", () => {
-  const db = sumak({ dialect: pgDialect(), schema })
+  const db = sumak({ dialect: pgDialect({ version: 17 }), schema })
 
   it("dateTrunc('month', col) emits DATE_TRUNC('month', col)", () => {
     const q = db
@@ -198,7 +198,7 @@ describe("dateTrunc — PG", () => {
 })
 
 describe("dateTrunc — MSSQL", () => {
-  const db = sumak({ dialect: mssqlDialect(), schema })
+  const db = sumak({ dialect: mssqlDialect({ version: 2022 }), schema })
 
   it("emits DATETRUNC(unit, col)", () => {
     const q = db
@@ -255,7 +255,7 @@ describe("dateTrunc — MySQL and SQLite throw", () => {
 })
 
 describe("age — PG", () => {
-  const db = sumak({ dialect: pgDialect(), schema })
+  const db = sumak({ dialect: pgDialect({ version: 17 }), schema })
 
   it("age(col) one-arg form emits AGE(col)", () => {
     const q = db
@@ -295,7 +295,7 @@ describe("age — non-PG dialects throw", () => {
   it.each([
     ["mysql", mysqlDialect()] as const,
     ["sqlite", sqliteDialect()] as const,
-    ["mssql", mssqlDialect()] as const,
+    ["mssql", mssqlDialect({ version: 2022 })] as const,
   ])("throws UnsupportedDialectFeatureError on %s", (_name, dialect) => {
     const db = sumak({ dialect, schema })
     expect(() =>

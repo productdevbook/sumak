@@ -1,5 +1,11 @@
 import { SqlitePrinter } from "../printer/sqlite.ts"
+import { makeDialect, rejectOptions } from "./make.ts"
 import type { Dialect } from "./types.ts"
+
+export interface SqliteOptions {
+  /** The oldest SQLite you run, as a string such as `"3.45"`. The default is 3.45. */
+  readonly version?: string
+}
 
 /**
  * SQLite dialect factory.
@@ -25,12 +31,7 @@ import type { Dialect } from "./types.ts"
  * Pair with `better-sqlite3` via the `sumak/drivers/better-sqlite3`
  * adapter for end-to-end execution.
  */
-export function sqliteDialect(): Dialect<"sqlite"> {
-  return {
-    name: "sqlite",
-    transactionalDdl: true,
-    createPrinter() {
-      return new SqlitePrinter()
-    },
-  }
+export function sqliteDialect(options?: SqliteOptions): Dialect<"sqlite"> {
+  rejectOptions("sqlite", options, ["version"])
+  return makeDialect<"sqlite">("sqlite", undefined, options?.version, (d) => new SqlitePrinter(d))
 }

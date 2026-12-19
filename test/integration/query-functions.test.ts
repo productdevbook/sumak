@@ -30,11 +30,15 @@ beforeEach(async () => {
       ('delta', NULL, 9, 40, true, '2024-01-01', '{"a": 4}');
   `)
   const db = sumak({
-    dialect: pgDialect(),
+    dialect: pgDialect({ version: 19 }),
     driver: pgliteDriver(pg),
     schema: defineSchema({ tables }),
   })
-  q = queryRoot<DB>({ dialect: pgDialect(), compile: (node) => db.compile(node), executor: db })
+  q = queryRoot<DB>({
+    dialect: pgDialect({ version: 19 }),
+    compile: (node) => db.compile(node),
+    executor: db,
+  })
 })
 
 describe("functions against PostgreSQL", () => {

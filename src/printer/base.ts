@@ -49,6 +49,7 @@ import type {
 } from "../ast/nodes.ts"
 import { isPlaceholder } from "../builder/compiled.ts"
 import { assertFeature } from "../dialect/features.ts"
+import type { DialectLike } from "../dialect/types.ts"
 import {
   InvalidExpressionError,
   UnsupportedDialectFeatureError,
@@ -66,7 +67,7 @@ import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { formatParam } from "../utils/param.ts"
 import { resolveRawSentinels } from "../utils/raw-sentinel.ts"
 import { quoteStringLiteral, validateDataType, validateFunctionName } from "../utils/security.ts"
-import { castTypeFor } from "./cast-types.ts"
+import { castTypeFor, isJsonType } from "./cast-types.ts"
 import {
   FUNCTION_FEATURES,
   NILADIC_FUNCTIONS,
@@ -87,6 +88,7 @@ export class BasePrinter implements Printer {
   protected params: unknown[] = []
   protected paramTypes: (ParamType | undefined)[] = []
   protected dialect: SQLDialect
+  protected info: DialectLike
   /**
    * Tracks whether we're currently rendering the `fn` half of a
    * `window_function` node. Lets `printFunctionCall` throw when a
@@ -95,8 +97,9 @@ export class BasePrinter implements Printer {
    */
   protected insideOver = false
 
-  constructor(dialect: SQLDialect) {
+  constructor(dialect: SQLDialect, info?: DialectLike) {
     this.dialect = dialect
+    this.info = info ?? dialect
   }
 
   print(node: ASTNode): CompiledQuery {
@@ -242,7 +245,7 @@ export class BasePrinter implements Printer {
     }
 
     if (node.lock) {
-      parts.push(`FOR ${node.lock.mode}`)
+      parts.push(this.printLockMode(node.lock.mode))
       if (node.lock.of && node.lock.of.length > 0) {
         parts.push("OF", node.lock.of.map((t) => quoteIdentifier(t, this.dialect)).join(", "))
       }
@@ -278,8 +281,8 @@ export class BasePrinter implements Printer {
   }
 
   protected assertSetOperator(op: SetOperator): void {
-    if (op === "INTERSECT ALL") assertFeature(this.dialect, "INTERSECT_ALL")
-    if (op === "EXCEPT ALL") assertFeature(this.dialect, "EXCEPT_ALL")
+    if (op === "INTERSECT ALL") assertFeature(this.info, "INTERSECT_ALL")
+    if (op === "EXCEPT ALL") assertFeature(this.info, "EXCEPT_ALL")
   }
 
   protected groupSetOperand(sql: string): string {
@@ -297,7 +300,7 @@ export class BasePrinter implements Printer {
 
   protected printInsert(node: InsertNode): string {
     if (node.onDuplicateKeyUpdate && node.onDuplicateKeyUpdate.length > 0) {
-      assertFeature(this.dialect, "ON_DUPLICATE_KEY_UPDATE")
+      assertFeature(this.info, "ON_DUPLICATE_KEY_UPDATE")
     }
     const parts: string[] = []
 
@@ -622,7 +625,7 @@ export class BasePrinter implements Printer {
 
   protected printBinaryOp(node: BinaryOpNode): string {
     if (node.op === "@>" || node.op === "<@" || node.op === "&&") {
-      assertFeature(this.dialect, "ARRAY_CONTAINS_OPS")
+      assertFeature(this.info, "ARRAY_CONTAINS_OPS")
     }
     // For same-op AND/OR chains, walk the left spine iteratively
     // instead of recursing through `printExpression` for each
@@ -683,12 +686,12 @@ export class BasePrinter implements Printer {
       )
     }
     const gate = FUNCTION_FEATURES[upper]
-    if (gate !== undefined) assertFeature(this.dialect, gate)
+    if (gate !== undefined) assertFeature(this.info, gate)
     if ((upper === "LTRIM" || upper === "RTRIM") && node.args.length > 1) {
-      assertFeature(this.dialect, "TRIM_CHARS_ARG")
+      assertFeature(this.info, "TRIM_CHARS_ARG")
     }
     if (node.withinGroup && node.withinGroup.length > 0) {
-      assertFeature(this.dialect, "ORDERED_SET_AGGREGATES")
+      assertFeature(this.info, "ORDERED_SET_AGGREGATES")
     }
     const dialectSql = this.printDialectFunction(node, upper)
     if (dialectSql !== undefined) return dialectSql
@@ -703,7 +706,7 @@ export class BasePrinter implements Printer {
     // SQL. The field name went through an allowlist in the builder, so
     // it's safe to emit verbatim.
     if (node.extractField !== undefined) {
-      assertFeature(this.dialect, "EXTRACT_FN")
+      assertFeature(this.info, "EXTRACT_FN")
       const exprArg = node.args[0]
       if (!exprArg) {
         throw new InvalidExpressionError("EXTRACT requires exactly one expression argument")
@@ -733,7 +736,7 @@ export class BasePrinter implements Printer {
     // [FOR <count>])` — uses `PLACING` / `FROM` / `FOR` keywords inside
     // the call instead of commas. Only PG has it (`OVERLAY_FN`).
     if (node.isOverlayCall) {
-      assertFeature(this.dialect, "OVERLAY_FN")
+      assertFeature(this.info, "OVERLAY_FN")
       const targetArg = node.args[0]
       const replacementArg = node.args[1]
       const fromArg = node.args[2]
@@ -778,6 +781,7 @@ export class BasePrinter implements Printer {
     // RETURNING int)`). Only `JSON_VALUE` and `JSON_QUERY` populate
     // this slot; other functions ignore it.
     if (node.returningType !== undefined) {
+      assertFeature(this.info, "JSON_RETURNING_CLAUSE")
       validateDataType(node.returningType)
       inner += ` RETURNING ${node.returningType}`
     }
@@ -918,6 +922,8 @@ export class BasePrinter implements Printer {
    * dialects free to interpret it (and to keep snapshots compact).
    */
   protected printIsJson(node: IsJsonNode): string {
+    assertFeature(this.info, "IS_JSON_PREDICATE")
+    if (node.kind !== undefined && node.kind !== "value") assertFeature(this.info, "IS_JSON_KIND")
     const neg = node.negated ? " NOT" : ""
     const kind =
       node.kind === undefined
@@ -954,6 +960,7 @@ export class BasePrinter implements Printer {
 
   protected printCast(node: CastNode): string {
     validateDataType(node.dataType)
+    if (isJsonType(node.dataType)) assertFeature(this.info, "CAST_AS_JSON")
     return `CAST(${this.printExpression(node.expr)} AS ${castTypeFor(this.dialect, node.dataType)})`
   }
 
@@ -969,7 +976,7 @@ export class BasePrinter implements Printer {
   protected printTableRef(ref: TableRefNode): string {
     let result = quoteTableRef(ref.name, this.dialect, ref.schema, ref.catalog)
     if (ref.temporal) {
-      assertFeature(this.dialect, "TEMPORAL_FOR_SYSTEM_TIME")
+      assertFeature(this.info, "TEMPORAL_FOR_SYSTEM_TIME")
       result += ` ${this.printTemporalClause(ref.temporal)}`
     }
     if (ref.alias) {
@@ -1073,6 +1080,10 @@ export class BasePrinter implements Printer {
     }
 
     return parts.join(" ")
+  }
+
+  protected printLockMode(mode: string): string {
+    return `FOR ${mode}`
   }
 
   /**
@@ -1291,9 +1302,7 @@ export class BasePrinter implements Printer {
     }
 
     if (node.returning.length > 0) {
-      // PG 17+ accepts `RETURNING …` at the tail of a MERGE; the MSSQL
-      // override throws because its equivalent uses the `OUTPUT` clause
-      // with different positioning and semantics.
+      assertFeature(this.info, "MERGE_RETURNING")
       parts.push("RETURNING", this.printReturning(node.returning))
     }
 

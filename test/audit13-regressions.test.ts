@@ -76,7 +76,7 @@ describe("Audit #13 regressions", () => {
     const ddl = (dialect: SQLDialect, ...values: [string, ...string[]]): string => {
       const schema = defineSchema({ tables: { t: { s: enumType(...values) } } })
       const db = sumak({
-        dialect: { mysql: mysqlDialect, pg: pgDialect }[dialect as "pg"](),
+        dialect: { mysql: () => mysqlDialect(), pg: () => pgDialect() }[dialect as "pg"](),
         schema,
       })
       return planMigration(db, {}, schema).steps[0]!.sql

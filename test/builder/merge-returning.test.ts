@@ -27,11 +27,11 @@ const schema = defineSchema({
   },
 })
 
-const pgDb = sumak({ dialect: pgDialect(), schema })
+const pgDb = sumak({ dialect: pgDialect({ version: 17 }), schema })
 const mssqlDb = sumak({ dialect: mssqlDialect(), schema })
 
-const pgPrinter = new PgPrinter()
-const mssqlPrinter = new MssqlPrinter()
+const pgPrinter = new PgPrinter(pgDialect({ version: 17 }))
+const mssqlPrinter = new MssqlPrinter(mssqlDialect({ version: 2022 }))
 
 type ColumnRef = { type: "column_ref"; column: string; table?: string }
 
@@ -264,7 +264,7 @@ beforeEach(async () => {
 })
 
 const rtDb = sumak({
-  dialect: pgDialect(),
+  dialect: pgDialect({ version: 17 }),
   schema: defineSchema({
     tables: {
       target_t: {

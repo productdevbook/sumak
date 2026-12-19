@@ -183,7 +183,7 @@ describe("enums", () => {
     const mood = namedEnum("mood", ["a", "it's"])
     const schema = defineSchema({ tables: { t: { m: mood.column() } }, enums: [mood] })
     const plan = (dialect: SQLDialect): string[] => {
-      const make = { pg: pgDialect, mysql: mysqlDialect }[dialect as "pg" | "mysql"]
+      const make = { pg: () => pgDialect(), mysql: () => mysqlDialect() }[dialect as "pg" | "mysql"]
       const db = sumak({ dialect: make(), schema })
       return planMigration(db, defineSchema({ tables: {} }), schema).steps.map((s) => s.sql)
     }

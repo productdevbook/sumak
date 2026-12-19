@@ -14,6 +14,7 @@ import type {
   UpdateNode,
 } from "../ast/nodes.ts"
 import { assertFeature } from "../dialect/features.ts"
+import type { Dialect } from "../dialect/types.ts"
 import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
@@ -21,8 +22,8 @@ import { BasePrinter } from "./base.ts"
 
 /** @internal */
 export class SqlitePrinter extends BasePrinter {
-  constructor() {
-    super("sqlite")
+  constructor(dialect?: Dialect) {
+    super("sqlite", dialect)
   }
 
   protected override groupSetOperand(sql: string): string {
@@ -31,10 +32,10 @@ export class SqlitePrinter extends BasePrinter {
 
   protected override printSelect(node: SelectNode): string {
     if (node.distinctOn) {
-      assertFeature("sqlite", "DISTINCT_ON")
+      assertFeature(this.info, "DISTINCT_ON")
     }
     if (node.lock) {
-      assertFeature("sqlite", "FOR_UPDATE")
+      assertFeature(this.info, "FOR_UPDATE")
     }
     if (node.offset && !node.limit) {
       return super.printSelect({ ...node, limit: { type: "raw", sql: "-1", params: [] } })
@@ -56,7 +57,7 @@ export class SqlitePrinter extends BasePrinter {
    */
   protected override printJoin(node: JoinNode): string {
     if (node.lateral) {
-      assertFeature("sqlite", "LATERAL_JOIN")
+      assertFeature(this.info, "LATERAL_JOIN")
     }
     return super.printJoin(node)
   }
@@ -73,7 +74,7 @@ export class SqlitePrinter extends BasePrinter {
       // columns either — `INTEGER PRIMARY KEY` rowid columns accept
       // user-supplied values directly, so the clause is unnecessary
       // and would not parse.
-      assertFeature("sqlite", "INSERT_OVERRIDING")
+      assertFeature(this.info, "INSERT_OVERRIDING")
     }
     const source = node.source
     if (
@@ -132,7 +133,7 @@ export class SqlitePrinter extends BasePrinter {
 
   /** SQLite has no ANY/ALL quantified comparison. */
   protected override printQuantified(_node: QuantifiedExprNode): string {
-    assertFeature("sqlite", "QUANTIFIED_SUBQUERY")
+    assertFeature(this.info, "QUANTIFIED_SUBQUERY")
     return "" // unreachable — assertFeature throws
   }
 
@@ -279,7 +280,7 @@ export class SqlitePrinter extends BasePrinter {
   }
 
   protected override printIsJson(node: IsJsonNode): string {
-    if (node.kind !== undefined && node.kind !== "value") assertFeature("sqlite", "IS_JSON_KIND")
+    if (node.kind !== undefined && node.kind !== "value") assertFeature(this.info, "IS_JSON_KIND")
     const valid = `json_valid(${this.printExpression(node.expr)})`
     return node.negated ? `(NOT ${valid})` : valid
   }

@@ -30,12 +30,12 @@ describe("compile order: before-hooks, rules, plugins, normalisation", () => {
   it.each([
     [
       "pg",
-      pgDialect,
+      () => pgDialect(),
       'SELECT "id" FROM "users" INNER JOIN "posts" ON (("posts"."user_id" = "users"."id") AND ("posts"."tenant_id" = $1)) WHERE ("users"."tenant_id" = $2)',
     ],
     [
       "mysql",
-      mysqlDialect,
+      () => mysqlDialect(),
       "SELECT `id` FROM `users` INNER JOIN `posts` ON ((`posts`.`user_id` = `users`.`id`) AND (`posts`.`tenant_id` = ?)) WHERE (`users`.`tenant_id` = ?)",
     ],
     [

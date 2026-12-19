@@ -62,7 +62,7 @@ import { tables } from "./schema-sumak.ts"
  * we leave `driver` off. The same instance is reused across benchmark
  * iterations; each `.toSQL()` call builds a fresh AST.
  */
-const s = sumak({ dialect: pgDialect(), schema: defineSchema({ tables }) })
+const s = sumak({ dialect: pgDialect({ version: 17 }), schema: defineSchema({ tables }) })
 
 /**
  * Drizzle's compile path requires a drizzle instance. We use the

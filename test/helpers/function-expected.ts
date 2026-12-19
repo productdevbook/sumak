@@ -3086,7 +3086,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       params: [1],
     },
     sqlite: {
-      unsupported: "CURRENT_USER / SESSION_USER / SYSTEM_USER",
+      unsupported: "CURRENT_USER / SESSION_USER",
     },
     mssql: {
       sql: "SELECT CURRENT_USER AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
@@ -3103,10 +3103,27 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       params: [1],
     },
     sqlite: {
-      unsupported: "CURRENT_USER / SESSION_USER / SYSTEM_USER",
+      unsupported: "CURRENT_USER / SESSION_USER",
     },
     mssql: {
       sql: "SELECT SESSION_USER AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      params: [1],
+    },
+  },
+  "sqlFn/SYSTEM_USER": {
+    pg: {
+      sql: 'SELECT SYSTEM_USER AS "v" FROM "fn_rows" WHERE ("id" = $1)',
+      params: [1],
+    },
+    mysql: {
+      sql: "SELECT SYSTEM_USER() AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: [1],
+    },
+    sqlite: {
+      unsupported: "SYSTEM_USER",
+    },
+    mssql: {
+      sql: "SELECT SYSTEM_USER AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
       params: [1],
     },
   },
