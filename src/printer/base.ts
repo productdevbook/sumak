@@ -105,7 +105,7 @@ export class BasePrinter implements Printer {
     const sql = this.printNode(node)
     return this.paramTypes.length === 0
       ? { sql, params: [...this.params] }
-      : { sql, params: [...this.params], paramTypes: Array.from(this.paramTypes) }
+      : { sql, params: [...this.params], paramTypes: this.params.map((_, i) => this.paramTypes[i]) }
   }
 
   protected printNode(node: ASTNode): string {
