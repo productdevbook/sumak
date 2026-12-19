@@ -112,7 +112,8 @@ describe("column-level constraints removed from an existing column", () => {
     ])
     expect(plan("mssql", constrained, base)).toEqual([
       "ALTER TABLE [users] DROP CONSTRAINT [users_email_key]",
-      "ALTER TABLE [posts] DROP CONSTRAINT [posts_authorId_fkey]; ALTER TABLE [posts] DROP CONSTRAINT [posts_age_check]",
+      "ALTER TABLE [posts] DROP CONSTRAINT [posts_authorId_fkey]",
+      "ALTER TABLE [posts] DROP CONSTRAINT [posts_age_check]",
     ])
   })
 

@@ -1,4 +1,4 @@
-import type { DDLNode } from "../ast/ddl-nodes.ts"
+import type { AlterTableAction, DDLNode } from "../ast/ddl-nodes.ts"
 import { compileDDL } from "../builder/ddl/db.ts"
 import {
   SumakError,
@@ -89,12 +89,32 @@ export function planMigration(
     ...opts,
     columnConstraints: dialect !== "sqlite",
     dialect,
-  })
+  }).flatMap((node) => oneStatementEach(node, dialect))
   assertIndexableColumns(dialect, after)
   assertTypeChangesUnblocked(dialect, nodes, before)
   const steps = nodes.map((n) => compileDDL(db, n))
   const hasDestructiveSteps = nodes.some(isDestructive)
   return Object.freeze({ nodes, steps, hasDestructiveSteps })
+}
+
+/**
+ * A step is one statement: some drivers take no more. SQLite and SQL Server allow one action per
+ * ALTER TABLE, and PostgreSQL a rename only on its own.
+ */
+function oneStatementEach(node: DDLNode, dialect: string): DDLNode[] {
+  if (node.type !== "alter_table" || node.actions.length < 2 || dialect === "mysql") return [node]
+  const groups: AlterTableAction[][] = []
+  let open: AlterTableAction[] | undefined
+  for (const action of node.actions) {
+    const alone =
+      dialect !== "pg" || action.kind === "rename_column" || action.kind === "rename_table"
+    if (alone) {
+      groups.push([action])
+      open = undefined
+    } else if (open === undefined) groups.push((open = [action]))
+    else open.push(action)
+  }
+  return groups.map((actions) => ({ ...node, actions }))
 }
 
 function assertTypeChangesUnblocked(

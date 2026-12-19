@@ -635,7 +635,7 @@ export class DDLPrinter {
         parts.push("UNIQUE")
       }
     }
-    if (col.defaultTo) parts.push("DEFAULT", this.printExpr(col.defaultTo))
+    if (col.defaultTo) parts.push("DEFAULT", this.printDefault(col.defaultTo, dataType))
     if (col.check) {
       if (named) parts.push("CONSTRAINT", this.constraintName(ctx.table, col.name, "check"))
       parts.push("CHECK", `(${this.printExpr(col.check)})`)
@@ -952,10 +952,14 @@ export class DDLPrinter {
     const statements: string[] = []
     if (clauses.length > 0) {
       // pg and MySQL both accept comma-separated multi-action ALTER TABLE
-      // (atomic; the ANSI form). SQLite permits only one action per
+      // (atomic; the ANSI form), except that pg takes a rename only on its own.
+      // SQLite permits only one action per
       // ALTER TABLE; MSSQL permits multiples only within a subset
       // (ADD COLUMN, DROP COLUMN) — safer to emit one-per-statement.
-      const canBatch = this.dialect === "pg" || this.dialect === "mysql"
+      const renames = node.actions.some(
+        (a) => a.kind === "rename_column" || a.kind === "rename_table",
+      )
+      const canBatch = this.dialect === "mysql" || (this.dialect === "pg" && !renames)
       if (canBatch) {
         statements.push(`ALTER TABLE ${tableName} ${clauses.join(", ")}`)
       } else {
@@ -1018,6 +1022,16 @@ export class DDLPrinter {
     )
   }
 
+  /** MySQL takes a default of a TEXT, BLOB or JSON column only as an expression in parentheses. */
+  private printDefault(value: ExpressionNode, dataType: string | undefined): string {
+    const printed = this.printExpr(value)
+    const wrap =
+      this.dialect === "mysql" &&
+      dataType !== undefined &&
+      /^(?:\w*text|\w*blob|json)$/i.test(dataType)
+    return wrap ? `(${printed})` : printed
+  }
+
   private printAlterColumn(
     column: string,
     set: AlterColumnSet,
@@ -1051,7 +1065,7 @@ export class DDLPrinter {
     if (this.dialect === "mysql") {
       switch (set.type) {
         case "set_default":
-          return `ALTER COLUMN ${col} SET DEFAULT ${this.printExpr(set.value)}`
+          return `ALTER COLUMN ${col} SET DEFAULT ${this.printDefault(set.value, definition === undefined ? undefined : mapColumnType("mysql", definition.dataType, definition.dialectTypes).type)}`
         case "drop_default":
           return `ALTER COLUMN ${col} DROP DEFAULT`
         case "set_not_null":

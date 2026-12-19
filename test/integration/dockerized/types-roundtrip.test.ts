@@ -1,13 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { tableRef } from "../../../src/ast/nodes.ts"
+import { compileDDL } from "../../../src/builder/ddl/db.ts"
 import { mssqlDialect } from "../../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../../src/dialect/mysql.ts"
 import type { Driver } from "../../../src/driver/types.ts"
 import { mssqlDriver } from "../../../src/drivers/mssql.ts"
 import { mysql2Driver } from "../../../src/drivers/mysql2.ts"
 import { UnsupportedDialectFeatureError } from "../../../src/errors.ts"
+import { readLiveSchema } from "../../../src/migrate/live.ts"
 import { applyMigration, planMigration } from "../../../src/migrate/runner.ts"
-import { interval, text } from "../../../src/schema/column.ts"
+import { bigint, integer, interval, json, text } from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { sumak } from "../../../src/sumak.ts"
 import { expectedRow, runAllTypes } from "./all-types.ts"
@@ -116,6 +119,47 @@ describe.skipIf(!enabled)("every column factory on a real server", () => {
         schema: defineSchema({ tables: withInterval }),
       })
       expect(() => planMigration(db, {}, withInterval)).toThrow(UnsupportedDialectFeatureError)
+    },
+  )
+
+  it.each([
+    ["mysql", mysqlDialect, () => mysqlDriverInstance],
+    ["mssql", mssqlDialect, () => mssqlDriverInstance],
+  ] as const)(
+    "%s: applies text, JSON and bigint defaults, and several changes of one table",
+    async (_name, dialect, driver) => {
+      const make = (columns: Record<string, any>) =>
+        defineSchema({ tables: { st_defaults: { id: integer().primaryKey(), ...columns } } })
+      const before = make({ old_name: text(), gone_a: text(), gone_b: text() })
+      const after = make({
+        new_name: text(),
+        label: text().notNull().defaultTo("it's"),
+        list: json().defaultTo([1]),
+        big: bigint().notNull().defaultTo(9007199254740993n),
+      })
+      const db = sumak({ dialect: dialect(), driver: driver(), schema: after })
+      const drop = compileDDL(db, {
+        type: "drop_table",
+        table: tableRef("st_defaults"),
+        ifExists: true,
+      })
+      await driver().execute(drop.sql, drop.params)
+      await applyMigration(db, {}, before)
+      await applyMigration(db, before, after, {
+        allowDestructive: true,
+        renames: { columns: { "st_defaults.old_name": "new_name" } },
+      })
+      await db.insertInto("st_defaults").values({ id: 1 }).exec()
+      expect(await db.selectFrom("st_defaults").selectAll().one()).toEqual({
+        id: 1,
+        new_name: null,
+        label: "it's",
+        list: [1],
+        big: 9007199254740993n,
+      })
+      const live = await readLiveSchema(db, after)
+      expect(planMigration(db, live.before, after).steps).toEqual([])
+      await driver().execute(drop.sql, drop.params)
     },
   )
 })
