@@ -213,6 +213,15 @@ export interface TableOptions {
    * refuse it when a statement is printed.
    */
   readonly catalog?: string
+
+  /**
+   * SQLite only: `STRICT`. Every column then prints one of INTEGER, REAL, TEXT and BLOB, so a
+   * `boolean` is an INTEGER and a `timestamp` is TEXT. Other dialects ignore it. An existing
+   * table cannot be changed to or from it.
+   */
+  readonly strict?: boolean
+  /** SQLite only: `WITHOUT ROWID`, which needs a primary key and no `serial()`. Other dialects ignore it. */
+  readonly withoutRowid?: boolean
 }
 
 export interface TableDefinition<
@@ -231,6 +240,8 @@ export interface TableDefinition<
   readonly indexes?: readonly IndexDef[]
   readonly comment?: string
   readonly catalog?: string
+  readonly strict?: boolean
+  readonly withoutRowid?: boolean
 }
 
 /**
@@ -278,7 +289,8 @@ export function defineTable<
     options?.comment !== undefined ? { ...withIndexes, comment: options.comment } : withIndexes
   const withCatalog =
     options?.catalog !== undefined ? { ...withComment, catalog: options.catalog } : withComment
-  return Object.freeze(withCatalog)
+  const withStrict = options?.strict ? { ...withCatalog, strict: true } : withCatalog
+  return Object.freeze(options?.withoutRowid ? { ...withStrict, withoutRowid: true } : withStrict)
 }
 
 type KeyColumns<K> = K extends readonly (infer C)[]
@@ -343,6 +355,8 @@ export interface NormalizedTable {
   readonly comment?: string
   /** Same surface as {@link TableOptions.catalog}. */
   readonly catalog?: string
+  readonly strict?: boolean
+  readonly withoutRowid?: boolean
 }
 
 const normalizedTables = new WeakSet<object>()
@@ -372,6 +386,19 @@ export function isTableDefinition(entry: unknown): entry is TableDefinition {
   return TABLE_DEF_MARKERS.every((k) => k in obj) && typeof obj["name"] === "string"
 }
 
+/** @internal */
+export function withSqliteOptions(
+  table: NormalizedTable,
+  from: { readonly strict?: boolean; readonly withoutRowid?: boolean },
+): NormalizedTable {
+  if (!from.strict && !from.withoutRowid) return table
+  return {
+    ...table,
+    ...(from.strict ? { strict: true } : {}),
+    ...(from.withoutRowid ? { withoutRowid: true } : {}),
+  }
+}
+
 /**
  * Lower a public table entry into the internal {@link NormalizedTable}
  * shape.
@@ -388,7 +415,7 @@ export function normalizeTableEntry(
     if (entry.indexes) (out as { indexes?: readonly IndexDef[] }).indexes = entry.indexes
     if (entry.comment !== undefined) (out as { comment?: string }).comment = entry.comment
     if (entry.catalog !== undefined) (out as { catalog?: string }).catalog = entry.catalog
-    return out
+    return withSqliteOptions(out, entry)
   }
   return { columns: entry }
 }

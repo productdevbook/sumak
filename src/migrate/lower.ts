@@ -152,6 +152,8 @@ function lowerTable(key: string, table: NormalizedTable, names: NameMap): Normal
       : { indexes: table.indexes.map((i) => lowerIndex(i, key, names, own)) }),
     ...(table.comment === undefined ? {} : { comment: table.comment }),
     ...(table.catalog === undefined ? {} : { catalog: table.catalog }),
+    ...(table.strict ? { strict: true } : {}),
+    ...(table.withoutRowid ? { withoutRowid: true } : {}),
   }
 }
 

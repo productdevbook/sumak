@@ -10,6 +10,7 @@ import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
 import { InvalidSchemaError } from "../../src/errors.ts"
 import { readLiveSchema } from "../../src/migrate/live.ts"
 import { applyMigration, planMigration, runPlan } from "../../src/migrate/runner.ts"
+import { sql } from "../../src/query/sql.ts"
 import { bigint, integer, json, jsonb, text, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
@@ -104,24 +105,35 @@ describe("planned steps", () => {
     ])
   })
 
-  it("mysql keeps one ALTER TABLE", () => {
-    const before = make({ oldName: text() })
-    const after = make({ newName: text(), added: text() })
+  it("mysql batches all but renames", () => {
+    const before = make({ oldName: integer() })
+    const after = make({ newName: bigint(), added: text() })
     const db = sumak({ dialect: mysqlDialect(), schema: after })
     const plan = planMigration(db, before, after, {
       renames: { columns: { "rows.old_name": "new_name" } },
     })
     expect(plan.steps.map((s) => s.sql)).toEqual([
-      "ALTER TABLE `rows` RENAME COLUMN `old_name` TO `new_name`, ADD COLUMN `added` text",
+      "ALTER TABLE `rows` RENAME COLUMN `old_name` TO `new_name`",
+      "ALTER TABLE `rows` ADD COLUMN `added` text, MODIFY COLUMN `new_name` bigint",
     ])
   })
 
   it("mysql changes a text default with MODIFY", () => {
-    const before = make({ note: text(), code: integer() })
-    const after = make({ note: text().defaultTo("x"), code: integer().defaultTo(1) })
+    const before = make({
+      note: text(),
+      code: integer(),
+      state: text().oneOf(["a", "b"]),
+      at: timestamp(),
+    })
+    const after = make({
+      note: text().defaultTo("x"),
+      code: integer().defaultTo(1),
+      state: text().oneOf(["a", "b"]).defaultTo("a"),
+      at: timestamp().defaultTo(sql`CURRENT_TIMESTAMP`),
+    })
     const db = sumak({ dialect: mysqlDialect(), schema: after })
     expect(planMigration(db, before, after).steps.map((s) => s.sql)).toEqual([
-      "ALTER TABLE `rows` MODIFY COLUMN `note` text DEFAULT ('x'), ALTER COLUMN `code` SET DEFAULT 1",
+      "ALTER TABLE `rows` MODIFY COLUMN `note` text DEFAULT ('x'), ALTER COLUMN `code` SET DEFAULT 1, ALTER COLUMN `state` SET DEFAULT 'a', MODIFY COLUMN `at` datetime(6) DEFAULT CURRENT_TIMESTAMP(6)",
     ])
   })
 

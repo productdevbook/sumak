@@ -91,6 +91,16 @@ export declare function avg(x: Arg<Num>, options?: {
 }): Expression<number | null>;
 ````
 
+## blob
+
+- stability: stable
+- declared in: dist/schema/dialect-types.d.mts
+
+````ts
+/** A SQLite `BLOB`, read as a `Uint8Array`; `BLOB` is also what a STRICT table allows for bytes. */
+export declare function blob(): NullableColumn<Uint8Array>;
+````
+
 ## caseOn
 
 - stability: stable

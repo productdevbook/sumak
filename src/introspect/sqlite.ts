@@ -27,6 +27,7 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
     [],
   )) as { name: string; sql: string | null }[]
 
+  const flags = await tableFlags(driver)
   const out: IntrospectedTable[] = []
   for (const t of tables) {
     const cols = (await driver.query(`PRAGMA table_info(${quote(t.name)})`, [])) as {
@@ -158,7 +159,12 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
     if (checks.length > 0) constraints.checks = checks
     if (compositeFks.length > 0) constraints.foreignKeys = compositeFks
 
-    const entry: IntrospectedTable = { name: t.name, columns }
+    const entry: IntrospectedTable = {
+      name: t.name,
+      columns,
+      ...(flags.get(t.name)?.strict ? { strict: true } : {}),
+      ...(flags.get(t.name)?.withoutRowid ? { withoutRowid: true } : {}),
+    }
     if (Object.keys(constraints).length > 0) {
       ;(entry as { constraints?: IntrospectedConstraints }).constraints = constraints
     }
@@ -171,6 +177,21 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
   return { dialect: "sqlite", tables: out }
 }
 
+/** `pragma_table_list` has STRICT and WITHOUT ROWID from SQLite 3.37; an older database reads as neither. */
+async function tableFlags(
+  driver: Driver,
+): Promise<Map<string, { strict: boolean; withoutRowid: boolean }>> {
+  try {
+    const rows = (await driver.query(
+      `SELECT name, strict, wr FROM pragma_table_list WHERE schema = 'main' AND type = 'table'`,
+      [],
+    )) as { name: string; strict: number; wr: number }[]
+    return new Map(rows.map((r) => [r.name, { strict: r.strict === 1, withoutRowid: r.wr === 1 }]))
+  } catch {
+    return new Map()
+  }
+}
+
 type Writable<T> = { -readonly [K in keyof T]: T[K] }
 
 /**
@@ -179,12 +200,10 @@ type Writable<T> = { -readonly [K in keyof T]: T[K] }
  * nested parens survive. We skip quoted strings and identifiers so
  * `CHECK` inside a string literal doesn't confuse us.
  *
- * The result has no `name` — SQLite lets you write
- * `CONSTRAINT nm CHECK (...)`; we don't try to recover that here
- * because the raw DDL might not normalise whitespace consistently.
+ * A clause written as `CONSTRAINT nm CHECK (...)` carries its `name`.
  */
-function extractChecks(ddl: string): Array<{ expression: string }> {
-  const out: Array<{ expression: string }> = []
+function extractChecks(ddl: string): Array<{ name?: string; expression: string }> {
+  const out: Array<{ name?: string; expression: string }> = []
   let i = 0
   while (i < ddl.length) {
     const rest = ddl.slice(i)
@@ -210,7 +229,14 @@ function extractChecks(ddl: string): Array<{ expression: string }> {
       j++
     }
     if (depth === 0) {
-      out.push({ expression: ddl.slice(start, j - 1).trim() })
+      const named = /\bCONSTRAINT\s+("(?:[^"]|"")+"|\w+)\s*$/i.exec(ddl.slice(0, i + m.index))
+      const name = named?.[1]
+      out.push({
+        ...(name === undefined
+          ? {}
+          : { name: name.startsWith('"') ? name.slice(1, -1).replaceAll('""', '"') : name }),
+        expression: ddl.slice(start, j - 1).trim(),
+      })
       i = j
     } else {
       break
@@ -270,7 +296,7 @@ function mapSqliteType(declared: string): string {
   if (t.includes("int")) return "integer"
   if (t.includes("char") || t.includes("text") || t.includes("clob")) return "text"
   if (t.includes("real") || t.includes("floa") || t.includes("doub")) return "doublePrecision"
-  if (t.includes("blob")) return "bytea"
+  if (t.includes("blob")) return "blob"
   if (t.includes("bool")) return "boolean"
   if (t === "") return "text"
   return t

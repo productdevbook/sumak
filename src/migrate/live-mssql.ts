@@ -324,7 +324,7 @@ export async function readLiveMssql(
       }
 
       const out: Outcome = { removals: [], warnings: [] }
-      const tables = composeTables(desiredTables, entriesByTable, liveTables, scratch, out)
+      const tables = composeTables(desiredTables, entriesByTable, liveTables, scratch, out, "mssql")
 
       const views: Record<string, CreateViewNode> = {}
       if (wantsViews) {

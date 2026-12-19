@@ -25,6 +25,10 @@ export interface IntrospectedColumn {
   readonly customType?: string
   /** Set when the column's type is one of {@link IntrospectedSchema.enums}; `dataType` then holds the enum's name. */
   readonly enumName?: string
+  /** MySQL integer types: the column is `UNSIGNED`. */
+  readonly unsigned?: boolean
+  /** The values a text column is limited to: a MySQL ENUM, or a CHECK of the shape `oneOf` prints. */
+  readonly oneOf?: readonly string[]
   readonly isPrimaryKey: boolean
   readonly isUnique: boolean
   readonly defaultExpression?: string
@@ -98,6 +102,10 @@ export interface IntrospectedTable {
   readonly columns: readonly IntrospectedColumn[]
   readonly constraints?: IntrospectedConstraints
   readonly indexes?: readonly IntrospectedIndex[]
+  /** SQLite: the table is `STRICT`. */
+  readonly strict?: boolean
+  /** SQLite: the table is `WITHOUT ROWID`. */
+  readonly withoutRowid?: boolean
 }
 
 export interface IntrospectedEnum {

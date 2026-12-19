@@ -268,7 +268,7 @@ describe("introspectMssql — column types", () => {
     return schema.tables[0]!.columns.map((c) => [c.name, c.dataType])
   }
 
-  it("reads nvarchar(max) and varchar(max) as text and sized strings as varchar", async () => {
+  it("reads nvarchar(max) and varchar(max) as text and a sized nvarchar as nvarchar(n)", async () => {
     expect(
       await read([
         column("a", "nvarchar", { CHARACTER_MAXIMUM_LENGTH: -1 }),
@@ -278,7 +278,7 @@ describe("introspectMssql — column types", () => {
     ).toEqual([
       ["a", "text"],
       ["b", "text"],
-      ["c", "varchar"],
+      ["c", "nvarchar"],
     ])
   })
 
@@ -294,7 +294,7 @@ describe("introspectMssql — column types", () => {
       ]),
     ).toEqual([
       ["a", "boolean"],
-      ["b", "timestamp"],
+      ["b", "datetime2"],
       ["c", "timestamptz"],
       ["d", "uuid"],
       ["e", "bytea"],

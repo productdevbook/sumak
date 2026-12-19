@@ -272,7 +272,7 @@ export async function introspectMysql(
     const fk = fkMap.get(pkKey)
     const col: IntrospectedColumn = {
       name: row.column_name,
-      dataType: mapMysqlType(row.data_type, isSerial, row.column_type),
+      ...mysqlColumnType(row.data_type, isSerial, row.column_type),
       nullable: row.is_nullable === "YES",
       isPrimaryKey: row.column_key === "PRI",
       isUnique: row.column_key === "UNI" || uqSingleColumn.has(pkKey),
@@ -407,6 +407,50 @@ function stripOuterParens(expr: string): string {
     }
   }
   return e.slice(1, -1).trim()
+}
+
+type MysqlColumnType = Pick<
+  IntrospectedColumn,
+  "dataType" | "typeArgs" | "unsigned" | "oneOf" | "customType"
+>
+
+/** The values of `enum('a','b')` as MySQL prints `column_type`: a quote is doubled and a backslash is escaped. */
+export function parseEnumValues(columnType: string): string[] | undefined {
+  const body = /^enum\((.*)\)$/is.exec(columnType.trim())?.[1]
+  if (body === undefined) return undefined
+  const values: string[] = []
+  const item = /'((?:[^'\\]|''|\\.)*)'(?:,|$)/gy
+  let at = 0
+  for (let m = item.exec(body); m !== null; m = item.exec(body)) {
+    values.push(m[1]!.replaceAll("''", "'").replace(/\\(.)/g, "$1"))
+    at = item.lastIndex
+  }
+  return at === body.length && values.length > 0 ? values : undefined
+}
+
+function mysqlColumnType(dataType: string, isSerial: boolean, columnType = ""): MysqlColumnType {
+  const t = dataType.toLowerCase()
+  const full = columnType.toLowerCase()
+  const unsigned = /\bunsigned\b/.test(full)
+  if (t === "tinyint" && full.startsWith("tinyint(1)")) return { dataType: "boolean" }
+  if (!isSerial && (t === "tinyint" || t === "mediumint")) {
+    return { dataType: t, ...(unsigned ? { unsigned: true } : {}) }
+  }
+  if (t === "year") return { dataType: "year" }
+  if (t === "decimal" || t === "numeric") {
+    const args = /\((\d+)\s*,\s*(\d+)\)/.exec(full)
+    if (args) return { dataType: "decimal", typeArgs: [Number(args[1]), Number(args[2])] }
+  }
+  if (t === "enum") {
+    const oneOf = parseEnumValues(columnType)
+    if (oneOf !== undefined) return { dataType: "text", oneOf }
+  }
+  if (t === "datetime" || t === "timestamp") {
+    const digits = Number(/\((\d)\)/.exec(full)?.[1] ?? 0)
+    if (t === "datetime" && digits === 6) return { dataType: "timestamp" }
+    return { dataType: "timestamp", customType: digits === 0 ? t : `${t}(${digits})` }
+  }
+  return { dataType: mapMysqlType(dataType, isSerial, columnType) }
 }
 
 function mapMysqlType(dataType: string, isSerial: boolean, columnType = ""): string {

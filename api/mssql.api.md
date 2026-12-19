@@ -235,6 +235,16 @@ export declare function dateSub<A extends Arg<Time>>(x: A, amount: number, unit:
 export declare function dateTrunc<A extends Arg<Time>>(unit: string, x: A): Expression<Maybe<A, Date>>;
 ````
 
+## datetime2
+
+- stability: stable
+- declared in: dist/schema/dialect-types.d.mts
+
+````ts
+/** A SQL Server `DATETIME2(precision)`, precision 0 to 7 fractional digits, read as a `Date`. */
+export declare function datetime2(precision?: number): NullableColumn<Date, Date | string, Date | string>;
+````
+
 ## degrees
 
 - stability: stable
@@ -475,6 +485,16 @@ export declare function mergeActionMssql(): Expression<string>;
 export declare function min<A extends Arg<unknown>>(x: A): Expression<Of<A> | null>;
 ````
 
+## money
+
+- stability: stable
+- declared in: dist/schema/dialect-types.d.mts
+
+````ts
+/** A SQL Server `MONEY`, read as a `string` with four decimals; the driver hands back a double, exact to 15 digits. */
+export declare function money(): NullableColumn<string, string | number, string | number>;
+````
+
 ## mssqlDialect
 
 - stability: stable
@@ -537,6 +557,16 @@ export declare function ntile(buckets: number): Expression<number>;
 ````ts
 /** NULL when the two are equal, else the first. */
 export declare function nullif<A extends Arg<unknown>>(a: A, b: Arg<Of<A>>): Expression<Of<A> | null>;
+````
+
+## nvarchar
+
+- stability: stable
+- declared in: dist/schema/dialect-types.d.mts
+
+````ts
+/** A SQL Server `NVARCHAR(n)` with `n` from 1 to 4000, or `NVARCHAR(max)`. */
+export declare function nvarchar(length: number | "max"): NullableColumn<string>;
 ````
 
 ## pi

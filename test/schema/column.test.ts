@@ -135,9 +135,10 @@ describe("Column builders", () => {
     expect(bytea()._def.dataType).toBe("bytea")
   })
 
-  it("enumType creates enum column", () => {
+  it("enumType is text().oneOf(values)", () => {
     const col = enumType("active", "inactive", "banned")
-    expect(col._def.dataType).toBe("enum('active','inactive','banned')")
+    expect(col._def.dataType).toBe("text")
+    expect(col._def.oneOf).toEqual(["active", "inactive", "banned"])
   })
 })
 

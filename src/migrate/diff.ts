@@ -21,7 +21,8 @@ import type { ExpressionNode } from "../ast/nodes.ts"
 import type { TableRefNode } from "../ast/nodes.ts"
 import { tableRef } from "../ast/nodes.ts"
 import { InvalidMigrationPlanError, InvalidSchemaError, SumakError } from "../errors.ts"
-import { mapColumnType } from "../printer/ddl-types.ts"
+import { mapColumnType, oneOfExpression } from "../printer/ddl-types.ts"
+import type { ColumnShape } from "../printer/ddl-types.ts"
 import { withoutCatalogTables } from "../schema/catalog.ts"
 import type { ColumnBuilder, ColumnDef } from "../schema/column.ts"
 import { isSchema } from "../schema/define-schema.ts"
@@ -35,6 +36,7 @@ import {
   normalizeKeyDef,
   normalizeUniqueDef,
   resolveCheckExpression,
+  withSqliteOptions,
 } from "../schema/table.ts"
 import type {
   CheckDef,
@@ -287,7 +289,10 @@ export function diffSchemas(
     ...renameTableNodes,
   )
 
-  const enumDiff = diffEnums(before.enums, after.enums)
+  const enumDiff =
+    opts.dialect === undefined || opts.dialect === "pg"
+      ? diffEnums(before.enums, after.enums)
+      : { create: [], drop: [], removed: [] }
   if (enumDiff.removed.length > 0) {
     const stillUsed = enumsInUse(
       Object.values(afterNorm).flatMap((t) => Object.values(t.columns).map((c) => c._def.dataType)),
@@ -566,7 +571,7 @@ export function isDestructive(node: DDLNode): boolean {
       return node.actions.some(
         (a) =>
           a.kind === "drop_column" ||
-          a.kind === "drop_constraint" ||
+          (a.kind === "drop_constraint" && a.relax !== true) ||
           (a.kind === "alter_column" &&
             (a.set.type === "drop_identity" ||
               (a.set.type === "set_data_type" && a.set.narrowing === true))),
@@ -587,6 +592,24 @@ interface TableDiff {
 
 function columnRenameSplit(key: string, table: string): number | undefined {
   return key.startsWith(`${table}.`) && key.length > table.length + 1 ? table.length : undefined
+}
+
+function assertSqliteOptions(
+  table: string,
+  before: NormalizedTable,
+  after: NormalizedTable,
+  dialect: SQLDialect | undefined,
+): void {
+  if (dialect !== undefined && dialect !== "sqlite") return
+  for (const [option, label] of [
+    ["strict", "STRICT"],
+    ["withoutRowid", "WITHOUT ROWID"],
+  ] as const) {
+    if ((before[option] ?? false) === (after[option] ?? false)) continue
+    throw new InvalidMigrationPlanError(
+      `cannot change ${label} of table "${table}": SQLite has no ALTER for it and sumak does not rebuild tables; create the table anew, copy the rows, drop the old one`,
+    )
+  }
 }
 
 function tableRefOf(key: string): TableRefNode {
@@ -634,7 +657,10 @@ function diffTable(
   const removed = [...beforeCols].filter((c) => !afterCols.has(c) && !renamedFrom.has(c))
   const shared = [...afterCols].filter((c) => beforeCols.has(c) && !renamedTo.has(c))
 
-  const removedKeys = columnConstraints ? derivedConstraints(name, before.columns, removed) : []
+  assertSqliteOptions(name, before, after, dialect)
+  const removedKeys = columnConstraints
+    ? derivedConstraints(name, before.columns, removed, dialect)
+    : []
   const keyActions: AlterTableAction[] = removedKeys.map((c): AlterTableAction => ({
     kind: "drop_constraint",
     name: c.name!,
@@ -736,17 +762,25 @@ function diffTable(
   // same-named constraint; unnamed constraints are matched purely by
   // their body (see `signConstraint`). Splitting additions vs. drops
   // keeps them on either side of the destructive gate.
+  const derivedBefore = derivedConstraints(name, before.columns, shared, dialect)
+  const derivedAfter = derivedConstraints(name, after.columns, shared, dialect)
   const { dropped, addedConstraints } = diffConstraints(
     before.constraints,
     after.constraints,
-    derivedConstraints(name, before.columns, shared),
-    derivedConstraints(name, after.columns, shared),
+    derivedBefore,
+    derivedAfter,
+  )
+  const listedNames = new Set(
+    [...derivedBefore, ...derivedAfter].filter((n) => oneOfNodes.has(n)).map((n) => n.name),
   )
   if (!columnConstraints) {
     for (const list of [dropped, addedConstraints]) {
-      for (let i = list.length - 1; i >= 0; i--) if (derivedNodes.has(list[i]!)) list.splice(i, 1)
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (derivedNodes.has(list[i]!) && !oneOfNodes.has(list[i]!)) list.splice(i, 1)
+      }
     }
   }
+  const relaxedDrops: AlterTableAction[] = []
   const trailingActions: AlterTableAction[] = []
   const skippedDrops = new Set<string>()
   for (const c of dropped) {
@@ -757,10 +791,14 @@ function diffTable(
           `DROP CONSTRAINT needs a name — give the constraint a \`name\` in the "before" schema`,
       )
     }
-    keyActions.push({ kind: "drop_constraint", name: c.name })
+    if (listedNames.has(c.name))
+      relaxedDrops.push({ kind: "drop_constraint", name: c.name, relax: true })
+    else keyActions.push({ kind: "drop_constraint", name: c.name })
   }
   if (skipDestructive) {
-    for (const c of dropped) if (c.name !== undefined) skippedDrops.add(c.name)
+    for (const c of dropped) {
+      if (c.name !== undefined && !listedNames.has(c.name)) skippedDrops.add(c.name)
+    }
   }
   for (const c of addedConstraints) {
     if (c.name !== undefined && skippedDrops.has(c.name)) continue
@@ -790,6 +828,13 @@ function diffTable(
       type: "alter_table",
       table: tableRefOf(name),
       actions: keyActions,
+    } satisfies AlterTableNode)
+  }
+  if (relaxedDrops.length > 0) {
+    result.additive.unshift({
+      type: "alter_table",
+      table: tableRefOf(name),
+      actions: relaxedDrops,
     } satisfies AlterTableNode)
   }
   for (const n of indexDelta.dropped) result.dropKeys.push(n)
@@ -1019,6 +1064,7 @@ function assertColumnTypes(dialect: SQLDialect, tables: Record<string, Normalize
     for (const column of Object.values(table.columns)) {
       const def = column._def
       if (def.dialectTypes !== undefined) mapColumnType(dialect, def.dataType, def.dialectTypes)
+      else mapColumnType(dialect, def.dataType)
     }
   }
 }
@@ -1030,7 +1076,14 @@ function typeChanged(
 ): boolean {
   const own = before.dialectTypes
   const next = after.dialectTypes
-  if (own === undefined && next === undefined) return before.dataType !== after.dataType
+  if (own === undefined && next === undefined) {
+    if (before.dataType !== after.dataType) return true
+    return (
+      dialect === "mysql" &&
+      mapColumnType(dialect, before.dataType, undefined, shapeOf(before)).type !==
+        mapColumnType(dialect, after.dataType, undefined, shapeOf(after)).type
+    )
+  }
   if (dialect === undefined) {
     const names = ["pg", "mysql", "sqlite", "mssql"] as const
     return names.some((d) =>
@@ -1041,8 +1094,8 @@ function typeChanged(
     )
   }
   return (
-    mapColumnType(dialect, before.dataType, before.dialectTypes).type !==
-    mapColumnType(dialect, after.dataType, after.dialectTypes).type
+    mapColumnType(dialect, before.dataType, before.dialectTypes, shapeOf(before)).type !==
+    mapColumnType(dialect, after.dataType, after.dialectTypes, shapeOf(after)).type
   )
 }
 
@@ -1180,6 +1233,13 @@ function alterColumn(table: string, column: string, set: AlterColumnSet): AlterT
     type: "alter_table",
     table: tableRefOf(table),
     actions: [{ kind: "alter_column", column, set }],
+  }
+}
+
+function shapeOf(def: ColumnDef): ColumnShape {
+  return {
+    ...(def.oneOf === undefined ? {} : { oneOf: def.oneOf }),
+    ...(def.enumName === undefined ? {} : { enumName: def.enumName }),
   }
 }
 
@@ -1361,6 +1421,8 @@ function columnDefinitionFromDef(name: string, def: ColumnDef): ColumnDefinition
     dataType: def.dataType,
   }
   if (def.dialectTypes !== undefined) node.dialectTypes = { ...def.dialectTypes }
+  if (def.oneOf !== undefined) node.oneOf = [...def.oneOf]
+  if (def.enumName !== undefined) node.enumName = def.enumName
   if (def.isNotNull) node.notNull = true
   if (def.isPrimaryKey) node.primaryKey = true
   if (def.isUnique) node.unique = true
@@ -1418,6 +1480,8 @@ export function createTableFromSchema(name: string, table: NormalizedTable): Cre
       columnDefinitionFromBuilder(colName, builder),
     ),
     constraints: materializeConstraints(table.constraints),
+    ...(table.strict ? { strict: true } : {}),
+    ...(table.withoutRowid ? { withoutRowid: true } : {}),
   }
 }
 
@@ -1565,6 +1629,18 @@ function diffConstraints(
 
 const derivedNodes = new WeakSet<object>()
 
+const oneOfNodes = new WeakSet<object>()
+
+/** The values a column's CHECK holds it to on this dialect; MySQL has an ENUM, and PostgreSQL a named type for a `namedEnum`. */
+function listedValues(
+  def: ColumnDef,
+  dialect: SQLDialect | undefined,
+): readonly string[] | undefined {
+  if (def.oneOf === undefined || dialect === "mysql") return undefined
+  if (def.enumName !== undefined && (dialect === undefined || dialect === "pg")) return undefined
+  return def.oneOf
+}
+
 /**
  * The constraints a column's own `.unique()`, `.check()` and `.references()` stand for, named
  * after the table and column. A table-level constraint with the same body is the same key.
@@ -1573,6 +1649,7 @@ function derivedConstraints(
   tableKey: string,
   columns: NormalizedTable["columns"],
   names: readonly string[],
+  dialect?: SQLDialect,
 ): TableConstraintNode[] {
   const table = splitTableKey(tableKey).name
   const out: TableConstraintNode[] = []
@@ -1590,6 +1667,16 @@ function derivedConstraints(
         columns: [column],
         ...(def.uniqueNullsNotDistinct ? { nullsNotDistinct: true } : {}),
       })
+    }
+    const listed = listedValues(def, dialect)
+    if (listed !== undefined) {
+      const node: TableConstraintNode = {
+        type: "check_constraint",
+        name: columnConstraintName(table, column, "check"),
+        expression: oneOfExpression(column, listed),
+      }
+      oneOfNodes.add(node)
+      push(node)
     }
     if (def.check) {
       push({
@@ -1747,11 +1834,17 @@ export function normalizeSchema(schema: SchemaDef): Record<string, NormalizedTab
   const out: Record<string, NormalizedTable> = {}
   for (const [name, entry] of Object.entries(schema)) {
     if (isTableDefinition(entry)) {
-      out[name] = buildNormalized(entry.columns, entry.constraints, entry.indexes, entry.comment)
+      out[name] = withSqliteOptions(
+        buildNormalized(entry.columns, entry.constraints, entry.indexes, entry.comment),
+        entry,
+      )
       continue
     }
     if (isNormalizedTable(entry)) {
-      out[name] = buildNormalized(entry.columns, entry.constraints, entry.indexes, entry.comment)
+      out[name] = withSqliteOptions(
+        buildNormalized(entry.columns, entry.constraints, entry.indexes, entry.comment),
+        entry,
+      )
       continue
     }
     out[name] = { columns: entry }

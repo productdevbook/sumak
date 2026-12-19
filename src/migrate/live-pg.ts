@@ -652,6 +652,7 @@ function compose(
         l,
         scratch.tables.get(name),
         out,
+        "pg",
       )
     }
   }

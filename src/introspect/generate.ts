@@ -102,7 +102,7 @@ function keyOf(names: Naming, table: string, column: string): string {
  *  - Composite UNIQUE and composite foreign keys are not emitted.
  */
 export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOptions = {}): string {
-  const schema = qualifyTables(input)
+  const schema = qualifyTables(liftOneOf(input))
   const indent = " ".repeat(opts.indent ?? 0)
   const includeImport = opts.includeImport ?? true
   const names = naming(schema, opts.casing ?? "auto")
@@ -131,7 +131,7 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
   if (!hasObjects) {
     const tableBlocks = renderTables(schema, indent, usedFactories, usage, enumConsts, names)
     const importLine = includeImport ? renderImports(usedFactories, usage) : ""
-    const customs = customTypeLines(usage, indent)
+    const customs = customTypeLines(usage, indent, schema.dialect)
     return (
       `${importLine}${customs.length > 0 ? `${customs.join("\n")}\n\n` : ""}${indent}export const ${varName} = {\n` +
       `${tableBlocks.join("\n")}\n` +
@@ -168,7 +168,7 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
   }
 
   const enums = schema.enums ?? []
-  const preamble: string[] = customTypeLines(usage, indent)
+  const preamble: string[] = customTypeLines(usage, indent, schema.dialect)
   if (preamble.length > 0) preamble.push("")
   if (enums.length > 0) {
     usedFactories.add("namedEnum")
@@ -271,6 +271,66 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
   )
 }
 
+const TEXT_FACTORIES = new Set(["text", "varchar", "char"])
+
+/** The values of a CHECK of the shape `oneOf` prints, or as PostgreSQL deparses it; `undefined` for any other text. */
+function oneOfValues(expression: string, column: string): string[] | undefined {
+  const values: string[] = []
+  const skeleton = expression
+    .replace(/^\s*CHECK\b/i, "")
+    .replace(/'((?:[^']|'')*)'/g, (_, value: string) => {
+      values.push(value.replaceAll("''", "'"))
+      return "\u0001"
+    })
+    .replace(/::(?:character varying|[a-z_]+)(?:\[\])?/gi, "")
+    .replace(/[\s()"]/g, "")
+  const named = column.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const shape = new RegExp(`^${named}(?:IN|=ANYARRAY\\[)\u0001(?:,\u0001)*\\]?$`)
+  return shape.test(skeleton) && values.length > 0 ? values : undefined
+}
+
+/** A CHECK named for its column and holding it to a list of values becomes the column's `.oneOf()`. */
+function liftOneOf(schema: IntrospectedSchema): IntrospectedSchema {
+  if (schema.dialect !== "pg" && schema.dialect !== "sqlite") return schema
+  return {
+    ...schema,
+    tables: schema.tables.map((t) => {
+      const checks = t.constraints?.checks ?? []
+      const lifted = new Map<string, string[]>()
+      const consumed = new Set<(typeof checks)[number]>()
+      for (const c of t.columns) {
+        if (
+          !TEXT_FACTORIES.has(c.dataType) ||
+          c.arrayDims !== undefined ||
+          c.enumName !== undefined
+        ) {
+          continue
+        }
+        const wanted = `${t.name}_${c.name}_check`
+        const check = checks.find((k) => k.name === wanted)
+        const values = check === undefined ? undefined : oneOfValues(check.expression, c.name)
+        if (check !== undefined && values !== undefined) {
+          lifted.set(c.name, values)
+          consumed.add(check)
+        }
+      }
+      if (lifted.size === 0) return t
+      const rest = checks.filter((k) => !consumed.has(k))
+      const { checks: _checks, ...constraints } = t.constraints ?? {}
+      const { constraints: _all, ...table } = t
+      return {
+        ...table,
+        columns: t.columns.map((c) =>
+          lifted.has(c.name) ? { ...c, oneOf: lifted.get(c.name)! } : c,
+        ),
+        ...(rest.length > 0 || Object.keys(constraints).length > 0
+          ? { constraints: { ...constraints, ...(rest.length > 0 ? { checks: rest } : {}) } }
+          : {}),
+      }
+    }),
+  }
+}
+
 function qualifyTables(schema: IntrospectedSchema): IntrospectedSchema {
   const listed = schema.schemas ?? []
   if (listed.length === 0) return schema
@@ -358,6 +418,13 @@ const PG_FACTORIES: ReadonlySet<string> = new Set([
   "vector",
 ])
 
+const DIALECT_FACTORIES: Readonly<Record<string, ReadonlySet<string>>> = {
+  "sumak/pg": PG_FACTORIES,
+  "sumak/mysql": new Set(["decimal", "mediumint", "tinyint", "year"]),
+  "sumak/sqlite": new Set(["blob"]),
+  "sumak/mssql": new Set(["datetime2", "money", "nvarchar"]),
+}
+
 const IMPORTED_NAMES: ReadonlySet<string> = new Set([
   "bigint",
   "bigserial",
@@ -387,35 +454,49 @@ const IMPORTED_NAMES: ReadonlySet<string> = new Set([
   "varchar",
 ])
 
-function customName(usage: Usage, type: string): string {
+function customName(usage: Usage, type: string, dialect: Dialect): string {
   const known = usage.customs.get(type)
   if (known !== undefined) return known
   let name = type.replace(/[^A-Za-z0-9_]/g, "_").replace(/^(\d)/, "_$1")
   const taken = new Set(usage.customs.values())
-  while (taken.has(name) || IMPORTED_NAMES.has(name) || PG_FACTORIES.has(name)) name += "_"
+  while (
+    taken.has(name) ||
+    IMPORTED_NAMES.has(name) ||
+    DIALECT_FACTORIES[`sumak/${dialect}`]?.has(name)
+  ) {
+    name += "_"
+  }
   usage.customs.set(type, name)
   return name
 }
 
-function customTypeLines(usage: Usage, indent: string): string[] {
-  return [...usage.customs].map(
-    ([type, name]) =>
-      `${indent}const ${name} = customType<{ data: string }>({ dataType: { pg: ${str(type)} } })`,
-  )
+function customTypeLines(usage: Usage, indent: string, dialect: Dialect): string[] {
+  return [...usage.customs].map(([type, name]) => {
+    const data = dialect === "mysql" && /^(?:datetime|timestamp)/.test(type) ? "Date" : "string"
+    return `${indent}const ${name} = customType<{ data: ${data} }>({ dataType: { ${dialect}: ${str(type)} } })`
+  })
 }
 
 function renderImports(factories: ReadonlySet<string>, usage: Usage): string {
   const all = [...factories]
+  const dialectOf = (f: string): string | undefined =>
+    Object.entries(DIALECT_FACTORIES).find(([, set]) => set.has(f))?.[0]
   const main = [
-    ...all.filter((f) => !PG_FACTORIES.has(f)),
+    ...all.filter((f) => dialectOf(f) === undefined),
     ...(usage.sql ? ["sql"] : []),
     ...(usage.customs.size > 0 ? ["customType"] : []),
   ].sort()
-  const pg = all.filter((f) => PG_FACTORIES.has(f)).sort()
+  const dialectImports = Object.keys(DIALECT_FACTORIES)
+    .map((entry) => [entry, all.filter((f) => dialectOf(f) === entry).sort()] as const)
+    .filter(([, names]) => names.length > 0)
   const ddl = [...usage.ddl].sort()
   return (
-    (main.length > 0 || pg.length === 0 ? `import { ${main.join(", ")} } from "sumak"\n` : "") +
-    (pg.length > 0 ? `import { ${pg.join(", ")} } from "sumak/pg"\n` : "") +
+    (main.length > 0 || dialectImports.length === 0
+      ? `import { ${main.join(", ")} } from "sumak"\n`
+      : "") +
+    dialectImports
+      .map(([entry, names]) => `import { ${names.join(", ")} } from "${entry}"\n`)
+      .join("") +
     (ddl.length > 0 ? `import { ${ddl.join(", ")} } from "sumak/ddl"\n` : "") +
     "\n"
   )
@@ -437,7 +518,8 @@ function renderTables(
         ? t.constraints.primaryKey
         : undefined
     const checks = t.constraints?.checks ?? []
-    const wrapped = compositePk !== undefined || checks.length > 0
+    const wrapped =
+      compositePk !== undefined || checks.length > 0 || t.strict === true || t.withoutRowid === true
     if (wrapped) {
       usedFactories.add("defineTable")
       lines.push(`${indent}  ${identifier(t.name)}: defineTable(${str(t.name)}, {`)
@@ -615,7 +697,12 @@ function renderTableOptions(
   indent: string,
   names: Naming,
 ): string[] {
-  const lines = [`${indent}  }, {`, `${indent}    constraints: {`]
+  const lines = [`${indent}  }, {`]
+  if (t.strict) lines.push(`${indent}    strict: true,`)
+  if (t.withoutRowid) lines.push(`${indent}    withoutRowid: true,`)
+  const checks = t.constraints?.checks ?? []
+  if (!compositePk && checks.length === 0) return lines
+  lines.push(`${indent}    constraints: {`)
   if (compositePk) {
     const cols = `[${compositePk.columns.map((c) => str(keyOf(names, t.name, c))).join(", ")}]`
     lines.push(
@@ -624,7 +711,6 @@ function renderTableOptions(
         : `${indent}      primaryKey: ${cols},`,
     )
   }
-  const checks = t.constraints?.checks ?? []
   if (checks.length > 0) {
     lines.push(`${indent}      checks: [`)
     for (const ck of checks) {
@@ -649,14 +735,18 @@ function renderColumn(
   const enumConst = c.enumName === undefined ? undefined : enumConsts.get(c.enumName)
   const knownType = /^[A-Za-z_][A-Za-z0-9_]*$/.test(c.dataType)
   const dataType = knownType ? c.dataType : "text"
-  const custom = c.customType === undefined ? undefined : customName(usage, c.customType)
+  const custom = c.customType === undefined ? undefined : customName(usage, c.customType, dialect)
   const factory = enumConst === undefined && custom === undefined ? dataType : undefined
   const isPrimaryKey = c.isPrimaryKey && !inCompositePk
   const args = c.typeArgs === undefined ? "" : c.typeArgs.join(", ")
+  const options = c.unsigned ? "{ unsigned: true }" : ""
   const parts: string[] = [
-    enumConst !== undefined ? `${enumConst}.column()` : `${custom ?? dataType}(${args})`,
+    enumConst !== undefined
+      ? `${enumConst}.column()`
+      : `${custom ?? dataType}(${args === "" ? options : args})`,
   ]
   if (c.identity !== undefined) parts.push(identityCall(c.identity))
+  if (c.oneOf !== undefined) parts.push(`.oneOf(${str(c.oneOf)})`)
   const needsNotNull = !c.nullable && !isPrimaryKey && c.identity === undefined
   if (c.arrayDims !== undefined) {
     if (needsNotNull) parts.push(".notNull()")

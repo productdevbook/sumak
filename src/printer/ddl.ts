@@ -69,7 +69,8 @@ import {
   validateOperator,
 } from "../utils/security.ts"
 import { printRoleNode } from "./ddl-roles.ts"
-import { mapColumnType } from "./ddl-types.ts"
+import { mapColumnType, oneOfExpression } from "./ddl-types.ts"
+import type { ColumnShape } from "./ddl-types.ts"
 
 /**
  * Optional callback used by CREATE TABLE ... AS SELECT and CREATE VIEW ... AS
@@ -89,18 +90,33 @@ interface ColumnContext {
   table: string
   tableLevel: string[]
   constraints: readonly TableConstraintNode[]
+  strict?: boolean
 }
+
+function shapeOf(col: ColumnDefinitionNode): ColumnShape {
+  return {
+    ...(col.oneOf === undefined ? {} : { oneOf: col.oneOf }),
+    ...(col.enumName === undefined ? {} : { enumName: col.enumName }),
+  }
+}
+
+const MYSQL_NOW = /^(?:CURRENT_TIMESTAMP|NOW|LOCALTIME|LOCALTIMESTAMP)(?:\(\))?$/i
 
 const MYSQL_EXPRESSION_DEFAULT = /^(?:\w*text|\w*blob|json)$/i
 
-/** MySQL refuses `SET DEFAULT ('x')` and `SET DEFAULT NULL` on a TEXT or JSON column, not in MODIFY. */
+/**
+ * MySQL refuses `SET DEFAULT` with a TEXT or JSON column's `('x')` or `NULL`, and with
+ * `CURRENT_TIMESTAMP`. MODIFY takes them all.
+ */
 function isMysqlModify(set: AlterColumnSet, definition: ColumnDefinitionNode | undefined): boolean {
   if (set.type === "set_default" || set.type === "drop_default") {
+    if (definition === undefined) return false
+    if (set.type === "set_default" && set.value.type !== "literal") return true
+    const { dataType, dialectTypes, notNull } = definition
     return (
-      definition !== undefined &&
-      (set.type === "set_default" || !definition.notNull) &&
+      (set.type === "set_default" || !notNull) &&
       MYSQL_EXPRESSION_DEFAULT.test(
-        mapColumnType("mysql", definition.dataType, definition.dialectTypes).type,
+        mapColumnType("mysql", dataType, dialectTypes, shapeOf(definition)).type,
       )
     )
   }
@@ -482,10 +498,12 @@ export class DDLPrinter {
     }
 
     const defs: string[] = []
+    const sqliteOptions = this.dialect === "sqlite"
     const ctx: ColumnContext = {
       table: node.table.name,
       tableLevel: [],
       constraints: node.constraints,
+      ...(sqliteOptions && node.strict ? { strict: true } : {}),
     }
     for (const col of node.columns) {
       defs.push(this.printColumnDef(col, ctx))
@@ -496,6 +514,13 @@ export class DDLPrinter {
       defs.push(this.printConstraint(constraint))
     }
     parts.push(`(${defs.join(", ")})`)
+    if (sqliteOptions) {
+      const options = [
+        ...(node.strict ? ["STRICT"] : []),
+        ...(node.withoutRowid ? ["WITHOUT ROWID"] : []),
+      ]
+      if (options.length > 0) parts[parts.length - 1] += ` ${options.join(", ")}`
+    }
     return parts.join(" ")
   }
 
@@ -566,7 +591,10 @@ export class DDLPrinter {
     // sqlite / mssql, shipping a plain PK column that required explicit
     // IDs at INSERT time. Each dialect has a different spelling; do
     // the translation here so `.autoIncrement()` behaves consistently.
-    const mapped = mapColumnType(this.dialect, col.dataType, col.dialectTypes)
+    const mapped = mapColumnType(this.dialect, col.dataType, col.dialectTypes, {
+      ...shapeOf(col),
+      ...(ctx?.strict ? { strict: true } : {}),
+    })
     let dataType = mapped.type
     const trailingTokens: string[] = [...mapped.trailing]
     if (mapped.unkeyable && (col.primaryKey || col.unique)) {
@@ -651,6 +679,15 @@ export class DDLPrinter {
     if (col.check) {
       if (named) parts.push("CONSTRAINT", this.constraintName(ctx.table, col.name, "check"))
       parts.push("CHECK", `(${this.printExpr(col.check)})`)
+    }
+    if (
+      col.oneOf !== undefined &&
+      this.dialect !== "mysql" &&
+      (this.dialect !== "pg" || col.enumName === undefined)
+    ) {
+      if (ctx !== undefined)
+        parts.push("CONSTRAINT", this.constraintName(ctx.table, col.name, "check"))
+      parts.push("CHECK", `(${this.printExpr(oneOfExpression(col.name, col.oneOf))})`)
     }
     if (col.references && named && this.dialect === "mysql") {
       ctx.tableLevel.push(
@@ -740,7 +777,10 @@ export class DDLPrinter {
   private assertKeyColumns(node: CreateTableNode): void {
     if (this.dialect !== "mysql" && this.dialect !== "mssql") return
     const types = new Map(
-      node.columns.map((c) => [c.name, mapColumnType(this.dialect, c.dataType, c.dialectTypes)]),
+      node.columns.map((c) => [
+        c.name,
+        mapColumnType(this.dialect, c.dataType, c.dialectTypes, shapeOf(c)),
+      ]),
     )
     for (const c of node.constraints) {
       if (c.type !== "pk_constraint" && c.type !== "unique_constraint") continue
@@ -836,6 +876,13 @@ export class DDLPrinter {
     const clauses: string[] = []
     const standalone: string[] = []
     const verbatim = new Set<number>()
+    // MySQL refuses MODIFY and ALTER COLUMN on one column in the same statement.
+    const modified = new Set<string>()
+    if (this.dialect === "mysql") {
+      for (const a of node.actions) {
+        if (a.kind === "alter_column" && isMysqlModify(a.set, a.definition)) modified.add(a.column)
+      }
+    }
     const modifies = new Map<
       string,
       { index: number; sets: AlterColumnSet[]; definition?: ColumnDefinitionNode }
@@ -899,7 +946,7 @@ export class DDLPrinter {
           break
         }
         case "alter_column": {
-          if (this.dialect === "mysql" && isMysqlModify(action.set, action.definition)) {
+          if (modified.has(action.column)) {
             const pending = modifies.get(action.column)
             if (pending) {
               pending.sets.push(action.set)
@@ -964,14 +1011,15 @@ export class DDLPrinter {
     const statements: string[] = []
     if (clauses.length > 0) {
       // pg and MySQL both accept comma-separated multi-action ALTER TABLE
-      // (atomic; the ANSI form), except that pg takes a rename only on its own.
+      // (atomic; the ANSI form), except that pg takes a rename only on its own
+      // and MySQL none next to a change that uses the new name.
       // SQLite permits only one action per
       // ALTER TABLE; MSSQL permits multiples only within a subset
       // (ADD COLUMN, DROP COLUMN) — safer to emit one-per-statement.
       const renames = node.actions.some(
         (a) => a.kind === "rename_column" || a.kind === "rename_table",
       )
-      const canBatch = this.dialect === "mysql" || (this.dialect === "pg" && !renames)
+      const canBatch = (this.dialect === "mysql" || this.dialect === "pg") && !renames
       if (canBatch) {
         statements.push(`ALTER TABLE ${tableName} ${clauses.join(", ")}`)
       } else {
@@ -1043,8 +1091,9 @@ export class DDLPrinter {
   /** MySQL takes a default of a TEXT, BLOB or JSON column only as an expression in parentheses. */
   private printDefault(value: ExpressionNode, dataType: string): string {
     const printed = this.printExpr(value)
-    const wrap = this.dialect === "mysql" && MYSQL_EXPRESSION_DEFAULT.test(dataType)
-    return wrap ? `(${printed})` : printed
+    if (this.dialect !== "mysql") return printed
+    if (dataType === "datetime(6)" && MYSQL_NOW.test(printed)) return "CURRENT_TIMESTAMP(6)"
+    return MYSQL_EXPRESSION_DEFAULT.test(dataType) ? `(${printed})` : printed
   }
 
   private printAlterColumn(
@@ -1100,7 +1149,12 @@ export class DDLPrinter {
     if (this.dialect === "mssql") {
       switch (set.type) {
         case "set_data_type": {
-          const type = mapColumnType("mssql", set.dataType, set.dialectTypes).type
+          const type = mapColumnType(
+            "mssql",
+            set.dataType,
+            set.dialectTypes,
+            definition === undefined ? undefined : shapeOf(definition),
+          ).type
           validateDataType(type)
           const notNull = set.notNull ?? (definition ? definition.notNull === true : undefined)
           if (notNull === undefined) {
@@ -1121,7 +1175,12 @@ export class DDLPrinter {
               `ALTER COLUMN ${set.type} (SQL Server needs the column type restated: ALTER COLUMN <type> [NOT] NULL; set \`definition\` on the alter_column action)`,
             )
           }
-          const type = mapColumnType("mssql", definition.dataType, definition.dialectTypes).type
+          const type = mapColumnType(
+            "mssql",
+            definition.dataType,
+            definition.dialectTypes,
+            shapeOf(definition),
+          ).type
           validateDataType(type)
           return `ALTER COLUMN ${col} ${type} ${set.type === "set_not_null" ? "NOT NULL" : "NULL"}`
         case "drop_default":

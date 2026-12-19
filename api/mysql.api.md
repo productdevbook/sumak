@@ -253,6 +253,19 @@ export declare function dateAdd<A extends Arg<Time>>(x: A, amount: number, unit:
 export declare function dateSub<A extends Arg<Time>>(x: A, amount: number, unit: DateIntervalUnit): Expression<Maybe<A, Date>>;
 ````
 
+## decimal
+
+- stability: stable
+- declared in: dist/schema/dialect-types.d.mts
+
+````ts
+/**
+ * An exact decimal, `DECIMAL(precision,scale)`, read as a `string` that keeps every digit.
+ * MySQL allows a precision up to 65 and a scale up to 30.
+ */
+export declare function decimal(precision: number, scale?: number): NullableColumn<string, string | number, string | number>;
+````
+
 ## degrees
 
 - stability: stable
@@ -461,6 +474,18 @@ export declare function ltrim<A extends Arg<Str>>(s: A, chars?: Arg<string>): Ex
 
 ````ts
 export declare function max<A extends Arg<unknown>>(x: A): Expression<Of<A> | null>;
+````
+
+## mediumint
+
+- stability: stable
+- declared in: dist/schema/dialect-types.d.mts
+
+````ts
+/** A MySQL `MEDIUMINT`: -8388608 to 8388607, or 0 to 16777215 with `unsigned`. */
+export declare function mediumint(options?: {
+  unsigned?: boolean;
+}): NullableColumn<number>;
 ````
 
 ## min
@@ -789,6 +814,18 @@ export declare function textSearch(columns: readonly ExpressionLike<unknown>[], 
 }): Expression<boolean>;
 ````
 
+## tinyint
+
+- stability: stable
+- declared in: dist/schema/dialect-types.d.mts
+
+````ts
+/** A MySQL `TINYINT`: -128 to 127, or 0 to 255 with `unsigned`. */
+export declare function tinyint(options?: {
+  unsigned?: boolean;
+}): NullableColumn<number>;
+````
+
 ## trim
 
 - stability: stable
@@ -852,5 +889,15 @@ export declare function variancePop(x: Arg<Num>): Expression<number | null>;
 
 ````ts
 export declare function varianceSamp(x: Arg<Num>): Expression<number | null>;
+````
+
+## year
+
+- stability: stable
+- declared in: dist/schema/dialect-types.d.mts
+
+````ts
+/** A MySQL `YEAR`, 1901 to 2155, read as a number. */
+export declare function year(): NullableColumn<number>;
 ````
 

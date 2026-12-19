@@ -1,5 +1,6 @@
 import type { AlterTableAction, DDLNode } from "../ast/ddl-nodes.ts"
 import { compileDDL } from "../builder/ddl/db.ts"
+import { FEATURES } from "../dialect/features.ts"
 import {
   SumakError,
   UnsupportedDialectFeatureError,
@@ -99,15 +100,19 @@ export function planMigration(
 
 /**
  * A step is one statement: some drivers take no more. SQLite and SQL Server allow one action per
- * ALTER TABLE, and PostgreSQL a rename only on its own.
+ * ALTER TABLE, PostgreSQL a rename only on its own, and MySQL no rename next to a change that uses
+ * the new name.
  */
 function oneStatementEach(node: DDLNode, dialect: string): DDLNode[] {
-  if (node.type !== "alter_table" || node.actions.length < 2 || dialect === "mysql") return [node]
+  if (node.type !== "alter_table" || node.actions.length < 2) return [node]
   const groups: AlterTableAction[][] = []
   let open: AlterTableAction[] | undefined
   for (const action of node.actions) {
     const alone =
-      dialect !== "pg" || action.kind === "rename_column" || action.kind === "rename_table"
+      dialect === "sqlite" ||
+      dialect === "mssql" ||
+      action.kind === "rename_column" ||
+      action.kind === "rename_table"
     if (alone) {
       groups.push([action])
       open = undefined
@@ -180,7 +185,10 @@ function assertIndexableColumns(dialect: string, after: SchemaLike): void {
         if (name === undefined) continue
         const builder = table.columns[name]
         if (!builder) continue
-        const mapped = mapColumnType(dialect, builder._def.dataType, builder._def.dialectTypes)
+        const mapped = mapColumnType(dialect, builder._def.dataType, builder._def.dialectTypes, {
+          ...(builder._def.oneOf === undefined ? {} : { oneOf: builder._def.oneOf }),
+          ...(builder._def.enumName === undefined ? {} : { enumName: builder._def.enumName }),
+        })
         if (mapped.unkeyable) {
           throw new UnsupportedDialectFeatureError(
             dialect,
@@ -248,6 +256,7 @@ export async function runPlan(
   }
 
   const dialect = db.dialectName()
+  if (dialect === "sqlite") await assertSqliteConstraintSteps(db, plan.nodes)
   const useLock = (opts.lock ?? true) && acquireLockSql(dialect, LOCK_KEY) !== undefined
   const useTransaction = opts.transaction ?? db.transactionalDdl()
   const searchPath = searchPathStep(db, opts)
@@ -275,6 +284,40 @@ export async function runPlan(
 }
 
 const LOCK_KEY = "sumak-migrate"
+
+function versionAtLeast(version: string, minimum: string): boolean {
+  const have = version.split(".").map((n) => Number.parseInt(n, 10) || 0)
+  const need = minimum.split(".").map((n) => Number.parseInt(n, 10) || 0)
+  for (let i = 0; i < Math.max(have.length, need.length); i++) {
+    const a = have[i] ?? 0
+    const b = need[i] ?? 0
+    if (a !== b) return a > b
+  }
+  return true
+}
+
+async function assertSqliteConstraintSteps(
+  db: MigrationDb,
+  nodes: readonly DDLNode[],
+): Promise<void> {
+  const uses = nodes.some(
+    (n) =>
+      n.type === "alter_table" &&
+      n.actions.some((a) => a.kind === "add_constraint" || a.kind === "drop_constraint"),
+  )
+  const minimum = FEATURES.ALTER_TABLE_CONSTRAINTS.since.sqlite
+  const driver = db.driverOrNull()
+  if (!uses || driver === undefined) return
+  const rows = (await driver.query("SELECT sqlite_version() AS version", [])) as {
+    version: string
+  }[]
+  const version = String(rows[0]?.version ?? "")
+  if (!versionAtLeast(version, minimum)) {
+    throw new InvalidMigrationPlanError(
+      `this migration adds or drops a constraint on an existing table, which SQLite does from ${minimum}; the database runs ${version}. Create the table anew, copy the rows and drop the old one.`,
+    )
+  }
+}
 
 async function pinned<T>(db: MigrationDb, fn: (conn: MigrationDb) => Promise<T>): Promise<T> {
   const driver = db.driverOrNull()

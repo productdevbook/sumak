@@ -1,5 +1,14 @@
+import type { ExpressionNode } from "../ast/nodes.ts"
 import { UnsupportedDialectFeatureError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
+import { quoteStringLiteral } from "../utils/security.ts"
+
+/** What a column holds besides its type: the values it is limited to, and whether its table is a SQLite STRICT table. */
+export interface ColumnShape {
+  readonly oneOf?: readonly string[]
+  readonly enumName?: string
+  readonly strict?: boolean
+}
 
 export interface MappedType {
   readonly type: string
@@ -12,6 +21,65 @@ const UNKEYABLE = (type: string): MappedType => ({ type, trailing: [], unkeyable
 
 const PG_ONLY_TYPE =
   /^(?:vector\(\d+\)|tsvector|inet|cidr|macaddr|citext|geometry|(?:int[48]|num|ts|tstz|date)range)$/
+
+const STRICT_OWN = new Set(["INT", "INTEGER", "REAL", "TEXT", "BLOB", "ANY"])
+
+function strictOwn(own: string): string {
+  const upper = own.trim().toUpperCase()
+  if (!STRICT_OWN.has(upper)) {
+    throw new UnsupportedDialectFeatureError(
+      "sqlite",
+      `column type "${own}" in a STRICT table (it allows INT, INTEGER, REAL, TEXT, BLOB and ANY)`,
+    )
+  }
+  return upper
+}
+
+/** The type a STRICT table prints for a portable type: the five names SQLite allows. */
+function strictType(type: string): string {
+  const base = type
+    .toLowerCase()
+    .replace(/\(.*\)$/, "")
+    .trim()
+  switch (base) {
+    case "boolean":
+    case "smallint":
+    case "integer":
+    case "int":
+    case "bigint":
+    case "serial":
+    case "bigserial":
+      return "INTEGER"
+    case "real":
+    case "double precision":
+    case "float":
+      return "REAL"
+    case "bytea":
+      return "BLOB"
+    case "interval":
+      return refuse(
+        "sqlite",
+        type,
+        "SQLite has no interval type; store the value as text or seconds",
+      )
+  }
+  return "TEXT"
+}
+
+/** `column IN ('a', 'b')`: the CHECK that holds a column to a list of values. */
+export function oneOfExpression(column: string, values: readonly string[]): ExpressionNode {
+  return {
+    type: "in",
+    expr: { type: "column_ref", column },
+    values: values.map((value): ExpressionNode => ({ type: "literal", value })),
+    negated: false,
+  }
+}
+
+/** Whether a column type is one a STRICT SQLite table can print. */
+export function isStrictType(type: string): boolean {
+  return STRICT_OWN.has(type.trim().toUpperCase())
+}
 
 const SIZED = /^(varchar|char)\((\d+)\)$/
 
@@ -54,8 +122,9 @@ function mysqlType(type: string): MappedType {
       return PLAIN("char(36)")
     case "bytea":
       return PLAIN("longblob")
+    case "timestamp":
     case "timestamptz":
-      return PLAIN("timestamp")
+      return PLAIN("datetime(6)")
     case "interval":
       return refuse("mysql", type, "MySQL has no interval type; store the value as text or seconds")
     case "varchar":
@@ -124,14 +193,24 @@ export function mapColumnType(
   dialect: SQLDialect,
   dataType: string,
   dialectTypes?: Partial<Record<SQLDialect, string>>,
+  shape?: ColumnShape,
 ): MappedType {
+  if (shape?.enumName !== undefined && dialect !== "pg") {
+    const { enumName: _enum, ...rest } = shape
+    return mapColumnType(dialect, "text", undefined, rest)
+  }
+  if (shape?.oneOf !== undefined && dialect === "mysql" && shape.enumName === undefined) {
+    return PLAIN(`enum(${shape.oneOf.map((v) => quoteStringLiteral(v, "mysql")).join(",")})`)
+  }
   if (dialectTypes !== undefined) {
     const own = dialectTypes[dialect]
     if (own === undefined)
       throw new UnsupportedDialectFeatureError(dialect, `customType ${dataType}`)
-    return PLAIN(own)
+    if (dialect === "sqlite" && shape?.strict) return PLAIN(strictOwn(own))
+    return /^nvarchar\(max\)$/i.test(own) ? UNKEYABLE(own) : PLAIN(own)
   }
   const type = dataType.trim()
+  if (dialect === "sqlite" && shape?.strict) return PLAIN(strictType(type))
   if (dialect !== "pg" && (type.endsWith("[]") || PG_ONLY_TYPE.test(type))) {
     refuse(dialect, type, "only PostgreSQL has this type")
   }
