@@ -157,6 +157,7 @@ function assertIndexableColumns(dialect: string, after: SchemaLike): void {
     for (const index of table.indexes ?? []) {
       for (const entry of index.columns) {
         const name = typeof entry === "string" ? entry : entry.column
+        if (name === undefined) continue
         const builder = table.columns[name]
         if (!builder) continue
         const mapped = mapColumnType(dialect, builder._def.dataType, builder._def.dialectTypes)

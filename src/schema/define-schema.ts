@@ -314,11 +314,22 @@ function checkTables(
       missing(where, fk.references.table, fk.references.columns)
     }
     for (const index of table.indexes ?? []) {
+      const where = `index "${index.name}" of "${tableName}"`
+      for (const c of index.columns) {
+        if (typeof c !== "string" && (c.column === undefined) === (c.expression === undefined)) {
+          throw new InvalidSchemaError(
+            `defineSchema: an entry of ${where} needs exactly one of column and expression`,
+          )
+        }
+      }
       own(
-        `index "${index.name}" of "${tableName}"`,
+        where,
         tableName,
-        index.columns.map((c) => (typeof c === "string" ? c : c.column)),
+        index.columns.flatMap((c) =>
+          typeof c === "string" ? [c] : c.column === undefined ? [] : [c.column],
+        ),
       )
+      if (index.include !== undefined) own(`the INCLUDE of ${where}`, tableName, index.include)
     }
   }
 }

@@ -397,10 +397,7 @@ export type GeneratedAlways<T> = ColumnType<T, never, never>;
  *
  * @experimental
  */
-export type IndexColumn = string | {
-  readonly column: string;
-  readonly direction?: "ASC" | "DESC";
-};
+export type IndexColumn = string | IndexColumnDef;
 ````
 
 ## IndexDef
@@ -430,8 +427,13 @@ export type IndexColumn = string | {
 export interface IndexDef {
   readonly name: string;
   readonly columns: readonly IndexColumn[];
+  /** Columns stored in the index but not searched: PostgreSQL and SQL Server. */
+  readonly include?: readonly string[];
   readonly unique?: boolean;
+  /** The method: PostgreSQL `btree`, `gin`, ...; MySQL `BTREE` or `HASH`. */
   readonly using?: string;
+  /** PostgreSQL storage parameters, `WITH (fillfactor = 70)`. */
+  readonly with?: Readonly<Record<string, string | number | boolean>>;
   readonly where?: Expression<boolean> | string;
 }
 ````

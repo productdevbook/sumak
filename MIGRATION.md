@@ -73,6 +73,15 @@ const db = sumak({ dialect: pgDialect(), schema })
 
 **`camelCase` is removed.** Use `casing: "snake_case"` as above. A custom plugin with `transformResult` can still rename the keys of a row.
 
+### Indexes
+
+**An index column takes an expression, an operator class, `NULLS FIRST | LAST`, `COLLATE` and a MySQL prefix length; an index takes `include` and `with`.** An option the dialect lacks throws `UnsupportedDialectFeatureError` (`index INCLUDE columns is not supported in mysql`) when the DDL is printed. Existing indexes are unchanged.
+
+- `using` is checked per dialect: SQLite and SQL Server now throw `UnsupportedDialectFeatureError` (`index method (USING) is not supported in sqlite`) where 0.5 printed `USING <method>` and the database refused it. On MySQL it is `BTREE` or `HASH`, printed after the column list.
+- A change to any column option, `include`, `using`, `with`, `unique` or `where` is `DROP INDEX` then `CREATE INDEX`; as before, dropping an index needs `allowDestructive`.
+- `CreateIndexNode.expressions` is gone: an expression is the `expression` of an entry of `columns`. A hand-built node with `expressions` printed nothing for it in 0.5.
+- `introspect()` on PostgreSQL returns an index column as a string, or as an object (`column` or `expression`, `direction`, `nulls`, `opclass`, `collate`) when it has an option or is an expression, plus `include` and `with`. 0.5 dropped expression columns from the list. An index whose columns it cannot read with certainty (operator class parameters) comes back as one `expression` entry and a line in `IntrospectedSchema.warnings`.
+
 ## 0.4 to 0.5
 
 0.5 gives every error a code, every name one entry, and every value the type its column declares. Run `tsc`, then your tests: the changes below that throw do so when the query is built or run, not at import time.
