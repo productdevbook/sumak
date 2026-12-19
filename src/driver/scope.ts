@@ -228,7 +228,7 @@ export class Scope {
   }
 
   #chainSignals(): AbortSignal[] {
-    const inherited = this.parent?.#chainSignals() ?? []
+    const inherited = this.parent ? this.parent.#chainSignals() : []
     return this.#signal ? [this.#signal, ...inherited] : inherited
   }
 

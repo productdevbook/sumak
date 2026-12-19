@@ -155,12 +155,15 @@ export type { RawOccurrence, UnsafeUsageEvent, UnsafeUsageHandler } from "./secu
 
 // ─── Errors ────────────────────────────────────────────────────────────────
 export {
+  ConnectionClosedError,
   CrossTenantJoinError,
   EmptyQueryError,
   InvalidExpressionError,
   RowScopeError,
   SecurityError,
   SumakError,
+  TransactionClosedError,
+  TransactionNotSupportedError,
   UnsupportedDialectFeatureError,
   ValidationError,
 } from "./errors.ts"
@@ -169,6 +172,8 @@ export {
 export type {
   Driver,
   DriverCallOptions,
+  DriverPinOptions,
+  DriverTransactionOptions,
   ExecuteResult,
   OnQueryListener,
   QueryEndEvent,
