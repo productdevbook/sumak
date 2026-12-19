@@ -216,6 +216,8 @@ const EMPTY_ARGS: Record<string, FunctionArgSpec> = {}
  *
  * PostgreSQL only — the DDL printer refuses on MySQL / SQLite / MSSQL
  * via the `CREATE_FUNCTION` feature gate.
+ *
+ * @experimental
  */
 export class CreateFunctionBuilder<
   Args extends Record<string, FunctionArgSpec> = Record<string, never>,
@@ -601,6 +603,8 @@ export function createFunction(name: string, schema?: string): CreateFunctionBui
  *    ambiguous bare-name drop on an overloaded function.
  *  - `.ifExists()` — emit `IF EXISTS`.
  *  - `.cascade()` — emit `CASCADE`.
+ *
+ * @experimental
  */
 export class DropFunctionBuilder {
   private readonly node: DropFunctionNode

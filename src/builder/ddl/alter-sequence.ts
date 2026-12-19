@@ -37,6 +37,8 @@ import type { AlterSequenceNode } from "../../ast/ddl-nodes.ts"
  *  - `.cycle()` / `.noCycle()` — wrap on overflow.
  *  - `.ownedBy(table, col)` / `.ownedByNone()` — PG only; ties the
  *    sequence's lifetime to a column or clears the link.
+ *
+ * @experimental
  */
 export class AlterSequenceBuilder {
   private readonly node: AlterSequenceNode

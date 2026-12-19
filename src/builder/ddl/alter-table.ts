@@ -11,6 +11,7 @@ import type {
 import type { TableRefNode } from "../../ast/nodes.ts"
 import { ColumnDefBuilder } from "./create-table.ts"
 
+/** @experimental */
 export class AlterTableBuilder {
   private readonly node: AlterTableNode
 

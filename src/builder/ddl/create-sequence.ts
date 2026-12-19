@@ -24,6 +24,8 @@ import type { CreateSequenceNode, DropSequenceNode } from "../../ast/ddl-nodes.t
  * - `.cycle()` / `.noCycle()` — wrap on overflow.
  * - `.ownedBy(table, column)` — PG only; ties the sequence's lifetime
  *   to the named column. `.ownedByNone()` clears the link.
+ *
+ * @experimental
  */
 export class CreateSequenceBuilder {
   private readonly node: CreateSequenceNode
@@ -118,6 +120,8 @@ export function createSequence(name: string, schema?: string): CreateSequenceBui
  * - `.ifExists()` — PG / MSSQL both accept (MSSQL added it in 2016).
  * - `.cascade()` — PG only; MSSQL has no cascade on DROP SEQUENCE
  *   (sequences aren't referentially linked the way tables are).
+ *
+ * @experimental
  */
 export class DropSequenceBuilder {
   private readonly node: DropSequenceNode

@@ -26,6 +26,8 @@ import type { Expression } from "../../ast/typed-expression.ts"
  * - `.columns(...)` — explicit column rename list.
  * - `.asSelect(query)` — required, or `.asSql(sql\`...\`)` for raw SQL.
  *   Builders with neither fail at print time.
+ *
+ * @experimental
  */
 export class CreateViewBuilder {
   private readonly node: CreateViewNode
@@ -123,6 +125,8 @@ export function createView(name: string, schema?: string): CreateViewBuilder {
  * - `.withData(false)` — emit `WITH NO DATA`, leaving the view empty
  *   after the refresh. Useful when paired with a later concurrent
  *   refresh on a low-traffic window.
+ *
+ * @experimental
  */
 export class RefreshMaterializedViewBuilder {
   private readonly node: RefreshMaterializedViewNode

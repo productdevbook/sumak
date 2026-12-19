@@ -40,6 +40,8 @@ import type { AnalyzeNode, ReindexNode, VacuumNode } from "../../ast/ddl-nodes.t
  * Refused on MySQL / SQLite / MSSQL at print time — each has its own
  * surface for the same goal (MSSQL: `DBCC SHRINKDATABASE`; MySQL:
  * `OPTIMIZE TABLE`; SQLite: bare `VACUUM`).
+ *
+ * @experimental
  */
 export class VacuumBuilder {
   private readonly node: VacuumNode
@@ -129,6 +131,8 @@ export function vacuum(): VacuumBuilder {
  * Refused on MySQL / SQLite / MSSQL — each has a different surface.
  * (MySQL `ANALYZE TABLE` differs in grammar; SQLite `ANALYZE` accepts
  * a single object name only; MSSQL uses `UPDATE STATISTICS`.)
+ *
+ * @experimental
  */
 export class AnalyzeBuilder {
   private readonly node: AnalyzeNode
@@ -194,6 +198,8 @@ export function analyze(): AnalyzeBuilder {
  * MySQL uses `OPTIMIZE TABLE` / `ALTER TABLE … FORCE`, SQLite uses the
  * option-less `REINDEX [name]` shape. Each needs a dedicated AST node
  * to express cleanly.
+ *
+ * @experimental
  */
 export class ReindexBuilder {
   private readonly node: ReindexNode

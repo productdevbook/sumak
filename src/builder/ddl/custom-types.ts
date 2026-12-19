@@ -45,6 +45,8 @@ function unwrapExpression<T>(expr: ExpressionNode | Expression<T>): ExpressionNo
  * no enum; MSSQL's `CREATE TYPE` is a completely different form. The
  * printer refuses on every non-PG dialect with
  * {@link UnsupportedDialectFeatureError}.
+ *
+ * @experimental
  */
 export class CreateTypeEnumBuilder {
   private _node: CreateTypeEnumNode
@@ -115,6 +117,8 @@ export function createTypeEnum(name: string): CreateTypeEnumBuilder {
  *
  * PostgreSQL-only. The printer refuses on MySQL / SQLite / MSSQL with
  * {@link UnsupportedDialectFeatureError}.
+ *
+ * @experimental
  */
 export class DropTypeBuilder {
   private _node: DropTypeNode
@@ -190,6 +194,8 @@ export function dropType(name: string | string[]): DropTypeBuilder {
  *
  * PostgreSQL-only. The printer refuses on MySQL / SQLite / MSSQL with
  * {@link UnsupportedDialectFeatureError}.
+ *
+ * @experimental
  */
 export class CreateDomainBuilder {
   private readonly _node: CreateDomainNode
@@ -288,6 +294,8 @@ export function createDomain(name: string, dataType?: string): CreateDomainBuild
  *
  * PostgreSQL-only. The printer refuses on MySQL / SQLite / MSSQL with
  * {@link UnsupportedDialectFeatureError}.
+ *
+ * @experimental
  */
 export class DropDomainBuilder {
   private _node: DropDomainNode
@@ -366,6 +374,8 @@ export function dropDomain(name: string | string[]): DropDomainBuilder {
  * PostgreSQL-only. The printer refuses on MySQL / SQLite / MSSQL with
  * {@link UnsupportedDialectFeatureError} (the `CUSTOM_TYPES` feature
  * flag, shared with `CREATE TYPE AS ENUM`).
+ *
+ * @experimental
  */
 export class AlterTypeAddValueBuilder {
   private readonly _node: AlterTypeAddValueNode
@@ -468,6 +478,8 @@ export function alterTypeAddValue(name: string): AlterTypeAddValueBuilder {
  * PostgreSQL-only. The printer refuses on MySQL / SQLite / MSSQL with
  * {@link UnsupportedDialectFeatureError} (the `CUSTOM_TYPES` feature
  * flag, shared with `CREATE TYPE AS ENUM`).
+ *
+ * @experimental
  */
 export class AlterTypeRenameBuilder {
   private readonly _node: AlterTypeRenameNode
@@ -546,6 +558,8 @@ export function alterTypeRename(name: string, newName?: string): AlterTypeRename
  *
  * PostgreSQL-only. The printer refuses on MySQL / SQLite / MSSQL with
  * {@link UnsupportedDialectFeatureError}.
+ *
+ * @experimental
  */
 export class AlterTypeRenameValueBuilder {
   private readonly _node: AlterTypeRenameValueNode

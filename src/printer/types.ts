@@ -9,6 +9,7 @@ export interface PrinterOptions {
   width?: number
 }
 
+/** @experimental */
 export interface Printer {
   print(node: import("../ast/nodes.ts").ASTNode): CompiledQuery
   /**

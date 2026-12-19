@@ -10,7 +10,11 @@ import type { ASTNode, ExpressionNode } from "../../ast/nodes.ts"
 import type { Expression } from "../../ast/typed-expression.ts"
 import { brandExpression, unwrap } from "../../ast/typed-expression.ts"
 
-/** Anything that can stand where plpgsql wants an expression. */
+/**
+ * Anything that can stand where plpgsql wants an expression.
+ *
+ * @experimental
+ */
 export type Value<T> = Expression<T> | ExpressionNode
 
 function node<T>(value: Value<T>): ExpressionNode {
@@ -19,7 +23,11 @@ function node<T>(value: Value<T>): ExpressionNode {
     : (value as ExpressionNode)
 }
 
-/** A query builder that can produce a statement — select, insert, update, delete. */
+/**
+ * A query builder that can produce a statement — select, insert, update, delete.
+ *
+ * @experimental
+ */
 export interface Buildable {
   build(): ASTNode
 }
@@ -36,6 +44,8 @@ function statementOf(query: Buildable | ASTNode): ASTNode {
  * Mutable on purpose. A block is written once, when the function is defined,
  * and sealed by the builder that owns it — copy-on-write would buy nothing and
  * make every method read worse.
+ *
+ * @experimental
  */
 export class Block {
   private readonly declarations: PlpgsqlDeclaration[] = []
@@ -246,7 +256,11 @@ export class Block {
   }
 }
 
-/** The `ELSIF` / `ELSE` tail of an `IF`. */
+/**
+ * The `ELSIF` / `ELSE` tail of an `IF`.
+ *
+ * @experimental
+ */
 export class IfChain {
   constructor(private readonly statement: PlpgsqlStatement & { type: "plpgsql_if" }) {}
 
@@ -290,6 +304,8 @@ function nameOf<T>(target: Expression<T> | string): string {
  * the event, so both are typed nullable and the function is expected to branch
  * on `op`. `op` is `TG_OP`, and `table` / `schema` are `TG_TABLE_NAME` and
  * `TG_TABLE_SCHEMA`.
+ *
+ * @experimental
  */
 export interface TriggerScope<Row> {
   new: { [K in keyof Row]: Expression<Row[K]> }

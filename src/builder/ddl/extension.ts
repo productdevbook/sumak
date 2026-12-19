@@ -17,6 +17,8 @@ import type { CreateExtensionNode, DropExtensionNode } from "../../ast/ddl-nodes
  *
  * PostgreSQL-only. MySQL / SQLite / MSSQL have no equivalent grammar
  * and the printer refuses with {@link UnsupportedDialectFeatureError}.
+ *
+ * @experimental
  */
 export class CreateExtensionBuilder {
   private _node: CreateExtensionNode
@@ -70,6 +72,8 @@ export class CreateExtensionBuilder {
  *
  * PostgreSQL-only. MySQL / SQLite / MSSQL have no equivalent grammar
  * and the printer refuses with {@link UnsupportedDialectFeatureError}.
+ *
+ * @experimental
  */
 export class DropExtensionBuilder {
   private _node: DropExtensionNode

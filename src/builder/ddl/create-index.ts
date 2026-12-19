@@ -2,6 +2,7 @@ import type { CreateIndexNode } from "../../ast/ddl-nodes.ts"
 import type { ExpressionNode } from "../../ast/nodes.ts"
 import type { Expression } from "../../ast/typed-expression.ts"
 
+/** @experimental */
 export class CreateIndexBuilder {
   private readonly node: CreateIndexNode
 

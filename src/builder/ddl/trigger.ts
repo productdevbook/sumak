@@ -39,6 +39,8 @@ type TriggerEvent = "INSERT" | "UPDATE" | "DELETE" | "TRUNCATE"
  *
  * PostgreSQL only — the DDL printer refuses on MySQL / SQLite / MSSQL
  * via the `CREATE_TRIGGER` feature gate.
+ *
+ * @experimental
  */
 export class CreateTriggerBuilder {
   private readonly node: CreateTriggerNode
@@ -220,6 +222,8 @@ export function createTrigger(name: string): CreateTriggerBuilder {
 /**
  * Builder for {@link DropTriggerNode} — PostgreSQL
  * `DROP TRIGGER [IF EXISTS] <name> ON <table> [CASCADE]`.
+ *
+ * @experimental
  */
 export class DropTriggerBuilder {
   private readonly node: DropTriggerNode

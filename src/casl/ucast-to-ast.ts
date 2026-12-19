@@ -89,6 +89,8 @@ interface CompoundConditionLike {
  * (whole-row predicates) is not in scope — CASL's default MongoDB AST
  * builder doesn't emit them for simple conditions, and the set of
  * operators they can carry is unbounded.
+ *
+ * @experimental
  */
 export type UcastCondition = FieldConditionLike | CompoundConditionLike
 
@@ -117,6 +119,8 @@ export type UcastCondition = FieldConditionLike | CompoundConditionLike
  * Sumak's printers re-number parameters when they walk the final AST,
  * so the `0` we pass is a placeholder, not a collision. This matches
  * how `multi-tenant.ts` and every other built-in plugin emit params.
+ *
+ * @experimental
  */
 export function ucastToExpressionNode(condition: UcastCondition): ExpressionNode {
   return convert(condition, "root")

@@ -286,6 +286,7 @@ export interface DropIndexNode {
 
 // ── CREATE VIEW ──
 
+/** @experimental */
 export interface CreateViewNode {
   type: "create_view"
   name: string
@@ -332,6 +333,7 @@ export interface CreateViewNode {
 
 // ── DROP VIEW ──
 
+/** @experimental */
 export interface DropViewNode {
   type: "drop_view"
   name: string
@@ -353,6 +355,8 @@ export interface DropViewNode {
  *
  * MySQL / SQLite / MSSQL have no materialized views at all — the
  * printer refuses with `UnsupportedDialectFeatureError`.
+ *
+ * @experimental
  */
 export interface RefreshMaterializedViewNode {
   type: "refresh_materialized_view"
@@ -386,6 +390,8 @@ export interface RefreshMaterializedViewNode {
  * `CONTINUE IDENTITY` is the SQL standard default and the printer omits
  * it for compactness when set. Setting `restartIdentity` true emits the
  * `RESTART IDENTITY` keyword.
+ *
+ * @experimental
  */
 export interface TruncateTableNode {
   type: "truncate_table"
@@ -438,6 +444,7 @@ export interface TruncateTableNode {
 
 // ── CREATE SCHEMA ──
 
+/** @experimental */
 export interface CreateSchemaNode {
   type: "create_schema"
   name: string
@@ -447,6 +454,7 @@ export interface CreateSchemaNode {
 
 // ── DROP SCHEMA ──
 
+/** @experimental */
 export interface DropSchemaNode {
   type: "drop_schema"
   name: string
@@ -474,6 +482,8 @@ export interface DropSchemaNode {
  *
  * SQLite has no equivalent and the DDL printer refuses. MSSQL uses
  * `sp_addextendedproperty` — also refused for the first cut.
+ *
+ * @experimental
  */
 export interface CommentNode {
   type: "comment_on"
@@ -521,6 +531,8 @@ export interface CommentNode {
  *
  * SQLite and MySQL have no sequence object at all — both refuse via the
  * `SEQUENCES` feature flag.
+ *
+ * @experimental
  */
 export interface CreateSequenceNode {
   type: "create_sequence"
@@ -557,6 +569,8 @@ export interface CreateSequenceNode {
  * MSSQL accept the same grammar (modulo PG-only `CASCADE`). MySQL and
  * SQLite have no sequence object; the printer refuses via the
  * `SEQUENCES` feature flag.
+ *
+ * @experimental
  */
 export interface DropSequenceNode {
   type: "drop_sequence"
@@ -615,6 +629,8 @@ export interface DropSequenceNode {
  * SET SCHEMA, OWNER TO each need a distinct AST shape and are
  * deferred. PG's `ALTER SEQUENCE … RENAME TO …` etc. live on a
  * separate roadmap entry.
+ *
+ * @experimental
  */
 export interface AlterSequenceNode {
   type: "alter_sequence"
@@ -704,6 +720,8 @@ export interface AlterSequenceNode {
  *  - `SKIP_LOCKED` (PG 12+) skips tables / rows it can't get the lock on
  *    without blocking — useful inside maintenance windows that have a
  *    soft deadline.
+ *
+ * @experimental
  */
 export interface VacuumNode {
   type: "vacuum"
@@ -740,6 +758,8 @@ export interface VacuumNode {
  * MySQL has `ANALYZE TABLE` with a different grammar; SQLite has
  * `ANALYZE` but no option list. For first cut: PG only. MySQL/SQLite/MSSQL
  * refuse at print time.
+ *
+ * @experimental
  */
 export interface AnalyzeNode {
   type: "analyze"
@@ -769,6 +789,8 @@ export interface AnalyzeNode {
  *    SQLite has `REINDEX` but the grammar is `REINDEX [name]` — no
  *    target keywords, no `CONCURRENTLY`. The first cut refuses on every
  *    non-PG dialect; dialect-aware variants need separate AST nodes.
+ *
+ * @experimental
  */
 export interface ReindexNode {
   type: "reindex"
@@ -828,6 +850,8 @@ export interface ReindexNode {
  * not via per-table CREATE POLICY statements; surfacing it cleanly
  * needs a dedicated AST node). The DDL printer refuses on every
  * non-PG dialect.
+ *
+ * @experimental
  */
 export interface CreatePolicyNode {
   type: "create_policy"
@@ -877,6 +901,8 @@ export interface CreatePolicyNode {
  * PostgreSQL `DROP POLICY [IF EXISTS] <name> ON <table> [CASCADE |
  * RESTRICT]`. Same dialect story as {@link CreatePolicyNode} — PG
  * only; the DDL printer refuses on every non-PG dialect.
+ *
+ * @experimental
  */
 export interface DropPolicyNode {
   type: "drop_policy"
@@ -917,6 +943,8 @@ export interface DropPolicyNode {
  *
  * Dialect support: **PG only.** Reuses the `ROW_LEVEL_SECURITY`
  * feature flag from `CREATE POLICY` / `DROP POLICY`.
+ *
+ * @experimental
  */
 export interface AlterPolicyNode {
   type: "alter_policy"
@@ -971,6 +999,8 @@ export interface AlterPolicyNode {
  *   dots and hyphens.
  * - `cascade`: also create any extensions this one depends on (`pgcrypto`
  *   for example pulls in nothing today, but PostGIS pulls in `fuzzystrmatch`).
+ *
+ * @experimental
  */
 export interface CreateExtensionNode {
   type: "create_extension"
@@ -992,6 +1022,8 @@ export interface CreateExtensionNode {
  * `RESTRICT` (the default) refuses if anything depends on the
  * extension. The two flags are mutually exclusive and the printer
  * rejects emitting both.
+ *
+ * @experimental
  */
 export interface DropExtensionNode {
   type: "drop_extension"
@@ -1023,6 +1055,8 @@ export interface DropExtensionNode {
  * - `values`: declared label set. The order is preserved verbatim and
  *   becomes the sort order in PG. Each label is escaped via
  *   `escapeStringLiteral` before being spliced into the emitted DDL.
+ *
+ * @experimental
  */
 export interface CreateTypeEnumNode {
   type: "create_type_enum"
@@ -1042,6 +1076,8 @@ export interface CreateTypeEnumNode {
  * have to be dropped or altered too); `RESTRICT` (the default) refuses
  * if anything depends on the type. The two flags are mutually
  * exclusive and the printer rejects emitting both.
+ *
+ * @experimental
  */
 export interface DropTypeNode {
   type: "drop_type"
@@ -1080,6 +1116,8 @@ export interface DropTypeNode {
  * domain semantics); SQLite has no domain grammar; MSSQL has alias
  * types (`CREATE TYPE name FROM base`) which is a different surface.
  * The printer refuses on every non-PG dialect.
+ *
+ * @experimental
  */
 export interface CreateDomainNode {
   type: "create_domain"
@@ -1099,6 +1137,8 @@ export interface CreateDomainNode {
  * PostgreSQL-only DDL — removes one or more domains. Like `DROP TYPE`,
  * the grammar permits a comma-separated list. `CASCADE` and `RESTRICT`
  * are mutually exclusive and the printer rejects emitting both.
+ *
+ * @experimental
  */
 export interface DropDomainNode {
   type: "drop_domain"
@@ -1136,6 +1176,8 @@ export interface DropDomainNode {
  * via `ALTER TABLE … MODIFY COLUMN`, a different surface); SQLite has
  * no enum at all; MSSQL's `CREATE TYPE` is a different surface entirely.
  * The DDL printer refuses on every non-PG dialect.
+ *
+ * @experimental
  */
 export interface AlterTypeAddValueNode {
   type: "alter_type_add_value"
@@ -1176,6 +1218,8 @@ export interface AlterTypeAddValueNode {
  * this shape). MSSQL has `sp_rename N'oldType', N'newType', N'USERDATATYPE'`
  * but that operates on alias types only, a different surface. The DDL
  * printer refuses on every non-PG dialect.
+ *
+ * @experimental
  */
 export interface AlterTypeRenameNode {
   type: "alter_type_rename"
@@ -1212,6 +1256,8 @@ export interface AlterTypeRenameNode {
  * via `ALTER TABLE … MODIFY COLUMN`, which rewrites the column);
  * SQLite has no enum; MSSQL has no enum either. The DDL printer refuses
  * on every non-PG dialect.
+ *
+ * @experimental
  */
 export interface AlterTypeRenameValueNode {
   type: "alter_type_rename_value"
@@ -1257,6 +1303,8 @@ export interface AlterTypeRenameValueNode {
  * READ|WRITE` with a different grammar (no `IN … MODE`, no `NOWAIT`)
  * and different transaction semantics — refused for the first cut.
  * SQLite has no equivalent at all.
+ *
+ * @experimental
  */
 export interface LockTableNode {
   type: "lock_table"
@@ -1365,6 +1413,8 @@ export interface LockTableNode {
  *  - Option string slots (`delimiter`, `quote`, `escape`, `nullString`,
  *    `encoding`) flow through `escapeStringLiteral` so embedded quotes
  *    don't break out of the literal.
+ *
+ * @experimental
  */
 export interface CopyNode {
   type: "copy"
@@ -1477,6 +1527,8 @@ export interface CopyOptions {
  * (X Protocol notifications) and SQLite + MSSQL have no built-in
  * per-channel async notification mechanism at all. The DDL printer
  * refuses on every non-PG dialect via the `PUBSUB` feature gate.
+ *
+ * @experimental
  */
 export interface ListenNode {
   type: "listen"
@@ -1497,6 +1549,8 @@ export interface ListenNode {
  *
  * Dialect support: **PG only.** Same `PUBSUB` feature gate as
  * {@link ListenNode}.
+ *
+ * @experimental
  */
 export interface UnlistenNode {
   type: "unlisten"
@@ -1529,6 +1583,8 @@ export interface UnlistenNode {
  *
  * Dialect support: **PG only.** Same `PUBSUB` feature gate as
  * {@link ListenNode}.
+ *
+ * @experimental
  */
 export interface NotifyNode {
   type: "notify"
@@ -1552,6 +1608,8 @@ export interface NotifyNode {
  * `defaultValue` is an `ExpressionNode` that flows through the DDL
  * expression printer — same identifier quoting and parameter binding
  * as a column DEFAULT.
+ *
+ * @experimental
  */
 export interface FunctionArg {
   name: string
@@ -1656,6 +1714,8 @@ export function isStatementBlock(node: FunctionBodyNode): node is StatementBlock
  *
  * The `body` is either a single expression — `LANGUAGE sql` or a plpgsql
  * `RETURN` — or a full statement block.
+ *
+ * @experimental
  */
 export interface CreateFunctionNode {
   type: "create_function"
@@ -1673,6 +1733,7 @@ export interface CreateFunctionNode {
   security?: "definer" | "invoker"
 }
 
+/** @experimental */
 export interface DropFunctionNode {
   type: "drop_function"
   name: string
@@ -1682,6 +1743,7 @@ export interface DropFunctionNode {
   cascade?: boolean
 }
 
+/** @experimental */
 export interface CreateTriggerNode {
   type: "create_trigger"
   name: string
@@ -1699,6 +1761,7 @@ export interface CreateTriggerNode {
   constraint?: { deferrable?: boolean; initiallyDeferred?: boolean }
 }
 
+/** @experimental */
 export interface DropTriggerNode {
   type: "drop_trigger"
   name: string
@@ -1721,6 +1784,7 @@ export interface BackfillColumnNode {
   value: ExpressionNode
 }
 
+/** @experimental */
 export type DDLNode =
   | BackfillColumnNode
   | CreateTableNode

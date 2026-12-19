@@ -128,6 +128,7 @@ export class ColumnDefBuilder {
 
 // ── CreateTableBuilder ──
 
+/** @experimental */
 export class CreateTableBuilder {
   private node: CreateTableNode
 
