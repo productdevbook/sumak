@@ -9,11 +9,14 @@ import type {
   UpdateNode,
 } from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
+import { ASTWalker } from "../ast/walker.ts"
 import { buildWhereNode, ForbiddenByCaslError } from "../casl/where.ts"
 import type { AbilityLike } from "../casl/where.ts"
+import { RowScopeError } from "../errors.ts"
 import {
   andInto,
   deriveTable,
+  keepsItself,
   qualifyColumns,
   scopeDmlSources,
   scopeSelectSources,
@@ -194,6 +197,33 @@ export function caslAuthz<DB = Record<string, unknown>>(config: CaslAuthzConfig<
   return buildCasl(config)
 }
 
+/**
+ * MySQL runs ON DUPLICATE KEY UPDATE assignments left to right, and each carries the update rule
+ * itself, so one that changes a column the rule reads must come after all the others.
+ */
+function assertReadBeforeAssigned(
+  table: string,
+  predicate: ExpressionNode,
+  updates: readonly { column: string; value: ExpressionNode }[],
+): void {
+  const read = new Set<string>()
+  class ColumnCollector extends ASTWalker {
+    override visitExpression(expr: ExpressionNode): ExpressionNode {
+      if (expr.type === "column_ref") read.add(expr.column)
+      return super.visitExpression(expr)
+    }
+  }
+  new ColumnCollector().visitExpression(predicate)
+  const early = updates.slice(0, -1).find((u) => read.has(u.column) && !keepsItself(u))
+  if (early) {
+    throw new RowScopeError({
+      plugin: "caslAuthz",
+      table,
+      reason: `the update rule reads ${early.column}, and MySQL would check the assignments after it against the new value; assign ${early.column} last`,
+    })
+  }
+}
+
 function buildCasl<DB>(config: CaslAuthzConfig<DB>, views?: PluginViews): SumakPlugin {
   const subjects = config.subjects as Readonly<Record<string, string | undefined>>
   const selectAction = config.actions?.select ?? "read"
@@ -296,6 +326,13 @@ function buildCasl<DB>(config: CaslAuthzConfig<DB>, views?: PluginViews): SumakP
   // (DO UPDATE, ON DUPLICATE KEY UPDATE) are authorised as an UPDATE.
   function transformInsert(node: InsertNode): InsertNode {
     if ((node.flags ?? 0) & QueryFlags.CaslAuthzApplied) return node
+    if (node.insertMode === "INSERT OR REPLACE" && subjects[node.table.name] !== undefined) {
+      throw new RowScopeError({
+        plugin: "caslAuthz",
+        table: node.table.name,
+        reason: "INSERT OR REPLACE deletes the conflicting row without checking the delete rule",
+      })
+    }
     const qualifier = sourceName(node.table)
     let onConflict = node.onConflict
     if (onConflict && onConflict.action !== "nothing") {
@@ -308,6 +345,7 @@ function buildCasl<DB>(config: CaslAuthzConfig<DB>, views?: PluginViews): SumakP
     if (onDuplicateKeyUpdate && onDuplicateKeyUpdate.length > 0) {
       const predicate = scope.predicate(node.table, node.source ? qualifier : undefined, "update")
       if (predicate) {
+        assertReadBeforeAssigned(node.table.name, predicate, onDuplicateKeyUpdate)
         onDuplicateKeyUpdate = onDuplicateKeyUpdate.map((u) => ({
           column: u.column,
           value: {

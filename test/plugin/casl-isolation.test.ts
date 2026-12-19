@@ -507,6 +507,45 @@ describe("upserts", () => {
     expect(q.params).toEqual([1, "a", 2, "b"])
   })
 
+  it("ON DUPLICATE KEY UPDATE assigns a column the rule reads only as the last one (MySQL)", () => {
+    const upsert = (columns: string[]) =>
+      ins(t("posts"), {
+        columns: ["id"],
+        values: [[param(0, 1)]],
+        onDuplicateKeyUpdate: columns.map((column) => ({ column, value: param(0, 5) })),
+      })
+    expect(() => run("mysql", upsert(["authorId", "title"]))).toThrow(
+      new RowScopeError({
+        plugin: "caslAuthz",
+        table: "posts",
+        reason:
+          "the update rule reads authorId, and MySQL would check the assignments after it against the new value; assign authorId last",
+      }),
+    )
+    expect(run("mysql", upsert(["title", "authorId"])).sql).toBe(
+      "INSERT INTO `posts` (`id`) VALUES (?) ON DUPLICATE KEY UPDATE `title` = CASE WHEN (`authorId` = ?) THEN ? ELSE `title` END, `authorId` = CASE WHEN (`authorId` = ?) THEN ? ELSE `authorId` END",
+    )
+  })
+
+  it("INSERT OR REPLACE into a listed table throws (SQLite)", () => {
+    const replace = (table: string) =>
+      ins(t(table), {
+        insertMode: "INSERT OR REPLACE",
+        columns: ["id"],
+        values: [[param(0, 1)]],
+      })
+    expect(() => run("sqlite", replace("posts"))).toThrow(
+      new RowScopeError({
+        plugin: "caslAuthz",
+        table: "posts",
+        reason: "INSERT OR REPLACE deletes the conflicting row without checking the delete rule",
+      }),
+    )
+    expect(run("sqlite", replace("plans")).sql).toBe(
+      'INSERT OR REPLACE INTO "plans" ("id") VALUES (?)',
+    )
+  })
+
   it("a forbidden DO UPDATE throws", () => {
     expect(() =>
       run(

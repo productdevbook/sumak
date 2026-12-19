@@ -762,6 +762,73 @@ describe("upserts", () => {
     expect(q.params).toEqual([1, 1, 9])
   })
 
+  describe("the update never assigns the tenant column, whichever id it writes", () => {
+    const reason = "the tenant column cannot be assigned in an upsert's update"
+    const onConflict = (id: number): InsertNode["onConflict"] => ({
+      columns: ["id"],
+      action: {
+        set: [
+          { column: "tenant_id", value: param(0, id) },
+          { column: "total", value: param(0, 9) },
+        ],
+      },
+    })
+    const set = (id: number) => [{ column: "tenant_id", value: param(0, id) }]
+    const row = { columns: ["id"], values: [[param(0, 1)]] }
+    const cases: [string, keyof typeof dialects, (id: number) => ASTNode][] = [
+      ["DO UPDATE (PG)", "pg", (id) => ins(t("orders"), { ...row, onConflict: onConflict(id) })],
+      [
+        "DO UPDATE (SQLite)",
+        "sqlite",
+        (id) => ins(t("orders"), { ...row, onConflict: onConflict(id) }),
+      ],
+      [
+        "ON DUPLICATE KEY UPDATE (MySQL)",
+        "mysql",
+        (id) => ins(t("orders"), { ...row, onDuplicateKeyUpdate: set(id) }),
+      ],
+      ...(["pg", "mssql"] as const).flatMap(
+        (d): [string, "pg" | "mssql", (id: number) => ASTNode][] => [
+          [
+            `MERGE WHEN MATCHED (${d})`,
+            d,
+            (id) =>
+              merge(t("orders"), t("plans"), [{ type: "matched", action: "update", set: set(id) }]),
+          ],
+          [
+            `MERGE WHEN NOT MATCHED BY SOURCE (${d})`,
+            d,
+            (id) =>
+              merge(t("orders"), t("plans"), [
+                { type: "not_matched_by_source", action: "update", set: set(id) },
+              ]),
+          ],
+        ],
+      ),
+    ]
+    it.each(cases)("%s", (_, dialect, node) => {
+      for (const id of [1, 2]) {
+        expect(() => run(dialect, node(id))).toThrow(
+          new RowScopeError({ plugin: "multiTenant", table: "orders", reason }),
+        )
+      }
+    })
+  })
+
+  it("doNothing() on a key that starts with the tenant column (MySQL)", () => {
+    const q = run(
+      "mysql",
+      ins(t("orders"), {
+        columns: ["id"],
+        values: [[param(0, 1)]],
+        onDuplicateKeyUpdate: [{ column: "tenant_id", value: c("tenant_id") }],
+      }),
+    )
+    expect(q.sql).toBe(
+      "INSERT INTO `orders` (`id`, `tenant_id`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `tenant_id` = CASE WHEN (`tenant_id` = ?) THEN `tenant_id` ELSE `tenant_id` END",
+    )
+  })
+
   it("INSERT OR REPLACE on a listed table throws (SQLite)", () => {
     expect(() =>
       run(

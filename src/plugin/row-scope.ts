@@ -58,6 +58,12 @@ export function qualifyColumns(expr: ExpressionNode, table: string | undefined):
   return table === undefined ? expr : new ColumnQualifier(table).visitExpression(expr)
 }
 
+/** `c = c`: the assignment changes nothing. */
+export function keepsItself(set: { column: string; value: ExpressionNode }): boolean {
+  const { column, value } = set
+  return value.type === "column_ref" && value.table === undefined && value.column === column
+}
+
 export function andInto(
   existing: ExpressionNode | undefined,
   extra: ExpressionNode,

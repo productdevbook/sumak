@@ -1,8 +1,10 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { AbilityBuilder, createMongoAbility } from "@casl/ability"
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import type { Mysql2Pool } from "../../src/drivers/mysql2.ts"
 import { count } from "../../src/mysql.ts"
+import { caslAuthz, multiTenant } from "../../src/plugin/factories.ts"
 import { and } from "../../src/query/expression.ts"
 import { sql } from "../../src/query/sql.ts"
 import { boolean, integer, jsonb, serial, text } from "../../src/schema/column.ts"
@@ -286,5 +288,74 @@ describe.skipIf(!enabled)("MySQL integration — boolean literals", () => {
     const r = await run(q)
     expect(r.rows.length).toBe(1)
     expect(r.rows[0].name).toBe("Charlie")
+  })
+})
+
+describe.skipIf(!enabled)("MySQL integration — row-scoped upserts", () => {
+  const tables = {
+    members: {
+      id: integer().primaryKey(),
+      name: text().notNull(),
+      tenant_id: integer().notNull(),
+      note: text(),
+    },
+  }
+  const tenant = sumak({
+    dialect: mysqlDialect(),
+    schema: defineSchema({ tables }),
+    plugins: [multiTenant({ tables: ["members"], tenantId: () => 7 })],
+  })
+  const rules = new AbilityBuilder(createMongoAbility)
+  for (const action of ["read", "update"]) rules.can(action, "Member", { tenant_id: 7 })
+  const authz = sumak({
+    dialect: mysqlDialect(),
+    schema: defineSchema({ tables }),
+    plugins: [caslAuthz({ ability: rules.build(), subjects: { members: "Member" } })],
+  })
+
+  beforeEach(async () => {
+    await pool.query("DROP TABLE IF EXISTS members")
+    await pool.query(
+      "CREATE TABLE members (id INT PRIMARY KEY, name TEXT NOT NULL, tenant_id INT NOT NULL, note TEXT)",
+    )
+    await pool.query("INSERT INTO members VALUES (1, 'theirs', 3, 'keep'), (2, 'ours', 7, 'keep')")
+  })
+
+  const members = async () =>
+    (await run({ sql: "SELECT id, name, tenant_id, note FROM members ORDER BY id", params: [] }))
+      .rows
+
+  it("a conflicting row of another tenant keeps its tenant and its values", async () => {
+    for (const id of [1, 2]) {
+      await run(
+        tenant
+          .insertInto("members")
+          .values({ id, name: "new" })
+          .onConflict(["id"])
+          .doUpdate({ name: "hijack", note: "hijack" })
+          .toSQL(),
+      )
+    }
+    expect(await members()).toEqual([
+      { id: 1, name: "theirs", tenant_id: 3, note: "keep" },
+      { id: 2, name: "hijack", tenant_id: 7, note: "hijack" },
+    ])
+  })
+
+  it("a conflicting row the ability may not update keeps its values", async () => {
+    for (const id of [1, 2]) {
+      await run(
+        authz
+          .insertInto("members")
+          .values({ id, name: "new", tenant_id: 7 })
+          .onConflict(["id"])
+          .doUpdate({ name: "hijack", note: "hijack" })
+          .toSQL(),
+      )
+    }
+    expect(await members()).toEqual([
+      { id: 1, name: "theirs", tenant_id: 3, note: "keep" },
+      { id: 2, name: "hijack", tenant_id: 7, note: "hijack" },
+    ])
   })
 })

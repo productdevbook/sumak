@@ -18,6 +18,7 @@ import { CrossTenantJoinError, RowScopeError } from "../errors.ts"
 import { currentBinding, LateValue } from "./late-bound.ts"
 import {
   deriveTable,
+  keepsItself,
   scopeDmlSources,
   scopeSelectSources,
   sourceName,
@@ -72,10 +73,10 @@ function sameTenant(a: unknown, b: unknown): boolean {
  * - UPDATE ... FROM / joins and DELETE ... USING / joins: the target and every
  *   other listed table.
  * - INSERT: adds the tenant column (also to INSERT ... SELECT and DEFAULT
- *   VALUES). A value written to the tenant column anywhere (INSERT, UPDATE SET,
- *   DO UPDATE SET, MERGE) must be the current tenant id, or a
- *   {@link RowScopeError} is thrown. Upserts only update the tenant's own rows;
- *   `INSERT OR REPLACE` is refused.
+ *   VALUES). A value written to the tenant column (INSERT, UPDATE SET, MERGE
+ *   insert) must be the current tenant id, or a {@link RowScopeError} is
+ *   thrown. Upserts only update the tenant's own rows, and their update (also
+ *   MERGE's) cannot assign the tenant column; `INSERT OR REPLACE` is refused.
  * - MERGE: a listed source is filtered before matching; the target predicate
  *   stays in ON and also guards WHEN NOT MATCHED BY SOURCE.
  *
@@ -219,6 +220,17 @@ export class MultiTenantPlugin implements SumakPlugin {
 
   private refuse(table: string, reason: string): never {
     throw new RowScopeError({ plugin: "multiTenant", table, reason })
+  }
+
+  /**
+   * MySQL has no WHERE on an upsert's update, so each assignment carries the tenant check itself
+   * and reads the row as the assignments before it left it: assigning the tenant column would open
+   * another tenant's row to the rest.
+   */
+  private refuseTenantAssignment(table: string, set: readonly { column: string }[]): void {
+    if (set.some((s) => s.column === this.column)) {
+      this.refuse(table, "the tenant column cannot be assigned in an upsert's update")
+    }
   }
 
   private ownAssignments(
@@ -414,11 +426,10 @@ export class MultiTenantPlugin implements SumakPlugin {
     tenantId: unknown,
   ): OnConflictNode {
     if (onConflict.action === "nothing") return onConflict
-    const set = this.ownAssignments(table, onConflict.action.set, tenantId)
+    this.refuseTenantAssignment(table, onConflict.action.set)
     const guard = this.tenantCondition(qualifier, tenantId)
     return {
       ...onConflict,
-      action: { set },
       where: onConflict.where ? and(onConflict.where, guard) : guard,
     }
   }
@@ -429,18 +440,19 @@ export class MultiTenantPlugin implements SumakPlugin {
     qualifier: string | undefined,
     tenantId: unknown,
   ): { column: string; value: ExpressionNode }[] {
-    return this.ownAssignments(table, updates, tenantId).map((u) =>
-      u.column === this.column
-        ? u
-        : {
-            column: u.column,
-            value: {
-              type: "case",
-              whens: [{ condition: this.tenantCondition(qualifier, tenantId), result: u.value }],
-              else_: col(u.column, qualifier),
-            },
-          },
+    // `.doNothing()` on MySQL is the assignment `c = c`, possibly on the tenant column.
+    this.refuseTenantAssignment(
+      table,
+      updates.filter((u) => !keepsItself(u)),
     )
+    return updates.map((u) => ({
+      column: u.column,
+      value: {
+        type: "case",
+        whens: [{ condition: this.tenantCondition(qualifier, tenantId), result: u.value }],
+        else_: col(u.column, qualifier),
+      },
+    }))
   }
 
   /**
@@ -455,8 +467,8 @@ export class MultiTenantPlugin implements SumakPlugin {
    *  3. Rows that no source row matches (`WHEN NOT MATCHED BY SOURCE`) would
    *     include every other tenant's rows once ON excludes them, so those
    *     branches carry the same predicate.
-   *  4. Every write of the tenant column must be the current tenant id, and a
-   *     WHEN NOT MATCHED INSERT gets the column when it does not name it.
+   *  4. No UPDATE branch may assign the tenant column. A WHEN NOT MATCHED INSERT
+   *     writes the current tenant id and gets the column when it does not name it.
    */
   private transformMerge(node: MergeNode): MergeNode {
     const flags = node.flags ?? 0
@@ -477,16 +489,12 @@ export class MultiTenantPlugin implements SumakPlugin {
 
     const whens = node.whens.map((w) => {
       if (w.type === "matched") {
-        if (w.action !== "update" || !w.set) return w
-        return { ...w, set: this.ownAssignments(target, w.set, tenantId) }
+        this.refuseTenantAssignment(target, w.set ?? [])
+        return w
       }
       if (w.type === "not_matched_by_source") {
-        const set = w.set && this.ownAssignments(target, w.set, tenantId)
-        return {
-          ...w,
-          ...(set ? { set } : {}),
-          condition: w.condition ? and(w.condition, guard()) : guard(),
-        }
+        this.refuseTenantAssignment(target, w.set ?? [])
+        return { ...w, condition: w.condition ? and(w.condition, guard()) : guard() }
       }
       const at = w.columns.indexOf(this.column)
       if (at !== -1) {
