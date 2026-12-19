@@ -9,6 +9,7 @@ import type {
 import type { ASTNode, ExpressionNode } from "../../ast/nodes.ts"
 import type { Expression } from "../../ast/typed-expression.ts"
 import { brandExpression, unwrap } from "../../ast/typed-expression.ts"
+import { InvalidDdlError } from "../../errors.ts"
 
 /**
  * Anything that can stand where plpgsql wants an expression.
@@ -290,7 +291,7 @@ function nameOf<T>(target: Expression<T> | string): string {
   if (typeof target === "string") return target
   const expr = unwrap(target)
   if (expr.type !== "column_ref") {
-    throw new Error(
+    throw new InvalidDdlError(
       "assign() needs a declared variable or an argument as its target, not an expression.",
     )
   }

@@ -3,6 +3,7 @@ import type { ExpressionNode, RawNode } from "../ast/nodes.ts"
 import type { Expression as BrandedExpression } from "../ast/typed-expression.ts"
 import { CreatePolicyBuilder } from "../builder/ddl/policy.ts"
 import { CreateTriggerBuilder } from "../builder/ddl/trigger.ts"
+import { InvalidSchemaError } from "../errors.ts"
 import type { ExpressionLike, RowSource } from "../query/expression.ts"
 
 /** A materialized view: the query, and whether it is filled when it is created. */
@@ -101,7 +102,7 @@ export class TypedTrigger<DB, FnKeys extends string, T extends string = never> {
     let target: { name: string; schema?: string }
     if (typeof fn === "string") {
       const node = this.#fns[fn]
-      if (!node) throw new Error(`trigger: "${fn}" is not a function of this schema`)
+      if (!node) throw new InvalidSchemaError(`trigger: "${fn}" is not a function of this schema`)
       target = node.schema ? { name: node.name, schema: node.schema } : { name: node.name }
     } else {
       target = fn.schema ? { name: fn.name, schema: fn.schema } : { name: fn.name }

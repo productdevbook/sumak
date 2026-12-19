@@ -43,7 +43,7 @@ describe("Audit #10 regressions", () => {
       const sqlite = sumak({ dialect: sqliteDialect(), schema })
       expect(() =>
         sqlite.insertInto("users").values({ name: "A", age: 10 }).values({ name: "B" }).toSQL(),
-      ).toThrow(/rows omit different columns/)
+      ).toThrow(/rows that omit different columns/)
     })
 
     it("two rows with same keys in same order — OK", () => {

@@ -1,5 +1,6 @@
 import type { TruncateTableNode } from "../../ast/ddl-nodes.ts"
 import type { TableRefNode } from "../../ast/nodes.ts"
+import { InvalidDdlError } from "../../errors.ts"
 
 /**
  * Single table identifier accepted by {@link truncate}. Either a bare
@@ -47,7 +48,7 @@ export class TruncateBuilder {
   constructor(tables: TruncateTableArg | TruncateTableArg[]) {
     const list = Array.isArray(tables) ? tables : [tables]
     if (list.length === 0) {
-      throw new Error("truncate(...) requires at least one table.")
+      throw new InvalidDdlError("truncate(...) requires at least one table.")
     }
     const refs: TableRefNode[] = list.map((entry) => {
       if (typeof entry === "string") {

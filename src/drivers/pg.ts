@@ -10,7 +10,7 @@ import type {
   Row,
 } from "../driver/types.ts"
 import { AbortError, withSignal } from "../driver/types.ts"
-import { SumakError } from "../errors.ts"
+import { TransactionRolledBackError } from "../errors.ts"
 
 /**
  * Shape of the bits of `pg.Pool` / `pg.Client` / `pg.PoolClient` that
@@ -62,9 +62,7 @@ export interface PgClient extends PgQueryable {
  */
 function assertCommitted(result: { command?: string }): void {
   if (result.command !== "ROLLBACK") return
-  throw new SumakError(
-    "COMMIT was rolled back by the server because an earlier statement in this transaction failed",
-  )
+  throw new TransactionRolledBackError()
 }
 
 /**

@@ -14,7 +14,7 @@ import type {
   UpdateNode,
 } from "../ast/nodes.ts"
 import { assertFeature } from "../dialect/features.ts"
-import { UnsupportedDialectFeatureError } from "../errors.ts"
+import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
 import { BasePrinter } from "./base.ts"
@@ -200,7 +200,9 @@ export class SqlitePrinter extends BasePrinter {
     if (node.isPositionCall) {
       const [needle, haystack] = node.args
       if (!needle || !haystack || node.args.length !== 2) {
-        throw new Error("POSITION requires exactly two arguments (needle, haystack)")
+        throw new InvalidExpressionError(
+          "POSITION requires exactly two arguments (needle, haystack)",
+        )
       }
       const h = this.printExpression(haystack)
       return this.withAlias(node, `INSTR(${h}, ${this.printExpression(needle)})`)
@@ -211,7 +213,9 @@ export class SqlitePrinter extends BasePrinter {
       case "JSON_EXISTS": {
         const [doc, path] = node.args
         if (!doc || !path || node.args.length !== 2) {
-          throw new Error("JSON_EXISTS requires exactly two arguments (document, path)")
+          throw new InvalidExpressionError(
+            "JSON_EXISTS requires exactly two arguments (document, path)",
+          )
         }
         return this.withAlias(
           node,
@@ -246,7 +250,7 @@ export class SqlitePrinter extends BasePrinter {
   private printSqliteExtract(node: FunctionCallNode): string {
     const field = node.extractField!
     const arg = node.args[0]
-    if (!arg) throw new Error("EXTRACT requires exactly one expression argument")
+    if (!arg) throw new InvalidExpressionError("EXTRACT requires exactly one expression argument")
     const part = (format: string): string =>
       `CAST(strftime('${format}', ${this.printExpression(arg)}) AS INTEGER)`
     switch (field) {

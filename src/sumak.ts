@@ -16,7 +16,7 @@ import type {
   Row,
   TransactionOptions,
 } from "./driver/types.ts"
-import { SumakError } from "./errors.ts"
+import { InvalidArgumentError, InvalidConfigError } from "./errors.ts"
 import { normalizeQuery } from "./normalize/query.ts"
 import type { NormalizeOptions } from "./normalize/types.ts"
 import { optimize } from "./optimize/optimizer.ts"
@@ -102,7 +102,7 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
   config: SumakConfig<S, D>,
 ): Sumak<S, D> {
   if (!isSchema(config.schema)) {
-    throw new SumakError(
+    throw new InvalidConfigError(
       "sumak() needs a schema: sumak({ dialect, schema: defineSchema({ tables }) }).",
     )
   }
@@ -385,14 +385,14 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
 function resolveSoftDelete(core: Core, table: string) {
   const plugin = core.manager.getByInstance(SoftDeletePlugin)
   if (!plugin) {
-    throw new Error(
+    throw new InvalidConfigError(
       `db.softDelete()/restore() requires the softDelete plugin to be registered.\n` +
         `  Add it in sumak({ plugins: [softDelete({ tables: ["${table}"] })] }).`,
     )
   }
   const cfg = plugin.getConfig()
   if (!cfg.tables.has(table)) {
-    throw new Error(
+    throw new InvalidConfigError(
       `Table "${table}" is not configured for soft-delete.\n` +
         `  Add it to softDelete({ tables: [...] }); currently configured: ` +
         `[${[...cfg.tables].map((t) => `"${t}"`).join(", ")}].`,
@@ -403,7 +403,7 @@ function resolveSoftDelete(core: Core, table: string) {
 
 function compileWith(core: Core, node: ASTNode | TclNode, binding?: Binding): CompiledQuery {
   if (DDL_NODE_TYPES.has(node.type)) {
-    throw new SumakError(
+    throw new InvalidArgumentError(
       `db.compile() takes query and transaction nodes; compile a "${node.type}" node with compileDDL(db, node) from "sumak/ddl".`,
     )
   }

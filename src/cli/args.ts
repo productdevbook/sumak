@@ -59,7 +59,7 @@ function unknownFlag(name: string, spec: FlagSpec): CliError {
     }
   }
   const hint = best === undefined ? "" : ` (did you mean --${best}?)`
-  return new CliError(`unknown flag --${name}${hint}`)
+  return new CliError("SUMAK_CLI_USAGE", `unknown flag --${name}${hint}`)
 }
 
 /**
@@ -93,18 +93,18 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     if (kind === "boolean") {
       if (inline === undefined || inline === "true") flags[name] = true
       else if (inline === "false") flags[name] = false
-      else throw new CliError(`--${name} takes true or false, got "${inline}"`)
+      else throw new CliError("SUMAK_CLI_USAGE", `--${name} takes true or false, got "${inline}"`)
       continue
     }
 
     if (inline !== undefined) {
-      if (inline === "") throw new CliError(`--${name} needs a value`)
+      if (inline === "") throw new CliError("SUMAK_CLI_USAGE", `--${name} needs a value`)
       flags[name] = inline
       continue
     }
     const next = argv[i + 1]
     if (next === undefined || next.startsWith("--")) {
-      throw new CliError(`--${name} needs a value`)
+      throw new CliError("SUMAK_CLI_USAGE", `--${name} needs a value`)
     }
     flags[name] = next
     i++

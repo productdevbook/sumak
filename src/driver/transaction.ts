@@ -1,8 +1,9 @@
 import type { BeginNode, TclNode } from "../ast/tcl-nodes.ts"
 import {
-  SumakError,
-  TransactionNotSupportedError,
   UnsupportedDialectFeatureError,
+  TransactionNotSupportedError,
+  NestedTransactionOptionsError,
+  ConnectionNotSupportedError,
 } from "../errors.ts"
 import { TclPrinter } from "../printer/tcl.ts"
 import type { SQLDialect } from "../types.ts"
@@ -276,9 +277,7 @@ export async function runSavepoint<T>(
 ): Promise<T> {
   parent.check()
   if (Object.values(options).some((v) => v !== undefined)) {
-    throw new SumakError(
-      "a nested transaction is a savepoint and takes no options; set them on the outermost db.transaction()",
-    )
+    throw new NestedTransactionOptionsError()
   }
   const name = `sumak_sp_${parent.depth}`
   const printer = new TclPrinter(dialect)
@@ -313,7 +312,7 @@ export async function runPinned<T>(
 ): Promise<T> {
   if (signal?.aborted) throw new AbortError()
   if (!driver.pin && driver.connection !== "single") {
-    throw new SumakError(
+    throw new ConnectionNotSupportedError(
       'this driver cannot pin a connection; implement Driver.pin() or declare connection: "single"',
     )
   }

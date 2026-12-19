@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { param } from "../../src/ast/expression.ts"
 import { createDeleteNode } from "../../src/ast/nodes.ts"
 import type { Dialect } from "../../src/dialect/types.ts"
-import { SumakError } from "../../src/errors.ts"
+import { AllRowsError } from "../../src/errors.ts"
 import { multiTenant, optimisticLock, softDelete } from "../../src/plugin/factories.ts"
 import type { SumakPlugin } from "../../src/plugin/types.ts"
 import { and, not, or } from "../../src/query/expression.ts"
@@ -32,10 +32,10 @@ describe.each(NAMES)("writing every row needs allRows() on %s", (name) => {
 
   it("no where", () => {
     expect(() => db().deleteFrom("users").toSQL()).toThrow(
-      new SumakError(message("DELETE FROM", name)),
+      new AllRowsError({ statement: "DELETE", table: TABLE[name] }),
     )
     expect(() => db().update("users").set({ active: false }).toSQL()).toThrow(
-      new SumakError(message("UPDATE", name)),
+      new AllRowsError({ statement: "UPDATE", table: TABLE[name] }),
     )
   })
 

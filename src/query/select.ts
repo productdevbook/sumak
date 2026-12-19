@@ -21,6 +21,7 @@ import type { CompiledQueryFn } from "../builder/compiled.ts"
 import { ExplainBuilder } from "../builder/explain.ts"
 import { compiledFor } from "../builder/runners.ts"
 import type { Supports } from "../dialect/features.ts"
+import type { OneOptions } from "../driver/execute.ts"
 import {
   listenerFor,
   resultTransformer,
@@ -28,7 +29,14 @@ import {
   runOne,
   runQuery,
   runStream,
+  MissingDriverError,
 } from "../driver/execute.ts"
+import {
+  EmptyQueryError,
+  ConflictingClausesError,
+  InvalidQueryError,
+  InvalidArgumentError,
+} from "../errors.ts"
 import { deriveResultContext } from "../plugin/result-context.ts"
 import type { Problem } from "../schema/schema-types.ts"
 import type { SelectRow } from "../schema/types.ts"
@@ -207,7 +215,7 @@ function expressionsOf(result: unknown, method: string): ExpressionNode[] {
   const list = Array.isArray(result) ? result : [result]
   return list.map((item) => {
     if (!isExpressionValue(item)) {
-      throw new TypeError(
+      throw new InvalidArgumentError(
         `${method}() callback must return an expression (or an array of them); got ${item === undefined ? "undefined: is a return missing?" : typeof item}.`,
       )
     }
@@ -220,7 +228,7 @@ function orderingsOf(result: unknown, direction: "ASC" | "DESC", nulls?: "FIRST"
   return list.map((item): OrderByNode => {
     if (item instanceof OrderTerm) return orderNode(item)
     if (!isExpressionValue(item)) {
-      throw new TypeError(
+      throw new InvalidArgumentError(
         `orderBy() callback must return an expression, ${"asc()/desc()"} or an array of them; got ${item === undefined ? "undefined: is a return missing?" : typeof item}.`,
       )
     }
@@ -265,7 +273,8 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     ...names: (K & Unambiguous<S, NoColumns, K>)[]
   ): SelectBuilder<S, Merge<O, { [P in K]: TypeOfColumn<S, P> }>, D, Dia>
   select(...args: unknown[]): unknown {
-    if (args.length === 0) throw new Error(".select() requires at least one column or expression.")
+    if (args.length === 0)
+      throw new EmptyQueryError(".select() requires at least one column or expression.")
     const first = args[0]
     const added: ExpressionNode[] = []
     if (typeof first === "function") {
@@ -287,17 +296,19 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
 
   #addFields(fields: unknown, into: ExpressionNode[]): void {
     if (typeof fields !== "object" || fields === null) {
-      throw new TypeError(".select() callback must return an object of aliased expressions.")
+      throw new InvalidArgumentError(
+        ".select() callback must return an object of aliased expressions.",
+      )
     }
     const entries = Object.entries(fields)
     if (entries.length === 0) {
-      throw new Error(
+      throw new EmptyQueryError(
         ".select({}) requires at least one aliased expression: an empty object is invalid.",
       )
     }
     for (const [alias, value] of entries) {
       if (!isExpressionValue(value)) {
-        throw new TypeError(`.select(): "${alias}" is not an expression.`)
+        throw new InvalidArgumentError(`.select(): "${alias}" is not an expression.`)
       }
       into.push(withAlias(value.node, alias))
     }
@@ -421,7 +432,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   forSystemTime(clause: TemporalClause): SelectBuilder<S, O, D, Dia> {
     const from = this.#state.from
     if (from.type !== "table_ref") {
-      throw new Error("forSystemTime() applies to a table source")
+      throw new InvalidQueryError("forSystemTime() applies to a table source")
     }
     return this.#next({ from: Object.freeze({ ...from, temporal: clause }) })
   }
@@ -433,7 +444,9 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     of?: (keyof S & string)[]
   }): SelectBuilder<S, O, D, Dia> {
     if (options.skipLocked === true && options.noWait === true) {
-      throw new Error(".lock() cannot set both skipLocked and noWait: SQL only allows one.")
+      throw new ConflictingClausesError(
+        ".lock() cannot set both skipLocked and noWait: SQL only allows one.",
+      )
     }
     const modes = {
       update: "UPDATE",
@@ -635,7 +648,9 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     if (typeof first === "function") {
       const source = first(this.#tables()())
       if (!(source instanceof DerivedTable)) {
-        throw new TypeError("A lateral join callback must return a query named with .as().")
+        throw new InvalidArgumentError(
+          "A lateral join callback must return a query named with .as().",
+        )
       }
       table = source.node
       alias = source.alias
@@ -652,7 +667,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
       alias = ref.alias ?? ref.name
     }
     if (toArray(this.#state.aliases).includes(alias)) {
-      throw new Error(
+      throw new ConflictingClausesError(
         `"${alias}" is already in this query. Join the same table twice under another name: .${type.toLowerCase()}Join("table", "other", ...).`,
       )
     }
@@ -690,14 +705,16 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     page: { after?: CursorValue<K>; before?: CursorValue<K>; limit: number },
   ): SelectBuilder<S, O, D, Dia> {
     if (page.after !== undefined && page.before !== undefined) {
-      throw new Error(".cursor() takes after or before, not both.")
+      throw new ConflictingClausesError(".cursor() takes after or before, not both.")
     }
     if (this.#state.orderBy !== undefined) {
-      throw new Error("cursor() sets ORDER BY itself; remove the earlier orderBy()")
+      throw new ConflictingClausesError(
+        "cursor() sets ORDER BY itself; remove the earlier orderBy()",
+      )
     }
     const returned: unknown = by(this.#tables()() as Tables<S>)
     const keys = (Array.isArray(returned) ? returned : [returned]) as Ordering[]
-    if (keys.length === 0) throw new Error(".cursor() needs at least one ordering key.")
+    if (keys.length === 0) throw new EmptyQueryError(".cursor() needs at least one ordering key.")
     const backward = page.before !== undefined
     const terms = keys.map((key) =>
       key instanceof OrderTerm
@@ -709,7 +726,9 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     if (given !== undefined) {
       const values = (Array.isArray(returned) ? given : [given]) as unknown[]
       if (values.length !== terms.length) {
-        throw new Error(`.cursor() has ${terms.length} ordering keys but ${values.length} values.`)
+        throw new InvalidQueryError(
+          `.cursor() has ${terms.length} ordering keys but ${values.length} values.`,
+        )
       }
       const alternatives = terms.map((term, i) => {
         const equal = terms.slice(0, i).map((t, j) => cursorCompare(t, "eq", values[j], j))
@@ -820,7 +839,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return (this.#state.reversed ? rows.toReversed() : rows) as unknown as O[]
   }
 
-  async one(options?: { signal?: AbortSignal }): Promise<O> {
+  async one(options?: OneOptions): Promise<O> {
     const exec = this.#executor()
     const ast = this.build()
     const row = await runOne(
@@ -896,9 +915,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   #executor() {
     const exec = this.#ctx.executor
     if (!exec) {
-      throw new Error(
-        "many()/one()/first() need an executor: build the query from an instance created with sumak({ driver }).",
-      )
+      throw new MissingDriverError()
     }
     return exec
   }
@@ -911,7 +928,9 @@ function cursorCompare(
   index: number,
 ): Expression<boolean> {
   if (value === null || value === undefined) {
-    throw new TypeError(`.cursor(): value ${index} is ${String(value)}; a keyset cannot hold NULL.`)
+    throw new InvalidArgumentError(
+      `.cursor(): value ${index} is ${String(value)}; a keyset cannot hold NULL.`,
+    )
   }
   return new Expression(term.node)[op](value as {})
 }
@@ -964,7 +983,7 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
       from = table.node
       name = table.alias
     } else {
-      throw new TypeError("selectFrom() takes a table name or a query named with .as().")
+      throw new InvalidArgumentError("selectFrom() takes a table name or a query named with .as().")
     }
     return new SelectBuilder(this.#ctx, {
       from,

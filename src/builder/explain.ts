@@ -1,6 +1,7 @@
 import type { ExplainNode } from "../ast/nodes.ts"
 import type { SumakExecutor } from "../driver/execute.ts"
-import { listenerFor, runQuery } from "../driver/execute.ts"
+import { listenerFor, runQuery, MissingDriverError } from "../driver/execute.ts"
+import { InternalError } from "../errors.ts"
 import type { CompileFn } from "../plugin/late-bound.ts"
 import type { Printer } from "../printer/types.ts"
 import type { CompiledQuery } from "../types.ts"
@@ -40,10 +41,7 @@ export class ExplainBuilder {
    */
   async many(options?: { signal?: AbortSignal }): Promise<Record<string, unknown>[]> {
     if (!this._executor) {
-      throw new Error(
-        "explain().many() needs an instance to run against. " +
-          "Build it from db.selectFrom(...).explain(...) so the driver is wired up.",
-      )
+      throw new MissingDriverError()
     }
     return runQuery(
       this._executor.driver(),
@@ -65,9 +63,7 @@ export class ExplainBuilder {
   toSQL(): CompiledQuery {
     if (this._compile) return this._compile(this._node)
     if (!this._printer) {
-      throw new Error(
-        "toSQL() requires a printer. Build the explain from db.selectFrom(...).explain(...).",
-      )
+      throw new InternalError("explain().toSQL() has no printer")
     }
     return this._printer.print(this._node)
   }
@@ -79,7 +75,7 @@ export class ExplainBuilder {
    */
   toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P> {
     if (!this._printer) {
-      throw new Error("toCompiled() requires a printer. Use .explain() to construct the builder.")
+      throw new InternalError("explain().toCompiled() has no printer")
     }
     return compileQuery<P>(this.build(), this._printer, this._compile)
   }

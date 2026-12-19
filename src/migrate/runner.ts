@@ -1,6 +1,12 @@
 import type { DDLNode } from "../ast/ddl-nodes.ts"
 import { compileDDL } from "../builder/ddl/db.ts"
-import { SumakError, UnsupportedDialectFeatureError } from "../errors.ts"
+import {
+  SumakError,
+  UnsupportedDialectFeatureError,
+  ConnectionNotSupportedError,
+  InvalidMigrationPlanError,
+  InvalidConfigError,
+} from "../errors.ts"
 import { mapColumnType } from "../printer/ddl-types.ts"
 import type { CompiledQuery } from "../types.ts"
 import { columnConstraintName } from "../utils/constraint-name.ts"
@@ -136,7 +142,7 @@ function assertTypeChangesUnblocked(
           (owner === table && k.columns.includes(column)) ||
           (k.table === table && k.refColumns.includes(column))
         if (!uses || (k.name !== undefined && dropped.has(`${owner}.${k.name}`))) continue
-        throw new SumakError(
+        throw new InvalidMigrationPlanError(
           `cannot change the type of "${table}"."${column}" on ${dialect}: foreign key ${k.name === undefined ? "" : `"${k.name}" `}on "${owner}" (${k.columns.join(", ")}) → "${k.table}" (${k.refColumns.join(", ")}) uses it, and ${dialect} does not alter a column that a foreign key uses. Drop the foreign key, change both columns, and add it again; no data is touched.`,
         )
       }
@@ -191,12 +197,12 @@ export function assertRunOptions(
   const dialect = db.dialectName()
   if (opts.transaction === true && !db.transactionalDdl()) {
     const name = dialect === "mysql" ? "MySQL" : dialect
-    throw new SumakError(
+    throw new InvalidConfigError(
       `${name} commits each DDL statement on its own; a migration cannot run in one transaction there. Remove transaction: true.`,
     )
   }
   if (dialect === "sqlite" && opts.transaction === false && (opts.lock ?? true)) {
-    throw new SumakError(
+    throw new InvalidConfigError(
       "SQLite has no migration lock apart from the transaction itself; a migration without a transaction cannot be locked. Pass --no-lock / lock: false as well, or keep the transaction.",
     )
   }
@@ -217,7 +223,7 @@ export async function runPlan(
     return { applied: 0, statements: [] }
   }
   if (!db.driverOrNull()) {
-    throw new MigrationRequiresDriverError()
+    throw new MigrationRequiresDriverError("applyMigration")
   }
 
   const dialect = db.dialectName()
@@ -252,7 +258,7 @@ const LOCK_KEY = "sumak-migrate"
 async function pinned<T>(db: MigrationDb, fn: (conn: MigrationDb) => Promise<T>): Promise<T> {
   const driver = db.driverOrNull()
   if (driver && !driver.pin && driver.connection !== "single") {
-    throw new SumakError(
+    throw new ConnectionNotSupportedError(
       'this migration needs one connection for its lock or its search_path, and the driver cannot pin one; implement Driver.pin() or declare connection: "single", or pass lock: false',
     )
   }
@@ -378,6 +384,7 @@ async function executeSteps(
  * statement when it was not.
  */
 export class MigrationStepError extends SumakError {
+  readonly code = "SUMAK_MIGRATE_STEP_FAILED"
   readonly index: number
   readonly total: number
   readonly sql: string
@@ -403,14 +410,15 @@ export class MigrationStepError extends SumakError {
               ? "mysql DDL is not transactional"
               : "the migration ran without a transaction"
           }`
-    super(`step ${args.index + 1}/${args.total} failed: ${args.sql}; ${tail}`)
+    super(`step ${args.index + 1}/${args.total} failed: ${args.sql}; ${tail}`, {
+      cause: args.cause,
+    })
     this.name = "MigrationStepError"
     this.index = args.index
     this.total = args.total
     this.sql = args.sql
     this.applied = [...args.applied]
     this.transactional = args.transactional
-    this.cause = args.cause
   }
 }
 
@@ -420,10 +428,13 @@ export class MigrationStepError extends SumakError {
  * works driverless — only `applyMigration` / `runPlan` needs it.
  */
 export class MigrationRequiresDriverError extends SumakError {
-  constructor() {
+  readonly code = "SUMAK_MIGRATE_DRIVER_REQUIRED"
+  constructor(operation: string) {
     super(
-      "applyMigration needs a driver — pass `driver` to `sumak({ … , driver })`. " +
-        "Planning (planMigration / diffSchemas) still works without one.",
+      `${operation} needs a driver — pass \`driver\` to \`sumak({ … , driver })\`.` +
+        (operation === "readLiveSchema"
+          ? ""
+          : " Planning (planMigration / diffSchemas) still works without one."),
     )
     this.name = "MigrationRequiresDriverError"
   }

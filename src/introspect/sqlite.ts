@@ -1,4 +1,5 @@
 import type { Driver } from "../driver/types.ts"
+import { UnsafeInputError } from "../errors.ts"
 import type {
   IntrospectedColumn,
   IntrospectedConstraints,
@@ -255,7 +256,9 @@ function skipLiteral(s: string, start: number): number {
 function quote(name: string): string {
   // PRAGMA names aren't parameter-able. Guard with a strict whitelist.
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
-    throw new Error(`introspectSqlite: refusing unsafe table name ${JSON.stringify(name)}`)
+    throw new UnsafeInputError(
+      `introspectSqlite: refusing unsafe table name ${JSON.stringify(name)}`,
+    )
   }
   return `"${name}"`
 }

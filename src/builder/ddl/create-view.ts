@@ -1,6 +1,7 @@
 import type { CreateViewNode, RefreshMaterializedViewNode } from "../../ast/ddl-nodes.ts"
 import type { RawNode, SelectNode } from "../../ast/nodes.ts"
 import type { Expression } from "../../ast/typed-expression.ts"
+import { InvalidArgumentError } from "../../errors.ts"
 
 /**
  * Immutable builder for {@link CreateViewNode}. Every mutator returns a
@@ -100,7 +101,7 @@ export class CreateViewBuilder {
   asSql(query: Expression<unknown> | RawNode): CreateViewBuilder {
     const node = "node" in query ? query.node : query
     if (node.type !== "raw") {
-      throw new TypeError("CREATE VIEW: .asSql() takes a sql`...` template")
+      throw new InvalidArgumentError("CREATE VIEW: .asSql() takes a sql`...` template")
     }
     return new CreateViewBuilder({ ...this.node, asRaw: node })
   }

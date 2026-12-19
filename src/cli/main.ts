@@ -50,7 +50,10 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         await generateCommand(config, forwardedArgs)
         return 0
       default:
-        throw new CliError(`Unknown command: ${args.command}. Run \`sumak help\` for usage.`)
+        throw new CliError(
+          "SUMAK_CLI_USAGE",
+          `Unknown command: ${args.command}. Run \`sumak help\` for usage.`,
+        )
     }
   } catch (err) {
     if (err instanceof CliError) {

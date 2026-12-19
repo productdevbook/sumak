@@ -11,7 +11,9 @@ import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { CompiledQueryFn } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
+import type { OneOptions } from "../driver/execute.ts"
 import type { ExecuteResult } from "../driver/types.ts"
+import { EmptyQueryError, ConflictingClausesError, InvalidQueryError } from "../errors.ts"
 import type { Problem } from "../schema/schema-types.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
@@ -145,12 +147,16 @@ export class UpdateBuilder<
   from(this: unknown, table: string, alias?: string): unknown {
     const self = this as UpdateBuilder<DB, T, S, Dia, O, HasFrom>
     if (self.#state.from) {
-      throw new Error("UPDATE ... FROM takes one table: join the others with .innerJoin().")
+      throw new ConflictingClausesError(
+        "UPDATE ... FROM takes one table: join the others with .innerJoin().",
+      )
     }
     const ref = parseTableRef(table, alias)
     const name = ref.alias ?? ref.name
     if (self.#state.aliases.includes(name)) {
-      throw new Error(`"${name}" is already in this statement: give the FROM table another name.`)
+      throw new ConflictingClausesError(
+        `"${name}" is already in this statement: give the FROM table another name.`,
+      )
     }
     return self.#next({
       from: Object.freeze(ref),
@@ -310,10 +316,12 @@ export class UpdateBuilder<
     if (this.#built) return this.#built
     const st = this.#state
     if (st.set.length === 0) {
-      throw new Error("The UPDATE sets no column: call .set({ ... }).")
+      throw new EmptyQueryError("The UPDATE sets no column: call .set({ ... }).")
     }
     if (st.joins.length > 0 && st.from === undefined && this.#ctx.dialect.name !== "mysql") {
-      throw new Error(`UPDATE ... JOIN on ${this.#ctx.dialect.name} needs .from(table) first.`)
+      throw new InvalidQueryError(
+        `UPDATE ... JOIN on ${this.#ctx.dialect.name} needs .from(table) first.`,
+      )
     }
     let node: UpdateNode = {
       type: "update",
@@ -347,8 +355,8 @@ export class UpdateBuilder<
     return (this as UpdateBuilder<DB, T, S, Dia, O, HasFrom>).#runner().many(options)
   }
 
-  one(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O>
-  one(this: unknown, options?: { signal?: AbortSignal }): unknown {
+  one(this: Returned<O>, options?: OneOptions): Promise<O>
+  one(this: unknown, options?: OneOptions): unknown {
     return (this as UpdateBuilder<DB, T, S, Dia, O, HasFrom>).#runner().one(options)
   }
 

@@ -22,6 +22,9 @@ export function loadDialect(name: string): Dialect {
     case "mssql":
       return mssqlDialect()
     default:
-      throw new CliError(`Unknown dialect: ${name}. Expected pg / mysql / sqlite / mssql.`)
+      throw new CliError(
+        "SUMAK_CLI_USAGE",
+        `Unknown dialect: ${name}. Expected pg / mysql / sqlite / mssql.`,
+      )
   }
 }

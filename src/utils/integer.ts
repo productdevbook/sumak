@@ -1,9 +1,10 @@
 import type { FrameSpec } from "../ast/nodes.ts"
+import { InvalidArgumentError } from "../errors.ts"
 
 export function nonNegativeInteger(value: unknown, method: string): number {
   if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value
   const shown = typeof value === "string" ? JSON.stringify(value) : String(value)
-  throw new RangeError(`${method} needs a non-negative integer, got ${shown}`)
+  throw new InvalidArgumentError(`${method} needs a non-negative integer, got ${shown}`)
 }
 
 export function checkFrame(frame: FrameSpec | undefined): void {

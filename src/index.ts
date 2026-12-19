@@ -168,18 +168,40 @@ export type { RawOccurrence, UnsafeUsageEvent, UnsafeUsageHandler } from "./secu
 
 // ─── Errors ────────────────────────────────────────────────────────────────
 export {
+  AllRowsError,
+  ConflictingClausesError,
   ConnectionClosedError,
+  ConnectionNotSupportedError,
   CrossTenantJoinError,
   EmptyQueryError,
+  GeneratedColumnError,
+  InternalError,
+  InvalidArgumentError,
+  InvalidConfigError,
+  InvalidDdlError,
   InvalidExpressionError,
+  InvalidNodeError,
+  InvalidParameterError,
+  InvalidQueryError,
+  InvalidSchemaError,
+  MissingCaslAstError,
+  MissingContextError,
+  NestedTransactionOptionsError,
+  NoReturningError,
   RowScopeError,
   SecurityError,
   SumakError,
   TransactionClosedError,
   TransactionNotSupportedError,
+  TransactionRolledBackError,
+  UnknownAliasError,
+  UnknownColumnError,
+  UnreachableNodeError,
+  UnsafeInputError,
   UnsupportedDialectFeatureError,
   ValidationError,
 } from "./errors.ts"
+export type { SumakErrorCode } from "./errors.ts"
 
 // ─── Driver ────────────────────────────────────────────────────────────────
 export type {
@@ -197,4 +219,9 @@ export type {
   Row,
 } from "./driver/types.ts"
 export { AbortError, isAbortError, withSignal } from "./driver/types.ts"
-export { MissingDriverError, UnexpectedRowCountError } from "./driver/execute.ts"
+export {
+  MissingDriverError,
+  NotFoundError,
+  TooManyRowsError,
+  UnexpectedRowCountError,
+} from "./driver/execute.ts"

@@ -13,7 +13,15 @@ import type { CompiledQueryFn } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
 import { assertFeature } from "../dialect/features.ts"
+import type { OneOptions } from "../driver/execute.ts"
 import type { ExecuteResult } from "../driver/types.ts"
+import {
+  UnsupportedDialectFeatureError,
+  EmptyQueryError,
+  ConflictingClausesError,
+  InvalidQueryError,
+  InvalidArgumentError,
+} from "../errors.ts"
 import type { Problem } from "../schema/schema-types.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
@@ -128,14 +136,14 @@ function outputName(node: ExpressionNode): string | undefined {
 function alignColumns(columns: readonly string[], query: SelectNode): SelectNode {
   const names = query.columns.map(outputName)
   if (names.length !== columns.length || names.some((n) => n === undefined)) {
-    throw new Error(
+    throw new InvalidQueryError(
       ".fromSelect() needs the query to select named columns (no selectAll()): " +
         `expected [${columns.join(", ")}].`,
     )
   }
   if (names.every((n, i) => n === columns[i])) return query
   if (query.setOp) {
-    throw new Error(
+    throw new InvalidQueryError(
       `.fromSelect() lists the columns as [${columns.join(", ")}] but the query selects [${names.join(", ")}]. ` +
         "Put them in the same order: a set operation cannot be reordered.",
     )
@@ -179,7 +187,7 @@ export class InsertBuilder<
             ? "defaultValues()"
             : undefined
     if (has !== undefined && has !== kind) {
-      throw new Error(
+      throw new ConflictingClausesError(
         `.${kind.replace("()", "")}() cannot be combined with .${has.replace("()", "")}(): an INSERT has one source of rows.`,
       )
     }
@@ -189,14 +197,14 @@ export class InsertBuilder<
     this.#assertSource("values()")
     const list: readonly unknown[] = Array.isArray(rows) ? rows : [rows]
     if (list.length === 0) {
-      throw new Error(
+      throw new EmptyQueryError(
         ".values([]) requires at least one row: an empty array would emit an INSERT with no VALUES.",
       )
     }
     const target = writeTarget(this.#ctx, this.#state.table)
     const added = list.map((row) => {
       if (typeof row !== "object" || row === null || Array.isArray(row)) {
-        throw new TypeError(".values() takes a row object or an array of them.")
+        throw new InvalidArgumentError(".values() takes a row object or an array of them.")
       }
       const entries: (readonly [string, ExpressionNode])[] = []
       for (const [column, value] of Object.entries(row)) {
@@ -215,7 +223,9 @@ export class InsertBuilder<
   ): InsertBuilder<DB, T, Dia, O> {
     this.#assertSource("fromSelect()")
     if (new Set(columns).size !== columns.length) {
-      throw new Error(`.fromSelect() lists a column twice: [${columns.join(", ")}].`)
+      throw new ConflictingClausesError(
+        `.fromSelect() lists a column twice: [${columns.join(", ")}].`,
+      )
     }
     return this.#next({ source: { columns, query: query.build() } })
   }
@@ -349,16 +359,16 @@ export class InsertBuilder<
       for (const row of st.rows) for (const [c] of row) seen.add(c)
       columns = [...seen]
       if (columns.length === 0) {
-        throw new Error(
+        throw new EmptyQueryError(
           ".values({}) requires at least one column: an empty object would produce invalid SQL. " +
             "Use .defaultValues() for `INSERT ... DEFAULT VALUES`.",
         )
       }
       const missing = st.rows.some((row) => row.length !== columns.length)
       if (missing && this.#ctx.dialect.name === "sqlite") {
-        throw new Error(
-          ".values() rows omit different columns, and SQLite has no DEFAULT in VALUES. " +
-            "Give every row the same columns, or insert the rows separately.",
+        throw new UnsupportedDialectFeatureError(
+          "sqlite",
+          ".values() rows that omit different columns (SQLite has no DEFAULT in VALUES: give every row the same columns, or insert the rows separately)",
         )
       }
       values = st.rows.map((row) => {
@@ -366,7 +376,7 @@ export class InsertBuilder<
         return columns.map((c) => byColumn.get(c) ?? DEFAULT_NODE)
       })
     } else if (!st.defaultValues) {
-      throw new Error(
+      throw new EmptyQueryError(
         "The INSERT has nothing to insert: call .values(), .fromSelect() or .defaultValues().",
       )
     }
@@ -402,16 +412,18 @@ export class InsertBuilder<
       return
     }
     if (action.kind === "update" && action.where) {
-      throw new Error(
-        ".doUpdate(set, where) has no MySQL form: ON DUPLICATE KEY UPDATE cannot take a condition.",
+      throw new UnsupportedDialectFeatureError(
+        "mysql",
+        ".doUpdate(set, where) (ON DUPLICATE KEY UPDATE cannot take a condition)",
       )
     }
     const rewrite = new ExcludedToValues()
     if (action.kind === "nothing") {
       const column = target?.columns?.[0] ?? node.columns[0]
       if (column === undefined) {
-        throw new Error(
-          ".doNothing() on MySQL needs a column to keep: pass a target to onConflict([...]).",
+        throw new UnsupportedDialectFeatureError(
+          "mysql",
+          ".doNothing() without a conflict target (pass a target to onConflict([...]))",
         )
       }
       node.onDuplicateKeyUpdate = [
@@ -438,8 +450,8 @@ export class InsertBuilder<
     return (this as InsertBuilder<DB, T, Dia, O>).#runner().many(options)
   }
 
-  one(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O>
-  one(this: unknown, options?: { signal?: AbortSignal }): unknown {
+  one(this: Returned<O>, options?: OneOptions): Promise<O>
+  one(this: unknown, options?: OneOptions): unknown {
     return (this as InsertBuilder<DB, T, Dia, O>).#runner().one(options)
   }
 
@@ -508,7 +520,7 @@ export class ConflictBuilder<
   doUpdate(this: unknown, set: unknown, where?: unknown): unknown {
     const self = this as ConflictBuilder<DB, T, Dia, O, boolean>
     if (self.#target === undefined) {
-      throw new Error(
+      throw new EmptyQueryError(
         ".doUpdate() needs a conflict target: pass the columns to onConflict([...]). Without one only .doNothing() is valid.",
       )
     }

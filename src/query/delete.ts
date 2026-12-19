@@ -11,7 +11,9 @@ import type { CompiledQueryFn } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
 import { FEATURES } from "../dialect/features.ts"
+import type { OneOptions } from "../driver/execute.ts"
 import type { ExecuteResult } from "../driver/types.ts"
+import { UnsupportedDialectFeatureError, ConflictingClausesError } from "../errors.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { nonNegativeInteger } from "../utils/integer.ts"
@@ -111,12 +113,16 @@ export class DeleteBuilder<
   using(this: unknown, table: string, alias?: string): unknown {
     const self = this as DeleteBuilder<DB, T, S, Dia, O>
     if (self.#state.using) {
-      throw new Error("DELETE ... USING takes one table: add the others with a subquery.")
+      throw new ConflictingClausesError(
+        "DELETE ... USING takes one table: add the others with a subquery.",
+      )
     }
     const ref = parseTableRef(table, alias)
     const name = ref.alias ?? ref.name
     if (self.#state.aliases.includes(name)) {
-      throw new Error(`"${name}" is already in this statement: give the USING table another name.`)
+      throw new ConflictingClausesError(
+        `"${name}" is already in this statement: give the USING table another name.`,
+      )
     }
     return self.#next({ using: Object.freeze(ref), aliases: [...self.#state.aliases, name] })
   }
@@ -282,10 +288,12 @@ export class DeleteBuilder<
     if (st.orderBy.length > 0 || st.limit) {
       const dialect = this.#ctx.dialect.name
       if (!(FEATURES.UPDATE_ORDER_LIMIT.dialects as readonly string[]).includes(dialect)) {
-        throw new Error(`DELETE ... ORDER BY / LIMIT is not supported in ${dialect}.`)
+        throw new UnsupportedDialectFeatureError(dialect, "DELETE ... ORDER BY / LIMIT")
       }
       if (st.joins.length > 0 || st.using) {
-        throw new Error("DELETE ... ORDER BY / LIMIT cannot be combined with joins or USING.")
+        throw new ConflictingClausesError(
+          "DELETE ... ORDER BY / LIMIT cannot be combined with joins or USING.",
+        )
       }
       if (st.orderBy.length > 0) node.orderBy = [...st.orderBy]
       if (st.limit) node.limit = st.limit
@@ -308,8 +316,8 @@ export class DeleteBuilder<
     return (this as DeleteBuilder<DB, T, S, Dia, O>).#runner().many(options)
   }
 
-  one(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O>
-  one(this: unknown, options?: { signal?: AbortSignal }): unknown {
+  one(this: Returned<O>, options?: OneOptions): Promise<O>
+  one(this: unknown, options?: OneOptions): unknown {
     return (this as DeleteBuilder<DB, T, S, Dia, O>).#runner().one(options)
   }
 

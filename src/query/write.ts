@@ -24,10 +24,18 @@ import {
   runFirst,
   runOne,
   runQuery,
+  MissingDriverError,
 } from "../driver/execute.ts"
-import type { SumakExecutor } from "../driver/execute.ts"
+import type { SumakExecutor, OneOptions } from "../driver/execute.ts"
 import type { ExecuteResult } from "../driver/types.ts"
-import { SumakError } from "../errors.ts"
+import {
+  EmptyQueryError,
+  ConflictingClausesError,
+  UnknownColumnError,
+  GeneratedColumnError,
+  NoReturningError,
+  InvalidArgumentError,
+} from "../errors.ts"
 import { deriveResultContext } from "../plugin/result-context.ts"
 import type { ColumnBuilder } from "../schema/column.ts"
 import type { Problem } from "../schema/schema-types.ts"
@@ -193,10 +201,10 @@ export function checkWritable(target: WriteTarget | undefined, column: string): 
   if (target === undefined) return
   const def = columnOf(target, column)
   if (def === undefined) {
-    throw new SumakError(`"${column}" is not a column of "${target.table}"`)
+    throw new UnknownColumnError({ table: target.table, column })
   }
   if (def._def.isGenerated) {
-    throw new SumakError(`"${column}" of "${target.table}" is generated and cannot be written`)
+    throw new GeneratedColumnError({ table: target.table, column })
   }
 }
 
@@ -225,7 +233,7 @@ export function assignments(
   const resolved =
     typeof input === "function" ? (input as (t: unknown) => unknown)(tables()) : input
   if (typeof resolved !== "object" || resolved === null || Array.isArray(resolved)) {
-    throw new TypeError(
+    throw new InvalidArgumentError(
       `${method}() takes an object of column values (or a callback that returns one); got ${resolved === undefined ? "undefined: is a return missing?" : typeof resolved}.`,
     )
   }
@@ -236,7 +244,7 @@ export function assignments(
     out.push({ column, value: valueNode(value, target, column) })
   }
   if (out.length === 0) {
-    throw new Error(
+    throw new EmptyQueryError(
       `${method}() needs at least one column: an empty object would produce invalid SQL.`,
     )
   }
@@ -257,7 +265,8 @@ export function fieldNodes(
   method: string,
   tables: () => unknown,
 ): ExpressionNode[] {
-  if (args.length === 0) throw new Error(`.${method}() requires at least one column or expression.`)
+  if (args.length === 0)
+    throw new EmptyQueryError(`.${method}() requires at least one column or expression.`)
   const first = args[0]
   const out: ExpressionNode[] = []
   if (typeof first === "string") {
@@ -271,17 +280,19 @@ export function fieldNodes(
   }
   const fields = typeof first === "function" ? (first as (t: unknown) => unknown)(tables()) : first
   if (typeof fields !== "object" || fields === null) {
-    throw new TypeError(`.${method}() callback must return an object of aliased expressions.`)
+    throw new InvalidArgumentError(
+      `.${method}() callback must return an object of aliased expressions.`,
+    )
   }
   const entries = Object.entries(fields)
   if (entries.length === 0) {
-    throw new Error(
+    throw new EmptyQueryError(
       `.${method}({}) requires at least one aliased expression: an empty object is invalid.`,
     )
   }
   for (const [alias, value] of entries) {
     if (!isExpressionValue(value))
-      throw new TypeError(`.${method}(): "${alias}" is not an expression.`)
+      throw new InvalidArgumentError(`.${method}(): "${alias}" is not an expression.`)
     out.push(withAlias(value.node, alias))
   }
   return out
@@ -341,7 +352,7 @@ export function joinOf(
   const ref = parseTableRef(table as string, given)
   const alias = ref.alias ?? ref.name
   if (aliases.includes(alias)) {
-    throw new Error(
+    throw new ConflictingClausesError(
       `"${alias}" is already in this statement. Join the same table twice under another name: .${type.toLowerCase()}Join("table", "other", ...).`,
     )
   }
@@ -369,9 +380,7 @@ export class Runner<O> {
   #executor(): SumakExecutor {
     const exec = this.#ctx.executor
     if (!exec) {
-      throw new Error(
-        "exec()/many()/one()/first() need an executor: build the query from an instance created with sumak({ driver }).",
-      )
+      throw new MissingDriverError()
     }
     return exec
   }
@@ -380,7 +389,7 @@ export class Runner<O> {
     const ast = this.#build()
     const returning = (ast as { returning?: readonly unknown[] }).returning
     if (returning !== undefined && returning.length === 0) {
-      throw new SumakError(`${ast.type.toUpperCase()} without RETURNING has no rows; use .exec()`)
+      throw new NoReturningError(ast.type)
     }
     return ast
   }
@@ -403,7 +412,7 @@ export class Runner<O> {
     return rows as unknown as O[]
   }
 
-  async one(options?: { signal?: AbortSignal }): Promise<O> {
+  async one(options?: OneOptions): Promise<O> {
     const exec = this.#executor()
     const ast = this.#rowsAst()
     const row = await runOne(
@@ -469,7 +478,7 @@ export function orderingsOf(
   return list.map((item): OrderByNode => {
     if (item instanceof OrderTerm) return orderNode(item)
     if (!isExpressionValue(item)) {
-      throw new TypeError(
+      throw new InvalidArgumentError(
         `orderBy() callback must return an expression, asc()/desc() or an array of them; got ${item === undefined ? "undefined: is a return missing?" : typeof item}.`,
       )
     }

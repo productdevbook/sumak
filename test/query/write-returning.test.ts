@@ -298,10 +298,10 @@ describe("RETURNING / OUTPUT over several tables", () => {
           .orderBy("age", "DESC")
           .limit(3),
       {
-        pg: { throws: "DELETE ... ORDER BY / LIMIT is not supported in pg." },
+        pg: { throws: "DELETE ... ORDER BY / LIMIT is not supported in pg" },
         mysql: ["DELETE FROM `users` WHERE (`id` > ?) ORDER BY `age` DESC LIMIT 3", [1]],
         sqlite: ['DELETE FROM "users" WHERE ("id" > ?) ORDER BY "age" DESC LIMIT 3', [1]],
-        mssql: { throws: "DELETE ... ORDER BY / LIMIT is not supported in mssql." },
+        mssql: { throws: "DELETE ... ORDER BY / LIMIT is not supported in mssql" },
       },
     )
   })
@@ -315,10 +315,10 @@ describe("RETURNING / OUTPUT over several tables", () => {
           .orderBy(({ users }) => users.age.desc())
           .limit(3),
       {
-        pg: { throws: "DELETE ... ORDER BY / LIMIT is not supported in pg." },
+        pg: { throws: "DELETE ... ORDER BY / LIMIT is not supported in pg" },
         mysql: ["DELETE FROM `users` ORDER BY `age` DESC LIMIT 3"],
         sqlite: ['DELETE FROM "users" ORDER BY "age" DESC LIMIT 3'],
-        mssql: { throws: "DELETE ... ORDER BY / LIMIT is not supported in mssql." },
+        mssql: { throws: "DELETE ... ORDER BY / LIMIT is not supported in mssql" },
       },
     )
   })
@@ -332,10 +332,10 @@ describe("RETURNING / OUTPUT over several tables", () => {
           .allRows()
           .limit(3),
       {
-        pg: { throws: "DELETE ... ORDER BY / LIMIT is not supported in pg." },
+        pg: { throws: "DELETE ... ORDER BY / LIMIT is not supported in pg" },
         mysql: { throws: "DELETE ... ORDER BY / LIMIT cannot be combined with joins or USING." },
         sqlite: { throws: "DELETE ... ORDER BY / LIMIT cannot be combined with joins or USING." },
-        mssql: { throws: "DELETE ... ORDER BY / LIMIT is not supported in mssql." },
+        mssql: { throws: "DELETE ... ORDER BY / LIMIT is not supported in mssql" },
       },
     )
   })

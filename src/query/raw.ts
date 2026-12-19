@@ -6,8 +6,9 @@ import {
   runQuery,
   listenerFor,
   resultTransformer,
+  MissingDriverError,
 } from "../driver/execute.ts"
-import type { SumakExecutor } from "../driver/execute.ts"
+import type { SumakExecutor, OneOptions } from "../driver/execute.ts"
 import type { ExecuteResult } from "../driver/types.ts"
 import type { CompiledQuery } from "../types.ts"
 import type { QueryContext } from "./context.ts"
@@ -41,7 +42,7 @@ export class RawStatement<R extends Readonly<Record<string, unknown>>> {
     )) as unknown as R[]
   }
 
-  async one(options?: { signal?: AbortSignal }): Promise<R> {
+  async one(options?: OneOptions): Promise<R> {
     const exec = this.#executor()
     return (await runOne(
       exec.driver(),
@@ -71,9 +72,7 @@ export class RawStatement<R extends Readonly<Record<string, unknown>>> {
   #executor(): SumakExecutor {
     const exec = this.#ctx.executor
     if (!exec) {
-      throw new Error(
-        "Running a statement needs an executor: create the instance with sumak({ driver }).",
-      )
+      throw new MissingDriverError()
     }
     return exec
   }

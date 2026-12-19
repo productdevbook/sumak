@@ -17,7 +17,7 @@ import type {
   UpdateNode,
 } from "../ast/nodes.ts"
 import { assertFeature } from "../dialect/features.ts"
-import { UnsupportedDialectFeatureError } from "../errors.ts"
+import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
 import { BasePrinter } from "./base.ts"
@@ -440,7 +440,9 @@ export class MysqlPrinter extends BasePrinter {
       case "JSON_EXISTS": {
         const [doc, path] = node.args
         if (!doc || !path || node.args.length !== 2) {
-          throw new Error("JSON_EXISTS requires exactly two arguments (document, path)")
+          throw new InvalidExpressionError(
+            "JSON_EXISTS requires exactly two arguments (document, path)",
+          )
         }
         return this.withAlias(
           node,
@@ -459,7 +461,9 @@ export class MysqlPrinter extends BasePrinter {
   private printGroupConcat(node: FunctionCallNode): string {
     const [expr, separator] = node.args
     if (!expr || !separator || node.args.length !== 2) {
-      throw new Error("STRING_AGG requires exactly two arguments (expression, separator)")
+      throw new InvalidExpressionError(
+        "STRING_AGG requires exactly two arguments (expression, separator)",
+      )
     }
     if (separator.type !== "literal" || typeof separator.value !== "string") {
       throw new UnsupportedDialectFeatureError(
@@ -484,7 +488,7 @@ export class MysqlPrinter extends BasePrinter {
   private printMysqlExtract(node: FunctionCallNode): string {
     const field = node.extractField!
     const arg = node.args[0]
-    if (!arg) throw new Error("EXTRACT requires exactly one expression argument")
+    if (!arg) throw new InvalidExpressionError("EXTRACT requires exactly one expression argument")
     const x = (): string => this.printExpression(arg)
     switch (field) {
       case "YEAR":

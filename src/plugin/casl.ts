@@ -113,7 +113,7 @@ export interface CaslAuthzConfig<DB = Record<string, unknown>> {
    *     caslAuthz({
    *       ability: () => {
    *         const a = abilityCtx.getStore()
-   *         if (!a) throw new Error("no ability in context — request middleware missing?")
+   *         if (!a) throw new MissingContextError("no ability in context — request middleware missing?")
    *         return a
    *       },
    *       subjects: { posts: "Post" },

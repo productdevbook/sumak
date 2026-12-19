@@ -1,5 +1,6 @@
 import type { ColumnRefNode, ExpressionNode, SelectNode } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
+import { UnknownAliasError } from "../errors.ts"
 import type { Problem } from "../schema/schema-types.ts"
 import { column } from "./expression.ts"
 import type { Expression } from "./expression.ts"
@@ -83,9 +84,7 @@ export function tableProxies(aliases: readonly string[]): unknown {
     get(_target, alias) {
       if (typeof alias === "symbol") return undefined
       if (!aliases.includes(alias)) {
-        throw new Error(
-          `"${alias}" is not a table in scope here. In scope: ${aliases.map((a) => `"${a}"`).join(", ")}.`,
-        )
+        throw new UnknownAliasError({ alias, inScope: aliases })
       }
       return columnsOf(alias)
     },

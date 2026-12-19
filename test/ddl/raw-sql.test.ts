@@ -4,6 +4,7 @@ import { CreateViewBuilder } from "../../src/builder/ddl/create-view.ts"
 import { arg, createFunction } from "../../src/builder/ddl/function.ts"
 import { compileDDL } from "../../src/ddl.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { InvalidArgumentError } from "../../src/errors.ts"
 import { sql } from "../../src/query/sql.ts"
 import { serial } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -31,7 +32,7 @@ describe("CREATE VIEW ... AS raw SQL", () => {
 
   it("refuses an expression that is not a sql template", () => {
     expect(() => new CreateViewBuilder("v").asSql({ type: "literal", value: 1 } as never)).toThrow(
-      TypeError,
+      InvalidArgumentError,
     )
   })
 

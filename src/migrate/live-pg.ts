@@ -27,6 +27,7 @@ import type { Outcome } from "./live-shared.ts"
 import { mergeTable, nameConstraints, removedTable } from "./live-tables.ts"
 import type { Entry, LiveConstraint, LiveTable } from "./live-tables.ts"
 import type { LiveSchema } from "./live.ts"
+import { MigrationRequiresDriverError } from "./runner.ts"
 
 type Objects = Required<
   Pick<IntrospectedSchema, "enums" | "views" | "functions" | "triggers" | "rls" | "policies">
@@ -468,8 +469,7 @@ export async function readLivePg(
   namespace: string,
 ): Promise<LiveSchema> {
   const driver = db.driverOrNull()
-  if (!driver)
-    throw new Error("readLiveSchema needs a driver — pass `driver` to `sumak({ … , driver })`")
+  if (!driver) throw new MigrationRequiresDriverError("readLiveSchema")
   const spec = splitSchema(desired)
   const managed: ReadonlySet<SchemaKind> = isSchema(desired) ? managedKinds(desired) : new Set()
   const desiredTables = normalizeSchema(spec.tables)

@@ -1,4 +1,4 @@
-import { SecurityError } from "../errors.ts"
+import { UnsafeInputError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
 
 /**
@@ -9,7 +9,7 @@ import type { SQLDialect } from "../types.ts"
  */
 export function escapeStringLiteral(value: string, dialect: SQLDialect): string {
   if (value.includes("\0")) {
-    throw new SecurityError(
+    throw new UnsafeInputError(
       `A string literal contains a NUL character, which ${dialect} cannot store. Remove it from the value.`,
     )
   }
@@ -30,7 +30,7 @@ const SAFE_IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 export function validateFunctionName(name: string): void {
   if (!SAFE_IDENTIFIER_RE.test(name)) {
-    throw new SecurityError(
+    throw new UnsafeInputError(
       `Unsafe SQL function name: "${name}". Function names must be alphanumeric identifiers.`,
     )
   }
@@ -47,7 +47,7 @@ const SAFE_EXTENSION_NAME_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/
 
 export function validateExtensionName(name: string): void {
   if (!SAFE_EXTENSION_NAME_RE.test(name)) {
-    throw new SecurityError(
+    throw new UnsafeInputError(
       `Unsafe extension name: "${name}". Extension names must be alphanumeric identifiers (underscore + hyphen allowed).`,
     )
   }
@@ -66,7 +66,7 @@ const SAFE_EXTENSION_VERSION_RE = /^[A-Za-z0-9._-]+$/
 
 export function validateExtensionVersion(version: string): void {
   if (!SAFE_EXTENSION_VERSION_RE.test(version)) {
-    throw new SecurityError(
+    throw new UnsafeInputError(
       `Unsafe extension version: "${version}". Versions must be alphanumeric (dot, underscore, hyphen allowed).`,
     )
   }
@@ -107,7 +107,7 @@ export function validateDataType(dataType: string): void {
   if (SAFE_DATA_TYPE_RE.test(dataType)) return
   if (SAFE_QUOTED_TYPE_RE.test(dataType)) return
   if (SAFE_ENUM_TYPE_RE.test(dataType)) return
-  throw new SecurityError(
+  throw new UnsafeInputError(
     `Unsafe CAST data type: "${dataType}". Data types must be standard SQL type identifiers.`,
   )
 }
@@ -132,7 +132,7 @@ const SAFE_OPERATOR_RE = /^[+\-*/<>=~!@#%^&|?`]{1,4}$/
 
 export function validateOperator(operator: string): void {
   if (!SAFE_OPERATOR_RE.test(operator)) {
-    throw new SecurityError(
+    throw new UnsafeInputError(
       `Unsafe SQL operator: "${operator}". Operators must be 1-4 punctuation characters.`,
     )
   }

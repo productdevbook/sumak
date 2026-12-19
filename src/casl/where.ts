@@ -2,7 +2,7 @@ import { and as astAnd, not as astNot, or as astOr } from "../ast/expression.ts"
 import type { ExpressionNode } from "../ast/nodes.ts"
 import { brandExpression } from "../ast/typed-expression.ts"
 import type { Expression } from "../ast/typed-expression.ts"
-import { SumakError } from "../errors.ts"
+import { SumakError, MissingCaslAstError } from "../errors.ts"
 import { UnsupportedCaslOperatorError, ucastToExpressionNode } from "./ucast-to-ast.ts"
 import type { UcastCondition } from "./ucast-to-ast.ts"
 
@@ -19,6 +19,7 @@ import type { UcastCondition } from "./ucast-to-ast.ts"
  * `caslAuthz({ onForbidden: "empty" })`.
  */
 export class ForbiddenByCaslError extends SumakError {
+  readonly code = "SUMAK_CASL_FORBIDDEN"
   readonly action: string
   readonly subject: string
   constructor(action: string, subject: string) {
@@ -179,7 +180,7 @@ export function buildWhereNode(
 
 function conditionOf(rule: CaslRuleLike, action: string, subject: string): ExpressionNode {
   if (!rule.ast) {
-    throw new SumakError(
+    throw new MissingCaslAstError(
       `CASL rule for "${action}" on "${subject}" has conditions but no \`ast\` — ` +
         `sumak needs the default MongoDB conditions matcher (or any matcher that sets rule.ast) ` +
         `to translate the rule into SQL. Custom \`lambdaMatcher\`-style abilities can't be used ` +

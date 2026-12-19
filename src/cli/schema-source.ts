@@ -26,5 +26,8 @@ export async function resolveSchema(config: CliConfig, driver: Driver): Promise<
   if (value instanceof Sumak) {
     return { desired: value.definition, db: sumak({ dialect, driver, schema: value.definition }) }
   }
-  throw new CliError("schema() must return a defineSchema() value or a sumak() instance.")
+  throw new CliError(
+    "SUMAK_CLI_CONFIG",
+    "schema() must return a defineSchema() value or a sumak() instance.",
+  )
 }

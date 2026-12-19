@@ -1,4 +1,4 @@
-import { ConnectionClosedError, TransactionClosedError } from "../errors.ts"
+import { TransactionClosedError, ConnectionClosedError } from "../errors.ts"
 import { AbortError, isAbortError } from "./types.ts"
 import type { Driver, DriverCallOptions, Row } from "./types.ts"
 

@@ -1,4 +1,5 @@
 import type { TableRefNode } from "../ast/nodes.ts"
+import { InvalidArgumentError } from "../errors.ts"
 
 /**
  * Parse a table identifier that may contain a schema prefix into a
@@ -20,7 +21,7 @@ export function parseTableRef(identifier: string, alias?: string): TableRefNode 
   // `{ schema: '"my', name: 'table"' }`. Users who need literal dots or
   // reserved keywords in identifiers should pass a pre-built TableRefNode.
   if (identifier.includes('"') || identifier.includes("`") || identifier.includes("[")) {
-    throw new Error(
+    throw new InvalidArgumentError(
       `parseTableRef(${JSON.stringify(identifier)}) — quoted identifiers are not supported here. ` +
         "Pass a pre-built TableRefNode ({ type: 'table_ref', name, schema? }) directly.",
     )
@@ -40,7 +41,7 @@ export function parseTableRef(identifier: string, alias?: string): TableRefNode 
   // Empty parts (leading or trailing dot, or ".") are programmer errors
   // that would otherwise silently produce broken SQL like `"users."`.
   if (schema.length === 0 || name.length === 0) {
-    throw new Error(
+    throw new InvalidArgumentError(
       `Invalid table identifier: "${identifier}" — schema and name must both be non-empty.`,
     )
   }

@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { MissingDriverError, UnexpectedRowCountError } from "../../src/driver/execute.ts"
+import {
+  MissingDriverError,
+  NotFoundError,
+  TooManyRowsError,
+  UnexpectedRowCountError,
+} from "../../src/driver/execute.ts"
 import type { Driver } from "../../src/driver/types.ts"
+import { SumakError } from "../../src/errors.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { integer, serial, text } from "../../src/schema/index.ts"
 import { sumak } from "../../src/sumak.ts"
@@ -89,26 +95,91 @@ describe("driver adapter", () => {
       expect(driver.calls[0]!.params).toEqual([1])
     })
 
-    it(".one() throws UnexpectedRowCountError on 0 rows", async () => {
-      const driver = fakeDriver([])
-      const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: TABLES }) })
+    it(".one() on 0 rows throws NotFoundError with the statement and what to do", async () => {
+      const db = sumak({
+        dialect: pgDialect(),
+        driver: fakeDriver([]),
+        schema: defineSchema({ tables: TABLES }),
+      })
 
-      await expect(
-        db
-          .selectFrom("users")
-          .where(({ users }) => users.id.eq(99))
-          .one(),
-      ).rejects.toBeInstanceOf(UnexpectedRowCountError)
+      const error = await db
+        .selectFrom("users")
+        .select("id")
+        .where(({ users }) => users.id.eq(99))
+        .one()
+        .catch((e: unknown) => e)
+
+      expect(error).toBeInstanceOf(NotFoundError)
+      expect(error).toBeInstanceOf(UnexpectedRowCountError)
+      expect(error).toBeInstanceOf(SumakError)
+      const found = error as NotFoundError
+      expect(found.code).toBe("SUMAK_ROW_NOT_FOUND")
+      expect(found.name).toBe("NotFoundError")
+      expect(found.rowCount).toBe(0)
+      expect(found.sql).toBe('SELECT "id" FROM "users" WHERE ("id" = $1)')
+      expect(found.message).toBe(
+        '.one() found 0 rows for: SELECT "id" FROM "users" WHERE ("id" = $1). Use .first() if the row may be missing.',
+      )
+      expect(found.message).not.toContain("99")
     })
 
-    it(".one() throws UnexpectedRowCountError on >1 rows", async () => {
+    it(".one() on more than one row throws TooManyRowsError", async () => {
       const driver = fakeDriver([
         { id: 1, name: "Alice" },
         { id: 2, name: "Bob" },
       ])
       const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: TABLES }) })
 
-      await expect(db.selectFrom("users").one()).rejects.toBeInstanceOf(UnexpectedRowCountError)
+      const error = await db
+        .selectFrom("users")
+        .select("id")
+        .one()
+        .catch((e: unknown) => e)
+
+      expect(error).toBeInstanceOf(TooManyRowsError)
+      expect(error).toBeInstanceOf(UnexpectedRowCountError)
+      const many = error as TooManyRowsError
+      expect(many.code).toBe("SUMAK_ROW_TOO_MANY")
+      expect(many.rowCount).toBe(2)
+      expect(many.message).toBe(
+        '.one() found 2 rows for: SELECT "id" FROM "users". Add .where() or .limit(1), or use .first() to take the first row.',
+      )
+    })
+
+    it("cuts a long statement at 200 characters in the message and keeps it whole on .sql", async () => {
+      const db = sumak({
+        dialect: pgDialect(),
+        driver: fakeDriver([]),
+        schema: defineSchema({ tables: TABLES }),
+      })
+      const error = (await db
+        .selectFrom("users")
+        .select("id")
+        .where(({ users }) => users.id.in(Array.from({ length: 100 }, (_, i) => i)))
+        .one()
+        .catch((e: unknown) => e)) as NotFoundError
+
+      expect(error.sql.length).toBeGreaterThan(200)
+      expect(error.message).toContain(`${error.sql.slice(0, 200)}…`)
+      expect(error.message).not.toContain(error.sql)
+    })
+
+    it(".first() never throws on a count and .many() returns the array", async () => {
+      const none = sumak({
+        dialect: pgDialect(),
+        driver: fakeDriver([]),
+        schema: defineSchema({ tables: TABLES }),
+      })
+      const two = sumak({
+        dialect: pgDialect(),
+        driver: fakeDriver([{ id: 1 }, { id: 2 }]),
+        schema: defineSchema({ tables: TABLES }),
+      })
+
+      expect(await none.selectFrom("users").first()).toBeNull()
+      expect(await none.selectFrom("users").many()).toEqual([])
+      expect(await two.selectFrom("users").first()).toEqual({ id: 1 })
+      expect(await two.selectFrom("users").many()).toHaveLength(2)
     })
 
     it(".first() returns the first row or null", async () => {

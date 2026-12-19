@@ -1,3 +1,4 @@
+import { SumakError } from "../errors.ts"
 import type { CompiledQuery } from "../types.ts"
 
 /**
@@ -180,9 +181,10 @@ export function isAbortError(err: unknown): boolean {
  * with `name: "AbortError"`. Used by driver adapters to reject when
  * the caller's signal is already aborted at call time.
  */
-export class AbortError extends Error {
-  constructor(message = "The operation was aborted.") {
-    super(message)
+export class AbortError extends SumakError {
+  readonly code = "SUMAK_RUN_ABORTED"
+  constructor(message = "The operation was aborted.", options?: { readonly cause?: unknown }) {
+    super(message, options)
     this.name = "AbortError"
   }
 }

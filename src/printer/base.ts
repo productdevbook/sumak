@@ -49,7 +49,14 @@ import type {
 } from "../ast/nodes.ts"
 import { isPlaceholder } from "../builder/compiled.ts"
 import { assertFeature } from "../dialect/features.ts"
-import { assertNever, UnsupportedDialectFeatureError } from "../errors.ts"
+import {
+  InvalidExpressionError,
+  UnsupportedDialectFeatureError,
+  InvalidNodeError,
+  InternalError,
+  UnsafeInputError,
+  assertNever,
+} from "../errors.ts"
 import { LateValue } from "../plugin/late-bound.ts"
 import type { CompiledQuery, SetOperator, SQLDialect } from "../types.ts"
 import { bindParam } from "../utils/bind.ts"
@@ -320,7 +327,7 @@ export class BasePrinter implements Printer {
       if (node.columns.length > 0) {
         node.values.forEach((row, i) => {
           if (row.length !== node.columns.length) {
-            throw new Error(
+            throw new InvalidNodeError(
               `INSERT column / value count mismatch: ${node.columns.length} columns ` +
                 `(${node.columns.join(", ")}) but row ${i} has ${row.length} value(s). ` +
                 "Every row must provide exactly one value per column.",
@@ -664,7 +671,7 @@ export class BasePrinter implements Printer {
     // an OVER clause — every dialect rejects them at runtime. Trap the
     // missing OVER at print time with a message that points at `over()`.
     if (!this.insideOver && WINDOW_ONLY_FUNCTIONS.has(upper)) {
-      throw new Error(
+      throw new InvalidExpressionError(
         `${upper} is a window function — it must be used with \`over(${node.name.toLowerCase()}(), w => …)\`. ` +
           "Bare calls emit invalid SQL on every dialect.",
       )
@@ -693,7 +700,7 @@ export class BasePrinter implements Printer {
       assertFeature(this.dialect, "EXTRACT_FN")
       const exprArg = node.args[0]
       if (!exprArg) {
-        throw new Error("EXTRACT requires exactly one expression argument")
+        throw new InvalidExpressionError("EXTRACT requires exactly one expression argument")
       }
       return this.withAlias(
         node,
@@ -707,7 +714,9 @@ export class BasePrinter implements Printer {
       const needleArg = node.args[0]
       const haystackArg = node.args[1]
       if (!needleArg || !haystackArg || node.args.length !== 2) {
-        throw new Error("POSITION requires exactly two arguments (needle, haystack)")
+        throw new InvalidExpressionError(
+          "POSITION requires exactly two arguments (needle, haystack)",
+        )
       }
       return this.withAlias(
         node,
@@ -723,7 +732,9 @@ export class BasePrinter implements Printer {
       const replacementArg = node.args[1]
       const fromArg = node.args[2]
       if (!targetArg || !replacementArg || !fromArg) {
-        throw new Error("OVERLAY requires at least three arguments (target, replacement, from)")
+        throw new InvalidExpressionError(
+          "OVERLAY requires at least three arguments (target, replacement, from)",
+        )
       }
       const countArg = node.args[3]
       let ovResult = `OVERLAY(${this.printExpression(targetArg)} PLACING ${this.printExpression(replacementArg)} FROM ${this.printExpression(fromArg)}`
@@ -987,9 +998,8 @@ export class BasePrinter implements Printer {
     // misalign params silently. Very unlikely (null bytes around a
     // reserved identifier) but the failure mode is data corruption.
     if (pieces.length !== pattern.paramValues.length + 1) {
-      throw new Error(
-        "GraphPatternNode: pattern text contains the internal SUMAK_GRAPH_PARAM sentinel — " +
-          "cannot safely substitute parameters. Please report this at the sumak issue tracker.",
+      throw new InternalError(
+        "GraphPatternNode: pattern text contains the SUMAK_GRAPH_PARAM sentinel, so parameters cannot be substituted safely",
       )
     }
     let result = pieces[0] ?? ""
@@ -1024,13 +1034,15 @@ export class BasePrinter implements Printer {
       // Without ON the join silently degrades to a cross product —
       // usually not what the user wanted. `CROSS JOIN` must be
       // requested explicitly.
-      throw new Error(
+      throw new InvalidNodeError(
         `${node.joinType} JOIN requires an ON condition. ` +
           "Use .innerJoin(t, on) / .leftJoin(t, on) / …, or .crossJoin(t) for an unconditional cross product.",
       )
     }
     if (node.on && node.joinType === "CROSS") {
-      throw new Error("CROSS JOIN cannot have an ON condition; use .innerJoin(t, on) to filter it.")
+      throw new InvalidNodeError(
+        "CROSS JOIN cannot have an ON condition; use .innerJoin(t, on) to filter it.",
+      )
     }
     const parts: string[] = []
     const lateral = node.lateral ? " LATERAL" : ""
@@ -1372,7 +1384,7 @@ function pgJsonPathSegments(path: string): string[] {
     //   newline/CR — upper-layer loggers and SQL sanitizers are often
     //   line-oriented; don't let a path smuggle one through.
     if (p.length === 0 || /["',{}\\\n\r]/.test(p)) {
-      throw new Error(
+      throw new UnsafeInputError(
         `Invalid JSON path segment ${JSON.stringify(p)} — segments must be non-empty ` +
           "and must not contain quote, comma, brace, backslash, or newline characters.",
       )

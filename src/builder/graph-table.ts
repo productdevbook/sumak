@@ -1,5 +1,6 @@
 import type { GraphColumnNode, GraphPatternNode, GraphTableNode } from "../ast/graph-nodes.ts"
 import type { ExpressionNode } from "../ast/nodes.ts"
+import { EmptyQueryError } from "../errors.ts"
 
 /**
  * Marker substitution token used inside `GraphPatternNode.pattern` to
@@ -87,7 +88,7 @@ export class GraphTableBuilder {
       alias,
     }))
     if (cols.length === 0) {
-      throw new Error(".columns({}) requires at least one projected column.")
+      throw new EmptyQueryError(".columns({}) requires at least one projected column.")
     }
     return new GraphTableBuilder({ ...this._node, columns: cols })
   }
@@ -100,10 +101,12 @@ export class GraphTableBuilder {
   /** Return the underlying AST node. */
   build(): GraphTableNode {
     if (this._node.columns.length === 0) {
-      throw new Error(".build() on a GraphTableBuilder requires at least one .columns() entry.")
+      throw new EmptyQueryError(
+        ".build() on a GraphTableBuilder requires at least one .columns() entry.",
+      )
     }
     if (!this._node.match || this._node.match.pattern.length === 0) {
-      throw new Error(".build() on a GraphTableBuilder requires a .match`...` pattern.")
+      throw new EmptyQueryError(".build() on a GraphTableBuilder requires a .match`...` pattern.")
     }
     return this._node
   }

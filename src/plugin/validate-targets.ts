@@ -1,4 +1,4 @@
-import { SumakError } from "../errors.ts"
+import { InvalidConfigError } from "../errors.ts"
 import type { AnySchema } from "../schema/define-schema.ts"
 import type { SumakPlugin } from "./types.ts"
 
@@ -22,14 +22,14 @@ export function validatePluginTargets(schema: AnySchema, plugins: readonly Sumak
     if (!targets) continue
     for (const table of targets.tables ?? []) {
       if (!columnsOf.has(table) && !views.has(table)) {
-        throw new SumakError(
+        throw new InvalidConfigError(
           `Plugin "${plugin.name}" names the table "${table}", which is not in the schema. Tables: [${[...columnsOf.keys(), ...views].join(", ")}].`,
         )
       }
     }
     for (const view of targets.views ?? []) {
       if (!views.has(view)) {
-        throw new SumakError(
+        throw new InvalidConfigError(
           `Plugin "${plugin.name}" names the view "${view}", which is not a view of the schema. Views: [${[...views].join(", ")}].`,
         )
       }
@@ -38,12 +38,12 @@ export function validatePluginTargets(schema: AnySchema, plugins: readonly Sumak
       if (table !== undefined && views.has(table)) continue
       const known = table === undefined ? anyColumn : columnsOf.get(table)
       if (known === undefined) {
-        throw new SumakError(
+        throw new InvalidConfigError(
           `Plugin "${plugin.name}" names the table "${table}", which is not in the schema.`,
         )
       }
       if (!known.has(column)) {
-        throw new SumakError(
+        throw new InvalidConfigError(
           table === undefined
             ? `Plugin "${plugin.name}" names the column "${column}", which no table of the schema has.`
             : `Plugin "${plugin.name}" names the column "${table}.${column}", which is not in the schema.`,

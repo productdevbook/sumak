@@ -1,3 +1,4 @@
+import { InvalidSchemaError } from "../errors.ts"
 import { ColumnBuilder } from "./column.ts"
 import type { NullableColumn } from "./column.ts"
 
@@ -25,12 +26,12 @@ export function namedEnum<const N extends string, const V extends readonly [stri
 ): NamedEnum<N, V> {
   const parts = name.split(".")
   if (parts.length > 2 || !parts.every((p) => SAFE_PART_RE.test(p))) {
-    throw new Error(
+    throw new InvalidSchemaError(
       `namedEnum: invalid name "${name}" — use an identifier or schema.identifier (letters, digits, underscore)`,
     )
   }
   if (new Set(values).size !== values.length) {
-    throw new Error(`namedEnum: enum "${name}" has duplicate values`)
+    throw new InvalidSchemaError(`namedEnum: enum "${name}" has duplicate values`)
   }
   const frozen = Object.freeze([...values]) as unknown as V
   const dataType = columnDataType(name)

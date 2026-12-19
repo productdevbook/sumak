@@ -8,7 +8,14 @@ import type {
 import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { CompiledQueryFn } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
+import type { OneOptions } from "../driver/execute.ts"
 import type { ExecuteResult } from "../driver/types.ts"
+import {
+  EmptyQueryError,
+  ConflictingClausesError,
+  InvalidQueryError,
+  InvalidArgumentError,
+} from "../errors.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
@@ -115,7 +122,7 @@ export class MergeTarget<DB, T extends keyof DB & string, Dia extends SQLDialect
     let on: unknown
     if (first instanceof DerivedTable) {
       if (first.node.type === "values_clause") {
-        throw new Error(
+        throw new InvalidQueryError(
           "MERGE ... USING (VALUES ...) is not supported: use a table or a derived SELECT.",
         )
       }
@@ -131,7 +138,7 @@ export class MergeTarget<DB, T extends keyof DB & string, Dia extends SQLDialect
     }
     const targetAlias = this.#table.name
     if (sourceAlias === targetAlias) {
-      throw new Error(
+      throw new ConflictingClausesError(
         `The MERGE source and target are both "${targetAlias}": give the source another name, .using("table", "s", ...).`,
       )
     }
@@ -278,7 +285,7 @@ export class MergeBuilder<
     if (this.#built) return this.#built
     const st = this.#state
     if (st.whens.length === 0) {
-      throw new Error(
+      throw new EmptyQueryError(
         "The MERGE has no WHEN clause: add .whenMatched(), .whenNotMatched() or .whenNotMatchedBySource().",
       )
     }
@@ -309,8 +316,8 @@ export class MergeBuilder<
     return (this as MergeBuilder<DB, T, TS, SS, Dia, O>).#runner().many(options)
   }
 
-  one(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O>
-  one(this: unknown, options?: { signal?: AbortSignal }): unknown {
+  one(this: Returned<O>, options?: OneOptions): Promise<O>
+  one(this: unknown, options?: OneOptions): unknown {
     return (this as MergeBuilder<DB, T, TS, SS, Dia, O>).#runner().one(options)
   }
 
@@ -419,13 +426,13 @@ export class NotMatchedClause<DB, T extends keyof DB & string, TS, SS, Dia exten
     const resolved =
       typeof row === "function" ? (row as (t: unknown) => unknown)(this.#tables()) : row
     if (typeof resolved !== "object" || resolved === null || Array.isArray(resolved)) {
-      throw new TypeError(
+      throw new InvalidArgumentError(
         `.whenNotMatched().insert() takes a row object (or a callback that returns one); got ${resolved === undefined ? "undefined: is a return missing?" : typeof resolved}.`,
       )
     }
     const entries = Object.entries(resolved).filter(([, v]) => v !== undefined)
     if (entries.length === 0) {
-      throw new Error(".whenNotMatched().insert({}) needs at least one column.")
+      throw new EmptyQueryError(".whenNotMatched().insert({}) needs at least one column.")
     }
     for (const [column] of entries) checkWritable(this.#write, column)
     return this.#done(

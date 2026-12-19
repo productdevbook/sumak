@@ -1,4 +1,4 @@
-import { SumakError, UnsupportedDialectFeatureError } from "../errors.ts"
+import { UnsupportedDialectFeatureError, InvalidParameterError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
 
 /** A value that was handed over on purpose: `sql.json()`, `sql.array()` or a write to a JSON column. */
@@ -21,26 +21,24 @@ function isQuery(value: object): boolean {
   return typeof (value as { build?: unknown }).build === "function" && !("node" in value)
 }
 
-function unsupported(value: unknown, position: number): SumakError {
+function unsupported(value: unknown, position: number): InvalidParameterError {
+  const fail = (message: string): InvalidParameterError =>
+    new InvalidParameterError({ position, message })
   if (typeof value === "number") {
-    return new SumakError(
-      `parameter ${position} has unsupported value ${value}; numbers must be finite`,
-    )
+    return fail(`parameter ${position} has unsupported value ${value}; numbers must be finite`)
   }
   if (value instanceof Date) {
-    return new SumakError(`parameter ${position} has unsupported value Invalid Date`)
+    return fail(`parameter ${position} has unsupported value Invalid Date`)
   }
   if (typeof value === "object" && value !== null) {
     if (isQuery(value)) {
-      return new SumakError(
-        `parameter ${position} is a query, not a value; pass a subquery through scalar()`,
-      )
+      return fail(`parameter ${position} is a query, not a value; pass a subquery through scalar()`)
     }
-    return new SumakError(
+    return fail(
       `parameter ${position} has unsupported type object; a json column takes objects through the schema, otherwise use sql.json()`,
     )
   }
-  return new SumakError(`parameter ${position} has unsupported type ${typeof value}`)
+  return fail(`parameter ${position} has unsupported type ${typeof value}`)
 }
 
 function scalar(value: unknown, position: number): unknown {
@@ -80,13 +78,19 @@ export function bindParam(value: unknown, position: number, dialect: SQLDialect)
     if (value.kind === "json") {
       const text = JSON.stringify(value.value)
       if (text === undefined) {
-        throw new SumakError(`parameter ${position}: sql.json() needs a value JSON can hold`)
+        throw new InvalidParameterError({
+          position,
+          message: `parameter ${position}: sql.json() needs a value JSON can hold`,
+        })
       }
       return text
     }
     if (dialect !== "pg" || !Array.isArray(value.value)) {
       if (!Array.isArray(value.value)) {
-        throw new SumakError(`parameter ${position}: sql.array() takes an array`)
+        throw new InvalidParameterError({
+          position,
+          message: `parameter ${position}: sql.array() takes an array`,
+        })
       }
       throw new UnsupportedDialectFeatureError(dialect, "an array parameter")
     }

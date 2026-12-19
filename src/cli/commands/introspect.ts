@@ -40,7 +40,7 @@ export async function introspectCommand(
       case "mssql":
         return introspectMssql(driver, { schema: config.namespace })
       default:
-        throw new CliError(`Unknown dialect: ${String(config.dialect)}`)
+        throw new CliError("SUMAK_CLI_USAGE", `Unknown dialect: ${String(config.dialect)}`)
     }
   })()
 

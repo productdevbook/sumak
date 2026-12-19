@@ -43,6 +43,7 @@ import { SumakError } from "../errors.ts"
  * database layer.
  */
 export class UnsupportedCaslOperatorError extends SumakError {
+  readonly code = "SUMAK_CASL_UNSUPPORTED_OPERATOR"
   readonly operator: string
   constructor(operator: string, context?: string) {
     const where = context ? ` (at ${context})` : ""

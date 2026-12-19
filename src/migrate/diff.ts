@@ -17,7 +17,7 @@ import type {
 } from "../ast/ddl-nodes.ts"
 import type { ExpressionNode } from "../ast/nodes.ts"
 import { tableRef } from "../ast/nodes.ts"
-import { SumakError } from "../errors.ts"
+import { SumakError, InvalidMigrationPlanError } from "../errors.ts"
 import type { ColumnBuilder, ColumnDef } from "../schema/column.ts"
 import { isSchema } from "../schema/define-schema.ts"
 import type { Schema } from "../schema/define-schema.ts"
@@ -246,7 +246,7 @@ export function diffSchemas(
       enumDiff.removed,
     )
     if (stillUsed.size > 0) {
-      throw new Error(
+      throw new InvalidMigrationPlanError(
         `cannot drop enum ${[...stillUsed].map((n) => `"${n}"`).join(", ")}: a column in the target schema still uses it`,
       )
     }
@@ -389,6 +389,7 @@ export function diffSchemas(
  * typo cannot silently turn a rename into DROP COLUMN + ADD COLUMN.
  */
 export class MigrationRenameError extends SumakError {
+  readonly code = "SUMAK_MIGRATE_RENAME"
   constructor(key: string, reason: string) {
     super(`renames.columns["${key}"]: ${reason}`)
     this.name = "MigrationRenameError"
@@ -424,7 +425,8 @@ function assertColumnRenames(
  * caller didn't opt in via `allowDestructive`. The message enumerates
  * what would be lost so the caller can make an informed decision.
  */
-export class DestructiveMigrationError extends Error {
+export class DestructiveMigrationError extends SumakError {
+  readonly code = "SUMAK_MIGRATE_DESTRUCTIVE"
   constructor(what: string) {
     super(
       `migration contains destructive changes — pass { allowDestructive: true } to apply, ` +
@@ -562,7 +564,7 @@ function diffTable(
     if (needsBackfill(def)) {
       const value = backfills[`${name}.${c}`]
       if (value === undefined) {
-        throw new SumakError(
+        throw new InvalidMigrationPlanError(
           `"${name}"."${c}" is NOT NULL with no default; add .defaultTo() or a backfill: { "${name}.${c}": sql\`…\` }`,
         )
       }
@@ -647,7 +649,7 @@ function diffTable(
   for (const c of dropped) {
     if (c.name === undefined) {
       if (skipDestructive) continue
-      throw new Error(
+      throw new InvalidMigrationPlanError(
         `cannot drop unnamed constraint on table "${name}" (${signConstraint(c)}): ` +
           `DROP CONSTRAINT needs a name — give the constraint a \`name\` in the "before" schema`,
       )
@@ -1349,7 +1351,7 @@ function assertNoDanglingCalls(
   for (const [label, node] of referrers) {
     for (const name of callNames(node)) {
       if (removed.has(name)) {
-        throw new Error(
+        throw new InvalidMigrationPlanError(
           `cannot remove function "${name}": ${label} in the target schema still calls it`,
         )
       }
