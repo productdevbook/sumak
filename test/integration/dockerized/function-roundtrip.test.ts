@@ -18,7 +18,10 @@ const enabled = env?.INTEGRATION_DB === "1"
 const DATABASE = "sumak_live_functions"
 
 const mysqlDb = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: FN_TABLES }) })
-const mssqlDb = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: FN_TABLES }) })
+const mssqlDb = sumak({
+  dialect: mssqlDialect({ version: 2022 }),
+  schema: defineSchema({ tables: FN_TABLES }),
+})
 
 let mysqlPool: any
 let mssqlPool: any
