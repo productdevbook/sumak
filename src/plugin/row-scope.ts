@@ -25,12 +25,15 @@ export interface RowScope {
   readonly flag: number
   /**
    * The predicate for `table`, qualified with `qualifier` when one is given.
+   * `own` is true for the statement's own table (SELECT's FROM, the target of
+   * an UPDATE or DELETE) and false for every other position.
    * `undefined` means the table is not governed or nothing needs enforcing.
    */
   predicate(
     table: TableRefNode,
     qualifier: string | undefined,
     action: ScopeAction,
+    own: boolean,
   ): ExpressionNode | undefined
 }
 
@@ -80,9 +83,10 @@ export function deriveTable(
   scope: RowScope,
   table: TableRefNode,
   action: ScopeAction,
+  own = false,
 ): SubqueryNode | undefined {
   const bare: TableRefNode = { ...table, alias: undefined }
-  const predicate = scope.predicate(bare, table.name, action)
+  const predicate = scope.predicate(bare, table.name, action, own)
   if (!predicate) return undefined
   const inner: SelectNode = {
     ...createSelectNode(),
@@ -91,7 +95,17 @@ export function deriveTable(
     where: predicate,
     flags: scope.flag,
   }
-  return { type: "subquery", query: inner, alias: sourceName(table) }
+  const derived: SubqueryNode = { type: "subquery", query: inner, alias: sourceName(table) }
+  derivedFrom.set(derived, table)
+  return derived
+}
+
+const derivedFrom = new WeakMap<object, TableRefNode>()
+
+/** The table a source reads, also when a plugin that ran earlier replaced it with a derived table. */
+export function sourceTable(source: SelectNode["from"]): TableRefNode | undefined {
+  if (source === undefined) return undefined
+  return source.type === "table_ref" ? source : derivedFrom.get(source)
 }
 
 function preservesLeft(joins: readonly JoinNode[]): boolean {
@@ -107,7 +121,7 @@ export function scopeJoin(scope: RowScope, join: JoinNode, action: ScopeAction):
   const table = join.table
   if (table.type !== "table_ref") return join
   if (join.joinType === "INNER" || join.joinType === "LEFT") {
-    const predicate = scope.predicate(table, sourceName(table), action)
+    const predicate = scope.predicate(table, sourceName(table), action, false)
     if (!predicate) return join
     return { ...join, on: andInto(join.on, predicate) }
   }
@@ -128,9 +142,10 @@ export function scopeSelectSources(
   let where = node.where
   if (from && from.type === "table_ref") {
     if (preservesLeft(node.joins)) {
-      from = deriveTable(scope, from, "read") ?? from
+      from = deriveTable(scope, from, "read", true) ?? from
     } else {
-      const predicate = scope.predicate(from, sources > 1 ? sourceName(from) : undefined, "read")
+      const qualifier = sources > 1 ? sourceName(from) : undefined
+      const predicate = scope.predicate(from, qualifier, "read", true)
       if (predicate) where = andInto(where, predicate)
     }
   }
@@ -159,10 +174,11 @@ export function scopeDmlSources(args: {
     target,
     qualify ? sourceName(target) : undefined,
     args.targetAction,
+    true,
   )
   if (targetPredicate) where = andInto(where, targetPredicate)
   if (extra) {
-    const predicate = scope.predicate(extra, sourceName(extra), "read")
+    const predicate = scope.predicate(extra, sourceName(extra), "read", false)
     if (predicate) {
       if (preservesLeft(joins)) {
         throw new RowScopeError({

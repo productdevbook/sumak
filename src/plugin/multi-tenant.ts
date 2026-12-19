@@ -22,6 +22,7 @@ import {
   scopeDmlSources,
   scopeSelectSources,
   sourceName,
+  sourceTable,
   viewGuard,
 } from "./row-scope.ts"
 import type { RowScope } from "./row-scope.ts"
@@ -258,9 +259,9 @@ export class MultiTenantPlugin implements SumakPlugin {
   }
 
   private assertNoCrossTenantJoin(node: SelectNode): void {
-    const names: string[] = []
-    if (node.from?.type === "table_ref") names.push(node.from.name)
-    for (const j of node.joins) if (j.table.type === "table_ref") names.push(j.table.name)
+    const names = [node.from, ...node.joins.map((j) => j.table)].flatMap(
+      (source) => sourceTable(source)?.name ?? [],
+    )
     const listed = names.find((n) => this.isTargetTable(n))
     const unlisted = names.find((n) => !this.isTargetTable(n))
     if (listed !== undefined && unlisted !== undefined) {

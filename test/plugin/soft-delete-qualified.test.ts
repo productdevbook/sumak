@@ -73,14 +73,14 @@ describe("softDelete qualifies its predicate once more than one table is in scop
     expect(q.sql).toContain('WHERE ("users"."deleted_at" IS NOT NULL)')
   })
 
-  it("outer joins keep the documented INNER-only scope", () => {
+  it("a LEFT JOIN filters the joined table in ON", () => {
     const q = db
       .selectFrom("users")
       .leftJoin("posts", ({ users, posts }) => users.id.eq(posts.user_id))
       .selectAll("users")
       .toSQL()
     expect(q.sql).toBe(
-      'SELECT "users".* FROM "users" LEFT JOIN "posts" ON ("users"."id" = "posts"."user_id") WHERE ("users"."deleted_at" IS NULL)',
+      'SELECT "users".* FROM "users" LEFT JOIN "posts" ON (("users"."id" = "posts"."user_id") AND ("posts"."deleted_at" IS NULL)) WHERE ("users"."deleted_at" IS NULL)',
     )
   })
 
@@ -93,15 +93,15 @@ describe("softDelete qualifies its predicate once more than one table is in scop
     )
   })
 
-  it("UPDATE ... FROM qualifies the target", () => {
+  it("UPDATE ... FROM qualifies the target and the FROM table", () => {
     expect(db.compile(update({ from: t("posts") })).sql).toBe(
-      'UPDATE "users" SET "name" = $1 FROM "posts" WHERE ("users"."deleted_at" IS NULL)',
+      'UPDATE "users" SET "name" = $1 FROM "posts" WHERE (("users"."deleted_at" IS NULL) AND ("posts"."deleted_at" IS NULL))',
     )
   })
 
   it("UPDATE with an aliased target qualifies by the alias", () => {
     expect(db.compile(update({ table: t("users", "u"), from: t("posts") })).sql).toBe(
-      'UPDATE "users" AS "u" SET "name" = $1 FROM "posts" WHERE ("u"."deleted_at" IS NULL)',
+      'UPDATE "users" AS "u" SET "name" = $1 FROM "posts" WHERE (("u"."deleted_at" IS NULL) AND ("posts"."deleted_at" IS NULL))',
     )
   })
 })

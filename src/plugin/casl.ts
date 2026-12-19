@@ -346,14 +346,19 @@ function buildCasl<DB>(config: CaslAuthzConfig<DB>, views?: PluginViews): SumakP
     const qualifier = sourceName(node.table)
     let onConflict = node.onConflict
     if (onConflict && onConflict.action !== "nothing") {
-      const predicate = scope.predicate(node.table, qualifier, "update")
+      const predicate = scope.predicate(node.table, qualifier, "update", true)
       if (predicate) {
         onConflict = { ...onConflict, where: andInto(onConflict.where, predicate) }
       }
     }
     let onDuplicateKeyUpdate = node.onDuplicateKeyUpdate
     if (onDuplicateKeyUpdate && onDuplicateKeyUpdate.length > 0) {
-      const predicate = scope.predicate(node.table, node.source ? qualifier : undefined, "update")
+      const predicate = scope.predicate(
+        node.table,
+        node.source ? qualifier : undefined,
+        "update",
+        true,
+      )
       if (predicate) {
         assertReadBeforeAssigned(node.table.name, predicate, onDuplicateKeyUpdate)
         onDuplicateKeyUpdate = onDuplicateKeyUpdate.map((u) => ({
@@ -382,6 +387,7 @@ function buildCasl<DB>(config: CaslAuthzConfig<DB>, views?: PluginViews): SumakP
         node.target,
         qualifier,
         w.action === "delete" ? "delete" : "update",
+        true,
       )
       return predicate ? { ...w, condition: andInto(w.condition, predicate) } : w
     })
