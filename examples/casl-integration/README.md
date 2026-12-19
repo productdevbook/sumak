@@ -38,7 +38,8 @@ const db = sumak({
 
 const visiblePosts = await db.selectFrom("posts").select("id", "title").many()
 // SELECT "id", "title" FROM "posts"
-// WHERE (("authorId" = $1 OR "published" = $2) AND NOT ("status" = $3))
+// WHERE (("published" = $1 AND NOT ("status" = $2))
+//   OR ("authorId" = $3 AND NOT ("status" = $4)))
 //
 // No per-callsite boilerplate; the filter is invisible to callers.
 
@@ -70,8 +71,16 @@ await db
 ## Scope (v1)
 
 The plugin covers **SELECT / UPDATE / DELETE** (+ their RETURNING
-rows). INSERT is deliberately not touched — see the README section
-on `caslAuthz` for the rationale.
+rows), upserts and MERGE. INSERT is deliberately not touched, except
+`INSERT OR REPLACE` on a mapped table, which throws — see the README
+section on `caslAuthz` for the rationale.
+
+Rules follow CASL's priority: a `cannot` removes rows only from the
+`can` rules defined before it. An ability with no `can` rule for an
+action is forbidden, also when it has `cannot` rules. `UPDATE` and
+`DELETE` still need a `WHERE` or `.allRows()`; the CASL predicate does
+not count as one. If `ability` is a function and returns nothing,
+compilation throws `RowScopeError`.
 
 Field-level permissions (`permittedFieldsOf` → SELECT column prune,
 UPDATE SET key strip) are on the roadmap but not in v1.

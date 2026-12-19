@@ -1,20 +1,286 @@
-# Migrating from sumak 0.2.x
+# Migrating sumak
 
-This guide covers every breaking change between 0.2.x and 0.3. Code marked **Before** is 0.2.x. Code marked **After** compiles against 0.3.
+Two guides, newest first: [0.3 to 0.4](#03-to-04) and [0.2 to 0.3](#02-to-03). Code marked **Before** is the old version. Code marked **After** compiles against the new one.
+
+- [0.3 to 0.4](#03-to-04)
+  - [Queries and printing](#queries-and-printing)
+  - [Pipeline and plugins](#pipeline-and-plugins)
+  - [Drivers and transactions](#drivers-and-transactions)
+  - [Migrations and the CLI](#migrations-and-the-cli)
+- [0.2 to 0.3](#02-to-03)
+  - [Setup](#setup)
+  - [Select](#select)
+  - [Write](#write)
+  - [Functions](#functions)
+  - [DDL and migrations](#ddl-and-migrations)
+  - [Plugins](#plugins)
+  - [Types](#types)
+
+## 0.3 to 0.4
+
+0.4 fixes SQL that was wrong, rows that were wrong, row-scope bypasses and transactions. Most breaking changes turn something that printed the wrong SQL, or ran against the wrong rows, into an error. Run `tsc`, then run your tests and your migrations once: the changes below that throw do so at compile time of the query, not at import time.
+
+### Queries and printing
+
+**Parameters are plain values.** A parameter is `null`, a boolean, a finite number, a bigint, a string, a valid `Date` or a `Uint8Array`. An object, an array or a query used to reach the driver, and mysql2 expands an object into SQL text.
+
+**Before**
+
+```ts old
+db.selectFrom("users")
+  .select("id")
+  .where(({ users }) => sql<boolean>`${users.meta} = ${{ plan: "pro" }}`)
+```
+
+**After**
+
+```ts
+import { sql } from "sumak"
+
+db.selectFrom("users")
+  .select("id")
+  .where(({ users }) => sql<boolean>`${users.meta} = ${sql.json({ plan: "pro" })}`)
+```
+
+An array parameter on PostgreSQL is `sql.array([1, 2, 3])`; the arguments of array functions are wrapped for you. A query passed as a value throws and points to `scalar()`. An object written to a json column is bound as JSON text.
+
+**`values()`, `set()`, DO UPDATE and MERGE refuse columns.** A column the schema lacks and a generated column throw. Remove it from the call.
+
+**`limit()`, `offset()` and window frame offsets** take only non-negative safe integers and throw `RangeError` otherwise. Validate user input before it reaches them.
+
+**`cursor()` owns the ordering.** It throws after `orderBy()`: put the ordering in `cursor()`. A `before` page runs in reverse order and its rows come back in `after` order.
+
+**`forSystemTime()` on a derived table throws.**
+
+**`CROSS JOIN` with an ON condition throws.** Use `innerJoin(table, on)`.
+
+**Set operations keep your grouping.** `a.union(b).intersect(c)` used to print `a UNION b INTERSECT c`, which every database reads as `a UNION (b INTERSECT c)`. It now prints `(a UNION b) INTERSECT c`; SQLite, which refuses parenthesised operands, gets a derived table. This changes the rows the query returns when it was built from a chain of different operators. Four more changes:
+
+- `SelectNode.setOp` is `{ op, query, left? }` and left-deep. A hand-built or plugin-built AST that nested a chain through `query.setOp` now means something else.
+- `intersectAll` and `exceptAll` are typed and checked for PostgreSQL and MySQL only.
+- An operand with its own WITH prints valid SQL: its CTEs move into the leading WITH. Two operands that define one name differently, or a moved name that would hide a table another operand reads, throw.
+- SQL Server refuses an operand that has ORDER BY and no TOP or OFFSET.
+
+**Grouping follows each database.** ROLLUP, CUBE and GROUPING SETS are not on SQLite: `groupingSets`, `cube` and `rollup` throw there, and `sumak/sqlite` no longer exports `cube` and `rollup`. On MySQL `rollup` prints `WITH ROLLUP` as the only GROUP BY item. `grouping(...)` is new on PostgreSQL, MySQL and SQL Server.
+
+**MySQL and SQLite statements.**
+
+- A MySQL UPDATE with a join qualifies its SET columns, and `orderBy` or `limit` on it throws.
+- `insertInto(...).with(...).values(...)` throws on MySQL. Use `fromSelect`:
+
+**Before**
+
+```ts old
+mysqlDb.insertInto("posts").with("recent", recent).values({ userId: 1, title: "a" })
+```
+
+**After**
+
+```ts
+mysqlDb.insertInto("posts").fromSelect(
+  ["userId", "title"],
+  mysqlDb.selectFrom("users").select(({ users }) => ({ userId: users.id, title: users.name })),
+)
+```
+
+**Literals and JSON keys.**
+
+- A backslash in a string literal is doubled only on MySQL. PostgreSQL, SQLite and SQL Server keep it as written, so a literal that was escaped by hand for them prints differently.
+- SQL Server literals carry `N`, so non-ASCII text survives. A NUL character throws.
+- JSON object keys are quoted as JSONPath members on MySQL and SQLite: `.text("a.b")` reads the key `a.b`. It used to read the nested path `a` then `b`.
+
+**SQL Server.** A boolean predicate in value position prints as `CASE WHEN … END`, `where(or())` prints `(1=0)`, MERGE ends with `;`, and ANY or ALL over a subquery is allowed. `anyOf` and `allOf` are exported from `sumak/mssql` and `sumak/mysql`.
+
+### Pipeline and plugins
+
+**`optimizeQueries` and `rules` became `optimize: { rules }`, and there are no built-in rules.** Predicate pushdown, subquery flattening and WHERE-true removal can change results, so they are gone from the default pipeline. Rules you wrote run before the plugins.
+
+**Before**
+
+```ts old
+const db = sumak({ dialect: pgDialect(), schema, optimizeQueries: false, rules: [myRule] })
+```
+
+**After**
+
+```ts
+import { sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const db = sumak({ dialect: pgDialect(), schema, optimize: { rules: [myRule] } })
+```
+
+`normalize` keeps its three exact passes. The `deduplicatePredicates` and `simplifyNegation` options are gone, and two predicates that differ only in their parameters are both kept.
+
+**The order changed.** Before-hooks run first, then your rules, the plugins, normalisation, the all-rows check, the printer and the after-hooks. A before-hook no longer sees a predicate a plugin adds, and a hook can no longer remove one. If a hook read plugin predicates, move it to `query:after`, which gets the final node.
+
+**UPDATE and DELETE need a real WHERE.** The check moved from `build()` to after the plugins. A statement whose own WHERE filters nothing needs `.allRows()`, and so do `softDelete()` and `restore()`. A predicate a plugin added does not count, so `multiTenant` does not turn a missing WHERE into "every row of the tenant".
+
+**Before**
+
+```ts old
+db.update("users")
+  .set({ active: false })
+  .where(sql`true`)
+```
+
+**After**
+
+```ts
+db.update("users").set({ active: false }).allRows()
+```
+
+**`multiTenant`.**
+
+- A missing tenant id throws `RowScopeError`. `tenantId: () => undefined` (or `null`) used to be bound as given.
+- A function `tenantId` is read on every call, also by a compiled query. A static value is bound when the instance is built.
+- Assigning the tenant column in an upsert's update or a MERGE update throws `RowScopeError`. Writing it in an INSERT or MERGE insert still has to be the current id.
+
+**`caslAuthz`.**
+
+- Rules follow CASL's priority: a `cannot` removes rows only from the `can` rules defined before it. The SQL for a `can` / `cannot` mix changes shape.
+- An ability with only `cannot` rules selects nothing: it throws `ForbiddenByCaslError`, or with `onForbidden: "empty"` returns no rows.
+- `INSERT OR REPLACE` into a mapped table throws.
+- On MySQL an upsert that assigns a column the update rule reads throws, unless that assignment comes last.
+- `ability()` returning nothing throws `RowScopeError`. A function `ability` is called while the query compiles, so a compiled query on that instance compiles again at every call.
+
+**`softDelete` filters every position.** It used to filter the FROM table and INNER joins. It now also filters LEFT, RIGHT and FULL joins, `UPDATE … FROM`, `DELETE … USING` and MERGE. A row that is soft-deleted no longer appears through a join:
+
+**Before**
+
+```sql
+SELECT "title" FROM "posts" LEFT JOIN "users" ON ("users"."id" = "posts"."authorId")
+```
+
+**After**
+
+```sql
+SELECT "title" FROM "posts" LEFT JOIN "users" ON (("users"."id" = "posts"."authorId") AND ("users"."deleted_at" IS NULL))
+```
+
+`.includeDeleted()` leaves the whole statement unfiltered.
+
+### Drivers and transactions
+
+**A driver says how it holds connections.** `db.transaction()` on a driver that is pooled and has no `transaction()` is refused: BEGIN, your statements and COMMIT could run on different connections. A hand-written driver declares `connection: "single"` (one client) or implements `transaction()` (a pool). The drivers in `sumak/drivers/*` already do.
+
+**Before**
+
+```ts old
+const driver: Driver = {
+  query: (sql, params) => pool.query(sql, [...params]).then((r) => r.rows),
+  execute: (sql, params) =>
+    pool.query(sql, [...params]).then((r) => ({ affected: r.rowCount ?? 0 })),
+}
+```
+
+**After**
+
+```ts
+import type { Driver } from "sumak"
+
+const driver: Driver = {
+  connection: "single",
+  query: (sql, params) => client.query(sql, [...params]).then((r) => r.rows),
+  execute: (sql, params) =>
+    client.query(sql, [...params]).then((r) => ({ affected: r.rowCount ?? 0 })),
+}
+```
+
+For a pool, implement `transaction(fn, options)`; see [Executing Queries](./README.md#executing-queries-driver).
+
+**Transaction options reach the driver.** `db.transaction(fn, { isolation, readOnly, … })` dropped its options on every shipped driver. They are now applied, or the call throws before anything is sent: an option the dialect cannot honour (`isolation` on SQLite, `deferrable` outside PostgreSQL) is an error you did not get before.
+
+**A nested `transaction()` is a savepoint.** It used to send a second BEGIN, so on PostgreSQL the inner COMMIT committed the outer work. It takes no options.
+
+**Before**
+
+```ts old
+await db.transaction(async (trx) => {
+  await trx.transaction(async (inner) => {
+    await inner.insertInto("logs").values({ message: "a" }).exec() // the inner COMMIT ended the outer transaction
+  })
+})
+```
+
+**After**
+
+```ts
+await db.transaction(async (trx) => {
+  await trx.transaction(async (inner) => {
+    await inner.insertInto("logs").values({ message: "a" }).exec() // a savepoint
+  })
+})
+```
+
+**Use the callback's instance.** A handle used after its transaction ended throws `TransactionClosedError`. On a single-connection driver, awaiting the outer `db` inside the callback waits for the transaction to end, so it never returns:
+
+**Before**
+
+```ts old
+await db.transaction(async (trx) => {
+  await db.insertInto("logs").values({ message: "a" }).exec()
+})
+```
+
+**After**
+
+```ts
+await db.transaction(async (trx) => {
+  await trx.insertInto("logs").values({ message: "a" }).exec()
+})
+```
+
+**Smaller changes.**
+
+- SQLite transactions begin with `BEGIN IMMEDIATE`. Set `locking: "DEFERRED"` to get the old behaviour.
+- A PostgreSQL COMMIT that the server answers with ROLLBACK rejects. A failed COMMIT or ROLLBACK discards the connection, and your error is the one you get.
+- `captureTransactions` and the `*DriverOptions` types are gone. `Mysql2Connection` needs `destroy()`.
+- `Dialect.transactionalDdl` is a new required member. A hand-written dialect sets it.
+- `db.connection(fn)` is new: one connection for the callback, without a transaction.
+
+### Migrations and the CLI
+
+**CLI flags are declared per command.** A boolean flag never takes the next token, so `sumak migrate --allow-destructive plan` runs `plan`. It used to read `plan` as the flag's value and run `up`. An unknown flag, a flag of another command, and `--out` or `--config` without a value exit 1; `--allow-destructive yes` reads `yes` as a positional. Fix the scripts that passed a flag a command does not have.
+
+**A migration plan is ordered, compared and reported.**
+
+- DROP TABLE runs after the foreign keys that depend on it are dropped.
+- A named constraint is compared by its body. A changed CHECK or foreign key now produces a step, and a changed named constraint or a narrowed column type needs `allowDestructive`.
+- A rename entry that matches nothing throws `MigrationRenameError`.
+- ADD COLUMN NOT NULL without a default needs a `backfill`:
+
+**Before**
+
+```ts old
+diffSchemas(before, after)
+```
+
+**After**
+
+```ts
+import { sql } from "sumak"
+import { diffSchemas } from "sumak/migrate"
+
+diffSchemas(before, after, { backfill: { "users.nickname": sql`''` } })
+```
+
+- A failed step throws `MigrationStepError`, which names the steps that ran; the driver error is its `cause`.
+- COMMENT steps are printed only where the dialect stores comments.
+- `isDestructive` is one function for the diff, the runner and the CLI; `migrate plan` marks destructive statements with `-- destructive`.
+- Generated schema code escapes every catalog name.
+
+**Transactions around a migration follow the dialect.** MySQL is never wrapped in BEGIN, and `transaction` defaults to what the dialect supports. `transaction: true` on MySQL throws before anything runs. On SQLite, `transaction: false` (`--no-transaction`) also needs `lock: false` (`--no-lock`). The migration lock is held on the connection that runs the migration, so it serialises deploys and cannot leak. A driver without `pin()` that is not `connection: "single"` needs `lock: false`.
+
+## 0.2 to 0.3
+
+This part covers every breaking change between 0.2.x and 0.3. Code marked **Before** is 0.2.x. Code marked **After** compiles against 0.3.
 
 Order of work that usually works: [setup](#setup), [select](#select), [write](#write), [functions](#functions), [DDL and migrations](#ddl-and-migrations), [plugins](#plugins), [types](#types). Run `tsc` after each step; most breaks are type errors with a message that names the new form.
 
-- [Setup](#setup)
-- [Select](#select)
-- [Write](#write)
-- [Functions](#functions)
-- [DDL and migrations](#ddl-and-migrations)
-- [Plugins](#plugins)
-- [Types](#types)
+### Setup
 
-## Setup
-
-### The schema is `defineSchema(...)`, and `tables` is gone
+#### The schema is `defineSchema(...)`, and `tables` is gone
 
 **Before**
 
@@ -46,7 +312,7 @@ const accounts = sumak({ dialect: pgDialect(), schema })
 
 The same schema value feeds `sumak()`, the migration functions and the CLI.
 
-### Dialects and their functions move to their own entry
+#### Dialects and their functions move to their own entry
 
 `pgDialect`, `mysqlDialect`, `sqliteDialect` and `mssqlDialect` are no longer exported from `"sumak"`. Import them from `"sumak/pg"`, `"sumak/mysql"`, `"sumak/sqlite"` and `"sumak/mssql"`. Each of these entries also exports the SQL functions that exist on that database, so a function a database lacks is an import error, not a runtime failure.
 
@@ -59,7 +325,7 @@ import { mysqlDialect } from "sumak/mysql"
 const mysqlShop = sumak({ dialect: mysqlDialect(), schema })
 ```
 
-### Other entries
+#### Other entries
 
 | 0.2.x import                                                                  | 0.3                                                                     |
 | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
@@ -69,16 +335,16 @@ const mysqlShop = sumak({ dialect: mysqlDialect(), schema })
 | `db.schema`, `db.compileDDL(node)`, `db.generateDDL()`                        | `ddl(db)`, `compileDDL(db, node)`, `generateDDL(db)` from `"sumak/ddl"` |
 | `defineConfig`                                                                | `"sumak/cli"`                                                           |
 
-### Removed from the instance
+#### Removed from the instance
 
 - `compile(printer)` on builders and `db.printer()` are gone. `.toSQL()` is the one way to SQL.
 - `ScopedSumak` is gone. `db.withSchema(name)` and `db.use(...plugins)` return a new `Sumak`.
 - `new Sumak(...)` with positional arguments is gone. Use `sumak({ ... })`.
 - `db.compile(node)` takes query and transaction-control nodes only. DDL nodes go through `compileDDL(db, node)`.
 
-## Select
+### Select
 
-### Callbacks get the scope: a map of alias to row
+#### Callbacks get the scope: a map of alias to row
 
 In 0.2.x a single-table callback got that table's columns, and a join callback got the tables by name. Now every callback gets the tables by name, also when there is one.
 
@@ -104,13 +370,13 @@ db.selectFrom("users")
 
 An alias is the key: `selectFrom("users", "u")` gives `({ u }) => u.age`.
 
-### Output rows hold what you selected
+#### Output rows hold what you selected
 
 The row type starts empty and holds only the selected columns. `select("id")` needs a name that is unique in scope, and `selectAll()` over colliding column names is a type error. Pick one with the callback form: `select(({ users, posts }) => ({ userId: users.id, postId: posts.id }))`.
 
 The null-extended side of an outer join is nullable in the type: after `leftJoin("posts", ...)` the `posts` columns are `T | null`.
 
-### Joins
+#### Joins
 
 **Before**
 
@@ -130,7 +396,7 @@ db.selectFrom("users")
 // SELECT "users"."name" AS "name", "posts"."title" AS "title" FROM "users" LEFT JOIN "posts" ON ("posts"."userId" = "users"."id")
 ```
 
-### Conditions are methods of one `Expression`
+#### Conditions are methods of one `Expression`
 
 There is one `Expression<T>` class. `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `like`, `in`, `isNull`, `between`, `distinctFrom`, `cast`, `add`, `sub`, `mul`, `div`, `mod`, `neg`, `and`, `or`, `not`, `at`, `text`, `asc`, `desc`, `as` are methods on it. `and(...)`, `or(...)`, `not(x)`, `exists(q)` and `notExists(q)` are exported from `"sumak"`.
 
@@ -168,7 +434,7 @@ db.selectFrom("users")
 // params: [1,1,18]
 ```
 
-### Window functions, aggregates and the old namespaces
+#### Window functions, aggregates and the old namespaces
 
 The `win`, `str`, `num`, `arr`, `ast` and `op` namespaces are gone. Functions are flat exports of the dialect entry; see the [function name table](#function-names).
 
@@ -198,7 +464,7 @@ db.selectFrom("posts")
 // params: [true]
 ```
 
-### Other select changes
+#### Other select changes
 
 - `orderBy("col")` and `orderBy("col", "DESC")` still work for a column name that is unique in scope; for anything else use the callback: `orderBy(({ users }) => users.age.desc().nullsLast())`.
 - `valuesClause(rows, alias)` is `db.values(alias, rows)`.
@@ -207,9 +473,9 @@ db.selectFrom("posts")
 - `compileQuery()` is `.toCompiled<P>()` on a builder; for a query compiled elsewhere use `db.prepared(query)` or `trx.prepared(query)` in a transaction.
 - Dialect-gated forms: `FULL JOIN` on MySQL, `lock()` on SQLite and `distinctOn` outside PostgreSQL throw `UnsupportedDialectFeatureError` when compiled.
 
-## Write
+### Write
 
-### INSERT, UPDATE, DELETE and MERGE
+#### INSERT, UPDATE, DELETE and MERGE
 
 Insert and update take plain values, and the types follow the schema: a column is optional on insert when it is nullable or has `defaultTo`; `generatedAlwaysAs` columns cannot be written.
 
@@ -238,7 +504,7 @@ db.deleteFrom("users").allRows().toSQL()
 
 UPDATE and DELETE need `.where(...)` or `.allRows()`; a statement that has neither does not build.
 
-### Upsert
+#### Upsert
 
 **Before**
 
@@ -262,13 +528,13 @@ db.insertInto("users")
 
 One method serves PostgreSQL and SQLite (`ON CONFLICT`) and MySQL (`ON DUPLICATE KEY UPDATE`). It does not compile on SQL Server (use `mergeInto`). `mergeInto` exists on PostgreSQL and SQL Server only, and `returning` only on PostgreSQL, SQLite and SQL Server (as `OUTPUT`). The compiler tells you which statement the dialect lacks.
 
-### Executing
+#### Executing
 
 `.many()`, `.one()`, `.first()`, `.exec()` and `.stream()` are unchanged in meaning. `db.transaction(async (trx) => ...)` gives the same typed object bound to the connection.
 
-## Functions
+### Functions
 
-### One flat export per function
+#### One flat export per function
 
 Every function is exported by name from the dialect entry. Some changed shape.
 
@@ -300,22 +566,22 @@ Every function is exported by name from the dialect entry. Some changed shape.
 | `valuesClause`                                                                     | `db.values(alias, rows)`                                                          |
 | `compileQuery`                                                                     | `.toCompiled<P>()`                                                                |
 
-### Functions a database does not have
+#### Functions a database does not have
 
 The old namespaces printed something for every dialect, or threw at compile time. Now a function a database lacks is not exported from its entry. For example, `arrayAgg`, `jsonAgg`, `dateTrunc` and the array functions are only in `"sumak/pg"`; `stringAgg` is in `"sumak/pg"` and `"sumak/mssql"`; `bitXor` is only in `"sumak/mysql"`. A call that reaches a dialect the type system cannot see (a generic dialect parameter) throws `UnsupportedDialectFeatureError`. `FEATURES`, `supportsFeature`, `assertFeature` and `dialectsForFeature` expose the matrix.
 
-### Results that changed in 0.2.3
+#### Results that changed in 0.2.3
 
 - `length(x)` counts characters on every database. MySQL prints `CHAR_LENGTH`, SQL Server `LEN` (which ignores trailing spaces).
 - `stddev` and `variance` are the sample forms on every database.
 
-### `now()` and friends
+#### `now()` and friends
 
 `now()` is exported by `"sumak/pg"` and `"sumak/mysql"`. On SQLite and SQL Server use `currentTimestamp()`.
 
-## DDL and migrations
+### DDL and migrations
 
-### DDL leaves the instance
+#### DDL leaves the instance
 
 The schema builder is no longer a property of `db`. Import it from `"sumak/ddl"`.
 
@@ -348,13 +614,13 @@ compileDDL(
 generateDDL(db)
 ```
 
-### Columns are nullable by default
+#### Columns are nullable by default
 
 A column is nullable unless it has `.notNull()` or `.primaryKey()`. In 0.2.x `integer()` was typed `number` while its DDL had no `NOT NULL`, so the type and the database disagreed. Now `integer()` reads as `number | null` and may be left out on insert, and `NOT NULL` is printed exactly when the column is `notNull` or a primary key. `.nullable()` is removed: it is the default.
 
 Types that were `number` for a column without `.notNull()` become `number | null`. Add `.notNull()` to the columns that are never null in the database, and the old types come back.
 
-### `serial()` is no longer a primary key
+#### `serial()` is no longer a primary key
 
 `serial()` and `bigserial()` mean "auto-increment" only. Add `.primaryKey()` where you want the key.
 
@@ -378,7 +644,7 @@ defineSchema({ tables: { users: { id: serial().primaryKey() } } })
 
 In 0.2.x `serial()` implied `PRIMARY KEY` and `bigserial()` did not. Both now print the key only when you add `.primaryKey()`, so add it to every `serial()` column that was the key: without it the next diff plans to drop the key. An auto-increment column that is not a key throws on SQLite (it needs an `INTEGER PRIMARY KEY`) and on MySQL (it needs an index: `.primaryKey()` or `.unique()`).
 
-### MySQL: serial type and real foreign keys
+#### MySQL: serial type and real foreign keys
 
 - `serial()` prints `int AUTO_INCREMENT` and `bigserial()` prints `bigint AUTO_INCREMENT`. 0.2.x printed `bigint unsigned` for both. A referencing column is a plain `integer()` or `bigint()`.
 - A column-level `.references("t", "c")` now creates a named `FOREIGN KEY` (`<table>_<column>_fkey`). 0.2.x ignored it on MySQL, so a MySQL database built by sumak 0.2.x has no foreign keys and columns typed `bigint unsigned`.
@@ -389,11 +655,11 @@ What an existing MySQL database must do:
 2. A type change that a foreign key blocks throws, naming the key. Existing rows must satisfy the keys the plan adds; fix orphaned rows first, or add the references later.
 3. Apply with `sumak migrate up`.
 
-### SQL Server: constraint names
+#### SQL Server: constraint names
 
 Unique, check and foreign-key constraints of a column now get the names PostgreSQL gives them: `<table>_<column>_key`, `<table>_<column>_check` and `<table>_<column>_fkey`. 0.2.x let SQL Server generate a name. A database created that way has constraints with generated names, so the diff cannot find them by the new name. Rename them once (`EXEC sp_rename`) or drop and re-create them.
 
-### Migration functions take schemas
+#### Migration functions take schemas
 
 `diffSchemas`, `planMigration` and `applyMigration` accept a `defineSchema()` value or a plain tables record on either side. `.unique()`, `.references()` and `.check()` added to an existing column are migrated on PostgreSQL, MySQL and SQL Server; SQLite still reports a warning.
 
@@ -405,7 +671,7 @@ import { planMigration } from "sumak/migrate"
 planMigration(db, schema, schema).steps
 ```
 
-### CLI schema source
+#### CLI schema source
 
 The CLI wants a `defineSchema()` value or a `sumak()` instance. A plain `{ tables }` object is no longer accepted.
 
@@ -436,13 +702,13 @@ export default defineConfig({
 })
 ```
 
-### Objects beyond tables are typed chained calls
+#### Objects beyond tables are typed chained calls
 
 Enums, views, functions, triggers, RLS and policies are written as chained calls on the schema (`.views(...)`, `.functions(...)`, `.triggers(...)`, `.rls(...)`, `.policies(...)`). A view's rows and a function's arguments are typed, and a function is called as `db.fn.<key>(args)`. See [Schema as code](./README.md#schema-as-code). The key form of `defineSchema` (`views`, `functions`, `triggers`, `rls`, `policies` as keys holding DDL nodes) is still accepted, but the chained calls are the typed form; `enums` stays a key.
 
-## Plugins
+### Plugins
 
-### Plugin names are validated
+#### Plugin names are validated
 
 A plugin that names a table the schema does not have throws when the instance is created (and in `db.use()`):
 
@@ -452,7 +718,7 @@ Plugin "soft-delete" names the table "user", which is not in the schema. Tables:
 
 A typo that used to make a plugin silently do nothing is now an error at start-up. Fix the name.
 
-### Plugins that used the old forms
+#### Plugins that used the old forms
 
 **Before**
 
@@ -471,11 +737,11 @@ sumak({ dialect: pgDialect(), schema, plugins: [softDelete({ tables: ["users"] }
 
 The plugin factories (`softDelete`, `audit`, `multiTenant`, `queryLimit`, `optimisticLock`, `dataMasking`, `subjectType`, `caslAuthz`, `withSchema`, `camelCase`, `defaults`, `validators`, `normalizeStrings`, `debugLogger`) keep their options.
 
-### Views and row scoping
+#### Views and row scoping
 
 Selecting from or joining a `defineSchema` view whose query reads a table that `multiTenant` or `caslAuthz` scopes now throws `RowScopeError` at compile time. The database runs a view without the plugin, so the view would return every tenant's rows. Either list the view in `tables` (it needs the tenant column), or name it in the plugin option `unscopedViews: ["..."]`. See [Views and row scoping](./README.md#views-and-row-scoping).
 
-## Types
+### Types
 
 - `.nullable()` on a column is removed: columns are nullable unless `.notNull()` or `.primaryKey()` (see [Columns are nullable by default](#columns-are-nullable-by-default)).
 - `.defaultTo(v)` makes a column optional on insert. `generatedAlwaysAs` removes the column from insert and update.

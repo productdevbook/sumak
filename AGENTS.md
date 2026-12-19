@@ -7,7 +7,7 @@ Type-safe SQL query builder with powerful SQL printers. Zero dependencies, tree-
 
 ## Architecture
 
-7-layer pipeline: **Schema → Builder → AST → Plugin/Hook → Normalize (NbE) → Optimize (rewrite rules) → Printer → SQL**
+7-layer pipeline: **Schema → Builder → AST → Before-hooks and rewrite rules → Plugins → Normalize (NbE) and all-rows check → Printer → SQL**
 
 ```
 User Code
@@ -20,13 +20,13 @@ User Code
   │    .build()                    ← SelectNode (frozen AST)
   │
   ├─ db.compile(node)             ← Full pipeline:
-  │    1. Plugin AST transforms
-  │    2. Lifecycle hooks (before)
-  │    3. Normalize (NbE)           ← Predicate simplification, constant folding
-  │    4. Optimize (rewrite rules)  ← Predicate pushdown, subquery flattening
-  │    5. Printer → SQL
-  │    6. Plugin query transforms
-  │    7. Lifecycle hooks (after)
+  │    1. Lifecycle hooks (before)  ← sees the statement as built, not plugin predicates
+  │    2. Rewrite rules             ← optimize: { rules }, none built in
+  │    3. Plugin AST transforms     ← in the order listed
+  │    4. Normalize (NbE)           ← exact: flatten AND/OR, drop TRUE conjuncts, int32 folding
+  │    5. All-rows check            ← UPDATE / DELETE need their own WHERE or .allRows()
+  │    6. Printer → SQL
+  │    7. Lifecycle hooks (after)   ← final node and SQL
   │
   └─ { sql, params }              ← Parameterized output
 ```
@@ -66,16 +66,20 @@ src/
   ast/                      # AST nodes (frozen), DDL and TCL nodes, walker (internal)
   builder/                  # DDL builders (builder/ddl/), compiled queries, runners, explain, graph table
   printer/                  # BasePrinter + per-dialect printers, DDL printer, TCL printer
-  plugin/                   # Plugin factories (softDelete, audit, multiTenant, caslAuthz, ...), PluginManager, hooks, row-scope.ts, validate-targets.ts
+  plugin/                   # Plugin factories (softDelete, audit, multiTenant, caslAuthz, ...), PluginManager, hooks, validate-targets.ts
+                            #   row-scope.ts (shared filter for every table position), all-rows.ts (the WHERE check),
+                            #   late-bound.ts (per-call tenant id and ability for compiled queries)
   casl/                     # ucast-to-ast, caslToSumakWhere
-  driver/                   # Driver interface, execute, transaction
+  driver/                   # Driver interface, execute, transaction (BEGIN / savepoint / pin)
+                            #   scope.ts (one transaction, savepoint or pinned connection; FIFO lock for single-connection drivers)
+                            #   lease.ts (a pooled connection: destroyed after a failed COMMIT/ROLLBACK or an abort mid-statement)
   drivers/                  # pg, mysql2, better-sqlite3, mssql adapters (sumak/drivers/*)
   migrate/                  # diff, runner, schema-objects/routines/policies, live readers per dialect
   introspect/               # catalog readers per dialect, generateSchemaCode
   cli/                      # sumak migrate / generate / introspect; defineConfig (sumak/cli)
-  normalize/ optimize/      # NbE normalization and rewrite rules
+  normalize/ optimize/      # exact NbE normalization; opt-in rewrite rules (createRule)
   ns/tx.ts                  # tx: TCL node factories (public)
-  utils/
+  utils/                    # bind.ts (the parameter rule: plain values, sql.json, sql.array), integer.ts, json-path.ts, identifier.ts
 test/
   helpers/nodes.ts          # hand-built select/insert/update/delete nodes for printer and plugin tests
   docs/readme-exports.test.ts   # every README import and called name must be exported or declared
@@ -89,15 +93,16 @@ test/
 
 The public API is the new core in `src/query`. Internals (AST factories, printer classes, DDL builder classes, normalize and optimize internals, plugin classes) are not exported. The breaking changes from 0.2.x are in [MIGRATION.md](./MIGRATION.md).
 
-- `sumak({ dialect, schema, driver?, plugins?, hooks?, onQuery?, normalize?, optimizeQueries?, rules? })` returns `Sumak<S, D>`. `tables` is gone: the schema is `defineSchema({ tables, enums? })` with the chained `.views()`, `.functions()`, `.triggers()`, `.rls()` and `.policies()`.
+- `sumak({ dialect, schema, driver?, plugins?, hooks?, onQuery?, normalize?, optimize? })` (`optimize: { rules }`) returns `Sumak<S, D>`. `tables` is gone: the schema is `defineSchema({ tables, enums? })` with the chained `.views()`, `.functions()`, `.triggers()`, `.rls()` and `.policies()`.
 - The dialect is in the type. `Dialect<D>` and `Supports<D, F>` gate statements (RETURNING, ON CONFLICT, MERGE, UPDATE ... FROM, ...) at compile time; functions a database lacks are not exported from its entry. Anything else that is unsupported throws `UnsupportedDialectFeatureError` at compile.
 - Every callback gets the scope, a map of alias to row: `.where(({ users }) => users.id.eq(1))`. The null-extended side of an outer join is nullable; the output row holds only what was selected.
 - One `Expression<T>` class carries the operators as methods. `and`, `or`, `not`, `exists`, `notExists`, `scalar`, `val`, `column`, `expr`, `sql` and `placeholder` are exported from `sumak`.
 - Columns are nullable unless `.notNull()` or `.primaryKey()`. `serial()` is not a primary key. `.defaultTo` makes a column optional on insert; `generatedAlwaysAs` removes it from insert and update.
-- UPDATE and DELETE need `.where()` or `.allRows()`.
+- UPDATE and DELETE (and `softDelete()` / `restore()`) need `.where()` or `.allRows()`. The check runs after the plugins: a WHERE that filters nothing counts as none, and predicates a plugin added do not count.
+- A parameter is null, a boolean, a finite number, a bigint, a string, a valid `Date` or a `Uint8Array`. JSON is `sql.json()` or a json column, PostgreSQL arrays are `sql.array()`; anything else throws. `limit()`, `offset()` and frame offsets take non-negative safe integers.
 - `.toSQL()` is the one way to SQL. `.many()`, `.one()`, `.first()`, `.exec()`, `.stream()` run it. `.toCompiled<P>()` and `db.prepared()` are the fast path.
 - Plugins are factory functions: `softDelete`, `audit`, `multiTenant`, `queryLimit`, `optimisticLock`, `dataMasking`, `subjectType`, `caslAuthz`, `withSchema`, `camelCase`, `defaults`, `validators`, `normalizeStrings`, `debugLogger`. A plugin option that names a table the schema does not have throws at `sumak()` and `db.use()` (`validate-targets.ts`).
-- Other exports: `tx` (TCL nodes), `createRule`, `caslToSumakWhere`, the error classes, `findRawNodes` / `hasRawNodes` / `setUnsafeWarnHandler`, the Driver types, `AbortError`, `withSignal`, `MissingDriverError`, `UnexpectedRowCountError`, `FEATURES` / `supportsFeature` / `assertFeature` / `dialectsForFeature`, and the `Infer*Model` types.
+- Other exports: `tx` (TCL nodes), `createRule`, `TransactionClosedError`, `ConnectionClosedError`, `caslToSumakWhere`, the error classes, `findRawNodes` / `hasRawNodes` / `setUnsafeWarnHandler`, the Driver types, `AbortError`, `withSignal`, `MissingDriverError`, `UnexpectedRowCountError`, `FEATURES` / `supportsFeature` / `assertFeature` / `dialectsForFeature`, and the `Infer*Model` types.
 
 ### Sub-paths
 
@@ -149,10 +154,18 @@ import { tx } from "sumak"
 db.compile(tx.begin({ isolation: "SERIALIZABLE", readOnly: true }))
 db.compile(tx.commit())
 db.compile(tx.savepoint("sp1"))
-await db.transaction(async (trx) => {
-  /* trx is the same typed object on the connection */
+await db.transaction(
+  async (trx) => {
+    /* trx is the same typed object on the connection; trx.transaction() is a savepoint */
+  },
+  { isolation: "SERIALIZABLE", signal },
+)
+await db.connection(async (conn) => {
+  /* one connection, no transaction */
 })
 ```
+
+A driver is `connection: "single"` or implements `transaction()` (a pool also `pin()`); a pooled driver without `transaction()` is refused. Options reach the driver or the call throws. Inside the callback use its instance: on a single-connection driver the outer `db` waits for the transaction to end.
 
 ### Plugins
 
@@ -170,13 +183,17 @@ sumak({
 })
 ```
 
-### Row scoping (#221)
+### Row scoping
 
 `multiTenant` and `caslAuthz` filter a listed table in every position it can occur (FROM, each JOIN, `UPDATE … FROM`, `DELETE … USING`, upsert `DO UPDATE`, MERGE source and branches, `INSERT … SELECT`) or compilation throws. Shared logic is in `src/plugin/row-scope.ts`. RIGHT/FULL/CROSS joins become a derived table `(SELECT * FROM t WHERE …) AS t`.
 
-- `RowScopeError` (`plugin`, `table`, `reason`; extends `SecurityError`): another tenant's id written, `INSERT OR REPLACE`, `INSERT … SELECT *`, no column list, or a RIGHT/FULL join after a listed `UPDATE … FROM` / `DELETE … USING` table.
+- `RowScopeError` (`plugin`, `table`, `reason`; extends `SecurityError`): no tenant id, another tenant's id written, the tenant column assigned in an upsert or MERGE update, `INSERT OR REPLACE`, `INSERT … SELECT *`, no column list, a RIGHT/FULL join after a listed `UPDATE … FROM` / `DELETE … USING` table, `ability()` returning nothing, or (MySQL upsert) an assignment before one the CASL update rule reads.
+- A function `tenantId` is read on every call, also of a compiled query. A function `ability` makes a compiled query compile again at every call (`Binding.perCall` in `late-bound.ts`).
+- `caslAuthz` follows CASL rule priority (a `cannot` subtracts from the `can` rules defined before it); an ability with no `can` rule for the action is forbidden.
 - `multiTenant({ strict: true })` throws `CrossTenantJoinError` when a listed and an unlisted table meet in one SELECT, on either side; `.crossTenant({ reason })` opts out.
-- A `defineSchema` view whose query reads a scoped table throws `RowScopeError` when selected or joined, unless the view is listed in `tables` (it needs the tenant column) or named in the plugin option `unscopedViews`.- Not covered: raw SQL, graph-table sources, `softDelete` on `UPDATE … FROM` (and on outer joins).
+- A `defineSchema` view whose query reads a scoped table throws `RowScopeError` when selected or joined, unless the view is listed in `tables` (it needs the tenant column) or named in the plugin option `unscopedViews`.
+- `softDelete` filters the same positions (every join, `UPDATE … FROM`, `DELETE … USING`, MERGE); a `deleteFrom()` of the table itself stays a hard delete.
+- Not covered: raw SQL and graph-table sources.
 
 ### Hooks
 
@@ -192,9 +209,11 @@ db.hook("result:transform", (rows) => {
 })
 ```
 
-### Schema as code (#91)
+Order in `compile()`: `<verb>:before`, `query:before`, rewrite rules, plugins, normalize, all-rows check, printer, `query:after`. A before-hook never sees plugin predicates and cannot remove them.
 
-`defineSchema(...).views().functions().triggers().rls().policies()` describe the database as typed code: a view's rows and a function's arguments are typed, a function is called as `db.fn.<key>(args)`. `diffSchemas` / `planMigration` / `applyMigration` take a `Schema` or a plain tables record. Removing a view, function, trigger, policy or RLS entry is not gated by `allowDestructive`; `DROP TABLE` / `DROP COLUMN` / `DROP TYPE` are. Enums, functions, triggers, RLS and policies are PostgreSQL only. The CLI (`sumak migrate` / `generate` / `introspect`) reads the live database through `readLiveSchema()`, manages only the kinds the schema declares, needs `--allow-destructive` to drop live objects the schema lacks, and takes a `defineSchema()` value or a `sumak()` instance as `schema()`.
+### Schema as code
+
+`defineSchema(...).views().functions().triggers().rls().policies()` describe the database as typed code: a view's rows and a function's arguments are typed, a function is called as `db.fn.<key>(args)`. `diffSchemas` / `planMigration` / `applyMigration` take a `Schema` or a plain tables record. Removing a view, function, trigger, policy or RLS entry is not gated by `allowDestructive`; `DROP TABLE` / `DROP COLUMN` / `DROP TYPE` are. Enums, functions, triggers, RLS and policies are PostgreSQL only. A plan is ordered (a table is dropped after the foreign keys that depend on it), named constraints are compared by body, `renames` entries that match nothing throw `MigrationRenameError`, and a NOT NULL column added without a default needs `backfill`. A failed step throws `MigrationStepError`. MySQL is never wrapped in BEGIN; on SQLite `--no-transaction` needs `--no-lock`. The CLI (`sumak migrate` / `generate` / `introspect`) reads the live database through `readLiveSchema()`, manages only the kinds the schema declares, needs `--allow-destructive` to drop live objects the schema lacks, and takes a `defineSchema()` value or a `sumak()` instance as `schema()`.
 
 ### DDL printing
 
