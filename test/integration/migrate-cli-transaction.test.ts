@@ -13,23 +13,23 @@ const Database = (await import("better-sqlite3" as any)).default as new (
 ) => BetterSqlite3Database & {
   close(): void
   exec(sql: string): void
-  prepare(sql: string): { all(): unknown[] }
+  readonly inTransaction: boolean
 }
 
 let db: BetterSqlite3Database & {
   close(): void
   exec(sql: string): void
-  prepare(sql: string): { all(): unknown[] }
+  readonly inTransaction: boolean
 }
-let statements: string[]
+let createdInTransaction: boolean[]
 
 beforeEach(() => {
   db = new Database(":memory:")
-  statements = []
-  const exec = db.exec.bind(db)
-  vi.spyOn(db, "exec").mockImplementation((sql: string) => {
-    statements.push(sql)
-    return exec(sql)
+  createdInTransaction = []
+  const prepare = db.prepare.bind(db)
+  vi.spyOn(db, "prepare").mockImplementation((sql: string) => {
+    if (sql.startsWith('CREATE TABLE "t"')) createdInTransaction.push(db.inTransaction)
+    return prepare(sql)
   })
   vi.spyOn(process.stderr, "write").mockImplementation((() => true) as typeof process.stderr.write)
 })
@@ -45,31 +45,31 @@ const config: SumakConfig = {
   schema: () => defineSchema({ tables: { t: { id: integer().primaryKey() } } }),
 }
 
-const run = (sub: "up" | "plan", flags: Record<string, string | boolean>) =>
-  migrateCommand(config, { flags, positional: [sub] })
+const up = (flags: Record<string, string | boolean>) =>
+  migrateCommand(config, { flags, positional: ["up"] })
 
-const begins = (): number => statements.filter((s) => /^BEGIN/i.test(s)).length
-
-// Reading the live schema opens its own transaction, so the migration's is the BEGIN beyond a plan's.
-const migrationBegins = async (flags: Record<string, string | boolean>): Promise<number> => {
-  await run("plan", {})
-  const read = begins()
-  statements.length = 0
-  await run("up", flags)
-  return begins() - read
-}
+const tables = () => db.prepare("SELECT name FROM sqlite_master WHERE name = 't'").all([])
 
 describe("sumak migrate --transaction", () => {
-  it("wraps the migration by default on a transactional dialect", async () => {
-    expect(await migrationBegins({})).toBe(1)
+  it.each<Record<string, boolean>>([{}, { transaction: true }, { lock: false }])(
+    "creates the table inside a transaction with %o",
+    async (flags) => {
+      await up(flags)
+      expect(createdInTransaction).toEqual([true])
+      expect(db.inTransaction).toBe(false)
+      expect(tables()).toHaveLength(1)
+    },
+  )
+
+  it("--no-transaction --no-lock creates it outside a transaction", async () => {
+    await up({ transaction: false, lock: false })
+    expect(createdInTransaction).toEqual([false])
+    expect(tables()).toHaveLength(1)
   })
 
-  it("--transaction wraps it", async () => {
-    expect(await migrationBegins({ transaction: true })).toBe(1)
-  })
-
-  it("--no-transaction runs without a transaction of its own", async () => {
-    expect(await migrationBegins({ transaction: false })).toBe(0)
-    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 't'").all()).toHaveLength(1)
+  it("--no-transaction alone is refused on sqlite before anything runs", async () => {
+    await expect(up({ transaction: false })).rejects.toThrow("Pass --no-lock / lock: false")
+    expect(createdInTransaction).toEqual([])
+    expect(tables()).toEqual([])
   })
 })

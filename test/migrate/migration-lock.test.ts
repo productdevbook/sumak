@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { Dialect } from "../../src/dialect/types.ts"
 import type { Driver } from "../../src/driver/types.ts"
 import { SumakError } from "../../src/errors.ts"
@@ -11,11 +12,13 @@ import type { MigrationOptions } from "../../src/migrate/runner.ts"
 import { integer } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import type { SQLDialect } from "../../src/types.ts"
 
-const dialects: Record<"pg" | "mysql" | "mssql", () => Dialect> = {
+const dialects: Record<SQLDialect, () => Dialect> = {
   pg: pgDialect,
   mysql: mysqlDialect,
   mssql: mssqlDialect,
+  sqlite: sqliteDialect,
 }
 
 /** Each call, transaction and pin takes the next connection of a two-connection pool. */
@@ -121,15 +124,13 @@ describe("the migration lock is held on the connection that migrates", () => {
     ])
   })
 
-  it("mysql: GET_LOCK, the transaction and RELEASE_LOCK on one connection", async () => {
+  it("mysql: GET_LOCK, the steps and RELEASE_LOCK on one connection, no transaction", async () => {
     expect(await migrate("mysql")).toEqual({
       connections: [1],
       sql: [
         "SELECT GET_LOCK('sumak-migrate', -1)",
-        "START TRANSACTION",
         "CREATE TABLE",
         "CREATE TABLE",
-        "COMMIT",
         "SELECT RELEASE_LOCK('sumak-migrate')",
       ],
     })
@@ -158,6 +159,22 @@ describe("the migration lock is held on the connection that migrates", () => {
         MSSQL("sp_releaseapplock", "Session"),
       ],
     })
+  })
+
+  it("sqlite: the transaction is the lock, so transaction: false needs lock: false", async () => {
+    expect((await migrate("sqlite")).sql).toEqual([
+      "BEGIN",
+      "CREATE TABLE",
+      "CREATE TABLE",
+      "COMMIT",
+    ])
+    for (const options of [{ transaction: false }, { transaction: false, lock: true }]) {
+      await expect(migrate("sqlite", options)).rejects.toThrow("Pass --no-lock / lock: false")
+    }
+    expect((await migrate("sqlite", { transaction: false, lock: false })).sql).toEqual([
+      "CREATE TABLE",
+      "CREATE TABLE",
+    ])
   })
 
   it("says what a driver that cannot pin needs, before sending anything", async () => {

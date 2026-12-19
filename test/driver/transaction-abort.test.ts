@@ -43,11 +43,10 @@ describe("aborting a transaction", () => {
     await tick()
     expect(pool.sql()).toEqual(["BEGIN", SELECT, "ROLLBACK"])
     expect(pool.clients[0]!.released).toEqual([true])
-    expect(events.at(-1)).toMatchObject({
-      kind: "transaction",
-      txPhase: "rollback",
-      error: aborted,
-    })
+    expect(events.filter((e) => e.kind === "transaction")).toMatchObject([
+      { phase: "start", txPhase: "begin" },
+      { phase: "error", txPhase: "rollback", error: aborted },
+    ])
   })
 
   it("rolls back and returns the client when nothing was in flight", async () => {

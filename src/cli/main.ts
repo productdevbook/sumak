@@ -79,6 +79,7 @@ Options:
   --print               force stdout even when outFile is set (introspect)
   --allow-destructive   permit dropping live objects the schema does not contain
   --no-transaction      disable the BEGIN/COMMIT wrapper around migrate up
+                        (on sqlite only together with --no-lock)
   --no-lock             skip the advisory lock during migrate up
   --help                print this help
 

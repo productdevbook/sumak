@@ -53,7 +53,8 @@ export interface MigrationOptions extends DiffOptions {
    *   - **mysql**: `GET_LOCK` / `RELEASE_LOCK` on one pinned connection.
    *   - **mssql**: `sp_getapplock` owned by the transaction; with `transaction: false`, owned by
    *     the session of one pinned connection.
-   *   - **sqlite**: no-op — SQLite's single-writer lock already serialises writes.
+   *   - **sqlite**: the transaction's own `BEGIN IMMEDIATE`; `transaction: false` needs
+   *     `lock: false` too, anything else throws SumakError.
    *
    * Pass `false` to skip the lock (e.g. when the caller owns lock coordination itself — a CI
    * system that gates deploys behind its own mutex).
@@ -182,6 +183,25 @@ export async function applyMigration(
   return runPlan(db, plan, opts)
 }
 
+/** Refuse a `transaction` / `lock` combination the dialect cannot honour. */
+export function assertRunOptions(
+  db: MigrationDb,
+  opts: Pick<MigrationOptions, "transaction" | "lock">,
+): void {
+  const dialect = db.dialectName()
+  if (opts.transaction === true && !db.transactionalDdl()) {
+    const name = dialect === "mysql" ? "MySQL" : dialect
+    throw new SumakError(
+      `${name} commits each DDL statement on its own; a migration cannot run in one transaction there. Remove transaction: true.`,
+    )
+  }
+  if (dialect === "sqlite" && opts.transaction === false && (opts.lock ?? true)) {
+    throw new SumakError(
+      "SQLite has no migration lock apart from the transaction itself; a migration without a transaction cannot be locked. Pass --no-lock / lock: false as well, or keep the transaction.",
+    )
+  }
+}
+
 /**
  * Execute an already-computed plan. Exposed separately so callers that
  * want to confirm a destructive plan with the user before running can
@@ -192,12 +212,7 @@ export async function runPlan(
   plan: MigrationPlan,
   opts: MigrationOptions = {},
 ): Promise<ApplyResult> {
-  if (opts.transaction === true && !db.transactionalDdl()) {
-    const name = db.dialectName() === "mysql" ? "MySQL" : db.dialectName()
-    throw new SumakError(
-      `${name} commits each DDL statement on its own; a migration cannot run in one transaction there. Remove transaction: true.`,
-    )
-  }
+  assertRunOptions(db, opts)
   if (plan.steps.length === 0) {
     return { applied: 0, statements: [] }
   }
@@ -212,22 +227,19 @@ export async function runPlan(
 
   const steps = (on: MigrationDb, transactional: boolean): Promise<ApplyResult> =>
     executeSteps(on, plan.steps, { transactional, dialect })
-  const inTransaction = (on: MigrationDb, lock: boolean): Promise<ApplyResult> =>
-    on.transaction(async (tx) => {
-      if (lock)
+
+  if (useTransaction) {
+    return db.transaction(async (tx) => {
+      if (useLock)
         await tx.executeCompiledNoRows({ sql: transactionLockSql(dialect, LOCK_KEY), params: [] })
       if (searchPath) await tx.executeCompiledNoRows(searchPath)
       return steps(tx, true)
     })
-
-  if (useTransaction && (!useLock || dialect === "pg" || dialect === "mssql")) {
-    return inTransaction(db, useLock)
   }
   if (!useLock && !searchPath) return steps(db, false)
 
   return pinned(db, async (conn) => {
     const run = async (): Promise<ApplyResult> => {
-      if (useTransaction) return inTransaction(conn, false)
       if (!searchPath) return steps(conn, false)
       return around(conn, searchPath.sql, "RESET search_path", () => steps(conn, false))
     }
