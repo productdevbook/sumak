@@ -20,7 +20,7 @@ import type {
 import type { ExpressionNode } from "../ast/nodes.ts"
 import type { TableRefNode } from "../ast/nodes.ts"
 import { tableRef } from "../ast/nodes.ts"
-import { SumakError, InvalidMigrationPlanError } from "../errors.ts"
+import { InvalidMigrationPlanError, InvalidSchemaError, SumakError } from "../errors.ts"
 import { mapColumnType } from "../printer/ddl-types.ts"
 import { withoutCatalogTables } from "../schema/catalog.ts"
 import type { ColumnBuilder, ColumnDef } from "../schema/column.ts"
@@ -1305,9 +1305,21 @@ function defaultNodeFromDef(def: ColumnDef): ExpressionNode | undefined {
     if (v === null || typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
       return { type: "literal", value: v }
     }
-    if (Array.isArray(v)) return arrayDefault(v)
+    if (typeof v === "bigint") return { type: "raw", sql: String(v), params: [] }
+    if (/^jsonb?$/.test(def.dataType) && isPlainJson(v)) {
+      return { type: "literal", value: JSON.stringify(v) }
+    }
+    const list = Array.isArray(v) ? arrayDefault(v) : undefined
+    if (list !== undefined) return list
+    throw new InvalidSchemaError(
+      `defaultTo(): a ${v instanceof Date ? "Date" : typeof v} cannot be printed as the default of a "${def.dataType}" column; write it as SQL, .defaultTo(sql\`...\`), or use .$defaultFn()`,
+    )
   }
   return undefined
+}
+
+function isPlainJson(value: unknown): value is object {
+  return typeof value === "object" && value !== null && !(value instanceof Date)
 }
 
 function arrayDefault(values: readonly unknown[]): ExpressionNode | undefined {
@@ -1326,8 +1338,9 @@ function arrayLiteral(values: readonly unknown[]): string | undefined {
       parts.push(nested)
     } else if (v === null) parts.push("NULL")
     else if (typeof v === "string") parts.push(`"${v.replace(/[\\"]/g, "\\$&")}"`)
-    else if (typeof v === "number" || typeof v === "boolean") parts.push(String(v))
-    else return undefined
+    else if (typeof v === "number" || typeof v === "boolean" || typeof v === "bigint") {
+      parts.push(String(v))
+    } else return undefined
   }
   return `{${parts.join(",")}}`
 }

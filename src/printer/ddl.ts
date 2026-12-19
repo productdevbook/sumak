@@ -91,7 +91,19 @@ interface ColumnContext {
   constraints: readonly TableConstraintNode[]
 }
 
-function isMysqlModifySet(set: AlterColumnSet): boolean {
+const MYSQL_EXPRESSION_DEFAULT = /^(?:\w*text|\w*blob|json)$/i
+
+/** MySQL refuses `SET DEFAULT ('x')` and `SET DEFAULT NULL` on a TEXT or JSON column, not in MODIFY. */
+function isMysqlModify(set: AlterColumnSet, definition: ColumnDefinitionNode | undefined): boolean {
+  if (set.type === "set_default" || set.type === "drop_default") {
+    return (
+      definition !== undefined &&
+      (set.type === "set_default" || !definition.notNull) &&
+      MYSQL_EXPRESSION_DEFAULT.test(
+        mapColumnType("mysql", definition.dataType, definition.dialectTypes).type,
+      )
+    )
+  }
   return (
     set.type === "set_not_null" ||
     set.type === "drop_not_null" ||
@@ -635,7 +647,7 @@ export class DDLPrinter {
         parts.push("UNIQUE")
       }
     }
-    if (col.defaultTo) parts.push("DEFAULT", this.printExpr(col.defaultTo))
+    if (col.defaultTo) parts.push("DEFAULT", this.printDefault(col.defaultTo, dataType))
     if (col.check) {
       if (named) parts.push("CONSTRAINT", this.constraintName(ctx.table, col.name, "check"))
       parts.push("CHECK", `(${this.printExpr(col.check)})`)
@@ -887,7 +899,7 @@ export class DDLPrinter {
           break
         }
         case "alter_column": {
-          if (this.dialect === "mysql" && isMysqlModifySet(action.set)) {
+          if (this.dialect === "mysql" && isMysqlModify(action.set, action.definition)) {
             const pending = modifies.get(action.column)
             if (pending) {
               pending.sets.push(action.set)
@@ -952,10 +964,14 @@ export class DDLPrinter {
     const statements: string[] = []
     if (clauses.length > 0) {
       // pg and MySQL both accept comma-separated multi-action ALTER TABLE
-      // (atomic; the ANSI form). SQLite permits only one action per
+      // (atomic; the ANSI form), except that pg takes a rename only on its own.
+      // SQLite permits only one action per
       // ALTER TABLE; MSSQL permits multiples only within a subset
       // (ADD COLUMN, DROP COLUMN) — safer to emit one-per-statement.
-      const canBatch = this.dialect === "pg" || this.dialect === "mysql"
+      const renames = node.actions.some(
+        (a) => a.kind === "rename_column" || a.kind === "rename_table",
+      )
+      const canBatch = this.dialect === "mysql" || (this.dialect === "pg" && !renames)
       if (canBatch) {
         statements.push(`ALTER TABLE ${tableName} ${clauses.join(", ")}`)
       } else {
@@ -996,6 +1012,12 @@ export class DDLPrinter {
         case "drop_not_null":
           delete target.notNull
           break
+        case "set_default":
+          target.defaultTo = set.value
+          break
+        case "drop_default":
+          delete target.defaultTo
+          break
         case "set_data_type":
           target.dataType = set.dataType
           if (set.notNull === true) target.notNull = true
@@ -1016,6 +1038,13 @@ export class DDLPrinter {
       `WHERE dc.parent_object_id = OBJECT_ID(${literal(target)}) AND c.name = ${literal(column)}); ` +
       `IF ${variable} IS NOT NULL EXEC sp_executesql ${variable}`
     )
+  }
+
+  /** MySQL takes a default of a TEXT, BLOB or JSON column only as an expression in parentheses. */
+  private printDefault(value: ExpressionNode, dataType: string): string {
+    const printed = this.printExpr(value)
+    const wrap = this.dialect === "mysql" && MYSQL_EXPRESSION_DEFAULT.test(dataType)
+    return wrap ? `(${printed})` : printed
   }
 
   private printAlterColumn(
@@ -1053,7 +1082,10 @@ export class DDLPrinter {
         case "set_default":
           return `ALTER COLUMN ${col} SET DEFAULT ${this.printExpr(set.value)}`
         case "drop_default":
-          return `ALTER COLUMN ${col} DROP DEFAULT`
+          // After DROP DEFAULT an INSERT has to name even a nullable column.
+          return definition === undefined || definition.notNull || definition.primaryKey
+            ? `ALTER COLUMN ${col} DROP DEFAULT`
+            : `ALTER COLUMN ${col} SET DEFAULT NULL`
         case "set_not_null":
         case "drop_not_null":
         case "set_data_type":

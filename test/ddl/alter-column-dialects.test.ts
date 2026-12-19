@@ -121,7 +121,7 @@ describe("ALTER COLUMN per dialect", () => {
         ],
       }).sql
       expect(sql).toBe(
-        "ALTER TABLE `users` MODIFY COLUMN `age` int DEFAULT 0 COMMENT 'years', MODIFY COLUMN `name` text NOT NULL DEFAULT 0 COMMENT 'years', ALTER COLUMN `age` DROP DEFAULT",
+        "ALTER TABLE `users` MODIFY COLUMN `age` int DEFAULT 0 COMMENT 'years', MODIFY COLUMN `name` text NOT NULL DEFAULT (0) COMMENT 'years', ALTER COLUMN `age` DROP DEFAULT",
       )
     })
   })

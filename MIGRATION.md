@@ -6,6 +6,8 @@ Four guides, newest first: [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.
   - [Column names](#column-names)
   - [Namespaces](#namespaces)
   - [Roles and grants](#roles-and-grants)
+
+  - [Migration plans](#migration-plans)
   - [Plugins](#plugins)
 - [0.4 to 0.5](#04-to-05)
   - [Errors](#errors)
@@ -127,6 +129,14 @@ const schema = defineSchema({
 
 - Dropping a role is destructive and happens only in a plan between two schema values; the live reader and the CLI read only the roles a schema lists and never drop one.
 - `introspect()` takes `roles` (PostgreSQL), `IntrospectedSchema` gains `roles` and `grants`, and `sumak introspect` takes `--roles a,b`.
+
+### Migration plans
+
+**Every step of a plan is one statement.** Adding, dropping or renaming several columns of one table was one step: on SQLite the driver refused it, and on PostgreSQL a rename next to another change was a syntax error. `plan.steps` and `plan.nodes` now hold one entry per statement, so a plan can have more steps than before; MySQL keeps one `ALTER TABLE`.
+
+- A `bigint` default (`bigint().defaultTo(0n)`) and an object default of a JSON column were left out of the DDL without a message. They are printed now, so a live table made by an older version can plan a `SET DEFAULT`.
+- `.defaultTo()` with a value that has no SQL form here, such as a `Date`, throws `InvalidSchemaError` when DDL is planned or printed: write it as `.defaultTo(sql\`...\`)`, or use `.$defaultFn()`.
+- On MySQL the default of a `text` or `json` column prints in parentheses, `DEFAULT ('x')`, and changing it is a `MODIFY COLUMN`; MySQL refuses the other forms. Removing the default of a nullable column sets it to `NULL`: after `DROP DEFAULT`, MySQL refused an INSERT that did not name the column. A default that is an expression, such as `CURRENT_TIMESTAMP`, no longer plans the same step on every run.
 
 ### Plugins
 
