@@ -1,14 +1,13 @@
 import type {
   ASTNode,
+  CTENode,
   ColumnRefNode,
   DeleteNode,
   ExpressionNode,
   InsertNode,
-  JoinNode,
   MergeNode,
   ParamNode,
   SelectNode,
-  TableRefNode,
   UpdateNode,
 } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
@@ -16,21 +15,15 @@ import { jsonCodec } from "../schema/codec.ts"
 import type { ColumnBuilder } from "../schema/column.ts"
 import { paramTypeOf } from "../schema/param-type.ts"
 import type { SQLDialect } from "../types.ts"
+import { cteNames, resolveColumn, scopeOf, statementRefs } from "./scope-resolve.ts"
+import type { Scope as ScopeOf } from "./scope-resolve.ts"
 
 type Columns = Readonly<Record<string, ColumnBuilder<any, any, any>>>
 
 /** The tables of a schema as far as parameter codecs need them. */
 export type CodecTables = Readonly<Record<string, { readonly columns: Columns }>>
 
-interface Source {
-  readonly table: string
-  readonly columns: Columns
-}
-
-interface Scope {
-  readonly sources: Map<string, Source>
-  opaque: boolean
-}
+type Scope = ScopeOf<CodecTables[string], undefined>
 
 const COMPARISONS: ReadonlySet<string> = new Set(["=", "!=", "<>", ">", ">=", "<", "<="])
 
@@ -45,24 +38,8 @@ class Annotate extends ASTWalker {
     this.#typed = dialect === "mssql"
   }
 
-  #scopeOf(
-    refs: readonly (TableRefNode | JoinNode["table"] | SelectNode["from"] | undefined)[],
-    hidden: ReadonlySet<string>,
-  ): Scope {
-    const scope: Scope = { sources: new Map(), opaque: false }
-    for (const ref of refs) {
-      if (ref === undefined) continue
-      if (ref.type !== "table_ref") {
-        scope.opaque = true
-        continue
-      }
-      const key = ref.schema ? `${ref.schema}.${ref.name}` : ref.name
-      const found =
-        !hidden.has(ref.name) && Object.hasOwn(this.#tables, key) ? this.#tables[key] : undefined
-      if (found === undefined) scope.opaque = true
-      else scope.sources.set(ref.alias ?? ref.name, { table: ref.name, columns: found.columns })
-    }
-    return scope
+  #scopeOf(node: ASTNode): Scope {
+    return scopeOf(statementRefs(node), this.#tables, cteNames(node as { ctes: CTENode[] }))
   }
 
   #within<N>(scope: Scope, visit: () => N): N {
@@ -75,17 +52,11 @@ class Annotate extends ASTWalker {
   }
 
   override visitSelect(node: SelectNode): SelectNode {
-    const hidden = new Set(node.ctes.map((c) => c.name))
-    const scope = this.#scopeOf([node.from, ...node.joins.map((j) => j.table)], hidden)
-    return this.#within(scope, () => super.visitSelect(node))
+    return this.#within(this.#scopeOf(node), () => super.visitSelect(node))
   }
 
   override visitUpdate(node: UpdateNode): UpdateNode {
-    const scope = this.#scopeOf(
-      [node.table, node.from, ...node.joins.map((j) => j.table)],
-      new Set(node.ctes.map((c) => c.name)),
-    )
-    return this.#within(scope, () => {
+    return this.#within(this.#scopeOf(node), () => {
       const visited = super.visitUpdate(node)
       if (!this.#typed) return visited
       let changed = false
@@ -100,16 +71,11 @@ class Annotate extends ASTWalker {
   }
 
   override visitDelete(node: DeleteNode): DeleteNode {
-    const scope = this.#scopeOf(
-      [node.table, node.using, ...node.joins.map((j) => j.table)],
-      new Set(node.ctes.map((c) => c.name)),
-    )
-    return this.#within(scope, () => super.visitDelete(node))
+    return this.#within(this.#scopeOf(node), () => super.visitDelete(node))
   }
 
   override visitInsert(node: InsertNode): InsertNode {
-    const scope = this.#scopeOf([node.table], new Set(node.ctes.map((c) => c.name)))
-    return this.#within(scope, () => {
+    return this.#within(this.#scopeOf(node), () => {
       const visited = super.visitInsert(node)
       if (!this.#typed) return visited
       let changed = false
@@ -126,7 +92,7 @@ class Annotate extends ASTWalker {
   }
 
   override visitMerge(node: MergeNode): MergeNode {
-    const scope = this.#scopeOf([node.target, node.source], new Set(node.ctes.map((c) => c.name)))
+    const scope = this.#scopeOf(node)
     if (node.source.type === "table_ref") {
       const source = scope.sources.get(node.source.alias ?? node.source.name)
       if (source !== undefined) scope.sources.set(node.sourceAlias, source)
@@ -137,32 +103,15 @@ class Annotate extends ASTWalker {
   #columnOf(
     ref: Pick<ColumnRefNode, "column" | "table">,
   ): { codec: ParamNode["codec"]; dataType: string; label: string } | undefined {
-    for (let i = this.#scopes.length - 1; i >= 0; i--) {
-      const scope = this.#scopes[i]!
-      let source: Source | undefined
-      if (ref.table !== undefined) {
-        source = scope.sources.get(ref.table)
-        if (source === undefined) {
-          if (scope.opaque) return undefined
-          continue
-        }
-      } else {
-        const owners = [...scope.sources.values()].filter((s) =>
-          Object.hasOwn(s.columns, ref.column),
-        )
-        if (owners.length > 1 || (owners.length === 1 && scope.opaque)) return undefined
-        source = owners[0]
-        if (source === undefined) {
-          if (scope.opaque) return undefined
-          continue
-        }
-      }
-      if (!Object.hasOwn(source.columns, ref.column)) return undefined
-      const def = source.columns[ref.column]!._def
-      if (def.codec === undefined && !this.#typed) return undefined
-      return { codec: def.codec, dataType: def.dataType, label: `${source.table}.${ref.column}` }
-    }
-    return undefined
+    const found = resolveColumn(this.#scopes, ref.table, ref.column, (s, c) =>
+      s.kind === "table" ? Object.hasOwn(s.table.columns, c) : false,
+    )
+    if (found.kind !== "source" || found.source.kind !== "table") return undefined
+    const { name, table } = found.source
+    if (!Object.hasOwn(table.columns, ref.column)) return undefined
+    const def = table.columns[ref.column]!._def
+    if (def.codec === undefined && !this.#typed) return undefined
+    return { codec: def.codec, dataType: def.dataType, label: `${name}.${ref.column}` }
   }
 
   #annotated(

@@ -6,6 +6,8 @@ import type {
   TableRefNode,
 } from "../ast/nodes.ts"
 import type { CodecTables } from "../query/param-codecs.ts"
+import { resolveColumn, scopeOf } from "../query/scope-resolve.ts"
+import type { Scope as ScopeOf } from "../query/scope-resolve.ts"
 import { RAW_SENTINEL_RE, decodeIdentSentinel } from "../utils/raw-sentinel.ts"
 
 /** The schema columns an output of a statement is made from. */
@@ -37,17 +39,9 @@ interface Listed {
   readonly positional: boolean
 }
 
-type Source =
-  | { readonly kind: "table"; readonly columns: readonly string[] }
-  | { readonly kind: "derived"; readonly outputs: ReadonlyMap<string, Info> }
-
 type Ctes = ReadonlyMap<string, ReadonlyMap<string, Info>>
 
-interface Scope {
-  readonly sources: Map<string, Source>
-  readonly ctes: Ctes
-  opaque: boolean
-}
+type Scope = ScopeOf<CodecTables[string], ReadonlyMap<string, Info>> & { readonly ctes: Ctes }
 
 const NONE: Info = { refs: new Set(), exact: false }
 
@@ -148,30 +142,13 @@ class Analyzer {
   }
 
   scopeOf(refs: readonly (object | undefined)[], ctes: Ctes): Scope {
-    const scope: Scope = { sources: new Map(), ctes, opaque: false }
-    for (const ref of refs as readonly (TableRefNode | SelectNode["from"] | undefined)[]) {
-      if (ref === undefined) continue
-      if (ref.type === "subquery") {
-        if (ref.alias === undefined) scope.opaque = true
-        else scope.sources.set(ref.alias, { kind: "derived", outputs: this.named(ref.query, ctes) })
-        continue
-      }
-      if (ref.type !== "table_ref") {
-        scope.opaque = true
-        continue
-      }
-      const name = ref.alias ?? ref.name
-      const cte = ctes.get(ref.name)
-      if (cte !== undefined && ref.schema === undefined) {
-        scope.sources.set(name, { kind: "derived", outputs: cte })
-        continue
-      }
-      const key = ref.schema ? `${ref.schema}.${ref.name}` : ref.name
-      const found = Object.hasOwn(this.#tables, key) ? this.#tables[key] : undefined
-      if (found === undefined) scope.opaque = true
-      else scope.sources.set(name, { kind: "table", columns: Object.keys(found.columns) })
-    }
-    return scope
+    const base = scopeOf(
+      refs as readonly (TableRefNode | SelectNode["from"] | undefined)[],
+      this.#tables,
+      ctes,
+      (query) => this.named(query, ctes),
+    )
+    return { sources: base.sources, opaque: base.opaque, ctes }
   }
 
   ctesOf(node: { ctes: SelectNode["ctes"] }, outer: Ctes): Ctes {
@@ -238,7 +215,8 @@ class Analyzer {
           if (source.kind === "derived") {
             for (const [key, info] of source.outputs) entries.push({ key, info })
           } else {
-            for (const name of source.columns) entries.push({ key: name, info: column(name) })
+            for (const name of Object.keys(source.table.columns))
+              entries.push({ key: name, info: column(name) })
           }
         }
         continue
@@ -311,15 +289,10 @@ class Analyzer {
   }
 
   resolve(table: string | undefined, name: string, scope: Scope): Info {
-    let source: Source | undefined
-    if (table !== undefined) {
-      source = scope.sources.get(table)
-    } else {
-      const owners = [...scope.sources.values()].filter((s) =>
-        s.kind === "table" ? s.columns.includes(name) : s.outputs.has(name),
-      )
-      if (owners.length === 1 && !scope.opaque) source = owners[0]
-    }
+    const found = resolveColumn([scope], table, name, (s, c) =>
+      s.kind === "table" ? Object.hasOwn(s.table.columns, c) : s.outputs.has(c),
+    )
+    const source = found.kind === "source" ? found.source : undefined
     if (source?.kind === "derived") return source.outputs.get(name) ?? column(name)
     return column(name)
   }
