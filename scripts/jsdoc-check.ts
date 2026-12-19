@@ -69,7 +69,16 @@ const shims = `declare module "pg" {
   }
 }
 declare module "mssql" {
-  const sql: { connect(connection: string): Promise<any> }
+  const sql: {
+    connect(connection: string): Promise<any>
+    VarChar(length?: number): unknown
+    NVarChar(length?: number): unknown
+    Char(length?: number): unknown
+    NChar(length?: number): unknown
+    Decimal(precision?: number, scale?: number): unknown
+    DateTime2: unknown
+    BigInt: unknown
+  }
   export default sql
 }
 declare module "better-sqlite3" {

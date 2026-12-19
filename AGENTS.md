@@ -88,8 +88,8 @@ src/query/
   raw.ts schema-root.ts scope.ts select.ts soft-delete.ts sources.ts sql.ts update.ts write-root.ts
   write.ts
 src/schema/
-  codec.ts column.ts define-schema.ts index.ts named-enum.ts object-keys.ts schema-types.ts table.ts
-  typed-ddl.ts types.ts
+  codec.ts column.ts define-schema.ts index.ts named-enum.ts object-keys.ts param-type.ts
+  schema-types.ts table.ts typed-ddl.ts types.ts
 src/utils/
   bind.ts constraint-name.ts edit-distance.ts identifier.ts integer.ts json-path.ts param.ts
   raw-sentinel.ts security.ts table-ref.ts

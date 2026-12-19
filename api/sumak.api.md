@@ -534,6 +534,8 @@ export interface CommitOptions {
 export interface CompiledQuery {
   sql: string;
   params: readonly unknown[];
+  /** Parallel to `params`; `undefined` where the column is not known. Absent when nothing is typed. */
+  paramTypes?: readonly (ParamType | undefined)[];
 }
 ````
 
@@ -1249,6 +1251,11 @@ export interface DriverCallOptions {
    * Drivers that cannot do this ignore it, and the query runs as it always did.
    */
   readonly statementName?: string;
+  /**
+   * The database type of each parameter where the printer knows the column (SQL Server only),
+   * parallel to the parameters; a driver that cannot use it ignores it.
+   */
+  readonly paramTypes?: readonly (ParamType | undefined)[];
   /** What the rows will need, so a driver can choose client options; a driver may ignore it. */
   readonly hints?: {
     /** A column decodes to a `bigint`: read integers exactly. */
@@ -3852,6 +3859,31 @@ export declare class OrderTerm<T> {
   nullsFirst(): OrderTerm<T>;
   nullsLast(): OrderTerm<T>;
 }
+````
+
+## ParamType
+
+- stability: stable
+- declared in: dist/types.d.mts
+
+````ts
+/**
+ * The database type of the column a parameter is compared with or written to. The printer fills it
+ * for SQL Server only, where a driver that knows the type binds the parameter exactly instead of
+ * letting the server convert it.
+ */
+export type ParamType = {
+  readonly kind: "varchar" | "char";
+  readonly length: number;
+} | {
+  readonly kind: "datetime2";
+} | {
+  readonly kind: "bigint";
+} | {
+  readonly kind: "decimal";
+  readonly precision: number;
+  readonly scale: number;
+};
 ````
 
 ## PlaceholderMarker

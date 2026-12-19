@@ -161,6 +161,8 @@ export interface ParamNode {
   codec?: import("../schema/codec.ts").Codec
   /** `table.column` behind `codec`, named in the error an unencodable value throws. */
   column?: string
+  /** The type of the column this value is bound against, set for SQL Server only. */
+  paramType?: import("../types.ts").ParamType
 }
 
 export interface RawNode {

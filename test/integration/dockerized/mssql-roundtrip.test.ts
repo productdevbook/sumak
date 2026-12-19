@@ -5,7 +5,15 @@ import type { Driver } from "../../../src/driver/types.ts"
 import { introspectMssql } from "../../../src/introspect/mssql.ts"
 import { readLiveSchema } from "../../../src/migrate/live.ts"
 import { applyMigration, planMigration } from "../../../src/migrate/runner.ts"
-import { integer, serial, text, varchar } from "../../../src/schema/column.ts"
+import {
+  bigint,
+  integer,
+  numeric,
+  serial,
+  text,
+  timestamp,
+  varchar,
+} from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { defineTable } from "../../../src/schema/table.ts"
 import { sumak } from "../../../src/sumak.ts"
@@ -46,7 +54,8 @@ beforeAll(async () => {
   })
   await pool.connect()
   const { mssqlDriver } = await import("../../../src/drivers/mssql.ts")
-  driver = mssqlDriver(pool)
+  const types = (mssql as unknown as { default?: unknown }).default ?? mssql
+  driver = mssqlDriver(pool, { types: types as never })
 })
 
 afterAll(async () => {
@@ -60,6 +69,7 @@ const dropAll = async (): Promise<void> => {
     "it_mssql_keys_users",
     "it_mssql_posts",
     "it_mssql_users",
+    "it_mssql_typed",
   ]) {
     await driver.execute(`IF OBJECT_ID('${table}', 'U') IS NOT NULL DROP TABLE ${table}`, [])
   }
@@ -258,5 +268,45 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
     await driver.execute("INSERT INTO it_mssql_keys_posts (authorId, age) VALUES (999, -1)", [])
     const after = await readLiveSchema(db, without)
     expect(planMigration(db, after.before, without).steps).toEqual([])
+  })
+
+  it("binds a datetime2, a bigint and a decimal as their column types, losing none of them", async () => {
+    const tables = {
+      it_mssql_typed: defineTable(
+        "it_mssql_typed",
+        {
+          id: serial().primaryKey(),
+          label: varchar(40),
+          at: timestamp(),
+          big: bigint(),
+          amount: numeric(10, 2),
+        },
+        {},
+      ),
+    }
+    const db = sumak({ dialect: mssqlDialect(), driver, schema: defineSchema({ tables }) })
+    await applyMigration(db, {}, tables, { transaction: false })
+
+    const at = new Date("2024-03-10T12:34:56.129Z")
+    await db
+      .insertInto("it_mssql_typed")
+      .values({ label: "ada", at, big: 9007199254740993n, amount: "12345678.90" })
+      .exec()
+
+    const rows = await db
+      .selectFrom("it_mssql_typed")
+      .select("label", "at", "big", "amount")
+      .where(({ it_mssql_typed }) => it_mssql_typed.at.eq(at).and(it_mssql_typed.label.eq("ada")))
+      .many()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.at?.toISOString()).toBe("2024-03-10T12:34:56.129Z")
+    expect(rows[0]?.big).toBe(9007199254740993n)
+    expect(rows[0]?.amount).toBe("12345678.90")
+
+    const [stored] = await driver.query(
+      "SELECT CONVERT(varchar(30), at, 126) AS at FROM it_mssql_typed",
+      [],
+    )
+    expect(stored?.at).toBe("2024-03-10T12:34:56.1290000")
   })
 })

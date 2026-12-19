@@ -483,7 +483,7 @@ function compileWith(core: Core, node: ASTNode | TclNode, binding?: Binding): Co
   if (core.normalize !== false) ast = normalizeQuery(ast, core.normalize)
 
   assertFiltersRows(ast, core.dialect.name)
-  ast = annotateParams(ast, core.schema.normalized)
+  ast = annotateParams(ast, core.schema.normalized, core.dialect.name)
 
   let query = core.dialect.createPrinter().print(ast)
   const after = core.hooks.callHook("query:after", {

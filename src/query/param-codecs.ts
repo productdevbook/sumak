@@ -14,6 +14,8 @@ import type {
 import { ASTWalker } from "../ast/walker.ts"
 import { jsonCodec } from "../schema/codec.ts"
 import type { ColumnBuilder } from "../schema/column.ts"
+import { paramTypeOf } from "../schema/param-type.ts"
+import type { SQLDialect } from "../types.ts"
 
 type Columns = Readonly<Record<string, ColumnBuilder<any, any, any>>>
 
@@ -34,11 +36,13 @@ const COMPARISONS: ReadonlySet<string> = new Set(["=", "!=", "<>", ">", ">=", "<
 
 class Annotate extends ASTWalker {
   readonly #tables: CodecTables
+  readonly #typed: boolean
   readonly #scopes: Scope[] = []
 
-  constructor(tables: CodecTables) {
+  constructor(tables: CodecTables, dialect: SQLDialect | undefined) {
     super()
     this.#tables = tables
+    this.#typed = dialect === "mssql"
   }
 
   #scopeOf(
@@ -81,7 +85,18 @@ class Annotate extends ASTWalker {
       [node.table, node.from, ...node.joins.map((j) => j.table)],
       new Set(node.ctes.map((c) => c.name)),
     )
-    return this.#within(scope, () => super.visitUpdate(node))
+    return this.#within(scope, () => {
+      const visited = super.visitUpdate(node)
+      if (!this.#typed) return visited
+      let changed = false
+      const set = visited.set.map((s) => {
+        const value = this.#annotated(s.value, { column: s.column })
+        if (value === s.value) return s
+        changed = true
+        return { ...s, value }
+      })
+      return changed ? Object.freeze({ ...visited, set }) : visited
+    })
   }
 
   override visitDelete(node: DeleteNode): DeleteNode {
@@ -94,7 +109,20 @@ class Annotate extends ASTWalker {
 
   override visitInsert(node: InsertNode): InsertNode {
     const scope = this.#scopeOf([node.table], new Set(node.ctes.map((c) => c.name)))
-    return this.#within(scope, () => super.visitInsert(node))
+    return this.#within(scope, () => {
+      const visited = super.visitInsert(node)
+      if (!this.#typed) return visited
+      let changed = false
+      const values = visited.values.map((row) =>
+        row.map((value, i) => {
+          const column = visited.columns[i]
+          const next = column === undefined ? value : this.#annotated(value, { column })
+          if (next !== value) changed = true
+          return next
+        }),
+      )
+      return changed ? Object.freeze({ ...visited, values }) : visited
+    })
   }
 
   override visitMerge(node: MergeNode): MergeNode {
@@ -107,8 +135,8 @@ class Annotate extends ASTWalker {
   }
 
   #columnOf(
-    ref: ColumnRefNode,
-  ): { codec: NonNullable<ParamNode["codec"]>; label: string } | undefined {
+    ref: Pick<ColumnRefNode, "column" | "table">,
+  ): { codec: ParamNode["codec"]; dataType: string; label: string } | undefined {
     for (let i = this.#scopes.length - 1; i >= 0; i--) {
       const scope = this.#scopes[i]!
       let source: Source | undefined
@@ -130,20 +158,31 @@ class Annotate extends ASTWalker {
         }
       }
       if (!Object.hasOwn(source.columns, ref.column)) return undefined
-      const codec = source.columns[ref.column]!._def.codec
-      return codec === undefined ? undefined : { codec, label: `${source.table}.${ref.column}` }
+      const def = source.columns[ref.column]!._def
+      if (def.codec === undefined && !this.#typed) return undefined
+      return { codec: def.codec, dataType: def.dataType, label: `${source.table}.${ref.column}` }
     }
     return undefined
   }
 
-  #annotated(operand: ExpressionNode, against: ExpressionNode): ExpressionNode {
-    if (operand.type !== "param" || operand.codec !== undefined || operand.value === null) {
-      return operand
-    }
-    if (against.type !== "column_ref") return operand
-    const found = this.#columnOf(against)
-    if (found === undefined || found.codec === jsonCodec) return operand
-    return Object.freeze({ ...operand, codec: found.codec, column: found.label })
+  #annotated(
+    operand: ExpressionNode,
+    against: Pick<ColumnRefNode, "column" | "table"> | ExpressionNode,
+  ): ExpressionNode {
+    if (operand.type !== "param" || operand.value === null) return operand
+    if (operand.codec !== undefined && !this.#typed) return operand
+    if ("type" in against && against.type !== "column_ref") return operand
+    const found = this.#columnOf(against as Pick<ColumnRefNode, "column" | "table">)
+    if (found === undefined) return operand
+    const codec = operand.codec === undefined && found.codec !== jsonCodec ? found.codec : undefined
+    const paramType =
+      this.#typed && operand.paramType === undefined ? paramTypeOf(found.dataType) : undefined
+    if (codec === undefined && paramType === undefined) return operand
+    return Object.freeze({
+      ...operand,
+      ...(codec === undefined ? {} : { codec, column: found.label }),
+      ...(paramType === undefined ? {} : { paramType }),
+    })
   }
 
   override visitExpression(expr: ExpressionNode): ExpressionNode {
@@ -178,7 +217,14 @@ class Annotate extends ASTWalker {
   }
 }
 
-/** Gives every parameter that is compared with a known column the codec of that column. */
-export function annotateParams<N extends ASTNode>(node: N, tables: CodecTables): N {
-  return new Annotate(tables).visitNode(node) as N
+/**
+ * Gives every parameter that is compared with, or written to, a known column the codec of that
+ * column, and on SQL Server the type of it.
+ */
+export function annotateParams<N extends ASTNode>(
+  node: N,
+  tables: CodecTables,
+  dialect?: SQLDialect,
+): N {
+  return new Annotate(tables, dialect).visitNode(node) as N
 }

@@ -60,7 +60,7 @@ import {
 import { LateValue } from "../plugin/late-bound.ts"
 import { encodeParam } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
-import type { CompiledQuery, SetOperator, SQLDialect } from "../types.ts"
+import type { CompiledQuery, ParamType, SetOperator, SQLDialect } from "../types.ts"
 import { bindParam } from "../utils/bind.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { formatParam } from "../utils/param.ts"
@@ -85,6 +85,7 @@ import type { Printer } from "./types.ts"
 /** @internal */
 export class BasePrinter implements Printer {
   protected params: unknown[] = []
+  protected paramTypes: (ParamType | undefined)[] = []
   protected dialect: SQLDialect
   /**
    * Tracks whether we're currently rendering the `fn` half of a
@@ -100,8 +101,11 @@ export class BasePrinter implements Printer {
 
   print(node: ASTNode): CompiledQuery {
     this.params = []
+    this.paramTypes = []
     const sql = this.printNode(node)
-    return { sql, params: [...this.params] }
+    return this.paramTypes.length === 0
+      ? { sql, params: [...this.params] }
+      : { sql, params: [...this.params], paramTypes: this.params.map((_, i) => this.paramTypes[i]) }
   }
 
   protected printNode(node: ASTNode): string {
@@ -799,6 +803,7 @@ export class BasePrinter implements Printer {
 
   protected printParam(node: ParamNode): string {
     this.params.push(this.bindValue(node.value, node.codec, node.column))
+    if (node.paramType !== undefined) this.paramTypes[this.params.length - 1] = node.paramType
     return formatParam(this.params.length - 1, this.dialect)
   }
 
@@ -887,6 +892,7 @@ export class BasePrinter implements Printer {
         for (let i = 0; i < len; i++) {
           const p = values[i] as ParamNode
           this.params.push(this.bindValue(p.value, p.codec, p.column))
+          if (p.paramType !== undefined) this.paramTypes[this.params.length - 1] = p.paramType
           placeholders.push(formatParam(this.params.length - 1, this.dialect))
         }
         return `(${this.printExpression(node.expr)} ${neg}IN (${placeholders.join(", ")}))`
