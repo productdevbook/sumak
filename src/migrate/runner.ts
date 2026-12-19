@@ -45,19 +45,18 @@ export interface MigrationOptions extends DiffOptions {
   transaction?: boolean
 
   /**
-   * When true (default), serialize concurrent `applyMigration` calls
-   * via a session-scoped advisory lock so two deploys racing on the
-   * same database don't interleave DDL. Implementation per dialect:
-   *   - **pg**: `SELECT pg_advisory_lock(hashtext('sumak-migrate'))`
-   *     with `pg_advisory_unlock` in finally.
-   *   - **mysql**: `SELECT GET_LOCK('sumak-migrate', -1)` + RELEASE.
-   *   - **mssql**: `sp_getapplock @Resource = 'sumak-migrate'` + sp_releaseapplock.
-   *   - **sqlite**: no-op — SQLite's single-writer lock already
-   *     serialises writes at the engine level.
+   * When true (default), serialize concurrent `applyMigration` calls with a database lock held on
+   * the connection that runs the migration, so two deploys racing on the same database don't
+   * interleave DDL:
+   *   - **pg**: `pg_advisory_xact_lock` right after BEGIN, released by COMMIT or ROLLBACK; with
+   *     `transaction: false`, `pg_advisory_lock` / `pg_advisory_unlock` on one pinned connection.
+   *   - **mysql**: `GET_LOCK` / `RELEASE_LOCK` on one pinned connection.
+   *   - **mssql**: `sp_getapplock` owned by the transaction; with `transaction: false`, owned by
+   *     the session of one pinned connection.
+   *   - **sqlite**: no-op — SQLite's single-writer lock already serialises writes.
    *
-   * Pass `false` to skip the lock (e.g. when the caller owns lock
-   * coordination itself — a CI system that gates deploys behind
-   * its own mutex).
+   * Pass `false` to skip the lock (e.g. when the caller owns lock coordination itself — a CI
+   * system that gates deploys behind its own mutex).
    */
   lock?: boolean
 
@@ -202,57 +201,91 @@ export async function runPlan(
   if (plan.steps.length === 0) {
     return { applied: 0, statements: [] }
   }
-  const driver = db.driverOrNull()
-  if (!driver) {
+  if (!db.driverOrNull()) {
     throw new MigrationRequiresDriverError()
   }
 
-  const useLock = opts.lock ?? true
+  const dialect = db.dialectName()
+  const useLock = (opts.lock ?? true) && acquireLockSql(dialect, LOCK_KEY) !== undefined
+  const useTransaction = opts.transaction ?? db.transactionalDdl()
+  const searchPath = searchPathStep(db, opts)
 
-  const run = async (): Promise<ApplyResult> => {
-    const useTransaction = opts.transaction ?? db.transactionalDdl()
-    const searchPath = searchPathStep(db, opts)
-    if (useTransaction && driver) {
-      return db.transaction(async (tx) => {
-        if (searchPath) await tx.executeCompiledNoRows(searchPath)
-        return executeSteps(tx, plan.steps, { transactional: true, dialect: db.dialectName() })
-      })
-    }
-    if (searchPath) await db.executeCompiledNoRows(searchPath)
-    return executeSteps(db, plan.steps, { transactional: false, dialect: db.dialectName() })
+  const steps = (on: MigrationDb, transactional: boolean): Promise<ApplyResult> =>
+    executeSteps(on, plan.steps, { transactional, dialect })
+  const inTransaction = (on: MigrationDb, lock: boolean): Promise<ApplyResult> =>
+    on.transaction(async (tx) => {
+      if (lock)
+        await tx.executeCompiledNoRows({ sql: transactionLockSql(dialect, LOCK_KEY), params: [] })
+      if (searchPath) await tx.executeCompiledNoRows(searchPath)
+      return steps(tx, true)
+    })
+
+  if (useTransaction && (!useLock || dialect === "pg" || dialect === "mssql")) {
+    return inTransaction(db, useLock)
   }
+  if (!useLock && !searchPath) return steps(db, false)
 
-  if (!useLock) return run()
-  return withMigrationLock(db, run)
+  return pinned(db, async (conn) => {
+    const run = async (): Promise<ApplyResult> => {
+      if (useTransaction) return inTransaction(conn, false)
+      if (!searchPath) return steps(conn, false)
+      return around(conn, searchPath.sql, "RESET search_path", () => steps(conn, false))
+    }
+    return useLock ? sessionLock(conn, run) : run()
+  })
+}
+
+const LOCK_KEY = "sumak-migrate"
+
+async function pinned<T>(db: MigrationDb, fn: (conn: MigrationDb) => Promise<T>): Promise<T> {
+  const driver = db.driverOrNull()
+  if (driver && !driver.pin && driver.connection !== "single") {
+    throw new SumakError(
+      'this migration needs one connection for its lock or its search_path, and the driver cannot pin one; implement Driver.pin() or declare connection: "single", or pass lock: false',
+    )
+  }
+  return db.connection(fn)
+}
+
+/** Hold the session-scoped migration lock of `conn`'s dialect around `fn`. */
+async function sessionLock<T>(conn: MigrationDb, fn: () => Promise<T>): Promise<T> {
+  const dialect = conn.dialectName()
+  const acquire = acquireLockSql(dialect, LOCK_KEY)
+  const release = releaseLockSql(dialect, LOCK_KEY)
+  if (!acquire || !release) return fn()
+  return around(conn, acquire, release, fn)
+}
+
+/** Send `before`, run `fn`, send `after` whatever the outcome; `fn`'s error wins over `after`'s. */
+async function around<T>(
+  conn: MigrationDb,
+  before: string,
+  after: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  await conn.executeCompiledNoRows({ sql: before, params: [] })
+  let result: T
+  try {
+    result = await fn()
+  } catch (err) {
+    await conn.executeCompiledNoRows({ sql: after, params: [] }).catch(() => {})
+    throw err
+  }
+  await conn.executeCompiledNoRows({ sql: after, params: [] })
+  return result
 }
 
 /**
- * Acquire a dialect-appropriate session advisory lock, run `fn`,
- * release the lock in `finally`. Release on a locked-but-broken
- * session is best-effort — if the lock release fails the session's
- * termination will drop it anyway on all four dialects.
+ * Pin one connection, hold the session-scoped migration lock on it, and run `fn` with that
+ * connection; everything `fn` sends reaches the connection that holds the lock.
  */
-export async function withMigrationLock<T>(db: MigrationDb, fn: () => Promise<T>): Promise<T> {
-  const dialect = db.dialectName()
-  const key = "sumak-migrate"
-  const acquire = acquireLockSql(dialect, key)
-  const release = releaseLockSql(dialect, key)
-  if (!acquire) return fn()
-
-  await db.executeCompiledNoRows({ sql: acquire, params: [] })
-  try {
-    return await fn()
-  } finally {
-    if (release) {
-      try {
-        await db.executeCompiledNoRows({ sql: release, params: [] })
-      } catch {
-        // Lock release is advisory; a broken session will drop it
-        // on disconnect. Swallow so the original error (if any)
-        // surfaces.
-      }
-    }
-  }
+export async function withMigrationLock<Db extends MigrationDb, T>(
+  db: Db,
+  fn: (conn: Db) => Promise<T>,
+): Promise<T> {
+  if (acquireLockSql(db.dialectName(), LOCK_KEY) === undefined) return fn(db)
+  // `connection()` hands back an instance of the same class as `db`.
+  return pinned(db, (conn) => sessionLock(conn, () => fn(conn as Db)))
 }
 
 function searchPathStep(db: MigrationDb, opts: MigrationOptions): CompiledQuery | undefined {
@@ -263,6 +296,12 @@ function searchPathStep(db: MigrationDb, opts: MigrationOptions): CompiledQuery 
   return { sql: `SET ${scope}search_path TO ${quoteIdentifier(opts.searchPath, "pg")}`, params: [] }
 }
 
+function transactionLockSql(dialect: string, key: string): string {
+  return dialect === "mssql"
+    ? `BEGIN EXEC sp_getapplock @Resource = ${escapeSqlString(key)}, @LockMode = 'Exclusive', @LockOwner = 'Transaction' END`
+    : `SELECT pg_advisory_xact_lock(hashtext(${escapeSqlString(key)}))`
+}
+
 function acquireLockSql(dialect: string, key: string): string | undefined {
   switch (dialect) {
     case "pg":
@@ -271,11 +310,6 @@ function acquireLockSql(dialect: string, key: string): string | undefined {
       return `SELECT GET_LOCK(${escapeSqlString(key)}, -1)`
     case "mssql":
       return `BEGIN EXEC sp_getapplock @Resource = ${escapeSqlString(key)}, @LockMode = 'Exclusive', @LockOwner = 'Session' END`
-    case "sqlite":
-      // SQLite serialises writes at the engine level already — a
-      // second writer waits on a file-level lock. No app-level
-      // advisory primitive needed.
-      return undefined
     default:
       return undefined
   }

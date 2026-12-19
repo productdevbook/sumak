@@ -68,12 +68,12 @@ export async function migrateCommand(
     return
   }
 
-  const apply = async (): Promise<void> => {
-    const live = await readLive(config, db, desired)
+  const apply = async (on: typeof db): Promise<void> => {
+    const live = await readLive(config, on, desired)
     printWarnings(live)
     requireDestructive(live, allowDestructive)
-    const plan = planMigration(db, live.before, desired, { allowDestructive: true })
-    const result = await runPlan(db, plan, {
+    const plan = planMigration(on, live.before, desired, { allowDestructive: true })
+    const result = await runPlan(on, plan, {
       ...(transaction === undefined ? {} : { transaction }),
       lock: false,
       searchPath,
@@ -86,5 +86,5 @@ export async function migrateCommand(
   }
 
   if (useLock) await withMigrationLock(db, apply)
-  else await apply()
+  else await apply(db)
 }

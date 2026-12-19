@@ -25,6 +25,7 @@ function recordingDriver(): Driver & {
   }[] = []
   return {
     calls,
+    connection: "single",
     async query(sql, params) {
       calls.push({ kind: "query", sql, params })
       return []
@@ -81,16 +82,12 @@ describe("applyMigration / runPlan", () => {
     expect(result.applied).toBe(1)
     expect(result.statements[0]).toMatch(/CREATE TABLE/)
 
-    // Inside a transaction by default. We expect — in order —
-    // the advisory-lock acquire, the BEGIN, the CREATE, the COMMIT,
-    // and the advisory-unlock. The test pins the pair order without
-    // being too strict about exact positions.
-    const sqls = driver.calls.map((c) => c.sql.toUpperCase())
-    expect(sqls[0]).toContain("PG_ADVISORY_LOCK")
-    expect(sqls.at(-1)).toContain("PG_ADVISORY_UNLOCK")
-    expect(sqls.some((s) => s.includes("BEGIN"))).toBe(true)
-    expect(sqls.some((s) => s.includes("COMMIT"))).toBe(true)
-    expect(sqls).toContain(result.statements[0]!.toUpperCase())
+    expect(driver.calls.map((c) => c.sql)).toEqual([
+      "BEGIN",
+      "SELECT pg_advisory_xact_lock(hashtext('sumak-migrate'))",
+      result.statements[0],
+      "COMMIT",
+    ])
   })
 
   it("no-op migration reports applied:0", async () => {
@@ -121,6 +118,7 @@ describe("applyMigration / runPlan", () => {
   it("rolls back on a mid-migration failure (transaction path)", async () => {
     // Driver that succeeds on BEGIN, fails on the first CREATE.
     const driver: Driver = {
+      connection: "single",
       async query() {
         return []
       },
