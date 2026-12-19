@@ -93,9 +93,9 @@ const schema = defineSchema({
 - `sequence()` and `schemas` are new. `sequences` is PostgreSQL only; `schemas` is PostgreSQL and SQL Server. MySQL and SQLite throw `UnsupportedDialectFeatureError` for `schemas`, for `sequences` and for the DDL of a qualified key (queries on one still print).
 - Dropping a sequence or a namespace is destructive: it needs `allowDestructive`.
 - `renames.columns` keys a qualified table in full (`"billing.invoices.old_no": "new_no"`); a table does not move to another namespace in a rename.
-- `readLiveSchema` reads the default namespace and the listed ones; table keys come back as `"billing.invoices"`. The option `namespaces` overrides the list, and the CLI config takes `namespaces`. Reading a schema that lists namespaces throws on MySQL, SQLite and SQL Server.
+- `readLiveSchema` reads the default namespace and the listed ones; table keys come back as `"billing.invoices"`. Enums, functions, triggers, row level security and policies of the listed namespaces are read and compared as well. The option `namespaces` overrides the list, and the CLI config takes `namespaces`. Reading a schema that lists namespaces throws on MySQL, SQLite and SQL Server.
 - `introspectPg` and `introspect` take `schema` as a string or an array; the first entry is the default namespace. `IntrospectedSchema` gains `schemas` and `sequences`.
-- A trigger or policy on a qualified table names its namespace: `.on("invoices", "billing")`; `rls` is keyed by the table key.
+- In `.triggers()` and `.policies()` a qualified table is named by its key, `.on("billing.invoices")`; the builders of `sumak/ddl` take `.on("invoices", "billing")`. `rls` is keyed by the table key.
 
 ### PostgreSQL column types
 

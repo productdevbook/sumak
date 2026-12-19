@@ -5,6 +5,7 @@ import { CreatePolicyBuilder } from "../builder/ddl/policy.ts"
 import { CreateTriggerBuilder } from "../builder/ddl/trigger.ts"
 import { InvalidSchemaError } from "../errors.ts"
 import type { ExpressionLike, RowSource } from "../query/expression.ts"
+import { splitTableKey } from "./table-key.ts"
 
 /** A materialized view: the query, and whether it is filled when it is created. */
 export class MaterializedView<R> {
@@ -61,7 +62,8 @@ export class TypedTrigger<DB, FnKeys extends string, T extends string = never> {
   }
 
   on<N extends keyof DB & string>(table: N, schema?: string): TypedTrigger<DB, FnKeys, N> {
-    return this.#next<N>(this.#builder.on(table, schema))
+    const key = splitTableKey(table)
+    return this.#next<N>(this.#builder.on(key.name, schema ?? key.schema))
   }
 
   before(event: TriggerEvent, ...updateOf: ColumnsOf<DB, T>[]): TypedTrigger<DB, FnKeys, T> {
@@ -143,7 +145,8 @@ export class TypedPolicy<DB, R = undefined> {
   }
 
   on(table: keyof DB & string, schema?: string): TypedPolicy<DB, R> {
-    return new TypedPolicy<DB, R>(this.#builder.on(table, schema))
+    const key = splitTableKey(table)
+    return new TypedPolicy<DB, R>(this.#builder.on(key.name, schema ?? key.schema))
   }
 
   permissive(): TypedPolicy<DB, R> {

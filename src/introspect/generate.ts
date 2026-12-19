@@ -1,6 +1,7 @@
 import { camel, roundTrips, snake as snakeOf } from "../schema/name-map.ts"
 import { resolveRole, TABLE_PRIVILEGES } from "../schema/role.ts"
 import { resolveSequence } from "../schema/sequence.ts"
+import { joinTableKey } from "../schema/table-key.ts"
 import type {
   IntrospectedColumn,
   IntrospectedEnum,
@@ -190,7 +191,8 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
     )
     chain.push(`${indent}  }))`)
   }
-  const views = schema.views ?? []
+  const allViews = schema.views ?? []
+  const views = allViews.filter((v) => v.schema === undefined)
   if (views.length > 0) {
     chain.push(`${indent}  .views(({ fromSql }) => ({`)
     for (const v of views) {
@@ -200,9 +202,17 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
     }
     chain.push(`${indent}  }))`)
   }
+  for (const v of allViews) {
+    if (v.schema !== undefined) {
+      chain.push(
+        `${indent}  // TODO: view ${str(v.name)} left out: a view in the namespace ${str(v.schema)} cannot be declared in defineSchema`,
+      )
+    }
+  }
   const tableNames = new Set(schema.tables.map((t) => t.name))
   const triggers = schema.triggers ?? []
-  const keptTriggers = triggers.filter((t) => tableNames.has(t.table))
+  const tableOf = (o: { schema?: string; table: string }): string => joinTableKey(o.schema, o.table)
+  const keptTriggers = triggers.filter((t) => tableNames.has(tableOf(t)))
   if (keptTriggers.length > 0) {
     chain.push(`${indent}  .triggers(({ createTrigger }) => [`)
     for (const t of keptTriggers)
@@ -210,9 +220,9 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
     chain.push(`${indent}  ])`)
   }
   for (const t of triggers) {
-    if (!tableNames.has(t.table)) {
+    if (!tableNames.has(tableOf(t))) {
       chain.push(
-        `${indent}  // TODO: trigger ${str(t.name)} on ${str(t.table)} left out: it is not a table of this schema`,
+        `${indent}  // TODO: trigger ${str(t.name)} on ${str(tableOf(t))} left out: it is not a table of this schema`,
       )
     }
   }
@@ -227,20 +237,20 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
   const listedRoles = new Set(roles.map((r) => r.name))
   const namesUnlisted = (p: IntrospectedPolicy): string[] =>
     roles.length === 0 ? [] : p.roles.filter((r) => !listedRoles.has(r))
-  const kept = policies.filter((p) => rlsTables.has(p.table) && namesUnlisted(p).length === 0)
+  const kept = policies.filter((p) => rlsTables.has(tableOf(p)) && namesUnlisted(p).length === 0)
   if (kept.length > 0) {
     chain.push(`${indent}  .policies(({ createPolicy }) => [`)
     for (const p of kept) chain.push(...renderPolicy(p, indent + "    ", usage))
     chain.push(`${indent}  ])`)
   }
   for (const p of policies) {
-    if (!rlsTables.has(p.table)) {
+    if (!rlsTables.has(tableOf(p))) {
       chain.push(
-        `${indent}  // TODO: policy ${str(p.name)} on ${str(p.table)} left out: row level security is not enabled on the table`,
+        `${indent}  // TODO: policy ${str(p.name)} on ${str(tableOf(p))} left out: row level security is not enabled on the table`,
       )
     } else if (namesUnlisted(p).length > 0) {
       chain.push(
-        `${indent}  // TODO: policy ${str(p.name)} on ${str(p.table)} left out: it is to ${namesUnlisted(
+        `${indent}  // TODO: policy ${str(p.name)} on ${str(tableOf(p))} left out: it is to ${namesUnlisted(
           p,
         )
           .map((r) => str(r))
@@ -548,15 +558,15 @@ function renderTrigger(
   usage: Usage,
   names: Naming,
 ): string[] {
-  const on = t.schema ? `${str(t.table)}, ${str(t.schema)}` : str(t.table)
+  const table = joinTableKey(t.schema, t.table)
   const lines = [
     `${indent}createTrigger(${str(t.name)})`,
-    `${indent}  .on(${on})`,
+    `${indent}  .on(${str(table)})`,
     `${indent}  .${TIMING_METHOD[t.timing]}(${str(t.events[0])})`,
   ]
   if (t.events.length > 1 || t.updateOf) {
     const updateOf = t.updateOf
-      ? `, { updateOf: ${str(t.updateOf.map((c) => keyOf(names, t.table, c)))} }`
+      ? `, { updateOf: ${str(t.updateOf.map((c) => keyOf(names, table, c)))} }`
       : ""
     lines.push(`${indent}  .withEvents(${str(t.events)}${updateOf})`)
   }
@@ -585,8 +595,10 @@ function renderTrigger(
 }
 
 function renderPolicy(p: IntrospectedPolicy, indent: string, usage: Usage): string[] {
-  const on = p.schema ? `${str(p.table)}, ${str(p.schema)}` : str(p.table)
-  const lines = [`${indent}createPolicy(${str(p.name)})`, `${indent}  .on(${on})`]
+  const lines = [
+    `${indent}createPolicy(${str(p.name)})`,
+    `${indent}  .on(${str(joinTableKey(p.schema, p.table))})`,
+  ]
   if (!p.permissive) lines.push(`${indent}  .restrictive()`)
   if (p.command !== "ALL") lines.push(`${indent}  .for(${str(p.command)})`)
   if (p.roles.length > 0) lines.push(`${indent}  .to(${p.roles.map((r) => str(r)).join(", ")})`)

@@ -102,13 +102,25 @@ async function introspectNamespaces(
   const [first, ...rest] = requested
   if (first === undefined) throw new InvalidArgumentError("introspect: schema lists no namespace")
   const main = await introspectNamespace(driver, first, first)
-  const tables = [...main.tables]
-  for (const ns of rest)
-    tables.push(...(await introspectNamespace(driver, ns, first, false)).tables)
+  const others: IntrospectedSchema[] = []
+  for (const ns of rest) others.push(await introspectNamespace(driver, ns, first))
+  const all = [main, ...others]
+  const rls = Object.assign({}, ...all.map((s) => s.rls ?? {})) as Record<
+    string,
+    "enable" | "force"
+  >
+  const warnings = all.flatMap((s) => s.warnings ?? [])
   const sequences = await readSequences(driver, requested)
   return {
-    ...main,
-    tables,
+    dialect: "pg",
+    tables: all.flatMap((s) => s.tables),
+    enums: all.flatMap((s) => s.enums ?? []),
+    views: all.flatMap((s) => s.views ?? []),
+    functions: all.flatMap((s) => s.functions ?? []),
+    triggers: all.flatMap((s) => s.triggers ?? []),
+    rls,
+    policies: all.flatMap((s) => s.policies ?? []),
+    ...(warnings.length > 0 ? { warnings } : {}),
     schemas: rest,
     ...(sequences.length === 0 ? {} : { sequences }),
   }
@@ -159,7 +171,6 @@ async function introspectNamespace(
   driver: Driver,
   schema: string,
   defaultNamespace: string | undefined,
-  withObjects = true,
 ): Promise<IntrospectedSchema> {
   const target = (ns: string, table: string): string =>
     defaultNamespace === undefined || ns === defaultNamespace ? table : `${ns}.${table}`
@@ -437,16 +448,15 @@ async function introspectNamespace(
     g.to_columns.push(r.to_column)
   }
 
-  const objects = withObjects
-    ? await introspectPgObjects(driver, schema)
-    : { enums: [], views: [], functions: [], triggers: [], rls: {}, policies: [] }
+  const objects = await introspectPgObjects(driver, schema, defaultNamespace)
   const enumNames = new Set(objects.enums.map((e) => e.name))
 
   const byTable = new Map<string, IntrospectedColumn[]>()
   for (const row of columns) {
     const isArray = row.data_type === "ARRAY"
     const elementUdt = isArray ? row.udt_name.replace(/^_/, "") : row.udt_name
-    const isEnum = row.udt_schema === schema && enumNames.has(elementUdt)
+    const enumName = target(schema, elementUdt)
+    const isEnum = row.udt_schema === schema && enumNames.has(enumName)
     const mapped = isEnum
       ? { dataType: elementUdt }
       : mapPgType(
@@ -460,7 +470,7 @@ async function introspectNamespace(
     const col: IntrospectedColumn = {
       name: row.column_name,
       dataType: mapped.dataType,
-      ...(isEnum ? { enumName: elementUdt } : {}),
+      ...(isEnum ? { enumName } : {}),
       ...(mapped.typeArgs === undefined ? {} : { typeArgs: mapped.typeArgs }),
       ...(mapped.customType === undefined ? {} : { customType: mapped.customType }),
       ...(isArray ? { arrayDims: Math.max(1, row.attndims ?? 1) } : {}),
