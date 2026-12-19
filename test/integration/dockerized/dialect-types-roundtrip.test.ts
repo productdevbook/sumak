@@ -209,7 +209,7 @@ describe.skipIf(!enabled)("MySQL types against a real server", () => {
   })
 
   it("a TIMESTAMP column against timestamp() plans one MODIFY and a warning", async () => {
-    await mysqlPool.query("DROP TABLE IF EXISTS dt_legacy")
+    await mysqlPool.query("DROP TABLE IF EXISTS dt_legacy, dt_things")
     await mysqlPool.query("CREATE TABLE dt_legacy (id int PRIMARY KEY, made_at timestamp NULL)")
     const schema = defineSchema({
       tables: { dt_legacy: { id: integer().primaryKey(), made_at: timestamp() } },
