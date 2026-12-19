@@ -2,6 +2,7 @@ import type { ForeignKeyAction } from "../ast/ddl-nodes.ts"
 import type { ExpressionNode } from "../ast/nodes.ts"
 import type { Expression } from "../ast/typed-expression.ts"
 import type { ColumnBuilder } from "./column.ts"
+import type { Problem } from "./schema-types.ts"
 import type { ColumnType } from "./types.ts"
 
 // ── Table-level constraint DSL ────────────────────────────────────────
@@ -244,9 +245,7 @@ export type CheckTableOptions<Columns extends string, O> = [
   Exclude<UsedColumns<O>, Columns>,
 ] extends [never]
   ? unknown
-  : {
-      readonly [M in `unknown column "${Exclude<UsedColumns<O>, Columns> & string}"`]: never
-    }
+  : Problem<`unknown column "${Exclude<UsedColumns<O>, Columns> & string}"`>
 
 /** The `table.column` targets of the foreign keys in a table's options. */
 export type ForeignKeyTargets<O> = O extends {

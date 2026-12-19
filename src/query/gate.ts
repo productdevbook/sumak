@@ -1,10 +1,12 @@
 import type { FeatureName, Supports } from "../dialect/features.ts"
+import type { Problem } from "../schema/schema-types.ts"
 import type { SQLDialect } from "../types.ts"
 
 /** The type a gated method asks of `this`: it names the feature and the dialect, so the error reads as a sentence. */
-export type Blocked<What extends string, D extends string> = {
-  readonly [K in `${What} is not available on ${D}`]: never
-}
+export type Blocked<
+  What extends string,
+  D extends string,
+> = Problem<`${What} is not available on ${D}`>
 
 /**
  * Put this on the `this` parameter of a method. It is `unknown` (always satisfied) unless `Ok` is

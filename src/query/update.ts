@@ -12,6 +12,7 @@ import type { CompiledQueryFn } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
 import type { ExecuteResult } from "../driver/types.ts"
+import type { Problem } from "../schema/schema-types.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { nonNegativeInteger } from "../utils/integer.ts"
@@ -56,7 +57,7 @@ type CanReturn<D extends SQLDialect> = AnyOf<Supports<D, "RETURNING_UPDATE">, In
 
 type JoinGate<D extends SQLDialect, HasFrom extends boolean> = true extends In<D, "mysql"> | HasFrom
   ? unknown
-  : { readonly [K in `UPDATE ... JOIN on ${D} needs .from(table) first`]: never }
+  : Problem<`UPDATE ... JOIN on ${D} needs .from(table) first`>
 
 export interface UpdateState {
   readonly table: TableRefNode
