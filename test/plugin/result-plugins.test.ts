@@ -55,9 +55,11 @@ describe("perRow result plugins on stream()", () => {
         subjectType({ tables: { users: "User" } }),
       ],
     })
-    expect(await collect(db.selectFrom("users").select("email", "full_name").stream())).toEqual([
-      { email: "al***", fullName: "Alice", __typename: "User" },
-      { email: "bo***", fullName: "Bob", __typename: "User" },
+    expect(
+      await collect(db.selectFrom("users").select("id", "email", "full_name").stream()),
+    ).toEqual([
+      { id: 1, email: "al***", fullName: "Alice", __typename: "User" },
+      { id: 2, email: "bo***", fullName: "Bob", __typename: "User" },
     ])
   })
 

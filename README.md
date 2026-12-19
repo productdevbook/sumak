@@ -2247,6 +2247,8 @@ Built-in masks: `"email"`, `"phone"` (`"+1234567890"` → `"***7890"`), `"partia
 - `count()`, `sum()`, `avg()`, comparisons, `IN`, `BETWEEN`, `IS NULL`, `EXISTS` and `LIKE` do not carry the value: left as they are;
 - anything else that reads the column (`concat`, `lower`, `||`, `jsonAgg`, `jsonBuildObject`, `->>`, a scalar subquery, an `sql` template that names the column by reference or by word, a `UNION` that puts it under another name, an output without a name) throws `RawResultNotScopedError` (`SUMAK_RESULT_NOT_SCOPED`), naming the output and the column. A column name sumak cannot resolve to a table counts as the column.
 
+List `dataMasking` before `camelCase` or any plugin that renames outputs: when an output that holds a configured column is not in the row under its own name, it throws. A view is not resolved to the tables behind it, so add a rule for the name the view gives the column.
+
 `.many()`, `.one()`, `.first()`, `.stream()`, compiled queries, `db.prepared()` and `returning` behave the same. The rows of `db.raw` have no column map: by default (`raw: "throw"`) the plugin throws `RawResultNotScopedError` when rows come back and none of the configured columns is among them, instead of returning the data unmasked; `dataMasking({ rules, raw: "byName" })` masks the configured names and returns the other columns as they are.
 
 ### subjectType (CASL / authorization)

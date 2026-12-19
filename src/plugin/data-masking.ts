@@ -1,3 +1,4 @@
+import type { OutputSource } from "../driver/result-sources.ts"
 import { InvalidConfigError, RawResultNotScopedError } from "../errors.ts"
 import type { PluginTargets, ResultContext, SumakPlugin } from "./types.ts"
 
@@ -76,6 +77,7 @@ export class DataMaskingPlugin implements SumakPlugin {
   readonly needsOutputSources = true
   private readonly raw: "throw" | "byName"
   private rules: Map<string, MaskFunction>
+  private readonly lowered: ReadonlySet<string>
   readonly targets: PluginTargets
 
   constructor(config: DataMaskingConfig) {
@@ -92,6 +94,14 @@ export class DataMaskingPlugin implements SumakPlugin {
         this.rules.set(rule.column, fn)
       }
     }
+    this.lowered = new Set([...this.rules.keys()].map((column) => column.toLowerCase()))
+  }
+
+  private hiddenIn(source: OutputSource): string[] {
+    return source.columns.filter(
+      (column) =>
+        this.rules.has(column) || (!source.exact && this.lowered.has(column.toLowerCase())),
+    )
   }
 
   transformResult(rows: Record<string, unknown>[], ctx?: ResultContext): Record<string, unknown>[] {
@@ -104,13 +114,19 @@ export class DataMaskingPlugin implements SumakPlugin {
     }
     const sources = ctx?.outputSources
     if (sources !== undefined) {
-      const hidden = sources.unnamed.find((column) => this.rules.has(column))
+      const hidden = sources.unnamed.find((column) => this.lowered.has(column.toLowerCase()))
       if (hidden !== undefined) {
         throw new RawResultNotScopedError({
           plugin: this.name,
           columns: [hidden],
           output: "(unnamed)",
         })
+      }
+      for (const [output, source] of Object.entries(sources.outputs)) {
+        const columns = this.hiddenIn(source)
+        if (columns.length > 0 && !rows.every((row) => Object.hasOwn(row, output))) {
+          throw new RawResultNotScopedError({ plugin: this.name, columns, output })
+        }
       }
     }
     const actions = new Map<string, MaskFunction | undefined>()
@@ -121,7 +137,7 @@ export class DataMaskingPlugin implements SumakPlugin {
         sources !== undefined && Object.hasOwn(sources.outputs, key)
           ? sources.outputs[key]
           : undefined
-      const hidden = source?.columns.filter((column) => this.rules.has(column)) ?? []
+      const hidden = source === undefined ? [] : this.hiddenIn(source)
       if (source !== undefined && hidden.length > 0) {
         if (!source.exact || source.columns.length !== 1) {
           throw new RawResultNotScopedError({ plugin: this.name, columns: hidden, output: key })

@@ -5,7 +5,8 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { buildOutputSources } from "../../src/driver/result-sources.ts"
 import type { Driver, Row } from "../../src/driver/types.ts"
 import { RawResultNotScopedError } from "../../src/errors.ts"
-import { dataMasking } from "../../src/plugin/factories.ts"
+import { camelCase, dataMasking } from "../../src/plugin/factories.ts"
+import type { SumakPlugin } from "../../src/plugin/types.ts"
 import { sql } from "../../src/query/sql.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -163,6 +164,31 @@ describe("dataMasking by source column", () => {
     expect(failure.columns).toEqual(["email"])
     expect(failure.message).toContain('output "o"')
     expect(failure.message).toContain('"email"')
+  })
+
+  it("throws for raw text that writes the column in another case", async () => {
+    const error = await one({ o: EMAIL })
+      .selectFrom("users")
+      .select({ o: sql`EMAIL` })
+      .many()
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(RawResultNotScopedError)
+  })
+
+  it("throws when a plugin before it renamed the output", async () => {
+    const driver: Driver = {
+      connection: "single",
+      query: async () => [{ contact_info: EMAIL }],
+      execute: async () => ({ affected: 0 }),
+    }
+    const masking = dataMasking({ rules: [{ column: "email", mask: "email" }] })
+    const read = (plugins: SumakPlugin[]) =>
+      sumak({ dialect: sqliteDialect(), driver, schema, plugins })
+        .selectFrom("users")
+        .select(({ users }) => ({ contact_info: users.email }))
+        .many()
+    await expect(read([camelCase(), masking])).rejects.toThrow(RawResultNotScopedError)
+    expect(await read([masking, camelCase()])).toEqual([{ contactInfo: MASKED }])
   })
 
   it("throws for an expression through a derived table", async () => {
