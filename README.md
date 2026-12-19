@@ -137,6 +137,21 @@ const adults = await db
 
 The examples below use the schema above, the PostgreSQL dialect, and `db` as defined here, unless a section says otherwise.
 
+### Options of `sumak()`
+
+`sumak()` throws `InvalidConfigError` for a key it does not know, with the nearest known one when there is one: `unknown option "optimise" (did you mean "optimize"?)`.
+
+| Option      | Default | What it does                                                                                |
+| ----------- | ------- | ------------------------------------------------------------------------------------------- |
+| `dialect`   | none    | Required. `pgDialect()`, `mysqlDialect()`, `sqliteDialect()` or `mssqlDialect()`.           |
+| `schema`    | none    | Required. The `defineSchema()` value.                                                       |
+| `plugins`   | `[]`    | Plugins, applied in order.                                                                  |
+| `hooks`     | none    | Lifecycle hooks registered at construction; `db.hook()` adds more later.                    |
+| `driver`    | none    | Enables `.many()`, `.one()`, `.first()`, `.exec()` and `db.transaction()`.                  |
+| `onQuery`   | none    | Called around every driver call; errors it throws are swallowed.                            |
+| `normalize` | `true`  | Exact normalisation of the final statement; `false` skips it, an object picks passes.       |
+| `optimize`  | none    | `{ rules, maxIterations? }`: rewrite rules run before the plugins. No rule runs by default. |
+
 ## Schema
 
 `defineSchema` takes the tables and, optionally, enums, views, functions, triggers, row level security and policies. It returns one frozen value that `sumak()`, the migration diff, the CLI and `generateSchemaCode` all read.

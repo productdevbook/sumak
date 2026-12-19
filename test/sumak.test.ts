@@ -6,7 +6,7 @@ import { mysqlDialect } from "../src/dialect/mysql.ts"
 import { pgDialect } from "../src/dialect/pg.ts"
 import { MissingDriverError } from "../src/driver/execute.ts"
 import type { Driver } from "../src/driver/types.ts"
-import { SumakError } from "../src/errors.ts"
+import { InvalidConfigError, SumakError } from "../src/errors.ts"
 import { tx } from "../src/ns/tx.ts"
 import { audit, multiTenant, softDelete, withSchema } from "../src/plugin/factories.ts"
 import { boolean, integer, serial, text, timestamp } from "../src/schema/column.ts"
@@ -132,6 +132,63 @@ describe("sumak()", () => {
     // @ts-expect-error MERGE is not available on mysql
     my.mergeInto("users")
     expect(ms.mergeInto("users")).toBeDefined()
+  })
+})
+
+describe("sumak() options", () => {
+  const withOption = (key: string, value: unknown) =>
+    sumak({ dialect: pgDialect(), schema, [key]: value } as never)
+
+  it("throws InvalidConfigError for an option it does not know, naming the near one", () => {
+    const error = (() => {
+      try {
+        withOption("optimise", true)
+      } catch (e) {
+        return e
+      }
+    })()
+    expect(error).toBeInstanceOf(InvalidConfigError)
+    expect(error).toMatchObject({
+      code: "SUMAK_CONFIG_INVALID",
+      option: "optimise",
+      message: 'unknown option "optimise" (did you mean "optimize"?)',
+    })
+  })
+
+  it("checks the options before the schema", () => {
+    expect(() => sumak({ optimise: true } as never)).toThrow(
+      'unknown option "optimise" (did you mean "optimize"?)',
+    )
+  })
+
+  it("lists the options when nothing is near", () => {
+    expect(() => withOption("transactions", true)).toThrow(
+      'unknown option "transactions"; the options are dialect, schema, plugins, hooks, driver, onQuery, normalize, optimize',
+    )
+  })
+
+  it("rejects the removed keys of 0.3", () => {
+    expect(() => withOption("optimizeQueries", false)).toThrow(/unknown option "optimizeQueries"/)
+    expect(() => withOption("rules", [])).toThrow(/unknown option "rules"/)
+    expect(() => withOption("tables", {})).toThrow(/unknown option "tables"/)
+  })
+
+  it("does not take a key of Object.prototype for a known option", () => {
+    expect(() => withOption("toString", 1)).toThrow(/unknown option "toString"/)
+  })
+
+  it("accepts every option it documents", () => {
+    expect(() =>
+      sumak({
+        dialect: pgDialect(),
+        schema,
+        plugins: [],
+        hooks: {},
+        onQuery: () => {},
+        normalize: { flattenLogical: true },
+        optimize: { rules: [] },
+      }),
+    ).not.toThrow()
   })
 })
 
