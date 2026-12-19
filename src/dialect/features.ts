@@ -26,6 +26,8 @@ import type { SQLDialect } from "../types.ts"
 export type FeatureDef = {
   readonly label: string
   readonly dialects: readonly SQLDialect[]
+  /** The first release of a dialect that has the feature, where not every release does. */
+  readonly since?: Partial<Record<SQLDialect, string>>
 }
 
 export const FEATURES = {
@@ -586,6 +588,16 @@ export const FEATURES = {
    * unrepresentable ones.
    */
   ALTER_COLUMN: { label: "ALTER COLUMN", dialects: ["pg", "mysql", "mssql"] },
+  /**
+   * `ALTER TABLE … ADD CONSTRAINT` and `DROP CONSTRAINT`. SQLite has them for CHECK and NOT NULL
+   * from 3.53.0 (2026-04-09); the dialect minimum is lower, so a plan that uses them checks the
+   * version of the database it runs on.
+   */
+  ALTER_TABLE_CONSTRAINTS: {
+    label: "ALTER TABLE ADD / DROP CONSTRAINT",
+    dialects: ["pg", "mysql", "sqlite", "mssql"],
+    since: { sqlite: "3.53.0" },
+  },
   /**
    * `CREATE TYPE … AS ENUM`, `DROP TYPE`, `CREATE DOMAIN`, `DROP
    * DOMAIN` — named user-defined enum and domain types. PostgreSQL-only.

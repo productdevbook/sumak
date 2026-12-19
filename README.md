@@ -297,6 +297,43 @@ The dimensions of `.array(n)` are documentation: PostgreSQL stores them (`attndi
 
 The schema does not create extensions and the diff does not manage them. `vector(1536)` to `vector(768)` diffs to `ALTER COLUMN … SET DATA TYPE vector(768)`; a `USING` clause comes only from `typeMigrations`. `introspect` and `sumak introspect` read an array back as `.array(attndims)` and a type with no factory as a `customType`.
 
+### MySQL, SQLite and SQL Server types
+
+```ts
+import { defineSchema, defineTable, integer, serial, text, timestamp } from "sumak"
+import { datetime2, money, nvarchar } from "sumak/mssql"
+import { decimal, mediumint, tinyint, year } from "sumak/mysql"
+import { blob } from "sumak/sqlite"
+```
+
+| Factory                                                      | Type                        | In the application  |
+| ------------------------------------------------------------ | --------------------------- | ------------------- |
+| `tinyint({ unsigned })`, `mediumint({ unsigned })`, `year()` | the same name (MySQL)       | `number`            |
+| `decimal(p, s)`                                              | `decimal(p,s)`, any dialect | `string`, `"12.50"` |
+| `blob()`                                                     | `blob` (SQLite)             | `Uint8Array`        |
+| `nvarchar(n)`, `nvarchar("max")`                             | `nvarchar(n)` (SQL Server)  | `string`            |
+| `datetime2(p)`                                               | `datetime2(p)` (SQL Server) | `Date`              |
+| `money()`                                                    | `money` (SQL Server)        | `string`            |
+
+A factory on another dialect throws `UnsupportedDialectFeatureError` when DDL is printed. `timestamp()` and `timestamptz()` print `datetime(6)` on MySQL, and the value is stored in UTC whatever the session `time_zone` is; a `Date` holds milliseconds, so microseconds are cut on read.
+
+SQLite table options go on `defineTable`: `defineTable("kv", columns, { strict: true, withoutRowid: true })` prints `) STRICT, WITHOUT ROWID`. A STRICT table allows only INTEGER, REAL, TEXT, BLOB and ANY, so `boolean`, `smallint`, `integer` and `bigint` print INTEGER, `real` and `doublePrecision` print REAL, `bytea` and `blob` print BLOB and every other factory prints TEXT. WITHOUT ROWID needs a primary key and refuses `serial()`. A diff that would change either option throws `InvalidMigrationPlanError`; `introspect` reads both from `pragma_table_list` (SQLite 3.37 and later).
+
+### Enumerated text columns
+
+```ts
+const schema = defineSchema({
+  tables: {
+    orders: { id: serial().primaryKey(), status: text().oneOf(["draft", "paid"]).notNull() },
+  },
+})
+// status: "draft" | "paid"
+// pg, sqlite, mssql: status text NOT NULL CONSTRAINT orders_status_check CHECK (status IN ('draft', 'paid'))
+// mysql:             status enum('draft','paid') NOT NULL
+```
+
+`oneOf` works on `text`, `varchar` and `char`. `enumType(...values)` is an alias, and a `namedEnum` column prints this form on MySQL, SQLite and SQL Server (PostgreSQL keeps its type). Adding a value diffs to `DROP CONSTRAINT` then `ADD CONSTRAINT` (`MODIFY COLUMN` on MySQL) and is not destructive; on SQLite that ALTER needs 3.53.0 and `applyMigration` refuses below it. MySQL outside strict mode stores `''` for a value not in the list; sumak does not set `sql_mode`.
+
 ### Row types (`InferSelectModel`, etc.)
 
 Three helpers give the row shapes of one table, for function arguments, API responses and form payloads:

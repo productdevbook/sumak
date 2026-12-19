@@ -9,6 +9,8 @@ Four guides, newest first: [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.
 
   - [Migration plans](#migration-plans)
   - [Plugins](#plugins)
+  - [MySQL, SQLite and SQL Server types](#mysql-sqlite-and-sql-server-types)
+  - [Enumerated text columns](#enumerated-text-columns)
 - [0.4 to 0.5](#04-to-05)
   - [Errors](#errors)
   - [Entries and names](#entries-and-names)
@@ -152,6 +154,31 @@ const schema = defineSchema({
 - A change to any column option, `include`, `using`, `with`, `unique` or `where` is `DROP INDEX` then `CREATE INDEX`; as before, dropping an index needs `allowDestructive`.
 - `CreateIndexNode.expressions` is gone: an expression is the `expression` of an entry of `columns`. A hand-built node with `expressions` printed nothing for it in 0.5.
 - `introspect()` on PostgreSQL returns an index column as a string, or as an object (`column` or `expression`, `direction`, `nulls`, `opclass`, `collate`) when it has an option or is an expression, plus `include` and `with`. 0.5 dropped expression columns from the list. An index whose columns it cannot read with certainty (operator class parameters) comes back as one `expression` entry and a line in `IntrospectedSchema.warnings`.
+
+### MySQL, SQLite and SQL Server types
+
+**`timestamp()` and `timestamptz()` print `datetime(6)` on MySQL.** 0.5 printed `timestamp`, which MySQL limits to 1970 to 2038, converts through the session time zone and stores to the second. A `datetime(6)` column keeps microseconds, has no limit and stores what the driver wrote; sumak writes UTC, so a value is UTC whatever `time_zone` the session has. A default of `CURRENT_TIMESTAMP`, `NOW()`, `LOCALTIME` or `LOCALTIMESTAMP` on such a column prints with `(6)`, because MySQL refuses the bare form on `datetime(6)`.
+
+- A live `timestamp` column against `timestamp()` is a type change: one `ALTER TABLE … MODIFY COLUMN … datetime(6)` per column, and `readLiveSchema` warns. MySQL converts the stored values through the session time zone when it changes the type, so run `SET time_zone = '+00:00'` in the same session first (the CLI and `applyMigration` do not). The ALTER was not run against a server for this guide.
+- `introspect()` on MySQL reads `datetime(6)` as `timestamp()`; any other precision, and a `timestamp` column, become a `customType` (`datetime(3)`, `timestamp`) declared at the top of the file with `data: Date`.
+- A JavaScript `Date` holds milliseconds: a `datetime(6)` value read through sumak has its microseconds cut to three digits.
+
+**New factories.** `sumak/mysql` exports `tinyint({ unsigned })`, `mediumint({ unsigned })`, `decimal(precision, scale)` and `year()`; `sumak/sqlite` exports `blob()`; `sumak/mssql` exports `nvarchar(n | "max")`, `datetime2(p)` and `money()`. Each but `decimal` is refused on another dialect with `UnsupportedDialectFeatureError`; `decimal` prints on all four. `decimal`, `money` select as `string` (`decimal(10, 2)` is `"12.50"`), `datetime2` as `Date`, `blob` as `Uint8Array`, `tinyint`, `mediumint` and `year` as `number`. SQL Server and SQLite return `money` and `decimal` as a double, which is exact to 15 digits: a value with more throws.
+
+- `introspect()` writes these factories where it wrote the nearest portable one: MySQL `tinyint` (not `tinyint(1)`, still `boolean()`) and `mediumint` were `integer()`, `decimal(p, s)` was `numeric(p, s)`; SQL Server `nvarchar(n)` was `varchar()`, `datetime2` was `timestamp()` and `money` was `numeric()`; SQLite `blob` was `bytea()`. Regenerate the schema file, or keep the old one: the diff against a live `tinyint` for `integer()` is a type change.
+- `defineTable(name, columns, { strict, withoutRowid })` sets the SQLite table options: `) STRICT, WITHOUT ROWID`. The other dialects ignore them. A STRICT table allows only `INTEGER`, `REAL`, `TEXT`, `BLOB` and `ANY`, so there `boolean`, `smallint`, `integer` and `bigint` print `INTEGER`, `real` and `doublePrecision` print `REAL`, `bytea` and `blob` print `BLOB`, and every other type prints `TEXT`. `defineSchema()` throws `InvalidSchemaError` for WITHOUT ROWID with no primary key or with `serial()`, and for a `customType` whose SQLite type is not in that list in a STRICT table.
+- A diff that would change `strict` or `withoutRowid` of an existing table throws `InvalidMigrationPlanError`: SQLite has no ALTER for them and sumak does not rebuild tables. `readLiveSchema` and `introspect()` read both from `pragma_table_list` (SQLite 3.37 and later; an older version reads as false).
+
+### Enumerated text columns
+
+**`text().oneOf(["a", "b"])` is a text column held to a list, on every dialect.** The type narrows to `"a" | "b"`. PostgreSQL, SQLite and SQL Server print a named `CONSTRAINT <table>_<column>_check CHECK (col IN ('a', 'b'))`; MySQL prints `ENUM('a','b')`. It works on `text`, `varchar` and `char`, and throws `InvalidSchemaError` for an empty list, a duplicate, a value with a NUL, or a column that already has `.check()`, `.array()` or a `namedEnum`. Values with a quote, a backslash or a percent sign are escaped for each dialect.
+
+- **`enumType(...values)` is `text().oneOf(values)`.** 0.5 printed the type name `enum('a','b')` on every dialect, which only MySQL accepts; PostgreSQL, SQLite and SQL Server now get the CHECK. A table made by 0.5 on those databases was never created, so there is nothing to migrate there. On MySQL the DDL is unchanged.
+- **A `namedEnum` column off PostgreSQL prints as `oneOf`.** 0.5 printed the type name (`"mood"`), which MySQL, SQLite and SQL Server do not have. PostgreSQL still gets `CREATE TYPE`; the other dialects create no type.
+- Adding a value is `DROP CONSTRAINT` then `ADD CONSTRAINT` (`MODIFY COLUMN` on MySQL), and is not destructive: it needs no `allowDestructive`. Removing a value is the same pair and fails on the database when a row holds it. On SQLite `ALTER TABLE … ADD / DROP CONSTRAINT` needs 3.53.0; `applyMigration` and `runPlan` check `sqlite_version()` before the first statement and throw `InvalidMigrationPlanError` below it. `planMigration` has no connection, so it still plans the steps.
+- MySQL outside strict mode stores `''` for a value that is not in the list instead of refusing it. sumak does not set `sql_mode`: run the server with `STRICT_TRANS_TABLES`.
+- `introspect()` reads a MySQL `ENUM` as `text().oneOf([...])`, and a CHECK named `<table>_<column>_check` that holds a text column to a list of values (PostgreSQL and SQLite) as `oneOf`. A SQL Server CHECK stays a table `check("…")`.
+- `FEATURES.ALTER_TABLE_CONSTRAINTS` and `FeatureDef.since` (the first version of a dialect that has the feature) are new.
 
 ## 0.4 to 0.5
 

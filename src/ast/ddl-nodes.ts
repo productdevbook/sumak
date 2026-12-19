@@ -14,6 +14,10 @@ export interface ColumnDefinitionNode {
   /** The type per dialect for a custom column; a dialect it lacks is refused when the column is printed. */
   dialectTypes?: Partial<Record<SQLDialect, string>>
   notNull?: boolean
+  /** The values a text column is limited to: a named CHECK, or an ENUM on MySQL. */
+  oneOf?: string[]
+  /** The `namedEnum` the column was declared with; PostgreSQL prints its type name, the others the values. */
+  enumName?: string
   defaultTo?: ExpressionNode
   primaryKey?: boolean
   unique?: boolean
@@ -162,6 +166,10 @@ export interface CreateTableNode {
   ifNotExists?: boolean
   temporary?: boolean
   asSelect?: SelectNode
+  /** SQLite `STRICT`; the other dialects ignore it. */
+  strict?: boolean
+  /** SQLite `WITHOUT ROWID`; the other dialects ignore it. */
+  withoutRowid?: boolean
 }
 
 // ── ALTER TABLE ──
@@ -186,7 +194,7 @@ export type AlterTableAction =
       definition?: ColumnDefinitionNode
     }
   | { kind: "add_constraint"; constraint: TableConstraintNode }
-  | { kind: "drop_constraint"; name: string }
+  | { kind: "drop_constraint"; name: string; relax?: boolean }
   /**
    * Toggle PostgreSQL Row Level Security on this table. PG only — the
    * DDL printer refuses on MySQL / SQLite / MSSQL via the

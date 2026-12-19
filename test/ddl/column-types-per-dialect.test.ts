@@ -92,7 +92,7 @@ describe("column factories print the dialect's own type names", () => {
 
   it("mysql replaces only the names it rejects", () => {
     expect(create("mysql", { t: everyType() })).toBe(
-      "CREATE TABLE `t` (`a_integer` integer, `a_bigint` bigint, `a_smallint` smallint, `a_text` text, `a_varchar` varchar(50), `a_varchar_big` varchar(5000), `a_char` char(3), `a_boolean` boolean DEFAULT TRUE, `a_timestamp` timestamp, `a_timestamptz` timestamp, `a_date` date, `a_time` time, `a_uuid` char(36), `a_json` json, `a_jsonb` json, `a_numeric` numeric(10,2), `a_real` real, `a_double` double precision, `a_bytea` longblob)",
+      "CREATE TABLE `t` (`a_integer` integer, `a_bigint` bigint, `a_smallint` smallint, `a_text` text, `a_varchar` varchar(50), `a_varchar_big` varchar(5000), `a_char` char(3), `a_boolean` boolean DEFAULT TRUE, `a_timestamp` datetime(6), `a_timestamptz` datetime(6), `a_date` date, `a_time` time, `a_uuid` char(36), `a_json` json, `a_jsonb` json, `a_numeric` numeric(10,2), `a_real` real, `a_double` double precision, `a_bytea` longblob)",
     )
   })
 
@@ -203,7 +203,7 @@ describe("adding and altering columns", () => {
     expect(ddl("pg", before, after)).toBe(
       'ALTER TABLE "t" ALTER COLUMN "a" SET DATA TYPE timestamptz',
     )
-    expect(ddl("mysql", before, after)).toBe("ALTER TABLE `t` MODIFY COLUMN `a` timestamp")
+    expect(ddl("mysql", before, after)).toBe("ALTER TABLE `t` MODIFY COLUMN `a` datetime(6)")
     expect(ddl("mssql", before, after)).toBe("ALTER TABLE [t] ALTER COLUMN [a] datetimeoffset NULL")
   })
 })

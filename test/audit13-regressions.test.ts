@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest"
 
+import { mysqlDialect } from "../src/dialect/mysql.ts"
 import { pgDialect } from "../src/dialect/pg.ts"
+import { planMigration } from "../src/migrate/runner.ts"
 import { MultiTenantPlugin } from "../src/plugin/multi-tenant.ts"
 import { sql } from "../src/query/sql.ts"
 import { enumType, integer, serial, text } from "../src/schema/column.ts"
 import { defineSchema } from "../src/schema/define-schema.ts"
 import { sumak } from "../src/sumak.ts"
+import type { SQLDialect } from "../src/types.ts"
 
 describe("Audit #13 regressions", () => {
   describe("nested sql`` template sentinel renumbering", () => {
@@ -70,16 +73,26 @@ describe("Audit #13 regressions", () => {
   })
 
   describe("enumType escapes single quotes in values", () => {
+    const ddl = (dialect: SQLDialect, ...values: [string, ...string[]]): string => {
+      const schema = defineSchema({ tables: { t: { s: enumType(...values) } } })
+      const db = sumak({
+        dialect: { mysql: mysqlDialect, pg: pgDialect }[dialect as "pg"](),
+        schema,
+      })
+      return planMigration(db, {}, schema).steps[0]!.sql
+    }
+
     it("embedded single quote is doubled", () => {
-      const et = enumType("a", "b'c" as any)
-      expect((et as any)._def.dataType).toBe("enum('a','b''c')")
+      expect(ddl("mysql", "a", "b'c")).toBe("CREATE TABLE `t` (`s` enum('a','b''c'))")
+      expect(ddl("pg", "a", "b'c")).toContain("IN ('a', 'b''c')")
     })
 
     it("quote-breakout payload stays inside the string literal", () => {
       const payload = "x'); DROP TABLE users; --"
-      const et = enumType("ok", payload as any)
-      // After escaping the payload is a literal — no unquoted `);` left.
-      expect((et as any)._def.dataType).toBe(`enum('ok','x''); DROP TABLE users; --')`)
+      expect(ddl("mysql", "ok", payload)).toBe(
+        "CREATE TABLE `t` (`s` enum('ok','x''); DROP TABLE users; --'))",
+      )
+      expect(ddl("pg", "ok", payload)).toContain("'x''); DROP TABLE users; --'")
     })
   })
 })

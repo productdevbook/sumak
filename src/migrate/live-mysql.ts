@@ -365,7 +365,20 @@ export async function readLiveMysql(
   if (cleanupFailure) throw cleanupFailure.error
 
   const out: Outcome = { removals: [], warnings: [] }
-  const tables = composeTables(desiredTables, entriesByTable, live, scratch, out)
+  const tables = composeTables(desiredTables, entriesByTable, live, scratch, out, "mysql")
+  for (const [name, table] of live) {
+    for (const column of table.columns) {
+      const wanted = desiredTables[name]?.columns[column.name]?._def.dataType
+      if (
+        /^timestamp\b/i.test(column.type) &&
+        (wanted === "timestamp" || wanted === "timestamptz")
+      ) {
+        out.warnings.push(
+          `${name}.${column.name}: the column is TIMESTAMP and the schema wants datetime(6); ALTER TABLE \`${name}\` MODIFY \`${column.name}\` datetime(6) converts the stored values through the session time zone, so run SET time_zone = '+00:00' in the same session first`,
+        )
+      }
+    }
+  }
 
   const views: Record<string, CreateViewNode> = {}
   if (managed.has("views")) {

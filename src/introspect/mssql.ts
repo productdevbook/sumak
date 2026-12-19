@@ -30,7 +30,7 @@ export async function introspectMssql(
   const columns = (await driver.query(
     `SELECT
        c.TABLE_NAME, c.COLUMN_NAME, c.IS_NULLABLE, c.DATA_TYPE,
-       c.COLUMN_DEFAULT, c.CHARACTER_MAXIMUM_LENGTH,
+       c.COLUMN_DEFAULT, c.CHARACTER_MAXIMUM_LENGTH, c.DATETIME_PRECISION,
        sc.is_identity,
        CAST(ic.seed_value AS varchar(40)) AS seed_value,
        CAST(ic.increment_value AS varchar(40)) AS increment_value
@@ -50,6 +50,7 @@ export async function introspectMssql(
     DATA_TYPE: string
     COLUMN_DEFAULT: string | null
     CHARACTER_MAXIMUM_LENGTH?: number | null
+    DATETIME_PRECISION?: number | null
     is_identity: 0 | 1
     seed_value: string | null
     increment_value: string | null
@@ -261,11 +262,7 @@ export async function introspectMssql(
     const identity = identityOf(row.DATA_TYPE, row.is_identity, row.seed_value, row.increment_value)
     const col: IntrospectedColumn = {
       name: row.COLUMN_NAME,
-      dataType: mapMssqlType(
-        row.DATA_TYPE,
-        Boolean(row.is_identity) && identity === undefined,
-        row.CHARACTER_MAXIMUM_LENGTH,
-      ),
+      ...mssqlColumnType({ ...row, is_identity: identity === undefined ? row.is_identity : 0 }),
       ...(identity === undefined ? {} : { identity }),
       nullable: row.IS_NULLABLE === "YES",
       isPrimaryKey: pkSet.has(pkKey) && (pkByTable.get(row.TABLE_NAME)?.columns.length ?? 0) === 1,
@@ -422,6 +419,22 @@ function identityOf(
     ...(seed === null || seed === "1" ? {} : { startWith: seed }),
     ...(increment === null || increment === "1" ? {} : { incrementBy: increment }),
   }
+}
+
+function mssqlColumnType(row: {
+  DATA_TYPE: string
+  is_identity: 0 | 1
+  CHARACTER_MAXIMUM_LENGTH?: number | null
+  DATETIME_PRECISION?: number | null
+}): { dataType: string; typeArgs?: readonly number[] } {
+  const t = row.DATA_TYPE.toLowerCase()
+  const length = row.CHARACTER_MAXIMUM_LENGTH
+  if (t === "nvarchar" && typeof length === "number" && length > 0) {
+    return { dataType: "nvarchar", typeArgs: [length] }
+  }
+  if (t === "datetime2") return { dataType: "datetime2", typeArgs: [row.DATETIME_PRECISION ?? 7] }
+  if (t === "money") return { dataType: "money" }
+  return { dataType: mapMssqlType(row.DATA_TYPE, Boolean(row.is_identity), length) }
 }
 
 function mapMssqlType(dataType: string, isIdentity: boolean, maxLength?: number | null): string {

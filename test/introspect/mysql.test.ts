@@ -412,7 +412,7 @@ describe("introspectMysql — column types", () => {
     extra,
   })
 
-  it("reads tinyint(1) as boolean and other tinyint as integer", async () => {
+  it("reads tinyint(1) as boolean and other tinyint as tinyint", async () => {
     const { driver } = mockDriver([
       { matches: (s) => /FROM information_schema\.tables/i.test(s), rows: [{ table_name: "t" }] },
       {
@@ -423,7 +423,7 @@ describe("introspectMysql — column types", () => {
     const schema = await introspectMysql(driver)
     expect(schema.tables[0]!.columns.map((c) => [c.name, c.dataType])).toEqual([
       ["flag", "boolean"],
-      ["small", "integer"],
+      ["small", "tinyint"],
     ])
   })
 

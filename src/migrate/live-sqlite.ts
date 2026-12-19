@@ -4,7 +4,9 @@ import type { Driver } from "../driver/types.ts"
 import { introspectSqlite } from "../introspect/sqlite.ts"
 import type { IntrospectedTable } from "../introspect/types.ts"
 import { ColumnBuilder } from "../schema/column.ts"
+import { withSqliteOptions } from "../schema/table.ts"
 import type { IndexDef, NormalizedTable, TableConstraints } from "../schema/table.ts"
+import { columnConstraintName } from "../utils/constraint-name.ts"
 import type { MigrationDb } from "./db.ts"
 import { diffSchemas, markLive, normalizeSchema, splitSchema } from "./diff.ts"
 import type { SchemaLike } from "./diff.ts"
@@ -64,7 +66,11 @@ async function readState(driver: Driver): Promise<SqliteState> {
   }
 }
 
-function constraintSignature(t: IntrospectedTable, strip: (s: string) => string): unknown {
+function constraintSignature(
+  t: IntrospectedTable,
+  strip: (s: string) => string,
+  skip: ReadonlySet<string>,
+): unknown {
   const uniques = t.columns.filter((c) => c.isUnique).map((c) => [c.name])
   for (const u of t.constraints?.uniques ?? []) uniques.push([...u.columns])
   const fks = t.columns
@@ -91,7 +97,10 @@ function constraintSignature(t: IntrospectedTable, strip: (s: string) => string)
     pk: [...pk],
     uniques: uniques.map((u) => u.join(",")).sort(),
     fks: fks.map((f) => JSON.stringify(f)).sort(),
-    checks: (t.constraints?.checks ?? []).map((c) => norm(c.expression)).sort(),
+    checks: (t.constraints?.checks ?? [])
+      .filter((c) => c.name === undefined || !skip.has(strip(c.name)))
+      .map((c) => norm(c.expression))
+      .sort(),
   }
 }
 
@@ -124,13 +133,23 @@ function scratchTables(tables: Record<string, NormalizedTable>): Record<string, 
           }
         : {}),
     }
-    out[PREFIX + name] = {
-      columns,
-      ...(constraints ? { constraints } : {}),
-      ...(t.indexes ? { indexes: t.indexes.map((i) => ({ ...i, name: PREFIX + i.name })) } : {}),
-    }
+    out[PREFIX + name] = withSqliteOptions(
+      {
+        columns,
+        ...(constraints ? { constraints } : {}),
+        ...(t.indexes ? { indexes: t.indexes.map((i) => ({ ...i, name: PREFIX + i.name })) } : {}),
+      },
+      t,
+    )
   }
   return out
+}
+
+function optionsOf(intro: IntrospectedTable): Pick<NormalizedTable, "strict" | "withoutRowid"> {
+  return {
+    ...(intro.strict ? { strict: true } : {}),
+    ...(intro.withoutRowid ? { withoutRowid: true } : {}),
+  }
 }
 
 function liveIndex(name: string, intro: IntrospectedTable): IndexDef {
@@ -196,11 +215,14 @@ function compose(
       tables[name] = {
         columns: Object.fromEntries(l.columns.map((c) => [c.name, liveBuilder(c)])),
         indexes: (l.intro.indexes ?? []).map((i) => liveIndex(i.name, l.intro)),
+        ...optionsOf(l.intro),
       }
       continue
     }
     const s = scratch.tables.get(name)
     const columns: NormalizedTable["columns"] = {}
+    const listed = new Set<string>()
+    const liveChecks: { name: string; expression: string }[] = []
     for (const [cname, builder] of Object.entries(user.columns)) {
       const lc = l.columns.find((c) => c.name === cname)
       if (!lc) continue
@@ -210,14 +232,42 @@ function compose(
           `${name}.${cname}: declared as ${lc.type}, which SQLite reads with a different affinity than the ${sc.type} the schema now creates; SQLite cannot alter a column type, recreate the table to change it`,
         )
       }
-      columns[cname] = sc ? mergedColumn(builder, lc, sc) : builder
+      const merged = sc ? mergedColumn(builder, lc, sc) : builder
+      const values = merged._def.oneOf
+      if (values === undefined) {
+        columns[cname] = merged
+        continue
+      }
+      const wanted = columnConstraintName(name, cname, "check")
+      listed.add(wanted)
+      const own = l.intro.constraints?.checks?.find((c) => c.name === wanted)
+      const expected = s?.intro.constraints?.checks?.find(
+        (c) => c.name !== undefined && strip(c.name) === wanted,
+      )
+      if (
+        own !== undefined &&
+        expected !== undefined &&
+        norm(own.expression) === norm(strip(expected.expression))
+      ) {
+        columns[cname] = merged
+        continue
+      }
+      const { oneOf: _oneOf, ...rest } = merged._def
+      columns[cname] = new ColumnBuilder(rest.dataType, rest)
+      if (own !== undefined) liveChecks.push({ name: wanted, expression: own.expression })
     }
     for (const lc of l.columns) {
       if (Object.hasOwn(user.columns, lc.name)) continue
       columns[lc.name] = liveBuilder(lc)
       out.removals.push(`column ${name}.${lc.name}`)
     }
-    if (s && !same(constraintSignature(l.intro, strip), constraintSignature(s.intro, strip))) {
+    if (
+      s &&
+      !same(
+        constraintSignature(l.intro, strip, listed),
+        constraintSignature(s.intro, strip, listed),
+      )
+    ) {
       out.warnings.push(
         `${name}: its constraints differ from the schema; SQLite cannot alter constraints of an existing table, recreate the table to change them`,
       )
@@ -233,11 +283,19 @@ function compose(
       indexes.push(liveIndex(li.name, l.intro))
       out.removals.push(`index ${li.name}`)
     }
+    const constraints: TableConstraints | undefined =
+      liveChecks.length === 0
+        ? user.constraints
+        : {
+            ...user.constraints,
+            checks: [...(user.constraints?.checks ?? []), ...liveChecks.map((c) => markLive(c))],
+          }
     tables[name] = {
       columns,
-      ...(user.constraints ? { constraints: user.constraints } : {}),
+      ...(constraints ? { constraints } : {}),
       indexes,
       ...(user.comment === undefined ? {} : { comment: user.comment }),
+      ...optionsOf(l.intro),
     }
   }
   return { before: tables, removals: out.removals, warnings: out.warnings }

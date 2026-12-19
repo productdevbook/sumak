@@ -3,6 +3,7 @@ import { ColumnBuilder } from "../schema/column.ts"
 import type { ColumnDef } from "../schema/column.ts"
 import { normalizeKeyDef, normalizeUniqueDef } from "../schema/table.ts"
 import type { NormalizedTable, TableConstraints } from "../schema/table.ts"
+import type { SQLDialect } from "../types.ts"
 import type { SchemaLike } from "./diff.ts"
 import { raw } from "./live-shared.ts"
 import type { Outcome } from "./live-shared.ts"
@@ -51,12 +52,13 @@ export function composeTables(
   live: ReadonlyMap<string, LiveTable>,
   scratch: ReadonlyMap<string, LiveTable>,
   out: Outcome,
+  dialect?: SQLDialect,
 ): Record<string, NormalizedTable> {
   const tables: Record<string, NormalizedTable> = {}
   for (const [name, l] of live) {
     const user = desired[name]
     tables[name] = user
-      ? mergeTable(name, user, entriesByTable.get(name) ?? [], l, scratch.get(name), out)
+      ? mergeTable(name, user, entriesByTable.get(name) ?? [], l, scratch.get(name), out, dialect)
       : removedTable(name, l, out)
   }
   const hasComments = Object.values(desired).some(

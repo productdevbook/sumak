@@ -32,6 +32,11 @@ describe("dialect feature matrix", () => {
     }
   })
 
+  it("ALTER_TABLE_CONSTRAINTS names the SQLite version that added it", () => {
+    expect(FEATURES.ALTER_TABLE_CONSTRAINTS.since).toEqual({ sqlite: "3.53.0" })
+    expect(FEATURES.ALTER_TABLE_CONSTRAINTS.dialects).toContain("sqlite")
+  })
+
   it("feature keys are unique (enforced by TS Record but assert)", () => {
     const keys = Object.keys(FEATURES)
     expect(new Set(keys).size).toBe(keys.length)

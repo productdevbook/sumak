@@ -5,13 +5,14 @@ import { createView } from "../../src/builder/ddl/create-view.ts"
 import { compileDDL } from "../../src/ddl.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { DestructiveMigrationError, diffSchemas } from "../../src/migrate/diff.ts"
 import { planMigration } from "../../src/migrate/runner.ts"
 import { EnumMigrationError } from "../../src/migrate/schema-objects.ts"
 import { ColumnBuilder, integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
+import { namedEnum } from "../../src/schema/named-enum.ts"
 import { sumak } from "../../src/sumak.ts"
+import type { SQLDialect } from "../../src/types.ts"
 
 const tables = {
   users: { id: serial().primaryKey(), name: text().notNull(), active: integer() },
@@ -178,15 +179,19 @@ describe("enums", () => {
     ).toThrow(EnumMigrationError)
   })
 
-  it("throws UnsupportedDialectFeatureError when planning on a non-PG dialect", () => {
-    const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: {} }) })
-    expect(() =>
-      planMigration(
-        db,
-        defineSchema({ tables: {} }),
-        defineSchema({ tables: {}, enums: { r: ["a"] } }),
-      ),
-    ).toThrow(UnsupportedDialectFeatureError)
+  it("prints CREATE TYPE on PostgreSQL only; the other dialects list the values on each column", () => {
+    const mood = namedEnum("mood", ["a", "it's"])
+    const schema = defineSchema({ tables: { t: { m: mood.column() } }, enums: [mood] })
+    const plan = (dialect: SQLDialect): string[] => {
+      const make = { pg: pgDialect, mysql: mysqlDialect }[dialect as "pg" | "mysql"]
+      const db = sumak({ dialect: make(), schema })
+      return planMigration(db, defineSchema({ tables: {} }), schema).steps.map((s) => s.sql)
+    }
+    expect(plan("pg")).toEqual([
+      `CREATE TYPE "mood" AS ENUM ('a', 'it''s')`,
+      'CREATE TABLE "t" ("m" mood)',
+    ])
+    expect(plan("mysql")).toEqual(["CREATE TABLE `t` (`m` enum('a','it''s'))"])
   })
 })
 

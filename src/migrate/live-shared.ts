@@ -1,6 +1,7 @@
 import type { RawNode } from "../ast/nodes.ts"
 import { ColumnBuilder } from "../schema/column.ts"
 import type { ColumnDef } from "../schema/column.ts"
+import type { SQLDialect } from "../types.ts"
 import { canonicalJson } from "./schema-objects.ts"
 
 export interface LiveColumn {
@@ -36,9 +37,15 @@ export function mergedColumn(
   user: ColumnBuilder<any, any, any>,
   live: LiveColumn,
   scratch: LiveColumn,
+  dialect?: SQLDialect,
 ): ColumnBuilder<any, any, any> {
   let def: ColumnDef = user._def
-  if (live.type !== scratch.type) def = { ...def, dataType: live.type }
+  if (live.type !== scratch.type) {
+    if (dialect === "mysql") {
+      const { oneOf: _oneOf, enumName: _enumName, ...rest } = def
+      def = { ...rest, dataType: live.type, dialectTypes: { mysql: live.type } }
+    } else def = { ...def, dataType: live.type }
+  }
   if (live.notNull !== scratch.notNull) def = { ...def, isNotNull: live.notNull }
   if (live.identity !== scratch.identity) {
     const next: Record<string, unknown> = { ...def }

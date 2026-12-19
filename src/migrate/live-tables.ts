@@ -1,7 +1,9 @@
+import { oneOfExpression } from "../printer/ddl-types.ts"
 import { ColumnBuilder } from "../schema/column.ts"
 import type { ColumnDef } from "../schema/column.ts"
 import { normalizeKeyDef, normalizeUniqueDef } from "../schema/table.ts"
 import type { IndexDef, NormalizedTable, TableConstraints } from "../schema/table.ts"
+import type { SQLDialect } from "../types.ts"
 import { columnConstraintName } from "../utils/constraint-name.ts"
 import { markLive } from "./diff.ts"
 import { liveBuilder, mergedColumn, same } from "./live-shared.ts"
@@ -163,6 +165,7 @@ export function mergeTable(
   live: LiveTable,
   scratch: LiveTable | undefined,
   out: Outcome,
+  dialect: SQLDialect = "pg",
 ): NormalizedTable {
   const sCons = new Map((scratch?.constraints ?? []).map((c) => [c.name, c]))
   const tableLevel = new Set(entries.map((e) => e.name))
@@ -173,7 +176,7 @@ export function mergeTable(
     const lc = live.columns.find((c) => c.name === cname)
     if (!lc) continue
     const sc = scratch?.columns.find((c) => c.name === cname)
-    const merged = sc ? mergedColumn(builder, lc, sc) : builder
+    const merged = sc ? mergedColumn(builder, lc, sc, dialect) : builder
     columns[cname] = withoutMissingKeys(
       name,
       cname,
@@ -183,6 +186,7 @@ export function mergeTable(
       tableLevel,
       explained,
       constraints,
+      dialect,
     )
   }
   for (const lc of live.columns) {
@@ -191,6 +195,13 @@ export function mergeTable(
     out.removals.push(`column ${name}.${lc.name}`)
   }
 
+  const listedChecks = new Set(
+    dialect === "mysql"
+      ? []
+      : Object.entries(user.columns)
+          .filter(([, b]) => b._def.oneOf !== undefined && !(dialect === "pg" && b._def.enumName))
+          .map(([column]) => columnConstraintName(name, column, "check")),
+  )
   const used = new Set<LiveConstraint>()
   const pending: Entry[] = []
   for (const e of entries) {
@@ -232,8 +243,10 @@ export function mergeTable(
         (l.kind === "p" || l.kind === "c" || same(sc.columns, l.columns))
       )
     })
-    if (at === -1) out.removals.push(`constraint ${l.name} on ${name}`)
-    else pending.splice(at, 1)
+    if (at !== -1) pending.splice(at, 1)
+    else if (!(l.kind === "c" && listedChecks.has(l.name))) {
+      out.removals.push(`constraint ${l.name} on ${name}`)
+    }
   }
 
   const indexes: IndexDef[] = []
@@ -276,6 +289,7 @@ function withoutMissingKeys(
   tableLevel: ReadonlySet<string>,
   explained: Set<LiveConstraint>,
   into: MutableConstraints,
+  dialect: SQLDialect,
 ): ColumnBuilder<any, any, any> {
   const def = builder._def
   const own = scratch.filter((s) => !tableLevel.has(s.name))
@@ -339,6 +353,20 @@ function withoutMissingKeys(
       ;(into.checks ??= []).push({
         name: r.liveName,
         expression: check.node ? { node: check.node } : check.sql,
+      })
+    }
+  }
+  if (def.oneOf !== undefined && dialect !== "mysql" && !(dialect === "pg" && def.enumName)) {
+    const wanted = columnConstraintName(table, column, "check")
+    const r = resolve(
+      own.find((s) => s.kind === "c" && s.name.replaceAll(SCRATCH_PREFIX, "") === wanted),
+      wanted,
+    )
+    if (r.missing || r.liveName !== undefined) delete next.oneOf
+    if (r.liveName !== undefined) {
+      ;(into.checks ??= []).push({
+        name: r.liveName,
+        expression: { node: oneOfExpression(column, def.oneOf) },
       })
     }
   }

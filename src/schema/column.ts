@@ -3,7 +3,6 @@ import type { ExpressionNode } from "../ast/nodes.ts"
 import type { Expression } from "../ast/typed-expression.ts"
 import { InvalidSchemaError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
-import { quoteStringLiteral } from "../utils/security.ts"
 import {
   arrayCodec,
   bigintCodec,
@@ -140,6 +139,8 @@ export interface ColumnDef {
   readonly name?: string
   /** Set by `.array()`: the declared dimensions, which PostgreSQL stores but does not enforce. */
   readonly arrayDims?: number
+  /** Set by `.oneOf()` and, for a `namedEnum` column, by `defineSchema`: the values a text column may hold. */
+  readonly oneOf?: readonly string[]
 }
 
 export class ColumnBuilder<
@@ -224,6 +225,9 @@ export class ColumnBuilder<
       throw new InvalidSchemaError("array(): the dimensions must be an integer from 1 to 6")
     }
     const { dataType, dialectTypes, codec } = this._def
+    if (this._def.oneOf !== undefined) {
+      throw new InvalidSchemaError("array(): a oneOf column cannot be an array")
+    }
     if (this._def.arrayDims !== undefined) {
       throw new InvalidSchemaError(
         `array(): the column is already an array of ${this._def.arrayDims} dimension(s); pass the dimensions to one call`,
@@ -497,6 +501,11 @@ export class ColumnBuilder<
     expr: Expression<boolean> | string,
     opts?: { name?: string },
   ): ColumnBuilder<S, I, U, D, R, A> {
+    if (this._def.oneOf !== undefined) {
+      throw new InvalidSchemaError(
+        "check(): a oneOf column already has its CHECK; put another one in the table constraints",
+      )
+    }
     const check = normalizeCheck(expr, opts?.name)
     return new ColumnBuilder(this._def.dataType, { ...this._def, check })
   }
@@ -525,6 +534,39 @@ export class ColumnBuilder<
   }
 
   /**
+   * Narrows the column to these text values. PostgreSQL, SQLite and SQL Server print a CHECK named
+   * `<table>_<column>_check`, MySQL an `ENUM`. MySQL in non-strict `sql_mode` stores `''` for a
+   * value outside the list; the other databases refuse it. `namedEnum` stays the PostgreSQL type.
+   *
+   * ```ts
+   * import { text } from "sumak/schema"
+   *
+   * text().notNull().oneOf(["draft", "published"]) // "draft" | "published"
+   * ```
+   */
+  oneOf<const V extends readonly [string, ...string[]]>(
+    this: ColumnBuilder<string | null, any, any, any, R>,
+    values: V,
+  ): ColumnBuilder<Retype<S, V[number]>, Retype<I, V[number]>, Retype<U, V[number]>, D, R> {
+    const def = this._def
+    if (
+      !/^(?:text|(?:var)?char(?:\(\d+\))?)$/.test(def.dataType) ||
+      def.dialectTypes !== undefined
+    ) {
+      throw new InvalidSchemaError(
+        `oneOf(): the column is ${def.dataType}; only text, varchar and char take a list of values`,
+      )
+    }
+    if (def.enumName !== undefined || def.check !== undefined || def.oneOf !== undefined) {
+      throw new InvalidSchemaError(
+        "oneOf(): the column already has a list of values or a CHECK; a column has one",
+      )
+    }
+    checkOneOfValues(values)
+    return new ColumnBuilder(def.dataType, { ...def, oneOf: Object.freeze([...values]) }) as any
+  }
+
+  /**
    * The name the database gives this column when it is not the key it is declared under. It wins
    * over the schema's `casing`.
    *
@@ -540,6 +582,29 @@ export class ColumnBuilder<
 }
 
 type ArrayDims = 1 | 2 | 3 | 4 | 5 | 6
+
+/** The most values a MySQL ENUM holds. */
+const MAX_ONE_OF = 65535
+
+/** @internal */
+export function checkOneOfValues(values: readonly unknown[]): void {
+  if (!Array.isArray(values) || values.length === 0) {
+    throw new InvalidSchemaError("oneOf(): the list of values is empty")
+  }
+  if (values.length > MAX_ONE_OF) {
+    throw new InvalidSchemaError(
+      `oneOf(): ${values.length} values; a list holds at most ${MAX_ONE_OF}`,
+    )
+  }
+  for (const value of values) {
+    if (typeof value !== "string" || value.includes("\0")) {
+      throw new InvalidSchemaError("oneOf(): every value is a string without a NUL character")
+    }
+  }
+  if (new Set(values).size !== values.length) {
+    throw new InvalidSchemaError("oneOf(): the list of values has a duplicate")
+  }
+}
 
 type Nested<E, N extends number> = N extends 1
   ? E[]
@@ -775,9 +840,9 @@ export function bytea(): NullableColumn<Uint8Array> {
   return new ColumnBuilder("bytea")
 }
 
+/** The same as `text().oneOf(values)`. */
 export function enumType<T extends string>(...values: [T, ...T[]]): NullableColumn<T> {
-  const escaped = values.map((v) => quoteStringLiteral(v, "mysql")).join(",")
-  return new ColumnBuilder(`enum(${escaped})`)
+  return text().oneOf(values) as unknown as NullableColumn<T>
 }
 
 export function interval(): NullableColumn<string> {

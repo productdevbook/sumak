@@ -10,6 +10,7 @@ import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
 import { InvalidSchemaError } from "../../src/errors.ts"
 import { readLiveSchema } from "../../src/migrate/live.ts"
 import { applyMigration, planMigration, runPlan } from "../../src/migrate/runner.ts"
+import { sql } from "../../src/query/sql.ts"
 import { bigint, integer, json, jsonb, text, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
@@ -117,11 +118,16 @@ describe("planned steps", () => {
   })
 
   it("mysql changes a text default with MODIFY", () => {
-    const before = make({ note: text(), code: integer() })
-    const after = make({ note: text().defaultTo("x"), code: integer().defaultTo(1) })
+    const before = make({ note: text(), code: integer(), state: text().oneOf(["a", "b"]), at: timestamp() })
+    const after = make({
+      note: text().defaultTo("x"),
+      code: integer().defaultTo(1),
+      state: text().oneOf(["a", "b"]).defaultTo("a"),
+      at: timestamp().defaultTo(sql`CURRENT_TIMESTAMP`),
+    })
     const db = sumak({ dialect: mysqlDialect(), schema: after })
     expect(planMigration(db, before, after).steps.map((s) => s.sql)).toEqual([
-      "ALTER TABLE `rows` MODIFY COLUMN `note` text DEFAULT ('x'), ALTER COLUMN `code` SET DEFAULT 1",
+      "ALTER TABLE `rows` MODIFY COLUMN `note` text DEFAULT ('x'), ALTER COLUMN `code` SET DEFAULT 1, ALTER COLUMN `state` SET DEFAULT 'a', MODIFY COLUMN `at` datetime(6) DEFAULT CURRENT_TIMESTAMP(6)",
     ])
   })
 

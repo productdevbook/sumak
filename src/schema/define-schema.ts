@@ -25,6 +25,7 @@ import type { TablesConfig } from "./schema-types.ts"
 import type { CheckReferences, DbOf } from "./schema-types.ts"
 import { isSequenceDef, ownerOf } from "./sequence.ts"
 import type { SequenceDef } from "./sequence.ts"
+import { checkSqliteOptions, withEnumValues } from "./table-checks.ts"
 import { joinTableKey, splitTableKey } from "./table-key.ts"
 import { isTableDefinition, markNormalized, normalizeTableEntry } from "./table.ts"
 import type { NormalizedTable } from "./table.ts"
@@ -726,9 +727,13 @@ export function defineSchema<
   const tables = input.tables as TablesConfig
   const normalized = markNormalized(
     Object.fromEntries(
-      Object.entries(tables).map(([name, entry]) => [name, normalizeTableEntry(entry)]),
+      Object.entries(tables).map(([name, entry]) => [
+        name,
+        withEnumValues(normalizeTableEntry(entry), enums),
+      ]),
     ),
   )
+  for (const [name, table] of Object.entries(normalized)) checkSqliteOptions(name, table)
   checkNamespaces(schemas, normalized, sequences)
   checkCatalogs(normalized)
   checkTables(normalized, enums)

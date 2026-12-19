@@ -224,6 +224,18 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    */
   comment(text: string): ColumnBuilder<S, I, U, D, R, A>;
   /**
+   * Narrows the column to these text values. PostgreSQL, SQLite and SQL Server print a CHECK named
+   * `<table>_<column>_check`, MySQL an `ENUM`. MySQL in non-strict `sql_mode` stores `''` for a
+   * value outside the list; the other databases refuse it. `namedEnum` stays the PostgreSQL type.
+   *
+   * ```ts
+   * import { text } from "sumak/schema"
+   *
+   * text().notNull().oneOf(["draft", "published"]) // "draft" | "published"
+   * ```
+   */
+  oneOf<const V extends readonly [string, ...string[]]>(this: ColumnBuilder<string | null, any, any, any, R>, values: V): ColumnBuilder<Retype<S, V[number]>, Retype<I, V[number]>, Retype<U, V[number]>, D, R>;
+  /**
    * The name the database gives this column when it is not the key it is declared under. It wins
    * over the schema's `casing`.
    *
@@ -308,6 +320,8 @@ export interface ColumnDef {
   readonly name?: string;
   /** Set by `.array()`: the declared dimensions, which PostgreSQL stores but does not enforce. */
   readonly arrayDims?: number;
+  /** Set by `.oneOf()` and, for a `namedEnum` column, by `defineSchema`: the values a text column may hold. */
+  readonly oneOf?: readonly string[];
 }
 ````
 
@@ -766,6 +780,8 @@ export interface TableDefinition<TName extends string = string, TColumns extends
   readonly indexes?: readonly IndexDef[];
   readonly comment?: string;
   readonly catalog?: string;
+  readonly strict?: boolean;
+  readonly withoutRowid?: boolean;
 }
 ````
 
@@ -808,6 +824,14 @@ export interface TableOptions {
    * refuse it when a statement is printed.
    */
   readonly catalog?: string;
+  /**
+   * SQLite only: `STRICT`. Every column then prints one of INTEGER, REAL, TEXT and BLOB, so a
+   * `boolean` is an INTEGER and a `timestamp` is TEXT. Other dialects ignore it. An existing
+   * table cannot be changed to or from it.
+   */
+  readonly strict?: boolean;
+  /** SQLite only: `WITHOUT ROWID`, which needs a primary key and no `serial()`. Other dialects ignore it. */
+  readonly withoutRowid?: boolean;
 }
 ````
 
@@ -1036,6 +1060,7 @@ export declare function doublePrecision(): NullableColumn<number>;
 - declared in: dist/schema/column.d.mts
 
 ````ts
+/** The same as `text().oneOf(values)`. */
 export declare function enumType<T extends string>(...values: [T, ...T[]]): NullableColumn<T>;
 ````
 
