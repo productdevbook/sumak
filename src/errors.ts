@@ -1,3 +1,5 @@
+import { utf8Length } from "./utils/utf8.ts"
+
 export type SumakErrorCode =
   | "SUMAK_QUERY_EMPTY"
   | "SUMAK_QUERY_CONFLICT"
@@ -476,6 +478,55 @@ export class InvalidConfigError extends SumakError {
     super(message)
     this.name = "InvalidConfigError"
     if (option !== undefined) this.option = option
+  }
+}
+
+/** A statement binds more values, or more `VALUES` rows, than the database accepts. */
+export class ParameterLimitError extends SumakError {
+  readonly code = "SUMAK_DIALECT_PARAM_LIMIT"
+  readonly dialect: string
+  readonly limit: number
+  readonly count: number
+  /** `"parameters"` for bound values, `"rows"` for the rows of an `INSERT … VALUES`. */
+  readonly kind: "parameters" | "rows"
+  constructor(args: {
+    dialect: string
+    limit: number
+    count: number
+    kind?: "parameters" | "rows"
+    message: string
+  }) {
+    super(args.message)
+    this.name = "ParameterLimitError"
+    this.dialect = args.dialect
+    this.limit = args.limit
+    this.count = args.count
+    this.kind = args.kind ?? "parameters"
+  }
+}
+
+/** A name is longer than the database allows. A name the user wrote is never shortened. */
+export class IdentifierTooLongError extends SumakError {
+  readonly code = "SUMAK_DIALECT_IDENTIFIER_LENGTH"
+  readonly dialect: string
+  readonly identifier: string
+  readonly limit: number
+  readonly unit: "bytes" | "characters"
+  constructor(args: {
+    dialect: string
+    identifier: string
+    limit: number
+    unit: "bytes" | "characters"
+  }) {
+    const length = args.unit === "bytes" ? utf8Length(args.identifier) : args.identifier.length
+    super(
+      `The name "${args.identifier}" is ${length} ${args.unit} long; ${args.dialect} allows ${args.limit}. Use a shorter name.`,
+    )
+    this.name = "IdentifierTooLongError"
+    this.dialect = args.dialect
+    this.identifier = args.identifier
+    this.limit = args.limit
+    this.unit = args.unit
   }
 }
 

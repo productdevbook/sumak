@@ -21,7 +21,7 @@ import { assertFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
 import { versionAtLeast } from "../dialect/version.ts"
 import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
-import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
+import { quoteAlias, quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
 import { BasePrinter } from "./base.ts"
 
@@ -220,7 +220,7 @@ export class MysqlPrinter extends BasePrinter {
     for (const join of node.joins) parts.push(this.printJoin(join))
 
     const target = node.table.alias
-      ? quoteIdentifier(node.table.alias, this.dialect)
+      ? quoteAlias(node.table.alias, this.dialect)
       : quoteTableRef(node.table.name, this.dialect, node.table.schema, node.table.catalog)
     parts.push("SET")
     const sets = node.set.map(
@@ -243,7 +243,7 @@ export class MysqlPrinter extends BasePrinter {
     else if (node.mode === "natural") mode = " IN NATURAL LANGUAGE MODE"
     let result = `MATCH(${cols}) AGAINST(${query}${mode})`
     if (node.alias) {
-      result += ` AS ${quoteIdentifier(node.alias, this.dialect)}`
+      result += ` AS ${quoteAlias(node.alias, this.dialect)}`
     }
     return result
   }
@@ -359,7 +359,7 @@ export class MysqlPrinter extends BasePrinter {
     assertFeature(this.info, "JSON_ARROW")
     const pathLiteral = jsonPathLiteral(node.path, "mysql")
     const result = `${this.printExpression(node.expr)}${node.operator}${pathLiteral}`
-    return node.alias ? `${result} AS ${quoteIdentifier(node.alias, this.dialect)}` : result
+    return node.alias ? `${result} AS ${quoteAlias(node.alias, this.dialect)}` : result
   }
 
   /** MySQL does not support `DELETE … RETURNING` — PG / SQLite 3.35+ only. */
@@ -587,6 +587,6 @@ export class MysqlPrinter extends BasePrinter {
     const magnitude = Math.abs(node.amount)
     const unitKeyword = node.unit.toUpperCase()
     const inner = `${fn}(${this.printExpression(node.expr)}, INTERVAL ${magnitude} ${unitKeyword})`
-    return node.alias ? `${inner} AS ${quoteIdentifier(node.alias, this.dialect)}` : inner
+    return node.alias ? `${inner} AS ${quoteAlias(node.alias, this.dialect)}` : inner
   }
 }

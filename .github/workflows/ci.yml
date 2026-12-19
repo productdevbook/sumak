@@ -105,6 +105,12 @@ jobs:
           test/integration/dockerized/pg-types-roundtrip.test.ts
           test/integration/mysql.test.ts
           test/integration/dockerized/pg-versions.test.ts
+      - name: 🧪 Statement and name limits on MySQL
+        env:
+          LIVE_LIMITS_PORT: "3307"
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/limits-live.test.ts
 
   live-postgres:
     runs-on: ubuntu-latest
@@ -177,3 +183,10 @@ jobs:
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/mariadb.test.ts
+      - name: 🧪 Statement and name limits on MariaDB ${{ matrix.mariadb }}
+        env:
+          LIVE_LIMITS_PORT: "3308"
+          LIVE_LIMITS_FLAVOR: mariadb
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/limits-live.test.ts

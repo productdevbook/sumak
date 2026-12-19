@@ -22,6 +22,7 @@ const {
   EmptyQueryError,
   ForbiddenByCaslError,
   GeneratedColumnError,
+  IdentifierTooLongError,
   InternalError,
   InvalidArgumentError,
   InvalidConfigError,
@@ -37,6 +38,7 @@ const {
   NestedTransactionOptionsError,
   NoReturningError,
   NotFoundError,
+  ParameterLimitError,
   RawResultNotScopedError,
   ResultDecodeError,
   RowScopeError,
@@ -116,6 +118,18 @@ export const ERROR_SAMPLES: readonly ErrorSample[] = [
     entry: "sumak",
     make: () => new GeneratedColumnError({ table: "t", column: "c" }),
     when: "`values()`, `set()` or an upsert writes a `generatedAlwaysAs` column.",
+  },
+  {
+    name: "IdentifierTooLongError",
+    entry: "sumak",
+    make: () =>
+      new IdentifierTooLongError({
+        dialect: "pg",
+        identifier: "x".repeat(64),
+        limit: 63,
+        unit: "bytes",
+      }),
+    when: "A table, column or alias is longer than the database allows: 63 bytes on PostgreSQL, 64 characters on MySQL, 128 on SQL Server.",
   },
   {
     name: "InternalError",
@@ -239,6 +253,13 @@ export const ERROR_SAMPLES: readonly ErrorSample[] = [
     entry: "sumak",
     make: () => new NotFoundError("select 1"),
     when: "`.one()` got no row.",
+  },
+  {
+    name: "ParameterLimitError",
+    entry: "sumak",
+    make: () =>
+      new ParameterLimitError({ dialect: "pg", limit: 65535, count: 70000, message: "x" }),
+    when: "A statement binds more values than the database accepts, or an `INSERT … VALUES` has more rows than SQL Server's 1000.",
   },
   {
     name: "RawResultNotScopedError",

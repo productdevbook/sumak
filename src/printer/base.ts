@@ -63,7 +63,8 @@ import { encodeParam } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { CompiledQuery, ParamType, SetOperator, SQLDialect } from "../types.ts"
 import { bindParam } from "../utils/bind.ts"
-import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
+import { quoteAlias, quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
+import { assertValuesRows } from "../utils/limits.ts"
 import { formatParam } from "../utils/param.ts"
 import { resolveRawSentinels } from "../utils/raw-sentinel.ts"
 import { quoteStringLiteral, validateDataType, validateFunctionName } from "../utils/security.ts"
@@ -344,6 +345,7 @@ export class BasePrinter implements Printer {
           }
         })
       }
+      assertValuesRows(node.values.length, node, this.dialect)
       parts.push("VALUES")
       const rows = node.values.map(
         (row) => `(${row.map((v) => this.printExpression(v)).join(", ")})`,
@@ -602,16 +604,16 @@ export class BasePrinter implements Printer {
     const magnitude = Math.abs(node.amount)
     const unitPlural = `${node.unit}s`
     const inner = `(${this.printExpression(node.expr)} ${op} INTERVAL '${magnitude} ${unitPlural}')`
-    return node.alias ? `${inner} AS ${quoteIdentifier(node.alias, this.dialect)}` : inner
+    return node.alias ? `${inner} AS ${quoteAlias(node.alias, this.dialect)}` : inner
   }
 
   protected printColumnRef(node: ColumnRefNode): string {
     let result = node.table
-      ? `${quoteIdentifier(node.table, this.dialect)}.${quoteIdentifier(node.column, this.dialect)}`
+      ? `${quoteAlias(node.table, this.dialect)}.${quoteIdentifier(node.column, this.dialect)}`
       : quoteIdentifier(node.column, this.dialect)
 
     if (node.alias) {
-      result += ` AS ${quoteIdentifier(node.alias, this.dialect)}`
+      result += ` AS ${quoteAlias(node.alias, this.dialect)}`
     }
     return result
   }
@@ -766,7 +768,7 @@ export class BasePrinter implements Printer {
   }
 
   protected withAlias(node: { readonly alias?: string }, sql: string): string {
-    return node.alias ? `${sql} AS ${quoteIdentifier(node.alias, this.dialect)}` : sql
+    return node.alias ? `${sql} AS ${quoteAlias(node.alias, this.dialect)}` : sql
   }
 
   /** `NAME([DISTINCT] args [ORDER BY …] [RETURNING t]) [WITHIN GROUP …] [FILTER …]`. */
@@ -843,7 +845,7 @@ export class BasePrinter implements Printer {
   protected printSubquery(node: SubqueryNode): string {
     let result = `(${this.printSelect(node.query)})`
     if (node.alias) {
-      result += ` AS ${quoteIdentifier(node.alias, this.dialect)}`
+      result += ` AS ${quoteAlias(node.alias, this.dialect)}`
     }
     return result
   }
@@ -970,7 +972,7 @@ export class BasePrinter implements Printer {
   }
 
   protected printStar(node: StarNode): string {
-    return node.table ? `${quoteIdentifier(node.table, this.dialect)}.*` : "*"
+    return node.table ? `${quoteAlias(node.table, this.dialect)}.*` : "*"
   }
 
   protected printTableRef(ref: TableRefNode): string {
@@ -980,7 +982,7 @@ export class BasePrinter implements Printer {
       result += ` ${this.printTemporalClause(ref.temporal)}`
     }
     if (ref.alias) {
-      result += ` AS ${quoteIdentifier(ref.alias, this.dialect)}`
+      result += ` AS ${quoteAlias(ref.alias, this.dialect)}`
     }
     return result
   }
@@ -995,13 +997,13 @@ export class BasePrinter implements Printer {
   protected printGraphTable(node: import("../ast/graph-nodes.ts").GraphTableNode): string {
     const pattern = this._inlineGraphPattern(node.match)
     const cols = node.columns
-      .map((c) => (c.alias ? `${c.expr} AS ${quoteIdentifier(c.alias, this.dialect)}` : c.expr))
+      .map((c) => (c.alias ? `${c.expr} AS ${quoteAlias(c.alias, this.dialect)}` : c.expr))
       .join(", ")
     const parts = [`GRAPH_TABLE (${quoteIdentifier(node.graph, this.dialect)}`, `MATCH ${pattern}`]
     if (node.where) parts.push(`WHERE ${this.printPredicate(node.where)}`)
     parts.push(`COLUMNS (${cols}))`)
     let result = parts.join(" ")
-    if (node.alias) result += ` AS ${quoteIdentifier(node.alias, this.dialect)}`
+    if (node.alias) result += ` AS ${quoteAlias(node.alias, this.dialect)}`
     return result
   }
 
@@ -1098,7 +1100,7 @@ export class BasePrinter implements Printer {
       .map((row) => `(${row.map((e) => this.printExpression(e)).join(", ")})`)
       .join(", ")
     const aliasCols = node.columnAliases.map((c) => quoteIdentifier(c, this.dialect)).join(", ")
-    return `(VALUES ${rows}) AS ${quoteIdentifier(node.alias, this.dialect)} (${aliasCols})`
+    return `(VALUES ${rows}) AS ${quoteAlias(node.alias, this.dialect)} (${aliasCols})`
   }
 
   protected printOrderBy(node: OrderByNode): string {
@@ -1134,7 +1136,7 @@ export class BasePrinter implements Printer {
         : this.printLiteral({ type: "literal", value: node.path })
     let result = `${this.printExpression(node.expr)}${node.operator}${pathLiteral}`
     if (node.alias) {
-      result += ` AS ${quoteIdentifier(node.alias, this.dialect)}`
+      result += ` AS ${quoteAlias(node.alias, this.dialect)}`
     }
     return result
   }
@@ -1163,7 +1165,7 @@ export class BasePrinter implements Printer {
     if (node.windowName !== undefined) {
       parts.push(quoteIdentifier(node.windowName, this.dialect))
       if (node.alias) {
-        parts.push("AS", quoteIdentifier(node.alias, this.dialect))
+        parts.push("AS", quoteAlias(node.alias, this.dialect))
       }
       return parts.join(" ")
     }
@@ -1184,7 +1186,7 @@ export class BasePrinter implements Printer {
     parts.push(`(${overParts.join(" ")})`)
 
     if (node.alias) {
-      parts.push("AS", quoteIdentifier(node.alias, this.dialect))
+      parts.push("AS", quoteAlias(node.alias, this.dialect))
     }
     return parts.join(" ")
   }
@@ -1286,7 +1288,7 @@ export class BasePrinter implements Printer {
       parts.push(this.printTableRef(node.source))
     }
 
-    parts.push("AS", quoteIdentifier(node.sourceAlias, this.dialect))
+    parts.push("AS", quoteAlias(node.sourceAlias, this.dialect))
     parts.push("ON", this.printPredicate(node.on))
 
     for (const when of node.whens) {
@@ -1355,7 +1357,7 @@ export class BasePrinter implements Printer {
   }
 
   protected printAliasedExpr(node: AliasedExprNode): string {
-    return `${this.printExpression(node.expr)} AS ${quoteIdentifier(node.alias, this.dialect)}`
+    return `${this.printExpression(node.expr)} AS ${quoteAlias(node.alias, this.dialect)}`
   }
 
   protected printTuple(node: TupleNode): string {
@@ -1383,7 +1385,7 @@ export class BasePrinter implements Printer {
     const lang = node.language ? `${quoteStringLiteral(node.language, this.dialect)}, ` : ""
     let result = `(to_tsvector(${lang}${cols}) @@ to_tsquery(${lang}${this.printExpression(node.query)}))`
     if (node.alias) {
-      result += ` AS ${quoteIdentifier(node.alias, this.dialect)}`
+      result += ` AS ${quoteAlias(node.alias, this.dialect)}`
     }
     return result
   }

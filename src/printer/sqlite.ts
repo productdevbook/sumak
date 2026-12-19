@@ -16,7 +16,7 @@ import type {
 import { assertFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
 import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
-import { quoteIdentifier } from "../utils/identifier.ts"
+import { quoteAlias } from "../utils/identifier.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
 import { BasePrinter } from "./base.ts"
 
@@ -160,7 +160,7 @@ export class SqlitePrinter extends BasePrinter {
     }
     const pathLiteral = jsonPathLiteral(node.path, "sqlite")
     const result = `${this.printExpression(node.expr)}${node.operator}${pathLiteral}`
-    return node.alias ? `${result} AS ${quoteIdentifier(node.alias, this.dialect)}` : result
+    return node.alias ? `${result} AS ${quoteAlias(node.alias, this.dialect)}` : result
   }
 
   /**
@@ -312,7 +312,7 @@ export class SqlitePrinter extends BasePrinter {
     const col = node.columns.length > 0 ? this.printExpression(node.columns[0]) : "'*'"
     let result = `(${col} MATCH ${this.printExpression(node.query)})`
     if (node.alias) {
-      result += ` AS ${quoteIdentifier(node.alias, this.dialect)}`
+      result += ` AS ${quoteAlias(node.alias, this.dialect)}`
     }
     return result
   }
@@ -338,6 +338,6 @@ export class SqlitePrinter extends BasePrinter {
     const unitPlural = `${node.unit}s`
     const modifier = `'${sign}${magnitude} ${unitPlural}'`
     const inner = `datetime(${this.printExpression(node.expr)}, ${modifier})`
-    return node.alias ? `${inner} AS ${quoteIdentifier(node.alias, this.dialect)}` : inner
+    return node.alias ? `${inner} AS ${quoteAlias(node.alias, this.dialect)}` : inner
   }
 }

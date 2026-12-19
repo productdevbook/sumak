@@ -1,3 +1,5 @@
+import { utf8Length, utf8Prefix } from "./utf8.ts"
+
 export type ColumnConstraintKind = "unique" | "check" | "foreign_key"
 
 const SUFFIX: Record<ColumnConstraintKind, string> = {
@@ -27,6 +29,6 @@ export function columnConstraintName(
   kind: ColumnConstraintKind,
 ): string {
   const name = `${table}_${column}_${SUFFIX[kind]}`
-  if (name.length <= MAX_LENGTH) return name
-  return `${name.slice(0, MAX_LENGTH - 9)}_${hash(name)}`
+  if (name.length * 3 <= MAX_LENGTH || utf8Length(name) <= MAX_LENGTH) return name
+  return `${utf8Prefix(name, MAX_LENGTH - 9)}_${hash(name)}`
 }

@@ -12,6 +12,7 @@ Four guides, newest first: [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.
   - [MySQL, SQLite and SQL Server types](#mysql-sqlite-and-sql-server-types)
   - [Enumerated text columns](#enumerated-text-columns)
   - [Dialect versions](#dialect-versions)
+  - [Statement and name limits](#statement-and-name-limits)
 - [0.4 to 0.5](#04-to-05)
   - [Errors](#errors)
   - [Entries and names](#entries-and-names)
@@ -222,8 +223,45 @@ Other changes with it:
 - `FEATURES` entries are `{ label, dialects, since, hint }`: `since` is the first version per engine (`pg`, `mysql`, `mariadb`, `sqlite`, `mssql`) and `hint` is the way forward. `supportsFeature(dialect, name)` and `assertFeature(dialect, name)` take a dialect value and read its version; given a name (`"pg"`) they answer for the oldest supported release. New entries: `CAST_AS_JSON`, `JSON_RETURNING_CLAUSE`, `WITH_BEFORE_UPDATE_DELETE`, `SYSTEM_USER_FN`; `USER_FNS` no longer covers `SYSTEM_USER`.
 - The `Dialect` value has new fields: `flavor`, `engine`, `version` (`{ raw, major, minor }`), `versionGiven`, `capabilities` and `supports(feature)`. A `Dialect` you built by hand needs them; build it with the factories.
 - `UnsupportedDialectFeatureError` has `alternatives` (the dialects that have the feature) and, for a feature that exists in a newer release, `since`. The message names the dialect and version, the hint and where to run it: `RETURNING is not supported in mysql 8.4. Read the row back with a SELECT in the same transaction, or use \`insertId\` on MySQL. Run on pg, mariadb or sqlite.`; a feature a newer release has reads `RETURNING / OUTPUT on MERGE needs PostgreSQL 17 or later; this dialect is 15.` followed by the hint.
-- `db.dialect.capabilities` is a frozen record of what the database allows (`maxParameters`, `maxIdentifierLength`, `maxRowsPerValues`, `nativeBoolean`, `returning`, `upsert`, `transactionalDdl`, ...). Nothing enforces it yet.
+- `db.dialect.capabilities` is a frozen record of what the database allows (`maxParameters`, `maxIdentifierLength`, `maxRowsPerValues`, `nativeBoolean`, `returning`, `upsert`, `transactionalDdl`, ...). The parameter, row and name limits are enforced; see [Statement and name limits](#statement-and-name-limits).
 - New exports: the types `Dialect`, `DialectVersion`, `Engine` and `Capabilities` from `sumak`, and `PgOptions`, `MysqlOptions`, `SqliteOptions`, `MssqlOptions` from the dialect entries.
+
+### Statement and name limits
+
+**A statement that binds too many values, and a name that is too long, throw when the query is compiled.** The database would refuse the statement, or on PostgreSQL cut the name without a word. `.toSQL()`, `.many()`, `.exec()`, `.toCompiled()` and `db.compile()` all check.
+
+| Limit                           | PostgreSQL | MySQL, MariaDB | SQLite | SQL Server |
+| ------------------------------- | ---------- | -------------- | ------ | ---------- |
+| Bound values in one statement   | 65535      | 65535          | 32766  | 2098       |
+| Rows in one `INSERT ... VALUES` | none       | none           | none   | 1000       |
+| A table, column or index name   | 63 bytes   | 64 characters  | none   | 128 chars  |
+| An alias                        | 63 bytes   | 255 characters | none   | 128 chars  |
+
+**Before**
+
+```ts old
+// 70000 bound values: the driver or the server fails
+await db.insertInto("events").values(rows).exec()
+```
+
+**After**
+
+```ts
+// ParameterLimitError: INSERT INTO "events" binds 70000 parameters; pg allows 65535. Split the rows into several inserts
+for (let i = 0; i < rows.length; i += 5000) {
+  await db
+    .insertInto("events")
+    .values(rows.slice(i, i + 5000))
+    .exec()
+}
+```
+
+- SQL Server accepts 2100 parameters, and the driver spends two of them on `sp_executesql`, so a statement can bind 2098.
+- `ParameterLimitError` (`SUMAK_DIALECT_PARAM_LIMIT`) has `dialect`, `limit`, `count` and `kind` (`"parameters"`, or `"rows"` for the 1000 rows of SQL Server). `LIMIT` and `OFFSET` are printed as numbers and are not counted.
+- `sumak({ maxParameters })` sets the limit, a positive integer. Lower it for a pooler or proxy that allows less; raise it only when you know your server allows more. `db.dialect.capabilities` is not changed.
+- `IdentifierTooLongError` (`SUMAK_DIALECT_IDENTIFIER_LENGTH`) has `dialect`, `identifier`, `limit` and `unit` (`"bytes"` on PostgreSQL, `"characters"` elsewhere). A name you wrote is never shortened. Rename it, or give the column a shorter `.name()`.
+- Constraint names that sumak generates (`<table>_<column>_key`, `_check`, `_fkey`) are at most 63 UTF-8 bytes on every database; a longer one is cut to 54 bytes, `_` and 8 hex digits of its hash. An ASCII name is the same as before. A name with non-ASCII letters that is 63 characters or less but more than 63 bytes is now shortened too. A live database that holds the old name, the whole name or the name PostgreSQL cut gets no migration step: constraints are matched by what they say, not by name. Only a constraint a migration adds gets the new name.
+- New exports: `ParameterLimitError` and `IdentifierTooLongError`.
 
 ## 0.4 to 0.5
 
