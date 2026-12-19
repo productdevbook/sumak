@@ -183,7 +183,7 @@ const schema = defineSchema({
 - `.references("table", "column")` is a foreign key. Both names are checked against the schema.
 - Also: `.unique()`, `.check()`, `.onDelete()`, `.onUpdate()`, `.comment()`. Table level constraints, composite keys and indexes go through `defineTable(name, columns, { constraints, indexes })`.
 
-The factories are `integer`, `bigint`, `smallint`, `serial`, `bigserial`, `text`, `varchar`, `char`, `boolean`, `timestamp`, `timestamptz`, `date`, `time`, `interval`, `uuid`, `json`, `jsonb`, `numeric`, `real`, `doublePrecision`, `bytea` and `enumType`. `sumak/schema` re-exports them; that entry is deprecated: import from `sumak`.
+The factories are `integer`, `bigint`, `smallint`, `serial`, `bigserial`, `text`, `varchar`, `char`, `boolean`, `timestamp`, `timestamptz`, `date`, `time`, `interval`, `uuid`, `json`, `jsonb`, `numeric`, `real`, `doublePrecision`, `bytea` and `enumType`. Import them from `sumak`.
 
 #### Column names
 
@@ -3498,7 +3498,7 @@ export default defineConfig({
 })
 ```
 
-`schema()` returns a `defineSchema()` value, or a `sumak()` instance built from one. A plain `{ tables }` object is no longer accepted: wrap it in `defineSchema`. `namespace` picks the PostgreSQL schema (default `public`); `namespaces` lists more PostgreSQL schemas to read (`migrate` and `generate` default to the `schemas` of the schema definition); `outFile` is where `generate` and `introspect` write by default. The CLI builds the dialect from `dialect` with its defaults: the oldest supported version, and for `"mysql"` the MySQL flavor, not MariaDB.
+`schema()` returns a `defineSchema()` value, or a `sumak()` instance built from one. A plain `{ tables }` object is no longer accepted: wrap it in `defineSchema`. `namespace` picks the PostgreSQL schema (default `public`); `namespaces` lists more PostgreSQL schemas to read (`migrate` and `generate` default to the `schemas` of the schema definition); `outFile` is where `generate` and `introspect` write by default. Given a `defineSchema()` value, the CLI builds the dialect from `dialect` with its defaults: the oldest supported version, and the MySQL flavor for `"mysql"`. To target MariaDB or a newer version, return a `sumak()` instance: the CLI uses its dialect, and throws when it is for another database than `dialect` names.
 
 ```bash
 sumak migrate plan           # print the DDL that would run; changes nothing

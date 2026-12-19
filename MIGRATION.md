@@ -4,6 +4,7 @@ Four guides, newest first: [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.
 
 - [0.5 to 0.6](#05-to-06)
   - [Column names](#column-names)
+  - [Removed names](#removed-names)
   - [Plugins](#plugins)
   - [Dialect versions](#dialect-versions)
   - [Statement and name limits](#statement-and-name-limits)
@@ -76,6 +77,15 @@ const db = sumak({ dialect: pgDialect(), schema })
 - After-hooks (`query:after`) see the node that was printed: database names.
 - `generateSchemaCode` takes `casing: "auto" | "snake_case" | "none"` (default `auto`) and `sumak introspect` takes `--casing`. With `auto`, a live schema whose columns all fit snake_case is written with `casing: "snake_case"` and camelCase keys; pass `none` for the old output.
 
+### Removed names
+
+**What 0.5 deprecated is gone.**
+
+| 0.5                                               | 0.6                                                                 |
+| ------------------------------------------------- | ------------------------------------------------------------------- |
+| `import { text } from "sumak/schema"`             | `import { text } from "sumak"`                                      |
+| `Selectable<T>`, `Insertable<T>`, `Updateable<T>` | `InferSelectModel<T>`, `InferInsertModel<T>`, `InferUpdateModel<T>` |
+
 ### Plugins
 
 **A plugin's default column is a database name and must exist.** `softDelete`, `multiTenant`, `optimisticLock` and `audit` resolve `deleted_at`, `tenant_id`, `version`, `created_at`, `updated_at`, and with `userId` also `created_by` and `updated_by`, through the name map on every listed table. A missing one throws `InvalidConfigError` at `sumak()` and `db.use()`; name another column with the plugin's `column`, `createdAt`, `updatedAt`, `createdBy` or `updatedBy` option, which takes a key. `SumakPlugin` gains an optional `bind(schema)`.
@@ -131,6 +141,7 @@ Other changes with it:
 - A MySQL `VALUES` table prints `VALUES ROW(?, ?), ROW(?, ?)`; the old `VALUES (?, ?)` form is a syntax error on MySQL 8.4.
 - `CAST(... AS JSON)` throws on MariaDB only; bind the value with `sql.json()`, or write it to a json column.
 - `EXPLAIN ANALYZE` on SQLite no longer type-checks or prints; SQLite has no such statement.
+- The CLI uses the dialect of a `sumak()` instance that `schema()` returns, so a migration can target MariaDB or a newer version. It used the defaults of `dialect` before. An instance for another database than `dialect` names throws `CliError`.
 - `pgDialect` and `mysqlDialect` are generic over their options, so a union of the factories is not callable. Write `{ pg: () => pgDialect(), mysql: () => mysqlDialect() }`, not `{ pg: pgDialect, mysql: mysqlDialect }`. The factories throw `InvalidConfigError` (`dialect.version`, `dialect.flavor`) for an unknown option, a version below the oldest supported, or a flavor other than `"mysql"` and `"mariadb"`.
 - `FEATURES` entries are `{ label, dialects, since, hint }`: `since` is the first version per engine (`pg`, `mysql`, `mariadb`, `sqlite`, `mssql`) and `hint` is the way forward. `supportsFeature(dialect, name)` and `assertFeature(dialect, name)` take a dialect value and read its version; given a name (`"pg"`) they answer for the oldest supported release. New entries: `CAST_AS_JSON`, `JSON_RETURNING_CLAUSE`, `WITH_BEFORE_UPDATE_DELETE`, `SYSTEM_USER_FN`, `ALTER_TABLE_CONSTRAINTS`, `ROLES` and the `INDEX_*` entries for the index options; `USER_FNS` no longer covers `SYSTEM_USER`.
 - The `Dialect` value has new fields: `flavor`, `engine`, `version` (`{ raw, major, minor }`), `versionGiven`, `capabilities` and `supports(feature)`. A `Dialect` you built by hand needs them; build it with the factories.
