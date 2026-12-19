@@ -46,6 +46,21 @@ export interface Mysql2Pool extends Mysql2Queryable {
 }
 ````
 
+## Mysql2QueryOptions
+
+- stability: stable
+- declared in: dist/drivers/mysql2.d.mts
+
+````ts
+/** The per-query options form of `query()`. */
+export interface Mysql2QueryOptions {
+  sql: string;
+  values?: unknown[];
+  timezone?: string;
+  supportBigNumbers?: boolean;
+}
+````
+
 ## Mysql2Queryable
 
 - stability: stable
@@ -60,7 +75,7 @@ export interface Mysql2Pool extends Mysql2Queryable {
  * import and lets tests hand in a mock with the same three methods.
  */
 export interface Mysql2Queryable {
-  query(sql: string, values?: unknown[]): Promise<[Record<string, unknown>[] | Mysql2OkPacket, unknown]>;
+  query(sql: string | Mysql2QueryOptions, values?: unknown[]): Promise<[Record<string, unknown>[] | Mysql2OkPacket, unknown]>;
 }
 ````
 

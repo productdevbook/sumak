@@ -85,7 +85,7 @@ describe("SELECT SQL on every dialect", () => {
         ],
         sqlite: [
           'SELECT "id" FROM "users" WHERE ((("age" > ?) AND ("active" = ?)) OR ("name" LIKE ?))',
-          [18, true, "a%"],
+          [18, 1, "a%"],
         ],
         mssql: [
           "SELECT [id] FROM [users] WHERE ((([age] > @p0) AND ([active] = @p1)) OR ([name] LIKE @p2))",
@@ -381,7 +381,7 @@ describe("SELECT SQL on every dialect", () => {
         ],
         sqlite: [
           'SELECT "id" FROM "users" UNION SELECT "id" FROM "users" WHERE ("age" > ?) UNION ALL SELECT "id" FROM "users" EXCEPT SELECT "id" FROM "users" WHERE ("active" = ?)',
-          [60, false],
+          [60, 0],
         ],
         mssql: [
           "SELECT [id] FROM [users] UNION SELECT [id] FROM [users] WHERE ([age] > @p0) UNION ALL SELECT [id] FROM [users] EXCEPT SELECT [id] FROM [users] WHERE ([active] = @p1)",
@@ -673,7 +673,7 @@ describe("SELECT SQL on every dialect", () => {
         ],
         sqlite: [
           'SELECT "id" FROM "users" WHERE ((((("age" BETWEEN ? AND ?) AND ("name" LIKE ?)) AND ("email" IS NULL)) AND (("id" IN (?, ?)) OR ("id" IS NULL))) AND (("active" = ?) OR (NOT ("managerId" != ?))))',
-          [18, 65, "a%", 1, 2, true, 3],
+          [18, 65, "a%", 1, 2, 1, 3],
         ],
         mssql: [
           "SELECT [id] FROM [users] WHERE ((((([age] BETWEEN @p0 AND @p1) AND ([name] LIKE @p2)) AND ([email] IS NULL)) AND (([id] IN (@p3, @p4)) OR ([id] IS NULL))) AND (([active] = @p5) OR (NOT ([managerId] != @p6))))",
@@ -791,7 +791,7 @@ describe("SELECT SQL on every dialect", () => {
         throws:
           "FILTER (WHERE ...) aggregate clause (rewrite as COUNT(CASE WHEN ... THEN 1 END) or SUM(CASE ...)) is not supported in mysql",
       },
-      sqlite: ['SELECT COUNT(*) FILTER (WHERE ?) AS "n" FROM "users"', [true]],
+      sqlite: ['SELECT COUNT(*) FILTER (WHERE ?) AS "n" FROM "users"', [1]],
       mssql: {
         throws:
           "FILTER (WHERE ...) aggregate clause (rewrite as COUNT(CASE WHEN ... THEN 1 END) or SUM(CASE ...)) is not supported in mssql",

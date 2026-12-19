@@ -39,19 +39,21 @@ function mockPool(opts: {
       return destroyed
     },
     async query(
-      sql: string,
+      sent: string | { sql: string; values?: readonly unknown[] },
       values?: readonly unknown[],
     ): Promise<[Record<string, unknown>[] | { affectedRows: number }, unknown]> {
-      log.push({ sql, params: values ?? [] })
+      const sql = typeof sent === "string" ? sent : sent.sql
+      log.push({ sql, params: (typeof sent === "string" ? values : sent.values) ?? [] })
       return [result(sql), []]
     },
     async getConnection() {
       return {
         async query(
-          sql: string,
+          sent: string | { sql: string; values?: readonly unknown[] },
           values?: readonly unknown[],
         ): Promise<[Record<string, unknown>[] | { affectedRows: number }, unknown]> {
-          connLog.push({ sql, params: values ?? [] })
+          const sql = typeof sent === "string" ? sent : sent.sql
+          connLog.push({ sql, params: (typeof sent === "string" ? values : sent.values) ?? [] })
           if (opts.failOn?.test(sql)) throw new Error(`mock fail: ${sql}`)
           return [result(sql), []]
         },

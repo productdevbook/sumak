@@ -205,6 +205,8 @@ export interface ColumnDef {
    * {@link FEATURES.OBJECT_COMMENTS}.
    */
   readonly comment?: string;
+  /** How a value is bound against this column and read back from it; set by the column factories. */
+  readonly codec?: Codec;
 }
 ````
 
@@ -771,7 +773,16 @@ export type WritableDb<S extends AnySchema> = S["__db"];
 - declared in: dist/schema/column.d.mts
 
 ````ts
+/** Read as a `bigint`; `{ mode: "number" }` reads a `number` and throws past 2^53. */
 export declare function bigint(): NullableColumn<bigint, bigint | number, bigint | number>;
+
+export declare function bigint(options: {
+  mode: "bigint";
+}): NullableColumn<bigint, bigint | number, bigint | number>;
+
+export declare function bigint(options: {
+  mode: "number";
+}): NullableColumn<number, bigint | number, bigint | number>;
 ````
 
 ## bigserial
@@ -816,7 +827,8 @@ export declare function char(length?: number): NullableColumn<string>;
 - declared in: dist/schema/column.d.mts
 
 ````ts
-export declare function date(): NullableColumn<Date, Date | string, Date | string>;
+/** A calendar date as `"YYYY-MM-DD"`; a `Date` written to it becomes its UTC date. */
+export declare function date(): NullableColumn<string, string | Date, string | Date>;
 ````
 
 ## defineSchema
@@ -938,7 +950,16 @@ export declare function namedEnum<const N extends string, const V extends readon
 - declared in: dist/schema/column.d.mts
 
 ````ts
+/** Read as a `string`, which keeps every digit; `{ mode: "number" }` reads a `number`. */
 export declare function numeric(precision?: number, scale?: number): NullableColumn<string, string | number, string | number>;
+
+export declare function numeric(options: {
+  mode: "string";
+}): NullableColumn<string, string | number, string | number>;
+
+export declare function numeric(options: {
+  mode: "number";
+}): NullableColumn<number, string | number, string | number>;
 ````
 
 ## real

@@ -8,10 +8,12 @@ import type { Driver } from "../../src/driver/types.ts"
  * `pg` or a real Postgres into the dev loop.
  *
  * PGlite returns rows with typed fields (strings, numbers, booleans,
- * dates, JSON…) already unpacked, which matches what
+ * dates, JSON…) already unpacked (a `timestamp` and a `date` as text, as the node-postgres adapter reads them), which matches what
  * {@link Driver.query} expects. Params use `$1`-style placeholders, so
  * the pg dialect's printer output plugs straight in.
  */
+const AS_TEXT = { 1114: (value: string) => value, 1082: (value: string) => value }
+
 export function pgliteDriver(pg: PGlite): Driver {
   return {
     connection: "single",
@@ -21,7 +23,7 @@ export function pgliteDriver(pg: PGlite): Driver {
         err.name = "AbortError"
         throw err
       }
-      const r = await pg.query<Record<string, unknown>>(sql, [...params])
+      const r = await pg.query<Record<string, unknown>>(sql, [...params], { parsers: AS_TEXT })
       return r.rows
     },
     async execute(sql, params, options) {
@@ -43,7 +45,7 @@ export function pgliteDriver(pg: PGlite): Driver {
         err.name = "AbortError"
         throw err
       }
-      const r = await pg.query<Record<string, unknown>>(sql, [...params])
+      const r = await pg.query<Record<string, unknown>>(sql, [...params], { parsers: AS_TEXT })
       for (const row of r.rows) {
         if (options?.signal?.aborted) {
           const err = new Error("The operation was aborted.")

@@ -2,6 +2,20 @@ import type { ForeignKeyAction } from "../ast/ddl-nodes.ts"
 import type { ExpressionNode } from "../ast/nodes.ts"
 import type { Expression } from "../ast/typed-expression.ts"
 import { quoteStringLiteral } from "../utils/security.ts"
+import {
+  bigintCodec,
+  bigintNumberCodec,
+  booleanCodec,
+  dateCodec,
+  jsonCodec,
+  numericCodec,
+  numericNumberCodec,
+  timeCodec,
+  timestampCodec,
+  timestamptzCodec,
+  uuidCodec,
+} from "./codec.ts"
+import type { Codec } from "./codec.ts"
 
 /**
  * Column-level CHECK constraint metadata. Captured on the builder and
@@ -87,6 +101,8 @@ export interface ColumnDef {
    * {@link FEATURES.OBJECT_COMMENTS}.
    */
   readonly comment?: string
+  /** How a value is bound against this column and read back from it; set by the column factories. */
+  readonly codec?: Codec
 }
 
 export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R extends string = never> {
@@ -346,8 +362,18 @@ export function integer(): NullableColumn<number> {
   return new ColumnBuilder("integer")
 }
 
-export function bigint(): NullableColumn<bigint, bigint | number, bigint | number> {
-  return new ColumnBuilder("bigint")
+/** Read as a `bigint`; `{ mode: "number" }` reads a `number` and throws past 2^53. */
+export function bigint(): NullableColumn<bigint, bigint | number, bigint | number>
+export function bigint(options: {
+  mode: "bigint"
+}): NullableColumn<bigint, bigint | number, bigint | number>
+export function bigint(options: {
+  mode: "number"
+}): NullableColumn<number, bigint | number, bigint | number>
+export function bigint(options?: { mode: "bigint" | "number" }): NullableColumn<any, any, any> {
+  return new ColumnBuilder("bigint", {
+    codec: options?.mode === "number" ? bigintNumberCodec : bigintCodec,
+  })
 }
 
 export function smallint(): NullableColumn<number> {
@@ -359,7 +385,7 @@ export function serial(): ColumnBuilder<number, number | undefined, number, true
 }
 
 export function bigserial(): ColumnBuilder<bigint, bigint | undefined, bigint, true> {
-  return new ColumnBuilder("bigserial", { hasDefault: true, isNotNull: true })
+  return new ColumnBuilder("bigserial", { hasDefault: true, isNotNull: true, codec: bigintCodec })
 }
 
 export function text(): NullableColumn<string> {
@@ -375,48 +401,64 @@ export function char(length?: number): NullableColumn<string> {
 }
 
 export function boolean(): NullableColumn<boolean> {
-  return new ColumnBuilder("boolean")
+  return new ColumnBuilder("boolean", { codec: booleanCodec })
 }
 
 export function timestamp(): NullableColumn<Date, Date | string, Date | string> {
-  return new ColumnBuilder("timestamp")
+  return new ColumnBuilder("timestamp", { codec: timestampCodec })
 }
 
 export function timestamptz(): NullableColumn<Date, Date | string, Date | string> {
-  return new ColumnBuilder("timestamptz")
+  return new ColumnBuilder("timestamptz", { codec: timestamptzCodec })
 }
 
-export function date(): NullableColumn<Date, Date | string, Date | string> {
-  return new ColumnBuilder("date")
+/** A calendar date as `"YYYY-MM-DD"`; a `Date` written to it becomes its UTC date. */
+export function date(): NullableColumn<string, string | Date, string | Date> {
+  return new ColumnBuilder("date", { codec: dateCodec })
 }
 
 export function time(): NullableColumn<string> {
-  return new ColumnBuilder("time")
+  return new ColumnBuilder("time", { codec: timeCodec })
 }
 
 export function uuid(): NullableColumn<string> {
-  return new ColumnBuilder("uuid")
+  return new ColumnBuilder("uuid", { codec: uuidCodec })
 }
 
 export function json<T = unknown>(): NullableColumn<T> {
-  return new ColumnBuilder("json")
+  return new ColumnBuilder("json", { codec: jsonCodec })
 }
 
 export function jsonb<T = unknown>(): NullableColumn<T> {
-  return new ColumnBuilder("jsonb")
+  return new ColumnBuilder("jsonb", { codec: jsonCodec })
 }
 
+/** Read as a `string`, which keeps every digit; `{ mode: "number" }` reads a `number`. */
 export function numeric(
   precision?: number,
   scale?: number,
-): NullableColumn<string, string | number, string | number> {
+): NullableColumn<string, string | number, string | number>
+export function numeric(options: {
+  mode: "string"
+}): NullableColumn<string, string | number, string | number>
+export function numeric(options: {
+  mode: "number"
+}): NullableColumn<number, string | number, string | number>
+export function numeric(
+  precisionOrOptions?: number | { mode: "string" | "number" },
+  scale?: number,
+): NullableColumn<any, any, any> {
+  const options = typeof precisionOrOptions === "object" ? precisionOrOptions : undefined
+  const precision = typeof precisionOrOptions === "number" ? precisionOrOptions : undefined
   const dt =
     precision != null
       ? scale != null
         ? `numeric(${precision},${scale})`
         : `numeric(${precision})`
       : "numeric"
-  return new ColumnBuilder(dt)
+  return new ColumnBuilder(dt, {
+    codec: options?.mode === "number" ? numericNumberCodec : numericCodec(scale),
+  })
 }
 
 export function real(): NullableColumn<number> {

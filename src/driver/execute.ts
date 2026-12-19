@@ -2,6 +2,8 @@ import type { ASTNode, SelectNode } from "../ast/nodes.ts"
 import { SumakError } from "../errors.ts"
 import type { ResultContext } from "../plugin/types.ts"
 import type { CompiledQuery } from "../types.ts"
+import { applyResultPlan } from "./result-plan.ts"
+import type { ResultPlan } from "./result-plan.ts"
 import type {
   Driver,
   DriverCallOptions,
@@ -29,6 +31,8 @@ export interface SumakExecutor {
   driver(): Driver
   driverOrNull(): Driver | undefined
   transformResult(rows: Row[], ctx?: ResultContext): Row[]
+  /** What decoding the rows of `node` needs; `undefined` when its rows pass through. */
+  resultPlan?(node: ASTNode): ResultPlan | undefined
   onQuery?(): OnQueryListener | undefined
 }
 
@@ -117,7 +121,11 @@ export class MissingDriverError extends SumakError {
  * the transformed rows. Kept separate from the driver call so a
  * transactional helper can decide when to apply transforms.
  */
-export type RowTransformer = (rows: Row[]) => Row[]
+export interface RowTransformer {
+  (rows: Row[]): Row[]
+  /** Passed to the driver with the query. */
+  hints?: DriverCallOptions["hints"]
+}
 
 /**
  * Monotonic correlation-id source for {@link QueryEvent.id}. Scoped to
@@ -214,12 +222,13 @@ export async function runQuery(
   options?: DriverCallOptions,
   listener?: OnQueryListener,
 ): Promise<Row[]> {
+  const call = transform.hints === undefined ? options : { ...options, hints: transform.hints }
   const rows = await withEvents(
     listener,
     "query",
     query.sql,
     query.params,
-    () => driver.query(query.sql, query.params, options),
+    () => driver.query(query.sql, query.params, call),
     (r) => ({ rowCount: r.length }),
   )
   return transform(rows)
@@ -227,7 +236,12 @@ export async function runQuery(
 
 /** Build a transform closure that forwards a ResultContext to the executor. */
 export function resultTransformer(exec: SumakExecutor, ctx?: ResultContext): RowTransformer {
-  return (rows: Row[]) => exec.transformResult(rows, ctx)
+  const plan = ctx?.node === undefined ? undefined : exec.resultPlan?.(ctx.node)
+  if (plan === undefined) return (rows: Row[]) => exec.transformResult(rows, ctx)
+  const transform: RowTransformer = (rows: Row[]) =>
+    exec.transformResult(applyResultPlan(plan, rows), ctx)
+  if (plan.bigint) transform.hints = { bigint: true }
+  return transform
 }
 
 /**
@@ -320,6 +334,7 @@ export async function* runStream(
 ): AsyncIterable<Row> {
   const id = allocQueryEventId()
   const start = perfNow()
+  const call = transform.hints === undefined ? options : { ...options, hints: transform.hints }
   emit(listener, {
     phase: "start",
     kind: "query",
@@ -336,7 +351,7 @@ export async function* runStream(
       // pass rows through the row transform one by one so a
       // subjectType / masking plugin sees every row regardless of
       // whether it was buffered or streamed.
-      for await (const row of driver.stream(query.sql, query.params, options)) {
+      for await (const row of driver.stream(query.sql, query.params, call)) {
         const [transformed] = transform([row])
         yielded++
         if (transformed) yield transformed
@@ -346,7 +361,7 @@ export async function* runStream(
       // Not a true stream; documented on `.stream()` so callers
       // know to pair sumak with a streaming-capable driver when
       // memory matters.
-      const rows = await driver.query(query.sql, query.params, options)
+      const rows = await driver.query(query.sql, query.params, call)
       const transformed = transform(rows)
       for (const row of transformed) {
         yielded++

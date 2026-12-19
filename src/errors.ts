@@ -15,6 +15,7 @@ export type SumakErrorCode =
   | "SUMAK_DDL_INVALID"
   | "SUMAK_DIALECT_UNSUPPORTED"
   | "SUMAK_PARAM_TYPE"
+  | "SUMAK_RESULT_DECODE"
   | "SUMAK_SECURITY_UNSAFE_INPUT"
   | "SUMAK_ROW_SCOPE"
   | "SUMAK_ROW_CROSS_TENANT_JOIN"
@@ -310,6 +311,41 @@ export class InvalidParameterError extends SumakError {
     super(args.message)
     this.name = "InvalidParameterError"
     this.position = args.position
+  }
+}
+
+/**
+ * A value a driver returned could not become the type its column declares: a `bigint` column in
+ * `number` mode past 2^53, invalid JSON, `infinity` in a timestamp. The message never holds the value.
+ */
+export class ResultDecodeError extends SumakError {
+  readonly code = "SUMAK_RESULT_DECODE"
+  /** The table the column belongs to; `undefined` for a computed column. */
+  readonly table: string | undefined
+  /** The column, or the output name of a computed one; `undefined` until a result plan names it. */
+  readonly column: string | undefined
+  /** The `name` of the codec that refused. */
+  readonly codec: string
+  readonly reason: string
+  constructor(args: {
+    codec: string
+    reason: string
+    table?: string | undefined
+    column?: string | undefined
+    cause?: unknown
+  }) {
+    const where =
+      args.column === undefined
+        ? "a result value"
+        : `column "${args.table === undefined ? args.column : `${args.table}.${args.column}`}"`
+    super(`${where} could not be decoded by the "${args.codec}" codec: ${args.reason}`, {
+      cause: args.cause,
+    })
+    this.name = "ResultDecodeError"
+    this.table = args.table
+    this.column = args.column
+    this.codec = args.codec
+    this.reason = args.reason
   }
 }
 

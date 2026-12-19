@@ -184,6 +184,24 @@ const schema = defineSchema({
 
 The factories are `integer`, `bigint`, `smallint`, `serial`, `bigserial`, `text`, `varchar`, `char`, `boolean`, `timestamp`, `timestamptz`, `date`, `time`, `interval`, `uuid`, `json`, `jsonb`, `numeric`, `real`, `doublePrecision`, `bytea` and `enumType`. `sumak/schema` re-exports them; that entry is deprecated and goes in 0.6.
 
+#### Column codecs
+
+Every column has a codec: what a value becomes when it is bound against the column, and what the driver's value becomes when a row is read. You write and read the TypeScript type of the column on every database.
+
+| Column                         | Read as                                     | Written                                                                      |
+| ------------------------------ | ------------------------------------------- | ---------------------------------------------------------------------------- |
+| `boolean()`                    | `boolean`                                   | `1` / `0` on SQLite                                                          |
+| `timestamp()`, `timestamptz()` | `Date` (UTC)                                | a `Date`, or an ISO string with an offset, as UTC text                       |
+| `date()`                       | `string` `"YYYY-MM-DD"`                     | that string or a `Date` (its UTC day)                                        |
+| `bigint()`, `bigserial()`      | `bigint`, exact beyond 2^53                 | a `bigint`, an integer or a decimal string                                   |
+| `bigint({ mode: "number" })`   | `number`; `ResultDecodeError` outside ±2^53 | the same                                                                     |
+| `numeric()`                    | `string`                                    | a string or a number                                                         |
+| `numeric({ mode: "number" })`  | `number`                                    | the same                                                                     |
+| `json()`, `jsonb()`            | the parsed value                            | any value JSON can hold, as JSON text; do not call `JSON.stringify` yourself |
+| `uuid()`, `time()`             | `string` (lower-case uuid)                  | a string                                                                     |
+
+Rows are decoded from the schema before `result:transform` hooks and result plugins run: a selected column, an aliased one, a joined one, `select *` and `returning` all resolve to their column. `count()` is a number on every database, `sum()` and `avg()` are numbers, and the result of `jsonAgg`, `jsonBuildObject` and `toJson` is parsed where the driver returns text (SQLite, SQL Server). A value that cannot be decoded throws `ResultDecodeError` (`SUMAK_RESULT_DECODE`) with the `table`, `column` and codec, never the value. A column or expression sumak cannot resolve, and the rows of `db.raw` and `executeCompiled`, are returned as the driver gave them. [MIGRATION.md](./MIGRATION.md#values-in-and-out) lists what each database returned before.
+
 ### Row types (`InferSelectModel`, etc.)
 
 Three helpers give the row shapes of one table, for function arguments, API responses and form payloads:
@@ -951,7 +969,7 @@ db.selectFrom("users")
 
 ### A whole statement: `db.raw`
 
-`db.raw` takes a template for a complete statement. Values are parameters, and it runs through the same plugins and hooks. It has `toSQL`, `many`, `one`, `first` and `exec`.
+`db.raw` takes a template for a complete statement. Values are parameters, and it runs through the same plugins and hooks. It has `toSQL`, `many`, `one`, `first` and `exec`. Its rows are returned as the driver gave them: there is no schema to decode them with.
 
 ```ts
 db.raw`SELECT * FROM users WHERE id = ${1}`.toSQL()
@@ -961,7 +979,7 @@ db.raw`SELECT * FROM users WHERE id = ${1}`.toSQL()
 
 ### Parameters
 
-A parameter is `null`, a boolean, a finite number, a bigint, a string, a valid `Date` or a `Uint8Array`. A bigint is sent as its decimal string. Anything else throws when the query is compiled, because a driver may read an object or an array as SQL text (older mysql2 versions expand an object into SQL fragments).
+A parameter is `null`, a boolean, a finite number, a bigint, a string, a valid `Date` or a `Uint8Array`. A bigint is sent as its decimal string. A value bound against a column goes through the column's codec first (a `Date` is UTC text, a boolean is `1` or `0` on SQLite, an object for a json column is JSON text); a value with no column behind it (`val()`, a `sql` template) is encoded by its type. Anything else throws when the query is compiled, because a driver may read an object or an array as SQL text (older mysql2 versions expand an object into SQL fragments).
 
 - **JSON.** `sql.json(value)` binds JSON text. A json column in `values()` and `set()` takes the object directly, also bound as JSON text.
 - **PostgreSQL arrays.** `sql.array(values)`. The arguments of array functions are wrapped for you. On the other databases it throws.
@@ -2755,6 +2773,7 @@ The classes, one row per code, generated by `scripts/error-table.ts`:
 | `SUMAK_QUERY_NO_RETURNING`        | `NoReturningError`               | `sumak`         | `.many()`, `.one()` or `.first()` on a write without `returning()`.                     |
 | `SUMAK_QUERY_UNKNOWN_ALIAS`       | `UnknownAliasError`              | `sumak`         | A callback or `selectAll()` names an alias that is not in scope.                        |
 | `SUMAK_QUERY_UNKNOWN_COLUMN`      | `UnknownColumnError`             | `sumak`         | `values()`, `set()`, an upsert or MERGE names a column the table does not have.         |
+| `SUMAK_RESULT_DECODE`             | `ResultDecodeError`              | `sumak`         | A value a driver returned cannot become the type its column declares.                   |
 | `SUMAK_ROW_CROSS_TENANT_JOIN`     | `CrossTenantJoinError`           | `sumak`         | `multiTenant({ strict: true })` sees a listed and an unlisted table in one SELECT.      |
 | `SUMAK_ROW_NOT_FOUND`             | `NotFoundError`                  | `sumak`         | `.one()` got no row.                                                                    |
 | `SUMAK_ROW_SCOPE`                 | `RowScopeError`                  | `sumak`         | A row-scope plugin cannot filter a listed table in some position.                       |

@@ -43,6 +43,7 @@ export {
   varchar,
 } from "./column.ts"
 export type { ColumnDef } from "./column.ts"
+export type { Codec } from "./codec.ts"
 
 // Table
 export { defineTable } from "./table.ts"

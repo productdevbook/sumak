@@ -84,6 +84,11 @@ export interface DriverCallOptions {
    * Drivers that cannot do this ignore it, and the query runs as it always did.
    */
   readonly statementName?: string
+  /** What the rows will need, so a driver can choose client options; a driver may ignore it. */
+  readonly hints?: {
+    /** A column decodes to a `bigint`: read integers exactly. */
+    readonly bigint?: boolean
+  }
 }
 
 export interface TransactionOptions {

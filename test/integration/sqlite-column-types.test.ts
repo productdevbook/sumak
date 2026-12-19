@@ -74,7 +74,7 @@ describe("sqlite column types", () => {
     })
     await applyMigration(db, {}, tables)
     await db.insertInto("sct_big").values({ name: "a" }).exec()
-    expect(await db.selectFrom("sct_big").select("id").many()).toEqual([{ id: 1 }])
+    expect(await db.selectFrom("sct_big").select("id").many()).toEqual([{ id: 1n }])
   })
 
   it("stores and reads back a table with every factory type, then plans no changes", async () => {
@@ -120,8 +120,8 @@ describe("sqlite column types", () => {
         c_date: "2024-05-06",
         c_time: "07:08:09",
         c_uuid: "12345678901234567890123456789012",
-        c_json: '{"n":1.50}',
-        c_jsonb: "[1, 2]",
+        c_json: { n: 1.5 },
+        c_jsonb: [1, 2],
         c_numeric: 12.34,
         c_real: 1.5,
         c_double: 2.25,
@@ -134,18 +134,19 @@ describe("sqlite column types", () => {
       id: 1,
       c_smallint: 7,
       c_integer: 42,
-      c_bigint: 123456789012,
+      c_bigint: 123456789012n,
       c_text: "héllo ✓",
       c_varchar: "ünï",
       c_char: "abc",
-      c_boolean: 1,
-      c_timestamp: "2024-05-06T07:08:09.000Z",
+      c_boolean: true,
+      c_timestamp: new Date("2024-05-06T07:08:09.000Z"),
+      c_timestamptz: new Date("2024-05-06T07:08:09.000Z"),
       c_date: "2024-05-06",
       c_time: "07:08:09",
       c_uuid: "12345678901234567890123456789012",
-      c_json: '{"n":1.50}',
-      c_jsonb: "[1, 2]",
-      c_numeric: 12.34,
+      c_json: { n: 1.5 },
+      c_jsonb: [1, 2],
+      c_numeric: "12.34",
       c_real: 1.5,
       c_double: 2.25,
     })

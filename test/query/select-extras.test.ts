@@ -20,7 +20,7 @@ describe("$if", () => {
       {
         pg: ['SELECT "id", "name" FROM "events" WHERE ("active" = $1)', [true]],
         mysql: ["SELECT `id`, `name` FROM `events` WHERE (`active` = ?)", [true]],
-        sqlite: ['SELECT "id", "name" FROM "events" WHERE ("active" = ?)', [true]],
+        sqlite: ['SELECT "id", "name" FROM "events" WHERE ("active" = ?)', [1]],
         mssql: ["SELECT [id], [name] FROM [events] WHERE ([active] = @p0)", [true]],
       },
     )

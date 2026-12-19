@@ -6,6 +6,8 @@ import { runnersFor } from "./builder/runners.ts"
 import type { Dialect } from "./dialect/types.ts"
 import { MissingDriverError, runExecute, runQuery } from "./driver/execute.ts"
 import type { SumakExecutor } from "./driver/execute.ts"
+import { buildResultPlan } from "./driver/result-plan.ts"
+import type { ResultPlan } from "./driver/result-plan.ts"
 import { gatedDriver } from "./driver/scope.ts"
 import type { Scope } from "./driver/scope.ts"
 import { runPinned, runSavepoint, runTransaction } from "./driver/transaction.ts"
@@ -37,6 +39,7 @@ import type { DeleteBuilder } from "./query/delete.ts"
 import type { Needs } from "./query/gate.ts"
 import type { InsertBuilder } from "./query/insert.ts"
 import type { MergeTarget } from "./query/merge.ts"
+import { annotateParams } from "./query/param-codecs.ts"
 import { RawStatement } from "./query/raw.ts"
 import { SchemaRoot } from "./query/schema-root.ts"
 import type { TableAlias } from "./query/select.ts"
@@ -211,6 +214,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   readonly #scope: Scope | undefined
   readonly #write: WriteRoot<WritableDb<S>, D>
   readonly #ctx: QueryContext
+  readonly #plans = new WeakMap<ASTNode, ResultPlan>()
 
   /** The `defineSchema()` value this instance was built from. */
   readonly definition: S
@@ -414,6 +418,16 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     return combined
   }
 
+  /** What decoding the rows of `node` needs; `undefined` when its rows pass through. */
+  resultPlan(node: ASTNode): ResultPlan | undefined {
+    let plan = this.#plans.get(node)
+    if (plan === undefined) {
+      plan = buildResultPlan(node, this.#core.schema.normalized, this.#core.dialect.name)
+      this.#plans.set(node, plan)
+    }
+    return plan.columns.length === 0 ? undefined : plan
+  }
+
   /** Rows through the plugins' and hooks' `transformResult`. */
   transformResult(rows: Row[], ctx?: ResultContext): Row[] {
     let result = this.#core.manager.transformResult(rows, ctx)
@@ -469,6 +483,7 @@ function compileWith(core: Core, node: ASTNode | TclNode, binding?: Binding): Co
   if (core.normalize !== false) ast = normalizeQuery(ast, core.normalize)
 
   assertFiltersRows(ast, core.dialect.name)
+  ast = annotateParams(ast, core.schema.normalized)
 
   let query = core.dialect.createPrinter().print(ast)
   const after = core.hooks.callHook("query:after", {

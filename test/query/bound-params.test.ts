@@ -35,7 +35,14 @@ const dialects = {
 const unsupported = (n: number) =>
   `parameter ${n} has unsupported type object; a json column takes objects through the schema, otherwise use sql.json()`
 
-describe.each(Object.entries(dialects))("bound values on %s", (_, dialect) => {
+const seenOnTheWire = {
+  pg: "2026-01-02T00:00:00.000Z",
+  mysql: "2026-01-02 00:00:00.000",
+  sqlite: "2026-01-02T00:00:00.000Z",
+  mssql: "2026-01-02T00:00:00.000",
+} as const
+
+describe.each(Object.entries(dialects))("bound values on %s", (name, dialect) => {
   const any = sumak({ dialect: dialect as never, schema }) as any
 
   const where = (value: unknown) =>
@@ -97,7 +104,7 @@ describe.each(Object.entries(dialects))("bound values on %s", (_, dialect) => {
   it("still binds plain values", () => {
     const date = new Date("2026-01-02T00:00:00Z")
     const q = any.insertInto("users").values({ name: "a", age: 3, seen: date }).toSQL()
-    expect(q.params).toEqual(["a", 3, date])
+    expect(q.params).toEqual(["a", 3, seenOnTheWire[name as keyof typeof seenOnTheWire]])
     expect(where(5n).params).toEqual(["5"])
   })
 

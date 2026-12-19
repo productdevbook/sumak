@@ -41,6 +41,7 @@ export {
 } from "./schema/index.ts"
 export type {
   CheckDef,
+  Codec,
   ColumnDef,
   ColumnType,
   ExcludeDef,
@@ -188,6 +189,7 @@ export {
   MissingContextError,
   NestedTransactionOptionsError,
   NoReturningError,
+  ResultDecodeError,
   RowScopeError,
   SecurityError,
   SumakError,

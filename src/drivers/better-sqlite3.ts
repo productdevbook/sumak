@@ -15,6 +15,8 @@ export interface BetterSqlite3Database {
 
 export interface BetterSqlite3Statement {
   all(...params: unknown[]): Record<string, unknown>[]
+  /** Reads every integer of this statement as a `bigint`. */
+  safeIntegers?(on?: boolean): BetterSqlite3Statement
   run(...params: unknown[]): { changes: number; lastInsertRowid: number | bigint }
   /** Present on the real statement; makes `lastInsertRowid` exact beyond 2^53. */
   safeIntegers?(toggleState?: boolean): unknown
@@ -27,6 +29,9 @@ export interface BetterSqlite3Statement {
    */
   iterate(...params: unknown[]): IterableIterator<Record<string, unknown>>
 }
+
+const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER)
+const MIN_SAFE = -MAX_SAFE
 
 /**
  * Adapt a `better-sqlite3` Database to sumak's {@link Driver}.
@@ -59,9 +64,24 @@ export function betterSqlite3Driver(db: BetterSqlite3Database): Driver {
     if (opts?.signal?.aborted) throw new AbortError()
   }
 
-  const runQuery = (sql: string, params: readonly unknown[]): Row[] => {
+  const runQuery = (
+    sql: string,
+    params: readonly unknown[],
+    hints: DriverCallOptions["hints"],
+  ): Row[] => {
     const stmt = db.prepare(sql)
-    return stmt.all(...params) as Row[]
+    if (hints?.bigint !== true || stmt.safeIntegers === undefined)
+      return stmt.all(...params) as Row[]
+    stmt.safeIntegers(true)
+    const rows = stmt.all(...params) as Row[]
+    for (const row of rows) {
+      for (const key of Object.keys(row)) {
+        const value = row[key]
+        if (typeof value === "bigint" && value >= MIN_SAFE && value <= MAX_SAFE)
+          row[key] = Number(value)
+      }
+    }
+    return rows
   }
 
   const runExecute = (sql: string, params: readonly unknown[]): ExecuteResult => {
@@ -78,7 +98,7 @@ export function betterSqlite3Driver(db: BetterSqlite3Database): Driver {
     connection: "single",
     async query(sql, params, options) {
       checkSignal(options)
-      return runQuery(sql, params)
+      return runQuery(sql, params, options?.hints)
     },
     async execute(sql, params, options) {
       checkSignal(options)

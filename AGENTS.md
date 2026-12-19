@@ -60,7 +60,7 @@ src/cli/commands/
 src/dialect/
   features.ts mssql.ts mysql.ts pg.ts sqlite.ts types.ts
 src/driver/
-  execute.ts insert-id.ts lease.ts scope.ts transaction.ts types.ts
+  execute.ts insert-id.ts lease.ts result-plan.ts scope.ts transaction.ts types.ts
 src/drivers/
   better-sqlite3.ts mssql.ts mysql2.ts pg.ts
 src/introspect/
@@ -84,11 +84,11 @@ src/printer/
   set-operation.ts sqlite.ts tcl.ts types.ts
 src/query/
   context.ts delete.ts expression.ts freeze.ts functions-mssql.ts functions-mysql.ts functions-pg.ts
-  functions-portable.ts functions-sqlite.ts functions.ts gate.ts insert.ts merge.ts raw.ts
-  schema-root.ts scope.ts select.ts soft-delete.ts sources.ts sql.ts update.ts write-root.ts
+  functions-portable.ts functions-sqlite.ts functions.ts gate.ts insert.ts merge.ts param-codecs.ts
+  raw.ts schema-root.ts scope.ts select.ts soft-delete.ts sources.ts sql.ts update.ts write-root.ts
   write.ts
 src/schema/
-  column.ts define-schema.ts index.ts named-enum.ts object-keys.ts schema-types.ts table.ts
+  codec.ts column.ts define-schema.ts index.ts named-enum.ts object-keys.ts schema-types.ts table.ts
   typed-ddl.ts types.ts
 src/utils/
   bind.ts constraint-name.ts edit-distance.ts identifier.ts integer.ts json-path.ts param.ts

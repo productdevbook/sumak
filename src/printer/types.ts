@@ -20,5 +20,10 @@ export interface Printer {
    * hand the driver the same values — a `bigint` reaching `pg` unconverted is
    * rejected by the driver.
    */
-  coerceParam(value: unknown, position?: number): unknown
+  coerceParam(
+    value: unknown,
+    position?: number,
+    codec?: import("../schema/codec.ts").Codec,
+    column?: string,
+  ): unknown
 }

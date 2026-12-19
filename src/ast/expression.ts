@@ -34,8 +34,15 @@ export function star(table?: string): StarNode {
 }
 
 /** @internal */
-export function param(index: number, value: unknown): ParamNode {
-  return { type: "param", index, value }
+export function param(
+  index: number,
+  value: unknown,
+  codec?: ParamNode["codec"],
+  column?: string,
+): ParamNode {
+  return codec === undefined
+    ? { type: "param", index, value }
+    : { type: "param", index, value, codec, column }
 }
 
 /** @internal */
