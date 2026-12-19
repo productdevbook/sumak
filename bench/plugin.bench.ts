@@ -2,7 +2,6 @@ import { test } from "vitest"
 
 import { pgDialect } from "../src/dialect/pg.ts"
 import { audit } from "../src/plugin/factories.ts"
-import { camelCase } from "../src/plugin/factories.ts"
 import { multiTenant } from "../src/plugin/factories.ts"
 import { softDelete } from "../src/plugin/factories.ts"
 import { subjectType } from "../src/plugin/factories.ts"
@@ -21,7 +20,6 @@ import { sumak } from "../src/sumak.ts"
  *   - multiTenant injects `tenant_id = $N` for every mapped table
  *   - audit timestamps INSERT/UPDATE (no SELECT cost, included as
  *     a "no-op on read" baseline)
- *   - camelCase rewrites identifiers on the way out (snake_case → camelCase)
  *   - subjectType stamps __typename on result rows (compile cost is
  *     zero; included as a sanity check)
  *
@@ -67,12 +65,6 @@ const withAudit = sumak({
   plugins: [audit({ tables: ["users"] })],
 })
 
-const withCamelCase = sumak({
-  dialect: pgDialect(),
-  schema,
-  plugins: [camelCase()],
-})
-
 const withSubjectType = sumak({
   dialect: pgDialect(),
   schema,
@@ -86,7 +78,6 @@ const withAll = sumak({
     softDelete({ tables: ["users"] }),
     multiTenant({ tables: ["users"], tenantId: () => 42 }),
     audit({ tables: ["users"] }),
-    camelCase(),
     subjectType({ tables: { users: "User" } }),
   ],
 })
@@ -113,13 +104,10 @@ test("plugin compile overhead", async ({ bench }) => {
     bench("+ audit", () => {
       selectQuery(withAudit)
     }),
-    bench("+ camelCase", () => {
-      selectQuery(withCamelCase)
-    }),
     bench("+ subjectType (result-only)", () => {
       selectQuery(withSubjectType)
     }),
-    bench("+ ALL FIVE plugins", () => {
+    bench("+ ALL FOUR plugins", () => {
       selectQuery(withAll)
     }),
   )

@@ -128,8 +128,7 @@ start, under CPU pressure, and through that plan reuse.
 `bench/plugin.bench.ts` measures the per-compile cost of each built-in
 plugin against a baseline (no plugins). softDelete and multiTenant add
 the most (~2.4× over baseline) because they rewrite the SELECT AST;
-camelCase and subjectType are nearly free because they only transform
-result rows. See PR #112 for the full table.
+subjectType is nearly free because it only transforms result rows. See PR #112 for the full table.
 
 ## Results (2026-08-21)
 

@@ -1,6 +1,5 @@
 import { AuditTimestampPlugin } from "./audit-timestamp.ts"
 import type { AuditTimestampConfig } from "./audit-timestamp.ts"
-import { CamelCasePlugin } from "./camel-case.ts"
 import { DataMaskingPlugin } from "./data-masking.ts"
 import type { DataMaskingConfig } from "./data-masking.ts"
 import { debugLogger as debugLoggerImpl } from "./debug-logger.ts"
@@ -60,10 +59,6 @@ export function queryLimit(config?: QueryLimitConfig): SumakPlugin {
 
 export function withSchema(schema: string): SumakPlugin {
   return new WithSchemaPlugin(schema)
-}
-
-export function camelCase(): SumakPlugin {
-  return new CamelCasePlugin()
 }
 
 export function optimisticLock(config: OptimisticLockConfig): SumakPlugin {

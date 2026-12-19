@@ -67,7 +67,7 @@ src/introspect/
   generate.ts index.ts mssql.ts mysql.ts pg-objects.ts pg.ts sqlite.ts types.ts
 src/migrate/
   db.ts diff.ts live-mssql.ts live-mysql.ts live-pg.ts live-shared.ts live-sql.ts live-sqlite.ts
-  live-tables.ts live.ts runner.ts schema-objects.ts schema-policies.ts schema-routines.ts
+  live-tables.ts live.ts lower.ts runner.ts schema-objects.ts schema-policies.ts schema-routines.ts
 src/normalize/
   expression.ts index.ts query.ts types.ts
 src/ns/
@@ -75,7 +75,7 @@ src/ns/
 src/optimize/
   index.ts optimizer.ts rules.ts types.ts
 src/plugin/
-  all-rows.ts audit-timestamp.ts camel-case.ts casl.ts data-masking.ts debug-logger.ts defaults.ts
+  all-rows.ts audit-timestamp.ts bind.ts casl.ts data-masking.ts debug-logger.ts defaults.ts
   factories.ts hooks.ts late-bound.ts multi-tenant.ts normalize-strings.ts optimistic-lock.ts
   plugin-manager.ts query-limit.ts result-context.ts row-scope.ts soft-delete.ts subject-type.ts
   types.ts validate-targets.ts validators.ts with-schema.ts
@@ -84,12 +84,12 @@ src/printer/
   set-operation.ts sqlite.ts tcl.ts types.ts
 src/query/
   context.ts delete.ts expression.ts freeze.ts functions-mssql.ts functions-mysql.ts functions-pg.ts
-  functions-portable.ts functions-sqlite.ts functions.ts gate.ts insert.ts merge.ts param-codecs.ts
-  raw.ts schema-root.ts scope.ts select.ts soft-delete.ts sources.ts sql.ts update.ts write-root.ts
-  write.ts
+  functions-portable.ts functions-sqlite.ts functions.ts gate.ts insert.ts map-names.ts merge.ts
+  param-codecs.ts raw.ts schema-root.ts scope-resolve.ts scope.ts select.ts soft-delete.ts
+  sources.ts sql.ts update.ts write-root.ts write.ts
 src/schema/
-  codec.ts column.ts define-schema.ts index.ts named-enum.ts object-keys.ts param-type.ts
-  schema-types.ts table.ts typed-ddl.ts types.ts
+  codec.ts column.ts define-schema.ts index.ts name-map.ts named-enum.ts object-keys.ts
+  param-type.ts schema-types.ts table.ts typed-ddl.ts types.ts
 src/utils/
   bind.ts constraint-name.ts edit-distance.ts identifier.ts integer.ts json-path.ts param.ts
   raw-sentinel.ts security.ts table-ref.ts

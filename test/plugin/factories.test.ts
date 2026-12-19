@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest"
 
 import { AuditTimestampPlugin } from "../../src/plugin/audit-timestamp.ts"
-import { CamelCasePlugin } from "../../src/plugin/camel-case.ts"
 import { DataMaskingPlugin } from "../../src/plugin/data-masking.ts"
 import {
   audit,
-  camelCase,
   dataMasking,
   multiTenant,
   optimisticLock,
@@ -50,11 +48,6 @@ describe("plugin factories — v0.1 API", () => {
   it("withSchema('public') returns a WithSchemaPlugin", () => {
     const p = withSchema("public")
     expect(p).toBeInstanceOf(WithSchemaPlugin)
-  })
-
-  it("camelCase() is the CamelCasePlugin", () => {
-    const p = camelCase()
-    expect(p).toBeInstanceOf(CamelCasePlugin)
   })
 
   it("optimisticLock() with callback", () => {

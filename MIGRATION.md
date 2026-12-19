@@ -1,7 +1,10 @@
 # Migrating sumak
 
-Three guides, newest first: [0.4 to 0.5](#04-to-05), [0.3 to 0.4](#03-to-04) and [0.2 to 0.3](#02-to-03). Code marked **Before** is the old version. Code marked **After** compiles against the new one.
+Four guides, newest first: [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.3 to 0.4](#03-to-04) and [0.2 to 0.3](#02-to-03). Code marked **Before** is the old version. Code marked **After** compiles against the new one.
 
+- [0.5 to 0.6](#05-to-06)
+  - [Column names](#column-names)
+  - [Plugins](#plugins)
 - [0.4 to 0.5](#04-to-05)
   - [Errors](#errors)
   - [Entries and names](#entries-and-names)
@@ -20,6 +23,47 @@ Three guides, newest first: [0.4 to 0.5](#04-to-05), [0.3 to 0.4](#03-to-04) and
   - [DDL and migrations](#ddl-and-migrations)
   - [Plugins](#plugins)
   - [Types](#types)
+
+## 0.5 to 0.6
+
+0.6 separates a column's TypeScript key from its database name. Run `tsc`, then your tests.
+
+### Column names
+
+**`casing` and `.name()` map keys to database names; the `camelCase` plugin is gone.** The AST, hooks, plugin options and result rows hold keys; one pass maps them to database names right before the printer. `select *` and `returning` are aliased to the keys. `generateDDL`, indexes, constraints, `diffSchemas` and `planMigration` use the database names, so a live snake_case table diffs to no step.
+
+**Before**
+
+```ts old
+const schema = defineSchema({
+  tables: { users: { id: serial().primaryKey(), created_at: timestamp() } },
+})
+const db = sumak({ dialect: pgDialect(), schema, plugins: [camelCase()] })
+```
+
+**After**
+
+```ts
+const schema = defineSchema({
+  casing: "snake_case",
+  tables: { users: { id: serial().primaryKey(), createdAt: timestamp() } },
+})
+const db = sumak({ dialect: pgDialect(), schema })
+```
+
+- Rewrite the keys of the schema and of every query, hook and plugin option to the TypeScript key. A column whose name does not follow the casing takes `.name("db_name")`.
+- `renames`, `typeMigrations` and `backfill` are keyed by database names (`"users.full_name"`).
+- A hand-built AST node is read as keys. A node that already holds a database name keeps printing as written unless that name is also another column's key.
+- An unqualified column that two joined tables print differently throws `InvalidQueryError`: qualify it with the alias. `select *` over a source whose columns are unknown throws `InvalidQueryError`: list the columns.
+- `defineSchema()` throws `InvalidSchemaError` for an unknown input key, two keys that print one name, an empty name, and a `defineTable(name)` stored under a different key.
+- After-hooks (`query:after`) see the node that was printed: database names.
+- `generateSchemaCode` takes `casing: "auto" | "snake_case" | "none"` (default `auto`) and `sumak introspect` takes `--casing`. With `auto`, a live schema whose columns all fit snake_case is written with `casing: "snake_case"` and camelCase keys; pass `none` for the old output.
+
+### Plugins
+
+**A plugin's default column is a database name and must exist.** `softDelete`, `multiTenant`, `optimisticLock` and `audit` resolve `deleted_at`, `tenant_id`, `version`, `created_at`, `updated_at`, `created_by` and `updated_by` through the name map on every listed table. A missing one throws `InvalidConfigError` at `sumak()` and `db.use()`; name another column with the plugin's `column`, `createdAt`, `updatedAt`, `createdBy` or `updatedBy` option, which takes a key. `SumakPlugin` gains an optional `bind(schema)`.
+
+**`camelCase` is removed.** Use `casing: "snake_case"` as above. A custom plugin with `transformResult` can still rename the keys of a row.
 
 ## 0.4 to 0.5
 

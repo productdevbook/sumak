@@ -184,6 +184,31 @@ const schema = defineSchema({
 
 The factories are `integer`, `bigint`, `smallint`, `serial`, `bigserial`, `text`, `varchar`, `char`, `boolean`, `timestamp`, `timestamptz`, `date`, `time`, `interval`, `uuid`, `json`, `jsonb`, `numeric`, `real`, `doublePrecision`, `bytea` and `enumType`. `sumak/schema` re-exports them; that entry is deprecated and goes in 0.6.
 
+#### Column names
+
+A column has a TypeScript key and a database name. By default they are the same. `casing: "snake_case"` prints every key in snake case, and `.name()` sets one column's database name; `.name()` wins over `casing`. Table names are never cased: the key is the table's name.
+
+```ts
+import { defineSchema, serial, text, timestamp } from "sumak"
+
+const schema = defineSchema({
+  casing: "snake_case",
+  tables: {
+    users: {
+      id: serial().primaryKey(),
+      userName: text().notNull(), // "user_name"
+      createdAt: timestamp(), // "created_at"
+      nickName: text().name("nick"), // "nick"
+    },
+  },
+})
+
+db.selectFrom("users").select("userName", "createdAt").toSQL()
+// SELECT "user_name" AS "userName", "created_at" AS "createdAt" FROM "users"
+```
+
+Queries, hooks, plugin options and result rows use the keys; SQL, DDL, indexes, constraints, `generateDDL` and migrations use the database names. `select *` and `returning` come back under the keys. Two keys that print one name throw `InvalidSchemaError` at `defineSchema()`. In `renames`, `typeMigrations` and `backfill` a column is its database name. `sumak introspect` writes `casing: "snake_case"` when every column of the live schema fits it (`--casing auto|snake_case|none`). A plugin's default column (`deleted_at`, `tenant_id`, `created_at`, `version`, ...) is a database name: it must exist on every listed table, or `sumak()` throws `InvalidConfigError`. To read snake_case rows as camelCase, use `casing` instead of a plugin.
+
 #### Column codecs
 
 Every column has a codec: what a value becomes when it is bound against the column, and what the driver's value becomes when a row is read. You write and read the TypeScript type of the column on every database.
@@ -2180,17 +2205,6 @@ db.selectFrom("users").select("id").limit(5).toSQL()
 // SELECT "id" FROM "users" LIMIT 5
 ```
 
-### camelCase
-
-Transforms the snake_case columns of result rows to camelCase. It acts on results, so you see it when you execute a query.
-
-```ts
-import { sumak, camelCase } from "sumak"
-import { pgDialect } from "sumak/pg"
-
-const db = sumak({ dialect: pgDialect(), schema, plugins: [camelCase()] })
-```
-
 ### optimisticLock
 
 Adds `WHERE version = N` and `SET version = version + 1` to every UPDATE on the listed tables. `currentVersion` is a value or a function called for every query.
@@ -2247,7 +2261,7 @@ Built-in masks: `"email"`, `"phone"` (`"+1234567890"` → `"***7890"`), `"partia
 - `count()`, `sum()`, `avg()`, comparisons, `IN`, `BETWEEN`, `IS NULL`, `EXISTS` and `LIKE` do not carry the value: left as they are;
 - anything else that reads the column (`concat`, `lower`, `||`, `jsonAgg`, `jsonBuildObject`, `->>`, a scalar subquery, an `sql` template that names the column by reference or by word, a `UNION` that puts it under another name, an output without a name) throws `RawResultNotScopedError` (`SUMAK_RESULT_NOT_SCOPED`), naming the output and the column. A column name sumak cannot resolve to a table counts as the column.
 
-List `dataMasking` before `camelCase` or any plugin that renames outputs: when an output that holds a configured column is not in the row under its own name, it throws. A view is not resolved to the tables behind it, so add a rule for the name the view gives the column.
+List `dataMasking` before any plugin that renames outputs: when an output that holds a configured column is not in the row under its own name, it throws. A view is not resolved to the tables behind it, so add a rule for the name the view gives the column.
 
 `.many()`, `.one()`, `.first()`, `.stream()`, compiled queries, `db.prepared()` and `returning` behave the same. The rows of `db.raw` have no column map: by default (`raw: "throw"`) the plugin throws `RawResultNotScopedError` when rows come back and none of the configured columns is among them, instead of returning the data unmasked; `dataMasking({ rules, raw: "byName" })` masks the configured names and returns the other columns as they are.
 
@@ -2728,7 +2742,7 @@ for await (const row of db.selectFrom("users").select("id").stream()) {
 }
 ```
 
-`.stream()` runs the result plugins on one row at a time, so a plugin with `transformResult` must declare `perRow: true` (it changes each row on its own); otherwise `.stream()` throws `InvalidConfigError` when called, before a row is read. `camelCase`, `dataMasking` and `subjectType` declare it. When the driver has no `stream()`, the buffered fallback checks the signal between rows and throws `AbortError` once it fires.
+`.stream()` runs the result plugins on one row at a time, so a plugin with `transformResult` must declare `perRow: true` (it changes each row on its own); otherwise `.stream()` throws `InvalidConfigError` when called, before a row is read. `dataMasking` and `subjectType` declare it. When the driver has no `stream()`, the buffered fallback checks the signal between rows and throws `AbortError` once it fires.
 
 Every execute method takes `{ signal }` to cancel the query with an `AbortSignal` (`AbortError` is thrown, and `withSignal` is exported for drivers). Without a driver, `.many()` / `.one()` / `.first()` / `.exec()` throw `MissingDriverError`; `.toSQL()` still works.
 

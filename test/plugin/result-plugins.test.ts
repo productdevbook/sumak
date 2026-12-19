@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { Driver, Row } from "../../src/driver/types.ts"
 import { AbortError, InvalidConfigError, RawResultNotScopedError } from "../../src/index.ts"
-import { camelCase, dataMasking, subjectType } from "../../src/plugin/factories.ts"
+import { dataMasking, subjectType } from "../../src/plugin/factories.ts"
 import type { SumakPlugin } from "../../src/plugin/types.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -38,6 +38,20 @@ const collect = async (iterable: AsyncIterable<unknown>): Promise<unknown[]> => 
   return out
 }
 
+const camelKeys: SumakPlugin = {
+  name: "camel-keys",
+  perRow: true,
+  transformResult: (rows) =>
+    rows.map((row) =>
+      Object.fromEntries(
+        Object.entries(row).map(([key, value]) => [
+          key.replaceAll(/_([a-z])/g, (_, c: string) => c.toUpperCase()),
+          value,
+        ]),
+      ),
+    ),
+}
+
 const rowWise: SumakPlugin = {
   name: "row-wise",
   transformResult: (r) => r,
@@ -51,7 +65,7 @@ describe("perRow result plugins on stream()", () => {
       schema,
       plugins: [
         dataMasking({ rules: [{ column: "email", mask: "partial" }] }),
-        camelCase(),
+        camelKeys,
         subjectType({ tables: { users: "User" } }),
       ],
     })

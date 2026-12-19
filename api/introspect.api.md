@@ -18,6 +18,13 @@ export interface GenerateOptions {
   readonly indent?: number;
   /** Emit `import { … } from "sumak"` at the top. Default: true. */
   readonly includeImport?: boolean;
+  /**
+   * How column keys are written. `"auto"` emits `casing: "snake_case"` and camelCase keys when
+   * every column round-trips through it, else the database names; `"snake_case"` always
+   * emits camelCase keys, with `.name()` on each column that does not round-trip; `"none"`
+   * emits the database names. Default: `"auto"`.
+   */
+  readonly casing?: "auto" | "snake_case" | "none";
 }
 ````
 

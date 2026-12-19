@@ -5,7 +5,7 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { buildOutputSources } from "../../src/driver/result-sources.ts"
 import type { Driver, Row } from "../../src/driver/types.ts"
 import { RawResultNotScopedError } from "../../src/errors.ts"
-import { camelCase, dataMasking } from "../../src/plugin/factories.ts"
+import { dataMasking } from "../../src/plugin/factories.ts"
 import type { SumakPlugin } from "../../src/plugin/types.ts"
 import { sql } from "../../src/query/sql.ts"
 import { serial, text } from "../../src/schema/column.ts"
@@ -53,6 +53,20 @@ function make(rows: Row[], raw?: "throw" | "byName") {
 }
 
 const one = (row: Row) => make([row])
+
+const camelKeys: SumakPlugin = {
+  name: "camel-keys",
+  perRow: true,
+  transformResult: (rows) =>
+    rows.map((row) =>
+      Object.fromEntries(
+        Object.entries(row).map(([key, value]) => [
+          key.replaceAll(/_([a-z])/g, (_, c: string) => c.toUpperCase()),
+          value,
+        ]),
+      ),
+    ),
+}
 
 describe("dataMasking by source column", () => {
   it("masks an aliased column", async () => {
@@ -187,8 +201,8 @@ describe("dataMasking by source column", () => {
         .selectFrom("users")
         .select(({ users }) => ({ contact_info: users.email }))
         .many()
-    await expect(read([camelCase(), masking])).rejects.toThrow(RawResultNotScopedError)
-    expect(await read([masking, camelCase()])).toEqual([{ contactInfo: MASKED }])
+    await expect(read([camelKeys, masking])).rejects.toThrow(RawResultNotScopedError)
+    expect(await read([masking, camelKeys])).toEqual([{ contactInfo: MASKED }])
   })
 
   it("throws for an expression through a derived table", async () => {

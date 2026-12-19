@@ -106,7 +106,6 @@ export type { TransactionOptions } from "./driver/transaction.ts"
 // ─── Plugins and hooks ─────────────────────────────────────────────────────
 export {
   audit,
-  camelCase,
   caslAuthz,
   dataMasking,
   debugLogger,
