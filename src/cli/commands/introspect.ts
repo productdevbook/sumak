@@ -17,6 +17,7 @@ import { CliError } from "../errors.ts"
  * Flags:
  *   --out <path>   override outFile
  *   --print        force stdout even when outFile is set
+ *   --casing <m>   auto (default), snake_case or none: how column keys are written
  */
 export async function introspectCommand(
   config: CliConfig,
@@ -44,7 +45,14 @@ export async function introspectCommand(
     }
   })()
 
-  const code = generateSchemaCode(schema)
+  const casing = args.flags.casing
+  if (casing !== undefined && casing !== "auto" && casing !== "snake_case" && casing !== "none") {
+    throw new CliError(
+      "SUMAK_CLI_USAGE",
+      `--casing takes auto, snake_case or none, not ${String(casing)}`,
+    )
+  }
+  const code = generateSchemaCode(schema, casing === undefined ? {} : { casing })
 
   const outFlag = args.flags.out
   const printFlag = args.flags.print === true

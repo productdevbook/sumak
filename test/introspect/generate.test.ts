@@ -308,7 +308,7 @@ describe("generateSchemaCode", () => {
           },
         ],
       }
-      const code = generateSchemaCode(schema)
+      const code = generateSchemaCode(schema, { casing: "none" })
       expect(code).toContain(`import { defineTable, integer, text } from "sumak"`)
       expect(code).toContain(`order_items: defineTable("order_items", {`)
       expect(code).toContain("order_id: integer().notNull(),")

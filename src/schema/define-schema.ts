@@ -13,7 +13,7 @@ import type { QueryContext } from "../query/context.ts"
 import type { ExpressionLike, RowSource } from "../query/expression.ts"
 import { SchemaRoot } from "../query/schema-root.ts"
 import type { ColumnBuilder } from "./column.ts"
-import { buildNameMap } from "./name-map.ts"
+import { NO_NAMES, buildNameMap } from "./name-map.ts"
 import type { Casing, NameMap } from "./name-map.ts"
 import type { NamedEnum } from "./named-enum.ts"
 import { functionKey, policyKey, triggerKey } from "./object-keys.ts"
@@ -165,7 +165,10 @@ const nameMaps = new WeakMap<object, NameMap>()
 
 /** What each column key of a schema prints; the schema value of a `sumak()` instance carries it. */
 export function nameMapOf(schema: AnySchema): NameMap {
-  return nameMaps.get(schema) ?? buildNameMap(schema.normalized, "none", schema.objects.views)
+  const known = nameMaps.get(schema)
+  if (known !== undefined) return known
+  if (schema.normalized === undefined) return NO_NAMES
+  return buildNameMap(schema.normalized, "none", schema.objects.views)
 }
 
 interface State {

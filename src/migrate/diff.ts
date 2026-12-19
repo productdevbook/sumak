@@ -42,6 +42,7 @@ import type {
 } from "../schema/table.ts"
 import type { SQLDialect } from "../types.ts"
 import { columnConstraintName } from "../utils/constraint-name.ts"
+import { lowerSchema } from "./lower.ts"
 import { callNames, canonicalJson, diffEnums, diffViews, enumsInUse } from "./schema-objects.ts"
 import { diffPolicies } from "./schema-policies.ts"
 import type { PoliciesList, RlsMap } from "./schema-policies.ts"
@@ -1321,14 +1322,15 @@ export function splitSchema(input: SchemaLike): {
   policies: PoliciesList
 } {
   if (isSchema(input)) {
+    const lowered = lowerSchema(input)
     return {
-      tables: (input.normalized ?? input.tables) as SchemaDef,
+      tables: (lowered.normalized ?? input.tables) as SchemaDef,
       enums: input.objects.enums,
-      views: input.objects.views,
+      views: lowered.views,
       functions: input.objects.functions,
-      triggers: input.objects.triggers,
+      triggers: lowered.triggers,
       rls: input.objects.rls,
-      policies: input.objects.policies,
+      policies: lowered.policies,
     }
   }
   return {
