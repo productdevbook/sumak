@@ -33,7 +33,12 @@ export async function introspectCommand(
   const schema = await (async () => {
     switch (config.dialect) {
       case "pg":
-        return introspectPg(driver, { schema: config.namespace })
+        return introspectPg(driver, {
+          schema:
+            config.namespaces === undefined || config.namespaces.length === 0
+              ? config.namespace
+              : [config.namespace ?? "public", ...config.namespaces],
+        })
       case "mysql":
         return introspectMysql(driver, { database: config.namespace })
       case "sqlite":

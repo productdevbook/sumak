@@ -7,6 +7,9 @@ import { nameMapOf } from "../schema/define-schema.ts"
 import type { AnySchema } from "../schema/define-schema.ts"
 import { cased } from "../schema/name-map.ts"
 import type { NameMap, TableNames } from "../schema/name-map.ts"
+import { ownerOf } from "../schema/sequence.ts"
+import type { SequenceDef } from "../schema/sequence.ts"
+import { joinTableKey } from "../schema/table-key.ts"
 import { markNormalized } from "../schema/table.ts"
 import type {
   ExcludeDef,
@@ -23,6 +26,7 @@ import type {
 export interface Lowered {
   readonly normalized: Readonly<Record<string, NormalizedTable>>
   readonly views: Readonly<Record<string, CreateViewNode>>
+  readonly sequences: Readonly<Record<string, SequenceDef>>
   readonly triggers: readonly CreateTriggerNode[]
   readonly policies: readonly CreatePolicyNode[]
 }
@@ -171,6 +175,12 @@ function lowerView(view: CreateViewNode, names: NameMap): CreateViewNode {
   return { ...view, asSelect: renameOutputs(select, names) }
 }
 
+function lowerSequence(def: SequenceDef, names: NameMap): SequenceDef {
+  if (def.ownedBy === undefined) return def
+  const owner = ownerOf(def.ownedBy)
+  return { ...def, ownedBy: `${owner.table}.${columnOf(names, owner.table, owner.column)}` }
+}
+
 export function lowerSchema(schema: AnySchema): Lowered {
   const cached = lowered.get(schema)
   if (cached !== undefined) return cached
@@ -191,27 +201,38 @@ export function lowerSchema(schema: AnySchema): Lowered {
             lowerView(v, names),
           ]),
         ),
+        sequences: Object.fromEntries(
+          Object.entries(schema.objects.sequences ?? {}).map(([k, d]) => [
+            k,
+            lowerSequence(d as SequenceDef, names),
+          ]),
+        ),
         triggers: schema.objects.triggers.map((t: CreateTriggerNode) => {
-          const table = names.tables[t.table]
+          const table = names.tables[joinTableKey(t.schema, t.table)]
           return {
             ...t,
             ...(t.updateOf === undefined || table === undefined
               ? {}
               : { updateOf: t.updateOf.map((c) => table.toDb.get(c) ?? c) }),
-            ...(t.when === undefined ? {} : { when: mapExpression(t.when, names, t.table) }),
+            ...(t.when === undefined
+              ? {}
+              : { when: mapExpression(t.when, names, joinTableKey(t.schema, t.table)) }),
           }
         }),
         policies: schema.objects.policies.map((p: CreatePolicyNode) => ({
           ...p,
-          ...(p.using === undefined ? {} : { using: mapExpression(p.using, names, p.table) }),
+          ...(p.using === undefined
+            ? {}
+            : { using: mapExpression(p.using, names, joinTableKey(p.schema, p.table)) }),
           ...(p.withCheck === undefined
             ? {}
-            : { withCheck: mapExpression(p.withCheck, names, p.table) }),
+            : { withCheck: mapExpression(p.withCheck, names, joinTableKey(p.schema, p.table)) }),
         })),
       }
     : {
         normalized: schema.normalized,
         views: schema.objects.views,
+        sequences: schema.objects.sequences ?? {},
         triggers: schema.objects.triggers,
         policies: schema.objects.policies,
       }

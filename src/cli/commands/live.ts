@@ -11,7 +11,10 @@ export async function readLive(
   db: Sumak<any, any>,
   desired: SchemaLike,
 ): Promise<LiveSchema> {
-  return readLiveSchema(db, desired, { namespace: config.namespace })
+  return readLiveSchema(db, desired, {
+    namespace: config.namespace,
+    ...(config.namespaces === undefined ? {} : { namespaces: config.namespaces }),
+  })
 }
 
 export function printWarnings(live: LiveSchema): void {

@@ -19,6 +19,9 @@ import type { NamedEnum } from "./named-enum.ts"
 import { functionKey, policyKey, triggerKey } from "./object-keys.ts"
 import type { TablesConfig } from "./schema-types.ts"
 import type { CheckReferences, DbOf } from "./schema-types.ts"
+import { isSequenceDef, ownerOf } from "./sequence.ts"
+import type { SequenceDef } from "./sequence.ts"
+import { joinTableKey, splitTableKey } from "./table-key.ts"
 import { isTableDefinition, markNormalized, normalizeTableEntry } from "./table.ts"
 import type { NormalizedTable } from "./table.ts"
 import { MaterializedView, RawView, typedPolicy, typedTrigger } from "./typed-ddl.ts"
@@ -32,6 +35,13 @@ export interface SchemaInput<T extends TablesConfig = TablesConfig> {
    */
   casing?: Casing
   enums?: Readonly<Record<string, readonly string[]>> | readonly NamedEnum<string, any>[]
+  /**
+   * PostgreSQL and SQL Server namespaces besides the default one. A table key `"billing.invoices"`
+   * needs `"billing"` here; `CREATE SCHEMA` is planned for each.
+   */
+  schemas?: readonly string[]
+  /** PostgreSQL sequences, keyed by `"name"` or `"namespace.name"`; the key is the database name. */
+  sequences?: Readonly<Record<string, SequenceDef>>
   views?: Readonly<Record<string, CreateViewNode>>
   functions?: readonly (TypedFunction<any, any> | CreateFunctionNode)[]
   triggers?: readonly CreateTriggerNode[]
@@ -41,6 +51,8 @@ export interface SchemaInput<T extends TablesConfig = TablesConfig> {
 
 /** The database objects besides the tables, in the form the migration reads. */
 export interface SchemaObjects {
+  readonly schemas: readonly string[]
+  readonly sequences: Readonly<Record<string, SequenceDef>>
   readonly enums: Readonly<Record<string, readonly string[]>>
   readonly views: Readonly<Record<string, CreateViewNode>>
   readonly functions: readonly CreateFunctionNode[]
@@ -115,9 +127,19 @@ export interface Schema<T extends TablesConfig = any, V = any, F = any> {
 
 export type AnySchema = Schema<any, any, any>
 
-export type SchemaKind = "enums" | "views" | "functions" | "triggers" | "rls" | "policies"
+export type SchemaKind =
+  | "schemas"
+  | "sequences"
+  | "enums"
+  | "views"
+  | "functions"
+  | "triggers"
+  | "rls"
+  | "policies"
 
 const SCHEMA_KINDS: readonly SchemaKind[] = [
+  "schemas",
+  "sequences",
   "enums",
   "views",
   "functions",
@@ -154,6 +176,8 @@ const INPUT_KEYS: ReadonlySet<string> = new Set([
   "tables",
   "casing",
   "enums",
+  "schemas",
+  "sequences",
   "views",
   "functions",
   "triggers",
@@ -347,6 +371,63 @@ function withView(state: State, name: string, node: CreateViewNode, typed: boole
   }
 }
 
+function checkNamespaces(
+  schemas: readonly string[],
+  tables: Readonly<Record<string, NormalizedTable>>,
+  sequences: Readonly<Record<string, SequenceDef>>,
+): void {
+  if (!Array.isArray(schemas)) {
+    throw new InvalidSchemaError("defineSchema: schemas must be an array of namespace names")
+  }
+  const listed = new Set<string>()
+  for (const name of schemas) {
+    if (typeof name !== "string" || name === "" || name.includes(".") || name.includes("\0")) {
+      throw new InvalidSchemaError(
+        `defineSchema: schemas holds ${JSON.stringify(name)}; a namespace is a non-empty name without a dot`,
+      )
+    }
+    if (listed.has(name))
+      throw new InvalidSchemaError(`defineSchema: schema "${name}" is listed twice`)
+    listed.add(name)
+  }
+  const qualified = (what: string, key: string): void => {
+    if (key === "" || key.startsWith(".") || key.endsWith(".")) {
+      throw new InvalidSchemaError(`defineSchema: ${what} key "${key}" has an empty part`)
+    }
+    if (key.split(".").length > 2) {
+      throw new InvalidSchemaError(
+        `defineSchema: ${what} key "${key}" has more than one dot; a key is "name" or "namespace.name"`,
+      )
+    }
+    const { schema } = splitTableKey(key)
+    if (schema !== undefined && !listed.has(schema)) {
+      throw new InvalidSchemaError(
+        `defineSchema: ${what} "${key}" is in namespace "${schema}", which is not listed in schemas`,
+      )
+    }
+  }
+  for (const key of Object.keys(tables)) qualified("table", key)
+  for (const [key, def] of Object.entries(sequences)) {
+    qualified("sequence", key)
+    if (!isSequenceDef(def)) {
+      throw new InvalidSchemaError(`defineSchema: sequence "${key}" must be a sequence(...) value`)
+    }
+    if (def.ownedBy === undefined) continue
+    const owner = ownerOf(def.ownedBy)
+    const table = tables[owner.table]
+    if (table === undefined || !(owner.column in table.columns)) {
+      throw new InvalidSchemaError(
+        `defineSchema: sequence "${key}" is owned by "${def.ownedBy}", which is not a column of this schema`,
+      )
+    }
+    if (splitTableKey(owner.table).schema !== splitTableKey(key).schema) {
+      throw new InvalidSchemaError(
+        `defineSchema: sequence "${key}" must be in the namespace of its owner table "${owner.table}"`,
+      )
+    }
+  }
+}
+
 function withFunction(state: State, node: CreateFunctionNode, key?: string): State {
   if (node.type !== "create_function") {
     throw new InvalidSchemaError(
@@ -374,9 +455,9 @@ function withTrigger(state: State, node: CreateTriggerNode, onlyTables: boolean)
       "defineSchema: triggers must be createTrigger(...).on(table).executeFunction(name).build() results",
     )
   }
-  if (onlyTables && !(node.table in state.normalized)) {
+  if (onlyTables && !(joinTableKey(node.schema, node.table) in state.normalized)) {
     throw new InvalidSchemaError(
-      `defineSchema: trigger "${node.name}" is on "${node.table}", which is not a table of this schema`,
+      `defineSchema: trigger "${node.name}" is on "${joinTableKey(node.schema, node.table)}", which is not a table of this schema`,
     )
   }
   const key = triggerKey(node)
@@ -412,9 +493,10 @@ function withPolicy(state: State, node: CreatePolicyNode): State {
       "defineSchema: policies must be createPolicy(name).on(table)...build() results",
     )
   }
-  if (!(node.table in state.objects.rls)) {
+  const table = joinTableKey(node.schema, node.table)
+  if (!(table in state.objects.rls)) {
     throw new InvalidSchemaError(
-      `defineSchema: policy "${node.name}" is on "${node.table}" but rls is not enabled for it — add rls: { ${node.table}: "enable" } before the policies, or the policy has no effect`,
+      `defineSchema: policy "${node.name}" is on "${table}" but rls is not enabled for it — add rls: { ${table}: "enable" } before the policies, or the policy has no effect`,
     )
   }
   const key = policyKey(node)
@@ -442,6 +524,8 @@ class SchemaImpl {
     this.tables = state.tables
     this.normalized = state.normalized
     this.objects = Object.freeze({
+      schemas: Object.freeze(state.objects.schemas),
+      sequences: Object.freeze(state.objects.sequences),
       enums: Object.freeze(state.objects.enums),
       views: Object.freeze(state.objects.views),
       functions: Object.freeze(state.objects.functions),
@@ -553,19 +637,31 @@ export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Sch
     }
   }
   const enums = enumsOf(input.enums)
+  const schemas = Object.freeze([...(input.schemas ?? [])])
+  const sequences = Object.freeze({ ...input.sequences })
   const tables = input.tables as TablesConfig
   const normalized = markNormalized(
     Object.fromEntries(
       Object.entries(tables).map(([name, entry]) => [name, normalizeTableEntry(entry)]),
     ),
   )
+  checkNamespaces(schemas, normalized, sequences)
   checkTables(normalized, enums)
 
   let state: State = {
     casing,
     tables,
     normalized,
-    objects: { enums, views: {}, functions: [], triggers: [], rls: {}, policies: [] },
+    objects: {
+      schemas,
+      sequences,
+      enums,
+      views: {},
+      functions: [],
+      triggers: [],
+      rls: {},
+      policies: [],
+    },
     kinds: new Set(SCHEMA_KINDS.filter((k) => input[k] !== undefined)),
     fnKeys: {},
   }

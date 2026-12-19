@@ -7,6 +7,7 @@ import type {
   DropPolicyNode,
 } from "../ast/ddl-nodes.ts"
 import { policyKey } from "../schema/object-keys.ts"
+import { joinTableKey, splitTableKey } from "../schema/table-key.ts"
 import { callNames, canonicalJson } from "./schema-objects.ts"
 
 export type RlsMode = "enable" | "force"
@@ -34,7 +35,12 @@ const usesFunction = (p: CreatePolicyNode, names: ReadonlySet<string>): boolean 
   [...callNames([p.using, p.withCheck])].some((n) => names.has(n))
 
 function alterTable(table: string, actions: AlterTableAction[]): AlterTableNode {
-  return { type: "alter_table", table: { type: "table_ref", name: table }, actions }
+  const { schema, name } = splitTableKey(table)
+  return {
+    type: "alter_table",
+    table: { type: "table_ref", name, ...(schema === undefined ? {} : { schema }) },
+    actions,
+  }
 }
 
 function rlsActions(before: RlsMode | undefined, after: RlsMode | undefined): AlterTableAction[] {
@@ -100,7 +106,7 @@ export function diffPolicies(
     const dependent = usesFunction(b, opts.droppedFunctions)
     if (!a) {
       if (opts.ignoreRemovals) continue
-      if (opts.removedTables.has(b.table) && !dependent) continue
+      if (opts.removedTables.has(joinTableKey(b.schema, b.table)) && !dependent) continue
       dropPolicies.push(dropPolicyNode(b))
     } else if (dependent || needsRecreate(b, a)) {
       dropPolicies.push(dropPolicyNode(b))

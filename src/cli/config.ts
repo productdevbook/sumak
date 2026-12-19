@@ -60,6 +60,11 @@ export interface CliConfig {
    * read and write only this PostgreSQL schema.
    */
   readonly namespace?: string
+  /**
+   * PostgreSQL schemas to read besides `namespace`. `migrate` and `generate` default to the
+   * `schemas` of the schema definition; `introspect` reads only `namespace` unless this is set.
+   */
+  readonly namespaces?: readonly string[]
 }
 
 /**

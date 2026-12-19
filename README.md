@@ -2992,6 +2992,28 @@ diffSchemas(before, renamed, {
 
 Drops, then new tables (sorted by foreign-key dependency), then `ADD COLUMN` / `ALTER COLUMN` on the tables that stay. A table is dropped after the foreign keys that depend on it. `COMMENT` steps are planned only where the dialect stores comments.
 
+### Namespaces and sequences
+
+`schemas` lists the PostgreSQL (and SQL Server) namespaces besides the default one; a table key is `"name"` or `"namespace.name"`, and a key whose namespace is not listed throws `InvalidSchemaError`. `sequences` holds PostgreSQL sequences keyed the same way; the key is the database name.
+
+```ts
+import { defineSchema, integer, sequence, serial } from "sumak"
+
+const schema = defineSchema({
+  schemas: ["billing"],
+  sequences: {
+    "billing.invoice_no": sequence({ start: 1000, ownedBy: "billing.invoices.number" }),
+  },
+  tables: {
+    "billing.invoices": { id: serial().primaryKey(), number: integer().notNull() },
+  },
+})
+```
+
+`sequence({ start, increment, minValue, maxValue, cache, cycle, as, ownedBy })` takes the options of `CREATE SEQUENCE`; `ownedBy` (`"<table key>.<column key>"`) is applied with `ALTER SEQUENCE ... OWNED BY` after the table exists. A column takes the next value through `defaultTo(sql\`nextval('billing.invoice_no')\`)`. The plan prints `CREATE SCHEMA`, then `CREATE SEQUENCE`, then `CREATE TABLE "billing"."invoices"`, and drops in the reverse order; dropping a namespace or a sequence needs `allowDestructive`. Foreign keys, indexes and comments name the namespace too. A sequence a `serial`or identity column owns is not part of the schema and is never read or diffed. MySQL and SQLite throw`UnsupportedDialectFeatureError`for`schemas`, for the DDL of a qualified key and for `sequences`; SQL Server takes `schemas`but not`sequences`. Queries on a qualified key print on every dialect, and the scope alias is the bare name: `({ invoices }) => ...`.
+
+`readLiveSchema` reads the default namespace and every listed one (option `namespaces`, default the `schemas` of the schema; the CLI takes `namespaces` in its config) and returns qualified keys. A namespace the schema does not list is not read and not touched. `readLiveSchema` over namespaces is PostgreSQL only. `introspect(driver, "pg", { schema: ["public", "billing"] })` reads several namespaces; `generateSchemaCode` then writes `schemas`, the qualified keys and the sequences no column owns.
+
 ### Foreign keys, MySQL types and existing databases
 
 A column-level `.references()` creates a real, named foreign key on every dialect, MySQL included (<table>_<column>_fkey). A `serial()` column on MySQL is `int AUTO_INCREMENT` (`bigserial()`: `bigint AUTO_INCREMENT`), so the referencing column is a plain `integer()` / `bigint()`. When the diff meets a database built with the old types or without the keys, it plans a column type change and an `ADD CONSTRAINT`; a type change that a foreign key blocks throws and names the key. [MIGRATION.md](./MIGRATION.md#ddl-and-migrations) lists the steps.

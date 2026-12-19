@@ -17,6 +17,8 @@ import type {
 } from "../introspect/types.ts"
 import { isSchema, managedKinds } from "../schema/define-schema.ts"
 import type { SchemaKind } from "../schema/define-schema.ts"
+import { sameSequence } from "../schema/sequence.ts"
+import type { SequenceDef, SequenceType } from "../schema/sequence.ts"
 import type { NormalizedTable } from "../schema/table.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import type { MigrationDb } from "./db.ts"
@@ -39,6 +41,23 @@ interface PgState {
   objects: Objects
 }
 
+type Qualify = (namespace: string, name: string) => string
+
+interface LiveSequence {
+  readonly key: string
+  readonly def: SequenceDef
+  readonly owned: boolean
+}
+
+const noObjects = (): Objects => ({
+  enums: [],
+  views: [],
+  functions: [],
+  triggers: [],
+  rls: {},
+  policies: [],
+})
+
 class RolledBack extends Error {}
 
 const q = (name: string): string => quoteIdentifier(name, "pg")
@@ -51,7 +70,12 @@ const withoutSchema = <T extends { schema?: string }>(o: T): T => {
 const notExtensionOwned = (alias: string): string =>
   `NOT EXISTS (SELECT 1 FROM pg_depend dep WHERE dep.classid = 'pg_class'::regclass AND dep.objid = ${alias}.oid AND dep.deptype = 'e')`
 
-async function readState(driver: Driver, ns: string): Promise<PgState> {
+async function readState(
+  driver: Driver,
+  ns: string,
+  qualify: Qualify,
+  withObjects: boolean,
+): Promise<PgState> {
   const baseTables = `pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace`
   const ownTables = `n.nspname = $1 AND c.relkind IN ('r', 'p') AND NOT c.relispartition AND ${notExtensionOwned("c")}`
   const [tableRows, columnRows, constraintRows, indexRows, matviewRows, objects] =
@@ -77,7 +101,7 @@ async function readState(driver: Driver, ns: string): Promise<PgState> {
                       FROM unnest(k.conkey) WITH ORDINALITY u(num, ord)
                       JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.num
                      ORDER BY u.ord) AS cols,
-              fr.relname AS ref_table,
+              fr.relname AS ref_table, fn.nspname AS ref_ns,
               ARRAY(SELECT a.attname::text
                       FROM unnest(k.confkey) WITH ORDINALITY u(num, ord)
                       JOIN pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = u.num
@@ -86,6 +110,7 @@ async function readState(driver: Driver, ns: string): Promise<PgState> {
          JOIN pg_class r ON r.oid = k.conrelid
          JOIN pg_namespace n ON n.oid = r.relnamespace
          LEFT JOIN pg_class fr ON fr.oid = k.confrelid
+         LEFT JOIN pg_namespace fn ON fn.oid = fr.relnamespace
         WHERE n.nspname = $1 AND k.contype IN ('p', 'u', 'f', 'c', 'x') AND k.conparentid = 0
         ORDER BY r.relname, k.conname`,
         [ns],
@@ -112,12 +137,12 @@ async function readState(driver: Driver, ns: string): Promise<PgState> {
         WHERE n.nspname = $1 AND c.relkind = 'm' AND ${notExtensionOwned("c")} ORDER BY c.relname`,
         [ns],
       ),
-      introspectPgObjects(driver, ns),
+      withObjects ? introspectPgObjects(driver, ns) : Promise.resolve(noObjects()),
     ])
 
   const tables = new Map<string, LiveTable>()
   for (const r of tableRows as { name: string }[]) {
-    tables.set(r.name, { name: r.name, columns: [], constraints: [], indexes: [] })
+    tables.set(qualify(ns, r.name), { name: r.name, columns: [], constraints: [], indexes: [] })
   }
   for (const r of columnRows as {
     tbl: string
@@ -126,7 +151,7 @@ async function readState(driver: Driver, ns: string): Promise<PgState> {
     not_null: boolean
     dflt: string | null
   }[]) {
-    tables.get(r.tbl)?.columns.push({
+    tables.get(qualify(ns, r.tbl))?.columns.push({
       name: r.name,
       type: r.type,
       notNull: r.not_null,
@@ -140,14 +165,15 @@ async function readState(driver: Driver, ns: string): Promise<PgState> {
     def: string
     cols: string[]
     ref_table: string | null
+    ref_ns: string | null
     ref_cols: string[]
   }[]) {
-    tables.get(r.tbl)?.constraints.push({
+    tables.get(qualify(ns, r.tbl))?.constraints.push({
       name: r.name,
       kind: r.kind,
       def: r.def,
       columns: [...r.cols],
-      ...(r.ref_table === null ? {} : { refTable: r.ref_table }),
+      ...(r.ref_table === null ? {} : { refTable: qualify(r.ref_ns ?? ns, r.ref_table) }),
       refColumns: [...r.ref_cols],
     })
   }
@@ -161,7 +187,7 @@ async function readState(driver: Driver, ns: string): Promise<PgState> {
     cols: string[]
   }[]) {
     const at = r.def.indexOf(" USING ")
-    tables.get(r.tbl)?.indexes.push({
+    tables.get(qualify(ns, r.tbl))?.indexes.push({
       name: r.name,
       unique: r.uniq,
       method: r.method,
@@ -419,12 +445,99 @@ function mergeObjects(
   return { enums, views, functions, triggers, rls, policies }
 }
 
+function liveSequenceDef(row: SequenceRow, ownedBy: string | undefined): SequenceDef {
+  return {
+    __brand: "sumak.sequence",
+    as: row.type as SequenceType,
+    start: Number(row.start),
+    increment: Number(row.inc),
+    minValue: Number(row.min),
+    maxValue: Number(row.max),
+    cache: Number(row.cache),
+    cycle: row.cycle,
+    ...(ownedBy === undefined ? {} : { ownedBy }),
+  }
+}
+
+function mergeSequences(
+  spec: ReturnType<typeof splitSchema>,
+  managed: ReadonlySet<SchemaKind>,
+  live: readonly LiveSequence[],
+  out: Outcome,
+): Record<string, SequenceDef> {
+  const sequences: Record<string, SequenceDef> = {}
+  if (!managed.has("sequences")) return sequences
+  for (const l of live) {
+    const user = spec.sequences[l.key]
+    if (user === undefined && l.owned) continue
+    if (user !== undefined && sameSequence(user, l.def)) {
+      sequences[l.key] = user
+      continue
+    }
+    sequences[l.key] = user?.ownedBy === undefined ? l.def : { ...l.def, ownedBy: user.ownedBy }
+    if (user === undefined) out.removals.push(`sequence ${l.key}`)
+  }
+  return sequences
+}
+
+interface SequenceRow {
+  ns: string
+  name: string
+  type: string
+  start: string
+  inc: string
+  min: string
+  max: string
+  cache: string
+  cycle: boolean
+  owned: boolean
+}
+
+async function readSequences(
+  driver: Driver,
+  namespaces: readonly string[],
+  qualify: Qualify,
+): Promise<LiveSequence[]> {
+  const rows = (await driver.query(
+    `SELECT n.nspname AS ns, c.relname AS name, format_type(sq.seqtypid, NULL) AS type,
+            sq.seqstart::text AS start, sq.seqincrement::text AS inc, sq.seqmin::text AS min,
+            sq.seqmax::text AS max, sq.seqcache::text AS cache, sq.seqcycle AS cycle,
+            EXISTS (SELECT 1 FROM pg_depend d
+                     WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+                       AND d.refclassid = 'pg_class'::regclass AND d.deptype IN ('a', 'i')) AS owned
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+       JOIN pg_sequence sq ON sq.seqrelid = c.oid
+      WHERE c.relkind = 'S' AND n.nspname IN (${namespaces.map((_, i) => `$${i + 1}`).join(", ")})
+        AND ${notExtensionOwned("c")}
+      ORDER BY n.nspname, c.relname`,
+    [...namespaces],
+  )) as unknown as SequenceRow[]
+  return rows.map((r) => ({
+    key: qualify(r.ns, r.name),
+    def: liveSequenceDef(r, undefined),
+    owned: r.owned,
+  }))
+}
+
+async function existingNamespaces(driver: Driver, names: readonly string[]): Promise<string[]> {
+  if (names.length === 0) return []
+  const rows = (await driver.query(
+    `SELECT nspname FROM pg_namespace WHERE nspname IN (${names.map((_, i) => `$${i + 1}`).join(", ")})`,
+    [...names],
+  )) as { nspname: string }[]
+  const present = new Set(rows.map((r) => r.nspname))
+  return names.filter((n) => present.has(n))
+}
+
 function compose(
   spec: ReturnType<typeof splitSchema>,
   managed: ReadonlySet<SchemaKind>,
   live: PgState,
   scratch: PgState,
   entriesByTable: Map<string, Entry[]>,
+  sequences: readonly LiveSequence[],
+  schemas: readonly string[],
 ): LiveSchema {
   const out: Outcome = { removals: [], warnings: [] }
   const desiredTables = normalizeSchema(spec.tables)
@@ -455,7 +568,11 @@ function compose(
       "table and column comments are applied when a table is created and are not compared with the live database",
     )
   }
-  const objects = mergeObjects(spec, managed, live, scratch, removed, out)
+  const objects = {
+    ...mergeObjects(spec, managed, live, scratch, removed, out),
+    schemas,
+    sequences: mergeSequences(spec, managed, sequences, out),
+  }
   return {
     before: { __brand: "sumak.schema", tables, objects } as unknown as SchemaLike,
     removals: out.removals,
@@ -467,12 +584,14 @@ export async function readLivePg(
   db: MigrationDb,
   desired: SchemaLike,
   namespace: string,
+  namespaces?: readonly string[],
 ): Promise<LiveSchema> {
   const driver = db.driverOrNull()
   if (!driver) throw new MigrationRequiresDriverError("readLiveSchema")
   const spec = splitSchema(desired)
   const managed: ReadonlySet<SchemaKind> = isSchema(desired) ? managedKinds(desired) : new Set()
   const desiredTables = normalizeSchema(spec.tables)
+  const extra = [...new Set(namespaces ?? spec.schemas)].filter((n) => n !== namespace)
 
   let counter = 0
   const nextId = (): string => `__sumak_${counter++}`
@@ -487,6 +606,8 @@ export async function readLivePg(
     __brand: "sumak.schema",
     tables: scratchTables,
     objects: {
+      schemas: spec.schemas,
+      sequences: spec.sequences,
       enums: spec.enums,
       views: spec.views,
       functions: spec.functions,
@@ -500,20 +621,39 @@ export async function readLivePg(
   try {
     await runInTransaction(driver, "pg", async (tx) => {
       await tx.execute(`SET LOCAL search_path TO ${q(namespace)}`, [])
-      const live = await readState(tx, namespace)
-      if (isEmpty(live, managed)) {
+      const present = await existingNamespaces(tx, extra)
+      const liveKey: Qualify = (ns, name) => (ns === namespace ? name : `${ns}.${name}`)
+      const live = await readState(tx, namespace, liveKey, true)
+      for (const ns of present) {
+        for (const [key, table] of (await readState(tx, ns, liveKey, false)).tables) {
+          live.tables.set(key, table)
+        }
+      }
+      const liveSequences = managed.has("sequences")
+        ? await readSequences(tx, [namespace, ...present], liveKey)
+        : []
+      if (isEmpty(live, managed) && present.length === 0 && liveSequences.length === 0) {
         result = { before: {}, removals: [], warnings: [] }
         throw new RolledBack()
       }
       const scratchName = `sumak_scratch_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
       await tx.execute(`CREATE SCHEMA ${q(scratchName)}`, [])
+      for (const [i, ns] of present.entries()) {
+        await tx.execute(`ALTER SCHEMA ${q(ns)} RENAME TO ${q(`${scratchName}_live${i}`)}`, [])
+      }
       await tx.execute(`SET LOCAL search_path TO ${q(scratchName)}, ${q(namespace)}`, [])
       for (const node of diffSchemas({}, scratchDesired)) {
         const step = compileDDL(db, node)
         await tx.execute(step.sql, step.params)
       }
-      const scratch = await readState(tx, scratchName)
-      result = compose(spec, managed, live, scratch, entriesByTable)
+      const scratchKey: Qualify = (ns, name) => (ns === scratchName ? name : `${ns}.${name}`)
+      const scratch = await readState(tx, scratchName, scratchKey, true)
+      for (const ns of extra) {
+        for (const [key, table] of (await readState(tx, ns, scratchKey, false)).tables) {
+          scratch.tables.set(key, table)
+        }
+      }
+      result = compose(spec, managed, live, scratch, entriesByTable, liveSequences, present)
       throw new RolledBack()
     })
   } catch (err) {

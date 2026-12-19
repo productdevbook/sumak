@@ -1,4 +1,5 @@
 import type { Driver } from "../driver/types.ts"
+import { InvalidArgumentError } from "../errors.ts"
 import { introspectPgObjects } from "./pg-objects.ts"
 import type {
   IntrospectedColumn,
@@ -6,6 +7,7 @@ import type {
   IntrospectedIndex,
   IntrospectedIndexColumn,
   IntrospectedSchema,
+  IntrospectedSequence,
   IntrospectedTable,
 } from "./types.ts"
 
@@ -30,9 +32,76 @@ import type {
  */
 export async function introspectPg(
   driver: Driver,
-  options: { schema?: string } = {},
+  options: { schema?: string | readonly string[] } = {},
 ): Promise<IntrospectedSchema> {
-  const schema = options.schema ?? "public"
+  const requested = options.schema
+  if (requested === undefined || typeof requested === "string") {
+    return introspectNamespace(driver, requested ?? "public", undefined)
+  }
+  const [first, ...rest] = requested
+  if (first === undefined) throw new InvalidArgumentError("introspect: schema lists no namespace")
+  const main = await introspectNamespace(driver, first, first)
+  const tables = [...main.tables]
+  for (const ns of rest)
+    tables.push(...(await introspectNamespace(driver, ns, first, false)).tables)
+  const sequences = await readSequences(driver, requested)
+  return {
+    ...main,
+    tables,
+    schemas: rest,
+    ...(sequences.length === 0 ? {} : { sequences }),
+  }
+}
+
+async function readSequences(
+  driver: Driver,
+  namespaces: readonly string[],
+): Promise<IntrospectedSequence[]> {
+  const rows = (await driver.query(
+    `SELECT n.nspname AS ns, c.relname AS name, format_type(sq.seqtypid, NULL) AS type,
+            sq.seqstart::text AS start, sq.seqincrement::text AS inc, sq.seqmin::text AS min,
+            sq.seqmax::text AS max, sq.seqcache::text AS cache, sq.seqcycle AS cycle
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+       JOIN pg_sequence sq ON sq.seqrelid = c.oid
+      WHERE c.relkind = 'S' AND n.nspname IN (${namespaces.map((_, i) => `$${i + 1}`).join(", ")})
+        AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                         WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+                           AND d.refclassid = 'pg_class'::regclass AND d.deptype IN ('a', 'i', 'e'))
+      ORDER BY n.nspname, c.relname`,
+    [...namespaces],
+  )) as unknown as {
+    ns: string
+    name: string
+    type: IntrospectedSequence["dataType"]
+    start: string
+    inc: string
+    min: string
+    max: string
+    cache: string
+    cycle: boolean
+  }[]
+  return rows.map((r) => ({
+    name: r.name,
+    ...(r.ns === namespaces[0] ? {} : { schema: r.ns }),
+    dataType: r.type,
+    start: r.start,
+    increment: r.inc,
+    minValue: r.min,
+    maxValue: r.max,
+    cache: r.cache,
+    cycle: r.cycle,
+  }))
+}
+
+async function introspectNamespace(
+  driver: Driver,
+  schema: string,
+  defaultNamespace: string | undefined,
+  withObjects = true,
+): Promise<IntrospectedSchema> {
+  const target = (ns: string, table: string): string =>
+    defaultNamespace === undefined || ns === defaultNamespace ? table : `${ns}.${table}`
 
   const tables = (await driver.query(
     `SELECT table_name FROM information_schema.tables
@@ -226,6 +295,7 @@ export async function introspectPg(
        kcu.column_name    AS from_column,
        kcu.ordinal_position,
        ccu.table_name     AS to_table,
+       ccu.table_schema   AS to_schema,
        ccu.column_name    AS to_column,
        rc.delete_rule     AS on_delete,
        rc.update_rule     AS on_update
@@ -245,10 +315,12 @@ export async function introspectPg(
     from_column: string
     ordinal_position: number
     to_table: string
+    to_schema: string
     to_column: string
     on_delete: string
     on_update: string
   }[]
+  for (const r of fkRows) r.to_table = target(r.to_schema, r.to_table)
   // Column-level `references` lookup (used by the legacy single-column
   // short form). For composite FKs we populate the table-level
   // `foreignKeys` entry instead.
@@ -287,7 +359,9 @@ export async function introspectPg(
     g.to_columns.push(r.to_column)
   }
 
-  const objects = await introspectPgObjects(driver, schema)
+  const objects = withObjects
+    ? await introspectPgObjects(driver, schema)
+    : { enums: [], views: [], functions: [], triggers: [], rls: {}, policies: [] }
   const enumNames = new Set(objects.enums.map((e) => e.name))
 
   const byTable = new Map<string, IntrospectedColumn[]>()
@@ -329,7 +403,10 @@ export async function introspectPg(
     const indexes = indexesByTable.get(name)
     const entry: IntrospectedTable = {
       name,
-      schema: schema === "public" ? undefined : schema,
+      schema:
+        schema === "public" && (defaultNamespace === undefined || defaultNamespace === schema)
+          ? undefined
+          : schema,
       columns: byTable.get(name) ?? [],
     }
     if (constraints) (entry as { constraints?: IntrospectedConstraints }).constraints = constraints

@@ -2,6 +2,11 @@ import type { DDLNode } from "../../ast/ddl-nodes.ts"
 import type { ASTNode } from "../../ast/nodes.ts"
 import { createIndexFromDef, createTableFromSchema } from "../../migrate/diff.ts"
 import { lowerSchema } from "../../migrate/lower.ts"
+import {
+  assertNamespacesSupported,
+  createSequenceNode,
+  ownedByNode,
+} from "../../migrate/schema-namespaces.ts"
 import { DDLPrinter } from "../../printer/ddl.ts"
 import type { AnySchema } from "../../schema/define-schema.ts"
 import type { CompiledQuery, SQLDialect } from "../../types.ts"
@@ -24,7 +29,10 @@ export function compileDDL(db: DdlDb, node: DDLNode): CompiledQuery {
   return new DDLPrinter(db.dialectName(), (select) => db.compile(select)).print(node)
 }
 
-/** CREATE TABLE and CREATE INDEX statements for every table of the schema of `db`. */
+/**
+ * CREATE SCHEMA, CREATE SEQUENCE, CREATE TABLE and CREATE INDEX statements for the schema of
+ * `db`, in the order they can run.
+ */
 export function generateDDL(
   db: DdlDb & { readonly definition: AnySchema },
   options?: { ifNotExists?: boolean },
@@ -32,13 +40,33 @@ export function generateDDL(
   const results: CompiledQuery[] = []
   const printer = new DDLPrinter(db.dialectName(), (select) => db.compile(select))
   const ifNotExists = options?.ifNotExists === true
-  for (const [tableName, table] of Object.entries(lowerSchema(db.definition).normalized)) {
+  const lowered = lowerSchema(db.definition)
+  const schemas = db.definition.objects.schemas ?? []
+  assertNamespacesSupported(db.dialectName(), {
+    schemas,
+    sequences: lowered.sequences,
+    tables: Object.keys(lowered.normalized),
+  })
+  for (const name of schemas) {
+    const node: DDLNode = ifNotExists
+      ? { type: "create_schema", name, ifNotExists: true }
+      : { type: "create_schema", name }
+    results.push(printer.print(node))
+  }
+  for (const [key, def] of Object.entries(lowered.sequences)) {
+    const node = createSequenceNode(key, def)
+    results.push(printer.print(ifNotExists ? { ...node, ifNotExists: true } : node))
+  }
+  for (const [tableName, table] of Object.entries(lowered.normalized)) {
     const node = createTableFromSchema(tableName, table)
     results.push(printer.print(ifNotExists ? { ...node, ifNotExists: true } : node))
     for (const idx of table.indexes ?? []) {
       const indexNode = createIndexFromDef(tableName, idx)
       results.push(printer.print(ifNotExists ? { ...indexNode, ifNotExists: true } : indexNode))
     }
+  }
+  for (const [key, def] of Object.entries(lowered.sequences)) {
+    if (def.ownedBy !== undefined) results.push(printer.print(ownedByNode(key, def)))
   }
   return results
 }

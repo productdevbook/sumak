@@ -5282,6 +5282,45 @@ export type SelectType<C> = C extends {
 export type Selectable<T> = InferSelectModel<T>;
 ````
 
+## SequenceDef
+
+- stability: stable
+- declared in: dist/schema/sequence.d.mts
+
+````ts
+export interface SequenceDef extends SequenceOptions {
+  readonly __brand: "sumak.sequence";
+}
+````
+
+## SequenceOptions
+
+- stability: stable
+- declared in: dist/schema/sequence.d.mts
+
+````ts
+export interface SequenceOptions {
+  readonly start?: number;
+  readonly increment?: number;
+  readonly minValue?: number;
+  readonly maxValue?: number;
+  readonly cache?: number;
+  readonly cycle?: boolean;
+  readonly as?: SequenceType;
+  /** The column that owns the sequence, `"<table key>.<column key>"`: dropping the column drops it. */
+  readonly ownedBy?: string;
+}
+````
+
+## SequenceType
+
+- stability: stable
+- declared in: dist/schema/sequence.d.mts
+
+````ts
+export type SequenceType = "smallint" | "integer" | "bigint";
+````
+
 ## SetTransactionOptions
 
 - stability: stable
@@ -7264,6 +7303,16 @@ export declare function real(): NullableColumn<number>;
 ````ts
 /** A one-column SELECT used as a value. */
 export declare function scalar<R>(query: RowSource<R>): Expression<SingleColumn<R> | null>;
+````
+
+## sequence
+
+- stability: stable
+- declared in: dist/schema/sequence.d.mts
+
+````ts
+/** A PostgreSQL sequence: `sequences: { invoiceNo: sequence({ start: 1000 }) }`. */
+export declare function sequence(options?: SequenceOptions): SequenceDef;
 ````
 
 ## serial

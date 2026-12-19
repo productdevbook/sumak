@@ -1,10 +1,12 @@
 import { camel, roundTrips, snake as snakeOf } from "../schema/name-map.ts"
+import { resolveSequence } from "../schema/sequence.ts"
 import type {
   IntrospectedColumn,
   IntrospectedEnum,
   IntrospectedFunction,
   IntrospectedPolicy,
   IntrospectedSchema,
+  IntrospectedSequence,
   IntrospectedTable,
   IntrospectedTrigger,
 } from "./types.ts"
@@ -95,12 +97,17 @@ function keyOf(names: Naming, table: string, column: string): string {
  *    `// TODO: DEFAULT <expr>` comment follows the column.
  *  - Composite UNIQUE and composite foreign keys are not emitted.
  */
-export function generateSchemaCode(schema: IntrospectedSchema, opts: GenerateOptions = {}): string {
+export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOptions = {}): string {
+  const schema = qualifyTables(input)
   const indent = " ".repeat(opts.indent ?? 0)
   const includeImport = opts.includeImport ?? true
   const names = naming(schema, opts.casing ?? "auto")
+  const namespaces = schema.schemas ?? []
+  const sequences = schema.sequences ?? []
   const hasObjects =
     names.snake ||
+    namespaces.length > 0 ||
+    sequences.length > 0 ||
     (schema.enums?.length ?? 0) > 0 ||
     (schema.views?.length ?? 0) > 0 ||
     (schema.functions?.length ?? 0) > 0 ||
@@ -127,10 +134,17 @@ export function generateSchemaCode(schema: IntrospectedSchema, opts: GenerateOpt
   const tableBlocks = renderTables(schema, indent + "  ", usedFactories, usage, enumConsts, names)
   const body: string[] = [
     ...(names.snake ? [`${indent}  casing: "snake_case",`] : []),
+    ...(namespaces.length > 0 ? [`${indent}  schemas: ${str(namespaces)},`] : []),
     `${indent}  tables: {`,
     ...tableBlocks,
     `${indent}  },`,
   ]
+  if (sequences.length > 0) {
+    usedFactories.add("sequence")
+    body.push(`${indent}  sequences: {`)
+    for (const sq of sequences) body.push(...renderSequence(sq, indent + "    "))
+    body.push(`${indent}  },`)
+  }
 
   const enums = schema.enums ?? []
   const preamble: string[] = []
@@ -211,6 +225,42 @@ export function generateSchemaCode(schema: IntrospectedSchema, opts: GenerateOpt
     `${body.join("\n")}\n` +
     `${indent}})${tail}\n`
   )
+}
+
+function qualifyTables(schema: IntrospectedSchema): IntrospectedSchema {
+  const listed = schema.schemas ?? []
+  if (listed.length === 0) return schema
+  return {
+    ...schema,
+    tables: schema.tables.map((t) => {
+      if (t.schema === undefined || !listed.includes(t.schema)) return t
+      const { schema: _namespace, ...rest } = t
+      return { ...rest, name: `${t.schema}.${t.name}` }
+    }),
+  }
+}
+
+function renderSequence(sq: IntrospectedSequence, indent: string): string[] {
+  const key = sq.schema === undefined ? sq.name : `${sq.schema}.${sq.name}`
+  const defaults = resolveSequence({ increment: Number(sq.increment), as: sq.dataType })
+  const fields: string[] = []
+  const todo: string[] = []
+  const numeric = (name: string, value: string, fallback: bigint): void => {
+    if (BigInt(Number(value)) === fallback) return
+    if (Number.isSafeInteger(Number(value))) fields.push(`${name}: ${value}`)
+    else todo.push(`${name} ${value} is beyond a safe integer`)
+  }
+  if (sq.dataType !== "bigint") fields.push(`as: ${str(sq.dataType)}`)
+  numeric("start", sq.start, defaults.start)
+  numeric("increment", sq.increment, 1n)
+  numeric("minValue", sq.minValue, defaults.min)
+  numeric("maxValue", sq.maxValue, defaults.max)
+  numeric("cache", sq.cache, 1n)
+  if (sq.cycle) fields.push("cycle: true")
+  const note = todo.length > 0 ? ` // TODO: ${todo.join("; ")}` : ""
+  return [
+    `${indent}${identifier(key)}: sequence(${fields.length === 0 ? "" : `{ ${fields.join(", ")} }`}),${note}`,
+  ]
 }
 
 interface Usage {
