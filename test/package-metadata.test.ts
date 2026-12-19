@@ -24,7 +24,6 @@ describe("package.json", () => {
       "./mysql",
       "./sqlite",
       "./mssql",
-      "./schema",
       "./ddl",
       "./migrate",
       "./introspect",
