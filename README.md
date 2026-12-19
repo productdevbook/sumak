@@ -133,7 +133,7 @@ const adults = await db
 ```
 
 > [!NOTE]
-> Coming from sumak 0.2.x? The API changed in 0.3. See [MIGRATION.md](./MIGRATION.md) for every breaking change with before and after code.
+> Coming from sumak 0.3? 0.4 fixes wrong SQL, wrong rows, row-scope bypasses and transactions, and some of that breaks code. See [MIGRATION.md](./MIGRATION.md#03-to-04). From 0.2.x, see [MIGRATION.md](./MIGRATION.md#02-to-03). Both list every breaking change with before and after code.
 
 The examples below use the schema above, the PostgreSQL dialect, and `db` as defined here, unless a section says otherwise.
 
@@ -226,6 +226,8 @@ db.selectFrom("users").select("name").distinct().orderBy("name").limit(10).offse
 // SELECT DISTINCT "name" FROM "users" ORDER BY "name" ASC LIMIT 10 OFFSET 20
 ```
 
+`limit` and `offset` take a non-negative safe integer. `-1`, `1.5`, `NaN` and a string throw `RangeError`, so a page size from user input has to be checked before it gets here. Window frame offsets follow the same rule.
+
 ### The scope
 
 Every callback (`where`, `select`, `orderBy`, `having`, the `on` of a join) receives the tables in the query as an object, keyed by name or alias. This holds for one table as well, so a query keeps its shape when a join is added later.
@@ -298,6 +300,42 @@ db.selectFrom("users")
   .toSQL()
 // SELECT "id" FROM "users" ORDER BY "age" DESC NULLS LAST, "id" ASC
 ```
+
+### ROLLUP, CUBE and GROUPING SETS
+
+`rollup`, `cube` and `groupingSets` go in `groupBy`. `grouping(column)` is 1 on a subtotal row where the column was rolled up and 0 on a row that has its value. Each database has its own forms, so they are imported from the dialect entry:
+
+|                | PostgreSQL | MySQL | SQLite | SQL Server |
+| -------------- | :--------: | :---: | :----: | :--------: |
+| `rollup`       |    yes     |  yes  |   no   |    yes     |
+| `cube`         |    yes     |  no   |   no   |    yes     |
+| `groupingSets` |    yes     |  no   |   no   |    yes     |
+| `grouping`     |    yes     |  yes  |   no   |    yes     |
+
+```ts
+import { count, grouping, rollup } from "sumak/pg"
+
+db.selectFrom("posts")
+  .select(({ posts }) => ({ userId: posts.userId, n: count(), subtotal: grouping(posts.userId) }))
+  .groupBy(({ posts }) => rollup(posts.userId))
+  .toSQL()
+// SELECT "userId" AS "userId", COUNT(*) AS "n", GROUPING("userId") AS "subtotal" FROM "posts" GROUP BY ROLLUP ("userId")
+```
+
+MySQL has `WITH ROLLUP` instead, and it can be the only GROUP BY item:
+
+```ts
+import { count, rollup } from "sumak/mysql"
+
+mysqlDb
+  .selectFrom("posts")
+  .select(({ posts }) => ({ userId: posts.userId, n: count() }))
+  .groupBy(({ posts }) => rollup(posts.userId))
+  .toSQL()
+// SELECT `userId` AS `userId`, COUNT(*) AS `n` FROM `posts` GROUP BY `userId` WITH ROLLUP
+```
+
+SQLite has none of the three. `sumak/sqlite` does not export them, and a query that reaches the printer with one throws.
 
 ## WHERE Conditions
 
@@ -730,6 +768,23 @@ db.selectFrom("users")
 // SELECT "id" FROM "users" UNION SELECT "userId" AS "id" FROM "posts"
 ```
 
+A chain keeps the grouping you wrote. `a.union(b).intersect(c)` is `(a UNION b) INTERSECT c`, and the printer adds parentheses where the operator changes, because SQL reads a bare `INTERSECT` before `UNION`:
+
+```ts
+db.selectFrom("users")
+  .select("id")
+  .union(db.selectFrom("posts").select(({ posts }) => ({ id: posts.userId })))
+  .intersect(db.selectFrom("users").select("id"))
+  .toSQL()
+// (SELECT "id" FROM "users" UNION SELECT "userId" AS "id" FROM "posts") INTERSECT SELECT "id" FROM "users"
+```
+
+SQLite refuses parenthesised operands, so there the left side is a derived table: `SELECT * FROM (… UNION …) INTERSECT …`.
+
+- An operand with its own `WITH` prints valid SQL: its CTEs move into the leading `WITH`. Two operands that define one name differently, or a moved name that would hide a table another operand reads, throw.
+- `intersectAll` and `exceptAll` are typed for PostgreSQL and MySQL only, and the printer refuses them elsewhere.
+- SQL Server refuses an operand that has `ORDER BY` without `TOP` or `OFFSET`. Order the whole result instead.
+
 ## CTEs (WITH)
 
 `db.with(name, query)` makes the CTE a typed source. `withRecursive(name, seed, step)` takes the seed query and a step that selects from the CTE itself.
@@ -816,7 +871,9 @@ db.selectFrom("users")
 
 ## Cursor Pagination
 
-`cursor(by, { after | before, limit })` pages on the ordering keys. It adds the keyset condition, the ordering and the limit. Several keys expand to `a > ? OR (a = ? AND b > ?)`, which every database accepts. The values are typed by the keys and cannot be null.
+`cursor(by, { after | before, limit })` pages on the ordering keys. It adds the keyset condition, the ordering and the limit. Several keys expand to `a > ? OR (a = ? AND b > ?)`, which every database accepts. The values are typed by the keys and cannot be null. Give `after` or `before`, not both.
+
+`cursor` owns the ordering: it throws after `orderBy()`, so put the ordering in the keys. A `before` page is read in reverse order and its rows come back in the order of an `after` page.
 
 ```ts
 // First page
@@ -842,6 +899,14 @@ db.selectFrom("posts")
   .toSQL()
 // SELECT "id", "title" FROM "posts" WHERE (("views" < $1) OR (("views" = $2) AND ("id" > $3))) ORDER BY "views" DESC, "id" ASC LIMIT 20
 // params: [100,100,7]
+
+// The page before id 41; rows are returned in ascending order when the query runs
+db.selectFrom("users")
+  .select("id", "name")
+  .cursor(({ users }) => users.id, { before: 41, limit: 20 })
+  .toSQL()
+// SELECT "id", "name" FROM "users" WHERE ("id" < $1) ORDER BY "id" DESC LIMIT 20
+// params: [41]
 ```
 
 ## Raw SQL
@@ -879,6 +944,33 @@ db.raw`SELECT * FROM users WHERE id = ${1}`.toSQL()
 // params: [1]
 ```
 
+### Parameters
+
+A parameter is `null`, a boolean, a finite number, a bigint, a string, a valid `Date` or a `Uint8Array`. A bigint is sent as its decimal string. Anything else throws when the query is compiled, because a driver may read an object or an array as SQL text (mysql2 expands an object into SQL fragments).
+
+- **JSON.** `sql.json(value)` binds JSON text. A json column in `values()` and `set()` takes the object directly, also bound as JSON text.
+- **PostgreSQL arrays.** `sql.array(values)`. The arguments of array functions are wrapped for you. On the other databases it throws.
+- **A query is not a value.** Passing one to `eq()` throws and points to `scalar()`.
+- `NaN`, `Infinity` and an invalid `Date` throw.
+
+```ts
+import { sql } from "sumak"
+
+db.selectFrom("users")
+  .select("id")
+  .where(({ users }) => sql<boolean>`${users.meta} = ${sql.json({ plan: "pro" })}`)
+  .toSQL()
+// SELECT "id" FROM "users" WHERE "users"."meta" = $1
+// params: ["{\"plan\":\"pro\"}"]
+
+db.selectFrom("users")
+  .select("id")
+  .where(({ users }) => sql<boolean>`${users.id} = ANY(${sql.array([1, 2, 3])})`)
+  .toSQL()
+// SELECT "id" FROM "users" WHERE "users"."id" = ANY($1)
+// params: [[1,2,3]]
+```
+
 ### `sql.unsafe()` and `unsafeSqlFn()` escape hatches
 
 > [!WARNING]
@@ -900,7 +992,7 @@ To find every place raw SQL enters a codebase, scan the AST in CI with `findRawN
 
 ## INSERT
 
-`values` takes one row or an array of rows. Columns that are generated, have a default or are nullable may be left out; the others are required by the type. Rows in one call may omit different optional columns: the gap is filled with `DEFAULT`.
+`values` takes one row or an array of rows. Columns that are generated, have a default or are nullable may be left out; the others are required by the type. Rows in one call may omit different optional columns: the gap is filled with `DEFAULT`. `values()`, `set()`, `doUpdate` and MERGE refuse a column the schema does not have and a generated column.
 
 ```ts
 // One row
@@ -944,7 +1036,7 @@ db.insertInto("posts")
 
 ## UPDATE
 
-`set` takes values or a callback that sees the tables. `update` and `deleteFrom` **need `.where()` or `.allRows()`**: without either, `toSQL()` throws, so a forgotten filter cannot touch every row.
+`set` takes values or a callback that sees the tables. `update` and `deleteFrom` **need `.where()` or `.allRows()`**: without either, `toSQL()` throws, so a forgotten filter cannot touch every row. The check runs on the statement that is about to print, after the plugins. A WHERE that filters nothing, such as ``where(sql`true`)``, counts as none, and a predicate a plugin adds does not count: with `multiTenant`, `update(...).set(...)` alone still throws, and `.allRows()` writes every row of the tenant. `db.softDelete(table)` and `db.restore(table)` follow the same rule.
 
 ```ts
 db.update("users")
@@ -1148,6 +1240,16 @@ dialectsForFeature("MERGE_STATEMENT") // ["pg", "mssql"]
 assertFeature("mysql", "RETURNING") // throws UnsupportedDialectFeatureError
 ```
 
+### How a dialect prints
+
+The same query is not printed the same everywhere; each printer follows what its parser accepts.
+
+- **String literals.** A backslash is doubled only on MySQL, where it is an escape character. PostgreSQL, SQLite and SQL Server keep it as written. SQL Server literals carry `N`, so non-ASCII text survives. A NUL character throws.
+- **JSON keys** are quoted as JSONPath members on MySQL and SQLite: `.text("a.b")` reads the key `a.b`.
+- **SQL Server.** A boolean predicate in value position prints as `CASE WHEN … END`, `where(or())` prints `(1=0)`, and MERGE ends with `;`. `anyOf` and `allOf` take an array or a subquery and are exported from `sumak/pg`, `sumak/mysql` and `sumak/mssql`.
+- **MySQL.** A multi-table UPDATE qualifies its SET columns and refuses `orderBy` and `limit`. The CTE of `INSERT … SELECT` goes where MySQL parses it: `insertInto().with().values()` throws, use `fromSelect`.
+- **SQLite.** An upsert from a SELECT gets `WHERE true`, so `ON CONFLICT` is not read as a join.
+
 ### Where the functions exist
 
 | Function                                                                                                                                   | PostgreSQL | MySQL | SQLite | SQL Server |
@@ -1159,8 +1261,8 @@ assertFeature("mysql", "RETURNING") // throws UnsupportedDialectFeatureError
 | `percentileCont`, `percentileDisc`, `overlay`, `pi`                                                                                        |    yes     |  yes  |   no   |    yes     |
 | `jsonValue`                                                                                                                                |    yes     |  yes  |   no   |    yes     |
 | `jsonQuery`, `jsonExists`                                                                                                                  |    yes     |  no   |   no   |    yes     |
-| `cube`, `rollup`                                                                                                                           |    yes     |  no   |  yes   |    yes     |
-| `groupingSets`                                                                                                                             |    yes     |  no   |   no   |    yes     |
+| `rollup`, `grouping`                                                                                                                       |    yes     |  yes  |   no   |    yes     |
+| `cube`, `groupingSets`                                                                                                                     |    yes     |  no   |   no   |    yes     |
 | `boolAnd`, `boolOr`                                                                                                                        |    yes     |  no   |  yes   |     no     |
 | `regexpLike`, `regexpSubstr`                                                                                                               |    yes     |  yes  |   no   |     no     |
 | `bitXor`                                                                                                                                   |     no     |  yes  |   no   |     no     |
@@ -1454,9 +1556,14 @@ Measured on a Linux x86-64 laptop, Node 24, for the same query:
 | `.toCompiled()` — one parameter      |   ~5.8ns |
 | `.toCompiled()` — two parameters     |  ~12.1ns |
 
-Everything the pipeline does — plugin transforms, hooks, normalization,
-optimization, printing — happens once, when the query is compiled. Nothing is
+Everything the pipeline does — hooks, rewrite rules, plugin transforms,
+normalization, printing — happens once, when the query is compiled. Nothing is
 left for the request but building the parameter array.
+
+Two things are read at every call instead. A function `tenantId` of
+`multiTenant` is called for each call of the compiled query, so one compiled
+query serves every tenant. A function `ability` of `caslAuthz` decides the SQL
+itself, so a query compiled on that instance compiles again at every call.
 
 It also buys something the numbers above do not show, and this is the larger
 half. A compiled query's SQL text is fixed, so it is sent to PostgreSQL as a
@@ -1647,48 +1754,28 @@ has none.
 
 ## Query Optimization
 
-sumak normalizes and optimizes every query before it prints it.
+Every statement is normalized before it prints. Rewrite rules are yours to add: there are none by default, because a rule that changes which rows a statement selects does not belong in a default pipeline.
 
 ### Normalization (NbE)
 
-Enabled by default. Reduces expressions to canonical form:
+Enabled by default. Only exact passes, so a normalized statement selects the same rows on every dialect and keeps every parameter:
 
 - **Flatten AND/OR:** `(a AND (b AND c))` → `(a AND b AND c)`
-- **Deduplicate literals:** `a = 1 AND b = 2 AND a = 1` → `a = 1 AND b = 2`.
-  Parameters are never deduplicated, even when two of them hold the same value:
-  collapsing them would make the emitted SQL a function of what the caller
-  passed, and one call site emitting several SQL texts costs the database its
-  prepared-statement plan.
-- **Simplify tautologies:** `x AND true` → `x`, `x OR false` → `x`
-- **Constant folding:** `1 + 2` → `3`
-- **Double negation:** `NOT NOT x` → `x`
-- **Comparison normalization:** `1 = x` → `x = 1`
+- **Drop TRUE conjuncts:** `x AND true` → `x`, and `WHERE true` is no WHERE
+- **Fold integer arithmetic:** `1 + 2` → `3`, for `+`, `-` and `*` when the operands and the result fit in 32 bits
 
-### Optimization (Rewrite Rules)
+Predicates and parameters are never removed or merged, even when two of them hold the same value: collapsing them would make the emitted SQL a function of what the caller passed, and one call site emitting several SQL texts costs the database its prepared-statement plan.
 
-Built-in rules applied after normalization:
-
-- **Predicate pushdown:** Moves WHERE conditions into JOIN ON when they reference a single table
-- **Subquery flattening:** `SELECT * FROM (SELECT * FROM t)` → `SELECT * FROM t`
-- **WHERE true removal:** Cleans up `WHERE true` left by plugins
-
-### Configuration
+`normalize` is `true`, `false`, or an object with `flattenLogical`, `simplifyTautologies` and `foldConstants`.
 
 ```ts
 import { sumak } from "sumak"
 import { pgDialect } from "sumak/pg"
 
-// Default: both enabled
-const normalized = sumak({ dialect: pgDialect(), schema })
-
-// Disable normalization
 const withoutNbe = sumak({ dialect: pgDialect(), schema, normalize: false })
-
-// Disable optimization
-const withoutRules = sumak({ dialect: pgDialect(), schema, optimizeQueries: false })
 ```
 
-### Custom Rewrite Rules
+### Rewrite rules
 
 ```ts
 import { createRule, sumak } from "sumak"
@@ -1701,13 +1788,13 @@ const defaultLimit = createRule({
     node.type === "select" ? { ...node, limit: { type: "literal", value: 1000 } } : node,
 })
 
-const limited = sumak({ dialect: pgDialect(), schema, rules: [defaultLimit] })
+const limited = sumak({ dialect: pgDialect(), schema, optimize: { rules: [defaultLimit] } })
 
 limited.selectFrom("users").select("id").toSQL()
 // SELECT "id" FROM "users" LIMIT 1000
 ```
 
-`rules` run in addition to the built-in ones, and only while `optimizeQueries` is not `false`. Rules are applied bottom-up until a fixpoint (no more changes). Max 10 iterations by default.
+`optimize: { rules, maxIterations? }` runs the rules in order, over and over, until none changes the statement (at most 10 passes by default). They run after the before-hooks and **before the plugins**, so a rule never sees the predicates a plugin adds and cannot remove them.
 
 ---
 
@@ -1718,6 +1805,8 @@ Plugins are plain factory functions — no `new`, no class imports. They rewrite
 ```text
 Plugin "soft-delete" names the table "user", which is not in the schema. Tables: [users, posts, ...].
 ```
+
+Plugins run on the statement after the before-hooks and your rewrite rules, in the order you list them. Normalization, the check that every UPDATE and DELETE has a WHERE, and the printer come after them. A hook therefore never sees the predicate a plugin adds, and cannot take it off.
 
 The examples in this chapter use this schema; the plugin default column names (`deleted_at`, `tenant_id`, `created_at`, `updated_at`, `version`) are the ones it has.
 
@@ -1775,7 +1864,7 @@ db.selectFrom("users").select("id").toSQL()
 
 ### softDelete
 
-The plugin is **filter-only** — it adds `deleted_at IS NULL` to every SELECT and UPDATE on configured tables. **DELETE is left untouched**: calling `db.deleteFrom()` still performs a hard DELETE. For soft delete writes, use the explicit `db.softDelete(table)` / `db.restore(table)` builders below.
+The plugin filters a listed table in every position it is read in: FROM, every join (INNER and LEFT in `ON`; RIGHT, FULL and CROSS as a derived table), `UPDATE` and its `FROM`, `DELETE … USING` and its joins, and a MERGE's source and target. **A DELETE of the table itself is left untouched**: calling `db.deleteFrom()` still performs a hard DELETE. For soft delete writes, use the explicit `db.softDelete(table)` / `db.restore(table)` builders below.
 
 ```ts
 import { sumak, softDelete } from "sumak"
@@ -1792,6 +1881,13 @@ db.update("users")
   .toSQL()
 // UPDATE "users" SET "name" = $1 WHERE (("id" = $2) AND ("deleted_at" IS NULL))
 // params: ["Bob",1]
+
+// A deleted user does not come back through a join
+db.selectFrom("posts")
+  .leftJoin("users", ({ posts, users }) => users.id.eq(posts.authorId))
+  .select("title")
+  .toSQL()
+// SELECT "title" FROM "posts" LEFT JOIN "users" ON (("users"."id" = "posts"."authorId") AND ("users"."deleted_at" IS NULL))
 
 // Hard delete still works — no silent rewrite:
 db.deleteFrom("users")
@@ -1822,6 +1918,10 @@ db.restore("users")
   .toSQL()
 // UPDATE "users" SET "deleted_at" = NULL WHERE (("id" = $1) AND ("deleted_at" IS NOT NULL))
 // params: [1]
+
+// Like any UPDATE, they need a WHERE or .allRows()
+db.softDelete("users").allRows().toSQL()
+// UPDATE "users" SET "deleted_at" = CURRENT_TIMESTAMP WHERE ("deleted_at" IS NULL)
 ```
 
 #### Bypass with `.includeDeleted()` / `.onlyDeleted()`
@@ -1848,6 +1948,8 @@ db.update("users")
 // params: ["x",1]
 ```
 
+`.includeDeleted()` leaves the whole statement unfiltered, joins included. `.onlyDeleted()` shows the deleted rows of the statement's own table; its joins still read live rows. A subquery built separately keeps its own mode.
+
 #### Column name and boolean flag
 
 ```ts
@@ -1871,8 +1973,8 @@ softDelete({ tables: ["users"], flag: "boolean", column: "deleted" })
 - `db.softDelete()` / `db.restore()` also run: with a driver they have `exec()`, `many()`, `one()` and `first()` (use `.returningAll()` for rows).
 - `softDelete` / `restore` require the plugin to be registered for the table — they throw an explicit error otherwise.
 - The predicate is qualified (`"users"."deleted_at"`) when several tables are in scope.
-- Only INNER joins of a soft-delete table get the filter; LEFT, RIGHT and FULL joins are left alone (filter them in `WHERE`).
-- **Not covered:** the extra table of `UPDATE … FROM`. `softDelete` is not a security boundary; use `multiTenant` or `caslAuthz` for that.
+- A deleted row reached through a LEFT JOIN reads as NULLs: the filter is in `ON`.
+- **Not covered:** raw SQL and graph-table sources. `softDelete` is not a security boundary; use `multiTenant` or `caslAuthz` for that.
 
 ### audit
 
@@ -1898,7 +2000,7 @@ db.update("users")
 
 ### multiTenant
 
-A listed table is filtered wherever it occurs in a statement, or compilation throws. `tenantId` is a value or a function called for every query: use a function for per-request resolution.
+A listed table is filtered wherever it occurs in a statement, or compilation throws. `tenantId` is a value or a function. A function is called for every statement, and for every call of a compiled query: use one for per-request resolution. A tenant id of `undefined` or `null` throws `RowScopeError`; it is never bound as a value.
 
 ```ts
 import { sumak, multiTenant } from "sumak"
@@ -1929,8 +2031,8 @@ An insert that leaves the column out gets it added, which is what you want when 
 - **FROM and every JOIN, independently.** A listed table is scoped even when it is joined to an unlisted one. INNER and LEFT joins get the predicate in `ON`. RIGHT, FULL and CROSS joins, and a FROM that a RIGHT or FULL join preserves, use a derived table: `(SELECT * FROM "t" WHERE "t"."tenant_id" = $1) AS "t"`.
 - **UPDATE … FROM / joins, DELETE … USING / joins.** The target and every listed table are filtered.
 - **INSERT.** The tenant column is added, also to `INSERT … SELECT` and `DEFAULT VALUES`. `INSERT … SELECT` needs a column list.
-- **Upsert.** `ON CONFLICT DO UPDATE` and `ON DUPLICATE KEY UPDATE` change only the tenant's own rows.
-- **MERGE.** A listed source is filtered before matching. A listed target gets the predicate in `ON`, and `WHEN NOT MATCHED BY SOURCE` branches carry it too.
+- **Upsert.** `ON CONFLICT DO UPDATE` and `ON DUPLICATE KEY UPDATE` change only the tenant's own rows, and their update cannot assign the tenant column.
+- **MERGE.** A listed source is filtered before matching. A listed target gets the predicate in `ON`, and `WHEN NOT MATCHED BY SOURCE` branches carry it too. An update branch cannot assign the tenant column; an insert branch writes the current id.
 
 ```ts
 import { sumak, multiTenant } from "sumak"
@@ -1953,7 +2055,9 @@ db.selectFrom("users")
 
 **`RowScopeError`** is thrown at compile time when:
 
-- a value written to the tenant column (INSERT, `UPDATE SET`, `DO UPDATE SET`, MERGE) is not the current tenant id;
+- a value written to the tenant column (INSERT, `UPDATE SET`, MERGE insert) is not the current tenant id;
+- an upsert's update (`DO UPDATE SET`, `ON DUPLICATE KEY UPDATE`) or a MERGE update assigns the tenant column;
+- `tenantId` is `undefined` or `null`;
 - the statement is `INSERT OR REPLACE` on a listed table;
 - `INSERT … SELECT *`, or a SELECT whose column count differs from the insert columns, targets a listed table;
 - an INSERT has no column list;
@@ -1971,6 +2075,8 @@ try {
   if (error instanceof RowScopeError) console.error(error.plugin, error.table, error.reason)
 }
 ```
+
+The tenant predicate does not count as a WHERE. An `update(...).set(...)` or `deleteFrom(...)` without its own filter throws, and `.allRows()` writes every row of the current tenant, no more.
 
 **Strict mode.** With `strict: true`, a SELECT that mixes a listed table and an unlisted one throws `CrossTenantJoinError`, whichever of the two is in FROM and whichever is joined. Opt out for one query with `.crossTenant({ reason })`; the listed tables stay filtered. Without `strict`, an unlisted table in the same query is not filtered, so leave it unlisted only if it holds shared data.
 
@@ -2160,8 +2266,8 @@ const db = sumak({
 })
 
 db.selectFrom("posts").select("id", "title").toSQL()
-// SELECT "id", "title" FROM "posts" WHERE ((("published" = $1) OR ("authorId" = $2)) AND (NOT ("status" = $3)))
-// params: [true,7,"archived"]
+// SELECT "id", "title" FROM "posts" WHERE ((("published" = $1) AND (NOT ("status" = $2))) OR (("authorId" = $3) AND (NOT ("status" = $4))))
+// params: [true,"archived",7,"archived"]
 
 db.update("posts")
   .set({ title: "x" })
@@ -2173,7 +2279,9 @@ db.update("posts")
 
 No CASL import is needed on the sumak side — the plugin depends on the structural `ability.rulesFor(...)` contract (stable across `@casl/ability` 5.x and 6.x), so sumak stays CASL-peer-dep-free.
 
-**Forbidden (no matching rule).** By default the plugin throws `ForbiddenByCaslError` at compile time — fail-loud matches the `@casl/prisma` default. For Postgres-RLS-style silent zero rows use `onForbidden: "empty"`, which injects `WHERE FALSE` instead:
+**Rule priority.** The plugin follows CASL: a rule defined later wins. A `cannot` removes rows only from the `can` rules defined before it, so each `can` becomes `condition AND NOT cannot…`, as in the query above, where `cannot("read", "Post", { status: "archived" })` was defined last. An unconditional `cannot` ends the walk: nothing defined before it matches. The `can` rules are OR'd.
+
+**Forbidden (no `can` rule).** An action with no `can` rule is forbidden, also when the ability has only `cannot` rules: it selects nothing. By default the plugin throws `ForbiddenByCaslError` at compile time — fail-loud matches the `@casl/prisma` default. For Postgres-RLS-style silent zero rows use `onForbidden: "empty"`, which injects a false predicate (`FALSE`, and `(1=0)` on SQL Server) instead:
 
 ```ts
 import { caslAuthz } from "sumak"
@@ -2202,7 +2310,10 @@ caslAuthz({
 - Fires on `SELECT`, `UPDATE`, `DELETE` (plus `RETURNING` rows), upserts and MERGE.
 - A table that is only read (a join, `FROM` / `USING`, a MERGE source) uses the read action. `DO UPDATE` and MERGE branches use the update or delete action. RIGHT, FULL and CROSS joins use a derived table, as in `multiTenant`.
 - Raw SQL and graph-table sources are not covered.
-- **INSERT is not touched**: CASL conditions can reference columns the caller didn't set (server defaults, triggers), producing false positives and false negatives. Check inserts application-side with `ability.can("create", subject(...))` or use `multiTenant` for tenant-column injection.
+- **INSERT is not touched**: CASL conditions can reference columns the caller didn't set (server defaults, triggers), producing false positives and false negatives. Check inserts application-side with `ability.can("create", subject(...))` or use `multiTenant` for tenant-column injection. The exception is `INSERT OR REPLACE` into a mapped table: it deletes the conflicting row without the delete rule being checked, so it throws `RowScopeError`.
+- **MySQL upserts.** `ON DUPLICATE KEY UPDATE` has no WHERE, so the update rule is part of each assignment, and an assignment runs on the row as the ones before it left it. An assignment to a column the rule reads has to come last, or compilation throws `RowScopeError`.
+- **`ability` as a function** is called while a query compiles. If it returns nothing, compilation throws `RowScopeError`. A compiled query on that instance compiles again at every call.
+- `UPDATE` and `DELETE` still need a WHERE or `.allRows()`; the CASL predicate does not count as one.
 - **Field-level permit/forbid** (`permittedFieldsOf` → prune SELECT columns / UPDATE SET keys) is not supported: it needs schema awareness the plugin layer doesn't carry.
 - **Supported ucast operators:** `eq`, `ne`, `in`, `nin`, `gt`, `gte`, `lt`, `lte`, `and`, `or`, `not`. Rules using `regex`, `exists`, `elemMatch`, `all`, or `size` throw `UnsupportedCaslOperatorError` at compile time rather than silently skipping.
 - A view that reads a table in `subjects` is handled as for `multiTenant` (see [Views and row scoping](#views-and-row-scoping)).
@@ -2314,6 +2425,8 @@ off()
 
 Hooks can also be given at construction: `sumak({ hooks: { "query:after": handler } })`.
 
+Order inside `db.compile()`: the typed before-hook (`select:before`, `insert:before`, `update:before` or `delete:before`), then `query:before`; then your rewrite rules, the plugins, normalization and the check that UPDATE and DELETE have a WHERE; then the printer, then `query:after`. A before-hook gets the statement as it was built. It does not see the predicates plugins add, and the plugins run on whatever it returns, so a hook cannot take a plugin's predicate off. `query:after` gets the final node and SQL. `result:transform` runs on the rows after the query.
+
 Hooks fire once, for the root statement. Subqueries, CTEs and the embedded SELECT of a `CREATE VIEW` are not passed to them, so do not use a hook for tenant isolation: use [`multiTenant`](#multitenant), a plugin, which rewrites every level.
 
 ---
@@ -2347,7 +2460,36 @@ await db.transaction(
 )
 ```
 
-If your `Driver` implements `transaction(fn)`, sumak delegates to it, and the driver owns connection pinning. Otherwise sumak emits `BEGIN` / `COMMIT` / `ROLLBACK` through `driver.execute`, which is safe only for drivers with a sticky connection. The four drivers that ship in `sumak/drivers/*` implement `transaction`. A compiled query built outside the block must go through `trx.prepared(query)` (see [Compiled Queries](#compiled-queries)).
+The options reach the driver, or the call throws before anything is sent. An option the dialect cannot honour is an error: `isolation` on SQLite, `deferrable` outside PostgreSQL, `consistentSnapshot` outside MySQL, `readOnly` on SQLite and SQL Server, `locking` outside SQLite. SQLite transactions begin with `BEGIN IMMEDIATE` unless `locking` says otherwise. `{ signal }` takes an `AbortSignal`: when it fires, the call rejects with `AbortError` and the transaction does not commit.
+
+**Nesting is a savepoint.** `transaction()` called on the callback's instance opens a savepoint on the same connection. If the inner callback throws, sumak rolls back to the savepoint and rethrows; catch the error in the outer callback to keep the outer work. A nested call takes no options: set them on the outermost `db.transaction()`.
+
+```ts norun
+await db.transaction(async (trx) => {
+  await trx.insertInto("users").values({ name: "Alice", email: "alice@example.com" }).exec()
+  try {
+    await trx.transaction(async (inner) => {
+      await inner.insertInto("posts").values({ userId: 1, title: "Hello" }).exec()
+      throw new Error("undo only the post")
+    })
+  } catch (error) {
+    console.warn(error)
+  }
+})
+```
+
+**Use the callback's instance.** Inside the callback, send every statement through `trx`, never the outer `db`. A handle used after its block ended throws `TransactionClosedError`. On a single-connection driver the outer `db` waits for the transaction to end, so awaiting it inside the callback never returns. Statements through `trx` run one at a time, in the order they were called, even under `Promise.all`. If the COMMIT or ROLLBACK fails, the connection is discarded; the error you threw is the one you get, and the ROLLBACK failure is on its `rollbackError`.
+
+**One connection without a transaction.** `db.connection(fn)` pins a connection for the callback and sends nothing of its own. Use it for session state: `SET`, advisory locks, temporary tables. Inside a transaction it returns the transaction's instance. A handle used after the block throws `ConnectionClosedError`.
+
+```ts norun
+await db.connection(async (conn) => {
+  await conn.raw`SET search_path TO tenant_42`.exec()
+  return conn.selectFrom("users").select("id").many()
+})
+```
+
+**What the driver must do.** A driver is _pooled_ by default: calls may land on different connections, so BEGIN, the statements and COMMIT could be split. A pooled driver therefore needs `transaction()` (and `pin()` for `db.connection`), or `db.transaction()` throws `TransactionNotSupportedError`. A driver that declares `connection: "single"` has one connection: sumak sends BEGIN, COMMIT and ROLLBACK itself and makes transactions and outside calls wait for each other. The four drivers in `sumak/drivers/*` do one or the other; see [Executing Queries](#executing-queries-driver). A compiled query built outside the block must go through `trx.prepared(query)` (see [Compiled Queries](#compiled-queries)).
 
 ### Lower-level TCL builders
 
@@ -2421,7 +2563,29 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL })
 const live = sumak({ dialect: pgDialect(), schema, driver: pgDriver(pool) })
 ```
 
-Any object with `query(sql, params)` and `execute(sql, params)` is a driver, so a ten-line adapter works as well:
+A driver is any object with `query(sql, params)` and `execute(sql, params)`, plus one thing about its connections. For a single client, declare `connection: "single"`:
+
+```ts
+import { Client } from "pg"
+import type { Driver } from "sumak"
+
+const client = new Client({ connectionString: process.env.DATABASE_URL })
+await client.connect()
+
+const driver: Driver = {
+  connection: "single",
+  async query(sql, params) {
+    const result = await client.query(sql, [...params])
+    return result.rows
+  },
+  async execute(sql, params) {
+    const result = await client.query(sql, [...params])
+    return { affected: result.rowCount ?? 0 }
+  },
+}
+```
+
+For a pool, `query` and `execute` may use any connection, so the driver also implements `transaction(fn, options)`. It checks out one connection, begins with **every** option or rejects before sending anything, calls `fn` once with a driver bound to that connection, commits when `fn` resolves, rolls back when it rejects, and releases the connection. A connection whose COMMIT or ROLLBACK failed is destroyed, not released. `pin(fn, options)` does the same without a transaction, for `db.connection()` and the migration lock.
 
 ```ts
 import { Pool } from "pg"
@@ -2429,17 +2593,53 @@ import type { Driver } from "sumak"
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL })
 
-const driver: Driver = {
-  async query(sql, params) {
-    const result = await pool.query(sql, [...params])
-    return result.rows
-  },
-  async execute(sql, params) {
-    const result = await pool.query(sql, [...params])
-    return { affected: result.rowCount ?? 0 }
+function on(target: Pick<Pool, "query">): Driver {
+  return {
+    async query(sql, params) {
+      const result = await target.query(sql, [...params])
+      return result.rows
+    },
+    async execute(sql, params) {
+      const result = await target.query(sql, [...params])
+      return { affected: result.rowCount ?? 0 }
+    },
+  }
+}
+
+const pooled: Driver = {
+  ...on(pool),
+  transaction: async (fn, options) => {
+    if (options.deferrable || options.consistentSnapshot || options.locking) {
+      throw new Error("this driver does not support that transaction option")
+    }
+    const client = await pool.connect()
+    let discard = false
+    try {
+      const mode = [
+        options.isolation && `ISOLATION LEVEL ${options.isolation}`,
+        options.readOnly !== undefined && (options.readOnly ? "READ ONLY" : "READ WRITE"),
+      ]
+        .filter(Boolean)
+        .join(" ")
+      await client.query(`BEGIN ${mode}`)
+      const value = await fn(on(client))
+      await client.query("COMMIT")
+      return value
+    } catch (error) {
+      try {
+        await client.query("ROLLBACK")
+      } catch {
+        discard = true
+      }
+      throw error
+    } finally {
+      client.release(discard)
+    }
   },
 }
 ```
+
+This sketch ignores `options.signal` and a COMMIT that fails halfway; the shipped drivers handle both.
 
 ### Execute methods
 
@@ -2484,9 +2684,12 @@ Every execute method takes `{ signal }` to cancel the query with an `AbortSignal
 
 - `MissingDriverError` — a builder was asked to execute but no driver is configured.
 - `UnexpectedRowCountError` — `.one()` saw 0 or more than 1 rows.
-- `UnsupportedDialectFeatureError` — the query uses something the dialect lacks.
+- `UnsupportedDialectFeatureError` — the query uses something the dialect lacks, or a transaction option the dialect cannot honour.
+- `TransactionNotSupportedError` — `db.transaction()` on a pooled driver that has no `transaction()`.
+- `TransactionClosedError` / `ConnectionClosedError` — a handle from `db.transaction()` or `db.connection()` was used after its block ended.
+- `MigrationStepError`, `MigrationRenameError`, `DestructiveMigrationError`, `MigrationRequiresDriverError` — from `sumak/migrate`. See [Migrations](#migrations).
 - `SecurityError` — base class of the errors below.
-- `RowScopeError` — `multiTenant` or `caslAuthz` could not scope a listed table, or a statement writes another tenant's id. Fields: `plugin`, `table`, `reason`. See [`multiTenant`](#multitenant).
+- `RowScopeError` — `multiTenant` or `caslAuthz` could not scope a listed table, the tenant id is missing, or a statement writes another tenant's id. Fields: `plugin`, `table`, `reason`. See [`multiTenant`](#multitenant).
 - `CrossTenantJoinError` — `multiTenant({ strict: true })` saw a listed and an unlisted table in one SELECT.
 - `ForbiddenByCaslError` — no CASL rule allows the action. See [`caslAuthz`](#caslauthz-casl-rules--ast-where-injection).
 
@@ -2527,7 +2730,11 @@ console.log(plan.steps.map((step) => step.sql))
 console.log("destructive:", plan.hasDestructiveSteps)
 ```
 
-`applyMigration(db, before, after)` plans and runs the steps in one transaction (it rolls back on any failure) and returns `{ applied, statements }`. It needs a driver, takes the advisory lock so two deploys cannot interleave (`lock: false` skips it), and throws `MigrationRequiresDriverError` without one.
+`applyMigration(db, before, after)` plans and runs the steps and returns `{ applied, statements }`. It needs a driver and throws `MigrationRequiresDriverError` without one.
+
+- **Transaction.** The `transaction` option defaults to what the dialect supports. PostgreSQL, SQLite and SQL Server run the steps in one transaction and roll back on any failure. MySQL commits each DDL statement itself, so it is never wrapped in BEGIN, and `transaction: true` there throws before anything runs.
+- **Lock.** It takes an advisory lock so two deploys cannot interleave; `lock: false` skips it. The lock is held on the connection that runs the migration, so it cannot leak into the pool. That needs `Driver.pin()` or `connection: "single"`, or `lock: false`. SQLite's only lock is the transaction itself, so `transaction: false` there needs `lock: false` too.
+- **A failed step** throws `MigrationStepError` with `index`, `total`, `sql`, `applied` (the statements that stay applied) and `transactional`; the driver error is its `cause`.
 
 ```ts norun
 import { applyMigration } from "sumak/migrate"
@@ -2543,7 +2750,7 @@ A default that is added or changed on an existing column becomes a `SET DEFAULT`
 
 ### Destructive-change guard
 
-Drops are opt-in: the diff throws `DestructiveMigrationError` unless you ask for them.
+Drops are opt-in: the diff throws `DestructiveMigrationError` unless you ask for them. A changed named constraint (a CHECK or foreign key is dropped and added again) and a narrowed column type are destructive too. `isDestructive(node)` is the one definition the diff, the runner and the CLI share.
 
 ```ts
 import { diffSchemas } from "sumak/migrate"
@@ -2554,9 +2761,31 @@ diffSchemas(after, before, { allowDestructive: "ignore" }) // skips DROPs, keeps
 
 Dropping a constraint that has no `name` in the "before" schema throws, because `DROP CONSTRAINT` needs a name. Give the constraint a `name`, or pass `allowDestructive: "ignore"` to skip that drop.
 
+### Renames and backfill
+
+A renamed column looks like a drop and an add, which loses data. Say so with `renames`. A rename entry that names a column or table the schemas do not contain throws `MigrationRenameError`, so a typo cannot turn into a drop; an entry that is already applied is skipped.
+
+A NOT NULL column without a default cannot be added to a table that has rows. Give it a value with `backfill`: the column is added nullable, every row is set to the expression, and the column is made NOT NULL. On SQLite, which cannot change nullability, the expression becomes the column's default. Without an entry the diff throws.
+
+```ts
+import { defineSchema, serial, sql, text } from "sumak"
+import { diffSchemas } from "sumak/migrate"
+
+const renamed = defineSchema({
+  tables: {
+    accounts: { id: serial().primaryKey(), title: text().notNull(), nickname: text().notNull() },
+  },
+})
+
+diffSchemas(before, renamed, {
+  renames: { columns: { "accounts.name": "title" } },
+  backfill: { "accounts.nickname": sql`''` },
+})
+```
+
 ### Ordering
 
-The diff is safe to run as one transaction on PostgreSQL: drops, then new tables (sorted by foreign-key dependency), then `ADD COLUMN` / `ALTER COLUMN` on the tables that stay.
+Drops, then new tables (sorted by foreign-key dependency), then `ADD COLUMN` / `ALTER COLUMN` on the tables that stay. A table is dropped after the foreign keys that depend on it. `COMMENT` steps are planned only where the dialect stores comments.
 
 ### Foreign keys, MySQL types and existing databases
 
@@ -2795,7 +3024,13 @@ sumak introspect --out src/schema.generated.ts
 
 Views, policies, checks and defaults are compared as the database prints them. On PostgreSQL the schema is created in a scratch schema inside a transaction that is always rolled back; SQLite and SQL Server do the same with prefixed scratch tables, and MySQL uses temporary tables.
 
-Flags: `--config <path>`, `--out <path>`, `--print`, `--allow-destructive`, `--no-transaction`, `--no-lock` (skip the advisory lock). The argv parser is about 40 lines of TypeScript: no `commander` / `yargs` / `tsx` runtime deps.
+**Flags.** Each command declares its flags. `migrate` takes `--allow-destructive`, `--no-transaction` and `--no-lock` (skip the advisory lock); `generate` takes `--out <path>` and `--allow-destructive`; `introspect` takes `--out <path>` and `--print`; every command takes `--config <path>`. A boolean flag never takes the next token, so `sumak migrate --allow-destructive plan` runs `plan`. A value flag (`--out`, `--config`) needs one. An unknown flag, or a flag of another command, exits 1 with a suggestion:
+
+```text
+unknown flag --allow-destrucive (did you mean --allow-destructive?)
+```
+
+On SQLite `--no-transaction` also needs `--no-lock`, because its only lock is the transaction. MySQL is never wrapped in a transaction. `migrate plan` marks each destructive statement with a `-- destructive` line. The argv parser is a few dozen lines of TypeScript: no `commander` / `yargs` / `tsx` runtime deps.
 
 `sumak introspect` writes a `defineSchema` module on PostgreSQL when the database has enums, views, functions, triggers, RLS or policies (see [Introspection](#introspection)).
 
@@ -2865,21 +3100,22 @@ sumak uses a 7-layer pipeline. Your code never touches SQL strings — everythin
 │     .build() → SelectNode (frozen, discriminated union)         │
 │     → ~40 node types, Object.freeze on all outputs              │
 ├─────────────────────────────────────────────────────────────────┤
-│  4. PLUGIN / HOOK                                               │
-│     Plugin.transformNode() → Hook "query:before"                │
-│     → AST rewriting, multi-tenancy, soft delete, logging        │
+│  4. BEFORE-HOOKS AND REWRITE RULES                              │
+│     "select:before" … "query:before", then optimize: { rules }  │
+│     → Yours; no rule is built in                                │
 ├─────────────────────────────────────────────────────────────────┤
-│  5. NORMALIZE (NbE)                                             │
-│     Predicate simplification, constant folding, deduplication   │
-│     → Canonical form via Normalization by Evaluation            │
+│  5. PLUGINS                                                     │
+│     Plugin.transformNode(), in the order listed                 │
+│     → Multi-tenancy, soft delete, authorization, audit          │
 ├─────────────────────────────────────────────────────────────────┤
-│  6. OPTIMIZE (Rewrite Rules)                                    │
-│     Predicate pushdown, subquery flattening, user rules         │
-│     → Declarative rules applied to fixpoint                     │
+│  6. NORMALIZE (NbE) AND CHECK                                   │
+│     Flatten AND/OR, drop TRUE conjuncts, fold int32 arithmetic  │
+│     → Then UPDATE and DELETE must have a WHERE or .allRows()   │
 ├─────────────────────────────────────────────────────────────────┤
 │  7. PRINTER                                                     │
 │     .toSQL() → { sql: "SELECT ...", params: [...] }             │
 │     → Dialect-specific: PG ($1), MySQL (?), SQL Server (@p0)    │
+│     → Then "query:after"                                        │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -2888,9 +3124,9 @@ sumak uses a 7-layer pipeline. Your code never touches SQL strings — everythin
 The query is never a string until the very last step. This means:
 
 - **Plugins can rewrite queries** — add WHERE clauses, prefix schemas, transform joins
-- **Hooks can inspect and modify** — logging, tracing (root statement only)
-- **Normalize simplifies** — duplicate predicates, tautologies, constant expressions
-- **Optimize rewrites** — predicate pushdown, subquery flattening, custom rules
+- **Hooks can inspect and modify** — logging, tracing (root statement only), before the plugins
+- **Normalize simplifies** — flattening, TRUE conjuncts, integer constants; never a predicate or a parameter
+- **Rewrite rules are opt-in** — `optimize: { rules }`, run before the plugins
 - **Printers are swappable** — same AST, different SQL per dialect
 - **No SQL injection** — values are always parameterized
 
@@ -2901,7 +3137,7 @@ The query is never a string until the very last step. This means:
 - **Scope callbacks** — `({ users }) => users.age.gt(18)` with full type safety
 - **Phantom types** — `Expression<T>` carries type info with zero runtime cost
 - **Dialect in the type** — a statement or function a database lacks does not compile there
-- **NbE normalization** — expressions reduced to canonical form before printing
+- **NbE normalization** — exact simplification before printing
 - **Compiled queries** — pre-bake SQL at setup, zero AST walk at runtime
 
 ---

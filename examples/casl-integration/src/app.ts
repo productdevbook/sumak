@@ -11,7 +11,8 @@ async function main() {
   // 1) Plain SELECT — caslAuthz adds the CASL predicate invisibly.
   //    Emits:
   //      SELECT "id", "title" FROM "posts"
-  //      WHERE (("published" = $1 OR "authorId" = $2) AND NOT ("status" = $3))
+  //      WHERE (("published" = $1 AND NOT ("status" = $2))
+  //        OR ("authorId" = $3 AND NOT ("status" = $4)))
   const posts = await db.selectFrom("posts").select("id", "title").many()
   console.log("visible posts:", posts.length)
 

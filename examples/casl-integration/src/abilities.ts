@@ -29,9 +29,10 @@ export function defineAbilityFor(user: CurrentUser): AppAbility {
   can("read", "Post", { published: "yes" })
   can("read", "Post", { authorId: user.id })
 
-  // Archived posts are always hidden — even from the author. This
-  // `cannot` rule compiles to `AND NOT ("status" = $n)` on top of the
-  // positive rules above.
+  // Archived posts are always hidden — even from the author. A
+  // `cannot` rule removes rows from the `can` rules defined before it,
+  // so each of them compiles to `… AND NOT ("status" = $n)`. Define a
+  // `cannot` after the `can` rules it should limit.
   cannot("read", "Post", { status: "archived" })
 
   // Authors can edit and delete their own posts.
