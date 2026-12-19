@@ -6,7 +6,7 @@ import { introspectMssql } from "../../introspect/mssql.ts"
 import { introspectMysql } from "../../introspect/mysql.ts"
 import { introspectPg } from "../../introspect/pg.ts"
 import { introspectSqlite } from "../../introspect/sqlite.ts"
-import type { SumakConfig } from "../config.ts"
+import type { CliConfig } from "../config.ts"
 import { CliError } from "../errors.ts"
 
 /**
@@ -19,7 +19,7 @@ import { CliError } from "../errors.ts"
  *   --print        force stdout even when outFile is set
  */
 export async function introspectCommand(
-  config: SumakConfig,
+  config: CliConfig,
   args: {
     readonly flags: Readonly<Record<string, string | boolean>>
     readonly positional: readonly string[]

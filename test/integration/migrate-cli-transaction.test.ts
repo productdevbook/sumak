@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { migrateCommand } from "../../src/cli/commands/migrate.ts"
-import type { SumakConfig } from "../../src/cli/config.ts"
+import type { CliConfig } from "../../src/cli/config.ts"
 import type { BetterSqlite3Database } from "../../src/drivers/better-sqlite3.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
 import { integer } from "../../src/schema/column.ts"
@@ -39,7 +39,7 @@ afterEach(() => {
   db.close()
 })
 
-const config: SumakConfig = {
+const config: CliConfig = {
   dialect: "sqlite",
   driver: () => betterSqlite3Driver(db),
   schema: () => defineSchema({ tables: { t: { id: integer().primaryKey() } } }),

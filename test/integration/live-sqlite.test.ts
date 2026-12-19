@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { migrateCommand } from "../../src/cli/commands/migrate.ts"
-import type { SumakConfig } from "../../src/cli/config.ts"
+import type { CliConfig } from "../../src/cli/config.ts"
 import { CliError } from "../../src/cli/errors.ts"
 import type { BetterSqlite3Database } from "../../src/drivers/better-sqlite3.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
@@ -74,7 +74,7 @@ const tables = (v: Variant = {}) => ({
   ),
 })
 
-const config = (schema: SumakConfig["schema"]): SumakConfig => ({
+const config = (schema: CliConfig["schema"]): CliConfig => ({
   dialect: "sqlite",
   driver: () => betterSqlite3Driver(db),
   schema,
@@ -83,7 +83,7 @@ const config = (schema: SumakConfig["schema"]): SumakConfig => ({
 const forVariant = (v: Variant = {}) => config(() => defineSchema({ tables: tables(v) }))
 
 const migrate = async (
-  cfg: SumakConfig,
+  cfg: CliConfig,
   sub: "up" | "plan",
   flags: Record<string, string | boolean> = {},
 ): Promise<string> => {

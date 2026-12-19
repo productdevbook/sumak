@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createView } from "../../../src/builder/ddl/create-view.ts"
 import { generateCommand } from "../../../src/cli/commands/generate.ts"
 import { migrateCommand } from "../../../src/cli/commands/migrate.ts"
-import type { SumakConfig } from "../../../src/cli/config.ts"
+import type { CliConfig } from "../../../src/cli/config.ts"
 import { CliError } from "../../../src/cli/errors.ts"
 import { mssqlDialect } from "../../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../../src/dialect/mysql.ts"
@@ -175,7 +175,7 @@ export function describeLiveCli(target: LiveTarget): void {
       })
       const recording = (inner: Driver): Driver => wrap(inner)
 
-      const config = (v: Variant = {}, extra: Partial<SumakConfig> = {}): SumakConfig => ({
+      const config = (v: Variant = {}, extra: Partial<CliConfig> = {}): CliConfig => ({
         dialect,
         driver: () => recording(conn.driver),
         schema: () => buildSchema(dialect, v),
@@ -183,7 +183,7 @@ export function describeLiveCli(target: LiveTarget): void {
       })
 
       const migrate = async (
-        cfg: SumakConfig,
+        cfg: CliConfig,
         sub: "up" | "plan",
         flags: Record<string, string | boolean> = {},
       ): Promise<string> => {
@@ -194,7 +194,7 @@ export function describeLiveCli(target: LiveTarget): void {
       }
 
       const generate = async (
-        cfg: SumakConfig,
+        cfg: CliConfig,
         flags: Record<string, string | boolean> = {},
       ): Promise<string> => {
         stdout = ""

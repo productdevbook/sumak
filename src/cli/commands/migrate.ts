@@ -5,7 +5,7 @@ import {
   runPlan,
   withMigrationLock,
 } from "../../migrate/runner.ts"
-import type { SumakConfig } from "../config.ts"
+import type { CliConfig } from "../config.ts"
 import { CliError } from "../errors.ts"
 import { resolveSchema } from "../schema-source.ts"
 import { printWarnings, readLive, removalList, requireDestructive } from "./live.ts"
@@ -30,7 +30,7 @@ import { printWarnings, readLive, removalList, requireDestructive } from "./live
  *   --no-lock             skip the advisory lock
  */
 export async function migrateCommand(
-  config: SumakConfig,
+  config: CliConfig,
   args: {
     readonly flags: Readonly<Record<string, string | boolean>>
     readonly positional: readonly string[]

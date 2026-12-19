@@ -28,7 +28,7 @@ export type SchemaSource = Schema<any> | Sumak<any, any>
  * })
  * ```
  */
-export interface SumakConfig {
+export interface CliConfig {
   readonly dialect: "pg" | "mysql" | "sqlite" | "mssql"
   /**
    * Factory that produces a sumak `Driver`. Called once at CLI
@@ -64,6 +64,6 @@ export interface SumakConfig {
  * Identity helper — the only reason it exists is so user code gets
  * editor autocompletion without having to remember the type name.
  */
-export function defineConfig(config: SumakConfig): SumakConfig {
+export function defineConfig(config: CliConfig): CliConfig {
   return config
 }

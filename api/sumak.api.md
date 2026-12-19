@@ -232,6 +232,143 @@ export interface CaslAuthzConfig<DB = Record<string, unknown>> {
 }
 ````
 
+## CheckDef
+
+- stability: experimental
+- declared in: dist/schema/table.d.mts
+
+````ts
+/**
+ * Table-level CHECK constraint. The expression is either a raw SQL
+ * fragment (schema-author controlled — never user input) or a sumak
+ * {@link Expression} whose AST node is preserved so the printer applies
+ * dialect-correct quoting and parameter binding.
+ *
+ * @experimental
+ */
+export interface CheckDef {
+  readonly name?: string;
+  readonly expression: Expression<boolean> | string;
+}
+````
+
+## ColumnBuilder
+
+- stability: stable
+- declared in: dist/schema/column.d.mts
+
+````ts
+export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R extends string = never> {
+  /** @internal */
+  readonly _def: ColumnDef;
+  /**
+   * Phantom branded fields — carry type info for indexed access.
+   * tsgo resolves `C["__select"]` via O(1) symbol table lookup,
+   * avoiding conditional type evaluation entirely.
+   */
+  readonly __select: S;
+  readonly __insert: I;
+  readonly __update: U;
+  readonly __hasDefault: D;
+  /** The `table.column` this column references. A function type so a column with a reference still fits `ColumnBuilder<any, any, any>`. */
+  readonly __ref: (ref: R) => void;
+  constructor(dataType: string, def?: Partial<ColumnDef>);
+  notNull(): ColumnBuilder<Exclude<S, null>, [D] extends [true] ? Exclude<I, null> : Exclude<I, null | undefined>, Exclude<U, null>, D, R>;
+  /**
+   * Attach a default value or default-generating expression.
+   *
+   * Two call shapes:
+   *
+   * ```ts
+   * boolean().defaultTo(true)                        // literal
+   * timestamp().defaultTo(sql`CURRENT_TIMESTAMP`)    // expression
+   * uuid().defaultTo(sql`gen_random_uuid()`)         // PG expression
+   * ```
+   *
+   * When a sumak `Expression` is passed, the AST node is preserved
+   * on `ColumnDef.defaultExpression` and the DDL printer emits the
+   * expression verbatim in the `DEFAULT` clause (with dialect-aware
+   * quoting for any column refs). Literal values take the legacy
+   * path via `ColumnDef.defaultValue`. Expression defaults mark the
+   * column as optional on insert — the DB fills the value, the
+   * INSERT row can omit the column.
+   */
+  defaultTo(value: Exclude<I, undefined> | Expression<Exclude<I, undefined>>): ColumnBuilder<S, I | undefined, U, true, R>;
+  /**
+   * Mark the column as `GENERATED ALWAYS AS (<expression>) [STORED]`.
+   * The expression is a sumak `Expression` that references other
+   * columns via `sql\`...\``. `stored: true` persists the computed
+   * value (PG 12+, MySQL, MSSQL); omitting it yields a virtual
+   * computed column on MySQL / MSSQL. SQLite rejects generated
+   * columns without an explicit mode — the DDL printer surfaces the
+   * engine's error rather than guessing.
+   *
+   * Generated columns are read-only at the DB level, so the typed layer
+   * leaves them out of insert and update rows.
+   */
+  generatedAlwaysAs(expression: Expression<S> | Expression<NonNullable<S>>, options?: {
+    stored?: boolean;
+  }): ColumnBuilder<S, never, never, true, R>;
+  primaryKey(): ColumnBuilder<Exclude<S, null>, [D] extends [true] ? Exclude<I, null> : Exclude<I, null | undefined>, Exclude<U, null>, D, R>;
+  /**
+   * Mark the column as `UNIQUE`. By default, PostgreSQL treats NULLs as
+   * distinct — multiple rows may share NULL in a unique column. Pass
+   * `{ nullsNotDistinct: true }` to opt into PG 15+ `UNIQUE NULLS NOT
+   * DISTINCT`, which treats NULLs as equal (at most one row with NULL).
+   *
+   * The flag is only emitted on PG; MySQL, SQLite, and MSSQL throw
+   * `UnsupportedDialectFeatureError` at print time.
+   *
+   * ```ts
+   * text().unique()                              // default — NULLs distinct
+   * text().unique({ nullsNotDistinct: true })   // at most one NULL row
+   * ```
+   */
+  unique(opts?: {
+    nullsNotDistinct?: boolean;
+  }): ColumnBuilder<S, I, U, D, R>;
+  references<const T extends string, const C extends string>(table: T, column: C): ColumnBuilder<S, I, U, D, `${T}.${C}`>;
+  onDelete(action: ForeignKeyAction): ColumnBuilder<S, I, U, D, R>;
+  onUpdate(action: ForeignKeyAction): ColumnBuilder<S, I, U, D, R>;
+  /**
+   * Attach a CHECK constraint to this column.
+   *
+   * Two shapes:
+   *
+   * ```ts
+   * integer().check(sql`age >= 0`)                  // Expression form
+   * integer().check("age >= 0", { name: "ck_age" }) // raw SQL + opt name
+   * ```
+   *
+   * The constraint is emitted inline in `CREATE TABLE` and materialized
+   * as an `ADD CONSTRAINT ... CHECK (...)` when diffed into an existing
+   * schema. Expression-form values are preserved as AST nodes so they
+   * retain parameters through the printer pipeline.
+   */
+  check(expr: Expression<boolean> | string, opts?: {
+    name?: string;
+  }): ColumnBuilder<S, I, U, D, R>;
+  /**
+   * Attach a human-readable comment to this column. Surfaces as a
+   * `COMMENT ON COLUMN "tbl"."col" IS '…'` statement on PG and as an
+   * inline `COMMENT '…'` clause inside `CREATE TABLE` on MySQL. SQLite
+   * and MSSQL refuse at print time — SQLite has no equivalent at all
+   * and MSSQL uses the separate `sp_addextendedproperty` surface that
+   * sumak doesn't bridge.
+   *
+   * ```ts
+   * email: text().notNull().comment("Primary contact; case-folded on insert")
+   * ```
+   *
+   * The comment string is escaped for safe embedding in the SQL
+   * literal — embedded single quotes are doubled. The diff engine
+   * treats comment changes as additive (no destructive flag) so adding
+   * or editing a comment never trips the destructive-gate.
+   */
+  comment(text: string): ColumnBuilder<S, I, U, D, R>;
+}
+````
+
 ## ColumnDef
 
 - stability: stable
@@ -417,16 +554,6 @@ export declare class CrossTenantJoinError extends SecurityError {
     joinedTable: string;
   });
 }
-````
-
-## DDLNode
-
-- stability: experimental
-- declared in: dist/ast/ddl-nodes.d.mts
-
-````ts
-/** @experimental */
-export type DDLNode = BackfillColumnNode | CreateTableNode | AlterTableNode | DropTableNode | CreateIndexNode | DropIndexNode | CreateViewNode | DropViewNode | RefreshMaterializedViewNode | TruncateTableNode | CreateSchemaNode | DropSchemaNode | CommentNode | CreateSequenceNode | DropSequenceNode | AlterSequenceNode | VacuumNode | AnalyzeNode | ReindexNode | CreatePolicyNode | DropPolicyNode | AlterPolicyNode | CreateExtensionNode | DropExtensionNode | CreateTypeEnumNode | DropTypeNode | CreateDomainNode | DropDomainNode | AlterTypeAddValueNode | AlterTypeRenameNode | AlterTypeRenameValueNode | LockTableNode | CopyNode | ListenNode | UnlistenNode | NotifyNode | CreateFunctionNode | DropFunctionNode | CreateTriggerNode | DropTriggerNode;
 ````
 
 ## DebugLogEntry
@@ -821,6 +948,70 @@ export interface DriverTransactionOptions extends TransactionOptions {
 ````ts
 export declare class EmptyQueryError extends SumakError {
   constructor(queryType: string, missing?: string);
+}
+````
+
+## ExcludeDef
+
+- stability: experimental
+- declared in: dist/schema/table.d.mts
+
+````ts
+/**
+ * PG `EXCLUDE` table constraint — a generalisation of UNIQUE where
+ * each element specifies its own commutative operator. The flagship
+ * use case is range-overlap exclusion for booking systems:
+ *
+ * ```ts
+ * defineTable("bookings", { ... }, {
+ *   constraints: {
+ *     excludes: [{
+ *       method: "gist",
+ *       elements: [
+ *         { expr: "room",   operator: "=" },
+ *         { expr: "during", operator: "&&" },
+ *       ],
+ *     }],
+ *   },
+ * })
+ * ```
+ *
+ * `method` defaults to `gist` at the printer (the only access method
+ * that supports the range-overlap operator). `where` is the same
+ * partial-predicate shape as on partial indexes — handy for "at most
+ * one active row per priority" patterns. PG only; the DDL printer
+ * throws `UnsupportedDialectFeatureError` on MySQL / SQLite / MSSQL.
+ *
+ * @experimental
+ */
+export interface ExcludeDef {
+  readonly name?: string;
+  readonly method?: string;
+  readonly elements: ReadonlyArray<ExcludeElementDef>;
+  readonly where?: Expression<boolean> | string;
+}
+````
+
+## ExcludeElementDef
+
+- stability: experimental
+- declared in: dist/schema/table.d.mts
+
+````ts
+/**
+ * Single element of an {@link ExcludeDef} — a column name or expression
+ * paired with the SQL operator that must NOT hold between the row's
+ * value and any other row's value. `expr` is either a raw column name
+ * (passed through `quoteIdentifier` at print time) or a sumak
+ * {@link Expression} whose AST node is preserved. `operator` is the
+ * literal SQL operator token (`=`, `<`, `>`, `&&`, `<>`, etc.) and is
+ * validated for safety before splicing into emitted DDL.
+ *
+ * @experimental
+ */
+export interface ExcludeElementDef {
+  readonly expr: string | Expression<unknown>;
+  readonly operator: string;
 }
 ````
 
@@ -1910,6 +2101,41 @@ export declare class ForbiddenByCaslError extends SumakError {
 }
 ````
 
+## ForeignKeyDef
+
+- stability: experimental
+- declared in: dist/schema/table.d.mts
+
+````ts
+/**
+ * Named / composite foreign key declared at the table level. The
+ * column-level `.references()` short form is unchanged; this is for the
+ * cases it can't express (named constraint, multi-column FK).
+ *
+ * @experimental
+ */
+export interface ForeignKeyDef {
+  readonly name?: string;
+  readonly columns: readonly string[];
+  readonly references: {
+    readonly table: string;
+    readonly columns: readonly string[];
+  };
+  readonly onDelete?: ForeignKeyAction;
+  readonly onUpdate?: ForeignKeyAction;
+}
+````
+
+## FunctionNames
+
+- stability: stable
+- declared in: dist/schema/schema-types.d.mts
+
+````ts
+/** Names of the functions, as the keys they were given in `.functions()`. */
+export type FunctionNames<S extends AnySchema> = keyof S["__fns"] & string;
+````
+
 ## Generated
 
 - stability: stable
@@ -1979,6 +2205,57 @@ export interface HookContext<T extends ASTNode = ASTNode> {
 
 ````ts
 export type HookName = keyof SumakHooks;
+````
+
+## IndexColumn
+
+- stability: experimental
+- declared in: dist/schema/table.d.mts
+
+````ts
+/**
+ * A single column (ASC by default) or `{ column, direction }` in a
+ * table index definition. Mirrors {@link CreateIndexNode.columns}.
+ *
+ * @experimental
+ */
+export type IndexColumn = string | {
+  readonly column: string;
+  readonly direction?: "ASC" | "DESC";
+};
+````
+
+## IndexDef
+
+- stability: experimental
+- declared in: dist/schema/table.d.mts
+
+````ts
+/**
+ * Named index attached to a table. The index lives in the schema
+ * object (not on any individual column) so it round-trips through the
+ * migration diff with a stable name and the diff engine can match
+ * before/after.
+ *
+ * - `unique` flips the index to `CREATE UNIQUE INDEX`.
+ * - `using` picks a method (`btree`, `gin`, `hash`, …; mostly PG-only).
+ * - `where` is a **partial index** predicate emitted as `CREATE INDEX
+ *   … WHERE <expr>`. Accepts either raw SQL (schema-author controlled,
+ *   never user input) or a sumak `Expression<boolean>`, mirroring
+ *   {@link CheckDef.expression}. PG and SQLite (3.8+) support partial
+ *   indexes; the DDL printer throws `UnsupportedDialectFeatureError`
+ *   on MySQL/MSSQL. The predicate is part of the index's identity —
+ *   the diff engine treats a change to `where` as drop + recreate.
+ *
+ * @experimental
+ */
+export interface IndexDef {
+  readonly name: string;
+  readonly columns: readonly IndexColumn[];
+  readonly unique?: boolean;
+  readonly using?: string;
+  readonly where?: Expression<boolean> | string;
+}
 ````
 
 ## InferInsertModel
@@ -2458,6 +2735,25 @@ export interface PluginTargets {
     readonly column: string;
   }[];
 }
+````
+
+## PrimaryKeyDef
+
+- stability: experimental
+- declared in: dist/schema/table.d.mts
+
+````ts
+/**
+ * Composite primary key. Either a bare list of columns (auto-named by
+ * the DB engine) or an object with an explicit name for predictable
+ * migrations across deployments.
+ *
+ * @experimental
+ */
+export type PrimaryKeyDef = readonly string[] | {
+  name?: string;
+  columns: readonly string[];
+};
 ````
 
 ## Printer
@@ -3336,6 +3632,25 @@ export interface SumakPluginSetupContext {
 export type Supports<D extends SQLDialect, F extends FeatureName> = D extends (typeof FEATURES)[F]["dialects"][number] ? true : false;
 ````
 
+## TableConstraints
+
+- stability: stable
+- declared in: dist/schema/table.d.mts
+
+````ts
+export interface TableConstraints {
+  readonly primaryKey?: PrimaryKeyDef;
+  readonly uniques?: readonly UniqueDef[];
+  readonly checks?: readonly CheckDef[];
+  readonly foreignKeys?: readonly ForeignKeyDef[];
+  /**
+   * PG `EXCLUDE` constraints. Refused on MySQL / SQLite / MSSQL at
+   * print time via the `EXCLUDE_CONSTRAINTS` feature flag.
+   */
+  readonly excludes?: readonly ExcludeDef[];
+}
+````
+
 ## TableDefaults
 
 - stability: stable
@@ -3359,6 +3674,41 @@ export interface TableDefinition<TName extends string = string, TColumns extends
   readonly __refs?: TRefs;
   readonly constraints?: TableConstraints;
   readonly indexes?: readonly IndexDef[];
+  readonly comment?: string;
+}
+````
+
+## TableNames
+
+- stability: stable
+- declared in: dist/schema/schema-types.d.mts
+
+````ts
+/** Names of the tables: the ones insert, update and delete accept. */
+export type TableNames<S extends AnySchema> = keyof S["__db"] & string;
+````
+
+## TableOptions
+
+- stability: stable
+- declared in: dist/schema/table.d.mts
+
+````ts
+/**
+ * Options accepted as the third argument of {@link defineTable}. Kept
+ * open so follow-ups (triggers, partitioning, …) can land additively.
+ */
+export interface TableOptions {
+  readonly constraints?: TableConstraints;
+  readonly indexes?: readonly IndexDef[];
+  /**
+   * Human-readable comment attached to the table itself. Surfaces as
+   * `COMMENT ON TABLE "tbl" IS '…'` on PG and as `ALTER TABLE … COMMENT
+   * = '…'` on MySQL (MySQL also accepts the comment inline in `CREATE
+   * TABLE`, but sumak's standalone CommentNode emits the ALTER form so
+   * the diff path is uniform across "create" vs "edit"). SQLite and
+   * MSSQL refuse at print time. See {@link FEATURES.OBJECT_COMMENTS}.
+   */
   readonly comment?: string;
 }
 ````
@@ -3443,6 +3793,30 @@ export type UcastCondition = FieldConditionLike | CompoundConditionLike;
 export declare class UnexpectedRowCountError extends SumakError {
   constructor(expected: "exactly one", actual: number);
 }
+````
+
+## UniqueDef
+
+- stability: experimental
+- declared in: dist/schema/table.d.mts
+
+````ts
+/**
+ * Composite unique constraint — same shape as {@link PrimaryKeyDef},
+ * plus an optional `nullsNotDistinct` flag for PG 15+
+ * `UNIQUE NULLS NOT DISTINCT`. When set, NULLs in the constrained
+ * columns are treated as equal for uniqueness (default: distinct).
+ * Only PG supports the modifier; the DDL printer throws
+ * `UnsupportedDialectFeatureError` on MySQL/SQLite/MSSQL when the flag
+ * is on.
+ *
+ * @experimental
+ */
+export type UniqueDef = readonly string[] | {
+  name?: string;
+  columns: readonly string[];
+  nullsNotDistinct?: boolean;
+};
 ````
 
 ## UnsafeUsageEvent
@@ -3701,6 +4075,16 @@ export type Validator = (value: unknown) => true | string | false;
  * run).
  */
 export type ValidatorsConfig = Readonly<Record<string, Readonly<Record<string, Validator | Validator[]>>>>;
+````
+
+## ViewNames
+
+- stability: stable
+- declared in: dist/schema/schema-types.d.mts
+
+````ts
+/** Names of the views: readable like a table, never written. */
+export type ViewNames<S extends AnySchema> = keyof S["__views"] & string;
 ````
 
 ## WritableDb
