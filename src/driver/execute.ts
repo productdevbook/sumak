@@ -4,6 +4,7 @@ import type { ResultContext } from "../plugin/types.ts"
 import type { CompiledQuery } from "../types.ts"
 import { applyResultPlan } from "./result-plan.ts"
 import type { ResultPlan } from "./result-plan.ts"
+import { AbortError } from "./types.ts"
 import type {
   Driver,
   DriverCallOptions,
@@ -33,6 +34,8 @@ export interface SumakExecutor {
   transformResult(rows: Row[], ctx?: ResultContext): Row[]
   /** What decoding the rows of `node` needs; `undefined` when its rows pass through. */
   resultPlan?(node: ASTNode): ResultPlan | undefined
+  /** Throws when a result plugin cannot run on rows one at a time. */
+  assertStreamable?(): void
   onQuery?(): OnQueryListener | undefined
 }
 
@@ -377,6 +380,8 @@ export async function* runStream(
       const rows = await driver.query(query.sql, query.params, call)
       const transformed = transform(rows)
       for (const row of transformed) {
+        if (options?.signal?.aborted)
+          throw new AbortError(undefined, { cause: options.signal.reason })
         yielded++
         yield row
       }

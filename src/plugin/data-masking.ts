@@ -1,4 +1,5 @@
-import type { PluginTargets, SumakPlugin } from "./types.ts"
+import { RawResultNotScopedError } from "../errors.ts"
+import type { PluginTargets, ResultContext, SumakPlugin } from "./types.ts"
 
 type MaskFunction = (value: unknown) => unknown
 
@@ -65,6 +66,7 @@ const builtinMasks: Record<string, MaskFunction> = {
  */
 export class DataMaskingPlugin implements SumakPlugin {
   readonly name = "data-masking"
+  readonly perRow = true
   private rules: Map<string, MaskFunction>
   readonly targets: PluginTargets
 
@@ -79,7 +81,12 @@ export class DataMaskingPlugin implements SumakPlugin {
     }
   }
 
-  transformResult(rows: Record<string, unknown>[]): Record<string, unknown>[] {
+  transformResult(rows: Record<string, unknown>[], ctx?: ResultContext): Record<string, unknown>[] {
+    if (ctx?.raw === true && rows.length > 0) {
+      const named = rows.some((row) => [...this.rules.keys()].some((column) => column in row))
+      if (!named)
+        throw new RawResultNotScopedError({ plugin: this.name, columns: [...this.rules.keys()] })
+    }
     return rows.map((row) => {
       const masked = { ...row }
       for (const [column, fn] of this.rules) {

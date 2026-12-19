@@ -37,6 +37,7 @@ const {
   NestedTransactionOptionsError,
   NoReturningError,
   NotFoundError,
+  RawResultNotScopedError,
   ResultDecodeError,
   RowScopeError,
   TooManyRowsError,
@@ -238,6 +239,12 @@ export const ERROR_SAMPLES: readonly ErrorSample[] = [
     entry: "sumak",
     make: () => new NotFoundError("select 1"),
     when: "`.one()` got no row.",
+  },
+  {
+    name: "RawResultNotScopedError",
+    entry: "sumak",
+    make: () => new RawResultNotScopedError({ plugin: "data-masking", columns: ["email"] }),
+    when: "`dataMasking` got the rows of a raw statement with none of its columns among them.",
   },
   {
     name: "ResultDecodeError",

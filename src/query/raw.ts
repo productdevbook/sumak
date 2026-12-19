@@ -36,7 +36,7 @@ export class RawStatement<R extends Readonly<Record<string, unknown>>> {
     return (await runQuery(
       exec.driver(),
       this.toSQL(),
-      resultTransformer(exec),
+      resultTransformer(exec, { raw: true }),
       options,
       listenerFor(exec),
     )) as unknown as R[]
@@ -47,7 +47,7 @@ export class RawStatement<R extends Readonly<Record<string, unknown>>> {
     return (await runOne(
       exec.driver(),
       this.toSQL(),
-      resultTransformer(exec),
+      resultTransformer(exec, { raw: true }),
       options,
       listenerFor(exec),
     )) as unknown as R
@@ -58,7 +58,7 @@ export class RawStatement<R extends Readonly<Record<string, unknown>>> {
     return (await runFirst(
       exec.driver(),
       this.toSQL(),
-      resultTransformer(exec),
+      resultTransformer(exec, { raw: true }),
       options,
       listenerFor(exec),
     )) as unknown as R | null

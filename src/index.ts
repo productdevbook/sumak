@@ -189,6 +189,7 @@ export {
   MissingContextError,
   NestedTransactionOptionsError,
   NoReturningError,
+  RawResultNotScopedError,
   ResultDecodeError,
   RowScopeError,
   SecurityError,

@@ -428,6 +428,10 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     return plan.columns.length === 0 ? undefined : plan
   }
 
+  assertStreamable(): void {
+    this.#core.manager.assertStreamable()
+  }
+
   /** Rows through the plugins' and hooks' `transformResult`. */
   transformResult(rows: Row[], ctx?: ResultContext): Row[] {
     let result = this.#core.manager.transformResult(rows, ctx)

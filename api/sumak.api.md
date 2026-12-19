@@ -4162,6 +4162,28 @@ export interface RawOccurrence {
 }
 ````
 
+## RawResultNotScopedError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/**
+ * A result plugin was given rows of a raw statement in which none of the columns it must change
+ * appears by name. The rows have no plan and no column-to-table map, so it cannot tell which
+ * column holds the data it is configured to hide.
+ */
+export declare class RawResultNotScopedError extends SumakError {
+  readonly code = "SUMAK_RESULT_NOT_SCOPED";
+  readonly plugin: string;
+  readonly columns: readonly string[];
+  constructor(args: {
+    plugin: string;
+    columns: readonly string[];
+  });
+}
+````
+
 ## RawStatement
 
 - stability: stable
@@ -4228,6 +4250,8 @@ export interface ResultContext {
    * Present for SELECT statements and for DML with RETURNING.
    */
   columnSources?: Readonly<Record<string, string>>;
+  /** The rows come from a raw statement: no plan, no column map. */
+  raw?: boolean;
 }
 ````
 
@@ -5476,6 +5500,7 @@ export declare class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialec
   onQuery(): OnQueryListener | undefined;
   /** What decoding the rows of `node` needs; `undefined` when its rows pass through. */
   resultPlan(node: ASTNode): ResultPlan | undefined;
+  assertStreamable(): void;
   /** Rows through the plugins' and hooks' `transformResult`. */
   transformResult(rows: Row[], ctx?: ResultContext): Row[];
   /** Run a compiled query through the driver and the result pipeline. */
@@ -5599,6 +5624,11 @@ export interface SumakHooks {
  */
 export interface SumakPlugin {
   readonly name: string;
+  /**
+   * `true` when `transformResult` changes each row on its own, so it may be called with one row.
+   * A plugin with `transformResult` and without it makes `stream()` throw.
+   */
+  readonly perRow?: boolean;
   /** Names this plugin's options refer to; a name missing from the schema makes `sumak()` throw. */
   readonly targets?: PluginTargets;
   /** Called with the schema's views when the plugin joins a `Sumak`; returns the plugin to use. */

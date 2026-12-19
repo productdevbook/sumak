@@ -404,6 +404,25 @@ export class RowScopeError extends SecurityError {
   }
 }
 
+/**
+ * A result plugin was given rows of a raw statement in which none of the columns it must change
+ * appears by name. The rows have no plan and no column-to-table map, so it cannot tell which
+ * column holds the data it is configured to hide.
+ */
+export class RawResultNotScopedError extends SumakError {
+  readonly code = "SUMAK_RESULT_NOT_SCOPED"
+  readonly plugin: string
+  readonly columns: readonly string[]
+  constructor(args: { plugin: string; columns: readonly string[] }) {
+    super(
+      `${args.plugin}: the rows of a raw statement have no column map, and none of ${args.columns.map((c) => `"${c}"`).join(", ")} is among their columns; select the column by its own name`,
+    )
+    this.name = "RawResultNotScopedError"
+    this.plugin = args.plugin
+    this.columns = args.columns
+  }
+}
+
 /** The migration plan cannot be built from these two schemas. */
 export class InvalidMigrationPlanError extends SumakError {
   readonly code = "SUMAK_MIGRATE_PLAN_INVALID"

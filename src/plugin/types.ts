@@ -28,6 +28,8 @@ export interface ResultContext {
    * Present for SELECT statements and for DML with RETURNING.
    */
   columnSources?: Readonly<Record<string, string>>
+  /** The rows come from a raw statement: no plan, no column map. */
+  raw?: boolean
 }
 
 /**
@@ -74,6 +76,12 @@ export interface PluginTargets {
  */
 export interface SumakPlugin {
   readonly name: string
+
+  /**
+   * `true` when `transformResult` changes each row on its own, so it may be called with one row.
+   * A plugin with `transformResult` and without it makes `stream()` throw.
+   */
+  readonly perRow?: boolean
 
   /** Names this plugin's options refer to; a name missing from the schema makes `sumak()` throw. */
   readonly targets?: PluginTargets

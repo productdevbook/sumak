@@ -70,6 +70,7 @@ export function subjectType<DB = Record<string, unknown>>(
   const tables = config.tables as Readonly<Record<string, string | undefined>>
   return {
     name: "subjectType",
+    perRow: true,
     targets: { tables: Object.keys(tables) },
     transformResult(rows, ctx) {
       const target = ctx?.table

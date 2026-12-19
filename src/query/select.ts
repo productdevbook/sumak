@@ -21,7 +21,7 @@ import type { CompiledQueryFn } from "../builder/compiled.ts"
 import { ExplainBuilder } from "../builder/explain.ts"
 import { compiledFor } from "../builder/runners.ts"
 import type { Supports } from "../dialect/features.ts"
-import type { OneOptions } from "../driver/execute.ts"
+import type { OneOptions, SumakExecutor } from "../driver/execute.ts"
 import {
   bounded,
   listenerFor,
@@ -1476,8 +1476,13 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "id", "name" FROM "users"
    * ```
    */
-  async *stream(options?: { signal?: AbortSignal }): AsyncIterable<O> {
+  stream(options?: { signal?: AbortSignal }): AsyncIterable<O> {
     const exec = this.#executor()
+    exec.assertStreamable?.()
+    return this.#rows(exec, options)
+  }
+
+  async *#rows(exec: SumakExecutor, options?: { signal?: AbortSignal }): AsyncIterable<O> {
     const ast = this.build()
     if (this.#state.reversed) {
       for (const row of (await this.many(options)) as O[]) yield row
