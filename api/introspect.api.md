@@ -86,6 +86,8 @@ export interface IntrospectedSchema {
   /** Table name to `enable` or `force`, for tables with row level security on. */
   readonly rls?: Readonly<Record<string, "enable" | "force">>;
   readonly policies?: readonly IntrospectedPolicy[];
+  /** Things read with less certainty than the structure promises, e.g. an index kept as text. */
+  readonly warnings?: readonly string[];
 }
 ````
 

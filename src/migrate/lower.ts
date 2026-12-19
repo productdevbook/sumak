@@ -113,11 +113,20 @@ function lowerConstraints(
 function lowerIndex(index: IndexDef, self: string, names: NameMap, table: TableNames): IndexDef {
   const toDb = (c: string): string => table.toDb.get(c) ?? c
   const columns = index.columns.map((c): IndexColumn =>
-    typeof c === "string" ? toDb(c) : { ...c, column: toDb(c.column) },
+    typeof c === "string"
+      ? toDb(c)
+      : {
+          ...c,
+          ...(c.column === undefined ? {} : { column: toDb(c.column) }),
+          ...(c.expression === undefined
+            ? {}
+            : { expression: lowerExpression(c.expression, self, names) }),
+        },
   )
   return {
     ...index,
     columns,
+    ...(index.include === undefined ? {} : { include: index.include.map(toDb) }),
     ...(index.where === undefined ? {} : { where: lowerExpression(index.where, self, names) }),
   }
 }

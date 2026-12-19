@@ -251,15 +251,26 @@ export interface DropTableNode {
 
 // ── CREATE INDEX ──
 
+export interface IndexColumnNode {
+  column?: string
+  expression?: ExpressionNode
+  direction?: "ASC" | "DESC"
+  nulls?: "first" | "last"
+  opclass?: string
+  collate?: string
+  prefix?: number
+}
+
 export interface CreateIndexNode {
   type: "create_index"
   name: string
   table: string
-  columns: { column: string; direction?: "ASC" | "DESC" }[]
-  expressions?: ExpressionNode[]
+  columns: IndexColumnNode[]
+  include?: string[]
   unique?: boolean
   ifNotExists?: boolean
   using?: string
+  with?: Record<string, string | number | boolean>
   /**
    * Partial index predicate — emitted as `WHERE <expr>` at the tail of
    * `CREATE [UNIQUE] INDEX`. Only rows for which the predicate evaluates

@@ -12,6 +12,7 @@ import type {
   DropIndexNode,
   DropTableNode,
   ExcludeConstraintNode,
+  IndexColumnNode,
   TableConstraintNode,
   UniqueConstraintNode,
 } from "../ast/ddl-nodes.ts"
@@ -855,29 +856,39 @@ function diffIndexes(
  * index method, and partial predicate body.
  */
 function signIndex(idx: IndexDef): string {
-  const cols = idx.columns
-    .map((c) => {
-      if (typeof c === "string") return c
-      return c.direction === undefined ? c.column : `${c.column} ${c.direction}`
-    })
+  const cols = createIndexFromDef("", idx)
+    .columns.map((c) => JSON.stringify(c))
     .join(",")
   const unique = idx.unique ? "u" : ""
   const using = idx.using ?? ""
+  const include = (idx.include ?? []).join(",")
+  const withOptions = JSON.stringify(
+    Object.entries(idx.with ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)),
+  )
   const where =
     idx.where === undefined
       ? ""
       : typeof idx.where === "string"
         ? `w:${idx.where}`
         : `w:${JSON.stringify((idx.where as unknown as { node: ExpressionNode }).node)}`
-  return `${cols}|${unique}|${using}|${where}${liveDefs.has(idx) ? "|live" : ""}`
+  return `${cols}|${include}|${unique}|${using}|${withOptions}|${where}${liveDefs.has(idx) ? "|live" : ""}`
 }
 
 export function createIndexFromDef(table: string, idx: IndexDef): CreateIndexNode {
-  const columns = idx.columns.map<{ column: string; direction?: "ASC" | "DESC" }>((c) => {
+  const columns = idx.columns.map((c): IndexColumnNode => {
     if (typeof c === "string") return { column: c }
-    return c.direction === undefined
-      ? { column: c.column }
-      : { column: c.column, direction: c.direction }
+    const out: IndexColumnNode = {}
+    if (c.column !== undefined) out.column = c.column
+    if (c.expression !== undefined) {
+      const node = (c.expression as unknown as { node?: ExpressionNode }).node
+      out.expression = node ?? { type: "raw", sql: String(c.expression), params: [] }
+    }
+    if (c.direction !== undefined) out.direction = c.direction.toUpperCase() as "ASC" | "DESC"
+    if (c.nulls !== undefined) out.nulls = c.nulls
+    if (c.opclass !== undefined) out.opclass = c.opclass
+    if (c.collate !== undefined) out.collate = c.collate
+    if (c.prefix !== undefined) out.prefix = c.prefix
+    return out
   })
   const node: CreateIndexNode = {
     type: "create_index",
@@ -886,7 +897,9 @@ export function createIndexFromDef(table: string, idx: IndexDef): CreateIndexNod
     columns,
   }
   if (idx.unique) node.unique = true
+  if (idx.include !== undefined && idx.include.length > 0) node.include = [...idx.include]
   if (idx.using !== undefined) node.using = idx.using
+  if (idx.with !== undefined && Object.keys(idx.with).length > 0) node.with = { ...idx.with }
   if (idx.where !== undefined) {
     const resolved = resolveCheckExpression(idx.where)
     node.where = resolved.node ?? { type: "raw", sql: resolved.sql, params: [] }

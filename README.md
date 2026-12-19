@@ -1494,6 +1494,31 @@ compileDDL(
 // CREATE INDEX "idx_active" ON "users" ("email") WHERE active = true
 ```
 
+An index column is a key, or `{ column | expression, direction, nulls, opclass, collate, prefix }`; an index also takes `include` and `with` (`WITH (fillfactor = 70)`). In a schema the keys are TypeScript keys and print as database names:
+
+```ts
+defineTable(
+  "users",
+  { id: serial().primaryKey(), email: text(), createdAt: timestamp(), name: text() },
+  {
+    indexes: [
+      {
+        name: "users_lower_email",
+        columns: [
+          { expression: sql`lower(email)`, opclass: "text_pattern_ops" },
+          { column: "createdAt", direction: "desc", nulls: "last" },
+        ],
+        include: ["name"],
+        with: { fillfactor: 70 },
+      },
+    ],
+  },
+)
+// CREATE INDEX "users_lower_email" ON "users" ((lower(email)) "text_pattern_ops", "createdAt" DESC NULLS LAST) INCLUDE ("name") WITH (fillfactor = 70)
+```
+
+`include` is PostgreSQL and SQL Server; `opclass`, `nulls` and `with` are PostgreSQL; `prefix` (`"email"(10)`) is MySQL; `collate` is PostgreSQL and SQLite; `expression` is PostgreSQL, MySQL and SQLite. Another dialect throws `UnsupportedDialectFeatureError`. `diffSchemas` replaces an index whose definition changed with `DROP INDEX` then `CREATE INDEX`.
+
 ### CREATE VIEW and DROP
 
 ```ts

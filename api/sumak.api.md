@@ -2165,6 +2165,38 @@ export declare const FEATURES: {
     readonly label: "partial index (WHERE)";
     readonly dialects: readonly ["pg", "sqlite"];
   };
+  readonly INDEX_INCLUDE: {
+    readonly label: "index INCLUDE columns";
+    readonly dialects: readonly ["pg", "mssql"];
+  };
+  readonly INDEX_OPCLASS: {
+    readonly label: "index operator class";
+    readonly dialects: readonly ["pg"];
+  };
+  readonly INDEX_NULLS_ORDER: {
+    readonly label: "index NULLS FIRST / LAST";
+    readonly dialects: readonly ["pg"];
+  };
+  readonly INDEX_STORAGE_PARAMS: {
+    readonly label: "index storage parameters (WITH)";
+    readonly dialects: readonly ["pg"];
+  };
+  readonly INDEX_PREFIX_LENGTH: {
+    readonly label: "index prefix length";
+    readonly dialects: readonly ["mysql"];
+  };
+  readonly INDEX_EXPRESSIONS: {
+    readonly label: "expression index";
+    readonly dialects: readonly ["pg", "mysql", "sqlite"];
+  };
+  readonly INDEX_COLLATE: {
+    readonly label: "index column COLLATE";
+    readonly dialects: readonly ["pg", "sqlite"];
+  };
+  readonly INDEX_METHOD: {
+    readonly label: "index method (USING)";
+    readonly dialects: readonly ["pg", "mysql"];
+  };
   /**
    * PG `EXCLUDE` table-level constraint — a generalization of UNIQUE
    * where each element specifies its own commutative operator (`room
@@ -2629,10 +2661,7 @@ export type HookName = keyof SumakHooks;
  *
  * @experimental
  */
-export type IndexColumn = string | {
-  readonly column: string;
-  readonly direction?: "ASC" | "DESC";
-};
+export type IndexColumn = string | IndexColumnDef;
 ````
 
 ## IndexDef
@@ -2662,8 +2691,13 @@ export type IndexColumn = string | {
 export interface IndexDef {
   readonly name: string;
   readonly columns: readonly IndexColumn[];
+  /** Columns stored in the index but not searched: PostgreSQL and SQL Server. */
+  readonly include?: readonly string[];
   readonly unique?: boolean;
+  /** The method: PostgreSQL `btree`, `gin`, ...; MySQL `BTREE` or `HASH`. */
   readonly using?: string;
+  /** PostgreSQL storage parameters, `WITH (fillfactor = 70)`. */
+  readonly with?: Readonly<Record<string, string | number | boolean>>;
   readonly where?: Expression<boolean> | string;
 }
 ````

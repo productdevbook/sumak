@@ -36,6 +36,7 @@ import type {
   ExcludeConstraintNode,
   ForeignKeyConstraintNode,
   FunctionArg,
+  IndexColumnNode,
   ListenNode,
   LockTableNode,
   NotifyNode,
@@ -1061,21 +1062,40 @@ export class DDLPrinter {
     parts.push(quoteIdentifier(node.name, this.dialect))
     parts.push("ON", quoteIdentifier(node.table, this.dialect))
 
-    if (node.using) {
-      // `USING <method>` is emitted verbatim; reject anything that
-      // isn't a bare identifier to stop attacker-controlled input from
-      // slipping in extra statements.
+    if (node.using !== undefined) assertFeature(this.dialect, "INDEX_METHOD")
+    if (node.using !== undefined && this.dialect === "pg") {
       validateFunctionName(node.using)
       parts.push("USING", node.using)
     }
 
     if (node.columns.length > 0) {
-      const cols = node.columns.map((c) => {
-        let s = quoteIdentifier(c.column, this.dialect)
-        if (c.direction) s += ` ${c.direction}`
-        return s
+      parts.push(`(${node.columns.map((c) => this.printIndexColumn(c)).join(", ")})`)
+    }
+
+    if (node.using !== undefined && this.dialect === "mysql") {
+      const method = node.using.toUpperCase()
+      if (method !== "BTREE" && method !== "HASH") {
+        throw new InvalidDdlError(
+          `CREATE INDEX: MySQL index method must be BTREE or HASH, got "${node.using}"`,
+        )
+      }
+      parts.push("USING", method)
+    }
+
+    if (node.include !== undefined && node.include.length > 0) {
+      assertFeature(this.dialect, "INDEX_INCLUDE")
+      parts.push(
+        `INCLUDE (${node.include.map((c) => quoteIdentifier(c, this.dialect)).join(", ")})`,
+      )
+    }
+
+    if (node.with !== undefined && Object.keys(node.with).length > 0) {
+      assertFeature(this.dialect, "INDEX_STORAGE_PARAMS")
+      const params = Object.entries(node.with).map(([key, value]) => {
+        validateFunctionName(key)
+        return `${key} = ${this.printStorageValue(key, value)}`
       })
-      parts.push(`(${cols.join(", ")})`)
+      parts.push(`WITH (${params.join(", ")})`)
     }
 
     if (node.where) {
@@ -1091,6 +1111,63 @@ export class DDLPrinter {
       parts.push("WHERE", this.printExpr(node.where))
     }
     return parts.join(" ")
+  }
+
+  private printIndexColumn(c: IndexColumnNode): string {
+    if ((c.column === undefined) === (c.expression === undefined)) {
+      throw new InvalidDdlError(
+        "CREATE INDEX: an index column has exactly one of column and expression",
+      )
+    }
+    let s: string
+    if (c.expression !== undefined) {
+      assertFeature(this.dialect, "INDEX_EXPRESSIONS")
+      s = `(${this.printExpr(c.expression)})`
+    } else {
+      s = quoteIdentifier(c.column!, this.dialect)
+    }
+    if (c.prefix !== undefined) {
+      assertFeature(this.dialect, "INDEX_PREFIX_LENGTH")
+      if (c.expression !== undefined || !Number.isSafeInteger(c.prefix) || c.prefix < 1) {
+        throw new InvalidDdlError(
+          "CREATE INDEX: prefix is a positive integer length of a column, not of an expression",
+        )
+      }
+      s += `(${c.prefix})`
+    }
+    if (c.collate !== undefined) {
+      assertFeature(this.dialect, "INDEX_COLLATE")
+      s += ` COLLATE ${this.quoteIndexName(c.collate)}`
+    }
+    if (c.opclass !== undefined) {
+      assertFeature(this.dialect, "INDEX_OPCLASS")
+      s += ` ${this.quoteIndexName(c.opclass)}`
+    }
+    if (c.direction) s += ` ${c.direction}`
+    if (c.nulls !== undefined) {
+      assertFeature(this.dialect, "INDEX_NULLS_ORDER")
+      s += c.nulls === "first" ? " NULLS FIRST" : " NULLS LAST"
+    }
+    return s
+  }
+
+  private quoteIndexName(name: string): string {
+    const parts = name.split(".")
+    if (parts.length > 2 || parts.some((p) => p === "")) {
+      throw new InvalidDdlError(`CREATE INDEX: "${name}" is not an identifier or schema.identifier`)
+    }
+    return parts.map((p) => quoteIdentifier(p, this.dialect)).join(".")
+  }
+
+  private printStorageValue(key: string, value: string | number | boolean): string {
+    if (typeof value === "number") {
+      if (!Number.isFinite(value)) {
+        throw new InvalidDdlError(`CREATE INDEX: storage parameter "${key}" must be finite`)
+      }
+      return String(value)
+    }
+    if (typeof value === "boolean") return value ? "true" : "false"
+    return quoteStringLiteral(value, this.dialect)
   }
 
   private printDropIndex(node: DropIndexNode): string {

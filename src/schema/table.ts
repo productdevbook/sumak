@@ -135,7 +135,29 @@ export interface TableConstraints {
  *
  * @experimental
  */
-export type IndexColumn = string | { readonly column: string; readonly direction?: "ASC" | "DESC" }
+export type IndexColumn = string | IndexColumnDef
+
+/**
+ * One entry of an index: a column key or an expression (exactly one),
+ * with the options the dialect supports. An option the dialect lacks
+ * throws `UnsupportedDialectFeatureError` when the index is printed.
+ *
+ * @experimental
+ */
+export interface IndexColumnDef {
+  readonly column?: string
+  /** Printed in parentheses. Raw text is `sql.unsafe`; its column names are not mapped. */
+  readonly expression?: Expression<unknown>
+  readonly direction?: "ASC" | "DESC" | "asc" | "desc"
+  /** PostgreSQL. */
+  readonly nulls?: "first" | "last"
+  /** PostgreSQL; a qualified identifier. */
+  readonly opclass?: string
+  /** PostgreSQL and SQLite; a qualified identifier. */
+  readonly collate?: string
+  /** MySQL: `col(length)`. */
+  readonly prefix?: number
+}
 
 /**
  * Named index attached to a table. The index lives in the schema
@@ -158,8 +180,13 @@ export type IndexColumn = string | { readonly column: string; readonly direction
 export interface IndexDef {
   readonly name: string
   readonly columns: readonly IndexColumn[]
+  /** Columns stored in the index but not searched: PostgreSQL and SQL Server. */
+  readonly include?: readonly string[]
   readonly unique?: boolean
+  /** The method: PostgreSQL `btree`, `gin`, ...; MySQL `BTREE` or `HASH`. */
   readonly using?: string
+  /** PostgreSQL storage parameters, `WITH (fillfactor = 70)`. */
+  readonly with?: Readonly<Record<string, string | number | boolean>>
   readonly where?: Expression<boolean> | string
 }
 
@@ -264,6 +291,9 @@ type UsedColumns<O> =
       : never)
   | (O extends { readonly indexes: readonly { readonly columns: readonly (infer I)[] }[] }
       ? IndexColumnName<I>
+      : never)
+  | (O extends { readonly indexes: readonly { readonly include: readonly (infer N)[] }[] }
+      ? N
       : never)
 
 /** `unknown` when every column the options name exists; otherwise a type no value fits, whose keys say which column is missing. */

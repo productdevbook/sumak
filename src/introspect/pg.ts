@@ -4,6 +4,7 @@ import type {
   IntrospectedColumn,
   IntrospectedConstraints,
   IntrospectedIndex,
+  IntrospectedIndexColumn,
   IntrospectedSchema,
   IntrospectedTable,
 } from "./types.ts"
@@ -162,12 +163,34 @@ export async function introspectPg(
        ix.indisunique AS is_unique,
        pg_get_expr(ix.indpred, ix.indrelid) AS predicate,
        am.amname   AS using_method,
-       ARRAY(
-         SELECT a.attname
-           FROM unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord)
-           JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
-           ORDER BY k.ord
-       ) AS columns
+       pg_get_indexdef(ix.indexrelid, 0, true) AS definition,
+       i.reloptions AS options,
+       ix.indnkeyatts AS key_count,
+       (
+         SELECT json_agg(json_build_object(
+           'name', a.attname,
+           'text', pg_get_indexdef(ix.indexrelid, k.ord::int, true),
+           'desc', k.ord <= ix.indnkeyatts AND (ix.indoption[k.ord - 1] & 1) <> 0,
+           'nullsFirst', k.ord <= ix.indnkeyatts AND (ix.indoption[k.ord - 1] & 2) <> 0,
+           'opclass', CASE
+             WHEN oc.oid IS NULL OR oc.opcdefault THEN NULL
+             WHEN pg_opclass_is_visible(oc.oid) THEN oc.opcname
+             ELSE ocn.nspname || '.' || oc.opcname END,
+           'collate', CASE
+             WHEN co.oid IS NULL OR co.oid = a.attcollation THEN NULL
+             WHEN pg_collation_is_visible(co.oid) THEN co.collname
+             ELSE con.nspname || '.' || co.collname END,
+           'hasOptions', ia.attoptions IS NOT NULL
+         ) ORDER BY k.ord)
+         FROM unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
+         LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+         LEFT JOIN pg_attribute ia ON ia.attrelid = i.oid AND ia.attnum = k.ord
+         LEFT JOIN pg_opclass oc ON k.ord <= ix.indnkeyatts AND oc.oid = ix.indclass[k.ord - 1]
+         LEFT JOIN pg_namespace ocn ON ocn.oid = oc.opcnamespace
+         LEFT JOIN pg_collation co ON k.ord <= ix.indnkeyatts
+           AND co.oid = NULLIF(ix.indcollation[k.ord - 1], 0)
+         LEFT JOIN pg_namespace con ON con.oid = co.collnamespace
+       ) AS keys
      FROM pg_index ix
      JOIN pg_class i ON i.oid = ix.indexrelid
      JOIN pg_class t ON t.oid = ix.indrelid
@@ -183,23 +206,15 @@ export async function introspectPg(
     is_unique: boolean
     predicate: string | null
     using_method: string
-    columns: string[]
+    definition: string
+    options: string[] | null
+    key_count: number
+    keys: IndexKeyRow[] | string
   }[]
-  // pg_index + the "indexdef" join above produces one row per index.
-  // `predicate` is the WHERE body; `using_method` is the am (btree,
-  // gin, hash, ...). We keep `using` only when it's non-btree so the
-  // common case round-trips without noise.
+  const warnings: string[] = []
   const indexesByTable = new Map<string, IntrospectedIndex[]>()
   for (const r of indexRows) {
-    const idx: IntrospectedIndex = {
-      name: r.index_name,
-      columns: [...r.columns],
-      unique: r.is_unique,
-    }
-    if (r.using_method && r.using_method !== "btree") {
-      ;(idx as { using?: string }).using = r.using_method
-    }
-    if (r.predicate) (idx as { where?: string }).where = r.predicate
+    const idx = readIndex(r, warnings)
     if (!indexesByTable.has(r.table_name)) indexesByTable.set(r.table_name, [])
     indexesByTable.get(r.table_name)!.push(idx)
   }
@@ -324,7 +339,12 @@ export async function introspectPg(
     return entry
   })
 
-  return { dialect: "pg", tables: out, ...objects }
+  return {
+    dialect: "pg",
+    tables: out,
+    ...objects,
+    ...(warnings.length > 0 ? { warnings } : {}),
+  }
 }
 
 /**
@@ -488,4 +508,93 @@ function mapPgType(udt: string, defaultExpr: string | null): string {
     default:
       return t
   }
+}
+
+interface IndexKeyRow {
+  name: string | null
+  text: string
+  desc: boolean
+  nullsFirst: boolean
+  opclass: string | null
+  collate: string | null
+  hasOptions: boolean
+}
+
+function readIndex(
+  r: {
+    index_name: string
+    table_name: string
+    is_unique: boolean
+    predicate: string | null
+    using_method: string
+    definition: string
+    options: string[] | null
+    key_count: number
+    keys: IndexKeyRow[] | string
+  },
+  warnings: string[],
+): IntrospectedIndex {
+  const keys: IndexKeyRow[] = typeof r.keys === "string" ? JSON.parse(r.keys) : (r.keys ?? [])
+  const keyRows = keys.slice(0, r.key_count)
+  const include = keys.slice(r.key_count).flatMap((k) => (k.name === null ? [] : [k.name]))
+  const idx: {
+    -readonly [K in keyof IntrospectedIndex]: IntrospectedIndex[K]
+  } = { name: r.index_name, columns: [], unique: r.is_unique }
+
+  if (keyRows.some((k) => k.hasOptions)) {
+    warnings.push(
+      `index "${r.index_name}" on "${r.table_name}" has operator class parameters; its columns are kept as one expression`,
+    )
+    idx.columns = [{ expression: keyListOf(r.definition) }]
+  } else {
+    idx.columns = keyRows.map((k): string | IntrospectedIndexColumn => {
+      const out: { -readonly [K in keyof IntrospectedIndexColumn]: IntrospectedIndexColumn[K] } = {}
+      if (k.name === null) out.expression = k.text
+      else out.column = k.name
+      if (k.desc) out.direction = "desc"
+      if (k.desc && !k.nullsFirst) out.nulls = "last"
+      if (!k.desc && k.nullsFirst) out.nulls = "first"
+      if (k.opclass !== null) out.opclass = k.opclass
+      if (k.collate !== null && k.name !== null) out.collate = k.collate
+      return out.column !== undefined && Object.keys(out).length === 1 ? out.column : out
+    })
+  }
+  if (include.length > 0) idx.include = include
+  if (r.using_method && r.using_method !== "btree") idx.using = r.using_method
+  if (r.options && r.options.length > 0) {
+    const params: Record<string, string | number | boolean> = {}
+    for (const option of r.options) {
+      const at = option.indexOf("=")
+      const key = at === -1 ? option : option.slice(0, at)
+      const value = at === -1 ? "true" : option.slice(at + 1)
+      params[key] =
+        value === "true"
+          ? true
+          : value === "false"
+            ? false
+            : /^-?\d+(\.\d+)?$/.test(value)
+              ? Number(value)
+              : value
+    }
+    idx.with = params
+  }
+  if (r.predicate) idx.where = r.predicate
+  return idx
+}
+
+function keyListOf(definition: string): string {
+  const open = definition.indexOf(" (", definition.indexOf(" USING "))
+  let depth = 0
+  let quote: string | undefined
+  for (let i = open + 1; i < definition.length; i++) {
+    const ch = definition[i]!
+    if (quote !== undefined) {
+      if (ch === quote) quote = undefined
+      continue
+    }
+    if (ch === "'" || ch === '"') quote = ch
+    else if (ch === "(") depth++
+    else if (ch === ")" && --depth === 0) return definition.slice(open + 2, i)
+  }
+  return definition
 }

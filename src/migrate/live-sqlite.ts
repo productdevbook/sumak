@@ -137,7 +137,7 @@ function liveIndex(name: string, intro: IntrospectedTable): IndexDef {
   const idx = intro.indexes?.find((i) => i.name === name)
   return markLive({
     name,
-    columns: [...(idx?.columns ?? [])],
+    columns: (idx?.columns ?? []).filter((c): c is string => typeof c === "string"),
     ...(idx?.unique ? { unique: true } : {}),
   })
 }

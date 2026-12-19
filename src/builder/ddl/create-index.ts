@@ -1,4 +1,4 @@
-import type { CreateIndexNode } from "../../ast/ddl-nodes.ts"
+import type { CreateIndexNode, IndexColumnNode } from "../../ast/ddl-nodes.ts"
 import type { ExpressionNode } from "../../ast/nodes.ts"
 import type { Expression } from "../../ast/typed-expression.ts"
 
@@ -32,12 +32,23 @@ export class CreateIndexBuilder {
     })
   }
 
-  columns(cols: (string | { column: string; direction?: "ASC" | "DESC" })[]): CreateIndexBuilder {
+  columns(cols: (string | IndexColumnNode)[]): CreateIndexBuilder {
     const normalized = cols.map((c) => (typeof c === "string" ? { column: c } : c))
     return new CreateIndexBuilder({
       ...this.node,
       columns: [...this.node.columns, ...normalized],
     })
+  }
+
+  include(...columns: string[]): CreateIndexBuilder {
+    return new CreateIndexBuilder({
+      ...this.node,
+      include: [...(this.node.include ?? []), ...columns],
+    })
+  }
+
+  with(params: Record<string, string | number | boolean>): CreateIndexBuilder {
+    return new CreateIndexBuilder({ ...this.node, with: { ...this.node.with, ...params } })
   }
 
   unique(): CreateIndexBuilder {

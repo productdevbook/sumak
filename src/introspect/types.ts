@@ -58,10 +58,26 @@ export interface IntrospectedConstraints {
  */
 export interface IntrospectedIndex {
   readonly name: string
-  readonly columns: readonly string[]
+  /** A plain key column is its name; anything with an option or an expression is an object. */
+  readonly columns: readonly (string | IntrospectedIndexColumn)[]
+  readonly include?: readonly string[]
   readonly unique: boolean
   readonly using?: string
+  readonly with?: Readonly<Record<string, string | number | boolean>>
   readonly where?: string
+}
+
+export interface IntrospectedIndexColumn {
+  readonly column?: string
+  /** The expression text as the catalog prints it. */
+  readonly expression?: string
+  readonly direction?: "desc"
+  /** Only when it differs from the default of the direction. */
+  readonly nulls?: "first" | "last"
+  /** Only when it is not the default operator class of the type. */
+  readonly opclass?: string
+  /** Only when it differs from the collation of the column. */
+  readonly collate?: string
 }
 
 export interface IntrospectedTable {
@@ -148,4 +164,6 @@ export interface IntrospectedSchema {
   /** Table name to `enable` or `force`, for tables with row level security on. */
   readonly rls?: Readonly<Record<string, "enable" | "force">>
   readonly policies?: readonly IntrospectedPolicy[]
+  /** Things read with less certainty than the structure promises, e.g. an index kept as text. */
+  readonly warnings?: readonly string[]
 }

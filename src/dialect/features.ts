@@ -458,6 +458,14 @@ export const FEATURES = {
   GIN_INDEX: { label: "GIN index", dialects: ["pg"] },
   GIST_INDEX: { label: "GIST index", dialects: ["pg"] },
   PARTIAL_INDEX: { label: "partial index (WHERE)", dialects: ["pg", "sqlite"] },
+  INDEX_INCLUDE: { label: "index INCLUDE columns", dialects: ["pg", "mssql"] },
+  INDEX_OPCLASS: { label: "index operator class", dialects: ["pg"] },
+  INDEX_NULLS_ORDER: { label: "index NULLS FIRST / LAST", dialects: ["pg"] },
+  INDEX_STORAGE_PARAMS: { label: "index storage parameters (WITH)", dialects: ["pg"] },
+  INDEX_PREFIX_LENGTH: { label: "index prefix length", dialects: ["mysql"] },
+  INDEX_EXPRESSIONS: { label: "expression index", dialects: ["pg", "mysql", "sqlite"] },
+  INDEX_COLLATE: { label: "index column COLLATE", dialects: ["pg", "sqlite"] },
+  INDEX_METHOD: { label: "index method (USING)", dialects: ["pg", "mysql"] },
   /**
    * PG `EXCLUDE` table-level constraint — a generalization of UNIQUE
    * where each element specifies its own commutative operator (`room

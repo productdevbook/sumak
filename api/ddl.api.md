@@ -1756,10 +1756,9 @@ export declare class CreateIndexBuilder {
   constructor(node: CreateIndexNode);
   on(table: string): CreateIndexBuilder;
   column(col: string, direction?: "ASC" | "DESC"): CreateIndexBuilder;
-  columns(cols: (string | {
-    column: string;
-    direction?: "ASC" | "DESC";
-  })[]): CreateIndexBuilder;
+  columns(cols: (string | IndexColumnNode)[]): CreateIndexBuilder;
+  include(...columns: string[]): CreateIndexBuilder;
+  with(params: Record<string, string | number | boolean>): CreateIndexBuilder;
   unique(): CreateIndexBuilder;
   ifNotExists(): CreateIndexBuilder;
   using(method: string): CreateIndexBuilder;
