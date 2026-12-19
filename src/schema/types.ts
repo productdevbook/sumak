@@ -56,8 +56,14 @@ export type UnqualifiedName<K extends string> = K extends `${string}.${infer C}`
 
 /**
  * Infer a SELECT row type from a column map.
+ *
+ * ```ts
+ * const tables = { users: { id: serial(), name: text().notNull() } }
+ * type User = InferSelectModel<typeof tables.users>
+ * // = { id: number, name: string }
+ * ```
  */
-export type Selectable<T> = {
+export type InferSelectModel<T> = {
   [K in keyof T]: SelectType<T[K]>
 }
 
@@ -65,8 +71,13 @@ export type Selectable<T> = {
  * Infer an INSERT row type from a column map.
  * Required columns: non-nullable without default.
  * Optional columns: nullable or has a default. Generated-always columns are left out.
+ *
+ * ```ts
+ * type NewUser = InferInsertModel<typeof tables.users>
+ * // = { id?: number, name: string }
+ * ```
  */
-export type Insertable<T> = {
+export type InferInsertModel<T> = {
   [K in keyof T as IsRequired<T[K]> extends true ? K : never]: Writable<InsertType<T[K]>>
 } & {
   [K in keyof T as IsOptional<T[K]> extends true ? K : never]?: Writable<InsertType<T[K]>>
@@ -83,53 +94,25 @@ export type Insertable<T> = {
 export type Writable<T> = T | import("../ast/typed-expression.ts").Expression<T>
 
 /**
- * Infer an UPDATE row type. All columns optional.
- */
-export type Updateable<T> = {
-  [K in keyof T as [UpdateType<T[K]>] extends [never] ? never : K]?: Writable<UpdateType<T[K]>>
-}
-
-// ── Drizzle-style aliases ────────────────────────────────────────────
-//
-// Pure aliases for the three column-map row helpers above. The names
-// match drizzle's `InferSelectModel` / `InferInsertModel` /
-// `InferUpdateModel` so users coming from drizzle find the type they
-// expect; the underlying mechanics are identical to `Selectable` /
-// `Insertable` / `Updateable`. Aliases not re-implementations — there's
-// only one type per row shape.
-
-/**
- * Infer a SELECT row type from a column map. Drizzle-compatible name.
- *
- * ```ts
- * const tables = { users: { id: serial(), name: text().notNull() } }
- * type User = InferSelectModel<typeof tables.users>
- * // = { id: number, name: string }
- * ```
- */
-export type InferSelectModel<T> = Selectable<T>
-
-/**
- * Infer an INSERT row type from a column map. Drizzle-compatible name.
- * Default and nullable columns become optional; generated-always columns are left out.
- *
- * ```ts
- * type NewUser = InferInsertModel<typeof tables.users>
- * // = { id?: number, name: string }
- * ```
- */
-export type InferInsertModel<T> = Insertable<T>
-
-/**
- * Infer an UPDATE row type from a column map. Drizzle-compatible name.
- * Every column becomes optional; generated-always columns are left out.
+ * Infer an UPDATE row type. Every column becomes optional; generated-always columns are left out.
  *
  * ```ts
  * type UserUpdate = InferUpdateModel<typeof tables.users>
  * // = { id?: number, name?: string }
  * ```
  */
-export type InferUpdateModel<T> = Updateable<T>
+export type InferUpdateModel<T> = {
+  [K in keyof T as [UpdateType<T[K]>] extends [never] ? never : K]?: Writable<UpdateType<T[K]>>
+}
+
+/** @deprecated Use {@link InferSelectModel}. Removed in 0.6. */
+export type Selectable<T> = InferSelectModel<T>
+
+/** @deprecated Use {@link InferInsertModel}. Removed in 0.6. */
+export type Insertable<T> = InferInsertModel<T>
+
+/** @deprecated Use {@link InferUpdateModel}. Removed in 0.6. */
+export type Updateable<T> = InferUpdateModel<T>
 
 /**
  * A column is required on INSERT if its InsertType does NOT include undefined or never.

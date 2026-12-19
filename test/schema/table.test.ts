@@ -4,7 +4,11 @@ import { typedCol } from "../../src/ast/typed-expression.ts"
 import { boolean, serial, text, timestamp } from "../../src/schema/column.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import type { InferTable } from "../../src/schema/table.ts"
-import type { Insertable, Selectable, Updateable } from "../../src/schema/types.ts"
+import type {
+  InferInsertModel,
+  InferSelectModel,
+  InferUpdateModel,
+} from "../../src/schema/types.ts"
 
 const usersTable = defineTable("users", {
   id: serial().primaryKey(),
@@ -34,8 +38,8 @@ describe("defineTable", () => {
 })
 
 describe("Type inference", () => {
-  it("Selectable infers correct SELECT types", () => {
-    type SelectRow = Selectable<UsersColumns>
+  it("InferSelectModel infers correct SELECT types", () => {
+    type SelectRow = InferSelectModel<UsersColumns>
 
     expectTypeOf<SelectRow>().toMatchTypeOf<{
       id: number
@@ -47,8 +51,8 @@ describe("Type inference", () => {
     }>()
   })
 
-  it("Insertable makes generated/default columns optional", () => {
-    type InsertRow = Insertable<UsersColumns>
+  it("InferInsertModel makes generated/default columns optional", () => {
+    type InsertRow = InferInsertModel<UsersColumns>
 
     const full: InsertRow = {
       name: "ada",
@@ -71,25 +75,25 @@ describe("Type inference", () => {
     expect(wrong).toBeTruthy()
   })
 
-  it("Insertable also accepts an expression where a value goes", () => {
+  it("InferInsertModel also accepts an expression where a value goes", () => {
     // A value with nothing to bind — `NEW.name` inside a trigger function, a
     // declared plpgsql variable — reaches a write as an expression. Without
     // this the caller has to cast, which loses the column's type entirely.
-    const row: Insertable<UsersColumns> = {
+    const row: InferInsertModel<UsersColumns> = {
       name: typedCol<string>("name", "new"),
       email: typedCol<string>("email", "new"),
     }
     expect(row).toBeTruthy()
   })
 
-  it("Updateable makes all columns optional", () => {
-    const empty: Updateable<UsersColumns> = {}
-    const some: Updateable<UsersColumns> = { name: "ada", active: false }
+  it("InferUpdateModel makes all columns optional", () => {
+    const empty: InferUpdateModel<UsersColumns> = {}
+    const some: InferUpdateModel<UsersColumns> = { name: "ada", active: false }
     expect(empty).toEqual({})
     expect(some.name).toBe("ada")
 
     // @ts-expect-error a column keeps its type
-    const wrong: Updateable<UsersColumns> = { active: "yes" }
+    const wrong: InferUpdateModel<UsersColumns> = { active: "yes" }
     expect(wrong).toBeTruthy()
   })
 })

@@ -397,15 +397,16 @@ export interface IndexDef {
 
 ````ts
 /**
- * Infer an INSERT row type from a column map. Drizzle-compatible name.
- * Default and nullable columns become optional; generated-always columns are left out.
+ * Infer an INSERT row type from a column map.
+ * Required columns: non-nullable without default.
+ * Optional columns: nullable or has a default. Generated-always columns are left out.
  *
  * ```ts
  * type NewUser = InferInsertModel<typeof tables.users>
  * // = { id?: number, name: string }
  * ```
  */
-export type InferInsertModel<T> = Insertable<T>;
+export type InferInsertModel<T> = { [K in keyof T as IsRequired<T[K]> extends true ? K : never]: Writable<InsertType<T[K]>>; } & { [K in keyof T as IsOptional<T[K]> extends true ? K : never]?: Writable<InsertType<T[K]>>; };
 ````
 
 ## InferSelectModel
@@ -415,7 +416,7 @@ export type InferInsertModel<T> = Insertable<T>;
 
 ````ts
 /**
- * Infer a SELECT row type from a column map. Drizzle-compatible name.
+ * Infer a SELECT row type from a column map.
  *
  * ```ts
  * const tables = { users: { id: serial(), name: text().notNull() } }
@@ -423,7 +424,7 @@ export type InferInsertModel<T> = Insertable<T>;
  * // = { id: number, name: string }
  * ```
  */
-export type InferSelectModel<T> = Selectable<T>;
+export type InferSelectModel<T> = { [K in keyof T]: SelectType<T[K]>; };
 ````
 
 ## InferTable
@@ -453,15 +454,14 @@ export type InferTable<T extends TableDefinition> = T extends TableDefinition<an
 
 ````ts
 /**
- * Infer an UPDATE row type from a column map. Drizzle-compatible name.
- * Every column becomes optional; generated-always columns are left out.
+ * Infer an UPDATE row type. Every column becomes optional; generated-always columns are left out.
  *
  * ```ts
  * type UserUpdate = InferUpdateModel<typeof tables.users>
  * // = { id?: number, name?: string }
  * ```
  */
-export type InferUpdateModel<T> = Updateable<T>;
+export type InferUpdateModel<T> = { [K in keyof T as [UpdateType<T[K]>] extends [never] ? never : K]?: Writable<UpdateType<T[K]>>; };
 ````
 
 ## InsertType
@@ -479,15 +479,12 @@ export type InsertType<C> = C extends {
 ## Insertable
 
 - stability: stable
+- deprecated
 - declared in: dist/schema/types.d.mts
 
 ````ts
-/**
- * Infer an INSERT row type from a column map.
- * Required columns: non-nullable without default.
- * Optional columns: nullable or has a default. Generated-always columns are left out.
- */
-export type Insertable<T> = { [K in keyof T as IsRequired<T[K]> extends true ? K : never]: Writable<InsertType<T[K]>>; } & { [K in keyof T as IsOptional<T[K]> extends true ? K : never]?: Writable<InsertType<T[K]>>; };
+/** @deprecated Use {@link InferInsertModel}. Removed in 0.6. */
+export type Insertable<T> = InferInsertModel<T>;
 ````
 
 ## NamedEnum
@@ -589,13 +586,12 @@ export type SelectType<C> = C extends {
 ## Selectable
 
 - stability: stable
+- deprecated
 - declared in: dist/schema/types.d.mts
 
 ````ts
-/**
- * Infer a SELECT row type from a column map.
- */
-export type Selectable<T> = { [K in keyof T]: SelectType<T[K]>; };
+/** @deprecated Use {@link InferSelectModel}. Removed in 0.6. */
+export type Selectable<T> = InferSelectModel<T>;
 ````
 
 ## TableConstraints
@@ -708,13 +704,12 @@ export type UpdateType<C> = C extends {
 ## Updateable
 
 - stability: stable
+- deprecated
 - declared in: dist/schema/types.d.mts
 
 ````ts
-/**
- * Infer an UPDATE row type. All columns optional.
- */
-export type Updateable<T> = { [K in keyof T as [UpdateType<T[K]>] extends [never] ? never : K]?: Writable<UpdateType<T[K]>>; };
+/** @deprecated Use {@link InferUpdateModel}. Removed in 0.6. */
+export type Updateable<T> = InferUpdateModel<T>;
 ````
 
 ## ViewNames

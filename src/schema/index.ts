@@ -71,14 +71,3 @@ export type {
   TableOptions,
   UniqueDef,
 } from "./table.ts"
-
-// Type utilities
-export type {
-  AnyColumn,
-  ColumnName,
-  FullSelectModel,
-  QualifiedColumn,
-  ResolveColumnType,
-  SelectResult,
-  TableName,
-} from "./type-utils.ts"

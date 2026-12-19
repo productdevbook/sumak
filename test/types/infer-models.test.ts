@@ -9,15 +9,13 @@ import type {
   Selectable,
   Updateable,
 } from "../../src/schema/index.ts"
+import type { Nullable } from "../../src/schema/types.ts"
 
 // Drizzle-style row-type helpers.
 //
-// These are aliases for the existing `Selectable<T>` /
-// `Insertable<T>` / `Updateable<T>` helpers — the same types under
-// drizzle-compatible names so users coming from drizzle find the
-// API they expect. The tests below pin that the aliases really are
-// equivalent (not subtly divergent re-implementations) and that
-// they infer the right row shape for typical column maps.
+// `Selectable<T>` / `Insertable<T>` / `Updateable<T>` are deprecated aliases of these
+// types. The tests below pin that the aliases are equivalent (not subtly divergent
+// re-implementations) and that the types infer the right row shape for typical column maps.
 
 const userColumns = {
   id: serial().primaryKey(),
@@ -99,5 +97,14 @@ describe("InferUpdateModel<T>", () => {
     // @ts-expect-error a column keeps its type
     const wrong: Row = { active: "yes" }
     expect(wrong).toBeTruthy()
+  })
+})
+
+describe("Nullable<T>", () => {
+  it("adds null to every property", () => {
+    expectTypeOf<Nullable<{ a: number; b: string }>>().toEqualTypeOf<{
+      a: number | null
+      b: string | null
+    }>()
   })
 })
