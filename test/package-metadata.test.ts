@@ -42,7 +42,6 @@ describe("package.json", () => {
 })
 
 describe("the main entry", () => {
-  const entry = readFileSync("src/index.ts", "utf8")
   it("does not carry the DDL builders, migrations or introspection", async () => {
     const mod = (await import("../src/index.ts")) as Record<string, unknown>
     for (const name of [
