@@ -51,6 +51,11 @@ const verdict: Record<DDLNode["type"], boolean> = {
   drop_function: false,
   create_trigger: false,
   drop_trigger: false,
+  create_role: false,
+  alter_role: false,
+  drop_role: true,
+  grant: false,
+  revoke: false,
 }
 
 const table = { type: "table_ref", name: "t" }

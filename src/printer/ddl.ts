@@ -68,6 +68,7 @@ import {
   validateFunctionName,
   validateOperator,
 } from "../utils/security.ts"
+import { printRoleNode } from "./ddl-roles.ts"
 import { mapColumnType } from "./ddl-types.ts"
 
 /**
@@ -200,6 +201,12 @@ export class DDLPrinter {
         return this.printCreateTrigger(node)
       case "drop_trigger":
         return this.printDropTrigger(node)
+      case "create_role":
+      case "alter_role":
+      case "drop_role":
+      case "grant":
+      case "revoke":
+        return printRoleNode(node, this.dialect)
     }
   }
 

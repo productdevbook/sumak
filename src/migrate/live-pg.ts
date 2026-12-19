@@ -9,14 +9,20 @@ import { compileDDL } from "../builder/ddl/db.ts"
 import { runInTransaction } from "../driver/transaction.ts"
 import type { Driver } from "../driver/types.ts"
 import { introspectPgObjects } from "../introspect/pg-objects.ts"
+import { readGrantRows, readRoleRows } from "../introspect/pg-roles.ts"
 import type {
+  IntrospectedEnum,
   IntrospectedFunction,
   IntrospectedPolicy,
+  IntrospectedRole,
   IntrospectedSchema,
   IntrospectedTrigger,
+  IntrospectedView,
 } from "../introspect/types.ts"
 import { isSchema, managedKinds } from "../schema/define-schema.ts"
 import type { SchemaKind } from "../schema/define-schema.ts"
+import { sameRole } from "../schema/role.ts"
+import type { GrantDef, RoleDef } from "../schema/role.ts"
 import { sameSequence } from "../schema/sequence.ts"
 import type { SequenceDef, SequenceType } from "../schema/sequence.ts"
 import type { NormalizedTable } from "../schema/table.ts"
@@ -30,14 +36,20 @@ import { mergeTable, nameConstraints, removedTable } from "./live-tables.ts"
 import type { Entry, LiveConstraint, LiveTable } from "./live-tables.ts"
 import type { LiveSchema } from "./live.ts"
 import { MigrationRequiresDriverError } from "./runner.ts"
+import { createRoleNode } from "./schema-roles.ts"
 
-type Objects = Required<
-  Pick<IntrospectedSchema, "enums" | "views" | "functions" | "triggers" | "rls" | "policies">
->
+type Objects = {
+  enums: IntrospectedEnum[]
+  views: IntrospectedView[]
+  functions: IntrospectedFunction[]
+  triggers: IntrospectedTrigger[]
+  rls: Record<string, "enable" | "force">
+  policies: IntrospectedPolicy[]
+}
 
 interface PgState {
   tables: Map<string, LiveTable>
-  matviews: string[]
+  matviews: { name: string; schema?: string }[]
   objects: Objects
 }
 
@@ -49,22 +61,22 @@ interface LiveSequence {
   readonly owned: boolean
 }
 
-const noObjects = (): Objects => ({
-  enums: [],
-  views: [],
-  functions: [],
-  triggers: [],
-  rls: {},
-  policies: [],
-})
-
 class RolledBack extends Error {}
 
 const q = (name: string): string => quoteIdentifier(name, "pg")
-const withoutSchema = <T extends { schema?: string }>(o: T): T => {
-  const copy = { ...o }
-  delete copy.schema
-  return copy
+const sameNs = (a: string | undefined, b: string | undefined): boolean => (a ?? "") === (b ?? "")
+const nsKey = (schema: string | undefined, name: string): string =>
+  schema === undefined ? name : `${schema}.${name}`
+
+function absorb(into: PgState, from: PgState): void {
+  for (const [key, table] of from.tables) into.tables.set(key, table)
+  into.matviews.push(...from.matviews)
+  into.objects.enums.push(...from.objects.enums)
+  into.objects.views.push(...from.objects.views)
+  into.objects.functions.push(...from.objects.functions)
+  into.objects.triggers.push(...from.objects.triggers)
+  into.objects.policies.push(...from.objects.policies)
+  Object.assign(into.objects.rls, from.objects.rls)
 }
 
 const notExtensionOwned = (alias: string): string =>
@@ -74,7 +86,7 @@ async function readState(
   driver: Driver,
   ns: string,
   qualify: Qualify,
-  withObjects: boolean,
+  home: string,
 ): Promise<PgState> {
   const baseTables = `pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace`
   const ownTables = `n.nspname = $1 AND c.relkind IN ('r', 'p') AND NOT c.relispartition AND ${notExtensionOwned("c")}`
@@ -138,7 +150,7 @@ async function readState(
         WHERE n.nspname = $1 AND c.relkind = 'm' AND ${notExtensionOwned("c")} ORDER BY c.relname`,
         [ns],
       ),
-      withObjects ? introspectPgObjects(driver, ns) : Promise.resolve(noObjects()),
+      introspectPgObjects(driver, ns, home),
     ])
 
   const tables = new Map<string, LiveTable>()
@@ -202,8 +214,18 @@ async function readState(
   }
   return {
     tables,
-    matviews: (matviewRows as { name: string }[]).map((r) => r.name),
-    objects,
+    matviews: (matviewRows as { name: string }[]).map((r) => ({
+      name: r.name,
+      ...(ns === home ? {} : { schema: ns }),
+    })),
+    objects: {
+      enums: [...objects.enums],
+      views: [...objects.views],
+      functions: [...objects.functions],
+      triggers: [...objects.triggers],
+      rls: { ...objects.rls },
+      policies: [...objects.policies],
+    },
   }
 }
 
@@ -242,6 +264,7 @@ function liveFunctionNode(l: IntrospectedFunction): CreateFunctionNode {
   const node: CreateFunctionNode = {
     type: "create_function",
     name: l.name,
+    ...(l.schema === undefined ? {} : { schema: l.schema }),
     args: l.args.map((a) => liveArg(a)),
     returns: l.returns,
     language: l.language,
@@ -281,6 +304,7 @@ function liveTriggerNode(l: IntrospectedTrigger, base?: CreateTriggerNode): Crea
         type: "create_trigger",
         name: l.name,
         table: l.table,
+        ...(l.schema === undefined ? {} : { schema: l.schema }),
         timing: l.timing,
         events: [...l.events],
         forEach: l.forEach,
@@ -308,7 +332,12 @@ function liveTriggerNode(l: IntrospectedTrigger, base?: CreateTriggerNode): Crea
 function livePolicyNode(l: IntrospectedPolicy, base?: CreatePolicyNode): CreatePolicyNode {
   const node: CreatePolicyNode = base
     ? { ...base }
-    : { type: "create_policy", name: l.name, table: l.table }
+    : {
+        type: "create_policy",
+        name: l.name,
+        table: l.table,
+        ...(l.schema === undefined ? {} : { schema: l.schema }),
+      }
   node.forCommand = l.command
   node.permissive = l.permissive
   node.restrictive = !l.permissive
@@ -321,8 +350,15 @@ function livePolicyNode(l: IntrospectedPolicy, base?: CreatePolicyNode): CreateP
   return node
 }
 
-function liveViewNode(name: string, definition: string, base?: CreateViewNode): CreateViewNode {
-  const node: CreateViewNode = { ...(base ?? { type: "create_view", name }) }
+function liveViewNode(
+  name: string,
+  definition: string,
+  base?: CreateViewNode,
+  schema?: string,
+): CreateViewNode {
+  const node: CreateViewNode = {
+    ...(base ?? { type: "create_view", name, ...(schema === undefined ? {} : { schema }) }),
+  }
   delete node.asSelect
   node.asRaw = raw(definition)
   return node
@@ -349,21 +385,27 @@ function mergeObjects(
 
   const views: Record<string, CreateViewNode> = {}
   if (managed.has("views")) {
+    const specView = (name: string, schema: string | undefined) =>
+      Object.values(spec.views).find((v) => v.name === name && sameNs(v.schema, schema))
+    const place = (name: string, schema: string | undefined, user: CreateViewNode | undefined) =>
+      user ? user.name : nsKey(schema, name)
     for (const l of live.objects.views) {
-      const user = spec.views[l.name]
-      const s = scratch.objects.views.find((v) => v.name === l.name)
-      if (user && s && s.definition === l.definition) views[l.name] = user
+      const user = specView(l.name, l.schema)
+      const s = scratch.objects.views.find((v) => v.name === l.name && sameNs(v.schema, l.schema))
+      const key = place(l.name, l.schema, user)
+      if (user && s && s.definition === l.definition) views[key] = user
       else {
-        views[l.name] = liveViewNode(l.name, l.definition, user)
-        if (!user) out.removals.push(`view ${l.name}`)
+        views[key] = liveViewNode(l.name, l.definition, user, l.schema)
+        if (!user) out.removals.push(`view ${nsKey(l.schema, l.name)}`)
       }
     }
-    for (const name of live.matviews) {
-      const user = spec.views[name]
-      if (user?.materialized) views[name] = user
+    for (const m of live.matviews) {
+      const user = specView(m.name, m.schema)
+      const key = place(m.name, m.schema, user)
+      if (user?.materialized) views[key] = user
       else {
-        views[name] = { ...liveViewNode(name, ""), materialized: true }
-        if (!user) out.removals.push(`materialized view ${name}`)
+        views[key] = { ...liveViewNode(m.name, "", undefined, m.schema), materialized: true }
+        if (!user) out.removals.push(`materialized view ${nsKey(m.schema, m.name)}`)
       }
     }
     if (Object.values(spec.views).some((v) => v.materialized)) {
@@ -375,8 +417,8 @@ function mergeObjects(
 
   const functions: CreateFunctionNode[] = []
   if (managed.has("functions")) {
-    const sFns = scratch.objects.functions.map(withoutSchema)
-    const lFns = live.objects.functions.map(withoutSchema)
+    const sFns = scratch.objects.functions
+    const lFns = live.objects.functions
     const usedS = new Set<number>()
     const usedL = new Set<IntrospectedFunction>()
     for (const user of spec.functions) {
@@ -384,13 +426,16 @@ function mergeObjects(
         (s, i) =>
           !usedS.has(i) &&
           s.name === user.name &&
+          sameNs(s.schema, user.schema) &&
           s.args.length === user.args.length &&
           s.args.every((a, k) => a.name === user.args[k]!.name),
       )
       if (si === -1) continue
       usedS.add(si)
       const s = sFns[si]!
-      const l = lFns.find((f) => !usedL.has(f) && f.name === s.name && sameTypes(f, s))
+      const l = lFns.find(
+        (f) => !usedL.has(f) && f.name === s.name && sameNs(f.schema, s.schema) && sameTypes(f, s),
+      )
       if (!l) continue
       usedL.add(l)
       functions.push(same(s, l) ? user : mergedFunction(user, s, l))
@@ -398,24 +443,26 @@ function mergeObjects(
     for (const l of lFns) {
       if (usedL.has(l)) continue
       functions.push(liveFunctionNode(l))
-      if (!spec.functions.some((f) => f.name === l.name)) {
-        out.removals.push(`function ${l.name}(${l.args.map((a) => a.type).join(", ")})`)
+      if (!spec.functions.some((f) => f.name === l.name && sameNs(f.schema, l.schema))) {
+        out.removals.push(
+          `function ${nsKey(l.schema, l.name)}(${l.args.map((a) => a.type).join(", ")})`,
+        )
       }
     }
   }
 
   const triggers: CreateTriggerNode[] = []
   if (managed.has("triggers")) {
-    const sTrg = scratch.objects.triggers.map(withoutSchema)
-    for (const l of live.objects.triggers.map(withoutSchema)) {
-      const user = spec.triggers.find((t) => t.name === l.name && t.table === l.table)
-      const s = sTrg.find((t) => t.name === l.name && t.table === l.table)
+    const same3 = (a: { name: string; table: string; schema?: string }, b: typeof a): boolean =>
+      a.name === b.name && a.table === b.table && sameNs(a.schema, b.schema)
+    for (const l of live.objects.triggers) {
+      const user = spec.triggers.find((t) => same3(t, l))
+      const s = scratch.objects.triggers.find((t) => same3(t, l))
       if (user && s && same(s, l)) triggers.push(user)
       else {
         triggers.push(liveTriggerNode(l, user))
-        if (!user && !removedTables.has(l.table)) {
-          out.removals.push(`trigger ${l.name} on ${l.table}`)
-        }
+        const table = nsKey(l.schema, l.table)
+        if (!user && !removedTables.has(table)) out.removals.push(`trigger ${l.name} on ${table}`)
       }
     }
   }
@@ -432,16 +479,16 @@ function mergeObjects(
 
   const policies: CreatePolicyNode[] = []
   if (managed.has("policies")) {
-    const sPol = scratch.objects.policies.map(withoutSchema)
-    for (const l of live.objects.policies.map(withoutSchema)) {
-      const user = spec.policies.find((p) => p.name === l.name && p.table === l.table)
-      const s = sPol.find((p) => p.name === l.name && p.table === l.table)
+    const same3 = (a: { name: string; table: string; schema?: string }, b: typeof a): boolean =>
+      a.name === b.name && a.table === b.table && sameNs(a.schema, b.schema)
+    for (const l of live.objects.policies) {
+      const user = spec.policies.find((p) => same3(p, l))
+      const s = scratch.objects.policies.find((p) => same3(p, l))
       if (user && s && same(s, l)) policies.push(user)
       else {
         policies.push(livePolicyNode(l, user))
-        if (!user && !removedTables.has(l.table)) {
-          out.removals.push(`policy ${l.name} on ${l.table}`)
-        }
+        const table = nsKey(l.schema, l.table)
+        if (!user && !removedTables.has(table)) out.removals.push(`policy ${l.name} on ${table}`)
       }
     }
   }
@@ -482,6 +529,49 @@ function mergeSequences(
     if (user === undefined) out.removals.push(`sequence ${l.key}`)
   }
   return sequences
+}
+
+const toRoleDef = (r: IntrospectedRole): RoleDef => ({
+  __brand: "sumak.role",
+  login: r.login,
+  superuser: r.superuser,
+  inherit: r.inherit,
+  createdb: r.createdb,
+  createrole: r.createrole,
+  replication: r.replication,
+  bypassrls: r.bypassrls,
+  connectionLimit: r.connectionLimit,
+})
+
+async function readRoles(driver: Driver, names: readonly string[]): Promise<Map<string, RoleDef>> {
+  return new Map((await readRoleRows(driver, names)).map((r) => [r.name, toRoleDef(r)]))
+}
+
+async function readGrants(
+  driver: Driver,
+  namespaces: readonly string[],
+  roles: readonly string[],
+  qualify: Qualify,
+): Promise<GrantDef[]> {
+  const rows = await readGrantRows(driver, namespaces, roles)
+  return rows.map((r) => ({
+    __brand: "sumak.grant",
+    privileges: [r.privilege],
+    table: qualify(r.namespace, r.table),
+    role: r.role,
+  }))
+}
+
+function mergeRoles(
+  spec: ReturnType<typeof splitSchema>,
+  live: ReadonlyMap<string, RoleDef>,
+): Record<string, RoleDef> {
+  const roles: Record<string, RoleDef> = {}
+  for (const [name, def] of live) {
+    const user = spec.roles[name]
+    roles[name] = user !== undefined && sameRole(user, def) ? user : def
+  }
+  return roles
 }
 
 interface SequenceRow {
@@ -542,6 +632,8 @@ function compose(
   entriesByTable: Map<string, Entry[]>,
   sequences: readonly LiveSequence[],
   schemas: readonly string[],
+  roles: ReadonlyMap<string, RoleDef>,
+  grants: readonly GrantDef[],
 ): LiveSchema {
   const out: Outcome = { removals: [], warnings: [] }
   const desiredTables = normalizeSchema(spec.tables)
@@ -576,6 +668,8 @@ function compose(
     ...mergeObjects(spec, managed, live, scratch, removed, out),
     schemas,
     sequences: mergeSequences(spec, managed, sequences, out),
+    roles: mergeRoles(spec, roles),
+    grants,
   }
   return {
     before: { __brand: "sumak.schema", tables, objects } as unknown as SchemaLike,
@@ -612,6 +706,8 @@ export async function readLivePg(
     objects: {
       schemas: spec.schemas,
       sequences: spec.sequences,
+      roles: {},
+      grants: [],
       enums: spec.enums,
       views: spec.views,
       functions: spec.functions,
@@ -627,16 +723,22 @@ export async function readLivePg(
       await tx.execute(`SET LOCAL search_path TO ${q(namespace)}`, [])
       const present = await existingNamespaces(tx, extra)
       const liveKey: Qualify = (ns, name) => (ns === namespace ? name : `${ns}.${name}`)
-      const live = await readState(tx, namespace, liveKey, true)
-      for (const ns of present) {
-        for (const [key, table] of (await readState(tx, ns, liveKey, false)).tables) {
-          live.tables.set(key, table)
-        }
-      }
+      const live = await readState(tx, namespace, liveKey, namespace)
+      for (const ns of present) absorb(live, await readState(tx, ns, liveKey, namespace))
       const liveSequences = managed.has("sequences")
         ? await readSequences(tx, [namespace, ...present], liveKey)
         : []
-      if (isEmpty(live, managed) && present.length === 0 && liveSequences.length === 0) {
+      const roleNames = managed.has("roles") ? Object.keys(spec.roles) : []
+      const liveRoles = await readRoles(tx, roleNames)
+      const liveGrants = managed.has("grants")
+        ? await readGrants(tx, [namespace, ...present], roleNames, liveKey)
+        : []
+      if (
+        isEmpty(live, managed) &&
+        present.length === 0 &&
+        liveSequences.length === 0 &&
+        liveRoles.size === 0
+      ) {
         result = { before: {}, removals: [], warnings: [] }
         throw new RolledBack()
       }
@@ -646,18 +748,29 @@ export async function readLivePg(
         await tx.execute(`ALTER SCHEMA ${q(ns)} RENAME TO ${q(`${scratchName}_live${i}`)}`, [])
       }
       await tx.execute(`SET LOCAL search_path TO ${q(scratchName)}, ${q(namespace)}`, [])
+      for (const name of roleNames) {
+        if (!liveRoles.has(name)) {
+          await tx.execute(compileDDL(db, createRoleNode(name, spec.roles[name]!)).sql, [])
+        }
+      }
       for (const node of diffSchemas({}, scratchDesired)) {
         const step = compileDDL(db, node)
         await tx.execute(step.sql, step.params)
       }
       const scratchKey: Qualify = (ns, name) => (ns === scratchName ? name : `${ns}.${name}`)
-      const scratch = await readState(tx, scratchName, scratchKey, true)
-      for (const ns of extra) {
-        for (const [key, table] of (await readState(tx, ns, scratchKey, false)).tables) {
-          scratch.tables.set(key, table)
-        }
-      }
-      result = compose(spec, managed, live, scratch, entriesByTable, liveSequences, present)
+      const scratch = await readState(tx, scratchName, scratchKey, scratchName)
+      for (const ns of extra) absorb(scratch, await readState(tx, ns, scratchKey, scratchName))
+      result = compose(
+        spec,
+        managed,
+        live,
+        scratch,
+        entriesByTable,
+        liveSequences,
+        present,
+        liveRoles,
+        liveGrants,
+      )
       throw new RolledBack()
     })
   } catch (err) {

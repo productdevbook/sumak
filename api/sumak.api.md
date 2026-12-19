@@ -2402,6 +2402,11 @@ export declare const FEATURES: {
     readonly label: "Row Level Security";
     readonly dialects: readonly ["pg"];
   };
+  /** `CREATE ROLE` / `ALTER ROLE` / `DROP ROLE` and `GRANT` / `REVOKE` on tables. */
+  readonly ROLES: {
+    readonly label: "roles and grants";
+    readonly dialects: readonly ["pg"];
+  };
   /**
    * `CREATE EXTENSION` / `DROP EXTENSION` — load and unload contrib
    * extensions (`pgcrypto`, `uuid-ossp`, `btree_gist`, `postgis`,
@@ -2668,6 +2673,20 @@ export declare class GeneratedColumnError extends SumakError {
     table: string;
     column: string;
   });
+}
+````
+
+## GrantDef
+
+- stability: stable
+- declared in: dist/schema/role.d.mts
+
+````ts
+export interface GrantDef {
+  readonly __brand: "sumak.grant";
+  readonly privileges: readonly Privilege[];
+  readonly table: string;
+  readonly role: string;
 }
 ````
 
@@ -4090,6 +4109,15 @@ export interface Printer {
 }
 ````
 
+## Privilege
+
+- stability: stable
+- declared in: dist/schema/role.d.mts
+
+````ts
+export type Privilege = TablePrivilege | "ALL";
+````
+
 ## QueryEndEvent
 
 - stability: stable
@@ -4447,6 +4475,36 @@ export interface RewriteRule {
 }
 ````
 
+## RoleDef
+
+- stability: stable
+- declared in: dist/schema/role.d.mts
+
+````ts
+export interface RoleDef extends RoleOptions {
+  readonly __brand: "sumak.role";
+}
+````
+
+## RoleOptions
+
+- stability: stable
+- declared in: dist/schema/role.d.mts
+
+````ts
+export interface RoleOptions {
+  readonly login?: boolean;
+  readonly superuser?: boolean;
+  readonly createdb?: boolean;
+  readonly createrole?: boolean;
+  readonly inherit?: boolean;
+  readonly replication?: boolean;
+  readonly bypassrls?: boolean;
+  /** `-1` is no limit. */
+  readonly connectionLimit?: number;
+}
+````
+
 ## Row
 
 - stability: stable
@@ -4515,7 +4573,7 @@ export type SQLDialect = "pg" | "mysql" | "sqlite" | "mssql";
 - declared in: dist/schema/define-schema.d.mts
 
 ````ts
-export interface Schema<T extends TablesConfig = any, V = any, F = any> {
+export interface Schema<T extends TablesConfig = any, V = any, F = any, R = any> {
   readonly __brand: "sumak.schema";
   readonly tables: T;
   /** The tables lowered to the form migrate, introspect and `sumak()` read. Computed once, by `defineSchema`. */
@@ -4529,12 +4587,12 @@ export interface Schema<T extends TablesConfig = any, V = any, F = any> {
    * Views, written as queries on the tables and the views before them. A view's row type is the
    * row of its query. Views are read-only: they are not accepted by insert, update or delete.
    */
-  views<NV extends Record<string, ViewEntry>>(define: (context: ViewContext<Readable<T, V>, F>) => NV): Schema<T, V & ViewRows<NV>, F>;
+  views<NV extends Record<string, ViewEntry>>(define: (context: ViewContext<Readable<T, V>, F>) => NV): Schema<T, V & ViewRows<NV>, F, R>;
   /** Functions, keyed by the name they are called by: `db.fn.<key>(args)`. */
-  functions<NF extends Record<string, TypedFunction<any, any>>>(define: (context: FunctionContext<Readable<T, V>, F>) => NF): Schema<T, V, F & NF>;
-  triggers(define: (context: TriggerContext<DbOf<T>, keyof F & string>) => readonly CreateTriggerNode[]): Schema<T, V, F>;
-  rls(modes: Partial<Record<keyof T & string, RlsMode>>): Schema<T, V, F>;
-  policies(define: (context: PolicyContext<DbOf<T>>) => readonly CreatePolicyNode[]): Schema<T, V, F>;
+  functions<NF extends Record<string, TypedFunction<any, any>>>(define: (context: FunctionContext<Readable<T, V>, F>) => NF): Schema<T, V, F & NF, R>;
+  triggers(define: (context: TriggerContext<DbOf<T>, keyof F & string>) => readonly CreateTriggerNode[]): Schema<T, V, F, R>;
+  rls(modes: Partial<Record<keyof T & string, RlsMode>>): Schema<T, V, F, R>;
+  policies(define: (context: PolicyContext<DbOf<T>, R>) => readonly CreatePolicyNode[]): Schema<T, V, F, R>;
 }
 ````
 
@@ -5934,6 +5992,7 @@ export interface TableDefinition<TName extends string = string, TColumns extends
   readonly constraints?: TableConstraints;
   readonly indexes?: readonly IndexDef[];
   readonly comment?: string;
+  readonly catalog?: string;
 }
 ````
 
@@ -5969,6 +6028,13 @@ export interface TableOptions {
    * MSSQL refuse at print time. See {@link FEATURES.OBJECT_COMMENTS}.
    */
   readonly comment?: string;
+  /**
+   * The database a table lives in when it is not the connection's: SQL Server prints
+   * `[Other].[dbo].[t]` and MySQL a backtick-quoted `Other.t`. The table is typed and queryable but outside the
+   * migration: it is never created, altered, dropped, compared or read. PostgreSQL and SQLite
+   * refuse it when a statement is printed.
+   */
+  readonly catalog?: string;
 }
 ````
 
@@ -7079,7 +7145,7 @@ export declare const defaults: typeof defaults$1;
  * A single object literal cannot say the same: a view that reads an earlier view needs that view's
  * row type before it is written, and one literal gives every property the same moment.
  */
-export declare function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Schema<T, {}, {}>;
+export declare function defineSchema<T extends TablesConfig, R extends Readonly<Record<string, RoleDef>> | undefined = undefined>(input: SchemaInput<T, R>): Schema<T, {}, {}, R>;
 ````
 
 ## defineTable
@@ -7182,6 +7248,20 @@ export declare function expr<T>(value: ExpressionLike<T>): Expression<T>;
  * Identity-preserving: never mutates the input.
  */
 export declare function findRawNodes(root: ASTNode): RawOccurrence[];
+````
+
+## grant
+
+- stability: stable
+- declared in: dist/schema/role.d.mts
+
+````ts
+/**
+ * Privileges on tables, to a role of the schema:
+ * `grants: [grant("SELECT", "orders").to("app_user")]`. `ALL` is every table privilege.
+ * Column-level grants are not managed.
+ */
+export declare function grant(privileges: Privilege | readonly Privilege[], table: string): GrantTarget;
 ````
 
 ## hasRawNodes
@@ -7372,6 +7452,20 @@ export declare function queryLimit(config?: QueryLimitConfig): SumakPlugin;
 
 ````ts
 export declare function real(): NullableColumn<number>;
+````
+
+## role
+
+- stability: stable
+- declared in: dist/schema/role.d.mts
+
+````ts
+/**
+ * A PostgreSQL role: `roles: { app_user: role({ login: false }) }`. There is no password
+ * option; a secret belongs outside a schema value and a migration file. Roles are global to the
+ * database cluster, so the migration reads and changes only the roles a schema lists.
+ */
+export declare function role(options?: RoleOptions): RoleDef;
 ````
 
 ## scalar

@@ -1,9 +1,11 @@
 import type { Driver } from "../driver/types.ts"
 import { InvalidArgumentError } from "../errors.ts"
 import { introspectPgObjects } from "./pg-objects.ts"
+import { readGrantRows, readRoleRows, TABLE_PRIVILEGES } from "./pg-roles.ts"
 import type {
   IntrospectedColumn,
   IntrospectedConstraints,
+  IntrospectedGrant,
   IntrospectedIndex,
   IntrospectedIndexColumn,
   IntrospectedSchema,
@@ -32,22 +34,93 @@ import type {
  */
 export async function introspectPg(
   driver: Driver,
-  options: { schema?: string | readonly string[] } = {},
+  options: { schema?: string | readonly string[]; roles?: readonly string[] } = {},
 ): Promise<IntrospectedSchema> {
+  const base = await introspectNamespaces(driver, options.schema)
+  const names = options.roles ?? []
+  if (names.length === 0) return base
   const requested = options.schema
+  const namespaces = typeof requested === "object" ? requested : [requested ?? "public"]
+  return withRoles(driver, base, namespaces, names)
+}
+
+async function withRoles(
+  driver: Driver,
+  base: IntrospectedSchema,
+  namespaces: readonly string[],
+  names: readonly string[],
+): Promise<IntrospectedSchema> {
+  const roles = await readRoleRows(driver, names)
+  const found = new Set(roles.map((r) => r.name))
+  const missing = names.filter((n) => !found.has(n))
+  if (missing.length > 0) {
+    throw new InvalidArgumentError(
+      `introspect: role ${missing.map((n) => `"${n}"`).join(", ")} does not exist`,
+    )
+  }
+  const rows = await readGrantRows(driver, namespaces, names)
+  const grants = new Map<
+    string,
+    {
+      entry: Omit<IntrospectedGrant, "privileges">
+      list: IntrospectedGrant["privileges"][number][]
+    }
+  >()
+  for (const r of rows) {
+    const id = `${r.role}\0${r.namespace}\0${r.table}`
+    let g = grants.get(id)
+    if (g === undefined) {
+      g = {
+        entry: {
+          table: r.table,
+          ...(r.namespace === namespaces[0] ? {} : { schema: r.namespace }),
+          role: r.role,
+        },
+        list: [],
+      }
+      grants.set(id, g)
+    }
+    g.list.push(r.privilege)
+  }
+  for (const g of grants.values()) {
+    g.list.sort((a, b) => TABLE_PRIVILEGES.indexOf(a) - TABLE_PRIVILEGES.indexOf(b))
+  }
+  return {
+    ...base,
+    roles,
+    grants: [...grants.values()].map((g) => ({ ...g.entry, privileges: g.list })),
+  }
+}
+
+async function introspectNamespaces(
+  driver: Driver,
+  requested: string | readonly string[] | undefined,
+): Promise<IntrospectedSchema> {
   if (requested === undefined || typeof requested === "string") {
     return introspectNamespace(driver, requested ?? "public", undefined)
   }
   const [first, ...rest] = requested
   if (first === undefined) throw new InvalidArgumentError("introspect: schema lists no namespace")
   const main = await introspectNamespace(driver, first, first)
-  const tables = [...main.tables]
-  for (const ns of rest)
-    tables.push(...(await introspectNamespace(driver, ns, first, false)).tables)
+  const others: IntrospectedSchema[] = []
+  for (const ns of rest) others.push(await introspectNamespace(driver, ns, first))
+  const all = [main, ...others]
+  const rls = Object.assign({}, ...all.map((s) => s.rls ?? {})) as Record<
+    string,
+    "enable" | "force"
+  >
+  const warnings = all.flatMap((s) => s.warnings ?? [])
   const sequences = await readSequences(driver, requested)
   return {
-    ...main,
-    tables,
+    dialect: "pg",
+    tables: all.flatMap((s) => s.tables),
+    enums: all.flatMap((s) => s.enums ?? []),
+    views: all.flatMap((s) => s.views ?? []),
+    functions: all.flatMap((s) => s.functions ?? []),
+    triggers: all.flatMap((s) => s.triggers ?? []),
+    rls,
+    policies: all.flatMap((s) => s.policies ?? []),
+    ...(warnings.length > 0 ? { warnings } : {}),
     schemas: rest,
     ...(sequences.length === 0 ? {} : { sequences }),
   }
@@ -98,7 +171,6 @@ async function introspectNamespace(
   driver: Driver,
   schema: string,
   defaultNamespace: string | undefined,
-  withObjects = true,
 ): Promise<IntrospectedSchema> {
   const target = (ns: string, table: string): string =>
     defaultNamespace === undefined || ns === defaultNamespace ? table : `${ns}.${table}`
@@ -376,16 +448,15 @@ async function introspectNamespace(
     g.to_columns.push(r.to_column)
   }
 
-  const objects = withObjects
-    ? await introspectPgObjects(driver, schema)
-    : { enums: [], views: [], functions: [], triggers: [], rls: {}, policies: [] }
+  const objects = await introspectPgObjects(driver, schema, defaultNamespace)
   const enumNames = new Set(objects.enums.map((e) => e.name))
 
   const byTable = new Map<string, IntrospectedColumn[]>()
   for (const row of columns) {
     const isArray = row.data_type === "ARRAY"
     const elementUdt = isArray ? row.udt_name.replace(/^_/, "") : row.udt_name
-    const isEnum = row.udt_schema === schema && enumNames.has(elementUdt)
+    const enumName = target(schema, elementUdt)
+    const isEnum = row.udt_schema === schema && enumNames.has(enumName)
     const mapped = isEnum
       ? { dataType: elementUdt }
       : mapPgType(
@@ -399,7 +470,7 @@ async function introspectNamespace(
     const col: IntrospectedColumn = {
       name: row.column_name,
       dataType: mapped.dataType,
-      ...(isEnum ? { enumName: elementUdt } : {}),
+      ...(isEnum ? { enumName } : {}),
       ...(mapped.typeArgs === undefined ? {} : { typeArgs: mapped.typeArgs }),
       ...(mapped.customType === undefined ? {} : { customType: mapped.customType }),
       ...(isArray ? { arrayDims: Math.max(1, row.attndims ?? 1) } : {}),

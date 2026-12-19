@@ -206,6 +206,13 @@ export interface TableOptions {
    * MSSQL refuse at print time. See {@link FEATURES.OBJECT_COMMENTS}.
    */
   readonly comment?: string
+  /**
+   * The database a table lives in when it is not the connection's: SQL Server prints
+   * `[Other].[dbo].[t]` and MySQL a backtick-quoted `Other.t`. The table is typed and queryable but outside the
+   * migration: it is never created, altered, dropped, compared or read. PostgreSQL and SQLite
+   * refuse it when a statement is printed.
+   */
+  readonly catalog?: string
 }
 
 export interface TableDefinition<
@@ -223,6 +230,7 @@ export interface TableDefinition<
   readonly constraints?: TableConstraints
   readonly indexes?: readonly IndexDef[]
   readonly comment?: string
+  readonly catalog?: string
 }
 
 /**
@@ -268,7 +276,9 @@ export function defineTable<
     : withConstraints
   const withComment =
     options?.comment !== undefined ? { ...withIndexes, comment: options.comment } : withIndexes
-  return Object.freeze(withComment)
+  const withCatalog =
+    options?.catalog !== undefined ? { ...withComment, catalog: options.catalog } : withComment
+  return Object.freeze(withCatalog)
 }
 
 type KeyColumns<K> = K extends readonly (infer C)[]
@@ -331,6 +341,8 @@ export interface NormalizedTable {
   readonly indexes?: readonly IndexDef[]
   /** Table-level comment; same surface as {@link TableOptions.comment}. */
   readonly comment?: string
+  /** Same surface as {@link TableOptions.catalog}. */
+  readonly catalog?: string
 }
 
 const normalizedTables = new WeakSet<object>()
@@ -375,6 +387,7 @@ export function normalizeTableEntry(
       (out as { constraints?: TableConstraints }).constraints = entry.constraints
     if (entry.indexes) (out as { indexes?: readonly IndexDef[] }).indexes = entry.indexes
     if (entry.comment !== undefined) (out as { comment?: string }).comment = entry.comment
+    if (entry.catalog !== undefined) (out as { catalog?: string }).catalog = entry.catalog
     return out
   }
   return { columns: entry }

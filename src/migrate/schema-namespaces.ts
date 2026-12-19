@@ -128,9 +128,16 @@ export function assertNamespacesSupported(
     readonly schemas: readonly string[]
     readonly sequences: SequencesMap
     readonly tables: Iterable<string>
+    readonly roles?: Readonly<Record<string, unknown>>
+    readonly grants?: readonly unknown[]
   },
 ): void {
   if (dialect === undefined) return
+  if (dialect !== "pg") {
+    if (Object.keys(objects.roles ?? {}).length > 0 || (objects.grants?.length ?? 0) > 0) {
+      throw new UnsupportedDialectFeatureError(dialect, "roles and grants in a schema definition")
+    }
+  }
   if (dialect !== "pg") {
     if (Object.keys(objects.sequences).length > 0) {
       throw new UnsupportedDialectFeatureError(dialect, "sequences in a schema definition")

@@ -1,6 +1,7 @@
 import type { IdentityDef } from "../schema/column.ts"
 import type { SQLDialect } from "../types.ts"
 import type { ASTNode, ExpressionNode, RawNode, SelectNode, TableRefNode } from "./nodes.ts"
+import type { RoleDDLNode } from "./role-nodes.ts"
 
 // ── Column Definition ──
 
@@ -1837,6 +1838,7 @@ export interface ResetIdentityNode {
 
 /** @experimental */
 export type DDLNode =
+  | RoleDDLNode
   | BackfillColumnNode
   | ResetIdentityNode
   | CreateTableNode

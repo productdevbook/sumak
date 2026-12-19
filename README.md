@@ -3110,7 +3110,58 @@ const schema = defineSchema({
 
 `sequence({ start, increment, minValue, maxValue, cache, cycle, as, ownedBy })` takes the options of `CREATE SEQUENCE`; `ownedBy` (`"<table key>.<column key>"`) is applied with `ALTER SEQUENCE ... OWNED BY` after the table exists. A column takes the next value through `defaultTo(sql\`nextval('billing.invoice_no')\`)`. The plan prints `CREATE SCHEMA`, then `CREATE SEQUENCE`, then `CREATE TABLE "billing"."invoices"`, and drops in the reverse order; dropping a namespace or a sequence needs `allowDestructive`. Foreign keys, indexes and comments name the namespace too. A sequence a `serial`or identity column owns is not part of the schema and is never read or diffed. MySQL and SQLite throw`UnsupportedDialectFeatureError`for`schemas`, for the DDL of a qualified key and for `sequences`; SQL Server takes `schemas`but not`sequences`. Queries on a qualified key print on every dialect, and the scope alias is the bare name: `({ invoices }) => ...`.
 
-`readLiveSchema` reads the default namespace and every listed one (option `namespaces`, default the `schemas` of the schema; the CLI takes `namespaces` in its config) and returns qualified keys. A namespace the schema does not list is not read and not touched. `readLiveSchema` over namespaces is PostgreSQL only. `introspect(driver, "pg", { schema: ["public", "billing"] })` reads several namespaces; `generateSchemaCode` then writes `schemas`, the qualified keys and the sequences no column owns.
+`readLiveSchema` reads the default namespace and every listed one (option `namespaces`, default the `schemas` of the schema; the CLI takes `namespaces` in its config) and returns qualified keys. A namespace the schema does not list is not read and not touched. `readLiveSchema` over namespaces is PostgreSQL only. `introspect(driver, "pg", { schema: ["public", "billing"] })` reads several namespaces; `generateSchemaCode` then writes `schemas`, the qualified keys and the sequences no column owns. The enums, functions, triggers, row level security and policies of every listed namespace are read too and matched by namespace, name and table (two tables of one name in two namespaces keep their own policies); a view in a listed namespace cannot be declared in `defineSchema`, so the generated code leaves it out with a `// TODO` line.
+
+### Roles and grants
+
+`roles` and `grants` describe PostgreSQL roles and their privileges on tables. `role()` takes `login`, `superuser`, `createdb`, `createrole`, `inherit`, `replication`, `bypassrls` and `connectionLimit`; there is no password option, a secret does not belong in a schema or a migration file. `grant(privileges, tableKey).to(roleKey)` takes `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `REFERENCES`, `TRIGGER` or `ALL`, one or a list; column-level grants are not managed.
+
+```ts
+import { defineSchema, grant, integer, role, serial, sql } from "sumak"
+
+const schema = defineSchema({
+  roles: { app_user: role({ login: false }), report_reader: role({ login: true }) },
+  grants: [
+    grant(["SELECT", "INSERT"], "orders").to("app_user"),
+    grant("SELECT", "orders").to("report_reader"),
+  ],
+  tables: { orders: { id: serial().primaryKey(), total: integer() } },
+})
+  .rls({ orders: "enable" })
+  .policies(({ createPolicy }) => [
+    createPolicy("own")
+      .on("orders")
+      .to("app_user")
+      .using(sql`true`)
+      .build(),
+  ])
+```
+
+The plan creates the roles first, then the tables, then the grants and the policies that name the roles; it drops in the reverse order, revoking a role's grants before `DROP ROLE`. Once a schema lists `roles`, a policy's `.to(...)` takes only those keys and `public`, `current_user` and `session_user` (a type error otherwise, and `InvalidSchemaError` in JavaScript); a schema without `roles` takes any name. A grant to a role the schema does not list, or on a table it does not have, throws.
+
+Roles belong to the whole database cluster, so `readLiveSchema` and the CLI read only the roles the schema lists, and never drop one: a role is dropped (`DROP ROLE`, behind `allowDestructive`) only in a plan between two schema values, where the removal is known. Removing a grant is `REVOKE` and is not gated. `DROP OWNED` and `REASSIGN OWNED` are never printed, so a role that still owns an object is refused by the database (`MigrationStepError`). `ALL` is the seven table privileges; the privileges a table's owner holds on its own table are not read back as grants. Other dialects throw `UnsupportedDialectFeatureError`. `introspect(driver, "pg", { roles: ["app_user"] })` (CLI: `sumak introspect --roles app_user`) reads those roles and their grants on the introspected tables, and `generateSchemaCode` writes `roles` and `grants`; a policy to a role that was not asked for is left out with a `// TODO` line.
+
+### Tables in another database
+
+`defineTable(name, columns, { catalog })` declares a table that lives in another database of the same server. It is typed and queryable, and it is outside the migration: `diffSchemas`, `planMigration`, `readLiveSchema`, `generateDDL` and the CLI never create, alter, drop, read or compare it, and a foreign key that points at it throws `InvalidSchemaError`. A plain table and a table with a catalog may print the same schema-qualified name.
+
+```ts
+import { defineSchema, defineTable, integer, serial } from "sumak"
+
+const schema = defineSchema({
+  tables: {
+    orders: { id: serial().primaryKey() },
+    "dbo.invoices": defineTable(
+      "dbo.invoices",
+      { id: serial().primaryKey(), orderId: integer() },
+      { catalog: "Billing" },
+    ),
+  },
+})
+// SQL Server: SELECT [id] FROM [Billing].[dbo].[invoices]
+```
+
+SQL Server prints `[catalog].[schema].[table]`, the schema defaulting to `dbo`. MySQL prints a backtick-quoted `catalog.table`; there a database is the schema level, so a catalog together with a schema-qualified key throws `InvalidSchemaError` when `sumak()` is created. PostgreSQL and SQLite throw `UnsupportedDialectFeatureError` when a statement that names the table is printed. Plugins match the table by its schema key (`multiTenant({ tables: ["invoices"] })` for the key `"invoices"`), and the namespace of such a key need not be in `schemas`.
 
 ### Foreign keys, MySQL types and existing databases
 

@@ -568,6 +568,8 @@ export const FEATURES = {
    * dialect for both the RLS toggle and the policy DDL.
    */
   ROW_LEVEL_SECURITY: { label: "Row Level Security", dialects: ["pg"] },
+  /** `CREATE ROLE` / `ALTER ROLE` / `DROP ROLE` and `GRANT` / `REVOKE` on tables. */
+  ROLES: { label: "roles and grants", dialects: ["pg"] },
   /**
    * `CREATE EXTENSION` / `DROP EXTENSION` — load and unload contrib
    * extensions (`pgcrypto`, `uuid-ossp`, `btree_gist`, `postgis`,

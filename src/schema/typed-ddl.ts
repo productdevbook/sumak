@@ -5,6 +5,7 @@ import { CreatePolicyBuilder } from "../builder/ddl/policy.ts"
 import { CreateTriggerBuilder } from "../builder/ddl/trigger.ts"
 import { InvalidSchemaError } from "../errors.ts"
 import type { ExpressionLike, RowSource } from "../query/expression.ts"
+import { splitTableKey } from "./table-key.ts"
 
 /** A materialized view: the query, and whether it is filled when it is created. */
 export class MaterializedView<R> {
@@ -61,7 +62,8 @@ export class TypedTrigger<DB, FnKeys extends string, T extends string = never> {
   }
 
   on<N extends keyof DB & string>(table: N, schema?: string): TypedTrigger<DB, FnKeys, N> {
-    return this.#next<N>(this.#builder.on(table, schema))
+    const key = splitTableKey(table)
+    return this.#next<N>(this.#builder.on(key.name, schema ?? key.schema))
   }
 
   before(event: TriggerEvent, ...updateOf: ColumnsOf<DB, T>[]): TypedTrigger<DB, FnKeys, T> {
@@ -119,40 +121,56 @@ export class TypedTrigger<DB, FnKeys extends string, T extends string = never> {
   }
 }
 
+/** A role a policy may name: the schema's roles when it lists any, and the three keywords of CREATE POLICY. */
+export type PolicyRole<R> = [R] extends [undefined]
+  ? string
+  : 0 extends 1 & R
+    ? string
+    : (keyof R & string) | PolicyKeyword
+
+export type PolicyKeyword =
+  | "public"
+  | "current_user"
+  | "session_user"
+  | "PUBLIC"
+  | "CURRENT_USER"
+  | "SESSION_USER"
+
 /** `createPolicy` as the schema callback hands it out: the table must be a table of the schema. */
-export class TypedPolicy<DB> {
+export class TypedPolicy<DB, R = undefined> {
   readonly #builder: CreatePolicyBuilder
 
   constructor(builder: CreatePolicyBuilder) {
     this.#builder = builder
   }
 
-  on(table: keyof DB & string, schema?: string): TypedPolicy<DB> {
-    return new TypedPolicy<DB>(this.#builder.on(table, schema))
+  on(table: keyof DB & string, schema?: string): TypedPolicy<DB, R> {
+    const key = splitTableKey(table)
+    return new TypedPolicy<DB, R>(this.#builder.on(key.name, schema ?? key.schema))
   }
 
-  permissive(): TypedPolicy<DB> {
-    return new TypedPolicy<DB>(this.#builder.permissive())
+  permissive(): TypedPolicy<DB, R> {
+    return new TypedPolicy<DB, R>(this.#builder.permissive())
   }
 
-  restrictive(): TypedPolicy<DB> {
-    return new TypedPolicy<DB>(this.#builder.restrictive())
+  restrictive(): TypedPolicy<DB, R> {
+    return new TypedPolicy<DB, R>(this.#builder.restrictive())
   }
 
-  for(command: NonNullable<CreatePolicyNode["forCommand"]>): TypedPolicy<DB> {
-    return new TypedPolicy<DB>(this.#builder.for(command))
+  for(command: NonNullable<CreatePolicyNode["forCommand"]>): TypedPolicy<DB, R> {
+    return new TypedPolicy<DB, R>(this.#builder.for(command))
   }
 
-  to(...roles: string[]): TypedPolicy<DB> {
-    return new TypedPolicy<DB>(this.#builder.to(...roles))
+  to(...roles: PolicyRole<R>[]): TypedPolicy<DB, R> {
+    return new TypedPolicy<DB, R>(this.#builder.to(...roles))
   }
 
-  using(predicate: Predicate): TypedPolicy<DB> {
-    return new TypedPolicy<DB>(this.#builder.using(predicate as ExpressionNode))
+  using(predicate: Predicate): TypedPolicy<DB, R> {
+    return new TypedPolicy<DB, R>(this.#builder.using(predicate as ExpressionNode))
   }
 
-  withCheck(predicate: Predicate): TypedPolicy<DB> {
-    return new TypedPolicy<DB>(this.#builder.withCheck(predicate as ExpressionNode))
+  withCheck(predicate: Predicate): TypedPolicy<DB, R> {
+    return new TypedPolicy<DB, R>(this.#builder.withCheck(predicate as ExpressionNode))
   }
 
   build(): CreatePolicyNode {
@@ -167,6 +185,6 @@ export function typedTrigger<DB, FnKeys extends string>(
   return new TypedTrigger<DB, FnKeys>(new CreateTriggerBuilder(name), fns)
 }
 
-export function typedPolicy<DB>(name: string): TypedPolicy<DB> {
-  return new TypedPolicy<DB>(new CreatePolicyBuilder(name))
+export function typedPolicy<DB, R = undefined>(name: string): TypedPolicy<DB, R> {
+  return new TypedPolicy<DB, R>(new CreatePolicyBuilder(name))
 }

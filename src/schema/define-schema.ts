@@ -12,12 +12,15 @@ import type { RlsMap, RlsMode } from "../migrate/schema-policies.ts"
 import type { QueryContext } from "../query/context.ts"
 import type { ExpressionLike, RowSource } from "../query/expression.ts"
 import { SchemaRoot } from "../query/schema-root.ts"
+import { checkCatalogs } from "./catalog.ts"
 import { assertWriteDefaults } from "./column.ts"
 import type { ColumnBuilder } from "./column.ts"
 import { NO_NAMES, buildNameMap } from "./name-map.ts"
 import type { Casing, NameMap } from "./name-map.ts"
 import type { NamedEnum } from "./named-enum.ts"
 import { functionKey, policyKey, triggerKey } from "./object-keys.ts"
+import { isGrantDef, isRoleDef } from "./role.ts"
+import type { GrantDef, RoleDef } from "./role.ts"
 import type { TablesConfig } from "./schema-types.ts"
 import type { CheckReferences, DbOf } from "./schema-types.ts"
 import { isSequenceDef, ownerOf } from "./sequence.ts"
@@ -28,7 +31,10 @@ import type { NormalizedTable } from "./table.ts"
 import { MaterializedView, RawView, typedPolicy, typedTrigger } from "./typed-ddl.ts"
 import type { TypedPolicy, TypedTrigger } from "./typed-ddl.ts"
 
-export interface SchemaInput<T extends TablesConfig = TablesConfig> {
+export interface SchemaInput<
+  T extends TablesConfig = TablesConfig,
+  R extends Readonly<Record<string, RoleDef>> | undefined = undefined,
+> {
   tables: T & CheckReferences<T>
   /**
    * How a column key is spelled in the database: `"snake_case"` prints `createdAt` as
@@ -43,6 +49,13 @@ export interface SchemaInput<T extends TablesConfig = TablesConfig> {
   schemas?: readonly string[]
   /** PostgreSQL sequences, keyed by `"name"` or `"namespace.name"`; the key is the database name. */
   sequences?: Readonly<Record<string, SequenceDef>>
+  /**
+   * PostgreSQL roles, keyed by role name. Roles are global to the database cluster: the live
+   * reader reads only these, and a role is dropped only in a plan between two schemas.
+   */
+  roles?: R
+  /** Table privileges for the roles above: `grant("SELECT", "orders").to("app_user")`. */
+  grants?: readonly GrantDef[]
   views?: Readonly<Record<string, CreateViewNode>>
   functions?: readonly (TypedFunction<any, any> | CreateFunctionNode)[]
   triggers?: readonly CreateTriggerNode[]
@@ -54,6 +67,8 @@ export interface SchemaInput<T extends TablesConfig = TablesConfig> {
 export interface SchemaObjects {
   readonly schemas: readonly string[]
   readonly sequences: Readonly<Record<string, SequenceDef>>
+  readonly roles: Readonly<Record<string, RoleDef>>
+  readonly grants: readonly GrantDef[]
   readonly enums: Readonly<Record<string, readonly string[]>>
   readonly views: Readonly<Record<string, CreateViewNode>>
   readonly functions: readonly CreateFunctionNode[]
@@ -87,11 +102,11 @@ export interface TriggerContext<DB, FnKeys extends string> {
   createTrigger(name: string): TypedTrigger<DB, FnKeys>
 }
 
-export interface PolicyContext<DB> {
-  createPolicy(name: string): TypedPolicy<DB>
+export interface PolicyContext<DB, R = undefined> {
+  createPolicy(name: string): TypedPolicy<DB, R>
 }
 
-export interface Schema<T extends TablesConfig = any, V = any, F = any> {
+export interface Schema<T extends TablesConfig = any, V = any, F = any, R = any> {
   readonly __brand: "sumak.schema"
   readonly tables: T
   /** The tables lowered to the form migrate, introspect and `sumak()` read. Computed once, by `defineSchema`. */
@@ -108,29 +123,31 @@ export interface Schema<T extends TablesConfig = any, V = any, F = any> {
    */
   views<NV extends Record<string, ViewEntry>>(
     define: (context: ViewContext<Readable<T, V>, F>) => NV,
-  ): Schema<T, V & ViewRows<NV>, F>
+  ): Schema<T, V & ViewRows<NV>, F, R>
 
   /** Functions, keyed by the name they are called by: `db.fn.<key>(args)`. */
   functions<NF extends Record<string, TypedFunction<any, any>>>(
     define: (context: FunctionContext<Readable<T, V>, F>) => NF,
-  ): Schema<T, V, F & NF>
+  ): Schema<T, V, F & NF, R>
 
   triggers(
     define: (context: TriggerContext<DbOf<T>, keyof F & string>) => readonly CreateTriggerNode[],
-  ): Schema<T, V, F>
+  ): Schema<T, V, F, R>
 
-  rls(modes: Partial<Record<keyof T & string, RlsMode>>): Schema<T, V, F>
+  rls(modes: Partial<Record<keyof T & string, RlsMode>>): Schema<T, V, F, R>
 
   policies(
-    define: (context: PolicyContext<DbOf<T>>) => readonly CreatePolicyNode[],
-  ): Schema<T, V, F>
+    define: (context: PolicyContext<DbOf<T>, R>) => readonly CreatePolicyNode[],
+  ): Schema<T, V, F, R>
 }
 
-export type AnySchema = Schema<any, any, any>
+export type AnySchema = Schema<any, any, any, any>
 
 export type SchemaKind =
   | "schemas"
   | "sequences"
+  | "roles"
+  | "grants"
   | "enums"
   | "views"
   | "functions"
@@ -141,6 +158,8 @@ export type SchemaKind =
 const SCHEMA_KINDS: readonly SchemaKind[] = [
   "schemas",
   "sequences",
+  "roles",
+  "grants",
   "enums",
   "views",
   "functions",
@@ -179,6 +198,8 @@ const INPUT_KEYS: ReadonlySet<string> = new Set([
   "enums",
   "schemas",
   "sequences",
+  "roles",
+  "grants",
   "views",
   "functions",
   "triggers",
@@ -294,6 +315,11 @@ function checkTables(
         `defineSchema: ${where} references table "${table}", which is not in tables`,
       )
     }
+    if (target.catalog !== undefined) {
+      throw new InvalidSchemaError(
+        `defineSchema: ${where} references table "${table}", which is in another database (catalog "${target.catalog}"); a foreign key cannot cross databases`,
+      )
+    }
     for (const column of columns) {
       if (!(column in target.columns)) {
         throw new InvalidSchemaError(
@@ -392,7 +418,7 @@ function checkNamespaces(
       throw new InvalidSchemaError(`defineSchema: schema "${name}" is listed twice`)
     listed.add(name)
   }
-  const qualified = (what: string, key: string): void => {
+  const qualified = (what: string, key: string, foreign = false): void => {
     if (key === "" || key.startsWith(".") || key.endsWith(".")) {
       throw new InvalidSchemaError(`defineSchema: ${what} key "${key}" has an empty part`)
     }
@@ -402,13 +428,15 @@ function checkNamespaces(
       )
     }
     const { schema } = splitTableKey(key)
-    if (schema !== undefined && !listed.has(schema)) {
+    if (schema !== undefined && !foreign && !listed.has(schema)) {
       throw new InvalidSchemaError(
         `defineSchema: ${what} "${key}" is in namespace "${schema}", which is not listed in schemas`,
       )
     }
   }
-  for (const key of Object.keys(tables)) qualified("table", key)
+  for (const [key, table] of Object.entries(tables)) {
+    qualified("table", key, table.catalog !== undefined)
+  }
   for (const [key, def] of Object.entries(sequences)) {
     qualified("sequence", key)
     if (!isSequenceDef(def)) {
@@ -429,6 +457,46 @@ function checkNamespaces(
     }
   }
 }
+
+function checkRoles(
+  roles: Readonly<Record<string, RoleDef>>,
+  grants: readonly GrantDef[],
+  tables: Readonly<Record<string, NormalizedTable>>,
+): void {
+  for (const [name, def] of Object.entries(roles)) {
+    if (name === "" || name.includes("\0")) {
+      throw new InvalidSchemaError(`defineSchema: role "${name}" needs a non-empty name`)
+    }
+    if (!isRoleDef(def)) {
+      throw new InvalidSchemaError(`defineSchema: role "${name}" must be a role(...) value`)
+    }
+  }
+  for (const g of grants) {
+    if (!isGrantDef(g)) {
+      throw new InvalidSchemaError(
+        "defineSchema: grants must be grant(privileges, table).to(role) values",
+      )
+    }
+    if (!(g.role in roles)) {
+      throw new InvalidSchemaError(
+        `defineSchema: grant on "${g.table}" is to role "${g.role}", which is not listed in roles`,
+      )
+    }
+    const table = tables[g.table]
+    if (table === undefined) {
+      throw new InvalidSchemaError(
+        `defineSchema: grant to "${g.role}" is on table "${g.table}", which is not in tables`,
+      )
+    }
+    if (table.catalog !== undefined) {
+      throw new InvalidSchemaError(
+        `defineSchema: grant to "${g.role}" is on table "${g.table}", which is in another database (catalog "${table.catalog}")`,
+      )
+    }
+  }
+}
+
+const POLICY_KEYWORDS: ReadonlySet<string> = new Set(["PUBLIC", "CURRENT_USER", "SESSION_USER"])
 
 function withFunction(state: State, node: CreateFunctionNode, key?: string): State {
   if (node.type !== "create_function") {
@@ -501,6 +569,15 @@ function withPolicy(state: State, node: CreatePolicyNode): State {
       `defineSchema: policy "${node.name}" is on "${table}" but rls is not enabled for it — add rls: { ${table}: "enable" } before the policies, or the policy has no effect`,
     )
   }
+  if (state.kinds.has("roles")) {
+    for (const role of node.roles ?? []) {
+      if (!(role in state.objects.roles) && !POLICY_KEYWORDS.has(role.toUpperCase())) {
+        throw new InvalidSchemaError(
+          `defineSchema: policy "${node.name}" is to role "${role}", which is not listed in roles`,
+        )
+      }
+    }
+  }
   const key = policyKey(node)
   if (state.objects.policies.some((p) => policyKey(p) === key)) {
     throw new InvalidSchemaError(
@@ -528,6 +605,8 @@ class SchemaImpl {
     this.objects = Object.freeze({
       schemas: Object.freeze(state.objects.schemas),
       sequences: Object.freeze(state.objects.sequences),
+      roles: Object.freeze(state.objects.roles),
+      grants: Object.freeze(state.objects.grants),
       enums: Object.freeze(state.objects.enums),
       views: Object.freeze(state.objects.views),
       functions: Object.freeze(state.objects.functions),
@@ -604,8 +683,8 @@ class SchemaImpl {
     return new SchemaImpl({ ...state, kinds: new Set([...state.kinds, "rls"]) })
   }
 
-  policies(define: (context: PolicyContext<any>) => readonly CreatePolicyNode[]): SchemaImpl {
-    const nodes = define({ createPolicy: (name) => typedPolicy<any>(name) })
+  policies(define: (context: PolicyContext<any, any>) => readonly CreatePolicyNode[]): SchemaImpl {
+    const nodes = define({ createPolicy: (name) => typedPolicy<any, any>(name) })
     let state = this.#state()
     for (const node of nodes) state = withPolicy(state, node)
     return new SchemaImpl({ ...state, kinds: new Set([...state.kinds, "policies"]) })
@@ -619,7 +698,10 @@ class SchemaImpl {
  * A single object literal cannot say the same: a view that reads an earlier view needs that view's
  * row type before it is written, and one literal gives every property the same moment.
  */
-export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Schema<T, {}, {}> {
+export function defineSchema<
+  T extends TablesConfig,
+  R extends Readonly<Record<string, RoleDef>> | undefined = undefined,
+>(input: SchemaInput<T, R>): Schema<T, {}, {}, R> {
   for (const key of Object.keys(input)) {
     if (!INPUT_KEYS.has(key)) {
       throw new InvalidSchemaError(
@@ -648,7 +730,11 @@ export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Sch
     ),
   )
   checkNamespaces(schemas, normalized, sequences)
+  checkCatalogs(normalized)
   checkTables(normalized, enums)
+  const roles = Object.freeze({ ...input.roles })
+  const grants = Object.freeze([...(input.grants ?? [])])
+  checkRoles(roles, grants, normalized)
 
   let state: State = {
     casing,
@@ -657,6 +743,8 @@ export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Sch
     objects: {
       schemas,
       sequences,
+      roles,
+      grants,
       enums,
       views: {},
       functions: [],
@@ -688,7 +776,7 @@ export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Sch
     state = withRls(state, table, mode, "tables")
   }
   for (const node of input.policies ?? []) state = withPolicy(state, node)
-  return new SchemaImpl(state) as unknown as Schema<T, {}, {}>
+  return new SchemaImpl(state) as unknown as Schema<T, {}, {}, R>
 }
 
 export function isSchema(value: unknown): value is AnySchema {

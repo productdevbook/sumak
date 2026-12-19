@@ -967,7 +967,7 @@ export class BasePrinter implements Printer {
   }
 
   protected printTableRef(ref: TableRefNode): string {
-    let result = quoteTableRef(ref.name, this.dialect, ref.schema)
+    let result = quoteTableRef(ref.name, this.dialect, ref.schema, ref.catalog)
     if (ref.temporal) {
       assertFeature(this.dialect, "TEMPORAL_FOR_SYSTEM_TIME")
       result += ` ${this.printTemporalClause(ref.temporal)}`

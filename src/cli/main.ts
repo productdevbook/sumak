@@ -81,6 +81,7 @@ Options:
   --out <path>          output file override (introspect / generate)
   --print               force stdout even when outFile is set (introspect)
   --casing <mode>       auto | snake_case | none: how introspect writes column keys (default auto)
+  --roles <a,b>         PostgreSQL: introspect also reads these roles and their grants
   --allow-destructive   permit dropping live objects the schema does not contain
   --no-transaction      disable the BEGIN/COMMIT wrapper around migrate up
                         (on sqlite only together with --no-lock)

@@ -7,7 +7,9 @@ import {
   createSequenceNode,
   ownedByNode,
 } from "../../migrate/schema-namespaces.ts"
+import { createRoleNode, diffGrants } from "../../migrate/schema-roles.ts"
 import { DDLPrinter } from "../../printer/ddl.ts"
+import { withoutCatalogTables } from "../../schema/catalog.ts"
 import type { AnySchema } from "../../schema/define-schema.ts"
 import type { CompiledQuery, SQLDialect } from "../../types.ts"
 import { SchemaBuilder } from "./schema-builder.ts"
@@ -41,12 +43,18 @@ export function generateDDL(
   const printer = new DDLPrinter(db.dialectName(), (select) => db.compile(select))
   const ifNotExists = options?.ifNotExists === true
   const lowered = lowerSchema(db.definition)
+  const tables = withoutCatalogTables(lowered.normalized)
   const schemas = db.definition.objects.schemas ?? []
   assertNamespacesSupported(db.dialectName(), {
     schemas,
     sequences: lowered.sequences,
-    tables: Object.keys(lowered.normalized),
+    tables: Object.keys(tables),
+    roles: db.definition.objects.roles ?? {},
+    grants: db.definition.objects.grants ?? [],
   })
+  for (const [name, def] of Object.entries(db.definition.objects.roles ?? {})) {
+    results.push(printer.print(createRoleNode(name, def)))
+  }
   for (const name of schemas) {
     const node: DDLNode = ifNotExists
       ? { type: "create_schema", name, ifNotExists: true }
@@ -57,7 +65,7 @@ export function generateDDL(
     const node = createSequenceNode(key, def)
     results.push(printer.print(ifNotExists ? { ...node, ifNotExists: true } : node))
   }
-  for (const [tableName, table] of Object.entries(lowered.normalized)) {
+  for (const [tableName, table] of Object.entries(tables)) {
     const node = createTableFromSchema(tableName, table)
     results.push(printer.print(ifNotExists ? { ...node, ifNotExists: true } : node))
     for (const idx of table.indexes ?? []) {
@@ -68,5 +76,7 @@ export function generateDDL(
   for (const [key, def] of Object.entries(lowered.sequences)) {
     if (def.ownedBy !== undefined) results.push(printer.print(ownedByNode(key, def)))
   }
+  const grants = diffGrants([], db.definition.objects.grants ?? [], new Set()).grant
+  for (const node of grants) results.push(printer.print(node))
   return results
 }

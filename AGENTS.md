@@ -43,7 +43,7 @@ src/
   security.ts sqlite.ts sumak.ts types.ts
 src/ast/
   ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts injected.ts mssql-action.ts nodes.ts
-  tcl-nodes.ts typed-expression.ts walker.ts
+  role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
 src/builder/
   compiled.ts explain.ts graph-table.ts runners.ts
 src/builder/ddl/
@@ -64,11 +64,11 @@ src/driver/
 src/drivers/
   better-sqlite3.ts mssql.ts mysql2.ts pg.ts
 src/introspect/
-  generate.ts index.ts mssql.ts mysql.ts pg-objects.ts pg.ts sqlite.ts types.ts
+  generate.ts index.ts mssql.ts mysql.ts pg-objects.ts pg-roles.ts pg.ts sqlite.ts types.ts
 src/migrate/
   db.ts diff.ts live-mssql.ts live-mysql.ts live-pg.ts live-shared.ts live-sql.ts live-sqlite.ts
   live-tables.ts live.ts lower.ts runner.ts schema-namespaces.ts schema-objects.ts
-  schema-policies.ts schema-routines.ts
+  schema-policies.ts schema-roles.ts schema-routines.ts
 src/normalize/
   expression.ts index.ts query.ts types.ts
 src/ns/
@@ -81,16 +81,17 @@ src/plugin/
   plugin-manager.ts query-limit.ts result-context.ts row-scope.ts soft-delete.ts subject-type.ts
   table-key.ts types.ts validate-targets.ts validators.ts with-schema.ts
 src/printer/
-  base.ts cast-types.ts ddl-types.ts ddl.ts function-tables.ts mssql.ts mysql.ts pg.ts
+  base.ts cast-types.ts ddl-roles.ts ddl-types.ts ddl.ts function-tables.ts mssql.ts mysql.ts pg.ts
   set-operation.ts sqlite.ts tcl.ts types.ts
 src/query/
-  context.ts delete.ts expression.ts freeze.ts functions-mssql.ts functions-mysql.ts functions-pg.ts
-  functions-portable.ts functions-sqlite.ts functions.ts gate.ts insert.ts map-names.ts merge.ts
-  param-codecs.ts raw.ts schema-root.ts scope-resolve.ts scope.ts select.ts soft-delete.ts
-  sources.ts sql.ts update.ts write-root.ts write.ts
+  catalog-refs.ts context.ts delete.ts expression.ts freeze.ts functions-mssql.ts functions-mysql.ts
+  functions-pg.ts functions-portable.ts functions-sqlite.ts functions.ts gate.ts insert.ts
+  map-names.ts merge.ts param-codecs.ts raw.ts schema-root.ts scope-resolve.ts scope.ts select.ts
+  soft-delete.ts sources.ts sql.ts update.ts write-root.ts write.ts
 src/schema/
-  codec.ts column.ts define-schema.ts index.ts name-map.ts named-enum.ts object-keys.ts
-  param-type.ts pg-types.ts schema-types.ts sequence.ts table-key.ts table.ts typed-ddl.ts types.ts
+  catalog.ts codec.ts column.ts define-schema.ts index.ts name-map.ts named-enum.ts object-keys.ts
+  param-type.ts pg-types.ts role.ts schema-types.ts sequence.ts table-key.ts table.ts typed-ddl.ts
+  types.ts
 src/utils/
   bind.ts constraint-name.ts edit-distance.ts identifier.ts integer.ts json-path.ts param.ts
   raw-sentinel.ts security.ts table-ref.ts

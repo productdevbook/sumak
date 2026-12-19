@@ -17,24 +17,38 @@ type Objects = Pick<
 const notExtensionOwned = (catalog: string, oid: string): string =>
   `NOT EXISTS (SELECT 1 FROM pg_depend dep WHERE dep.classid = '${catalog}'::regclass AND dep.objid = ${oid} AND dep.deptype = 'e')`
 
-const schemaField = (schema: string): { schema?: string } => (schema === "public" ? {} : { schema })
+const schemaField = (schema: string, home: string | undefined): { schema?: string } =>
+  schema === (home ?? "public") ? {} : { schema }
 
+/**
+ * Objects of the home namespace carry no schema; the others carry theirs, and a trigger names its
+ * function's schema unless it is the home. Left out, the home is public for the schema field and
+ * the introspected namespace for the rest.
+ */
 export async function introspectPgObjects(
   driver: Driver,
   schema: string,
+  home?: string,
 ): Promise<Required<Objects>> {
   const [enums, views, functions, triggers, rls, policies] = await Promise.all([
-    readEnums(driver, schema),
-    readViews(driver, schema),
-    readFunctions(driver, schema),
-    readTriggers(driver, schema),
-    readRls(driver, schema),
-    readPolicies(driver, schema),
+    readEnums(driver, schema, home ?? schema),
+    readViews(driver, schema, home),
+    readFunctions(driver, schema, home),
+    readTriggers(driver, schema, home),
+    readRls(driver, schema, home ?? schema),
+    readPolicies(driver, schema, home),
   ])
   return { enums, views, functions, triggers, rls, policies }
 }
 
-async function readEnums(driver: Driver, schema: string): Promise<IntrospectedEnum[]> {
+const inHome = (schema: string, home: string, name: string): string =>
+  schema === home ? name : `${schema}.${name}`
+
+async function readEnums(
+  driver: Driver,
+  schema: string,
+  home: string,
+): Promise<IntrospectedEnum[]> {
   const rows = (await driver.query(
     `SELECT t.typname AS name,
             ARRAY(SELECT e.enumlabel::text FROM pg_enum e WHERE e.enumtypid = t.oid ORDER BY e.enumsortorder) AS vals
@@ -44,10 +58,14 @@ async function readEnums(driver: Driver, schema: string): Promise<IntrospectedEn
       ORDER BY t.typname`,
     [schema],
   )) as { name: string; vals: string[] }[]
-  return rows.map((r) => ({ name: r.name, values: [...r.vals] }))
+  return rows.map((r) => ({ name: inHome(schema, home, r.name), values: [...r.vals] }))
 }
 
-async function readViews(driver: Driver, schema: string): Promise<IntrospectedView[]> {
+async function readViews(
+  driver: Driver,
+  schema: string,
+  home: string | undefined,
+): Promise<IntrospectedView[]> {
   const rows = (await driver.query(
     `SELECT c.relname AS name, pg_get_viewdef(c.oid, true) AS def
        FROM pg_class c
@@ -75,7 +93,7 @@ async function readViews(driver: Driver, schema: string): Promise<IntrospectedVi
     (name) => needs.get(name) ?? [],
   ).map((name) => ({
     name,
-    ...schemaField(schema),
+    ...schemaField(schema, home),
     definition: byName.get(name)!.def.trim().replace(/;$/, ""),
   }))
 }
@@ -102,7 +120,11 @@ const NAME_MODES: Record<string, IntrospectedFunctionArg["mode"] | "IN"> = {
   v: "VARIADIC",
 }
 
-async function readFunctions(driver: Driver, schema: string): Promise<IntrospectedFunction[]> {
+async function readFunctions(
+  driver: Driver,
+  schema: string,
+  home: string | undefined,
+): Promise<IntrospectedFunction[]> {
   const rows = (await driver.query(
     `SELECT p.proname AS name, p.prosrc AS body, l.lanname AS language,
             p.provolatile::text AS volatility, p.proisstrict AS strict, p.prosecdef AS definer,
@@ -129,7 +151,7 @@ async function readFunctions(driver: Driver, schema: string): Promise<Introspect
     if (args === undefined || /^TABLE\s*\(/i.test(r.result)) continue
     const fn: IntrospectedFunction = {
       name: r.name,
-      ...schemaField(schema),
+      ...schemaField(schema, home),
       args,
       returns: r.result,
       language: r.language as "sql" | "plpgsql",
@@ -188,7 +210,11 @@ const TRIGGER_UPDATE = 16
 const TRIGGER_TRUNCATE = 32
 const TRIGGER_INSTEAD = 64
 
-async function readTriggers(driver: Driver, schema: string): Promise<IntrospectedTrigger[]> {
+async function readTriggers(
+  driver: Driver,
+  schema: string,
+  home: string | undefined,
+): Promise<IntrospectedTrigger[]> {
   const rows = (await driver.query(
     `SELECT t.tgname AS name, c.relname AS table_name, t.tgtype::int AS tgtype,
             pg_get_triggerdef(t.oid, true) AS def,
@@ -231,7 +257,7 @@ async function readTriggers(driver: Driver, schema: string): Promise<Introspecte
     return {
       name: r.name,
       table: r.table_name,
-      ...schemaField(schema),
+      ...schemaField(schema, home),
       timing:
         r.tgtype & TRIGGER_INSTEAD ? "INSTEAD OF" : r.tgtype & TRIGGER_BEFORE ? "BEFORE" : "AFTER",
       events,
@@ -239,7 +265,7 @@ async function readTriggers(driver: Driver, schema: string): Promise<Introspecte
       forEach: r.tgtype & TRIGGER_ROW ? "ROW" : "STATEMENT",
       ...(when === undefined ? {} : { when }),
       functionName: r.fn_name,
-      ...(r.fn_schema === schema ? {} : { functionSchema: r.fn_schema }),
+      ...(r.fn_schema === (home ?? schema) ? {} : { functionSchema: r.fn_schema }),
       ...(r.nargs > 0 ? { functionArgs: triggerArgs(r.args) } : {}),
       ...(r.is_constraint ? { constraint: { initiallyDeferred: r.initially_deferred } } : {}),
     } satisfies IntrospectedTrigger
@@ -286,6 +312,7 @@ function whenClause(def: string): string | undefined {
 async function readRls(
   driver: Driver,
   schema: string,
+  home: string,
 ): Promise<Record<string, "enable" | "force">> {
   const rows = (await driver.query(
     `SELECT c.relname AS name, c.relforcerowsecurity AS forced
@@ -295,10 +322,16 @@ async function readRls(
       ORDER BY c.relname`,
     [schema],
   )) as { name: string; forced: boolean }[]
-  return Object.fromEntries(rows.map((r) => [r.name, r.forced ? "force" : "enable"] as const))
+  return Object.fromEntries(
+    rows.map((r) => [inHome(schema, home, r.name), r.forced ? "force" : "enable"] as const),
+  )
 }
 
-async function readPolicies(driver: Driver, schema: string): Promise<IntrospectedPolicy[]> {
+async function readPolicies(
+  driver: Driver,
+  schema: string,
+  home: string | undefined,
+): Promise<IntrospectedPolicy[]> {
   const rows = (await driver.query(
     `SELECT policyname AS name, tablename AS table_name, permissive, roles::text[] AS roles,
             cmd, qual, with_check
@@ -318,7 +351,7 @@ async function readPolicies(driver: Driver, schema: string): Promise<Introspecte
   return rows.map((r) => ({
     name: r.name,
     table: r.table_name,
-    ...schemaField(schema),
+    ...schemaField(schema, home),
     command: r.cmd,
     permissive: r.permissive === "PERMISSIVE",
     roles: r.roles.length === 1 && r.roles[0] === "public" ? [] : [...r.roles],
