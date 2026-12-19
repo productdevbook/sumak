@@ -106,6 +106,13 @@ export interface SumakPlugin {
    */
   bind?(schema: PluginSchema): SumakPlugin
 
+  /**
+   * Called with the schema's table and view keys (`"billing.invoices"` for a table defined under
+   * a schema) when the plugin joins a `Sumak`; returns the plugin to use. A reference reads as
+   * `schema.name` when that is a key, else as its bare name.
+   */
+  forTables?(tables: ReadonlySet<string>): SumakPlugin
+
   /** Called with the schema's views when the plugin joins a `Sumak`; returns the plugin to use. */
   forViews?(views: PluginViews): SumakPlugin
 

@@ -6,8 +6,11 @@ import type {
   InsertNode,
   SelectNode,
   StarNode,
+  TableRefNode,
   UpdateNode,
 } from "../ast/nodes.ts"
+import { tableKey } from "./table-key.ts"
+import type { TableKeys } from "./table-key.ts"
 import type { ResultContext } from "./types.ts"
 
 /**
@@ -15,7 +18,8 @@ import type { ResultContext } from "./types.ts"
  *
  * - `table`: the primary target of the statement (FROM / INTO / UPDATE
  *   / DELETE) — the single obvious "this row came from X" answer, used
- *   by enricher plugins that tag rows with `__typename` or similar.
+ *   by enricher plugins that tag rows with `__typename` or similar. It is
+ *   `schema.name` when `keys` has that key, else the bare name.
  *
  * - `columnSources`: a best-effort column→table map, built from the
  *   output column list:
@@ -31,28 +35,28 @@ import type { ResultContext } from "./types.ts"
  *
  * @internal
  */
-export function deriveResultContext(node: ASTNode): ResultContext {
+export function deriveResultContext(node: ASTNode, keys?: TableKeys): ResultContext {
   switch (node.type) {
     case "select":
-      return selectContext(node)
+      return selectContext(node, keys)
     case "insert":
-      return dmlContext(node, node.returning)
+      return dmlContext(node, node.returning, keys)
     case "update":
-      return dmlContext(node, node.returning)
+      return dmlContext(node, node.returning, keys)
     case "delete":
-      return dmlContext(node, node.returning)
+      return dmlContext(node, node.returning, keys)
     case "explain":
       // The interesting context lives on the inner statement.
-      return deriveResultContext(node.statement)
+      return deriveResultContext(node.statement, keys)
     default:
       return { node }
   }
 }
 
-function selectContext(node: SelectNode): ResultContext {
+function selectContext(node: SelectNode, keys: TableKeys | undefined): ResultContext {
   const table =
     node.from?.type === "table_ref"
-      ? node.from.name
+      ? keyOf(node.from, keys)
       : node.from?.type === "subquery"
         ? node.from.alias
         : undefined
@@ -66,13 +70,18 @@ function selectContext(node: SelectNode): ResultContext {
 function dmlContext(
   node: InsertNode | UpdateNode | DeleteNode,
   returning: ExpressionNode[],
+  keys: TableKeys | undefined,
 ): ResultContext {
-  const table = node.table.name
+  const table = keyOf(node.table, keys)
   return {
     node,
     table,
     columnSources: returning.length > 0 ? buildColumnSources(returning, table) : undefined,
   }
+}
+
+function keyOf(ref: TableRefNode, keys: TableKeys | undefined): string {
+  return keys === undefined ? ref.name : tableKey(ref, keys)
 }
 
 function buildColumnSources(

@@ -32,6 +32,7 @@ import { withBinding } from "./plugin/late-bound.ts"
 import type { Binding } from "./plugin/late-bound.ts"
 import { PluginManager } from "./plugin/plugin-manager.ts"
 import { SoftDeletePlugin } from "./plugin/soft-delete.ts"
+import { schemaTableKeys, tableKey } from "./plugin/table-key.ts"
 import type { ResultContext, SumakPlugin } from "./plugin/types.ts"
 import { adoptPlugins } from "./plugin/validate-targets.ts"
 import { WithSchemaPlugin } from "./plugin/with-schema.ts"
@@ -510,7 +511,7 @@ function compileWith(core: Core, node: ASTNode | TclNode, binding?: Binding): Co
   let query = core.dialect.createPrinter().print(ast)
   const after = core.hooks.callHook("query:after", {
     node: ast,
-    table: extractTableName(ast),
+    table: extractTableName(ast, core.schema),
     query,
   })
   if (after) query = after
@@ -519,7 +520,7 @@ function compileWith(core: Core, node: ASTNode | TclNode, binding?: Binding): Co
 
 function runBeforeHooks(core: Core, node: ASTNode): ASTNode {
   let ast = node
-  const table = extractTableName(ast)
+  const table = extractTableName(ast, core.schema)
   switch (ast.type) {
     case "select": {
       const result = core.hooks.callHook("select:before", { node: ast, table })
@@ -591,16 +592,17 @@ const DDL_NODE_TYPES = new Set<string>([
   "drop_trigger",
 ])
 
-function extractTableName(node: ASTNode): string | undefined {
+function extractTableName(node: ASTNode, schema: AnySchema): string | undefined {
+  const keys = schemaTableKeys(schema)!
   switch (node.type) {
     case "select":
-      return node.from?.type === "table_ref" ? node.from.name : undefined
+      return node.from?.type === "table_ref" ? tableKey(node.from, keys) : undefined
     case "insert":
     case "update":
     case "delete":
-      return node.table.name
+      return tableKey(node.table, keys)
     case "merge":
-      return node.target.name
+      return tableKey(node.target, keys)
     default:
       return undefined
   }
