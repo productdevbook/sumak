@@ -8,6 +8,7 @@ import {
   ownedByNode,
 } from "../../migrate/schema-namespaces.ts"
 import { DDLPrinter } from "../../printer/ddl.ts"
+import { withoutCatalogTables } from "../../schema/catalog.ts"
 import type { AnySchema } from "../../schema/define-schema.ts"
 import type { CompiledQuery, SQLDialect } from "../../types.ts"
 import { SchemaBuilder } from "./schema-builder.ts"
@@ -41,11 +42,12 @@ export function generateDDL(
   const printer = new DDLPrinter(db.dialectName(), (select) => db.compile(select))
   const ifNotExists = options?.ifNotExists === true
   const lowered = lowerSchema(db.definition)
+  const tables = withoutCatalogTables(lowered.normalized)
   const schemas = db.definition.objects.schemas ?? []
   assertNamespacesSupported(db.dialectName(), {
     schemas,
     sequences: lowered.sequences,
-    tables: Object.keys(lowered.normalized),
+    tables: Object.keys(tables),
   })
   for (const name of schemas) {
     const node: DDLNode = ifNotExists
@@ -57,7 +59,7 @@ export function generateDDL(
     const node = createSequenceNode(key, def)
     results.push(printer.print(ifNotExists ? { ...node, ifNotExists: true } : node))
   }
-  for (const [tableName, table] of Object.entries(lowered.normalized)) {
+  for (const [tableName, table] of Object.entries(tables)) {
     const node = createTableFromSchema(tableName, table)
     results.push(printer.print(ifNotExists ? { ...node, ifNotExists: true } : node))
     for (const idx of table.indexes ?? []) {

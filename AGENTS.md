@@ -84,13 +84,16 @@ src/printer/
   base.ts cast-types.ts ddl-types.ts ddl.ts function-tables.ts mssql.ts mysql.ts pg.ts
   set-operation.ts sqlite.ts tcl.ts types.ts
 src/query/
-  context.ts delete.ts expression.ts freeze.ts functions-mssql.ts functions-mysql.ts functions-pg.ts
-  functions-portable.ts functions-sqlite.ts functions.ts gate.ts insert.ts map-names.ts merge.ts
-  param-codecs.ts raw.ts schema-root.ts scope-resolve.ts scope.ts select.ts soft-delete.ts
-  sources.ts sql.ts update.ts write-root.ts write.ts
+  catalog-refs.ts context.ts delete.ts expression.ts freeze.ts functions-mssql.ts functions-mysql.ts
+  functions-pg.ts functions-portable.ts functions-sqlite.ts functions.ts gate.ts insert.ts
+  map-names.ts merge.ts param-codecs.ts raw.ts schema-root.ts scope-resolve.ts scope.ts select.ts
+  soft-delete.ts sources.ts sql.ts update.ts write-root.ts write.ts
 src/schema/
   codec.ts column.ts define-schema.ts index.ts name-map.ts named-enum.ts object-keys.ts
   param-type.ts pg-types.ts schema-types.ts sequence.ts table-key.ts table.ts typed-ddl.ts types.ts
+
+  catalog.ts codec.ts column.ts define-schema.ts index.ts name-map.ts named-enum.ts object-keys.ts
+  param-type.ts schema-types.ts sequence.ts table-key.ts table.ts typed-ddl.ts types.ts
 src/utils/
   bind.ts constraint-name.ts edit-distance.ts identifier.ts integer.ts json-path.ts param.ts
   raw-sentinel.ts security.ts table-ref.ts

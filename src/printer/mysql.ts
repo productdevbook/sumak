@@ -181,7 +181,7 @@ export class MysqlPrinter extends BasePrinter {
 
     const target = node.table.alias
       ? quoteIdentifier(node.table.alias, this.dialect)
-      : quoteTableRef(node.table.name, this.dialect, node.table.schema)
+      : quoteTableRef(node.table.name, this.dialect, node.table.schema, node.table.catalog)
     parts.push("SET")
     const sets = node.set.map(
       (s) =>

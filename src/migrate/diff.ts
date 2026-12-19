@@ -22,6 +22,7 @@ import type { TableRefNode } from "../ast/nodes.ts"
 import { tableRef } from "../ast/nodes.ts"
 import { SumakError, InvalidMigrationPlanError } from "../errors.ts"
 import { mapColumnType } from "../printer/ddl-types.ts"
+import { withoutCatalogTables } from "../schema/catalog.ts"
 import type { ColumnBuilder, ColumnDef } from "../schema/column.ts"
 import { isSchema } from "../schema/define-schema.ts"
 import type { Schema } from "../schema/define-schema.ts"
@@ -1644,7 +1645,7 @@ export function splitSchema(input: SchemaLike): {
   if (isSchema(input)) {
     const lowered = lowerSchema(input)
     return {
-      tables: (lowered.normalized ?? input.tables) as SchemaDef,
+      tables: withoutCatalogTables((lowered.normalized ?? input.tables) as SchemaDef),
       schemas: input.objects.schemas ?? [],
       sequences: lowered.sequences,
       enums: input.objects.enums,
@@ -1656,7 +1657,7 @@ export function splitSchema(input: SchemaLike): {
     }
   }
   return {
-    tables: input as SchemaDef,
+    tables: withoutCatalogTables(input as SchemaDef),
     schemas: [],
     sequences: {},
     enums: {},

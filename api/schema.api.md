@@ -765,6 +765,7 @@ export interface TableDefinition<TName extends string = string, TColumns extends
   readonly constraints?: TableConstraints;
   readonly indexes?: readonly IndexDef[];
   readonly comment?: string;
+  readonly catalog?: string;
 }
 ````
 
@@ -800,6 +801,13 @@ export interface TableOptions {
    * MSSQL refuse at print time. See {@link FEATURES.OBJECT_COMMENTS}.
    */
   readonly comment?: string;
+  /**
+   * The database a table lives in when it is not the connection's: SQL Server prints
+   * `[Other].[dbo].[t]` and MySQL a backtick-quoted `Other.t`. The table is typed and queryable but outside the
+   * migration: it is never created, altered, dropped, compared or read. PostgreSQL and SQLite
+   * refuse it when a statement is printed.
+   */
+  readonly catalog?: string;
 }
 ````
 

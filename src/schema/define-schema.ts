@@ -13,6 +13,7 @@ import type { QueryContext } from "../query/context.ts"
 import type { ExpressionLike, RowSource } from "../query/expression.ts"
 import { SchemaRoot } from "../query/schema-root.ts"
 import { assertWriteDefaults } from "./column.ts"
+import { checkCatalogs } from "./catalog.ts"
 import type { ColumnBuilder } from "./column.ts"
 import { NO_NAMES, buildNameMap } from "./name-map.ts"
 import type { Casing, NameMap } from "./name-map.ts"
@@ -294,6 +295,11 @@ function checkTables(
         `defineSchema: ${where} references table "${table}", which is not in tables`,
       )
     }
+    if (target.catalog !== undefined) {
+      throw new InvalidSchemaError(
+        `defineSchema: ${where} references table "${table}", which is in another database (catalog "${target.catalog}"); a foreign key cannot cross databases`,
+      )
+    }
     for (const column of columns) {
       if (!(column in target.columns)) {
         throw new InvalidSchemaError(
@@ -392,7 +398,7 @@ function checkNamespaces(
       throw new InvalidSchemaError(`defineSchema: schema "${name}" is listed twice`)
     listed.add(name)
   }
-  const qualified = (what: string, key: string): void => {
+  const qualified = (what: string, key: string, foreign = false): void => {
     if (key === "" || key.startsWith(".") || key.endsWith(".")) {
       throw new InvalidSchemaError(`defineSchema: ${what} key "${key}" has an empty part`)
     }
@@ -402,13 +408,15 @@ function checkNamespaces(
       )
     }
     const { schema } = splitTableKey(key)
-    if (schema !== undefined && !listed.has(schema)) {
+    if (schema !== undefined && !foreign && !listed.has(schema)) {
       throw new InvalidSchemaError(
         `defineSchema: ${what} "${key}" is in namespace "${schema}", which is not listed in schemas`,
       )
     }
   }
-  for (const key of Object.keys(tables)) qualified("table", key)
+  for (const [key, table] of Object.entries(tables)) {
+    qualified("table", key, table.catalog !== undefined)
+  }
   for (const [key, def] of Object.entries(sequences)) {
     qualified("sequence", key)
     if (!isSequenceDef(def)) {
@@ -648,6 +656,7 @@ export function defineSchema<T extends TablesConfig>(input: SchemaInput<T>): Sch
     ),
   )
   checkNamespaces(schemas, normalized, sequences)
+  checkCatalogs(normalized)
   checkTables(normalized, enums)
 
   let state: State = {

@@ -3112,6 +3112,28 @@ const schema = defineSchema({
 
 `readLiveSchema` reads the default namespace and every listed one (option `namespaces`, default the `schemas` of the schema; the CLI takes `namespaces` in its config) and returns qualified keys. A namespace the schema does not list is not read and not touched. `readLiveSchema` over namespaces is PostgreSQL only. `introspect(driver, "pg", { schema: ["public", "billing"] })` reads several namespaces; `generateSchemaCode` then writes `schemas`, the qualified keys and the sequences no column owns.
 
+### Tables in another database
+
+`defineTable(name, columns, { catalog })` declares a table that lives in another database of the same server. It is typed and queryable, and it is outside the migration: `diffSchemas`, `planMigration`, `readLiveSchema`, `generateDDL` and the CLI never create, alter, drop, read or compare it, and a foreign key that points at it throws `InvalidSchemaError`. A plain table and a table with a catalog may print the same schema-qualified name.
+
+```ts
+import { defineSchema, defineTable, integer, serial } from "sumak/schema"
+
+const schema = defineSchema({
+  tables: {
+    orders: { id: serial().primaryKey() },
+    "dbo.invoices": defineTable(
+      "dbo.invoices",
+      { id: serial().primaryKey(), orderId: integer() },
+      { catalog: "Billing" },
+    ),
+  },
+})
+// SQL Server: SELECT [id] FROM [Billing].[dbo].[invoices]
+```
+
+SQL Server prints `[catalog].[schema].[table]`, the schema defaulting to `dbo`. MySQL prints a backtick-quoted `catalog.table`; there a database is the schema level, so a catalog together with a schema-qualified key throws `InvalidSchemaError` when `sumak()` is created. PostgreSQL and SQLite throw `UnsupportedDialectFeatureError` when a statement that names the table is printed. Plugins match the table by its schema key (`multiTenant({ tables: ["invoices"] })` for the key `"invoices"`), and the namespace of such a key need not be in `schemas`.
+
 ### Foreign keys, MySQL types and existing databases
 
 A column-level `.references()` creates a real, named foreign key on every dialect, MySQL included (<table>_<column>_fkey). A `serial()` column on MySQL is `int AUTO_INCREMENT` (`bigserial()`: `bigint AUTO_INCREMENT`), so the referencing column is a plain `integer()` / `bigint()`. When the diff meets a database built with the old types or without the keys, it plans a column type change and an `ADD CONSTRAINT`; a type change that a foreign key blocks throws and names the key. [MIGRATION.md](./MIGRATION.md#ddl-and-migrations) lists the steps.

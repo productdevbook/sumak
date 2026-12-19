@@ -359,6 +359,8 @@ export interface TableRefNode {
   name: string
   alias?: string
   schema?: string
+  /** The database of a table in another database: SQL Server and MySQL only. */
+  catalog?: string
   temporal?: TemporalClause
 }
 

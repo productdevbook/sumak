@@ -37,6 +37,7 @@ import type { ResultContext, SumakPlugin } from "./plugin/types.ts"
 import { adoptPlugins } from "./plugin/validate-targets.ts"
 import { WithSchemaPlugin } from "./plugin/with-schema.ts"
 import { TclPrinter } from "./printer/tcl.ts"
+import { withCatalogs } from "./query/catalog-refs.ts"
 import type { QueryContext } from "./query/context.ts"
 import type { DeleteBuilder } from "./query/delete.ts"
 import type { Needs } from "./query/gate.ts"
@@ -54,6 +55,7 @@ import { sql } from "./query/sql.ts"
 import type { UpdateBuilder } from "./query/update.ts"
 import { writeRoot } from "./query/write-root.ts"
 import type { WriteRoot } from "./query/write-root.ts"
+import { assertCatalogDialect } from "./schema/catalog.ts"
 import { functionKeys, isSchema, nameMapOf } from "./schema/define-schema.ts"
 import type { AnySchema } from "./schema/define-schema.ts"
 import type { ReadableDb, TableNames, WritableDb } from "./schema/schema-types.ts"
@@ -162,6 +164,7 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
       "sumak() needs a schema: sumak({ dialect, schema: defineSchema({ tables }) }).",
     )
   }
+  assertCatalogDialect(config.schema.normalized, config.dialect.name)
   const plugins = adoptPlugins(config.schema, config.plugins ?? [])
   const core: Core = {
     dialect: config.dialect as Dialect<SQLDialect>,
@@ -507,6 +510,7 @@ function compileWith(core: Core, node: ASTNode | TclNode, binding?: Binding): Co
   assertFiltersRows(ast, core.dialect.name)
   ast = annotateParams(ast, core.schema.normalized, core.dialect.name)
   ast = mapNames(ast, nameMapOf(core.schema))
+  ast = withCatalogs(ast, core.schema.normalized)
 
   let query = core.dialect.createPrinter().print(ast)
   const after = core.hooks.callHook("query:after", {
