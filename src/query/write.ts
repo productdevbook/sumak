@@ -376,6 +376,15 @@ export class Runner<O> {
     return exec
   }
 
+  #rowsAst(): ASTNode {
+    const ast = this.#build()
+    const returning = (ast as { returning?: readonly unknown[] }).returning
+    if (returning !== undefined && returning.length === 0) {
+      throw new SumakError(`${ast.type.toUpperCase()} without RETURNING has no rows; use .exec()`)
+    }
+    return ast
+  }
+
   async exec(options?: { signal?: AbortSignal }): Promise<ExecuteResult> {
     const exec = this.#executor()
     return runExecute(exec.driver(), this.toSQL(), options, listenerFor(exec))
@@ -383,7 +392,7 @@ export class Runner<O> {
 
   async many(options?: { signal?: AbortSignal }): Promise<O[]> {
     const exec = this.#executor()
-    const ast = this.#build()
+    const ast = this.#rowsAst()
     const rows = await runQuery(
       exec.driver(),
       this.#ctx.compile(ast),
@@ -396,7 +405,7 @@ export class Runner<O> {
 
   async one(options?: { signal?: AbortSignal }): Promise<O> {
     const exec = this.#executor()
-    const ast = this.#build()
+    const ast = this.#rowsAst()
     const row = await runOne(
       exec.driver(),
       this.#ctx.compile(ast),
@@ -409,7 +418,7 @@ export class Runner<O> {
 
   async first(options?: { signal?: AbortSignal }): Promise<O | null> {
     const exec = this.#executor()
-    const ast = this.#build()
+    const ast = this.#rowsAst()
     const row = await runFirst(
       exec.driver(),
       this.#ctx.compile(ast),
