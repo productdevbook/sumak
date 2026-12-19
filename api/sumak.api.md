@@ -4169,17 +4169,21 @@ export interface RawOccurrence {
 
 ````ts
 /**
- * A result plugin was given rows of a raw statement in which none of the columns it must change
- * appears by name. The rows have no plan and no column-to-table map, so it cannot tell which
- * column holds the data it is configured to hide.
+ * A result plugin cannot map an output to the columns it must change: the rows of a raw
+ * statement have no column map, or an output computes from a configured column in a way that
+ * cannot be masked as a value. It throws instead of returning the data as it came.
  */
 export declare class RawResultNotScopedError extends SumakError {
   readonly code = "SUMAK_RESULT_NOT_SCOPED";
   readonly plugin: string;
   readonly columns: readonly string[];
+  /** The output that reads a configured column; `undefined` for the rows of a raw statement. */
+  readonly output: string | undefined;
   constructor(args: {
     plugin: string;
     columns: readonly string[];
+    output?: string;
+    message?: string;
   });
 }
 ````
@@ -4252,6 +4256,8 @@ export interface ResultContext {
   columnSources?: Readonly<Record<string, string>>;
   /** The rows come from a raw statement: no plan, no column map. */
   raw?: boolean;
+  /** The schema columns each output reads; present when a plugin sets `needsOutputSources`. */
+  outputSources?: OutputSources;
 }
 ````
 
@@ -5500,6 +5506,8 @@ export declare class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialec
   onQuery(): OnQueryListener | undefined;
   /** What decoding the rows of `node` needs; `undefined` when its rows pass through. */
   resultPlan(node: ASTNode): ResultPlan | undefined;
+  /** Which columns each output of `node` reads; `undefined` unless a plugin needs it. */
+  outputSources(node: ASTNode): OutputSources | undefined;
   assertStreamable(): void;
   /** Rows through the plugins' and hooks' `transformResult`. */
   transformResult(rows: Row[], ctx?: ResultContext): Row[];
@@ -5629,6 +5637,8 @@ export interface SumakPlugin {
    * A plugin with `transformResult` and without it makes `stream()` throw.
    */
   readonly perRow?: boolean;
+  /** `true` when `transformResult` needs `ctx.outputSources`, the columns each output reads. */
+  readonly needsOutputSources?: boolean;
   /** Names this plugin's options refer to; a name missing from the schema makes `sumak()` throw. */
   readonly targets?: PluginTargets;
   /** Called with the schema's views when the plugin joins a `Sumak`; returns the plugin to use. */

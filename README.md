@@ -2241,7 +2241,13 @@ const db = sumak({
 
 Built-in masks: `"email"`, `"phone"` (`"+1234567890"` → `"***7890"`), `"partial"`.
 
-The rows of `db.raw` have no column map, so `dataMasking` masks the configured columns by their name in the row. When rows come back and none of the configured columns is among them (the column was aliased, say), it throws `RawResultNotScopedError` (`SUMAK_RESULT_NOT_SCOPED`) instead of returning the data unmasked.
+`dataMasking` masks by the column a value comes from, not only by the output name: an aliased column, a join, a derived table, a CTE, `select *` and `returning` all resolve to their schema column, so `select({ contact: users.email })` is masked like `email`. The split for an expression:
+
+- the output is the column's value (`min`, `max`, `coalesce`, `nullif`, a `case` result, `cast` of the column): masked with the column's rule;
+- `count()`, `sum()`, `avg()`, comparisons, `IN`, `BETWEEN`, `IS NULL`, `EXISTS` and `LIKE` do not carry the value: left as they are;
+- anything else that reads the column (`concat`, `lower`, `||`, `jsonAgg`, `jsonBuildObject`, `->>`, a scalar subquery, an `sql` template that names the column by reference or by word, a `UNION` that puts it under another name, an output without a name) throws `RawResultNotScopedError` (`SUMAK_RESULT_NOT_SCOPED`), naming the output and the column. A column name sumak cannot resolve to a table counts as the column.
+
+`.many()`, `.one()`, `.first()`, `.stream()`, compiled queries, `db.prepared()` and `returning` behave the same. The rows of `db.raw` have no column map: by default (`raw: "throw"`) the plugin throws `RawResultNotScopedError` when rows come back and none of the configured columns is among them, instead of returning the data unmasked; `dataMasking({ rules, raw: "byName" })` masks the configured names and returns the other columns as they are.
 
 ### subjectType (CASL / authorization)
 

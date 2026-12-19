@@ -154,6 +154,10 @@ export class PluginManager extends ASTWalker {
     return result
   }
 
+  needsOutputSources(): boolean {
+    return this.plugins.some((p) => p.needsOutputSources === true && p.transformResult)
+  }
+
   /** Throws when a plugin with `transformResult` has not declared `perRow: true`. */
   assertStreamable(): void {
     for (const plugin of this.plugins) {

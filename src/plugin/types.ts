@@ -1,5 +1,6 @@
 import type { CreateViewNode } from "../ast/ddl-nodes.ts"
 import type { ASTNode } from "../ast/nodes.ts"
+import type { OutputSources } from "../driver/result-sources.ts"
 import type { OnQueryListener } from "../driver/types.ts"
 import type { HookName, SumakHooks } from "./hooks.ts"
 
@@ -30,6 +31,8 @@ export interface ResultContext {
   columnSources?: Readonly<Record<string, string>>
   /** The rows come from a raw statement: no plan, no column map. */
   raw?: boolean
+  /** The schema columns each output reads; present when a plugin sets `needsOutputSources`. */
+  outputSources?: OutputSources
 }
 
 /**
@@ -82,6 +85,9 @@ export interface SumakPlugin {
    * A plugin with `transformResult` and without it makes `stream()` throw.
    */
   readonly perRow?: boolean
+
+  /** `true` when `transformResult` needs `ctx.outputSources`, the columns each output reads. */
+  readonly needsOutputSources?: boolean
 
   /** Names this plugin's options refer to; a name missing from the schema makes `sumak()` throw. */
   readonly targets?: PluginTargets
