@@ -49,7 +49,9 @@ describe("builders that start from a db method or a source keep the executor", (
     const row = await db.selectFrom("users").select({ count: count() }).one()
     expect(row).toEqual({ count: 4 })
     expect(calls).toHaveLength(1)
-    expect(calls[0]!.sql).toBe(db.selectFrom("users").select({ count: count() }).toSQL().sql)
+    expect(calls[0]!.sql).toBe(
+      db.selectFrom("users").select({ count: count() }).limit(2).toSQL().sql,
+    )
   })
 
   it("a derived table .many() runs on the driver", async () => {
