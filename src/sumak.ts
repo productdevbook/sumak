@@ -366,7 +366,9 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
       query.node,
       this.#core.dialect.createPrinter(),
       (node, binding) => compileWith(this.#core, node, binding),
-      runnersFor<P, R>(this, query.node),
+      runnersFor<P, R>(this, query.node, this.#core.dialect.createPrinter(), (node, binding) =>
+        compileWith(this.#core, node, binding),
+      ),
     )
   }
 

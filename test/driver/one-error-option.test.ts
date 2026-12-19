@@ -50,7 +50,7 @@ describe(".one({ error })", () => {
     await expect(run).rejects.toMatchObject({ status: 404 })
     expect(error).toHaveBeenCalledWith({
       rowCount: 0,
-      sql: 'SELECT "id" FROM "users" WHERE ("id" = $1)',
+      sql: 'SELECT "id" FROM "users" WHERE ("id" = $1) LIMIT 2',
     })
   })
 
@@ -64,7 +64,7 @@ describe(".one({ error })", () => {
     ).rejects.toMatchObject({
       status: 409,
     })
-    expect(error).toHaveBeenCalledWith({ rowCount: 2, sql: 'SELECT "id" FROM "users"' })
+    expect(error).toHaveBeenCalledWith({ rowCount: 2, sql: 'SELECT "id" FROM "users" LIMIT 2' })
   })
 
   it("throws a value that is not an Error as it is", async () => {
