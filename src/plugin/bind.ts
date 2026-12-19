@@ -11,6 +11,10 @@ export function pluginSchema(names: NameMap, tables: ReadonlySet<string>): Plugi
       if (entry !== undefined) return entry.toKey.get(databaseName)
       return tables.has(table) ? undefined : databaseName
     },
+    databaseNames(column) {
+      const found = Object.values(names.tables).map((table) => table.toDb.get(column))
+      return [...new Set(found.filter((name) => name !== undefined))]
+    },
   }
 }
 

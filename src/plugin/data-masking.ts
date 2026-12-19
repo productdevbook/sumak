@@ -1,6 +1,6 @@
 import type { OutputSource } from "../driver/result-sources.ts"
 import { InvalidConfigError, RawResultNotScopedError } from "../errors.ts"
-import type { PluginTargets, ResultContext, SumakPlugin } from "./types.ts"
+import type { PluginSchema, PluginTargets, ResultContext, SumakPlugin } from "./types.ts"
 
 type MaskFunction = (value: unknown) => unknown
 
@@ -78,9 +78,13 @@ export class DataMaskingPlugin implements SumakPlugin {
   private readonly raw: "throw" | "byName"
   private rules: Map<string, MaskFunction>
   private readonly lowered: ReadonlySet<string>
+  /** Rules by database name, the name raw SQL uses. */
+  private readonly rawRules: ReadonlyMap<string, MaskFunction>
+  private readonly config: DataMaskingConfig
   readonly targets: PluginTargets
 
-  constructor(config: DataMaskingConfig) {
+  constructor(config: DataMaskingConfig, schema?: PluginSchema) {
+    this.config = config
     const raw = config.raw ?? "throw"
     if (raw !== "throw" && raw !== "byName") {
       throw new InvalidConfigError(`dataMasking: raw must be "throw" or "byName"`, "raw")
@@ -94,7 +98,18 @@ export class DataMaskingPlugin implements SumakPlugin {
         this.rules.set(rule.column, fn)
       }
     }
-    this.lowered = new Set([...this.rules.keys()].map((column) => column.toLowerCase()))
+    const rawRules = new Map(this.rules)
+    for (const [column, fn] of this.rules) {
+      for (const name of schema?.databaseNames(column) ?? []) {
+        if (!rawRules.has(name)) rawRules.set(name, fn)
+      }
+    }
+    this.rawRules = rawRules
+    this.lowered = new Set([...rawRules.keys()].map((column) => column.toLowerCase()))
+  }
+
+  bind(schema: PluginSchema): SumakPlugin {
+    return new DataMaskingPlugin(this.config, schema)
   }
 
   private hiddenIn(source: OutputSource): string[] {
@@ -107,7 +122,7 @@ export class DataMaskingPlugin implements SumakPlugin {
   transformResult(rows: Record<string, unknown>[], ctx?: ResultContext): Record<string, unknown>[] {
     if (rows.length === 0) return rows
     if (ctx?.raw === true && this.raw === "throw") {
-      const named = rows.some((row) => [...this.rules.keys()].some((column) => column in row))
+      const named = rows.some((row) => [...this.rawRules.keys()].some((column) => column in row))
       if (!named) {
         throw new RawResultNotScopedError({ plugin: this.name, columns: [...this.rules.keys()] })
       }
@@ -132,7 +147,7 @@ export class DataMaskingPlugin implements SumakPlugin {
     const actions = new Map<string, MaskFunction | undefined>()
     const actionOf = (key: string): MaskFunction | undefined => {
       if (actions.has(key)) return actions.get(key)
-      let fn = this.rules.get(key)
+      let fn = ctx?.raw === true ? this.rawRules.get(key) : this.rules.get(key)
       const source =
         sources !== undefined && Object.hasOwn(sources.outputs, key)
           ? sources.outputs[key]

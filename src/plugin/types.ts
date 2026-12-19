@@ -61,6 +61,8 @@ export type PluginViews = Readonly<Record<string, CreateViewNode>>
 export interface PluginSchema {
   hasTable(table: string): boolean
   keyOf(table: string, databaseName: string): string | undefined
+  /** The names the database gives the columns with this key, over every table. */
+  databaseNames(column: string): readonly string[]
 }
 
 /** The tables and columns a plugin's options name, so `sumak()` can reject names the schema does not have. */

@@ -132,10 +132,11 @@ The public API is the new core in `src/query`. Internals (AST factories, printer
 - Every callback gets the scope, a map of alias to row: `.where(({ users }) => users.id.eq(1))`. The null-extended side of an outer join is nullable; the output row holds only what was selected.
 - One `Expression<T>` class carries the operators as methods. `and`, `or`, `not`, `exists`, `notExists`, `scalar`, `val`, `column`, `expr`, `sql` and `placeholder` are exported from `sumak`.
 - Columns are nullable unless `.notNull()` or `.primaryKey()`. `serial()` is not a primary key. `.defaultTo` makes a column optional on insert; `generatedAlwaysAs` removes it from insert and update.
+- A column has a TypeScript key and a database name: `defineSchema({ casing: "snake_case" })` or `.name("…")`. The AST, plugins, hooks and rows use keys; `mapNames` (`src/query/map-names.ts`) writes database names right before the printer, and DDL, diff and migrations work on a lowered schema of database names. Raw SQL text is never mapped.
 - UPDATE and DELETE (and `softDelete()` / `restore()`) need `.where()` or `.allRows()`. The check runs after the plugins: a WHERE that filters nothing counts as none, and predicates a plugin added do not count.
 - A parameter is null, a boolean, a finite number, a bigint, a string, a valid `Date` or a `Uint8Array`. JSON is `sql.json()` or a json column, PostgreSQL arrays are `sql.array()`; anything else throws. `limit()`, `offset()` and frame offsets take non-negative safe integers.
 - `.toSQL()` is the one way to SQL. `.many()`, `.one()`, `.first()`, `.exec()`, `.stream()` run it. `.toCompiled<P>()` and `db.prepared()` are the fast path.
-- Plugins are factory functions: `softDelete`, `audit`, `multiTenant`, `queryLimit`, `optimisticLock`, `dataMasking`, `subjectType`, `caslAuthz`, `withSchema`, `camelCase`, `defaults`, `validators`, `normalizeStrings`, `debugLogger`. A plugin option that names a table the schema does not have throws at `sumak()` and `db.use()` (`validate-targets.ts`).
+- Plugins are factory functions: `softDelete`, `audit`, `multiTenant`, `queryLimit`, `optimisticLock`, `dataMasking`, `subjectType`, `caslAuthz`, `withSchema`, `defaults`, `validators`, `normalizeStrings`, `debugLogger`. A plugin option that names a table the schema does not have throws at `sumak()` and `db.use()` (`validate-targets.ts`).
 - Other exports: `tx` (TCL nodes), `createRule`, `TransactionClosedError`, `ConnectionClosedError`, `caslToSumakWhere`, the error classes, `findRawNodes` / `hasRawNodes` / `setUnsafeWarnHandler`, the Driver types, `AbortError`, `withSignal`, `MissingDriverError`, `UnexpectedRowCountError`, `FEATURES` / `supportsFeature` / `assertFeature` / `dialectsForFeature`, and the `Infer*Model` types.
 
 ### Sub-paths
@@ -239,7 +240,7 @@ db.hook("query:after", (ctx) => {
   /* logging, metrics */
 })
 db.hook("result:transform", (rows) => {
-  /* camelCase */
+  /* reshape rows */
 })
 ```
 

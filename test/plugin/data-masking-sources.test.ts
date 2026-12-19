@@ -296,6 +296,56 @@ describe("dataMasking by source column", () => {
   })
 })
 
+describe("dataMasking with database names that differ", () => {
+  const renamed = defineSchema({
+    casing: "snake_case",
+    tables: { users: { id: serial().primaryKey(), workEmail: text(), phone: text().name("tel") } },
+  })
+  const over = (rows: Row[], raw?: "throw" | "byName") =>
+    sumak({
+      dialect: sqliteDialect(),
+      driver: {
+        connection: "single",
+        query: async () => rows.map((r) => ({ ...r })),
+        execute: async () => ({ affected: 0 }),
+      },
+      schema: renamed,
+      plugins: [
+        dataMasking({
+          rules: [
+            { column: "workEmail", mask: "email" },
+            { column: "phone", mask: "phone" },
+          ],
+          raw,
+        }),
+      ],
+    })
+
+  it("masks raw rows by the database name", async () => {
+    const rows = [{ work_email: EMAIL, tel: "+1234567890", n: 1 }]
+    const masked = [{ work_email: MASKED, tel: "***7890", n: 1 }]
+    expect(await over(rows).raw`select * from users`.many()).toEqual(masked)
+    expect(await over(rows, "byName").raw`select * from users`.many()).toEqual(masked)
+  })
+
+  it("refuses a template that writes the database name", async () => {
+    const error = await over([{ o: EMAIL }])
+      .selectFrom("users")
+      .select({ o: sql`lower(work_email)` })
+      .many()
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(RawResultNotScopedError)
+  })
+
+  it("masks a builder query by the key", async () => {
+    const rows = await over([{ c: EMAIL }])
+      .selectFrom("users")
+      .select(({ users }) => ({ c: users.workEmail }))
+      .many()
+    expect(rows).toEqual([{ c: MASKED }])
+  })
+})
+
 describe("dataMasking raw option", () => {
   it('default "throw" names the option in the message', async () => {
     const error = await make([{ n: 1 }]).raw`select count(*) n from users`.many().catch((e) => e)
