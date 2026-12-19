@@ -2,11 +2,17 @@ import { AbilityBuilder, createMongoAbility } from "@casl/ability"
 import { describe, expect, it } from "vitest"
 
 import { ForbiddenByCaslError } from "../../src/casl/where.ts"
+import { mssqlDialect } from "../../src/dialect/mssql.ts"
+import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import type { Dialect } from "../../src/dialect/types.ts"
+import { RowScopeError } from "../../src/errors.ts"
 import { caslAuthz } from "../../src/plugin/casl.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { integer, serial, text } from "../../src/schema/index.ts"
 import { sumak } from "../../src/sumak.ts"
+import type { SQLDialect } from "../../src/types.ts"
 
 // Real `@casl/ability` backs every test — the point of the plugin
 // is transparent WHERE injection against a live ability, so mocking
@@ -370,4 +376,54 @@ describe("caslAuthz plugin — ability factory (per-request)", () => {
     const compiled = db.selectFrom("posts").select("id").toSQL()
     expect(compiled.params).toContain(7)
   })
+})
+
+describe("caslAuthz plugin — an ability with only cannot rules", () => {
+  const { cannot, build } = new AbilityBuilder(createMongoAbility)
+  for (const action of ["read", "update", "delete"]) cannot(action, "Post", { authorId: 1 })
+  const ability = build()
+  const make = (dialect: Dialect<SQLDialect>, onForbidden: "throw" | "empty") =>
+    sumak({
+      dialect,
+      schema: defineSchema({ tables: TABLES }),
+      plugins: [caslAuthz({ ability, subjects: { posts: "Post" }, onForbidden })],
+    })
+
+  it.each([
+    ["pg", pgDialect(), 'SELECT "id" FROM "posts" WHERE FALSE'],
+    ["mysql", mysqlDialect(), "SELECT `id` FROM `posts` WHERE FALSE"],
+    ["sqlite", sqliteDialect(), 'SELECT "id" FROM "posts" WHERE FALSE'],
+    ["mssql", mssqlDialect(), "SELECT [id] FROM [posts] WHERE (1=0)"],
+  ] as [string, Dialect<SQLDialect>, string][])("is forbidden on %s", (_, dialect, sql) => {
+    expect(() => make(dialect, "throw").selectFrom("posts").select("id").toSQL()).toThrow(
+      ForbiddenByCaslError,
+    )
+    expect(make(dialect, "empty").selectFrom("posts").select("id").toSQL()).toEqual({
+      sql,
+      params: [],
+    })
+  })
+
+  it("writes nothing either", () => {
+    const q = make(mssqlDialect(), "empty")
+      .deleteFrom("posts")
+      .where(({ posts }) => posts.id.eq(7))
+      .toSQL()
+    expect(q).toEqual({ sql: "DELETE FROM [posts] WHERE (([id] = @p0) AND (1=0))", params: [7] })
+  })
+})
+
+it.each([undefined, null, {}])("an ability factory that returns %s is refused", (returned) => {
+  const db = sumak({
+    dialect: pgDialect(),
+    schema: defineSchema({ tables: TABLES }),
+    plugins: [caslAuthz({ ability: () => returned as never, subjects: { posts: "Post" } })],
+  })
+  expect(() => db.selectFrom("posts").select("id").toSQL()).toThrow(
+    new RowScopeError({
+      plugin: "caslAuthz",
+      table: "posts",
+      reason: `ability() returned ${returned ? "object" : returned}`,
+    }),
+  )
 })

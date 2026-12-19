@@ -605,6 +605,11 @@ export class BasePrinter implements Printer {
     return quoteStringLiteral(String(node.value), this.dialect)
   }
 
+  /** An expression where the grammar wants a condition (WHERE, HAVING, ON, AND/OR/NOT operands). */
+  protected printPredicate(node: ExpressionNode): string {
+    return this.printExpression(node)
+  }
+
   protected printBinaryOp(node: BinaryOpNode): string {
     if (node.op === "@>" || node.op === "<@" || node.op === "&&") {
       assertFeature(this.dialect, "ARRAY_CONTAINS_OPS")
@@ -636,11 +641,11 @@ export class BasePrinter implements Printer {
       }
       // `cur` is the deepest left operand. Print it first so its
       // params get the lowest indices.
-      let result = this.printExpression(cur)
+      let result = this.printPredicate(cur)
       // Right operands were pushed right-to-left as we descended;
       // iterate the array in reverse to print them left-to-right.
       for (let i = rightNodes.length - 1; i >= 0; i--) {
-        const rightStr = this.printExpression(rightNodes[i]!)
+        const rightStr = this.printPredicate(rightNodes[i]!)
         result = `(${result} ${op} ${rightStr})`
       }
       return result
@@ -652,7 +657,9 @@ export class BasePrinter implements Printer {
     if (node.position === "postfix") {
       return `(${this.printExpression(node.operand)} ${node.op})`
     }
-    return `(${node.op} ${this.printExpression(node.operand)})`
+    const operand =
+      node.op === "NOT" ? this.printPredicate(node.operand) : this.printExpression(node.operand)
+    return `(${node.op} ${operand})`
   }
 
   protected printFunctionCall(node: FunctionCallNode): string {
@@ -966,7 +973,7 @@ export class BasePrinter implements Printer {
       .map((c) => (c.alias ? `${c.expr} AS ${quoteIdentifier(c.alias, this.dialect)}` : c.expr))
       .join(", ")
     const parts = [`GRAPH_TABLE (${quoteIdentifier(node.graph, this.dialect)}`, `MATCH ${pattern}`]
-    if (node.where) parts.push(`WHERE ${this.printExpression(node.where)}`)
+    if (node.where) parts.push(`WHERE ${this.printPredicate(node.where)}`)
     parts.push(`COLUMNS (${cols}))`)
     let result = parts.join(" ")
     if (node.alias) result += ` AS ${quoteIdentifier(node.alias, this.dialect)}`

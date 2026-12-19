@@ -37,7 +37,7 @@ describe("Audit #15 regressions", () => {
       expect(r.sql).not.toContain("TRUE")
     })
 
-    it("literal false emits 0", () => {
+    it("literal false as a condition emits (1=0)", () => {
       const r = new MssqlPrinter().print({
         type: "select",
         columns: [{ type: "star" }],

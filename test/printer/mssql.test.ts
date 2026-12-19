@@ -361,4 +361,41 @@ describe("MssqlPrinter", () => {
       )
     })
   })
+
+  it("a boolean literal is a condition where one is needed and a bit elsewhere", () => {
+    const node: SelectNode = {
+      ...createSelectNode(),
+      columns: [
+        {
+          type: "case",
+          whens: [{ condition: lit(true), result: lit(true) }],
+          else_: lit(false),
+        },
+        {
+          type: "case",
+          operand: col("active"),
+          whens: [{ condition: lit(true), result: param(0, 1) }],
+        },
+      ],
+      from: { type: "table_ref", name: "users" },
+      joins: [
+        {
+          type: "join",
+          joinType: "INNER",
+          table: { type: "table_ref", name: "posts" },
+          on: lit(true),
+        },
+      ],
+      where: {
+        type: "binary_op",
+        op: "AND",
+        left: { type: "unary_op", op: "NOT", operand: lit(false), position: "prefix" },
+        right: eq(col("active"), lit(true)),
+      },
+      having: lit(false),
+    }
+    expect(printer().print(node).sql).toBe(
+      "SELECT CASE WHEN (1=1) THEN 1 ELSE 0 END, CASE [active] WHEN 1 THEN @p0 END FROM [users] INNER JOIN [posts] ON (1=1) WHERE ((NOT (1=0)) AND ([active] = 1)) HAVING (1=0)",
+    )
+  })
 })

@@ -216,3 +216,67 @@ describe("caslToSumakWhere — end-to-end with real @casl/ability", () => {
     expect(compiled.params).toEqual([])
   })
 })
+
+describe("caslToSumakWhere — rule priority", () => {
+  const compile = (define: (b: AbilityBuilder<any>) => void) => {
+    const builder = new AbilityBuilder(createMongoAbility)
+    define(builder)
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: TABLES }) })
+    const where = caslToSumakWhere({ ability: builder.build(), action: "read", subject: "Post" })
+    return db
+      .selectFrom("posts")
+      .select("id")
+      .where(() => where)
+      .toSQL()
+  }
+
+  it("a cannot subtracts from the can before it", () => {
+    expect(
+      compile((b) => {
+        b.can("read", "Post", { authorId: 1 })
+        b.cannot("read", "Post", { published: "no" })
+      }),
+    ).toEqual({
+      sql: 'SELECT "id" FROM "posts" WHERE (("authorId" = $1) AND (NOT ("published" = $2)))',
+      params: [1, "no"],
+    })
+  })
+
+  it("a can after a cannot wins over it", () => {
+    expect(
+      compile((b) => {
+        b.cannot("read", "Post", { published: "no" })
+        b.can("read", "Post", { authorId: 1 })
+      }),
+    ).toEqual({ sql: 'SELECT "id" FROM "posts" WHERE ("authorId" = $1)', params: [1] })
+  })
+
+  it("each can only sees the cannots above it", () => {
+    expect(
+      compile((b) => {
+        b.can("read", "Post")
+        b.cannot("read", "Post", { published: "no" })
+        b.can("read", "Post", { authorId: 1 })
+      }),
+    ).toEqual({
+      sql: 'SELECT "id" FROM "posts" WHERE (("authorId" = $1) OR (NOT ("published" = $2)))',
+      params: [1, "no"],
+    })
+  })
+
+  it("an unconditional cannot ends the list", () => {
+    expect(
+      compile((b) => {
+        b.can("read", "Post", { authorId: 1 })
+        b.cannot("read", "Post")
+        b.can("read", "Post", { authorId: 2 })
+      }),
+    ).toEqual({ sql: 'SELECT "id" FROM "posts" WHERE ("authorId" = $1)', params: [2] })
+  })
+
+  it("only cannot rules allow nothing", () => {
+    expect(() => compile((b) => b.cannot("read", "Post", { published: "no" }))).toThrow(
+      ForbiddenByCaslError,
+    )
+  })
+})

@@ -1,15 +1,19 @@
+import { AbilityBuilder, createMongoAbility } from "@casl/ability"
 import { describe, expect, it } from "vitest"
 
 import { placeholder } from "../../src/builder/compiled.ts"
+import { ForbiddenByCaslError } from "../../src/casl/where.ts"
+import type { AbilityLike } from "../../src/casl/where.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { Dialect } from "../../src/dialect/types.ts"
+import type { Driver } from "../../src/driver/types.ts"
 import { pgDriver } from "../../src/drivers/pg.ts"
 import type { PgStatement } from "../../src/drivers/pg.ts"
 import { RowScopeError } from "../../src/errors.ts"
-import { multiTenant } from "../../src/plugin/factories.ts"
+import { caslAuthz, multiTenant } from "../../src/plugin/factories.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
@@ -156,5 +160,112 @@ describe("a compiled query reads the tenant id at every call", () => {
   it("a static id is bound once, as a value", () => {
     const query = tenantDb(pgDialect(), 4).selectFrom("users").select("id").toCompiled()
     expect(query({}).params).toEqual([4])
+  })
+})
+
+describe("a compiled query on an ability factory compiles at every call", () => {
+  const abilityOf = (define: (b: AbilityBuilder<any>) => void) => {
+    const builder = new AbilityBuilder(createMongoAbility)
+    define(builder)
+    return builder.build()
+  }
+  const author = abilityOf((b) => b.can("read", "Order", { user_id: 1 }))
+  const manager = abilityOf((b) => {
+    b.can("read", "Order", { user_id: { $in: [2, 3] } })
+    b.can("read", "Order", { tenant_id: 9 })
+  })
+  const make = (ability: () => AbilityLike, driver?: Driver) =>
+    sumak({
+      dialect: pgDialect(),
+      schema,
+      plugins: [caslAuthz({ ability, subjects: { orders: "Order" } })],
+      ...(driver ? { driver } : {}),
+    })
+  const build = (db: ReturnType<typeof make>) =>
+    db
+      .selectFrom("orders")
+      .select("id")
+      .where(({ orders }) => orders.id.eq(placeholder("id")))
+      .toCompiled<{ id: number }>()
+
+  it("two abilities give two predicates", () => {
+    let current = author
+    const query = build(make(() => current))
+    expect(query({ id: 5 })).toEqual({
+      sql: 'SELECT "id" FROM "orders" WHERE (("id" = $1) AND ("user_id" = $2))',
+      params: [5, 1],
+    })
+    current = manager
+    const expected = {
+      sql: 'SELECT "id" FROM "orders" WHERE (("id" = $1) AND (("tenant_id" = $2) OR ("user_id" IN ($3, $4))))',
+      params: [5, 9, 2, 3],
+    }
+    expect(query({ id: 5 })).toEqual(expected)
+    expect(query.sql).toBe(expected.sql)
+  })
+
+  it("can be built before any ability is known, and forbids at the call", () => {
+    let current: ReturnType<typeof abilityOf> | undefined
+    const query = build(
+      make(() => {
+        if (!current) throw new Error("no ability in context")
+        return current
+      }),
+    )
+    expect(() => query({ id: 5 })).toThrow("no ability in context")
+    current = abilityOf(() => {})
+    expect(() => query({ id: 5 })).toThrow(ForbiddenByCaslError)
+    current = author
+    expect(query({ id: 5 }).params).toEqual([5, 1])
+  })
+
+  it("is not sent as a named statement, whose text must not change", async () => {
+    const calls: (string | PgStatement)[] = []
+    const driver = pgDriver({
+      query(sent: string | PgStatement) {
+        calls.push(sent)
+        return Promise.resolve({ rows: [], rowCount: 0 })
+      },
+    })
+    await build(make(() => author, driver)).many({ id: 5 })
+    expect(typeof calls[0]).toBe("string")
+  })
+
+  it("binds a tenant id beside it", () => {
+    let current = author
+    let tenant = 1
+    const db = sumak({
+      dialect: pgDialect(),
+      schema,
+      plugins: [
+        caslAuthz({ ability: () => current, subjects: { orders: "Order" } }),
+        multiTenant({ tables: ["orders"], tenantId: () => tenant }),
+      ],
+    })
+    const query = db.selectFrom("orders").select("id").toCompiled()
+    expect(query({}).params).toEqual([1, 1])
+    current = manager
+    tenant = 4
+    expect(query({}).params).toEqual([9, 2, 3, 4])
+  })
+
+  it("a static ability compiles once", () => {
+    let reads = 0
+    const counted: AbilityLike = {
+      rulesFor: (action, subject) => {
+        reads++
+        return author.rulesFor(action, subject)
+      },
+    }
+    const query = build(
+      sumak({
+        dialect: pgDialect(),
+        schema,
+        plugins: [caslAuthz({ ability: counted, subjects: { orders: "Order" } })],
+      }),
+    )
+    query({ id: 1 })
+    query({ id: 2 })
+    expect(reads).toBe(1)
   })
 })
