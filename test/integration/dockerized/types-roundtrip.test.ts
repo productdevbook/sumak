@@ -158,7 +158,8 @@ describe.skipIf(!enabled)("every column factory on a real server", () => {
         big: 9007199254740993n,
       })
       const live = await readLiveSchema(db, after)
-      expect(planMigration(db, live.before, after).steps).toEqual([])
+      const plan = planMigration(db, live.before, after, { allowDestructive: "ignore" })
+      expect(plan.steps).toEqual([])
       await driver().execute(drop.sql, drop.params)
     },
   )
