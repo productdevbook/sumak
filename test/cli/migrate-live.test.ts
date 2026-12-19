@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { parseArgs } from "../../src/cli/args.ts"
 import { generateCommand } from "../../src/cli/commands/generate.ts"
 import { migrateCommand } from "../../src/cli/commands/migrate.ts"
-import type { SchemaSource, SumakConfig } from "../../src/cli/config.ts"
+import type { SchemaSource, CliConfig } from "../../src/cli/config.ts"
 import { CliError } from "../../src/cli/errors.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import type { Driver } from "../../src/driver/types.ts"
@@ -54,18 +54,18 @@ function recording(inner: Driver): Driver {
   }
 }
 
-const config = (schema: () => SchemaSource, extra: Partial<SumakConfig> = {}): SumakConfig => ({
+const config = (schema: () => SchemaSource, extra: Partial<CliConfig> = {}): CliConfig => ({
   dialect: "pg",
   driver: () => recording(pgliteDriver(pg)),
   schema,
   ...extra,
 })
 
-const forSchema = (v: Variant = {}, extra: Partial<SumakConfig> = {}) =>
+const forSchema = (v: Variant = {}, extra: Partial<CliConfig> = {}) =>
   config(() => buildSchema(v), extra)
 
 const migrate = async (
-  cfg: SumakConfig,
+  cfg: CliConfig,
   sub: "up" | "plan",
   flags: Record<string, string | boolean> = {},
 ): Promise<string> => {
@@ -347,7 +347,7 @@ describe("sumak migrate against a live PostgreSQL database", () => {
 
 describe("sumak generate against a live PostgreSQL database", () => {
   const generate = async (
-    cfg: SumakConfig,
+    cfg: CliConfig,
     flags: Record<string, string | boolean> = {},
   ): Promise<string> => {
     stdout = ""

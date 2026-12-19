@@ -28,6 +28,8 @@ import type { ResultContext } from "./types.ts"
  *
  * We deliberately return a partial map — plugins that enrich per-row
  * should default to `table` for any output field not in `columnSources`.
+ *
+ * @internal
  */
 export function deriveResultContext(node: ASTNode): ResultContext {
   switch (node.type) {

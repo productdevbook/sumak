@@ -1,7 +1,11 @@
 import type { ASTNode } from "../ast/nodes.ts"
 import type { CompiledQuery } from "../types.ts"
 
-/** A parameter value read when a compiled query is called, not when it is compiled. */
+/**
+ * A parameter value read when a compiled query is called, not when it is compiled.
+ *
+ * @internal
+ */
 export class LateValue {
   constructor(readonly read: () => unknown) {}
 }
@@ -17,7 +21,11 @@ export type CompileFn = (node: ASTNode, binding?: Binding) => CompiledQuery
 
 let current: Binding | undefined
 
-/** Run the plugins for a statement; a nested compile inside them starts with its own binding. */
+/**
+ * Run the plugins for a statement; a nested compile inside them starts with its own binding.
+ *
+ * @internal
+ */
 export function withBinding<T>(binding: Binding | undefined, run: () => T): T {
   const outer = current
   current = binding
@@ -28,7 +36,11 @@ export function withBinding<T>(binding: Binding | undefined, run: () => T): T {
   }
 }
 
-/** The binding of the compiled query being built, or `undefined` when the statement runs at once. */
+/**
+ * The binding of the compiled query being built, or `undefined` when the statement runs at once.
+ *
+ * @internal
+ */
 export function currentBinding(): Binding | undefined {
   return current
 }

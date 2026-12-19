@@ -12,6 +12,8 @@ import type { FeatureKey } from "../dialect/features.ts"
  * `OVER` — is a runtime error on every dialect. The BasePrinter
  * traps the misuse at print time so the bug surfaces in the
  * typechecked build step instead of a driver error.
+ *
+ * @internal
  */
 export const WINDOW_ONLY_FUNCTIONS: ReadonlySet<string> = new Set([
   "ROW_NUMBER",
@@ -31,6 +33,8 @@ export const WINDOW_ONLY_FUNCTIONS: ReadonlySet<string> = new Set([
  * SQL:92 niladic functions — these are spelled as bare keywords,
  * without parentheses, on MSSQL. Other dialects accept either form
  * but the parens-free version is universally portable.
+ *
+ * @internal
  */
 export const NILADIC_FUNCTIONS: ReadonlySet<string> = new Set([
   "CURRENT_TIMESTAMP",
@@ -50,6 +54,8 @@ export const NILADIC_FUNCTIONS: ReadonlySet<string> = new Set([
  * is emitted verbatim — users can write `"mixedCaseUdf"` or
  * `my_udf` and get back the exact casing they passed, which matters
  * for quoted identifiers in PG / case-sensitive MySQL collations.
+ *
+ * @internal
  */
 export const STANDARD_FUNCTIONS: ReadonlySet<string> = new Set([
   // Aggregates
@@ -194,6 +200,8 @@ export const STANDARD_FUNCTIONS: ReadonlySet<string> = new Set([
  * BasePrinter checks this before any dialect rewrite, so
  * `src/dialect/features.ts` is the one place that decides whether a
  * function prints on a dialect; the printers only decide *how*.
+ *
+ * @internal
  */
 export const FUNCTION_FEATURES: Readonly<Record<string, FeatureKey>> = {
   NEXTVAL: "SEQUENCE_FNS",

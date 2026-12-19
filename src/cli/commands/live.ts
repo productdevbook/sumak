@@ -2,12 +2,12 @@ import type { SchemaLike } from "../../migrate/diff.ts"
 import { readLiveSchema } from "../../migrate/live.ts"
 import type { LiveSchema } from "../../migrate/live.ts"
 import type { Sumak } from "../../sumak.ts"
-import type { SumakConfig } from "../config.ts"
+import type { CliConfig } from "../config.ts"
 import { CliError } from "../errors.ts"
 
 /** Read the live database for `migrate` and `generate`. */
 export async function readLive(
-  config: SumakConfig,
+  config: CliConfig,
   db: Sumak<any, any>,
   desired: SchemaLike,
 ): Promise<LiveSchema> {

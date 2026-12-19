@@ -40,6 +40,8 @@ import type {
  * `assertNever` — new variants added to `ExpressionNode` / `ASTNode`
  * fail at compile time here (and at runtime as a backstop), forcing
  * walker subclasses to be updated in lockstep.
+ *
+ * @internal
  */
 export class ASTWalker {
   // ── Top-level ASTNode dispatcher ─────────────────────────────────
@@ -525,6 +527,8 @@ export class ASTWalker {
  * `Array.prototype.map` variant that returns the original array when every
  * element comes back unchanged. Keeps identity stable down the walker so
  * parents can short-circuit on no-op children.
+ *
+ * @internal
  */
 export function mapPreserve<T>(arr: T[], fn: (t: T) => T): T[] {
   let changed = false

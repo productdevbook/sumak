@@ -8,6 +8,7 @@ import type { TableRefNode } from "../../ast/nodes.ts"
 
 // ── DROP TABLE ──
 
+/** @experimental */
 export class DropTableBuilder {
   private readonly node: DropTableNode
 
@@ -36,6 +37,7 @@ export class DropTableBuilder {
 
 // ── DROP INDEX ──
 
+/** @experimental */
 export class DropIndexBuilder {
   private readonly node: DropIndexNode
 
@@ -67,6 +69,7 @@ export class DropIndexBuilder {
 
 // ── DROP VIEW ──
 
+/** @experimental */
 export class DropViewBuilder {
   private readonly node: DropViewNode
 
@@ -105,6 +108,7 @@ export class DropViewBuilder {
 // compatibility, and forwards to the same AST node shape (`tables` is
 // always a single-element array).
 
+/** @experimental */
 export class TruncateTableBuilder {
   private readonly node: TruncateTableNode
 

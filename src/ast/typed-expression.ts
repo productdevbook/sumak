@@ -63,6 +63,8 @@ function expr<T>(node: ExpressionNode): Expression<T> {
  * where `val` may be a plain JavaScript value OR an expression) to branch
  * safely. Uses a hidden Symbol brand so it cannot be confused with user
  * objects that happen to have a `.node` property.
+ *
+ * @internal
  */
 export function isExpression(value: unknown): value is Expression<unknown> {
   return (
@@ -73,7 +75,11 @@ export function isExpression(value: unknown): value is Expression<unknown> {
   )
 }
 
-/** Unwrap an Expression to its underlying AST node */
+/**
+ * Unwrap an Expression to its underlying AST node
+ *
+ * @internal
+ */
 export function unwrap<T>(e: Expression<T>): ExpressionNode {
   return e.node
 }
@@ -95,6 +101,8 @@ export function unwrap<T>(e: Expression<T>): ExpressionNode {
  *
  * The check is the brand, not the shape: request data that looks like an
  * expression must not become a predicate.
+ *
+ * @internal
  */
 export function unwrapPredicate(value: unknown, method: string): ExpressionNode {
   if (isExpression(value)) return value.node
@@ -133,47 +141,66 @@ export function unwrapPredicate(value: unknown, method: string): ExpressionNode 
   )
 }
 
-/** Reference a column — type-safe version */
+/**
+ * Reference a column — type-safe version
+ *
+ * @internal
+ */
 export function typedCol<T>(column: string, table?: string): Expression<T> {
   return expr<T>(rawCol(column, table))
 }
 
-/** Wrap a literal value */
+/**
+ * Wrap a literal value
+ *
+ * @internal
+ */
 export function typedLit<T extends string | number | boolean | null>(value: T): Expression<T> {
   return expr<T>(rawLit(value))
 }
 
-/** Wrap a parameter value */
+/**
+ * Wrap a parameter value
+ *
+ * @internal
+ */
 export function typedParam<T>(index: number, value: T): Expression<T> {
   return expr<T>(rawParam(index, value))
 }
 
 // Comparison operators — enforce matching types
 
+/** @internal */
 export function typedEq<T>(left: Expression<T>, right: Expression<T>): Expression<boolean> {
   return expr<boolean>(rawEq(left.node, right.node))
 }
 
+/** @internal */
 export function typedNeq<T>(left: Expression<T>, right: Expression<T>): Expression<boolean> {
   return expr<boolean>(rawNeq(left.node, right.node))
 }
 
+/** @internal */
 export function typedGt<T>(left: Expression<T>, right: Expression<T>): Expression<boolean> {
   return expr<boolean>(rawGt(left.node, right.node))
 }
 
+/** @internal */
 export function typedGte<T>(left: Expression<T>, right: Expression<T>): Expression<boolean> {
   return expr<boolean>(rawGte(left.node, right.node))
 }
 
+/** @internal */
 export function typedLt<T>(left: Expression<T>, right: Expression<T>): Expression<boolean> {
   return expr<boolean>(rawLt(left.node, right.node))
 }
 
+/** @internal */
 export function typedLte<T>(left: Expression<T>, right: Expression<T>): Expression<boolean> {
   return expr<boolean>(rawLte(left.node, right.node))
 }
 
+/** @internal */
 export function typedLike(
   left: Expression<string>,
   right: Expression<string>,
@@ -181,6 +208,7 @@ export function typedLike(
   return expr<boolean>(rawLike(left.node, right.node))
 }
 
+/** @internal */
 export function typedBetween<T>(
   value: Expression<T>,
   low: Expression<T>,
@@ -189,6 +217,7 @@ export function typedBetween<T>(
   return expr<boolean>(rawBetween(value.node, low.node, high.node))
 }
 
+/** @internal */
 export function typedIn<T>(value: Expression<T>, list: Expression<T>[]): Expression<boolean> {
   return expr<boolean>(
     rawInList(
@@ -198,16 +227,19 @@ export function typedIn<T>(value: Expression<T>, list: Expression<T>[]): Express
   )
 }
 
+/** @internal */
 export function typedIsNull<T>(value: Expression<T>): Expression<boolean> {
   return expr<boolean>(rawIsNull(value.node))
 }
 
+/** @internal */
 export function typedIsNotNull<T>(value: Expression<T>): Expression<boolean> {
   return expr<boolean>(rawIsNull(value.node, true))
 }
 
 // Logical operators — enforce boolean operands
 
+/** @internal */
 export function typedAnd(
   left: Expression<boolean>,
   right: Expression<boolean>,
@@ -215,6 +247,7 @@ export function typedAnd(
   return expr<boolean>(rawAnd(left.node, right.node))
 }
 
+/** @internal */
 export function typedOr(
   left: Expression<boolean>,
   right: Expression<boolean>,
@@ -222,24 +255,29 @@ export function typedOr(
   return expr<boolean>(rawOr(left.node, right.node))
 }
 
+/** @internal */
 export function typedNot(operand: Expression<boolean>): Expression<boolean> {
   return expr<boolean>(rawNot(operand.node))
 }
 
 // Arithmetic — enforce numeric operands
 
+/** @internal */
 export function typedAdd(left: Expression<number>, right: Expression<number>): Expression<number> {
   return expr<number>(rawBinOp("+", left.node, right.node))
 }
 
+/** @internal */
 export function typedSub(left: Expression<number>, right: Expression<number>): Expression<number> {
   return expr<number>(rawBinOp("-", left.node, right.node))
 }
 
+/** @internal */
 export function typedMul(left: Expression<number>, right: Expression<number>): Expression<number> {
   return expr<number>(rawBinOp("*", left.node, right.node))
 }
 
+/** @internal */
 export function typedDiv(left: Expression<number>, right: Expression<number>): Expression<number> {
   return expr<number>(rawBinOp("/", left.node, right.node))
 }

@@ -1,6 +1,6 @@
 import { pathToFileURL } from "node:url"
 
-import type { SumakConfig } from "./config.ts"
+import type { CliConfig } from "./config.ts"
 import { CliError } from "./errors.ts"
 
 /**
@@ -13,7 +13,7 @@ import { CliError } from "./errors.ts"
  * taking on `tsx` / `esbuild` / similar as runtime deps, breaking
  * the zero-dep promise.
  */
-export async function loadConfig(path: string): Promise<SumakConfig> {
+export async function loadConfig(path: string): Promise<CliConfig> {
   const url = pathToFileURL(path).href
   let mod: { default?: unknown } & Record<string, unknown>
   try {
@@ -32,7 +32,7 @@ export async function loadConfig(path: string): Promise<SumakConfig> {
   if (!raw || typeof raw !== "object") {
     throw new CliError(`Config at ${path} must export a SumakConfig object as default.`)
   }
-  const cfg = raw as SumakConfig
+  const cfg = raw as CliConfig
   if (typeof cfg.dialect !== "string") {
     throw new CliError(`Config at ${path} is missing a string \`dialect\`.`)
   }

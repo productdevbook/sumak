@@ -1,5 +1,6 @@
 import type { JoinType, OrderDirection, SetOperator } from "../types.ts"
 
+/** @experimental */
 export type ASTNode =
   | SelectNode
   | InsertNode
@@ -9,6 +10,7 @@ export type ASTNode =
   | ExplainNode
   | ExpressionNode
 
+/** @experimental */
 export interface ExplainNode {
   type: "explain"
   statement: SelectNode | InsertNode | UpdateNode | DeleteNode
@@ -22,6 +24,7 @@ export interface ExplainNode {
   format?: "TEXT" | "JSON" | "YAML" | "XML" | "TREE" | "TRADITIONAL"
 }
 
+/** @experimental */
 export type ExpressionNode =
   | ColumnRefNode
   | LiteralNode
@@ -507,6 +510,8 @@ export interface LockClause {
  *
  * Treat as internal — sumak builders set and read these; user code
  * generally shouldn't.
+ *
+ * @experimental
  */
 export const QueryFlags = {
   None: 0,
@@ -559,6 +564,7 @@ export interface SetOperation {
   left?: SetOperation
 }
 
+/** @experimental */
 export interface SelectNode {
   type: "select"
   distinct: boolean
@@ -597,6 +603,7 @@ export type InsertMode =
   | "INSERT OR ROLLBACK"
   | "INSERT OR FAIL"
 
+/** @experimental */
 export interface InsertNode {
   type: "insert"
   insertMode?: InsertMode
@@ -633,6 +640,7 @@ export interface OnConflictNode {
   where?: ExpressionNode
 }
 
+/** @experimental */
 export interface UpdateNode {
   type: "update"
   table: TableRefNode
@@ -652,6 +660,7 @@ export interface UpdateNode {
   allRows?: boolean
 }
 
+/** @experimental */
 export interface DeleteNode {
   type: "delete"
   table: TableRefNode
@@ -698,6 +707,7 @@ export interface MergeWhenNotMatchedBySource {
   set?: { column: string; value: ExpressionNode }[]
 }
 
+/** @experimental */
 export interface MergeNode {
   type: "merge"
   target: TableRefNode
@@ -723,6 +733,7 @@ export interface MergeNode {
   flags?: QueryFlags
 }
 
+/** @internal */
 export function createMergeNode(
   target: TableRefNode,
   source: TableRefNode | SubqueryNode,
@@ -741,10 +752,12 @@ export function createMergeNode(
   }
 }
 
+/** @internal */
 export function tableRef(name: string, alias?: string, schema?: string): TableRefNode {
   return Object.freeze({ type: "table_ref" as const, name, alias, schema })
 }
 
+/** @internal */
 export function createSelectNode(): SelectNode {
   return {
     type: "select",
@@ -757,6 +770,7 @@ export function createSelectNode(): SelectNode {
   }
 }
 
+/** @internal */
 export function createInsertNode(table: TableRefNode): InsertNode {
   return {
     type: "insert",
@@ -768,6 +782,7 @@ export function createInsertNode(table: TableRefNode): InsertNode {
   }
 }
 
+/** @internal */
 export function createUpdateNode(table: TableRefNode): UpdateNode {
   return {
     type: "update",
@@ -779,6 +794,7 @@ export function createUpdateNode(table: TableRefNode): UpdateNode {
   }
 }
 
+/** @internal */
 export function createDeleteNode(table: TableRefNode): DeleteNode {
   return {
     type: "delete",

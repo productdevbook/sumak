@@ -73,6 +73,7 @@ import {
 } from "./set-operation.ts"
 import type { Printer } from "./types.ts"
 
+/** @internal */
 export class BasePrinter implements Printer {
   protected params: unknown[] = []
   protected dialect: SQLDialect

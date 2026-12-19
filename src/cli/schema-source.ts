@@ -2,7 +2,7 @@ import type { Driver } from "../driver/types.ts"
 import type { SchemaLike } from "../migrate/diff.ts"
 import { isSchema } from "../schema/define-schema.ts"
 import { sumak, Sumak } from "../sumak.ts"
-import type { SumakConfig } from "./config.ts"
+import type { CliConfig } from "./config.ts"
 import { loadDialect } from "./dialect.ts"
 import { CliError } from "./errors.ts"
 
@@ -17,7 +17,7 @@ export interface ResolvedSchema {
  * `sumak({ schema })` instance was built from, so enums, views, functions, triggers, rls and
  * policies are not dropped on the way.
  */
-export async function resolveSchema(config: SumakConfig, driver: Driver): Promise<ResolvedSchema> {
+export async function resolveSchema(config: CliConfig, driver: Driver): Promise<ResolvedSchema> {
   const value = await config.schema()
   const dialect = loadDialect(config.dialect)
   if (isSchema(value)) {

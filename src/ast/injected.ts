@@ -4,11 +4,16 @@ interface Injected {
   readonly injectedBy?: string
 }
 
-/** The plugin that added this conjunct, or `undefined` for one the statement's author wrote. */
+/**
+ * The plugin that added this conjunct, or `undefined` for one the statement's author wrote.
+ *
+ * @internal
+ */
 export function injectedBy(expr: ExpressionNode): string | undefined {
   return (expr as Injected).injectedBy
 }
 
+/** @internal */
 export function markInjected(expr: ExpressionNode, plugin: string): ExpressionNode {
   const injected: Injected = { injectedBy: plugin }
   return { ...expr, ...injected }
@@ -32,6 +37,8 @@ function conjuncts(expr: ExpressionNode | undefined): ExpressionNode[] {
 /**
  * Mark the conjuncts of `after` that `before` did not have. A plugin that rewrites the author's
  * conjuncts instead of adding some leaves the count unchanged, so nothing is marked.
+ *
+ * @internal
  */
 export function markNewConjuncts(
   before: ExpressionNode | undefined,

@@ -3,6 +3,14 @@ import type { ASTNode, InsertNode, UpdateNode } from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
 import type { PluginTargets, SumakPlugin } from "./types.ts"
 
+export interface OptimisticLockConfig {
+  tables: string[]
+  column?: string
+  currentVersion?: number | (() => number)
+  /** Version seeded on every INSERT. Defaults to 1. */
+  initialVersion?: number
+}
+
 /**
  * Plugin that implements optimistic locking for configured tables.
  *
@@ -25,6 +33,8 @@ import type { PluginTargets, SumakPlugin } from "./types.ts"
  * db.update("users").set({ name: "Bob" }).where(...).toSQL()
  * // UPDATE ... SET "version" = "version" + 1 WHERE ... AND "version" = $N
  * ```
+ *
+ * @internal
  */
 export class OptimisticLockPlugin implements SumakPlugin {
   readonly name = "optimistic-lock"
@@ -34,13 +44,7 @@ export class OptimisticLockPlugin implements SumakPlugin {
   private initialVersion: number
   readonly targets: PluginTargets
 
-  constructor(config: {
-    tables: string[]
-    column?: string
-    currentVersion?: number | (() => number)
-    /** Version seeded on every INSERT. Defaults to 1. */
-    initialVersion?: number
-  }) {
+  constructor(config: OptimisticLockConfig) {
     this.tables = new Set(config.tables)
     this.targets = {
       tables: [...config.tables],

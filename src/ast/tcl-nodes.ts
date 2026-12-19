@@ -57,6 +57,7 @@ export interface SetTransactionNode {
   access?: AccessMode
 }
 
+/** @experimental */
 export type TclNode =
   | BeginNode
   | CommitNode

@@ -102,6 +102,8 @@
     }
   },
   "scripts": {
+    "api": "node scripts/api-report.ts",
+    "api:check": "node scripts/api-report.ts --check",
     "build": "tsdown",
     "dev": "vitest",
     "lint": "oxlint . && oxfmt --check .",

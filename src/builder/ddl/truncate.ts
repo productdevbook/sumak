@@ -38,6 +38,8 @@ export type TruncateTableArg = string | { name: string; schema?: string }
  * compileDDL(db, truncate("events").only().restartIdentity().build())
  *   // PG: TRUNCATE TABLE ONLY "events" RESTART IDENTITY
  * ```
+ *
+ * @experimental
  */
 export class TruncateBuilder {
   private readonly node: TruncateTableNode

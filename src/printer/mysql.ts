@@ -22,6 +22,7 @@ import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
 import { BasePrinter } from "./base.ts"
 
+/** @internal */
 export class MysqlPrinter extends BasePrinter {
   constructor() {
     super("mysql")

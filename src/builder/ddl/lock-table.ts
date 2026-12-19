@@ -39,6 +39,8 @@ export type LockMode = NonNullable<LockTableNode["mode"]>
  * `LOCK TABLES name READ|WRITE` has a different grammar and
  * transaction story, MSSQL uses per-query table hints
  * (`WITH (TABLOCK)`), and SQLite has no equivalent at all.
+ *
+ * @experimental
  */
 export class LockTableBuilder {
   private readonly node: LockTableNode

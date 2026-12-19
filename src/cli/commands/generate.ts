@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 
 import { planMigration } from "../../migrate/runner.ts"
 import { quoteIdentifier } from "../../utils/identifier.ts"
-import type { SumakConfig } from "../config.ts"
+import type { CliConfig } from "../config.ts"
 import { resolveSchema } from "../schema-source.ts"
 import { printWarnings, readLive, requireDestructive } from "./live.ts"
 
@@ -20,7 +20,7 @@ import { printWarnings, readLive, requireDestructive } from "./live.ts"
  * set, in which case it's written to that file.
  */
 export async function generateCommand(
-  config: SumakConfig,
+  config: CliConfig,
   args: {
     readonly flags: Readonly<Record<string, string | boolean>>
     readonly positional: readonly string[]

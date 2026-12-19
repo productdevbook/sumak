@@ -13,11 +13,14 @@ import type { OnQueryListener, QueryEvent, QueryEventKind } from "./driver/types
  * Structural shim for the subset of `@opentelemetry/api` that sumak
  * speaks to. Drop in the real `@opentelemetry/api`'s `Tracer` and it
  * just works — this interface is the common subset.
+ *
+ * @experimental
  */
 export interface OtelTracer {
   startSpan(name: string, options?: OtelSpanOptions): OtelSpan
 }
 
+/** @experimental */
 export interface OtelSpan {
   setAttribute(key: string, value: string | number | boolean): void
   setStatus(status: { code: OtelSpanStatusCode; message?: string }): void
@@ -25,6 +28,7 @@ export interface OtelSpan {
   end(endTime?: number): void
 }
 
+/** @experimental */
 export interface OtelSpanOptions {
   kind?: OtelSpanKind
   attributes?: Record<string, string | number | boolean>
@@ -36,6 +40,8 @@ export interface OtelSpanOptions {
  * resolves to numbers 0..4; we inline the values so callers who pass
  * a real tracer get matching kinds, and callers who supply a hand-
  * rolled mock can choose whether to consume them.
+ *
+ * @experimental
  */
 export const OtelSpanKind = {
   INTERNAL: 0,
@@ -46,6 +52,7 @@ export const OtelSpanKind = {
 } as const
 export type OtelSpanKind = (typeof OtelSpanKind)[keyof typeof OtelSpanKind]
 
+/** @experimental */
 export const OtelSpanStatusCode = {
   UNSET: 0,
   OK: 1,
@@ -53,6 +60,7 @@ export const OtelSpanStatusCode = {
 } as const
 export type OtelSpanStatusCode = (typeof OtelSpanStatusCode)[keyof typeof OtelSpanStatusCode]
 
+/** @experimental */
 export interface InstrumentOptions {
   readonly tracer: OtelTracer
   /**
@@ -98,6 +106,8 @@ export interface InstrumentOptions {
  *
  * For composition with an existing logger, use
  * {@link combineListeners}.
+ *
+ * @experimental
  */
 export function createOtelListener(options: InstrumentOptions): OnQueryListener {
   const { tracer, dbSystem, dbName, spanName, includeSql = false } = options
@@ -156,6 +166,8 @@ export function createOtelListener(options: InstrumentOptions): OnQueryListener 
  * Compose multiple onQuery listeners into one. Each listener is called
  * in order; errors from individual listeners are swallowed (the
  * contract of `OnQueryListener`).
+ *
+ * @experimental
  */
 export function combineListeners(...listeners: OnQueryListener[]): OnQueryListener {
   return (event) => {
@@ -174,6 +186,8 @@ export function combineListeners(...listeners: OnQueryListener[]): OnQueryListen
  * `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `BEGIN`, `COMMIT`, `ROLLBACK`.
  * Falls back to `undefined` when the statement doesn't start with a
  * recognised keyword (ad-hoc DDL, raw exec).
+ *
+ * @experimental
  */
 export function operationOf(event: QueryEvent): string | undefined {
   if (event.kind === "transaction") {

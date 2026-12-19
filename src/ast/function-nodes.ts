@@ -18,6 +18,7 @@ export type DateIntervalUnit = "year" | "month" | "week" | "day" | "hour" | "min
  * arguments it refuses, used by the typed builders in `query/`.
  */
 
+/** @internal */
 export function assertMinArity(name: string, args: readonly unknown[], min: number): void {
   if (args.length < min) {
     const words = ["zero", "one", "two", "three"]
@@ -80,6 +81,7 @@ function binOp(op: string, left: ExpressionNode, right: ExpressionNode): Express
   return { type: "binary_op", op, left, right }
 }
 
+/** @internal */
 export function caseExpression(
   operand: ExpressionNode | undefined,
   whens: { condition: ExpressionNode; result: ExpressionNode }[],
@@ -93,10 +95,12 @@ export function caseExpression(
   return { type: "case", operand, whens, else_ }
 }
 
+/** @internal */
 export function arrayLiteral(elements: ExpressionNode[]): ExpressionNode {
   return { type: "array_expr", elements }
 }
 
+/** @internal */
 export function jsonBuildObject(...pairs: [string, ExpressionNode][]): ExpressionNode {
   assertMinArity("jsonBuildObject", pairs, 1)
   const args: ExpressionNode[] = []
@@ -107,6 +111,7 @@ export function jsonBuildObject(...pairs: [string, ExpressionNode][]): Expressio
   return rawFn("JSON_BUILD_OBJECT", args)
 }
 
+/** @internal */
 export function quantified(
   quantifier: "ANY" | "ALL" | "SOME",
   node: ExpressionNode,
@@ -125,14 +130,17 @@ export function quantified(
   return { type: "quantified", quantifier, operand: node }
 }
 
+/** @internal */
 export function any(operand: ExpressionNode): ExpressionNode {
   return quantified("ANY", operand)
 }
 
+/** @internal */
 export function all(operand: ExpressionNode): ExpressionNode {
   return quantified("ALL", operand)
 }
 
+/** @internal */
 export function grouping(
   kind: "grouping_sets" | "cube" | "rollup",
   sets: ReadonlyArray<ReadonlyArray<ExpressionNode>>,
@@ -148,18 +156,22 @@ export function grouping(
   return { type: "grouping", kind, sets: sets.map((s) => [...s]) }
 }
 
+/** @internal */
 export function groupingSets(sets: ReadonlyArray<ReadonlyArray<ExpressionNode>>): ExpressionNode {
   return grouping("grouping_sets", sets)
 }
 
+/** @internal */
 export function cube(...columns: ExpressionNode[]): ExpressionNode {
   return grouping("cube", [columns])
 }
 
+/** @internal */
 export function rollup(...columns: ExpressionNode[]): ExpressionNode {
   return grouping("rollup", [columns])
 }
 
+/** @internal */
 export function dateInterval(
   fnName: "dateAdd" | "dateSub",
   expr: ExpressionNode,
@@ -180,6 +192,7 @@ export function dateInterval(
   return { type: "date_interval", expr, amount: signedAmount, unit }
 }
 
+/** @internal */
 export function dateAdd(
   expr: ExpressionNode,
   amount: number,
@@ -188,6 +201,7 @@ export function dateAdd(
   return dateInterval("dateAdd", expr, amount, unit)
 }
 
+/** @internal */
 export function dateSub(
   expr: ExpressionNode,
   amount: number,
@@ -196,6 +210,7 @@ export function dateSub(
   return dateInterval("dateSub", expr, amount, unit)
 }
 
+/** @internal */
 export function count(expr?: ExpressionNode): ExpressionNode {
   return rawFn("COUNT", [expr ?? rawStar()])
 }
@@ -209,6 +224,7 @@ function ordered(orderBy: OrderedBy[] | undefined) {
   return orderBy?.map((o) => ({ expr: o.expr, direction: o.direction ?? "ASC" }))
 }
 
+/** @internal */
 export function stringAgg(
   expr: ExpressionNode,
   delimiter: string,
@@ -222,10 +238,12 @@ export function stringAgg(
   }
 }
 
+/** @internal */
 export function arrayAgg(expr: ExpressionNode, orderBy?: OrderedBy[]): ExpressionNode {
   return { type: "function_call", name: "ARRAY_AGG", args: [expr], orderBy: ordered(orderBy) }
 }
 
+/** @internal */
 export function coalesce(...args: ExpressionNode[]): ExpressionNode {
   // Every dialect rejects `COALESCE()`. Catch at build time so the error
   // points at the caller, not at the driver's eventual parse failure.
@@ -233,10 +251,12 @@ export function coalesce(...args: ExpressionNode[]): ExpressionNode {
   return rawFn("COALESCE", args)
 }
 
+/** @internal */
 export function nullif(a: ExpressionNode, b: ExpressionNode): ExpressionNode {
   return rawFn("NULLIF", [a, b])
 }
 
+/** @internal */
 export function greatest(...args: ExpressionNode[]): ExpressionNode {
   // Each dialect that supports GREATEST rejects the zero-arg form;
   // one-arg is technically legal on some but nonsensical.
@@ -244,27 +264,33 @@ export function greatest(...args: ExpressionNode[]): ExpressionNode {
   return rawFn("GREATEST", args)
 }
 
+/** @internal */
 export function least(...args: ExpressionNode[]): ExpressionNode {
   assertMinArity("least", args, 2)
   return rawFn("LEAST", args)
 }
 
+/** @internal */
 export function rowNumber(): ExpressionNode {
   return rawFn("ROW_NUMBER", [])
 }
 
+/** @internal */
 export function rank(): ExpressionNode {
   return rawFn("RANK", [])
 }
 
+/** @internal */
 export function denseRank(): ExpressionNode {
   return rawFn("DENSE_RANK", [])
 }
 
+/** @internal */
 export function ntile(n: number): ExpressionNode {
   return rawFn("NTILE", [rawLit(n)])
 }
 
+/** @internal */
 export function lag(
   expr: ExpressionNode,
   offset?: number,
@@ -276,6 +302,7 @@ export function lag(
   return rawFn("LAG", args)
 }
 
+/** @internal */
 export function lead(
   expr: ExpressionNode,
   offset?: number,
@@ -287,45 +314,54 @@ export function lead(
   return rawFn("LEAD", args)
 }
 
+/** @internal */
 export function upper(expr: ExpressionNode): ExpressionNode {
   return rawFn("UPPER", [expr])
 }
 
+/** @internal */
 export function lower(expr: ExpressionNode): ExpressionNode {
   return rawFn("LOWER", [expr])
 }
 
+/** @internal */
 export function concat(...args: ExpressionNode[]): ExpressionNode {
   assertMinArity("concat", args, 1)
   return rawFn("CONCAT", args)
 }
 
+/** @internal */
 export function substring(expr: ExpressionNode, start: number, length?: number): ExpressionNode {
   const args: ExpressionNode[] = [expr, rawLit(start)]
   if (length !== undefined) args.push(rawLit(length))
   return rawFn("SUBSTRING", args)
 }
 
+/** @internal */
 export function trim(expr: ExpressionNode): ExpressionNode {
   return rawFn("TRIM", [expr])
 }
 
+/** @internal */
 export function ltrim(expr: ExpressionNode, chars?: ExpressionNode): ExpressionNode {
   const args: ExpressionNode[] = [expr]
   if (chars !== undefined) args.push(chars)
   return rawFn("LTRIM", args)
 }
 
+/** @internal */
 export function rtrim(expr: ExpressionNode, chars?: ExpressionNode): ExpressionNode {
   const args: ExpressionNode[] = [expr]
   if (chars !== undefined) args.push(chars)
   return rawFn("RTRIM", args)
 }
 
+/** @internal */
 export function length(expr: ExpressionNode): ExpressionNode {
   return rawFn("LENGTH", [expr])
 }
 
+/** @internal */
 export function replace(
   haystack: ExpressionNode,
   needle: ExpressionNode,
@@ -334,6 +370,7 @@ export function replace(
   return rawFn("REPLACE", [haystack, needle, replacement])
 }
 
+/** @internal */
 export function position(needle: ExpressionNode, haystack: ExpressionNode): ExpressionNode {
   const fnNode: FunctionCallNode = {
     type: "function_call",
@@ -344,6 +381,7 @@ export function position(needle: ExpressionNode, haystack: ExpressionNode): Expr
   return fnNode
 }
 
+/** @internal */
 export function overlay(
   target: ExpressionNode,
   replacement: ExpressionNode,
@@ -361,10 +399,12 @@ export function overlay(
   return fnNode
 }
 
+/** @internal */
 export function reverse(expr: ExpressionNode): ExpressionNode {
   return rawFn("REVERSE", [expr])
 }
 
+/** @internal */
 export function regexpReplace(
   haystack: ExpressionNode,
   pattern: string,
@@ -376,6 +416,7 @@ export function regexpReplace(
   return rawFn("REGEXP_REPLACE", args)
 }
 
+/** @internal */
 export function regexpLike(
   haystack: ExpressionNode,
   pattern: string,
@@ -386,6 +427,7 @@ export function regexpLike(
   return rawFn("REGEXP_LIKE", args)
 }
 
+/** @internal */
 export function regexpMatches(
   haystack: ExpressionNode,
   pattern: string,
@@ -396,6 +438,7 @@ export function regexpMatches(
   return rawFn("REGEXP_MATCHES", args)
 }
 
+/** @internal */
 export function regexpSubstr(
   haystack: ExpressionNode,
   pattern: string,
@@ -424,80 +467,99 @@ export function regexpSubstr(
   return rawFn("REGEXP_SUBSTR", args)
 }
 
+/** @internal */
 export function abs(expr: ExpressionNode): ExpressionNode {
   return rawFn("ABS", [expr])
 }
 
+/** @internal */
 export function round(expr: ExpressionNode, precision?: number): ExpressionNode {
   const args: ExpressionNode[] = [expr]
   if (precision !== undefined) args.push(rawLit(precision))
   return rawFn("ROUND", args)
 }
 
+/** @internal */
 export function ceil(expr: ExpressionNode): ExpressionNode {
   return rawFn("CEIL", [expr])
 }
 
+/** @internal */
 export function floor(expr: ExpressionNode): ExpressionNode {
   return rawFn("FLOOR", [expr])
 }
 
+/** @internal */
 export function power(base: ExpressionNode, exponent: ExpressionNode): ExpressionNode {
   return rawFn("POWER", [base, exponent])
 }
 
+/** @internal */
 export function sqrt(expr: ExpressionNode): ExpressionNode {
   return rawFn("SQRT", [expr])
 }
 
+/** @internal */
 export function ln(expr: ExpressionNode): ExpressionNode {
   return rawFn("LN", [expr])
 }
 
+/** @internal */
 export function log(expr: ExpressionNode): ExpressionNode {
   return rawFn("LOG", [expr])
 }
 
+/** @internal */
 export function exp(expr: ExpressionNode): ExpressionNode {
   return rawFn("EXP", [expr])
 }
 
+/** @internal */
 export function sign(expr: ExpressionNode): ExpressionNode {
   return rawFn("SIGN", [expr])
 }
 
+/** @internal */
 export function pi(): ExpressionNode {
   return rawFn("PI", [])
 }
 
+/** @internal */
 export function degrees(expr: ExpressionNode): ExpressionNode {
   return rawFn("DEGREES", [expr])
 }
 
+/** @internal */
 export function radians(expr: ExpressionNode): ExpressionNode {
   return rawFn("RADIANS", [expr])
 }
 
+/** @internal */
 export function sin(expr: ExpressionNode): ExpressionNode {
   return rawFn("SIN", [expr])
 }
 
+/** @internal */
 export function cos(expr: ExpressionNode): ExpressionNode {
   return rawFn("COS", [expr])
 }
 
+/** @internal */
 export function tan(expr: ExpressionNode): ExpressionNode {
   return rawFn("TAN", [expr])
 }
 
+/** @internal */
 export function now(): ExpressionNode {
   return rawFn("NOW", [])
 }
 
+/** @internal */
 export function currentTimestamp(): ExpressionNode {
   return rawFn("CURRENT_TIMESTAMP", [])
 }
 
+/** @internal */
 export function extract(field: string, expr: ExpressionNode): ExpressionNode {
   const upper = field.toUpperCase()
   if (!EXTRACT_FIELDS.has(upper)) {
@@ -516,6 +578,7 @@ export function extract(field: string, expr: ExpressionNode): ExpressionNode {
   return fnNode
 }
 
+/** @internal */
 export function dateTrunc(unit: string, expr: ExpressionNode): ExpressionNode {
   // Validate the unit looks like a SQL identifier — PG accepts a fixed
   // list (microseconds … millennium) and rejects anything else at
@@ -531,6 +594,7 @@ export function dateTrunc(unit: string, expr: ExpressionNode): ExpressionNode {
   return rawFn("DATE_TRUNC", [rawLit(unit.toLowerCase()), exprNode])
 }
 
+/** @internal */
 export function age(end: ExpressionNode, start?: ExpressionNode): ExpressionNode {
   const endNode = end
   const args: ExpressionNode[] = [endNode]
@@ -540,16 +604,19 @@ export function age(end: ExpressionNode, start?: ExpressionNode): ExpressionNode
   return rawFn("AGE", args)
 }
 
+/** @internal */
 export function nextval(seqName: string): ExpressionNode {
   validateSequenceName(seqName)
   return rawFn("NEXTVAL", [rawLit(seqName)])
 }
 
+/** @internal */
 export function currval(seqName: string): ExpressionNode {
   validateSequenceName(seqName)
   return rawFn("CURRVAL", [rawLit(seqName)])
 }
 
+/** @internal */
 export function setval(seqName: string, value: number, isCalled?: boolean): ExpressionNode {
   validateSequenceName(seqName)
   if (!Number.isFinite(value) || !Number.isInteger(value)) {
@@ -564,6 +631,7 @@ export function setval(seqName: string, value: number, isCalled?: boolean): Expr
   return rawFn("SETVAL", args)
 }
 
+/** @internal */
 export function jsonValue(
   jsonExpr: ExpressionNode,
   path: string,
@@ -581,6 +649,7 @@ export function jsonValue(
   return fnNode
 }
 
+/** @internal */
 export function jsonQuery(
   jsonExpr: ExpressionNode,
   path: string,
@@ -598,6 +667,7 @@ export function jsonQuery(
   return fnNode
 }
 
+/** @internal */
 export function jsonExists(jsonExpr: ExpressionNode, path: string): ExpressionNode {
   const node = jsonExpr
   return {
@@ -607,50 +677,62 @@ export function jsonExists(jsonExpr: ExpressionNode, path: string): ExpressionNo
   }
 }
 
+/** @internal */
 export function toJson(expr: ExpressionNode): ExpressionNode {
   return rawFn("TO_JSON", [expr])
 }
 
+/** @internal */
 export function arrayContains(arr: ExpressionNode, values: ExpressionNode): ExpressionNode {
   return binOp("@>", arr, values)
 }
 
+/** @internal */
 export function arrayContainedBy(arr: ExpressionNode, values: ExpressionNode): ExpressionNode {
   return binOp("<@", arr, values)
 }
 
+/** @internal */
 export function arrayOverlaps(arr: ExpressionNode, values: ExpressionNode): ExpressionNode {
   return binOp("&&", arr, values)
 }
 
+/** @internal */
 export function arrayAppend(arr: ExpressionNode, element: ExpressionNode): ExpressionNode {
   return rawFn("ARRAY_APPEND", [arr, element])
 }
 
+/** @internal */
 export function arrayPrepend(element: ExpressionNode, arr: ExpressionNode): ExpressionNode {
   return rawFn("ARRAY_PREPEND", [element, arr])
 }
 
+/** @internal */
 export function arrayCat(arr1: ExpressionNode, arr2: ExpressionNode): ExpressionNode {
   return rawFn("ARRAY_CAT", [arr1, arr2])
 }
 
+/** @internal */
 export function arrayLength(arr: ExpressionNode, dim: number = 1): ExpressionNode {
   return rawFn("ARRAY_LENGTH", [arr, rawLit(dim)])
 }
 
+/** @internal */
 export function arrayPositions(arr: ExpressionNode, element: ExpressionNode): ExpressionNode {
   return rawFn("ARRAY_POSITIONS", [arr, element])
 }
 
+/** @internal */
 export function arrayPosition(arr: ExpressionNode, element: ExpressionNode): ExpressionNode {
   return rawFn("ARRAY_POSITION", [arr, element])
 }
 
+/** @internal */
 export function arrayRemove(arr: ExpressionNode, element: ExpressionNode): ExpressionNode {
   return rawFn("ARRAY_REMOVE", [arr, element])
 }
 
+/** @internal */
 export function arrayReplace(
   arr: ExpressionNode,
   find: ExpressionNode,
@@ -659,6 +741,7 @@ export function arrayReplace(
   return rawFn("ARRAY_REPLACE", [arr, find, replacement])
 }
 
+/** @internal */
 export function arrayToString(
   arr: ExpressionNode,
   separator: ExpressionNode,
@@ -671,10 +754,12 @@ export function arrayToString(
   return rawFn("ARRAY_TO_STRING", args)
 }
 
+/** @internal */
 export function unnest(arr: ExpressionNode): ExpressionNode {
   return rawFn("UNNEST", [arr])
 }
 
+/** @internal */
 export function tuple(...exprs: ExpressionNode[]): ExpressionNode {
   // `()` is a syntax error across PG / MySQL / SQLite / MSSQL. A single-
   // element tuple emits `(x)` — equivalent to a parenthesized expression
@@ -687,6 +772,7 @@ export function tuple(...exprs: ExpressionNode[]): ExpressionNode {
   return node
 }
 
+/** @internal */
 export function textSearch(
   columns: ExpressionNode[],
   query: ExpressionNode,
@@ -702,24 +788,29 @@ export function textSearch(
   return node
 }
 
+/** @internal */
 export function sqlFn(name: string, ...args: ExpressionNode[]): ExpressionNode {
   validateFunctionName(name)
   return rawFn(name, args)
 }
 
+/** @internal */
 export function unsafeSqlFn(name: string, ...args: ExpressionNode[]): ExpressionNode {
   notifyUnsafeUsage("unsafeSqlFn", name)
   return rawFn(name, args)
 }
 
+/** @internal */
 export function mergeAction(): ExpressionNode {
   return rawFn("MERGE_ACTION", [])
 }
 
+/** @internal */
 export function mergeActionMssql(): ExpressionNode {
   return rawFn(MSSQL_ACTION_FUNCTION_NAME, [])
 }
 
+/** @internal */
 export function countDistinct(expr: ExpressionNode): ExpressionNode {
   const node: FunctionCallNode = {
     type: "function_call",
@@ -730,6 +821,7 @@ export function countDistinct(expr: ExpressionNode): ExpressionNode {
   return node
 }
 
+/** @internal */
 export function sumDistinct(expr: ExpressionNode): ExpressionNode {
   const node: FunctionCallNode = {
     type: "function_call",
@@ -740,10 +832,12 @@ export function sumDistinct(expr: ExpressionNode): ExpressionNode {
   return node
 }
 
+/** @internal */
 export function sum(expr: ExpressionNode): ExpressionNode {
   return rawFn("SUM", [expr])
 }
 
+/** @internal */
 export function avgDistinct(expr: ExpressionNode): ExpressionNode {
   const node: FunctionCallNode = {
     type: "function_call",
@@ -754,115 +848,143 @@ export function avgDistinct(expr: ExpressionNode): ExpressionNode {
   return node
 }
 
+/** @internal */
 export function avg(expr: ExpressionNode): ExpressionNode {
   return rawFn("AVG", [expr])
 }
 
+/** @internal */
 export function min(expr: ExpressionNode): ExpressionNode {
   return rawFn("MIN", [expr])
 }
 
+/** @internal */
 export function max(expr: ExpressionNode): ExpressionNode {
   return rawFn("MAX", [expr])
 }
 
+/** @internal */
 export function anyValue(expr: ExpressionNode): ExpressionNode {
   return rawFn("ANY_VALUE", [expr])
 }
 
+/** @internal */
 export function groupingOf(...exprs: ExpressionNode[]): ExpressionNode {
   assertMinArity("grouping", exprs, 1)
   return rawFn("GROUPING", exprs)
 }
 
+/** @internal */
 export function jsonAgg(expr: ExpressionNode): ExpressionNode {
   return rawFn("JSON_AGG", [expr])
 }
 
+/** @internal */
 export function percentileCont(fraction: number): ExpressionNode {
   return rawFn("PERCENTILE_CONT", [rawLit(fraction)])
 }
 
+/** @internal */
 export function percentileDisc(fraction: number): ExpressionNode {
   return rawFn("PERCENTILE_DISC", [rawLit(fraction)])
 }
 
+/** @internal */
 export function stddev(expr: ExpressionNode): ExpressionNode {
   return rawFn("STDDEV", [expr])
 }
 
+/** @internal */
 export function stddevSamp(expr: ExpressionNode): ExpressionNode {
   return rawFn("STDDEV_SAMP", [expr])
 }
 
+/** @internal */
 export function stddevPop(expr: ExpressionNode): ExpressionNode {
   return rawFn("STDDEV_POP", [expr])
 }
 
+/** @internal */
 export function variance(expr: ExpressionNode): ExpressionNode {
   return rawFn("VARIANCE", [expr])
 }
 
+/** @internal */
 export function varianceSamp(expr: ExpressionNode): ExpressionNode {
   return rawFn("VAR_SAMP", [expr])
 }
 
+/** @internal */
 export function variancePop(expr: ExpressionNode): ExpressionNode {
   return rawFn("VAR_POP", [expr])
 }
 
+/** @internal */
 export function corr(y: ExpressionNode, x: ExpressionNode): ExpressionNode {
   return rawFn("CORR", [y, x])
 }
 
+/** @internal */
 export function covarPop(y: ExpressionNode, x: ExpressionNode): ExpressionNode {
   return rawFn("COVAR_POP", [y, x])
 }
 
+/** @internal */
 export function covarSamp(y: ExpressionNode, x: ExpressionNode): ExpressionNode {
   return rawFn("COVAR_SAMP", [y, x])
 }
 
+/** @internal */
 export function regrSlope(y: ExpressionNode, x: ExpressionNode): ExpressionNode {
   return rawFn("REGR_SLOPE", [y, x])
 }
 
+/** @internal */
 export function regrIntercept(y: ExpressionNode, x: ExpressionNode): ExpressionNode {
   return rawFn("REGR_INTERCEPT", [y, x])
 }
 
+/** @internal */
 export function bitAnd(expr: ExpressionNode): ExpressionNode {
   return rawFn("BIT_AND", [expr])
 }
 
+/** @internal */
 export function bitOr(expr: ExpressionNode): ExpressionNode {
   return rawFn("BIT_OR", [expr])
 }
 
+/** @internal */
 export function bitXor(expr: ExpressionNode): ExpressionNode {
   return rawFn("BIT_XOR", [expr])
 }
 
+/** @internal */
 export function boolAnd(expr: ExpressionNode): ExpressionNode {
   return rawFn("BOOL_AND", [expr])
 }
 
+/** @internal */
 export function boolOr(expr: ExpressionNode): ExpressionNode {
   return rawFn("BOOL_OR", [expr])
 }
 
+/** @internal */
 export function firstValue(expr: ExpressionNode): ExpressionNode {
   return rawFn("FIRST_VALUE", [expr])
 }
 
+/** @internal */
 export function lastValue(expr: ExpressionNode): ExpressionNode {
   return rawFn("LAST_VALUE", [expr])
 }
 
+/** @internal */
 export function nthValue(expr: ExpressionNode, n: number): ExpressionNode {
   return rawFn("NTH_VALUE", [expr, rawLit(n)])
 }
 
+/** @internal */
 export function regrR2(y: ExpressionNode, x: ExpressionNode): ExpressionNode {
   return rawFn("REGR_R2", [y, x])
 }

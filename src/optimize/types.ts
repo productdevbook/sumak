@@ -3,6 +3,8 @@ import type { ASTNode } from "../ast/nodes.ts"
 /**
  * A rewrite rule, run only when the instance opts in with `sumak({ optimize: { rules } })`.
  * Rules run before the plugins, repeatedly until none changes the statement.
+ *
+ * @experimental
  */
 export interface RewriteRule {
   /** Unique rule name for debugging and ordering. */

@@ -11,6 +11,8 @@ import type { ColumnType } from "./types.ts"
  * Composite primary key. Either a bare list of columns (auto-named by
  * the DB engine) or an object with an explicit name for predictable
  * migrations across deployments.
+ *
+ * @experimental
  */
 export type PrimaryKeyDef = readonly string[] | { name?: string; columns: readonly string[] }
 
@@ -22,6 +24,8 @@ export type PrimaryKeyDef = readonly string[] | { name?: string; columns: readon
  * Only PG supports the modifier; the DDL printer throws
  * `UnsupportedDialectFeatureError` on MySQL/SQLite/MSSQL when the flag
  * is on.
+ *
+ * @experimental
  */
 export type UniqueDef =
   | readonly string[]
@@ -32,6 +36,8 @@ export type UniqueDef =
  * fragment (schema-author controlled — never user input) or a sumak
  * {@link Expression} whose AST node is preserved so the printer applies
  * dialect-correct quoting and parameter binding.
+ *
+ * @experimental
  */
 export interface CheckDef {
   readonly name?: string
@@ -42,6 +48,8 @@ export interface CheckDef {
  * Named / composite foreign key declared at the table level. The
  * column-level `.references()` short form is unchanged; this is for the
  * cases it can't express (named constraint, multi-column FK).
+ *
+ * @experimental
  */
 export interface ForeignKeyDef {
   readonly name?: string
@@ -59,6 +67,8 @@ export interface ForeignKeyDef {
  * {@link Expression} whose AST node is preserved. `operator` is the
  * literal SQL operator token (`=`, `<`, `>`, `&&`, `<>`, etc.) and is
  * validated for safety before splicing into emitted DDL.
+ *
+ * @experimental
  */
 export interface ExcludeElementDef {
   readonly expr: string | Expression<unknown>
@@ -89,6 +99,8 @@ export interface ExcludeElementDef {
  * partial-predicate shape as on partial indexes — handy for "at most
  * one active row per priority" patterns. PG only; the DDL printer
  * throws `UnsupportedDialectFeatureError` on MySQL / SQLite / MSSQL.
+ *
+ * @experimental
  */
 export interface ExcludeDef {
   readonly name?: string
@@ -112,6 +124,8 @@ export interface TableConstraints {
 /**
  * A single column (ASC by default) or `{ column, direction }` in a
  * table index definition. Mirrors {@link CreateIndexNode.columns}.
+ *
+ * @experimental
  */
 export type IndexColumn = string | { readonly column: string; readonly direction?: "ASC" | "DESC" }
 
@@ -130,6 +144,8 @@ export type IndexColumn = string | { readonly column: string; readonly direction
  *   indexes; the DDL printer throws `UnsupportedDialectFeatureError`
  *   on MySQL/MSSQL. The predicate is part of the index's identity —
  *   the diff engine treats a change to `where` as drop + recreate.
+ *
+ * @experimental
  */
 export interface IndexDef {
   readonly name: string
@@ -268,8 +284,6 @@ export type ForeignKeyTargets<O> = O extends {
  * either raw `{ id: serial() }` columns maps or {@link TableDefinition}
  * wrappers into a single form. Not exported; the `sumak({ tables })`
  * public surface still accepts both.
- *
- * @internal
  */
 export interface NormalizedTable {
   readonly columns: Record<string, ColumnBuilder<any, any, any>>

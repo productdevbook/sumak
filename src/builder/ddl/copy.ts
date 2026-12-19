@@ -54,6 +54,8 @@ function cloneOptions(opts: CopyOptions | undefined): CopyOptions | undefined {
  *
  * PG only. The DDL printer refuses on every non-PG dialect via the
  * `COPY_STMT` feature gate.
+ *
+ * @experimental
  */
 export class CopyFromBuilder {
   private readonly node: CopyNode
@@ -256,6 +258,8 @@ export class CopyFromBuilder {
  *
  * PG only. The DDL printer refuses on every non-PG dialect via the
  * `COPY_STMT` feature gate.
+ *
+ * @experimental
  */
 export class CopyToBuilder {
   private readonly node: CopyNode

@@ -5,6 +5,8 @@ import type { SumakPlugin } from "./types.ts"
  *
  * This plugin operates on results only — it does NOT transform the AST.
  * Use it when your database uses snake_case but your TypeScript code uses camelCase.
+ *
+ * @internal
  */
 export class CamelCasePlugin implements SumakPlugin {
   readonly name = "camel-case"

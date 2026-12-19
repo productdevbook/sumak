@@ -17,6 +17,7 @@ export {
   boolean,
   bytea,
   char,
+  ColumnBuilder,
   date,
   defineSchema,
   defineTable,
@@ -39,10 +40,17 @@ export {
   varchar,
 } from "./schema/index.ts"
 export type {
+  CheckDef,
   ColumnDef,
   ColumnType,
+  ExcludeDef,
+  ExcludeElementDef,
+  ForeignKeyDef,
+  FunctionNames,
   Generated,
   GeneratedAlways,
+  IndexColumn,
+  IndexDef,
   InferInsertModel,
   InferSelectModel,
   InferTable,
@@ -51,12 +59,18 @@ export type {
   InsertType,
   NamedEnum,
   Nullable,
+  PrimaryKeyDef,
   Schema,
   Selectable,
   SelectType,
+  TableConstraints,
   TableDefinition,
+  TableNames,
+  TableOptions,
+  UniqueDef,
   Updateable,
   UpdateType,
+  ViewNames,
 } from "./schema/index.ts"
 
 // ─── Expressions (the SQL functions are exported per dialect: "sumak/pg" and the others) ──
@@ -146,7 +160,6 @@ export type {
   UpdateNode,
 } from "./ast/nodes.ts"
 export { QueryFlags } from "./ast/nodes.ts"
-export type { DDLNode } from "./ast/ddl-nodes.ts"
 export type { TclNode } from "./ast/tcl-nodes.ts"
 
 // ─── Security ──────────────────────────────────────────────────────────────

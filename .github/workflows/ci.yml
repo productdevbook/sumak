@@ -36,10 +36,12 @@ jobs:
         run: bun run lint
       - name: 🔍 Typecheck
         run: bun run typecheck
-      - name: 🧪 Test
-        run: bunx vitest run
       - name: 🚀 Build
         run: bun run build
+      - name: 📋 API report
+        run: bun run api:check
+      - name: 🧪 Test
+        run: bunx vitest run
 
   live-servers:
     runs-on: ubuntu-latest

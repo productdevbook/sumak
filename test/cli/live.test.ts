@@ -6,7 +6,7 @@ import {
   removalList,
   requireDestructive,
 } from "../../src/cli/commands/live.ts"
-import type { SumakConfig } from "../../src/cli/config.ts"
+import type { CliConfig } from "../../src/cli/config.ts"
 import { CliError } from "../../src/cli/errors.ts"
 import { resolveSchema } from "../../src/cli/schema-source.ts"
 import type { Driver } from "../../src/driver/types.ts"
@@ -72,7 +72,7 @@ describe("readLive", () => {
         return { affected: 0 }
       },
     }
-    const config: SumakConfig = {
+    const config: CliConfig = {
       dialect,
       driver: () => driver,
       schema: () => defineSchema({ tables: { t: { id: serial().primaryKey() } } }),

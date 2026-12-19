@@ -91,6 +91,8 @@ function sameTenant(a: unknown, b: unknown): boolean {
  *   tenantId: () => getCurrentTenantId(),
  * })
  * ```
+ *
+ * @internal
  */
 export class MultiTenantPlugin implements SumakPlugin {
   readonly name = "multi-tenant"

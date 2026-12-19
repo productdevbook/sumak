@@ -56,6 +56,8 @@ export type HookName = keyof SumakHooks
  *   return { ...ctx.node, where: addSoftDelete(ctx.node.where) };
  * });
  * ```
+ *
+ * @internal
  */
 export class Hookable {
   private _hooks: Map<string, Function[]> = new Map()

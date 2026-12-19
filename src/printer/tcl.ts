@@ -6,6 +6,8 @@ import { quoteIdentifier } from "../utils/identifier.ts"
 /**
  * Prints TCL (BEGIN / COMMIT / ROLLBACK / SAVEPOINT) nodes to dialect-specific SQL.
  * Same pattern as DDLPrinter — no params, no expressions; just keyword SQL.
+ *
+ * @internal
  */
 export class TclPrinter {
   private dialect: SQLDialect

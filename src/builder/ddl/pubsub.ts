@@ -18,6 +18,8 @@ import type { ListenNode, NotifyNode, UnlistenNode } from "../../ast/ddl-nodes.t
  * Refused on MySQL / SQLite / MSSQL at print time — none have a
  * comparable built-in async-pubsub primitive. Use a message broker
  * (Redis Pub/Sub, RabbitMQ) on those engines instead.
+ *
+ * @experimental
  */
 export class ListenBuilder {
   private readonly node: ListenNode
@@ -81,6 +83,8 @@ export function listen(channel: string): ListenBuilder {
  *
  * Refused on MySQL / SQLite / MSSQL at print time — same `PUBSUB`
  * feature gate as LISTEN / NOTIFY.
+ *
+ * @experimental
  */
 export class UnlistenBuilder {
   private readonly node: UnlistenNode
@@ -160,6 +164,8 @@ export function unlisten(channel: string): UnlistenBuilder {
  *
  * Refused on MySQL / SQLite / MSSQL at print time — same `PUBSUB`
  * feature gate as LISTEN / UNLISTEN.
+ *
+ * @experimental
  */
 export class NotifyBuilder {
   private readonly node: NotifyNode

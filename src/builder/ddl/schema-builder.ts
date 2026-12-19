@@ -41,6 +41,8 @@ import type { TruncateTableArg } from "./truncate.ts"
  * ddl(db).alterTable("users").addColumn("age", "integer").build()
  * ddl(db).dropTable("users").ifExists().build()
  * ```
+ *
+ * @experimental
  */
 export class SchemaBuilder {
   private _dialect: SQLDialect

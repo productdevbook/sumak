@@ -52,6 +52,8 @@ function unwrapPredicate(expr: ExpressionNode | Expression<boolean>): Expression
  * Refused on MySQL / SQLite / MSSQL at print time — those engines
  * either lack the feature entirely or expose it through a different
  * surface.
+ *
+ * @experimental
  */
 export class CreatePolicyBuilder {
   private readonly node: CreatePolicyNode
@@ -147,6 +149,8 @@ export function createPolicy(name: string): CreatePolicyBuilder {
  *    introspection round-trip.
  *
  * Refused on MySQL / SQLite / MSSQL at print time.
+ *
+ * @experimental
  */
 export class DropPolicyBuilder {
   private readonly node: DropPolicyNode
@@ -228,6 +232,8 @@ export function dropPolicy(name: string): DropPolicyBuilder {
  *
  * Refused on MySQL / SQLite / MSSQL at print time via the
  * `ROW_LEVEL_SECURITY` feature gate.
+ *
+ * @experimental
  */
 export class AlterPolicyBuilder {
   private readonly node: AlterPolicyNode

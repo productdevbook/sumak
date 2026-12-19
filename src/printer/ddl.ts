@@ -96,6 +96,7 @@ function isMysqlModifySet(set: AlterColumnSet): boolean {
   )
 }
 
+/** @internal */
 export class DDLPrinter {
   private dialect: SQLDialect
   private params: unknown[] = []

@@ -1,3 +1,4 @@
+// Deprecated: import these from "sumak". This entry is removed in 0.6.
 export {
   bigint,
   bigserial,

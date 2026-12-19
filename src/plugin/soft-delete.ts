@@ -82,6 +82,7 @@ export interface ResolvedSoftDeleteConfig {
   flag: SoftDeleteFlag
 }
 
+/** @internal */
 export class SoftDeletePlugin implements SumakPlugin {
   readonly name = "soft-delete"
   readonly #tables: ReadonlySet<string>

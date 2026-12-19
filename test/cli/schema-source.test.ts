@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import type { SumakConfig } from "../../src/cli/config.ts"
+import type { CliConfig } from "../../src/cli/config.ts"
 import { CliError } from "../../src/cli/errors.ts"
 import { resolveSchema } from "../../src/cli/schema-source.ts"
 import { compileDDL } from "../../src/ddl.ts"
@@ -21,7 +21,7 @@ const driver: Driver = {
 
 const tables = { ss_users: { id: serial().primaryKey(), name: text().notNull() } }
 
-const resolve = (schema: SumakConfig["schema"]) =>
+const resolve = (schema: CliConfig["schema"]) =>
   resolveSchema({ dialect: "pg", driver: () => driver, schema }, driver)
 
 describe("resolveSchema", () => {
