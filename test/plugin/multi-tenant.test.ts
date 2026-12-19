@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { RowScopeError } from "../../src/errors.ts"
 import { MultiTenantPlugin } from "../../src/plugin/multi-tenant.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -197,5 +198,59 @@ describe("MultiTenantPlugin", () => {
     currentTenant = 99
     const q2 = db2.selectFrom("users").select("id").toSQL()
     expect(q2.params).toContain(99)
+  })
+
+  it.each([undefined, null])("an id of %s refuses every statement on a listed table", (id) => {
+    const schema = defineSchema({
+      tables: {
+        users: { id: serial().primaryKey(), name: text(), tenant_id: integer().defaultTo(0) },
+        plans: { id: serial().primaryKey(), name: text() },
+      },
+    })
+    for (const tenantId of [id, () => id]) {
+      const db2 = sumak({
+        dialect: pgDialect(),
+        plugins: [new MultiTenantPlugin({ tables: ["users"], tenantId })],
+        schema,
+      })
+      const statements = [
+        () => db2.selectFrom("users").select("id").toSQL(),
+        () =>
+          db2
+            .selectFrom("plans")
+            .leftJoin("users", ({ plans, users }) => users.id.eq(plans.id))
+            .select(({ plans }) => ({ id: plans.id }))
+            .toSQL(),
+        () => db2.insertInto("users").values({ name: "a" }).toSQL(),
+        () =>
+          db2
+            .update("users")
+            .set({ name: "a" })
+            .where(({ users }) => users.id.eq(1))
+            .toSQL(),
+        () =>
+          db2
+            .deleteFrom("users")
+            .where(({ users }) => users.id.eq(1))
+            .toSQL(),
+        () =>
+          db2
+            .mergeInto("plans")
+            .using("users", "s", ({ plans, s }) => plans.id.eq(s.id))
+            .whenMatched()
+            .delete()
+            .toSQL(),
+      ]
+      for (const statement of statements) {
+        expect(statement).toThrow(
+          new RowScopeError({
+            plugin: "multiTenant",
+            table: "users",
+            reason: `tenantId() returned ${id}`,
+          }),
+        )
+      }
+      expect(db2.selectFrom("plans").select("id").toSQL().params).toEqual([])
+    }
   })
 })

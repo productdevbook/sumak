@@ -311,12 +311,6 @@ export class UpdateBuilder<
     if (st.set.length === 0) {
       throw new Error("The UPDATE sets no column: call .set({ ... }).")
     }
-    if (st.where === undefined && !st.allRows) {
-      throw new Error(
-        "UPDATE without a WHERE clause would change every row in the table. " +
-          "Add .where(...) or, if that is intentional, call .allRows() to opt in.",
-      )
-    }
     if (st.joins.length > 0 && st.from === undefined && this.#ctx.dialect.name !== "mysql") {
       throw new Error(`UPDATE ... JOIN on ${this.#ctx.dialect.name} needs .from(table) first.`)
     }
@@ -329,6 +323,7 @@ export class UpdateBuilder<
       ctes: [...st.ctes],
     }
     if (st.where) node.where = st.where
+    if (st.allRows) node.allRows = true
     if (st.from) node.from = st.from
     if (st.orderBy.length > 0) node.orderBy = [...st.orderBy]
     if (st.limit) node.limit = st.limit

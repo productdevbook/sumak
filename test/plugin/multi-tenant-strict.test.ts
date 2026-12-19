@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { CrossTenantJoinError } from "../../src/errors.ts"
-import { multiTenant } from "../../src/plugin/factories.ts"
+import { multiTenant, softDelete } from "../../src/plugin/factories.ts"
+import type { SumakPlugin } from "../../src/plugin/types.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
@@ -13,10 +14,11 @@ import { sumak } from "../../src/sumak.ts"
 // with `.crossTenant({ reason })` as a deliberate escape hatch. This
 // closes the long-standing silent-leak hole in the non-strict path.
 
-function build(strict: boolean) {
+function build(strict: boolean, before: SumakPlugin[] = []) {
   return sumak({
     dialect: pgDialect(),
     plugins: [
+      ...before,
       multiTenant({
         tables: ["orders"],
         tenantId: () => 1,
@@ -47,6 +49,19 @@ function build(strict: boolean) {
 }
 
 describe("multiTenant strict-mode JOIN allow-list", () => {
+  it("sees a table that a plugin before it replaced with a derived table", () => {
+    const db = build(true, [softDelete({ tables: ["orders", "currency_rates"] })])
+    expect(() =>
+      db
+        .selectFrom("currency_rates")
+        .rightJoin("orders", ({ orders, currency_rates }) =>
+          orders.currency.eq(currency_rates.code),
+        )
+        .select(({ orders }) => ({ id: orders.id }))
+        .toSQL(),
+    ).toThrow(CrossTenantJoinError)
+  })
+
   it("strict: false — JOIN to a non-tenant-aware table passes silently (legacy)", () => {
     const db = build(false)
     const { sql } = db

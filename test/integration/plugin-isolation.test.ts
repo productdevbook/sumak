@@ -27,7 +27,7 @@ import type {
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { CrossTenantJoinError, RowScopeError } from "../../src/errors.ts"
 import { caslAuthz } from "../../src/plugin/casl.ts"
-import { multiTenant } from "../../src/plugin/factories.ts"
+import { multiTenant, softDelete } from "../../src/plugin/factories.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
@@ -138,9 +138,9 @@ const sub = (query: SelectNode, alias?: string): SubqueryNode => ({
   alias,
 })
 const upd = (table: TableRefNode, set: UpdateNode["set"], extra: Partial<UpdateNode> = {}) =>
-  ({ ...createUpdateNode(table), set, ...extra }) satisfies UpdateNode
+  ({ ...createUpdateNode(table), set, allRows: true, ...extra }) satisfies UpdateNode
 const del = (table: TableRefNode, extra: Partial<DeleteNode> = {}) =>
-  ({ ...createDeleteNode(table), ...extra }) satisfies DeleteNode
+  ({ ...createDeleteNode(table), allRows: true, ...extra }) satisfies DeleteNode
 const ins = (table: TableRefNode, extra: Partial<InsertNode> = {}) =>
   ({ ...createInsertNode(table), ...extra }) satisfies InsertNode
 const merge = (
@@ -697,5 +697,101 @@ describe("caslAuthz: rows the ability does not cover are never read or changed",
       ]),
     )
     expect(ids(await rows("SELECT id FROM docs"), "id")).toEqual([2, 3, 4])
+  })
+})
+
+describe("softDelete: a deleted row is never read through a join", () => {
+  // Orders 1 and 3 are deleted, and so is line 2.
+  beforeEach(async () => {
+    await pg.exec(`
+      ALTER TABLE orders ADD COLUMN deleted_at timestamp;
+      ALTER TABLE lines ADD COLUMN deleted_at timestamp;
+      UPDATE orders SET deleted_at = now() WHERE id IN (1, 3);
+      UPDATE lines SET deleted_at = now() WHERE id = 2;
+    `)
+  })
+  const db = sumak({
+    dialect: pgDialect(),
+    plugins: [softDelete({ tables: ["orders", "lines"] })],
+    schema: defineSchema({ tables }),
+  })
+  const pids = [as(c("id", "plans"), "pid"), as(c("id", "orders"), "oid")]
+  const pairs = (r: Record<string, unknown>[]) =>
+    r
+      .map((x) => [x.pid, x.oid])
+      .sort((a, b) => Number(a[0]) - Number(b[0]) || Number(a[1] ?? 0) - Number(b[1] ?? 0))
+
+  it("INNER and RIGHT JOIN of the listed table", async () => {
+    for (const type of ["INNER", "RIGHT"] as const) {
+      const r = await run(db, sel(t("plans"), pids, { joins: [join(type, t("orders"), PO)] }))
+      expect(ids(r, "oid")).toEqual([2, 4, 5])
+    }
+  })
+
+  it("LEFT JOIN reads a deleted row as NULLs", async () => {
+    await rows("UPDATE orders SET deleted_at = now() WHERE id = 5")
+    const r = await run(db, sel(t("plans"), pids, { joins: [join("LEFT", t("orders"), PO)] }))
+    expect(pairs(r)).toEqual([
+      [1, null],
+      [2, 2],
+      [3, 4],
+    ])
+  })
+
+  it("a listed FROM before a RIGHT JOIN keeps the preserved side whole", async () => {
+    await rows("UPDATE orders SET deleted_at = now() WHERE id = 5")
+    const r = await run(db, sel(t("orders"), pids, { joins: [join("RIGHT", t("plans"), PO)] }))
+    expect(pairs(r)).toEqual([
+      [1, null],
+      [2, 2],
+      [3, 4],
+    ])
+  })
+
+  it("FULL and CROSS JOIN", async () => {
+    const full = await run(db, sel(t("plans"), pids, { joins: [join("FULL", t("orders"), PO)] }))
+    expect(ids(full, "oid")).toEqual([2, 4, 5])
+    const cross = await run(db, sel(t("plans"), pids, { joins: [join("CROSS", t("orders"))] }))
+    expect([...new Set(ids(cross, "oid"))]).toEqual([2, 4, 5])
+  })
+
+  it("includeDeleted reads every row", async () => {
+    const r = await run(
+      db,
+      sel(t("plans"), pids, { joins: [join("RIGHT", t("orders"), PO)], softDeleteMode: "include" }),
+    )
+    expect(ids(r, "oid")).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it("UPDATE ... FROM and DELETE ... USING", async () => {
+    await run(
+      db,
+      upd(t("plans"), [{ column: "name", value: param(0, "z") }], {
+        from: t("orders"),
+        where: bin("AND", PO, bin("<", c("id", "orders"), param(0, 4))),
+      }),
+    )
+    expect(await rows("SELECT id FROM plans WHERE name = 'z'")).toEqual([{ id: 2 }])
+    await run(
+      db,
+      del(t("plans"), { using: t("lines"), where: eqc(c("id", "lines"), c("id", "plans")) }),
+    )
+    expect(ids(await rows("SELECT id FROM plans"), "id")).toEqual([2])
+  })
+
+  it("MERGE neither matches, reads nor sweeps a deleted row", async () => {
+    await run(
+      db,
+      merge(t("orders"), t("lines"), eqc(c("id", "orders"), c("id", "s")), [
+        { type: "matched", action: "update", set: [{ column: "total", value: c("qty", "s") }] },
+        { type: "not_matched_by_source", action: "delete" },
+      ]),
+    )
+    // Line 2 is deleted, so order 2 has no source row; deleted orders 1 and 3 stay as they were.
+    expect(await rows("SELECT id, total FROM orders ORDER BY id")).toEqual([
+      { id: 1, total: 100 },
+      { id: 3, total: 300 },
+      { id: 4, total: 8 },
+    ])
   })
 })

@@ -1,8 +1,10 @@
 import type { ASTNode } from "../ast/nodes.ts"
+import { LateValue } from "../plugin/late-bound.ts"
+import type { Binding, CompileFn } from "../plugin/late-bound.ts"
 import type { Printer } from "../printer/types.ts"
+import type { CompiledQuery } from "../types.ts"
 
 let statementCounter = 0
-import type { CompiledQuery } from "../types.ts"
 
 /**
  * A placeholder marker in the AST.
@@ -68,7 +70,7 @@ export function isPlaceholder(value: unknown): value is PlaceholderMarker {
  */
 export interface CompiledQueryFn<P extends Record<string, unknown>, Row = unknown> {
   (params: P): CompiledQuery
-  /** The pre-baked SQL string (for inspection/debugging). */
+  /** The pre-baked SQL string (for inspection/debugging); compiled when read if it depends on the request. */
   readonly sql: string
   /** The original AST node (for further optimization). */
   readonly node: ASTNode
@@ -92,47 +94,79 @@ export interface CompiledQueryFn<P extends Record<string, unknown>, Row = unknow
   run(params: P, options?: { signal?: AbortSignal }): Promise<number>
 }
 
+type Slot =
+  | { readonly index: number; readonly name: string; readonly late?: undefined }
+  | { readonly index: number; readonly late: LateValue }
+
+interface Prepared<P> {
+  readonly sql: string
+  readonly fill: (params: P) => CompiledQuery
+}
+
+function slotsOf(params: readonly unknown[]): { slots: Slot[]; baseParams: unknown[] } {
+  const slots: Slot[] = []
+  const baseParams = params.map((p, index) => {
+    if (isPlaceholder(p)) slots.push({ index, name: p.name })
+    else if (p instanceof LateValue) slots.push({ index, late: p })
+    else return p
+    return undefined
+  })
+  return { slots, baseParams }
+}
+
 /**
  * Compile an AST node into a reusable query function.
  *
  * Walks the AST once, generates SQL, and records the positions of
- * placeholder params. Subsequent calls only substitute values.
+ * placeholder params. Subsequent calls only substitute values: the ones passed in, and the ones a
+ * plugin binds late (a tenant id read from the request). When a plugin's predicate itself depends
+ * on the request, every call compiles again instead.
  */
 export function compileQuery<P extends Record<string, unknown>, Row = unknown>(
   node: ASTNode,
   printer: Printer,
-  compileFn?: (node: ASTNode) => CompiledQuery,
-  runners?: (bind: (params: P) => CompiledQuery, statementName: string) => CompiledRunners<P, Row>,
+  compileFn?: CompileFn,
+  runners?: (
+    bind: (params: P) => CompiledQuery,
+    statementName: string | undefined,
+  ) => CompiledRunners<P, Row>,
 ): CompiledQueryFn<P, Row> {
-  // Use full pipeline if available, otherwise just printer
-  const compiled = compileFn ? compileFn(node) : printer.print(node)
-
-  // Find placeholder positions in the params array
-  const slots: { index: number; name: string }[] = []
-  const baseParams: unknown[] = []
-
-  for (let i = 0; i < compiled.params.length; i++) {
-    const p = compiled.params[i]
-    if (isPlaceholder(p)) {
-      slots.push({ index: i, name: p.name })
-      baseParams.push(undefined) // will be filled at call time
-    } else {
-      baseParams.push(p)
-    }
-  }
-
-  const sql = compiled.sql
-  // A compiled query's SQL text never changes, which is exactly the condition
-  // a server-side prepared statement needs. The name is per process and per
-  // compiled query; drivers that cannot keep prepared statements ignore it.
-  const statementName = `sumak_${(statementCounter++).toString(36)}`
   // Values reaching a placeholder never passed the printer, so the conversion
   // it does on the way past has to happen here — a `bigint` handed to `pg` raw
   // is rejected by the driver.
   const coerce = printer.coerceParam
-  const fn = bind<P>(sql, slots, baseParams, coerce) as unknown as CompiledQueryFn<P, Row>
+  const compile = (binding: Binding): Prepared<P> => {
+    // Use full pipeline if available, otherwise just printer
+    const compiled = compileFn ? compileFn(node, binding) : printer.print(node)
+    const { slots, baseParams } = slotsOf(compiled.params)
+    return { sql: compiled.sql, fill: bind<P>(compiled.sql, slots, baseParams, coerce) }
+  }
 
-  Object.defineProperty(fn, "sql", { value: sql, writable: false })
+  const binding: Binding = { perCall: false }
+  let prepared: Prepared<P> | undefined
+  try {
+    prepared = compile(binding)
+  } catch (error) {
+    // A statement compiled per call may be built where no request is running yet.
+    if (!binding.perCall) throw error
+  }
+  const once = binding.perCall ? undefined : prepared
+  const now = (): Prepared<P> => once ?? compile({ perCall: false })
+  const fn = (once?.fill ?? ((params: P) => now().fill(params))) as unknown as CompiledQueryFn<
+    P,
+    Row
+  >
+
+  // A compiled query's SQL text never changes, which is exactly the condition
+  // a server-side prepared statement needs. The name is per process and per
+  // compiled query; drivers that cannot keep prepared statements ignore it.
+  const statementName = `sumak_${(statementCounter++).toString(36)}`
+
+  Object.defineProperty(
+    fn,
+    "sql",
+    once ? { value: once.sql, writable: false } : { get: () => now().sql },
+  )
   Object.defineProperty(fn, "node", { value: node, writable: false })
   Object.defineProperty(fn, "statementName", { value: statementName, writable: false })
 
@@ -150,7 +184,7 @@ export function compileQuery<P extends Record<string, unknown>, Row = unknown>(
     )
   const run = runners?.(
     (params) => (fn as unknown as (p: P) => CompiledQuery)(params),
-    statementName,
+    once ? statementName : undefined,
   )
   Object.defineProperty(fn, "many", { value: run?.many ?? missing("many") })
   Object.defineProperty(fn, "one", { value: run?.one ?? missing("one") })
@@ -182,31 +216,31 @@ export interface CompiledRunners<P extends Record<string, unknown>, Row> {
  */
 function bind<P extends Record<string, unknown>>(
   sql: string,
-  slots: { index: number; name: string }[],
+  slots: Slot[],
   baseParams: unknown[],
   coerce: (value: unknown, position: number) => unknown,
-): CompiledQueryFn<P> {
+): (params: P) => CompiledQuery {
   if (slots.length === 0) {
     return function execute(): CompiledQuery {
       return { sql, params: baseParams }
-    } as unknown as CompiledQueryFn<P>
+    }
   }
 
-  if (slots.length === baseParams.length) {
-    const names = slots.map((slot) => slot.name)
+  const names = slots.flatMap((slot) => (slot.late ? [] : [slot.name]))
+  if (names.length === baseParams.length) {
     const [a, b, c, d] = names
     switch (names.length) {
       case 1:
         return function execute(params: P): CompiledQuery {
           return { sql, params: [coerce(params[a as string], 1)] }
-        } as unknown as CompiledQueryFn<P>
+        }
       case 2:
         return function execute(params: P): CompiledQuery {
           return {
             sql,
             params: [coerce(params[a as string], 1), coerce(params[b as string], 2)],
           }
-        } as unknown as CompiledQueryFn<P>
+        }
       case 3:
         return function execute(params: P): CompiledQuery {
           return {
@@ -217,7 +251,7 @@ function bind<P extends Record<string, unknown>>(
               coerce(params[c as string], 3),
             ],
           }
-        } as unknown as CompiledQueryFn<P>
+        }
       case 4:
         return function execute(params: P): CompiledQuery {
           return {
@@ -229,23 +263,23 @@ function bind<P extends Record<string, unknown>>(
               coerce(params[d as string], 4),
             ],
           }
-        } as unknown as CompiledQueryFn<P>
+        }
       default:
         return function execute(params: P): CompiledQuery {
           const filled: unknown[] = []
           for (const name of names) filled.push(coerce(params[name], filled.length + 1))
           return { sql, params: filled }
-        } as unknown as CompiledQueryFn<P>
+        }
     }
   }
 
   return function execute(params: P): CompiledQuery {
     const filled = baseParams.slice()
     for (const slot of slots) {
-      filled[slot.index] = coerce(params[slot.name], slot.index + 1)
+      filled[slot.index] = coerce(slot.late ? slot.late.read() : params[slot.name], slot.index + 1)
     }
     return { sql, params: filled }
-  } as unknown as CompiledQueryFn<P>
+  }
 }
 
 /**

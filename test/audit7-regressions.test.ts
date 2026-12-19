@@ -52,7 +52,7 @@ describe("Audit #7 regressions", () => {
     })
 
     it("throws a helpful error when .where() is omitted", () => {
-      expect(() => db.deleteFrom("users").toSQL()).toThrow(/without a WHERE clause/)
+      expect(() => db.deleteFrom("users").toSQL()).toThrow(/has no WHERE after compilation/)
     })
 
     it(".allRows() opts in and emits the full-table DELETE", () => {

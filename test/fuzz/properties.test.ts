@@ -18,7 +18,6 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { SumakError } from "../../src/errors.ts"
 import { normalizeExpression } from "../../src/normalize/expression.ts"
 import { normalizeQuery } from "../../src/normalize/query.ts"
-import { optimize } from "../../src/optimize/optimizer.ts"
 
 // Property-based tests for the normalize / optimize / print
 // pipeline. The structural fuzzer in `ast-fuzz.test.ts` asserts that
@@ -30,9 +29,8 @@ import { optimize } from "../../src/optimize/optimizer.ts"
 //     already-normalized expression should be a no-op (or at least
 //     produce a structurally equal result).
 //
-//   - optimize fixpoint: the rewrite-rules optimizer claims to run
-//     to fixed point. Running it again over its own output should
-//     produce a structurally equal result.
+//   - normalize keeps every parameter: no pass may lower the number of
+//     parameters, or of distinct parameter values, in WHERE and HAVING.
 //
 //   - printer determinism: the same AST printed twice through fresh
 //     printers must produce identical SQL + params. Hidden mutable
@@ -138,22 +136,51 @@ describe("normalize idempotence (query)", () => {
   })
 })
 
-describe("optimize idempotence", () => {
-  // The optimizer's rewrite-rule phase runs to fixed point and so
-  // does the surrounding normalize step (after PR-this), so the
-  // whole pipeline is now strictly idempotent — running it twice
-  // produces a structurally equal result.
-  it("optimize(optimize(q)) ≡ optimize(q) for random SELECTs", () => {
+describe("normalize keeps every parameter", () => {
+  it("never lowers the number of parameters or of distinct parameter values in WHERE and HAVING", () => {
     fc.assert(
-      fc.property(selectArb, (sel) => {
-        const once = optimize(sel)
-        const twice = optimize(once)
-        expect(twice).toEqual(once)
+      fc.property(exprArb, exprArb, (where, having) => {
+        const sel: SelectNode = {
+          ...createSelectNode(),
+          from: tableRef("users"),
+          columns: [{ type: "star" }],
+          where,
+          having,
+        }
+        const out = normalizeQuery(sel) as SelectNode
+        for (const [before, after] of [
+          [sel.where, out.where],
+          [sel.having, out.having],
+        ]) {
+          const b = paramValues(before)
+          const a = paramValues(after)
+          expect(a.length).toBeGreaterThanOrEqual(b.length)
+          expect(distinctCount(a)).toBeGreaterThanOrEqual(distinctCount(b))
+        }
       }),
-      { numRuns: 200 },
+      { numRuns: 500 },
     )
   })
 })
+
+function paramValues(node: unknown, out: unknown[] = []): unknown[] {
+  if (Array.isArray(node)) {
+    for (const item of node) paramValues(item, out)
+    return out
+  }
+  if (typeof node !== "object" || node === null) return out
+  const record = node as Record<string, unknown>
+  if (record.type === "param") {
+    out.push(record.value)
+    return out
+  }
+  for (const value of Object.values(record)) paramValues(value, out)
+  return out
+}
+
+function distinctCount(values: unknown[]): number {
+  return new Set(values.map((v) => `${typeof v}:${String(v)}`)).size
+}
 
 describe("printer determinism", () => {
   // The same AST, printed twice through fresh printers, must produce

@@ -214,13 +214,7 @@ describe("JSON_VALUE — security guards", () => {
   })
 })
 
-describe("JSON_VALUE — AST normalize fingerprint distinguishes RETURNING type", () => {
-  // Two equality predicates `a = 1` where `a` is JSON_VALUE(body, '$.x'
-  // RETURNING int) and JSON_VALUE(body, '$.x' RETURNING text). The
-  // normalizer dedupes structurally identical AND clauses via a
-  // fingerprint; the two arms must NOT collapse because the SQL types
-  // they coerce to differ. (CNF dedup is the only AST consumer of the
-  // function_call fingerprint today.)
+describe("JSON_VALUE — normalize keeps both arms of an AND", () => {
   const mkEq = (returningType?: string): ExpressionNode => {
     const fn: FunctionCallNode = {
       type: "function_call",
@@ -239,19 +233,17 @@ describe("JSON_VALUE — AST normalize fingerprint distinguishes RETURNING type"
     const b = mkEq("text")
     const conj: ExpressionNode = { type: "binary_op", op: "AND", left: a, right: b }
     const out = normalizeExpression(conj)
-    // Different RETURNING types → both arms survive.
     expect(out.type).toBe("binary_op")
     expect((out as { op: string }).op).toBe("AND")
   })
 
-  it("AND of two identical JSON_VALUE(... RETURNING int) calls collapses", () => {
+  it("AND of two identical JSON_VALUE(... RETURNING int) calls keeps both", () => {
     const a = mkEq("int")
     const b = mkEq("int")
     const conj: ExpressionNode = { type: "binary_op", op: "AND", left: a, right: b }
     const out = normalizeExpression(conj)
-    // Identical fingerprints → CNF dedup collapses to one binary_op.
     expect(out.type).toBe("binary_op")
-    expect((out as { op: string }).op).toBe("=")
+    expect((out as { op: string }).op).toBe("AND")
   })
 
   it("a JSON_VALUE call with RETURNING and one without are distinct", () => {

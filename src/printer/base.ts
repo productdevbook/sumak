@@ -50,6 +50,7 @@ import type {
 import { isPlaceholder } from "../builder/compiled.ts"
 import { assertFeature } from "../dialect/features.ts"
 import { assertNever, UnsupportedDialectFeatureError } from "../errors.ts"
+import { LateValue } from "../plugin/late-bound.ts"
 import type { CompiledQuery, SetOperator, SQLDialect } from "../types.ts"
 import { bindParam } from "../utils/bind.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
@@ -790,10 +791,10 @@ export class BasePrinter implements Printer {
   /**
    * The value a driver receives for the next parameter: only plain values pass (see `bindParam`),
    * and a `bigint` becomes its decimal string because `pg` and mysql2 reject a bare one. A
-   * compiled-query placeholder stays as it is until it is filled and checked there.
+   * compiled query's placeholder or late value stays as it is until it is filled and checked there.
    */
   protected bindValue(value: unknown): unknown {
-    if (isPlaceholder(value)) return value
+    if (isPlaceholder(value) || value instanceof LateValue) return value
     return bindParam(value, this.params.length + 1, this.dialect)
   }
 
@@ -966,7 +967,7 @@ export class BasePrinter implements Printer {
       .map((c) => (c.alias ? `${c.expr} AS ${quoteIdentifier(c.alias, this.dialect)}` : c.expr))
       .join(", ")
     const parts = [`GRAPH_TABLE (${quoteIdentifier(node.graph, this.dialect)}`, `MATCH ${pattern}`]
-    if (node.where) parts.push(`WHERE ${this.printExpression(node.where)}`)
+    if (node.where) parts.push(`WHERE ${this.printPredicate(node.where)}`)
     parts.push(`COLUMNS (${cols}))`)
     let result = parts.join(" ")
     if (node.alias) result += ` AS ${quoteIdentifier(node.alias, this.dialect)}`
@@ -1026,6 +1027,9 @@ export class BasePrinter implements Printer {
         `${node.joinType} JOIN requires an ON condition. ` +
           "Use .innerJoin(t, on) / .leftJoin(t, on) / …, or .crossJoin(t) for an unconditional cross product.",
       )
+    }
+    if (node.on && node.joinType === "CROSS") {
+      throw new Error("CROSS JOIN cannot have an ON condition; use .innerJoin(t, on) to filter it.")
     }
     const parts: string[] = []
     const lateral = node.lateral ? " LATERAL" : ""

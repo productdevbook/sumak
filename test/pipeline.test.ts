@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest"
 
+import { col, eq } from "../src/ast/expression.ts"
+import { createSelectNode, tableRef } from "../src/ast/nodes.ts"
+import type { SelectNode } from "../src/ast/nodes.ts"
 import { typedAnd, typedCol, typedEq, typedLit } from "../src/ast/typed-expression.ts"
 import { pgDialect } from "../src/dialect/pg.ts"
-import { createRule, optimize } from "../src/optimize/optimizer.ts"
+import { createRule } from "../src/optimize/optimizer.ts"
+import { subqueryFlattening } from "../src/optimize/rules.ts"
+import { sql } from "../src/query/sql.ts"
 import { integer, serial, text } from "../src/schema/column.ts"
 import { defineSchema } from "../src/schema/define-schema.ts"
 import { sumak } from "../src/sumak.ts"
@@ -88,10 +93,9 @@ describe("7-layer pipeline integration", () => {
     expect(q.sql).toContain("SELECT")
   })
 
-  it("optimization can be disabled", () => {
+  it("runs no rewrite rule by default", () => {
     const db2 = sumak({
       dialect: pgDialect(),
-      optimizeQueries: false,
       schema: defineSchema({
         tables: {
           users: {
@@ -102,8 +106,10 @@ describe("7-layer pipeline integration", () => {
       }),
     })
 
-    const q = db2.selectFrom("users").select("id").toSQL()
-    expect(q.sql).toContain("SELECT")
+    const sub = db2.selectFrom("users").selectAll()
+    expect(db2.selectFrom(sub.as("u")).selectAll().toSQL().sql).toBe(
+      'SELECT * FROM (SELECT * FROM "users") AS "u"',
+    )
   })
 
   it("custom rules via config", () => {
@@ -115,7 +121,7 @@ describe("7-layer pipeline integration", () => {
 
     const db2 = sumak({
       dialect: pgDialect(),
-      rules: [addCommentRule],
+      optimize: { rules: [addCommentRule] },
       schema: defineSchema({
         tables: {
           users: {
@@ -169,53 +175,76 @@ describe("7-layer pipeline integration", () => {
       )
     })
 
-    it("normalize: false still runs the rewrite rules", () => {
+    it("opt-in rules run on the statement", () => {
       const db2 = sumak({
         dialect: pgDialect(),
         schema: defineSchema({ tables }),
-        normalize: false,
-      })
-      const sub = db2.selectFrom("users").selectAll()
-      expect(db2.selectFrom(sub.as("u")).selectAll().toSQL().sql).toBe(
-        'SELECT * FROM "users" AS "u"',
-      )
-    })
-
-    it("optimize() with normalize: false does not normalize", () => {
-      const db2 = sumak({
-        dialect: pgDialect(),
-        schema: defineSchema({ tables }),
-        optimizeQueries: false,
-        normalize: false,
-      })
-      const node = db2.selectFrom("users").select("id").where(filter).build()
-      expect(optimize(node, { normalize: false })).toBe(node)
-      expect(optimize(node)).not.toBe(node)
-    })
-
-    it("custom rules run in addition to the built-in rules", () => {
-      const db2 = sumak({
-        dialect: pgDialect(),
-        schema: defineSchema({ tables }),
-        rules: [limitFive],
+        optimize: { rules: [subqueryFlattening, limitFive] },
       })
       const sub = db2.selectFrom("users").selectAll()
       expect(db2.selectFrom(sub.as("u")).selectAll().toSQL().sql).toBe(
         'SELECT * FROM "users" AS "u" LIMIT 5',
       )
     })
+  })
 
-    it("disableRules still switches a built-in rule off next to custom rules", () => {
-      const db2 = sumak({
-        dialect: pgDialect(),
-        schema: defineSchema({ tables }),
-        rules: [limitFive],
-        optimizeQueries: { disableRules: ["subquery-flattening"] },
+  describe("default output has no rewrite that can change results", () => {
+    it("a WHERE predicate on a joined table stays in WHERE", () => {
+      expect(
+        db
+          .selectFrom("users")
+          .innerJoin("posts", ({ users, posts }) => posts.user_id.eq(users.id))
+          .select(({ users }) => ({ id: users.id }))
+          .where(({ posts }) => posts.title.eq("a"))
+          .toSQL(),
+      ).toEqual({
+        sql: 'SELECT "users"."id" AS "id" FROM "users" INNER JOIN "posts" ON ("posts"."user_id" = "users"."id") WHERE ("posts"."title" = $1)',
+        params: ["a"],
       })
-      const sub = db2.selectFrom("users").selectAll()
-      expect(db2.selectFrom(sub.as("u")).selectAll().toSQL().sql).toBe(
-        'SELECT * FROM (SELECT * FROM "users") AS "u" LIMIT 5',
-      )
+    })
+
+    it("floating point is not folded", () => {
+      expect(
+        db
+          .selectFrom("users")
+          .select("id")
+          .where(() => sql.lit(0.1).add(sql.lit(0.2)).eq(sql.lit(0.3)))
+          .toSQL().sql,
+      ).toBe('SELECT "id" FROM "users" WHERE ((0.1 + 0.2) = 0.3)')
+    })
+
+    it("integer arithmetic is folded only within int32", () => {
+      expect(
+        db
+          .selectFrom("users")
+          .select("id")
+          .where(({ users }) => users.age.eq(sql.lit(1).add(sql.lit(2))))
+          .toSQL().sql,
+      ).toBe('SELECT "id" FROM "users" WHERE ("age" = 3)')
+      expect(
+        db
+          .selectFrom("users")
+          .select("id")
+          .where(({ users }) => users.age.eq(sql.lit(2147483647).add(sql.lit(1))))
+          .toSQL().sql,
+      ).toBe('SELECT "id" FROM "users" WHERE ("age" = (2147483647 + 1))')
+    })
+
+    it("a CROSS JOIN with ON cannot be printed", () => {
+      const node: SelectNode = {
+        ...createSelectNode(),
+        from: tableRef("users"),
+        columns: [{ type: "star" }],
+        joins: [
+          {
+            type: "join",
+            joinType: "CROSS",
+            table: tableRef("posts"),
+            on: eq(col("user_id", "posts"), col("id", "users")),
+          },
+        ],
+      }
+      expect(() => db.compile(node)).toThrow("CROSS JOIN cannot have an ON condition")
     })
   })
 })

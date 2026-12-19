@@ -1,3 +1,4 @@
+import { markNewConjuncts } from "../ast/injected.ts"
 import type {
   ASTNode,
   DeleteNode,
@@ -9,6 +10,18 @@ import type {
 } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
 import type { SumakPlugin } from "./types.ts"
+
+function markPredicates(before: ASTNode, after: ASTNode, plugin: string): ASTNode {
+  if (
+    (before.type !== "update" && before.type !== "delete") ||
+    (after.type !== "update" && after.type !== "delete") ||
+    !after.where
+  ) {
+    return after
+  }
+  const where = markNewConjuncts(before.where, after.where, plugin)
+  return where === after.where ? after : { ...after, where }
+}
 
 /**
  * Manages plugin execution pipeline.
@@ -74,7 +87,9 @@ export class PluginManager extends ASTWalker {
   private applyPluginChain(node: ASTNode): ASTNode {
     let result = node
     for (const plugin of this.plugins) {
-      if (plugin.transformNode) result = plugin.transformNode(result)
+      if (!plugin.transformNode) continue
+      const next = plugin.transformNode(result)
+      result = next === result ? result : markPredicates(result, next, plugin.name)
     }
     return result
   }

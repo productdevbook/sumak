@@ -4,11 +4,13 @@ import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import type { Dialect } from "../../src/dialect/types.ts"
 import { softDelete } from "../../src/plugin/factories.ts"
 import { SoftDeletePlugin } from "../../src/plugin/soft-delete.ts"
 import { boolean, serial, text, timestamptz } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import type { SQLDialect } from "../../src/types.ts"
 
 const usersTable = {
   id: serial().primaryKey(),
@@ -281,19 +283,108 @@ describe("JOIN — soft-delete filter behaviour per join type", () => {
     expect(q.sql).toMatch(/JOIN "users" ON .*"deleted_at" IS NULL/)
   })
 
-  it("LEFT JOIN is NOT rewritten — adding IS NULL to ON would null-out columns, not hide rows", () => {
+  const joined = (dialect: Dialect<SQLDialect>) =>
+    sumak({
+      dialect,
+      plugins: [softDelete({ tables: ["users"] })],
+      schema: db.definition,
+    })
+  const QUOTES: Record<string, [Dialect<SQLDialect>, (name: string) => string]> = {
+    pg: [pgDialect(), (n) => `"${n}"`],
+    mysql: [mysqlDialect(), (n) => `\`${n}\``],
+    sqlite: [sqliteDialect(), (n) => `"${n}"`],
+    mssql: [mssqlDialect(), (n) => `[${n}]`],
+  }
+  // The expectations are written once with PG quotes; the other dialects only quote differently.
+  const quoted = (sql: string, quote: (name: string) => string) =>
+    sql.replaceAll(/"(\w+)"/g, (_, name: string) => quote(name))
+
+  it.each(Object.keys(QUOTES))(
+    "LEFT JOIN filters in ON: a deleted row reads as NULLs (%s)",
+    (d) => {
+      const [dialect, quote] = QUOTES[d]!
+      const q = joined(dialect)
+        .selectFrom("orders")
+        .leftJoin("users", ({ orders, users }) => orders.user_id.eq(users.id))
+        .select(({ orders }) => ({ id: orders.id }))
+        .toSQL()
+      expect(q.sql).toBe(
+        quoted(
+          'SELECT "orders"."id" AS "id" FROM "orders" LEFT JOIN "users" ON (("orders"."user_id" = "users"."id") AND ("users"."deleted_at" IS NULL))',
+          quote,
+        ),
+      )
+    },
+  )
+
+  it.each(Object.keys(QUOTES))("RIGHT JOIN reads a derived table (%s)", (d) => {
+    const [dialect, quote] = QUOTES[d]!
+    const q = joined(dialect)
+      .selectFrom("orders")
+      .rightJoin("users", ({ orders, users }) => orders.user_id.eq(users.id))
+      .select(({ users }) => ({ id: users.id }))
+      .toSQL()
+    expect(q.sql).toBe(
+      quoted(
+        'SELECT "users"."id" AS "id" FROM "orders" RIGHT JOIN (SELECT * FROM "users" WHERE ("users"."deleted_at" IS NULL)) AS "users" ON ("orders"."user_id" = "users"."id")',
+        quote,
+      ),
+    )
+  })
+
+  it("FULL JOIN reads a derived table", () => {
     const q = db
       .selectFrom("orders")
-      .leftJoin("users", ({ orders, users }) => orders.user_id.eq(users.id))
+      .fullJoin("users", ({ orders, users }) => orders.user_id.eq(users.id))
       .select(({ orders }) => ({ id: orders.id }))
       .toSQL()
-    // LEFT JOIN to a soft-delete table must NOT get the predicate added
-    // to ON — it would be a silent semantic change. User must filter in
-    // WHERE or use INNER JOIN explicitly.
-    expect(q.sql).toMatch(
-      /LEFT JOIN "users" ON \("orders"\."user_id" = "users"\."id"\)(?!.*deleted_at)/,
+    expect(q.sql).toBe(
+      'SELECT "orders"."id" AS "id" FROM "orders" FULL JOIN (SELECT * FROM "users" WHERE ("users"."deleted_at" IS NULL)) AS "users" ON ("orders"."user_id" = "users"."id")',
     )
-    expect(q.sql).not.toContain("deleted_at")
+  })
+
+  it("a listed FROM before a RIGHT JOIN keeps the rows joined only to deleted ones", () => {
+    const q = db
+      .selectFrom("users")
+      .rightJoin("orders", ({ orders, users }) => orders.user_id.eq(users.id))
+      .select(({ orders }) => ({ id: orders.id }))
+      .toSQL()
+    expect(q.sql).toBe(
+      'SELECT "orders"."id" AS "id" FROM (SELECT * FROM "users" WHERE ("users"."deleted_at" IS NULL)) AS "users" RIGHT JOIN "orders" ON ("orders"."user_id" = "users"."id")',
+    )
+  })
+
+  it("includeDeleted() removes every predicate, onlyDeleted() inverts only the own table's", () => {
+    const query = db
+      .selectFrom("users")
+      .leftJoin("users", "manager", ({ users, manager }) => users.id.eq(manager.id))
+      .select(({ users }) => ({ id: users.id }))
+    expect(query.includeDeleted().toSQL().sql).toBe(
+      'SELECT "users"."id" AS "id" FROM "users" LEFT JOIN "users" AS "manager" ON ("users"."id" = "manager"."id")',
+    )
+    expect(query.onlyDeleted().toSQL().sql).toBe(
+      'SELECT "users"."id" AS "id" FROM "users" LEFT JOIN "users" AS "manager" ON (("users"."id" = "manager"."id") AND ("manager"."deleted_at" IS NULL)) WHERE ("users"."deleted_at" IS NOT NULL)',
+    )
+  })
+
+  it("UPDATE ... FROM and DELETE ... USING read live rows only", () => {
+    const updated = db
+      .update("orders")
+      .from("users")
+      .set({ total: 1 })
+      .where(({ orders, users }) => orders.user_id.eq(users.id))
+      .toSQL()
+    expect(updated.sql).toBe(
+      'UPDATE "orders" SET "total" = $1 FROM "users" WHERE (("orders"."user_id" = "users"."id") AND ("users"."deleted_at" IS NULL))',
+    )
+    const deleted = db
+      .deleteFrom("orders")
+      .using("users")
+      .where(({ orders, users }) => orders.user_id.eq(users.id))
+      .toSQL()
+    expect(deleted.sql).toBe(
+      'DELETE FROM "orders" USING "users" WHERE (("orders"."user_id" = "users"."id") AND ("users"."deleted_at" IS NULL))',
+    )
   })
 
   it("FROM-less join case: when soft-delete table is only in FROM, WHERE filter still applies", () => {
@@ -386,6 +477,20 @@ describe("SoftDeletePlugin + MERGE", () => {
       .update({ name: "updated" })
       .toSQL()
     expect(q.sql).toContain('"users"."deleted_at" IS NULL')
+  })
+
+  it("a listed source is filtered before matching, BY SOURCE branches skip deleted rows", () => {
+    const q = db
+      .mergeInto("users")
+      .using("users", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenMatched()
+      .update({ name: "updated" })
+      .whenNotMatchedBySource()
+      .delete()
+      .toSQL()
+    expect(q.sql).toBe(
+      'MERGE INTO "users" USING (SELECT * FROM "users" WHERE ("users"."deleted_at" IS NULL)) AS "s" ON (("users"."id" = "s"."id") AND ("users"."deleted_at" IS NULL)) WHEN MATCHED THEN UPDATE SET "name" = $1 WHEN NOT MATCHED BY SOURCE AND ("users"."deleted_at" IS NULL) THEN DELETE',
+    )
   })
 
   it("boolean-flag variant qualifies ON with target.deleted = FALSE", () => {

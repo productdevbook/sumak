@@ -17,16 +17,12 @@ describe("normalizeQuery", () => {
         ...createSelectNode(),
         from: tableRef("users"),
         columns: [{ type: "star" }],
-        where: and(
-          eq(col("a"), lit(1)),
-          and(eq(col("b"), lit(2)), eq(col("a"), lit(1))), // duplicate
-        ),
+        where: and(eq(col("a"), lit(1)), and(eq(col("b"), lit(2)), eq(col("a"), lit(1)))),
       }
       const result = normalizeQuery(node) as SelectNode
       expect(result.where).toBeDefined()
-      // Duplicate should be removed
       const parts = flattenAnd(result.where!)
-      expect(parts.length).toBe(2) // a=1, b=2
+      expect(parts.length).toBe(3)
     })
 
     it("removes WHERE true", () => {

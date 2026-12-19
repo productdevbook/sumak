@@ -172,10 +172,18 @@ describe("UPDATE SQL on every dialect", () => {
 
   it("without where it throws", () => {
     expectWrite((w) => w.update("users").set({ name: "Bea" }), {
-      pg: { throws: "UPDATE without a WHERE clause would change every row in the table. Add" },
-      mysql: { throws: "UPDATE without a WHERE clause would change every row in the table. Add" },
-      sqlite: { throws: "UPDATE without a WHERE clause would change every row in the table. Add" },
-      mssql: { throws: "UPDATE without a WHERE clause would change every row in the table. Add" },
+      pg: {
+        throws: 'UPDATE "users" has no WHERE after compilation; call .allRows() to write every row',
+      },
+      mysql: {
+        throws: "UPDATE `users` has no WHERE after compilation; call .allRows() to write every row",
+      },
+      sqlite: {
+        throws: 'UPDATE "users" has no WHERE after compilation; call .allRows() to write every row',
+      },
+      mssql: {
+        throws: "UPDATE [users] has no WHERE after compilation; call .allRows() to write every row",
+      },
     })
   })
 

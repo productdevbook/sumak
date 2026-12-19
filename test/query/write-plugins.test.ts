@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { QueryFlags } from "../../src/ast/nodes.ts"
 import { expectWrite, pluginRoots } from "./write-fixture.ts"
+import type { Roots } from "./write-fixture.ts"
 
 describe("write builders through the plugin pipeline", () => {
   it("softDelete stamps the flag and guards against a concurrent restore", () => {
@@ -110,9 +111,27 @@ describe("write builders through the plugin pipeline", () => {
     )
   })
 
-  it("softDelete without a where marks every live row", () => {
+  it("softDelete and restore without a where need allRows", () => {
+    for (const build of [
+      (w: Roots["pg"]) => w.softDelete("users"),
+      (w: Roots["pg"]) => w.restore("users"),
+    ]) {
+      expectWrite(
+        build,
+        {
+          pg: { throws: 'UPDATE "users" has no WHERE after compilation' },
+          mysql: { throws: "UPDATE `users` has no WHERE after compilation" },
+          sqlite: { throws: 'UPDATE "users" has no WHERE after compilation' },
+          mssql: { throws: "UPDATE [users] has no WHERE after compilation" },
+        },
+        pluginRoots.softDelete,
+      )
+    }
+  })
+
+  it("softDelete with allRows marks every live row", () => {
     expectWrite(
-      (w) => w.softDelete("users"),
+      (w) => w.softDelete("users").allRows(),
       {
         pg: ['UPDATE "users" SET "deleted_at" = CURRENT_TIMESTAMP WHERE ("deleted_at" IS NULL)'],
         mysql: ["UPDATE `users` SET `deleted_at` = CURRENT_TIMESTAMP WHERE (`deleted_at` IS NULL)"],
@@ -703,7 +722,7 @@ describe("softDelete builder", () => {
   it("is immutable", () => {
     const base = pluginRoots.softDelete.pg.softDelete("users")
     const filtered = base.where(({ users }) => users.id.eq(1))
-    expect(base.toSQL().params).toEqual([])
+    expect(base.allRows().toSQL().params).toEqual([])
     expect(filtered.toSQL().params).toEqual([1])
   })
 })

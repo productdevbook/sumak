@@ -20,10 +20,12 @@ import { SumakError } from "./errors.ts"
 import { normalizeQuery } from "./normalize/query.ts"
 import type { NormalizeOptions } from "./normalize/types.ts"
 import { optimize } from "./optimize/optimizer.ts"
-import { BUILTIN_RULES } from "./optimize/rules.ts"
-import type { OptimizeOptions, RewriteRule } from "./optimize/types.ts"
+import type { OptimizeOptions } from "./optimize/types.ts"
+import { assertFiltersRows } from "./plugin/all-rows.ts"
 import { Hookable } from "./plugin/hooks.ts"
 import type { HookName, SumakHooks } from "./plugin/hooks.ts"
+import { withBinding } from "./plugin/late-bound.ts"
+import type { Binding } from "./plugin/late-bound.ts"
 import { PluginManager } from "./plugin/plugin-manager.ts"
 import { SoftDeletePlugin } from "./plugin/soft-delete.ts"
 import type { ResultContext, SumakPlugin } from "./plugin/types.ts"
@@ -68,12 +70,10 @@ export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDial
    * params, durationMs?, rowCount?, error? }`. Errors it throws are swallowed.
    */
   onQuery?: OnQueryListener
-  /** AST normalization (NbE). Default: true */
+  /** Exact normalisation of the final statement (flatten AND/OR, drop TRUE conjuncts, int32 folding). Default: true */
   normalize?: boolean | NormalizeOptions
-  /** AST optimization (rewrite rules). Default: true */
-  optimizeQueries?: boolean | OptimizeOptions
-  /** Custom rewrite rules, run after the built-in ones. */
-  rules?: RewriteRule[]
+  /** Rewrite rules to run on every statement before the plugins. None by default. */
+  optimize?: OptimizeOptions
 }
 
 interface Core {
@@ -83,8 +83,7 @@ interface Core {
   readonly manager: PluginManager
   readonly hooks: Hookable
   readonly normalize: NormalizeOptions | false
-  readonly optimize: OptimizeOptions | false
-  readonly rules: readonly RewriteRule[]
+  readonly optimize: OptimizeOptions | undefined
   readonly onQuery: OnQueryListener | undefined
   readonly pluginOnQuery: OnQueryListener[]
   combinedOnQuery?: OnQueryListener
@@ -120,13 +119,7 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
         : typeof config.normalize === "object"
           ? config.normalize
           : {},
-    optimize:
-      config.optimizeQueries === false
-        ? false
-        : typeof config.optimizeQueries === "object"
-          ? config.optimizeQueries
-          : {},
-    rules: config.rules ?? [],
+    optimize: config.optimize,
     onQuery: config.onQuery,
     pluginOnQuery: [],
   }
@@ -178,7 +171,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   constructor(core: Core, driver?: Driver, scope?: Scope) {
     const ctx: { -readonly [K in keyof QueryContext]: QueryContext[K] } = {
       dialect: core.dialect,
-      compile: (node) => compileWith(core, node),
+      compile: (node, binding) => compileWith(core, node, binding),
       schema: core.schema,
       softDelete: (table) => resolveSoftDelete(core, table),
     }
@@ -323,12 +316,12 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     return compileQuery<P, R>(
       query.node,
       this.#core.dialect.createPrinter(),
-      (node) => this.compile(node),
+      (node, binding) => compileWith(this.#core, node, binding),
       runnersFor<P, R>(this, query.node),
     )
   }
 
-  /** Compile an AST node through plugins, hooks, normalize, optimize and the printer. */
+  /** Compile an AST node through hooks, opt-in rules, plugins, normalisation and the printer. */
   compile(node: ASTNode | TclNode): CompiledQuery {
     return compileWith(this.#core, node)
   }
@@ -408,7 +401,7 @@ function resolveSoftDelete(core: Core, table: string) {
   return { column: cfg.column, flag: cfg.flag }
 }
 
-function compileWith(core: Core, node: ASTNode | TclNode): CompiledQuery {
+function compileWith(core: Core, node: ASTNode | TclNode, binding?: Binding): CompiledQuery {
   if (DDL_NODE_TYPES.has(node.type)) {
     throw new SumakError(
       `db.compile() takes query and transaction nodes; compile a "${node.type}" node with compileDDL(db, node) from "sumak/ddl".`,
@@ -418,7 +411,26 @@ function compileWith(core: Core, node: ASTNode | TclNode): CompiledQuery {
     return new TclPrinter(core.dialect.name).print(node as TclNode)
   }
 
-  let ast = core.manager.transformNode(node as ASTNode)
+  let ast = runBeforeHooks(core, node as ASTNode)
+  if (core.optimize) ast = optimize(ast, core.optimize)
+  const scoped = ast
+  ast = withBinding(binding, () => core.manager.transformNode(scoped))
+  if (core.normalize !== false) ast = normalizeQuery(ast, core.normalize)
+
+  assertFiltersRows(ast, core.dialect.name)
+
+  let query = core.dialect.createPrinter().print(ast)
+  const after = core.hooks.callHook("query:after", {
+    node: ast,
+    table: extractTableName(ast),
+    query,
+  })
+  if (after) query = after
+  return query
+}
+
+function runBeforeHooks(core: Core, node: ASTNode): ASTNode {
+  let ast = node
   const table = extractTableName(ast)
   switch (ast.type) {
     case "select": {
@@ -444,21 +456,7 @@ function compileWith(core: Core, node: ASTNode | TclNode): CompiledQuery {
   }
   const before = core.hooks.callHook("query:before", { node: ast, table })
   if (before) ast = before
-
-  if (core.optimize !== false) {
-    ast = optimize(ast, {
-      ...core.optimize,
-      rules: [...(core.optimize.rules ?? BUILTIN_RULES), ...core.rules],
-      normalize: core.normalize,
-    })
-  } else if (core.normalize !== false) {
-    ast = normalizeQuery(ast, core.normalize)
-  }
-
-  let query = core.dialect.createPrinter().print(ast)
-  const after = core.hooks.callHook("query:after", { node: ast, table, query })
-  if (after) query = after
-  return query
+  return ast
 }
 
 const DDL_NODE_TYPES = new Set<string>([

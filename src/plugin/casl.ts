@@ -9,11 +9,15 @@ import type {
   UpdateNode,
 } from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
+import { ASTWalker } from "../ast/walker.ts"
 import { buildWhereNode, ForbiddenByCaslError } from "../casl/where.ts"
 import type { AbilityLike } from "../casl/where.ts"
+import { RowScopeError } from "../errors.ts"
+import { currentBinding } from "./late-bound.ts"
 import {
   andInto,
   deriveTable,
+  keepsItself,
   qualifyColumns,
   scopeDmlSources,
   scopeSelectSources,
@@ -38,12 +42,12 @@ import type { PluginViews, SumakPlugin } from "./types.ts"
  * it can occur (FROM, JOINs, UPDATE ... FROM, DELETE ... USING, MERGE source):
  *
  *   1. Look up the subject string (`posts` → `"Post"`).
- *   2. Walk `ability.rulesFor(mappedAction, subject)` and compose a
- *      ucast AST the same way CASL's own `rulesToAST` does (positive
- *      rules OR'd, inverted rules AND-NOT'd).
- *   3. If no rule matches (forbidden), throw
+ *   2. Walk `ability.rulesFor(mappedAction, subject)` and compose the
+ *      condition the same way CASL's own `rulesToAST` does (`can` rules
+ *      OR'd, each one AND-NOT the `cannot` rules of higher priority).
+ *   3. If no `can` rule applies (forbidden), throw
  *      {@link ForbiddenByCaslError} unless `onForbidden: "empty"` is
- *      set — then inject `WHERE FALSE` instead.
+ *      set — then inject a false predicate instead.
  *   4. Otherwise, convert the ucast tree to a sumak
  *      {@link ExpressionNode}, qualify its columns when more than one table is
  *      in scope, and AND it into the existing WHERE (or a join's ON). Where
@@ -91,8 +95,9 @@ import type { PluginViews, SumakPlugin } from "./types.ts"
 export interface CaslAuthzConfig<DB = Record<string, unknown>> {
   /**
    * CASL ability — either a single instance, or a factory function
-   * called once per query compile to fetch the current request's
-   * ability.
+   * called while a query compiles to fetch the current request's
+   * ability. The rules decide the SQL, so a `toCompiled()` query on such an
+   * instance compiles again at every call.
    *
    * Passing a function is the recommended pattern when you reuse a
    * single sumak instance across multiple requests (a pooled DB
@@ -142,13 +147,14 @@ export interface CaslAuthzConfig<DB = Record<string, unknown>> {
     readonly delete?: string
   }
   /**
-   * What to do when the ability has no matching rule for a table in
+   * What to do when the ability has no `can` rule for a table in
    * `subjects`:
    *
    *   - `"throw"` (default): throw {@link ForbiddenByCaslError} at
    *     compile time. Matches `@casl/prisma` semantics. Safer —
    *     silent authz failures are classic bugs.
-   *   - `"empty"`: inject `WHERE FALSE`; the query succeeds with
+   *   - `"empty"`: inject a false predicate (`FALSE`, `(1=0)` on SQL
+   *     Server); the query succeeds with
    *     zero rows. Matches Postgres RLS semantics. Useful when you
    *     specifically want the "is there anything visible at all?"
    *     question to return a clean empty set.
@@ -194,6 +200,33 @@ export function caslAuthz<DB = Record<string, unknown>>(config: CaslAuthzConfig<
   return buildCasl(config)
 }
 
+/**
+ * MySQL runs ON DUPLICATE KEY UPDATE assignments left to right, and each carries the update rule
+ * itself, so one that changes a column the rule reads must come after all the others.
+ */
+function assertReadBeforeAssigned(
+  table: string,
+  predicate: ExpressionNode,
+  updates: readonly { column: string; value: ExpressionNode }[],
+): void {
+  const read = new Set<string>()
+  class ColumnCollector extends ASTWalker {
+    override visitExpression(expr: ExpressionNode): ExpressionNode {
+      if (expr.type === "column_ref") read.add(expr.column)
+      return super.visitExpression(expr)
+    }
+  }
+  new ColumnCollector().visitExpression(predicate)
+  const early = updates.slice(0, -1).find((u) => read.has(u.column) && !keepsItself(u))
+  if (early) {
+    throw new RowScopeError({
+      plugin: "caslAuthz",
+      table,
+      reason: `the update rule reads ${early.column}, and MySQL would check the assignments after it against the new value; assign ${early.column} last`,
+    })
+  }
+}
+
 function buildCasl<DB>(config: CaslAuthzConfig<DB>, views?: PluginViews): SumakPlugin {
   const subjects = config.subjects as Readonly<Record<string, string | undefined>>
   const selectAction = config.actions?.select ?? "read"
@@ -201,15 +234,22 @@ function buildCasl<DB>(config: CaslAuthzConfig<DB>, views?: PluginViews): SumakP
   const deleteAction = config.actions?.delete ?? "delete"
   const onForbidden = config.onForbidden ?? "throw"
 
-  // Memoize the factory check so `typeof` doesn't run on every
-  // whereFor() call — the shape is fixed once the plugin is built.
-  // Resolves to the live ability instance each time on the factory
-  // path, or returns the captured value on the static path.
   const abilityFactory = config.ability
-  const resolveAbility: () => AbilityLike =
-    typeof abilityFactory === "function"
-      ? (abilityFactory as () => AbilityLike)
-      : () => abilityFactory
+  const resolveAbility = (table: string): AbilityLike => {
+    if (typeof abilityFactory !== "function") return abilityFactory
+    const binding = currentBinding()
+    if (binding) binding.perCall = true
+    const ability: AbilityLike | null | undefined = abilityFactory()
+    if (typeof ability?.rulesFor !== "function") {
+      const got = ability === undefined || ability === null ? String(ability) : typeof ability
+      throw new RowScopeError({
+        plugin: "caslAuthz",
+        table,
+        reason: `ability() returned ${got}`,
+      })
+    }
+    return ability
+  }
 
   const actionNames: Record<ScopeAction, string> = {
     read: selectAction,
@@ -224,7 +264,7 @@ function buildCasl<DB>(config: CaslAuthzConfig<DB>, views?: PluginViews): SumakP
   function whereFor(table: string, action: ScopeAction): ExpressionNode | undefined {
     const subject = subjects[table]
     if (subject === undefined) return undefined
-    const node = buildWhereNode(resolveAbility(), actionNames[action], subject)
+    const node = buildWhereNode(resolveAbility(table), actionNames[action], subject)
     if (node === null) {
       if (onForbidden === "empty") return { type: "literal", value: false }
       throw new ForbiddenByCaslError(actionNames[action], subject)
@@ -296,18 +336,31 @@ function buildCasl<DB>(config: CaslAuthzConfig<DB>, views?: PluginViews): SumakP
   // (DO UPDATE, ON DUPLICATE KEY UPDATE) are authorised as an UPDATE.
   function transformInsert(node: InsertNode): InsertNode {
     if ((node.flags ?? 0) & QueryFlags.CaslAuthzApplied) return node
+    if (node.insertMode === "INSERT OR REPLACE" && subjects[node.table.name] !== undefined) {
+      throw new RowScopeError({
+        plugin: "caslAuthz",
+        table: node.table.name,
+        reason: "INSERT OR REPLACE deletes the conflicting row without checking the delete rule",
+      })
+    }
     const qualifier = sourceName(node.table)
     let onConflict = node.onConflict
     if (onConflict && onConflict.action !== "nothing") {
-      const predicate = scope.predicate(node.table, qualifier, "update")
+      const predicate = scope.predicate(node.table, qualifier, "update", true)
       if (predicate) {
         onConflict = { ...onConflict, where: andInto(onConflict.where, predicate) }
       }
     }
     let onDuplicateKeyUpdate = node.onDuplicateKeyUpdate
     if (onDuplicateKeyUpdate && onDuplicateKeyUpdate.length > 0) {
-      const predicate = scope.predicate(node.table, node.source ? qualifier : undefined, "update")
+      const predicate = scope.predicate(
+        node.table,
+        node.source ? qualifier : undefined,
+        "update",
+        true,
+      )
       if (predicate) {
+        assertReadBeforeAssigned(node.table.name, predicate, onDuplicateKeyUpdate)
         onDuplicateKeyUpdate = onDuplicateKeyUpdate.map((u) => ({
           column: u.column,
           value: {
@@ -334,6 +387,7 @@ function buildCasl<DB>(config: CaslAuthzConfig<DB>, views?: PluginViews): SumakP
         node.target,
         qualifier,
         w.action === "delete" ? "delete" : "update",
+        true,
       )
       return predicate ? { ...w, condition: andInto(w.condition, predicate) } : w
     })

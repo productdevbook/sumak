@@ -1,6 +1,5 @@
 import type { GraphTableNode } from "../ast/graph-nodes.ts"
 import type {
-  ASTNode,
   CTENode,
   ExplainNode,
   ExpressionNode,
@@ -880,7 +879,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return new ExplainBuilder(
       node,
       this.#ctx.dialect.createPrinter(),
-      (n: ASTNode) => this.#ctx.compile(n),
+      this.#ctx.compile,
       this.#ctx.executor,
     )
   }

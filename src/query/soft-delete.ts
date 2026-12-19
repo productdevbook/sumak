@@ -1,4 +1,5 @@
 import { binOp, col, fn, isNull, lit } from "../ast/expression.ts"
+import { markInjected } from "../ast/injected.ts"
 import type { ExpressionNode, UpdateNode } from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
 import { unwrapPredicate } from "../ast/typed-expression.ts"
@@ -57,6 +58,7 @@ interface State {
   readonly table: string
   readonly where: ExpressionNode | undefined
   readonly returning: readonly ExpressionNode[]
+  readonly allRows: boolean
 }
 
 /**
@@ -99,6 +101,10 @@ export class SoftDeleteBuilder<
     return this.#next({ where: and(this.#state.where, "AND", node) })
   }
 
+  allRows(): SoftDeleteBuilder<DB, T, Dia, O> {
+    return this.#next({ allRows: true })
+  }
+
   returning<K extends UniqueName<Scope<DB, T>>>(
     this: Gate<Dia, CanReturn<Dia>, "RETURNING">,
     ...names: K[]
@@ -132,7 +138,7 @@ export class SoftDeleteBuilder<
   build(): UpdateNode {
     if (this.#built) return this.#built
     const st = this.#state
-    const race = racePredicate(this.#cfg, this.#kind)
+    const race = markInjected(racePredicate(this.#cfg, this.#kind), "soft-delete")
     const parts = st.table.split(".")
     const name = parts.pop()!
     const built: UpdateNode = {
@@ -150,6 +156,7 @@ export class SoftDeleteBuilder<
       ctes: [],
       flags: QueryFlags.SoftDeleteApplied,
     }
+    if (st.allRows) built.allRows = true
     if (this.#kind === "restore") built.softDeleteMode = "include"
     const node = unqualifyStatement(built, name)
     this.#built = deepFreeze(node)
@@ -206,5 +213,6 @@ export function softDeleteOf<DB, T extends keyof DB & string, Dia extends SQLDia
     table,
     where: undefined,
     returning: [],
+    allRows: false,
   })
 }

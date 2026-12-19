@@ -26,8 +26,8 @@ import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { caslAuthz } from "../../src/plugin/casl.ts"
-import { multiTenant } from "../../src/plugin/factories.ts"
-import { integer, serial, text } from "../../src/schema/column.ts"
+import { multiTenant, softDelete } from "../../src/plugin/factories.ts"
+import { integer, serial, text, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
@@ -103,6 +103,7 @@ const kinds = {
     limit: "nested",
     flags: "none",
     softDeleteMode: "none",
+    allRows: "none",
   } satisfies Record<keyof UpdateNode, Kind>,
   delete: {
     type: "none",
@@ -115,6 +116,7 @@ const kinds = {
     orderBy: "nested",
     limit: "nested",
     flags: "none",
+    allRows: "none",
   } satisfies Record<keyof DeleteNode, Kind>,
   merge: {
     type: "none",
@@ -139,6 +141,7 @@ const tables = {
     authorId: integer(),
     tenant_id: integer().defaultTo(0),
     total: integer(),
+    deleted_at: timestamp(),
   },
 }
 
@@ -159,6 +162,13 @@ const caslDb = (d: "pg" | "mysql" = "pg") =>
   sumak({
     dialect: dialects[d](),
     plugins: [caslAuthz({ ability, subjects: { orders: "Order" } })],
+    schema: defineSchema({ tables: tables }),
+  })
+
+const sdDb = (d: keyof typeof dialects = "pg") =>
+  sumak({
+    dialect: dialects[d](),
+    plugins: [softDelete({ tables: ["orders"] })],
     schema: defineSchema({ tables: tables }),
   })
 
@@ -189,10 +199,12 @@ const exists = (): ExpressionNode => ({ type: "exists", query: inner(), negated:
 const upd = (extra: Partial<UpdateNode> = {}): UpdateNode => ({
   ...createUpdateNode(t("plans")),
   set: [{ column: "name", value: param(0, "x") }],
+  allRows: true,
   ...extra,
 })
 const del = (extra: Partial<DeleteNode> = {}): DeleteNode => ({
   ...createDeleteNode(t("plans")),
+  allRows: true,
   ...extra,
 })
 const ins = (extra: Partial<InsertNode> = {}): InsertNode => ({
@@ -220,6 +232,8 @@ interface SlotCase {
   dialect?: "mysql"
   /** The CASL plugin does not rewrite this slot by design (plain INSERT). */
   casl?: false
+  /** Soft delete filters reads and updates: an INSERT target and a hard DELETE's stay as they are. */
+  soft?: false
   /** Overrides the assertion for slots filtered by writing a column rather than a predicate. */
   mtSql?: RegExp
 }
@@ -269,6 +283,7 @@ const slotCases: Record<string, SlotCase[]> = {
     {
       node: () => ins({ table: t("orders"), columns: ["total"], values: [[param(0, 5)]] }),
       casl: false,
+      soft: false,
       mtSql: /\("total", "tenant_id"\)/,
     },
   ],
@@ -324,7 +339,7 @@ const slotCases: Record<string, SlotCase[]> = {
     { node: () => upd({ orderBy: [{ expr: sub(), direction: "ASC" }] }), dialect: "mysql" },
   ],
   "update.limit": [{ node: () => upd({ limit: sub() }), dialect: "mysql" }],
-  "delete.table": [{ node: () => del({ table: t("orders") }) }],
+  "delete.table": [{ node: () => del({ table: t("orders") }), soft: false }],
   "delete.where": [{ node: () => del({ where: exists() }) }],
   "delete.returning": [{ node: () => del({ returning: returning(sub()) }) }],
   "delete.ctes": [{ node: () => del({ ctes: [{ name: "x", recursive: false, query: inner() }] }) }],
@@ -467,6 +482,18 @@ describe("caslAuthz filters a listed table in every slot", () => {
   }
 })
 
+describe("softDelete filters a listed table in every slot", () => {
+  for (const [key, cases] of Object.entries(slotCases)) {
+    cases.forEach((slotCase, i) => {
+      it(`${key} #${i + 1}`, () => {
+        const q = sdDb(slotCase.dialect).compile(slotCase.node())
+        if (slotCase.soft === false) expect(q.sql).not.toContain("deleted_at")
+        else expect(q.sql).toMatch(/.deleted_at. IS NULL/)
+      })
+    })
+  }
+})
+
 const leaf = "leaf"
 type ExprCase = (s: SubqueryNode) => ExpressionNode
 const fnCall = (extra: object, args: ExpressionNode[] = []): ExpressionNode => ({
@@ -556,6 +583,10 @@ describe("every expression node reaches a nested SELECT", () => {
       it(`${type} #${i + 1}: caslAuthz`, () => {
         const q = caslDb().compile(sel(t("plans"), { where: build(sub()) }))
         expect(q.sql).toMatch(/FROM "orders" WHERE \("authorId" = \$\d+\)/)
+      })
+      it(`${type} #${i + 1}: softDelete`, () => {
+        const q = sdDb().compile(sel(t("plans"), { where: build(sub()) }))
+        expect(q.sql).toContain('FROM "orders" WHERE ("deleted_at" IS NULL)')
       })
     })
   }

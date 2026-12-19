@@ -37,7 +37,7 @@ describe("Audit #15 regressions", () => {
       expect(r.sql).not.toContain("TRUE")
     })
 
-    it("literal false emits 0", () => {
+    it("literal false as a condition emits (1=0)", () => {
       const r = new MssqlPrinter().print({
         type: "select",
         columns: [{ type: "star" }],
@@ -181,7 +181,7 @@ describe("Audit #15 regressions", () => {
       expect(folded.type).toBe("binary_op")
     })
 
-    it("5.0 / 2.0 IS folded (float operands — SQL does float division too)", () => {
+    it("5.5 / 2 is NOT folded (floating point rounds per dialect and type)", () => {
       const expr = {
         type: "binary_op" as const,
         op: "/",
@@ -189,8 +189,7 @@ describe("Audit #15 regressions", () => {
         right: { type: "literal" as const, value: 2 },
       }
       const folded = normalizeExpression(expr)
-      // 5.5 is not an integer, so folding is safe.
-      expect(folded.type).toBe("literal")
+      expect(folded.type).toBe("binary_op")
     })
 
     it("5 + 2 (addition) still folds — semantics are identical in JS and SQL", () => {

@@ -188,8 +188,7 @@ describe("normalize identity preservation", () => {
     expect(out).toBe(node)
   })
 
-  it("dedup fingerprint distinguishes kind variants", () => {
-    // Two AND clauses with different `kind` must not collapse to one.
+  it("keeps two is_json clauses with different kinds", () => {
     const a: IsJsonNode = {
       type: "is_json",
       expr: { type: "column_ref", column: "payload" },
@@ -204,12 +203,11 @@ describe("normalize identity preservation", () => {
     }
     const conj: ExpressionNode = { type: "binary_op", op: "AND", left: a, right: b }
     const out = normalizeExpression(conj)
-    // Different kinds → not deduped, AND remains binary
     expect(out.type).toBe("binary_op")
     expect((out as { op: string }).op).toBe("AND")
   })
 
-  it("dedup fingerprint collapses two identical is_json clauses", () => {
+  it("keeps two identical is_json clauses", () => {
     const node: IsJsonNode = {
       type: "is_json",
       expr: { type: "column_ref", column: "payload" },
@@ -218,7 +216,7 @@ describe("normalize identity preservation", () => {
     }
     const conj: ExpressionNode = { type: "binary_op", op: "AND", left: node, right: node }
     const out = normalizeExpression(conj)
-    // Duplicates collapse to a single clause.
-    expect(out.type).toBe("is_json")
+    expect(out.type).toBe("binary_op")
+    expect((out as { op: string }).op).toBe("AND")
   })
 })
