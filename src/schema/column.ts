@@ -5,6 +5,7 @@ import { InvalidSchemaError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
 import { quoteStringLiteral } from "../utils/security.ts"
 import {
+  arrayCodec,
   bigintCodec,
   bigintNumberCodec,
   booleanCodec,
@@ -109,6 +110,8 @@ export interface ColumnDef {
   readonly codec?: Codec
   /** The database name set by `.name()`; without it the key, cased by the schema. */
   readonly name?: string
+  /** Set by `.array()`: the declared dimensions, which PostgreSQL stores but does not enforce. */
+  readonly arrayDims?: number
 }
 
 export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R extends string = never> {
@@ -153,6 +156,51 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
    */
   $type<V extends NonNullable<S>>(): ColumnBuilder<Retype<S, V>, Retype<I, V>, Retype<U, V>, D, R> {
     return this as any
+  }
+
+  /**
+   * An array of this column's type, PostgreSQL only: `text().array()` is `text[]`,
+   * `integer().array(2)` is `integer[][]`. The dimensions are documentation: PostgreSQL accepts a
+   * value of any depth in a column declared with another. An element is `null` where the column
+   * is nullable, so write `.notNull()` before `.array()` for elements that cannot be `null`.
+   * Every other dialect refuses the column when DDL is printed.
+   *
+   * ```ts
+   * import { integer, text } from "sumak/schema"
+   *
+   * text().notNull().array() // string[]
+   * integer().notNull().array(2) // number[][]
+   * ```
+   */
+  array<const N extends ArrayDims = 1>(
+    dimensions?: N,
+  ): ColumnBuilder<ArrayOf<S, N>, ArrayOf<I, N>, ArrayOf<U, N>, D, R> {
+    const dims: number = dimensions ?? 1
+    if (!Number.isInteger(dims) || dims < 1 || dims > 6) {
+      throw new InvalidSchemaError("array(): the dimensions must be an integer from 1 to 6")
+    }
+    const { dataType, dialectTypes, codec } = this._def
+    if (this._def.arrayDims !== undefined) {
+      throw new InvalidSchemaError(
+        `array(): the column is already an array of ${this._def.arrayDims} dimension(s); pass the dimensions to one call`,
+      )
+    }
+    if (/^(big|small)?serial$/.test(dataType.trim())) {
+      throw new InvalidSchemaError(`array(): ${dataType} cannot be an array`)
+    }
+    const suffix = "[]".repeat(dims)
+    return new ColumnBuilder(`${dataType}${suffix}`, {
+      ...this._def,
+      dataType: `${dataType}${suffix}`,
+      arrayDims: dims,
+      codec: arrayCodec(codec, dims),
+      ...(dialectTypes === undefined
+        ? {}
+        : {
+            dialectTypes:
+              dialectTypes.pg === undefined ? {} : { pg: `${dialectTypes.pg}${suffix}` },
+          }),
+    }) as any
   }
 
   notNull(): ColumnBuilder<
@@ -367,6 +415,25 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
     return new ColumnBuilder(this._def.dataType, { ...this._def, name: databaseName })
   }
 }
+
+type ArrayDims = 1 | 2 | 3 | 4 | 5 | 6
+
+type Nested<E, N extends number> = N extends 1
+  ? E[]
+  : N extends 2
+    ? E[][]
+    : N extends 3
+      ? E[][][]
+      : N extends 4
+        ? E[][][][]
+        : N extends 5
+          ? E[][][][][]
+          : E[][][][][][]
+
+type ArrayOf<X, N extends number> =
+  | Nested<Exclude<X, undefined>, N>
+  | (null extends X ? null : never)
+  | (undefined extends X ? undefined : never)
 
 type Retype<X, V> = V | (null extends X ? null : never) | (undefined extends X ? undefined : never)
 

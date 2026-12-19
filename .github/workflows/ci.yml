@@ -65,6 +65,12 @@ jobs:
           MSSQL_PID: Developer
         ports:
           - 1434:1433
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: sumak
+        ports:
+          - 5433:5432
     env:
       INTEGRATION_DB: "1"
       MYSQL_URL: mysql://root:sumak@127.0.0.1:3307/sumak_test?allowPublicKeyRetrieval=true
@@ -79,7 +85,7 @@ jobs:
       - name: 📦 Install dependencies
         run: bun install --frozen-lockfile
       - name: 🔌 Install the database drivers
-        run: bun add --no-save mysql2 mssql
+        run: bun add --no-save mysql2 mssql pg
       - name: ⏳ Wait for MySQL and SQL Server
         run: node .github/scripts/wait-for-databases.mjs
       - name: 🧪 Live migrate and generate on MySQL and SQL Server
@@ -94,4 +100,5 @@ jobs:
           test/integration/dockerized/mssql-roundtrip.test.ts
           test/integration/dockerized/types-roundtrip.test.ts
           test/integration/dockerized/function-roundtrip.test.ts
+          test/integration/dockerized/pg-types-roundtrip.test.ts
           test/integration/mysql.test.ts

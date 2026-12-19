@@ -90,7 +90,7 @@ src/query/
   sources.ts sql.ts update.ts write-root.ts write.ts
 src/schema/
   codec.ts column.ts define-schema.ts index.ts name-map.ts named-enum.ts object-keys.ts
-  param-type.ts schema-types.ts sequence.ts table-key.ts table.ts typed-ddl.ts types.ts
+  param-type.ts pg-types.ts schema-types.ts sequence.ts table-key.ts table.ts typed-ddl.ts types.ts
 src/utils/
   bind.ts constraint-name.ts edit-distance.ts identifier.ts integer.ts json-path.ts param.ts
   raw-sentinel.ts security.ts table-ref.ts

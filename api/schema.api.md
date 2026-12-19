@@ -54,6 +54,21 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    * ```
    */
   $type<V extends NonNullable<S>>(): ColumnBuilder<Retype<S, V>, Retype<I, V>, Retype<U, V>, D, R>;
+  /**
+   * An array of this column's type, PostgreSQL only: `text().array()` is `text[]`,
+   * `integer().array(2)` is `integer[][]`. The dimensions are documentation: PostgreSQL accepts a
+   * value of any depth in a column declared with another. An element is `null` where the column
+   * is nullable, so write `.notNull()` before `.array()` for elements that cannot be `null`.
+   * Every other dialect refuses the column when DDL is printed.
+   *
+   * ```ts
+   * import { integer, text } from "sumak/schema"
+   *
+   * text().notNull().array() // string[]
+   * integer().notNull().array(2) // number[][]
+   * ```
+   */
+  array<const N extends ArrayDims = 1>(dimensions?: N): ColumnBuilder<ArrayOf<S, N>, ArrayOf<I, N>, ArrayOf<U, N>, D, R>;
   notNull(): ColumnBuilder<Exclude<S, null>, [D] extends [true] ? Exclude<I, null> : Exclude<I, null | undefined>, Exclude<U, null>, D, R>;
   /**
    * Attach a default value or default-generating expression.
@@ -235,6 +250,8 @@ export interface ColumnDef {
   readonly codec?: Codec;
   /** The database name set by `.name()`; without it the key, cased by the schema. */
   readonly name?: string;
+  /** Set by `.array()`: the declared dimensions, which PostgreSQL stores but does not enforce. */
+  readonly arrayDims?: number;
 }
 ````
 

@@ -338,6 +338,26 @@ export declare function case_(): CaseBuilder<never, null>;
 export declare function ceil<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>>;
 ````
 
+## cidr
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+/** An IPv4 or IPv6 network, read as text such as `192.168.100.128/25`. */
+export declare function cidr(): NullableColumn<string>;
+````
+
+## citext
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+/** Case-insensitive text; the database needs `CREATE EXTENSION citext`. */
+export declare function citext(): NullableColumn<string>;
+````
+
 ## coalesce
 
 - stability: stable
@@ -463,6 +483,15 @@ export declare function dateSub<A extends Arg<Time>>(x: A, amount: number, unit:
 export declare function dateTrunc<A extends Arg<Time>>(unit: string, x: A): Expression<Maybe<A, Date>>;
 ````
 
+## daterange
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+export declare function daterange(): NullableColumn<string>;
+````
+
 ## degrees
 
 - stability: stable
@@ -517,6 +546,16 @@ export declare function firstValue<A extends Arg<unknown>>(x: A): Expression<Of<
 export declare function floor<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>>;
 ````
 
+## geometry
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+/** A PostGIS geometry as the hex text PostgreSQL prints; the database needs `CREATE EXTENSION postgis`. */
+export declare function geometry(): NullableColumn<string>;
+````
+
 ## greatest
 
 - stability: stable
@@ -544,6 +583,35 @@ export declare function grouping(...columns: [GroupingItem, ...GroupingItem[]]):
 
 ````ts
 export declare function groupingSets(sets: ReadonlyArray<ReadonlyArray<GroupingItem>>): Expression<unknown>;
+````
+
+## inet
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+/** An IPv4 or IPv6 address with an optional netmask, read as the text PostgreSQL prints. */
+export declare function inet(): NullableColumn<string>;
+````
+
+## int4range
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+/** A range as its text form, such as `[1,5)`. */
+export declare function int4range(): NullableColumn<string>;
+````
+
+## int8range
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+export declare function int8range(): NullableColumn<string>;
 ````
 
 ## jsonAgg
@@ -684,6 +752,15 @@ export declare function lower<A extends Arg<Str>>(s: A): Expression<Maybe<A, str
 export declare function ltrim<A extends Arg<Str>>(s: A, chars?: Arg<string>): Expression<Maybe<A, string>>;
 ````
 
+## macaddr
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+export declare function macaddr(): NullableColumn<string>;
+````
+
 ## max
 
 - stability: stable
@@ -758,6 +835,15 @@ export declare function ntile(buckets: number): Expression<number>;
 ````ts
 /** NULL when the two are equal, else the first. */
 export declare function nullif<A extends Arg<unknown>>(a: A, b: Arg<Of<A>>): Expression<Of<A> | null>;
+````
+
+## numrange
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+export declare function numrange(): NullableColumn<string>;
 ````
 
 ## overlay
@@ -1129,6 +1215,34 @@ export declare function toJson(x: Arg<unknown>): Expression<unknown>;
 export declare function trim<A extends Arg<Str>>(s: A): Expression<Maybe<A, string>>;
 ````
 
+## tsrange
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+export declare function tsrange(): NullableColumn<string>;
+````
+
+## tstzrange
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+export declare function tstzrange(): NullableColumn<string>;
+````
+
+## tsvector
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+/** A text search document, read and written as the text PostgreSQL prints. */
+export declare function tsvector(): NullableColumn<string>;
+````
+
 ## tuple
 
 - stability: stable
@@ -1193,5 +1307,15 @@ export declare function variancePop(x: Arg<Num>): Expression<number | null>;
 
 ````ts
 export declare function varianceSamp(x: Arg<Num>): Expression<number | null>;
+````
+
+## vector
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+/** A pgvector column of `size` numbers, `number[]` in the application; the database needs `CREATE EXTENSION vector`. */
+export declare function vector(size: number): NullableColumn<number[]>;
 ````
 

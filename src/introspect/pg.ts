@@ -121,8 +121,17 @@ async function introspectNamespace(
        c.column_default,
        c.character_maximum_length,
        c.numeric_precision,
-       c.numeric_scale
+       c.numeric_scale,
+       pa.attndims,
+       pa.formatted
      FROM information_schema.columns c
+     LEFT JOIN (
+       SELECT cl.relname, a.attname, a.attndims, format_type(a.atttypid, a.atttypmod) AS formatted
+         FROM pg_attribute a
+         JOIN pg_class cl ON cl.oid = a.attrelid
+         JOIN pg_namespace ns ON ns.oid = cl.relnamespace
+        WHERE ns.nspname = $1 AND a.attnum > 0 AND NOT a.attisdropped
+     ) pa ON pa.relname = c.table_name AND pa.attname = c.column_name
      WHERE c.table_schema = $1
      ORDER BY c.table_name, c.ordinal_position`,
     [schema],
@@ -137,6 +146,8 @@ async function introspectNamespace(
     character_maximum_length: number | null
     numeric_precision: number | null
     numeric_scale: number | null
+    attndims: number | null
+    formatted: string | null
   }[]
 
   const pkRows = (await driver.query(
@@ -366,14 +377,26 @@ async function introspectNamespace(
 
   const byTable = new Map<string, IntrospectedColumn[]>()
   for (const row of columns) {
-    const isEnum = row.udt_schema === schema && enumNames.has(row.udt_name)
+    const isArray = row.data_type === "ARRAY"
+    const elementUdt = isArray ? row.udt_name.replace(/^_/, "") : row.udt_name
+    const isEnum = row.udt_schema === schema && enumNames.has(elementUdt)
+    const mapped = isEnum
+      ? { dataType: elementUdt }
+      : mapPgType(
+          elementUdt,
+          isArray ? null : row.column_default,
+          row.formatted?.replace(/(?:\[\])+$/, "") ?? null,
+        )
     const key = row.table_name
     const pkKey = `${row.table_name}.${row.column_name}`
     const fk = fkMap.get(pkKey)
     const col: IntrospectedColumn = {
       name: row.column_name,
-      dataType: isEnum ? row.udt_name : mapPgType(row.udt_name, row.column_default),
-      ...(isEnum ? { enumName: row.udt_name } : {}),
+      dataType: mapped.dataType,
+      ...(isEnum ? { enumName: elementUdt } : {}),
+      ...(mapped.typeArgs === undefined ? {} : { typeArgs: mapped.typeArgs }),
+      ...(mapped.customType === undefined ? {} : { customType: mapped.customType }),
+      ...(isArray ? { arrayDims: Math.max(1, row.attndims ?? 1) } : {}),
       nullable: row.is_nullable === "YES",
       isPrimaryKey: pkSet.has(pkKey),
       isUnique: uqSet.has(pkKey),
@@ -539,10 +562,41 @@ function stripCheckWrapper(def: string): string {
  * shows up as `integer` in information_schema plus a `nextval(...)`
  * default — we detect that here and emit `serial`.
  */
-function mapPgType(udt: string, defaultExpr: string | null): string {
+function mapPgType(
+  udt: string,
+  defaultExpr: string | null,
+  formatted: string | null,
+): { dataType: string; typeArgs?: readonly number[]; customType?: string } {
   const t = udt.toLowerCase()
+  if (t === "vector") {
+    const size = /^vector\((\d+)\)$/.exec(formatted ?? "")
+    return size === null
+      ? { dataType: "vector", customType: udt }
+      : { dataType: "vector", typeArgs: [Number(size[1])] }
+  }
+  const dataType = factoryOf(t, defaultExpr)
+  return dataType === undefined ? { dataType: udt, customType: udt } : { dataType }
+}
+
+const PG_TYPE_FACTORIES = new Set([
+  "inet",
+  "cidr",
+  "macaddr",
+  "tsvector",
+  "citext",
+  "int4range",
+  "int8range",
+  "numrange",
+  "tsrange",
+  "tstzrange",
+  "daterange",
+  "geometry",
+])
+
+function factoryOf(t: string, defaultExpr: string | null): string | undefined {
   if ((t === "int4" || t === "integer") && defaultExpr?.startsWith("nextval(")) return "serial"
   if (t === "int8" && defaultExpr?.startsWith("nextval(")) return "bigserial"
+  if (PG_TYPE_FACTORIES.has(t)) return t
   switch (t) {
     case "int2":
       return "smallint"
@@ -583,7 +637,7 @@ function mapPgType(udt: string, defaultExpr: string | null): string {
     case "numeric":
       return "numeric"
     default:
-      return t
+      return undefined
   }
 }
 

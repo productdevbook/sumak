@@ -262,6 +262,41 @@ A dialect that `dataType` names no type for throws `UnsupportedDialectFeatureErr
 
 `$type<V>()` narrows the select, insert and update types of a column to `V`, which must extend the column's type. It changes neither the DDL nor the codec. A brand does not travel through `.references()`: a foreign-key column is typed by its own factory, so write `$type<UserId>()` on the referencing column too.
 
+#### PostgreSQL column types
+
+`.array()` makes an array column; `sumak/pg` has the factories of the types only PostgreSQL has. Every other dialect throws `UnsupportedDialectFeatureError` when DDL is printed (`column type "text[]" (only PostgreSQL has this type) is not supported in mysql`); queries still compile.
+
+```ts
+import { defineSchema, integer, serial, text } from "sumak"
+import { citext, inet, int4range, vector } from "sumak/pg"
+
+const schema = defineSchema({
+  casing: "snake_case",
+  tables: {
+    pages: {
+      id: serial().primaryKey(),
+      tagList: text().notNull().array(), // text[]    string[]
+      scoreGrid: integer().notNull().array(2), // integer[][]  number[][]
+      lastIp: inet(), // inet     string
+      title: citext(), // citext   string; needs CREATE EXTENSION citext
+      span: int4range(), // int4range string, as "[1,5)"
+      embedding: vector(1536), // vector(1536)  number[]; needs CREATE EXTENSION vector
+    },
+  },
+})
+```
+
+| Factory                                                                               | Type                    | In the application                                                            |
+| ------------------------------------------------------------------------------------- | ----------------------- | ----------------------------------------------------------------------------- |
+| `inet()`, `cidr()`, `macaddr()`, `tsvector()`, `citext()`, `geometry()`               | the same name           | `string` (`geometry` is PostGIS's hex text; the database needs the extension) |
+| `int4range()`, `int8range()`, `numrange()`, `tsrange()`, `tstzrange()`, `daterange()` | the same name           | `string`, the text form `[1,5)`                                               |
+| `vector(n)`                                                                           | `vector(n)` (pgvector)  | `number[]`; a value of another length throws                                  |
+| `column.array(dims = 1)`                                                              | `text[]`, `integer[][]` | `T[]`, nested once per dimension                                              |
+
+The dimensions of `.array(n)` are documentation: PostgreSQL stores them (`attndims`) but accepts an array of any depth in the column. An element is `null` where the column is nullable, so write `.notNull()` before `.array()` for `string[]`. `.array()` works on every factory including `customType`; an array's elements go through the element's codec, so `timestamptz().array()` is `Date[]`. An array default is written `.defaultTo(["a", "b"])` and printed as the literal `'{"a","b"}'`.
+
+The schema does not create extensions and the diff does not manage them. `vector(1536)` to `vector(768)` diffs to `ALTER COLUMN … SET DATA TYPE vector(768)`; a `USING` clause comes only from `typeMigrations`. `introspect` and `sumak introspect` read an array back as `.array(attndims)` and a type with no factory as a `customType`.
+
 ### Row types (`InferSelectModel`, etc.)
 
 Three helpers give the row shapes of one table, for function arguments, API responses and form payloads:

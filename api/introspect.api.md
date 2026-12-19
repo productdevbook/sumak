@@ -53,6 +53,12 @@ export interface IntrospectedColumn {
    */
   readonly dataType: string;
   readonly nullable: boolean;
+  /** The arguments of the type, as `1536` in `vector(1536)`. */
+  readonly typeArgs?: readonly number[];
+  /** Set on PostgreSQL when the column is an array: the dimensions `pg_attribute.attndims` holds; `dataType` is then the element's. */
+  readonly arrayDims?: number;
+  /** Set when no column factory exists for the database type; `dataType` and this hold its name, and the generated code declares a `customType`. */
+  readonly customType?: string;
   /** Set when the column's type is one of {@link IntrospectedSchema.enums}; `dataType` then holds the enum's name. */
   readonly enumName?: string;
   readonly isPrimaryKey: boolean;

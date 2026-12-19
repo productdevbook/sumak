@@ -95,6 +95,15 @@ const schema = defineSchema({
 - `introspectPg` and `introspect` take `schema` as a string or an array; the first entry is the default namespace. `IntrospectedSchema` gains `schemas` and `sequences`.
 - A trigger or policy on a qualified table names its namespace: `.on("invoices", "billing")`; `rls` is keyed by the table key.
 
+### PostgreSQL column types
+
+**An unknown column type name no longer prints on every dialect.** `.array()` and the factories of `sumak/pg` (`vector`, `tsvector`, `inet`, `cidr`, `macaddr`, `citext`, `int4range`, `int8range`, `numrange`, `tsrange`, `tstzrange`, `daterange`, `geometry`) are PostgreSQL only: on MySQL, SQLite and SQL Server DDL, `diffSchemas` with a `dialect` and `planMigration` throw `UnsupportedDialectFeatureError` for them and for any type name that ends in `[]`. A hand-built `new ColumnBuilder("citext")` is refused the same way; other unknown names are still printed as written.
+
+- `pgDriver` reads `timestamp[]`, `date[]` and `interval[]` as text (it already did for the scalars), so a raw query on such a column returns the PostgreSQL array text, not `Date` objects. A schema column of that type is decoded to `Date[]`.
+- `readLiveSchema` reads an array with its declared dimensions (`integer[][]`), so a column declared `.array(2)` over a live `integer[]` is an `ALTER COLUMN … SET DATA TYPE integer[][]`.
+- `generateSchemaCode` and `sumak introspect` emit `.array(n)` for an array column, import the PostgreSQL factories from `sumak/pg`, and write a PostgreSQL type with no factory as a `customType` declared at the top of the file; a type name it has no factory for was written as a call to a name that did not exist (`money()`). `IntrospectedColumn` gains `arrayDims`, `typeArgs` and `customType`.
+- `validateDataType` accepts up to six `[]` suffixes; it accepted one.
+
 ### Plugins
 
 **A plugin's default column is a database name and must exist.** `softDelete`, `multiTenant`, `optimisticLock` and `audit` resolve `deleted_at`, `tenant_id`, `version`, `created_at`, `updated_at`, `created_by` and `updated_by` through the name map on every listed table. A missing one throws `InvalidConfigError` at `sumak()` and `db.use()`; name another column with the plugin's `column`, `createdAt`, `updatedAt`, `createdBy` or `updatedBy` option, which takes a key. `SumakPlugin` gains an optional `bind(schema)`.

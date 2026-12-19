@@ -117,14 +117,15 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
   const varName = opts.varName ?? (hasObjects ? "schema" : "tables")
 
   const usedFactories = new Set<string>()
-  const usage: Usage = { sql: false, ddl: new Set() }
+  const usage: Usage = { sql: false, ddl: new Set(), customs: new Map() }
   const enumConsts = enumConstNames(schema.enums ?? [])
 
   if (!hasObjects) {
     const tableBlocks = renderTables(schema, indent, usedFactories, usage, enumConsts, names)
     const importLine = includeImport ? renderImports(usedFactories, usage) : ""
+    const customs = customTypeLines(usage, indent)
     return (
-      `${importLine}${indent}export const ${varName} = {\n` +
+      `${importLine}${customs.length > 0 ? `${customs.join("\n")}\n\n` : ""}${indent}export const ${varName} = {\n` +
       `${tableBlocks.join("\n")}\n` +
       `${indent}} as const\n`
     )
@@ -147,7 +148,8 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
   }
 
   const enums = schema.enums ?? []
-  const preamble: string[] = []
+  const preamble: string[] = customTypeLines(usage, indent)
+  if (preamble.length > 0) preamble.push("")
   if (enums.length > 0) {
     usedFactories.add("namedEnum")
     for (const e of enums) {
@@ -266,13 +268,83 @@ function renderSequence(sq: IntrospectedSequence, indent: string): string[] {
 interface Usage {
   sql: boolean
   ddl: Set<string>
+  customs: Map<string, string>
+}
+
+const PG_FACTORIES: ReadonlySet<string> = new Set([
+  "cidr",
+  "citext",
+  "daterange",
+  "geometry",
+  "inet",
+  "int4range",
+  "int8range",
+  "macaddr",
+  "numrange",
+  "tsrange",
+  "tstzrange",
+  "tsvector",
+  "vector",
+])
+
+const IMPORTED_NAMES: ReadonlySet<string> = new Set([
+  "bigint",
+  "bigserial",
+  "boolean",
+  "bytea",
+  "char",
+  "customType",
+  "date",
+  "defineSchema",
+  "defineTable",
+  "doublePrecision",
+  "integer",
+  "interval",
+  "json",
+  "jsonb",
+  "namedEnum",
+  "numeric",
+  "real",
+  "serial",
+  "smallint",
+  "sql",
+  "text",
+  "time",
+  "timestamp",
+  "timestamptz",
+  "uuid",
+  "varchar",
+])
+
+function customName(usage: Usage, type: string): string {
+  const known = usage.customs.get(type)
+  if (known !== undefined) return known
+  let name = type.replace(/[^A-Za-z0-9_]/g, "_").replace(/^(\d)/, "_$1")
+  const taken = new Set(usage.customs.values())
+  while (taken.has(name) || IMPORTED_NAMES.has(name) || PG_FACTORIES.has(name)) name += "_"
+  usage.customs.set(type, name)
+  return name
+}
+
+function customTypeLines(usage: Usage, indent: string): string[] {
+  return [...usage.customs].map(
+    ([type, name]) =>
+      `${indent}const ${name} = customType<{ data: string }>({ dataType: { pg: ${str(type)} } })`,
+  )
 }
 
 function renderImports(factories: ReadonlySet<string>, usage: Usage): string {
-  const main = [...factories, ...(usage.sql ? ["sql"] : [])].sort()
+  const all = [...factories]
+  const main = [
+    ...all.filter((f) => !PG_FACTORIES.has(f)),
+    ...(usage.sql ? ["sql"] : []),
+    ...(usage.customs.size > 0 ? ["customType"] : []),
+  ].sort()
+  const pg = all.filter((f) => PG_FACTORIES.has(f)).sort()
   const ddl = [...usage.ddl].sort()
   return (
-    `import { ${main.join(", ")} } from "sumak"\n` +
+    (main.length > 0 || pg.length === 0 ? `import { ${main.join(", ")} } from "sumak"\n` : "") +
+    (pg.length > 0 ? `import { ${pg.join(", ")} } from "sumak/pg"\n` : "") +
     (ddl.length > 0 ? `import { ${ddl.join(", ")} } from "sumak/ddl"\n` : "") +
     "\n"
   )
@@ -504,15 +576,25 @@ function renderColumn(
   const enumConst = c.enumName === undefined ? undefined : enumConsts.get(c.enumName)
   const knownType = /^[A-Za-z_][A-Za-z0-9_]*$/.test(c.dataType)
   const dataType = knownType ? c.dataType : "text"
-  const factory = enumConst === undefined ? dataType : undefined
+  const custom = c.customType === undefined ? undefined : customName(usage, c.customType)
+  const factory = enumConst === undefined && custom === undefined ? dataType : undefined
   const isPrimaryKey = c.isPrimaryKey && !inCompositePk
-  const parts: string[] = [enumConst === undefined ? `${dataType}()` : `${enumConst}.column()`]
+  const args = c.typeArgs === undefined ? "" : c.typeArgs.join(", ")
+  const parts: string[] = [
+    enumConst !== undefined ? `${enumConst}.column()` : `${custom ?? dataType}(${args})`,
+  ]
+  const needsNotNull = !c.nullable && !isPrimaryKey
+  if (c.arrayDims !== undefined) {
+    if (needsNotNull) parts.push(".notNull()")
+    parts.push(c.arrayDims === 1 ? ".array()" : `.array(${c.arrayDims})`)
+  }
   if (isPrimaryKey) parts.push(".primaryKey()")
   if (c.isUnique && !isPrimaryKey) parts.push(".unique()")
-  if (!c.nullable && !isPrimaryKey) {
+  if (needsNotNull && c.arrayDims === undefined) {
     parts.push(".notNull()")
   }
-  let todo: string | undefined = knownType ? undefined : `TYPE ${c.dataType.replace(/\s+/g, " ")}`
+  let todo: string | undefined =
+    knownType || custom !== undefined ? undefined : `TYPE ${c.dataType.replace(/\s+/g, " ")}`
   const def = renderDefault(c, dialect)
   if (def.kind === "code") {
     parts.push(def.code)

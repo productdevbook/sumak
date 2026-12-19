@@ -10,6 +10,9 @@ export interface MappedType {
 const PLAIN = (type: string): MappedType => ({ type, trailing: [], unkeyable: false })
 const UNKEYABLE = (type: string): MappedType => ({ type, trailing: [], unkeyable: true })
 
+const PG_ONLY_TYPE =
+  /^(?:vector\(\d+\)|tsvector|inet|cidr|macaddr|citext|geometry|(?:int[48]|num|ts|tstz|date)range)$/
+
 const SIZED = /^(varchar|char)\((\d+)\)$/
 
 function refuse(dialect: SQLDialect, type: string, hint: string): never {
@@ -129,6 +132,9 @@ export function mapColumnType(
     return PLAIN(own)
   }
   const type = dataType.trim()
+  if (dialect !== "pg" && (type.endsWith("[]") || PG_ONLY_TYPE.test(type))) {
+    refuse(dialect, type, "only PostgreSQL has this type")
+  }
   switch (dialect) {
     case "sqlite":
       return sqliteType(type)

@@ -49,7 +49,7 @@ export interface PgStatement {
   types?: { getTypeParser(oid: number, format?: string): (value: string) => unknown }
 }
 
-const TEXT_OIDS: ReadonlySet<number> = new Set([1114, 1082, 1186])
+const TEXT_OIDS: ReadonlySet<number> = new Set([1114, 1082, 1186, 1115, 1182, 1187])
 const asText = (value: string): string => value
 const typed = new WeakMap<object, PgStatement["types"] | null>()
 
