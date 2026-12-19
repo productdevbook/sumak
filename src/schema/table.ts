@@ -81,7 +81,7 @@ export interface ExcludeElementDef {
  * use case is range-overlap exclusion for booking systems:
  *
  * ```ts
- * import { defineTable, integer, text } from "sumak/schema"
+ * import { defineTable, integer, text } from "sumak"
  *
  * defineTable(
  *   "bookings",
@@ -248,7 +248,7 @@ export interface TableDefinition<
  * Define a table schema with typed columns.
  *
  * ```ts
- * import { boolean, defineTable, integer, serial, text } from "sumak/schema"
+ * import { boolean, defineTable, integer, serial, text } from "sumak"
  *
  * const users = defineTable("users", {
  *   id: serial().primaryKey(),
@@ -508,8 +508,8 @@ export function normalizeExcludeDef(def: ExcludeDef): {
  * Used to build the DB type.
  *
  * ```ts
- * import { defineTable, serial, text } from "sumak/schema"
- * import type { InferTable } from "sumak/schema"
+ * import { defineTable, serial, text } from "sumak"
+ * import type { InferTable } from "sumak"
  *
  * const usersTable = defineTable("users", { id: serial().primaryKey(), name: text().notNull() })
  * const postsTable = defineTable("posts", { id: serial().primaryKey(), title: text().notNull() })

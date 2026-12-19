@@ -4,7 +4,6 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 import * as core from "../src/index.ts"
-import * as schemaEntry from "../src/schema.ts"
 
 const pkg = JSON.parse(readFileSync("package.json", "utf8")) as {
   exports: Record<string, unknown>
@@ -16,7 +15,6 @@ const ENTRIES = [
   "./mssql",
   "./mysql",
   "./sqlite",
-  "./schema",
   "./ddl",
   "./migrate",
   "./introspect",
@@ -83,14 +81,6 @@ describe("one name, one declaration", () => {
     for (const e of shared) {
       const same = dialects.filter((o) => o.name === e.name)
       expect(new Set(same.map((o) => o.declaration)), e.name).toHaveProperty("size", 1)
-    }
-  })
-
-  it("sumak/schema re-exports the bindings of sumak", () => {
-    const coreNames = namesOf(".")
-    for (const name of namesOf("./schema")) expect(coreNames.has(name), name).toBe(true)
-    for (const [name, value] of Object.entries(schemaEntry)) {
-      expect((core as Record<string, unknown>)[name], name).toBe(value)
     }
   })
 })

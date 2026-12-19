@@ -4,6 +4,7 @@ import type { CliConfig } from "../../src/cli/config.ts"
 import { CliError } from "../../src/cli/errors.ts"
 import { resolveSchema } from "../../src/cli/schema-source.ts"
 import { compileDDL } from "../../src/ddl.ts"
+import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import type { Driver } from "../../src/driver/types.ts"
 import { serial, text } from "../../src/schema/column.ts"
@@ -43,6 +44,27 @@ describe("resolveSchema", () => {
     expect(desired).toBe(schema)
     expect(db.definition).toBe(schema)
     expect(db.driverOrNull()).toBe(driver)
+  })
+
+  it("keeps the version and the flavor of the instance's dialect", async () => {
+    const schema = defineSchema({ tables })
+    const instance = sumak({
+      dialect: mysqlDialect({ flavor: "mariadb", version: "11.4" }),
+      schema,
+    })
+    const { db } = await resolveSchema(
+      { dialect: "mysql", driver: () => driver, schema: () => instance },
+      driver,
+    )
+    expect(db.dialect.flavor).toBe("mariadb")
+    expect(db.dialect.version).toMatchObject({ major: 11, minor: 4 })
+  })
+
+  it("refuses an instance for another database than the config names", async () => {
+    const instance = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables }) })
+    await expect(resolve(() => instance)).rejects.toThrow(
+      'schema() returned a sumak() instance for mysql, but the config says dialect: "pg".',
+    )
   })
 
   it("accepts a promise", async () => {

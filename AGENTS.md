@@ -39,8 +39,8 @@ The tree below is generated from `git ls-files src`: `bun run agents:tree` rewri
 
 ```
 src/
-  ddl.ts errors.ts index.ts introspect.ts migrate.ts mssql.ts mysql.ts otel.ts pg.ts schema.ts
-  security.ts sqlite.ts sumak.ts types.ts
+  ddl.ts errors.ts index.ts introspect.ts migrate.ts mssql.ts mysql.ts otel.ts pg.ts security.ts
+  sqlite.ts sumak.ts types.ts
 src/ast/
   ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts injected.ts mssql-action.ts nodes.ts
   role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
@@ -104,7 +104,7 @@ What the directories hold:
 - `src/index.ts`: the main entry: `sumak()`, `defineSchema()`, columns, expression helpers, plugin factories, errors, Driver types.
 - `src/sumak.ts`: the `sumak()` factory and the `Sumak<S, D>` class (extends `SchemaRoot`); `compile()` takes query and TCL nodes.
 - `src/pg.ts`, `src/mysql.ts`, `src/sqlite.ts`, `src/mssql.ts`: sub-paths with the dialect factory, `Dialect<D>` and the SQL functions that exist on that database.
-- `src/schema.ts`, `src/ddl.ts`, `src/migrate.ts`, `src/introspect.ts`, `src/otel.ts`: the sub-paths `sumak/schema`, `sumak/ddl`, `sumak/migrate`, `sumak/introspect` and `sumak/otel`.
+- `src/ddl.ts`, `src/migrate.ts`, `src/introspect.ts`, `src/otel.ts`: the sub-paths `sumak/ddl`, `sumak/migrate`, `sumak/introspect` and `sumak/otel`.
 - `src/security.ts`, `src/errors.ts`, `src/types.ts`: unsafe-SQL warning hooks, the error classes, shared types.
 - `src/query/`: the query layer the public API is built on: the immutable builders (`select.ts`, `insert.ts`, `update.ts`, `delete.ts`, `merge.ts`, `soft-delete.ts`), `schema-root.ts` and `write-root.ts` (`db.selectFrom`, `insertInto`, `db.fn`, views), `scope.ts` (the alias-to-row scope every callback receives), `expression.ts` (the one `Expression<T>` class), `functions.ts` and `functions-<dialect>.ts` (SQL functions, defined once, exported per dialect), `sql.ts` and `sources.ts` (the `sql` template, `sql.unsafe`, `values()`, `graphTable()`), `gate.ts` (a method a dialect lacks has a this-type error).
 - `src/dialect/`: the dialect factories, `features.ts` (the FEATURES matrix, `Supports<D, F>`, `supportsFeature`, `assertFeature`, `dialectsForFeature`) and `types.ts` (`Dialect<D>`).
@@ -143,7 +143,7 @@ The public API is the new core in `src/query`. Internals (AST factories, printer
 
 ### Sub-paths
 
-`sumak`, `sumak/pg`, `sumak/mysql`, `sumak/sqlite`, `sumak/mssql` (dialect and its functions), `sumak/schema`, `sumak/ddl`, `sumak/migrate`, `sumak/introspect`, `sumak/otel`, `sumak/cli`, `sumak/drivers/pg`, `sumak/drivers/mysql2`, `sumak/drivers/better-sqlite3`, `sumak/drivers/mssql`.
+`sumak`, `sumak/pg`, `sumak/mysql`, `sumak/sqlite`, `sumak/mssql` (dialect and its functions), `sumak/ddl`, `sumak/migrate`, `sumak/introspect`, `sumak/otel`, `sumak/cli`, `sumak/drivers/pg`, `sumak/drivers/mysql2`, `sumak/drivers/better-sqlite3`, `sumak/drivers/mssql`.
 
 DDL is not on the `Sumak` class: `ddl(db)`, `generateDDL(db, options?)` and `compileDDL(db, node)` come from `sumak/ddl`, and `db.compile(node)` takes query and TCL nodes only.
 

@@ -40,7 +40,9 @@ export interface CliConfig {
   readonly driver: () => Driver | Promise<Driver>
   /**
    * Factory that returns the current schema: a `defineSchema()` value (tables plus enums,
-   * views, functions, triggers, rls and policies), or a `sumak()` instance built from one.
+   * views, functions, triggers, rls and policies), or a `sumak()` instance built from one. An
+   * instance also says the server version and the MariaDB flavor through its dialect; a bare
+   * schema gets the defaults of `dialect`.
    * Declared as a factory so importing the config doesn't pull in heavy schema modules when
    * not needed.
    *

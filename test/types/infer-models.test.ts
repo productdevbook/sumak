@@ -5,17 +5,10 @@ import type {
   InferInsertModel,
   InferSelectModel,
   InferUpdateModel,
-  Insertable,
-  Selectable,
-  Updateable,
 } from "../../src/schema/index.ts"
 import type { Nullable } from "../../src/schema/types.ts"
 
-// Drizzle-style row-type helpers.
-//
-// `Selectable<T>` / `Insertable<T>` / `Updateable<T>` are deprecated aliases of these
-// types. The tests below pin that the aliases are equivalent (not subtly divergent
-// re-implementations) and that the types infer the right row shape for typical column maps.
+// Drizzle-style row-type helpers: the types infer the right row shape for typical column maps.
 
 const userColumns = {
   id: serial().primaryKey(),
@@ -26,12 +19,6 @@ const userColumns = {
 }
 
 describe("InferSelectModel<T>", () => {
-  it("equals Selectable<T>", () => {
-    type Drizzle = InferSelectModel<typeof userColumns>
-    type Sumak = Selectable<typeof userColumns>
-    expectTypeOf<Drizzle>().toEqualTypeOf<Sumak>()
-  })
-
   it("produces a row type with every column required and non-nullable for not-null cols", () => {
     type Row = InferSelectModel<typeof userColumns>
     // SELECT returns every column. Even columns the schema says are
@@ -49,12 +36,6 @@ describe("InferSelectModel<T>", () => {
 })
 
 describe("InferInsertModel<T>", () => {
-  it("equals Insertable<T>", () => {
-    type Drizzle = InferInsertModel<typeof userColumns>
-    type Sumak = Insertable<typeof userColumns>
-    expectTypeOf<Drizzle>().toEqualTypeOf<Sumak>()
-  })
-
   it("makes generated / default / nullable columns optional", () => {
     type Row = InferInsertModel<typeof userColumns>
     // `id` (serial) is generated, `active` has a default, `ageHint` is
@@ -79,12 +60,6 @@ describe("InferInsertModel<T>", () => {
 })
 
 describe("InferUpdateModel<T>", () => {
-  it("equals Updateable<T>", () => {
-    type Drizzle = InferUpdateModel<typeof userColumns>
-    type Sumak = Updateable<typeof userColumns>
-    expectTypeOf<Drizzle>().toEqualTypeOf<Sumak>()
-  })
-
   it("makes every column optional", () => {
     type Row = InferUpdateModel<typeof userColumns>
     // UPDATE is always a partial — only the columns the caller listed change.

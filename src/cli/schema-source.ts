@@ -15,7 +15,8 @@ export interface ResolvedSchema {
  * Turn whatever `config.schema()` returned into the value the diff compares against and a
  * `Sumak` bound to the driver. A `defineSchema()` value is kept whole, and so is the one a
  * `sumak({ schema })` instance was built from, so enums, views, functions, triggers, rls and
- * policies are not dropped on the way.
+ * policies are not dropped on the way. An instance also brings its dialect: the server version
+ * and the MariaDB flavor.
  */
 export async function resolveSchema(config: CliConfig, driver: Driver): Promise<ResolvedSchema> {
   const value = await config.schema()
@@ -24,7 +25,17 @@ export async function resolveSchema(config: CliConfig, driver: Driver): Promise<
     return { desired: value, db: sumak({ dialect, driver, schema: value }) }
   }
   if (value instanceof Sumak) {
-    return { desired: value.definition, db: sumak({ dialect, driver, schema: value.definition }) }
+    const name = value.dialectName()
+    if (name !== config.dialect) {
+      throw new CliError(
+        "SUMAK_CLI_CONFIG",
+        `schema() returned a sumak() instance for ${name}, but the config says dialect: "${config.dialect}".`,
+      )
+    }
+    return {
+      desired: value.definition,
+      db: sumak({ dialect: value.dialect, driver, schema: value.definition }),
+    }
   }
   throw new CliError(
     "SUMAK_CLI_CONFIG",
