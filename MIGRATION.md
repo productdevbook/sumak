@@ -59,6 +59,14 @@ const db = sumak({ dialect: pgDialect(), schema })
 - After-hooks (`query:after`) see the node that was printed: database names.
 - `generateSchemaCode` takes `casing: "auto" | "snake_case" | "none"` (default `auto`) and `sumak introspect` takes `--casing`. With `auto`, a live schema whose columns all fit snake_case is written with `casing: "snake_case"` and camelCase keys; pass `none` for the old output.
 
+### Column types
+
+**A column whose type has no name on the dialect throws when DDL is printed.** `customType({ dataType, codec })` makes a column factory for a type the built-in factories lack, and `$type<V>()` narrows a column's TypeScript type without touching the DDL. `dataType` is a string for every dialect or a record with a type name per dialect; a dialect the record lacks throws `UnsupportedDialectFeatureError` (`customType <name> is not supported in <dialect>`) in `generateDDL`, `diffSchemas` with a `dialect`, and `planMigration`. A query on such a column still compiles.
+
+- `ColumnDef` gains `dialectTypes`; `ColumnDefinitionNode` and the `set_data_type` alter action carry it.
+- A brand set with `$type` does not travel through `.references()`: write `$type<UserId>()` on the referencing column too.
+- A type written as a string in a hand-built DDL builder (`addColumn("c", "money")`) is still printed as written; only a `customType` column is refused on a dialect it names no type for.
+
 ### Plugins
 
 **A plugin's default column is a database name and must exist.** `softDelete`, `multiTenant`, `optimisticLock` and `audit` resolve `deleted_at`, `tenant_id`, `version`, `created_at`, `updated_at`, `created_by` and `updated_by` through the name map on every listed table. A missing one throws `InvalidConfigError` at `sumak()` and `db.use()`; name another column with the plugin's `column`, `createdAt`, `updatedAt`, `createdBy` or `updatedBy` option, which takes a key. `SumakPlugin` gains an optional `bind(schema)`.

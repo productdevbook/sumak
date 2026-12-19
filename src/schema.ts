@@ -6,6 +6,7 @@ export {
   bytea,
   char,
   ColumnBuilder,
+  customType,
   date,
   defineSchema,
   defineTable,

@@ -41,6 +41,19 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
   /** The `table.column` this column references. A function type so a column with a reference still fits `ColumnBuilder<any, any, any>`. */
   readonly __ref: (ref: R) => void;
   constructor(dataType: string, def?: Partial<ColumnDef>);
+  /**
+   * Narrows the select, insert and update types of the column to `V` and changes nothing else:
+   * not the DDL, not the codec. A `.references()` column is typed by its own factory, so write
+   * `$type` on the referencing column too.
+   *
+   * ```ts
+   * import { text } from "sumak/schema"
+   *
+   * type UserId = string & { readonly __brand: "UserId" }
+   * text().$type<UserId>()
+   * ```
+   */
+  $type<V extends NonNullable<S>>(): ColumnBuilder<Retype<S, V>, Retype<I, V>, Retype<U, V>, D, R>;
   notNull(): ColumnBuilder<Exclude<S, null>, [D] extends [true] ? Exclude<I, null> : Exclude<I, null | undefined>, Exclude<U, null>, D, R>;
   /**
    * Attach a default value or default-generating expression.
@@ -166,6 +179,8 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
 ````ts
 export interface ColumnDef {
   readonly dataType: string;
+  /** Set by `customType`: the type per dialect. A dialect without an entry is refused when DDL is printed. */
+  readonly dialectTypes?: Partial<Record<SQLDialect, string>>;
   readonly isNotNull: boolean;
   readonly hasDefault: boolean;
   /** Literal default value. Set when the caller wrote `.defaultTo(123)`. */
@@ -832,6 +847,35 @@ export declare function bytea(): NullableColumn<Uint8Array>;
 
 ````ts
 export declare function char(length?: number): NullableColumn<string>;
+````
+
+## customType
+
+- stability: stable
+- declared in: dist/schema/column.d.mts
+
+````ts
+/**
+ * A column factory for a type the built-in factories do not have. A string `dataType` is used on
+ * every dialect; a record is used per dialect, and printing DDL for a dialect it lacks throws
+ * `UnsupportedDialectFeatureError`. Queries on the column compile on every dialect.
+ *
+ * ```ts
+ * import { customType } from "sumak"
+ *
+ * const citext = customType<{ data: string }>({ dataType: { pg: "citext", mysql: "varchar(255)" } })
+ * const email = citext().notNull()
+ * ```
+ */
+export declare function customType<D extends {
+  data: unknown;
+  config?: unknown;
+}>(spec: {
+  dataType: DbType | ((config: D["config"]) => DbType);
+  codec?: Codec<D["data"]>;
+}): D extends {
+  config: infer C;
+} ? (config: C) => NullableColumn<D["data"]> : () => NullableColumn<D["data"]>;
 ````
 
 ## date

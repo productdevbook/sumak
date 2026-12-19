@@ -112,11 +112,22 @@ function mssqlType(type: string): MappedType {
 
 /**
  * Maps the type names the column factories produce to the dialect's own. A string that is not
- * one of those names is returned as written. PostgreSQL keeps every name.
+ * one of those names is returned as written. PostgreSQL keeps every name. A column with
+ * `dialectTypes` prints the type of its dialect and is refused on a dialect it names no type for.
  *
  * @internal
  */
-export function mapColumnType(dialect: SQLDialect, dataType: string): MappedType {
+export function mapColumnType(
+  dialect: SQLDialect,
+  dataType: string,
+  dialectTypes?: Partial<Record<SQLDialect, string>>,
+): MappedType {
+  if (dialectTypes !== undefined) {
+    const own = dialectTypes[dialect]
+    if (own === undefined)
+      throw new UnsupportedDialectFeatureError(dialect, `customType ${dataType}`)
+    return PLAIN(own)
+  }
   const type = dataType.trim()
   switch (dialect) {
     case "sqlite":

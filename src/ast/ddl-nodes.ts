@@ -1,3 +1,4 @@
+import type { SQLDialect } from "../types.ts"
 import type { ASTNode, ExpressionNode, RawNode, SelectNode, TableRefNode } from "./nodes.ts"
 
 // ── Column Definition ──
@@ -8,6 +9,8 @@ export interface ColumnDefinitionNode {
   type: "column_definition"
   name: string
   dataType: string
+  /** The type per dialect for a custom column; a dialect it lacks is refused when the column is printed. */
+  dialectTypes?: Partial<Record<SQLDialect, string>>
   notNull?: boolean
   defaultTo?: ExpressionNode
   primaryKey?: boolean
@@ -206,6 +209,7 @@ export type AlterColumnSet =
   | {
       type: "set_data_type"
       dataType: string
+      dialectTypes?: Partial<Record<SQLDialect, string>>
       /**
        * Optional `USING <expression>` clause for the type change.
        * PG requires this when the old → new type isn't an implicit
