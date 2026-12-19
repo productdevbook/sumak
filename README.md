@@ -141,16 +141,16 @@ The examples below use the schema above, the PostgreSQL dialect, and `db` as def
 
 `sumak()` throws `InvalidConfigError` for a key it does not know, with the nearest known one when there is one: `unknown option "optimise" (did you mean "optimize"?)`.
 
-| Option      | Default | What it does                                                                                |
-| ----------- | ------- | ------------------------------------------------------------------------------------------- |
-| `dialect`   | none    | Required. `pgDialect()`, `mysqlDialect()`, `sqliteDialect()` or `mssqlDialect()`.           |
-| `schema`    | none    | Required. The `defineSchema()` value.                                                       |
-| `plugins`   | `[]`    | Plugins, applied in order.                                                                  |
-| `hooks`     | none    | Lifecycle hooks registered at construction; `db.hook()` adds more later.                    |
-| `driver`    | none    | Enables `.many()`, `.one()`, `.first()`, `.exec()` and `db.transaction()`.                  |
-| `onQuery`   | none    | Called around every driver call; errors it throws are swallowed.                            |
-| `normalize` | `true`  | Exact normalisation of the final statement; `false` skips it, an object picks passes.       |
-| `optimize`  | none    | `{ rules, maxIterations? }`: rewrite rules run before the plugins. No rule runs by default. |
+| Option      | Default | What it does                                                                                                                                 |
+| ----------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dialect`   | none    | Required. `pgDialect()`, `mysqlDialect()`, `sqliteDialect()` or `mssqlDialect()`; each takes the server version (see [Dialects](#dialects)). |
+| `schema`    | none    | Required. The `defineSchema()` value.                                                                                                        |
+| `plugins`   | `[]`    | Plugins, applied in order.                                                                                                                   |
+| `hooks`     | none    | Lifecycle hooks registered at construction; `db.hook()` adds more later.                                                                     |
+| `driver`    | none    | Enables `.many()`, `.one()`, `.first()`, `.exec()` and `db.transaction()`.                                                                   |
+| `onQuery`   | none    | Called around every driver call; errors it throws are swallowed.                                                                             |
+| `normalize` | `true`  | Exact normalisation of the final statement; `false` skips it, an object picks passes.                                                        |
+| `optimize`  | none    | `{ rules, maxIterations? }`: rewrite rules run before the plugins. No rule runs by default.                                                  |
 
 ## Schema
 
@@ -1374,7 +1374,7 @@ db.mergeInto("users")
 // params: [true]
 ```
 
-MERGE exists on PostgreSQL (15+) and SQL Server. `mergeInto` does not compile on MySQL and SQLite. `returning` on MERGE needs `MERGE_RETURNING` (both).
+MERGE exists on PostgreSQL (15+) and SQL Server. `mergeInto` does not compile on MySQL and SQLite. `returning` on MERGE needs `MERGE_RETURNING`: SQL Server, and PostgreSQL 17 (`pgDialect({ version: 17 })`).
 
 ## Row Locking
 
@@ -1458,14 +1458,44 @@ The dialect is in the type of the instance, so what a database lacks does not co
 - **Functions.** A function a database lacks is not exported from its entry: `import { arrayAgg } from "sumak/mysql"` is an import error.
 - **Clauses and forms.** The rest (a `FULL JOIN` on MySQL, `lock()` on SQLite, `distinctOn` outside PostgreSQL, `forSystemTime` outside SQL Server) throws `UnsupportedDialectFeatureError` when the query is compiled. Nothing is printed that the database cannot run.
 
-The feature matrix behind this is public: `FEATURES`, `supportsFeature(dialect, feature)`, `assertFeature(dialect, feature)` and `dialectsForFeature(feature)`.
+The feature matrix behind this is public: `FEATURES`, `supportsFeature(dialect, feature)`, `assertFeature(dialect, feature)` and `dialectsForFeature(feature)`. Each entry has a `label`, the `dialects` that have it, the first version of each engine (`since`) and a `hint`. `supportsFeature` and `assertFeature` take a dialect value, which knows its version, or a name, which stands for the oldest supported release.
 
 ```ts
 import { FEATURES, assertFeature, dialectsForFeature, supportsFeature } from "sumak"
 
 supportsFeature("pg", "RETURNING") // true
+supportsFeature(pgDialect({ version: 17 }), "MERGE_RETURNING") // true
+supportsFeature(pgDialect(), "MERGE_RETURNING") // false: PostgreSQL 15
 dialectsForFeature("MERGE_STATEMENT") // ["pg", "mssql"]
 assertFeature("mysql", "RETURNING") // throws UnsupportedDialectFeatureError
+```
+
+An `UnsupportedDialectFeatureError` names the dialect and version, says what to do instead and where the feature runs, and carries `alternatives` (the dialects that have it) and, when a newer release has it, `since`:
+
+```
+RETURNING is not supported in mysql 8.4. Read the row back with a SELECT in the same transaction, or use \`insertId\` on MySQL. Run on pg, mariadb or sqlite.
+```
+
+### Versions and MariaDB
+
+A dialect says which server the SQL is for. Set `version` to the oldest server you run. On SQL Server, use the lower of the server version and the database compatibility level. The default is the oldest release sumak supports: PostgreSQL 15, MySQL 8.4, MariaDB 10.11, SQLite 3.45, SQL Server 2019.
+
+```ts
+const pg = sumak({ dialect: pgDialect({ version: 17 }), schema })
+const maria = sumak({ dialect: mysqlDialect({ flavor: "mariadb", version: "11.4" }), schema })
+const lite = sumak({ dialect: sqliteDialect({ version: "3.45" }), schema })
+const mssql = sumak({ dialect: mssqlDialect({ version: 2022 }), schema })
+```
+
+A feature newer than the version throws `UnsupportedDialectFeatureError` at compile (`RETURNING / OUTPUT on MERGE needs PostgreSQL 17 or later; this dialect is 15.`). A version written as a literal also narrows the types: `returning()` after a `MERGE` compiles on `pgDialect({ version: 17 })` and not on `pgDialect()`. A version unknown, or below the oldest supported, throws `InvalidConfigError`.
+
+`flavor: "mariadb"` makes the MySQL dialect print what MariaDB runs: `RETURNING` on `INSERT` and `DELETE` (on `UPDATE` from 13.0), `LOCK IN SHARE MODE` for a shared lock, a `VALUES` table without `ROW`. What MariaDB lacks (`CAST(… AS JSON)`, `ANY_VALUE`, `LATERAL`, `GROUPING()`, `REGEXP_LIKE`, `EXPLAIN ANALYZE`) throws. A MariaDB `RETURNING` runs through the `sumak/drivers/mysql2` driver, `.one()` and `.many()` included.
+
+`db.dialect.capabilities` is a frozen record of the limits and forms of the database (`maxParameters`, `maxIdentifierLength`, `maxRowsPerValues`, `nativeBoolean`, `returning`, `upsert`, `transactionalDdl`, ...). sumak does not enforce it yet.
+
+```ts
+db.dialect.capabilities.maxParameters // 65535 on PostgreSQL and MySQL, 32766 on SQLite, 2100 on SQL Server
+db.dialect.capabilities.nativeBoolean // true on PostgreSQL only
 ```
 
 ### How a dialect prints

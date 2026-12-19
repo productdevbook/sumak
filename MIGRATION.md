@@ -11,6 +11,7 @@ Four guides, newest first: [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.
   - [Plugins](#plugins)
   - [MySQL, SQLite and SQL Server types](#mysql-sqlite-and-sql-server-types)
   - [Enumerated text columns](#enumerated-text-columns)
+  - [Dialect versions](#dialect-versions)
 - [0.4 to 0.5](#04-to-05)
   - [Errors](#errors)
   - [Entries and names](#entries-and-names)
@@ -179,6 +180,50 @@ const schema = defineSchema({
 - MySQL outside strict mode stores `''` for a value that is not in the list instead of refusing it. sumak does not set `sql_mode`: run the server with `STRICT_TRANS_TABLES`.
 - `introspect()` reads a MySQL `ENUM` as `text().oneOf([...])`, and a CHECK named `<table>_<column>_check` that holds a text column to a list of values (PostgreSQL and SQLite) as `oneOf`. A SQL Server CHECK stays a table `check("…")`.
 - `FEATURES.ALTER_TABLE_CONSTRAINTS` and `FeatureDef.since` (the first version of a dialect that has the feature) are new.
+
+### Dialect versions
+
+**A dialect carries the server version it targets, and MySQL has a MariaDB flavor.** `pgDialect({ version: 17 })`, `mysqlDialect({ flavor: "mariadb", version: "11.4" })`, `sqliteDialect({ version: "3.45" })` and `mssqlDialect({ version: 2022 })` say which server the SQL is for. With no argument a dialect is the oldest release sumak supports: PostgreSQL 15, MySQL 8.4, MariaDB 10.11, SQLite 3.45, SQL Server 2019. A feature newer than that release throws `UnsupportedDialectFeatureError` when the query is compiled until you pass the version. Set `version` to the oldest server you run; on SQL Server use the lower of the server version and the database compatibility level.
+
+**Before**
+
+```ts old
+const db = sumak({ dialect: pgDialect(), schema })
+db.mergeInto("users").using("staging", "s", on).whenMatched().delete().returning("id")
+```
+
+**After**
+
+```ts
+const db = sumak({ dialect: pgDialect({ version: 17 }), schema })
+db.mergeInto("users").using("staging", "s", on).whenMatched().delete().returning("id")
+```
+
+A literal version also narrows the types: `RETURNING` on a `MERGE` is a type error on `pgDialect()` and `pgDialect({ version: 16 })`, and compiles on `pgDialect({ version: 17 })`. A version held in a `string` or `number` variable is checked when the query is compiled, and the types follow the oldest release.
+
+What now needs a version:
+
+| Database   | Feature                                                                                                                     | Needs  |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------- | ------ |
+| PostgreSQL | `ANY_VALUE`, `IS JSON` (also with `SCALAR` / `ARRAY` / `OBJECT`), `SYSTEM_USER`                                             | 16     |
+| PostgreSQL | `MERGE ... RETURNING`, `JSON_VALUE`, `JSON_QUERY`, `JSON_EXISTS`, `JSON_VALUE ... RETURNING`                                | 17     |
+| SQL Server | `DATE_TRUNC`, `JSON_BUILD_OBJECT`, `JSON_EXISTS`, `IS JSON SCALAR / ARRAY / OBJECT`, `LTRIM` / `RTRIM` with a character set | 2022   |
+| MariaDB    | `RETURNING` on `UPDATE`, `WITH` in front of `UPDATE` or `DELETE`                                                            | 13.0   |
+| MariaDB    | `->` and `->>` JSON operators                                                                                               | 13.1   |
+| SQLite     | `ALTER TABLE ADD CONSTRAINT` and `DROP CONSTRAINT`                                                                          | 3.53.0 |
+
+Other changes with it:
+
+- `mysqlDialect({ flavor: "mariadb" })` is a MariaDB target (`db.dialect.name` stays `"mysql"`, `db.dialect.flavor` is `"mariadb"`). `RETURNING` on `INSERT` and `DELETE` prints on MariaDB from 10.11 and still throws on MySQL; `FOR SHARE` prints `LOCK IN SHARE MODE`; a `VALUES` table prints without `ROW` (a column list from 11.8, a `UNION ALL` of `SELECT`s before); `JSON_QUERY` prints. `CAST(... AS JSON)`, `ANY_VALUE`, `LATERAL`, `GROUPING()`, `REGEXP_LIKE`, `EXPLAIN ANALYZE` and `EXPLAIN FORMAT=TREE` throw on MariaDB. A named column `check` is a table-level `CONSTRAINT` on MariaDB.
+- A MySQL `VALUES` table prints `VALUES ROW(?, ?), ROW(?, ?)`; the old `VALUES (?, ?)` form is a syntax error on MySQL 8.4.
+- `CAST(... AS JSON)` throws on MariaDB only; bind the value with `sql.json()`, or write it to a json column.
+- `EXPLAIN ANALYZE` on SQLite no longer type-checks or prints; SQLite has no such statement.
+- `pgDialect` and `mysqlDialect` are generic over their options, so a union of the factories is not callable. Write `{ pg: () => pgDialect(), mysql: () => mysqlDialect() }`, not `{ pg: pgDialect, mysql: mysqlDialect }`. The factories throw `InvalidConfigError` (`dialect.version`, `dialect.flavor`) for an unknown option, a version below the oldest supported, or a flavor other than `"mysql"` and `"mariadb"`.
+- `FEATURES` entries are `{ label, dialects, since, hint }`: `since` is the first version per engine (`pg`, `mysql`, `mariadb`, `sqlite`, `mssql`) and `hint` is the way forward. `supportsFeature(dialect, name)` and `assertFeature(dialect, name)` take a dialect value and read its version; given a name (`"pg"`) they answer for the oldest supported release. New entries: `CAST_AS_JSON`, `JSON_RETURNING_CLAUSE`, `WITH_BEFORE_UPDATE_DELETE`, `SYSTEM_USER_FN`; `USER_FNS` no longer covers `SYSTEM_USER`.
+- The `Dialect` value has new fields: `flavor`, `engine`, `version` (`{ raw, major, minor }`), `versionGiven`, `capabilities` and `supports(feature)`. A `Dialect` you built by hand needs them; build it with the factories.
+- `UnsupportedDialectFeatureError` has `alternatives` (the dialects that have the feature) and, for a feature that exists in a newer release, `since`. The message names the dialect and version, the hint and where to run it: `RETURNING is not supported in mysql 8.4. Read the row back with a SELECT in the same transaction, or use \`insertId\` on MySQL. Run on pg, mariadb or sqlite.`; a feature a newer release has reads `RETURNING / OUTPUT on MERGE needs PostgreSQL 17 or later; this dialect is 15.` followed by the hint
+- `db.dialect.capabilities` is a frozen record of what the database allows (`maxParameters`, `maxIdentifierLength`, `maxRowsPerValues`, `nativeBoolean`, `returning`, `upsert`, `transactionalDdl`, ...). Nothing enforces it yet.
+- New exports: the types `Dialect`, `DialectVersion`, `Engine` and `Capabilities` from `sumak`, and `PgOptions`, `MysqlOptions`, `SqliteOptions`, `MssqlOptions` from the dialect entries.
 
 ## 0.4 to 0.5
 
