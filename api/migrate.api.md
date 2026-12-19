@@ -198,6 +198,12 @@ export interface LiveSchemaOptions {
    * (default: the connection's current database) to read. Ignored on SQLite.
    */
   readonly namespace?: string;
+  /**
+   * PostgreSQL namespaces to read besides `namespace`. Default: the `schemas` of the desired
+   * schema. A table of another namespace is keyed `"namespace.name"`, as in `defineSchema`; an
+   * object in a namespace that is not read is not touched.
+   */
+  readonly namespaces?: readonly string[];
 }
 ````
 

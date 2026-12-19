@@ -4,6 +4,7 @@ Four guides, newest first: [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.
 
 - [0.5 to 0.6](#05-to-06)
   - [Column names](#column-names)
+  - [Namespaces](#namespaces)
   - [Plugins](#plugins)
 - [0.4 to 0.5](#04-to-05)
   - [Errors](#errors)
@@ -66,6 +67,33 @@ const db = sumak({ dialect: pgDialect(), schema })
 - `ColumnDef` gains `dialectTypes`; `ColumnDefinitionNode` and the `set_data_type` alter action carry it.
 - A brand set with `$type` does not travel through `.references()`: write `$type<UserId>()` on the referencing column too.
 - A type written as a string in a hand-built DDL builder (`addColumn("c", "money")`) is still printed as written; only a `customType` column is refused on a dialect it names no type for.
+
+### Namespaces
+
+**A table key with a dot needs its namespace in `schemas`.** `defineSchema({ tables: { "billing.invoices": ... } })` now throws `InvalidSchemaError` unless `schemas: ["billing"]` is given, and a key with two dots throws. DDL did not follow the key before: `CREATE TABLE "billing.invoices"` printed one identifier, and so did foreign keys. Now `generateDDL`, `diffSchemas`, `planMigration` and `readLiveSchema` print and read `"billing"."invoices"`, with `CREATE SCHEMA` first.
+
+**Before**
+
+```ts old
+const schema = defineSchema({ tables: { "billing.invoices": { id: serial().primaryKey() } } })
+```
+
+**After**
+
+```ts
+const schema = defineSchema({
+  schemas: ["billing"],
+  sequences: { "billing.invoice_no": sequence({ start: 1000 }) },
+  tables: { "billing.invoices": { id: serial().primaryKey() } },
+})
+```
+
+- `sequence()` and `schemas` are new. `sequences` is PostgreSQL only; `schemas` is PostgreSQL and SQL Server. MySQL and SQLite throw `UnsupportedDialectFeatureError` for `schemas`, for `sequences` and for the DDL of a qualified key (queries on one still print).
+- Dropping a sequence or a namespace is destructive: it needs `allowDestructive`.
+- `renames.columns` keys a qualified table in full (`"billing.invoices.old_no": "new_no"`); a table does not move to another namespace in a rename.
+- `readLiveSchema` reads the default namespace and the listed ones; table keys come back as `"billing.invoices"`. The option `namespaces` overrides the list, and the CLI config takes `namespaces`. Reading a schema that lists namespaces throws on MySQL, SQLite and SQL Server.
+- `introspectPg` and `introspect` take `schema` as a string or an array; the first entry is the default namespace. `IntrospectedSchema` gains `schemas` and `sequences`.
+- A trigger or policy on a qualified table names its namespace: `.on("invoices", "billing")`; `rls` is keyed by the table key.
 
 ### Plugins
 

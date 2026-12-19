@@ -28,6 +28,8 @@ export interface ColumnDefinitionNode {
   autoIncrement?: boolean
   references?: {
     table: string
+    /** The namespace of `table`; the default namespace when absent. */
+    schema?: string
     column: string
     onDelete?: ForeignKeyAction
     onUpdate?: ForeignKeyAction
@@ -84,6 +86,8 @@ export interface ForeignKeyConstraintNode {
   columns: string[]
   references: {
     table: string
+    /** The namespace of `table`; the default namespace when absent. */
+    schema?: string
     columns: string[]
     onDelete?: ForeignKeyAction
     onUpdate?: ForeignKeyAction
@@ -265,6 +269,8 @@ export interface CreateIndexNode {
   type: "create_index"
   name: string
   table: string
+  /** The namespace of `table`; the index is created in it. */
+  schema?: string
   columns: IndexColumnNode[]
   include?: string[]
   unique?: boolean
@@ -295,6 +301,8 @@ export interface DropIndexNode {
   type: "drop_index"
   name: string
   table?: string
+  /** The namespace of the index and of its table. */
+  schema?: string
   ifExists?: boolean
   cascade?: boolean
 }
@@ -504,6 +512,7 @@ export interface CommentNode {
   type: "comment_on"
   target: "table" | "column"
   tableName: string
+  schema?: string
   columnName?: string
   comment: string | null
   /**
@@ -574,7 +583,7 @@ export interface CreateSequenceNode {
    * string `"NONE"` clears any existing ownership. MSSQL has no
    * equivalent; the printer refuses if set on that dialect.
    */
-  ownedBy?: { table: string; column: string } | "NONE"
+  ownedBy?: { table: string; column: string; schema?: string } | "NONE"
 }
 
 // ── DROP SEQUENCE ──
@@ -694,7 +703,7 @@ export interface AlterSequenceNode {
    * `OWNED BY <table>.<column> | NONE` — PG only. MSSQL has no
    * equivalent on ALTER; the printer refuses if set on that dialect.
    */
-  ownedBy?: { table: string; column: string } | "NONE"
+  ownedBy?: { table: string; column: string; schema?: string } | "NONE"
 }
 
 // ── VACUUM / ANALYZE / REINDEX (PG maintenance) ──

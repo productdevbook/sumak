@@ -570,6 +570,7 @@ export class DDLPrinter {
           columns: [col.name],
           references: {
             table: col.references.table,
+            ...(col.references.schema === undefined ? {} : { schema: col.references.schema }),
             columns: [col.references.column],
             ...(col.references.onDelete ? { onDelete: col.references.onDelete } : {}),
             ...(col.references.onUpdate ? { onUpdate: col.references.onUpdate } : {}),
@@ -580,7 +581,7 @@ export class DDLPrinter {
       if (named) parts.push("CONSTRAINT", this.constraintName(ctx.table, col.name, "foreign_key"))
       parts.push(
         "REFERENCES",
-        `${quoteIdentifier(col.references.table, this.dialect)}(${quoteIdentifier(col.references.column, this.dialect)})`,
+        `${quoteTableRef(col.references.table, this.dialect, col.references.schema)}(${quoteIdentifier(col.references.column, this.dialect)})`,
       )
       if (col.references.onDelete) parts.push("ON DELETE", col.references.onDelete)
       if (col.references.onUpdate) parts.push("ON UPDATE", col.references.onUpdate)
@@ -726,7 +727,7 @@ export class DDLPrinter {
   private printForeignKeyConstraint(c: ForeignKeyConstraintNode, namePrefix: string): string {
     const cols = c.columns.map((col) => quoteIdentifier(col, this.dialect)).join(", ")
     const refCols = c.references.columns.map((col) => quoteIdentifier(col, this.dialect)).join(", ")
-    let result = `${namePrefix}FOREIGN KEY (${cols}) REFERENCES ${quoteIdentifier(c.references.table, this.dialect)} (${refCols})`
+    let result = `${namePrefix}FOREIGN KEY (${cols}) REFERENCES ${quoteTableRef(c.references.table, this.dialect, c.references.schema)} (${refCols})`
     if (c.references.onDelete) result += ` ON DELETE ${c.references.onDelete}`
     if (c.references.onUpdate) result += ` ON UPDATE ${c.references.onUpdate}`
     return result
@@ -1060,7 +1061,7 @@ export class DDLPrinter {
     parts.push("INDEX")
     if (node.ifNotExists) parts.push("IF NOT EXISTS")
     parts.push(quoteIdentifier(node.name, this.dialect))
-    parts.push("ON", quoteIdentifier(node.table, this.dialect))
+    parts.push("ON", quoteTableRef(node.table, this.dialect, node.schema))
 
     if (node.using !== undefined) assertFeature(this.dialect, "INDEX_METHOD")
     if (node.using !== undefined && this.dialect === "pg") {
@@ -1173,13 +1174,17 @@ export class DDLPrinter {
   private printDropIndex(node: DropIndexNode): string {
     const parts: string[] = ["DROP INDEX"]
     if (node.ifExists && this.dialect !== "mysql") parts.push("IF EXISTS")
-    parts.push(quoteIdentifier(node.name, this.dialect))
+    parts.push(
+      this.dialect === "pg" || this.dialect === "sqlite"
+        ? quoteTableRef(node.name, this.dialect, node.schema)
+        : quoteIdentifier(node.name, this.dialect),
+    )
     // `DROP INDEX <name> ON <table>` is MySQL / MSSQL syntax. PG and
     // SQLite reject the `ON <table>` clause at parse time — the index
     // name is globally unique there. We silently ignore `node.table`
     // on those dialects so a dialect-agnostic diff plan replays.
     if (node.table && (this.dialect === "mysql" || this.dialect === "mssql")) {
-      parts.push("ON", quoteIdentifier(node.table, this.dialect))
+      parts.push("ON", quoteTableRef(node.table, this.dialect, node.schema))
     }
     if (node.cascade) {
       // `DROP INDEX ... CASCADE` is PG-only. SQLite allows no cascade;
@@ -1446,7 +1451,7 @@ export class DDLPrinter {
 
     if (this.dialect === "pg") {
       if (node.target === "table") {
-        return `COMMENT ON TABLE ${quoteIdentifier(node.tableName, this.dialect)} IS ${literal}`
+        return `COMMENT ON TABLE ${quoteTableRef(node.tableName, this.dialect, node.schema)} IS ${literal}`
       }
       // Column comment: requires the column name.
       if (!node.columnName) {
@@ -1454,7 +1459,7 @@ export class DDLPrinter {
           "CommentNode target='column' requires columnName — got undefined.",
         )
       }
-      return `COMMENT ON COLUMN ${quoteIdentifier(node.tableName, this.dialect)}.${quoteIdentifier(node.columnName, this.dialect)} IS ${literal}`
+      return `COMMENT ON COLUMN ${quoteTableRef(node.tableName, this.dialect, node.schema)}.${quoteIdentifier(node.columnName, this.dialect)} IS ${literal}`
     }
 
     // MySQL path. For table comments the idiomatic form is `ALTER
@@ -1467,7 +1472,7 @@ export class DDLPrinter {
     if (node.target === "table") {
       const valueLiteral =
         node.comment === null ? "''" : quoteStringLiteral(node.comment, this.dialect)
-      return `ALTER TABLE ${quoteIdentifier(node.tableName, this.dialect)} COMMENT = ${valueLiteral}`
+      return `ALTER TABLE ${quoteTableRef(node.tableName, this.dialect, node.schema)} COMMENT = ${valueLiteral}`
     }
     throw new UnsupportedDialectFeatureError(
       "mysql",
@@ -1490,7 +1495,7 @@ export class DDLPrinter {
       `@name = N'MS_Description'`,
       ...(node.comment === null ? [] : [`@value = ${lit(node.comment)}`]),
       `@level0type = N'SCHEMA'`,
-      `@level0name = N'dbo'`,
+      `@level0name = ${lit(node.schema ?? "dbo")}`,
       `@level1type = N'TABLE'`,
       `@level1name = ${lit(node.tableName)}`,
       ...(node.target === "column"
@@ -1586,7 +1591,7 @@ export class DDLPrinter {
       } else {
         parts.push(
           "OWNED BY",
-          `${quoteIdentifier(node.ownedBy.table, this.dialect)}.${quoteIdentifier(node.ownedBy.column, this.dialect)}`,
+          `${quoteTableRef(node.ownedBy.table, this.dialect, node.ownedBy.schema)}.${quoteIdentifier(node.ownedBy.column, this.dialect)}`,
         )
       }
     }
@@ -1750,7 +1755,7 @@ export class DDLPrinter {
       } else {
         parts.push(
           "OWNED BY",
-          `${quoteIdentifier(node.ownedBy.table, this.dialect)}.${quoteIdentifier(node.ownedBy.column, this.dialect)}`,
+          `${quoteTableRef(node.ownedBy.table, this.dialect, node.ownedBy.schema)}.${quoteIdentifier(node.ownedBy.column, this.dialect)}`,
         )
       }
     }

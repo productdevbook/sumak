@@ -9,6 +9,7 @@ import { sumak } from "../../src/sumak.ts"
 const db = sumak({
   dialect: pgDialect(),
   schema: defineSchema({
+    schemas: ["audit", "tenant_42"],
     tables: {
       users: { id: serial().primaryKey(), name: text().notNull() },
       "audit.logs": { id: serial().primaryKey(), message: text().notNull() },

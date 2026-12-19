@@ -151,9 +151,29 @@ export interface IntrospectedPolicy {
   readonly withCheck?: string
 }
 
+/** A sequence that no column owns. Numbers are strings: a bigint does not fit a double. */
+export interface IntrospectedSequence {
+  readonly name: string
+  /** The namespace, when it is not the first one introspected. */
+  readonly schema?: string
+  readonly dataType: "smallint" | "integer" | "bigint"
+  readonly start: string
+  readonly increment: string
+  readonly minValue: string
+  readonly maxValue: string
+  readonly cache: string
+  readonly cycle: boolean
+}
+
 export interface IntrospectedSchema {
   readonly dialect: "pg" | "mysql" | "sqlite" | "mssql"
   readonly tables: readonly IntrospectedTable[]
+  /**
+   * PostgreSQL, when more than one namespace was introspected: the namespaces after the first.
+   * A table in one of them carries it as `schema`; the generated code writes `"namespace.name"` keys.
+   */
+  readonly schemas?: readonly string[]
+  readonly sequences?: readonly IntrospectedSequence[]
   /** PostgreSQL only; the other dialects leave the schema objects below out. */
   readonly enums?: readonly IntrospectedEnum[]
   /** In dependency order: a view comes after the views it selects from. */

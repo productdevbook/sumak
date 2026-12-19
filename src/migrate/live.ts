@@ -1,10 +1,32 @@
 import { UnsupportedDialectFeatureError } from "../errors.ts"
 import type { MigrationDb } from "./db.ts"
 import type { SchemaLike } from "./diff.ts"
+import { normalizeSchema, splitSchema } from "./diff.ts"
 import { readLiveMssql } from "./live-mssql.ts"
 import { readLiveMysql } from "./live-mysql.ts"
 import { readLivePg } from "./live-pg.ts"
 import { readLiveSqlite } from "./live-sqlite.ts"
+import { assertNamespacesSupported } from "./schema-namespaces.ts"
+
+function assertNoNamespaces(dialect: "mysql" | "sqlite", desired: SchemaLike): void {
+  const spec = splitSchema(desired)
+  assertNamespacesSupported(dialect, {
+    schemas: spec.schemas,
+    sequences: spec.sequences,
+    tables: Object.keys(normalizeSchema(spec.tables)),
+  })
+}
+
+function assertSingleNamespace(desired: SchemaLike): void {
+  const spec = splitSchema(desired)
+  const qualified = Object.keys(normalizeSchema(spec.tables)).some((key) => key.includes("."))
+  if (spec.schemas.length > 0 || qualified) {
+    throw new UnsupportedDialectFeatureError(
+      "mssql",
+      "readLiveSchema over a schema with schemas or schema-qualified tables",
+    )
+  }
+}
 
 export interface LiveSchemaOptions {
   /**
@@ -12,6 +34,12 @@ export interface LiveSchemaOptions {
    * (default: the connection's current database) to read. Ignored on SQLite.
    */
   readonly namespace?: string
+  /**
+   * PostgreSQL namespaces to read besides `namespace`. Default: the `schemas` of the desired
+   * schema. A table of another namespace is keyed `"namespace.name"`, as in `defineSchema`; an
+   * object in a namespace that is not read is not touched.
+   */
+  readonly namespaces?: readonly string[]
 }
 
 export interface LiveSchema {
@@ -50,12 +78,15 @@ export async function readLiveSchema(
 ): Promise<LiveSchema> {
   switch (db.dialectName()) {
     case "pg":
-      return readLivePg(db, desired, options.namespace ?? "public")
+      return readLivePg(db, desired, options.namespace ?? "public", options.namespaces)
     case "sqlite":
+      assertNoNamespaces("sqlite", desired)
       return readLiveSqlite(db, desired)
     case "mysql":
+      assertNoNamespaces("mysql", desired)
       return readLiveMysql(db, desired, options.namespace)
     case "mssql":
+      assertSingleNamespace(desired)
       return readLiveMssql(db, desired, options.namespace ?? "dbo")
     default:
       throw new UnsupportedDialectFeatureError(db.dialectName(), "readLiveSchema")

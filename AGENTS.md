@@ -67,7 +67,8 @@ src/introspect/
   generate.ts index.ts mssql.ts mysql.ts pg-objects.ts pg.ts sqlite.ts types.ts
 src/migrate/
   db.ts diff.ts live-mssql.ts live-mysql.ts live-pg.ts live-shared.ts live-sql.ts live-sqlite.ts
-  live-tables.ts live.ts lower.ts runner.ts schema-objects.ts schema-policies.ts schema-routines.ts
+  live-tables.ts live.ts lower.ts runner.ts schema-namespaces.ts schema-objects.ts
+  schema-policies.ts schema-routines.ts
 src/normalize/
   expression.ts index.ts query.ts types.ts
 src/ns/
@@ -89,7 +90,7 @@ src/query/
   sources.ts sql.ts update.ts write-root.ts write.ts
 src/schema/
   codec.ts column.ts define-schema.ts index.ts name-map.ts named-enum.ts object-keys.ts
-  param-type.ts schema-types.ts table.ts typed-ddl.ts types.ts
+  param-type.ts schema-types.ts sequence.ts table-key.ts table.ts typed-ddl.ts types.ts
 src/utils/
   bind.ts constraint-name.ts edit-distance.ts identifier.ts integer.ts json-path.ts param.ts
   raw-sentinel.ts security.ts table-ref.ts
@@ -248,7 +249,7 @@ Order in `compile()`: `<verb>:before`, `query:before`, rewrite rules, plugins, n
 
 ### Schema as code
 
-`defineSchema(...).views().functions().triggers().rls().policies()` describe the database as typed code: a view's rows and a function's arguments are typed, a function is called as `db.fn.<key>(args)`. `diffSchemas` / `planMigration` / `applyMigration` take a `Schema` or a plain tables record. Removing a view, function, trigger, policy or RLS entry is not gated by `allowDestructive`; `DROP TABLE` / `DROP COLUMN` / `DROP TYPE` are. Enums, functions, triggers, RLS and policies are PostgreSQL only. A plan is ordered (a table is dropped after the foreign keys that depend on it), named constraints are compared by body, `renames` entries that match nothing throw `MigrationRenameError`, and a NOT NULL column added without a default needs `backfill`. A failed step throws `MigrationStepError`. MySQL is never wrapped in BEGIN; on SQLite `--no-transaction` needs `--no-lock`. The CLI (`sumak migrate` / `generate` / `introspect`) reads the live database through `readLiveSchema()`, manages only the kinds the schema declares, needs `--allow-destructive` to drop live objects the schema lacks, and takes a `defineSchema()` value or a `sumak()` instance as `schema()`.
+`defineSchema(...).views().functions().triggers().rls().policies()` describe the database as typed code (`schemas: ["billing"]` lists PostgreSQL / SQL Server namespaces for `"billing.invoices"` table keys, and `sequences: { n: sequence({ start: 1000 }) }` PostgreSQL sequences; the plan creates schema, sequence, table and drops in reverse; dropping a schema or a sequence is gated by `allowDestructive`; MySQL and SQLite throw for DDL of either): a view's rows and a function's arguments are typed, a function is called as `db.fn.<key>(args)`. `diffSchemas` / `planMigration` / `applyMigration` take a `Schema` or a plain tables record. Removing a view, function, trigger, policy or RLS entry is not gated by `allowDestructive`; `DROP TABLE` / `DROP COLUMN` / `DROP TYPE` are. Enums, functions, triggers, RLS and policies are PostgreSQL only. A plan is ordered (a table is dropped after the foreign keys that depend on it), named constraints are compared by body, `renames` entries that match nothing throw `MigrationRenameError`, and a NOT NULL column added without a default needs `backfill`. A failed step throws `MigrationStepError`. MySQL is never wrapped in BEGIN; on SQLite `--no-transaction` needs `--no-lock`. The CLI (`sumak migrate` / `generate` / `introspect`) reads the live database through `readLiveSchema()`, manages only the kinds the schema declares, needs `--allow-destructive` to drop live objects the schema lacks, and takes a `defineSchema()` value or a `sumak()` instance as `schema()`.
 
 ### DDL printing
 

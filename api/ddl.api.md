@@ -341,6 +341,7 @@ export interface AlterSequenceNode {
   ownedBy?: {
     table: string;
     column: string;
+    schema?: string;
   } | "NONE";
 }
 ````
@@ -948,6 +949,7 @@ export interface CommentNode {
   type: "comment_on";
   target: "table" | "column";
   tableName: string;
+  schema?: string;
   columnName?: string;
   comment: string | null;
   /**
@@ -2093,6 +2095,7 @@ export interface CreateSequenceNode {
   ownedBy?: {
     table: string;
     column: string;
+    schema?: string;
   } | "NONE";
 }
 ````
@@ -4924,7 +4927,10 @@ export declare function dropType(name: string | string[]): DropTypeBuilder;
 - declared in: dist/builder/ddl/db.d.mts
 
 ````ts
-/** CREATE TABLE and CREATE INDEX statements for every table of the schema of `db`. */
+/**
+ * CREATE SCHEMA, CREATE SEQUENCE, CREATE TABLE and CREATE INDEX statements for the schema of
+ * `db`, in the order they can run.
+ */
 export declare function generateDDL(db: DdlDb & {
   readonly definition: AnySchema;
 }, options?: {

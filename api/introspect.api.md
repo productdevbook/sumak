@@ -76,6 +76,12 @@ export interface IntrospectedColumn {
 export interface IntrospectedSchema {
   readonly dialect: "pg" | "mysql" | "sqlite" | "mssql";
   readonly tables: readonly IntrospectedTable[];
+  /**
+   * PostgreSQL, when more than one namespace was introspected: the namespaces after the first.
+   * A table in one of them carries it as `schema`; the generated code writes `"namespace.name"` keys.
+   */
+  readonly schemas?: readonly string[];
+  readonly sequences?: readonly IntrospectedSequence[];
   /** PostgreSQL only; the other dialects leave the schema objects below out. */
   readonly enums?: readonly IntrospectedEnum[];
   /** In dependency order: a view comes after the views it selects from. */
@@ -146,7 +152,7 @@ export interface IntrospectedTable {
  *    `// TODO: DEFAULT <expr>` comment follows the column.
  *  - Composite UNIQUE and composite foreign keys are not emitted.
  */
-export declare function generateSchemaCode(schema: IntrospectedSchema, opts?: GenerateOptions): string;
+export declare function generateSchemaCode(input: IntrospectedSchema, opts?: GenerateOptions): string;
 ````
 
 ## introspect
@@ -170,7 +176,7 @@ export declare function generateSchemaCode(schema: IntrospectedSchema, opts?: Ge
  * ```
  */
 export declare function introspect(driver: Driver, dialect: SQLDialect, options?: {
-  schema?: string;
+  schema?: string | readonly string[];
   database?: string;
 }): Promise<IntrospectedSchema>;
 ````
@@ -229,7 +235,7 @@ export declare function introspectMysql(driver: Driver, options?: {
  * `information_schema`) are filtered out regardless.
  */
 export declare function introspectPg(driver: Driver, options?: {
-  schema?: string;
+  schema?: string | readonly string[];
 }): Promise<IntrospectedSchema>;
 ````
 

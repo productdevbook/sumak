@@ -1,4 +1,5 @@
 import type { Driver } from "../driver/types.ts"
+import { InvalidArgumentError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
 import { generateSchemaCode } from "./generate.ts"
 import { introspectMssql } from "./mssql.ts"
@@ -24,7 +25,7 @@ import type { IntrospectedSchema } from "./types.ts"
 export async function introspect(
   driver: Driver,
   dialect: SQLDialect,
-  options: { schema?: string; database?: string } = {},
+  options: { schema?: string | readonly string[]; database?: string } = {},
 ): Promise<IntrospectedSchema> {
   switch (dialect) {
     case "pg":
@@ -34,8 +35,15 @@ export async function introspect(
     case "sqlite":
       return introspectSqlite(driver)
     case "mssql":
-      return introspectMssql(driver, { schema: options.schema })
+      return introspectMssql(driver, { schema: single(options.schema) })
   }
+}
+
+function single(schema: string | readonly string[] | undefined): string | undefined {
+  if (typeof schema === "object") {
+    throw new InvalidArgumentError("introspect: several schemas are read on PostgreSQL only")
+  }
+  return schema
 }
 
 export { generateSchemaCode, introspectMssql, introspectMysql, introspectPg, introspectSqlite }
@@ -47,6 +55,7 @@ export type {
   IntrospectedFunctionArg,
   IntrospectedPolicy,
   IntrospectedSchema,
+  IntrospectedSequence,
   IntrospectedTable,
   IntrospectedTrigger,
   IntrospectedView,

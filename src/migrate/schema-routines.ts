@@ -6,6 +6,7 @@ import type {
   DropTriggerNode,
 } from "../ast/ddl-nodes.ts"
 import { functionKey, inputArgTypes, triggerKey } from "../schema/object-keys.ts"
+import { joinTableKey } from "../schema/table-key.ts"
 import { callNames, canonicalJson, topoOrder } from "./schema-objects.ts"
 
 export type FunctionsList = readonly CreateFunctionNode[]
@@ -140,7 +141,7 @@ export function diffRoutines(
     const dependent = droppedFnNodes.some((f) => usesFunction(b, f))
     if (!a) {
       if (opts.ignoreRemovals) continue
-      if (opts.removedTables.has(b.table) && !dependent) continue
+      if (opts.removedTables.has(joinTableKey(b.schema, b.table)) && !dependent) continue
       dropTriggers.add(key)
     } else if (!sameNode(b, a) || dependent) {
       dropTriggers.add(key)

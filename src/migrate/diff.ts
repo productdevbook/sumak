@@ -17,12 +17,14 @@ import type {
   UniqueConstraintNode,
 } from "../ast/ddl-nodes.ts"
 import type { ExpressionNode } from "../ast/nodes.ts"
+import type { TableRefNode } from "../ast/nodes.ts"
 import { tableRef } from "../ast/nodes.ts"
 import { SumakError, InvalidMigrationPlanError } from "../errors.ts"
 import { mapColumnType } from "../printer/ddl-types.ts"
 import type { ColumnBuilder, ColumnDef } from "../schema/column.ts"
 import { isSchema } from "../schema/define-schema.ts"
 import type { Schema } from "../schema/define-schema.ts"
+import { splitTableKey } from "../schema/table-key.ts"
 import {
   isNormalizedRecord,
   isTableDefinition,
@@ -45,6 +47,8 @@ import type {
 import type { SQLDialect } from "../types.ts"
 import { columnConstraintName } from "../utils/constraint-name.ts"
 import { lowerSchema } from "./lower.ts"
+import { assertNamespacesSupported, diffNamespaces, diffSequences } from "./schema-namespaces.ts"
+import type { SequencesMap } from "./schema-namespaces.ts"
 import { callNames, canonicalJson, diffEnums, diffViews, enumsInUse } from "./schema-objects.ts"
 import { diffPolicies } from "./schema-policies.ts"
 import type { PoliciesList, RlsMap } from "./schema-policies.ts"
@@ -212,6 +216,12 @@ export function diffSchemas(
   const after = splitSchema(afterInput)
   const beforeNorm = normalizeSchema(before.tables)
   const afterNorm = normalizeSchema(after.tables)
+  for (const side of [
+    { ...before, tables: Object.keys(beforeNorm) },
+    { ...after, tables: Object.keys(afterNorm) },
+  ]) {
+    assertNamespacesSupported(opts.dialect, side)
+  }
 
   // Resolve explicit table renames up-front. An entry like
   // `{ tables: { posts: "articles" } }` takes the "posts" key in the
@@ -226,10 +236,17 @@ export function diffSchemas(
     const renamed = tableRenames[name]
     if (renamed && renamed !== name && afterNorm[renamed] && !afterNorm[name]) {
       beforeAfterRename[renamed] = entry
+      const from = splitTableKey(name)
+      const to = splitTableKey(renamed)
+      if (from.schema !== to.schema) {
+        throw new InvalidMigrationPlanError(
+          `cannot rename table "${name}" to "${renamed}": a table does not move to another namespace; create the new table, copy the rows and drop the old one`,
+        )
+      }
       renameTableNodes.push({
         type: "alter_table",
-        table: tableRef(name),
-        actions: [{ kind: "rename_table", to: renamed }],
+        table: tableRefOf(name),
+        actions: [{ kind: "rename_table", to: to.name }],
       } satisfies AlterTableNode)
     } else {
       beforeAfterRename[name] = entry
@@ -249,8 +266,17 @@ export function diffSchemas(
   const dropKeys: DDLNode[] = []
   const dropColumns: DDLNode[] = []
   const dropTables: DDLNode[] = []
-  const additive: DDLNode[] = [...renameTableNodes]
+  const additive: DDLNode[] = []
   const trailing: DDLNode[] = []
+  const ignoreNamespaceRemovals = opts.allowDestructive === "ignore"
+  const namespaceDiff = diffNamespaces(before.schemas, after.schemas, ignoreNamespaceRemovals)
+  const sequenceDiff = diffSequences(before.sequences, after.sequences, ignoreNamespaceRemovals)
+  additive.push(
+    ...namespaceDiff.create,
+    ...sequenceDiff.create,
+    ...sequenceDiff.alter,
+    ...renameTableNodes,
+  )
 
   const enumDiff = diffEnums(before.enums, after.enums)
   if (enumDiff.removed.length > 0) {
@@ -282,12 +308,7 @@ export function diffSchemas(
   // the plan). Shared-table index changes are handled below per-table.
   for (const t of removed) {
     for (const idx of beforeAfterRename[t]!.indexes ?? []) {
-      dropKeys.push({
-        type: "drop_index",
-        name: idx.name,
-        table: t,
-        ifExists: true,
-      } satisfies DropIndexNode)
+      dropKeys.push(dropIndexNode(t, idx.name))
     }
   }
 
@@ -295,7 +316,7 @@ export function diffSchemas(
   for (const t of topoSortForCreation(removed, beforeAfterRename).reverse()) {
     dropTables.push({
       type: "drop_table",
-      table: tableRef(t),
+      table: tableRefOf(t),
       ifExists: true,
     } satisfies DropTableNode)
   }
@@ -305,6 +326,7 @@ export function diffSchemas(
   for (const t of createdInOrder) {
     additive.push(createTableFromSchema(t, afterNorm[t]!))
   }
+  additive.push(...sequenceDiff.owned)
 
   // ── CREATE INDEXES on newly added tables ──────────────────────
   for (const t of createdInOrder) {
@@ -366,7 +388,14 @@ export function diffSchemas(
   // we still emit the DDL (so the caller can inspect a plan) but
   // throw unless the caller is explicit. The "ignore" mode just drops
   // them — handy for seed / dev flows where stale tables don't matter.
-  const destructive: DDLNode[] = [...dropKeys, ...dropColumns, ...dropTables, ...enumDiff.drop]
+  const destructive: DDLNode[] = [
+    ...dropKeys,
+    ...dropColumns,
+    ...dropTables,
+    ...enumDiff.drop,
+    ...sequenceDiff.drop,
+    ...namespaceDiff.drop,
+  ]
   additive.push(...trailing)
   additive.push(
     ...routineDiff.createFunctions,
@@ -415,12 +444,15 @@ function assertColumnRenames(
   after: Record<string, NormalizedTable>,
 ): void {
   for (const [key, target] of Object.entries(renames)) {
-    const dot = key.indexOf(".")
-    if (dot <= 0 || dot === key.length - 1) {
+    const dot = [...Object.keys(before), ...Object.keys(after)]
+      .filter((t) => key.startsWith(`${t}.`) && key.length > t.length + 1)
+      .reduce((best, t) => Math.max(best, t.length), -1)
+    const at = dot === -1 ? key.lastIndexOf(".") : dot
+    if (at <= 0 || at === key.length - 1) {
       throw new MigrationRenameError(key, 'key must be "<table>.<column>"')
     }
-    const table = key.slice(0, dot)
-    const column = key.slice(dot + 1)
+    const table = key.slice(0, at)
+    const column = key.slice(at + 1)
     const from = before[table]?.columns
     if (!from) throw new MigrationRenameError(key, "column not in the before schema")
     if (!(column in from)) {
@@ -452,8 +484,13 @@ export class DestructiveMigrationError extends SumakError {
 function describeDestructive(nodes: DDLNode[]): string {
   return nodes
     .map((n) => {
-      if (n.type === "drop_table") return `DROP TABLE ${n.table.name}`
+      if (n.type === "drop_table") {
+        return `DROP TABLE ${n.table.schema ? `${n.table.schema}.` : ""}${n.table.name}`
+      }
       if (n.type === "drop_type") return `DROP TYPE ${n.names.join(", ")}`
+      if (n.type === "drop_sequence")
+        return `DROP SEQUENCE ${n.schema ? `${n.schema}.` : ""}${n.name}`
+      if (n.type === "drop_schema") return `DROP SCHEMA ${n.name}`
       if (n.type === "drop_index") return `DROP INDEX ${n.name}`
       if (n.type === "alter_table") {
         const drops = n.actions
@@ -513,6 +550,15 @@ interface TableDiff {
   trailing: DDLNode[]
 }
 
+function columnRenameSplit(key: string, table: string): number | undefined {
+  return key.startsWith(`${table}.`) && key.length > table.length + 1 ? table.length : undefined
+}
+
+function tableRefOf(key: string): TableRefNode {
+  const { schema, name } = splitTableKey(key)
+  return tableRef(name, undefined, schema)
+}
+
 function diffTable(
   name: string,
   before: NormalizedTable,
@@ -534,8 +580,10 @@ function diffTable(
   const renamedFrom = new Set<string>()
   const renamedTo = new Map<string, string>() // after-name → before-name
   for (const [key, target] of Object.entries(columnRenames)) {
-    const [fromTable, fromCol] = key.split(".", 2)
-    if (fromTable !== name || !fromCol) continue
+    const at = columnRenameSplit(key, name)
+    if (at === undefined) continue
+    const fromCol = key.slice(at + 1)
+    if (!fromCol) continue
     if (!before.columns[fromCol]) continue // old column doesn't exist
     if (!after.columns[target]) continue // new column doesn't exist
     if (after.columns[fromCol]) continue // ambiguous — skip silently
@@ -587,7 +635,7 @@ function diffTable(
         delete column.notNull
         backfillNodes.push({
           type: "backfill_column",
-          table: tableRef(name),
+          table: tableRefOf(name),
           column: c,
           value,
         })
@@ -693,14 +741,14 @@ function diffTable(
   if (trailingActions.length > 0) {
     result.trailing.push({
       type: "alter_table",
-      table: tableRef(name),
+      table: tableRefOf(name),
       actions: trailingActions,
     } satisfies AlterTableNode)
   }
   if (keyActions.length > 0) {
     result.dropKeys.push({
       type: "alter_table",
-      table: tableRef(name),
+      table: tableRefOf(name),
       actions: keyActions,
     } satisfies AlterTableNode)
   }
@@ -708,14 +756,14 @@ function diffTable(
   if (columnActions.length > 0) {
     result.dropColumns.push({
       type: "alter_table",
-      table: tableRef(name),
+      table: tableRefOf(name),
       actions: columnActions,
     } satisfies AlterTableNode)
   }
   if (additiveActions.length > 0) {
     result.additive.push({
       type: "alter_table",
-      table: tableRef(name),
+      table: tableRefOf(name),
       actions: additiveActions,
     } satisfies AlterTableNode)
   }
@@ -723,7 +771,7 @@ function diffTable(
   if (backfillActions.length > 0) {
     result.additive.push({
       type: "alter_table",
-      table: tableRef(name),
+      table: tableRefOf(name),
       actions: backfillActions,
     } satisfies AlterTableNode)
   }
@@ -753,6 +801,11 @@ function diffTable(
  * column comments without a table change" (the inline form lives on
  * `ColumnDefinitionNode.comment` instead, handled at print time).
  */
+function commentTarget(key: string): { tableName: string; schema?: string } {
+  const { schema, name } = splitTableKey(key)
+  return schema === undefined ? { tableName: name } : { tableName: name, schema }
+}
+
 function commentNodesForTable(
   name: string,
   before: NormalizedTable | undefined,
@@ -768,7 +821,7 @@ function commentNodesForTable(
     out.push({
       type: "comment_on",
       target: "table",
-      tableName: name,
+      ...commentTarget(name),
       comment: afterTableComment ?? null,
       ...(beforeTableComment === undefined ? {} : { replaces: true }),
     })
@@ -787,7 +840,7 @@ function commentNodesForTable(
         out.push({
           type: "comment_on",
           target: "column",
-          tableName: name,
+          ...commentTarget(name),
           columnName: col,
           comment: c,
         })
@@ -805,7 +858,7 @@ function commentNodesForTable(
       out.push({
         type: "comment_on",
         target: "column",
-        tableName: name,
+        ...commentTarget(name),
         columnName: col,
         comment: afterComment ?? null,
         ...(beforeComment === undefined ? {} : { replaces: true }),
@@ -833,11 +886,11 @@ function diffIndexes(
   for (const [name, idx] of beforeMap) {
     const matched = afterMap.get(name)
     if (!matched) {
-      dropped.push({ type: "drop_index", name, table, ifExists: true })
+      dropped.push(dropIndexNode(table, name))
       continue
     }
     if (signIndex(idx) !== signIndex(matched)) {
-      dropped.push({ type: "drop_index", name, table, ifExists: true })
+      dropped.push(dropIndexNode(table, name))
       added.push(createIndexFromDef(table, matched))
     }
   }
@@ -874,7 +927,19 @@ function signIndex(idx: IndexDef): string {
   return `${cols}|${include}|${unique}|${using}|${withOptions}|${where}${liveDefs.has(idx) ? "|live" : ""}`
 }
 
-export function createIndexFromDef(table: string, idx: IndexDef): CreateIndexNode {
+function dropIndexNode(tableKey: string, name: string): DropIndexNode {
+  const { schema, name: table } = splitTableKey(tableKey)
+  return {
+    type: "drop_index",
+    name,
+    table,
+    ...(schema === undefined ? {} : { schema }),
+    ifExists: true,
+  }
+}
+
+export function createIndexFromDef(tableKey: string, idx: IndexDef): CreateIndexNode {
+  const { schema, name: table } = splitTableKey(tableKey)
   const columns = idx.columns.map((c): IndexColumnNode => {
     if (typeof c === "string") return { column: c }
     const out: IndexColumnNode = {}
@@ -894,6 +959,7 @@ export function createIndexFromDef(table: string, idx: IndexDef): CreateIndexNod
     type: "create_index",
     name: idx.name,
     table,
+    ...(schema === undefined ? {} : { schema }),
     columns,
   }
   if (idx.unique) node.unique = true
@@ -1077,7 +1143,14 @@ function columnDefinitionFromDef(name: string, def: ColumnDef): ColumnDefinition
   if (def.isPrimaryKey) node.primaryKey = true
   if (def.isUnique) node.unique = true
   if (def.uniqueNullsNotDistinct) node.uniqueNullsNotDistinct = true
-  if (def.references) node.references = { ...def.references }
+  if (def.references) {
+    const { schema, name } = splitTableKey(def.references.table)
+    node.references = {
+      ...def.references,
+      table: name,
+      ...(schema === undefined ? {} : { schema }),
+    }
+  }
   if (def.check) {
     // Prefer a pre-built Expression node if the caller used `sql\`...\``;
     // fall back to raw SQL (authored, not user-supplied) when the builder
@@ -1116,7 +1189,7 @@ function columnDefinitionFromDef(name: string, def: ColumnDef): ColumnDefinition
 export function createTableFromSchema(name: string, table: NormalizedTable): CreateTableNode {
   return {
     type: "create_table",
-    table: tableRef(name),
+    table: tableRefOf(name),
     columns: Object.entries(table.columns).map(([colName, builder]) =>
       columnDefinitionFromBuilder(colName, builder),
     ),
@@ -1187,8 +1260,10 @@ function materializeCheck(def: CheckDef): TableConstraintNode {
 }
 
 function materializeForeignKey(def: ForeignKeyDef): TableConstraintNode {
+  const target = splitTableKey(def.references.table)
   const references = {
-    table: def.references.table,
+    table: target.name,
+    ...(target.schema === undefined ? {} : { schema: target.schema }),
     columns: [...def.references.columns],
     onDelete: def.onDelete,
     onUpdate: def.onUpdate,
@@ -1271,10 +1346,11 @@ const derivedNodes = new WeakSet<object>()
  * after the table and column. A table-level constraint with the same body is the same key.
  */
 function derivedConstraints(
-  table: string,
+  tableKey: string,
   columns: NormalizedTable["columns"],
   names: readonly string[],
 ): TableConstraintNode[] {
+  const table = splitTableKey(tableKey).name
   const out: TableConstraintNode[] = []
   const push = (node: TableConstraintNode): void => {
     derivedNodes.add(node)
@@ -1308,7 +1384,10 @@ function derivedConstraints(
         name: columnConstraintName(table, column, "foreign_key"),
         columns: [column],
         references: {
-          table: def.references.table,
+          table: splitTableKey(def.references.table).name,
+          ...(splitTableKey(def.references.table).schema === undefined
+            ? {}
+            : { schema: splitTableKey(def.references.table).schema! }),
           columns: [def.references.column],
           ...(def.references.onDelete ? { onDelete: def.references.onDelete } : {}),
           ...(def.references.onUpdate ? { onUpdate: def.references.onUpdate } : {}),
@@ -1342,7 +1421,7 @@ function signConstraintBody(node: TableConstraintNode, ignoreName = false): stri
     case "check_constraint":
       return `check:${JSON.stringify(node.expression)}`
     case "fk_constraint":
-      return `fk:${node.columns.join(",")}->${node.references.table}(${node.references.columns.join(",")})|${node.references.onDelete ?? "NO ACTION"}|${node.references.onUpdate ?? "NO ACTION"}`
+      return `fk:${node.columns.join(",")}->${node.references.schema === undefined ? "" : `${node.references.schema}.`}${node.references.table}(${node.references.columns.join(",")})|${node.references.onDelete ?? "NO ACTION"}|${node.references.onUpdate ?? "NO ACTION"}`
     case "exclude_constraint":
       return `exclude:${signExcludeBody(node)}`
   }
@@ -1366,6 +1445,8 @@ function signExcludeBody(node: ExcludeConstraintNode): string {
 
 export function splitSchema(input: SchemaLike): {
   tables: SchemaDef
+  schemas: readonly string[]
+  sequences: SequencesMap
   enums: Readonly<Record<string, readonly string[]>>
   views: Readonly<Record<string, CreateViewNode>>
   functions: readonly CreateFunctionNode[]
@@ -1377,6 +1458,8 @@ export function splitSchema(input: SchemaLike): {
     const lowered = lowerSchema(input)
     return {
       tables: (lowered.normalized ?? input.tables) as SchemaDef,
+      schemas: input.objects.schemas ?? [],
+      sequences: lowered.sequences,
       enums: input.objects.enums,
       views: lowered.views,
       functions: input.objects.functions,
@@ -1387,6 +1470,8 @@ export function splitSchema(input: SchemaLike): {
   }
   return {
     tables: input as SchemaDef,
+    schemas: [],
+    sequences: {},
     enums: {},
     views: {},
     functions: [],
