@@ -4,16 +4,19 @@ Four guides, newest first: [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.
 
 - [0.5 to 0.6](#05-to-06)
   - [Column names](#column-names)
-  - [Namespaces](#namespaces)
-  - [Roles and grants](#roles-and-grants)
-
-  - [Migration plans](#migration-plans)
   - [Plugins](#plugins)
-  - [MySQL, SQLite and SQL Server types](#mysql-sqlite-and-sql-server-types)
-  - [Enumerated text columns](#enumerated-text-columns)
   - [Dialect versions](#dialect-versions)
   - [Statement and name limits](#statement-and-name-limits)
   - [MySQL upserts read the row alias](#mysql-upserts-read-the-row-alias)
+  - [MySQL, SQLite and SQL Server types](#mysql-sqlite-and-sql-server-types)
+  - [Enumerated text columns](#enumerated-text-columns)
+  - [Migration plans](#migration-plans)
+  - [Indexes](#indexes)
+  - [Identity and application-side defaults](#identity-and-application-side-defaults)
+  - [Namespaces](#namespaces)
+  - [Column types](#column-types)
+  - [PostgreSQL column types](#postgresql-column-types)
+  - [Roles and grants](#roles-and-grants)
 - [0.4 to 0.5](#04-to-05)
   - [Errors](#errors)
   - [Entries and names](#entries-and-names)
@@ -31,16 +34,16 @@ Four guides, newest first: [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.
   - [Write](#write)
   - [Functions](#functions)
   - [DDL and migrations](#ddl-and-migrations)
-  - [Plugins](#plugins)
+  - [Plugins](#plugins-1)
   - [Types](#types)
 
 ## 0.5 to 0.6
 
-0.6 separates a column's TypeScript key from its database name. Run `tsc`, then your tests.
+0.6 gives a column a TypeScript key and a database name, makes a dialect carry the server version it targets (MariaDB is a flavor of the MySQL dialect), and adds namespaces, sequences, roles, identity columns and more column types. Run `tsc`, then your tests, then plan a migration against each database: a live schema that matches yours should plan no step, and the subsections below name the cases where it does (`timestamp()` on MySQL, an identity column, a plan with more steps). The changes that throw do so when the query is compiled or the DDL is printed, not at import time. The subsections go from what most programs meet to what few do.
 
 ### Column names
 
-**`casing` and `.name()` map keys to database names; the `camelCase` plugin is gone.** The AST, hooks, plugin options and result rows hold keys; one pass maps them to database names right before the printer. `select *` and `returning` are aliased to the keys. `generateDDL`, indexes, constraints, `diffSchemas` and `planMigration` use the database names, so a live snake_case table diffs to no step.
+**`casing` and `.name()` map keys to database names; the `camelCase` plugin is gone.** The AST, hooks, plugin options and result rows hold keys; one pass maps them to database names right before the printer. `selectAll()` and `returningAll()` are aliased to the keys. `generateDDL`, indexes, constraints, `diffSchemas` and `planMigration` use the database names, so a live snake_case table diffs to no step.
 
 **Before**
 
@@ -54,6 +57,9 @@ const db = sumak({ dialect: pgDialect(), schema, plugins: [camelCase()] })
 **After**
 
 ```ts
+import { defineSchema, serial, sumak, timestamp } from "sumak"
+import { pgDialect } from "sumak/pg"
+
 const schema = defineSchema({
   casing: "snake_case",
   tables: { users: { id: serial().primaryKey(), createdAt: timestamp() } },
@@ -62,126 +68,17 @@ const db = sumak({ dialect: pgDialect(), schema })
 ```
 
 - Rewrite the keys of the schema and of every query, hook and plugin option to the TypeScript key. A column whose name does not follow the casing takes `.name("db_name")`.
+- The `camelCase` plugin is removed and `camelCase` is no longer exported. A custom plugin with `transformResult` can still rename the keys of a row.
 - `renames`, `typeMigrations` and `backfill` are keyed by database names (`"users.full_name"`).
 - A hand-built AST node is read as keys. A node that already holds a database name keeps printing as written unless that name is also another column's key.
-- An unqualified column that two joined tables print differently throws `InvalidQueryError`: qualify it with the alias. `select *` over a source whose columns are unknown throws `InvalidQueryError`: list the columns.
+- An unqualified column that two joined tables print differently throws `InvalidQueryError`: qualify it with the alias. A `selectAll()` that has to be written out because a table's names differ from its keys throws `InvalidQueryError` when it also reads a source whose columns are unknown: list the columns.
 - `defineSchema()` throws `InvalidSchemaError` for an unknown input key, two keys that print one name, an empty name, and a `defineTable(name)` stored under a different key.
 - After-hooks (`query:after`) see the node that was printed: database names.
 - `generateSchemaCode` takes `casing: "auto" | "snake_case" | "none"` (default `auto`) and `sumak introspect` takes `--casing`. With `auto`, a live schema whose columns all fit snake_case is written with `casing: "snake_case"` and camelCase keys; pass `none` for the old output.
 
-### Column types
-
-**A column whose type has no name on the dialect throws when DDL is printed.** `customType({ dataType, codec })` makes a column factory for a type the built-in factories lack, and `$type<V>()` narrows a column's TypeScript type without touching the DDL. `dataType` is a string for every dialect or a record with a type name per dialect; a dialect the record lacks throws `UnsupportedDialectFeatureError` (`customType <name> is not supported in <dialect>`) in `generateDDL`, `diffSchemas` with a `dialect`, and `planMigration`. A query on such a column still compiles.
-
-- `ColumnDef` gains `dialectTypes`; `ColumnDefinitionNode` and the `set_data_type` alter action carry it.
-- A brand set with `$type` does not travel through `.references()`: write `$type<UserId>()` on the referencing column too.
-- A type written as a string in a hand-built DDL builder (`addColumn("c", "money")`) is still printed as written; only a `customType` column is refused on a dialect it names no type for.
-
-### Namespaces
-
-**A table key with a dot needs its namespace in `schemas`.** `defineSchema({ tables: { "billing.invoices": ... } })` now throws `InvalidSchemaError` unless `schemas: ["billing"]` is given, and a key with two dots throws. DDL did not follow the key before: `CREATE TABLE "billing.invoices"` printed one identifier, and so did foreign keys. Now `generateDDL`, `diffSchemas`, `planMigration` and `readLiveSchema` print and read `"billing"."invoices"`, with `CREATE SCHEMA` first.
-
-**Before**
-
-```ts old
-const schema = defineSchema({ tables: { "billing.invoices": { id: serial().primaryKey() } } })
-```
-
-**After**
-
-```ts
-const schema = defineSchema({
-  schemas: ["billing"],
-  sequences: { "billing.invoice_no": sequence({ start: 1000 }) },
-  tables: { "billing.invoices": { id: serial().primaryKey() } },
-})
-```
-
-- `sequence()` and `schemas` are new. `sequences` is PostgreSQL only; `schemas` is PostgreSQL and SQL Server. MySQL and SQLite throw `UnsupportedDialectFeatureError` for `schemas`, for `sequences` and for the DDL of a qualified key (queries on one still print).
-- Dropping a sequence or a namespace is destructive: it needs `allowDestructive`.
-- `renames.columns` keys a qualified table in full (`"billing.invoices.old_no": "new_no"`); a table does not move to another namespace in a rename.
-- `readLiveSchema` reads the default namespace and the listed ones; table keys come back as `"billing.invoices"`. Enums, functions, triggers, row level security and policies of the listed namespaces are read and compared as well. The option `namespaces` overrides the list, and the CLI config takes `namespaces`. Reading a schema that lists namespaces throws on MySQL, SQLite and SQL Server.
-- `introspectPg` and `introspect` take `schema` as a string or an array; the first entry is the default namespace. `IntrospectedSchema` gains `schemas` and `sequences`.
-- In `.triggers()` and `.policies()` a qualified table is named by its key, `.on("billing.invoices")`; the builders of `sumak/ddl` take `.on("invoices", "billing")`. `rls` is keyed by the table key.
-
-### PostgreSQL column types
-
-**An unknown column type name no longer prints on every dialect.** `.array()` and the factories of `sumak/pg` (`vector`, `tsvector`, `inet`, `cidr`, `macaddr`, `citext`, `int4range`, `int8range`, `numrange`, `tsrange`, `tstzrange`, `daterange`, `geometry`) are PostgreSQL only: on MySQL, SQLite and SQL Server DDL, `diffSchemas` with a `dialect` and `planMigration` throw `UnsupportedDialectFeatureError` for them and for any type name that ends in `[]`. A hand-built `new ColumnBuilder("citext")` is refused the same way; other unknown names are still printed as written.
-
-- `pgDriver` reads `timestamp[]`, `date[]` and `interval[]` as text (it already did for the scalars), so a raw query on such a column returns the PostgreSQL array text, not `Date` objects. A schema column of that type is decoded to `Date[]`.
-- `readLiveSchema` reads an array with its declared dimensions (`integer[][]`), so a column declared `.array(2)` over a live `integer[]` is an `ALTER COLUMN … SET DATA TYPE integer[][]`.
-- `generateSchemaCode` and `sumak introspect` emit `.array(n)` for an array column, import the PostgreSQL factories from `sumak/pg`, and write a PostgreSQL type with no factory as a `customType` declared at the top of the file; a type name it has no factory for was written as a call to a name that did not exist (`money()`). `IntrospectedColumn` gains `arrayDims`, `typeArgs` and `customType`.
-- `validateDataType` accepts up to six `[]` suffixes; it accepted one.
-
-### Identity and application-side defaults
-
-**Identity columns and `$defaultFn` / `$onUpdate` are new; these existing behaviours change.**
-
-- `audit()` skips a column that the INSERT or UPDATE already sets. Before, it appended `created_at`, `updated_at`, `created_by` and `updated_by` again, and PostgreSQL refused the statement (`multiple assignments to same column`). A call that sets `updated_at` itself now keeps its value.
-- A live PostgreSQL identity column used to be read as a plain `integer` column; it is now an identity column. A schema that declares it with `serial()` gave no step and now throws `InvalidMigrationPlanError`; one that declares it with `integer().primaryKey()` plans `DROP IDENTITY`, which needs `allowDestructive`: declare `generatedAlwaysAsIdentity()` or `generatedByDefaultAsIdentity()` instead. `introspect` writes them.
-- A SQL Server `IDENTITY` with a seed or an increment other than 1, or on `smallint`, is introspected as `generatedAlwaysAsIdentity({ startWith, incrementBy })`, not `serial()`. `IDENTITY(1,1)` on `int` and `bigint` stays `serial()`.
-- `overridingSystemValue()` now widens the row of the insert by the `generatedAlwaysAsIdentity()` columns of the table, so call it before `.values()`; a column that is not identity is unaffected. At runtime an identity-always column in an INSERT throws `GeneratedColumnError` unless `overridingSystemValue()` was called.
-- `ColumnBuilder` has a sixth type parameter (`true` after `generatedAlwaysAsIdentity()`); code that names `ColumnBuilder<S, I, U, D, R>` is unchanged.
-- `DDLNode` has a `reset_identity` node, `AlterColumnSet` has `add_identity`, `set_identity` and `drop_identity`, `DropSequenceNode` has `ownedByIdentity`, and `ColumnDefinitionNode` has `identity`. A `switch` over `DDLNode["type"]` that is exhaustive needs the new case.
-- `IntrospectedColumn` has `identity`.
-
-### Roles and grants
-
-**`roles` and `grants` are new, PostgreSQL only; no 0.5 program changes.** `role()` and `grant()` come from `sumak`. Two type-level changes can touch code that names the types:
-
-- `Schema<T, V, F>` gains a fourth parameter `R` (the roles, default `any`); `PolicyContext<DB>` and `TypedPolicy<DB>` gain `R` as well. A schema that lists `roles` types a policy's `.to(...)` by them; one that does not takes any string, as before.
-- `DDLNode` gains `create_role`, `alter_role`, `drop_role`, `grant` and `revoke`, `FEATURES` gains `ROLES`, and `SchemaObjects` gains `roles` and `grants`. `db.compile()` refuses the new nodes like every DDL node.
-
-- Dropping a role is destructive and happens only in a plan between two schema values; the live reader and the CLI read only the roles a schema lists and never drop one.
-- `introspect()` takes `roles` (PostgreSQL), `IntrospectedSchema` gains `roles` and `grants`, and `sumak introspect` takes `--roles a,b`.
-
-### Migration plans
-
-**Every step of a plan is one statement.** Adding, dropping or renaming several columns of one table was one step: on SQLite the driver refused it, and on PostgreSQL a rename next to another change was a syntax error. `plan.steps` and `plan.nodes` now hold one entry per statement, so a plan can have more steps than before; PostgreSQL and MySQL still batch everything but renames.
-
-- A `bigint` default (`bigint().defaultTo(0n)`) and an object default of a JSON column were left out of the DDL without a message. They are printed now, so a live table made by an older version can plan a `SET DEFAULT`.
-- `.defaultTo()` with a value that has no SQL form here, such as a `Date`, throws `InvalidSchemaError` when DDL is planned or printed: write it as `.defaultTo(sql\`...\`)`, or use `.$defaultFn()`.
-- On MySQL the default of a `text` or `json` column prints in parentheses, `DEFAULT ('x')`, and changing it is a `MODIFY COLUMN`; MySQL refuses the other forms. Removing the default of a nullable column sets it to `NULL`: after `DROP DEFAULT`, MySQL refused an INSERT that did not name the column. A default that is an expression, such as `CURRENT_TIMESTAMP`, no longer plans the same step on every run.
-
 ### Plugins
 
-**A plugin's default column is a database name and must exist.** `softDelete`, `multiTenant`, `optimisticLock` and `audit` resolve `deleted_at`, `tenant_id`, `version`, `created_at`, `updated_at`, `created_by` and `updated_by` through the name map on every listed table. A missing one throws `InvalidConfigError` at `sumak()` and `db.use()`; name another column with the plugin's `column`, `createdAt`, `updatedAt`, `createdBy` or `updatedBy` option, which takes a key. `SumakPlugin` gains an optional `bind(schema)`.
-
-**`camelCase` is removed.** Use `casing: "snake_case"` as above. A custom plugin with `transformResult` can still rename the keys of a row.
-
-### Indexes
-
-**An index column takes an expression, an operator class, `NULLS FIRST | LAST`, `COLLATE` and a MySQL prefix length; an index takes `include` and `with`.** An option the dialect lacks throws `UnsupportedDialectFeatureError` (`index INCLUDE columns is not supported in mysql`) when the DDL is printed. Existing indexes are unchanged.
-
-- `using` is checked per dialect: SQLite and SQL Server now throw `UnsupportedDialectFeatureError` (`index method (USING) is not supported in sqlite`) where 0.5 printed `USING <method>` and the database refused it. On MySQL it is `BTREE` or `HASH`, printed after the column list.
-- A change to any column option, `include`, `using`, `with`, `unique` or `where` is `DROP INDEX` then `CREATE INDEX`; as before, dropping an index needs `allowDestructive`.
-- `CreateIndexNode.expressions` is gone: an expression is the `expression` of an entry of `columns`. A hand-built node with `expressions` printed nothing for it in 0.5.
-- `introspect()` on PostgreSQL returns an index column as a string, or as an object (`column` or `expression`, `direction`, `nulls`, `opclass`, `collate`) when it has an option or is an expression, plus `include` and `with`. 0.5 dropped expression columns from the list. An index whose columns it cannot read with certainty (operator class parameters) comes back as one `expression` entry and a line in `IntrospectedSchema.warnings`.
-
-### MySQL, SQLite and SQL Server types
-
-**`timestamp()` and `timestamptz()` print `datetime(6)` on MySQL.** 0.5 printed `timestamp`, which MySQL limits to 1970 to 2038, converts through the session time zone and stores to the second. A `datetime(6)` column keeps microseconds, has no limit and stores what the driver wrote; sumak writes UTC, so a value is UTC whatever `time_zone` the session has. A default of `CURRENT_TIMESTAMP`, `NOW()`, `LOCALTIME` or `LOCALTIMESTAMP` on such a column prints with `(6)`, because MySQL refuses the bare form on `datetime(6)`.
-
-- A live `timestamp` column against `timestamp()` is a type change: one `ALTER TABLE … MODIFY COLUMN … datetime(6)` per column, and `readLiveSchema` warns. MySQL converts the stored values through the session time zone when it changes the type, so run `SET time_zone = '+00:00'` in the same session first (the CLI and `applyMigration` do not). The ALTER was not run against a server for this guide.
-- `introspect()` on MySQL reads `datetime(6)` as `timestamp()`; any other precision, and a `timestamp` column, become a `customType` (`datetime(3)`, `timestamp`) declared at the top of the file with `data: Date`.
-- A JavaScript `Date` holds milliseconds: a `datetime(6)` value read through sumak has its microseconds cut to three digits.
-
-**New factories.** `sumak/mysql` exports `tinyint({ unsigned })`, `mediumint({ unsigned })`, `decimal(precision, scale)` and `year()`; `sumak/sqlite` exports `blob()`; `sumak/mssql` exports `nvarchar(n | "max")`, `datetime2(p)` and `money()`. Each but `decimal` is refused on another dialect with `UnsupportedDialectFeatureError`; `decimal` prints on all four. `decimal`, `money` select as `string` (`decimal(10, 2)` is `"12.50"`), `datetime2` as `Date`, `blob` as `Uint8Array`, `tinyint`, `mediumint` and `year` as `number`. SQL Server and SQLite return `money` and `decimal` as a double, which is exact to 15 digits: a value with more throws.
-
-- `introspect()` writes these factories where it wrote the nearest portable one: MySQL `tinyint` (not `tinyint(1)`, still `boolean()`) and `mediumint` were `integer()`, `decimal(p, s)` was `numeric(p, s)`; SQL Server `nvarchar(n)` was `varchar()`, `datetime2` was `timestamp()` and `money` was `numeric()`; SQLite `blob` was `bytea()`. Regenerate the schema file, or keep the old one: the diff against a live `tinyint` for `integer()` is a type change.
-- `defineTable(name, columns, { strict, withoutRowid })` sets the SQLite table options: `) STRICT, WITHOUT ROWID`. The other dialects ignore them. A STRICT table allows only `INTEGER`, `REAL`, `TEXT`, `BLOB` and `ANY`, so there `boolean`, `smallint`, `integer` and `bigint` print `INTEGER`, `real` and `doublePrecision` print `REAL`, `bytea` and `blob` print `BLOB`, and every other type prints `TEXT`. `defineSchema()` throws `InvalidSchemaError` for WITHOUT ROWID with no primary key or with `serial()`, and for a `customType` whose SQLite type is not in that list in a STRICT table.
-- A diff that would change `strict` or `withoutRowid` of an existing table throws `InvalidMigrationPlanError`: SQLite has no ALTER for them and sumak does not rebuild tables. `readLiveSchema` and `introspect()` read both from `pragma_table_list` (SQLite 3.37 and later; an older version reads as false).
-
-### Enumerated text columns
-
-**`text().oneOf(["a", "b"])` is a text column held to a list, on every dialect.** The type narrows to `"a" | "b"`. PostgreSQL, SQLite and SQL Server print a named `CONSTRAINT <table>_<column>_check CHECK (col IN ('a', 'b'))`; MySQL prints `ENUM('a','b')`. It works on `text`, `varchar` and `char`, and throws `InvalidSchemaError` for an empty list, a duplicate, a value with a NUL, or a column that already has `.check()`, `.array()` or a `namedEnum`. Values with a quote, a backslash or a percent sign are escaped for each dialect.
-
-- **`enumType(...values)` is `text().oneOf(values)`.** 0.5 printed the type name `enum('a','b')` on every dialect, which only MySQL accepts; PostgreSQL, SQLite and SQL Server now get the CHECK. A table made by 0.5 on those databases was never created, so there is nothing to migrate there. On MySQL the DDL is unchanged.
-- **A `namedEnum` column off PostgreSQL prints as `oneOf`.** 0.5 printed the type name (`"mood"`), which MySQL, SQLite and SQL Server do not have. PostgreSQL still gets `CREATE TYPE`; the other dialects create no type.
-- Adding a value is `DROP CONSTRAINT` then `ADD CONSTRAINT` (`MODIFY COLUMN` on MySQL), and is not destructive: it needs no `allowDestructive`. Removing a value is the same pair and fails on the database when a row holds it. On SQLite `ALTER TABLE … ADD / DROP CONSTRAINT` needs 3.53.0; `applyMigration` and `runPlan` check `sqlite_version()` before the first statement and throw `InvalidMigrationPlanError` below it. `planMigration` has no connection, so it still plans the steps.
-- MySQL outside strict mode stores `''` for a value that is not in the list instead of refusing it. sumak does not set `sql_mode`: run the server with `STRICT_TRANS_TABLES`.
-- `introspect()` reads a MySQL `ENUM` as `text().oneOf([...])`, and a CHECK named `<table>_<column>_check` that holds a text column to a list of values (PostgreSQL and SQLite) as `oneOf`. A SQL Server CHECK stays a table `check("…")`.
-- `FEATURES.ALTER_TABLE_CONSTRAINTS` and `FeatureDef.since` (the first version of a dialect that has the feature) are new.
+**A plugin's default column is a database name and must exist.** `softDelete`, `multiTenant`, `optimisticLock` and `audit` resolve `deleted_at`, `tenant_id`, `version`, `created_at`, `updated_at`, and with `userId` also `created_by` and `updated_by`, through the name map on every listed table. A missing one throws `InvalidConfigError` at `sumak()` and `db.use()`; name another column with the plugin's `column`, `createdAt`, `updatedAt`, `createdBy` or `updatedBy` option, which takes a key. `SumakPlugin` gains an optional `bind(schema)`.
 
 ### Dialect versions
 
@@ -191,14 +88,28 @@ const schema = defineSchema({
 
 ```ts old
 const db = sumak({ dialect: pgDialect(), schema })
-db.mergeInto("users").using("staging", "s", on).whenMatched().delete().returning("id")
+db.mergeInto("users")
+  .using("staging", "s", ({ users, s }) => users.id.eq(s.userId))
+  .whenMatched()
+  .delete()
+  .returning("id")
 ```
 
 **After**
 
 ```ts
+import { defineSchema, integer, serial, sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const schema = defineSchema({
+  tables: { users: { id: serial().primaryKey() }, staging: { userId: integer() } },
+})
 const db = sumak({ dialect: pgDialect({ version: 17 }), schema })
-db.mergeInto("users").using("staging", "s", on).whenMatched().delete().returning("id")
+db.mergeInto("users")
+  .using("staging", "s", ({ users, s }) => users.id.eq(s.userId))
+  .whenMatched()
+  .delete()
+  .returning("id")
 ```
 
 A literal version also narrows the types: `RETURNING` on a `MERGE` is a type error on `pgDialect()` and `pgDialect({ version: 16 })`, and compiles on `pgDialect({ version: 17 })`. A version held in a `string` or `number` variable is checked when the query is compiled, and the types follow the oldest release.
@@ -221,10 +132,10 @@ Other changes with it:
 - `CAST(... AS JSON)` throws on MariaDB only; bind the value with `sql.json()`, or write it to a json column.
 - `EXPLAIN ANALYZE` on SQLite no longer type-checks or prints; SQLite has no such statement.
 - `pgDialect` and `mysqlDialect` are generic over their options, so a union of the factories is not callable. Write `{ pg: () => pgDialect(), mysql: () => mysqlDialect() }`, not `{ pg: pgDialect, mysql: mysqlDialect }`. The factories throw `InvalidConfigError` (`dialect.version`, `dialect.flavor`) for an unknown option, a version below the oldest supported, or a flavor other than `"mysql"` and `"mariadb"`.
-- `FEATURES` entries are `{ label, dialects, since, hint }`: `since` is the first version per engine (`pg`, `mysql`, `mariadb`, `sqlite`, `mssql`) and `hint` is the way forward. `supportsFeature(dialect, name)` and `assertFeature(dialect, name)` take a dialect value and read its version; given a name (`"pg"`) they answer for the oldest supported release. New entries: `CAST_AS_JSON`, `JSON_RETURNING_CLAUSE`, `WITH_BEFORE_UPDATE_DELETE`, `SYSTEM_USER_FN`; `USER_FNS` no longer covers `SYSTEM_USER`.
+- `FEATURES` entries are `{ label, dialects, since, hint }`: `since` is the first version per engine (`pg`, `mysql`, `mariadb`, `sqlite`, `mssql`) and `hint` is the way forward. `supportsFeature(dialect, name)` and `assertFeature(dialect, name)` take a dialect value and read its version; given a name (`"pg"`) they answer for the oldest supported release. New entries: `CAST_AS_JSON`, `JSON_RETURNING_CLAUSE`, `WITH_BEFORE_UPDATE_DELETE`, `SYSTEM_USER_FN`, `ALTER_TABLE_CONSTRAINTS`, `ROLES` and the `INDEX_*` entries for the index options; `USER_FNS` no longer covers `SYSTEM_USER`.
 - The `Dialect` value has new fields: `flavor`, `engine`, `version` (`{ raw, major, minor }`), `versionGiven`, `capabilities` and `supports(feature)`. A `Dialect` you built by hand needs them; build it with the factories.
 - `UnsupportedDialectFeatureError` has `alternatives` (the dialects that have the feature) and, for a feature that exists in a newer release, `since`. The message names the dialect and version, the hint and where to run it: `RETURNING is not supported in mysql 8.4. Read the row back with a SELECT in the same transaction, or use \`insertId\` on MySQL. Run on pg, mariadb or sqlite.`; a feature a newer release has reads `RETURNING / OUTPUT on MERGE needs PostgreSQL 17 or later; this dialect is 15.` followed by the hint.
-- `db.dialect.capabilities` is a frozen record of what the database allows (`maxParameters`, `maxIdentifierLength`, `maxRowsPerValues`, `nativeBoolean`, `returning`, `upsert`, `transactionalDdl`, ...). The parameter, row and name limits are enforced; see [Statement and name limits](#statement-and-name-limits).
+- `db.dialect.capabilities` is a frozen record of what the database allows (`maxParameters`, `maxIdentifierLength`, `maxRowsPerValues`, `nativeBoolean`, `returning`, `upsert`, `transactionalDdl`, ...). sumak checks the parameter, row and name limits in it: see [Statement and name limits](#statement-and-name-limits).
 - New exports: the types `Dialect`, `DialectVersion`, `Engine` and `Capabilities` from `sumak`, and `PgOptions`, `MysqlOptions`, `SqliteOptions`, `MssqlOptions` from the dialect entries.
 
 ### Statement and name limits
@@ -248,6 +159,13 @@ await db.insertInto("events").values(rows).exec()
 **After**
 
 ```ts
+import { defineSchema, integer, sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const schema = defineSchema({ tables: { events: { id: integer() } } })
+const db = sumak({ dialect: pgDialect(), schema })
+const rows = Array.from({ length: 70000 }, (_, id) => ({ id }))
+
 // ParameterLimitError: INSERT INTO "events" binds 70000 parameters; pg allows 65535. Split the rows into several inserts
 for (let i = 0; i < rows.length; i += 5000) {
   await db
@@ -284,6 +202,116 @@ INSERT INTO `users` (`name`) VALUES (?) AS `new` ON DUPLICATE KEY UPDATE `name` 
 - A stored column in the update is qualified with the table name.
 - An `INSERT ... SELECT` whose update reads `excluded` selects from `(<source>) AS new (<target columns>)`; the source is printed unchanged. With no column list it keeps `VALUES(c)`.
 - MariaDB keeps `VALUES(c)`.
+
+### MySQL, SQLite and SQL Server types
+
+**`timestamp()` and `timestamptz()` print `datetime(6)` on MySQL.** 0.5 printed `timestamp`, which MySQL limits to 1970 to 2038, converts through the session time zone and stores to the second. A `datetime(6)` column keeps microseconds, has no limit and stores what the driver wrote; sumak writes UTC, so a value is UTC whatever `time_zone` the session has. A default of `CURRENT_TIMESTAMP`, `NOW()`, `LOCALTIME` or `LOCALTIMESTAMP` on such a column prints with `(6)`, because MySQL refuses the bare form on `datetime(6)`.
+
+- A live `timestamp` column against `timestamp()` is a type change: one `ALTER TABLE … MODIFY COLUMN … datetime(6)` per column, and `readLiveSchema` warns. MySQL converts the stored values through the session time zone when it changes the type, so run `SET time_zone = '+00:00'` in the same session first (the CLI and `applyMigration` do not).
+- `introspect()` on MySQL reads `datetime(6)` as `timestamp()`; any other precision, and a `timestamp` column, become a `customType` (`datetime(3)`, `timestamp`) declared at the top of the file with `data: Date`.
+- A JavaScript `Date` holds milliseconds: a `datetime(6)` value read through sumak has its microseconds cut to three digits.
+
+**New factories.** `sumak/mysql` exports `tinyint({ unsigned })`, `mediumint({ unsigned })`, `decimal(precision, scale)` and `year()`; `sumak/sqlite` exports `blob()`; `sumak/mssql` exports `nvarchar(n | "max")`, `datetime2(p)` and `money()`. Each but `decimal` is refused on another dialect with `UnsupportedDialectFeatureError`; `decimal` prints on all four. `decimal`, `money` select as `string` (`decimal(10, 2)` is `"12.50"`), `datetime2` as `Date`, `blob` as `Uint8Array`, `tinyint`, `mediumint` and `year` as `number`. SQL Server and SQLite return `money` and `decimal` as a double, which is exact to 15 digits: a value with more throws.
+
+- `introspect()` writes these factories where it wrote the nearest portable one: MySQL `tinyint` (not `tinyint(1)`, still `boolean()`) and `mediumint` were `integer()`, `decimal(p, s)` was `numeric(p, s)`; SQL Server `nvarchar(n)` was `varchar()`, `datetime2` was `timestamp()` and `money` was `numeric()`; SQLite `blob` was `bytea()`. Regenerate the schema file, or keep the old one: the diff against a live `tinyint` for `integer()` is a type change.
+- `defineTable(name, columns, { strict, withoutRowid })` sets the SQLite table options: `) STRICT, WITHOUT ROWID`. The other dialects ignore them. A STRICT table allows only `INTEGER`, `REAL`, `TEXT`, `BLOB` and `ANY`, so there `boolean`, `smallint`, `integer` and `bigint` print `INTEGER`, `real` and `doublePrecision` print `REAL`, `bytea` and `blob` print `BLOB`, and every other type prints `TEXT`. `defineSchema()` throws `InvalidSchemaError` for WITHOUT ROWID with no primary key or with `serial()`, and for a `customType` whose SQLite type is not in that list in a STRICT table.
+- A diff that would change `strict` or `withoutRowid` of an existing table throws `InvalidMigrationPlanError`: SQLite has no ALTER for them and sumak does not rebuild tables. `readLiveSchema` and `introspect()` read both from `pragma_table_list` (SQLite 3.37 and later; an older version reads as false).
+
+### Enumerated text columns
+
+**`text().oneOf(["a", "b"])` is a text column held to a list, on every dialect.** The type narrows to `"a" | "b"`. PostgreSQL, SQLite and SQL Server print a named `CONSTRAINT <table>_<column>_check CHECK (col IN ('a', 'b'))`; MySQL prints `ENUM('a','b')`. It works on `text`, `varchar` and `char`, and throws `InvalidSchemaError` for an empty list, a duplicate, a value with a NUL, or a column that already has `.check()`, `.array()` or a `namedEnum`. Values with a quote, a backslash or a percent sign are escaped for each dialect.
+
+- **`enumType(...values)` is `text().oneOf(values)`.** 0.5 printed the type name `enum('a','b')` on every dialect, which only MySQL accepts; PostgreSQL, SQLite and SQL Server now get the CHECK. A table made by 0.5 on those databases was never created, so there is nothing to migrate there. On MySQL the DDL is unchanged.
+- **A `namedEnum` column off PostgreSQL prints as `oneOf`.** 0.5 printed the type name (`"mood"`), which MySQL, SQLite and SQL Server do not have. PostgreSQL still gets `CREATE TYPE`; the other dialects create no type.
+- Adding a value is `DROP CONSTRAINT` then `ADD CONSTRAINT` (`MODIFY COLUMN` on MySQL), and is not destructive: it needs no `allowDestructive`. Removing a value is the same pair and fails on the database when a row holds it. On SQLite `ALTER TABLE … ADD / DROP CONSTRAINT` needs 3.53.0; `applyMigration` and `runPlan` check `sqlite_version()` before the first statement and throw `InvalidMigrationPlanError` below it. `planMigration` has no connection, so it still plans the steps.
+- MySQL outside strict mode stores `''` for a value that is not in the list instead of refusing it. sumak does not set `sql_mode`: run the server with `STRICT_TRANS_TABLES`.
+- `introspect()` reads a MySQL `ENUM` as `text().oneOf([...])`, and a CHECK named `<table>_<column>_check` that holds a text column to a list of values (PostgreSQL and SQLite) as `oneOf`. A SQL Server CHECK stays a table `check("…")`.
+
+### Migration plans
+
+**Every step of a plan is one statement.** Adding, dropping or renaming several columns of one table was one step: on SQLite the driver refused it, and on PostgreSQL a rename next to another change was a syntax error. `plan.steps` and `plan.nodes` now hold one entry per statement, so a plan can have more steps than before; PostgreSQL and MySQL still batch everything but renames.
+
+- A `bigint` default (`bigint().defaultTo(0n)`) and an object default of a JSON column were left out of the DDL without a message. They are printed now, so a live table made by an older version can plan a `SET DEFAULT`.
+- `.defaultTo()` with a value that has no SQL form here, such as a `Date`, throws `InvalidSchemaError` when DDL is planned or printed: write it as `.defaultTo(sql\`...\`)`, or use `.$defaultFn()`.
+- On MySQL the default of a `text` or `json` column prints in parentheses, `DEFAULT ('x')`, and changing it is a `MODIFY COLUMN`; MySQL refuses the other forms. Removing the default of a nullable column sets it to `NULL`: after `DROP DEFAULT`, MySQL refused an INSERT that did not name the column. A default that is an expression, such as `CURRENT_TIMESTAMP`, no longer plans the same step on every run.
+
+### Indexes
+
+**An index column takes an expression, an operator class, `NULLS FIRST | LAST`, `COLLATE` and a MySQL prefix length; an index takes `include` and `with`.** An option the dialect lacks throws `UnsupportedDialectFeatureError` (`index INCLUDE columns is not supported in mysql 8.4`) when the DDL is printed. Existing indexes are unchanged.
+
+- `using` is checked per dialect: SQLite and SQL Server now throw `UnsupportedDialectFeatureError` (`index method (USING) is not supported in sqlite 3.45`) where 0.5 printed `USING <method>` and the database refused it. On MySQL it is `BTREE` or `HASH`, printed after the column list.
+- A change to any column option, `include`, `using`, `with`, `unique` or `where` is `DROP INDEX` then `CREATE INDEX`; as before, dropping an index needs `allowDestructive`.
+- `CreateIndexNode.expressions` is gone: an expression is the `expression` of an entry of `columns`. A hand-built node with `expressions` printed nothing for it in 0.5.
+- `introspect()` on PostgreSQL returns an index column as a string, or as an object (`column` or `expression`, `direction`, `nulls`, `opclass`, `collate`) when it has an option or is an expression, plus `include` and `with`. 0.5 dropped expression columns from the list. An index whose columns it cannot read with certainty (operator class parameters) comes back as one `expression` entry and a line in `IntrospectedSchema.warnings`.
+
+### Identity and application-side defaults
+
+**Identity columns and `$defaultFn` / `$onUpdate` are new; these existing behaviours change.**
+
+- `audit()` skips a column that the INSERT or UPDATE already sets. Before, it appended `created_at`, `updated_at`, `created_by` and `updated_by` again, and PostgreSQL refused the statement (`multiple assignments to same column`). A call that sets `updated_at` itself now keeps its value.
+- A live PostgreSQL identity column used to be read as a plain `integer` column; it is now an identity column. A schema that declares it with `serial()` gave no step and now throws `InvalidMigrationPlanError`; one that declares it with `integer().primaryKey()` plans `DROP IDENTITY`, which needs `allowDestructive`: declare `generatedAlwaysAsIdentity()` or `generatedByDefaultAsIdentity()` instead. `introspect` writes them.
+- A SQL Server `IDENTITY` with a seed or an increment other than 1, or on `smallint`, is introspected as `generatedAlwaysAsIdentity({ startWith, incrementBy })`, not `serial()`. `IDENTITY(1,1)` on `int` and `bigint` stays `serial()`.
+- `overridingSystemValue()` now widens the row of the insert by the `generatedAlwaysAsIdentity()` columns of the table, so call it before `.values()`; a column that is not identity is unaffected. At runtime an identity-always column in an INSERT throws `GeneratedColumnError` unless `overridingSystemValue()` was called.
+- `ColumnBuilder` has a sixth type parameter (`true` after `generatedAlwaysAsIdentity()`); code that names `ColumnBuilder<S, I, U, D, R>` is unchanged.
+- `DDLNode` has a `reset_identity` node, `AlterColumnSet` has `add_identity`, `set_identity` and `drop_identity`, `DropSequenceNode` has `ownedByIdentity`, and `ColumnDefinitionNode` has `identity`. A `switch` over `DDLNode["type"]` that is exhaustive needs the new case.
+- `IntrospectedColumn` has `identity`.
+
+### Namespaces
+
+**A table key with a dot needs its namespace in `schemas`.** `defineSchema({ tables: { "billing.invoices": ... } })` now throws `InvalidSchemaError` unless `schemas: ["billing"]` is given, and a key with two dots throws. DDL did not follow the key before: `CREATE TABLE "billing.invoices"` printed one identifier, and so did foreign keys. Now `generateDDL`, `diffSchemas`, `planMigration` and `readLiveSchema` print and read `"billing"."invoices"`, with `CREATE SCHEMA` first.
+
+**Before**
+
+```ts old
+const schema = defineSchema({ tables: { "billing.invoices": { id: serial().primaryKey() } } })
+```
+
+**After**
+
+```ts
+import { defineSchema, sequence, serial } from "sumak"
+
+const schema = defineSchema({
+  schemas: ["billing"],
+  sequences: { "billing.invoice_no": sequence({ start: 1000 }) },
+  tables: { "billing.invoices": { id: serial().primaryKey() } },
+})
+```
+
+- `sequence()` and `schemas` are new. `sequences` is PostgreSQL only; `schemas` is PostgreSQL and SQL Server. MySQL and SQLite throw `UnsupportedDialectFeatureError` for `schemas`, for `sequences` and for the DDL of a qualified key (queries on one still print).
+- Dropping a sequence or a namespace is destructive: it needs `allowDestructive`.
+- `renames.columns` keys a qualified table in full (`"billing.invoices.old_no": "new_no"`); a table does not move to another namespace in a rename.
+- `readLiveSchema` reads the default namespace and the listed ones; table keys come back as `"billing.invoices"`. Enums, functions, triggers, row level security and policies of the listed namespaces are read and compared as well. The option `namespaces` overrides the list, and the CLI config takes `namespaces`. Reading a schema that lists namespaces throws on MySQL, SQLite and SQL Server.
+- `introspectPg` and `introspect` take `schema` as a string or an array; the first entry is the default namespace. `IntrospectedSchema` gains `schemas` and `sequences`.
+- A plugin option names a namespaced table by its key: `multiTenant({ tables: ["billing.invoices"] })`. The bare `"invoices"` is not that table and throws `InvalidConfigError`.
+- In `.triggers()` and `.policies()` a qualified table is named by its key, `.on("billing.invoices")`; the builders of `sumak/ddl` take `.on("invoices", "billing")`. `rls` is keyed by the table key.
+
+### Column types
+
+**A column whose type has no name on the dialect throws when DDL is printed.** `customType({ dataType, codec })` makes a column factory for a type the built-in factories lack, and `$type<V>()` narrows a column's TypeScript type without touching the DDL. `dataType` is a string for every dialect or a record with a type name per dialect; a dialect the record lacks throws `UnsupportedDialectFeatureError` (`customType <name> is not supported in <dialect>`) in `generateDDL`, `diffSchemas` with a `dialect`, and `planMigration`. A query on such a column still compiles.
+
+- `ColumnDef` gains `dialectTypes`; `ColumnDefinitionNode` and the `set_data_type` alter action carry it.
+- A brand set with `$type` does not travel through `.references()`: write `$type<UserId>()` on the referencing column too.
+- A type written as a string in a hand-built DDL builder (`addColumn("c", "money")`) is still printed as written; only a `customType` column is refused on a dialect it names no type for.
+
+### PostgreSQL column types
+
+**An unknown column type name no longer prints on every dialect.** `.array()` and the factories of `sumak/pg` (`vector`, `tsvector`, `inet`, `cidr`, `macaddr`, `citext`, `int4range`, `int8range`, `numrange`, `tsrange`, `tstzrange`, `daterange`, `geometry`) are PostgreSQL only: on MySQL, SQLite and SQL Server DDL, `diffSchemas` with a `dialect` and `planMigration` throw `UnsupportedDialectFeatureError` for them and for any type name that ends in `[]`. A hand-built `new ColumnBuilder("citext")` is refused the same way; other unknown names are still printed as written.
+
+- `pgDriver` reads `timestamp[]`, `date[]` and `interval[]` as text (it already did for the scalars), so a raw query on such a column returns the PostgreSQL array text, not `Date` objects. A schema column of that type is decoded to `Date[]`.
+- `readLiveSchema` reads an array with its declared dimensions (`integer[][]`), so a column declared `.array(2)` over a live `integer[]` is an `ALTER COLUMN … SET DATA TYPE integer[][]`.
+- `generateSchemaCode` and `sumak introspect` emit `.array(n)` for an array column, import the PostgreSQL factories from `sumak/pg`, and write a PostgreSQL type with no factory as a `customType` declared at the top of the file; a type name it has no factory for was written as a call to a name that did not exist (`money()`). `IntrospectedColumn` gains `arrayDims`, `typeArgs` and `customType`.
+- `validateDataType` accepts up to six `[]` suffixes; it accepted one.
+
+### Roles and grants
+
+**`roles` and `grants` are new, PostgreSQL only; no 0.5 program changes.** `role()` and `grant()` come from `sumak`. Two type-level changes can touch code that names the types:
+
+- `Schema<T, V, F>` gains a fourth parameter `R` (the roles, default `any`); `PolicyContext<DB>` and `TypedPolicy<DB>` gain `R` as well. A schema that lists `roles` types a policy's `.to(...)` by them; one that does not takes any string, as before.
+- `DDLNode` gains `create_role`, `alter_role`, `drop_role`, `grant` and `revoke`, `FEATURES` gains `ROLES`, and `SchemaObjects` gains `roles` and `grants`. `db.compile()` refuses the new nodes like every DDL node.
+
+- Dropping a role is destructive and happens only in a plan between two schema values; the live reader and the CLI read only the roles a schema lists and never drop one.
+- `introspect()` takes `roles` (PostgreSQL), `IntrospectedSchema` gains `roles` and `grants`, and `sumak introspect` takes `--roles a,b`.
 
 ## 0.4 to 0.5
 
