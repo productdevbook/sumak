@@ -30,6 +30,7 @@ import {
   runStream,
 } from "../driver/execute.ts"
 import { deriveResultContext } from "../plugin/result-context.ts"
+import type { Problem } from "../schema/schema-types.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, JoinType, SetOperator, SQLDialect } from "../types.ts"
 import { checkFrame, nonNegativeInteger } from "../utils/integer.ts"
@@ -69,9 +70,7 @@ type NoColumns = Record<never, never>
 export type TableAlias<T extends string> = T extends `${string}.${infer N}` ? N : T
 
 type Fresh<S, T extends string> =
-  TableAlias<T> extends keyof S
-    ? { readonly "already in this query: pass an alias": never }
-    : unknown
+  TableAlias<T> extends keyof S ? Problem<"already in this query: pass an alias"> : unknown
 
 type Joined<S, A extends string, R> = Merge<S, { [K in A]: R }>
 
@@ -92,8 +91,8 @@ type AliasedFields<A extends readonly Aliased<unknown, string>[]> = {
 type SetOpMatch<O, R> = [O] extends [R]
   ? [R] extends [O]
     ? unknown
-    : { readonly "set operation: the two queries select different columns": never }
-  : { readonly "set operation: the two queries select different columns": never }
+    : Problem<"set operation: the two queries select different columns">
+  : Problem<"set operation: the two queries select different columns">
 
 type NoDuplicateColumns<S, Self> = [AmbiguousName<S>] extends [never]
   ? Self
@@ -116,8 +115,8 @@ type Flatten<T> = { [K in keyof T]: T[K] }
 type StepMatch<R, R2> = [R2] extends [R]
   ? [R] extends [R2]
     ? unknown
-    : { readonly "recursive step: it must select the same columns as the seed": never }
-  : { readonly "recursive step: it must select the same columns as the seed": never }
+    : Problem<"recursive step: it must select the same columns as the seed">
+  : Problem<"recursive step: it must select the same columns as the seed">
 
 export class DerivedTable<A extends string, R> {
   declare readonly __row: R

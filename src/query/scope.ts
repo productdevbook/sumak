@@ -1,5 +1,6 @@
 import type { ColumnRefNode, ExpressionNode, SelectNode } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
+import type { Problem } from "../schema/schema-types.ts"
 import { column } from "./expression.ts"
 import type { Expression } from "./expression.ts"
 
@@ -39,6 +40,15 @@ export type UniqueName<S> =
     ? ColumnNames<S>
     : { [K in ColumnNames<S>]: IsUnion<OwnerOf<S, K>> extends true ? never : K }[ColumnNames<S>]
 
+type LastOf<U> =
+  UnionToIntersection<U extends unknown ? () => U : never> extends () => infer L ? L : never
+
+type Owners<U extends string, K extends string, Last extends string = LastOf<U> & string> = [
+  Exclude<U, Last>,
+] extends [never]
+  ? `${Last}.${K}`
+  : `${Last}.${K} and ${Owners<Exclude<U, Last>, K>}`
+
 /**
  * Checks one named column instead of computing every unambiguous name: a name that more than one
  * table has is refused unless it is an output alias.
@@ -49,7 +59,7 @@ export type Unambiguous<S, O, K extends string> =
     : K extends keyof O
       ? unknown
       : IsUnion<OwnerOf<S, K>> extends true
-        ? { readonly "ambiguous column: name the table with a callback": never }
+        ? Problem<`ambiguous column "${K}": ${Owners<OwnerOf<S, K> & string, K>}; select it with a callback`>
         : unknown
 
 /** Column names that more than one table in scope has. */

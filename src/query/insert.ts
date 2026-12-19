@@ -14,6 +14,7 @@ import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
 import { assertFeature } from "../dialect/features.ts"
 import type { ExecuteResult } from "../driver/types.ts"
+import type { Problem } from "../schema/schema-types.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
@@ -62,8 +63,6 @@ type CanUpsert<D extends SQLDialect> = AnyOf<
   Supports<D, "ON_CONFLICT">,
   Supports<D, "ON_DUPLICATE_KEY_UPDATE">
 >
-
-type Refused<Msg extends string> = { readonly [K in Msg]: never }
 
 type Target =
   | {
@@ -502,7 +501,7 @@ export class ConflictBuilder<
   doUpdate(
     this: HasTarget extends true
       ? unknown
-      : Refused<"doUpdate() needs a conflict target: pass the columns to onConflict([...])">,
+      : Problem<"doUpdate() needs a conflict target: pass the columns to onConflict([...])">,
     set: UpdateRow<DB[T]> | ((tables: Tables<ConflictScope<DB, T>>) => UpdateRow<DB[T]>),
     where?: Predicate<ConflictScope<DB, T>>,
   ): InsertBuilder<DB, T, Dia, O>

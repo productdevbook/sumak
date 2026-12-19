@@ -30,6 +30,7 @@ import type { ExecuteResult } from "../driver/types.ts"
 import { SumakError } from "../errors.ts"
 import { deriveResultContext } from "../plugin/result-context.ts"
 import type { ColumnBuilder } from "../schema/column.ts"
+import type { Problem } from "../schema/schema-types.ts"
 import type { InsertType, UpdateType } from "../schema/types.ts"
 import type { CompiledQuery } from "../types.ts"
 import { Bound } from "../utils/bind.ts"
@@ -53,7 +54,7 @@ export type NoReturning = never
 export type Base<O> = [O] extends [never] ? {} : O
 
 type ReturnsRows<O> = [O] extends [never]
-  ? { readonly "many(), one() and first() need .returning(...) first": never }
+  ? Problem<"many(), one() and first() need .returning(...) first">
   : unknown
 
 export type Returned<O> = ReturnsRows<O>
@@ -115,22 +116,10 @@ export type FitsInsert<Tbl, K extends string, R> = [Exclude<keyof R & string, K>
     ? [Exclude<K, keyof R & string>] extends [never]
       ? [BadColumns<Tbl, K, R>] extends [never]
         ? unknown
-        : {
-            readonly [
-              P in `the query's column "${BadColumns<Tbl, K, R>}" does not fit the table`
-            ]: never
-          }
-      : { readonly [P in `the query does not select "${Exclude<K, keyof R & string>}"`]: never }
-    : {
-        readonly [
-          P in `the column list is missing the required "${Exclude<RequiredKeys<Tbl> & string, K>}"`
-        ]: never
-      }
-  : {
-      readonly [
-        P in `the query selects "${Exclude<keyof R & string, K>}", which is not in the column list`
-      ]: never
-    }
+        : Problem<`the query's column "${BadColumns<Tbl, K, R>}" does not fit the table`>
+      : Problem<`the query does not select "${Exclude<K, keyof R & string>}"`>
+    : Problem<`the column list is missing the required "${Exclude<RequiredKeys<Tbl> & string, K>}"`>
+  : Problem<`the query selects "${Exclude<keyof R & string, K>}", which is not in the column list`>
 
 type BadColumns<Tbl, K extends string, R> = {
   [P in K]: P extends keyof Tbl
