@@ -35,11 +35,13 @@ import {
   GeneratedColumnError,
   NoReturningError,
   InvalidArgumentError,
+  InvalidParameterError,
 } from "../errors.ts"
+import { LateValue, lateDefaultsActive, withLateDefaults } from "../plugin/late-bound.ts"
 import { deriveResultContext } from "../plugin/result-context.ts"
 import type { ColumnBuilder } from "../schema/column.ts"
 import type { Problem } from "../schema/schema-types.ts"
-import type { InsertType, UpdateType } from "../schema/types.ts"
+import type { ColumnType, InsertType, SelectType, UpdateType } from "../schema/types.ts"
 import type { CompiledQuery } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { QueryContext } from "./context.ts"
@@ -110,6 +112,20 @@ export type InsertRow<Tbl> = {
   [K in RequiredKeys<Tbl>]: Val<InsertType<Tbl[K]>>
 } & {
   [K in OptionalKeys<Tbl>]?: Val<Defined<InsertType<Tbl[K]>>>
+}
+
+/**
+ * The tables of `DB` as an insert with `OVERRIDING SYSTEM VALUE` sees them: a
+ * `generatedAlwaysAsIdentity()` column of `T` may be given.
+ */
+export type WithSystemOverride<DB, T extends keyof DB> = {
+  [K in keyof DB]: K extends T
+    ? {
+        [C in keyof DB[K]]: DB[K][C] extends { readonly __always: true }
+          ? ColumnType<SelectType<DB[K][C]>, SelectType<DB[K][C]> | undefined, never>
+          : DB[K][C]
+      }
+    : DB[K]
 }
 
 /** The assignments of an UPDATE: any writable column. */
@@ -185,16 +201,87 @@ export function valueNode(value: unknown, target?: WriteTarget, column?: string)
   return Object.freeze(rawParam(0, value))
 }
 
-/** Refuses a column the schema does not have, or one the database computes. */
-export function checkWritable(target: WriteTarget | undefined, column: string): void {
+/**
+ * Refuses a column the schema does not have, or one the database computes. An identity-always
+ * column passes when `identityOk` is set, for the INSERT that checks `OVERRIDING SYSTEM VALUE`
+ * when it is built.
+ */
+export function checkWritable(
+  target: WriteTarget | undefined,
+  column: string,
+  identityOk = false,
+): void {
   if (target === undefined) return
   const def = columnOf(target, column)
   if (def === undefined) {
     throw new UnknownColumnError({ table: target.table, column })
   }
-  if (def._def.isGenerated) {
+  if (def._def.isGenerated || (def._def.identity?.kind === "always" && !identityOk)) {
     throw new GeneratedColumnError({ table: target.table, column })
   }
+}
+
+/** Refuses an INSERT that writes an identity-always column without `OVERRIDING SYSTEM VALUE`. */
+export function checkIdentityWrites(
+  target: WriteTarget | undefined,
+  columns: readonly string[],
+  overriding: "SYSTEM" | "USER" | undefined,
+): void {
+  if (target === undefined || overriding === "SYSTEM") return
+  for (const column of columns) checkWritable(target, column)
+}
+
+type Thunk = "defaultFn" | "onUpdateFn"
+
+function thunkColumns(target: WriteTarget | undefined, kind: Thunk): string[] {
+  if (target === undefined) return []
+  return Object.entries(target.columns).flatMap(([key, builder]) =>
+    builder._def[kind] === undefined ? [] : [key],
+  )
+}
+
+/** Whether a statement on `target` calls application functions each time it is built. */
+export function hasThunks(target: WriteTarget | undefined, kind: Thunk): boolean {
+  return thunkColumns(target, kind).length > 0
+}
+
+function thunkNode(target: WriteTarget, column: string, kind: Thunk): ExpressionNode {
+  const def = columnOf(target, column)!._def
+  const thunk = def[kind]!
+  const label = `${target.table}.${column}`
+  const read = (): unknown => {
+    const value = thunk()
+    if (value === undefined) {
+      throw new InvalidParameterError({
+        position: 0,
+        message: `${kind === "defaultFn" ? "$defaultFn" : "$onUpdate"} of "${label}" returned undefined`,
+      })
+    }
+    return value
+  }
+  return Object.freeze(
+    rawParam(0, lateDefaultsActive() ? new LateValue(read) : read(), def.codec, label),
+  )
+}
+
+/** The `$defaultFn` columns an insert row lacks, each with the value its function gives. */
+export function defaultEntries(
+  target: WriteTarget | undefined,
+  present: readonly string[],
+): (readonly [string, ExpressionNode])[] {
+  return thunkColumns(target, "defaultFn")
+    .filter((column) => !present.includes(column))
+    .map((column) => [column, thunkNode(target!, column, "defaultFn")] as const)
+}
+
+/** The `$onUpdate` assignments a SET list lacks. */
+export function onUpdateAssignments(
+  target: WriteTarget | undefined,
+  present: readonly string[],
+): { column: string; value: ExpressionNode }[] {
+  return thunkColumns(target, "onUpdateFn")
+    .filter((column) => !present.includes(column))
+    .map((column) => ({ column, value: thunkNode(target!, column, "onUpdateFn") }))
 }
 
 export const DEFAULT_NODE: ExpressionNode = Object.freeze({
@@ -447,7 +534,7 @@ export class Runner<O> {
 
   toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P, O> {
     return compiledFor<P, O>(
-      this.#build(),
+      withLateDefaults(this.#build),
       "the write root",
       this.#ctx.dialect.createPrinter(),
       this.#ctx.compile,

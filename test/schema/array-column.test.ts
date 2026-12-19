@@ -42,6 +42,9 @@ describe("column.array()", () => {
     expect(() => text().array().array()).toThrow(InvalidSchemaError)
     expect(() => text().array().array()).toThrow("already an array")
     expect(() => serial().array()).toThrow("serial cannot be an array")
+    expect(() => integer().generatedAlwaysAsIdentity().array()).toThrow(
+      "an identity column cannot be an array",
+    )
   })
 
   it("an array of a custom type changes only its PostgreSQL name", () => {

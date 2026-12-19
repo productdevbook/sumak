@@ -583,7 +583,8 @@ function renderColumn(
   const parts: string[] = [
     enumConst !== undefined ? `${enumConst}.column()` : `${custom ?? dataType}(${args})`,
   ]
-  const needsNotNull = !c.nullable && !isPrimaryKey
+  if (c.identity !== undefined) parts.push(identityCall(c.identity))
+  const needsNotNull = !c.nullable && !isPrimaryKey && c.identity === undefined
   if (c.arrayDims !== undefined) {
     if (needsNotNull) parts.push(".notNull()")
     parts.push(c.arrayDims === 1 ? ".array()" : `.array(${c.arrayDims})`)
@@ -616,6 +617,17 @@ function renderColumn(
   if (factory !== undefined) out.factory = factory
   if (todo !== undefined) out.todo = todo
   return out
+}
+
+function identityCall(identity: NonNullable<IntrospectedColumn["identity"]>): string {
+  const number = (text: string): string => (Number.isSafeInteger(Number(text)) ? text : `${text}n`)
+  const options = [
+    identity.startWith === undefined ? undefined : `startWith: ${number(identity.startWith)}`,
+    identity.incrementBy === undefined ? undefined : `incrementBy: ${number(identity.incrementBy)}`,
+  ].filter((o) => o !== undefined)
+  const method =
+    identity.kind === "always" ? "generatedAlwaysAsIdentity" : "generatedByDefaultAsIdentity"
+  return `.${method}(${options.length === 0 ? "" : `{ ${options.join(", ")} }`})`
 }
 
 type DefaultRender =

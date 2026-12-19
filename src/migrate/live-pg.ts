@@ -86,7 +86,8 @@ async function readState(
       ),
       driver.query(
         `SELECT c.relname AS tbl, a.attname AS name, format_type(a.atttypid, a.atttypmod) || repeat('[]', greatest(a.attndims - 1, 0)) AS type,
-              a.attnotnull AS not_null, pg_get_expr(d.adbin, d.adrelid) AS dflt
+              a.attnotnull AS not_null, pg_get_expr(d.adbin, d.adrelid) AS dflt,
+              a.attidentity::text AS identity
          FROM ${baseTables}
          JOIN pg_attribute a ON a.attrelid = c.oid
          LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
@@ -150,12 +151,15 @@ async function readState(
     type: string
     not_null: boolean
     dflt: string | null
+    identity: string | null
   }[]) {
     tables.get(qualify(ns, r.tbl))?.columns.push({
       name: r.name,
       type: r.type,
       notNull: r.not_null,
       ...(r.dflt === null ? {} : { default: r.dflt }),
+      ...(r.identity === "a" ? { identity: "always" as const } : {}),
+      ...(r.identity === "d" ? { identity: "byDefault" as const } : {}),
     })
   }
   for (const r of constraintRows as {

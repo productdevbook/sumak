@@ -53,3 +53,26 @@ export function withBinding<T>(binding: Binding | undefined, run: () => T): T {
 export function currentBinding(): Binding | undefined {
   return current
 }
+
+let lateDefaults = false
+
+/**
+ * Build a statement for a compiled query: an application-side default becomes a `LateValue`
+ * read at every call instead of a value read now.
+ *
+ * @internal
+ */
+export function withLateDefaults<T>(run: () => T): T {
+  const outer = lateDefaults
+  lateDefaults = true
+  try {
+    return run()
+  } finally {
+    lateDefaults = outer
+  }
+}
+
+/** @internal */
+export function lateDefaultsActive(): boolean {
+  return lateDefaults
+}

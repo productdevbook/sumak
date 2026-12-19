@@ -52,6 +52,29 @@ export interface GeneratedDef {
   readonly stored?: boolean
 }
 
+/**
+ * Creation parameters of an identity column. PostgreSQL prints all of them; SQL Server takes
+ * `startWith` and `incrementBy` only. They are not compared by the migration diff.
+ */
+export interface IdentityOptions {
+  readonly startWith?: number | bigint
+  readonly incrementBy?: number | bigint
+  /** PostgreSQL only. */
+  readonly minValue?: number | bigint
+  /** PostgreSQL only. */
+  readonly maxValue?: number | bigint
+  /** PostgreSQL only. */
+  readonly cache?: number
+  /** PostgreSQL only. */
+  readonly cycle?: boolean
+}
+
+/** `GENERATED { ALWAYS | BY DEFAULT } AS IDENTITY`: the database numbers the rows. */
+export interface IdentityDef {
+  readonly kind: "always" | "byDefault"
+  readonly options: IdentityOptions
+}
+
 export interface ColumnDef {
   readonly dataType: string
   /** Set by `customType`: the type per dialect. A dialect without an entry is refused when DDL is printed. */
@@ -89,6 +112,11 @@ export interface ColumnDef {
    * the schema DSL is used.
    */
   readonly generated?: GeneratedDef
+  readonly identity?: IdentityDef
+  /** Set by `$defaultFn`: the application supplies the value of an insert row that lacks the column. */
+  readonly defaultFn?: () => unknown
+  /** Set by `$onUpdate`: the application appends the value to every update that does not set the column. */
+  readonly onUpdateFn?: () => unknown
   readonly check?: ColumnCheckDef
   readonly references?: {
     table: string
@@ -114,7 +142,14 @@ export interface ColumnDef {
   readonly arrayDims?: number
 }
 
-export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R extends string = never> {
+export class ColumnBuilder<
+  S,
+  I = S,
+  U = I,
+  D extends boolean = boolean,
+  R extends string = never,
+  A extends boolean = boolean,
+> {
   /** @internal */
   readonly _def: ColumnDef
 
@@ -129,6 +164,8 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
   declare readonly __hasDefault: D
   /** The `table.column` this column references. A function type so a column with a reference still fits `ColumnBuilder<any, any, any>`. */
   declare readonly __ref: (ref: R) => void
+  /** `true` for `generatedAlwaysAsIdentity()`; `overridingSystemValue()` widens an insert by these columns. */
+  declare readonly __always: A
 
   constructor(dataType: string, def?: Partial<ColumnDef>) {
     this._def = {
@@ -154,7 +191,14 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
    * text().$type<UserId>()
    * ```
    */
-  $type<V extends NonNullable<S>>(): ColumnBuilder<Retype<S, V>, Retype<I, V>, Retype<U, V>, D, R> {
+  $type<V extends NonNullable<S>>(): ColumnBuilder<
+    Retype<S, V>,
+    Retype<I, V>,
+    Retype<U, V>,
+    D,
+    R,
+    A
+  > {
     return this as any
   }
 
@@ -188,6 +232,9 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
     if (/^(big|small)?serial$/.test(dataType.trim())) {
       throw new InvalidSchemaError(`array(): ${dataType} cannot be an array`)
     }
+    if (this._def.identity !== undefined) {
+      throw new InvalidSchemaError("array(): an identity column cannot be an array")
+    }
     const suffix = "[]".repeat(dims)
     return new ColumnBuilder(`${dataType}${suffix}`, {
       ...this._def,
@@ -208,7 +255,8 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
     [D] extends [true] ? Exclude<I, null> : Exclude<I, null | undefined>,
     Exclude<U, null>,
     D,
-    R
+    R,
+    A
   > {
     return new ColumnBuilder(this._def.dataType, { ...this._def, isNotNull: true })
   }
@@ -237,7 +285,7 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
    */
   defaultTo(
     value: Exclude<I, undefined> | Expression<Exclude<I, undefined>>,
-  ): ColumnBuilder<S, I | undefined, U, true, R> {
+  ): ColumnBuilder<S, I | undefined, U, true, R, A> {
     const isExpr =
       value !== null &&
       typeof value === "object" &&
@@ -272,7 +320,7 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
   generatedAlwaysAs(
     expression: Expression<S> | Expression<NonNullable<S>>,
     options?: { stored?: boolean },
-  ): ColumnBuilder<S, never, never, true, R> {
+  ): ColumnBuilder<S, never, never, true, R, A> {
     const node = (expression as unknown as { node: ExpressionNode }).node
     const generated: GeneratedDef =
       options?.stored === undefined
@@ -285,12 +333,87 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
     })
   }
 
+  /**
+   * The database numbers the rows: `GENERATED ALWAYS AS IDENTITY` on PostgreSQL, `IDENTITY(seed,
+   * increment)` on SQL Server. The column is NOT NULL, is absent from insert and update rows
+   * (`overridingSystemValue()` lets an insert write it), and is not a primary key by itself.
+   * MySQL and SQLite refuse it when DDL is printed: use `serial()` there.
+   *
+   * ```ts
+   * import { integer } from "sumak/schema"
+   *
+   * integer().generatedAlwaysAsIdentity({ startWith: 1000 })
+   * // pg: integer GENERATED ALWAYS AS IDENTITY (START WITH 1000)
+   * ```
+   */
+  generatedAlwaysAsIdentity(
+    this: IdentityHost,
+    options?: IdentityOptions,
+  ): ColumnBuilder<Exclude<S, null>, never, never, true, R, true> {
+    const self = this as unknown as ColumnBuilder<S, I, U, D, R, A>
+    return new ColumnBuilder(self._def.dataType, withIdentity(self._def, "always", options)) as any
+  }
+
+  /**
+   * Like `generatedAlwaysAsIdentity()`, but an insert may give the value and an update may change
+   * it. PostgreSQL only: SQL Server refuses it when DDL is printed.
+   *
+   * ```ts
+   * import { integer } from "sumak/schema"
+   *
+   * integer().generatedByDefaultAsIdentity()
+   * // pg: integer GENERATED BY DEFAULT AS IDENTITY
+   * ```
+   */
+  generatedByDefaultAsIdentity(
+    this: IdentityHost,
+    options?: IdentityOptions,
+  ): ColumnBuilder<Exclude<S, null>, Exclude<I, null> | undefined, Exclude<U, null>, true, R, A> {
+    const self = this as unknown as ColumnBuilder<S, I, U, D, R, A>
+    return new ColumnBuilder(
+      self._def.dataType,
+      withIdentity(self._def, "byDefault", options),
+    ) as any
+  }
+
+  /**
+   * The application supplies the value of an insert row that lacks the column: `fn` runs once
+   * per row each time the statement is compiled, never when the builder is made. An explicit
+   * value, `null` included, wins. In a compiled query it runs at every call.
+   *
+   * ```ts
+   * import { uuid } from "sumak/schema"
+   *
+   * uuid().notNull().$defaultFn(() => crypto.randomUUID())
+   * ```
+   */
+  $defaultFn(fn: () => Exclude<I, undefined>): ColumnBuilder<S, I | undefined, U, true, R, A> {
+    if (typeof fn !== "function") throw new InvalidSchemaError("$defaultFn: takes a function")
+    return new ColumnBuilder(this._def.dataType, { ...this._def, defaultFn: fn }) as any
+  }
+
+  /**
+   * The application appends `column = fn()` to every UPDATE, upsert update and MERGE update that
+   * does not set the column. Nothing changes in the DDL.
+   *
+   * ```ts
+   * import { timestamp } from "sumak/schema"
+   *
+   * timestamp().$onUpdate(() => new Date())
+   * ```
+   */
+  $onUpdate(fn: () => Exclude<U, undefined>): ColumnBuilder<S, I, U, D, R, A> {
+    if (typeof fn !== "function") throw new InvalidSchemaError("$onUpdate: takes a function")
+    return new ColumnBuilder(this._def.dataType, { ...this._def, onUpdateFn: fn })
+  }
+
   primaryKey(): ColumnBuilder<
     Exclude<S, null>,
     [D] extends [true] ? Exclude<I, null> : Exclude<I, null | undefined>,
     Exclude<U, null>,
     D,
-    R
+    R,
+    A
   > {
     return new ColumnBuilder(this._def.dataType, {
       ...this._def,
@@ -315,7 +438,7 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
    * text().unique({ nullsNotDistinct: true }) // at most one NULL row
    * ```
    */
-  unique(opts?: { nullsNotDistinct?: boolean }): ColumnBuilder<S, I, U, D, R> {
+  unique(opts?: { nullsNotDistinct?: boolean }): ColumnBuilder<S, I, U, D, R, A> {
     if (opts?.nullsNotDistinct) {
       return new ColumnBuilder(this._def.dataType, {
         ...this._def,
@@ -329,14 +452,14 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
   references<const T extends string, const C extends string>(
     table: T,
     column: C,
-  ): ColumnBuilder<S, I, U, D, `${T}.${C}`> {
+  ): ColumnBuilder<S, I, U, D, `${T}.${C}`, A> {
     return new ColumnBuilder(this._def.dataType, {
       ...this._def,
       references: { table, column },
     })
   }
 
-  onDelete(action: ForeignKeyAction): ColumnBuilder<S, I, U, D, R> {
+  onDelete(action: ForeignKeyAction): ColumnBuilder<S, I, U, D, R, A> {
     if (!this._def.references) return this as any
     return new ColumnBuilder(this._def.dataType, {
       ...this._def,
@@ -344,7 +467,7 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
     })
   }
 
-  onUpdate(action: ForeignKeyAction): ColumnBuilder<S, I, U, D, R> {
+  onUpdate(action: ForeignKeyAction): ColumnBuilder<S, I, U, D, R, A> {
     if (!this._def.references) return this as any
     return new ColumnBuilder(this._def.dataType, {
       ...this._def,
@@ -373,7 +496,7 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
   check(
     expr: Expression<boolean> | string,
     opts?: { name?: string },
-  ): ColumnBuilder<S, I, U, D, R> {
+  ): ColumnBuilder<S, I, U, D, R, A> {
     const check = normalizeCheck(expr, opts?.name)
     return new ColumnBuilder(this._def.dataType, { ...this._def, check })
   }
@@ -397,7 +520,7 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
    * treats comment changes as additive (no destructive flag) so adding
    * or editing a comment never trips the destructive-gate.
    */
-  comment(text: string): ColumnBuilder<S, I, U, D, R> {
+  comment(text: string): ColumnBuilder<S, I, U, D, R, A> {
     return new ColumnBuilder(this._def.dataType, { ...this._def, comment: text })
   }
 
@@ -411,7 +534,7 @@ export class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R exten
    * text().name("user_name")
    * ```
    */
-  name(databaseName: string): ColumnBuilder<S, I, U, D, R> {
+  name(databaseName: string): ColumnBuilder<S, I, U, D, R, A> {
     return new ColumnBuilder(this._def.dataType, { ...this._def, name: databaseName })
   }
 }
@@ -434,6 +557,80 @@ type ArrayOf<X, N extends number> =
   | Nested<Exclude<X, undefined>, N>
   | (null extends X ? null : never)
   | (undefined extends X ? undefined : never)
+
+/** The integer builders, which are the ones that can be identity columns. */
+type IdentityHost = ColumnBuilder<number | bigint | null, any, any, any, never, any>
+
+const IDENTITY_TYPES: readonly string[] = ["smallint", "integer", "bigint"]
+const IDENTITY_KEYS = ["startWith", "incrementBy", "minValue", "maxValue", "cache", "cycle"]
+
+function whole(value: unknown): value is number | bigint {
+  return typeof value === "bigint" || (typeof value === "number" && Number.isSafeInteger(value))
+}
+
+function withIdentity(
+  def: ColumnDef,
+  kind: IdentityDef["kind"],
+  options: IdentityOptions | undefined,
+): ColumnDef {
+  const method = kind === "always" ? "generatedAlwaysAsIdentity" : "generatedByDefaultAsIdentity"
+  if (!IDENTITY_TYPES.includes(def.dataType)) {
+    throw new InvalidSchemaError(
+      `${method}: an identity column is a smallint, integer or bigint, not "${def.dataType}"`,
+    )
+  }
+  if (options !== undefined && (typeof options !== "object" || options === null)) {
+    throw new InvalidSchemaError(`${method}: the options are an object`)
+  }
+  const given = options ?? {}
+  for (const key of Object.keys(given)) {
+    if (!IDENTITY_KEYS.includes(key)) {
+      throw new InvalidSchemaError(
+        `${method}: unknown option "${key}"; it takes ${IDENTITY_KEYS.join(", ")}`,
+      )
+    }
+  }
+  for (const key of ["startWith", "incrementBy", "minValue", "maxValue"] as const) {
+    const value = given[key]
+    if (value !== undefined && !whole(value)) {
+      throw new InvalidSchemaError(`${method}: ${key} is a safe integer or a bigint`)
+    }
+  }
+  if (given.incrementBy !== undefined && BigInt(given.incrementBy) === 0n) {
+    throw new InvalidSchemaError(`${method}: incrementBy cannot be 0`)
+  }
+  if (given.cache !== undefined && (!Number.isSafeInteger(given.cache) || given.cache < 1)) {
+    throw new InvalidSchemaError(`${method}: cache is a positive safe integer`)
+  }
+  if (given.cycle !== undefined && typeof given.cycle !== "boolean") {
+    throw new InvalidSchemaError(`${method}: cycle is a boolean`)
+  }
+  const next: ColumnDef = { ...def, isNotNull: true, identity: { kind, options: { ...given } } }
+  assertWriteDefaults(next, "the column")
+  return next
+}
+
+/** Refuses the column definitions that cannot all be true at once: identity, defaults and generated values. */
+export function assertWriteDefaults(def: ColumnDef, where: string): void {
+  const written = def.defaultFn !== undefined ? "$defaultFn()" : "$onUpdate()"
+  if (
+    (def.defaultFn !== undefined || def.onUpdateFn !== undefined) &&
+    (def.isGenerated || def.identity?.kind === "always")
+  ) {
+    throw new InvalidSchemaError(
+      `${where} is generated by the database and cannot be written, so ${written} cannot set it`,
+    )
+  }
+  if (def.identity === undefined) return
+  const clash = def.hasDefault
+    ? ".defaultTo()"
+    : def.isGenerated
+      ? "generatedAlwaysAs()"
+      : undefined
+  if (clash !== undefined) {
+    throw new InvalidSchemaError(`${where} is an identity column and cannot also use ${clash}`)
+  }
+}
 
 type Retype<X, V> = V | (null extends X ? null : never) | (undefined extends X ? undefined : never)
 

@@ -12,6 +12,7 @@ import type { RlsMap, RlsMode } from "../migrate/schema-policies.ts"
 import type { QueryContext } from "../query/context.ts"
 import type { ExpressionLike, RowSource } from "../query/expression.ts"
 import { SchemaRoot } from "../query/schema-root.ts"
+import { assertWriteDefaults } from "./column.ts"
 import type { ColumnBuilder } from "./column.ts"
 import { NO_NAMES, buildNameMap } from "./name-map.ts"
 import type { Casing, NameMap } from "./name-map.ts"
@@ -320,6 +321,7 @@ function checkTables(
           `defineSchema: column "${tableName}.${colName}" uses enum "${enumName}" which is not listed in enums`,
         )
       }
+      assertWriteDefaults(col._def, `defineSchema: column "${tableName}.${colName}"`)
       const ref = col._def.references
       if (ref) missing(`column "${tableName}.${colName}"`, ref.table, [ref.column])
     }

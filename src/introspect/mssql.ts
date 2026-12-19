@@ -31,11 +31,15 @@ export async function introspectMssql(
     `SELECT
        c.TABLE_NAME, c.COLUMN_NAME, c.IS_NULLABLE, c.DATA_TYPE,
        c.COLUMN_DEFAULT, c.CHARACTER_MAXIMUM_LENGTH,
-       sc.is_identity
+       sc.is_identity,
+       CAST(ic.seed_value AS varchar(40)) AS seed_value,
+       CAST(ic.increment_value AS varchar(40)) AS increment_value
      FROM INFORMATION_SCHEMA.COLUMNS c
      JOIN sys.columns sc
        ON sc.object_id = OBJECT_ID(c.TABLE_SCHEMA + '.' + c.TABLE_NAME)
       AND sc.name = c.COLUMN_NAME
+     LEFT JOIN sys.identity_columns ic
+       ON ic.object_id = sc.object_id AND ic.column_id = sc.column_id
      WHERE c.TABLE_SCHEMA = @p0
      ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION`,
     [schema],
@@ -47,6 +51,8 @@ export async function introspectMssql(
     COLUMN_DEFAULT: string | null
     CHARACTER_MAXIMUM_LENGTH?: number | null
     is_identity: 0 | 1
+    seed_value: string | null
+    increment_value: string | null
   }[]
 
   // Composite PK / UNIQUE — group by constraint name + ordinal_position
@@ -252,9 +258,15 @@ export async function introspectMssql(
   for (const row of columns) {
     const pkKey = `${row.TABLE_NAME}.${row.COLUMN_NAME}`
     const fk = fkMap.get(pkKey)
+    const identity = identityOf(row.DATA_TYPE, row.is_identity, row.seed_value, row.increment_value)
     const col: IntrospectedColumn = {
       name: row.COLUMN_NAME,
-      dataType: mapMssqlType(row.DATA_TYPE, Boolean(row.is_identity), row.CHARACTER_MAXIMUM_LENGTH),
+      dataType: mapMssqlType(
+        row.DATA_TYPE,
+        Boolean(row.is_identity) && identity === undefined,
+        row.CHARACTER_MAXIMUM_LENGTH,
+      ),
+      ...(identity === undefined ? {} : { identity }),
       nullable: row.IS_NULLABLE === "YES",
       isPrimaryKey: pkSet.has(pkKey) && (pkByTable.get(row.TABLE_NAME)?.columns.length ?? 0) === 1,
       isUnique: uqSingle.has(pkKey),
@@ -392,6 +404,24 @@ function stripOuterParens(expr: string): string {
     e = e.slice(1, -1).trim()
   }
   return e
+}
+
+/** An IDENTITY(1,1) on int or bigint is a `serial()`; any other seed, increment or width is an identity column. */
+function identityOf(
+  dataType: string,
+  isIdentity: 0 | 1,
+  seed: string | null,
+  increment: string | null,
+): IntrospectedColumn["identity"] {
+  if (!isIdentity) return undefined
+  const t = dataType.toLowerCase()
+  const plain = (seed ?? "1") === "1" && (increment ?? "1") === "1"
+  if (plain && (t === "int" || t === "integer" || t === "bigint")) return undefined
+  return {
+    kind: "always",
+    ...(seed === null || seed === "1" ? {} : { startWith: seed }),
+    ...(increment === null || increment === "1" ? {} : { incrementBy: increment }),
+  }
 }
 
 function mapMssqlType(dataType: string, isIdentity: boolean, maxLength?: number | null): string {

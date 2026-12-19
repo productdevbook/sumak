@@ -145,15 +145,15 @@ export class AuditTimestampPlugin implements SumakPlugin {
     const now = fn("CURRENT_TIMESTAMP", [])
     const userId = this.userIdExpr()
 
-    const extraCols: string[] = [this.createdAt, this.updatedAt]
-    const extraVals: ExpressionNode[] = [now, now]
-    if (userId) {
-      extraCols.push(this.createdBy, this.updatedBy)
-      extraVals.push(userId, userId)
-    }
+    const stamps: [string, ExpressionNode][] = [
+      [this.createdAt, now],
+      [this.updatedAt, now],
+    ]
+    if (userId) stamps.push([this.createdBy, userId], [this.updatedBy, userId])
+    const missing = stamps.filter(([column]) => !node.columns.includes(column))
 
-    const columns = [...node.columns, ...extraCols]
-    const values = node.values.map((row) => [...row, ...extraVals])
+    const columns = [...node.columns, ...missing.map(([column]) => column)]
+    const values = node.values.map((row) => [...row, ...missing.map(([, value]) => value)])
 
     return { ...node, columns, values }
   }
@@ -163,8 +163,12 @@ export class AuditTimestampPlugin implements SumakPlugin {
 
     const now = fn("CURRENT_TIMESTAMP", [])
     const userId = this.userIdExpr()
-    const set = [...node.set, { column: this.updatedAt, value: now }]
-    if (userId) set.push({ column: this.updatedBy, value: userId })
+    const set = [...node.set]
+    const stamp = (column: string, value: ExpressionNode): void => {
+      if (!set.some((s) => s.column === column)) set.push({ column, value })
+    }
+    stamp(this.updatedAt, now)
+    if (userId) stamp(this.updatedBy, userId)
 
     return { ...node, set }
   }
