@@ -152,6 +152,8 @@ function defaultSink(useColor: boolean): (entry: DebugLogEntry) => void {
  *   ],
  * })
  * ```
+ *
+ * @internal
  */
 export class DebugLoggerPlugin implements SumakPlugin {
   readonly name = "debug-logger"

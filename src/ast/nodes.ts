@@ -733,6 +733,7 @@ export interface MergeNode {
   flags?: QueryFlags
 }
 
+/** @internal */
 export function createMergeNode(
   target: TableRefNode,
   source: TableRefNode | SubqueryNode,
@@ -751,10 +752,12 @@ export function createMergeNode(
   }
 }
 
+/** @internal */
 export function tableRef(name: string, alias?: string, schema?: string): TableRefNode {
   return Object.freeze({ type: "table_ref" as const, name, alias, schema })
 }
 
+/** @internal */
 export function createSelectNode(): SelectNode {
   return {
     type: "select",
@@ -767,6 +770,7 @@ export function createSelectNode(): SelectNode {
   }
 }
 
+/** @internal */
 export function createInsertNode(table: TableRefNode): InsertNode {
   return {
     type: "insert",
@@ -778,6 +782,7 @@ export function createInsertNode(table: TableRefNode): InsertNode {
   }
 }
 
+/** @internal */
 export function createUpdateNode(table: TableRefNode): UpdateNode {
   return {
     type: "update",
@@ -789,6 +794,7 @@ export function createUpdateNode(table: TableRefNode): UpdateNode {
   }
 }
 
+/** @internal */
 export function createDeleteNode(table: TableRefNode): DeleteNode {
   return {
     type: "delete",

@@ -5,6 +5,8 @@ import type { SumakPlugin } from "./types.ts"
 /**
  * A plugin option that names a table or column the schema does not have filters nothing, so it
  * is an error at construction instead of a silent no-op.
+ *
+ * @internal
  */
 export function validatePluginTargets(schema: AnySchema, plugins: readonly SumakPlugin[]): void {
   const columnsOf = new Map<string, ReadonlySet<string>>()
@@ -51,7 +53,11 @@ export function validatePluginTargets(schema: AnySchema, plugins: readonly Sumak
   }
 }
 
-/** Validates the plugins against the schema and hands each its views. */
+/**
+ * Validates the plugins against the schema and hands each its views.
+ *
+ * @internal
+ */
 export function adoptPlugins(schema: AnySchema, plugins: readonly SumakPlugin[]): SumakPlugin[] {
   validatePluginTargets(schema, plugins)
   const views = schema.objects.views

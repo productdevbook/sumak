@@ -1705,6 +1705,7 @@ export interface RawFunctionBodyNode {
 
 export type FunctionBodyNode = ExpressionNode | StatementBlockNode | RawFunctionBodyNode
 
+/** @internal */
 export function isStatementBlock(node: FunctionBodyNode): node is StatementBlockNode {
   return (node as StatementBlockNode).type === "statement_block"
 }

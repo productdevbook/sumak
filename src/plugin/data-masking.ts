@@ -2,7 +2,7 @@ import type { PluginTargets, SumakPlugin } from "./types.ts"
 
 type MaskFunction = (value: unknown) => unknown
 
-interface DataMaskingConfig {
+export interface DataMaskingConfig {
   rules: {
     column: string
     mask: MaskFunction | "email" | "phone" | "partial"
@@ -52,6 +52,8 @@ const builtinMasks: Record<string, MaskFunction> = {
  *   ],
  * })
  * ```
+ *
+ * @internal
  */
 export class DataMaskingPlugin implements SumakPlugin {
   readonly name = "data-masking"

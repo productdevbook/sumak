@@ -1,6 +1,10 @@
 import type { ASTNode, LiteralNode, SelectNode } from "../ast/nodes.ts"
 import type { SumakPlugin } from "./types.ts"
 
+export interface QueryLimitConfig {
+  maxRows?: number
+}
+
 /**
  * Plugin that auto-injects a LIMIT on SELECT queries that don't already have one.
  *
@@ -9,12 +13,14 @@ import type { SumakPlugin } from "./types.ts"
  * // SELECT * FROM "users"
  * // → SELECT * FROM "users" LIMIT 500
  * ```
+ *
+ * @internal
  */
 export class QueryLimitPlugin implements SumakPlugin {
   readonly name = "query-limit"
   private maxRows: number
 
-  constructor(config?: { maxRows?: number }) {
+  constructor(config?: QueryLimitConfig) {
     this.maxRows = config?.maxRows ?? 1000
   }
 

@@ -113,6 +113,8 @@ function mssqlCastType(p: ParsedType): string | undefined {
  * the PostgreSQL way. MySQL has no `CAST AS integer / text / boolean /
  * timestamp`, and in T-SQL `timestamp` is `rowversion` and a bare
  * `varchar` is `varchar(30)`. Names with no mapping pass through.
+ *
+ * @internal
  */
 export function castTypeFor(dialect: SQLDialect, dataType: string): string {
   if (dialect !== "mysql" && dialect !== "mssql") return dataType

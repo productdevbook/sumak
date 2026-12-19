@@ -2,22 +2,32 @@ import type { CTENode, SelectNode, SetOperation } from "../ast/nodes.ts"
 import { SumakError } from "../errors.ts"
 import type { SetOperator } from "../types.ts"
 
+/** @internal */
 export function hasPagination(query: SelectNode): boolean {
   return query.orderBy.length > 0 || query.limit !== undefined || query.offset !== undefined
 }
 
-/** Operations from the first applied to the last. */
+/**
+ * Operations from the first applied to the last.
+ *
+ * @internal
+ */
 export function setOperations(node: SelectNode): SetOperation[] {
   const list: SetOperation[] = []
   for (let op = node.setOp; op; op = op.left) list.unshift(op)
   return list
 }
 
-/** INTERSECT binds tighter than UNION and EXCEPT; a left operand is grouped whenever the level changes. */
+/**
+ * INTERSECT binds tighter than UNION and EXCEPT; a left operand is grouped whenever the level changes.
+ *
+ * @internal
+ */
 export function setOperatorLevel(op: SetOperator): number {
   return op.startsWith("INTERSECT") ? 2 : 1
 }
 
+/** @internal */
 export function withoutCtes(node: SelectNode): SelectNode {
   if (node.ctes.length === 0 && !node.setOp) return node
   const copy: SelectNode = { ...node, ctes: [] }
@@ -33,6 +43,8 @@ function stripOperation(op: SetOperation): SetOperation {
 /**
  * The WITH list a compound query prints once, in front of everything: its own CTEs followed by
  * those of every operand. A name defined twice must define the same query.
+ *
+ * @internal
  */
 export function collectSetOperationCtes(node: SelectNode): CTENode[] {
   const operands: { defines: Set<string>; reads: Set<string> }[] = []

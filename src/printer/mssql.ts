@@ -88,6 +88,7 @@ function isCondition(node: ExpressionNode): boolean {
   }
 }
 
+/** @internal */
 export class MssqlPrinter extends BasePrinter {
   constructor() {
     super("mssql")

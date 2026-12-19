@@ -37,6 +37,8 @@ function markPredicates(before: ASTNode, after: ASTNode, plugin: string): ASTNod
  * expression-level subqueries is passed through the plugin chain. The
  * walker's exhaustive switch guarantees we fail the compile when a new
  * AST variant is added without updating the traversal.
+ *
+ * @internal
  */
 export class PluginManager extends ASTWalker {
   private readonly plugins: readonly SumakPlugin[]

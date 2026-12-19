@@ -3,6 +3,7 @@ import { assertFeature } from "../dialect/features.ts"
 import { UnsupportedDialectFeatureError } from "../errors.ts"
 import { BasePrinter } from "./base.ts"
 
+/** @internal */
 export class PgPrinter extends BasePrinter {
   constructor() {
     super("pg")

@@ -123,19 +123,6 @@ export interface DiffOptions {
   backfill?: Record<string, {
     node: ExpressionNode;
   } | ExpressionNode>;
-  /**
-   * Diff the column-level `.unique()`, `.references()` and `.check()` of existing columns, as
-   * constraints named after the table and column. Default true; `planMigration` turns it off on
-   * SQLite, which cannot add or drop a constraint on an existing table.
-   * @internal
-   */
-  columnConstraints?: boolean;
-  /**
-   * The dialect the steps will print on. `planMigration` sets it so comment steps are planned
-   * only where the dialect stores comments; without it the diff plans the PostgreSQL form.
-   * @internal
-   */
-  dialect?: SQLDialect;
 }
 ````
 

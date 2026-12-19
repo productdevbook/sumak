@@ -9,7 +9,7 @@ import type {
 } from "../ast/nodes.ts"
 import type { PluginTargets, SumakPlugin } from "./types.ts"
 
-interface AuditTimestampConfig {
+export interface AuditTimestampConfig {
   tables: string[]
   createdAt?: string
   updatedAt?: string
@@ -52,6 +52,8 @@ interface AuditTimestampConfig {
  * // INSERT INTO "users" ("name") VALUES ('Ada')
  * // → INSERT INTO "users" ("name", "created_at", "updated_at") VALUES ('Ada', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
  * ```
+ *
+ * @internal
  */
 export class AuditTimestampPlugin implements SumakPlugin {
   readonly name = "audit-timestamp"

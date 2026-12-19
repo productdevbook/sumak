@@ -284,8 +284,6 @@ export type ForeignKeyTargets<O> = O extends {
  * either raw `{ id: serial() }` columns maps or {@link TableDefinition}
  * wrappers into a single form. Not exported; the `sumak({ tables })`
  * public surface still accepts both.
- *
- * @internal
  */
 export interface NormalizedTable {
   readonly columns: Record<string, ColumnBuilder<any, any, any>>

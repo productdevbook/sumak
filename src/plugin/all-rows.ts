@@ -57,6 +57,8 @@ function filtersRows(where: ExpressionNode | undefined): boolean {
 /**
  * An UPDATE or DELETE whose own WHERE filters nothing needs `.allRows()`. Predicates a plugin
  * injected do not count: "every row of this tenant" is still every row the author can reach.
+ *
+ * @internal
  */
 export function assertFiltersRows(node: ASTNode, dialect: SQLDialect): void {
   const statement = node.type === "explain" ? node.statement : node

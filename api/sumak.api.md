@@ -259,8 +259,6 @@ export interface CheckDef {
 
 ````ts
 export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R extends string = never> {
-  /** @internal */
-  readonly _def: ColumnDef;
   /**
    * Phantom branded fields — carry type info for indexed access.
    * tsgo resolves `C["__select"]` via O(1) symbol table lookup,
@@ -690,8 +688,6 @@ export type DefaultsConfig = Readonly<Record<string, TableDefaults>>;
 ````ts
 export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia extends SQLDialect, O = NoReturning> {
   #private;
-  /** @internal use `WriteRoot.deleteFrom()` */
-  constructor(ctx: WriteContext, state: DeleteState);
   where(predicate: Predicate<S>): DeleteBuilder<DB, T, S, Dia, O>;
   allRows(): DeleteBuilder<DB, T, S, Dia, O>;
   using<N extends Exclude<keyof DB & string, keyof S>>(this: Gate<Dia, In<Dia, "pg">, "DELETE ... USING">, table: N): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O>;
@@ -2340,8 +2336,6 @@ export type InferUpdateModel<T> = { [K in keyof T as [UpdateType<T[K]>] extends 
 ````ts
 export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends SQLDialect, O = NoReturning> {
   #private;
-  /** @internal use `WriteRoot.insertInto()` */
-  constructor(ctx: WriteContext, state: InsertState);
   values(rows: InsertRow<DB[T]> | readonly InsertRow<DB[T]>[]): InsertBuilder<DB, T, Dia, O>;
   fromSelect<K extends InsertColumns<DB[T]>, R>(columns: readonly [K, ...K[]], query: RowSource<R> & FitsInsert<DB[T], K, R>): InsertBuilder<DB, T, Dia, O>;
   defaultValues(): InsertBuilder<DB, T, Dia, O>;
@@ -2468,8 +2462,6 @@ export declare class InvalidExpressionError extends SumakError {
 ````ts
 export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia extends SQLDialect, O = NoReturning> {
   #private;
-  /** @internal use `WriteRoot.mergeInto()` */
-  constructor(ctx: WriteContext, state: MergeState);
   whenMatched(condition?: Predicate<Merge<TS, SS>>): MatchedClause<DB, T, TS, SS, Dia, O>;
   whenNotMatched(condition?: Predicate<SS>): NotMatchedClause<DB, T, TS, SS, Dia, O>;
   whenNotMatchedBySource(condition?: Predicate<TS>): BySourceClause<DB, T, TS, SS, Dia, O>;
@@ -2543,8 +2535,6 @@ export interface MergeNode {
 ````ts
 export declare class MergeTarget<DB, T extends keyof DB & string, Dia extends SQLDialect> {
   #private;
-  /** @internal use `WriteRoot.mergeInto()` */
-  constructor(ctx: WriteContext, table: TableRefNode, ctes: readonly CTENode[]);
   with<N extends string, R>(name: N, query: RowSource<R>, options?: {
     recursive?: boolean;
   }): MergeTarget<DB & { [K in N]: R; }, T, Dia>;
@@ -3143,8 +3133,6 @@ export declare class SecurityError extends SumakError {
 export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> implements RowSource<O> {
   #private;
   readonly __row: O;
-  /** @internal use `QueryRoot.selectFrom()` */
-  constructor(ctx: QueryContext, state: State);
   select<R extends Record<string, ExpressionLike<unknown>>>(fields: (tables: Tables<S>) => R): SelectBuilder<S, Merge<O, FieldTypes<R>>, D, Dia>;
   select<R extends Record<string, ExpressionLike<unknown>>>(fields: R): SelectBuilder<S, Merge<O, FieldTypes<R>>, D, Dia>;
   select<A extends Aliased<unknown, string>[]>(...items: A): SelectBuilder<S, Merge<O, AliasedFields<A>>, D, Dia>;
@@ -3337,8 +3325,6 @@ export interface SetTransactionOptions {
  */
 export declare class SoftDeleteBuilder<DB, T extends keyof DB & string, Dia extends SQLDialect, O = NoReturning> {
   #private;
-  /** @internal use `WriteRoot.softDelete()` and `WriteRoot.restore()` */
-  constructor(ctx: WriteContext, cfg: SoftDeleteConfig, kind: SoftDeleteKind, state: State);
   where(predicate: Predicate<Scope<DB, T>>): SoftDeleteBuilder<DB, T, Dia, O>;
   allRows(): SoftDeleteBuilder<DB, T, Dia, O>;
   returning<K extends UniqueName<Scope<DB, T>>>(this: Gate<Dia, CanReturn<Dia>, "RETURNING">, ...names: K[]): SoftDeleteBuilder<DB, T, Dia, Merge<Base<O>, { [P in K]: TypeOfColumn<Scope<DB, T>, P>; }>>;
@@ -3411,8 +3397,6 @@ export declare class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialec
   /** The `defineSchema()` value this instance was built from. */
   readonly definition: S;
   readonly dialect: Dialect<D>;
-  /** @internal Use `sumak()`. */
-  constructor(core: Core, driver?: Driver, scope?: Scope);
   insertInto<T extends TableNames<S>>(table: T): InsertBuilder<WritableDb<S>, T, D>;
   update<T extends TableNames<S>>(table: T): UpdateBuilder<WritableDb<S>, T, { [K in TableAlias<T>]: SelectRow<WritableDb<S>, T>; }, D>;
   deleteFrom<T extends TableNames<S>>(table: T): DeleteBuilder<WritableDb<S>, T, { [K in TableAlias<T>]: SelectRow<WritableDb<S>, T>; }, D>;
@@ -3905,8 +3889,6 @@ export declare class UnsupportedDialectFeatureError extends SumakError {
 ````ts
 export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia extends SQLDialect, O = NoReturning, HasFrom extends boolean = false> {
   #private;
-  /** @internal use `WriteRoot.update()` */
-  constructor(ctx: WriteContext, state: UpdateState);
   set(values: UpdateRow<DB[T]> | ((tables: Tables<S>) => UpdateRow<DB[T]>)): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
   where(predicate: Predicate<S>): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
   allRows(): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
@@ -4126,7 +4108,7 @@ export declare function assertFeature(dialect: SQLDialect, feature: FeatureKey):
 - declared in: dist/plugin/factories.d.mts
 
 ````ts
-export declare function audit(config: ConstructorParameters<typeof AuditTimestampPlugin>[0]): SumakPlugin;
+export declare function audit(config: AuditTimestampConfig): SumakPlugin;
 ````
 
 ## bigint
@@ -4316,7 +4298,7 @@ export declare function createRule(rule: RewriteRule): RewriteRule;
 - declared in: dist/plugin/factories.d.mts
 
 ````ts
-export declare function dataMasking(config: ConstructorParameters<typeof DataMaskingPlugin>[0]): SumakPlugin;
+export declare function dataMasking(config: DataMaskingConfig): SumakPlugin;
 ````
 
 ## date
@@ -4588,7 +4570,7 @@ export declare function numeric(precision?: number, scale?: number): NullableCol
 - declared in: dist/plugin/factories.d.mts
 
 ````ts
-export declare function optimisticLock(config: ConstructorParameters<typeof OptimisticLockPlugin>[0]): SumakPlugin;
+export declare function optimisticLock(config: OptimisticLockConfig): SumakPlugin;
 ````
 
 ## or
@@ -4629,7 +4611,7 @@ export declare function placeholder(name: string): PlaceholderMarker;
 - declared in: dist/plugin/factories.d.mts
 
 ````ts
-export declare function queryLimit(config?: ConstructorParameters<typeof QueryLimitPlugin>[0]): SumakPlugin;
+export declare function queryLimit(config?: QueryLimitConfig): SumakPlugin;
 ````
 
 ## real
@@ -4715,7 +4697,7 @@ export declare function smallint(): NullableColumn<number>;
  * })
  * ```
  */
-export declare function softDelete(config: ConstructorParameters<typeof SoftDeletePlugin>[0]): SumakPlugin;
+export declare function softDelete(config: SoftDeletePluginConfig): SumakPlugin;
 ````
 
 ## sql

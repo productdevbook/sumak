@@ -1,6 +1,5 @@
 import {
   and,
-  binOp,
   col,
   eq,
   gt,
@@ -276,8 +275,3 @@ function expectArray(value: unknown, context: string, op: string): readonly unkn
   }
   return value
 }
-
-// Re-export the `binOp` helper so tests that want to build custom
-// expressions without reaching into the AST module can do so via the
-// casl namespace. Harmless for callers who don't need it.
-export { binOp }

@@ -140,6 +140,8 @@ class SchemaQualifier extends ASTWalker {
  * ```
  *
  * A name that an enclosing WITH declares is a CTE, not a table, and is left alone at any depth.
+ *
+ * @internal
  */
 export class WithSchemaPlugin implements SumakPlugin {
   readonly name = "with-schema"

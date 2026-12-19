@@ -19,6 +19,7 @@ import { quoteIdentifier } from "../utils/identifier.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
 import { BasePrinter } from "./base.ts"
 
+/** @internal */
 export class SqlitePrinter extends BasePrinter {
   constructor() {
     super("sqlite")

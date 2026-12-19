@@ -29,8 +29,6 @@ export interface CheckDef {
 
 ````ts
 export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean, R extends string = never> {
-  /** @internal */
-  readonly _def: ColumnDef;
   /**
    * Phantom branded fields — carry type info for indexed access.
    * tsgo resolves `C["__select"]` via O(1) symbol table lookup,

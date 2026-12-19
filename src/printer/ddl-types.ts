@@ -113,6 +113,8 @@ function mssqlType(type: string): MappedType {
 /**
  * Maps the type names the column factories produce to the dialect's own. A string that is not
  * one of those names is returned as written. PostgreSQL keeps every name.
+ *
+ * @internal
  */
 export function mapColumnType(dialect: SQLDialect, dataType: string): MappedType {
   const type = dataType.trim()

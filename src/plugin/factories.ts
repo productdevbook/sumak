@@ -1,14 +1,19 @@
 import { AuditTimestampPlugin } from "./audit-timestamp.ts"
+import type { AuditTimestampConfig } from "./audit-timestamp.ts"
 import { CamelCasePlugin } from "./camel-case.ts"
 import { DataMaskingPlugin } from "./data-masking.ts"
+import type { DataMaskingConfig } from "./data-masking.ts"
 import { debugLogger as debugLoggerImpl } from "./debug-logger.ts"
 import { defaults as defaultsImpl } from "./defaults.ts"
 import { MultiTenantPlugin } from "./multi-tenant.ts"
 import type { MultiTenantConfig } from "./multi-tenant.ts"
 import { normalizeStrings as normalizeStringsImpl } from "./normalize-strings.ts"
 import { OptimisticLockPlugin } from "./optimistic-lock.ts"
+import type { OptimisticLockConfig } from "./optimistic-lock.ts"
 import { QueryLimitPlugin } from "./query-limit.ts"
+import type { QueryLimitConfig } from "./query-limit.ts"
 import { SoftDeletePlugin } from "./soft-delete.ts"
+import type { SoftDeletePluginConfig } from "./soft-delete.ts"
 import type { SumakPlugin } from "./types.ts"
 import { validators as validatorsImpl } from "./validators.ts"
 import { WithSchemaPlugin } from "./with-schema.ts"
@@ -34,11 +39,11 @@ import { WithSchemaPlugin } from "./with-schema.ts"
  * ```
  */
 
-export function softDelete(config: ConstructorParameters<typeof SoftDeletePlugin>[0]): SumakPlugin {
+export function softDelete(config: SoftDeletePluginConfig): SumakPlugin {
   return new SoftDeletePlugin(config)
 }
 
-export function audit(config: ConstructorParameters<typeof AuditTimestampPlugin>[0]): SumakPlugin {
+export function audit(config: AuditTimestampConfig): SumakPlugin {
   return new AuditTimestampPlugin(config)
 }
 
@@ -46,9 +51,7 @@ export function multiTenant(config: MultiTenantConfig): SumakPlugin {
   return new MultiTenantPlugin(config)
 }
 
-export function queryLimit(
-  config?: ConstructorParameters<typeof QueryLimitPlugin>[0],
-): SumakPlugin {
+export function queryLimit(config?: QueryLimitConfig): SumakPlugin {
   return new QueryLimitPlugin(config)
 }
 
@@ -60,15 +63,11 @@ export function camelCase(): SumakPlugin {
   return new CamelCasePlugin()
 }
 
-export function optimisticLock(
-  config: ConstructorParameters<typeof OptimisticLockPlugin>[0],
-): SumakPlugin {
+export function optimisticLock(config: OptimisticLockConfig): SumakPlugin {
   return new OptimisticLockPlugin(config)
 }
 
-export function dataMasking(
-  config: ConstructorParameters<typeof DataMaskingPlugin>[0],
-): SumakPlugin {
+export function dataMasking(config: DataMaskingConfig): SumakPlugin {
   return new DataMaskingPlugin(config)
 }
 

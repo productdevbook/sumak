@@ -37,6 +37,7 @@ export interface RowScope {
   ): ExpressionNode | undefined
 }
 
+/** @internal */
 export function sourceName(table: TableRefNode): string {
   return table.alias ?? table.name
 }
@@ -56,17 +57,26 @@ class ColumnQualifier extends ASTWalker {
   }
 }
 
-/** Attach `table` to every unqualified column reference (subqueries are left alone). */
+/**
+ * Attach `table` to every unqualified column reference (subqueries are left alone).
+ *
+ * @internal
+ */
 export function qualifyColumns(expr: ExpressionNode, table: string | undefined): ExpressionNode {
   return table === undefined ? expr : new ColumnQualifier(table).visitExpression(expr)
 }
 
-/** `c = c`: the assignment changes nothing. */
+/**
+ * `c = c`: the assignment changes nothing.
+ *
+ * @internal
+ */
 export function keepsItself(set: { column: string; value: ExpressionNode }): boolean {
   const { column, value } = set
   return value.type === "column_ref" && value.table === undefined && value.column === column
 }
 
+/** @internal */
 export function andInto(
   existing: ExpressionNode | undefined,
   extra: ExpressionNode,
@@ -78,6 +88,8 @@ export function andInto(
  * `(SELECT * FROM t WHERE <predicate>) AS <alias or name>` — the table as
  * row-level security would present it. Used wherever a predicate in ON or
  * WHERE is not exactly equivalent to filtering the table first.
+ *
+ * @internal
  */
 export function deriveTable(
   scope: RowScope,
@@ -102,7 +114,11 @@ export function deriveTable(
 
 const derivedFrom = new WeakMap<object, TableRefNode>()
 
-/** The table a source reads, also when a plugin that ran earlier replaced it with a derived table. */
+/**
+ * The table a source reads, also when a plugin that ran earlier replaced it with a derived table.
+ *
+ * @internal
+ */
 export function sourceTable(source: SelectNode["from"]): TableRefNode | undefined {
   if (source === undefined) return undefined
   return source.type === "table_ref" ? source : derivedFrom.get(source)
@@ -116,6 +132,8 @@ function preservesLeft(joins: readonly JoinNode[]): boolean {
  * INNER and LEFT joins keep the predicate in ON, which is exactly "filter the
  * joined table first". RIGHT and FULL preserve the joined table, and CROSS has
  * no ON, so those take a derived table.
+ *
+ * @internal
  */
 export function scopeJoin(scope: RowScope, join: JoinNode, action: ScopeAction): JoinNode {
   const table = join.table
@@ -133,6 +151,7 @@ function scopeJoins(scope: RowScope, joins: JoinNode[], action: ScopeAction): Jo
   return mapPreserve(joins, (j) => scopeJoin(scope, j, action))
 }
 
+/** @internal */
 export function scopeSelectSources(
   node: SelectNode,
   scope: RowScope,
@@ -158,6 +177,8 @@ export function scopeSelectSources(
  * read, so they take the read predicate. Those two slots hold a bare table
  * name, so a later RIGHT or FULL join (which would make them null-extended)
  * cannot be expressed exactly and refuses.
+ *
+ * @internal
  */
 export function scopeDmlSources(args: {
   scope: RowScope
@@ -231,6 +252,8 @@ function directSources(node: ASTNode): TableRefNode[] {
  * A view is read from the database, not through the plugin, so a view over a scoped table returns
  * every row of it. Returns the check a plugin runs on each node: a source that is such a view
  * throws unless the view is itself scoped (listed) or accepted by name.
+ *
+ * @internal
  */
 export function viewGuard(args: {
   plugin: string
