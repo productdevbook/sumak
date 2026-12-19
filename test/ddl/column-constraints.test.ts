@@ -64,28 +64,32 @@ describe("CREATE TABLE with column-level UNIQUE, CHECK and REFERENCES", () => {
 
 describe("ADD COLUMN with column-level constraints", () => {
   const before = { users, posts: { id: serial().primaryKey() } }
+  const postsAdd = {
+    ...posts,
+    authorId: integer().references("users", "id").onDelete("CASCADE").onUpdate("SET NULL"),
+  }
 
   it("pg adds the column with its constraints inline", () => {
-    expect(ddl("pg", before, { users, posts })).toEqual([
-      'ALTER TABLE "posts" ADD COLUMN "authorId" integer NOT NULL REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE SET NULL, ADD COLUMN "age" integer CHECK (age >= 0)',
+    expect(ddl("pg", before, { users, posts: postsAdd })).toEqual([
+      'ALTER TABLE "posts" ADD COLUMN "authorId" integer REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE SET NULL, ADD COLUMN "age" integer CHECK (age >= 0)',
     ])
   })
 
   it("mysql adds the foreign key as a constraint of the same ALTER TABLE", () => {
-    expect(ddl("mysql", before, { users, posts })).toEqual([
-      "ALTER TABLE `posts` ADD COLUMN `authorId` integer NOT NULL, ADD CONSTRAINT `posts_authorId_fkey` FOREIGN KEY (`authorId`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE SET NULL, ADD COLUMN `age` integer CONSTRAINT `posts_age_check` CHECK (age >= 0)",
+    expect(ddl("mysql", before, { users, posts: postsAdd })).toEqual([
+      "ALTER TABLE `posts` ADD COLUMN `authorId` integer, ADD CONSTRAINT `posts_authorId_fkey` FOREIGN KEY (`authorId`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE SET NULL, ADD COLUMN `age` integer CONSTRAINT `posts_age_check` CHECK (age >= 0)",
     ])
   })
 
   it("mssql names the constraints", () => {
-    expect(ddl("mssql", before, { users, posts })).toEqual([
-      "ALTER TABLE [posts] ADD [authorId] integer NOT NULL CONSTRAINT [posts_authorId_fkey] REFERENCES [users]([id]) ON DELETE CASCADE ON UPDATE SET NULL; ALTER TABLE [posts] ADD [age] integer CONSTRAINT [posts_age_check] CHECK (age >= 0)",
+    expect(ddl("mssql", before, { users, posts: postsAdd })).toEqual([
+      "ALTER TABLE [posts] ADD [authorId] integer CONSTRAINT [posts_authorId_fkey] REFERENCES [users]([id]) ON DELETE CASCADE ON UPDATE SET NULL; ALTER TABLE [posts] ADD [age] integer CONSTRAINT [posts_age_check] CHECK (age >= 0)",
     ])
   })
 
   it("sqlite adds the column with its constraints inline", () => {
-    expect(ddl("sqlite", before, { users, posts })).toEqual([
-      'ALTER TABLE "posts" ADD COLUMN "authorId" integer NOT NULL REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE SET NULL; ALTER TABLE "posts" ADD COLUMN "age" integer CHECK (age >= 0)',
+    expect(ddl("sqlite", before, { users, posts: postsAdd })).toEqual([
+      'ALTER TABLE "posts" ADD COLUMN "authorId" integer REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE SET NULL; ALTER TABLE "posts" ADD COLUMN "age" integer CHECK (age >= 0)',
     ])
   })
 })

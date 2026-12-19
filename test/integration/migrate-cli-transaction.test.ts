@@ -10,9 +10,17 @@ import { defineSchema } from "../../src/schema/define-schema.ts"
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const Database = (await import("better-sqlite3" as any)).default as new (
   path: string,
-) => BetterSqlite3Database & { close(): void; exec(sql: string): void }
+) => BetterSqlite3Database & {
+  close(): void
+  exec(sql: string): void
+  prepare(sql: string): { all(): unknown[] }
+}
 
-let db: BetterSqlite3Database & { close(): void; exec(sql: string): void }
+let db: BetterSqlite3Database & {
+  close(): void
+  exec(sql: string): void
+  prepare(sql: string): { all(): unknown[] }
+}
 let statements: string[]
 
 beforeEach(() => {
@@ -37,25 +45,31 @@ const config: SumakConfig = {
   schema: () => defineSchema({ tables: { t: { id: integer().primaryKey() } } }),
 }
 
-const up = (flags: Record<string, string | boolean>) =>
-  migrateCommand(config, { flags, positional: ["up"] })
+const run = (sub: "up" | "plan", flags: Record<string, string | boolean>) =>
+  migrateCommand(config, { flags, positional: [sub] })
 
-const began = (): boolean => statements.some((s) => /^BEGIN/i.test(s))
+const begins = (): number => statements.filter((s) => /^BEGIN/i.test(s)).length
+
+// Reading the live schema opens its own transaction, so the migration's is the BEGIN beyond a plan's.
+const migrationBegins = async (flags: Record<string, string | boolean>): Promise<number> => {
+  await run("plan", {})
+  const read = begins()
+  statements.length = 0
+  await run("up", flags)
+  return begins() - read
+}
 
 describe("sumak migrate --transaction", () => {
   it("wraps the migration by default on a transactional dialect", async () => {
-    await up({})
-    expect(began()).toBe(true)
+    expect(await migrationBegins({})).toBe(1)
   })
 
   it("--transaction wraps it", async () => {
-    await up({ transaction: true })
-    expect(began()).toBe(true)
+    expect(await migrationBegins({ transaction: true })).toBe(1)
   })
 
-  it("--no-transaction runs without BEGIN", async () => {
-    await up({ transaction: false })
-    expect(began()).toBe(false)
-    expect(db.exec).toHaveBeenCalled()
+  it("--no-transaction runs without a transaction of its own", async () => {
+    expect(await migrationBegins({ transaction: false })).toBe(0)
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 't'").all()).toHaveLength(1)
   })
 })
