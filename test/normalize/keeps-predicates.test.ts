@@ -4,12 +4,14 @@ import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import type { Dialect } from "../../src/dialect/types.ts"
 import { exists } from "../../src/query/expression.ts"
 import { count } from "../../src/query/functions.ts"
 import { sql } from "../../src/query/sql.ts"
 import { boolean, integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import type { SQLDialect } from "../../src/types.ts"
 
 const schema = defineSchema({
   tables: {
@@ -18,11 +20,12 @@ const schema = defineSchema({
   },
 })
 
+const on = (dialect: Dialect<SQLDialect>) => sumak({ dialect, schema })
 const dbs = {
-  pg: sumak({ dialect: pgDialect(), schema }),
-  mysql: sumak({ dialect: mysqlDialect(), schema }),
-  sqlite: sumak({ dialect: sqliteDialect(), schema }),
-  mssql: sumak({ dialect: mssqlDialect(), schema }),
+  pg: on(pgDialect()),
+  mysql: on(mysqlDialect()),
+  sqlite: on(sqliteDialect()),
+  mssql: on(mssqlDialect()),
 }
 
 describe("normalisation keeps predicates that differ only in values", () => {

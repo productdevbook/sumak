@@ -296,7 +296,7 @@ describe.skipIf(!enabled)("MySQL integration — row-scoped upserts", () => {
     members: {
       id: integer().primaryKey(),
       name: text().notNull(),
-      tenant_id: integer().notNull(),
+      tenant_id: integer().notNull().defaultTo(0),
       note: text(),
     },
   }

@@ -292,7 +292,7 @@ describe("forbidden tables", () => {
       { onForbidden: "empty", subjects: ["Post"] },
     )
     expect(q.sql).toBe(
-      'SELECT * FROM "posts" LEFT JOIN "comments" ON FALSE WHERE ("posts"."authorId" = $1)',
+      'SELECT * FROM "posts" LEFT JOIN "comments" ON (("comments"."postId" = "posts"."id") AND FALSE) WHERE ("posts"."authorId" = $1)',
     )
     expect(q.params).toEqual([1])
   })
