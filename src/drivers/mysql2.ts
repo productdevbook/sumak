@@ -21,9 +21,17 @@ import { AbortError, withSignal } from "../driver/types.ts"
  */
 export interface Mysql2Queryable {
   query(
-    sql: string,
+    sql: string | Mysql2QueryOptions,
     values?: unknown[],
   ): Promise<[Record<string, unknown>[] | Mysql2OkPacket, unknown]>
+}
+
+/** The per-query options form of `query()`. */
+export interface Mysql2QueryOptions {
+  sql: string
+  values?: unknown[]
+  timezone?: string
+  supportBigNumbers?: boolean
 }
 
 /**
@@ -76,7 +84,12 @@ export function mysql2Driver(pool: Mysql2Pool | Mysql2Queryable): Driver {
     opts: DriverCallOptions | undefined,
     on?: Lease,
   ): Promise<Row[]> => {
-    const sent = client.query(sql, [...params])
+    const sent = client.query({
+      sql,
+      values: [...params],
+      timezone: "Z",
+      supportBigNumbers: true,
+    })
     on?.track(sent, sql)
     const task = sent.then(([rows]) => {
       if (!Array.isArray(rows)) return [] as Row[]

@@ -91,7 +91,7 @@ describe("SQL functions per dialect", () => {
           ],
           sqlite: [
             'SELECT CASE WHEN ("active" = ?) THEN ? ELSE ? END AS "x" FROM "events"',
-            [true, "on", "off"],
+            [1, "on", "off"],
           ],
           mssql: [
             "SELECT CASE WHEN ([active] = @p0) THEN @p1 ELSE @p2 END AS [x] FROM [events]",
@@ -311,7 +311,7 @@ describe("SQL functions per dialect", () => {
         {
           pg: ['SELECT COUNT(*) FILTER (WHERE ("active" = $1)) AS "x" FROM "events"', [true]],
           mysql: { throws: "FILTER (WHERE ...) aggregate clause (rewrite as COUNT(CASE W" },
-          sqlite: ['SELECT COUNT(*) FILTER (WHERE ("active" = ?)) AS "x" FROM "events"', [true]],
+          sqlite: ['SELECT COUNT(*) FILTER (WHERE ("active" = ?)) AS "x" FROM "events"', [1]],
           mssql: { throws: "FILTER (WHERE ...) aggregate clause (rewrite as COUNT(CASE W" },
         },
       )

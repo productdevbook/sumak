@@ -103,7 +103,7 @@ describe("parity: core DML", () => {
         },
         sqlite: {
           sql: `UPDATE "users" SET "active" = ? WHERE ("id" = ?)`,
-          params: [false, 7],
+          params: [0, 7],
         },
       },
     )

@@ -56,7 +56,7 @@ describe("normalisation keeps predicates that differ only in values", () => {
       .where(sql`age > ${1}`)
       .where(sql`age > ${5}`)
       .toSQL()
-    expect(q).toEqual({ sql: expected, params: [false, 1, 5] })
+    expect(q).toEqual({ sql: expected, params: [dialect === "sqlite" ? 0 : false, 1, 5] })
   })
 
   it.each([

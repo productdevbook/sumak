@@ -173,7 +173,7 @@ describe("sql template pieces print per dialect", () => {
   ] as const)("val() expressions bind their values: %s", (dialect, expected) => {
     const out = render(dialect, () => sql`${val("it's")} ${val(true)} ${val(42)}`)
     expect(out.sql).toBe(expected)
-    expect(out.params).toEqual(["it's", true, 42])
+    expect(out.params).toEqual(["it's", dialect === "sqlite" ? 1 : true, 42])
   })
 
   it.each([

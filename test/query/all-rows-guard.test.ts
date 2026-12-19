@@ -90,7 +90,7 @@ describe.each(NAMES)("writing every row needs allRows() on %s", (name) => {
       .set({ active: false })
       .where(({ users }) => users.id.eq(1))
       .toSQL()
-    expect(locked.params).toEqual([false, 1, 3])
+    expect(locked.params).toEqual([name === "sqlite" ? 0 : false, 1, 3])
   })
 
   it("allRows() compiles", () => {

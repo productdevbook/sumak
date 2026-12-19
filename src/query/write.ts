@@ -41,7 +41,6 @@ import type { ColumnBuilder } from "../schema/column.ts"
 import type { Problem } from "../schema/schema-types.ts"
 import type { InsertType, UpdateType } from "../schema/types.ts"
 import type { CompiledQuery } from "../types.ts"
-import { Bound } from "../utils/bind.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { QueryContext } from "./context.ts"
 import type { ExpressionLike } from "./expression.ts"
@@ -171,26 +170,16 @@ function columnOf(target: WriteTarget, column: string): ColumnBuilder<any, any, 
   return Object.hasOwn(target.columns, column) ? target.columns[column] : undefined
 }
 
-const JSON_TYPES: ReadonlySet<string> = new Set(["json", "jsonb"])
-
-function isPlainJson(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return false
-  if (Array.isArray(value)) return true
-  const proto = Object.getPrototypeOf(value) as unknown
-  return proto === Object.prototype || proto === null
-}
-
 /**
- * A value of a write as an AST node: an expression goes in as itself, anything else is bound.
- * With a target, the column must exist and be writable, and an object written to a JSON column
- * is bound as its JSON text.
+ * A value of a write as an AST node: an expression goes in as itself, anything else is bound
+ * with the codec of the column it is written to.
  */
 export function valueNode(value: unknown, target?: WriteTarget, column?: string): ExpressionNode {
   if (isExpressionValue(value)) return value.node
   if (target !== undefined && column !== undefined) {
-    const def = columnOf(target, column)
-    if (def !== undefined && JSON_TYPES.has(def._def.dataType) && isPlainJson(value)) {
-      return Object.freeze(rawParam(0, new Bound("json", value)))
+    const def = columnOf(target, column)?._def
+    if (def?.codec !== undefined) {
+      return Object.freeze(rawParam(0, value, def.codec, `${target.table}.${column}`))
     }
   }
   return Object.freeze(rawParam(0, value))

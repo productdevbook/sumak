@@ -28,6 +28,8 @@ export interface BetterSqlite3Database {
 ````ts
 export interface BetterSqlite3Statement {
   all(...params: unknown[]): Record<string, unknown>[];
+  /** Reads every integer of this statement as a `bigint`. */
+  safeIntegers?(on?: boolean): BetterSqlite3Statement;
   run(...params: unknown[]): {
     changes: number;
     lastInsertRowid: number | bigint;

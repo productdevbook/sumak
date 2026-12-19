@@ -22,6 +22,13 @@ import { TransactionRolledBackError } from "../errors.ts"
  * types sometimes leak `any` in places; we quote only what we need.
  */
 export interface PgQueryable {
+  /** Present on a `pg.Client`; the adapter reads dates as text through it. */
+  getTypeParser?(oid: number, format?: string): (value: string) => unknown
+  /** Present on a `pg.Pool`; a client built from `options` has the same parsers. */
+  Client?: new (config?: unknown) => {
+    getTypeParser(oid: number, format?: string): (value: string) => unknown
+  }
+  options?: unknown
   /**
    * `node-postgres` accepts either the text and values, or a config object.
    * The config form is how a statement gets a name, which is what makes the
@@ -35,9 +42,40 @@ export interface PgQueryable {
 
 /** A named statement, in the shape `node-postgres` expects. */
 export interface PgStatement {
-  name: string
+  name?: string
   text: string
   values?: readonly unknown[]
+  /** Per-query type parsers. */
+  types?: { getTypeParser(oid: number, format?: string): (value: string) => unknown }
+}
+
+const TEXT_OIDS: ReadonlySet<number> = new Set([1114, 1082, 1186])
+const asText = (value: string): string => value
+const typed = new WeakMap<object, PgStatement["types"] | null>()
+
+/**
+ * `timestamp`, `date` and `interval` come back as text, because node-postgres reads the first
+ * two as local time and the last as an object; the column codecs turn the text into a value.
+ */
+function textTypes(client: PgQueryable): PgStatement["types"] | undefined {
+  const known = typed.get(client)
+  if (known !== undefined) return known ?? undefined
+  let fallback: ((oid: number, format?: string) => (value: string) => unknown) | undefined
+  if (typeof client.getTypeParser === "function") {
+    fallback = (oid, format) => client.getTypeParser!(oid, format)
+  } else if (typeof client.Client === "function") {
+    const parsers = new client.Client(client.options)
+    fallback = (oid, format) => parsers.getTypeParser(oid, format)
+  }
+  const types =
+    fallback === undefined
+      ? null
+      : {
+          getTypeParser: (oid: number, format?: string) =>
+            TEXT_OIDS.has(oid) ? asText : fallback(oid, format),
+        }
+  typed.set(client, types)
+  return types ?? undefined
 }
 
 /**
@@ -90,10 +128,16 @@ export function pgDriver(pool: PgPool | PgQueryable): Driver {
   ): Promise<{ rows: Row[]; rowCount: number }> => {
     // node-postgres has no per-request cancellation on its public API, so the query is raced
     // against the signal; the connection finishes the statement in the background.
+    const types = textTypes(client)
     const sent =
-      opts?.statementName === undefined
+      opts?.statementName === undefined && types === undefined
         ? client.query(sql, params)
-        : client.query({ name: opts.statementName, text: sql, values: params })
+        : client.query({
+            ...(opts?.statementName === undefined ? {} : { name: opts.statementName }),
+            text: sql,
+            values: params,
+            ...(types === undefined ? {} : { types }),
+          })
     on?.track(sent, sql)
     const inflight = sent.then((r) => {
       if (sql === "COMMIT") assertCommitted(r)

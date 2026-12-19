@@ -58,6 +58,8 @@ import {
   assertNever,
 } from "../errors.ts"
 import { LateValue } from "../plugin/late-bound.ts"
+import { encodeParam } from "../schema/codec.ts"
+import type { Codec } from "../schema/codec.ts"
 import type { CompiledQuery, SetOperator, SQLDialect } from "../types.ts"
 import { bindParam } from "../utils/bind.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
@@ -796,7 +798,7 @@ export class BasePrinter implements Printer {
   }
 
   protected printParam(node: ParamNode): string {
-    this.params.push(this.bindValue(node.value))
+    this.params.push(this.bindValue(node.value, node.codec, node.column))
     return formatParam(this.params.length - 1, this.dialect)
   }
 
@@ -805,12 +807,16 @@ export class BasePrinter implements Printer {
    * and a `bigint` becomes its decimal string because `pg` and mysql2 reject a bare one. A
    * compiled query's placeholder or late value stays as it is until it is filled and checked there.
    */
-  protected bindValue(value: unknown): unknown {
-    if (isPlaceholder(value) || value instanceof LateValue) return value
-    return bindParam(value, this.params.length + 1, this.dialect)
+  protected bindValue(value: unknown, codec?: Codec, column?: string): unknown {
+    if (isPlaceholder(value)) return codec === undefined ? value : { ...value, codec, column }
+    if (value instanceof LateValue) {
+      return codec === undefined ? value : new LateValue(value.read, codec, column)
+    }
+    return this.coerceParam(value, this.params.length + 1, codec, column)
   }
 
-  coerceParam = (value: unknown, position = 1): unknown => bindParam(value, position, this.dialect)
+  coerceParam = (value: unknown, position = 1, codec?: Codec, column?: string): unknown =>
+    bindParam(encodeParam(value, codec, this.dialect, position, column), position, this.dialect)
 
   protected printRaw(node: RawNode): string {
     // `sql` tagged templates leave NUL-delimited sentinels (`raw-sentinel.ts`)
@@ -880,7 +886,7 @@ export class BasePrinter implements Printer {
         const placeholders: string[] = []
         for (let i = 0; i < len; i++) {
           const p = values[i] as ParamNode
-          this.params.push(this.bindValue(p.value))
+          this.params.push(this.bindValue(p.value, p.codec, p.column))
           placeholders.push(formatParam(this.params.length - 1, this.dialect))
         }
         return `(${this.printExpression(node.expr)} ${neg}IN (${placeholders.join(", ")}))`

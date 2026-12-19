@@ -6,6 +6,7 @@ Three guides, newest first: [0.4 to 0.5](#04-to-05), [0.3 to 0.4](#03-to-04) and
   - [Errors](#errors)
   - [Entries and names](#entries-and-names)
   - [Type errors](#type-errors)
+  - [Values in and out](#values-in-and-out)
 - [0.3 to 0.4](#03-to-04)
   - [Queries and printing](#queries-and-printing)
   - [Pipeline and plugins](#pipeline-and-plugins)
@@ -191,6 +192,52 @@ const row = await db.insertInto("users").values({ name: "Ada" }).returning("id")
 ```ts norun
 const { affected, insertId } = await mysqlDb.insertInto("users").values({ name: "Ada" }).exec()
 ```
+
+### Values in and out
+
+A column now has a codec that turns your value into what the driver binds and what the driver returns into your value. It is always on. Parameters are encoded before the check of what a parameter may be, and rows are decoded before `result:transform` hooks and result plugins run, so they see the decoded values.
+
+**A parameter bound against a column is encoded by that column.** The column is known in `values()`, `set()`, an upsert, MERGE, and in a comparison (`eq`, `gt`, `between`, `in`, ...) of a column with a value, a placeholder or a plugin's tenant id. A value with no column behind it (`val()`, a `sql` template, a function argument) is encoded by its JavaScript type. `params` of a compiled query and of `onQuery` events show the encoded values.
+
+| Value                  | PostgreSQL      | MySQL                         | SQLite                     | SQL Server                                                       |
+| ---------------------- | --------------- | ----------------------------- | -------------------------- | ---------------------------------------------------------------- |
+| `true`, `false`        | as is           | as is                         | `1`, `0` (it threw before) | as is                                                            |
+| `Date`                 | ISO text in UTC | `YYYY-MM-DD HH:mm:ss.SSS` UTC | ISO text in UTC            | ISO text, no zone (`datetime2`); with the zone for `timestamptz` |
+| `bigint` column        | decimal string  | decimal string                | decimal string             | decimal string                                                   |
+| `json`, `jsonb` column | JSON text       | JSON text                     | JSON text                  | JSON text                                                        |
+
+Before, node-postgres wrote a `Date` as local time with the process offset, mysql2 in the connection time zone, and better-sqlite3 and the `mssql` package (`DateTime`, 3.33 ms) did not take it as it was. A `Date` is UTC text on every database now. A string written to a `timestamp` or `timestamptz` column must be ISO-8601 with an offset (`2024-03-10T06:04:05+03:00`, or `Z`): one without is refused with `InvalidParameterError` (`SUMAK_PARAM_TYPE`), so the wall clock never depends on the process zone. A `date` column takes `"YYYY-MM-DD"` or a `Date` (its UTC day) and refuses anything else, with the column named in the message and no value in it. A string written to a JSON column is stored as a JSON string, so it reads back as the same string; before, it was sent as JSON text. Pass the value itself instead of `JSON.stringify(value)`, which is now encoded twice.
+
+**Rows are decoded from the schema.** A column you select, with an alias or through a join, `select *`, `returning` and a derived table or CTE resolve to their schema column. A column the plan cannot resolve (an expression, a raw statement, `db.raw`, `executeCompiled`) is returned as the driver gave it. A value that cannot be decoded throws `ResultDecodeError` (`SUMAK_RESULT_DECODE`) with `table`, `column` and `codec`; the message has no value.
+
+| Column                         | You get                                                                                                                    | Before                                                                                            |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `boolean()`                    | `boolean` on every database                                                                                                | `0` / `1` on MySQL and SQLite                                                                     |
+| `timestamp()`, `timestamptz()` | `Date`, read as UTC. `infinity` throws                                                                                     | node-postgres read a `timestamp` as local time; SQLite returned text                              |
+| `date()`                       | **`string`** `"YYYY-MM-DD"` (the type was `Date`)                                                                          | `Date` at local midnight on node-postgres, text on SQLite                                         |
+| `time()`                       | `string` (SQL Server: `HH:mm:ss.SSS`)                                                                                      | a `Date` on SQL Server                                                                            |
+| `bigint()`, `bigserial()`      | `bigint`, exact past 2^53                                                                                                  | a string on node-postgres and SQL Server, a number elsewhere (rounded past 2^53 on SQLite, MySQL) |
+| `bigint({ mode: "number" })`   | `number`; `ResultDecodeError` outside ±2^53                                                                                | new                                                                                               |
+| `numeric()`                    | `string`. SQLite and SQL Server return a double: it is formatted with the scale, and a value of more than 15 digits throws | a number on SQLite and SQL Server                                                                 |
+| `numeric({ mode: "number" })`  | `number`                                                                                                                   | new                                                                                               |
+| `json()`, `jsonb()`            | the parsed value. SQLite and SQL Server return text and sumak parses it; a driver that already parsed it is left alone     | text on SQLite and SQL Server                                                                     |
+| `uuid()`                       | lower-case string (SQL Server returned upper case)                                                                         | upper case on SQL Server                                                                          |
+
+`count()` is a number on every database (node-postgres returned the string `"3"`); `sum()` and `avg()` are numbers (node-postgres and mysql2 returned strings), `null` stays `null`; `min()`, `max()`, `coalesce()` and `nullif()` of a column decode like the column. The result of `jsonAgg`, `jsonBuildObject`, `toJson` and the `->` / `#>` operators is parsed on SQLite (and SQL Server, which has no `jsonAgg`); a text column that holds `[1]` stays a string. A `count()` or `sum()` beyond 2^53 throws `ResultDecodeError`.
+
+**Adapters.** The decode step needs the drivers to hand over what the table above says, so the adapters set per-query options and a driver you wrote keeps working as it did:
+
+- `sumak/drivers/pg` reads `timestamp`, `date` and `interval` as text for every query that goes through it, raw statements too (the other types keep the client's parsers, also a `types` you passed to the pool). A query of your own on a `timestamp` column now returns text.
+- `sumak/drivers/mysql2` sends `timezone: "Z"` and `supportBigNumbers: true` with every query.
+- `sumak/drivers/better-sqlite3` reads integers as `bigint` only for a statement whose result has a `bigint` column (`DriverCallOptions.hints.bigint`) and hands the small ones back as numbers.
+
+**Other changes.**
+
+- `date()` is typed `string` when read; writes still take `string | Date`. Replace `row.born.toISOString()` with `row.born`.
+- A `bigint()` or `bigserial()` column is a `bigint` at run time, as its type always said: `id: 1n`, not `1`.
+- A non-plain object (a `Map`, a class instance) written to a JSON column throws; a plain object, an array and a primitive are written as JSON text.
+- New exports: `ResultDecodeError`, the type `Codec`; `ColumnDef.codec`; `DriverCallOptions.hints`.
+- The `pg` adapter takes a client or pool whose `query` accepts a `types` option (`node-postgres` does). A mock that does not read it is unaffected.
 
 ## 0.3 to 0.4
 

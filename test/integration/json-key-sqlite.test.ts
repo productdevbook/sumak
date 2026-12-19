@@ -40,10 +40,7 @@ describe("JSON object keys on better-sqlite3", () => {
       'q"x': "quoted",
       "p\\q": "slashed",
     }
-    await db
-      .insertInto("jk_docs")
-      .values({ id: 1, doc: JSON.stringify(doc) })
-      .exec()
+    await db.insertInto("jk_docs").values({ id: 1, doc }).exec()
 
     const row = await db
       .selectFrom("jk_docs")

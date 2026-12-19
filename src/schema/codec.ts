@@ -1,0 +1,348 @@
+import { InvalidParameterError, ResultDecodeError } from "../errors.ts"
+import type { SQLDialect } from "../types.ts"
+import { Bound } from "../utils/bind.ts"
+
+/** The wire value: what a driver may be handed for one parameter. */
+export type Wire = null | boolean | number | bigint | string | Date | Uint8Array
+
+/**
+ * How a column turns an application value into the value a driver binds, and what the driver
+ * returns back into the application value. Both get the dialect, so one codec serves every database.
+ */
+export interface Codec<TApp = unknown> {
+  /** Shown in errors; stable. */
+  readonly name: string
+  /** Application value to wire value. Never called with `null` or `undefined`. */
+  encode(value: TApp, dialect: SQLDialect): Wire
+  /** Driver value to application value. Never called with `null`. */
+  decode(value: unknown, dialect: SQLDialect): TApp
+  /** Dialects on which `encode` or `decode` returns its argument; those calls are skipped. */
+  readonly passes?: {
+    readonly encode?: readonly SQLDialect[]
+    readonly decode?: readonly SQLDialect[]
+  }
+}
+
+const ALL: readonly SQLDialect[] = ["pg", "mysql", "sqlite", "mssql"]
+
+function refuse(reason: string): InvalidParameterError {
+  return new InvalidParameterError({ position: 0, message: reason })
+}
+
+function fail(codec: string, reason: string, cause?: unknown): ResultDecodeError {
+  return new ResultDecodeError({ codec, reason, cause })
+}
+
+function wallClock(iso: string): string {
+  return `${iso.slice(0, 10)} ${iso.slice(11, 23)}`
+}
+
+function timestampWire(date: Date, dialect: SQLDialect, zoned: boolean): string {
+  const iso = date.toISOString()
+  if (dialect === "mysql") return wallClock(iso)
+  if (dialect === "mssql" && !zoned) return iso.slice(0, 23)
+  return iso
+}
+
+const WITH_OFFSET =
+  /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)$/i
+
+const TAKES_INSTANT = "takes a Date or an ISO-8601 string with an offset"
+
+function instantOf(value: unknown): Date {
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) throw refuse(TAKES_INSTANT)
+    return value
+  }
+  if (typeof value === "string" && WITH_OFFSET.test(value)) {
+    const date = new Date(value.replace(" ", "T"))
+    if (!Number.isNaN(date.getTime())) return date
+  }
+  throw refuse(TAKES_INSTANT)
+}
+
+const TEXT_INSTANT =
+  /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2}))?(?:\.(\d+))?(Z|[+-]\d{2}(?::?\d{2})?)?$/i
+
+function readInstant(codec: string, value: unknown): Date {
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) throw fail(codec, "the driver returned an invalid Date")
+    return value
+  }
+  if (typeof value !== "string") throw fail(codec, `the driver returned a ${typeof value}`)
+  const text = value.trim()
+  if (/^-?infinity$/i.test(text)) throw fail(codec, "infinity is not a Date; use customType")
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return new Date(`${text}T00:00:00.000Z`)
+  const m = TEXT_INSTANT.exec(text)
+  if (m === null) throw fail(codec, "the text is not a timestamp")
+  const zone = m[5]
+  let offset = "Z"
+  if (zone !== undefined && zone.toUpperCase() !== "Z") {
+    const digits = zone.slice(1).replace(":", "")
+    offset = `${zone[0]}${digits.slice(0, 2)}:${digits.slice(2).padEnd(2, "0")}`
+  }
+  const date = new Date(
+    `${m[1]}T${m[2]}:${m[3] ?? "00"}.${(m[4] ?? "").slice(0, 3).padEnd(3, "0")}${offset}`,
+  )
+  if (Number.isNaN(date.getTime())) throw fail(codec, "the text is not a timestamp")
+  return date
+}
+
+export const booleanCodec: Codec<boolean> = {
+  name: "boolean",
+  encode: (value, dialect) => (dialect === "sqlite" ? (value ? 1 : 0) : value),
+  decode(value, dialect) {
+    if (typeof value === "boolean") return value
+    if (typeof value === "number") return value !== 0
+    if (typeof value === "bigint") return value !== 0n
+    throw fail("boolean", `the ${dialect} driver returned a ${typeof value}, not 0 or 1`)
+  },
+  passes: { encode: ["pg", "mysql", "mssql"], decode: ["pg", "mssql"] },
+}
+
+export const timestampCodec: Codec<Date | string> = {
+  name: "timestamp",
+  encode: (value, dialect) => timestampWire(instantOf(value), dialect, false),
+  decode: (value) => readInstant("timestamp", value),
+}
+
+export const timestamptzCodec: Codec<Date | string> = {
+  name: "timestamptz",
+  encode: (value, dialect) => timestampWire(instantOf(value), dialect, true),
+  decode: (value) => readInstant("timestamptz", value),
+}
+
+const TAKES_DAY = "takes a YYYY-MM-DD string or a Date"
+
+export const dateCodec: Codec<string | Date> = {
+  name: "date",
+  encode(value) {
+    if (value instanceof Date) {
+      if (Number.isNaN(value.getTime())) throw refuse(TAKES_DAY)
+      return value.toISOString().slice(0, 10)
+    }
+    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      const day = new Date(`${value}T00:00:00.000Z`)
+      if (!Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value) return value
+    }
+    throw refuse(TAKES_DAY)
+  },
+  decode(value) {
+    if (value instanceof Date) {
+      if (Number.isNaN(value.getTime())) throw fail("date", "the driver returned an invalid Date")
+      return value.toISOString().slice(0, 10)
+    }
+    if (typeof value === "string") {
+      if (/^-?infinity$/i.test(value)) throw fail("date", "infinity is not a date; use customType")
+      if (/^\d{4}-\d{2}-\d{2}/.test(value)) return value.slice(0, 10)
+    }
+    throw fail("date", `the driver returned a ${typeof value} that is not a date`)
+  },
+}
+
+export const timeCodec: Codec<string> = {
+  name: "time",
+  encode: (value) => value,
+  decode(value) {
+    if (value instanceof Date) return value.toISOString().slice(11, 23)
+    return value as string
+  },
+  passes: { encode: ALL, decode: ["pg", "mysql", "sqlite"] },
+}
+
+export const uuidCodec: Codec<string> = {
+  name: "uuid",
+  encode: (value) => value,
+  decode: (value, dialect) =>
+    dialect === "mssql" && typeof value === "string" ? value.toLowerCase() : (value as string),
+  passes: { encode: ALL, decode: ["pg", "mysql", "sqlite"] },
+}
+
+export const jsonCodec: Codec<unknown> = {
+  name: "json",
+  encode(value) {
+    if (
+      typeof value === "object" &&
+      value !== null &&
+      !Array.isArray(value) &&
+      !(value instanceof Date)
+    ) {
+      const proto = Object.getPrototypeOf(value) as unknown
+      if (proto !== Object.prototype && proto !== null) throw refuse("takes a value JSON can hold")
+    }
+    let text: string | undefined
+    try {
+      text = JSON.stringify(value)
+    } catch {
+      text = undefined
+    }
+    if (text === undefined) throw refuse("takes a value JSON can hold")
+    return text
+  },
+  decode(value, dialect) {
+    if (dialect === "pg" || dialect === "mysql" || typeof value !== "string") return value
+    return parseJson("json", value)
+  },
+  passes: { decode: ["pg", "mysql"] },
+}
+
+/** Parses JSON text a driver returned. @internal */
+export function parseJson(codec: string, text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch (error) {
+    throw fail(codec, "the text is not valid JSON", error)
+  }
+}
+
+const INTEGER_TEXT = /^-?\d+$/
+
+function integerOf(codec: string, value: unknown): bigint {
+  if (typeof value === "bigint") return value
+  if (typeof value === "number" && Number.isInteger(value)) return BigInt(value)
+  if (typeof value === "string" && INTEGER_TEXT.test(value)) return BigInt(value)
+  throw fail(codec, `the driver returned a ${typeof value} that is not an integer`)
+}
+
+function encodeInteger(value: unknown): string {
+  if (typeof value === "bigint") return value.toString()
+  if (typeof value === "number" && Number.isInteger(value)) return String(value)
+  if (typeof value === "string" && INTEGER_TEXT.test(value)) return value
+  throw refuse("takes a bigint, an integer number or a decimal string")
+}
+
+export const bigintCodec: Codec<bigint | number | string> = {
+  name: "bigint",
+  encode: encodeInteger,
+  decode: (value) => integerOf("bigint", value),
+}
+
+export const bigintNumberCodec: Codec<bigint | number | string> = {
+  name: "bigint:number",
+  encode: encodeInteger,
+  decode(value) {
+    const n = integerOf("bigint:number", value)
+    if (n > BigInt(Number.MAX_SAFE_INTEGER) || n < -BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw fail("bigint:number", "the value is outside ±2^53; declare the column as bigint()")
+    }
+    return Number(n) as unknown as bigint
+  },
+}
+
+function digitsOf(text: string): number {
+  return text.replace(/\D/g, "").replace(/^0+/, "").length
+}
+
+/** `numeric` read as text; SQLite and SQL Server hand back a double, which is exact to 15 digits. */
+export function numericCodec(scale?: number): Codec<string | number> {
+  return {
+    name: "numeric",
+    encode: (value) => value,
+    decode(value, dialect) {
+      if (typeof value !== "number") return value as string
+      if (dialect === "pg" || dialect === "mysql") return String(value)
+      if (!Number.isFinite(value))
+        throw fail("numeric", "the driver returned a number that is not finite")
+      const text = scale === undefined ? String(value) : value.toFixed(scale)
+      if (digitsOf(text) > 15) {
+        throw fail(
+          "numeric",
+          `${dialect} returns a double, which keeps 15 digits; the value has more`,
+        )
+      }
+      return text
+    },
+    passes: { encode: ALL, decode: ["pg", "mysql"] },
+  }
+}
+
+export const numericNumberCodec: Codec<string | number> = {
+  name: "numeric:number",
+  encode: (value) => value,
+  decode(value) {
+    const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN
+    if (!Number.isFinite(n)) throw fail("numeric:number", "the value is not a finite number")
+    return n
+  },
+  passes: { encode: ALL },
+}
+
+/** Tags of computed columns: what an aggregate or a JSON function returns. @internal */
+export const countCodec: Codec<number> = {
+  name: "count",
+  encode: (value) => value,
+  decode(value) {
+    const n =
+      typeof value === "number"
+        ? value
+        : typeof value === "bigint"
+          ? Number(value)
+          : typeof value === "string"
+            ? Number(value)
+            : NaN
+    if (!Number.isSafeInteger(n)) throw fail("count", "the count is not a safe integer")
+    return n
+  },
+  passes: { encode: ALL },
+}
+
+export const measureCodec: Codec<number> = {
+  name: "number",
+  encode: (value) => value,
+  decode(value) {
+    const n =
+      typeof value === "number"
+        ? value
+        : typeof value === "bigint"
+          ? Number(value)
+          : typeof value === "string"
+            ? Number(value)
+            : NaN
+    if (!Number.isFinite(n)) throw fail("number", "the value is not a finite number")
+    return n
+  },
+  passes: { encode: ALL },
+}
+
+export const jsonResultCodec: Codec<unknown> = {
+  name: "json",
+  encode: (value) => value as Wire,
+  decode(value, dialect) {
+    if (dialect !== "sqlite" && dialect !== "mssql") return value
+    return typeof value === "string" ? parseJson("json", value) : value
+  },
+  passes: { encode: ALL, decode: ["pg", "mysql"] },
+}
+
+/** What a value with no column behind it becomes: a boolean on SQLite, a Date as UTC text. @internal */
+export function encodeByValue(value: unknown, dialect: SQLDialect): unknown {
+  if (typeof value === "boolean") return dialect === "sqlite" ? (value ? 1 : 0) : value
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return timestampWire(value, dialect, false)
+  }
+  return value
+}
+
+/**
+ * The value a driver receives for one parameter before the allow-list check: the column's codec
+ * encodes it, or its JavaScript type does when no column is behind it. @internal
+ */
+export function encodeParam(
+  value: unknown,
+  codec: Codec | undefined,
+  dialect: SQLDialect,
+  position: number,
+  column: string | undefined,
+): unknown {
+  if (value === null || value === undefined) return value
+  if (codec === undefined) return encodeByValue(value, dialect)
+  if (codec.passes?.encode?.includes(dialect)) return value
+  if (value instanceof Bound) return value
+  try {
+    return codec.encode(value, dialect)
+  } catch (error) {
+    if (!(error instanceof InvalidParameterError)) throw error
+    const subject = column === undefined ? `parameter ${position}` : `"${column}"`
+    throw new InvalidParameterError({ position, message: `${subject} ${error.message}` })
+  }
+}

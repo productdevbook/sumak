@@ -4,6 +4,7 @@ import { MissingDriverError } from "../driver/execute.ts"
 import { LateValue } from "../plugin/late-bound.ts"
 import type { Binding, CompileFn } from "../plugin/late-bound.ts"
 import type { Printer } from "../printer/types.ts"
+import type { Codec } from "../schema/codec.ts"
 import type { CompiledQuery } from "../types.ts"
 
 let statementCounter = 0
@@ -99,9 +100,14 @@ export interface CompiledQueryFn<P extends Record<string, unknown>, Row = unknow
   run(params: P, options?: { signal?: AbortSignal }): Promise<number>
 }
 
+interface SlotCodec {
+  readonly codec?: Codec | undefined
+  readonly column?: string | undefined
+}
+
 type Slot =
-  | { readonly index: number; readonly name: string; readonly late?: undefined }
-  | { readonly index: number; readonly late: LateValue }
+  | ({ readonly index: number; readonly name: string; readonly late?: undefined } & SlotCodec)
+  | ({ readonly index: number; readonly late: LateValue } & SlotCodec)
 
 interface Prepared<P> {
   readonly sql: string
@@ -111,8 +117,11 @@ interface Prepared<P> {
 function slotsOf(params: readonly unknown[]): { slots: Slot[]; baseParams: unknown[] } {
   const slots: Slot[] = []
   const baseParams = params.map((p, index) => {
-    if (isPlaceholder(p)) slots.push({ index, name: p.name })
-    else if (p instanceof LateValue) slots.push({ index, late: p })
+    if (isPlaceholder(p)) {
+      const { codec, column } = p as PlaceholderMarker & SlotCodec
+      slots.push({ index, name: p.name, codec, column })
+    } else if (p instanceof LateValue)
+      slots.push({ index, late: p, codec: p.codec, column: p.column })
     else return p
     return undefined
   })
@@ -217,7 +226,7 @@ function bind<P extends Record<string, unknown>>(
   sql: string,
   slots: Slot[],
   baseParams: unknown[],
-  coerce: (value: unknown, position: number) => unknown,
+  coerce: (value: unknown, position: number, codec?: Codec, column?: string) => unknown,
 ): (params: P) => CompiledQuery {
   if (slots.length === 0) {
     return function execute(): CompiledQuery {
@@ -228,16 +237,20 @@ function bind<P extends Record<string, unknown>>(
   const names = slots.flatMap((slot) => (slot.late ? [] : [slot.name]))
   if (names.length === baseParams.length) {
     const [a, b, c, d] = names
+    const [sa, sb, sc, sd] = slots
     switch (names.length) {
       case 1:
         return function execute(params: P): CompiledQuery {
-          return { sql, params: [coerce(params[a as string], 1)] }
+          return { sql, params: [coerce(params[a as string], 1, sa?.codec, sa?.column)] }
         }
       case 2:
         return function execute(params: P): CompiledQuery {
           return {
             sql,
-            params: [coerce(params[a as string], 1), coerce(params[b as string], 2)],
+            params: [
+              coerce(params[a as string], 1, sa?.codec, sa?.column),
+              coerce(params[b as string], 2, sb?.codec, sb?.column),
+            ],
           }
         }
       case 3:
@@ -245,9 +258,9 @@ function bind<P extends Record<string, unknown>>(
           return {
             sql,
             params: [
-              coerce(params[a as string], 1),
-              coerce(params[b as string], 2),
-              coerce(params[c as string], 3),
+              coerce(params[a as string], 1, sa?.codec, sa?.column),
+              coerce(params[b as string], 2, sb?.codec, sb?.column),
+              coerce(params[c as string], 3, sc?.codec, sc?.column),
             ],
           }
         }
@@ -256,17 +269,26 @@ function bind<P extends Record<string, unknown>>(
           return {
             sql,
             params: [
-              coerce(params[a as string], 1),
-              coerce(params[b as string], 2),
-              coerce(params[c as string], 3),
-              coerce(params[d as string], 4),
+              coerce(params[a as string], 1, sa?.codec, sa?.column),
+              coerce(params[b as string], 2, sb?.codec, sb?.column),
+              coerce(params[c as string], 3, sc?.codec, sc?.column),
+              coerce(params[d as string], 4, sd?.codec, sd?.column),
             ],
           }
         }
       default:
         return function execute(params: P): CompiledQuery {
           const filled: unknown[] = []
-          for (const name of names) filled.push(coerce(params[name], filled.length + 1))
+          for (const slot of slots) {
+            filled.push(
+              coerce(
+                params[(slot as { name: string }).name],
+                filled.length + 1,
+                slot.codec,
+                slot.column,
+              ),
+            )
+          }
           return { sql, params: filled }
         }
     }
@@ -275,7 +297,12 @@ function bind<P extends Record<string, unknown>>(
   return function execute(params: P): CompiledQuery {
     const filled = baseParams.slice()
     for (const slot of slots) {
-      filled[slot.index] = coerce(slot.late ? slot.late.read() : params[slot.name], slot.index + 1)
+      filled[slot.index] = coerce(
+        slot.late ? slot.late.read() : params[slot.name],
+        slot.index + 1,
+        slot.codec,
+        slot.column,
+      )
     }
     return { sql, params: filled }
   }

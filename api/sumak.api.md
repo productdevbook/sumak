@@ -281,6 +281,31 @@ export interface CheckDef {
 }
 ````
 
+## Codec
+
+- stability: stable
+- declared in: dist/schema/codec.d.mts
+
+````ts
+/**
+ * How a column turns an application value into the value a driver binds, and what the driver
+ * returns back into the application value. Both get the dialect, so one codec serves every database.
+ */
+export interface Codec<TApp = unknown> {
+  /** Shown in errors; stable. */
+  readonly name: string;
+  /** Application value to wire value. Never called with `null` or `undefined`. */
+  encode(value: TApp, dialect: SQLDialect): Wire;
+  /** Driver value to application value. Never called with `null`. */
+  decode(value: unknown, dialect: SQLDialect): TApp;
+  /** Dialects on which `encode` or `decode` returns its argument; those calls are skipped. */
+  readonly passes?: {
+    readonly encode?: readonly SQLDialect[];
+    readonly decode?: readonly SQLDialect[];
+  };
+}
+````
+
 ## ColumnBuilder
 
 - stability: stable
@@ -464,6 +489,8 @@ export interface ColumnDef {
    * {@link FEATURES.OBJECT_COMMENTS}.
    */
   readonly comment?: string;
+  /** How a value is bound against this column and read back from it; set by the column factories. */
+  readonly codec?: Codec;
 }
 ````
 
@@ -1222,6 +1249,11 @@ export interface DriverCallOptions {
    * Drivers that cannot do this ignore it, and the query runs as it always did.
    */
   readonly statementName?: string;
+  /** What the rows will need, so a driver can choose client options; a driver may ignore it. */
+  readonly hints?: {
+    /** A column decodes to a `bigint`: read integers exactly. */
+    readonly bigint?: boolean;
+  };
 }
 ````
 
@@ -3887,7 +3919,7 @@ export interface Printer {
    * hand the driver the same values — a `bigint` reaching `pg` unconverted is
    * rejected by the driver.
    */
-  coerceParam(value: unknown, position?: number): unknown;
+  coerceParam(value: unknown, position?: number, codec?: Codec, column?: string): unknown;
 }
 ````
 
@@ -4164,6 +4196,35 @@ export interface ResultContext {
    * Present for SELECT statements and for DML with RETURNING.
    */
   columnSources?: Readonly<Record<string, string>>;
+}
+````
+
+## ResultDecodeError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/**
+ * A value a driver returned could not become the type its column declares: a `bigint` column in
+ * `number` mode past 2^53, invalid JSON, `infinity` in a timestamp. The message never holds the value.
+ */
+export declare class ResultDecodeError extends SumakError {
+  readonly code = "SUMAK_RESULT_DECODE";
+  /** The table the column belongs to; `undefined` for a computed column. */
+  readonly table: string | undefined;
+  /** The column, or the output name of a computed one; `undefined` until a result plan names it. */
+  readonly column: string | undefined;
+  /** The `name` of the codec that refused. */
+  readonly codec: string;
+  readonly reason: string;
+  constructor(args: {
+    codec: string;
+    reason: string;
+    table?: string | undefined;
+    column?: string | undefined;
+    cause?: unknown;
+  });
 }
 ````
 
@@ -5381,6 +5442,8 @@ export declare class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialec
   dialectName(): D;
   transactionalDdl(): boolean;
   onQuery(): OnQueryListener | undefined;
+  /** What decoding the rows of `node` needs; `undefined` when its rows pass through. */
+  resultPlan(node: ASTNode): ResultPlan | undefined;
   /** Rows through the plugins' and hooks' `transformResult`. */
   transformResult(rows: Row[], ctx?: ResultContext): Row[];
   /** Run a compiled query through the driver and the result pipeline. */
@@ -5446,7 +5509,7 @@ export declare abstract class SumakError extends Error {
 - declared in: dist/errors.d.mts
 
 ````ts
-export type SumakErrorCode = "SUMAK_QUERY_EMPTY" | "SUMAK_QUERY_CONFLICT" | "SUMAK_QUERY_INVALID" | "SUMAK_QUERY_UNKNOWN_COLUMN" | "SUMAK_QUERY_GENERATED_COLUMN" | "SUMAK_QUERY_UNKNOWN_ALIAS" | "SUMAK_QUERY_ALL_ROWS" | "SUMAK_QUERY_NO_RETURNING" | "SUMAK_ARG_INVALID" | "SUMAK_EXPR_INVALID" | "SUMAK_AST_INVALID" | "SUMAK_AST_UNREACHABLE" | "SUMAK_INTERNAL_BUG" | "SUMAK_DDL_INVALID" | "SUMAK_DIALECT_UNSUPPORTED" | "SUMAK_PARAM_TYPE" | "SUMAK_SECURITY_UNSAFE_INPUT" | "SUMAK_ROW_SCOPE" | "SUMAK_ROW_CROSS_TENANT_JOIN" | "SUMAK_CONFIG_INVALID" | "SUMAK_CONTEXT_MISSING" | "SUMAK_SCHEMA_INVALID" | "SUMAK_VALIDATION_FAILED" | "SUMAK_CASL_FORBIDDEN" | "SUMAK_CASL_UNSUPPORTED_OPERATOR" | "SUMAK_CASL_NO_AST" | "SUMAK_DRIVER_MISSING" | "SUMAK_DRIVER_UNSUPPORTED" | "SUMAK_TX_UNSUPPORTED" | "SUMAK_TX_CLOSED" | "SUMAK_TX_NESTED_OPTIONS" | "SUMAK_TX_ROLLED_BACK" | "SUMAK_TX_CLOSE" | "SUMAK_CONNECTION_CLOSED" | "SUMAK_CONNECTION_UNSUPPORTED" | "SUMAK_RUN_ABORTED" | "SUMAK_RUN_TIMEOUT" | "SUMAK_ROW_NOT_FOUND" | "SUMAK_ROW_TOO_MANY" | "SUMAK_DB_UNIQUE" | "SUMAK_DB_FOREIGN_KEY" | "SUMAK_DB_NOT_NULL" | "SUMAK_DB_CHECK" | "SUMAK_DB_SERIALIZATION" | "SUMAK_DB_DEADLOCK" | "SUMAK_DB_TIMEOUT" | "SUMAK_DB_CANCELLED" | "SUMAK_DB_CONNECTION" | "SUMAK_DB_UNKNOWN" | "SUMAK_MIGRATE_STEP_FAILED" | "SUMAK_MIGRATE_DRIVER_REQUIRED" | "SUMAK_MIGRATE_RENAME" | "SUMAK_MIGRATE_DESTRUCTIVE" | "SUMAK_MIGRATE_ENUM" | "SUMAK_MIGRATE_PLAN_INVALID" | "SUMAK_MIGRATE_WOULD_FAIL" | "SUMAK_MIGRATE_LOCK_TIMEOUT" | "SUMAK_CLI_USAGE" | "SUMAK_CLI_CONFIG" | "SUMAK_CLI_REFUSED" | "SUMAK_DIALECT_PARAM_LIMIT" | "SUMAK_DIALECT_IDENTIFIER_LENGTH" | "SUMAK_RESULT_NOT_SCOPED" | "SUMAK_VALIDATION_ROW" | "SUMAK_CURSOR_INVALID";
+export type SumakErrorCode = "SUMAK_QUERY_EMPTY" | "SUMAK_QUERY_CONFLICT" | "SUMAK_QUERY_INVALID" | "SUMAK_QUERY_UNKNOWN_COLUMN" | "SUMAK_QUERY_GENERATED_COLUMN" | "SUMAK_QUERY_UNKNOWN_ALIAS" | "SUMAK_QUERY_ALL_ROWS" | "SUMAK_QUERY_NO_RETURNING" | "SUMAK_ARG_INVALID" | "SUMAK_EXPR_INVALID" | "SUMAK_AST_INVALID" | "SUMAK_AST_UNREACHABLE" | "SUMAK_INTERNAL_BUG" | "SUMAK_DDL_INVALID" | "SUMAK_DIALECT_UNSUPPORTED" | "SUMAK_PARAM_TYPE" | "SUMAK_RESULT_DECODE" | "SUMAK_SECURITY_UNSAFE_INPUT" | "SUMAK_ROW_SCOPE" | "SUMAK_ROW_CROSS_TENANT_JOIN" | "SUMAK_CONFIG_INVALID" | "SUMAK_CONTEXT_MISSING" | "SUMAK_SCHEMA_INVALID" | "SUMAK_VALIDATION_FAILED" | "SUMAK_CASL_FORBIDDEN" | "SUMAK_CASL_UNSUPPORTED_OPERATOR" | "SUMAK_CASL_NO_AST" | "SUMAK_DRIVER_MISSING" | "SUMAK_DRIVER_UNSUPPORTED" | "SUMAK_TX_UNSUPPORTED" | "SUMAK_TX_CLOSED" | "SUMAK_TX_NESTED_OPTIONS" | "SUMAK_TX_ROLLED_BACK" | "SUMAK_TX_CLOSE" | "SUMAK_CONNECTION_CLOSED" | "SUMAK_CONNECTION_UNSUPPORTED" | "SUMAK_RUN_ABORTED" | "SUMAK_RUN_TIMEOUT" | "SUMAK_ROW_NOT_FOUND" | "SUMAK_ROW_TOO_MANY" | "SUMAK_DB_UNIQUE" | "SUMAK_DB_FOREIGN_KEY" | "SUMAK_DB_NOT_NULL" | "SUMAK_DB_CHECK" | "SUMAK_DB_SERIALIZATION" | "SUMAK_DB_DEADLOCK" | "SUMAK_DB_TIMEOUT" | "SUMAK_DB_CANCELLED" | "SUMAK_DB_CONNECTION" | "SUMAK_DB_UNKNOWN" | "SUMAK_MIGRATE_STEP_FAILED" | "SUMAK_MIGRATE_DRIVER_REQUIRED" | "SUMAK_MIGRATE_RENAME" | "SUMAK_MIGRATE_DESTRUCTIVE" | "SUMAK_MIGRATE_ENUM" | "SUMAK_MIGRATE_PLAN_INVALID" | "SUMAK_MIGRATE_WOULD_FAIL" | "SUMAK_MIGRATE_LOCK_TIMEOUT" | "SUMAK_CLI_USAGE" | "SUMAK_CLI_CONFIG" | "SUMAK_CLI_REFUSED" | "SUMAK_DIALECT_PARAM_LIMIT" | "SUMAK_DIALECT_IDENTIFIER_LENGTH" | "SUMAK_RESULT_NOT_SCOPED" | "SUMAK_VALIDATION_ROW" | "SUMAK_CURSOR_INVALID";
 ````
 
 ## SumakHooks
@@ -6496,7 +6559,16 @@ export declare function audit(config: AuditTimestampConfig): SumakPlugin;
 - declared in: dist/schema/column.d.mts
 
 ````ts
+/** Read as a `bigint`; `{ mode: "number" }` reads a `number` and throws past 2^53. */
 export declare function bigint(): NullableColumn<bigint, bigint | number, bigint | number>;
+
+export declare function bigint(options: {
+  mode: "bigint";
+}): NullableColumn<bigint, bigint | number, bigint | number>;
+
+export declare function bigint(options: {
+  mode: "number";
+}): NullableColumn<number, bigint | number, bigint | number>;
 ````
 
 ## bigserial
@@ -6695,7 +6767,8 @@ export declare function dataMasking(config: DataMaskingConfig): SumakPlugin;
 - declared in: dist/schema/column.d.mts
 
 ````ts
-export declare function date(): NullableColumn<Date, Date | string, Date | string>;
+/** A calendar date as `"YYYY-MM-DD"`; a `Date` written to it becomes its UTC date. */
+export declare function date(): NullableColumn<string, string | Date, string | Date>;
 ````
 
 ## debugLogger
@@ -6951,7 +7024,16 @@ export declare function notExists(query: RowSource<unknown>): Expression<boolean
 - declared in: dist/schema/column.d.mts
 
 ````ts
+/** Read as a `string`, which keeps every digit; `{ mode: "number" }` reads a `number`. */
 export declare function numeric(precision?: number, scale?: number): NullableColumn<string, string | number, string | number>;
+
+export declare function numeric(options: {
+  mode: "string";
+}): NullableColumn<string, string | number, string | number>;
+
+export declare function numeric(options: {
+  mode: "number";
+}): NullableColumn<number, string | number, string | number>;
 ````
 
 ## optimisticLock

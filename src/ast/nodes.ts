@@ -157,6 +157,10 @@ export interface ParamNode {
   type: "param"
   index: number
   value: unknown
+  /** The codec of the column this value is bound against; the printer encodes with it. */
+  codec?: import("../schema/codec.ts").Codec
+  /** `table.column` behind `codec`, named in the error an unencodable value throws. */
+  column?: string
 }
 
 export interface RawNode {

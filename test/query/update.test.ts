@@ -191,7 +191,7 @@ describe("UPDATE SQL on every dialect", () => {
     expectWrite((w) => w.update("users").set({ active: false }).allRows(), {
       pg: ['UPDATE "users" SET "active" = $1', [false]],
       mysql: ["UPDATE `users` SET `active` = ?", [false]],
-      sqlite: ['UPDATE "users" SET "active" = ?', [false]],
+      sqlite: ['UPDATE "users" SET "active" = ?', [0]],
       mssql: ["UPDATE [users] SET [active] = @p0", [false]],
     })
   })
@@ -345,7 +345,7 @@ describe("UPDATE SQL on every dialect", () => {
         ],
         sqlite: [
           'UPDATE "users" SET "active" = ? WHERE ("age" > ?) ORDER BY "age" DESC LIMIT 10',
-          [false, 18],
+          [0, 18],
         ],
         mssql: { throws: "UPDATE with LIMIT/ORDER BY — use a CTE: WITH cte AS (SELECT TOP N ... " },
       },
@@ -369,7 +369,7 @@ describe("UPDATE SQL on every dialect", () => {
         ],
         sqlite: [
           'UPDATE "users" SET "active" = ? WHERE ("age" > ?) ORDER BY "age" DESC LIMIT 10',
-          [false, 18],
+          [0, 18],
         ],
         mssql: { throws: "UPDATE with LIMIT/ORDER BY — use a CTE: WITH cte AS (SELECT TOP N ... " },
       },
@@ -520,7 +520,7 @@ describe("UPDATE SQL on every dialect", () => {
         ],
         sqlite: [
           'UPDATE "users" SET "active" = ? WHERE (EXISTS (SELECT "id" FROM "posts" WHERE ("user_id" = "users"."id")))',
-          [false],
+          [0],
         ],
         mssql: [
           "UPDATE [users] SET [active] = @p0 WHERE (EXISTS (SELECT [id] FROM [posts] WHERE ([user_id] = [users].[id])))",

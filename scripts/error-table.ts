@@ -37,6 +37,7 @@ const {
   NestedTransactionOptionsError,
   NoReturningError,
   NotFoundError,
+  ResultDecodeError,
   RowScopeError,
   TooManyRowsError,
   TransactionClosedError,
@@ -237,6 +238,12 @@ export const ERROR_SAMPLES: readonly ErrorSample[] = [
     entry: "sumak",
     make: () => new NotFoundError("select 1"),
     when: "`.one()` got no row.",
+  },
+  {
+    name: "ResultDecodeError",
+    entry: "sumak",
+    make: () => new ResultDecodeError({ codec: "json", reason: "x" }),
+    when: "A value a driver returned cannot become the type its column declares.",
   },
   {
     name: "RowScopeError",

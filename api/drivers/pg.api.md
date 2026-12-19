@@ -48,6 +48,13 @@ export interface PgPool extends PgQueryable {
  * types sometimes leak `any` in places; we quote only what we need.
  */
 export interface PgQueryable {
+  /** Present on a `pg.Client`; the adapter reads dates as text through it. */
+  getTypeParser?(oid: number, format?: string): (value: string) => unknown;
+  /** Present on a `pg.Pool`; a client built from `options` has the same parsers. */
+  Client?: new (config?: unknown) => {
+    getTypeParser(oid: number, format?: string): (value: string) => unknown;
+  };
+  options?: unknown;
   /**
    * `node-postgres` accepts either the text and values, or a config object.
    * The config form is how a statement gets a name, which is what makes the
@@ -69,9 +76,13 @@ export interface PgQueryable {
 ````ts
 /** A named statement, in the shape `node-postgres` expects. */
 export interface PgStatement {
-  name: string;
+  name?: string;
   text: string;
   values?: readonly unknown[];
+  /** Per-query type parsers. */
+  types?: {
+    getTypeParser(oid: number, format?: string): (value: string) => unknown;
+  };
 }
 ````
 

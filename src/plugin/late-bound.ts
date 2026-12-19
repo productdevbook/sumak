@@ -1,4 +1,5 @@
 import type { ASTNode } from "../ast/nodes.ts"
+import type { Codec } from "../schema/codec.ts"
 import type { CompiledQuery } from "../types.ts"
 
 /**
@@ -7,7 +8,15 @@ import type { CompiledQuery } from "../types.ts"
  * @internal
  */
 export class LateValue {
-  constructor(readonly read: () => unknown) {}
+  readonly read: () => unknown
+  readonly codec: Codec | undefined
+  readonly column: string | undefined
+
+  constructor(read: () => unknown, codec?: Codec, column?: string) {
+    this.read = read
+    this.codec = codec
+    this.column = column
+  }
 }
 
 /** How a compiled query wants its per-request values, filled in while the plugins run. */
