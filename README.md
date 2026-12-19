@@ -133,7 +133,7 @@ const adults = await db
 ```
 
 > [!NOTE]
-> Coming from sumak 0.4? In 0.5 every value has the type its column declares (`date()` is a string, `bigint()` a `bigint`, `numeric()` a string), every error has a code and every name has one entry. See [MIGRATION.md](./MIGRATION.md#04-to-05); it also has the guides [from 0.3](./MIGRATION.md#03-to-04) and [from 0.2](./MIGRATION.md#02-to-03), with every breaking change before and after.
+> Coming from sumak 0.5? In 0.6 a column has a TypeScript key and a database name (`casing`, `.name()`), a dialect carries the server version it targets, MariaDB is a flavor of the MySQL dialect, and a statement over a database limit throws when it is compiled. See [MIGRATION.md](./MIGRATION.md#05-to-06); it also has the guides [from 0.4](./MIGRATION.md#04-to-05), [from 0.3](./MIGRATION.md#03-to-04) and [from 0.2](./MIGRATION.md#02-to-03), with every breaking change before and after.
 
 The examples below use the schema above, the PostgreSQL dialect, and `db` as defined here, unless a section says otherwise.
 
@@ -155,7 +155,7 @@ The examples below use the schema above, the PostgreSQL dialect, and `db` as def
 
 ## Schema
 
-`defineSchema` takes the tables and, optionally, enums, views, functions, triggers, row level security and policies. It returns one frozen value that `sumak()`, the migration diff, the CLI and `generateSchemaCode` all read.
+`defineSchema` takes the tables and, optionally, `casing`, enums, namespaces (`schemas`), `sequences`, `roles`, `grants`, views, functions, triggers, row level security and policies. It returns one frozen value that `sumak()`, the migration diff, the CLI and `generateSchemaCode` all read. Namespaces, sequences, roles and tables in another database are in [Migrations](#namespaces-and-sequences).
 
 ### Columns
 
@@ -183,14 +183,15 @@ const schema = defineSchema({
 - `.references("table", "column")` is a foreign key. Both names are checked against the schema.
 - Also: `.unique()`, `.check()`, `.onDelete()`, `.onUpdate()`, `.comment()`. Table level constraints, composite keys and indexes go through `defineTable(name, columns, { constraints, indexes })`.
 
-The factories are `integer`, `bigint`, `smallint`, `serial`, `bigserial`, `text`, `varchar`, `char`, `boolean`, `timestamp`, `timestamptz`, `date`, `time`, `interval`, `uuid`, `json`, `jsonb`, `numeric`, `real`, `doublePrecision`, `bytea` and `enumType`. `sumak/schema` re-exports them; that entry is deprecated and goes in 0.6.
+The factories are `integer`, `bigint`, `smallint`, `serial`, `bigserial`, `text`, `varchar`, `char`, `boolean`, `timestamp`, `timestamptz`, `date`, `time`, `interval`, `uuid`, `json`, `jsonb`, `numeric`, `real`, `doublePrecision`, `bytea` and `enumType`. Import them from `sumak`.
 
 #### Column names
 
 A column has a TypeScript key and a database name. By default they are the same. `casing: "snake_case"` prints every key in snake case, and `.name()` sets one column's database name; `.name()` wins over `casing`. Table names are never cased: the key is the table's name.
 
 ```ts
-import { defineSchema, serial, text, timestamp } from "sumak"
+import { defineSchema, serial, sumak, text, timestamp } from "sumak"
+import { pgDialect } from "sumak/pg"
 
 const schema = defineSchema({
   casing: "snake_case",
@@ -203,12 +204,13 @@ const schema = defineSchema({
     },
   },
 })
+const db = sumak({ dialect: pgDialect(), schema })
 
 db.selectFrom("users").select("userName", "createdAt").toSQL()
 // SELECT "user_name" AS "userName", "created_at" AS "createdAt" FROM "users"
 ```
 
-Queries, hooks, plugin options and result rows use the keys; SQL, DDL, indexes, constraints, `generateDDL` and migrations use the database names. `select *` and `returning` come back under the keys. Two keys that print one name throw `InvalidSchemaError` at `defineSchema()`. In `renames`, `typeMigrations` and `backfill` a column is its database name. `sumak introspect` writes `casing: "snake_case"` when every column of the live schema fits it (`--casing auto|snake_case|none`). A plugin's default column (`deleted_at`, `tenant_id`, `created_at`, `version`, ...) is a database name: it must exist on every listed table, or `sumak()` throws `InvalidConfigError`. To read snake_case rows as camelCase, use `casing` instead of a plugin.
+Queries, hooks, plugin options and result rows use the keys; SQL, DDL, indexes, constraints, `generateDDL` and migrations use the database names. `selectAll()` and `returningAll()` come back under the keys. Two keys that print one name throw `InvalidSchemaError` at `defineSchema()`. In `renames`, `typeMigrations` and `backfill` a column is its database name. `sumak introspect` writes `casing: "snake_case"` when every column of the live schema fits it (`--casing auto|snake_case|none`). A plugin's default column (`deleted_at`, `tenant_id`, `created_at`, `version`, ...) is a database name: it must exist on every listed table, or `sumak()` throws `InvalidConfigError`. To read snake_case rows as camelCase, use `casing` instead of a plugin.
 
 #### Column codecs
 
@@ -298,6 +300,71 @@ The dimensions of `.array(n)` are documentation: PostgreSQL stores them (`attndi
 
 The schema does not create extensions and the diff does not manage them. `vector(1536)` to `vector(768)` diffs to `ALTER COLUMN … SET DATA TYPE vector(768)`; a `USING` clause comes only from `typeMigrations`. `introspect` and `sumak introspect` read an array back as `.array(attndims)` and a type with no factory as a `customType`.
 
+#### Identity columns
+
+`integer()`, `smallint()` and `bigint()` can be identity columns: the database numbers the rows. The column is NOT NULL and is not a primary key by itself.
+
+```ts
+import { bigint, defineSchema, integer, text } from "sumak"
+
+const schema = defineSchema({
+  tables: {
+    tickets: {
+      id: integer().generatedAlwaysAsIdentity({ startWith: 1000 }).primaryKey(),
+      ref: bigint().generatedByDefaultAsIdentity(),
+      title: text().notNull(),
+    },
+  },
+})
+// PostgreSQL: "id" integer GENERATED ALWAYS AS IDENTITY (START WITH 1000) PRIMARY KEY NOT NULL
+// SQL Server: [id] int IDENTITY(1000,1) PRIMARY KEY NOT NULL
+```
+
+- `generatedAlwaysAsIdentity()`: the column is absent from insert and update rows, like `generatedAlwaysAs`; writing it throws `GeneratedColumnError`. `.overridingSystemValue()` before `.values()` lets an insert give it (PostgreSQL).
+- `generatedByDefaultAsIdentity()`: optional on insert, writable on update. PostgreSQL only; SQL Server refuses it when DDL is printed (an IDENTITY column there refuses a value), and the message names `generatedAlwaysAsIdentity()`.
+- Options: `startWith`, `incrementBy`; PostgreSQL also `minValue`, `maxValue`, `cache` and `cycle`. SQL Server takes the first two and throws `UnsupportedDialectFeatureError` for the rest. MySQL and SQLite throw it for any identity column and name `serial()`.
+- A column cannot be an identity and also have `.defaultTo()` or `generatedAlwaysAs()`: `defineSchema()` throws `InvalidSchemaError`.
+- A migration compares the kind (always or by default), not the options: they are creation parameters. A `serial` that becomes an identity column is four steps in one plan, not gated by `allowDestructive`: `DROP DEFAULT`, `DROP SEQUENCE`, `ADD GENERATED` and a `setval` that moves the sequence past the rows that exist. `ALWAYS` and `BY DEFAULT` swap with `SET GENERATED`. An identity column that becomes a `serial` throws `InvalidMigrationPlanError`; one that becomes a plain column is `DROP IDENTITY` and needs `allowDestructive`. SQL Server cannot add or change an IDENTITY in place (`InvalidMigrationPlanError`: rebuild the table); its `IDENTITY(1,1)` is a `serial()`.
+- `introspectPg` and `sumak introspect` write `generatedAlwaysAsIdentity()` or `generatedByDefaultAsIdentity()`, with `startWith` and `incrementBy` when they are not 1.
+
+#### Application-side defaults
+
+`$defaultFn(fn)` makes the column optional on insert and binds `fn()` once per row that lacks it. `$onUpdate(fn)` appends `column = fn()` to every UPDATE, upsert update, MERGE update, `softDelete()` and `restore()` that does not set the column. The value goes through the column's codec like any other.
+
+```ts
+import { defineSchema, sumak, text, timestamp, uuid } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const schema = defineSchema({
+  casing: "snake_case",
+  tables: {
+    notes: {
+      id: uuid()
+        .notNull()
+        .$defaultFn(() => crypto.randomUUID())
+        .primaryKey(),
+      body: text().notNull(),
+      updatedAt: timestamp().$onUpdate(() => new Date()),
+    },
+  },
+})
+const db = sumak({ dialect: pgDialect(), schema })
+
+db.insertInto("notes").values({ body: "hi" }).toSQL()
+// INSERT INTO "notes" ("body", "id") VALUES ($1, $2)
+db.update("notes")
+  .set({ body: "yo" })
+  .where(({ notes }) => notes.body.eq("hi"))
+  .toSQL()
+// UPDATE "notes" SET "body" = $1, "updated_at" = $2 WHERE ("body" = $3)
+```
+
+- The function runs when the statement is built (`toSQL()`, `.many()`, `.exec()`, `.stream()`), once per row, never when the builder is made. A key in the row wins, `null` included; a key whose value is `undefined` counts as absent. A function that returns `undefined` throws `InvalidParameterError` naming the column; one that throws propagates.
+- In a `toCompiled()` query or `db.prepared()` the value is read at each call, and `.sql` shows a placeholder.
+- It does not run for `insertInto().fromSelect()`, `.defaultValues()`, `onConflict().doNothing()` or DELETE.
+- Neither changes the DDL, the diff or the introspected code. `$defaultFn` may be combined with `.defaultTo()`: the function wins when the call omits the column.
+- `audit()` stamps `updated_at` with `CURRENT_TIMESTAMP` in SQL and skips a column the statement already sets; use `audit()` or `$onUpdate` for a column, not both.
+
 ### MySQL, SQLite and SQL Server types
 
 ```ts
@@ -323,14 +390,17 @@ SQLite table options go on `defineTable`: `defineTable("kv", columns, { strict: 
 ### Enumerated text columns
 
 ```ts
+import { defineSchema, serial, text } from "sumak"
+
 const schema = defineSchema({
   tables: {
     orders: { id: serial().primaryKey(), status: text().oneOf(["draft", "paid"]).notNull() },
   },
 })
 // status: "draft" | "paid"
-// pg, sqlite, mssql: status text NOT NULL CONSTRAINT orders_status_check CHECK (status IN ('draft', 'paid'))
-// mysql:             status enum('draft','paid') NOT NULL
+// PostgreSQL, SQLite: "status" text NOT NULL CONSTRAINT "orders_status_check" CHECK (("status" IN ('draft', 'paid')))
+// SQL Server:         [status] nvarchar(max) NOT NULL CONSTRAINT [orders_status_check] CHECK (([status] IN (N'draft', N'paid')))
+// MySQL:              `status` enum('draft','paid') NOT NULL
 ```
 
 `oneOf` works on `text`, `varchar` and `char`. `enumType(...values)` is an alias, and a `namedEnum` column prints this form on MySQL, SQLite and SQL Server (PostgreSQL keeps its type). Adding a value diffs to `DROP CONSTRAINT` then `ADD CONSTRAINT` (`MODIFY COLUMN` on MySQL) and is not destructive; on SQLite that ALTER needs 3.53.0 and `applyMigration` refuses below it. MySQL outside strict mode stores `''` for a value not in the list; sumak does not set `sql_mode`.
@@ -540,6 +610,8 @@ db.selectFrom("users")
 
 ```ts
 import { escapeLike } from "sumak"
+
+const term = "50%" // user text
 
 db.selectFrom("users")
   .select("id")
@@ -1168,69 +1240,6 @@ db.selectFrom("users")
 
 To find every place raw SQL enters a codebase, scan the AST in CI with `findRawNodes(node)` / `hasRawNodes(node)` (both take the node from `.build()`), or install `setUnsafeWarnHandler(handler)` in development to be told when `unsafeSqlFn` runs.
 
-#### Identity columns
-
-`integer()`, `smallint()` and `bigint()` can be identity columns: the database numbers the rows. The column is NOT NULL and is not a primary key by itself.
-
-```ts
-import { bigint, defineSchema, integer, text } from "sumak"
-
-const schema = defineSchema({
-  tables: {
-    tickets: {
-      id: integer().generatedAlwaysAsIdentity({ startWith: 1000 }).primaryKey(),
-      ref: bigint().generatedByDefaultAsIdentity(),
-      title: text().notNull(),
-    },
-  },
-})
-// PostgreSQL: "id" integer GENERATED ALWAYS AS IDENTITY (START WITH 1000) PRIMARY KEY NOT NULL
-// SQL Server: [id] int IDENTITY(1000,1) PRIMARY KEY NOT NULL
-```
-
-- `generatedAlwaysAsIdentity()`: the column is absent from insert and update rows, like `generatedAlwaysAs`; writing it throws `GeneratedColumnError`. `.overridingSystemValue()` before `.values()` lets an insert give it (PostgreSQL).
-- `generatedByDefaultAsIdentity()`: optional on insert, writable on update. PostgreSQL only; SQL Server refuses it when DDL is printed (an IDENTITY column there refuses a value), and the message names `generatedAlwaysAsIdentity()`.
-- Options: `startWith`, `incrementBy`; PostgreSQL also `minValue`, `maxValue`, `cache` and `cycle`. SQL Server takes the first two and throws `UnsupportedDialectFeatureError` for the rest. MySQL and SQLite throw it for any identity column and name `serial()`.
-- A column cannot be an identity and also have `.defaultTo()` or `generatedAlwaysAs()`: `defineSchema()` throws `InvalidSchemaError`.
-- A migration compares the kind (always or by default), not the options: they are creation parameters. A `serial` that becomes an identity column is four steps in one plan, not gated by `allowDestructive`: `DROP DEFAULT`, `DROP SEQUENCE`, `ADD GENERATED` and a `setval` that moves the sequence past the rows that exist. `ALWAYS` and `BY DEFAULT` swap with `SET GENERATED`. An identity column that becomes a `serial` throws `InvalidMigrationPlanError`; one that becomes a plain column is `DROP IDENTITY` and needs `allowDestructive`. SQL Server cannot add or change an IDENTITY in place (`InvalidMigrationPlanError`: rebuild the table); its `IDENTITY(1,1)` is a `serial()`.
-- `introspectPg` and `sumak introspect` write `generatedAlwaysAsIdentity()` or `generatedByDefaultAsIdentity()`, with `startWith` and `incrementBy` when they are not 1.
-
-#### Application-side defaults
-
-`$defaultFn(fn)` makes the column optional on insert and binds `fn()` once per row that lacks it. `$onUpdate(fn)` appends `column = fn()` to every UPDATE, upsert update, MERGE update, `softDelete()` and `restore()` that does not set the column. The value goes through the column's codec like any other.
-
-```ts
-import { defineSchema, text, timestamp, uuid } from "sumak"
-
-const schema = defineSchema({
-  casing: "snake_case",
-  tables: {
-    notes: {
-      id: uuid()
-        .notNull()
-        .$defaultFn(() => crypto.randomUUID())
-        .primaryKey(),
-      body: text().notNull(),
-      updatedAt: timestamp().$onUpdate(() => new Date()),
-    },
-  },
-})
-
-db.insertInto("notes").values({ body: "hi" }).toSQL()
-// INSERT INTO "notes" ("body", "id") VALUES ($1, $2)
-db.update("notes")
-  .set({ body: "yo" })
-  .where(({ notes }) => notes.body.eq("hi"))
-  .toSQL()
-// UPDATE "notes" SET "body" = $1, "updated_at" = $2 WHERE ("body" = $3)
-```
-
-- The function runs when the statement is built (`toSQL()`, `.many()`, `.exec()`, `.stream()`), once per row, never when the builder is made. A key in the row wins, `null` included; a key whose value is `undefined` counts as absent. A function that returns `undefined` throws `InvalidParameterError` naming the column; one that throws propagates.
-- In a `toCompiled()` query or `db.prepared()` the value is read at each call, and `.sql` shows a placeholder.
-- It does not run for `insertInto().fromSelect()`, `.defaultValues()`, `onConflict().doNothing()` or DELETE.
-- Neither changes the DDL, the diff or the introspected code. `$defaultFn` may be combined with `.defaultTo()`: the function wins when the call omits the column.
-- `audit()` stamps `updated_at` with `CURRENT_TIMESTAMP` in SQL and skips a column the statement already sets; use `audit()` or `$onUpdate` for a column, not both.
-
 ## INSERT
 
 `values` takes one row or an array of rows. Columns that are generated, have a default or are nullable may be left out; the others are required by the type. Rows in one call may omit different optional columns: the gap is filled with `DEFAULT`. `values()`, `set()`, `doUpdate` and MERGE refuse a column the schema does not have and a generated column.
@@ -1427,7 +1436,7 @@ db.selectFrom("users").select("id").explain({ format: "JSON" }).toSQL()
 
 ## Dialects
 
-Four databases: PostgreSQL, MySQL, SQLite and SQL Server. The instance is typed by its dialect, and the same query prints that database's SQL.
+Five databases: PostgreSQL, MySQL, MariaDB, SQLite and SQL Server. MariaDB is the MySQL dialect with `flavor: "mariadb"` (see [Versions and MariaDB](#versions-and-mariadb)). The instance is typed by its dialect, and the same query prints that database's SQL.
 
 ```ts
 import { sumak } from "sumak"
@@ -1481,7 +1490,8 @@ The dialect is in the type of the instance, so what a database lacks does not co
 The feature matrix behind this is public: `FEATURES`, `supportsFeature(dialect, feature)`, `assertFeature(dialect, feature)` and `dialectsForFeature(feature)`. Each entry has a `label`, the `dialects` that have it, the first version of each engine (`since`) and a `hint`. `supportsFeature` and `assertFeature` take a dialect value, which knows its version, or a name, which stands for the oldest supported release.
 
 ```ts
-import { FEATURES, assertFeature, dialectsForFeature, supportsFeature } from "sumak"
+import { assertFeature, dialectsForFeature, supportsFeature } from "sumak"
+import { pgDialect } from "sumak/pg"
 
 supportsFeature("pg", "RETURNING") // true
 supportsFeature(pgDialect({ version: 17 }), "MERGE_RETURNING") // true
@@ -1501,6 +1511,12 @@ RETURNING is not supported in mysql 8.4. Read the row back with a SELECT in the 
 A dialect says which server the SQL is for. Set `version` to the oldest server you run. On SQL Server, use the lower of the server version and the database compatibility level. The default is the oldest release sumak supports: PostgreSQL 15, MySQL 8.4, MariaDB 10.11, SQLite 3.45, SQL Server 2019.
 
 ```ts
+import { sumak } from "sumak"
+import { mssqlDialect } from "sumak/mssql"
+import { mysqlDialect } from "sumak/mysql"
+import { pgDialect } from "sumak/pg"
+import { sqliteDialect } from "sumak/sqlite"
+
 const pg = sumak({ dialect: pgDialect({ version: 17 }), schema })
 const maria = sumak({ dialect: mysqlDialect({ flavor: "mariadb", version: "11.4" }), schema })
 const lite = sumak({ dialect: sqliteDialect({ version: "3.45" }), schema })
@@ -1511,7 +1527,7 @@ A feature newer than the version throws `UnsupportedDialectFeatureError` at comp
 
 `flavor: "mariadb"` makes the MySQL dialect print what MariaDB runs: `RETURNING` on `INSERT` and `DELETE` (on `UPDATE` from 13.0), `LOCK IN SHARE MODE` for a shared lock, a `VALUES` table without `ROW`. What MariaDB lacks (`CAST(… AS JSON)`, `ANY_VALUE`, `LATERAL`, `GROUPING()`, `REGEXP_LIKE`, `EXPLAIN ANALYZE`) throws. A MariaDB `RETURNING` runs through the `sumak/drivers/mysql2` driver, `.one()` and `.many()` included.
 
-`db.dialect.capabilities` is a frozen record of the limits and forms of the database (`maxParameters`, `maxIdentifierLength`, `maxRowsPerValues`, `nativeBoolean`, `returning`, `upsert`, `transactionalDdl`, ...). sumak does not enforce it yet.
+`db.dialect.capabilities` is a frozen record of the limits and forms of the database (`maxParameters`, `maxIdentifierLength`, `maxRowsPerValues`, `nativeBoolean`, `returning`, `upsert`, `transactionalDdl`, ...). sumak checks the parameter, row and name limits in it when a statement is compiled (see [Limits](#limits)).
 
 ```ts
 db.dialect.capabilities.maxParameters // 65535 on PostgreSQL and MySQL, 32766 on SQLite, 2098 on SQL Server
@@ -1529,6 +1545,8 @@ The same query is not printed the same everywhere; each printer follows what its
 - **SQLite.** An upsert from a SELECT gets `WHERE true`, so `ON CONFLICT` is not read as a join.
 
 ### Where the functions exist
+
+The MySQL column is the MySQL dialect, MariaDB included. A function MariaDB lacks throws at compile (see [Versions and MariaDB](#versions-and-mariadb)).
 
 | Function                                                                                                                                   | PostgreSQL | MySQL | SQLite | SQL Server |
 | ------------------------------------------------------------------------------------------------------------------------------------------ | :--------: | :---: | :----: | :--------: |
@@ -1762,8 +1780,8 @@ CREATE TABLE "posts" ("id" serial PRIMARY KEY NOT NULL, "userId" integer NOT NUL
 | `text`                 | as is     | as is, not as a key               | `nvarchar(max)`, not as a key    |
 | `varchar(n)`           | as is     | as is                             | `nvarchar(n)`                    |
 | `char(n)`              | as is     | as is                             | `nchar(n)`                       |
-| `timestamp`            | as is     | as is                             | `datetime2`                      |
-| `timestamptz`          | as is     | `timestamp` (to 2038)             | `datetimeoffset`                 |
+| `timestamp`            | as is     | `datetime(6)`                     | `datetime2`                      |
+| `timestamptz`          | as is     | `datetime(6)`                     | `datetimeoffset`                 |
 | `doublePrecision`      | as is     | as is                             | `float`                          |
 | `uuid`                 | `text`    | `char(36)`                        | `uniqueidentifier`               |
 | `json` / `jsonb`       | `text`    | `json`                            | `nvarchar(max)`                  |
@@ -2849,11 +2867,13 @@ mssqlDb.compile(tx.setTransaction({ isolation: "SNAPSHOT" }))
 | Release savepoint | `RELEASE SAVEPOINT x` | `RELEASE SAVEPOINT x`       | `RELEASE SAVEPOINT x`                    | Not supported        |
 | Commit            | `COMMIT`              | `COMMIT`                    | `COMMIT`                                 | `COMMIT TRANSACTION` |
 
+MariaDB prints the MySQL column.
+
 ---
 
 ## Executing Queries (Driver)
 
-By default, sumak just builds SQL and you execute it. Pass a `Driver` to `sumak({ …, driver })` and every builder gets async execute methods. The `sumak/drivers/*` entries adapt the common clients (`pgDriver`, `mysql2Driver`, `betterSqlite3Driver`, `mssqlDriver`):
+By default, sumak just builds SQL and you execute it. Pass a `Driver` to `sumak({ …, driver })` and every builder gets async execute methods. The `sumak/drivers/*` entries adapt the common clients (`pgDriver`, `mysql2Driver` for MySQL and MariaDB, `betterSqlite3Driver`, `mssqlDriver`):
 
 ```ts
 import { Pool } from "pg"
@@ -3256,7 +3276,7 @@ const schema = defineSchema({
 // SQL Server: SELECT [id] FROM [Billing].[dbo].[invoices]
 ```
 
-SQL Server prints `[catalog].[schema].[table]`, the schema defaulting to `dbo`. MySQL prints a backtick-quoted `catalog.table`; there a database is the schema level, so a catalog together with a schema-qualified key throws `InvalidSchemaError` when `sumak()` is created. PostgreSQL and SQLite throw `UnsupportedDialectFeatureError` when a statement that names the table is printed. Plugins match the table by its schema key (`multiTenant({ tables: ["invoices"] })` for the key `"invoices"`), and the namespace of such a key need not be in `schemas`.
+SQL Server prints `[catalog].[schema].[table]`, the schema defaulting to `dbo`. MySQL prints a backtick-quoted `catalog.table`; there a database is the schema level, so a catalog together with a schema-qualified key throws `InvalidSchemaError` when `sumak()` is created. PostgreSQL and SQLite throw `UnsupportedDialectFeatureError` when a statement that names the table is printed. A plugin names the table by its key: `multiTenant({ tables: ["dbo.invoices"] })` for the key `"dbo.invoices"`. The namespace of such a key need not be in `schemas`.
 
 ### Foreign keys, MySQL types and existing databases
 
@@ -3434,11 +3454,18 @@ Per-dialect entry points: `introspectPg`, `introspectMysql`, `introspectSqlite`,
 - Data types, mapped back to sumak column factories.
 - `notNull` / nullable, single- and multi-column `primaryKey`, `unique`, foreign keys (including composite) with `ON DELETE` / `ON UPDATE` actions.
 - CHECK constraint bodies, from `pg_get_constraintdef` on PostgreSQL, `information_schema.check_constraints` on MySQL 8.0.16 and later, `sys.check_constraints` on SQL Server and `sqlite_master.sql` on SQLite.
-- Named indexes: non-PK, non-UNIQUE indexes round-trip with their column order, `UNIQUE` flag, `USING` method (PostgreSQL, MySQL) and partial `WHERE` predicate.
-- `SERIAL` / `AUTOINCREMENT` / `IDENTITY` detection: a `nextval(…)` default on PostgreSQL, `auto_increment` on MySQL, `is_identity` on SQL Server, pragma info on SQLite.
+- Named indexes: non-PK, non-UNIQUE indexes round-trip with their column order, `UNIQUE` flag, `USING` method (PostgreSQL, MySQL) and partial `WHERE` predicate. On PostgreSQL an index column that is an expression or has an option comes back as an object (`column` or `expression`, `direction`, `nulls`, `opclass`, `collate`), with `include` and `with`. An index it cannot read with certainty comes back as one `expression` entry and a line in `IntrospectedSchema.warnings`.
+- `SERIAL` / `AUTOINCREMENT` detection: a `nextval(…)` default on PostgreSQL, `auto_increment` on MySQL, `is_identity` on SQL Server, pragma info on SQLite.
+- Identity columns: PostgreSQL `GENERATED ALWAYS` or `BY DEFAULT AS IDENTITY` is written as `generatedAlwaysAsIdentity()` or `generatedByDefaultAsIdentity()`. A SQL Server `IDENTITY` with a seed or increment other than 1, or on `smallint`, is `generatedAlwaysAsIdentity({ startWith, incrementBy })`; `IDENTITY(1,1)` on `int` and `bigint` stays `serial()`.
+- PostgreSQL arrays as `.array(n)`, and the factories of `sumak/pg` imported from there. A type with no factory (PostgreSQL `money`, MySQL `datetime(3)` or `timestamp`) is written as a `customType` declared at the top of the file.
+- Column types of MySQL, SQLite and SQL Server: `tinyint`, `mediumint`, `decimal(p, s)`, `nvarchar(n)`, `datetime2`, `money` and `blob` are written with their own factories. MySQL `datetime(6)` is `timestamp()`.
+- A MySQL `ENUM`, and on PostgreSQL and SQLite a CHECK named `<table>_<column>_check` that holds a text column to a list of values, is `text().oneOf([...])`.
 
 ### What `generateSchemaCode` emits
 
+- `generateSchemaCode(found, { casing })` takes `"auto"` (the default), `"snake_case"` or `"none"`. With `auto`, a live schema whose columns all fit snake_case is written with `casing: "snake_case"` and camelCase keys; `none` keeps the database names as keys.
+- Namespaces: `introspect(driver, "pg", { schema: ["public", "billing"] })` reads several, and the output has `schemas`, the qualified table keys and the sequences no column owns (see [Namespaces and sequences](#namespaces-and-sequences)).
+- Roles: `introspect(driver, "pg", { roles: ["app_user"] })` reads those roles and their grants on the introspected tables, and the output has `roles` and `grants` (see [Roles and grants](#roles-and-grants)).
 - `DEFAULT` literals (number, string, boolean, `NULL`) become `.defaultTo(<literal>)`. PostgreSQL `'x'::text` casts are accepted.
 - The `now()` / `CURRENT_TIMESTAMP` / `CURRENT_DATE` / `CURRENT_TIME` family and `gen_random_uuid()` (PostgreSQL), `getdate()` / `newid()` and friends (SQL Server) become `.defaultTo(sql`…`)`. The output then starts with `import { sql } from "sumak"` next to the schema import.
 - `serial` / `bigserial` defaults are implied by the column factory.
@@ -3448,7 +3475,7 @@ Per-dialect entry points: `introspectPg`, `introspectMysql`, `introspectSqlite`,
 
 `introspectPg` also returns `enums`, `views`, `functions`, `triggers`, `rls` and `policies` (objects owned by an extension are skipped, views come in dependency order). When any exist, `generateSchemaCode` emits a `defineSchema({ … })` module with the chained `.functions()`, `.views()`, `.triggers()`, `.rls()` and `.policies()` calls, and enum columns become `<enum>.column()`. Tables-only output stays a plain schema. View queries, function bodies, trigger `WHEN` and policy `USING` / `WITH CHECK` are the SQL text the catalog reports, written with `fromSql`, `.rawBody()` and `sql` templates; plpgsql is not turned back into the typed builder.
 
-Not recovered: materialized views and view options, languages other than `sql` and `plpgsql`, procedures, aggregates, `RETURNS TABLE`, function `SET` / cost / leakproof, trigger enabled state, constraint triggers, enums outside the schema, roles and grants. A policy on a table without RLS is emitted as a TODO comment. Any other `DEFAULT` expression is kept as raw SQL in `defaultExpression`, and `generateSchemaCode` leaves the default out with a `// TODO: DEFAULT <expr>` comment after the column.
+Not recovered: materialized views and view options, languages other than `sql` and `plpgsql`, procedures, aggregates, `RETURNS TABLE`, function `SET` / cost / leakproof, trigger enabled state, constraint triggers, enums outside the schema, roles you did not ask for. A policy on a table without RLS is emitted as a TODO comment. Any other `DEFAULT` expression is kept as raw SQL in `defaultExpression`, and `generateSchemaCode` leaves the default out with a `// TODO: DEFAULT <expr>` comment after the column.
 
 ---
 
@@ -3471,7 +3498,7 @@ export default defineConfig({
 })
 ```
 
-`schema()` returns a `defineSchema()` value, or a `sumak()` instance built from one. A plain `{ tables }` object is no longer accepted: wrap it in `defineSchema`. `namespace` picks the PostgreSQL schema (default `public`); `outFile` is where `generate` and `introspect` write by default. `migrate` and `generate` read and write only the chosen namespace.
+`schema()` returns a `defineSchema()` value, or a `sumak()` instance built from one. A plain `{ tables }` object is no longer accepted: wrap it in `defineSchema`. `namespace` picks the PostgreSQL schema (default `public`); `namespaces` lists more PostgreSQL schemas to read (`migrate` and `generate` default to the `schemas` of the schema definition); `outFile` is where `generate` and `introspect` write by default. Given a `defineSchema()` value, the CLI builds the dialect from `dialect` with its defaults: the oldest supported version, and the MySQL flavor for `"mysql"`. To target MariaDB or a newer version, return a `sumak()` instance: the CLI uses its dialect, and throws when it is for another database than `dialect` names.
 
 ```bash
 sumak migrate plan           # print the DDL that would run; changes nothing
@@ -3495,7 +3522,7 @@ sumak introspect --out src/schema.generated.ts
 
 Views, policies, checks and defaults are compared as the database prints them. On PostgreSQL the schema is created in a scratch schema inside a transaction that is always rolled back; SQLite and SQL Server do the same with prefixed scratch tables, and MySQL uses temporary tables.
 
-**Flags.** Each command declares its flags. `migrate` takes `--allow-destructive`, `--no-transaction` and `--no-lock` (skip the advisory lock); `generate` takes `--out <path>` and `--allow-destructive`; `introspect` takes `--out <path>` and `--print`; every command takes `--config <path>`. A boolean flag never takes the next token, so `sumak migrate --allow-destructive plan` runs `plan`. A value flag (`--out`, `--config`) needs one. An unknown flag, or a flag of another command, exits 1 with a suggestion:
+**Flags.** Each command declares its flags. `migrate` takes `--allow-destructive`, `--no-transaction` and `--no-lock` (skip the advisory lock); `generate` takes `--out <path>` and `--allow-destructive`; `introspect` takes `--out <path>`, `--print`, `--casing auto|snake_case|none` and, on PostgreSQL, `--roles a,b`; every command takes `--config <path>`. A boolean flag never takes the next token, so `sumak migrate --allow-destructive plan` runs `plan`. A value flag (`--out`, `--config`) needs one. An unknown flag, or a flag of another command, exits 1 with a suggestion:
 
 ```text
 unknown flag --allow-destrucive (did you mean --allow-destructive?)
