@@ -1517,7 +1517,7 @@ defineTable(
 // CREATE INDEX "users_lower_email" ON "users" ((lower(email)) "text_pattern_ops", "createdAt" DESC NULLS LAST) INCLUDE ("name") WITH (fillfactor = 70)
 ```
 
-`include` is PostgreSQL and SQL Server; `opclass`, `nulls` and `with` are PostgreSQL; `prefix` (`"email"(10)`) is MySQL; `collate` is PostgreSQL and SQLite; `expression` is PostgreSQL, MySQL and SQLite. Another dialect throws `UnsupportedDialectFeatureError`. `diffSchemas` replaces an index whose definition changed with `DROP INDEX` then `CREATE INDEX`.
+`include` is PostgreSQL and SQL Server; `opclass`, `nulls` and `with` are PostgreSQL; `prefix` (`` `email`(10) ``) is MySQL; `collate` is PostgreSQL and SQLite; `expression` is PostgreSQL, MySQL and SQLite. Another dialect throws `UnsupportedDialectFeatureError`. `diffSchemas` replaces an index whose definition changed with `DROP INDEX` then `CREATE INDEX`.
 
 ### CREATE VIEW and DROP
 
