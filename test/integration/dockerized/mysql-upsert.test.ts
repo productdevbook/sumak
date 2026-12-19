@@ -67,11 +67,12 @@ beforeAll(async () => {
     port: Number(env?.SUMAK_UPSERT_PORT ?? 3307),
     user: "root",
     password: "sumak",
-    database: "sumak_test",
     allowPublicKeyRetrieval: true,
-    connectionLimit: 2,
+    connectionLimit: 1,
   })
   conn = await pool.getConnection()
+  await conn.query("CREATE DATABASE IF NOT EXISTS sumak_upsert")
+  await conn.query("USE sumak_upsert")
   const [info] = await conn.query("SELECT VERSION() AS v")
   mariadb = /mariadb/i.test(info[0].v)
   const version = /^(\d+\.\d+)/.exec(info[0].v)![1]!
