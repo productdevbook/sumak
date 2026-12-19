@@ -160,6 +160,25 @@ describe.skipIf(!enabled)("every column factory on a real server", () => {
       const live = await readLiveSchema(db, after)
       const plan = planMigration(db, live.before, after, { allowDestructive: "ignore" })
       expect(plan.steps).toEqual([])
+      const changed = make({
+        new_name: text().defaultTo("new"),
+        label: text().notNull().defaultTo("other (x)"),
+        list: json(),
+        big: bigint().notNull().defaultTo(4n),
+      })
+      await applyMigration(db, after, changed)
+      await db.insertInto("st_defaults").values({ id: 2 }).exec()
+      expect(
+        await db
+          .selectFrom("st_defaults")
+          .selectAll()
+          .where(({ st_defaults }) => st_defaults.id.eq(2))
+          .one(),
+      ).toEqual({ id: 2, new_name: "new", label: "other (x)", list: null, big: 4n })
+      const again = await readLiveSchema(db, changed)
+      expect(
+        planMigration(db, again.before, changed, { allowDestructive: "ignore" }).steps,
+      ).toEqual([])
       await driver().execute(drop.sql, drop.params)
     },
   )

@@ -91,7 +91,19 @@ interface ColumnContext {
   constraints: readonly TableConstraintNode[]
 }
 
-function isMysqlModifySet(set: AlterColumnSet): boolean {
+const MYSQL_EXPRESSION_DEFAULT = /^(?:\w*text|\w*blob|json)$/i
+
+/** MySQL refuses `SET DEFAULT ('x')` and `SET DEFAULT NULL` on a TEXT or JSON column, not in MODIFY. */
+function isMysqlModify(set: AlterColumnSet, definition: ColumnDefinitionNode | undefined): boolean {
+  if (set.type === "set_default" || set.type === "drop_default") {
+    return (
+      definition !== undefined &&
+      (set.type === "set_default" || !definition.notNull) &&
+      MYSQL_EXPRESSION_DEFAULT.test(
+        mapColumnType("mysql", definition.dataType, definition.dialectTypes).type,
+      )
+    )
+  }
   return (
     set.type === "set_not_null" ||
     set.type === "drop_not_null" ||
@@ -887,7 +899,7 @@ export class DDLPrinter {
           break
         }
         case "alter_column": {
-          if (this.dialect === "mysql" && isMysqlModifySet(action.set)) {
+          if (this.dialect === "mysql" && isMysqlModify(action.set, action.definition)) {
             const pending = modifies.get(action.column)
             if (pending) {
               pending.sets.push(action.set)
@@ -1000,6 +1012,12 @@ export class DDLPrinter {
         case "drop_not_null":
           delete target.notNull
           break
+        case "set_default":
+          target.defaultTo = set.value
+          break
+        case "drop_default":
+          delete target.defaultTo
+          break
         case "set_data_type":
           target.dataType = set.dataType
           if (set.notNull === true) target.notNull = true
@@ -1023,12 +1041,9 @@ export class DDLPrinter {
   }
 
   /** MySQL takes a default of a TEXT, BLOB or JSON column only as an expression in parentheses. */
-  private printDefault(value: ExpressionNode, dataType: string | undefined): string {
+  private printDefault(value: ExpressionNode, dataType: string): string {
     const printed = this.printExpr(value)
-    const wrap =
-      this.dialect === "mysql" &&
-      dataType !== undefined &&
-      /^(?:\w*text|\w*blob|json)$/i.test(dataType)
+    const wrap = this.dialect === "mysql" && MYSQL_EXPRESSION_DEFAULT.test(dataType)
     return wrap ? `(${printed})` : printed
   }
 
@@ -1065,9 +1080,12 @@ export class DDLPrinter {
     if (this.dialect === "mysql") {
       switch (set.type) {
         case "set_default":
-          return `ALTER COLUMN ${col} SET DEFAULT ${this.printDefault(set.value, definition === undefined ? undefined : mapColumnType("mysql", definition.dataType, definition.dialectTypes).type)}`
+          return `ALTER COLUMN ${col} SET DEFAULT ${this.printExpr(set.value)}`
         case "drop_default":
-          return `ALTER COLUMN ${col} DROP DEFAULT`
+          // After DROP DEFAULT an INSERT has to name even a nullable column.
+          return definition === undefined || definition.notNull || definition.primaryKey
+            ? `ALTER COLUMN ${col} DROP DEFAULT`
+            : `ALTER COLUMN ${col} SET DEFAULT NULL`
         case "set_not_null":
         case "drop_not_null":
         case "set_data_type":

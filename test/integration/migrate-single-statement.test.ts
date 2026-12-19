@@ -116,6 +116,28 @@ describe("planned steps", () => {
     ])
   })
 
+  it("mysql changes a text default with MODIFY", () => {
+    const before = make({ note: text(), code: integer() })
+    const after = make({ note: text().defaultTo("x"), code: integer().defaultTo(1) })
+    const db = sumak({ dialect: mysqlDialect(), schema: after })
+    expect(planMigration(db, before, after).steps.map((s) => s.sql)).toEqual([
+      "ALTER TABLE `rows` MODIFY COLUMN `note` text DEFAULT ('x'), ALTER COLUMN `code` SET DEFAULT 1",
+    ])
+  })
+
+  it("mysql leaves a nullable column NULL by default when its default is removed", () => {
+    const before = make({
+      note: text().defaultTo("x"),
+      code: integer().defaultTo(1),
+      kept: integer().notNull().defaultTo(1),
+    })
+    const after = make({ note: text(), code: integer(), kept: integer().notNull() })
+    const db = sumak({ dialect: mysqlDialect(), schema: after })
+    expect(planMigration(db, before, after).steps.map((s) => s.sql)).toEqual([
+      "ALTER TABLE `rows` MODIFY COLUMN `note` text, ALTER COLUMN `code` SET DEFAULT NULL, ALTER COLUMN `kept` DROP DEFAULT",
+    ])
+  })
+
   it("refuses a default that has no SQL form", () => {
     const schema = make({ at: timestamp().defaultTo(new Date(0)) })
     const db = sumak({ dialect: pgDialect(), schema })

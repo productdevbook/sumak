@@ -136,7 +136,7 @@ const schema = defineSchema({
 
 - A `bigint` default (`bigint().defaultTo(0n)`) and an object default of a JSON column were left out of the DDL without a message. They are printed now, so a live table made by an older version can plan a `SET DEFAULT`.
 - `.defaultTo()` with a value that has no SQL form here, such as a `Date`, throws `InvalidSchemaError` when DDL is planned or printed: write it as `.defaultTo(sql\`...\`)`, or use `.$defaultFn()`.
-- On MySQL the default of a `text` or `json` column prints in parentheses, `DEFAULT ('x')`; MySQL refuses it without them.
+- On MySQL the default of a `text` or `json` column prints in parentheses, `DEFAULT ('x')`, and changing it is a `MODIFY COLUMN`; MySQL refuses the other forms. Removing the default of a nullable column sets it to `NULL`: after `DROP DEFAULT`, MySQL refused an INSERT that did not name the column. A default that is an expression, such as `CURRENT_TIMESTAMP`, no longer plans the same step on every run.
 
 ### Plugins
 

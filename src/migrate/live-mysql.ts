@@ -7,7 +7,6 @@ import { isSchema, managedKinds } from "../schema/define-schema.ts"
 import type { SchemaKind } from "../schema/define-schema.ts"
 import type { NormalizedTable } from "../schema/table.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
-import { quoteStringLiteral } from "../utils/security.ts"
 import type { MigrationDb } from "./db.ts"
 import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
 import type { SchemaLike } from "./diff.ts"
@@ -35,7 +34,6 @@ interface ShowColumn {
   Field: unknown
   Type: unknown
   Null: unknown
-  Default: unknown
   Extra: unknown
 }
 
@@ -50,20 +48,45 @@ interface ShowIndex {
   Expression: unknown
 }
 
-function liveColumn(r: ShowColumn): LiveColumn {
+const CREATE_TOKEN = /'(?:[^'\\]|\\.|'')*'|`(?:[^`]|``)*`|[()]|[^\s'`()]+/g
+
+/**
+ * The DEFAULT of a column line of SHOW CREATE TABLE. SHOW COLUMNS spells an expression default
+ * differently for a temporary table, so the scratch table would never compare equal.
+ */
+function defaultOf(line: string): string | undefined {
+  const tokens = [...line.matchAll(CREATE_TOKEN)]
+  let depth = 0
+  let from: number | undefined
+  for (const [i, m] of tokens.entries()) {
+    if (from === undefined) {
+      if (depth === 0 && m[0] === "DEFAULT") from = tokens[i + 1]?.index
+    }
+    if (m[0] === "(") depth++
+    else if (m[0] === ")") depth--
+    if (from === undefined || m.index < from || depth > 0) continue
+    const end = m.index + m[0].length
+    const next = line[end]
+    if (next !== undefined && next !== " " && next !== ",") continue
+    const value = line.slice(from, end)
+    return value === "NULL" ? undefined : value
+  }
+  return undefined
+}
+
+const COLUMN_LINE = /^`((?:[^`]|``)*)` /
+
+function liveColumn(r: ShowColumn, defaults: ReadonlyMap<string, string>): LiveColumn {
   const extra = text(r.Extra)
     .replace(/DEFAULT_GENERATED/gi, "")
     .replace(/^NULL$/, "")
     .trim()
-  const generated = /DEFAULT_GENERATED/i.test(text(r.Extra))
-  const dflt = r.Default === null || r.Default === undefined ? undefined : text(r.Default)
+  const dflt = defaults.get(text(r.Field))
   return {
     name: text(r.Field),
     type: [text(r.Type), extra].filter(Boolean).join(" "),
     notNull: text(r.Null).toUpperCase() === "NO",
-    ...(dflt === undefined
-      ? {}
-      : { default: generated ? dflt : quoteStringLiteral(dflt, "mysql") }),
+    ...(dflt === undefined ? {} : { default: dflt }),
   }
 }
 
@@ -136,7 +159,14 @@ async function readTable(
   ])
   const { constraints, indexes } = readKeys(indexRows as unknown as ShowIndex[], indexNames)
   const create = text((createRows[0] as Record<string, unknown> | undefined)?.["Create Table"])
+  const defaults = new Map<string, string>()
   for (const line of create.split("\n")) {
+    const column = COLUMN_LINE.exec(line.trim())
+    if (column) {
+      const value = defaultOf(line.trim())
+      if (value !== undefined) defaults.set(column[1]!.replaceAll("``", "`"), value)
+      continue
+    }
     const m = CHECK_LINE.exec(line.trim().replace(/,$/, ""))
     if (m) {
       constraints.push({
@@ -150,7 +180,7 @@ async function readTable(
   }
   return {
     name,
-    columns: (columnRows as unknown as ShowColumn[]).map(liveColumn),
+    columns: (columnRows as unknown as ShowColumn[]).map((r) => liveColumn(r, defaults)),
     constraints,
     indexes,
   }
