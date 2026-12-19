@@ -69,6 +69,7 @@ describe("runCli — migrate plan", () => {
       import { defineSchema } from "${process.cwd()}/src/schema/define-schema.ts"
 
       const mockDriver = {
+        connection: "single",
         async query() { return [] },
         async execute() { return { affected: 0 } },
       }
@@ -96,7 +97,11 @@ describe("runCli — migrate plan", () => {
       import { defineSchema } from "${process.cwd()}/src/schema/define-schema.ts"
       export default defineConfig({
         dialect: "pg",
-        driver: () => ({ async query(){return []}, async execute(){return {affected:0}} }),
+        driver: () => ({
+          connection: "single",
+          async query(){return []},
+          async execute(){return {affected:0}},
+        }),
         schema: () => defineSchema({ tables: {} }),
       })
     `)

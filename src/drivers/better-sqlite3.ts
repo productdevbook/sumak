@@ -25,10 +25,6 @@ export interface BetterSqlite3Statement {
   iterate(...params: unknown[]): IterableIterator<Record<string, unknown>>
 }
 
-export interface BetterSqlite3DriverOptions {
-  readonly captureTransactions?: boolean
-}
-
 /**
  * Adapt a `better-sqlite3` Database to sumak's {@link Driver}.
  * better-sqlite3 is synchronous and extremely fast, so we wrap its
@@ -48,18 +44,11 @@ export interface BetterSqlite3DriverOptions {
  * })
  * ```
  *
- * Transactions: better-sqlite3 has its own `db.transaction(fn)` helper,
- * but it's synchronous — it rejects any `await` inside the callback. We
- * therefore don't delegate to it; sumak emits `BEGIN` / `COMMIT` /
- * `ROLLBACK` directly (or, when `captureTransactions` is true, uses
- * `BEGIN IMMEDIATE` for stricter locking).
+ * The driver is `connection: "single"`: better-sqlite3's own `db.transaction(fn)` is
+ * synchronous and rejects an `await` inside the callback, so sumak sends `BEGIN IMMEDIATE` (or
+ * `BEGIN <locking>`), COMMIT and ROLLBACK itself and serialises every caller of the database.
  */
-export function betterSqlite3Driver(
-  db: BetterSqlite3Database,
-  options: BetterSqlite3DriverOptions = {},
-): Driver {
-  const captureTx = options.captureTransactions ?? true
-
+export function betterSqlite3Driver(db: BetterSqlite3Database): Driver {
   // better-sqlite3 is synchronous; we can only honour a signal that's
   // already aborted at call time (once we're inside `.all()` / `.run()`,
   // the JS main thread is blocked until the native call returns).
@@ -81,7 +70,8 @@ export function betterSqlite3Driver(
     return { affected: r.changes }
   }
 
-  const base: Driver = {
+  return {
+    connection: "single",
     async query(sql, params, options) {
       checkSignal(options)
       return runQuery(sql, params)
@@ -103,32 +93,6 @@ export function betterSqlite3Driver(
       for (const row of stmt.iterate(...params)) {
         if (options?.signal?.aborted) throw new AbortError()
         yield row as Row
-      }
-    },
-  }
-
-  if (!captureTx) return base
-
-  return {
-    ...base,
-    async transaction<T>(fn: (tx: Driver) => Promise<T>, options?: DriverCallOptions): Promise<T> {
-      checkSignal(options)
-      // SQLite allows only one writer at a time; BEGIN IMMEDIATE takes
-      // the write lock up front to avoid a mid-transaction
-      // SQLITE_BUSY. Reads are fine under the same lock.
-      db.exec("BEGIN IMMEDIATE")
-      try {
-        const result = await fn(base)
-        db.exec("COMMIT")
-        return result
-      } catch (err) {
-        try {
-          db.exec("ROLLBACK")
-        } catch {
-          // Swallow rollback failure — original error is what the
-          // caller wants.
-        }
-        throw err
       }
     },
   }

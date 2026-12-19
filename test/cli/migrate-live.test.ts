@@ -42,6 +42,7 @@ afterEach(() => {
 
 function recording(inner: Driver): Driver {
   return {
+    ...inner,
     query(sql, params, options) {
       log.push(sql)
       return inner.query(sql, params, options)

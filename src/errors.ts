@@ -19,6 +19,31 @@ export class UnsupportedDialectFeatureError extends SumakError {
   }
 }
 
+export class TransactionNotSupportedError extends SumakError {
+  constructor() {
+    super(
+      'this driver may run statements on several connections; implement Driver.transaction() or declare connection: "single"',
+    )
+    this.name = "TransactionNotSupportedError"
+  }
+}
+
+export class TransactionClosedError extends SumakError {
+  constructor() {
+    super("this transaction has ended; use the instance passed to the callback only inside it")
+    this.name = "TransactionClosedError"
+  }
+}
+
+export class ConnectionClosedError extends SumakError {
+  constructor() {
+    super(
+      "this connection has been released; use the instance passed to db.connection() only inside its callback",
+    )
+    this.name = "ConnectionClosedError"
+  }
+}
+
 export class EmptyQueryError extends SumakError {
   constructor(queryType: string, missing?: string) {
     const detail = missing

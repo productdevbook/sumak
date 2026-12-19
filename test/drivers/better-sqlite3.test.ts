@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
+import { usersDb } from "../driver/recording-driver.ts"
 
 // better-sqlite3 is synchronous; the adapter wraps that into the Driver
 // Promise interface. We mock just the slice of the Database class we
@@ -63,28 +64,27 @@ describe("betterSqlite3Driver", () => {
     expect(r).toEqual({ affected: 7 })
   })
 
-  it("transaction — BEGIN IMMEDIATE / COMMIT on resolve", async () => {
-    const db = mockDb({ rowsByPrefix: { SELECT: [{ ok: 1 }] } })
-    const driver = betterSqlite3Driver(db)
-    const result = await driver.transaction!(async (tx) => {
-      await tx.query("SELECT 1", [])
+  it.each([
+    [{}, "BEGIN IMMEDIATE"],
+    [{ locking: "DEFERRED" }, "BEGIN DEFERRED"],
+  ] as const)("transaction — %o begins with %s", async (options, begin) => {
+    const db = mockDb({})
+    const result = await usersDb("sqlite", betterSqlite3Driver(db)).transaction(async (trx) => {
+      await trx.selectFrom("users").select("id").many()
       return "yes"
-    })
+    }, options)
     expect(result).toBe("yes")
-    const execSqls = db.log.filter((e) => e.method === "exec").map((e) => e.sql)
-    expect(execSqls).toEqual(["BEGIN IMMEDIATE", "COMMIT"])
+    expect(db.log.map((e) => e.sql)).toEqual([begin, 'SELECT "id" FROM "users"', "COMMIT"])
   })
 
   it("transaction — ROLLBACK on throw", async () => {
     const db = mockDb({})
-    const driver = betterSqlite3Driver(db)
     await expect(
-      driver.transaction!(async () => {
+      usersDb("sqlite", betterSqlite3Driver(db)).transaction(async () => {
         throw new Error("boom")
       }),
     ).rejects.toThrow("boom")
-    const execSqls = db.log.filter((e) => e.method === "exec").map((e) => e.sql)
-    expect(execSqls).toEqual(["BEGIN IMMEDIATE", "ROLLBACK"])
+    expect(db.log.map((e) => e.sql)).toEqual(["BEGIN IMMEDIATE", "ROLLBACK"])
   })
 
   it("stream — delegates to prepare().iterate() and yields row by row", async () => {

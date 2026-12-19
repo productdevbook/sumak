@@ -61,6 +61,7 @@ describe("runPlan searchPath", () => {
     return {
       sql,
       driver: {
+        connection: "single",
         async query(s) {
           sql.push(s)
           return []
@@ -112,6 +113,7 @@ describe("withMigrationLock", () => {
   it("holds the lock around the callback and releases it afterwards", async () => {
     const sql: string[] = []
     const driver: Driver = {
+      connection: "single",
       async query() {
         return []
       },

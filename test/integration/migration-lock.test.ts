@@ -21,7 +21,7 @@ afterAll(async () => {
 })
 
 describe("applyMigration — advisory lock", () => {
-  it("PG: acquires pg_advisory_lock and releases it around the DDL", async () => {
+  it("PG: takes pg_advisory_xact_lock inside the transaction and sends no unlock", async () => {
     const events: QueryEvent[] = []
     const driver = pgliteDriver(pg)
     const db = sumak({
@@ -38,12 +38,41 @@ describe("applyMigration — advisory lock", () => {
     await applyMigration(db, {}, { ml_t: { id: serial().primaryKey(), name: text().notNull() } })
 
     const sqls = events.filter((e) => e.phase === "start").map((e) => e.sql)
-    // The lock SQL should appear once at the start and once at the
-    // end of the migration (unlock). Both reference
-    // pg_advisory_lock / pg_advisory_unlock.
-    expect(sqls.some((s) => /pg_advisory_lock/.test(s))).toBe(true)
-    expect(sqls.some((s) => /pg_advisory_unlock/.test(s))).toBe(true)
+    expect(sqls.slice(0, 2)).toEqual([
+      "BEGIN",
+      "SELECT pg_advisory_xact_lock(hashtext('sumak-migrate'))",
+    ])
+    expect(sqls.some((s) => /pg_advisory_unlock/.test(s))).toBe(false)
   })
+
+  it.each([true, false])(
+    "PG: concurrent runs serialise and leave no lock behind, transaction: %s",
+    async (transaction) => {
+      const sent: string[] = []
+      const db = sumak({
+        dialect: pgDialect(),
+        driver: pgliteDriver(pg),
+        schema: defineSchema({ tables: {} }),
+        onQuery: (e) => {
+          if (e.phase === "start" && e.kind === "execute") sent.push(e.sql)
+        },
+      })
+      const suffix = transaction ? "tx" : "session"
+      const run = (name: string) =>
+        applyMigration(db, {}, { [name]: { id: serial().primaryKey() } }, { transaction })
+      const results = await Promise.all([run(`ml_a_${suffix}`), run(`ml_b_${suffix}`)])
+      expect(results.map((r) => r.applied)).toEqual([1, 1])
+
+      const steps = sent.map((s) => /unlock|lock|ml_[ab]/.exec(s)?.[0])
+      expect(steps).toEqual(
+        transaction
+          ? ["lock", "ml_a", "lock", "ml_b"]
+          : ["lock", "ml_a", "unlock", "lock", "ml_b", "unlock"],
+      )
+      const held = await pg.query("SELECT 1 FROM pg_locks WHERE locktype = 'advisory'")
+      expect(held.rows).toEqual([])
+    },
+  )
 
   it("lock: false skips the advisory primitive entirely", async () => {
     const events: QueryEvent[] = []

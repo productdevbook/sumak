@@ -167,6 +167,11 @@ export function describeLiveCli(target: LiveTarget): void {
                 inner.transaction!((tx) => fn(wrap(tx, onExecute)), options),
             }
           : {}),
+        ...(inner.pin
+          ? {
+              pin: (fn, options) => inner.pin!((conn) => fn(wrap(conn, onExecute)), options),
+            }
+          : {}),
       })
       const recording = (inner: Driver): Driver => wrap(inner)
 

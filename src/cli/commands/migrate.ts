@@ -1,5 +1,10 @@
 import { isDestructive } from "../../migrate/diff.ts"
-import { planMigration, runPlan, withMigrationLock } from "../../migrate/runner.ts"
+import {
+  assertRunOptions,
+  planMigration,
+  runPlan,
+  withMigrationLock,
+} from "../../migrate/runner.ts"
 import type { SumakConfig } from "../config.ts"
 import { CliError } from "../errors.ts"
 import { resolveSchema } from "../schema-source.ts"
@@ -21,7 +26,7 @@ import { printWarnings, readLive, removalList, requireDestructive } from "./live
  *
  * Flags:
  *   --allow-destructive   permit dropping live objects the schema does not contain
- *   --no-transaction      disable the BEGIN/COMMIT wrapper
+ *   --no-transaction      disable the BEGIN/COMMIT wrapper (on sqlite only with --no-lock)
  *   --no-lock             skip the advisory lock
  */
 export async function migrateCommand(
@@ -68,12 +73,14 @@ export async function migrateCommand(
     return
   }
 
-  const apply = async (): Promise<void> => {
-    const live = await readLive(config, db, desired)
+  assertRunOptions(db, { transaction, lock: useLock })
+
+  const apply = async (on: typeof db): Promise<void> => {
+    const live = await readLive(config, on, desired)
     printWarnings(live)
     requireDestructive(live, allowDestructive)
-    const plan = planMigration(db, live.before, desired, { allowDestructive: true })
-    const result = await runPlan(db, plan, {
+    const plan = planMigration(on, live.before, desired, { allowDestructive: true })
+    const result = await runPlan(on, plan, {
       ...(transaction === undefined ? {} : { transaction }),
       lock: false,
       searchPath,
@@ -86,5 +93,5 @@ export async function migrateCommand(
   }
 
   if (useLock) await withMigrationLock(db, apply)
-  else await apply()
+  else await apply(db)
 }

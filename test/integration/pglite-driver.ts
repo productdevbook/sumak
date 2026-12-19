@@ -14,6 +14,7 @@ import type { Driver } from "../../src/driver/types.ts"
  */
 export function pgliteDriver(pg: PGlite): Driver {
   return {
+    connection: "single",
     async query(sql, params, options) {
       if (options?.signal?.aborted) {
         const err = new Error("The operation was aborted.")
