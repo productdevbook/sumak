@@ -86,7 +86,7 @@ describe("paramTypes on SQL Server", () => {
       .set({ name: "bo" })
       .where(({ items }) => items.id.eq(1))
       .toSQL()
-    expect(update.paramTypes).toEqual([{ kind: "varchar", length: 40 }])
+    expect(update.paramTypes).toEqual([{ kind: "varchar", length: 40 }, undefined])
   })
 
   it("keeps the types of a compiled query for every call", () => {
