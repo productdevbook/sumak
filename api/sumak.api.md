@@ -48,8 +48,11 @@ export interface AbilityLike {
  * with `name: "AbortError"`. Used by driver adapters to reject when
  * the caller's signal is already aborted at call time.
  */
-export declare class AbortError extends Error {
-  constructor(message?: string);
+export declare class AbortError extends SumakError {
+  readonly code = "SUMAK_RUN_ABORTED";
+  constructor(message?: string, options?: {
+    readonly cause?: unknown;
+  });
 }
 ````
 
@@ -64,6 +67,23 @@ export declare class Aliased<T, A extends string> {
   readonly node: ExpressionNode;
   readonly alias: A;
   constructor(node: ExpressionNode, alias: A);
+}
+````
+
+## AllRowsError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+export declare class AllRowsError extends SumakError {
+  readonly code = "SUMAK_QUERY_ALL_ROWS";
+  readonly statement: "UPDATE" | "DELETE";
+  readonly table: string;
+  constructor(args: {
+    statement: "UPDATE" | "DELETE";
+    table: string;
+  });
 }
 ````
 
@@ -176,7 +196,7 @@ export interface CaslAuthzConfig<DB = Record<string, unknown>> {
    *     caslAuthz({
    *       ability: () => {
    *         const a = abilityCtx.getStore()
-   *         if (!a) throw new Error("no ability in context — request middleware missing?")
+   *         if (!a) throw new MissingContextError("no ability in context — request middleware missing?")
    *         return a
    *       },
    *       subjects: { posts: "Post" },
@@ -505,9 +525,7 @@ export interface CompiledQueryFn<P extends Record<string, unknown>, Row = unknow
     signal?: AbortSignal;
   }): Promise<Row[]>;
   /** Run the query and return the one row, or throw if that is not what came back. */
-  one(params: P, options?: {
-    signal?: AbortSignal;
-  }): Promise<Row>;
+  one(params: P, options?: OneOptions): Promise<Row>;
   /** Run the query and return the first row, or null. */
   first(params: P, options?: {
     signal?: AbortSignal;
@@ -519,6 +537,21 @@ export interface CompiledQueryFn<P extends Record<string, unknown>, Row = unknow
 }
 ````
 
+## ConflictingClausesError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/** Two parts of one statement exclude each other or repeat a name. */
+export declare class ConflictingClausesError extends SumakError {
+  readonly code = "SUMAK_QUERY_CONFLICT";
+  constructor(message: string, options?: {
+    readonly cause?: unknown;
+  });
+}
+````
+
 ## ConnectionClosedError
 
 - stability: stable
@@ -526,7 +559,20 @@ export interface CompiledQueryFn<P extends Record<string, unknown>, Row = unknow
 
 ````ts
 export declare class ConnectionClosedError extends SumakError {
+  readonly code = "SUMAK_CONNECTION_CLOSED";
   constructor();
+}
+````
+
+## ConnectionNotSupportedError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+export declare class ConnectionNotSupportedError extends SumakError {
+  readonly code = "SUMAK_CONNECTION_UNSUPPORTED";
+  constructor(message?: string);
 }
 ````
 
@@ -545,6 +591,7 @@ export declare class ConnectionClosedError extends SumakError {
  * use the `.crossTenant({ reason })` builder escape hatch.
  */
 export declare class CrossTenantJoinError extends SecurityError {
+  readonly code = "SUMAK_ROW_CROSS_TENANT_JOIN";
   readonly table: string;
   readonly joinedTable: string;
   constructor(args: {
@@ -717,9 +764,7 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
   many(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O[]>;
-  one(this: Returned<O>, options?: {
-    signal?: AbortSignal;
-  }): Promise<O>;
+  one(this: Returned<O>, options?: OneOptions): Promise<O>;
   first(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O | null>;
@@ -942,8 +987,12 @@ export interface DriverTransactionOptions extends TransactionOptions {
 - declared in: dist/errors.d.mts
 
 ````ts
+/** A builder or `build()` lacks something the statement needs: no column, no row, no WHEN branch. */
 export declare class EmptyQueryError extends SumakError {
-  constructor(queryType: string, missing?: string);
+  readonly code = "SUMAK_QUERY_EMPTY";
+  constructor(message: string, options?: {
+    readonly cause?: unknown;
+  });
 }
 ````
 
@@ -2091,6 +2140,7 @@ export type FeatureName = keyof typeof FEATURES;
  * `caslAuthz({ onForbidden: "empty" })`.
  */
 export declare class ForbiddenByCaslError extends SumakError {
+  readonly code = "SUMAK_CASL_FORBIDDEN";
   readonly action: string;
   readonly subject: string;
   constructor(action: string, subject: string);
@@ -2150,6 +2200,23 @@ export type Generated<T> = ColumnType<T, T | undefined, T | undefined>;
 ````ts
 /** DB always generates (identity always). Never provided by user. */
 export type GeneratedAlways<T> = ColumnType<T, never, never>;
+````
+
+## GeneratedColumnError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+export declare class GeneratedColumnError extends SumakError {
+  readonly code = "SUMAK_QUERY_GENERATED_COLUMN";
+  readonly table: string;
+  readonly column: string;
+  constructor(args: {
+    table: string;
+    column: string;
+  });
+}
 ````
 
 ## GraphTable
@@ -2366,9 +2433,7 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
   many(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O[]>;
-  one(this: Returned<O>, options?: {
-    signal?: AbortSignal;
-  }): Promise<O>;
+  one(this: Returned<O>, options?: OneOptions): Promise<O>;
   first(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O | null>;
@@ -2443,14 +2508,136 @@ export type InsertType<C> = C extends {
 export type Insertable<T> = InferInsertModel<T>;
 ````
 
+## InternalError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/** An invariant of sumak itself failed; never caused by user input. */
+export declare class InternalError extends SumakError {
+  readonly code = "SUMAK_INTERNAL_BUG";
+  constructor(what: string);
+}
+````
+
+## InvalidArgumentError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/** A call got a value of the wrong type or shape. */
+export declare class InvalidArgumentError extends SumakError {
+  readonly code = "SUMAK_ARG_INVALID";
+  constructor(message: string, options?: {
+    readonly cause?: unknown;
+  });
+}
+````
+
+## InvalidConfigError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/** `sumak()`, a plugin, `db.use()` or a migration option is wrong. */
+export declare class InvalidConfigError extends SumakError {
+  readonly code = "SUMAK_CONFIG_INVALID";
+  readonly option?: string;
+  constructor(message: string, option?: string);
+}
+````
+
+## InvalidDdlError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/** A DDL builder or node is incomplete or contradictory. */
+export declare class InvalidDdlError extends SumakError {
+  readonly code = "SUMAK_DDL_INVALID";
+  constructor(message: string, options?: {
+    readonly cause?: unknown;
+  });
+}
+````
+
 ## InvalidExpressionError
 
 - stability: stable
 - declared in: dist/errors.d.mts
 
 ````ts
+/** An expression or function call is malformed: wrong argument count, an empty `case_()`, an unknown `extract()` field. */
 export declare class InvalidExpressionError extends SumakError {
-  constructor(message: string);
+  readonly code = "SUMAK_EXPR_INVALID";
+  constructor(message: string, options?: {
+    readonly cause?: unknown;
+  });
+}
+````
+
+## InvalidNodeError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/** A hand-built or plugin-built AST cannot be printed. */
+export declare class InvalidNodeError extends SumakError {
+  readonly code = "SUMAK_AST_INVALID";
+  constructor(message: string, options?: {
+    readonly cause?: unknown;
+  });
+}
+````
+
+## InvalidParameterError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+export declare class InvalidParameterError extends SumakError {
+  readonly code = "SUMAK_PARAM_TYPE";
+  readonly position: number;
+  constructor(args: {
+    position: number;
+    message: string;
+  });
+}
+````
+
+## InvalidQueryError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/** The parts of a statement are valid and the statement is not. */
+export declare class InvalidQueryError extends SumakError {
+  readonly code = "SUMAK_QUERY_INVALID";
+  constructor(message: string, options?: {
+    readonly cause?: unknown;
+  });
+}
+````
+
+## InvalidSchemaError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/** `defineSchema()` and its chained calls got a contradiction. */
+export declare class InvalidSchemaError extends SumakError {
+  readonly code = "SUMAK_SCHEMA_INVALID";
+  constructor(message: string, options?: {
+    readonly cause?: unknown;
+  });
 }
 ````
 
@@ -2480,9 +2667,7 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
   many(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O[]>;
-  one(this: Returned<O>, options?: {
-    signal?: AbortSignal;
-  }): Promise<O>;
+  one(this: Returned<O>, options?: OneOptions): Promise<O>;
   first(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O | null>;
@@ -2544,6 +2729,36 @@ export declare class MergeTarget<DB, T extends keyof DB & string, Dia extends SQ
 }
 ````
 
+## MissingCaslAstError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/** A CASL rule has conditions but no `ast`. */
+export declare class MissingCaslAstError extends SumakError {
+  readonly code = "SUMAK_CASL_NO_AST";
+  constructor(message: string, options?: {
+    readonly cause?: unknown;
+  });
+}
+````
+
+## MissingContextError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/** A plugin needs request context that is not there. */
+export declare class MissingContextError extends SumakError {
+  readonly code = "SUMAK_CONTEXT_MISSING";
+  constructor(message: string, options?: {
+    readonly cause?: unknown;
+  });
+}
+````
+
 ## MissingDriverError
 
 - stability: stable
@@ -2556,6 +2771,7 @@ export declare class MergeTarget<DB, T extends keyof DB & string, Dia extends SQ
  * and compile SQL without a driver — `.execute()` et al. need one.
  */
 export declare class MissingDriverError extends SumakError {
+  readonly code = "SUMAK_DRIVER_MISSING";
   constructor();
 }
 ````
@@ -2570,6 +2786,30 @@ export interface NamedEnum<N extends string = string, V extends readonly [string
   readonly name: N;
   readonly values: V;
   column(): NullableColumn<V[number]>;
+}
+````
+
+## NestedTransactionOptionsError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+export declare class NestedTransactionOptionsError extends SumakError {
+  readonly code = "SUMAK_TX_NESTED_OPTIONS";
+  constructor();
+}
+````
+
+## NoReturningError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+export declare class NoReturningError extends SumakError {
+  readonly code = "SUMAK_QUERY_NO_RETURNING";
+  constructor(statement: string);
 }
 ````
 
@@ -2640,6 +2880,19 @@ export type NormalizeTransform = "lower" | "upper" | "trim" | "trimStart" | "tri
 export type NormalizeTransformSpec = NormalizeTransform | NormalizeTransform[];
 ````
 
+## NotFoundError
+
+- stability: stable
+- declared in: dist/driver/execute.d.mts
+
+````ts
+export declare class NotFoundError extends UnexpectedRowCountError {
+  readonly code = "SUMAK_ROW_NOT_FOUND";
+  readonly rowCount: 0;
+  constructor(sql: string);
+}
+````
+
 ## Nullable
 
 - stability: stable
@@ -2665,6 +2918,22 @@ export type Nullable<T> = { [K in keyof T]: T[K] | null; };
  * observability bug never takes down a query.
  */
 export type OnQueryListener = (event: QueryEvent) => void;
+````
+
+## OneOptions
+
+- stability: stable
+- declared in: dist/driver/execute.d.mts
+
+````ts
+export interface OneOptions {
+  signal?: AbortSignal;
+  /** Returns what `.one()` throws instead of {@link NotFoundError} / {@link TooManyRowsError}. */
+  error?: (found: {
+    rowCount: number;
+    sql: string;
+  }) => unknown;
+}
 ````
 
 ## OptimizeOptions
@@ -2945,9 +3214,7 @@ export declare class RawStatement<R extends Readonly<Record<string, unknown>>> {
   many(options?: {
     signal?: AbortSignal;
   }): Promise<R[]>;
-  one(options?: {
-    signal?: AbortSignal;
-  }): Promise<R>;
+  one(options?: OneOptions): Promise<R>;
   first(options?: {
     signal?: AbortSignal;
   }): Promise<R | null>;
@@ -3051,6 +3318,7 @@ export type Row = Record<string, unknown>;
  * SQL that silently reads or changes rows outside the caller's scope.
  */
 export declare class RowScopeError extends SecurityError {
+  readonly code = "SUMAK_ROW_SCOPE";
   readonly plugin: string;
   readonly table: string;
   readonly reason: string;
@@ -3119,9 +3387,7 @@ export interface Schema<T extends TablesConfig = any, V = any, F = any> {
 - declared in: dist/errors.d.mts
 
 ````ts
-export declare class SecurityError extends SumakError {
-  constructor(message: string);
-}
+export declare abstract class SecurityError extends SumakError {}
 ````
 
 ## SelectBuilder
@@ -3220,9 +3486,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
   many(options?: {
     signal?: AbortSignal;
   }): Promise<O[]>;
-  one(options?: {
-    signal?: AbortSignal;
-  }): Promise<O>;
+  one(options?: OneOptions): Promise<O>;
   first(options?: {
     signal?: AbortSignal;
   }): Promise<O | null>;
@@ -3340,9 +3604,7 @@ export declare class SoftDeleteBuilder<DB, T extends keyof DB & string, Dia exte
   many(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O[]>;
-  one(this: Returned<O>, options?: {
-    signal?: AbortSignal;
-  }): Promise<O>;
+  one(this: Returned<O>, options?: OneOptions): Promise<O>;
   first(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O | null>;
@@ -3460,25 +3722,27 @@ export declare class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialec
 
 ````ts
 export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDialect> {
+  /** The database dialect: `pgDialect()`, `mysqlDialect()`, `sqliteDialect()` or `mssqlDialect()`. Required. */
   dialect: Dialect<D>;
-  /** The `defineSchema()` value: the one description of the database. */
+  /** The `defineSchema()` value: the one description of the database. Required. */
   schema: S;
+  /** Plugins, applied in order. Default: `[]` */
   plugins?: SumakPlugin[];
-  /** Lifecycle hooks registered at construction; `db.hook()` adds more later. */
+  /** Lifecycle hooks registered at construction; `db.hook()` adds more later. Default: none */
   hooks?: { [K in HookName]?: SumakHooks[K]; };
   /**
    * Optional database driver: enables `.many()` / `.one()` / `.first()` / `.exec()` on builders
-   * and `db.transaction()`. Without it sumak still builds SQL; you execute it yourself.
+   * and `db.transaction()`. Without it sumak still builds SQL; you execute it yourself. Default: none
    */
   driver?: Driver;
   /**
    * Called synchronously around every driver call with `{ phase: "start" | "end" | "error", sql,
-   * params, durationMs?, rowCount?, error? }`. Errors it throws are swallowed.
+   * params, durationMs?, rowCount?, error? }`. Errors it throws are swallowed. Default: none
    */
   onQuery?: OnQueryListener;
   /** Exact normalisation of the final statement (flatten AND/OR, drop TRUE conjuncts, int32 folding). Default: true */
   normalize?: boolean | NormalizeOptions;
-  /** Rewrite rules to run on every statement before the plugins. None by default. */
+  /** Rewrite rules to run on every statement before the plugins. Default: none, no rule runs */
   optimize?: OptimizeOptions;
 }
 ````
@@ -3489,9 +3753,25 @@ export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDial
 - declared in: dist/errors.d.mts
 
 ````ts
-export declare class SumakError extends Error {
-  constructor(message: string);
+/**
+ * Base of every error sumak creates. Never constructed itself: each subclass
+ * declares the `code` that stays stable for the life of the major version.
+ */
+export declare abstract class SumakError extends Error {
+  abstract readonly code: SumakErrorCode;
+  constructor(message: string, options?: {
+    readonly cause?: unknown;
+  });
 }
+````
+
+## SumakErrorCode
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+export type SumakErrorCode = "SUMAK_QUERY_EMPTY" | "SUMAK_QUERY_CONFLICT" | "SUMAK_QUERY_INVALID" | "SUMAK_QUERY_UNKNOWN_COLUMN" | "SUMAK_QUERY_GENERATED_COLUMN" | "SUMAK_QUERY_UNKNOWN_ALIAS" | "SUMAK_QUERY_ALL_ROWS" | "SUMAK_QUERY_NO_RETURNING" | "SUMAK_ARG_INVALID" | "SUMAK_EXPR_INVALID" | "SUMAK_AST_INVALID" | "SUMAK_AST_UNREACHABLE" | "SUMAK_INTERNAL_BUG" | "SUMAK_DDL_INVALID" | "SUMAK_DIALECT_UNSUPPORTED" | "SUMAK_PARAM_TYPE" | "SUMAK_SECURITY_UNSAFE_INPUT" | "SUMAK_ROW_SCOPE" | "SUMAK_ROW_CROSS_TENANT_JOIN" | "SUMAK_CONFIG_INVALID" | "SUMAK_CONTEXT_MISSING" | "SUMAK_SCHEMA_INVALID" | "SUMAK_VALIDATION_FAILED" | "SUMAK_CASL_FORBIDDEN" | "SUMAK_CASL_UNSUPPORTED_OPERATOR" | "SUMAK_CASL_NO_AST" | "SUMAK_DRIVER_MISSING" | "SUMAK_DRIVER_UNSUPPORTED" | "SUMAK_TX_UNSUPPORTED" | "SUMAK_TX_CLOSED" | "SUMAK_TX_NESTED_OPTIONS" | "SUMAK_TX_ROLLED_BACK" | "SUMAK_TX_CLOSE" | "SUMAK_CONNECTION_CLOSED" | "SUMAK_CONNECTION_UNSUPPORTED" | "SUMAK_RUN_ABORTED" | "SUMAK_RUN_TIMEOUT" | "SUMAK_ROW_NOT_FOUND" | "SUMAK_ROW_TOO_MANY" | "SUMAK_DB_UNIQUE" | "SUMAK_DB_FOREIGN_KEY" | "SUMAK_DB_NOT_NULL" | "SUMAK_DB_CHECK" | "SUMAK_DB_SERIALIZATION" | "SUMAK_DB_DEADLOCK" | "SUMAK_DB_TIMEOUT" | "SUMAK_DB_CANCELLED" | "SUMAK_DB_CONNECTION" | "SUMAK_DB_UNKNOWN" | "SUMAK_MIGRATE_STEP_FAILED" | "SUMAK_MIGRATE_DRIVER_REQUIRED" | "SUMAK_MIGRATE_RENAME" | "SUMAK_MIGRATE_DESTRUCTIVE" | "SUMAK_MIGRATE_ENUM" | "SUMAK_MIGRATE_PLAN_INVALID" | "SUMAK_MIGRATE_WOULD_FAIL" | "SUMAK_MIGRATE_LOCK_TIMEOUT" | "SUMAK_CLI_USAGE" | "SUMAK_CLI_CONFIG" | "SUMAK_CLI_REFUSED" | "SUMAK_DIALECT_PARAM_LIMIT" | "SUMAK_DIALECT_IDENTIFIER_LENGTH" | "SUMAK_RESULT_NOT_SCOPED" | "SUMAK_VALIDATION_ROW" | "SUMAK_CURSOR_INVALID";
 ````
 
 ## SumakHooks
@@ -3707,6 +3987,18 @@ export interface TableOptions {
 export type TclNode = BeginNode | CommitNode | RollbackNode | SavepointNode | ReleaseSavepointNode | SetTransactionNode;
 ````
 
+## TooManyRowsError
+
+- stability: stable
+- declared in: dist/driver/execute.d.mts
+
+````ts
+export declare class TooManyRowsError extends UnexpectedRowCountError {
+  readonly code = "SUMAK_ROW_TOO_MANY";
+  constructor(rowCount: number, sql: string);
+}
+````
+
 ## TransactionClosedError
 
 - stability: stable
@@ -3714,6 +4006,7 @@ export type TclNode = BeginNode | CommitNode | RollbackNode | SavepointNode | Re
 
 ````ts
 export declare class TransactionClosedError extends SumakError {
+  readonly code = "SUMAK_TX_CLOSED";
   constructor();
 }
 ````
@@ -3725,6 +4018,7 @@ export declare class TransactionClosedError extends SumakError {
 
 ````ts
 export declare class TransactionNotSupportedError extends SumakError {
+  readonly code = "SUMAK_TX_UNSUPPORTED";
   constructor();
 }
 ````
@@ -3741,6 +4035,18 @@ export interface TransactionOptions {
   readonly deferrable?: boolean;
   readonly consistentSnapshot?: boolean;
   readonly locking?: "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE";
+}
+````
+
+## TransactionRolledBackError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+export declare class TransactionRolledBackError extends SumakError {
+  readonly code = "SUMAK_TX_ROLLED_BACK";
+  constructor();
 }
 ````
 
@@ -3771,11 +4077,15 @@ export type UcastCondition = FieldConditionLike | CompoundConditionLike;
 
 ````ts
 /**
- * Thrown by `.one()` when the query returned zero rows or more than one
- * row. The message tells the caller which it was.
+ * What `.one()` throws when the statement did not return exactly one row:
+ * {@link NotFoundError} for none, {@link TooManyRowsError} for more.
  */
-export declare class UnexpectedRowCountError extends SumakError {
-  constructor(expected: "exactly one", actual: number);
+export declare abstract class UnexpectedRowCountError extends SumakError {
+  /** Rows the statement returned. */
+  readonly rowCount: number;
+  /** The statement text with placeholders and no parameter values. */
+  readonly sql: string;
+  constructor(message: string, rowCount: number, sql: string);
 }
 ````
 
@@ -3801,6 +4111,77 @@ export type UniqueDef = readonly string[] | {
   columns: readonly string[];
   nullsNotDistinct?: boolean;
 };
+````
+
+## UnknownAliasError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+export declare class UnknownAliasError extends SumakError {
+  readonly code = "SUMAK_QUERY_UNKNOWN_ALIAS";
+  readonly alias: string;
+  constructor(args: {
+    alias: string;
+    inScope: readonly string[];
+  });
+}
+````
+
+## UnknownColumnError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+export declare class UnknownColumnError extends SumakError {
+  readonly code = "SUMAK_QUERY_UNKNOWN_COLUMN";
+  readonly table: string;
+  readonly column: string;
+  constructor(args: {
+    table: string;
+    column: string;
+  });
+}
+````
+
+## UnreachableNodeError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/**
+ * Thrown when an AST traversal reaches a node type it doesn't handle.
+ *
+ * Paired with {@link assertNever} / `const _: never = node` patterns in
+ * switch statements: if a new variant is added to an AST union without
+ * updating every switch, the compiler errors at the `never` assignment.
+ * This error is the runtime backstop for the rare case where a node
+ * slips through (e.g. a plugin synthesizes a shape the type system
+ * didn't cover).
+ */
+export declare class UnreachableNodeError extends SumakError {
+  readonly code = "SUMAK_AST_UNREACHABLE";
+  constructor(node: {
+    type?: string;
+  } | unknown, context?: string);
+}
+````
+
+## UnsafeInputError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+export declare class UnsafeInputError extends SecurityError {
+  readonly code = "SUMAK_SECURITY_UNSAFE_INPUT";
+  constructor(message: string, options?: {
+    readonly cause?: unknown;
+  });
+}
 ````
 
 ## UnsafeUsageEvent
@@ -3865,6 +4246,7 @@ export type UnsafeUsageHandler = (event: UnsafeUsageEvent) => void;
  * database layer.
  */
 export declare class UnsupportedCaslOperatorError extends SumakError {
+  readonly code = "SUMAK_CASL_UNSUPPORTED_OPERATOR";
   readonly operator: string;
   constructor(operator: string, context?: string);
 }
@@ -3877,6 +4259,9 @@ export declare class UnsupportedCaslOperatorError extends SumakError {
 
 ````ts
 export declare class UnsupportedDialectFeatureError extends SumakError {
+  readonly code = "SUMAK_DIALECT_UNSUPPORTED";
+  readonly dialect: string;
+  readonly feature: string;
   constructor(dialect: string, feature: string);
 }
 ````
@@ -3921,9 +4306,7 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
   many(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O[]>;
-  one(this: Returned<O>, options?: {
-    signal?: AbortSignal;
-  }): Promise<O>;
+  one(this: Returned<O>, options?: OneOptions): Promise<O>;
   first(this: Returned<O>, options?: {
     signal?: AbortSignal;
   }): Promise<O | null>;
@@ -4007,6 +4390,7 @@ export type Updateable<T> = InferUpdateModel<T>;
  * the query reaches the database — so bad input never costs a round trip.
  */
 export declare class ValidationError extends SumakError {
+  readonly code = "SUMAK_VALIDATION_FAILED";
   readonly table: string;
   readonly column: string;
   readonly value: unknown;

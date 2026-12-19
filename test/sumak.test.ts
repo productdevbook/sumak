@@ -168,9 +168,9 @@ describe("sumak() options", () => {
   })
 
   it("rejects the removed keys of 0.3", () => {
-    expect(() => withOption("optimizeQueries", false)).toThrow(/unknown option "optimizeQueries"/)
-    expect(() => withOption("rules", [])).toThrow(/unknown option "rules"/)
-    expect(() => withOption("tables", {})).toThrow(/unknown option "tables"/)
+    expect(() => withOption("optimizeQueries", false)).toThrow(/"optimizeQueries": use optimize/)
+    expect(() => withOption("rules", [])).toThrow(/"rules": pass optimize/)
+    expect(() => withOption("tables", {})).toThrow(/"tables": pass schema: defineSchema/)
   })
 
   it("does not take a key of Object.prototype for a known option", () => {

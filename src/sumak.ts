@@ -90,10 +90,19 @@ const CONFIG_KEYS: Record<keyof SumakConfig<AnySchema>, true> = {
   optimize: true,
 }
 
+const REMOVED_KEYS: Readonly<Record<string, string>> = {
+  tables: "pass schema: defineSchema({ tables })",
+  optimizeQueries: "use optimize: { rules }; there are no built-in rules to switch off",
+  rules: "pass optimize: { rules }",
+}
+
 function assertKnownOptions(config: object): void {
   const known = Object.keys(CONFIG_KEYS)
   for (const key of Object.keys(config)) {
     if (Object.hasOwn(CONFIG_KEYS, key)) continue
+    if (Object.hasOwn(REMOVED_KEYS, key)) {
+      throw new InvalidConfigError(`unknown option "${key}": ${REMOVED_KEYS[key]}`, key)
+    }
     let best: string | undefined
     let bestDistance = 3
     for (const candidate of known) {

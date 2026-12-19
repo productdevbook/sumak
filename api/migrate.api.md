@@ -30,7 +30,8 @@ export interface ApplyResult {
  * caller didn't opt in via `allowDestructive`. The message enumerates
  * what would be lost so the caller can make an informed decision.
  */
-export declare class DestructiveMigrationError extends Error {
+export declare class DestructiveMigrationError extends SumakError {
+  readonly code = "SUMAK_MIGRATE_DESTRUCTIVE";
   constructor(what: string);
 }
 ````
@@ -132,8 +133,24 @@ export interface DiffOptions {
 - declared in: dist/migrate/schema-objects.d.mts
 
 ````ts
-export declare class EnumMigrationError extends Error {
+export declare class EnumMigrationError extends SumakError {
+  readonly code = "SUMAK_MIGRATE_ENUM";
   constructor(message: string);
+}
+````
+
+## InvalidMigrationPlanError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/** The migration plan cannot be built from these two schemas. */
+export declare class InvalidMigrationPlanError extends SumakError {
+  readonly code = "SUMAK_MIGRATE_PLAN_INVALID";
+  constructor(message: string, options?: {
+    readonly cause?: unknown;
+  });
 }
 ````
 
@@ -269,6 +286,7 @@ export interface MigrationPlan {
  * typo cannot silently turn a rename into DROP COLUMN + ADD COLUMN.
  */
 export declare class MigrationRenameError extends SumakError {
+  readonly code = "SUMAK_MIGRATE_RENAME";
   constructor(key: string, reason: string);
 }
 ````
@@ -285,7 +303,8 @@ export declare class MigrationRenameError extends SumakError {
  * works driverless — only `applyMigration` / `runPlan` needs it.
  */
 export declare class MigrationRequiresDriverError extends SumakError {
-  constructor();
+  readonly code = "SUMAK_MIGRATE_DRIVER_REQUIRED";
+  constructor(operation: string);
 }
 ````
 
@@ -302,6 +321,7 @@ export declare class MigrationRequiresDriverError extends SumakError {
  * statement when it was not.
  */
 export declare class MigrationStepError extends SumakError {
+  readonly code = "SUMAK_MIGRATE_STEP_FAILED";
   readonly index: number;
   readonly total: number;
   readonly sql: string;

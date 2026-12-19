@@ -37,7 +37,7 @@ describe("generateSchemaCode", () => {
       ],
     }
     const code = generateSchemaCode(schema)
-    expect(code).toContain(`import { serial, text } from "sumak/schema"`)
+    expect(code).toContain(`import { serial, text } from "sumak"`)
     expect(code).toContain(`id: serial().primaryKey()`)
     expect(code).toContain(`name: text().notNull()`)
     expect(code).toContain(`email: text().unique()`)
@@ -307,7 +307,7 @@ describe("generateSchemaCode", () => {
         ],
       }
       const code = generateSchemaCode(schema)
-      expect(code).toContain(`import { defineTable, integer, text } from "sumak/schema"`)
+      expect(code).toContain(`import { defineTable, integer, text } from "sumak"`)
       expect(code).toContain(`order_items: defineTable("order_items", {`)
       expect(code).toContain("order_id: integer().notNull(),")
       expect(code).not.toContain(".primaryKey()")
@@ -419,7 +419,7 @@ describe("generateSchemaCode — schema objects", () => {
 
   it("emits a defineSchema module with enums as namedEnum constants", () => {
     const code = generateSchemaCode(schema)
-    expect(code).toContain('import { defineSchema, namedEnum, serial, text } from "sumak/schema"')
+    expect(code).toContain('import { defineSchema, namedEnum, serial, text } from "sumak"')
     expect(code).toContain('import { arg, createFunction, sql } from "sumak"')
     expect(code).toContain('const order_statusEnum = namedEnum("order_status", ["new","done"])')
     expect(code).toContain("export const schema = defineSchema({")
@@ -524,7 +524,7 @@ describe("generateSchemaCode — schema objects", () => {
     })
     expect(code).toBe(
       [
-        'import { defineSchema, serial, text } from "sumak/schema"',
+        'import { defineSchema, serial, text } from "sumak"',
         'import { createFunction, sql } from "sumak"',
         "",
         "export const schema = defineSchema({",

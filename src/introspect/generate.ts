@@ -18,7 +18,7 @@ export interface GenerateOptions {
   readonly varName?: string
   /** Preface every line with this many spaces. Defaults to 0. */
   readonly indent?: number
-  /** Emit `import { … } from "sumak/schema"` at the top. Default: true. */
+  /** Emit `import { … } from "sumak"` at the top. Default: true. */
   readonly includeImport?: boolean
 }
 
@@ -175,7 +175,7 @@ interface Usage {
 function renderImports(factories: ReadonlySet<string>, usage: Usage): string {
   const sumak = [...usage.sumak, ...(usage.sql ? ["sql"] : [])].sort()
   return (
-    `import { ${[...factories].sort().join(", ")} } from "sumak/schema"\n` +
+    `import { ${[...factories].sort().join(", ")} } from "sumak"\n` +
     (sumak.length > 0 ? `import { ${sumak.join(", ")} } from "sumak"\n` : "") +
     "\n"
   )

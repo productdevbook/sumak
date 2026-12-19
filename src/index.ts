@@ -219,6 +219,7 @@ export type {
   Row,
 } from "./driver/types.ts"
 export { AbortError, isAbortError, withSignal } from "./driver/types.ts"
+export type { OneOptions } from "./driver/execute.ts"
 export {
   MissingDriverError,
   NotFoundError,

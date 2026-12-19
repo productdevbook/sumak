@@ -16,7 +16,7 @@ export interface GenerateOptions {
   readonly varName?: string;
   /** Preface every line with this many spaces. Defaults to 0. */
   readonly indent?: number;
-  /** Emit `import { … } from "sumak/schema"` at the top. Default: true. */
+  /** Emit `import { … } from "sumak"` at the top. Default: true. */
   readonly includeImport?: boolean;
 }
 ````

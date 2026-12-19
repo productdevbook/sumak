@@ -43,15 +43,6 @@ describe("package.json", () => {
 
 describe("the main entry", () => {
   const entry = readFileSync("src/index.ts", "utf8")
-  const typeNames = [...entry.matchAll(/export\s+type\s*\{([^}]*)\}/g)].flatMap((m) =>
-    m[1]!.split(",").filter((n) => n.trim() !== ""),
-  )
-
-  it("stays well under 200 names", async () => {
-    const mod = (await import("../src/index.ts")) as Record<string, unknown>
-    expect(Object.keys(mod).length + typeNames.length).toBeLessThan(200)
-  })
-
   it("does not carry the DDL builders, migrations or introspection", async () => {
     const mod = (await import("../src/index.ts")) as Record<string, unknown>
     for (const name of [

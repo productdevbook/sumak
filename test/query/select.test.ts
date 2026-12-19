@@ -968,7 +968,7 @@ describe("runtime guards", () => {
   })
 
   it("many() without an executor says what is missing", async () => {
-    await expect(q.selectFrom("users").select("id").many()).rejects.toThrow(/executor/)
+    await expect(q.selectFrom("users").select("id").many()).rejects.toThrow(/No driver configured/)
   })
 
   it("filter() and over() need a function call", () => {
