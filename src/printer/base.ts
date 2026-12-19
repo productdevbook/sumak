@@ -850,6 +850,9 @@ export class BasePrinter implements Printer {
     let result = `(${this.printSelect(node.query)})`
     if (node.alias) {
       result += ` AS ${quoteAlias(node.alias, this.dialect)}`
+      if (node.columnAliases?.length) {
+        result += ` (${node.columnAliases.map((c) => quoteIdentifier(c, this.dialect)).join(", ")})`
+      }
     }
     return result
   }

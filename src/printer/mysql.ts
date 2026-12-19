@@ -169,10 +169,12 @@ export class MysqlPrinter extends BasePrinter {
   }
 
   /**
-   * With a row alias in scope an unqualified column is ambiguous, so the stored row is read through
-   * the target's own name. `excluded.c` is the row the statement tried to insert. MySQL reads it through a row alias after
-   * the VALUES list, or through a derived table when the rows come from a SELECT; MariaDB has
-   * neither and keeps `VALUES(c)`. The alias is `new`, or `new_` if the target already has that name.
+   * `excluded.c` is the row the statement tried to insert. MySQL reads it through a row alias after
+   * the VALUES list, or through a derived table with a column list when the rows come from a
+   * SELECT. MariaDB has neither, and an INSERT with no column list has no names to give the
+   * derived table: both keep `VALUES(c)`. The alias is `new`, or `new_` if the target has that
+   * name. With an alias in scope an unqualified column is ambiguous, so the stored row is read
+   * through the target's own name.
    */
   private withRowAlias(node: InsertNode): {
     statement: InsertNode
@@ -181,7 +183,7 @@ export class MysqlPrinter extends BasePrinter {
   } {
     const updates = node.onDuplicateKeyUpdate ?? []
     const statement = { ...node, returning: [] }
-    if (this.mariadb) {
+    if (this.mariadb || (node.source && node.columns.length === 0)) {
       const rewrite = new ExcludedRefs((ref) =>
         Object.freeze({
           type: "function_call",
@@ -219,35 +221,11 @@ export class MysqlPrinter extends BasePrinter {
 
   private deriveSource(node: InsertNode, alias: string): SelectNode {
     const source = node.source!
-    if (node.columns.length === 0 || source.columns.length !== node.columns.length) {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
-        "INSERT … SELECT whose update reads excluded needs a column list that matches the select list (MySQL reads the new row through a derived table)",
-      )
-    }
-    if (source.columns.some((c) => c.type === "star")) {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
-        "INSERT … SELECT * whose update reads excluded (name the selected columns: MySQL reads the new row through a derived table)",
-      )
-    }
-    const named = source.columns.map((c, i) => {
-      const alias = node.columns[i]!
-      switch (c.type) {
-        case "aliased_expr":
-        case "column_ref":
-        case "function_call":
-        case "json_access":
-        case "window_function":
-          return Object.freeze({ ...c, alias })
-        default:
-          return Object.freeze({ type: "aliased_expr", expr: c, alias })
-      }
-    }) as ExpressionNode[]
     const derived: SubqueryNode = Object.freeze({
       type: "subquery",
-      query: { ...source, columns: named, ctes: [] },
+      query: { ...source, ctes: [] },
       alias,
+      columnAliases: [...node.columns],
     })
     return Object.freeze({
       ...createSelectNode(),

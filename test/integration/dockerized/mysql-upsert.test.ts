@@ -1,8 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
+import { col, fn, lit, param, subquery } from "../../../src/ast/expression.ts"
+import { createInsertNode, createSelectNode } from "../../../src/ast/nodes.ts"
+import type { ExpressionNode, InsertNode, SelectNode } from "../../../src/ast/nodes.ts"
 import { mysqlDialect } from "../../../src/dialect/mysql.ts"
-import { multiTenant } from "../../../src/plugin/factories.ts"
-import { integer, serial, varchar } from "../../../src/schema/column.ts"
+import { audit, multiTenant } from "../../../src/plugin/factories.ts"
+import { integer, serial, timestamp, varchar } from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { sumak } from "../../../src/sumak.ts"
 import { escapeLike } from "../../../src/utils/like.ts"
@@ -20,6 +23,8 @@ const schema = defineSchema({
       userName: varchar(50).notNull().unique(),
       orgId: integer(),
       loginCount: integer().notNull().defaultTo(0),
+      createdAt: timestamp(),
+      updatedAt: timestamp(),
     },
     mu_staging: {
       id: serial().primaryKey(),
@@ -39,6 +44,7 @@ let conn: any
 let mariadb = false
 let db: AnyDb
 let tenant: AnyDb
+let tenantAudit: AnyDb
 
 const run = async (q: { sql: string; params: readonly unknown[] }) => {
   await conn.query(q.sql, [...q.params])
@@ -76,11 +82,19 @@ beforeAll(async () => {
     schema,
     plugins: [multiTenant({ tables: ["mu_users"], column: "orgId", tenantId: () => 7 })],
   })
+  tenantAudit = sumak({
+    dialect,
+    schema,
+    plugins: [
+      multiTenant({ tables: ["mu_users"], column: "orgId", tenantId: () => 7 }),
+      audit({ tables: ["mu_users"], createdAt: "createdAt", updatedAt: "updatedAt" }),
+    ],
+  })
   for (const table of ["mu_users", "mu_staging", "new"]) {
     await conn.query(`DROP TABLE IF EXISTS \`${table}\``)
   }
   await conn.query(
-    "CREATE TABLE mu_users (id INT AUTO_INCREMENT PRIMARY KEY, user_name VARCHAR(50) NOT NULL UNIQUE, org_id INT, login_count INT NOT NULL DEFAULT 0)",
+    "CREATE TABLE mu_users (id INT AUTO_INCREMENT PRIMARY KEY, user_name VARCHAR(50) NOT NULL UNIQUE, org_id INT, login_count INT NOT NULL DEFAULT 0, created_at DATETIME NULL, updated_at DATETIME NULL)",
   )
   await conn.query(
     "CREATE TABLE mu_staging (id INT AUTO_INCREMENT PRIMARY KEY, user_name VARCHAR(50) NOT NULL, org_id INT)",
@@ -256,6 +270,39 @@ describe.skipIf(!enabled)("the upsert reads the new row", () => {
     ])
   })
 
+  it("an upsert through multiTenant and audit", async () => {
+    await run(
+      db
+        .insertInto("mu_users")
+        .values([
+          { userName: "mine", orgId: 7 },
+          { userName: "theirs", orgId: 8 },
+        ])
+        .toSQL(),
+    )
+    const warnings = await run(
+      tenantAudit
+        .insertInto("mu_users")
+        .values([
+          { userName: "mine", orgId: 7, loginCount: 4 },
+          { userName: "theirs", orgId: 7, loginCount: 4 },
+          { userName: "fresh", orgId: 7, loginCount: 2 },
+        ])
+        .onConflict(["userName"])
+        .doUpdate(({ excluded }: any) => ({ loginCount: excluded.loginCount }))
+        .toSQL(),
+    )
+    const [found] = await conn.query(
+      "SELECT user_name, login_count, created_at IS NOT NULL AS stamped FROM mu_users ORDER BY user_name",
+    )
+    expect(found).toEqual([
+      { user_name: "fresh", login_count: 2, stamped: 1 },
+      { user_name: "mine", login_count: 4, stamped: 0 },
+      { user_name: "theirs", login_count: 0, stamped: 0 },
+    ])
+    expect(warnings).toEqual([])
+  })
+
   it("DoNothing leaves the stored row", async () => {
     await run(db.insertInto("mu_users").values({ userName: "a", orgId: 1 }).toSQL())
     await run(
@@ -291,5 +338,211 @@ describe.skipIf(!enabled)("the upsert reads the new row", () => {
     expect(await pick("50%_", "\\")).toEqual(["50%_off"])
     expect(await pick("50%_", "!")).toEqual(["50%_off"])
     expect(await pick("a\\b", "\\")).toEqual(["a\\b"])
+  })
+
+  describe("sources written as syntax trees", () => {
+    const table = (name: string, alias?: string) => ({
+      type: "table_ref" as const,
+      name,
+      ...(alias ? { alias } : {}),
+    })
+    const select = (over: Partial<SelectNode>): SelectNode => ({ ...createSelectNode(), ...over })
+    const upsert = (over: Partial<InsertNode>, update?: ExpressionNode): InsertNode =>
+      ({
+        ...createInsertNode(table("mu_users")),
+        columns: ["user_name", "org_id"],
+        onDuplicateKeyUpdate: [{ column: "org_id", value: update ?? col("org_id", "excluded") }],
+        ...over,
+      }) as InsertNode
+    const sum = fn("SUM", [col("org_id")], "s")
+    const staging = table("mu_staging")
+
+    beforeEach(async () => {
+      await run(db.insertInto("mu_users").values({ userName: "a", orgId: 1 }).toSQL())
+      await run(
+        db
+          .insertInto("mu_staging")
+          .values([
+            { userName: "a", orgId: 5 },
+            { userName: "a", orgId: 6 },
+            { userName: "b", orgId: 7 },
+          ])
+          .toSQL(),
+      )
+    })
+
+    const go = async (node: InsertNode) => run(db.compile(node))
+
+    it("ORDER BY, HAVING and GROUP BY name the source's own aliases", async () => {
+      const grouped = {
+        columns: [col("user_name"), sum],
+        from: staging,
+        groupBy: [col("user_name")],
+      }
+      await go(
+        upsert({ source: select({ ...grouped, orderBy: [{ expr: col("s"), direction: "ASC" }] }) }),
+      )
+      expect(await rows("mu_users")).toEqual([
+        { user_name: "a", org_id: 11 },
+        { user_name: "b", org_id: 7 },
+      ])
+
+      await run(db.deleteFrom("mu_users").allRows().toSQL())
+      await go(
+        upsert({
+          source: select({
+            ...grouped,
+            having: { type: "binary_op", op: ">", left: col("s"), right: lit(8) },
+          }),
+        }),
+      )
+      expect(await rows("mu_users")).toEqual([{ user_name: "a", org_id: 11 }])
+
+      await run(db.deleteFrom("mu_users").allRows().toSQL())
+      await go(
+        upsert({
+          source: select({
+            columns: [{ ...col("user_name"), alias: "u" }, sum],
+            from: staging,
+            groupBy: [col("u")],
+          }),
+        }),
+      )
+      expect(await rows("mu_users")).toEqual([
+        { user_name: "a", org_id: 11 },
+        { user_name: "b", org_id: 7 },
+      ])
+    })
+
+    it("SELECT * and an INSERT without a column list", async () => {
+      await run(db.deleteFrom("mu_staging").allRows().toSQL())
+      await run(
+        db
+          .insertInto("mu_staging")
+          .values([
+            { userName: "a", orgId: 5 },
+            { userName: "b", orgId: 7 },
+          ])
+          .toSQL(),
+      )
+      await run(db.deleteFrom("mu_users").allRows().toSQL())
+      const star = upsert({
+        columns: ["id", "user_name", "org_id"],
+        source: select({ columns: [{ type: "star" }], from: staging }),
+      })
+      await go(star)
+      await conn.query("UPDATE mu_staging SET org_id = org_id + 100")
+      await go(star)
+      expect(await rows("mu_users")).toEqual([
+        { user_name: "a", org_id: 105 },
+        { user_name: "b", org_id: 107 },
+      ])
+
+      await conn.query("UPDATE mu_staging SET org_id = org_id + 100")
+      await run(
+        db.compile(
+          upsert({
+            columns: [],
+            source: select({
+              columns: [col("id"), col("user_name"), col("org_id"), lit(0), lit(null), lit(null)],
+              from: staging,
+            }),
+          }),
+        ),
+      )
+      expect(await rows("mu_users")).toEqual([
+        { user_name: "a", org_id: 205 },
+        { user_name: "b", org_id: 207 },
+      ])
+    })
+
+    it("duplicate source column names", async () => {
+      await go(
+        upsert(
+          {
+            columns: ["user_name", "org_id", "login_count"],
+            source: select({
+              columns: [col("user_name", "s1"), col("org_id", "s1"), col("org_id", "s2")],
+              from: table("mu_staging", "s1"),
+              joins: [
+                {
+                  type: "join",
+                  joinType: "INNER",
+                  table: table("mu_staging", "s2"),
+                  on: {
+                    type: "binary_op",
+                    op: "=",
+                    left: col("id", "s1"),
+                    right: col("id", "s2"),
+                  },
+                },
+              ],
+              where: { type: "binary_op", op: "=", left: col("user_name", "s1"), right: lit("b") },
+            }),
+          },
+          col("login_count", "excluded"),
+        ),
+      )
+      const [found] = await conn.query(
+        "SELECT user_name, org_id, login_count FROM mu_users ORDER BY id",
+      )
+      expect(found).toEqual([
+        { user_name: "a", org_id: 1, login_count: 0 },
+        { user_name: "b", org_id: 7, login_count: 7 },
+      ])
+    })
+
+    it("a CTE source and a LIMIT", async () => {
+      await go(
+        upsert({
+          source: select({
+            columns: [col("user_name"), col("org_id")],
+            from: table("c"),
+            ctes: [
+              {
+                name: "c",
+                recursive: false,
+                query: select({
+                  columns: [col("user_name"), col("org_id")],
+                  from: staging,
+                }),
+              },
+            ],
+            orderBy: [{ expr: col("org_id"), direction: "DESC" }],
+            limit: lit(1),
+          }),
+        }),
+      )
+      expect(await rows("mu_users")).toEqual([
+        { user_name: "a", org_id: 1 },
+        { user_name: "b", org_id: 7 },
+      ])
+    })
+
+    it("a set with a subquery that reads the stored row and excluded", async () => {
+      const biggest = subquery(
+        select({
+          columns: [fn("MAX", [col("org_id", "s")])],
+          from: table("mu_staging", "s"),
+          where: {
+            type: "binary_op",
+            op: "=",
+            left: col("user_name", "s"),
+            right: col("user_name", "excluded"),
+          },
+        }),
+      )
+      const node = upsert(
+        { values: [[param(0, "a"), param(0, 0)]] },
+        { type: "binary_op", op: "+", left: col("org_id", "mu_users"), right: biggest },
+      )
+      if (mariadb) {
+        // MariaDB reads VALUES() only directly in the update list, as it did before the row alias.
+        await expect(go(node)).rejects.toThrow(/syntax/)
+        return
+      }
+      await go(node)
+      expect(await rows("mu_users")).toEqual([{ user_name: "a", org_id: 7 }])
+    })
   })
 })

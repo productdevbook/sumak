@@ -1339,7 +1339,7 @@ db.deleteFrom("posts").allRows().toSQL()
 
 ## ON CONFLICT / Upsert
 
-One method for every database: `onConflict(columns)` then `doNothing()` or `doUpdate(set, where?)`. It prints `ON CONFLICT` on PostgreSQL and SQLite and `ON DUPLICATE KEY UPDATE` on MySQL; on SQL Server it does not compile (use MERGE). `{ constraint }` is PostgreSQL only. The callback of `doUpdate` sees the table and `excluded`, the row that was not inserted. On MySQL `excluded.name` prints through the row alias, `INSERT ... VALUES (...) AS `new`ON DUPLICATE KEY UPDATE`name`=`new`.`name``, and an `INSERT ... SELECT` is wrapped as a derived table named `new`; the alias is `new_` when the table is called `new`. MariaDB has no alias and prints `VALUES(`name`)`.
+One method for every database: `onConflict(columns)` then `doNothing()` or `doUpdate(set, where?)`. It prints `ON CONFLICT` on PostgreSQL and SQLite and `ON DUPLICATE KEY UPDATE` on MySQL; on SQL Server it does not compile (use MERGE). `{ constraint }` is PostgreSQL only. The callback of `doUpdate` sees the table and `excluded`, the row that was not inserted. On MySQL `excluded.name` prints through a row alias; MariaDB has no alias and prints `VALUES(c)`.
 
 ```ts
 db.insertInto("users")
@@ -1369,6 +1369,13 @@ db.insertInto("users")
   .toSQL()
 // INSERT INTO "users" ("name", "email") VALUES ($1, $2) ON CONFLICT ON CONSTRAINT "users_email_key" DO UPDATE SET "name" = "excluded"."name" WHERE ("users"."active" = $3)
 // params: ["Alice","alice@example.com",true]
+```
+
+On MySQL the same statement prints the row alias `new` (`new_` when the table is called `new`), and an `INSERT ... SELECT` is read through a derived table named `new` with the target columns as its column list; the source select is not changed. An `INSERT` with no column list keeps `VALUES(c)`.
+
+```sql
+INSERT INTO `users` (`name`, `email`) VALUES (?, ?) AS `new`
+  ON DUPLICATE KEY UPDATE `name` = `new`.`name`
 ```
 
 ## MERGE (SQL:2003)

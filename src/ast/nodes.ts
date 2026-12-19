@@ -176,6 +176,7 @@ export interface SubqueryNode {
   type: "subquery"
   query: SelectNode
   alias?: string
+  columnAliases?: string[]
 }
 
 export interface BetweenNode {

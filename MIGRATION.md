@@ -265,7 +265,24 @@ for (let i = 0; i < rows.length; i += 5000) {
 
 ### MySQL upserts read the row alias
 
-The SQL text of a MySQL upsert changes, the rows it writes do not. `.doUpdate(({ excluded }) => ...)` is unchanged. On MySQL it prints `INSERT ... VALUES (...) AS \`new\` ON DUPLICATE KEY UPDATE \`name\` = \`new\`.\`name\``instead of`VALUES(\`name\`)`; the alias is `new_`when the table is called`new`. A stored column in the update is qualified with the table name. An `INSERT ... SELECT`whose update reads`excluded`is wrapped as a derived table named`new`. MariaDB keeps `VALUES(\`name\`)`. A test that compares the printed SQL of a MySQL upsert has to expect the new text.
+The SQL text of a MySQL upsert changes; the rows it writes do not, and `.doUpdate(({ excluded }) => ...)` is unchanged. A test that compares the printed SQL has to expect the new text.
+
+**Before**
+
+```sql
+INSERT INTO `users` (`name`) VALUES (?) ON DUPLICATE KEY UPDATE `name` = VALUES(`name`)
+```
+
+**After**
+
+```sql
+INSERT INTO `users` (`name`) VALUES (?) AS `new` ON DUPLICATE KEY UPDATE `name` = `new`.`name`
+```
+
+- The alias is `new_` when the table is called `new`.
+- A stored column in the update is qualified with the table name.
+- An `INSERT ... SELECT` whose update reads `excluded` selects from `(<source>) AS new (<target columns>)`; the source is printed unchanged. With no column list it keeps `VALUES(c)`.
+- MariaDB keeps `VALUES(c)`.
 
 ## 0.4 to 0.5
 

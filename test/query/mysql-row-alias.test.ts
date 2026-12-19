@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { col, param } from "../../src/ast/expression.ts"
-import { createInsertNode } from "../../src/ast/nodes.ts"
+import { createInsertNode, createSelectNode } from "../../src/ast/nodes.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { multiTenant } from "../../src/plugin/factories.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
@@ -81,7 +81,7 @@ describe("MySQL upsert reads the new row through an alias", () => {
     )
   })
 
-  it("INSERT ... SELECT reads a derived table named after the target columns", () => {
+  it("INSERT ... SELECT reads a derived table with the target columns as its column list", () => {
     const q = mysql
       .insertInto("users")
       .fromSelect(["userName", "orgId"], mysql.selectFrom("users").select("userName", "orgId"))
@@ -89,7 +89,7 @@ describe("MySQL upsert reads the new row through an alias", () => {
       .doUpdate(({ excluded }) => ({ orgId: excluded.orgId }))
       .toSQL()
     expect(q.sql).toBe(
-      "INSERT INTO `users` (`user_name`, `org_id`) SELECT `new`.`user_name`, `new`.`org_id` FROM (SELECT `user_name` AS `user_name`, `org_id` AS `org_id` FROM `users`) AS `new` ON DUPLICATE KEY UPDATE `org_id` = `new`.`org_id`",
+      "INSERT INTO `users` (`user_name`, `org_id`) SELECT `new`.`user_name`, `new`.`org_id` FROM (SELECT `user_name` AS `userName`, `org_id` AS `orgId` FROM `users`) AS `new` (`user_name`, `org_id`) ON DUPLICATE KEY UPDATE `org_id` = `new`.`org_id`",
     )
   })
 
@@ -147,6 +147,37 @@ describe("MySQL upsert reads the new row through an alias", () => {
         .toSQL().sql,
     ).toBe(
       "INSERT INTO `users` (`user_name`) VALUES (?) ON DUPLICATE KEY UPDATE `user_name` = VALUES(`user_name`) RETURNING `id`",
+    )
+  })
+
+  it("INSERT ... SELECT * and a source that names its own aliases stay unchanged", () => {
+    const node = {
+      ...createInsertNode({ type: "table_ref", name: "users" }),
+      columns: ["user_name", "org_id"],
+      source: {
+        ...createSelectNode(),
+        columns: [{ type: "star" }],
+        from: { type: "table_ref", name: "staging" },
+      },
+      onDuplicateKeyUpdate: [{ column: "org_id", value: col("org_id", "excluded") }],
+    }
+    expect(mysql.compile(node as never).sql).toBe(
+      "INSERT INTO `users` (`user_name`, `org_id`) SELECT `new`.`user_name`, `new`.`org_id` FROM (SELECT * FROM `staging`) AS `new` (`user_name`, `org_id`) ON DUPLICATE KEY UPDATE `org_id` = `new`.`org_id`",
+    )
+  })
+
+  it("INSERT ... SELECT without a column list falls back to VALUES()", () => {
+    const node = {
+      ...createInsertNode({ type: "table_ref", name: "users" }),
+      source: {
+        ...createSelectNode(),
+        columns: [{ type: "star" }],
+        from: { type: "table_ref", name: "staging" },
+      },
+      onDuplicateKeyUpdate: [{ column: "org_id", value: col("org_id", "excluded") }],
+    }
+    expect(mysql.compile(node as never).sql).toBe(
+      "INSERT INTO `users` SELECT * FROM `staging` ON DUPLICATE KEY UPDATE `org_id` = VALUES(`org_id`)",
     )
   })
 })
