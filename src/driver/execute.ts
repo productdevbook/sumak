@@ -4,6 +4,8 @@ import type { ResultContext } from "../plugin/types.ts"
 import type { CompiledQuery } from "../types.ts"
 import { applyResultPlan } from "./result-plan.ts"
 import type { ResultPlan } from "./result-plan.ts"
+import type { OutputSources } from "./result-sources.ts"
+import { AbortError } from "./types.ts"
 import type {
   Driver,
   DriverCallOptions,
@@ -33,6 +35,10 @@ export interface SumakExecutor {
   transformResult(rows: Row[], ctx?: ResultContext): Row[]
   /** What decoding the rows of `node` needs; `undefined` when its rows pass through. */
   resultPlan?(node: ASTNode): ResultPlan | undefined
+  /** Which columns each output of `node` reads; `undefined` unless a plugin needs it. */
+  outputSources?(node: ASTNode): OutputSources | undefined
+  /** Throws when a result plugin cannot run on rows one at a time. */
+  assertStreamable?(): void
   onQuery?(): OnQueryListener | undefined
 }
 
@@ -248,7 +254,9 @@ export async function runQuery(
 }
 
 /** Build a transform closure that forwards a ResultContext to the executor. */
-export function resultTransformer(exec: SumakExecutor, ctx?: ResultContext): RowTransformer {
+export function resultTransformer(exec: SumakExecutor, given?: ResultContext): RowTransformer {
+  const sources = given?.node === undefined ? undefined : exec.outputSources?.(given.node)
+  const ctx = sources === undefined ? given : { ...given, outputSources: sources }
   const plan = ctx?.node === undefined ? undefined : exec.resultPlan?.(ctx.node)
   if (plan === undefined) return (rows: Row[]) => exec.transformResult(rows, ctx)
   const transform: RowTransformer = (rows: Row[]) =>
@@ -377,6 +385,8 @@ export async function* runStream(
       const rows = await driver.query(query.sql, query.params, call)
       const transformed = transform(rows)
       for (const row of transformed) {
+        if (options?.signal?.aborted)
+          throw new AbortError(undefined, { cause: options.signal.reason })
         yielded++
         yield row
       }

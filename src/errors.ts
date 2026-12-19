@@ -404,6 +404,37 @@ export class RowScopeError extends SecurityError {
   }
 }
 
+/**
+ * A result plugin cannot map an output to the columns it must change: the rows of a raw
+ * statement have no column map, or an output computes from a configured column in a way that
+ * cannot be masked as a value. It throws instead of returning the data as it came.
+ */
+export class RawResultNotScopedError extends SumakError {
+  readonly code = "SUMAK_RESULT_NOT_SCOPED"
+  readonly plugin: string
+  readonly columns: readonly string[]
+  /** The output that reads a configured column; `undefined` for the rows of a raw statement. */
+  readonly output: string | undefined
+  constructor(args: {
+    plugin: string
+    columns: readonly string[]
+    output?: string
+    message?: string
+  }) {
+    const list = args.columns.map((c) => `"${c}"`).join(", ")
+    super(
+      args.message ??
+        (args.output === undefined
+          ? `${args.plugin}: the rows of a raw statement have no column map, and none of ${list} is among their columns; pass \`raw: "byName"\` to dataMasking() to mask the configured names and return the other columns as they are`
+          : `${args.plugin}: output "${args.output}" is computed from ${list}, so its value cannot be masked; select the column itself or leave it out`),
+    )
+    this.name = "RawResultNotScopedError"
+    this.plugin = args.plugin
+    this.columns = args.columns
+    this.output = args.output
+  }
+}
+
 /** The migration plan cannot be built from these two schemas. */
 export class InvalidMigrationPlanError extends SumakError {
   readonly code = "SUMAK_MIGRATE_PLAN_INVALID"

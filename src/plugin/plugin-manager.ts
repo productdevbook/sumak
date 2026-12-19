@@ -9,6 +9,7 @@ import type {
   UpdateNode,
 } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
+import { InvalidConfigError } from "../errors.ts"
 import type { SumakPlugin } from "./types.ts"
 
 function markPredicates(before: ASTNode, after: ASTNode, plugin: string): ASTNode {
@@ -151,6 +152,22 @@ export class PluginManager extends ASTWalker {
       }
     }
     return result
+  }
+
+  needsOutputSources(): boolean {
+    return this.plugins.some((p) => p.needsOutputSources === true && p.transformResult)
+  }
+
+  /** Throws when a plugin with `transformResult` has not declared `perRow: true`. */
+  assertStreamable(): void {
+    for (const plugin of this.plugins) {
+      if (plugin.transformResult && plugin.perRow !== true) {
+        throw new InvalidConfigError(
+          `plugin "${plugin.name}" has transformResult without perRow: true, so it cannot run on stream()`,
+          "plugins",
+        )
+      }
+    }
   }
 
   /**

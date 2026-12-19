@@ -8,6 +8,8 @@ import { MissingDriverError, runExecute, runQuery } from "./driver/execute.ts"
 import type { SumakExecutor } from "./driver/execute.ts"
 import { buildResultPlan } from "./driver/result-plan.ts"
 import type { ResultPlan } from "./driver/result-plan.ts"
+import { buildOutputSources } from "./driver/result-sources.ts"
+import type { OutputSources } from "./driver/result-sources.ts"
 import { gatedDriver } from "./driver/scope.ts"
 import type { Scope } from "./driver/scope.ts"
 import { runPinned, runSavepoint, runTransaction } from "./driver/transaction.ts"
@@ -215,6 +217,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   readonly #write: WriteRoot<WritableDb<S>, D>
   readonly #ctx: QueryContext
   readonly #plans = new WeakMap<ASTNode, ResultPlan>()
+  readonly #sources = new WeakMap<ASTNode, OutputSources>()
 
   /** The `defineSchema()` value this instance was built from. */
   readonly definition: S
@@ -428,6 +431,21 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     return plan.columns.length === 0 ? undefined : plan
   }
 
+  /** Which columns each output of `node` reads; `undefined` unless a plugin needs it. */
+  outputSources(node: ASTNode): OutputSources | undefined {
+    if (!this.#core.manager.needsOutputSources()) return undefined
+    let sources = this.#sources.get(node)
+    if (sources === undefined) {
+      sources = buildOutputSources(node, this.#core.schema.normalized) ?? NO_SOURCES
+      this.#sources.set(node, sources)
+    }
+    return sources === NO_SOURCES ? undefined : sources
+  }
+
+  assertStreamable(): void {
+    this.#core.manager.assertStreamable()
+  }
+
   /** Rows through the plugins' and hooks' `transformResult`. */
   transformResult(rows: Row[], ctx?: ResultContext): Row[] {
     let result = this.#core.manager.transformResult(rows, ctx)
@@ -446,6 +464,8 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     return runExecute(this.driver(), query, undefined, this.onQuery())
   }
 }
+
+const NO_SOURCES: OutputSources = Object.freeze({ outputs: Object.freeze({}), unnamed: [] })
 
 function resolveSoftDelete(core: Core, table: string) {
   const plugin = core.manager.getByInstance(SoftDeletePlugin)

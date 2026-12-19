@@ -60,7 +60,7 @@ src/cli/commands/
 src/dialect/
   features.ts mssql.ts mysql.ts pg.ts sqlite.ts types.ts
 src/driver/
-  execute.ts insert-id.ts lease.ts result-plan.ts scope.ts transaction.ts types.ts
+  execute.ts insert-id.ts lease.ts result-plan.ts result-sources.ts scope.ts transaction.ts types.ts
 src/drivers/
   better-sqlite3.ts mssql.ts mysql2.ts pg.ts
 src/introspect/

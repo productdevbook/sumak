@@ -10,6 +10,7 @@ import type { SumakPlugin } from "./types.ts"
  */
 export class CamelCasePlugin implements SumakPlugin {
   readonly name = "camel-case"
+  readonly perRow = true
 
   transformResult(rows: Record<string, unknown>[]): Record<string, unknown>[] {
     return rows.map((row) => {
