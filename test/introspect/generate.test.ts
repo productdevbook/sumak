@@ -420,7 +420,8 @@ describe("generateSchemaCode — schema objects", () => {
   it("emits a defineSchema module with enums as namedEnum constants", () => {
     const code = generateSchemaCode(schema)
     expect(code).toContain('import { defineSchema, namedEnum, serial, text } from "sumak/schema"')
-    expect(code).toContain('import { arg, createFunction, sql } from "sumak"')
+    expect(code).toContain('import { sql } from "sumak"')
+    expect(code).toContain('import { arg, createFunction } from "sumak/ddl"')
     expect(code).toContain('const order_statusEnum = namedEnum("order_status", ["new","done"])')
     expect(code).toContain("export const schema = defineSchema({")
     expect(code).toContain('status: order_statusEnum.column().notNull().defaultTo("new"),')
@@ -525,7 +526,8 @@ describe("generateSchemaCode — schema objects", () => {
     expect(code).toBe(
       [
         'import { defineSchema, serial, text } from "sumak/schema"',
-        'import { createFunction, sql } from "sumak"',
+        'import { sql } from "sumak"',
+        'import { createFunction } from "sumak/ddl"',
         "",
         "export const schema = defineSchema({",
         "  tables: {",
