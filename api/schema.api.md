@@ -144,6 +144,17 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    * or editing a comment never trips the destructive-gate.
    */
   comment(text: string): ColumnBuilder<S, I, U, D, R>;
+  /**
+   * The name the database gives this column when it is not the key it is declared under. It wins
+   * over the schema's `casing`.
+   *
+   * ```ts
+   * import { text } from "sumak/schema"
+   *
+   * text().name("user_name")
+   * ```
+   */
+  name(databaseName: string): ColumnBuilder<S, I, U, D, R>;
 }
 ````
 
@@ -207,6 +218,8 @@ export interface ColumnDef {
   readonly comment?: string;
   /** How a value is bound against this column and read back from it; set by the column factories. */
   readonly codec?: Codec;
+  /** The database name set by `.name()`; without it the key, cased by the schema. */
+  readonly name?: string;
 }
 ````
 

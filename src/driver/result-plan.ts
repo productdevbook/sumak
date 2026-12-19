@@ -1,6 +1,8 @@
 import type { ASTNode, ExpressionNode, SelectNode, TableRefNode } from "../ast/nodes.ts"
 import { ResultDecodeError } from "../errors.ts"
 import type { CodecTables } from "../query/param-codecs.ts"
+import { resolveColumn, scopeOf } from "../query/scope-resolve.ts"
+import type { Scope as ScopeOf } from "../query/scope-resolve.ts"
 import { countCodec, jsonResultCodec, measureCodec } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { SQLDialect } from "../types.ts"
@@ -22,18 +24,8 @@ interface Out {
   readonly column: string
 }
 
-type Source =
-  | {
-      readonly kind: "table"
-      readonly table: string
-      readonly columns: CodecTables[string]["columns"]
-    }
-  | { readonly kind: "derived"; readonly outputs: ReadonlyMap<string, Out> }
-
-interface Scope {
-  readonly sources: Map<string, Source>
-  opaque: boolean
-}
+type Tables = CodecTables[string]
+type Scope = ScopeOf<Tables, ReadonlyMap<string, Out>>
 
 const JSON_FUNCTIONS: ReadonlySet<string> = new Set([
   "JSON_AGG",
@@ -62,30 +54,7 @@ class Planner {
     ctes: ReadonlyMap<string, ReadonlyMap<string, Out>>,
     nested: (query: SelectNode) => ReadonlyMap<string, Out>,
   ): Scope {
-    const scope: Scope = { sources: new Map(), opaque: false }
-    for (const ref of refs) {
-      if (ref === undefined) continue
-      if (ref.type === "subquery") {
-        if (ref.alias === undefined) scope.opaque = true
-        else scope.sources.set(ref.alias, { kind: "derived", outputs: nested(ref.query) })
-        continue
-      }
-      if (ref.type !== "table_ref") {
-        scope.opaque = true
-        continue
-      }
-      const name = ref.alias ?? ref.name
-      const cte = ctes.get(ref.name)
-      if (cte !== undefined && ref.schema === undefined) {
-        scope.sources.set(name, { kind: "derived", outputs: cte })
-        continue
-      }
-      const key = ref.schema ? `${ref.schema}.${ref.name}` : ref.name
-      const found = Object.hasOwn(this.#tables, key) ? this.#tables[key] : undefined
-      if (found === undefined) scope.opaque = true
-      else scope.sources.set(name, { kind: "table", table: ref.name, columns: found.columns })
-    }
-    return scope
+    return scopeOf(refs, this.#tables, ctes, nested)
   }
 
   ctesOf(node: { ctes: SelectNode["ctes"] }): Map<string, ReadonlyMap<string, Out>> {
@@ -129,9 +98,9 @@ class Planner {
         for (const [key, tag] of source.outputs) out.set(key, tag)
         continue
       }
-      for (const [column, def] of Object.entries(source.columns)) {
+      for (const [column, def] of Object.entries(source.table.columns)) {
         const codec = def._def.codec
-        if (codec !== undefined) out.set(column, { codec, table: source.table, column })
+        if (codec !== undefined) out.set(column, { codec, table: source.name, column })
         else out.delete(column)
       }
     }
@@ -167,21 +136,15 @@ class Planner {
   }
 
   columnOf(table: string | undefined, column: string, scope: Scope): Out | undefined {
-    let source: Source | undefined
-    if (table !== undefined) {
-      source = scope.sources.get(table)
-    } else {
-      const owners = [...scope.sources.values()].filter((s) =>
-        s.kind === "table" ? Object.hasOwn(s.columns, column) : s.outputs.has(column),
-      )
-      if (owners.length > 1 || (owners.length === 1 && scope.opaque)) return undefined
-      source = owners[0]
-    }
-    if (source === undefined) return undefined
+    const found = resolveColumn([scope], table, column, (s, c) =>
+      s.kind === "table" ? Object.hasOwn(s.table.columns, c) : s.outputs.has(c),
+    )
+    if (found.kind !== "source") return undefined
+    const source = found.source
     if (source.kind === "derived") return source.outputs.get(column)
-    if (!Object.hasOwn(source.columns, column)) return undefined
-    const codec = source.columns[column]!._def.codec
-    return codec === undefined ? undefined : { codec, table: source.table, column }
+    if (!Object.hasOwn(source.table.columns, column)) return undefined
+    const codec = source.table.columns[column]!._def.codec
+    return codec === undefined ? undefined : { codec, table: source.name, column }
   }
 }
 

@@ -1,6 +1,7 @@
 import type { DDLNode } from "../../ast/ddl-nodes.ts"
 import type { ASTNode } from "../../ast/nodes.ts"
 import { createIndexFromDef, createTableFromSchema } from "../../migrate/diff.ts"
+import { lowerSchema } from "../../migrate/lower.ts"
 import { DDLPrinter } from "../../printer/ddl.ts"
 import type { AnySchema } from "../../schema/define-schema.ts"
 import type { CompiledQuery, SQLDialect } from "../../types.ts"
@@ -31,7 +32,7 @@ export function generateDDL(
   const results: CompiledQuery[] = []
   const printer = new DDLPrinter(db.dialectName(), (select) => db.compile(select))
   const ifNotExists = options?.ifNotExists === true
-  for (const [tableName, table] of Object.entries(db.definition.normalized)) {
+  for (const [tableName, table] of Object.entries(lowerSchema(db.definition).normalized)) {
     const node = createTableFromSchema(tableName, table)
     results.push(printer.print(ifNotExists ? { ...node, ifNotExists: true } : node))
     for (const idx of table.indexes ?? []) {

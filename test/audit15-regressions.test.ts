@@ -119,6 +119,7 @@ describe("Audit #15 regressions", () => {
             users: {
               id: serial().primaryKey(),
               name: text(),
+              created_at: timestamptz(),
               updated_at: timestamptz(),
             },
           },

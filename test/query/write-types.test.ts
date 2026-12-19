@@ -124,6 +124,8 @@ describe("returning rows", () => {
       user_id: number
       title: string
       views: number
+      tenant_id: number | null
+      deleted_at: Date | null
     }>()
   })
 

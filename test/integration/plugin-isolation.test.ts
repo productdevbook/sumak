@@ -28,7 +28,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { CrossTenantJoinError, RowScopeError } from "../../src/errors.ts"
 import { caslAuthz } from "../../src/plugin/casl.ts"
 import { multiTenant, softDelete } from "../../src/plugin/factories.ts"
-import { integer, serial, text } from "../../src/schema/column.ts"
+import { integer, serial, text, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { sharedPglite } from "./shared-pglite.ts"
@@ -62,12 +62,14 @@ const tables = {
     plan_id: integer(),
     tenant_id: integer(),
     total: integer(),
+    deleted_at: timestamp(),
   },
   lines: {
     id: serial().primaryKey(),
     order_id: integer(),
     tenant_id: integer(),
     qty: integer(),
+    deleted_at: timestamp(),
   },
   notes: { id: serial().primaryKey(), tenant_id: integer(), body: text() },
   docs: { id: serial().primaryKey(), ownerId: integer(), title: text() },

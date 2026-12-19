@@ -1,7 +1,8 @@
 import { and, binOp, col, eq, param } from "../ast/expression.ts"
 import type { ASTNode, InsertNode, UpdateNode } from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
-import type { PluginTargets, SumakPlugin } from "./types.ts"
+import { defaultKey } from "./bind.ts"
+import type { PluginSchema, PluginTargets, SumakPlugin } from "./types.ts"
 
 export interface OptimisticLockConfig {
   tables: string[]
@@ -49,8 +50,10 @@ export class OptimisticLockPlugin implements SumakPlugin {
   private getVersion: () => number
   private initialVersion: number
   readonly targets: PluginTargets
+  private readonly config: OptimisticLockConfig
 
   constructor(config: OptimisticLockConfig) {
+    this.config = config
     this.tables = new Set(config.tables)
     this.targets = {
       tables: [...config.tables],
@@ -63,6 +66,12 @@ export class OptimisticLockPlugin implements SumakPlugin {
     const curr = config.currentVersion ?? 1
     this.getVersion = typeof curr === "function" ? curr : () => curr as number
     this.initialVersion = config.initialVersion ?? 1
+  }
+
+  bind(schema: PluginSchema): SumakPlugin {
+    if (this.config.column !== undefined) return this
+    const column = defaultKey(schema, "optimisticLock", "column", this.config.tables, this.column)
+    return new OptimisticLockPlugin({ ...this.config, column })
   }
 
   transformNode(node: ASTNode): ASTNode {

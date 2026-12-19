@@ -15,6 +15,7 @@ import { createSelectNode, QueryFlags } from "../ast/nodes.ts"
 import { mapPreserve } from "../ast/walker.ts"
 import { isPlaceholder } from "../builder/compiled.ts"
 import { CrossTenantJoinError, RowScopeError, InvalidConfigError } from "../errors.ts"
+import { defaultKey } from "./bind.ts"
 import { currentBinding, LateValue } from "./late-bound.ts"
 import {
   deriveTable,
@@ -26,7 +27,7 @@ import {
   viewGuard,
 } from "./row-scope.ts"
 import type { RowScope } from "./row-scope.ts"
-import type { PluginTargets, PluginViews, SumakPlugin } from "./types.ts"
+import type { PluginSchema, PluginTargets, PluginViews, SumakPlugin } from "./types.ts"
 
 export interface MultiTenantConfig {
   tables: string[]
@@ -142,6 +143,12 @@ export class MultiTenantPlugin implements SumakPlugin {
     this.perRequest = typeof config.tenantId === "function"
     this.readTenantId = this.perRequest ? (config.tenantId as () => unknown) : () => config.tenantId
     this.strict = config.strict ?? false
+  }
+
+  bind(schema: PluginSchema): SumakPlugin {
+    if (this.config.column !== undefined) return this
+    const column = defaultKey(schema, "multiTenant", "column", this.config.tables, this.column)
+    return new MultiTenantPlugin({ ...this.config, column })
   }
 
   forViews(views: PluginViews): SumakPlugin {

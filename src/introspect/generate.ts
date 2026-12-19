@@ -1,3 +1,4 @@
+import { camel, roundTrips, snake as snakeOf } from "../schema/name-map.ts"
 import type {
   IntrospectedColumn,
   IntrospectedEnum,
@@ -20,6 +21,44 @@ export interface GenerateOptions {
   readonly indent?: number
   /** Emit `import { … } from "sumak"` at the top. Default: true. */
   readonly includeImport?: boolean
+  /**
+   * How column keys are written. `"auto"` emits `casing: "snake_case"` and camelCase keys when
+   * every column round-trips through it, else the database names; `"snake_case"` always
+   * emits camelCase keys, with `.name()` on each column that does not round-trip; `"none"`
+   * emits the database names. Default: `"auto"`.
+   */
+  readonly casing?: "auto" | "snake_case" | "none"
+}
+
+type Keys = ReadonlyMap<string, ReadonlyMap<string, string>>
+
+interface Naming {
+  readonly snake: boolean
+  readonly keys: Keys
+}
+
+function naming(schema: IntrospectedSchema, option: "auto" | "snake_case" | "none"): Naming {
+  const columns = schema.tables.flatMap((t) => t.columns.map((c) => c.name))
+  const snake =
+    option === "snake_case" ||
+    (option === "auto" && columns.every(roundTrips) && columns.some((name) => camel(name) !== name))
+  const keys = new Map<string, ReadonlyMap<string, string>>()
+  for (const t of schema.tables) {
+    const own = new Map<string, string>()
+    const taken = new Set<string>()
+    for (const c of t.columns) {
+      let key = snake ? camel(c.name) : c.name
+      if (taken.has(key)) key = c.name
+      taken.add(key)
+      own.set(c.name, key)
+    }
+    keys.set(t.name, own)
+  }
+  return { snake, keys }
+}
+
+function keyOf(names: Naming, table: string, column: string): string {
+  return names.keys.get(table)?.get(column) ?? column
 }
 
 /**
@@ -59,7 +98,9 @@ export interface GenerateOptions {
 export function generateSchemaCode(schema: IntrospectedSchema, opts: GenerateOptions = {}): string {
   const indent = " ".repeat(opts.indent ?? 0)
   const includeImport = opts.includeImport ?? true
+  const names = naming(schema, opts.casing ?? "auto")
   const hasObjects =
+    names.snake ||
     (schema.enums?.length ?? 0) > 0 ||
     (schema.views?.length ?? 0) > 0 ||
     (schema.functions?.length ?? 0) > 0 ||
@@ -73,7 +114,7 @@ export function generateSchemaCode(schema: IntrospectedSchema, opts: GenerateOpt
   const enumConsts = enumConstNames(schema.enums ?? [])
 
   if (!hasObjects) {
-    const tableBlocks = renderTables(schema, indent, usedFactories, usage, enumConsts)
+    const tableBlocks = renderTables(schema, indent, usedFactories, usage, enumConsts, names)
     const importLine = includeImport ? renderImports(usedFactories, usage) : ""
     return (
       `${importLine}${indent}export const ${varName} = {\n` +
@@ -83,8 +124,13 @@ export function generateSchemaCode(schema: IntrospectedSchema, opts: GenerateOpt
   }
 
   usedFactories.add("defineSchema")
-  const tableBlocks = renderTables(schema, indent + "  ", usedFactories, usage, enumConsts)
-  const body: string[] = [`${indent}  tables: {`, ...tableBlocks, `${indent}  },`]
+  const tableBlocks = renderTables(schema, indent + "  ", usedFactories, usage, enumConsts, names)
+  const body: string[] = [
+    ...(names.snake ? [`${indent}  casing: "snake_case",`] : []),
+    `${indent}  tables: {`,
+    ...tableBlocks,
+    `${indent}  },`,
+  ]
 
   const enums = schema.enums ?? []
   const preamble: string[] = []
@@ -125,7 +171,7 @@ export function generateSchemaCode(schema: IntrospectedSchema, opts: GenerateOpt
   if (keptTriggers.length > 0) {
     chain.push(`${indent}  .triggers(({ createTrigger }) => [`)
     for (const t of keptTriggers)
-      chain.push(...renderTrigger(t, functions, functionKeys, indent + "    ", usage))
+      chain.push(...renderTrigger(t, functions, functionKeys, indent + "    ", usage, names))
     chain.push(`${indent}  ])`)
   }
   for (const t of triggers) {
@@ -188,6 +234,7 @@ function renderTables(
   usedFactories: Set<string>,
   usage: Usage,
   enumConsts: ReadonlyMap<string, string>,
+  names: Naming,
 ): string[] {
   const tableBlocks: string[] = []
   for (const t of schema.tables) {
@@ -212,12 +259,16 @@ function renderTables(
         inCompositePk,
         usage,
         enumConsts,
+        names,
+        t.name,
       )
       if (factory !== undefined) usedFactories.add(factory)
-      lines.push(`${indent}    ${identifier(c.name)}: ${code},${todo ? ` // TODO: ${todo}` : ""}`)
+      lines.push(
+        `${indent}    ${identifier(keyOf(names, t.name, c.name))}: ${code},${todo ? ` // TODO: ${todo}` : ""}`,
+      )
     }
     if (wrapped) {
-      lines.push(...renderTableOptions(t, compositePk, indent))
+      lines.push(...renderTableOptions(t, compositePk, indent, names))
       lines.push(`${indent}  }),`)
     } else {
       lines.push(`${indent}  },`)
@@ -312,6 +363,7 @@ function renderTrigger(
   functionKeys: readonly string[],
   indent: string,
   usage: Usage,
+  names: Naming,
 ): string[] {
   const on = t.schema ? `${str(t.table)}, ${str(t.schema)}` : str(t.table)
   const lines = [
@@ -320,7 +372,9 @@ function renderTrigger(
     `${indent}  .${TIMING_METHOD[t.timing]}(${str(t.events[0])})`,
   ]
   if (t.events.length > 1 || t.updateOf) {
-    const updateOf = t.updateOf ? `, { updateOf: ${str(t.updateOf)} }` : ""
+    const updateOf = t.updateOf
+      ? `, { updateOf: ${str(t.updateOf.map((c) => keyOf(names, t.table, c)))} }`
+      : ""
     lines.push(`${indent}  .withEvents(${str(t.events)}${updateOf})`)
   }
   lines.push(`${indent}  .${t.forEach === "ROW" ? "forEachRow" : "forEachStatement"}()`)
@@ -364,10 +418,11 @@ function renderTableOptions(
   t: IntrospectedTable,
   compositePk: { readonly name?: string; readonly columns: readonly string[] } | undefined,
   indent: string,
+  names: Naming,
 ): string[] {
   const lines = [`${indent}  }, {`, `${indent}    constraints: {`]
   if (compositePk) {
-    const cols = `[${compositePk.columns.map((c) => str(c)).join(", ")}]`
+    const cols = `[${compositePk.columns.map((c) => str(keyOf(names, t.name, c))).join(", ")}]`
     lines.push(
       compositePk.name
         ? `${indent}      primaryKey: { name: ${str(compositePk.name)}, columns: ${cols} },`
@@ -393,6 +448,8 @@ function renderColumn(
   inCompositePk: boolean,
   usage: Usage,
   enumConsts: ReadonlyMap<string, string>,
+  names: Naming,
+  table: string,
 ): { code: string; factory?: string; todo?: string } {
   const enumConst = c.enumName === undefined ? undefined : enumConsts.get(c.enumName)
   const knownType = /^[A-Za-z_][A-Za-z0-9_]*$/.test(c.dataType)
@@ -413,8 +470,12 @@ function renderColumn(
   } else if (def.kind === "unknown") {
     todo = `DEFAULT ${def.raw.replace(/\s+/g, " ")}`
   }
+  if (names.snake && snakeOf(keyOf(names, table, c.name)) !== c.name) {
+    parts.push(`.name(${str(c.name)})`)
+  }
   if (c.references) {
-    parts.push(`.references(${str(c.references.table)}, ${str(c.references.column)})`)
+    const target = keyOf(names, c.references.table, c.references.column)
+    parts.push(`.references(${str(c.references.table)}, ${str(target)})`)
     if (c.references.onDelete && c.references.onDelete !== "NO ACTION") {
       parts.push(`.onDelete(${str(c.references.onDelete)})`)
     }

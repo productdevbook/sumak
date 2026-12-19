@@ -40,6 +40,8 @@ export const wtables = {
     user_id: integer().notNull(),
     title: text().notNull(),
     views: integer().notNull().defaultTo(0),
+    tenant_id: integer(),
+    deleted_at: timestamp(),
   },
   staging: {
     email: text().notNull(),

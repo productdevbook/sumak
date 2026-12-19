@@ -5,7 +5,7 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { buildOutputSources } from "../../src/driver/result-sources.ts"
 import type { Driver, Row } from "../../src/driver/types.ts"
 import { RawResultNotScopedError } from "../../src/errors.ts"
-import { camelCase, dataMasking } from "../../src/plugin/factories.ts"
+import { dataMasking } from "../../src/plugin/factories.ts"
 import type { SumakPlugin } from "../../src/plugin/types.ts"
 import { sql } from "../../src/query/sql.ts"
 import { serial, text } from "../../src/schema/column.ts"
@@ -53,6 +53,20 @@ function make(rows: Row[], raw?: "throw" | "byName") {
 }
 
 const one = (row: Row) => make([row])
+
+const camelKeys: SumakPlugin = {
+  name: "camel-keys",
+  perRow: true,
+  transformResult: (rows) =>
+    rows.map((row) =>
+      Object.fromEntries(
+        Object.entries(row).map(([key, value]) => [
+          key.replaceAll(/_([a-z])/g, (_, c: string) => c.toUpperCase()),
+          value,
+        ]),
+      ),
+    ),
+}
 
 describe("dataMasking by source column", () => {
   it("masks an aliased column", async () => {
@@ -187,8 +201,8 @@ describe("dataMasking by source column", () => {
         .selectFrom("users")
         .select(({ users }) => ({ contact_info: users.email }))
         .many()
-    await expect(read([camelCase(), masking])).rejects.toThrow(RawResultNotScopedError)
-    expect(await read([masking, camelCase()])).toEqual([{ contactInfo: MASKED }])
+    await expect(read([camelKeys, masking])).rejects.toThrow(RawResultNotScopedError)
+    expect(await read([masking, camelKeys])).toEqual([{ contactInfo: MASKED }])
   })
 
   it("throws for an expression through a derived table", async () => {
@@ -279,6 +293,56 @@ describe("dataMasking by source column", () => {
       }))
       .many()
     expect(rows).toEqual([{ o: EMAIL }])
+  })
+})
+
+describe("dataMasking with database names that differ", () => {
+  const renamed = defineSchema({
+    casing: "snake_case",
+    tables: { users: { id: serial().primaryKey(), workEmail: text(), phone: text().name("tel") } },
+  })
+  const over = (rows: Row[], raw?: "throw" | "byName") =>
+    sumak({
+      dialect: sqliteDialect(),
+      driver: {
+        connection: "single",
+        query: async () => rows.map((r) => ({ ...r })),
+        execute: async () => ({ affected: 0 }),
+      },
+      schema: renamed,
+      plugins: [
+        dataMasking({
+          rules: [
+            { column: "workEmail", mask: "email" },
+            { column: "phone", mask: "phone" },
+          ],
+          raw,
+        }),
+      ],
+    })
+
+  it("masks raw rows by the database name", async () => {
+    const rows = [{ work_email: EMAIL, tel: "+1234567890", n: 1 }]
+    const masked = [{ work_email: MASKED, tel: "***7890", n: 1 }]
+    expect(await over(rows).raw`select * from users`.many()).toEqual(masked)
+    expect(await over(rows, "byName").raw`select * from users`.many()).toEqual(masked)
+  })
+
+  it("refuses a template that writes the database name", async () => {
+    const error = await over([{ o: EMAIL }])
+      .selectFrom("users")
+      .select({ o: sql`lower(work_email)` })
+      .many()
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(RawResultNotScopedError)
+  })
+
+  it("masks a builder query by the key", async () => {
+    const rows = await over([{ c: EMAIL }])
+      .selectFrom("users")
+      .select(({ users }) => ({ c: users.workEmail }))
+      .many()
+    expect(rows).toEqual([{ c: MASKED }])
   })
 })
 

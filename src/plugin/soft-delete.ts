@@ -9,6 +9,7 @@ import type {
   UpdateNode,
 } from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
+import { defaultKey } from "./bind.ts"
 import {
   andInto,
   deriveTable,
@@ -17,7 +18,7 @@ import {
   sourceName,
 } from "./row-scope.ts"
 import type { RowScope } from "./row-scope.ts"
-import type { PluginTargets, SumakPlugin } from "./types.ts"
+import type { PluginSchema, PluginTargets, SumakPlugin } from "./types.ts"
 
 /**
  * How the soft-delete column records its state.
@@ -95,8 +96,10 @@ export class SoftDeletePlugin implements SumakPlugin {
   readonly #column: string
   readonly #flag: SoftDeleteFlag
   readonly targets: PluginTargets
+  readonly #config: SoftDeletePluginConfig
 
   constructor(config: SoftDeletePluginConfig) {
+    this.#config = config
     this.targets = {
       tables: [...config.tables],
       columns:
@@ -107,6 +110,12 @@ export class SoftDeletePlugin implements SumakPlugin {
     this.#flag = config.flag ?? "timestamp"
     this.#column = config.column ?? (this.#flag === "timestamp" ? "deleted_at" : "deleted")
     this.#tables = new Set(config.tables)
+  }
+
+  bind(schema: PluginSchema): SumakPlugin {
+    if (this.#config.column !== undefined) return this
+    const column = defaultKey(schema, "softDelete", "column", this.#config.tables, this.#column)
+    return new SoftDeletePlugin({ ...this.#config, column })
   }
 
   /** Read the resolved configuration. Used by `db.softDelete()` / `db.restore()`. */

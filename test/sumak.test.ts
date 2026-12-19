@@ -21,6 +21,7 @@ const schema = defineSchema({
       email: text().notNull(),
       active: boolean().defaultTo(true),
       createdAt: timestamp().defaultTo("now()"),
+      updatedAt: timestamp(),
     },
     posts: {
       id: serial().primaryKey(),
@@ -109,7 +110,7 @@ describe("sumak()", () => {
 
   it("generateDDL creates the tables", () => {
     expect(generateDDL(db).map((q) => q.sql)).toEqual([
-      'CREATE TABLE "users" ("id" serial PRIMARY KEY NOT NULL, "name" text NOT NULL, "email" text NOT NULL, "active" boolean DEFAULT TRUE, "createdAt" timestamp DEFAULT \'now()\')',
+      'CREATE TABLE "users" ("id" serial PRIMARY KEY NOT NULL, "name" text NOT NULL, "email" text NOT NULL, "active" boolean DEFAULT TRUE, "createdAt" timestamp DEFAULT \'now()\', "updatedAt" timestamp)',
       'CREATE TABLE "posts" ("id" serial PRIMARY KEY NOT NULL, "title" text NOT NULL, "body" text, "userId" integer REFERENCES "users"("id"))',
     ])
   })
@@ -213,7 +214,9 @@ describe("plugins", () => {
   })
 
   it("use() returns a new instance and leaves the first alone", () => {
-    const audited = db.use(audit({ tables: ["users"] }))
+    const audited = db.use(
+      audit({ tables: ["users"], createdAt: "createdAt", updatedAt: "updatedAt" }),
+    )
     const row = { name: "A", email: "b" }
     expect(audited.insertInto("users").values(row).toSQL().sql).toContain("CURRENT_TIMESTAMP")
     expect(db.insertInto("users").values(row).toSQL().sql).not.toContain("CURRENT_TIMESTAMP")

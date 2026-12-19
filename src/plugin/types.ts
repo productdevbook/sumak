@@ -57,6 +57,14 @@ export interface SumakPluginSetupContext {
 /** The views the schema defines, which a row-scoping plugin must know to refuse the ones that bypass it. */
 export type PluginViews = Readonly<Record<string, CreateViewNode>>
 
+/** What a plugin may ask of the schema when it is bound: the key of a column by the name the database gives it. */
+export interface PluginSchema {
+  hasTable(table: string): boolean
+  keyOf(table: string, databaseName: string): string | undefined
+  /** The names the database gives the columns with this key, over every table. */
+  databaseNames(column: string): readonly string[]
+}
+
 /** The tables and columns a plugin's options name, so `sumak()` can reject names the schema does not have. */
 export interface PluginTargets {
   readonly tables?: readonly string[]
@@ -91,6 +99,12 @@ export interface SumakPlugin {
 
   /** Names this plugin's options refer to; a name missing from the schema makes `sumak()` throw. */
   readonly targets?: PluginTargets
+
+  /**
+   * Called when the plugin joins a `Sumak`, before its targets are checked: a column name the
+   * plugin defaults to is a database name, and this returns the plugin with the key behind it.
+   */
+  bind?(schema: PluginSchema): SumakPlugin
 
   /** Called with the schema's views when the plugin joins a `Sumak`; returns the plugin to use. */
   forViews?(views: PluginViews): SumakPlugin

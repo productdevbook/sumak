@@ -4,7 +4,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { CrossTenantJoinError } from "../../src/errors.ts"
 import { multiTenant, softDelete } from "../../src/plugin/factories.ts"
 import type { SumakPlugin } from "../../src/plugin/types.ts"
-import { integer, serial, text } from "../../src/schema/column.ts"
+import { integer, serial, text, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
@@ -32,6 +32,7 @@ function build(strict: boolean, before: SumakPlugin[] = []) {
           tenant_id: integer().notNull(),
           customer_name: text().notNull(),
           currency: text().notNull(),
+          deleted_at: timestamp(),
         },
         currency_rates: {
           code: text().primaryKey(),
@@ -50,7 +51,7 @@ function build(strict: boolean, before: SumakPlugin[] = []) {
 
 describe("multiTenant strict-mode JOIN allow-list", () => {
   it("sees a table that a plugin before it replaced with a derived table", () => {
-    const db = build(true, [softDelete({ tables: ["orders", "currency_rates"] })])
+    const db = build(true, [softDelete({ tables: ["orders"] })])
     expect(() =>
       db
         .selectFrom("currency_rates")

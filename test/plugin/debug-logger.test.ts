@@ -8,7 +8,7 @@ import {
   debugLogger,
 } from "../../src/plugin/debug-logger.ts"
 import { audit } from "../../src/plugin/factories.ts"
-import { serial, text } from "../../src/schema/column.ts"
+import { serial, text, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
@@ -339,6 +339,8 @@ describe("debugLogger — plays nicely with other plugins", () => {
           users: {
             id: serial().primaryKey(),
             name: text().notNull(),
+            created_at: timestamp(),
+            updated_at: timestamp(),
           },
         },
       }),
