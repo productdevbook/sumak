@@ -610,7 +610,7 @@ function diffTable(
         before.columns[c]!._def,
         after.columns[c]!._def,
         typeMigrations[`${name}.${c}`],
-        dialect ?? "pg",
+        dialect,
       ),
     )
   }
@@ -636,7 +636,7 @@ function diffTable(
         before.columns[oldName]!._def,
         after.columns[newName]!._def,
         typeMigrations[`${name}.${newName}`],
-        dialect ?? "pg",
+        dialect,
       ),
     )
   }
@@ -903,9 +903,22 @@ function assertColumnTypes(dialect: SQLDialect, tables: Record<string, Normalize
   }
 }
 
-function typeChanged(before: ColumnDef, after: ColumnDef, dialect: SQLDialect): boolean {
-  if (before.dialectTypes === undefined && after.dialectTypes === undefined) {
-    return before.dataType !== after.dataType
+function typeChanged(
+  before: ColumnDef,
+  after: ColumnDef,
+  dialect: SQLDialect | undefined,
+): boolean {
+  const own = before.dialectTypes
+  const next = after.dialectTypes
+  if (own === undefined && next === undefined) return before.dataType !== after.dataType
+  if (dialect === undefined) {
+    const names = ["pg", "mysql", "sqlite", "mssql"] as const
+    return names.some((d) =>
+      (own ?? next)![d] !== undefined || next?.[d] !== undefined
+        ? (own === undefined ? before.dataType : own[d]) !==
+          (next === undefined ? after.dataType : next[d])
+        : false,
+    )
   }
   return (
     mapColumnType(dialect, before.dataType, before.dialectTypes).type !==
@@ -918,7 +931,7 @@ function alterActionsForColumn(
   before: ColumnDef,
   after: ColumnDef,
   typeMigration: ExpressionNode | undefined,
-  dialect: SQLDialect,
+  dialect: SQLDialect | undefined,
 ): AlterTableAction[] {
   const actions: AlterTableAction[] = []
   const definition = columnDefinitionFromDef(name, after)

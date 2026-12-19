@@ -565,6 +565,13 @@ export function customType<D extends { data: unknown; config?: unknown }>(spec: 
   if (spec === null || typeof spec !== "object" || spec.dataType === undefined) {
     throw new InvalidSchemaError("customType: dataType is required")
   }
+  for (const key of Object.keys(spec)) {
+    if (key !== "dataType" && key !== "codec") {
+      throw new InvalidSchemaError(
+        `customType: unknown option "${key}"; it takes dataType and codec`,
+      )
+    }
+  }
   const build = (config?: unknown): NullableColumn<D["data"]> => {
     const type =
       typeof spec.dataType === "function" ? spec.dataType(config as D["config"]) : spec.dataType

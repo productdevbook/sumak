@@ -5,6 +5,7 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { InvalidSchemaError } from "../../src/errors.ts"
+import { diffSchemas } from "../../src/migrate/diff.ts"
 import { customType, integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
@@ -65,6 +66,22 @@ describe("customType()", () => {
       InvalidSchemaError,
     )
     expect(() => customType<{ data: string }>({ dataType: dataType as never })).toThrow(message)
+  })
+})
+
+describe("customType() options and the diff without a dialect", () => {
+  it("refuses an option it does not know", () => {
+    expect(() => customType({ dataType: "money", encode: String } as never)).toThrow(
+      'customType: unknown option "encode"; it takes dataType and codec',
+    )
+  })
+
+  it("compares the types of every dialect", () => {
+    const of = (column: ReturnType<typeof money>) =>
+      defineSchema({ tables: { t: { id: integer().primaryKey(), c: column } } })
+    const only = (type: string) => customType<{ data: string }>({ dataType: { sqlite: type } })()
+    expect(diffSchemas(of(only("real")), of(only("real")))).toEqual([])
+    expect(diffSchemas(of(only("real")), of(only("integer")))).toHaveLength(1)
   })
 })
 
