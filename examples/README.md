@@ -1,6 +1,6 @@
 # sumak examples
 
-Minimal integration recipes for sumak 0.3 — not tutorials. Each example is a single directory you can copy into a new project and adapt. They're small on purpose: the point is to show how sumak plugs into a given runtime, not to ship a production app.
+Minimal integration recipes for sumak 0.4 — not tutorials. Each example is a single directory you can copy into a new project and adapt. They're small on purpose: the point is to show how sumak plugs into a given runtime, not to ship a production app.
 
 All examples target **Node 24+**.
 
