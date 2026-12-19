@@ -20,13 +20,19 @@ const withIndex = (i: IndexDef) => ({
 const kinds = (nodes: DDLNode[]): string[] => nodes.map((n) => n.type)
 
 describe("markLive", () => {
-  it("leaves a same-named constraint alone when neither side is marked", () => {
+  it("leaves an identical same-named constraint alone when neither side is marked", () => {
     const c = { name: "lm_ck", expression: "id > 0" }
+    expect(diffSchemas(withCheck(c), withCheck({ ...c }), { allowDestructive: true })).toEqual([])
+  })
+
+  it("re-creates a same-named constraint whose body differs when neither side is marked", () => {
+    const c = { name: "lm_ck", expression: "id > 0" }
+    const nodes = diffSchemas(withCheck(c), withCheck({ ...c, expression: "id > 1" }), {
+      allowDestructive: true,
+    })
     expect(
-      diffSchemas(withCheck(c), withCheck({ ...c, expression: "id > 1" }), {
-        allowDestructive: true,
-      }),
-    ).toEqual([])
+      nodes.flatMap((n) => (n.type === "alter_table" ? n.actions.map((a) => a.kind) : [])),
+    ).toEqual(["drop_constraint", "add_constraint"])
   })
 
   it("makes a marked constraint differ from the same-named one in the schema", () => {

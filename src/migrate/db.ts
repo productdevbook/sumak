@@ -6,6 +6,7 @@ import type { CompiledQuery, SQLDialect } from "../types.ts"
 /** What the migration runner and the live-schema readers need of a `sumak()` instance. */
 export interface MigrationDb {
   dialectName(): SQLDialect
+  transactionalDdl(): boolean
   compile(node: ASTNode): CompiledQuery
   driverOrNull(): Driver | undefined
   executeCompiledNoRows(query: CompiledQuery): Promise<ExecuteResult>

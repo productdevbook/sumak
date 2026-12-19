@@ -26,6 +26,7 @@ import type { Dialect } from "./types.ts"
 export function sqliteDialect(): Dialect<"sqlite"> {
   return {
     name: "sqlite",
+    transactionalDdl: true,
     createPrinter() {
       return new SqlitePrinter()
     },

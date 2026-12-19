@@ -1,3 +1,4 @@
+import { isDestructive } from "../../migrate/diff.ts"
 import { planMigration, runPlan, withMigrationLock } from "../../migrate/runner.ts"
 import type { SumakConfig } from "../config.ts"
 import { CliError } from "../errors.ts"
@@ -39,7 +40,8 @@ export async function migrateCommand(
   const { db, desired } = await resolveSchema(config, driver)
 
   const allowDestructive = args.flags["allow-destructive"] === true
-  const useTransaction = args.flags.transaction !== false
+  const transaction =
+    typeof args.flags.transaction === "boolean" ? args.flags.transaction : undefined
   const useLock = args.flags.lock !== false
   const searchPath = config.dialect === "pg" ? config.namespace : undefined
 
@@ -55,6 +57,7 @@ export async function migrateCommand(
       const node = plan.nodes[i]!
       const step = plan.steps[i]!
       process.stdout.write(`-- ${node.type}\n`)
+      if (isDestructive(node)) process.stdout.write("-- destructive\n")
       process.stdout.write(`${step.sql};\n\n`)
     }
     if (live.removals.length > 0) {
@@ -71,7 +74,7 @@ export async function migrateCommand(
     requireDestructive(live, allowDestructive)
     const plan = planMigration(db, live.before, desired, { allowDestructive: true })
     const result = await runPlan(db, plan, {
-      transaction: useTransaction,
+      ...(transaction === undefined ? {} : { transaction }),
       lock: false,
       searchPath,
     })

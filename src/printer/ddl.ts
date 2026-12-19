@@ -88,7 +88,12 @@ interface ColumnContext {
 }
 
 function isMysqlModifySet(set: AlterColumnSet): boolean {
-  return set.type === "set_not_null" || set.type === "drop_not_null" || set.type === "set_data_type"
+  return (
+    set.type === "set_not_null" ||
+    set.type === "drop_not_null" ||
+    set.type === "set_data_type" ||
+    set.type === "set_comment"
+  )
 }
 
 export class DDLPrinter {
@@ -133,6 +138,8 @@ export class DDLPrinter {
         return this.printDropSchema(node)
       case "comment_on":
         return this.printCommentOn(node)
+      case "backfill_column":
+        return `UPDATE ${quoteTableRef(node.table.name, this.dialect, node.table.schema)} SET ${quoteIdentifier(node.column, this.dialect)} = ${this.printExpr(node.value)}`
       case "create_sequence":
         return this.printCreateSequence(node)
       case "drop_sequence":
@@ -947,6 +954,7 @@ export class DDLPrinter {
         case "set_not_null":
         case "drop_not_null":
         case "set_data_type":
+        case "set_comment":
           throw new UnsupportedDialectFeatureError(
             "mysql",
             `ALTER COLUMN ${set.type} (MySQL needs MODIFY COLUMN with the full column definition, which this action does not carry)`,
@@ -986,6 +994,11 @@ export class DDLPrinter {
             "mssql",
             "ALTER COLUMN drop_default must go through ALTER TABLE printing",
           )
+        case "set_comment":
+          throw new UnsupportedDialectFeatureError(
+            "mssql",
+            "ALTER COLUMN set_comment (SQL Server stores comments as extended properties; use a comment_on node)",
+          )
       }
     }
 
@@ -1008,6 +1021,11 @@ export class DDLPrinter {
         sub.push("SET DATA TYPE", set.dataType)
         if (set.using) sub.push("USING", this.printExpr(set.using))
         break
+      case "set_comment":
+        throw new UnsupportedDialectFeatureError(
+          this.dialect,
+          "ALTER COLUMN set_comment (only MySQL stores a column comment in the column definition)",
+        )
     }
     return sub.join(" ")
   }
@@ -1338,16 +1356,8 @@ export class DDLPrinter {
   }
 
   private printCommentOn(node: CommentNode): string {
-    // PG and MySQL only — SQLite has no equivalent, MSSQL uses the
-    // separate `sp_addextendedproperty` stored-procedure surface that
-    // sumak doesn't bridge. Refuse loudly rather than ship a no-op or
-    // half-correct SQL.
-    if (this.dialect === "sqlite" || this.dialect === "mssql") {
-      // MSSQL gets a pointer at the right escape hatch in the error
-      // message; SQLite has no equivalent at all and the generic label
-      // covers it.
-      assertFeature(this.dialect, "OBJECT_COMMENTS")
-    }
+    if (this.dialect === "mssql") return this.printMssqlComment(node)
+    if (this.dialect === "sqlite") assertFeature(this.dialect, "OBJECT_COMMENTS")
     const literal = node.comment === null ? "NULL" : quoteStringLiteral(node.comment, this.dialect)
 
     if (this.dialect === "pg") {
@@ -1377,6 +1387,31 @@ export class DDLPrinter {
       "mysql",
       "standalone COMMENT ON COLUMN (MySQL requires ALTER TABLE … MODIFY COLUMN <name> <type> COMMENT '…' with the column's full type; use the inline `.comment(\"…\")` form on the column when defining the table instead)",
     )
+  }
+
+  private printMssqlComment(node: CommentNode): string {
+    const lit = (s: string): string => quoteStringLiteral(s, "mssql")
+    if (node.target === "column" && !node.columnName) {
+      throw new Error("CommentNode target='column' requires columnName — got undefined.")
+    }
+    const proc =
+      node.comment === null
+        ? "sp_dropextendedproperty"
+        : node.replaces
+          ? "sp_updateextendedproperty"
+          : "sp_addextendedproperty"
+    const args = [
+      `@name = N'MS_Description'`,
+      ...(node.comment === null ? [] : [`@value = ${lit(node.comment)}`]),
+      `@level0type = N'SCHEMA'`,
+      `@level0name = N'dbo'`,
+      `@level1type = N'TABLE'`,
+      `@level1name = ${lit(node.tableName)}`,
+      ...(node.target === "column"
+        ? [`@level2type = N'COLUMN'`, `@level2name = ${lit(node.columnName!)}`]
+        : []),
+    ]
+    return `EXEC ${proc} ${args.join(", ")}`
   }
 
   /**

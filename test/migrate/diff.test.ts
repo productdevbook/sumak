@@ -246,7 +246,7 @@ describe("diffSchemas", () => {
         users: { id: serial().primaryKey() },
       }
       const after = {
-        users: { id: serial().primaryKey(), name: text().notNull() },
+        users: { id: serial().primaryKey(), name: text() },
         posts: { id: serial().primaryKey() },
       }
       const nodes = diffSchemas(before, after, { allowDestructive: true })

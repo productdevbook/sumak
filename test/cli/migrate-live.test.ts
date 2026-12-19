@@ -77,7 +77,7 @@ const migrate = async (
 const stepTypes = (plan: string): string[] =>
   plan
     .split("\n")
-    .filter((l) => l.startsWith("-- "))
+    .filter((l) => l.startsWith("-- ") && l !== "-- destructive")
     .map((l) => l.slice(3))
 
 const scratchSchemas = async (): Promise<string[]> =>
@@ -230,6 +230,8 @@ describe("sumak migrate against a live PostgreSQL database", () => {
         expect.arrayContaining(["drop_table", "drop_view", "drop_function", "drop_type"]),
       )
       expect(stepTypes(plan)).toContain("alter_table")
+      expect(plan).toContain("-- drop_table\n-- destructive\n")
+      expect(plan).not.toContain("-- drop_view\n-- destructive\n")
       expect(stderr).toContain("--allow-destructive")
       expect(stderr).toContain("table hand_table")
     })

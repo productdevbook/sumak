@@ -127,8 +127,10 @@ describe("column-level constraints removed from an existing column", () => {
       posts: { id: serial().primaryKey() },
     }
     expect(plan("mysql", constrained, after)).toEqual([
-      "ALTER TABLE `users` DROP CONSTRAINT `users_email_key`, DROP COLUMN `email`",
-      "ALTER TABLE `posts` DROP CONSTRAINT `posts_authorId_fkey`, DROP CONSTRAINT `posts_age_check`, DROP COLUMN `authorId`, DROP COLUMN `age`",
+      "ALTER TABLE `users` DROP CONSTRAINT `users_email_key`",
+      "ALTER TABLE `posts` DROP CONSTRAINT `posts_authorId_fkey`, DROP CONSTRAINT `posts_age_check`",
+      "ALTER TABLE `users` DROP COLUMN `email`",
+      "ALTER TABLE `posts` DROP COLUMN `authorId`, DROP COLUMN `age`",
     ])
   })
 })

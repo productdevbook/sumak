@@ -113,7 +113,7 @@ export function buildSchema(dialect: "mysql" | "mssql", v: Variant = {}) {
 const stepTypes = (plan: string): string[] =>
   plan
     .split("\n")
-    .filter((l) => l.startsWith("-- "))
+    .filter((l) => l.startsWith("-- ") && l !== "-- destructive")
     .map((l) => l.slice(3))
 
 export function describeLiveCli(target: LiveTarget): void {
@@ -352,7 +352,9 @@ export function describeLiveCli(target: LiveTarget): void {
       })
 
       it("migrates a database that already has tables created outside sumak", async () => {
-        await conn.exec("CREATE TABLE lcs_users (id int NOT NULL PRIMARY KEY)")
+        await conn.exec(
+          "CREATE TABLE lcs_users (id int NOT NULL PRIMARY KEY, email varchar(100) NOT NULL, name varchar(100) NOT NULL)",
+        )
         const plan = await migrate(config(), "plan")
         expect(stepTypes(plan)).toEqual(
           expect.arrayContaining(["alter_table", "create_table", "create_view"]),

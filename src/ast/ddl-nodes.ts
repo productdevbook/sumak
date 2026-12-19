@@ -198,6 +198,11 @@ export type AlterColumnSet =
   | { type: "drop_not_null" }
   | { type: "set_default"; value: ExpressionNode }
   | { type: "drop_default" }
+  /**
+   * Re-states the column so a changed comment is stored. MySQL only: the comment lives in the
+   * column definition, so the printer folds this into one `MODIFY COLUMN` from `definition`.
+   */
+  | { type: "set_comment" }
   | {
       type: "set_data_type"
       dataType: string
@@ -217,6 +222,12 @@ export type AlterColumnSet =
        * restated and refuses the action when it is missing.
        */
       notNull?: boolean
+      /**
+       * Set by the diff when the new type is certainly smaller than the old one (a shorter
+       * VARCHAR, a smaller integer, less numeric precision), which can truncate or refuse stored
+       * values. Printers ignore it.
+       */
+      narrowing?: boolean
     }
 
 export interface AlterTableNode {
@@ -470,6 +481,12 @@ export interface CommentNode {
   tableName: string
   columnName?: string
   comment: string | null
+  /**
+   * An earlier comment exists on the target. SQL Server stores comments as extended properties
+   * and needs `sp_updateextendedproperty` instead of `sp_addextendedproperty` then; other
+   * dialects ignore it.
+   */
+  replaces?: boolean
 }
 
 // ── CREATE SEQUENCE ──
@@ -1693,7 +1710,19 @@ export interface DropTriggerNode {
 
 // ── Union of all DDL nodes ──
 
+/**
+ * `UPDATE <table> SET <column> = <value>` with no WHERE, planned between ADD COLUMN and SET NOT NULL
+ * to fill a new NOT NULL column that has no default.
+ */
+export interface BackfillColumnNode {
+  type: "backfill_column"
+  table: TableRefNode
+  column: string
+  value: ExpressionNode
+}
+
 export type DDLNode =
+  | BackfillColumnNode
   | CreateTableNode
   | AlterTableNode
   | DropTableNode

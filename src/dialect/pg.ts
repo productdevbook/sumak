@@ -25,6 +25,7 @@ import type { Dialect } from "./types.ts"
 export function pgDialect(): Dialect<"pg"> {
   return {
     name: "pg",
+    transactionalDdl: true,
     createPrinter() {
       return new PgPrinter()
     },
