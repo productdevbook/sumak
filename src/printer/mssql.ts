@@ -25,7 +25,8 @@ import type {
 import { assertFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
 import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
-import { quoteIdentifier } from "../utils/identifier.ts"
+import { quoteAlias, quoteIdentifier } from "../utils/identifier.ts"
+import { assertValuesRows } from "../utils/limits.ts"
 import { BasePrinter } from "./base.ts"
 import { collectSetOperationCtes } from "./set-operation.ts"
 
@@ -143,9 +144,7 @@ export class MssqlPrinter extends BasePrinter {
         const bare: ExpressionNode =
           node.type === "full_text_search" ? { ...node, alias: undefined } : node
         const asValue = `CASE WHEN ${super.printExpression(bare)} THEN 1 ELSE 0 END`
-        return alias === undefined
-          ? asValue
-          : `${asValue} AS ${quoteIdentifier(alias, this.dialect)}`
+        return alias === undefined ? asValue : `${asValue} AS ${quoteAlias(alias, this.dialect)}`
       }
       return super.printExpression(node)
     } finally {
@@ -156,7 +155,7 @@ export class MssqlPrinter extends BasePrinter {
   protected override printColumnRef(node: ColumnRefNode): string {
     const scope = this.#output
     if (scope && (node.table === undefined || node.table === scope.target)) {
-      const alias = node.alias ? ` AS ${quoteIdentifier(node.alias, this.dialect)}` : ""
+      const alias = node.alias ? ` AS ${quoteAlias(node.alias, this.dialect)}` : ""
       return `${scope.prefix}.${quoteIdentifier(node.column, this.dialect)}${alias}`
     }
     return super.printColumnRef(node)
@@ -466,6 +465,7 @@ export class MssqlPrinter extends BasePrinter {
     } else if (node.source) {
       parts.push(this.printSelect(node.source))
     } else {
+      assertValuesRows(node.values.length, node, this.dialect)
       parts.push("VALUES")
       const rows = node.values.map(
         (row) => `(${row.map((v) => this.printExpression(v)).join(", ")})`,
@@ -629,7 +629,7 @@ export class MssqlPrinter extends BasePrinter {
     const fn = node.mode === "natural" ? "FREETEXT" : "CONTAINS"
     let result = `${fn}((${cols}), ${query})`
     if (node.alias) {
-      result += ` AS ${quoteIdentifier(node.alias, this.dialect)}`
+      result += ` AS ${quoteAlias(node.alias, this.dialect)}`
     }
     return result
   }
@@ -873,7 +873,7 @@ export class MssqlPrinter extends BasePrinter {
    */
   protected override printDateInterval(node: DateIntervalNode): string {
     const inner = `DATEADD(${node.unit}, ${node.amount}, ${this.printExpression(node.expr)})`
-    return node.alias ? `${inner} AS ${quoteIdentifier(node.alias, this.dialect)}` : inner
+    return node.alias ? `${inner} AS ${quoteAlias(node.alias, this.dialect)}` : inner
   }
 
   /**

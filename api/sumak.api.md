@@ -3591,6 +3591,28 @@ export interface HookContext<T extends ASTNode = ASTNode> {
 export type HookName = keyof SumakHooks;
 ````
 
+## IdentifierTooLongError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/** A name is longer than the database allows. A name the user wrote is never shortened. */
+export declare class IdentifierTooLongError extends SumakError {
+  readonly code = "SUMAK_DIALECT_IDENTIFIER_LENGTH";
+  readonly dialect: string;
+  readonly identifier: string;
+  readonly limit: number;
+  readonly unit: "bytes" | "characters";
+  constructor(args: {
+    dialect: string;
+    identifier: string;
+    limit: number;
+    unit: "bytes" | "characters";
+  });
+}
+````
+
 ## IndexColumn
 
 - stability: experimental
@@ -4888,6 +4910,30 @@ export type ParamType = {
   readonly precision: number;
   readonly scale: number;
 };
+````
+
+## ParameterLimitError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/** A statement binds more values, or more `VALUES` rows, than the database accepts. */
+export declare class ParameterLimitError extends SumakError {
+  readonly code = "SUMAK_DIALECT_PARAM_LIMIT";
+  readonly dialect: string;
+  readonly limit: number;
+  readonly count: number;
+  /** `"parameters"` for bound values, `"rows"` for the rows of an `INSERT … VALUES`. */
+  readonly kind: "parameters" | "rows";
+  constructor(args: {
+    dialect: string;
+    limit: number;
+    count: number;
+    kind?: "parameters" | "rows";
+    message: string;
+  });
+}
 ````
 
 ## PlaceholderMarker
@@ -6629,6 +6675,12 @@ export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDial
   normalize?: boolean | NormalizeOptions;
   /** Rewrite rules to run on every statement before the plugins. Default: none, no rule runs */
   optimize?: OptimizeOptions;
+  /**
+   * The most values one statement may bind; a longer one throws `ParameterLimitError` when it is
+   * compiled. Set it lower for a pooler or proxy that limits less than the database. Default: the
+   * database's own limit (PostgreSQL 65535, MySQL and MariaDB 65535, SQLite 32766, SQL Server 2100)
+   */
+  maxParameters?: number;
 }
 ````
 

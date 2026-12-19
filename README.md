@@ -141,16 +141,17 @@ The examples below use the schema above, the PostgreSQL dialect, and `db` as def
 
 `sumak()` throws `InvalidConfigError` for a key it does not know, with the nearest known one when there is one: `unknown option "optimise" (did you mean "optimize"?)`.
 
-| Option      | Default | What it does                                                                                                                                 |
-| ----------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dialect`   | none    | Required. `pgDialect()`, `mysqlDialect()`, `sqliteDialect()` or `mssqlDialect()`; each takes the server version (see [Dialects](#dialects)). |
-| `schema`    | none    | Required. The `defineSchema()` value.                                                                                                        |
-| `plugins`   | `[]`    | Plugins, applied in order.                                                                                                                   |
-| `hooks`     | none    | Lifecycle hooks registered at construction; `db.hook()` adds more later.                                                                     |
-| `driver`    | none    | Enables `.many()`, `.one()`, `.first()`, `.exec()` and `db.transaction()`.                                                                   |
-| `onQuery`   | none    | Called around every driver call; errors it throws are swallowed.                                                                             |
-| `normalize` | `true`  | Exact normalisation of the final statement; `false` skips it, an object picks passes.                                                        |
-| `optimize`  | none    | `{ rules, maxIterations? }`: rewrite rules run before the plugins. No rule runs by default.                                                  |
+| Option          | Default              | What it does                                                                                                                                 |
+| --------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dialect`       | none                 | Required. `pgDialect()`, `mysqlDialect()`, `sqliteDialect()` or `mssqlDialect()`; each takes the server version (see [Dialects](#dialects)). |
+| `schema`        | none                 | Required. The `defineSchema()` value.                                                                                                        |
+| `plugins`       | `[]`                 | Plugins, applied in order.                                                                                                                   |
+| `hooks`         | none                 | Lifecycle hooks registered at construction; `db.hook()` adds more later.                                                                     |
+| `driver`        | none                 | Enables `.many()`, `.one()`, `.first()`, `.exec()` and `db.transaction()`.                                                                   |
+| `onQuery`       | none                 | Called around every driver call; errors it throws are swallowed.                                                                             |
+| `normalize`     | `true`               | Exact normalisation of the final statement; `false` skips it, an object picks passes.                                                        |
+| `optimize`      | none                 | `{ rules, maxIterations? }`: rewrite rules run before the plugins. No rule runs by default.                                                  |
+| `maxParameters` | the database's limit | The most values one statement may bind; see [Limits](#limits).                                                                               |
 
 ## Schema
 
@@ -2979,6 +2980,12 @@ Every execute method takes `{ signal }` to cancel the query with an `AbortSignal
 
 `onQuery` is called around every driver call with `{ phase: "start" | "end" | "error", sql, params, durationMs?, rowCount?, error? }`. The `sumak/otel` entry has `createOtelListener` to turn these events into spans.
 
+### Limits
+
+A statement that binds more values than the database accepts throws `ParameterLimitError` when it is compiled, before anything is sent: `INSERT INTO "users" binds 70000 parameters; pg allows 65535. Split the rows into several inserts`. The limits are 65535 on PostgreSQL, MySQL and MariaDB, 32766 on SQLite and 2100 on SQL Server, which also accepts at most 1000 rows in one `INSERT ... VALUES` (`kind: "rows"`). `LIMIT` and `OFFSET` are printed as numbers and do not count. `sumak({ maxParameters })` sets another limit, for a pooler that allows less or a server that allows more. `db.compile()`, `.toSQL()`, `.toCompiled()` and `db.prepared()` all check once, when the statement is compiled; a compiled query is not checked again on each call.
+
+A name longer than the database allows throws `IdentifierTooLongError` when the SQL is printed: 63 bytes on PostgreSQL (a longer name would be cut silently), 64 characters on MySQL and MariaDB, 128 on SQL Server; aliases may be 63 bytes, 255 characters and 128 characters. SQLite has no limit. The error has the `unit` it counted in. Names that sumak generates for column constraints stay within 63 bytes: a longer one becomes a 54-byte prefix, `_` and 8 hex digits, the same on every run.
+
 ### Error model
 
 Every error sumak creates is a `SumakError` with a stable `code`; switch on the code or the class, not on the message. `SumakErrorCode` is the union of the codes, and a code never changes within a major version. `SecurityError` and `UnexpectedRowCountError` are abstract parents with no code of their own. An error thrown by code you supplied (a hook, a plugin option, the `error` callback of `.one()`) passes through unchanged.
@@ -2998,55 +3005,57 @@ The classes, one row per code, generated by `scripts/error-table.ts`:
 
 <!-- error-table:start -->
 
-| Code                              | Class                            | Entry           | Thrown when                                                                             |
-| --------------------------------- | -------------------------------- | --------------- | --------------------------------------------------------------------------------------- |
-| `SUMAK_ARG_INVALID`               | `InvalidArgumentError`           | `sumak`         | A call got a value of the wrong type or shape.                                          |
-| `SUMAK_AST_INVALID`               | `InvalidNodeError`               | `sumak`         | A hand-built or plugin-built AST cannot be printed.                                     |
-| `SUMAK_AST_UNREACHABLE`           | `UnreachableNodeError`           | `sumak`         | `assertNever()` reached a node type no switch handles.                                  |
-| `SUMAK_CASL_FORBIDDEN`            | `ForbiddenByCaslError`           | `sumak`         | No CASL rule allows the action.                                                         |
-| `SUMAK_CASL_NO_AST`               | `MissingCaslAstError`            | `sumak`         | A CASL rule has conditions but no `ast`.                                                |
-| `SUMAK_CASL_UNSUPPORTED_OPERATOR` | `UnsupportedCaslOperatorError`   | `sumak`         | A CASL rule uses an operator sumak cannot translate.                                    |
-| `SUMAK_CLI_CONFIG`                | `CliError`                       | `sumak/cli`     | The config file cannot be loaded or lacks a required part.                              |
-| `SUMAK_CLI_REFUSED`               | `CliError`                       | `sumak/cli`     | The command would drop live objects and `--allow-destructive` is not set.               |
-| `SUMAK_CLI_USAGE`                 | `CliError`                       | `sumak/cli`     | The command line is wrong: an unknown command or flag, a flag without its value.        |
-| `SUMAK_CONFIG_INVALID`            | `InvalidConfigError`             | `sumak`         | `sumak()`, a plugin, `db.use()` or a migration option is wrong.                         |
-| `SUMAK_CONNECTION_CLOSED`         | `ConnectionClosedError`          | `sumak`         | A pinned instance is used after its `db.connection()` callback settled.                 |
-| `SUMAK_CONNECTION_UNSUPPORTED`    | `ConnectionNotSupportedError`    | `sumak`         | `db.connection()` or a migration lock on a driver that cannot pin a connection.         |
-| `SUMAK_CONTEXT_MISSING`           | `MissingContextError`            | `sumak`         | A plugin needs request context that is not there.                                       |
-| `SUMAK_DDL_INVALID`               | `InvalidDdlError`                | `sumak`         | A DDL builder or node is incomplete or contradictory.                                   |
-| `SUMAK_DIALECT_UNSUPPORTED`       | `UnsupportedDialectFeatureError` | `sumak`         | The dialect cannot express the statement or option.                                     |
-| `SUMAK_DRIVER_MISSING`            | `MissingDriverError`             | `sumak`         | A method that runs a statement is called on an instance built without `driver`.         |
-| `SUMAK_EXPR_INVALID`              | `InvalidExpressionError`         | `sumak`         | An expression or function call is malformed.                                            |
-| `SUMAK_INTERNAL_BUG`              | `InternalError`                  | `sumak`         | An invariant of sumak itself failed; a sumak bug, never caused by user input.           |
-| `SUMAK_MIGRATE_DESTRUCTIVE`       | `DestructiveMigrationError`      | `sumak/migrate` | The diff drops data and `allowDestructive` is not set.                                  |
-| `SUMAK_MIGRATE_DRIVER_REQUIRED`   | `MigrationRequiresDriverError`   | `sumak/migrate` | `applyMigration`, `runPlan` or `readLiveSchema` without a driver.                       |
-| `SUMAK_MIGRATE_ENUM`              | `EnumMigrationError`             | `sumak/migrate` | An enum change cannot be planned.                                                       |
-| `SUMAK_MIGRATE_PLAN_INVALID`      | `InvalidMigrationPlanError`      | `sumak/migrate` | A plan cannot be built from the two schemas.                                            |
-| `SUMAK_MIGRATE_RENAME`            | `MigrationRenameError`           | `sumak/migrate` | A `renames` entry names nothing.                                                        |
-| `SUMAK_MIGRATE_STEP_FAILED`       | `MigrationStepError`             | `sumak/migrate` | A migration statement failed.                                                           |
-| `SUMAK_PARAM_TYPE`                | `InvalidParameterError`          | `sumak`         | A bound value is not one sumak binds.                                                   |
-| `SUMAK_QUERY_ALL_ROWS`            | `AllRowsError`                   | `sumak`         | An UPDATE or DELETE has no filter of its own and no `.allRows()`.                       |
-| `SUMAK_QUERY_CONFLICT`            | `ConflictingClausesError`        | `sumak`         | Two parts of one statement exclude each other or repeat a name.                         |
-| `SUMAK_QUERY_EMPTY`               | `EmptyQueryError`                | `sumak`         | A builder lacks something the statement needs: no column, no row, no WHEN branch.       |
-| `SUMAK_QUERY_GENERATED_COLUMN`    | `GeneratedColumnError`           | `sumak`         | `values()`, `set()` or an upsert writes a `generatedAlwaysAs` column.                   |
-| `SUMAK_QUERY_INVALID`             | `InvalidQueryError`              | `sumak`         | The parts of a statement are valid and the statement is not.                            |
-| `SUMAK_QUERY_NO_RETURNING`        | `NoReturningError`               | `sumak`         | `.many()`, `.one()` or `.first()` on a write without `returning()`.                     |
-| `SUMAK_QUERY_UNKNOWN_ALIAS`       | `UnknownAliasError`              | `sumak`         | A callback or `selectAll()` names an alias that is not in scope.                        |
-| `SUMAK_QUERY_UNKNOWN_COLUMN`      | `UnknownColumnError`             | `sumak`         | `values()`, `set()`, an upsert or MERGE names a column the table does not have.         |
-| `SUMAK_RESULT_DECODE`             | `ResultDecodeError`              | `sumak`         | A value a driver returned cannot become the type its column declares.                   |
-| `SUMAK_RESULT_NOT_SCOPED`         | `RawResultNotScopedError`        | `sumak`         | `dataMasking` got the rows of a raw statement with none of its columns among them.      |
-| `SUMAK_ROW_CROSS_TENANT_JOIN`     | `CrossTenantJoinError`           | `sumak`         | `multiTenant({ strict: true })` sees a listed and an unlisted table in one SELECT.      |
-| `SUMAK_ROW_NOT_FOUND`             | `NotFoundError`                  | `sumak`         | `.one()` got no row.                                                                    |
-| `SUMAK_ROW_SCOPE`                 | `RowScopeError`                  | `sumak`         | A row-scope plugin cannot filter a listed table in some position.                       |
-| `SUMAK_ROW_TOO_MANY`              | `TooManyRowsError`               | `sumak`         | `.one()` got more than one row.                                                         |
-| `SUMAK_RUN_ABORTED`               | `AbortError`                     | `sumak`         | The caller's `AbortSignal` fired; `name` stays `"AbortError"`.                          |
-| `SUMAK_SCHEMA_INVALID`            | `InvalidSchemaError`             | `sumak`         | `defineSchema()` or a chained call got a contradiction.                                 |
-| `SUMAK_SECURITY_UNSAFE_INPUT`     | `UnsafeInputError`               | `sumak`         | An identifier, function name, operator, type name or literal that sumak will not print. |
-| `SUMAK_TX_CLOSED`                 | `TransactionClosedError`         | `sumak`         | A transaction-scoped instance is used after its transaction ended.                      |
-| `SUMAK_TX_NESTED_OPTIONS`         | `NestedTransactionOptionsError`  | `sumak`         | A nested `transaction()` got options.                                                   |
-| `SUMAK_TX_ROLLED_BACK`            | `TransactionRolledBackError`     | `sumak`         | PostgreSQL answered COMMIT with ROLLBACK.                                               |
-| `SUMAK_TX_UNSUPPORTED`            | `TransactionNotSupportedError`   | `sumak`         | `db.transaction()` on a pooled driver without `transaction()`.                          |
-| `SUMAK_VALIDATION_FAILED`         | `ValidationError`                | `sumak`         | A `validators()` predicate rejected a value at compile time.                            |
+| Code                              | Class                            | Entry           | Thrown when                                                                                                                     |
+| --------------------------------- | -------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `SUMAK_ARG_INVALID`               | `InvalidArgumentError`           | `sumak`         | A call got a value of the wrong type or shape.                                                                                  |
+| `SUMAK_AST_INVALID`               | `InvalidNodeError`               | `sumak`         | A hand-built or plugin-built AST cannot be printed.                                                                             |
+| `SUMAK_AST_UNREACHABLE`           | `UnreachableNodeError`           | `sumak`         | `assertNever()` reached a node type no switch handles.                                                                          |
+| `SUMAK_CASL_FORBIDDEN`            | `ForbiddenByCaslError`           | `sumak`         | No CASL rule allows the action.                                                                                                 |
+| `SUMAK_CASL_NO_AST`               | `MissingCaslAstError`            | `sumak`         | A CASL rule has conditions but no `ast`.                                                                                        |
+| `SUMAK_CASL_UNSUPPORTED_OPERATOR` | `UnsupportedCaslOperatorError`   | `sumak`         | A CASL rule uses an operator sumak cannot translate.                                                                            |
+| `SUMAK_CLI_CONFIG`                | `CliError`                       | `sumak/cli`     | The config file cannot be loaded or lacks a required part.                                                                      |
+| `SUMAK_CLI_REFUSED`               | `CliError`                       | `sumak/cli`     | The command would drop live objects and `--allow-destructive` is not set.                                                       |
+| `SUMAK_CLI_USAGE`                 | `CliError`                       | `sumak/cli`     | The command line is wrong: an unknown command or flag, a flag without its value.                                                |
+| `SUMAK_CONFIG_INVALID`            | `InvalidConfigError`             | `sumak`         | `sumak()`, a plugin, `db.use()` or a migration option is wrong.                                                                 |
+| `SUMAK_CONNECTION_CLOSED`         | `ConnectionClosedError`          | `sumak`         | A pinned instance is used after its `db.connection()` callback settled.                                                         |
+| `SUMAK_CONNECTION_UNSUPPORTED`    | `ConnectionNotSupportedError`    | `sumak`         | `db.connection()` or a migration lock on a driver that cannot pin a connection.                                                 |
+| `SUMAK_CONTEXT_MISSING`           | `MissingContextError`            | `sumak`         | A plugin needs request context that is not there.                                                                               |
+| `SUMAK_DDL_INVALID`               | `InvalidDdlError`                | `sumak`         | A DDL builder or node is incomplete or contradictory.                                                                           |
+| `SUMAK_DIALECT_IDENTIFIER_LENGTH` | `IdentifierTooLongError`         | `sumak`         | A table, column or alias is longer than the database allows: 63 bytes on PostgreSQL, 64 characters on MySQL, 128 on SQL Server. |
+| `SUMAK_DIALECT_PARAM_LIMIT`       | `ParameterLimitError`            | `sumak`         | A statement binds more values than the database accepts, or an `INSERT … VALUES` has more rows than SQL Server's 1000.          |
+| `SUMAK_DIALECT_UNSUPPORTED`       | `UnsupportedDialectFeatureError` | `sumak`         | The dialect cannot express the statement or option.                                                                             |
+| `SUMAK_DRIVER_MISSING`            | `MissingDriverError`             | `sumak`         | A method that runs a statement is called on an instance built without `driver`.                                                 |
+| `SUMAK_EXPR_INVALID`              | `InvalidExpressionError`         | `sumak`         | An expression or function call is malformed.                                                                                    |
+| `SUMAK_INTERNAL_BUG`              | `InternalError`                  | `sumak`         | An invariant of sumak itself failed; a sumak bug, never caused by user input.                                                   |
+| `SUMAK_MIGRATE_DESTRUCTIVE`       | `DestructiveMigrationError`      | `sumak/migrate` | The diff drops data and `allowDestructive` is not set.                                                                          |
+| `SUMAK_MIGRATE_DRIVER_REQUIRED`   | `MigrationRequiresDriverError`   | `sumak/migrate` | `applyMigration`, `runPlan` or `readLiveSchema` without a driver.                                                               |
+| `SUMAK_MIGRATE_ENUM`              | `EnumMigrationError`             | `sumak/migrate` | An enum change cannot be planned.                                                                                               |
+| `SUMAK_MIGRATE_PLAN_INVALID`      | `InvalidMigrationPlanError`      | `sumak/migrate` | A plan cannot be built from the two schemas.                                                                                    |
+| `SUMAK_MIGRATE_RENAME`            | `MigrationRenameError`           | `sumak/migrate` | A `renames` entry names nothing.                                                                                                |
+| `SUMAK_MIGRATE_STEP_FAILED`       | `MigrationStepError`             | `sumak/migrate` | A migration statement failed.                                                                                                   |
+| `SUMAK_PARAM_TYPE`                | `InvalidParameterError`          | `sumak`         | A bound value is not one sumak binds.                                                                                           |
+| `SUMAK_QUERY_ALL_ROWS`            | `AllRowsError`                   | `sumak`         | An UPDATE or DELETE has no filter of its own and no `.allRows()`.                                                               |
+| `SUMAK_QUERY_CONFLICT`            | `ConflictingClausesError`        | `sumak`         | Two parts of one statement exclude each other or repeat a name.                                                                 |
+| `SUMAK_QUERY_EMPTY`               | `EmptyQueryError`                | `sumak`         | A builder lacks something the statement needs: no column, no row, no WHEN branch.                                               |
+| `SUMAK_QUERY_GENERATED_COLUMN`    | `GeneratedColumnError`           | `sumak`         | `values()`, `set()` or an upsert writes a `generatedAlwaysAs` column.                                                           |
+| `SUMAK_QUERY_INVALID`             | `InvalidQueryError`              | `sumak`         | The parts of a statement are valid and the statement is not.                                                                    |
+| `SUMAK_QUERY_NO_RETURNING`        | `NoReturningError`               | `sumak`         | `.many()`, `.one()` or `.first()` on a write without `returning()`.                                                             |
+| `SUMAK_QUERY_UNKNOWN_ALIAS`       | `UnknownAliasError`              | `sumak`         | A callback or `selectAll()` names an alias that is not in scope.                                                                |
+| `SUMAK_QUERY_UNKNOWN_COLUMN`      | `UnknownColumnError`             | `sumak`         | `values()`, `set()`, an upsert or MERGE names a column the table does not have.                                                 |
+| `SUMAK_RESULT_DECODE`             | `ResultDecodeError`              | `sumak`         | A value a driver returned cannot become the type its column declares.                                                           |
+| `SUMAK_RESULT_NOT_SCOPED`         | `RawResultNotScopedError`        | `sumak`         | `dataMasking` got the rows of a raw statement with none of its columns among them.                                              |
+| `SUMAK_ROW_CROSS_TENANT_JOIN`     | `CrossTenantJoinError`           | `sumak`         | `multiTenant({ strict: true })` sees a listed and an unlisted table in one SELECT.                                              |
+| `SUMAK_ROW_NOT_FOUND`             | `NotFoundError`                  | `sumak`         | `.one()` got no row.                                                                                                            |
+| `SUMAK_ROW_SCOPE`                 | `RowScopeError`                  | `sumak`         | A row-scope plugin cannot filter a listed table in some position.                                                               |
+| `SUMAK_ROW_TOO_MANY`              | `TooManyRowsError`               | `sumak`         | `.one()` got more than one row.                                                                                                 |
+| `SUMAK_RUN_ABORTED`               | `AbortError`                     | `sumak`         | The caller's `AbortSignal` fired; `name` stays `"AbortError"`.                                                                  |
+| `SUMAK_SCHEMA_INVALID`            | `InvalidSchemaError`             | `sumak`         | `defineSchema()` or a chained call got a contradiction.                                                                         |
+| `SUMAK_SECURITY_UNSAFE_INPUT`     | `UnsafeInputError`               | `sumak`         | An identifier, function name, operator, type name or literal that sumak will not print.                                         |
+| `SUMAK_TX_CLOSED`                 | `TransactionClosedError`         | `sumak`         | A transaction-scoped instance is used after its transaction ended.                                                              |
+| `SUMAK_TX_NESTED_OPTIONS`         | `NestedTransactionOptionsError`  | `sumak`         | A nested `transaction()` got options.                                                                                           |
+| `SUMAK_TX_ROLLED_BACK`            | `TransactionRolledBackError`     | `sumak`         | PostgreSQL answered COMMIT with ROLLBACK.                                                                                       |
+| `SUMAK_TX_UNSUPPORTED`            | `TransactionNotSupportedError`   | `sumak`         | `db.transaction()` on a pooled driver without `transaction()`.                                                                  |
+| `SUMAK_VALIDATION_FAILED`         | `ValidationError`                | `sumak`         | A `validators()` predicate rejected a value at compile time.                                                                    |
 
 <!-- error-table:end -->
 

@@ -62,6 +62,7 @@ import type { ReadableDb, TableNames, WritableDb } from "./schema/schema-types.t
 import type { SelectRow } from "./schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "./types.ts"
 import { editDistance } from "./utils/edit-distance.ts"
+import { assertParameterCount } from "./utils/limits.ts"
 
 export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDialect> {
   /** The database dialect: `pgDialect()`, `mysqlDialect()`, `sqliteDialect()` or `mssqlDialect()`. Required. */
@@ -86,6 +87,12 @@ export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDial
   normalize?: boolean | NormalizeOptions
   /** Rewrite rules to run on every statement before the plugins. Default: none, no rule runs */
   optimize?: OptimizeOptions
+  /**
+   * The most values one statement may bind; a longer one throws `ParameterLimitError` when it is
+   * compiled. Set it lower for a pooler or proxy that limits less than the database. Default: the
+   * database's own limit (PostgreSQL 65535, MySQL and MariaDB 65535, SQLite 32766, SQL Server 2100)
+   */
+  maxParameters?: number
 }
 
 const CONFIG_KEYS: Record<keyof SumakConfig<AnySchema>, true> = {
@@ -97,6 +104,7 @@ const CONFIG_KEYS: Record<keyof SumakConfig<AnySchema>, true> = {
   onQuery: true,
   normalize: true,
   optimize: true,
+  maxParameters: true,
 }
 
 const REMOVED_KEYS: Readonly<Record<string, string>> = {
@@ -138,6 +146,7 @@ interface Core {
   readonly hooks: Hookable
   readonly normalize: NormalizeOptions | false
   readonly optimize: OptimizeOptions | undefined
+  readonly maxParameters: number
   readonly onQuery: OnQueryListener | undefined
   readonly pluginOnQuery: OnQueryListener[]
   combinedOnQuery?: OnQueryListener
@@ -159,6 +168,15 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
   config: SumakConfig<S, D>,
 ): Sumak<S, D> {
   assertKnownOptions(config)
+  if (
+    config.maxParameters !== undefined &&
+    !(Number.isSafeInteger(config.maxParameters) && config.maxParameters > 0)
+  ) {
+    throw new InvalidConfigError(
+      `maxParameters must be a positive integer, got ${String(config.maxParameters)}.`,
+      "maxParameters",
+    )
+  }
   if (!isSchema(config.schema)) {
     throw new InvalidConfigError(
       "sumak() needs a schema: sumak({ dialect, schema: defineSchema({ tables }) }).",
@@ -179,6 +197,7 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
           ? config.normalize
           : {},
     optimize: config.optimize,
+    maxParameters: config.maxParameters ?? config.dialect.capabilities.maxParameters,
     onQuery: config.onQuery,
     pluginOnQuery: [],
   }
@@ -513,6 +532,9 @@ function compileWith(core: Core, node: ASTNode | TclNode, binding?: Binding): Co
   ast = withCatalogs(ast, core.schema.normalized)
 
   let query = core.dialect.createPrinter().print(ast)
+  if (query.params.length > core.maxParameters) {
+    assertParameterCount(query.params.length, core.maxParameters, ast, core.dialect.name)
+  }
   const after = core.hooks.callHook("query:after", {
     node: ast,
     table: extractTableName(ast, core.schema),

@@ -93,8 +93,8 @@ src/schema/
   object-keys.ts param-type.ts pg-types.ts role.ts schema-types.ts sequence.ts table-checks.ts
   table-key.ts table.ts typed-ddl.ts types.ts
 src/utils/
-  bind.ts constraint-name.ts edit-distance.ts identifier.ts integer.ts json-path.ts param.ts
-  raw-sentinel.ts security.ts table-ref.ts
+  bind.ts constraint-name.ts edit-distance.ts identifier.ts integer.ts json-path.ts limits.ts
+  param.ts raw-sentinel.ts security.ts table-ref.ts utf8.ts
 ```
 
 <!-- tree:end -->

@@ -1,7 +1,55 @@
-import { UnsupportedDialectFeatureError } from "../errors.ts"
+import { capabilitiesFor } from "../dialect/capabilities.ts"
+import { MINIMUM_VERSIONS } from "../dialect/version.ts"
+import { IdentifierTooLongError, UnsupportedDialectFeatureError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
+import { utf8Length } from "./utf8.ts"
+
+interface NameLimit {
+  readonly name: number
+  readonly alias: number
+  readonly bytes: boolean
+}
+
+const NAME_LIMITS: Readonly<Record<SQLDialect, NameLimit | null>> = (() => {
+  const of = (dialect: SQLDialect): NameLimit | null => {
+    const c = capabilitiesFor(dialect, MINIMUM_VERSIONS[dialect])
+    if (c.maxIdentifierLength === null || c.identifierLengthUnit === null) return null
+    return {
+      name: c.maxIdentifierLength,
+      alias: c.maxAliasLength ?? c.maxIdentifierLength,
+      bytes: c.identifierLengthUnit === "bytes",
+    }
+  }
+  return { pg: of("pg"), mysql: of("mysql"), sqlite: of("sqlite"), mssql: of("mssql") }
+})()
+
+function assertLength(name: string, dialect: SQLDialect, alias: boolean): void {
+  const limit = NAME_LIMITS[dialect]
+  if (limit === null) return
+  const max = alias ? limit.alias : limit.name
+  if (name.length * 3 <= max) return
+  if (name.length > max || (limit.bytes && utf8Length(name) > max)) {
+    throw new IdentifierTooLongError({
+      dialect,
+      identifier: name,
+      limit: max,
+      unit: limit.bytes ? "bytes" : "characters",
+    })
+  }
+}
+
+/** Quotes an alias, or a qualifier that may be one; the limit is the one for aliases. */
+export function quoteAlias(name: string, dialect: SQLDialect): string {
+  assertLength(name, dialect, true)
+  return quote(name, dialect)
+}
 
 export function quoteIdentifier(name: string, dialect: SQLDialect): string {
+  assertLength(name, dialect, false)
+  return quote(name, dialect)
+}
+
+function quote(name: string, dialect: SQLDialect): string {
   switch (dialect) {
     case "pg":
     case "sqlite":
