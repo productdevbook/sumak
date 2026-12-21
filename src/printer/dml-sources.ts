@@ -33,16 +33,16 @@ export function sourceJoins(
   return first === undefined ? joins : [{ type: "join", joinType: "CROSS", table: first }, ...joins]
 }
 
-/** A raw predicate may hold an OR, so it gets parentheses before an AND. @internal */
+/** @internal */
 export function conjunction(
   left: ExpressionNode | undefined,
   right: ExpressionNode | undefined,
 ): ExpressionNode | undefined {
   if (left === undefined || right === undefined) return left ?? right
-  return { type: "binary_op", op: "AND", left: grouped(left), right: grouped(right) }
+  return { type: "binary_op", op: "AND", left, right }
 }
 
-/** @internal */
+/** A raw predicate may hold an OR, so it gets parentheses before an AND. @internal */
 export function grouped(node: ExpressionNode): ExpressionNode {
   return node.type === "raw" ? { ...node, sql: `(${node.sql})` } : node
 }
