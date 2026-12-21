@@ -7,6 +7,7 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { Dialect } from "../../src/dialect/types.ts"
 import type { Driver } from "../../src/driver/types.ts"
 import { SumakError } from "../../src/errors.ts"
+import { MigrationLockTimeoutError } from "../../src/migrate/lock.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
 import type { MigrationOptions } from "../../src/migrate/runner.ts"
 import { integer } from "../../src/schema/column.ts"
@@ -22,7 +23,10 @@ const dialects: Record<SQLDialect, () => Dialect> = {
 }
 
 /** Each call, transaction and pin takes the next connection of a two-connection pool. */
-function twoConnectionPool(failOn?: RegExp) {
+function twoConnectionPool(
+  failOn?: RegExp,
+  answer: (sql: string) => unknown = (sql) => (sql.includes("GET_LOCK") ? 1 : 0),
+) {
   const log: { conn: number; sql: string }[] = []
   let next = 0
   const checkout = (): number => (next++ % 2) + 1
@@ -34,7 +38,7 @@ function twoConnectionPool(failOn?: RegExp) {
     return {
       async query(sql) {
         run(sql)
-        return []
+        return [{ code: answer(sql) }]
       },
       async execute(sql) {
         run(sql)
@@ -77,8 +81,8 @@ async function migrate(
   }
 }
 
-const MSSQL = (proc: string, owner: string) =>
-  `BEGIN EXEC ${proc} @Resource = 'sumak-migrate', ${proc === "sp_getapplock" ? "@LockMode = 'Exclusive', " : ""}@LockOwner = '${owner}' END`
+const GET_APP_LOCK = (owner: string, timeout = 10000) =>
+  `DECLARE @r int; EXEC @r = sp_getapplock @Resource = 'sumak-migrate', @LockMode = 'Exclusive', @LockOwner = '${owner}', @LockTimeout = ${timeout}; SELECT @r AS code`
 
 describe("the migration lock is held on the connection that migrates", () => {
   it("pg: an advisory xact lock right after BEGIN, no unlock", async () => {
@@ -128,7 +132,7 @@ describe("the migration lock is held on the connection that migrates", () => {
     expect(await migrate("mysql")).toEqual({
       connections: [1],
       sql: [
-        "SELECT GET_LOCK('sumak-migrate', -1)",
+        "SELECT GET_LOCK('sumak-migrate', 30) AS code",
         "CREATE TABLE",
         "CREATE TABLE",
         "SELECT RELEASE_LOCK('sumak-migrate')",
@@ -139,13 +143,7 @@ describe("the migration lock is held on the connection that migrates", () => {
   it("mssql: a lock owned by the transaction", async () => {
     expect(await migrate("mssql")).toEqual({
       connections: [1],
-      sql: [
-        "BEGIN",
-        MSSQL("sp_getapplock", "Transaction"),
-        "CREATE TABLE",
-        "CREATE TABLE",
-        "COMMIT",
-      ],
+      sql: ["BEGIN", GET_APP_LOCK("Transaction"), "CREATE TABLE", "CREATE TABLE", "COMMIT"],
     })
   })
 
@@ -153,10 +151,10 @@ describe("the migration lock is held on the connection that migrates", () => {
     expect(await migrate("mssql", { transaction: false })).toEqual({
       connections: [1],
       sql: [
-        MSSQL("sp_getapplock", "Session"),
+        GET_APP_LOCK("Session"),
         "CREATE TABLE",
         "CREATE TABLE",
-        MSSQL("sp_releaseapplock", "Session"),
+        "BEGIN EXEC sp_releaseapplock @Resource = 'sumak-migrate', @LockOwner = 'Session' END",
       ],
     })
   })
@@ -189,5 +187,44 @@ describe("the migration lock is held on the connection that migrates", () => {
     expect(error).toBeInstanceOf(SumakError)
     expect((error as Error).message).toContain("the driver cannot pin one")
     expect(log).toEqual([])
+  })
+})
+
+describe("a lock that is not taken stops the migration", () => {
+  const attempt = async (dialect: "mysql" | "mssql", answers: unknown[]) => {
+    const { driver, log } = twoConnectionPool(undefined, () => answers.shift())
+    const db = sumak({ dialect: dialects[dialect](), driver, schema: defineSchema({ tables: {} }) })
+    const error = await applyMigration(db, {}, { ml_a: { id: integer() } }).catch(
+      (e: unknown) => e as MigrationLockTimeoutError,
+    )
+    return { error, sql: log.map((l) => l.sql) }
+  }
+
+  it.each([
+    ["mysql", 0, undefined],
+    ["mysql", null, "GET_LOCK returned null"],
+    ["mssql", -999, "sp_getapplock returned -999"],
+  ] as const)("%s answers %s", async (dialect, answer, cause) => {
+    const { error, sql } = await attempt(dialect, [answer])
+    expect(error).toBeInstanceOf(MigrationLockTimeoutError)
+    expect(error).toMatchObject({
+      code: "SUMAK_MIGRATE_LOCK_TIMEOUT",
+      key: "sumak-migrate",
+      timeoutMs: 30000,
+      message: 'could not take the migration lock "sumak-migrate" within 30000 ms',
+    })
+    expect((error as { cause?: Error }).cause?.message).toBe(cause)
+    expect(sql.some((s) => /CREATE|RELEASE|COMMIT/.test(s))).toBe(false)
+  })
+
+  it("mssql waits in requests shorter than the client's own request timeout", async () => {
+    const waits = [10000, 10000, 10000].map((ms) => GET_APP_LOCK("Transaction", ms))
+    const { error, sql } = await attempt("mssql", [-1, -1, -1])
+    expect(error).toBeInstanceOf(MigrationLockTimeoutError)
+    expect((error as { cause?: Error }).cause).toBeUndefined()
+    expect(sql).toEqual(["BEGIN", ...waits])
+
+    const second = await attempt("mssql", [-1, 1])
+    expect(second.sql.at(-1)).toBe("COMMIT")
   })
 })

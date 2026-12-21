@@ -111,6 +111,12 @@ jobs:
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/observability-live.test.ts
+      - name: 🧪 Migration lock on MySQL and SQL Server
+        env:
+          LIVE_LOCKS: mysql:3307,mssql:1434
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/migration-lock-live.test.ts
       - name: 🧪 Statement and name limits on MySQL
         env:
           LIVE_LIMITS_PORT: "3307"
@@ -198,6 +204,12 @@ jobs:
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/observability-live.test.ts
+      - name: 🧪 Migration lock on MariaDB ${{ matrix.mariadb }}
+        env:
+          LIVE_LOCKS: mariadb:3308
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/migration-lock-live.test.ts
       - name: 🧪 Statement and name limits on MariaDB ${{ matrix.mariadb }}
         env:
           LIVE_LIMITS_PORT: "3308"

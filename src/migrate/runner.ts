@@ -15,6 +15,7 @@ import { quoteIdentifier } from "../utils/identifier.ts"
 import type { MigrationDb } from "./db.ts"
 import type { DiffOptions, SchemaLike } from "./diff.ts"
 import { diffSchemas, isDestructive, normalizeSchema, splitSchema } from "./diff.ts"
+import { hasAdvisoryLock, releaseLock, takeLock } from "./lock.ts"
 
 /**
  * A planned migration — the diff output, each DDL node compiled to
@@ -62,6 +63,9 @@ export interface MigrationOptions extends DiffOptions {
    *     the session of one pinned connection.
    *   - **sqlite**: the transaction's own `BEGIN IMMEDIATE`; `transaction: false` needs
    *     `lock: false` too, anything else throws SumakError.
+   *
+   * MySQL, MariaDB and SQL Server wait 30 seconds for it, then throw
+   * {@link MigrationLockTimeoutError}.
    *
    * Pass `false` to skip the lock (e.g. when the caller owns lock coordination itself — a CI
    * system that gates deploys behind its own mutex).
@@ -257,7 +261,7 @@ export async function runPlan(
 
   const dialect = db.dialectName()
   if (dialect === "sqlite") await assertSqliteConstraintSteps(db, plan.nodes)
-  const useLock = (opts.lock ?? true) && acquireLockSql(dialect, LOCK_KEY) !== undefined
+  const useLock = (opts.lock ?? true) && hasAdvisoryLock(dialect)
   const useTransaction = opts.transaction ?? db.transactionalDdl()
   const searchPath = searchPathStep(db, opts)
 
@@ -266,8 +270,7 @@ export async function runPlan(
 
   if (useTransaction) {
     return db.transaction(async (tx) => {
-      if (useLock)
-        await tx.executeCompiledNoRows({ sql: transactionLockSql(dialect, LOCK_KEY), params: [] })
+      if (useLock) await takeLock(tx, "transaction")
       if (searchPath) await tx.executeCompiledNoRows(searchPath)
       return steps(tx, true)
     })
@@ -277,13 +280,15 @@ export async function runPlan(
   return pinned(db, async (conn) => {
     const run = async (): Promise<ApplyResult> => {
       if (!searchPath) return steps(conn, false)
-      return around(conn, searchPath.sql, "RESET search_path", () => steps(conn, false))
+      return around(
+        () => send(conn, searchPath.sql),
+        () => send(conn, "RESET search_path"),
+        () => steps(conn, false),
+      )
     }
     return useLock ? sessionLock(conn, run) : run()
   })
 }
-
-const LOCK_KEY = "sumak-migrate"
 
 function versionAtLeast(version: string, minimum: string): boolean {
   const have = version.split(".").map((n) => Number.parseInt(n, 10) || 0)
@@ -330,30 +335,33 @@ async function pinned<T>(db: MigrationDb, fn: (conn: MigrationDb) => Promise<T>)
 }
 
 /** Hold the session-scoped migration lock of `conn`'s dialect around `fn`. */
-async function sessionLock<T>(conn: MigrationDb, fn: () => Promise<T>): Promise<T> {
-  const dialect = conn.dialectName()
-  const acquire = acquireLockSql(dialect, LOCK_KEY)
-  const release = releaseLockSql(dialect, LOCK_KEY)
-  if (!acquire || !release) return fn()
-  return around(conn, acquire, release, fn)
+function sessionLock<T>(conn: MigrationDb, fn: () => Promise<T>): Promise<T> {
+  return around(
+    () => takeLock(conn, "session"),
+    () => releaseLock(conn),
+    fn,
+  )
 }
 
-/** Send `before`, run `fn`, send `after` whatever the outcome; `fn`'s error wins over `after`'s. */
+async function send(conn: MigrationDb, sql: string): Promise<void> {
+  await conn.executeCompiledNoRows({ sql, params: [] })
+}
+
+/** Run `before`, `fn`, then `after` whatever the outcome; `fn`'s error wins over `after`'s. */
 async function around<T>(
-  conn: MigrationDb,
-  before: string,
-  after: string,
+  before: () => Promise<void>,
+  after: () => Promise<void>,
   fn: () => Promise<T>,
 ): Promise<T> {
-  await conn.executeCompiledNoRows({ sql: before, params: [] })
+  await before()
   let result: T
   try {
     result = await fn()
   } catch (err) {
-    await conn.executeCompiledNoRows({ sql: after, params: [] }).catch(() => {})
+    await after().catch(() => {})
     throw err
   }
-  await conn.executeCompiledNoRows({ sql: after, params: [] })
+  await after()
   return result
 }
 
@@ -365,7 +373,7 @@ export async function withMigrationLock<Db extends MigrationDb, T>(
   db: Db,
   fn: (conn: Db) => Promise<T>,
 ): Promise<T> {
-  if (acquireLockSql(db.dialectName(), LOCK_KEY) === undefined) return fn(db)
+  if (!hasAdvisoryLock(db.dialectName())) return fn(db)
   // `connection()` hands back an instance of the same class as `db`.
   return pinned(db, (conn) => sessionLock(conn, () => fn(conn as Db)))
 }
@@ -376,44 +384,6 @@ function searchPathStep(db: MigrationDb, opts: MigrationOptions): CompiledQuery 
   }
   const scope = db.transactionalDdl() && (opts.transaction ?? true) ? "LOCAL " : ""
   return { sql: `SET ${scope}search_path TO ${quoteIdentifier(opts.searchPath, "pg")}`, params: [] }
-}
-
-function transactionLockSql(dialect: string, key: string): string {
-  return dialect === "mssql"
-    ? `BEGIN EXEC sp_getapplock @Resource = ${escapeSqlString(key)}, @LockMode = 'Exclusive', @LockOwner = 'Transaction' END`
-    : `SELECT pg_advisory_xact_lock(hashtext(${escapeSqlString(key)}))`
-}
-
-function acquireLockSql(dialect: string, key: string): string | undefined {
-  switch (dialect) {
-    case "pg":
-      return `SELECT pg_advisory_lock(hashtext(${escapeSqlString(key)}))`
-    case "mysql":
-      return `SELECT GET_LOCK(${escapeSqlString(key)}, -1)`
-    case "mssql":
-      return `BEGIN EXEC sp_getapplock @Resource = ${escapeSqlString(key)}, @LockMode = 'Exclusive', @LockOwner = 'Session' END`
-    default:
-      return undefined
-  }
-}
-
-function releaseLockSql(dialect: string, key: string): string | undefined {
-  switch (dialect) {
-    case "pg":
-      return `SELECT pg_advisory_unlock(hashtext(${escapeSqlString(key)}))`
-    case "mysql":
-      return `SELECT RELEASE_LOCK(${escapeSqlString(key)})`
-    case "mssql":
-      return `BEGIN EXEC sp_releaseapplock @Resource = ${escapeSqlString(key)}, @LockOwner = 'Session' END`
-    default:
-      return undefined
-  }
-}
-
-function escapeSqlString(s: string): string {
-  // Minimal single-quote escape — the key is a compile-time literal
-  // so this is defense in depth, not user-input sanitisation.
-  return `'${s.replace(/'/g, "''")}'`
 }
 
 async function executeSteps(

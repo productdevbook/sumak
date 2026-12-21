@@ -28,7 +28,7 @@ function recordingDriver(): Driver & {
     connection: "single",
     async query(sql, params) {
       calls.push({ kind: "query", sql, params })
-      return []
+      return sql.includes("GET_LOCK") ? [{ code: 1 }] : []
     },
     async execute(sql, params) {
       calls.push({ kind: "execute", sql, params })

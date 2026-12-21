@@ -219,6 +219,7 @@ export interface MigrationDb {
   transactionalDdl(): boolean;
   compile(node: ASTNode): CompiledQuery;
   driverOrNull(): Driver | undefined;
+  onQuery?(): OnQueryListener | undefined;
   executeCompiledNoRows(query: CompiledQuery): Promise<ExecuteResult>;
   transaction<T>(fn: (tx: MigrationDb) => Promise<T>, opts?: TransactionOptions & {
     readonly signal?: AbortSignal;
@@ -226,6 +227,40 @@ export interface MigrationDb {
   connection<T>(fn: (conn: MigrationDb) => Promise<T>, opts?: {
     readonly signal?: AbortSignal;
   }): Promise<T>;
+}
+````
+
+## MigrationLockTimeoutError
+
+- stability: stable
+- declared in: dist/migrate/lock.d.mts
+
+````ts
+/**
+ * The migration lock was not obtained in time: another migration holds it. Nothing was applied.
+ * `cause` is set when the database answered something else than a timeout.
+ *
+ * ```ts
+ * import { applyMigration, MigrationLockTimeoutError } from "sumak/migrate"
+ *
+ * try {
+ *   await applyMigration(db, before, after)
+ * } catch (error) {
+ *   if (error instanceof MigrationLockTimeoutError) console.error(error.key, error.timeoutMs)
+ *   throw error
+ * }
+ * ```
+ */
+export declare class MigrationLockTimeoutError extends SumakError {
+  readonly code = "SUMAK_MIGRATE_LOCK_TIMEOUT";
+  /** The name of the lock. */
+  readonly key: string;
+  readonly timeoutMs: number;
+  constructor(args: {
+    key: string;
+    timeoutMs: number;
+    cause?: unknown;
+  });
 }
 ````
 
@@ -257,6 +292,9 @@ export interface MigrationOptions extends DiffOptions {
    *     the session of one pinned connection.
    *   - **sqlite**: the transaction's own `BEGIN IMMEDIATE`; `transaction: false` needs
    *     `lock: false` too, anything else throws SumakError.
+   *
+   * MySQL, MariaDB and SQL Server wait 30 seconds for it, then throw
+   * {@link MigrationLockTimeoutError}.
    *
    * Pass `false` to skip the lock (e.g. when the caller owns lock coordination itself — a CI
    * system that gates deploys behind its own mutex).
