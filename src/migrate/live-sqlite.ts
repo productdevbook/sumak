@@ -198,7 +198,10 @@ function withoutNewColumns(
   for (const [column, def] of own) {
     if (def.check === undefined) continue
     const text = norm(scratch.definitions.get(column) ?? "")
-    const at = checks.findIndex((c) => c.name === undefined && text.includes(c.expression))
+    const { name } = def.check
+    const at = checks.findIndex((c) =>
+      name === undefined ? c.name === undefined && text.includes(c.expression) : c.name === name,
+    )
     if (at !== -1) checks.splice(at, 1)
   }
   const single = (columns: readonly string[]): ColumnDef | undefined =>
@@ -272,22 +275,29 @@ function mergeKeys(
     cleared.push("references")
     constraints.foreignKeys = live.fks.map((f) => markLive(f))
   }
-  mergeChecks(user, constraints, cleared, live, scratch, differs)
+  const lacking = mergeChecks(user, constraints, cleared, live, scratch, differs)
 
-  if (cleared.length === 0) return { columns, constraints }
+  if (cleared.length === 0 && lacking.size === 0) return { columns, constraints }
   return {
     constraints,
     columns: Object.fromEntries(
       Object.entries(columns).map(([column, builder]) => {
         const def: MutableDef = { ...builder._def }
-        for (const field of cleared) delete def[field]
+        const name = def.check?.name
+        for (const field of cleared) {
+          if (field !== "check" || name === undefined) delete def[field]
+        }
+        if (name !== undefined && lacking.has(name)) delete def.check
         return [column, new ColumnBuilder(builder._def.dataType, def)]
       }),
     ),
   }
 }
 
-/** A named check is compared alone, so that a change of one leaves the others; the rest go together. */
+/**
+ * A named check is compared alone, so that a change of one leaves the others; the rest go together.
+ * Returns the names of the schema's checks the live table lacks or has with another expression.
+ */
 function mergeChecks(
   user: NormalizedTable,
   constraints: MutableConstraints,
@@ -295,7 +305,7 @@ function mergeChecks(
   live: Keys,
   scratch: Keys,
   differs: Differs,
-): void {
+): Set<string> {
   const label = (item: unknown): string => {
     const c = item as Keys["checks"][number]
     return c.name === undefined ? `CHECK (${c.expression})` : `${c.name} CHECK (${c.expression})`
@@ -304,7 +314,8 @@ function mergeChecks(
     const c = item as Keys["checks"][number]
     return label({ ...c, expression: expressionSignature(c.expression) })
   }
-  if (!differs(label, live.checks, scratch.checks, text)) return
+  const lacking = new Set<string>()
+  if (!differs(label, live.checks, scratch.checks, text)) return lacking
   const isNamed = (c: { name?: string }): boolean => c.name !== undefined
   const wanted = new Set(scratch.checks.map(text))
   const found = new Set(live.checks.map(text))
@@ -322,6 +333,10 @@ function mergeChecks(
   })
   const replaced = live.checks.filter((c) => (isNamed(c) ? !wanted.has(text(c)) : !sameUnnamed))
   constraints.checks = [...kept, ...replaced.map((c) => markLive(c))]
+  for (const c of scratch.checks) {
+    if (c.name !== undefined && !found.has(text(c))) lacking.add(c.name)
+  }
+  return lacking
 }
 
 function scratchTables(tables: Record<string, NormalizedTable>): Record<string, NormalizedTable> {

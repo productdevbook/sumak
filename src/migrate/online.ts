@@ -205,6 +205,7 @@ export function onlineTable(input: OnlineInput): OnlineDiff {
     const checks = free("check_constraint")
     if (checks.length > 0) {
       delete column.check
+      delete column.checkName
       if (column.enumName === undefined) delete column.oneOf
     }
     // Without a default every row has NULL in the new column, and PostgreSQL reads none of them.

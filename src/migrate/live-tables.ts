@@ -194,6 +194,7 @@ export function mergeTable(
       explained,
       constraints,
       dialect,
+      out,
     )
   }
   for (const lc of live.columns) {
@@ -333,6 +334,7 @@ function withoutMissingKeys(
   explained: Set<LiveConstraint>,
   into: MutableConstraints,
   dialect: SQLDialect,
+  out: Outcome,
 ): ColumnBuilder<any, any, any> {
   const def = builder._def
   const own = scratch.filter((s) => !tableLevel.has(s.name))
@@ -343,7 +345,8 @@ function withoutMissingKeys(
   ): { missing: boolean; liveName?: string } => {
     if (!sc) return { missing: false }
     explained.add(sc)
-    const hit = live.constraints.find((l) => l.kind === sc.kind && l.def === sc.def)
+    const hits = live.constraints.filter((l) => l.kind === sc.kind && l.def === sc.def)
+    const hit = hits.find((l) => l.name === wanted) ?? hits[0]
     if (!hit) return { missing: true }
     return hit.name === wanted ? { missing: false } : { missing: false, liveName: hit.name }
   }
@@ -385,14 +388,19 @@ function withoutMissingKeys(
     }
   }
   if (def.check) {
-    const wanted = columnConstraintName(table, column, "check")
+    const generated = columnConstraintName(table, column, "check")
     const check = def.check
+    const wanted = check.name ?? generated
     const r = resolve(
-      own.find((s) => s.kind === "c" && s.name.replaceAll(SCRATCH_PREFIX, "") === wanted),
+      own.find((s) => {
+        const name = s.name.replaceAll(SCRATCH_PREFIX, "")
+        return s.kind === "c" && (name === wanted || name === generated)
+      }),
       wanted,
     )
     if (r.missing || r.liveName !== undefined) delete next.check
     if (r.liveName !== undefined) {
+      if (check.name !== undefined) out.removals.push(`constraint ${r.liveName} on ${table}`)
       ;(into.checks ??= []).push({
         name: r.liveName,
         expression: check.node ? { node: check.node } : check.sql,

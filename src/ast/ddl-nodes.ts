@@ -31,6 +31,8 @@ export interface ColumnDefinitionNode {
    */
   uniqueNullsNotDistinct?: boolean
   check?: ExpressionNode
+  /** The name of the constraint {@link check} makes; the database or the printer picks one without it. */
+  checkName?: string
   autoIncrement?: boolean
   /** `GENERATED { ALWAYS | BY DEFAULT } AS IDENTITY` on PostgreSQL, `IDENTITY(seed, increment)` on SQL Server; the other dialects refuse it. */
   identity?: IdentityDef

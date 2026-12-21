@@ -761,16 +761,20 @@ export class DDLPrinter {
       }
     }
     if (col.defaultTo) parts.push("DEFAULT", this.printDefault(col.defaultTo, dataType))
+    const checkName =
+      col.checkName ?? (named ? columnConstraintName(ctx.table, col.name, "check") : undefined)
     if (col.check && named && this.isMariadb()) {
       ctx.tableLevel.push(
         this.printConstraint({
           type: "check_constraint",
-          name: columnConstraintName(ctx.table, col.name, "check"),
+          name: checkName!,
           expression: col.check,
         }),
       )
     } else if (col.check) {
-      if (named) parts.push("CONSTRAINT", this.constraintName(ctx.table, col.name, "check"))
+      if (checkName !== undefined) {
+        parts.push("CONSTRAINT", quoteIdentifier(checkName, this.dialect))
+      }
       parts.push("CHECK", `(${this.printExpr(col.check)})`)
     }
     if (

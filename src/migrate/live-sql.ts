@@ -125,6 +125,17 @@ export function renameReferences(
   )
 }
 
+/** MySQL and SQL Server take a constraint name once per schema, and the live table has this one. */
+export function withoutCheckNames(columns: NormalizedTable["columns"]): NormalizedTable["columns"] {
+  return Object.fromEntries(
+    Object.entries(columns).map(([name, b]) => {
+      if (b._def.check?.name === undefined) return [name, b]
+      const { name: _name, ...check } = b._def.check
+      return [name, new ColumnBuilder(b._def.dataType, { ...b._def, check })]
+    }),
+  )
+}
+
 export function withoutForeignKeys(
   table: NormalizedTable,
   constraints: TableConstraints | undefined,

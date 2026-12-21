@@ -162,6 +162,14 @@ describe("safe: true on PostgreSQL", () => {
     ])
   })
 
+  it("validates the check of a new column by the name the column gives it", () => {
+    const after = { users: { ...columns, nick: text().check("nick <> ''", { name: "ck_nick" }) } }
+    expect(steps({ users: columns }, after, safe).map(([, sql]) => sql)).toEqual([
+      'ALTER TABLE "users" ADD COLUMN "nick" text, ADD CONSTRAINT "ck_nick" CHECK (nick <> \'\') NOT VALID',
+      'ALTER TABLE "users" VALIDATE CONSTRAINT "ck_nick"',
+    ])
+  })
+
   it("fills a new NOT NULL column before it proves it", () => {
     const after = { users: { ...columns, nick: text().notNull() } }
     const got = steps({ users: columns }, after, {

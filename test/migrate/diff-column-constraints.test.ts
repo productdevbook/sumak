@@ -261,6 +261,53 @@ describe("column-level and table-level declarations of the same key", () => {
   })
 })
 
+describe("a column check with a name of its own", () => {
+  const checked = (name?: string) => ({
+    t: { id: integer(), age: integer().check("age >= 0", name === undefined ? {} : { name }) },
+  })
+  const unchecked = { t: { id: integer(), age: integer() } }
+
+  it("is added and dropped by that name", () => {
+    expect(plan("pg", unchecked, checked("ck_age"))).toEqual([
+      'ALTER TABLE "t" ADD CONSTRAINT "ck_age" CHECK (age >= 0)',
+    ])
+    expect(plan("mysql", checked("ck_age"), unchecked)).toEqual([
+      "ALTER TABLE `t` DROP CONSTRAINT `ck_age`",
+    ])
+    expect(plan("mssql", checked("ck_age"), { t: { id: integer() } })).toEqual([
+      "ALTER TABLE [t] DROP CONSTRAINT [ck_age]",
+      "ALTER TABLE [t] DROP COLUMN [age]",
+    ])
+  })
+
+  it.each([
+    [undefined, "ck_age", "t_age_check", "ck_age"],
+    ["ck_age", undefined, "ck_age", "t_age_check"],
+    ["ck_age", "ck_positive", "ck_age", "ck_positive"],
+  ])("from %s to %s is another constraint", (from, to, dropped, added) => {
+    expect(plan("pg", checked(from), checked(to))).toEqual([
+      `ALTER TABLE "t" DROP CONSTRAINT "${dropped}"`,
+      `ALTER TABLE "t" ADD CONSTRAINT "${added}" CHECK (age >= 0)`,
+    ])
+  })
+
+  it("plans nothing for the same name, on the column, on the table or the one it gets anyway", () => {
+    const onTable = {
+      t: defineTable(
+        "t",
+        { id: integer(), age: integer() },
+        { constraints: { checks: [{ name: "ck_age", expression: "age >= 0" }] } },
+      ),
+    }
+    for (const name of ["pg", "mysql", "mssql", "sqlite"] as const) {
+      expect(plan(name, checked("ck_age"), checked("ck_age"))).toEqual([])
+      expect(plan(name, checked("ck_age"), onTable)).toEqual([])
+      expect(plan(name, onTable, checked("ck_age"))).toEqual([])
+      expect(plan(name, checked(), checked("t_age_check"))).toEqual([])
+    }
+  })
+})
+
 describe("a MySQL database created by 0.2.x", () => {
   const live = {
     users: { id: new ColumnBuilder("bigint unsigned auto_increment").primaryKey() },

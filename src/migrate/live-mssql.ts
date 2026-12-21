@@ -17,6 +17,7 @@ import {
   renameConstraints,
   renameReferences,
   viewNode,
+  withoutCheckNames,
 } from "./live-sql.ts"
 import { nameConstraints } from "./live-tables.ts"
 import type { Entry, LiveConstraint, LiveIndex, LiveTable } from "./live-tables.ts"
@@ -298,7 +299,7 @@ export async function readLiveMssql(
     entriesByTable.set(name, entries)
     scratchTables[PREFIX + name] = {
       ...t,
-      columns: renameReferences(t.columns, prefixed),
+      columns: renameReferences(withoutCheckNames(t.columns), prefixed),
       ...(scratch ? { constraints: renameConstraints(scratch, (n) => PREFIX + n, prefixed) } : {}),
     }
   }
