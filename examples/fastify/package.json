@@ -4,13 +4,19 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --watch --env-file=.env src/server.ts",
-    "migrate": "sumak migrate push"
+    "dev": "node --watch --env-file-if-exists=.env src/server.ts",
+    "migrate": "sumak migrate push",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "fastify": "^5.8.5",
     "pg": "^8.20.0",
     "sumak": "^0.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
+    "typescript": "^5.9.3"
   },
   "engines": {
     "node": ">=24"

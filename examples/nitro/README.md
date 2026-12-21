@@ -1,22 +1,22 @@
 # sumak + Nitro 3
 
-Standalone Nitro server — no Nuxt on top. Same runtime Nuxt uses internally, but you get to write the whole server surface directly: file-system routes, auto-imported utils, typed event handlers, and deploy presets for Node / Deno / Bun / Cloudflare Workers / AWS Lambda / Vercel.
+Standalone Nitro server — no Nuxt on top. Same runtime Nuxt uses internally, but you get to write the whole server surface directly: file-system routes, typed event handlers, and deploy presets for Node / Deno / Bun / Cloudflare Workers / AWS Lambda / Vercel.
 
 ## What it shows
 
-- **`utils/db.ts` is auto-imported everywhere.** Nitro lifts every export under `utils/` into the global scope of route handlers — no `import { db } from "../../utils/db.ts"` noise. The Pool sits on `globalThis.__pgPool` so HMR doesn't duplicate it.
+- **`utils/db.ts` is the one DB handle.** Nitro 3 does not auto-import by default, so a route handler imports `db` like any other module. The Pool sits on `globalThis.__pgPool` so HMR doesn't duplicate it.
 - **`plugins/close-pool.ts` hooks Nitro's `close` event.** Every dev-server reload and every production graceful shutdown triggers `close`; we end the shared Pool there. Without this hook, HMR leaks connections on every save and Postgres eventually refuses new clients.
 - **File-system method dispatch.** `events.get.ts` / `events.post.ts` — the suffix drives the HTTP method, no manual `if (event.method === ...)`. Less boilerplate, same types.
 - **Transactional sequence counter.** The POST handler reads `MAX(seq)` and inserts the new row inside a single `db.transaction(async (trx) => ...)` — both statements share a connection, so two concurrent producers can't hand out the same sequence number.
-- **Typed query + runtime config.** `useRuntimeConfig().databaseUrl` reads from env at runtime; the `defineSchema` value drives the typed builder; schema lives in `utils/schema.ts` so both route handlers and `sumak migrate` share it.
+- **Typed query + runtime config.** `useRuntimeConfig().databaseUrl` reads `NITRO_DATABASE_URL` from env at runtime; the `defineSchema` value drives the typed builder; schema lives in `utils/schema.ts` so both route handlers and `sumak migrate` share it.
 
 ## Structure
 
 ```
-nitro.config.ts          — compatibilityDate + runtime config
+nitro.config.ts          — serverDir, compatibilityDate + runtime config
 utils/
-  schema.ts              — shared table definitions (auto-imported)
-  db.ts                  — Pool + sumak singleton (auto-imported)
+  schema.ts              — shared table definitions
+  db.ts                  — Pool + sumak singleton
 plugins/
   close-pool.ts          — ends the Pool on Nitro `close` (HMR + shutdown)
 routes/
@@ -28,7 +28,8 @@ routes/
 ## Run
 
 ```bash
-export DATABASE_URL="postgres://postgres:pg@localhost:5432/postgres"
+export DATABASE_URL="postgres://postgres:pg@localhost:5432/postgres"   # sumak migrate
+export NITRO_DATABASE_URL="$DATABASE_URL"                              # the server
 bun install
 bun run migrate
 bun run dev

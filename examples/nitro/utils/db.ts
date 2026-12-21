@@ -1,3 +1,4 @@
+import { useRuntimeConfig } from "nitro/runtime-config"
 import { Pool } from "pg"
 import { sumak } from "sumak"
 import { pgDriver } from "sumak/drivers/pg"

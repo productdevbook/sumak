@@ -4,17 +4,20 @@
 // the same connection so two racing producers can't hand out the
 // same sequence number.
 
+import { defineHandler, HTTPError } from "nitro"
 import { max } from "sumak/pg"
+
+import { db } from "../../utils/db.ts"
 
 interface EventBody {
   source: string
   payload: unknown
 }
 
-export default defineEventHandler(async (event) => {
-  const body = await readBody<EventBody>(event)
+export default defineHandler(async (event) => {
+  const body = (await event.req.json()) as EventBody
   if (!body.source) {
-    throw createError({ statusCode: 400, statusMessage: "source is required" })
+    throw new HTTPError({ status: 400, message: "source is required" })
   }
 
   return db.transaction(async (trx) => {
@@ -34,7 +37,7 @@ export default defineEventHandler(async (event) => {
       })
       .returningAll()
       .many()
-    setResponseStatus(event, 201)
+    event.res.status = 201
     return created
   })
 })

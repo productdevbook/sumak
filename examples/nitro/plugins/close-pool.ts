@@ -6,7 +6,9 @@
 // Re-read `globalThis.__pgPool` at close time rather than importing
 // from `utils/db.ts` so a stale module graph can't pin the wrong
 // reference.
-export default defineNitroPlugin((nitro) => {
+import { definePlugin } from "nitro"
+
+export default definePlugin((nitro) => {
   nitro.hooks.hook("close", async () => {
     const g = globalThis as unknown as { __pgPool?: { end(): Promise<void> } }
     if (g.__pgPool) {

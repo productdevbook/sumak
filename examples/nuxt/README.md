@@ -9,12 +9,12 @@ Nuxt 4's App Router layout with a multi-tenant API and typed server routes.
 - **File-system-routed method handlers.** `tasks.get.ts`, `tasks.post.ts`, `tasks/[id].patch.ts` — Nitro picks the method up from the suffix, no `if (event.method === ...)` boilerplate. Each handler gets a fully typed event.
 - **AbortSignal pass-through.** The PATCH handler grabs `event.node.req.signal` and forwards it to sumak's `exec({ signal })` — a client disconnect cancels the UPDATE server-side instead of silently running against nothing.
 - **`multiTenant({ strict: true })`.** Every query on `dbFor(tid)` has `WHERE tenantId = $tid` injected, and a write that sets a different `tenantId` throws `RowScopeError` at compile time. No way to leak a row across tenants from a typo.
-- **`useRuntimeConfig()` for secrets.** `DATABASE_URL` is read at runtime from env, not baked into the bundle.
+- **`useRuntimeConfig()` for secrets.** `NUXT_DATABASE_URL` is read at runtime from env, not baked into the bundle.
 
 ## Structure
 
 ```
-nuxt.config.ts       — runtime config exposing DATABASE_URL
+nuxt.config.ts       — runtime config, filled by NUXT_DATABASE_URL
 app/
   app.vue            — task list + toggle + create
 server/
@@ -32,7 +32,8 @@ server/
 ## Run
 
 ```bash
-export DATABASE_URL="postgres://postgres:pg@localhost:5432/postgres"
+export DATABASE_URL="postgres://postgres:pg@localhost:5432/postgres"   # sumak migrate
+export NUXT_DATABASE_URL="$DATABASE_URL"                               # the server
 bun install
 bun run migrate
 bun run dev

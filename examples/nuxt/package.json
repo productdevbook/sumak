@@ -8,12 +8,19 @@
     "dev": "nuxt dev",
     "generate": "nuxt generate",
     "preview": "nuxt preview",
-    "migrate": "sumak migrate push"
+    "migrate": "sumak migrate push",
+    "typecheck": "nuxt typecheck"
   },
   "dependencies": {
     "nuxt": "^4.4.5",
     "pg": "^8.20.0",
     "sumak": "^0.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "typescript": "^5.9.3",
+    "vue-tsc": "^3.4.4"
   },
   "engines": {
     "node": ">=24"
