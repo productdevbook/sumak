@@ -10,7 +10,7 @@
   "dependencies": {
     "fastify": "^5.8.5",
     "pg": "^8.20.0",
-    "sumak": "^0.6.0"
+    "sumak": "^0.7.0"
   },
   "engines": {
     "node": ">=24"

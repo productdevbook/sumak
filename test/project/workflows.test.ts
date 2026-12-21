@@ -62,8 +62,11 @@ describe.each(all)("%s", (name, workflow) => {
     for (const step of checkouts) expect(step.with?.["persist-credentials"]).toBe(false)
   })
 
-  it("holds no npm token", () => {
-    expect(sources.get(name)).not.toMatch(/NODE_AUTH_TOKEN|NPM_TOKEN/)
+  it("gives the npm token to no step but the publish one", () => {
+    const holders = Object.entries(workflow.jobs).filter(([, job]) =>
+      /NODE_AUTH_TOKEN|NPM_TOKEN/.test(JSON.stringify(job)),
+    )
+    expect(holders.map(([job]) => job)).toEqual(name === "release.yml" ? ["publish"] : [])
   })
 })
 

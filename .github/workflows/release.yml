@@ -34,6 +34,9 @@ jobs:
             *) tag=latest ;;
           esac
           npm publish "./sumak-${GITHUB_REF_NAME#v}.tgz" --provenance --access public --tag "$tag"
+        env:
+          # npm uses the trusted publisher when one is set and falls back to this token until then.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   notes:
     needs: publish
