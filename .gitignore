@@ -1,6 +1,8 @@
 node_modules
 dist
 .jsdoc-check
+.size-check
+.types-bench
 *.tsbuildinfo
 .DS_Store
 coverage

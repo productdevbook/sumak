@@ -54,7 +54,7 @@ beforeAll(() => {
     join(run, "tsconfig.json"),
     JSON.stringify({
       extends: "../../../../tsconfig.json",
-      compilerOptions: { noEmit: true },
+      compilerOptions: { noEmit: true, declaration: false, declarationMap: false },
       include: ["./*.ts"],
     }),
   )

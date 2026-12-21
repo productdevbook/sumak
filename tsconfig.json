@@ -11,6 +11,8 @@
     "forceConsistentCasingInFileNames": true,
     "noImplicitOverride": true,
     "noEmit": true,
+    "declaration": true,
+    "declarationMap": true,
     "stripInternal": true
   },
   "include": ["src", "test", "bench"],

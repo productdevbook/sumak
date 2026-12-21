@@ -6,6 +6,8 @@ import { describe, expect, it } from "vitest"
 const pkg = JSON.parse(readFileSync("package.json", "utf8")) as {
   sideEffects?: unknown
   dependencies?: unknown
+  version: string
+  engines: { node: string }
   exports: Record<string, { types: string; default: string }>
 }
 
@@ -16,6 +18,11 @@ describe("package.json", () => {
 
   it("has no runtime dependencies", () => {
     expect(pkg.dependencies).toBeUndefined()
+  })
+
+  it("declares the oldest Node version of its release line", () => {
+    const before1 = pkg.version.startsWith("0.")
+    expect(pkg.engines.node).toBe(before1 ? ">=22.12" : ">=24")
   })
 
   it("exports the sub-paths that keep the heavy parts out of the main entry", () => {
