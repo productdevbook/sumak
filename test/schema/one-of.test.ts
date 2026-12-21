@@ -105,6 +105,7 @@ describe("namedEnum off PostgreSQL", () => {
 
   it("stays the PostgreSQL type", () => {
     expect(ddl(pgDialect(), s)).toEqual([
+      `CREATE TYPE "mood" AS ENUM ('happy', 'it''s')`,
       'CREATE TABLE "people" ("id" serial PRIMARY KEY NOT NULL, "feeling" mood NOT NULL)',
     ])
   })
