@@ -1,4 +1,4 @@
-const isInsert = /^\s*(?:\/\*[^]*?\*\/\s*)?insert\b/i
+const isInsert = /^\s*(?:\/\*[^]*?\*\/\s*)?(?:set statement [^]*? for )?insert\b/i
 
 export function isInsertStatement(sql: string): boolean {
   return isInsert.test(sql)

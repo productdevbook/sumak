@@ -1427,6 +1427,8 @@ export interface DriverCallOptions {
   readonly hints?: {
     /** A column decodes to a `bigint`: read integers exactly. */
     readonly bigint?: boolean;
+    /** Output columns to return as the JSON text the server sent; other JSON columns stay parsed. */
+    readonly jsonText?: readonly string[];
   };
 }
 ````

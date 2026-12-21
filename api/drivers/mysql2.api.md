@@ -58,6 +58,7 @@ export interface Mysql2QueryOptions {
   values?: unknown[];
   timezone?: string;
   supportBigNumbers?: boolean;
+  jsonStrings?: boolean;
 }
 ````
 

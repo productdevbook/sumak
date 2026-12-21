@@ -1,6 +1,7 @@
 import { createSelectNode } from "../ast/nodes.ts"
 import type {
   ArrayExprNode,
+  ASTNode,
   BinaryOpNode,
   ColumnRefNode,
   DateIntervalNode,
@@ -16,6 +17,7 @@ import type {
   OrderByNode,
   QuantifiedExprNode,
   SelectNode,
+  SetOperation,
   SubqueryNode,
   UpdateNode,
   ValuesClauseNode,
@@ -25,9 +27,30 @@ import { assertFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
 import { versionAtLeast } from "../dialect/version.ts"
 import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
+import type { CompiledQuery } from "../types.ts"
 import { quoteAlias, quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
+import { GUARD_PREFIX, hasJsonAggregate, PACKET_COLUMN } from "../utils/json-aggregate.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
+import { inNestedStatement } from "../utils/nested-statement.ts"
 import { BasePrinter } from "./base.ts"
+
+const PACKET: ExpressionNode = Object.freeze({
+  type: "aliased_expr",
+  expr: Object.freeze({ type: "raw", sql: "@@max_allowed_packet", params: [] }),
+  alias: PACKET_COLUMN,
+})
+
+function selectingPacket(node: SelectNode): SelectNode {
+  const columns = node.columns.length === 0 ? [{ type: "star" as const }] : node.columns
+  const selected: SelectNode = { ...node, columns: [...columns, PACKET] }
+  if (node.setOp) selected.setOp = operandsSelectingPacket(node.setOp)
+  return selected
+}
+
+function operandsSelectingPacket(op: SetOperation): SetOperation {
+  const query = selectingPacket(op.query)
+  return op.left ? { ...op, query, left: operandsSelectingPacket(op.left) } : { ...op, query }
+}
 
 class ExcludedRefs extends ASTWalker {
   found = false
@@ -72,6 +95,37 @@ export class MysqlPrinter extends BasePrinter {
 
   private get mariadb(): boolean {
     return typeof this.info !== "string" && this.info.engine === "mariadb"
+  }
+
+  /**
+   * MariaDB cuts a JSON aggregate at `group_concat_max_len`, and at `max_allowed_packet` whatever
+   * that is set to, and only warns. The statement lifts the first limit and returns the second,
+   * so the rows can be checked against it.
+   */
+  override print(node: ASTNode): CompiledQuery {
+    if (!this.mariadb || inNestedStatement()) return super.print(node)
+    let guarded: ASTNode
+    switch (node.type) {
+      case "select":
+        if (!hasJsonAggregate(node)) return super.print(node)
+        guarded = selectingPacket(node)
+        break
+      case "insert":
+      case "update":
+      case "delete":
+        if (!hasJsonAggregate(node)) return super.print(node)
+        guarded =
+          node.returning.length > 0 ? { ...node, returning: [...node.returning, PACKET] } : node
+        break
+      case "explain":
+        if (!hasJsonAggregate(node)) return super.print(node)
+        guarded = node
+        break
+      default:
+        return super.print(node)
+    }
+    const query = super.print(guarded)
+    return { ...query, sql: GUARD_PREFIX + query.sql }
   }
 
   private atLeast(since: string): boolean {

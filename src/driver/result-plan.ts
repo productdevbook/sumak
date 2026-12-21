@@ -6,6 +6,9 @@ import type { Scope as ScopeOf } from "../query/scope-resolve.ts"
 import { countCodec, jsonResultCodec, measureCodec } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { SQLDialect } from "../types.ts"
+import { hasJsonAggregate, PACKET_COLUMN } from "../utils/json-aggregate.ts"
+import { parseJsonText } from "../utils/json-text.ts"
+import { utf8Length } from "../utils/utf8.ts"
 import type { Row } from "./types.ts"
 
 /** The columns of a result whose values need decoding, keyed by the output name. */
@@ -16,16 +19,30 @@ export interface ResultPlan {
   }[]
   /** A column decodes to a `bigint`: a driver that can read integers exactly should. */
   readonly bigint: boolean
+  /**
+   * The outputs that hold a JSON aggregate the server may have cut (MariaDB). The rows carry
+   * `sumak_packet`, the size it cuts at.
+   */
+  readonly aggregates?: readonly string[]
 }
 
 interface Out {
   readonly codec: Codec
   readonly table: string | undefined
   readonly column: string
+  /** The value is, or is made from, a JSON aggregate. */
+  readonly aggregate?: boolean
 }
 
 type Tables = CodecTables[string]
 type Scope = ScopeOf<Tables, ReadonlyMap<string, Out>>
+type Ctes = ReadonlyMap<string, ReadonlyMap<string, Out>>
+
+/** Where an expression stands: the scopes it sees, the innermost last, and the CTEs in reach. */
+interface Place {
+  readonly scopes: readonly Scope[]
+  readonly ctes: Ctes
+}
 
 const JSON_FUNCTIONS: ReadonlySet<string> = new Set([
   "JSON_AGG",
@@ -44,14 +61,16 @@ const KEEPS_ARGUMENT: ReadonlySet<string> = new Set(["MIN", "MAX", "COALESCE", "
 
 class Planner {
   readonly #tables: CodecTables
+  readonly #cutsAggregates: boolean
 
-  constructor(tables: CodecTables) {
+  constructor(tables: CodecTables, cutsAggregates: boolean) {
     this.#tables = tables
+    this.#cutsAggregates = cutsAggregates
   }
 
   scopeOf(
     refs: readonly (TableRefNode | SelectNode["from"] | undefined)[],
-    ctes: ReadonlyMap<string, ReadonlyMap<string, Out>>,
+    ctes: Ctes,
     nested: (query: SelectNode) => ReadonlyMap<string, Out>,
   ): Scope {
     return scopeOf(refs, this.#tables, ctes, nested)
@@ -63,27 +82,61 @@ class Planner {
     return ctes
   }
 
-  select(
-    node: SelectNode,
-    outer: ReadonlyMap<string, ReadonlyMap<string, Out>> = new Map(),
-  ): Map<string, Out> {
-    const ctes = node.ctes.length === 0 ? outer : new Map([...outer, ...this.ctesOf(node)])
+  select(node: SelectNode, outer: Ctes = new Map()): Map<string, Out> {
+    const place = this.placeOf(node, { scopes: [], ctes: outer })
+    const out = this.outputs(node.columns, place)
+    for (const query of this.operandsToCheck(node)) {
+      for (const [key, tag] of this.select(query, place.ctes)) {
+        if (tag.aggregate === true) out.set(key, { ...(out.get(key) ?? tag), aggregate: true })
+      }
+    }
+    return out
+  }
+
+  /** The other operands of a set operation: one may hold a cut aggregate where the first has none. */
+  operandsToCheck(node: SelectNode): SelectNode[] {
+    const operands: SelectNode[] = []
+    if (!this.#cutsAggregates) return operands
+    for (let op = node.setOp; op !== undefined; op = op.left) operands.push(op.query)
+    return operands
+  }
+
+  placeOf(node: SelectNode, outer: Place): Place {
+    const ctes =
+      node.ctes.length === 0 ? outer.ctes : new Map([...outer.ctes, ...this.ctesOf(node)])
     const scope = this.scopeOf([node.from, ...node.joins.map((j) => j.table)], ctes, (query) =>
       this.select(query, ctes),
     )
-    return this.outputs(node.columns, scope)
+    return { scopes: [...outer.scopes, scope], ctes }
   }
 
-  outputs(columns: readonly ExpressionNode[], scope: Scope): Map<string, Out> {
+  /** A one-column subquery used as a value decodes like that column. */
+  scalar(query: SelectNode, outer: Place, key: string): Out | undefined {
+    const [only, ...rest] = query.columns
+    if (only === undefined || rest.length > 0) return undefined
+    const place = this.placeOf(query, outer)
+    let out: Out | undefined
+    if (only.type === "star") {
+      const outputs = [...this.outputs(query.columns, place).values()]
+      out = outputs.length === 1 ? outputs[0] : undefined
+    } else out = this.tagOf(only, place, key)
+    for (const operand of this.operandsToCheck(query)) {
+      const tag = this.scalar(operand, { scopes: outer.scopes, ctes: place.ctes }, key)
+      if (tag?.aggregate === true) out = { ...(out ?? tag), aggregate: true }
+    }
+    return out
+  }
+
+  outputs(columns: readonly ExpressionNode[], place: Place): Map<string, Out> {
     const out = new Map<string, Out>()
     for (const expr of columns) {
       if (expr.type === "star") {
-        this.expand(expr.table, scope, out)
+        this.expand(expr.table, place.scopes.at(-1)!, out)
         continue
       }
       const key = outputName(expr)
       if (key === undefined) continue
-      const tag = this.tagOf(expr, scope, key)
+      const tag = this.tagOf(expr, place, key)
       if (tag !== undefined) out.set(key, tag)
       else out.delete(key)
     }
@@ -106,12 +159,14 @@ class Planner {
     }
   }
 
-  tagOf(expr: ExpressionNode, scope: Scope, key: string): Out | undefined {
+  tagOf(expr: ExpressionNode, place: Place, key: string): Out | undefined {
     switch (expr.type) {
       case "column_ref":
-        return this.columnOf(expr.table, expr.column, scope)
+        return this.columnOf(expr.table, expr.column, place)
       case "aliased_expr":
-        return this.tagOf(expr.expr, scope, key)
+        return this.tagOf(expr.expr, place, key)
+      case "subquery":
+        return this.scalar(expr.query, place, key)
       case "function_call": {
         const name = expr.name.toUpperCase()
         if (name === "COUNT") return { codec: countCodec, table: undefined, column: key }
@@ -119,10 +174,11 @@ class Planner {
           return { codec: measureCodec, table: undefined, column: key }
         }
         if (JSON_FUNCTIONS.has(name)) {
-          return { codec: jsonResultCodec, table: undefined, column: key }
+          const aggregate = hasJsonAggregate(expr)
+          return { codec: jsonResultCodec, table: undefined, column: key, aggregate }
         }
         if (KEEPS_ARGUMENT.has(name) && expr.args[0] !== undefined) {
-          return this.tagOf(expr.args[0], scope, key)
+          return this.tagOf(expr.args[0], place, key)
         }
         return undefined
       }
@@ -135,8 +191,8 @@ class Planner {
     }
   }
 
-  columnOf(table: string | undefined, column: string, scope: Scope): Out | undefined {
-    const found = resolveColumn([scope], table, column, (s, c) =>
+  columnOf(table: string | undefined, column: string, place: Place): Out | undefined {
+    const found = resolveColumn(place.scopes, table, column, (s, c) =>
       s.kind === "table" ? Object.hasOwn(s.table.columns, c) : s.outputs.has(c),
     )
     if (found.kind !== "source") return undefined
@@ -196,8 +252,9 @@ export function buildResultPlan(
   node: ASTNode,
   tables: CodecTables,
   dialect: SQLDialect,
+  options?: { readonly cutsAggregates: boolean },
 ): ResultPlan {
-  const planner = new Planner(tables)
+  const planner = new Planner(tables, options?.cutsAggregates === true)
   let outputs: Map<string, Out>
   switch (node.type) {
     case "select":
@@ -209,14 +266,14 @@ export function buildResultPlan(
       if (node.returning.length === 0) return EMPTY
       const ctes = planner.ctesOf(node)
       const scope = planner.scopeOf([node.table], ctes, (query) => planner.select(query, ctes))
-      outputs = planner.outputs(node.returning, scope)
+      outputs = planner.outputs(node.returning, { scopes: [scope], ctes })
       break
     }
     case "merge": {
       if (node.returning.length === 0) return EMPTY
       const ctes = planner.ctesOf(node)
       const scope = planner.scopeOf([node.target], ctes, (query) => planner.select(query, ctes))
-      outputs = planner.outputs(node.returning, scope)
+      outputs = planner.outputs(node.returning, { scopes: [scope], ctes })
       break
     }
     default:
@@ -224,17 +281,49 @@ export function buildResultPlan(
   }
   const columns: { key: string; decode: (value: unknown) => unknown }[] = []
   let bigint = false
+  const aggregates =
+    options?.cutsAggregates === true && hasJsonAggregate(node)
+      ? [...outputs].filter(([, tag]) => tag.aggregate === true).map(([key]) => key)
+      : undefined
   for (const [key, tag] of outputs) {
     if (tag.codec.name.startsWith("bigint")) bigint = true
     const decode = decoderOf(tag, dialect)
     if (decode !== undefined) columns.push({ key, decode })
   }
+  if (aggregates !== undefined) return { columns, bigint, aggregates }
   return columns.length === 0 && !bigint ? EMPTY : { columns, bigint }
+}
+
+function takeAggregates(row: Row, aggregates: readonly string[]): void {
+  const packet = Number(row[PACKET_COLUMN])
+  delete row[PACKET_COLUMN]
+  for (const key of aggregates) {
+    const value = row[key]
+    if (typeof value !== "string") continue
+    if (value.length * 3 >= packet - 8 && utf8Length(value) >= packet - 8) {
+      throw new ResultDecodeError({
+        codec: "json",
+        reason: `the JSON aggregate reached max_allowed_packet (${packet} bytes), where MariaDB cuts it; aggregate fewer rows or raise max_allowed_packet`,
+        column: key,
+      })
+    }
+    try {
+      row[key] = parseJsonText(value)
+    } catch (error) {
+      throw new ResultDecodeError({
+        codec: "json",
+        reason: "the text is not valid JSON",
+        column: key,
+        cause: error,
+      })
+    }
+  }
 }
 
 /** Decodes the rows in place and returns them. @internal */
 export function applyResultPlan(plan: ResultPlan, rows: Row[]): Row[] {
-  const columns = plan.columns
+  const { columns, aggregates } = plan
+  if (aggregates !== undefined) for (const row of rows) takeAggregates(row, aggregates)
   if (columns.length === 0) return rows
   for (const row of rows) {
     for (const column of columns) {
