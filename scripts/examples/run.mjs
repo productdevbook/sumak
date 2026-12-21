@@ -57,6 +57,13 @@ const env = {
   NUXT_TELEMETRY_DISABLED: "1",
 }
 
+/** The body with JSON on one line: a dev server may indent it. */
+async function bodyOf(response) {
+  const text = await response.text()
+  const type = response.headers.get("content-type") ?? ""
+  return /^application\/json\b/.test(type) ? JSON.stringify(JSON.parse(text)) : text
+}
+
 function run(command, ...args) {
   console.log(`$ ${command} ${args.join(" ")}`)
   const { status, error } = spawnSync(command, args, { cwd: project, env, stdio: "inherit" })
@@ -94,7 +101,7 @@ async function answers(requests) {
     await started(server, requests.at(-1).path)
     for (const { path, init, status, contains = "" } of requests) {
       const response = await fetch(base + path, { ...init, signal: AbortSignal.timeout(60_000) })
-      const text = await response.text()
+      const text = await bodyOf(response)
       const line = `${init?.method ?? "GET"} ${path} answered ${response.status}`
       if (response.status !== status || !text.includes(contains))
         throw new Error(

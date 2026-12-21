@@ -18,6 +18,7 @@ src/
     db.ts        — Pool + sumak singleton, dbFor() factory, server-only
     auth.ts      — tenant-id stub (replace with your auth)
   app/
+    layout.tsx   — root layout
     page.tsx     — server component listing tasks
     actions.ts   — server action for the toggle form
 ```
