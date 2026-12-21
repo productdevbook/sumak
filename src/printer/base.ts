@@ -689,11 +689,11 @@ export class BasePrinter implements Printer {
       }
       // `cur` is the deepest left operand. Print it first so its
       // params get the lowest indices.
-      let result = this.printExpression(cur)
+      let result = this.printLogicalOperand(cur, op)
       // Right operands were pushed right-to-left as we descended;
       // iterate the array in reverse to print them left-to-right.
       for (let i = rightNodes.length - 1; i >= 0; i--) {
-        const rightStr = this.printExpression(rightNodes[i]!)
+        const rightStr = this.printLogicalOperand(rightNodes[i]!, op)
         result = `(${result} ${op} ${rightStr})`
       }
       return result
@@ -709,7 +709,13 @@ export class BasePrinter implements Printer {
     if (node.position === "postfix") {
       return `(${this.printExpression(node.operand)} ${node.op})`
     }
-    return `(${node.op} ${this.printExpression(node.operand)})`
+    return `(${node.op} ${this.printLogicalOperand(node.operand, node.op)})`
+  }
+
+  /** Raw SQL may hold an OR, which binds weaker than the AND or NOT around it. */
+  private printLogicalOperand(node: ExpressionNode, op: string): string {
+    const printed = this.printExpression(node)
+    return node.type === "raw" && (op === "AND" || op === "NOT") ? `(${printed})` : printed
   }
 
   protected printFunctionCall(node: FunctionCallNode): string {
