@@ -16,7 +16,11 @@ import { defineTable } from "../../src/schema/table.ts"
 import { sumak } from "../../src/sumak.ts"
 import { mockDriver } from "../helpers/driver.ts"
 
-const dialects = { pg: pgDialect, mysql: mysqlDialect, sqlite: sqliteDialect } as const
+const dialects = {
+  pg: () => pgDialect(),
+  mysql: () => mysqlDialect(),
+  sqlite: () => sqliteDialect(),
+} as const
 
 let limits: (number | undefined)[] = []
 

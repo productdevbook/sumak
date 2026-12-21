@@ -1549,7 +1549,7 @@ function comparableType(def: ColumnDef, dialect: SQLDialect): string {
   const own = printedType(def, dialect)
   const { base, args } = parseType(own)
   const name = TYPE_ALIASES[own.toLowerCase()] ?? TYPE_ALIASES[base] ?? base
-  return args.length === 0 ? name : `${name}(${args.join(",")})`
+  return own.includes("(") ? `${name}(${args.join(",")})` : name
 }
 
 /** Whether a column could be the other one under a new name. */

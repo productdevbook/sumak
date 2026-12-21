@@ -441,7 +441,6 @@ export async function outsideTransaction<T>(
   })
 }
 
-/** @internal */
 export interface StepGroup {
   readonly mode: StepMode
   readonly steps: readonly CompiledQuery[]

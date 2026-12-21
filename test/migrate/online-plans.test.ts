@@ -90,7 +90,7 @@ describe("concurrent indexes", () => {
   })
 })
 
-const users = (email: unknown) => ({ id: integer().primaryKey(), email })
+const users = (email: any) => ({ id: integer().primaryKey(), email })
 const nullable = { users: users(varchar(255)) }
 const required = { users: users(varchar(255).notNull()) }
 const posts = (constrained: boolean) => ({

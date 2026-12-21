@@ -12,7 +12,7 @@ import { introspectSqlite } from "../../src/introspect/sqlite.ts"
 import type { MigrationFile } from "../../src/migrate/files.ts"
 import { readLiveSchema } from "../../src/migrate/live.ts"
 import { MigrationLockTimeoutError } from "../../src/migrate/lock.ts"
-import { createMigrator } from "../../src/migrate/migrator.ts"
+import { createMigrator, fileMigrator } from "../../src/migrate/migrator.ts"
 import type { MigratorOptions } from "../../src/migrate/migrator.ts"
 import { MigrationStepError } from "../../src/migrate/runner.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -301,9 +301,11 @@ describe("a file that rebuilds a table with foreign keys of its own", () => {
   ])("is rolled back when it would lose %s", async (_name, live, headers, named, unnamed) => {
     child(live)
     const before = keys()
-    const run = migrator([first, rebuild(plain, headers)])
-    const { failure } = await run.rehearse()
-    const refused = await run.up().catch((e: unknown) => e)
+    const files = [first, rebuild(plain, headers)]
+    const { failure } = await fileMigrator(instance(db), { files }).rehearse()
+    const refused = await migrator(files)
+      .up()
+      .catch((e: unknown) => e)
     for (const error of [failure?.error, refused]) {
       expect(error).toBeInstanceOf(InvalidMigrationPlanError)
       const { message } = error as Error

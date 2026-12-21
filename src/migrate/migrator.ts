@@ -397,7 +397,7 @@ async function rehearseFiles(
     if (at === -1) throw error
     if (!(error instanceof RolledBack)) {
       const done = { rehearsed: names.slice(0, at), notRehearsed: names.slice(at) }
-      if (waitsForCommit(error, run, at)) return done
+      if (waitsForCommit(error, files, at)) return done
       return { ...done, failure: { file: names[at]!, error } }
     }
   }
