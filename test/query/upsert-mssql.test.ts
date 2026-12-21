@@ -121,6 +121,39 @@ it("fromSelect is the source, its CTE in front of the MERGE", () => {
   )
 })
 
+it("a distinctOn() source is numbered and keeps no ORDER BY of its own", () => {
+  const rows = db.selectFrom("src").select("id", "n").distinctOn("id").orderBy("id").orderBy("n")
+  const q = db
+    .insertInto("items")
+    .fromSelect(["id", "n"], rows)
+    .onConflict(["id"])
+    .doUpdate(({ excluded }) => ({ n: excluded.n }))
+    .toSQL()
+  expect(q.sql).toContain("ROW_NUMBER() OVER (PARTITION BY [id] ORDER BY")
+  expect(q.sql).toContain("AS [sumak_d] WHERE ([sumak_rn] = 1)) AS [src] ([id], [n]) ON (")
+})
+
+it("a locked source takes hints, and a lock on its CTE is refused", () => {
+  const rows = db
+    .selectFrom("src")
+    .with("big", db.selectFrom("src").select("id"))
+    .innerJoin("big", ({ src, big }) => big.id.eq(src.id))
+    .select(({ src }) => ({ id: src.id, n: src.n }))
+  const upsert = (source: typeof rows) =>
+    db
+      .insertInto("items")
+      .fromSelect(["id", "n"], source)
+      .onConflict(["id"])
+      .doUpdate(({ excluded }) => ({ n: excluded.n }))
+      .toSQL()
+  expect(upsert(rows.lock({ mode: "update", of: ["src"] })).sql).toContain(
+    "FROM [src] WITH (UPDLOCK, ROWLOCK) INNER JOIN [big] ON",
+  )
+  expect(() => upsert(rows.lock({ mode: "update" }))).toThrow(
+    'on "big", which is not a table of the database',
+  )
+})
+
 it("a table named src keeps its name and the source gets another", () => {
   const q = db.insertInto("src").values({ id: 1, n: 2 }).onConflict(["id"]).doNothing().toSQL()
   expect(q.sql).toBe(

@@ -745,6 +745,7 @@ export class MssqlPrinter extends BasePrinter {
       ...node.ctes,
       ...(source === undefined ? [] : source.setOp ? collectSetOperationCtes(source) : source.ctes),
     ]
+    this.#ctes = new Set([...this.#ctes, ...ctes.map((c) => c.name)])
     const parts: string[] = []
     if (ctes.length > 0) parts.push(this.printCTEs(ctes))
     parts.push(

@@ -83,14 +83,13 @@ src/plugin/
   table-key.ts types.ts validate-targets.ts validators.ts with-schema.ts
 src/printer/
   base.ts cast-types.ts ddl-roles.ts ddl-types.ts ddl.ts distinct-on.ts dml-sources.ts excluded.ts
-  function-tables.ts lock-hints.ts mssql.ts mssql.ts mssql.ts mysql.ts mysql.ts mysql.ts pg.ts
-  repeatable.ts set-operation.ts sqlite.ts sqlite.ts sqlite.ts tcl.ts types.ts
+  function-tables.ts lock-hints.ts mssql.ts mysql.ts pg.ts repeatable.ts set-operation.ts sqlite.ts
+  tcl.ts types.ts
 src/query/
-  catalog-refs.ts context.ts delete.ts delete.ts delete.ts expression.ts freeze.ts
-  functions-mssql.ts functions-mysql.ts functions-pg.ts functions-portable.ts functions-sqlite.ts
-  functions.ts gate.ts insert.ts map-names.ts merge.ts param-codecs.ts param-codecs.ts
-  param-codecs.ts raw.ts schema-root.ts scope-resolve.ts scope.ts select.ts soft-delete.ts
-  sources.ts sql.ts update.ts write-root.ts write.ts
+  catalog-refs.ts context.ts delete.ts expression.ts freeze.ts functions-mssql.ts functions-mysql.ts
+  functions-pg.ts functions-portable.ts functions-sqlite.ts functions.ts gate.ts insert.ts
+  map-names.ts merge.ts param-codecs.ts raw.ts schema-root.ts scope-resolve.ts scope.ts select.ts
+  soft-delete.ts sources.ts sql.ts update.ts write-root.ts write.ts
 src/schema/
   catalog.ts codec.ts column.ts define-schema.ts dialect-types.ts index.ts name-map.ts named-enum.ts
   object-keys.ts param-type.ts pg-types.ts role.ts schema-types.ts sequence.ts table-checks.ts
