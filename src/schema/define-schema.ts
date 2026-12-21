@@ -214,6 +214,11 @@ export function managedKinds(schema: AnySchema): ReadonlySet<SchemaKind> {
   )
 }
 
+/** Say which kinds a schema value manages that `defineSchema` did not make. */
+export function manageKinds(schema: AnySchema, kinds: ReadonlySet<SchemaKind>): void {
+  declaredKinds.set(schema, kinds)
+}
+
 /** The functions of a schema by the key they were defined under. */
 export function functionKeys(schema: AnySchema): Readonly<Record<string, CreateFunctionNode>> {
   return keyedFunctions.get(schema) ?? {}

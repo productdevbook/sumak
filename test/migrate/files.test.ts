@@ -5,6 +5,7 @@ import {
   checksumOf,
   parseFiles,
   prefixChecksum,
+  replacedIds,
   sumErrors,
   sumText,
 } from "../../src/migrate/files.ts"
@@ -53,6 +54,26 @@ describe("parseFiles", () => {
         { name: "20261218143000_b.sql", sql: "" },
       ]),
     ).rejects.toThrow("20261218143000_b.sql: has the same id as 20261218143000_a.sql")
+  })
+})
+
+describe("replacedIds", () => {
+  const squashed = {
+    name: B,
+    sql: "-- sumak:baseline\n-- sumak:replaces 20261218143000 20261218143001\nSELECT 1;\n",
+  }
+
+  it("are the ids of the header, and none without it", async () => {
+    const [a] = await parseFiles([files[1]!])
+    const [b] = await parseFiles([squashed])
+    expect(replacedIds(a!)).toEqual([])
+    expect(replacedIds(b!)).toEqual(["20261218143000", "20261218143001"])
+  })
+
+  it("refuses a replaced file that is still there", async () => {
+    await expect(parseFiles([files[1]!, squashed])).rejects.toThrow(
+      `${B}: replaces ${A}, which is still there`,
+    )
   })
 })
 

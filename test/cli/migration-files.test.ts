@@ -358,6 +358,60 @@ describe("sumak migrate up and status", () => {
     expect(stdout).toBe("-- no changes\n")
   })
 
+  describe("a rebuild of a table with foreign keys", () => {
+    const linked = (author: any, title: any = text()) =>
+      defineSchema({
+        tables: {
+          users: { id: integer().primaryKey() },
+          posts: { id: integer().primaryKey(), author_id: author, editor_id: integer(), title },
+        },
+      })
+    const key = integer().references("users", "id")
+    const keys = () =>
+      (db.prepare("PRAGMA foreign_key_list(posts)").all() as { from: string }[]).map((r) => r.from)
+    const DROPS = '-- sumak:drops foreign key "posts" ("author_id") REFERENCES "users"'
+
+    it("names a key the schema removes in a header, and up drops it", async () => {
+      await generate(live(linked(key)), "add_posts")
+      await run(live(linked(key)), "up")
+      expect(keys()).toEqual(["author_id"])
+      await generate(live(linked(integer())), "no_author_key")
+      const file = read("20261218143001_no_author_key.sql")
+      expect(file.startsWith(`-- sumak:rebuild\n${DROPS}\n-- sumak:statement\n`)).toBe(true)
+      await run(live(linked(integer())), "up")
+      expect(keys()).toEqual([])
+      await run(live(linked(integer())), "plan")
+      expect(stdout).toBe("-- no changes\n")
+    })
+
+    it("writes no header for a key that stays or gets another action", async () => {
+      const cascade = integer().references("users", "id").onDelete("CASCADE")
+      await generate(live(linked(key)), "add_posts")
+      await run(live(linked(key)), "up")
+      await generate(live(linked(cascade, text().notNull())), "cascade")
+      expect(read("20261218143001_cascade.sql")).not.toContain("foreign key")
+      await run(live(linked(cascade, text().notNull())), "up")
+      expect(keys()).toEqual(["author_id"])
+    })
+
+    it("refuses to lose a key made by hand, and takes the line it prints", async () => {
+      await generate(live(linked(integer())), "add_posts")
+      await run(live(linked(integer())), "up")
+      db.exec(`DROP TABLE posts;
+        CREATE TABLE posts (id integer PRIMARY KEY NOT NULL, author_id integer REFERENCES users (id), editor_id integer, title text)`)
+      const next = linked(integer(), text().notNull())
+      await generate(live(next), "title_required")
+      const name = "20261218143001_title_required.sql"
+      await expect(run(live(next), "up")).rejects.toThrow(DROPS)
+      expect(keys()).toEqual(["author_id"])
+      const marked = read(name).replace("-- sumak:rebuild\n", `-- sumak:rebuild\n${DROPS}\n`)
+      writeFileSync(join(dir, name), marked)
+      await run(live(next), "hash")
+      await run(live(next), "up")
+      expect(keys()).toEqual([])
+    })
+  })
+
   it("status prints every state and exits 1", async () => {
     const write = (name: string, text: string): void => writeFileSync(join(dir, name), text)
     mkdirSync(dir)

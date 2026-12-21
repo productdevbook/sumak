@@ -1,35 +1,32 @@
-import { isDestructive } from "../../migrate/diff.ts"
 import { parseFiles } from "../../migrate/files.ts"
-import { fileMigrator, readRows } from "../../migrate/migrator.ts"
-import type { MigratorOptions, NamedStatus } from "../../migrate/migrator.ts"
+import { readRows } from "../../migrate/migrator.ts"
+import type { NamedStatus } from "../../migrate/migrator.ts"
 import {
   assertRunOptions,
   planMigration,
   runPlan,
   withMigrationLock,
 } from "../../migrate/runner.ts"
-import type { MigrationOptions } from "../../migrate/runner.ts"
 import type { CliConfig } from "../config.ts"
 import { CliError } from "../errors.ts"
-import {
-  checkedFiles,
-  checkedSnapshot,
-  migrationsDir,
-  readMigrationFiles,
-  writeSum,
-} from "../migration-files.ts"
+import { checkedFiles, migrationsDir, readMigrationFiles, writeSum } from "../migration-files.ts"
 import { migrationDriver, resolveSchema } from "../schema-source.ts"
+import { baseline } from "./baseline.ts"
+import { check } from "./check.ts"
 import { generateMigration } from "./generate.ts"
 import {
   planOptions,
+  printSteps,
   printWarnings,
   readLive,
   removalList,
   requireDestructive,
   requireLossyRebuild,
 } from "./live.ts"
-
-type Flags = Readonly<Record<string, string | boolean>>
+import { lockOptions, migrator, searchPathOf } from "./run-options.ts"
+import type { Flags } from "./run-options.ts"
+import { squash } from "./squash.ts"
+import { verify } from "./verify.ts"
 
 interface Subcommand {
   readonly flags: readonly string[]
@@ -47,15 +44,18 @@ const SUBCOMMANDS: Readonly<Record<string, Subcommand>> = {
   },
   up: { flags: ["lock", "allow-unordered"], run: up },
   status: { flags: [], run: status },
-  check: { flags: [], run: check },
+  check: { flags: ["against"], run: check },
   hash: { flags: [], run: hash },
+  verify: { flags: ["shadow"], run: verify },
+  baseline: { flags: [], run: baseline },
+  squash: { flags: ["through", "drop-manual"], run: squash },
   push: { flags: ["allow-destructive", "transaction", "lock", "recreate-views"], run: push },
   plan: { flags: ["allow-destructive", "recreate-views"], run: plan },
 }
 
 /**
- * `sumak migrate <subcommand>`. `generate`, `up`, `status`, `check` and `hash` work on the
- * migration files; `push` and `plan` compare the live database with the schema and record nothing.
+ * `sumak migrate <subcommand>`. `push` and `plan` compare the live database with the schema and
+ * record nothing; the others work on the migration files.
  *
  * `push` manages only objects the schema declares: a live view, function, trigger, policy or
  * row level security setting is left alone unless the schema is a `defineSchema` that lists
@@ -83,9 +83,6 @@ export async function migrateCommand(
   }
   return command.run(config, args.flags)
 }
-
-const searchPathOf = (config: CliConfig): string | undefined =>
-  config.dialect === "pg" ? config.namespace : undefined
 
 async function up(config: CliConfig, flags: Flags): Promise<number> {
   const dir = migrationsDir(config)
@@ -122,24 +119,6 @@ async function status(config: CliConfig): Promise<number> {
   return found.some((s) => BAD.includes(s.status)) ? 1 : 0
 }
 
-async function migrator(
-  config: CliConfig,
-  options: MigratorOptions,
-): Promise<ReturnType<typeof fileMigrator>> {
-  const { db } = await resolveSchema(config, await migrationDriver(config))
-  return fileMigrator(db, { ...options, searchPath: searchPathOf(config) })
-}
-
-/** Check the files against `sumak.sum` and the snapshots against each other, without a database. */
-async function check(config: CliConfig): Promise<number> {
-  const dir = migrationsDir(config)
-  const { db } = await resolveSchema(config)
-  const files = await checkedFiles(await readMigrationFiles(dir), db.dialect.name)
-  await checkedSnapshot(dir, db.dialect.name, files)
-  process.stdout.write(`${files.length} checked\n`)
-  return 0
-}
-
 async function hash(config: CliConfig): Promise<number> {
   const dir = migrationsDir(config)
   const files = await parseFiles(await readMigrationFiles(dir), config.dialect)
@@ -156,17 +135,12 @@ async function plan(config: CliConfig, flags: Flags): Promise<number> {
   const { db, desired } = await resolveSchema(config, await migrationDriver(config))
   const live = await readLive(config, db, desired, flags)
   printWarnings(live)
-  const { nodes, steps } = planMigration(db, live.before, desired, planOptions(config))
-  if (steps.length === 0) {
+  const planned = planMigration(db, live.before, desired, planOptions(config))
+  if (planned.steps.length === 0) {
     process.stdout.write("-- no changes\n")
     return 0
   }
-  for (const [i, step] of steps.entries()) {
-    const node = nodes[i]!
-    process.stdout.write(`-- ${node.type}\n`)
-    if (isDestructive(node)) process.stdout.write("-- destructive\n")
-    process.stdout.write(`${step.sql};\n\n`)
-  }
+  printSteps(planned)
   if (live.removals.length > 0) {
     process.stderr.write(
       `⚠ plan drops objects the schema does not contain; \`migrate push\` needs --allow-destructive:\n${removalList(live)}\n`,
@@ -212,14 +186,4 @@ async function push(config: CliConfig, flags: Flags): Promise<number> {
     locking,
   )
   return 0
-}
-
-/** The flag wins over the config: `--no-lock` takes none, `--lock` turns `lock: false` back on. */
-function lockOptions(
-  config: CliConfig,
-  flag: string | boolean | undefined,
-): Pick<MigrationOptions, "lock" | "lockTimeoutMs"> {
-  if (flag === false) return { lock: false }
-  const { lock = "advisory", lockTimeoutMs } = config.migrate ?? {}
-  return { lock: flag === true && lock === false ? "advisory" : lock, lockTimeoutMs }
 }

@@ -99,6 +99,27 @@ export interface CliConfig {
      * `pool_mode = transaction`) does not keep between statements.
      */
     readonly driver?: () => Driver | Promise<Driver>
+    /**
+     * An empty database for `sumak migrate verify --shadow`, which applies every migration file
+     * there and compares the result with the schema. A database that has a table is refused, and
+     * sumak drops nothing in it: create it before the command and drop it after.
+     *
+     * ```ts
+     * import { Pool } from "pg"
+     * import { defineConfig } from "sumak/cli"
+     * import { pgDriver } from "sumak/drivers/pg"
+     *
+     * export default defineConfig({
+     *   dialect: "pg",
+     *   driver: () => pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
+     *   schema: () => schema,
+     *   migrate: {
+     *     shadow: () => pgDriver(new Pool({ connectionString: process.env.SHADOW_DATABASE_URL })),
+     *   },
+     * })
+     * ```
+     */
+    readonly shadow?: () => Driver | Promise<Driver>
     /** `"advisory"` (default), `false` or a lock of your own; `--no-lock` wins over it. */
     readonly lock?: MigrationOptions["lock"]
     /** How long to wait for the `"advisory"` lock. Default: 30000. */

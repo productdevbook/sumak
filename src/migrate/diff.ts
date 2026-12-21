@@ -451,6 +451,7 @@ export function diffSchemas(
             diff: altered,
             typeMigrations,
             backfills,
+            tableRenames,
             keepRemoved: ignoreRemovals,
             alterConstraints: opts.alterConstraints === true,
           })

@@ -245,3 +245,105 @@ describe("a file that rebuilds a table", () => {
     expect(all("SELECT * FROM ms_u")).toEqual([{ id: 1 }])
   })
 })
+
+describe("a file that rebuilds a table with foreign keys of its own", () => {
+  const NEW = '"__sumak_new_fk_c"'
+  const first = {
+    name: `${A}_first.sql`,
+    sql: statements(
+      "CREATE TABLE fk_p (id integer PRIMARY KEY, a integer, b integer, UNIQUE (a, b))",
+      "CREATE TABLE fk_q (id integer PRIMARY KEY)",
+    ),
+  }
+  const rebuild = (columns: string, headers: string[] = [], copied = "id, p_id, a, b") => ({
+    name: `${B}_rebuild.sql`,
+    sql: `${["-- sumak:rebuild", ...headers].join("\n")}\n${statements(
+      `CREATE TABLE ${NEW} (${columns})`,
+    )}-- sumak:statement${copied === "id, p_id, a, b" ? "" : " destructive"}\nINSERT INTO ${NEW} (${copied}) SELECT ${copied} FROM "fk_c";\n${statements(
+      'DROP TABLE "fk_c"',
+      `ALTER TABLE ${NEW} RENAME TO "fk_c"`,
+    )}`,
+  })
+  const plain = "id integer PRIMARY KEY, p_id integer NOT NULL, a integer, b integer"
+  const keys = () =>
+    all("PRAGMA foreign_key_list(fk_c)")
+      .map((r) => `${r.from} ${r.table}`)
+      .sort()
+  const child = (constraints: string) => {
+    db.exec(
+      `CREATE TABLE fk_c (id integer PRIMARY KEY, p_id integer, a integer, b integer${constraints});
+       INSERT INTO fk_p VALUES (1, 2, 3);
+       INSERT INTO fk_c VALUES (1, 1, 2, 3);`,
+    )
+  }
+  const ONE = ", FOREIGN KEY (p_id) REFERENCES fk_p (id) ON DELETE CASCADE"
+  const PAIR = ", FOREIGN KEY (a, b) REFERENCES fk_p (a, b)"
+  const DROP_ONE = '-- sumak:drops foreign key "fk_c" ("p_id") REFERENCES "fk_p"'
+  const DROP_PAIR = '-- sumak:drops foreign key "fk_c" ("a", "b") REFERENCES "fk_p"'
+
+  beforeEach(async () => {
+    db.exec("PRAGMA foreign_keys = ON")
+    await migrator([first]).up()
+  })
+
+  it.each<[string, string, string[], string[], string[]]>([
+    ["one key", ONE, [], [DROP_ONE], []],
+    ["a key of two columns", PAIR, [], [DROP_PAIR], []],
+    ["each of two keys", ONE + PAIR, [], [DROP_ONE, DROP_PAIR], []],
+    ["the key the header does not name", ONE + PAIR, [DROP_ONE], [DROP_PAIR], [DROP_ONE]],
+    [
+      "a key to a table the header does not name",
+      ONE,
+      ['-- sumak:drops foreign key "fk_c" ("p_id") REFERENCES "fk_q"'],
+      [DROP_ONE],
+      [],
+    ],
+  ])("is rolled back when it would lose %s", async (_name, live, headers, named, unnamed) => {
+    child(live)
+    const before = keys()
+    const run = migrator([first, rebuild(plain, headers)])
+    const { failure } = await run.rehearse()
+    const refused = await run.up().catch((e: unknown) => e)
+    for (const error of [failure?.error, refused]) {
+      expect(error).toBeInstanceOf(InvalidMigrationPlanError)
+      const { message } = error as Error
+      expect(message).toContain("it would lose foreign key (")
+      for (const line of named) expect(message).toContain(line)
+      for (const line of unnamed) expect(message).not.toContain(line)
+    }
+    expect(keys()).toEqual(before)
+    expect(all("SELECT id, p_id FROM fk_c")).toEqual([{ id: 1, p_id: 1 }])
+    expect(all("SELECT id FROM sumak_migrations")).toEqual([{ id: A }])
+    expect(all("PRAGMA foreign_keys")).toEqual([{ foreign_keys: 1 }])
+  })
+
+  it("loses the keys its headers name", async () => {
+    child(ONE + PAIR)
+    await migrator([first, rebuild(plain, [DROP_ONE, DROP_PAIR])]).up()
+    expect(keys()).toEqual([])
+  })
+
+  it("takes a key written another way, in another case or with another action as the same", async () => {
+    child(", FOREIGN KEY (P_ID) REFERENCES FK_P")
+    const next =
+      'id integer PRIMARY KEY, "p_id" integer NOT NULL REFERENCES "fk_p" ("id") ON DELETE CASCADE, a integer, b integer'
+    await migrator([first, rebuild(next)]).up()
+    expect(keys()).toEqual(["p_id fk_p"])
+  })
+
+  it("loses a key with a column that a destructive copy leaves behind", async () => {
+    child(ONE)
+    await migrator([
+      first,
+      rebuild("id integer PRIMARY KEY, a integer, b integer", [], "id, a, b"),
+    ]).up()
+    expect(keys()).toEqual([])
+  })
+
+  it("does not lose the other keys to a destructive copy", async () => {
+    child(ONE + PAIR)
+    const file = rebuild("id integer PRIMARY KEY, a integer, b integer", [], "id, a, b")
+    await expect(migrator([first, file]).up()).rejects.toThrow(DROP_PAIR)
+    expect(keys()).toEqual(["a fk_p", "b fk_p", "p_id fk_p"])
+  })
+})

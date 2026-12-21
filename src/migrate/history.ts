@@ -19,31 +19,44 @@ export interface HistoryRow {
 
 const SPEC: Record<
   SQLDialect,
-  { readonly exists: string; readonly columns: string; readonly now: string }
+  {
+    readonly exists: string
+    readonly columns: string
+    readonly now: string
+    /** Every table a user has made, whatever the namespace. */
+    readonly tables: string
+  }
 > = {
   pg: {
     exists: `SELECT count(*) AS n FROM pg_tables WHERE schemaname = current_schema() AND tablename = '${HISTORY_TABLE}'`,
     columns:
       "id varchar(14) PRIMARY KEY, name varchar(255) NOT NULL, checksum varchar(80) NOT NULL, statements_applied integer NOT NULL, applied_at timestamptz, duration_ms integer",
     now: "now()",
+    tables:
+      "SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_' AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e') ORDER BY c.relname",
   },
   mysql: {
     exists: `SELECT count(*) AS n FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '${HISTORY_TABLE}'`,
     columns:
       "id varchar(14) PRIMARY KEY, name varchar(255) NOT NULL, checksum varchar(80) NOT NULL, statements_applied int NOT NULL, applied_at datetime(6), duration_ms int",
     now: "UTC_TIMESTAMP(6)",
+    tables:
+      "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY table_name",
   },
   sqlite: {
     exists: `SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = '${HISTORY_TABLE}'`,
     columns:
       "id text PRIMARY KEY, name text NOT NULL, checksum text NOT NULL, statements_applied integer NOT NULL, applied_at text, duration_ms integer",
     now: "strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+    tables:
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name",
   },
   mssql: {
     exists: `SELECT count(*) AS n FROM sys.tables WHERE schema_id = SCHEMA_ID() AND name = '${HISTORY_TABLE}'`,
     columns:
       "id varchar(14) NOT NULL PRIMARY KEY, name nvarchar(255) NOT NULL, checksum varchar(80) NOT NULL, statements_applied int NOT NULL, applied_at datetime2(3), duration_ms int",
     now: "SYSUTCDATETIME()",
+    tables: "SELECT name FROM sys.tables WHERE is_ms_shipped = 0 ORDER BY name",
   },
 }
 
@@ -59,6 +72,11 @@ async function write(conn: MigrationDb, sql: string, params: readonly unknown[])
 export async function hasHistory(conn: MigrationDb): Promise<boolean> {
   const [row] = await read(conn, SPEC[conn.dialectName()].exists)
   return Number(row?.n) > 0
+}
+
+/** The tables of the database, `sumak_migrations` among them. */
+export async function userTables(conn: MigrationDb): Promise<string[]> {
+  return (await read(conn, SPEC[conn.dialectName()].tables)).map((r) => String(r.name))
 }
 
 /** The files the database knows by id; empty without the table. */
@@ -88,6 +106,11 @@ export async function createHistory(conn: MigrationDb): Promise<void> {
   await write(conn, `CREATE TABLE ${tableOf(conn)} (${SPEC[conn.dialectName()].columns})`, [])
 }
 
+export async function deleteRow(conn: MigrationDb, id: string): Promise<void> {
+  const value = formatParam(0, conn.dialectName())
+  await write(conn, `DELETE FROM ${tableOf(conn)} WHERE id = ${value}`, [id])
+}
+
 export async function insertRow(
   conn: MigrationDb,
   row: Pick<HistoryRow, "id" | "name" | "checksum">,
@@ -100,15 +123,19 @@ export async function insertRow(
   )
 }
 
-/** Record how far a file is; with `durationMs` it is complete. */
+/** Record how far a file is; with `durationMs` it is complete, and `name` gives it another one. */
 export async function updateRow(
   conn: MigrationDb,
-  row: Pick<HistoryRow, "id" | "checksum" | "statementsApplied"> & { readonly durationMs?: number },
+  row: Pick<HistoryRow, "id" | "checksum" | "statementsApplied"> & {
+    readonly name?: string
+    readonly durationMs?: number
+  },
 ): Promise<void> {
   const dialect = conn.dialectName()
   const params: unknown[] = []
   const bind = (value: unknown): string => formatParam(params.push(value) - 1, dialect)
   const set = [
+    ...(row.name === undefined ? [] : [`name = ${bind(row.name)}`]),
     `checksum = ${bind(row.checksum)}`,
     `statements_applied = ${bind(row.statementsApplied)}`,
     ...(row.durationMs === undefined

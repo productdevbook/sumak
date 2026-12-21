@@ -1,6 +1,6 @@
 import type { SQLDialect } from "../types.ts"
 import { MigrationChecksumError, MigrationFileError } from "./file-errors.ts"
-import { normalizeText, parseMigrationSql } from "./split-sql.ts"
+import { normalizeText, parseMigrationSql, REPLACES } from "./split-sql.ts"
 import type { ParsedSql } from "./split-sql.ts"
 
 export const SUM_FILE = "sumak.sum"
@@ -34,6 +34,15 @@ export function prefixChecksum(file: ParsedFile, count: number): Promise<string>
   return checksumOf(file.text.slice(0, end).trimEnd())
 }
 
+/** The ids a squashed file stands for, its own among them; empty for any other file. */
+export const replacedIds = (file: Pick<ParsedFile, "headers">): string[] =>
+  file.headers.flatMap((h) =>
+    h.startsWith(REPLACES) ? h.slice(REPLACES.length + 1).split(" ") : [],
+  )
+
+/** The name `migrate baseline` and `migrate squash` give their file. */
+export const baselineName = (id: string): string => `${id}_baseline.sql`
+
 const byName = (a: { name: string }, b: { name: string }): number =>
   a.name < b.name ? -1 : a.name > b.name ? 1 : 0
 
@@ -63,6 +72,12 @@ export async function parseFiles(
       name,
       checksum: await checksumOf(sql),
     })
+  }
+  for (const file of out) {
+    const kept = replacedIds(file).find((id) => id !== file.id && seen.has(id))
+    if (kept !== undefined) {
+      throw new MigrationFileError(`replaces ${seen.get(kept)}, which is still there`, file.name)
+    }
   }
   return out
 }

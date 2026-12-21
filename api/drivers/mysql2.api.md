@@ -53,6 +53,20 @@ export interface Mysql2DriverOptions {
    * ```
    */
   readonly cancelConnection?: () => Mysql2CancelConnection | Promise<Mysql2CancelConnection>;
+  /**
+   * Runs once on each connection, before its first statement, for settings of the session. A
+   * connection it fails on is not used. Every statement then checks a connection out of the pool.
+   *
+   * ```ts
+   * import { createPool } from "mysql2/promise"
+   * import { mysql2Driver } from "sumak/drivers/mysql2"
+   *
+   * const driver = mysql2Driver(createPool({ uri: process.env.DATABASE_URL }), {
+   *   init: (connection) => connection.query("SET SESSION max_execution_time = 30000"),
+   * })
+   * ```
+   */
+  init?(connection: Mysql2Queryable): unknown;
 }
 ````
 
@@ -80,6 +94,8 @@ export interface Mysql2OkPacket {
 
 ````ts
 export interface Mysql2Pool extends Mysql2Queryable {
+  /** The callback-style pool a `mysql2/promise` one wraps; its connections can stream. */
+  readonly pool?: unknown;
   getConnection(): Promise<Mysql2Connection>;
 }
 ````
@@ -116,6 +132,8 @@ export interface Mysql2QueryOptions {
 export interface Mysql2Queryable {
   /** Closes the pool or the connection; `db.close()` calls it. */
   end?(): Promise<void>;
+  /** The callback-style connection a `mysql2/promise` one wraps; `.stream()` reads through it. */
+  readonly connection?: unknown;
   /** The server's id of this connection; what `KILL QUERY` names. */
   readonly threadId?: number | null;
   query(sql: string | Mysql2QueryOptions, values?: unknown[]): Promise<[Record<string, unknown>[] | Mysql2OkPacket, unknown]>;

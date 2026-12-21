@@ -1,4 +1,6 @@
+import { isDestructive } from "../../migrate/diff.ts"
 import type { SchemaLike } from "../../migrate/diff.ts"
+import { planOrReason } from "../../migrate/live-differences.ts"
 import { readLiveSchema } from "../../migrate/live.ts"
 import type { LiveSchema } from "../../migrate/live.ts"
 import type { MigrationOptions, MigrationPlan } from "../../migrate/runner.ts"
@@ -24,8 +26,35 @@ export async function readLive(
   })
 }
 
+/**
+ * Read the live database to say whether it differs. `recreateViews` plans a DROP and a CREATE for
+ * a view that cannot be compared, which is no difference anybody can remove.
+ */
+export const readLiveToCompare = (
+  config: CliConfig,
+  db: Sumak<any, any>,
+  desired: SchemaLike,
+): Promise<LiveSchema> => readLive(config, db, desired, { "recreate-views": false })
+
 export function printWarnings(live: LiveSchema): void {
   for (const w of live.warnings) process.stderr.write(`warning: ${w}\n`)
+}
+
+export function printSteps({ nodes, steps }: MigrationPlan): void {
+  for (const [i, step] of steps.entries()) {
+    const node = nodes[i]!
+    process.stdout.write(`-- ${node.type}\n`)
+    if (isDestructive(node)) process.stdout.write("-- destructive\n")
+    process.stdout.write(`${step.sql};\n\n`)
+  }
+}
+
+/** Print what `make` plans, or why it can plan nothing; false when there is no difference. */
+export function printDifference(make: () => MigrationPlan): boolean {
+  const plan = planOrReason(make)
+  if (typeof plan === "string") process.stdout.write(`-- ${plan.replaceAll("\n", "\n-- ")}\n`)
+  else printSteps(plan)
+  return typeof plan === "string" || plan.steps.length > 0
 }
 
 export function removalList(live: LiveSchema): string {

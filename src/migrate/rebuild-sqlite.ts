@@ -51,6 +51,7 @@ interface RebuildInput {
   diff: TableDiff
   typeMigrations: Record<string, ExpressionNode>
   backfills: Record<string, ExpressionNode>
+  tableRenames: Record<string, string>
   /** Leave removed columns and narrower types as they are. */
   keepRemoved: boolean
   alterConstraints: boolean
@@ -79,7 +80,7 @@ export function rebuildSqliteTable(input: RebuildInput): TableDiff {
       .filter((a) => a.kind === "rename_column")
       .map((a): AlterTableNode => ({ type: "alter_table", table: old, actions: [a] })),
     { ...table, table: next },
-    copyRows(input, after, diff),
+    { ...copyRows(input, after, diff), ...droppedKeys(input, table) },
   ]
   if (table.columns.some((c) => c.autoIncrement)) {
     steps.push(
@@ -283,6 +284,38 @@ function withForeignKeys(
       foreignKeys: [...(constraints?.foreignKeys ?? []), ...carried],
     },
   }
+}
+
+interface ForeignKey {
+  readonly columns: string[]
+  readonly table: string
+}
+
+const foreignKeysIn = (node: CreateTableNode): ForeignKey[] => [
+  ...node.columns.flatMap((c) =>
+    c.references === undefined ? [] : [{ columns: [c.name], table: c.references.table }],
+  ),
+  ...node.constraints.flatMap((c) =>
+    c.type === "fk_constraint" ? [{ columns: c.columns, table: c.references.table }] : [],
+  ),
+]
+
+/** The keys of `before` that `next` lacks, with the names that hold when the rows are copied. */
+function droppedKeys(
+  { name, before, diff, tableRenames }: RebuildInput,
+  next: CreateTableNode,
+): Pick<RebuildCopyNode, "droppedKeys"> {
+  const newNames = new Map([...diff.renamedTo].map(([to, from]) => [from, to]))
+  const id = (k: ForeignKey): string => canonicalJson([[...k.columns].sort(), k.table])
+  const kept = new Set(foreignKeysIn(next).map(id))
+  const dropped = foreignKeysIn(createTableFromSchema(name, before))
+    .map((k) => ({
+      columns: k.columns.map((c) => newNames.get(c) ?? c),
+      table: tableRenames[k.table] ?? k.table,
+    }))
+    .filter((k) => !kept.has(id(k)))
+    .filter((k) => k.columns.every((c) => next.columns.some((n) => n.name === c)))
+  return dropped.length === 0 ? {} : { droppedKeys: dropped }
 }
 
 function rebuiltTable(

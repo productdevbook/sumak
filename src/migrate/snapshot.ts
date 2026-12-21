@@ -13,7 +13,7 @@ import { InvalidConfigError, InvalidSchemaError } from "../errors.ts"
 import { DDLPrinter } from "../printer/ddl.ts"
 import { ColumnBuilder } from "../schema/column.ts"
 import type { ColumnDef, IdentityOptions } from "../schema/column.ts"
-import { isSchema } from "../schema/define-schema.ts"
+import { isSchema, managedKinds, manageKinds } from "../schema/define-schema.ts"
 import type { AnySchema } from "../schema/define-schema.ts"
 import { grant, role } from "../schema/role.ts"
 import type { Privilege, RoleOptions } from "../schema/role.ts"
@@ -602,6 +602,21 @@ function sorted(value: unknown): unknown {
 }
 
 // ── From JSON ──
+
+/**
+ * The schema a snapshot was made of, to plan towards. A snapshot does not say which kinds of
+ * objects its schema managed, so `now`, the schema of today, adds the ones it declares.
+ *
+ * @internal
+ */
+export function schemaOfSnapshot(snapshot: SchemaSnapshot, now?: AnySchema | SchemaDef): AnySchema {
+  const { tables, ...objects } = reviveSnapshot(snapshot)
+  const schema = { __brand: "sumak.schema", tables, objects } as unknown as AnySchema
+  if (isSchema(now)) {
+    manageKinds(schema, new Set([...managedKinds(schema), ...managedKinds(now)]))
+  }
+  return schema
+}
 
 /** @internal */
 export function reviveSnapshot(snapshot: SchemaSnapshot, shared?: SharedNodes): Parts {
