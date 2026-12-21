@@ -54,6 +54,7 @@ describe("runCli — help", () => {
   })
 
   it("prints help and exits 0 for --help", async () => {
+    expect(await runCli(["--help"])).toBe(0)
     const code = await runCli(["help"])
     expect(code).toBe(0)
     expect(stdoutBuf).toMatch(/migrate/)

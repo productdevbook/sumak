@@ -29,7 +29,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
 
     if (args.flags.help === true || args.command === "help" || args.command === undefined) {
       printHelp()
-      return args.command ? 0 : 1
+      return args.flags.help === true || args.command ? 0 : 1
     }
 
     const configPath = resolve(
