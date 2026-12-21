@@ -73,11 +73,11 @@ describe("parseArgs", () => {
     expect(() => parseArgs(["migrate", "--zzzzzzzz"])).toThrow(/^unknown flag --zzzzzzzz$/)
   })
 
-  it("takes --recreate-views on migrate and generate, and --force on introspect", () => {
+  it("takes --recreate-views on migrate, and --force on introspect", () => {
     expect(parseArgs(["migrate", "plan", "--recreate-views"]).flags).toEqual({
       "recreate-views": true,
     })
-    expect(parseArgs(["generate", "--no-recreate-views"]).flags).toEqual({
+    expect(parseArgs(["migrate", "push", "--no-recreate-views"]).flags).toEqual({
       "recreate-views": false,
     })
     expect(parseArgs(["introspect", "--force"]).flags).toEqual({ force: true })
@@ -89,11 +89,11 @@ describe("parseArgs", () => {
   })
 
   it("fails a value flag that has no value", () => {
-    expect(() => parseArgs(["generate", "--out"])).toThrow("--out needs a value")
-    expect(() => parseArgs(["generate", "--out", "--allow-destructive"])).toThrow(
+    expect(() => parseArgs(["introspect", "--out"])).toThrow("--out needs a value")
+    expect(() => parseArgs(["introspect", "--out", "--allow-destructive"])).toThrow(
       "--out needs a value",
     )
-    expect(() => parseArgs(["generate", "--out="])).toThrow("--out needs a value")
+    expect(() => parseArgs(["introspect", "--out="])).toThrow("--out needs a value")
   })
 
   it("returns command: undefined for empty argv", () => {

@@ -33,6 +33,7 @@ import { quoteIdentifier } from "../utils/identifier.ts"
 import type { MigrationDb } from "./db.ts"
 import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
 import type { SchemaLike } from "./diff.ts"
+import { HISTORY_TABLE } from "./history-table.ts"
 import { raw, same } from "./live-shared.ts"
 import type { Outcome } from "./live-shared.ts"
 import { uncomparedView } from "./live-sql.ts"
@@ -114,7 +115,7 @@ async function readState(
   home: string,
 ): Promise<PgState> {
   const baseTables = `pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace`
-  const ownTables = `n.nspname = $1 AND c.relkind IN ('r', 'p') AND NOT c.relispartition AND ${notExtensionOwned("c")}`
+  const ownTables = `n.nspname = $1 AND c.relkind IN ('r', 'p') AND NOT c.relispartition AND c.relname <> '${HISTORY_TABLE}' AND ${notExtensionOwned("c")}`
   const [tableRows, columnRows, constraintRows, indexRows, matviewRows, objects] =
     await Promise.all([
       driver.query(
@@ -150,6 +151,7 @@ async function readState(
          LEFT JOIN pg_class fr ON fr.oid = k.confrelid
          LEFT JOIN pg_namespace fn ON fn.oid = fr.relnamespace
         WHERE n.nspname = $1 AND k.contype IN ('p', 'u', 'f', 'c', 'x') AND k.conparentid = 0
+          AND r.relname <> '${HISTORY_TABLE}'
         ORDER BY r.relname, k.conname`,
         [ns],
       ),
@@ -163,7 +165,7 @@ async function readState(
          JOIN pg_class t ON t.oid = ix.indrelid
          JOIN pg_namespace n ON n.oid = t.relnamespace
          JOIN pg_am am ON am.oid = i.relam
-        WHERE n.nspname = $1 AND t.relkind IN ('r', 'p')
+        WHERE n.nspname = $1 AND t.relkind IN ('r', 'p') AND t.relname <> '${HISTORY_TABLE}'
           AND NOT EXISTS (SELECT 1 FROM pg_constraint k
                            WHERE k.conindid = i.oid AND k.conrelid = t.oid
                              AND k.contype IN ('p', 'u', 'x'))

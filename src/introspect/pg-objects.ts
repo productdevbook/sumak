@@ -1,4 +1,5 @@
 import type { Driver } from "../driver/types.ts"
+import { HISTORY_TABLE } from "../migrate/history-table.ts"
 import type {
   IntrospectedEnum,
   IntrospectedFunction,
@@ -320,6 +321,7 @@ async function readRls(
        FROM pg_class c
        JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') AND c.relrowsecurity
+        AND c.relname <> '${HISTORY_TABLE}'
         AND ${notExtensionOwned("pg_class", "c.oid")}
       ORDER BY c.relname`,
     [schema],

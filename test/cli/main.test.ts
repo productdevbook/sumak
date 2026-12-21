@@ -165,8 +165,15 @@ describe("runCli — flags", () => {
     )
   })
 
+  it("exits 1 for `sumak generate` and names what replaced it", async () => {
+    expect(await runCli(["generate", "--out", "x.sql"])).toBe(1)
+    expect(stderrBuf).toBe(
+      "error: `sumak generate` is gone: `sumak migrate generate --name <name>` writes a migration file, `sumak migrate plan` prints the SQL.\n",
+    )
+  })
+
   it("exits 1 when --out has no value", async () => {
-    const code = await runCli(["generate", "--out"])
+    const code = await runCli(["introspect", "--out"])
     expect(code).toBe(1)
     expect(stderrBuf).toBe("error: --out needs a value\n")
   })

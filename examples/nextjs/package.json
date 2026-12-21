@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "migrate": "sumak migrate up"
+    "migrate": "sumak migrate push"
   },
   "dependencies": {
     "next": "^16.2.6",

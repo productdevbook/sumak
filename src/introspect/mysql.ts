@@ -1,4 +1,5 @@
 import type { Driver } from "../driver/types.ts"
+import { HISTORY_TABLE } from "../migrate/history-table.ts"
 import { quoteStringLiteral } from "../utils/security.ts"
 import { buildConstraints } from "./keys.ts"
 import type { KeyedForeignKey } from "./keys.ts"
@@ -44,7 +45,7 @@ export async function introspectMysql(
     await driver.query(
       `SELECT table_name
        FROM information_schema.tables
-       WHERE table_type = 'BASE TABLE' ${dbClause}
+       WHERE table_type = 'BASE TABLE' AND table_name <> '${HISTORY_TABLE}' ${dbClause}
        ORDER BY table_name`,
       params,
     ),

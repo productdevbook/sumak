@@ -62,6 +62,9 @@ const {
 } = main
 const {
   InvalidMigrationPlanError,
+  MigrationChecksumError,
+  MigrationFileError,
+  MigrationHistoryError,
   MigrationLockTimeoutError,
   MigrationRenameError,
   MigrationRequiresDriverError,
@@ -216,6 +219,24 @@ export const ERROR_SAMPLES: readonly ErrorSample[] = [
     entry: "sumak",
     make: () => new InvalidSchemaError("x"),
     when: "`defineSchema()` or a chained call got a contradiction.",
+  },
+  {
+    name: "MigrationChecksumError",
+    entry: "sumak/migrate",
+    make: () => new MigrationChecksumError("x.sql", "was edited after it was applied"),
+    when: "A migration file was edited after it was applied, or differs from `sumak.sum`.",
+  },
+  {
+    name: "MigrationFileError",
+    entry: "sumak/migrate",
+    make: () => new MigrationFileError("x", "x.sql"),
+    when: "A migration file, `sumak.sum` or a snapshot has a name, header, dialect or version that cannot be used.",
+  },
+  {
+    name: "MigrationHistoryError",
+    entry: "sumak/migrate",
+    make: () => new MigrationHistoryError("x"),
+    when: "The files and the history do not fit: a file is missing, older than an applied one or half applied, or two follow the same one.",
   },
   {
     name: "MigrationLockTimeoutError",
