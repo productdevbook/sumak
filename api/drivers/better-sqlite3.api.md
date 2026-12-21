@@ -22,6 +22,38 @@ export interface BetterSqlite3Database {
 }
 ````
 
+## BetterSqlite3DriverOptions
+
+- stability: stable
+- declared in: dist/drivers/better-sqlite3.d.mts
+
+````ts
+/**
+ * How the driver sets the database up.
+ *
+ * ```ts
+ * import Database from "better-sqlite3"
+ * import { betterSqlite3Driver } from "sumak/drivers/better-sqlite3"
+ *
+ * const driver = betterSqlite3Driver(new Database("app.db"), {
+ *   statementCache: 500,
+ *   init: (db) => db.exec("PRAGMA journal_mode = WAL"),
+ * })
+ * ```
+ */
+export interface BetterSqlite3DriverOptions {
+  /** Whether SQLite enforces foreign keys on this connection. Default: true */
+  readonly foreignKeys?: boolean;
+  /**
+   * How many prepared statements are kept, by their SQL text; the least recently used one goes
+   * first. `0` keeps none. Default: 128
+   */
+  readonly statementCache?: number;
+  /** Runs once, before the first statement. When it fails, that statement fails and the next retries. */
+  init?(db: BetterSqlite3Database): unknown;
+}
+````
+
 ## BetterSqlite3Statement
 
 - stability: stable
@@ -29,6 +61,10 @@ export interface BetterSqlite3Database {
 
 ````ts
 export interface BetterSqlite3Statement {
+  /** Whether the statement returns rows; `.all()` throws on one that does not. */
+  readonly reader?: boolean;
+  /** Whether an iterator is reading the statement. */
+  readonly busy?: boolean;
   all(...params: unknown[]): Record<string, unknown>[];
   /** Reads every integer of this statement as a `bigint`. */
   safeIntegers?(on?: boolean): BetterSqlite3Statement;
@@ -78,6 +114,6 @@ export interface BetterSqlite3Statement {
  * synchronous and rejects an `await` inside the callback, so sumak sends `BEGIN IMMEDIATE` (or
  * `BEGIN <locking>`), COMMIT and ROLLBACK itself and serialises every caller of the database.
  */
-export declare function betterSqlite3Driver(db: BetterSqlite3Database): Driver;
+export declare function betterSqlite3Driver(db: BetterSqlite3Database, options?: BetterSqlite3DriverOptions): Driver;
 ````
 

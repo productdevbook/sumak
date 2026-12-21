@@ -34,6 +34,74 @@ export interface PgClient extends PgQueryable {
 }
 ````
 
+## PgCopyFrom
+
+- stability: stable
+- declared in: dist/drivers/pg-copy.d.mts
+
+````ts
+/** `from` of `pg-copy-streams`. */
+export type PgCopyFrom = (sql: string) => PgCopyStream;
+````
+
+## PgCopyStream
+
+- stability: stable
+- declared in: dist/drivers/pg-copy.d.mts
+
+````ts
+/**
+ * The part of the stream `from()` of `pg-copy-streams` returns that sumak uses.
+ *
+ * ```ts
+ * import type { PgCopyStream } from "sumak/drivers/pg"
+ *
+ * export const rowsOf = (stream: PgCopyStream): number => stream.rowCount
+ * ```
+ */
+export interface PgCopyStream {
+  readonly rowCount: number;
+  write(chunk: string, callback: () => void): unknown;
+  end(): unknown;
+  destroy(error?: Error): unknown;
+  on(event: "error", listener: (error: Error) => void): unknown;
+  on(event: "finish", listener: () => void): unknown;
+}
+````
+
+## PgCursor
+
+- stability: stable
+- declared in: dist/drivers/pg-stream.d.mts
+
+````ts
+/** The part of a `pg-cursor` cursor the adapter uses. */
+export interface PgCursor {
+  read(maxRows: number): Promise<Record<string, unknown>[]>;
+  close(): Promise<void>;
+}
+````
+
+## PgCursorConstructor
+
+- stability: stable
+- declared in: dist/drivers/pg-stream.d.mts
+
+````ts
+/**
+ * The class `pg-cursor` exports: `import Cursor from "pg-cursor"`.
+ *
+ * ```ts
+ * import Cursor from "pg-cursor"
+ * import { Pool } from "pg"
+ * import { pgDriver } from "sumak/drivers/pg"
+ *
+ * const driver = pgDriver(new Pool(), { cursor: Cursor })
+ * ```
+ */
+export type PgCursorConstructor = new (text: string, values?: any[], config?: any) => PgCursor;
+````
+
 ## PgDriverOptions
 
 - stability: stable
@@ -61,6 +129,62 @@ export interface PgDriverOptions {
   readonly cancel?: "local";
   /** Makes the client that sends `pg_cancel_backend`. Default for a pool: one with its options. */
   readonly cancelClient?: () => PgCancelClient;
+  /**
+   * The default export of `pg-cursor`. With it `.stream()` reads through a server-side cursor,
+   * `batchSize` rows at a time; without it `.stream()` is refused.
+   *
+   * ```ts
+   * import Cursor from "pg-cursor"
+   * import { Pool } from "pg"
+   * import { pgDriver } from "sumak/drivers/pg"
+   *
+   * const driver = pgDriver(new Pool(), { cursor: Cursor })
+   * ```
+   */
+  readonly cursor?: PgCursorConstructor;
+  /**
+   * `from` of `pg-copy-streams`. With it `db.copyInto()` sends its rows with `COPY`; without it
+   * they are inserted.
+   *
+   * ```ts
+   * import { Pool } from "pg"
+   * import { from } from "pg-copy-streams"
+   * import { pgDriver } from "sumak/drivers/pg"
+   *
+   * const driver = pgDriver(new Pool(), { copyFrom: from })
+   * ```
+   */
+  readonly copyFrom?: PgCopyFrom;
+  /**
+   * A compiled query is kept on the server as a prepared statement, at most `max` (default 256)
+   * on each connection; the least recently used one is deallocated for a new one. `false` never
+   * names a statement, for a pooler that does not follow prepared statements.
+   *
+   * ```ts
+   * import { Pool } from "pg"
+   * import { pgDriver } from "sumak/drivers/pg"
+   *
+   * const few = pgDriver(new Pool(), { namedStatements: { max: 50 } })
+   * const none = pgDriver(new Pool(), { namedStatements: false })
+   * ```
+   */
+  readonly namedStatements?: {
+    readonly max?: number;
+  } | false;
+  /**
+   * Runs once on each connection, before its first statement, for settings of the session. A
+   * connection it fails on is not used. Every statement then checks a client out of the pool.
+   *
+   * ```ts
+   * import { Pool } from "pg"
+   * import { pgDriver } from "sumak/drivers/pg"
+   *
+   * const driver = pgDriver(new Pool(), {
+   *   init: (client) => client.query("SET statement_timeout = '30s'"),
+   * })
+   * ```
+   */
+  init?(client: PgQueryable): unknown;
 }
 ````
 

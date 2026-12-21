@@ -20,6 +20,10 @@ const COMMAND_FLAGS: Readonly<Record<string, FlagSpec>> = {
     transaction: "boolean",
     lock: "boolean",
     "recreate-views": "boolean",
+    against: "value",
+    shadow: "boolean",
+    through: "value",
+    "drop-manual": "boolean",
   },
   introspect: { out: "value", print: "boolean", force: "boolean", casing: "value", roles: "value" },
 }

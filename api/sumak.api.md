@@ -93,7 +93,7 @@ export declare class AllRowsError extends SumakError {
 - declared in: dist/driver/types.d.mts
 
 ````ts
-/** What sumak passes to {@link Driver.batch}. */
+/** What `db.batch()` takes, and what sumak passes to {@link Driver.batch}. */
 export interface BatchOptions extends RunOptions, Pick<TransactionOptions, "isolation" | "readOnly" | "deferrable"> {}
 ````
 
@@ -119,6 +119,10 @@ export interface BatchStatement {
   readonly params: readonly unknown[];
   /** Whether the result of this statement is its rows rather than an {@link ExecuteResult}. */
   readonly returnsRows: boolean;
+  /** As in {@link DriverCallOptions}. */
+  readonly paramTypes?: DriverCallOptions["paramTypes"];
+  /** As in {@link DriverCallOptions}. */
+  readonly hints?: DriverCallOptions["hints"];
 }
 ````
 
@@ -869,6 +873,28 @@ export declare class ControlledTransaction<S extends AnySchema, D extends SQLDia
 }
 ````
 
+## CopyResult
+
+- stability: stable
+- declared in: dist/query/copy-into.d.mts
+
+````ts
+/**
+ * What `db.copyInto()` resolves to: how many rows it wrote, and whether they went through `COPY`
+ * or through INSERT statements.
+ *
+ * ```ts
+ * import type { CopyResult } from "sumak"
+ *
+ * export const report = ({ rows, method }: CopyResult): string => `${rows} rows by ${method}`
+ * ```
+ */
+export interface CopyResult {
+  readonly rows: number;
+  readonly method: "copy" | "insert";
+}
+````
+
 ## CrossTenantJoinError
 
 - stability: stable
@@ -927,6 +953,62 @@ export interface CursorPageOptions extends RunOptions {
   /** Signs the cursors, so a reader of one cannot change it. */
   secret?: string | undefined;
 }
+````
+
+## DbError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/**
+ * The database or its client failed. `kind` is the same word on every dialect, `sql` is the
+ * statement and `cause` the client's own error, untouched. The message never holds a value;
+ * `cause` can.
+ *
+ * ```ts
+ * import { DbError } from "sumak"
+ *
+ * try {
+ *   await db.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).exec()
+ * } catch (error) {
+ *   if (!(error instanceof DbError) || error.kind !== "unique") throw error
+ *   console.log(error.constraint, error.columns) // users_email_key [ "email" ]
+ * }
+ * ```
+ */
+export declare class DbError extends SumakError {
+  readonly code: DbErrorCode;
+  readonly kind: DbErrorKind;
+  readonly dialect: SQLDialect;
+  /** The statement with placeholders and no values. Empty when no statement was involved. */
+  readonly sql: string;
+  /** The bound values, only with `sumak({ errors: { params: true } })`. */
+  readonly params?: readonly unknown[];
+  /** The client's own code: a SQLSTATE, a MySQL or SQL Server error number, a SQLite result code name. */
+  readonly nativeCode?: string | number;
+  readonly constraint?: string;
+  readonly table?: string;
+  /** The columns, as the keys of the schema where the table is in it. */
+  readonly columns?: readonly string[];
+  /** How often the transaction ran, when `retry` had no attempt left. */
+  readonly attempts?: number;
+  /**
+   * The position, from 0, of the statement that failed in a `db.batch()`, or of the INSERT in a
+   * `db.insertMany()` or `db.copyInto()`; absent when the driver does not say.
+   */
+  readonly batchIndex?: number;
+}
+````
+
+## DbErrorKind
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/** What went wrong in the database, the same word on every dialect. */
+export type DbErrorKind = "unique" | "foreignKey" | "notNull" | "check" | "serialization" | "deadlock" | "timeout" | "cancelled" | "connection" | "unknown";
 ````
 
 ## DebugLogEntry
@@ -1344,9 +1426,9 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
   /**
    * Checks every row against a Standard Schema (zod, valibot, arktype, `sumak/validate`) before it
    * is returned, and returns what the schema makes of it. A row the schema refuses throws
-   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()` and
-   * compiled queries, not `.exec()`: the write has already happened when a row is refused. A second
-   * call replaces the first schema.
+   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()`,
+   * `.stream()`, `db.batch()` and compiled queries, not `.exec()`: the write has already happened
+   * when a row is refused. A second call replaces the first schema.
    *
    * @example
    * ```ts
@@ -1454,6 +1536,23 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    */
   first(this: Returned<O>, options?: RunOptions): Promise<O | null>;
   /**
+   * Runs the statement and yields the rows it returns one at a time. Needs `.returning(...)`
+   * first and a driver that can stream. Read the stream to its end: a `break` stops the statement,
+   * and outside a transaction what it had written may be undone or kept.
+   *
+   * @example
+   * ```ts
+   * const rows = db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .stream()
+   * for await (const row of rows) console.log(row)
+   * // DELETE FROM "users" WHERE ("id" = $1) RETURNING "id"
+   * // params: [1]
+   * ```
+   */
+  stream(this: Returned<O>, options?: StreamOptions): AsyncIterable<O>;
+  /**
    * Returns an `EXPLAIN` of the statement.
    *
    * @example
@@ -1481,6 +1580,7 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    * ```
    */
   toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P, O>;
+  [BATCH](): BatchEntry<WriteOutcome<O, ExecuteResult>>;
 }
 ````
 
@@ -1645,6 +1745,7 @@ export interface Driver {
    * Optional: row-by-row streaming for `.stream()`, declared by `capabilities.stream`. The
    * driver pulls rows from the server in batches. A `break` in the consumer calls the iterator's
    * `return()`, which frees the cursor; `options.signal` ends the iteration the same way.
+   * `options.batchSize` is always set.
    */
   stream?(sql: string, params: readonly unknown[], options?: DriverCallOptions): AsyncIterable<Row>;
   /**
@@ -1695,6 +1796,8 @@ export interface DriverCallOptions extends RunOptions {
    * Drivers that cannot do this ignore it, and the query runs as it always did.
    */
   readonly statementName?: string;
+  /** For {@link Driver.stream}: how many rows to ask the server for, or to hold, at a time. */
+  readonly batchSize?: number;
   /**
    * The database type of each parameter where the printer knows the column (SQL Server only),
    * parallel to the parameters; a driver that cannot use it ignores it.
@@ -1796,6 +1899,8 @@ export interface DriverErrorInfo {
   readonly constraint?: string | undefined;
   readonly table?: string | undefined;
   readonly column?: string | undefined;
+  /** The position, from 0, of the statement of a {@link Driver.batch} that failed. */
+  readonly batchIndex?: number | undefined;
 }
 ````
 
@@ -4854,9 +4959,9 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
   /**
    * Checks every row against a Standard Schema (zod, valibot, arktype, `sumak/validate`) before it
    * is returned, and returns what the schema makes of it. A row the schema refuses throws
-   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()` and
-   * compiled queries, not `.exec()`: the write has already happened when a row is refused. A second
-   * call replaces the first schema.
+   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()`,
+   * `.stream()`, `db.batch()` and compiled queries, not `.exec()`: the write has already happened
+   * when a row is refused. A second call replaces the first schema.
    *
    * @example
    * ```ts
@@ -4964,6 +5069,23 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
    */
   first(this: Returned<O>, options?: RunOptions): Promise<O | null>;
   /**
+   * Runs the statement and yields the rows it returns one at a time. Needs `.returning(...)`
+   * first and a driver that can stream. Read the stream to its end: a `break` stops the statement,
+   * and outside a transaction what it had written may be undone or kept.
+   *
+   * @example
+   * ```ts
+   * const rows = db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .returning("id")
+   *   .stream()
+   * for await (const row of rows) console.log(row)
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING "id"
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
+  stream(this: Returned<O>, options?: StreamOptions): AsyncIterable<O>;
+  /**
    * Returns an `EXPLAIN` of the statement.
    *
    * @example
@@ -4994,6 +5116,34 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
    * ```
    */
   toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P, O>;
+  [BATCH](): BatchEntry<WriteOutcome<O, InsertResult<Dia>>>;
+}
+````
+
+## InsertManyOptions
+
+- stability: stable
+- declared in: dist/query/insert-many.d.mts
+
+````ts
+/**
+ * What `db.insertMany()` takes besides the rows. The run options cover all the statements
+ * together.
+ *
+ * ```ts
+ * import type { InsertManyOptions } from "sumak"
+ *
+ * const options: InsertManyOptions = { chunkSize: 1000, timeoutMs: 30_000 }
+ * const people = [{ name: "Ada", email: "ada@example.com" }]
+ * await db.insertMany("users", people, options).exec()
+ * ```
+ */
+export interface InsertManyOptions extends RunOptions {
+  /**
+   * The most rows of one statement. Default: as many as the parameter limit of the database, the
+   * driver and `maxParameters` allow, and at most 1000 on SQL Server.
+   */
+  chunkSize?: number;
 }
 ````
 
@@ -5481,9 +5631,9 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
   /**
    * Checks every row against a Standard Schema (zod, valibot, arktype, `sumak/validate`) before it
    * is returned, and returns what the schema makes of it. A row the schema refuses throws
-   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()` and
-   * compiled queries, not `.exec()`: the write has already happened when a row is refused. A second
-   * call replaces the first schema.
+   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()`,
+   * `.stream()`, `db.batch()` and compiled queries, not `.exec()`: the write has already happened
+   * when a row is refused. A second call replaces the first schema.
    *
    * @example
    * ```ts
@@ -5608,6 +5758,26 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    */
   first(this: Returned<O>, options?: RunOptions): Promise<O | null>;
   /**
+   * Runs the statement and yields the rows it returns one at a time. Needs `.returning(...)`
+   * first and a driver that can stream. Read the stream to its end: a `break` stops the statement,
+   * and outside a transaction what it had written may be undone or kept.
+   *
+   * @example
+   * ```ts
+   * const rows = db17.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .returning("name")
+   *   .stream()
+   * for await (const row of rows) console.log(row)
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = $1 RETURNING "name"
+   * // params: [true]
+   * ```
+   */
+  stream(this: Returned<O>, options?: StreamOptions): AsyncIterable<O>;
+  /**
    * Returns an `EXPLAIN` of the statement.
    *
    * @example
@@ -5645,6 +5815,7 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    * ```
    */
   toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P, O>;
+  [BATCH](): BatchEntry<WriteOutcome<O, ExecuteResult>>;
 }
 ````
 
@@ -6634,6 +6805,17 @@ export declare class RawStatement<R> {
   many(options?: RunOptions): Promise<R[]>;
   one(options?: OneOptions): Promise<R>;
   first(options?: RunOptions): Promise<R | null>;
+  /**
+   * Runs the statement and yields its rows one at a time. The driver must be able to stream.
+   *
+   * @example
+   * ```ts
+   * const ids = db.raw<{ id: number }>`SELECT generate_series(1, 100000) AS "id"`
+   * for await (const { id } of ids.stream({ batchSize: 1000 })) console.log(id)
+   * // SELECT generate_series(1, 100000) AS "id"
+   * ```
+   */
+  stream(options?: StreamOptions): AsyncIterable<R>;
   exec(options?: RunOptions): Promise<ExecuteResult>;
 }
 ````
@@ -6778,6 +6960,41 @@ export declare class ResultValidationError extends SumakError {
     rowIndex: number;
     issues: ResultValidationError["issues"];
   });
+}
+````
+
+## RetryOptions
+
+- stability: stable
+- declared in: dist/driver/retry.d.mts
+
+````ts
+/**
+ * The `retry` option of `db.transaction()`. The callback runs again from its start after a deadlock
+ * or a serialization failure, whether a statement or COMMIT raised it; no other error is retried.
+ * What the callback does outside the transaction happens on every run, so put it in
+ * `trx.afterCommit()`.
+ *
+ * ```ts
+ * import { sumak } from "sumak"
+ * import type { RetryOptions } from "sumak"
+ * import { pgDriver } from "sumak/drivers/pg"
+ * import { pgDialect } from "sumak/pg"
+ * import { Pool } from "pg"
+ *
+ * const db = sumak({ dialect: pgDialect(), driver: pgDriver(new Pool()), schema })
+ * const retry: RetryOptions = { attempts: 3, backoffMs: (n) => 20 * 2 ** n }
+ * await db.transaction(
+ *   (trx) => trx.update("users").set({ active: false }).where(({ users }) => users.id.eq(1)).exec(),
+ *   { isolation: "SERIALIZABLE", retry },
+ * )
+ * ```
+ */
+export interface RetryOptions {
+  /** How often the callback may run in all, the first run included. An integer from 1. */
+  readonly attempts: number;
+  /** The wait in milliseconds after run `n`, from 1, has failed. Default: `20 * 2 ** n` */
+  readonly backoffMs?: (n: number) => number;
 }
 ````
 
@@ -7946,17 +8163,24 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect,
    */
   toCountSQL(): CompiledQuery;
   /**
-   * Runs the query and yields rows one at a time. The driver must support streaming.
+   * Runs the query and yields rows one at a time, holding at most about `batchSize` (default 100)
+   * of them. The driver must be able to stream, or the first read throws
+   * `UnsupportedDriverFeatureError`. A `break` stops the query.
+   *
+   * While a stream is open its connection may be able to run nothing else: inside a transaction
+   * another statement then throws `InvalidQueryError`, and on a driver with a single connection
+   * another statement of the same instance waits for the stream, so do not await one in the loop.
    *
    * @example
    * ```ts
-   * for await (const row of db.selectFrom("users").select("id", "name").stream()) {
+   * for await (const row of db.selectFrom("users").select("id", "name").stream({ batchSize: 500 })) {
    *   console.log(row.name)
    * }
    * // SELECT "id", "name" FROM "users"
    * ```
    */
-  stream(options?: RunOptions): AsyncIterable<O>;
+  stream(options?: StreamOptions): AsyncIterable<O>;
+  [BATCH](): BatchEntry<O[]>;
   /**
    * Reads one page of a `.cursor()` query and returns it with the cursors of its neighbours:
    * `{ rows, hasNext, hasPrev, startCursor, endCursor }`. Pass `endCursor` as `after` for the next
@@ -8414,6 +8638,24 @@ export declare class SoftDeleteBuilder<DB, T extends keyof DB & string, Dia exte
    */
   first(this: Returned<O>, options?: RunOptions): Promise<O | null>;
   /**
+   * Runs the statement and yields the rows it returns one at a time. Needs `.returning(...)`
+   * first and a driver that can stream. Read the stream to its end: a `break` stops the statement,
+   * and outside a transaction what it had written may be undone or kept.
+   *
+   * @example
+   * ```ts
+   * const rows = softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .stream()
+   * for await (const row of rows) console.log(row)
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL)) RETURNING "id"
+   * // params: [1]
+   * ```
+   */
+  stream(this: Returned<O>, options?: StreamOptions): AsyncIterable<O>;
+  /**
    * Returns an `EXPLAIN` of the statement.
    *
    * @example
@@ -8428,6 +8670,7 @@ export declare class SoftDeleteBuilder<DB, T extends keyof DB & string, Dia exte
     analyze?: boolean;
     format?: "TEXT" | "JSON" | "YAML" | "XML";
   }): ExplainBuilder;
+  [BATCH](): BatchEntry<WriteOutcome<O, ExecuteResult>>;
 }
 ````
 
@@ -8491,6 +8734,37 @@ export interface StandardSchemaV1<Input = unknown, Output = Input> {
       readonly output: Output;
     } | undefined;
   };
+}
+````
+
+## StreamOptions
+
+- stability: stable
+- declared in: dist/driver/types.d.mts
+
+````ts
+/**
+ * What `.stream()` takes.
+ *
+ * ```ts
+ * import { sumak } from "sumak"
+ * import type { StreamOptions } from "sumak"
+ * import { pgDriver } from "sumak/drivers/pg"
+ * import { pgDialect } from "sumak/pg"
+ * import { Pool } from "pg"
+ * import Cursor from "pg-cursor"
+ *
+ * const driver = pgDriver(new Pool(), { cursor: Cursor })
+ * const db = sumak({ dialect: pgDialect(), driver, schema })
+ * const options: StreamOptions = { batchSize: 500 }
+ * for await (const user of db.selectFrom("users").select("id", "name").stream(options)) {
+ *   console.log(user.name)
+ * }
+ * ```
+ */
+export interface StreamOptions extends RunOptions {
+  /** Rows the driver holds at a time. A positive integer; default 100. */
+  batchSize?: number;
 }
 ````
 
@@ -8600,6 +8874,67 @@ export declare class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialec
    * ```
    */
   startTransaction(options?: TransactionOptions & RunOptions): Promise<ControlledTransaction<S, D>>;
+  /**
+   * Runs several statements as one: all of them take effect or none does. Resolves their results
+   * in order, the rows of a select or of a write with `.returning(...)`, and `{ affected }` of any
+   * other write. Every statement is compiled before the first is sent.
+   *
+   * A driver that can send them together does; any other runs them one after the other in a
+   * transaction, or in a savepoint inside one. When one fails, `DbError.batchIndex` is its position.
+   *
+   * ```ts
+   * const [ids, renamed] = await db.batch([
+   *   db.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).returning("id"),
+   *   db.update("users").set({ name: "Bob" }).where(({ users }) => users.id.eq(1)),
+   * ])
+   * console.log(ids[0]?.id, renamed.affected)
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING "id"
+   * // UPDATE "users" SET "name" = $1 WHERE ("id" = $2)
+   * ```
+   */
+  batch<const T extends readonly BatchItem[]>(items: T, options?: BatchOptions): Promise<BatchResults<T>>;
+  /**
+   * Inserts any number of rows, split into as few statements as the database's limits allow. All
+   * rows are written or none: more than one statement runs in a transaction, or in a savepoint
+   * inside one. `rows: []` sends nothing.
+   *
+   * ```ts
+   * const people = Array.from({ length: 50_000 }, (_, i) => ({
+   *   name: `User ${i}`,
+   *   email: `user${i}@example.com`,
+   * }))
+   * const { affected } = await db.insertMany("users", people).exec()
+   * const ids = await db.insertMany("users", people, { chunkSize: 1000 }).returning("id").many()
+   * ```
+   */
+  insertMany<T extends TableNames<S>>(table: T, rows: readonly InsertRow<WritableDb<S>[T]>[], options?: InsertManyOptions): InsertManyBuilder<WritableDb<S>, T, D>;
+  /**
+   * Writes the rows of an iterable or an async iterable, reading it only as fast as the database
+   * takes them. The columns are those of the first row, and every row must have the same. All rows
+   * are written or none, also when the source throws, whose error comes back unchanged.
+   *
+   * `pgDriver(pool, { copyFrom })` sends them with `COPY … FROM STDIN`; any other driver inserts
+   * them chunk by chunk in one transaction, or in a savepoint inside one. The plugins see the rows
+   * as an INSERT, and a value that is an SQL expression is refused.
+   *
+   * In a transaction with `retry`, make the source inside the callback: a generator or a stream that
+   * an earlier run has read is refused.
+   *
+   * Do not read the source from the connection the rows are written to, such as the transaction
+   * itself or another query of a single-connection driver: each would wait for the other.
+   *
+   * ```ts
+   * async function* people() {
+   *   for (let i = 0; i < 100_000; i++) {
+   *     yield { name: `User ${i}`, email: `user${i}@example.com` }
+   *   }
+   * }
+   * const { rows, method } = await db.copyInto("users", people(), { timeoutMs: 60_000 })
+   * console.log(rows, method)
+   * // COPY "users" ("name", "email") FROM STDIN
+   * ```
+   */
+  copyInto<T extends TableNames<S>>(table: T, rows: Iterable<InsertRow<WritableDb<S>[T]>> | AsyncIterable<InsertRow<WritableDb<S>[T]>>, options?: RunOptions): Promise<CopyResult>;
   /**
    * Run a block on one connection without a transaction; the callback gets the same typed object,
    * bound to that connection until the block settles. Inside a transaction it is the transaction's
@@ -8735,6 +9070,16 @@ export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDial
    * parameter per value. Default: `"values"`
    */
   inList?: InList;
+  /**
+   * What a statement gets when its own run options do not say. `timeoutMs` limits each statement,
+   * not a transaction; migrations do not read it. Default: no limit
+   */
+  defaults?: Pick<RunOptions, "timeoutMs">;
+  /**
+   * What a failed statement's `DbError` carries: `params` (default false), the caller's stack
+   * (`callSite`, default true), or no `DbError` at all (`wrapDriverErrors: false`).
+   */
+  errors?: ErrorOptions;
 }
 ````
 
@@ -8762,7 +9107,7 @@ export declare abstract class SumakError extends Error {
 - declared in: dist/errors.d.mts
 
 ````ts
-export type SumakErrorCode = "SUMAK_QUERY_EMPTY" | "SUMAK_QUERY_CONFLICT" | "SUMAK_QUERY_INVALID" | "SUMAK_QUERY_UNKNOWN_COLUMN" | "SUMAK_QUERY_GENERATED_COLUMN" | "SUMAK_QUERY_UNKNOWN_ALIAS" | "SUMAK_QUERY_ALL_ROWS" | "SUMAK_QUERY_NO_RETURNING" | "SUMAK_ARG_INVALID" | "SUMAK_EXPR_INVALID" | "SUMAK_AST_INVALID" | "SUMAK_AST_UNREACHABLE" | "SUMAK_INTERNAL_BUG" | "SUMAK_DDL_INVALID" | "SUMAK_DIALECT_UNSUPPORTED" | "SUMAK_PARAM_TYPE" | "SUMAK_RESULT_DECODE" | "SUMAK_SECURITY_UNSAFE_INPUT" | "SUMAK_ROW_SCOPE" | "SUMAK_ROW_CROSS_TENANT_JOIN" | "SUMAK_CONFIG_INVALID" | "SUMAK_CONTEXT_MISSING" | "SUMAK_SCHEMA_INVALID" | "SUMAK_VALIDATION_FAILED" | "SUMAK_CASL_FORBIDDEN" | "SUMAK_CASL_UNSUPPORTED_OPERATOR" | "SUMAK_CASL_NO_AST" | "SUMAK_DRIVER_MISSING" | "SUMAK_DRIVER_UNSUPPORTED" | "SUMAK_TX_UNSUPPORTED" | "SUMAK_TX_CLOSED" | "SUMAK_TX_NESTED_OPTIONS" | "SUMAK_TX_ROLLED_BACK" | "SUMAK_TX_CLOSE" | "SUMAK_CONNECTION_CLOSED" | "SUMAK_CONNECTION_UNSUPPORTED" | "SUMAK_RUN_ABORTED" | "SUMAK_RUN_TIMEOUT" | "SUMAK_ROW_NOT_FOUND" | "SUMAK_ROW_TOO_MANY" | "SUMAK_DB_UNIQUE" | "SUMAK_DB_FOREIGN_KEY" | "SUMAK_DB_NOT_NULL" | "SUMAK_DB_CHECK" | "SUMAK_DB_SERIALIZATION" | "SUMAK_DB_DEADLOCK" | "SUMAK_DB_TIMEOUT" | "SUMAK_DB_CANCELLED" | "SUMAK_DB_CONNECTION" | "SUMAK_DB_UNKNOWN" | "SUMAK_MIGRATE_STEP_FAILED" | "SUMAK_MIGRATE_DRIVER_REQUIRED" | "SUMAK_MIGRATE_RENAME" | "SUMAK_MIGRATE_DESTRUCTIVE" | "SUMAK_MIGRATE_ENUM" | "SUMAK_MIGRATE_PLAN_INVALID" | "SUMAK_MIGRATE_WOULD_FAIL" | "SUMAK_MIGRATE_LOCK_TIMEOUT" | "SUMAK_CLI_USAGE" | "SUMAK_CLI_CONFIG" | "SUMAK_CLI_REFUSED" | "SUMAK_DIALECT_PARAM_LIMIT" | "SUMAK_DIALECT_IDENTIFIER_LENGTH" | "SUMAK_RESULT_NOT_SCOPED" | "SUMAK_RESULT_INVALID" | "SUMAK_CURSOR_INVALID";
+export type SumakErrorCode = "SUMAK_QUERY_EMPTY" | "SUMAK_QUERY_CONFLICT" | "SUMAK_QUERY_INVALID" | "SUMAK_QUERY_UNKNOWN_COLUMN" | "SUMAK_QUERY_GENERATED_COLUMN" | "SUMAK_QUERY_UNKNOWN_ALIAS" | "SUMAK_QUERY_ALL_ROWS" | "SUMAK_QUERY_NO_RETURNING" | "SUMAK_ARG_INVALID" | "SUMAK_EXPR_INVALID" | "SUMAK_AST_INVALID" | "SUMAK_AST_UNREACHABLE" | "SUMAK_INTERNAL_BUG" | "SUMAK_DDL_INVALID" | "SUMAK_DIALECT_UNSUPPORTED" | "SUMAK_PARAM_TYPE" | "SUMAK_RESULT_DECODE" | "SUMAK_SECURITY_UNSAFE_INPUT" | "SUMAK_ROW_SCOPE" | "SUMAK_ROW_CROSS_TENANT_JOIN" | "SUMAK_CONFIG_INVALID" | "SUMAK_CONTEXT_MISSING" | "SUMAK_SCHEMA_INVALID" | "SUMAK_VALIDATION_FAILED" | "SUMAK_CASL_FORBIDDEN" | "SUMAK_CASL_UNSUPPORTED_OPERATOR" | "SUMAK_CASL_NO_AST" | "SUMAK_DRIVER_MISSING" | "SUMAK_DRIVER_UNSUPPORTED" | "SUMAK_TX_UNSUPPORTED" | "SUMAK_TX_CLOSED" | "SUMAK_TX_NESTED_OPTIONS" | "SUMAK_TX_ROLLED_BACK" | "SUMAK_TX_CLOSE" | "SUMAK_CONNECTION_CLOSED" | "SUMAK_CONNECTION_UNSUPPORTED" | "SUMAK_RUN_ABORTED" | "SUMAK_RUN_TIMEOUT" | "SUMAK_ROW_NOT_FOUND" | "SUMAK_ROW_TOO_MANY" | "SUMAK_DB_UNIQUE" | "SUMAK_DB_FOREIGN_KEY" | "SUMAK_DB_NOT_NULL" | "SUMAK_DB_CHECK" | "SUMAK_DB_SERIALIZATION" | "SUMAK_DB_DEADLOCK" | "SUMAK_DB_TIMEOUT" | "SUMAK_DB_CANCELLED" | "SUMAK_DB_CONNECTION" | "SUMAK_DB_UNKNOWN" | "SUMAK_MIGRATE_STEP_FAILED" | "SUMAK_MIGRATE_DRIVER_REQUIRED" | "SUMAK_MIGRATE_RENAME" | "SUMAK_MIGRATE_DESTRUCTIVE" | "SUMAK_MIGRATE_ENUM" | "SUMAK_MIGRATE_PLAN_INVALID" | "SUMAK_MIGRATE_WOULD_FAIL" | "SUMAK_MIGRATE_LOCK_TIMEOUT" | "SUMAK_MIGRATE_FILE" | "SUMAK_MIGRATE_CHECKSUM" | "SUMAK_MIGRATE_HISTORY" | "SUMAK_CLI_USAGE" | "SUMAK_CLI_CONFIG" | "SUMAK_CLI_REFUSED" | "SUMAK_DIALECT_PARAM_LIMIT" | "SUMAK_DIALECT_IDENTIFIER_LENGTH" | "SUMAK_RESULT_NOT_SCOPED" | "SUMAK_RESULT_INVALID" | "SUMAK_CURSOR_INVALID";
 ````
 
 ## SumakHooks
@@ -9842,9 +10187,9 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
   /**
    * Checks every row against a Standard Schema (zod, valibot, arktype, `sumak/validate`) before it
    * is returned, and returns what the schema makes of it. A row the schema refuses throws
-   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()` and
-   * compiled queries, not `.exec()`: the write has already happened when a row is refused. A second
-   * call replaces the first schema.
+   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()`,
+   * `.stream()`, `db.batch()` and compiled queries, not `.exec()`: the write has already happened
+   * when a row is refused. A second call replaces the first schema.
    *
    * @example
    * ```ts
@@ -9959,6 +10304,24 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    */
   first(this: Returned<O>, options?: RunOptions): Promise<O | null>;
   /**
+   * Runs the statement and yields the rows it returns one at a time. Needs `.returning(...)`
+   * first and a driver that can stream. Read the stream to its end: a `break` stops the statement,
+   * and outside a transaction what it had written may be undone or kept.
+   *
+   * @example
+   * ```ts
+   * const rows = db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .stream()
+   * for await (const row of rows) console.log(row)
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2) RETURNING "id"
+   * // params: [false, 1]
+   * ```
+   */
+  stream(this: Returned<O>, options?: StreamOptions): AsyncIterable<O>;
+  /**
    * Returns an `EXPLAIN` of the statement.
    *
    * @example
@@ -9991,6 +10354,7 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    * ```
    */
   toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P, O>;
+  [BATCH](): BatchEntry<WriteOutcome<O, ExecuteResult>>;
 }
 ````
 

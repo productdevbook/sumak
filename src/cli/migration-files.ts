@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
 import { MigrationFileError } from "../migrate/file-errors.ts"
@@ -72,14 +72,14 @@ async function readSnapshots(dir: string, dialect: SQLDialect): Promise<Snapshot
 }
 
 /**
- * The newest snapshot. One whose file is gone is refused: `generate` would take its changes for
- * written, and no file would ever make them.
+ * The snapshots and the newest of them. One whose file is gone is refused: `generate` would take
+ * its changes for written, and no file would ever make them.
  */
-export async function checkedSnapshot(
+export async function checkedSnapshots(
   dir: string,
   dialect: SQLDialect,
   files: readonly ParsedFile[],
-): Promise<SnapshotFile | undefined> {
+): Promise<{ readonly snapshots: readonly SnapshotFile[]; readonly newest?: SnapshotFile }> {
   const snapshots = await readSnapshots(dir, dialect)
   const newest = newestSnapshot(snapshots)
   const names = new Set(files.map((f) => f.name))
@@ -91,7 +91,20 @@ export async function checkedSnapshot(
       `${id}${SNAPSHOT}`,
     )
   }
-  return newest
+  return newest === undefined ? { snapshots } : { snapshots, newest }
+}
+
+/** The newest snapshot; see {@link checkedSnapshots}. */
+export async function checkedSnapshot(
+  dir: string,
+  dialect: SQLDialect,
+  files: readonly ParsedFile[],
+): Promise<SnapshotFile | undefined> {
+  return (await checkedSnapshots(dir, dialect, files)).newest
+}
+
+export async function removeSnapshot(dir: string, id: string): Promise<void> {
+  await rm(resolve(metaDir(dir), `${id}${SNAPSHOT}`))
 }
 
 export async function writeSnapshot(dir: string, snapshot: SnapshotFile): Promise<void> {
