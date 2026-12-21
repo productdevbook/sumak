@@ -974,7 +974,9 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    */
   allRows(): DeleteBuilder<DB, T, S, Dia, O>;
   /**
-   * Adds a table to read in `WHERE`: `DELETE ... USING` (PostgreSQL).
+   * Adds a source to read in `WHERE`: a table, `db.values()` or a query named with `.as()`. Call
+   * it again for another source. PostgreSQL prints `DELETE ... USING`, SQLite an `EXISTS`, MySQL,
+   * MariaDB and SQL Server a `CROSS JOIN`; the join condition goes in `where()`.
    *
    * @example
    * ```ts
@@ -983,12 +985,21 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    *   .where(({ users, posts }) => posts.userId.eq(users.id))
    *   .toSQL()
    * // DELETE FROM "users" USING "posts" WHERE ("posts"."userId" = "users"."id")
+   *
+   * sqliteDb.deleteFrom("users")
+   *   .using("posts")
+   *   .where(({ users, posts }) => posts.userId.eq(users.id))
+   *   .toSQL()
+   * // SQLite: DELETE FROM "users" WHERE EXISTS (SELECT 1 FROM "posts" WHERE
+   * //   ("posts"."userId" = "users"."id"))
    * ```
    */
-  using<N extends Exclude<keyof DB & string, keyof S>>(this: Gate<Dia, In<Dia, "pg">, "DELETE ... USING">, table: N): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O>;
-  using<N extends keyof DB & string, A extends string>(this: Gate<Dia, In<Dia, "pg">, "DELETE ... USING">, table: N, alias: Exclude<A, keyof S>): DeleteBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O>;
+  using<N extends Exclude<keyof DB & string, keyof S>>(table: N): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O>;
+  using<N extends keyof DB & string, A extends string>(table: N, alias: Exclude<A, keyof S>): DeleteBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O>;
+  using<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>): DeleteBuilder<DB, T, Joined<S, A, R>, Dia, O>;
   /**
-   * Joins a table into the delete (MySQL), or into the `using()` table (PostgreSQL).
+   * Joins a table into the delete. PostgreSQL prints it as `USING` and SQLite as an `EXISTS`,
+   * with the condition in `WHERE`, so name every column in it through the callback.
    *
    * @example
    * ```ts
@@ -1001,10 +1012,11 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // params: [false]
    * ```
    */
-  innerJoin<N extends Exclude<keyof DB & string, keyof S>>(this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">, table: N, on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O>;
-  innerJoin<N extends keyof DB & string, A extends string>(this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">, table: N, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O>;
+  innerJoin<N extends Exclude<keyof DB & string, keyof S>>(table: N, on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O>;
+  innerJoin<N extends keyof DB & string, A extends string>(table: N, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O>;
   /**
-   * Left-joins a table into the delete (MySQL), or into the `using()` table (PostgreSQL).
+   * Left-joins a table into the delete: MySQL, MariaDB and SQL Server. The other databases have no
+   * outer join in a DELETE; use `where()` with `notExists()` there.
    *
    * @example
    * ```ts
@@ -1016,10 +1028,11 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    * //   WHERE (`posts`.`id` IS NULL)
    * ```
    */
-  leftJoin<N extends Exclude<keyof DB & string, keyof S>>(this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">, table: N, on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, NullRow<Row<DB, N>>>, Dia, O>;
-  leftJoin<N extends keyof DB & string, A extends string>(this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">, table: N, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, A, NullRow<Row<DB, N>>>, Dia, O>;
+  leftJoin<N extends Exclude<keyof DB & string, keyof S>>(this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... LEFT JOIN">, table: N, on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, NullRow<Row<DB, N>>>, Dia, O>;
+  leftJoin<N extends keyof DB & string, A extends string>(this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... LEFT JOIN">, table: N, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, A, NullRow<Row<DB, N>>>, Dia, O>;
   /**
-   * Orders the rows a delete with a `limit()` reaches. MySQL and SQLite only.
+   * Orders the rows a delete with a `limit()` reaches. PostgreSQL needs a
+   * primary key in the schema; there and on SQL Server a `limit()` must follow.
    *
    * @example
    * ```ts
@@ -1035,7 +1048,8 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
   orderBy(this: Needs<Dia, "UPDATE_ORDER_LIMIT", "DELETE ... ORDER BY">, column: UniqueName<S>, direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): DeleteBuilder<DB, T, S, Dia, O>;
   orderBy(this: Needs<Dia, "UPDATE_ORDER_LIMIT", "DELETE ... ORDER BY">, by: (tables: Tables<S>) => Ordering | Ordering[], direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): DeleteBuilder<DB, T, S, Dia, O>;
   /**
-   * Limits how many rows the delete removes. MySQL and SQLite only.
+   * Limits how many rows the delete removes. PostgreSQL needs a
+   * primary key in the schema; there and on SQL Server a `limit()` must follow.
    *
    * @example
    * ```ts
@@ -1258,10 +1272,13 @@ export interface DeleteNode {
   where?: ExpressionNode;
   returning: ExpressionNode[];
   ctes: CTENode[];
-  using?: TableRefNode;
+  /** The first source; every further one is a `CROSS` entry of `joins`. */
+  using?: SourceNode;
   joins: JoinNode[];
   orderBy?: OrderByNode[];
   limit?: ExpressionNode;
+  /** The primary key of the schema, set with `limit`; empty when the table has none. */
+  primaryKey?: string[];
   /** @see QueryFlags */
   flags?: QueryFlags;
   /** The statement may write every row: set by `.allRows()`, checked after the plugins have run. */
@@ -1753,11 +1770,13 @@ export declare const FEATURES: {
   };
   readonly UPDATE_ORDER_LIMIT: {
     readonly label: "UPDATE with ORDER BY / LIMIT";
-    readonly dialects: readonly ["mysql", "sqlite"];
+    readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
     readonly since: {
+      readonly pg: "15";
       readonly mysql: "8.4";
       readonly mariadb: "10.11";
       readonly sqlite: "3.45";
+      readonly mssql: "2019";
     };
     readonly hint: "Filter with `WHERE id IN (SELECT id … ORDER BY … LIMIT n)`.";
   };
@@ -1840,12 +1859,13 @@ export declare const FEATURES: {
   };
   readonly ON_CONFLICT: {
     readonly label: "ON CONFLICT";
-    readonly dialects: readonly ["pg", "sqlite"];
+    readonly dialects: readonly ["pg", "sqlite", "mssql"];
     readonly since: {
       readonly pg: "15";
       readonly sqlite: "3.24";
+      readonly mssql: "2019";
     };
-    readonly hint: "Use ON DUPLICATE KEY UPDATE on MySQL and MariaDB, MERGE on SQL Server.";
+    readonly hint: "Use ON DUPLICATE KEY UPDATE on MySQL and MariaDB.";
   };
   readonly ON_CONFLICT_CONSTRAINT: {
     readonly label: "ON CONFLICT ON CONSTRAINT";
@@ -1862,7 +1882,7 @@ export declare const FEATURES: {
       readonly mysql: "8.4";
       readonly mariadb: "10.11";
     };
-    readonly hint: "Use ON CONFLICT on PostgreSQL and SQLite, MERGE on SQL Server.";
+    readonly hint: "Use ON CONFLICT on PostgreSQL, SQLite and SQL Server.";
   };
   readonly INSERT_OR_IGNORE: {
     readonly label: "INSERT OR IGNORE / OR REPLACE";
@@ -3924,8 +3944,10 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
   overridingUserValue(this: Gate<Dia, Supports<Dia, "INSERT_OVERRIDING">, "OVERRIDING USER VALUE">): InsertBuilder<DB, T, Dia, O>;
   /**
    * Starts an upsert for a unique violation. Name the columns (or `{ constraint }` on
-   * PostgreSQL), then finish with `.doNothing()` or `.doUpdate(...)`. MySQL prints `ON
-   * DUPLICATE KEY UPDATE`.
+   * PostgreSQL), then finish with `.doNothing()` or `.doUpdate(...)`. Without columns
+   * `.doNothing()` skips a row that breaks any unique key, on every database. MySQL prints `ON
+   * DUPLICATE KEY UPDATE` and SQL Server a `MERGE`, which needs the key in the schema, with
+   * `NOT NULL` columns.
    *
    * @example
    * ```ts
@@ -3936,6 +3958,14 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
    *   .toSQL()
    * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) ON CONFLICT ("email") DO
    * //   NOTHING
+   * // params: ["Ada", "ada@example.com"]
+   *
+   * db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .onConflict()
+   *   .doNothing()
+   *   .toSQL()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) ON CONFLICT DO NOTHING
    * // params: ["Ada", "ada@example.com"]
    * ```
    */
@@ -7626,8 +7656,9 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    */
   onlyDeleted(): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
   /**
-   * Adds a table to read in `SET` and `WHERE`: `UPDATE ... FROM`. Not on MySQL, which joins
-   * instead.
+   * Adds a source to read in `SET` and `WHERE`: a table, `db.values()` or a query named with
+   * `.as()`. Call it again for another source. PostgreSQL, SQLite and SQL Server print `UPDATE ...
+   * FROM`, MySQL and MariaDB a `CROSS JOIN`; the join condition goes in `where()`.
    *
    * @example
    * ```ts
@@ -7639,10 +7670,20 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // UPDATE "users" SET "active" = $1 FROM "posts" WHERE ("posts"."userId" =
    * //   "users"."id")
    * // params: [false]
+   *
+   * db.update("users")
+   *   .from(db.values("v", [{ id: 1, name: "Ada" }], { cast: { id: "integer" } }))
+   *   .set(({ v }) => ({ name: v.name }))
+   *   .where(({ users, v }) => v.id.eq(users.id))
+   *   .toSQL()
+   * // UPDATE "users" SET "name" = "v"."name" FROM (VALUES (CAST($1 AS integer), $2)) AS
+   * //   "v" ("id", "name") WHERE ("v"."id" = "users"."id")
+   * // params: [1, "Ada"]
    * ```
    */
-  from<N extends keyof DB & string>(this: Gate<Dia, In<Dia, "pg" | "sqlite" | "mssql">, "UPDATE ... FROM">, table: N): UpdateBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O, true>;
-  from<N extends keyof DB & string, A extends string>(this: Gate<Dia, In<Dia, "pg" | "sqlite" | "mssql">, "UPDATE ... FROM">, table: N, alias: Exclude<A, keyof S>): UpdateBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O, true>;
+  from<N extends keyof DB & string>(table: N): UpdateBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O, true>;
+  from<N extends keyof DB & string, A extends string>(table: N, alias: Exclude<A, keyof S>): UpdateBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O, true>;
+  from<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>): UpdateBuilder<DB, T, Joined<S, A, R>, Dia, O, true>;
   /**
    * Joins a table into the update. On MySQL it follows `update()`; on the other dialects
    * call `from()` first.
@@ -7680,7 +7721,8 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
   leftJoin<N extends Exclude<keyof DB & string, keyof S>>(this: JoinGate<Dia, HasFrom>, table: N, on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>): UpdateBuilder<DB, T, Joined<S, TableAlias<N>, NullRow<Row<DB, N>>>, Dia, O, HasFrom>;
   leftJoin<N extends keyof DB & string, A extends string>(this: JoinGate<Dia, HasFrom>, table: N, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>): UpdateBuilder<DB, T, Joined<S, A, NullRow<Row<DB, N>>>, Dia, O, HasFrom>;
   /**
-   * Orders the rows an update with a `limit()` reaches. MySQL and SQLite only.
+   * Orders the rows an update with a `limit()` reaches. PostgreSQL needs a
+   * primary key in the schema; there and on SQL Server a `limit()` must follow.
    *
    * @example
    * ```ts
@@ -7697,7 +7739,8 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
   orderBy(this: Needs<Dia, "UPDATE_ORDER_LIMIT", "UPDATE ... ORDER BY">, column: UniqueName<S>, direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
   orderBy(this: Needs<Dia, "UPDATE_ORDER_LIMIT", "UPDATE ... ORDER BY">, by: (tables: Tables<S>) => Ordering | Ordering[], direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
   /**
-   * Limits how many rows the update changes. MySQL and SQLite only.
+   * Limits how many rows the update changes. PostgreSQL needs a
+   * primary key in the schema; there and on SQL Server a `limit()` must follow.
    *
    * @example
    * ```ts
@@ -7946,11 +7989,14 @@ export interface UpdateNode {
   }[];
   where?: ExpressionNode;
   returning: ExpressionNode[];
-  from?: TableRefNode;
+  /** The first source; every further one is a `CROSS` entry of `joins`. */
+  from?: SourceNode;
   joins: JoinNode[];
   ctes: CTENode[];
   orderBy?: OrderByNode[];
   limit?: ExpressionNode;
+  /** The primary key of the schema, set with `limit`; empty when the table has none. */
+  primaryKey?: string[];
   /** @see QueryFlags */
   flags?: QueryFlags;
   /** User-specified soft-delete filter mode. Unset = normal filter. */
