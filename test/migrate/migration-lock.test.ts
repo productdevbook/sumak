@@ -445,7 +445,7 @@ describe("ddlLockTimeoutMs", () => {
     const steps = nodes.map((node) => compileDDL(db, node))
     await runPlan(
       db,
-      { nodes, steps, hasDestructiveSteps: true },
+      { nodes, steps, modes: nodes.map(() => "shared"), hasDestructiveSteps: true },
       { transaction: false, lock: false, ddlLockTimeoutMs: 5000 },
     )
     expect(log.map((l) => l.sql).slice(1)).toEqual([

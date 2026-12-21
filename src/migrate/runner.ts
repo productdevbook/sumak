@@ -1,6 +1,6 @@
 import type { AlterTableAction, DDLNode } from "../ast/ddl-nodes.ts"
 import { compileDDL } from "../builder/ddl/db.ts"
-import { FEATURES } from "../dialect/features.ts"
+import { FEATURES, supportsFeature } from "../dialect/features.ts"
 import {
   SumakError,
   UnsupportedDialectFeatureError,
@@ -10,11 +10,11 @@ import {
 } from "../errors.ts"
 import { mapColumnType } from "../printer/ddl-types.ts"
 import type { CompiledQuery } from "../types.ts"
-import { columnConstraintName } from "../utils/constraint-name.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import type { MigrationDb } from "./db.ts"
 import type { DiffOptions, SchemaLike } from "./diff.ts"
 import { diffSchemas, isDestructive, normalizeSchema, splitSchema } from "./diff.ts"
+import { liftKeys } from "./lift-keys.ts"
 import {
   DEFAULT_LOCK_TIMEOUT_MS,
   hasAdvisoryLock,
@@ -27,6 +27,14 @@ import {
   takeLock,
 } from "./lock.ts"
 import type { MigrationLock } from "./lock.ts"
+import { checkedRebuild, isRebuild, withoutForeignKeys } from "./run-rebuild.ts"
+
+/**
+ * How a step of a plan is committed: `shared` runs in one transaction with its `shared`
+ * neighbours, `own` in a transaction of its own that is committed before the next step, and
+ * `none` outside any transaction.
+ */
+export type StepMode = "shared" | "own" | "none"
 
 /**
  * A planned migration — the diff output, each DDL node compiled to
@@ -37,6 +45,12 @@ export interface MigrationPlan {
   readonly nodes: readonly DDLNode[]
   /** Compiled (sql, params) for each node, same order. */
   readonly steps: readonly CompiledQuery[]
+  /**
+   * The {@link StepMode} of each step, same order. `ALTER TYPE … ADD VALUE` is `own`, because
+   * PostgreSQL refuses a new value until the transaction that added it has committed. On MySQL
+   * and MariaDB, which commit every DDL statement, all steps are `none`.
+   */
+  readonly modes: readonly StepMode[]
   /** True iff a step is destructive by {@link isDestructive}: a drop, a truncate or a narrowed column type. */
   readonly hasDestructiveSteps: boolean
 }
@@ -56,10 +70,10 @@ export interface ApplyResult {
  */
 export interface MigrationOptions extends DiffOptions {
   /**
-   * When true, wrap the whole migration in a single transaction via
-   * `db.transaction()`. Recommended — if any statement fails, everything
-   * rolls back. Requires a driver. Defaults to true where DDL is transactional and to false on MySQL; an
-   * explicit true on MySQL throws SumakError.
+   * When true, run the migration in transactions by the `modes` of its plan: one transaction for
+   * everything, unless a step has to be committed before the next one. If a statement fails, its
+   * transaction rolls back. Requires a driver. Defaults to true where DDL is transactional and to false on MySQL; an
+   * explicit true on MySQL throws SumakError, and so does false for a plan that rebuilds a SQLite table.
    */
   transaction?: boolean
 
@@ -69,7 +83,7 @@ export interface MigrationOptions extends DiffOptions {
    * `"advisory"` (the default; `true` means the same) is a database lock on the connection that
    * runs the migration:
    *   - **pg**: `pg_try_advisory_xact_lock` right after BEGIN, asked again until it is free and
-   *     released by COMMIT or ROLLBACK; with `transaction: false`, `pg_try_advisory_lock` /
+   *     released by COMMIT or ROLLBACK; with `transaction: false` or a plan of several transactions, `pg_try_advisory_lock` /
    *     `pg_advisory_unlock` on one pinned connection.
    *   - **mysql**: `GET_LOCK` / `RELEASE_LOCK` on one pinned connection.
    *   - **mssql**: `sp_getapplock` owned by the transaction; with `transaction: false`, owned by
@@ -128,16 +142,30 @@ export function planMigration(
   opts: MigrationOptions = {},
 ): MigrationPlan {
   const dialect = db.dialectName()
-  const nodes = diffSchemas(before, after, {
+  const planned = diffSchemas(before, after, {
     ...opts,
-    columnConstraints: dialect !== "sqlite",
     dialect,
+    ...(dialect === "sqlite"
+      ? { alterConstraints: supportsFeature(db.dialect ?? dialect, "ALTER_TABLE_CONSTRAINTS") }
+      : {}),
   }).flatMap((node) => oneStatementEach(node, dialect))
   assertIndexableColumns(dialect, after)
-  assertTypeChangesUnblocked(dialect, nodes, before)
+  const nodes =
+    dialect === "mysql" || dialect === "mssql"
+      ? liftKeys(
+          dialect,
+          planned,
+          normalizeSchema(splitSchema(before).tables),
+          normalizeSchema(splitSchema(after).tables),
+        )
+      : planned
   const steps = nodes.map((n) => compileDDL(db, n))
   const hasDestructiveSteps = nodes.some(isDestructive)
-  return Object.freeze({ nodes, steps, hasDestructiveSteps })
+  const modes = nodes.map((n): StepMode => {
+    if (!db.transactionalDdl()) return "none"
+    return n.type === "alter_type_add_value" ? "own" : "shared"
+  })
+  return Object.freeze({ nodes, steps, modes, hasDestructiveSteps })
 }
 
 /**
@@ -162,59 +190,6 @@ function oneStatementEach(node: DDLNode, dialect: string): DDLNode[] {
     else open.push(action)
   }
   return groups.map((actions) => ({ ...node, actions }))
-}
-
-function assertTypeChangesUnblocked(
-  dialect: string,
-  nodes: readonly DDLNode[],
-  before: SchemaLike,
-): void {
-  if (dialect !== "mysql" && dialect !== "mssql") return
-  const changed: [string, string][] = []
-  const dropped = new Set<string>()
-  for (const n of nodes) {
-    if (n.type !== "alter_table") continue
-    for (const a of n.actions) {
-      if (a.kind === "alter_column" && a.set.type === "set_data_type") {
-        changed.push([n.table.name, a.column])
-      } else if (a.kind === "drop_constraint") dropped.add(`${n.table.name}.${a.name}`)
-    }
-  }
-  if (changed.length === 0) return
-  const tables = normalizeSchema(splitSchema(before).tables)
-  for (const [table, column] of changed) {
-    for (const [owner, t] of Object.entries(tables)) {
-      const keys: { name?: string; columns: string[]; table: string; refColumns: string[] }[] = [
-        ...(t.constraints?.foreignKeys ?? []).map((f) => ({
-          ...(f.name === undefined ? {} : { name: f.name }),
-          columns: [...f.columns],
-          table: f.references.table,
-          refColumns: [...f.references.columns],
-        })),
-        ...Object.entries(t.columns).flatMap(([c, b]) =>
-          b._def.references
-            ? [
-                {
-                  name: columnConstraintName(owner, c, "foreign_key"),
-                  columns: [c],
-                  table: b._def.references.table,
-                  refColumns: [b._def.references.column],
-                },
-              ]
-            : [],
-        ),
-      ]
-      for (const k of keys) {
-        const uses =
-          (owner === table && k.columns.includes(column)) ||
-          (k.table === table && k.refColumns.includes(column))
-        if (!uses || (k.name !== undefined && dropped.has(`${owner}.${k.name}`))) continue
-        throw new InvalidMigrationPlanError(
-          `cannot change the type of "${table}"."${column}" on ${dialect}: foreign key ${k.name === undefined ? "" : `"${k.name}" `}on "${owner}" (${k.columns.join(", ")}) → "${k.table}" (${k.refColumns.join(", ")}) uses it, and ${dialect} does not alter a column that a foreign key uses. Drop the foreign key, change both columns, and add it again; no data is touched.`,
-        )
-      }
-    }
-  }
 }
 
 function assertIndexableColumns(dialect: string, after: SchemaLike): void {
@@ -320,6 +295,11 @@ export async function runPlan(
     throw new MigrationRequiresDriverError("applyMigration")
   }
 
+  if (db.dialectName() === "sqlite" && opts.transaction === false && plan.nodes.some(isRebuild)) {
+    throw new InvalidConfigError(
+      "this migration rebuilds a SQLite table, and only the transaction undoes a rebuild that fails half way. Remove transaction: false.",
+    )
+  }
   if (db.dialectName() === "sqlite") await assertSqliteConstraintSteps(db, plan.nodes)
   const { lock } = opts
   if (isCustom(lock)) {
@@ -338,43 +318,65 @@ async function runSteps(
   const { ddlLockTimeoutMs } = opts
   const lockTimeoutMs = opts.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS
   const searchPath = searchPathStep(db, opts)
+  const total = plan.steps.length
 
   if (opts.transaction ?? db.transactionalDdl()) {
-    const inTransaction = async (tx: MigrationDb): Promise<ApplyResult> => {
-      if (locked) await takeLock(tx, "transaction", lockTimeoutMs)
-      const limited = dialect === "pg" && ddlLockTimeoutMs !== undefined
-      const before = limited ? await readLockWait(tx) : undefined
-      if (limited) {
-        await send(tx, `SET LOCAL lock_timeout = '${lockWaitValue(dialect, ddlLockTimeoutMs)}'`)
+    const groups = stepGroups(plan)
+    const rebuilds = dialect === "sqlite" && plan.nodes.some(isRebuild)
+    const inTransaction =
+      (group: StepGroup, takesLock: boolean, committed: readonly string[] = []) =>
+      async (tx: MigrationDb): Promise<ApplyResult> => {
+        if (takesLock) await takeLock(tx, "transaction", lockTimeoutMs)
+        const limited = dialect === "pg" && ddlLockTimeoutMs !== undefined
+        const before = limited ? await readLockWait(tx) : undefined
+        if (limited) {
+          await send(tx, `SET LOCAL lock_timeout = '${lockWaitValue(dialect, ddlLockTimeoutMs)}'`)
+        }
+        if (searchPath) await tx.executeCompiledNoRows(searchPath)
+        const steps = (beforeStep?: BeforeStep): Promise<ApplyResult> =>
+          executeSteps(tx, group, { transactional: true, total, committed, beforeStep })
+        const result = await (rebuilds ? checkedRebuild(tx, plan, steps) : steps())
+        // In a caller's transaction this one is a savepoint, and SET LOCAL outlives its release.
+        if (before !== undefined) await send(tx, `SET LOCAL lock_timeout = '${before}'`)
+        return result
       }
-      if (searchPath) await tx.executeCompiledNoRows(searchPath)
-      const result = await executeSteps(tx, plan, { transactional: true })
-      // In a caller's transaction this one is a savepoint, and SET LOCAL outlives its release.
-      if (before !== undefined) await send(tx, `SET LOCAL lock_timeout = '${before}'`)
-      return result
+    if (groups.length > 1) {
+      const each = async (on: MigrationDb): Promise<ApplyResult> => {
+        const statements: string[] = []
+        for (const group of groups) {
+          const done = await on.transaction(inTransaction(group, false, [...statements]))
+          statements.push(...done.statements)
+        }
+        return { applied: statements.length, statements }
+      }
+      if (!locked) return each(db)
+      return pinned(db, (conn) => sessionLock(conn, lockTimeoutMs, () => each(conn)))
     }
+    const whole = inTransaction(groups[0]!, locked)
     // A driver with its own transaction() keeps its own busy timeout unless one is asked for.
     const waits = opts.lockTimeoutMs !== undefined || ddlLockTimeoutMs !== undefined
-    if (dialect === "sqlite" && (waits || (locked && sendsBegin(db)))) {
-      const limits = { lockTimeoutMs: locked ? lockTimeoutMs : undefined, ddlLockTimeoutMs }
-      return pinned(db, (conn) => sqliteTransaction(conn, limits, inTransaction))
-    }
+    const limits = { lockTimeoutMs: locked ? lockTimeoutMs : undefined, ddlLockTimeoutMs }
+    const sqliteWaits = dialect === "sqlite" && (waits || (locked && sendsBegin(db)))
+    const begin = (conn: MigrationDb): Promise<ApplyResult> =>
+      sqliteWaits ? sqliteTransaction(conn, limits, whole) : conn.transaction(whole)
+    if (rebuilds) return pinned(db, (conn) => withoutForeignKeys(conn, () => begin(conn)))
+    if (sqliteWaits) return pinned(db, begin)
     if (dialect === "mssql" && ddlLockTimeoutMs !== undefined) {
       return pinned(db, (conn) =>
-        withDdlLockWait(conn, ddlLockTimeoutMs, () => conn.transaction(inTransaction)),
+        withDdlLockWait(conn, ddlLockTimeoutMs, () => conn.transaction(whole)),
       )
     }
-    return db.transaction(inTransaction)
+    return db.transaction(whole)
   }
 
   const advisory = locked && hasAdvisoryLock(dialect)
   if (!advisory && !searchPath && ddlLockTimeoutMs === undefined) {
-    return executeSteps(db, plan, { transactional: false })
+    return executeSteps(db, plan, { total, transactional: false })
   }
   return pinned(db, async (conn) => {
     const withPath = (pause?: LockWaitPause): Promise<ApplyResult> => {
       const steps = (): Promise<ApplyResult> =>
-        executeSteps(conn, plan, { transactional: false, pause })
+        executeSteps(conn, plan, { total, transactional: false, pause })
       if (!searchPath) return steps()
       return around(
         () => send(conn, searchPath.sql),
@@ -389,6 +391,30 @@ async function runSteps(
     return advisory ? sessionLock(conn, lockTimeoutMs, run) : run()
   })
 }
+
+interface StepGroup {
+  readonly steps: readonly CompiledQuery[]
+  readonly nodes: readonly DDLNode[]
+}
+
+/** The transactions of a plan: neighbouring `shared` steps are one, every other step stands alone. */
+function stepGroups(plan: MigrationPlan): StepGroup[] {
+  const groups: { mode: StepMode; steps: CompiledQuery[]; nodes: DDLNode[] }[] = []
+  plan.steps.forEach((step, i) => {
+    const mode = plan.modes?.[i] ?? "shared"
+    let open = groups.at(-1)
+    if (open === undefined || mode !== "shared" || open.mode !== "shared") {
+      open = { mode, steps: [], nodes: [] }
+      groups.push(open)
+    }
+    open.steps.push(step)
+    open.nodes.push(plan.nodes[i]!)
+  })
+  return groups
+}
+
+/** Runs before a step and can hand back the statement to send in its place. */
+type BeforeStep = (index: number) => Promise<CompiledQuery | undefined>
 
 /** Runs one statement with the wait the session had before. */
 type LockWaitPause = (step: () => Promise<void>) => Promise<void>
@@ -442,7 +468,13 @@ async function assertSqliteConstraintSteps(
   const uses = nodes.some(
     (n) =>
       n.type === "alter_table" &&
-      n.actions.some((a) => a.kind === "add_constraint" || a.kind === "drop_constraint"),
+      n.actions.some(
+        (a) =>
+          a.kind === "add_constraint" ||
+          a.kind === "drop_constraint" ||
+          (a.kind === "alter_column" &&
+            (a.set.type === "set_not_null" || a.set.type === "drop_not_null")),
+      ),
   )
   const minimum = FEATURES.ALTER_TABLE_CONSTRAINTS.since.sqlite
   const driver = db.driverOrNull()
@@ -453,7 +485,7 @@ async function assertSqliteConstraintSteps(
   const version = String(rows[0]?.version ?? "")
   if (!versionAtLeast(version, minimum)) {
     throw new InvalidMigrationPlanError(
-      `this migration adds or drops a constraint on an existing table, which SQLite does from ${minimum}; the database runs ${version}. Create the table anew, copy the rows and drop the old one.`,
+      `this migration alters a constraint of an existing table in place, which SQLite does from ${minimum}; the database runs ${version}. Pass its version to sqliteDialect({ version }), and the plan rebuilds the table instead.`,
     )
   }
 }
@@ -537,27 +569,40 @@ function searchPathStep(db: MigrationDb, opts: MigrationOptions): CompiledQuery 
   if (db.dialectName() !== "pg" || opts.searchPath === undefined || opts.searchPath === "public") {
     return undefined
   }
-  const scope = db.transactionalDdl() && (opts.transaction ?? true) ? "LOCAL " : ""
-  return { sql: `SET ${scope}search_path TO ${quoteIdentifier(opts.searchPath, "pg")}`, params: [] }
+  const local = db.transactionalDdl() && (opts.transaction ?? true)
+  return {
+    sql: `SET ${local ? "LOCAL " : ""}search_path TO ${quoteIdentifier(opts.searchPath, "pg")}`,
+    params: [],
+  }
 }
 
 async function executeSteps(
   db: MigrationDb,
-  plan: MigrationPlan,
-  ctx: { transactional: boolean; pause?: LockWaitPause | undefined },
+  group: StepGroup,
+  ctx: {
+    transactional: boolean
+    /** Steps of the whole plan. */
+    total: number
+    /** Statements of the transactions that were committed before this one. */
+    committed?: readonly string[]
+    pause?: LockWaitPause | undefined
+    beforeStep?: BeforeStep | undefined
+  },
 ): Promise<ApplyResult> {
-  const { steps, nodes } = plan
+  const { steps, nodes } = group
+  const committed = ctx.committed ?? []
   const statements: string[] = []
-  for (const [index, step] of steps.entries()) {
+  for (const [index, planned] of steps.entries()) {
+    const step = (await ctx.beforeStep?.(index)) ?? planned
     const run = async (): Promise<void> => {
       try {
         await db.executeCompiledNoRows(step)
       } catch (cause) {
         throw new MigrationStepError({
-          index,
-          total: steps.length,
+          index: committed.length + index,
+          total: ctx.total,
           sql: step.sql,
-          applied: ctx.transactional ? [] : statements,
+          applied: ctx.transactional ? committed : [...committed, ...statements],
           transactional: ctx.transactional,
           dialect: db.dialectName(),
           cause,
@@ -578,8 +623,8 @@ function isConcurrent(node: DDLNode | undefined): boolean {
 /**
  * Thrown by `applyMigration` / `runPlan` when a step fails. `cause` is the driver's error,
  * unchanged. `index` is the zero-based position in `plan.steps`. `applied` lists the statements that
- * stay applied: none when the run was wrapped in a transaction (it was rolled back), every earlier
- * statement when it was not.
+ * stay applied: none when the run was wrapped in a transaction (it was rolled back), those of the
+ * transactions committed before when the plan has several, every earlier statement without one.
  */
 export class MigrationStepError extends SumakError {
   readonly code = "SUMAK_MIGRATE_STEP_FAILED"
@@ -599,11 +644,14 @@ export class MigrationStepError extends SumakError {
     cause: unknown
   }) {
     const n = args.applied.length
+    const count = `${n} earlier statement${n === 1 ? "" : "s"} stay${n === 1 ? "s" : ""} applied because`
     const tail = args.transactional
-      ? "rolled back, nothing from this migration stays applied"
+      ? n === 0
+        ? "rolled back, nothing from this migration stays applied"
+        : `rolled back; ${count} ${n === 1 ? "it was" : "they were"} committed before this transaction`
       : n === 0
         ? "no earlier statement ran"
-        : `${n} earlier statement${n === 1 ? "" : "s"} stay${n === 1 ? "s" : ""} applied because ${
+        : `${count} ${
             args.dialect === "mysql"
               ? "mysql DDL is not transactional"
               : "the migration ran without a transaction"

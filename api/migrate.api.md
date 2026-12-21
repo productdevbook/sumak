@@ -106,9 +106,10 @@ export interface DiffOptions {
    *
    * Keys are `"<table>.<column>"` like `renames.columns`. The
    * expression is a sumak `Expression<any>` (or raw AST
-   * `ExpressionNode` for advanced use). MSSQL / MySQL / SQLite
-   * silently drop the `USING` clause at print time — the syntax is
-   * PG-only.
+   * `ExpressionNode` for advanced use). On SQLite the table is rebuilt
+   * and the expression is what the copy selects for the column. MSSQL
+   * and MySQL silently drop the `USING` clause at print time — the
+   * syntax is PG-only.
    */
   typeMigrations?: Record<string, {
     using: {
@@ -127,12 +128,33 @@ export interface DiffOptions {
    * ```
    *
    * The column is added nullable, every row is set to the expression, then the column is made
-   * NOT NULL. SQLite cannot change nullability, so there the expression becomes the column's
-   * default and the column is added NOT NULL in one step. Without an entry the diff throws.
+   * NOT NULL. On SQLite a constant becomes the column's default and the column is added NOT NULL
+   * in one step; anything else, and any table that is rebuilt, gets it as the value the copy
+   * selects. Without an entry the diff throws.
    */
   backfill?: Record<string, {
     node: ExpressionNode;
   } | ExpressionNode>;
+  /**
+   * PostgreSQL cannot remove or reorder the values of an enum, so such a change throws
+   * {@link EnumMigrationError}. With `true` the type is built anew: the old one is renamed, the
+   * new one is created, every column that uses it is cast through text, and the old one is
+   * dropped. The steps run in one transaction. A row that holds a removed value fails the cast
+   * and rolls everything back, and so does a view or policy that depends on the column. The
+   * change is destructive: it needs `allowDestructive: true` as well.
+   *
+   * ```ts
+   * import { defineSchema, serial, text } from "sumak"
+   * import { diffSchemas } from "sumak/migrate"
+   *
+   * const tables = { users: { id: serial().primaryKey(), name: text() } }
+   * const before = defineSchema({ tables, enums: { mood: ["sad", "ok", "happy"] } })
+   * const after = defineSchema({ tables, enums: { mood: ["ok", "happy"] } })
+   *
+   * diffSchemas(before, after, { enumRebuild: true, allowDestructive: true })
+   * ```
+   */
+  enumRebuild?: boolean;
 }
 ````
 
@@ -216,6 +238,8 @@ export interface LiveSchemaOptions {
 /** What the migration runner and the live-schema readers need of a `sumak()` instance. */
 export interface MigrationDb {
   dialectName(): SQLDialect;
+  /** The dialect with its version; without it a plan is made for the oldest supported version. */
+  readonly dialect?: DialectLike;
   transactionalDdl(): boolean;
   compile(node: ASTNode): CompiledQuery;
   driverOrNull(): Driver | undefined;
@@ -302,10 +326,10 @@ export declare class MigrationLockTimeoutError extends SumakError {
  */
 export interface MigrationOptions extends DiffOptions {
   /**
-   * When true, wrap the whole migration in a single transaction via
-   * `db.transaction()`. Recommended — if any statement fails, everything
-   * rolls back. Requires a driver. Defaults to true where DDL is transactional and to false on MySQL; an
-   * explicit true on MySQL throws SumakError.
+   * When true, run the migration in transactions by the `modes` of its plan: one transaction for
+   * everything, unless a step has to be committed before the next one. If a statement fails, its
+   * transaction rolls back. Requires a driver. Defaults to true where DDL is transactional and to false on MySQL; an
+   * explicit true on MySQL throws SumakError, and so does false for a plan that rebuilds a SQLite table.
    */
   transaction?: boolean;
   /**
@@ -314,7 +338,7 @@ export interface MigrationOptions extends DiffOptions {
    * `"advisory"` (the default; `true` means the same) is a database lock on the connection that
    * runs the migration:
    *   - **pg**: `pg_try_advisory_xact_lock` right after BEGIN, asked again until it is free and
-   *     released by COMMIT or ROLLBACK; with `transaction: false`, `pg_try_advisory_lock` /
+   *     released by COMMIT or ROLLBACK; with `transaction: false` or a plan of several transactions, `pg_try_advisory_lock` /
    *     `pg_advisory_unlock` on one pinned connection.
    *   - **mysql**: `GET_LOCK` / `RELEASE_LOCK` on one pinned connection.
    *   - **mssql**: `sp_getapplock` owned by the transaction; with `transaction: false`, owned by
@@ -375,6 +399,12 @@ export interface MigrationPlan {
   readonly nodes: readonly DDLNode[];
   /** Compiled (sql, params) for each node, same order. */
   readonly steps: readonly CompiledQuery[];
+  /**
+   * The {@link StepMode} of each step, same order. `ALTER TYPE … ADD VALUE` is `own`, because
+   * PostgreSQL refuses a new value until the transaction that added it has committed. On MySQL
+   * and MariaDB, which commit every DDL statement, all steps are `none`.
+   */
+  readonly modes: readonly StepMode[];
   /** True iff a step is destructive by {@link isDestructive}: a drop, a truncate or a narrowed column type. */
   readonly hasDestructiveSteps: boolean;
 }
@@ -422,8 +452,8 @@ export declare class MigrationRequiresDriverError extends SumakError {
 /**
  * Thrown by `applyMigration` / `runPlan` when a step fails. `cause` is the driver's error,
  * unchanged. `index` is the zero-based position in `plan.steps`. `applied` lists the statements that
- * stay applied: none when the run was wrapped in a transaction (it was rolled back), every earlier
- * statement when it was not.
+ * stay applied: none when the run was wrapped in a transaction (it was rolled back), those of the
+ * transactions committed before when the plan has several, every earlier statement without one.
  */
 export declare class MigrationStepError extends SumakError {
   readonly code = "SUMAK_MIGRATE_STEP_FAILED";
@@ -459,6 +489,20 @@ export declare class MigrationStepError extends SumakError {
  * source of truth.
  */
 export type SchemaDef = Record<string, Record<string, ColumnBuilder<any, any, any>> | TableDefinition<string, Record<string, ColumnBuilder<any, any, any>>> | NormalizedTable>;
+````
+
+## StepMode
+
+- stability: stable
+- declared in: dist/migrate/runner.d.mts
+
+````ts
+/**
+ * How a step of a plan is committed: `shared` runs in one transaction with its `shared`
+ * neighbours, `own` in a transaction of its own that is committed before the next step, and
+ * `none` outside any transaction.
+ */
+export type StepMode = "shared" | "own" | "none";
 ````
 
 ## applyMigration

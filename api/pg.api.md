@@ -265,6 +265,26 @@ export declare function arrayReplace<A extends ArrayArg>(arr: A, find: Arg<Eleme
 export declare function arrayToString<A extends ArrayArg>(arr: A, separator: Arg<string>, nullString?: Arg<string>): Expression<Maybe<A, string>>;
 ````
 
+## atan2
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * The angle of the point (x, y) in radians, from -pi to pi. The first argument is y.
+ *
+ * @example
+ * ```ts
+ * import { atan2 } from "sumak/mssql"
+ *
+ * mssqlDb.selectFrom("users").select(({ users }) => ({ angle: atan2(users.age, 10) })).toSQL()
+ * // SELECT ATN2([age], @p0) AS [angle] FROM [users]
+ * ```
+ */
+export declare function atan2<A extends Arg<Num>, B extends Arg<Num>>(y: A, x: B): Expression<Maybe<A | B, number>>;
+````
+
 ## avg
 
 - stability: stable
@@ -390,6 +410,26 @@ export declare function coalesce<const A extends readonly [Arg<unknown>, ...Arg<
 export declare function concat<const A extends readonly [Arg<Str>, ...Arg<Str>[]]>(...args: A): Expression<Maybe<A[number], string>>;
 ````
 
+## concatWs
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * The values joined by `separator`. A NULL value is skipped, not printed as an empty string.
+ *
+ * @example
+ * ```ts
+ * import { concatWs } from "sumak/pg"
+ *
+ * db.selectFrom("users").select(({ users }) => ({ line: concatWs(", ", users.name, users.bio) })).toSQL()
+ * // SELECT concat_ws($1::text, "name", "bio") AS "line" FROM "users"
+ * ```
+ */
+export declare function concatWs(separator: Arg<string>, first: Arg<Str>, second: Arg<Str>, ...rest: Arg<Str>[]): Expression<string>;
+````
+
 ## corr
 
 - stability: stable
@@ -407,6 +447,27 @@ export declare function corr(y: Arg<Num>, x: Arg<Num>): Expression<number | null
 
 ````ts
 export declare function cos<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>>;
+````
+
+## cosineDistance
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * The cosine distance of two pgvector values (`<=>`), from 0 to 2: 1 minus the cosine similarity.
+ * An index with `vector_cosine_ops` serves an ascending order by it.
+ *
+ * @example
+ * ```ts
+ * import { cosineDistance } from "sumak/pg"
+ *
+ * db.selectFrom("articles").select(({ articles }) => ({ distance: cosineDistance(articles.embedding, [1, 2, 3]) })).toSQL()
+ * // SELECT ("embedding" <=> $1::vector) AS "distance" FROM "articles"
+ * ```
+ */
+export declare function cosineDistance<A extends ExpressionLike<readonly number[] | null>>(column: A, value: VectorArg): Expression<Maybe<A, number>>;
 ````
 
 ## count
@@ -475,6 +536,30 @@ export declare function currval(sequence: string): Expression<number>;
 
 ````ts
 export declare function dateAdd<A extends Arg<Time>>(x: A, amount: number, unit: DateIntervalUnit): Expression<Maybe<A, Date>>;
+````
+
+## dateDiff
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * How many calendar boundaries lie between `start` and `end`, as SQL Server counts them: from
+ * 31 December to 1 January is 1 day, 1 month and 1 year. It is negative when `end` is earlier.
+ * These are not completed units: MySQL's `TIMESTAMPDIFF` counts those.
+ *
+ * On PostgreSQL a `timestamptz` is read in the time zone of the session, and a plain `Date` in UTC.
+ *
+ * @example
+ * ```ts
+ * import { dateDiff, now } from "sumak/pg"
+ *
+ * db.selectFrom("users").select(({ users }) => ({ days: dateDiff("day", users.deletedAt, now()) })).toSQL()
+ * // SELECT (NOW()::date - "deletedAt"::date) AS "days" FROM "users"
+ * ```
+ */
+export declare function dateDiff<A extends Arg<Time>, B extends Arg<Time>>(unit: "day" | "month" | "year", start: A, end: B): Expression<Maybe<A | B, number>>;
 ````
 
 ## dateSub
@@ -597,6 +682,44 @@ export declare function grouping(...columns: [GroupingItem, ...GroupingItem[]]):
 export declare function groupingSets(sets: ReadonlyArray<ReadonlyArray<GroupingItem>>): Expression<unknown>;
 ````
 
+## highlight
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * The text of a column with the matches of a `textSearch()` between `start` and `stop`.
+ *
+ * PostgreSQL takes the column first and prints `ts_headline`; the markers may not hold a comma, a
+ * quote or a backslash. SQLite takes the search first and `column`, the position of the column in
+ * the FTS5 table from 0; the table is in FROM without an alias. The text itself is not escaped:
+ * escape it before you put it in HTML.
+ *
+ * @example
+ * ```ts
+ * import { highlight, textSearch } from "sumak/pg"
+ *
+ * db.selectFrom("articles")
+ *   .select(({ articles }) => ({
+ *     text: highlight(articles.body, textSearch([articles.body], "sumak"), { start: "<b>", stop: "</b>" }),
+ *   }))
+ *   .toSQL()
+ * // SELECT ts_headline("body", to_tsquery($1), $2) AS "text" FROM "articles"
+ * ```
+ */
+export declare function highlight<A extends ExpressionLike<Str>>(column: A, search: ExpressionLike<boolean>, markers: {
+  start: string;
+  stop: string;
+}): Expression<Maybe<A, string>>;
+
+export declare function highlight(search: ExpressionLike<boolean>, options: {
+  column: number;
+  start: string;
+  stop: string;
+}): Expression<string | null>;
+````
+
 ## inet
 
 - stability: stable
@@ -645,6 +768,93 @@ export declare function jsonAgg<A extends Arg<unknown>>(x: A): Expression<Of<A>[
 export declare function jsonBuildObject<R extends Readonly<Record<string, Arg<unknown>>>>(fields: R): Expression<{ [K in keyof R]: Of<R[K]>; }>;
 ````
 
+## jsonConcat
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * Two jsonb values joined: the keys of `b` replace those of `a` at the top level, and arrays are
+ * appended. A plain value is bound as JSON. The result keeps the type of `a`.
+ *
+ * @example
+ * ```ts
+ * import { jsonConcat } from "sumak/pg"
+ *
+ * db.update("articles").set(({ articles }) => ({ meta: jsonConcat(articles.meta, { status: "live" }) })).where(({ articles }) => articles.id.eq(1)).toSQL()
+ * // UPDATE "articles" SET "meta" = ("meta" || $1::jsonb) WHERE ("id" = $2)
+ * ```
+ */
+export declare function jsonConcat<A extends ExpressionLike<unknown>>(a: A, b: unknown): Expression<Of<A>>;
+````
+
+## jsonContainedBy
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * True when the jsonb `b` contains the jsonb `a`: `jsonContains` the other way round, with
+ * PostgreSQL's containment.
+ *
+ * @example
+ * ```ts
+ * import { jsonContainedBy } from "sumak/pg"
+ *
+ * db.selectFrom("articles").select("id").where(({ articles }) => jsonContainedBy(articles.meta, { status: "live", lang: "en" })).toSQL()
+ * // SELECT "id" FROM "articles" WHERE ("meta" <@ $1::jsonb)
+ * ```
+ */
+export declare function jsonContainedBy<A extends ExpressionLike<unknown>>(a: A, b: unknown): Expression<Maybe<A, boolean>>;
+````
+
+## jsonContains
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * True when the JSON `a` contains the JSON `b`: a plain value, which is bound as JSON, or an
+ * expression. On PostgreSQL `a` is a `jsonb` expression, and a GIN index on it serves the call.
+ *
+ * Each database has its own containment. On MySQL and MariaDB an array contains what one of its
+ * elements contains: `[[1, 2]]` contains `[1]`, `[{ "a": 1, "b": 2 }]` contains `{ "a": 1 }` and
+ * `{ "a": [1, 2] }` contains `{ "a": 1 }`. None of the three is true on PostgreSQL.
+ *
+ * @example
+ * ```ts
+ * import { jsonContains } from "sumak/pg"
+ *
+ * db.selectFrom("articles").select("id").where(({ articles }) => jsonContains(articles.meta, { status: "live" })).toSQL()
+ * // SELECT "id" FROM "articles" WHERE ("meta" @> $1::jsonb)
+ * ```
+ */
+export declare function jsonContains<A extends ExpressionLike<unknown>>(a: A, b: unknown): Expression<Maybe<A, boolean>>;
+````
+
+## jsonDeletePath
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * The jsonb value without what is at `path`: keys, and indexes into arrays.
+ *
+ * @example
+ * ```ts
+ * import { jsonDeletePath } from "sumak/pg"
+ *
+ * db.update("articles").set(({ articles }) => ({ meta: jsonDeletePath(articles.meta, ["tags", 0]) })).where(({ articles }) => articles.id.eq(1)).toSQL()
+ * // UPDATE "articles" SET "meta" = ("meta" #- $1::text[]) WHERE ("id" = $2)
+ * ```
+ */
+export declare function jsonDeletePath<A extends ExpressionLike<unknown>>(a: A, path: readonly (string | number)[]): Expression<Of<A>>;
+````
+
 ## jsonExists
 
 - stability: stable
@@ -652,6 +862,66 @@ export declare function jsonBuildObject<R extends Readonly<Record<string, Arg<un
 
 ````ts
 export declare function jsonExists<A extends Arg<unknown>>(json: A, path: string): Expression<Maybe<A, boolean>>;
+````
+
+## jsonHasAllKeys
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * True when the jsonb value has every one of the keys at its top level.
+ *
+ * @example
+ * ```ts
+ * import { jsonHasAllKeys } from "sumak/pg"
+ *
+ * db.selectFrom("articles").select("id").where(({ articles }) => jsonHasAllKeys(articles.meta, ["title", "lang"])).toSQL()
+ * // SELECT "id" FROM "articles" WHERE ("meta" ?& $1::text[])
+ * ```
+ */
+export declare function jsonHasAllKeys<A extends ExpressionLike<unknown>>(a: A, keys: Arg<readonly string[]>): Expression<Maybe<A, boolean>>;
+````
+
+## jsonHasAnyKey
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * True when the jsonb value has at least one of the keys at its top level.
+ *
+ * @example
+ * ```ts
+ * import { jsonHasAnyKey } from "sumak/pg"
+ *
+ * db.selectFrom("articles").select("id").where(({ articles }) => jsonHasAnyKey(articles.meta, ["draft", "hidden"])).toSQL()
+ * // SELECT "id" FROM "articles" WHERE ("meta" ?| $1::text[])
+ * ```
+ */
+export declare function jsonHasAnyKey<A extends ExpressionLike<unknown>>(a: A, keys: Arg<readonly string[]>): Expression<Maybe<A, boolean>>;
+````
+
+## jsonHasKey
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * True when the jsonb object has the key, or the jsonb array has the string, at its top level.
+ *
+ * @example
+ * ```ts
+ * import { jsonHasKey } from "sumak/pg"
+ *
+ * db.selectFrom("articles").select("id").where(({ articles }) => jsonHasKey(articles.meta, "draft")).toSQL()
+ * // SELECT "id" FROM "articles" WHERE ("meta" ? $1)
+ * ```
+ */
+export declare function jsonHasKey<A extends ExpressionLike<unknown>>(a: A, key: Arg<string>): Expression<Maybe<A, boolean>>;
 ````
 
 ## jsonQuery
@@ -665,6 +935,29 @@ export declare function jsonQuery<T = unknown>(json: Arg<unknown>, path: string,
 }): Expression<T | null>;
 ````
 
+## jsonSet
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * The jsonb value with `value` at `path`: keys, and indexes into arrays. With `create: false` a
+ * path that is missing leaves the value as it was. A plain `value` is bound as JSON.
+ *
+ * @example
+ * ```ts
+ * import { jsonSet } from "sumak/pg"
+ *
+ * db.update("articles").set(({ articles }) => ({ meta: jsonSet(articles.meta, ["status"], "live") })).where(({ articles }) => articles.id.eq(1)).toSQL()
+ * // UPDATE "articles" SET "meta" = jsonb_set("meta", $1::text[], $2::jsonb, true) WHERE ("id" = $3)
+ * ```
+ */
+export declare function jsonSet<A extends ExpressionLike<unknown>>(a: A, path: readonly (string | number)[], value: unknown, options?: {
+  create?: boolean;
+}): Expression<Of<A>>;
+````
+
 ## jsonValue
 
 - stability: stable
@@ -675,6 +968,48 @@ export declare function jsonQuery<T = unknown>(json: Arg<unknown>, path: string,
 export declare function jsonValue<T = unknown>(json: Arg<unknown>, path: string, options?: {
   returning?: string;
 }): Expression<T | null>;
+````
+
+## l1Distance
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * The taxicab distance of two pgvector values (`<+>`), from pgvector 0.7.0. An index with
+ * `vector_l1_ops` serves an ascending order by it.
+ *
+ * @example
+ * ```ts
+ * import { l1Distance } from "sumak/pg"
+ *
+ * db.selectFrom("articles").select(({ articles }) => ({ distance: l1Distance(articles.embedding, [1, 2, 3]) })).toSQL()
+ * // SELECT ("embedding" <+> $1::vector) AS "distance" FROM "articles"
+ * ```
+ */
+export declare function l1Distance<A extends ExpressionLike<readonly number[] | null>>(column: A, value: VectorArg): Expression<Maybe<A, number>>;
+````
+
+## l2Distance
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * The Euclidean distance of two pgvector values (`<->`): `value` is an array of numbers or another
+ * vector column. An index with `vector_l2_ops` serves an ascending order by it.
+ *
+ * @example
+ * ```ts
+ * import { l2Distance } from "sumak/pg"
+ *
+ * db.selectFrom("articles").select("id").orderBy(({ articles }) => l2Distance(articles.embedding, [1, 2, 3])).limit(5).toSQL()
+ * // SELECT "id" FROM "articles" ORDER BY ("embedding" <-> $1::vector) ASC LIMIT $2
+ * ```
+ */
+export declare function l2Distance<A extends ExpressionLike<readonly number[] | null>>(column: A, value: VectorArg): Expression<Maybe<A, number>>;
 ````
 
 ## lag
@@ -718,6 +1053,26 @@ export declare function lead<A extends Arg<unknown>, B extends Arg<unknown>>(x: 
 export declare function least<const A extends readonly [Arg<unknown>, Arg<unknown>, ...Arg<unknown>[]]>(...args: A): Expression<Maybe<A[number], Of<A[number]> & {}>>;
 ````
 
+## left
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * The first `length` characters.
+ *
+ * @example
+ * ```ts
+ * import { left } from "sumak/pg"
+ *
+ * db.selectFrom("users").select(({ users }) => ({ initial: left(users.name, 1) })).toSQL()
+ * // SELECT left("name", 1) AS "initial" FROM "users"
+ * ```
+ */
+export declare function left<A extends Arg<Str>>(s: A, length: number): Expression<Maybe<A, string>>;
+````
+
 ## length
 
 - stability: stable
@@ -753,6 +1108,28 @@ export declare function log<A extends Arg<Num>>(x: A): Expression<Maybe<A, numbe
 
 ````ts
 export declare function lower<A extends Arg<Str>>(s: A): Expression<Maybe<A, string>>;
+````
+
+## lpad
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * Fills `s` on the left with `fill` up to `length` characters; a longer `s` is cut to `length`.
+ * PostgreSQL and MySQL only: SQL Server and SQLite have no function for it. A plain `fill` cannot
+ * be empty, because the databases disagree on what that means.
+ *
+ * @example
+ * ```ts
+ * import { lpad } from "sumak/pg"
+ *
+ * db.selectFrom("users").select(({ users }) => ({ ref: lpad(users.name, 8, "0") })).toSQL()
+ * // SELECT lpad("name", 8, $1) AS "ref" FROM "users"
+ * ```
+ */
+export declare function lpad<A extends Arg<Str>>(s: A, length: number, fill: Arg<string>): Expression<Maybe<A, string>>;
 ````
 
 ## ltrim
@@ -799,6 +1176,27 @@ export declare function mergeAction(): Expression<string>;
 
 ````ts
 export declare function min<A extends Arg<unknown>>(x: A): Expression<Of<A> | null>;
+````
+
+## negativeInnerProduct
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * The inner product of two pgvector values times -1 (`<#>`), so an ascending order, which an index
+ * with `vector_ip_ops` serves, finds the largest inner product first.
+ *
+ * @example
+ * ```ts
+ * import { negativeInnerProduct } from "sumak/pg"
+ *
+ * db.selectFrom("articles").select("id").orderBy(({ articles }) => negativeInnerProduct(articles.embedding, [1, 2, 3])).toSQL()
+ * // SELECT "id" FROM "articles" ORDER BY ("embedding" <#> $1::vector) ASC
+ * ```
+ */
+export declare function negativeInnerProduct<A extends ExpressionLike<readonly number[] | null>>(column: A, value: VectorArg): Expression<Maybe<A, number>>;
 ````
 
 ## nextval
@@ -955,6 +1353,27 @@ export declare function power<A extends Arg<Num>, B extends Arg<Num>>(base: A, e
 export declare function radians<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>>;
 ````
 
+## random
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * A random number from 0 up to, not including, 1: a new one for every row. SQL Server has none,
+ * its `RAND()` is one value for the whole statement.
+ *
+ * @example
+ * ```ts
+ * import { random } from "sumak/pg"
+ *
+ * db.selectFrom("users").select("id").orderBy(() => random()).limit(10).toSQL()
+ * // SELECT "id" FROM "users" ORDER BY random() ASC LIMIT $1
+ * ```
+ */
+export declare function random(): Expression<number>;
+````
+
 ## rank
 
 - stability: stable
@@ -1028,6 +1447,26 @@ export declare function regrR2(y: Arg<Num>, x: Arg<Num>): Expression<number | nu
 export declare function regrSlope(y: Arg<Num>, x: Arg<Num>): Expression<number | null>;
 ````
 
+## repeat
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * `s` repeated `times` times. SQLite has no function for it.
+ *
+ * @example
+ * ```ts
+ * import { repeat } from "sumak/mssql"
+ *
+ * mssqlDb.selectFrom("users").select({ line: repeat("-", 20) }).toSQL()
+ * // SELECT REPLICATE(@p0, 20) AS [line] FROM [users]
+ * ```
+ */
+export declare function repeat<A extends Arg<Str>>(s: A, times: number): Expression<Maybe<A, string>>;
+````
+
 ## replace
 
 - stability: stable
@@ -1044,6 +1483,26 @@ export declare function replace<A extends Arg<Str>>(s: A, needle: Arg<Str>, repl
 
 ````ts
 export declare function reverse<A extends Arg<Str>>(s: A): Expression<Maybe<A, string>>;
+````
+
+## right
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * The last `length` characters.
+ *
+ * @example
+ * ```ts
+ * import { right } from "sumak/sqlite"
+ *
+ * sqliteDb.selectFrom("users").select(({ users }) => ({ end: right(users.name, 2) })).toSQL()
+ * // SELECT substr("name", -2, 2) AS "end" FROM "users"
+ * ```
+ */
+export declare function right<A extends Arg<Str>>(s: A, length: number): Expression<Maybe<A, string>>;
 ````
 
 ## rollup
@@ -1071,6 +1530,26 @@ export declare function round<A extends Arg<Num>>(x: A, precision?: number): Exp
 
 ````ts
 export declare function rowNumber(): Expression<number>;
+````
+
+## rpad
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * Fills `s` on the right with `fill` up to `length` characters; the rules are those of `lpad`.
+ *
+ * @example
+ * ```ts
+ * import { rpad } from "sumak/mysql"
+ *
+ * mysqlDb.selectFrom("users").select(({ users }) => ({ ref: rpad(users.name, 8, ".") })).toSQL()
+ * // SELECT RPAD(`name`, 8, ?) AS `ref` FROM `users`
+ * ```
+ */
+export declare function rpad<A extends Arg<Str>>(s: A, length: number, fill: Arg<string>): Expression<Maybe<A, string>>;
 ````
 
 ## rtrim
@@ -1196,13 +1675,53 @@ export declare function sum(x: Arg<Num>, options?: {
 export declare function tan<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>>;
 ````
 
+## textRank
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * How well a row matches a `textSearch()`; a larger number is a better match on both databases.
+ * PostgreSQL prints `ts_rank`. SQLite prints `-bm25("table")`: the searched column belongs to an
+ * FTS5 table that is in FROM without an alias, and the same search is in WHERE.
+ *
+ * @example
+ * ```ts
+ * import { textRank, textSearch } from "sumak/pg"
+ *
+ * db.selectFrom("articles")
+ *   .select(({ articles }) => ({ id: articles.id, rank: textRank(textSearch([articles.body], "sumak")) }))
+ *   .where(({ articles }) => textSearch([articles.body], "sumak"))
+ *   .orderBy("rank", "DESC")
+ *   .toSQL()
+ * // SELECT "id", ts_rank(to_tsvector("body"), to_tsquery($1)) AS "rank" FROM "articles"
+ * //   WHERE (to_tsvector("body") @@ to_tsquery($2)) ORDER BY "rank" DESC
+ * ```
+ */
+export declare function textRank(search: ExpressionLike<boolean>): Expression<number>;
+````
+
 ## textSearch
 
 - stability: stable
 - declared in: dist/query/functions.d.mts
 
 ````ts
-/** Full-text search over columns: the printer picks the dialect's syntax. */
+/**
+ * Full-text search over columns: the printer picks the dialect's syntax. The mode `"web"` reads the
+ * query as a search box does (words, `"a phrase"`, `or`, `-not`) and never fails on it; it is
+ * PostgreSQL only.
+ *
+ * @example
+ * ```ts
+ * import { textSearch } from "sumak/pg"
+ *
+ * db.selectFrom("articles").select("id").where(({ articles }) => textSearch([articles.body], 'fast "type safe" -slow', { mode: "web", language: "english" })).toSQL()
+ * // SELECT "id" FROM "articles"
+ * //   WHERE (to_tsvector('english', "body") @@ websearch_to_tsquery('english', $1))
+ * ```
+ */
 export declare function textSearch(columns: readonly ExpressionLike<unknown>[], query: Arg<string>, options?: {
   mode?: FullTextSearchMode;
   language?: string;
@@ -1225,6 +1744,27 @@ export declare function toJson(x: Arg<unknown>): Expression<unknown>;
 
 ````ts
 export declare function trim<A extends Arg<Str>>(s: A): Expression<Maybe<A, string>>;
+````
+
+## trunc
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * Cuts `x` to `digits` decimal digits, toward zero. SQLite cuts to a whole number only: `digits`
+ * other than 0 throws there.
+ *
+ * @example
+ * ```ts
+ * import { trunc } from "sumak/pg"
+ *
+ * db.selectFrom("users").select(({ users }) => ({ decade: trunc(users.age, 1) })).toSQL()
+ * // SELECT trunc("age"::numeric, 1)::float8 AS "decade" FROM "users"
+ * ```
+ */
+export declare function trunc<A extends Arg<Num>>(x: A, digits?: number): Expression<Maybe<A, number>>;
 ````
 
 ## tsrange

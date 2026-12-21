@@ -69,7 +69,7 @@ export interface CliConfig {
    */
   readonly namespaces?: readonly string[]
   /**
-   * Settings of `migrate`; `generate` uses its `driver` too.
+   * Settings of `migrate`; `generate` uses its `driver` and `enumRebuild` too.
    *
    * ```ts
    * import { Pool } from "pg"
@@ -101,6 +101,12 @@ export interface CliConfig {
     readonly lockTimeoutMs?: number
     /** How long one statement waits for a table lock. No default. */
     readonly ddlLockTimeoutMs?: number
+    /**
+     * Rebuild a PostgreSQL enum that loses or reorders values, instead of refusing the change;
+     * `generate` reads it too. It needs `--allow-destructive` as well. See `enumRebuild` of
+     * `diffSchemas`.
+     */
+    readonly enumRebuild?: boolean
   }
 }
 

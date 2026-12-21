@@ -19,4 +19,4 @@ export {
   planMigration,
   runPlan,
 } from "./migrate/runner.ts"
-export type { ApplyResult, MigrationOptions, MigrationPlan } from "./migrate/runner.ts"
+export type { ApplyResult, MigrationOptions, MigrationPlan, StepMode } from "./migrate/runner.ts"

@@ -303,7 +303,7 @@ describe.skipIf(!enabled)("mysql — real server roundtrip", () => {
       await drop()
     })
 
-    it("names the foreign key that blocks the type change", async () => {
+    it("takes the foreign key off and puts it back when both columns change", async () => {
       const tables = {
         it_mysql_keys_users: { id: serial().primaryKey(), email: varchar(50) },
         it_mysql_keys_posts: {
@@ -317,9 +317,9 @@ describe.skipIf(!enabled)("mysql — real server roundtrip", () => {
       await legacy(true)
 
       const live = await readLiveSchema(db, schema)
-      expect(() => planMigration(db, live.before, schema)).toThrow(
-        /cannot change the type of "it_mysql_keys_users"\."id" on mysql: foreign key "legacy_author"/,
-      )
+      await applyMigration(db, live.before, schema, { allowDestructive: true })
+      const after = await readLiveSchema(db, schema)
+      expect(planMigration(db, after.before, schema).steps).toEqual([])
       await drop()
     })
   })

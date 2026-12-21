@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { generateCommand } from "../../src/cli/commands/generate.ts"
 import { migrateCommand } from "../../src/cli/commands/migrate.ts"
 import type { CliConfig } from "../../src/cli/config.ts"
 import { CliError } from "../../src/cli/errors.ts"
@@ -9,12 +10,12 @@ import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const Database = (await import("better-sqlite3" as any)).default as new (
   path: string,
-) => BetterSqlite3Database & { close(): void }
+) => BetterSqlite3Database & { close(): void; exec(sql: string): void }
 import { integer, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
 
-let db: BetterSqlite3Database & { close(): void }
+let db: BetterSqlite3Database & { close(): void; exec(sql: string): void }
 let stdout: string
 let stderr: string
 
@@ -129,11 +130,17 @@ describe("sumak migrate against a live SQLite database", () => {
     expect(await migrate(forVariant({ unique: true, extra: true }), "plan")).toBe("-- no changes\n")
   })
 
-  it("does not hide a changed default: SQLite cannot alter it and the printer says so", async () => {
+  it("rebuilds the table for a changed default, and then plans nothing", async () => {
     await migrate(forVariant(), "up")
-    await expect(migrate(forVariant({ score: 3 }), "plan")).rejects.toThrow(
-      /not supported in sqlite/,
-    )
+    db.exec("INSERT INTO sl_users (id, name) VALUES (1, 'a')")
+    await migrate(forVariant({ score: 3 }), "up")
+    db.exec("INSERT INTO sl_users (id, name) VALUES (2, 'b')")
+    expect(await betterSqlite3Driver(db).query("SELECT id, score FROM sl_users", [])).toEqual([
+      { id: 1, score: 0 },
+      { id: 2, score: 3 },
+    ])
+    expect(names()).toContain("sl_users_name_idx")
+    expect(await migrate(forVariant({ score: 3 }), "plan")).toBe("-- no changes\n")
   })
 
   it("refuses to drop a hand-written table and index without --allow-destructive", async () => {
@@ -156,7 +163,7 @@ describe("sumak migrate against a live SQLite database", () => {
     expect(await migrate(forVariant(), "plan")).toBe("-- no changes\n")
   })
 
-  it("warns, and plans nothing, when the live table's constraints differ", async () => {
+  it("rebuilds a table whose constraints differ", async () => {
     db.exec('CREATE TABLE "sl_t" ("a" integer NOT NULL, CHECK (a > 9))')
     const cfg = config(() =>
       defineSchema({
@@ -169,8 +176,147 @@ describe("sumak migrate against a live SQLite database", () => {
         },
       }),
     )
+    db.exec("INSERT INTO sl_t (a) VALUES (10)")
+    expect(await migrate(cfg, "plan")).toContain(
+      'CREATE TABLE "__sumak_new_sl_t" ("a" integer NOT NULL, CHECK (a > 0))',
+    )
+    await migrate(cfg, "up")
+    db.exec("INSERT INTO sl_t (a) VALUES (1)")
     expect(await migrate(cfg, "plan")).toBe("-- no changes\n")
-    expect(stderr).toContain("sl_t")
-    expect(stderr).toContain("constraints differ")
+  })
+
+  it("refuses a rebuild that converts text to numbers without --allow-destructive", async () => {
+    db.exec("CREATE TABLE sl_codes (code text NOT NULL); INSERT INTO sl_codes VALUES ('007')")
+    const cfg = config(() => defineSchema({ tables: { sl_codes: { code: integer().notNull() } } }))
+    const code = async () => (await betterSqlite3Driver(db).query("SELECT * FROM sl_codes", []))[0]
+    await expect(migrate(cfg, "up")).rejects.toThrow(/--allow-destructive[\s\S]*table sl_codes/)
+    await expect(generateCommand(cfg, { flags: {}, positional: [] })).rejects.toThrow(CliError)
+    expect(await code()).toEqual({ code: "007" })
+    await migrate(cfg, "up", { "allow-destructive": true })
+    expect(await code()).toEqual({ code: 7 })
+  })
+
+  it("generates a script that rebuilds the table on its own", async () => {
+    await migrate(forVariant(), "up")
+    db.exec("PRAGMA foreign_keys = ON; INSERT INTO sl_users (id, name) VALUES (1, 'a')")
+    db.exec("INSERT INTO sl_orders VALUES (1, 1, 1, 1)")
+    stdout = ""
+    await generateCommand(forVariant({ score: 3 }), { flags: {}, positional: [] })
+    const lines = stdout.split("\n").filter((l) => /^(PRAGMA|BEGIN|COMMIT)/.test(l))
+    expect(lines).toEqual([
+      "PRAGMA foreign_keys = OFF;",
+      "BEGIN IMMEDIATE;",
+      "PRAGMA legacy_alter_table = ON;",
+      "PRAGMA legacy_alter_table = OFF;",
+      "PRAGMA foreign_key_check;",
+      "COMMIT;",
+      "PRAGMA foreign_keys = ON;",
+    ])
+    db.exec(stdout)
+    expect(await migrate(forVariant({ score: 3 }), "plan")).toBe("-- no changes\n")
+    expect(await betterSqlite3Driver(db).query("SELECT order_no FROM sl_orders", [])).toEqual([
+      { order_no: 1 },
+    ])
+  })
+
+  describe("a generated script in a shell that goes on after an error", () => {
+    const required = config(() =>
+      defineSchema({
+        tables: {
+          sl_a: { id: integer().primaryKey(), v: text().notNull() },
+          sl_b: { id: integer().primaryKey(), v: text().notNull() },
+        },
+      }),
+    )
+    const generated = async (): Promise<string> => {
+      stdout = ""
+      await generateCommand(required, { flags: {}, positional: [] })
+      return stdout
+    }
+    const withoutBail = (script: string): string[] =>
+      script.split(";\n").flatMap((statement) => {
+        try {
+          db.exec(statement)
+          return []
+        } catch (error) {
+          return [(error as Error).message]
+        }
+      })
+    const rows = (table: string) =>
+      betterSqlite3Driver(db).query(`SELECT id, v FROM ${table} ORDER BY id`, [])
+
+    beforeEach(() => {
+      db.exec(`
+        CREATE TABLE sl_a (id integer PRIMARY KEY NOT NULL, v text);
+        CREATE TABLE sl_b (id integer PRIMARY KEY NOT NULL, v text);
+        INSERT INTO sl_a VALUES (1, 'a');
+        INSERT INTO sl_b VALUES (1, 'b');
+      `)
+    })
+
+    it("runs without an error when every row arrives", async () => {
+      expect(withoutBail(await generated())).toEqual([])
+      expect(await rows("sl_a")).toEqual([{ id: 1, v: "a" }])
+      expect(await rows("sl_b")).toEqual([{ id: 1, v: "b" }])
+      expect(names().sort()).toEqual(["sl_a", "sl_b"])
+      expect(await migrate(required, "plan")).toBe("-- no changes\n")
+    })
+
+    it("keeps the old table of every copy that fails", async () => {
+      db.exec("INSERT INTO sl_a VALUES (2, NULL); INSERT INTO sl_b VALUES (2, NULL)")
+      const errors = withoutBail(await generated())
+      expect(errors.some((e) => e.includes("NOT NULL constraint failed"))).toBe(true)
+      expect(errors).toContain("no such table: __sumak_old_sl_a")
+      expect(errors).toContain("no such table: __sumak_old_sl_b")
+      expect(await rows("sl_a")).toEqual([
+        { id: 1, v: "a" },
+        { id: 2, v: null },
+      ])
+      expect(await rows("sl_b")).toEqual([
+        { id: 1, v: "b" },
+        { id: 2, v: null },
+      ])
+      expect(names().sort()).toEqual(["sl_a", "sl_b"])
+    })
+
+    it("keeps both tables when only the first copy fails", async () => {
+      db.exec("INSERT INTO sl_a VALUES (2, NULL)")
+      withoutBail(await generated())
+      expect(await rows("sl_a")).toHaveLength(2)
+      expect(await rows("sl_b")).toEqual([{ id: 1, v: "b" }])
+      expect(names().sort()).toEqual(["sl_a", "sl_b"])
+    })
+
+    it("keeps the old table when the new one is not created", async () => {
+      const script = await generated()
+      const broken = script.replace(
+        'CREATE TABLE "__sumak_new_sl_a"',
+        'CREATE NOTHING "__sumak_new_sl_a"',
+      )
+      expect(broken).not.toBe(script)
+      withoutBail(broken)
+      expect(await rows("sl_a")).toEqual([{ id: 1, v: "a" }])
+      expect(names().sort()).toEqual(["sl_a", "sl_b"])
+    })
+
+    it("is refused when it would lose a clause a schema cannot declare", async () => {
+      db.exec("DROP TABLE sl_b")
+      db.exec(
+        "CREATE TABLE sl_b (id integer PRIMARY KEY NOT NULL, v text UNIQUE ON CONFLICT IGNORE)",
+      )
+      const unique = config(() =>
+        defineSchema({
+          tables: {
+            sl_a: { id: integer().primaryKey(), v: text() },
+            sl_b: { id: integer().primaryKey(), v: text().unique().notNull() },
+          },
+        }),
+      )
+      stdout = ""
+      await expect(generateCommand(unique, { flags: {}, positional: [] })).rejects.toThrow(
+        'cannot generate the rebuild, column "v" of "sl_b" would lose ON CONFLICT IGNORE',
+      )
+      expect(stdout).toBe("")
+    })
   })
 })

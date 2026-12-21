@@ -31,7 +31,7 @@ describe("ALTER TABLE ... ADD / DROP CONSTRAINT on SQLite", () => {
   it.each(["3.45.1", "3.52.9"])("is refused on %s before any statement runs", async (version) => {
     const { driver, ran } = driverAt(version)
     const next = withValues(["a", "b"])
-    const db = sumak({ dialect: sqliteDialect(), schema: next, driver })
+    const db = sumak({ dialect: sqliteDialect({ version: "3.53" }), schema: next, driver })
     await expect(applyMigration(db, withValues(["a"]), next)).rejects.toThrow(
       InvalidMigrationPlanError,
     )
@@ -41,7 +41,7 @@ describe("ALTER TABLE ... ADD / DROP CONSTRAINT on SQLite", () => {
   it.each(["3.53.0", "3.54.1", "3.100.0"])("runs on %s", async (version) => {
     const { driver, ran } = driverAt(version)
     const next = withValues(["a", "b"])
-    const db = sumak({ dialect: sqliteDialect(), schema: next, driver })
+    const db = sumak({ dialect: sqliteDialect({ version: "3.53" }), schema: next, driver })
     await applyMigration(db, withValues(["a"]), next, { lock: false, transaction: false })
     expect(ran.some((s) => s.includes("ADD CONSTRAINT"))).toBe(true)
   })

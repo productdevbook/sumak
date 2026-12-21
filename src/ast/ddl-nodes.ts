@@ -170,6 +170,8 @@ export interface CreateTableNode {
   strict?: boolean
   /** SQLite `WITHOUT ROWID`; the other dialects ignore it. */
   withoutRowid?: boolean
+  /** The table this one replaces in a SQLite rebuild; generated constraint names are taken from it. */
+  rebuildOf?: string
 }
 
 // ── ALTER TABLE ──
@@ -194,7 +196,15 @@ export type AlterTableAction =
       definition?: ColumnDefinitionNode
     }
   | { kind: "add_constraint"; constraint: TableConstraintNode }
-  | { kind: "drop_constraint"; name: string; relax?: boolean }
+  | {
+      kind: "drop_constraint"
+      name: string
+      relax?: boolean
+      /** The constraint is a foreign key; MySQL and MariaDB print `DROP FOREIGN KEY`. */
+      foreignKey?: boolean
+    }
+  /** Drops the primary key whatever its name is; SQL Server only. */
+  | { kind: "drop_primary_key" }
   /**
    * Toggle PostgreSQL Row Level Security on this table. PG only — the
    * DDL printer refuses on MySQL / SQLite / MSSQL via the
@@ -268,6 +278,8 @@ export interface DropTableNode {
   table: TableRefNode
   ifExists?: boolean
   cascade?: boolean
+  /** The rows were copied to the table that replaces this one, so nothing is lost. */
+  rebuild?: boolean
 }
 
 // ── CREATE INDEX ──
@@ -322,6 +334,8 @@ export interface DropIndexNode {
   schema?: string
   ifExists?: boolean
   cascade?: boolean
+  /** The same plan creates the index again, so nothing is lost. */
+  recreated?: boolean
 }
 
 // ── CREATE VIEW ──
@@ -1825,6 +1839,40 @@ export interface DropTriggerNode {
  * `UPDATE <table> SET <column> = <value>` with no WHERE, planned between ADD COLUMN and SET NOT NULL
  * to fill a new NOT NULL column that has no default.
  */
+/** SQLite table rebuild: copies the rows of `from` into `to`. */
+export interface RebuildCopyNode {
+  type: "rebuild_copy"
+  from: TableRefNode
+  to: TableRefNode
+  /** Copy the `rowid` too, so rows keep it; a WITHOUT ROWID table has none. */
+  rowid: boolean
+  /** The columns written; `value` is read from `from` in place of the column of the same name. */
+  columns: { name: string; value?: ExpressionNode }[]
+  /** Columns of `from` whose values the plan gives up; any other that is not copied stops the run. */
+  left?: string[]
+  /** Set when a column is left behind or a type narrows. */
+  destructive?: boolean
+}
+
+/**
+ * SQLite table rebuild: gives `to` the AUTOINCREMENT counter of `from`. `clear` removes the row the
+ * copy made, `copy` writes the old one.
+ */
+export interface RebuildSequenceNode {
+  type: "rebuild_sequence"
+  phase: "clear" | "copy"
+  from: TableRefNode
+  to: TableRefNode
+}
+
+/** SQLite table rebuild: an index or a trigger created again from its text in `sqlite_schema`. */
+export interface RebuildObjectNode {
+  type: "rebuild_object"
+  kind: "index" | "trigger"
+  name: string
+  sql: string
+}
+
 export interface BackfillColumnNode {
   type: "backfill_column"
   table: TableRefNode
@@ -1848,6 +1896,9 @@ export interface ResetIdentityNode {
 export type DDLNode =
   | RoleDDLNode
   | BackfillColumnNode
+  | RebuildCopyNode
+  | RebuildSequenceNode
+  | RebuildObjectNode
   | ResetIdentityNode
   | CreateTableNode
   | AlterTableNode
