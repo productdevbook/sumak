@@ -12,6 +12,7 @@ import type {
   QuantifiedExprNode,
   SelectNode,
   UpdateNode,
+  ValuesClauseNode,
 } from "../ast/nodes.ts"
 import { assertFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
@@ -62,6 +63,15 @@ export class SqlitePrinter extends BasePrinter {
       assertFeature(this.info, "LATERAL_JOIN")
     }
     return super.printJoin(node)
+  }
+
+  /** SQLite has no column list on a derived table; the columns of a VALUES list are `column1`, `column2`, … */
+  protected override printValuesClause(node: ValuesClauseNode): string {
+    const columns = node.columnAliases.map(
+      (c, i) => `column${i + 1} AS ${quoteAlias(c, this.dialect)}`,
+    )
+    const rows = node.rows.map((r) => `(${r.map((e) => this.printExpression(e)).join(", ")})`)
+    return `(SELECT ${columns.join(", ")} FROM (VALUES ${rows.join(", ")})) AS ${quoteAlias(node.alias, this.dialect)}`
   }
 
   protected override printInsert(node: InsertNode): string {

@@ -207,7 +207,7 @@ describe("values", () => {
           [1, "a", 2, "b"],
         ],
         sqlite: [
-          'SELECT "id", "name" FROM (VALUES (?, ?), (?, ?)) AS "v" ("id", "name")',
+          'SELECT "id", "name" FROM (SELECT column1 AS "id", column2 AS "name" FROM (VALUES (?, ?), (?, ?))) AS "v"',
           [1, "a", 2, "b"],
         ],
         mssql: [
