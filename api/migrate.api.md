@@ -229,6 +229,68 @@ export interface MigrationDb {
 }
 ````
 
+## MigrationLock
+
+- stability: stable
+- declared in: dist/migrate/lock.d.mts
+
+````ts
+/**
+ * A lock of your own for {@link MigrationOptions.lock}: `acquire` runs once before the migration
+ * and `release` once after it, also when the migration failed. `conn` is the connection the
+ * migration runs on. When `acquire` rejects, nothing runs and `release` is not called.
+ *
+ * ```ts
+ * import { applyMigration } from "sumak/migrate"
+ * import type { MigrationLock } from "sumak/migrate"
+ *
+ * const lock: MigrationLock = {
+ *   acquire: (conn) => conn.query("SELECT pg_advisory_lock($1)", [42]),
+ *   release: (conn) => conn.query("SELECT pg_advisory_unlock($1)", [42]),
+ * }
+ * await applyMigration(db, before, after, { lock })
+ * ```
+ */
+export interface MigrationLock {
+  acquire(conn: Driver): Promise<unknown> | void;
+  release(conn: Driver): Promise<unknown> | void;
+}
+````
+
+## MigrationLockTimeoutError
+
+- stability: stable
+- declared in: dist/migrate/lock.d.mts
+
+````ts
+/**
+ * The migration lock was not obtained in time: another migration holds it. Nothing was applied.
+ * `cause` is set when the database answered something else than a timeout.
+ *
+ * ```ts
+ * import { applyMigration, MigrationLockTimeoutError } from "sumak/migrate"
+ *
+ * try {
+ *   await applyMigration(db, before, after)
+ * } catch (error) {
+ *   if (error instanceof MigrationLockTimeoutError) console.error(error.key, error.timeoutMs)
+ *   throw error
+ * }
+ * ```
+ */
+export declare class MigrationLockTimeoutError extends SumakError {
+  readonly code = "SUMAK_MIGRATE_LOCK_TIMEOUT";
+  /** The name of the lock. */
+  readonly key: string;
+  readonly timeoutMs: number;
+  constructor(args: {
+    key: string;
+    timeoutMs: number;
+    cause?: unknown;
+  });
+}
+````
+
 ## MigrationOptions
 
 - stability: stable
@@ -247,21 +309,49 @@ export interface MigrationOptions extends DiffOptions {
    */
   transaction?: boolean;
   /**
-   * When true (default), serialize concurrent `applyMigration` calls with a database lock held on
-   * the connection that runs the migration, so two deploys racing on the same database don't
-   * interleave DDL:
-   *   - **pg**: `pg_advisory_xact_lock` right after BEGIN, released by COMMIT or ROLLBACK; with
-   *     `transaction: false`, `pg_advisory_lock` / `pg_advisory_unlock` on one pinned connection.
+   * What keeps two migrations of one database from running at the same time.
+   *
+   * `"advisory"` (the default; `true` means the same) is a database lock on the connection that
+   * runs the migration:
+   *   - **pg**: `pg_try_advisory_xact_lock` right after BEGIN, asked again until it is free and
+   *     released by COMMIT or ROLLBACK; with `transaction: false`, `pg_try_advisory_lock` /
+   *     `pg_advisory_unlock` on one pinned connection.
    *   - **mysql**: `GET_LOCK` / `RELEASE_LOCK` on one pinned connection.
    *   - **mssql**: `sp_getapplock` owned by the transaction; with `transaction: false`, owned by
    *     the session of one pinned connection.
    *   - **sqlite**: the transaction's own `BEGIN IMMEDIATE`; `transaction: false` needs
-   *     `lock: false` too, anything else throws SumakError.
+   *     `lock: false` or a lock of your own, anything else throws SumakError.
    *
-   * Pass `false` to skip the lock (e.g. when the caller owns lock coordination itself — a CI
-   * system that gates deploys behind its own mutex).
+   * A {@link MigrationLock} is a lock of your own, taken once on a pinned connection around the
+   * whole run. `false` takes no lock, for a caller that already makes sure only one runs.
+   *
+   * A lock or setting of a session does not work behind a transaction pooler (PgBouncer with
+   * `pool_mode = transaction`): there, `transaction: false` needs a direct connection.
    */
-  lock?: boolean;
+  lock?: boolean | "advisory" | MigrationLock;
+  /**
+   * How long to wait for the `"advisory"` lock, in milliseconds; then the run throws
+   * {@link MigrationLockTimeoutError} and nothing was applied. 0 does not wait. MySQL waits whole
+   * seconds, rounded up. Default: 30000; a SQLite driver with its own `transaction()` keeps its
+   * own wait unless this is set. Throws with `lock: false` and with a lock of your own,
+   * which have no wait it could limit.
+   *
+   * ```ts
+   * import { applyMigration } from "sumak/migrate"
+   *
+   * await applyMigration(db, before, after, { lockTimeoutMs: 60_000, ddlLockTimeoutMs: 5_000 })
+   * ```
+   */
+  lockTimeoutMs?: number;
+  /**
+   * How long one statement waits for a table lock, in milliseconds, so a blocked `ALTER TABLE`
+   * does not hold up every query queued behind it. A statement that waits longer fails with
+   * {@link MigrationStepError}. Sent as `lock_timeout` (pg), `lock_wait_timeout` in whole seconds,
+   * rounded up (mysql), `LOCK_TIMEOUT` (mssql) or `busy_timeout` (sqlite), and put back afterwards.
+   * Not applied to a `CONCURRENTLY` statement, which PostgreSQL would cancel half done. No default:
+   * the session's own setting stays.
+   */
+  ddlLockTimeoutMs?: number;
   /**
    * PostgreSQL schema the statements run in. The plan prints unqualified names, so a non-default
    * schema needs its `search_path` set first; the runner does that inside the transaction.

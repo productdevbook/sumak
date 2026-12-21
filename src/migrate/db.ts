@@ -1,4 +1,5 @@
 import type { ASTNode } from "../ast/nodes.ts"
+import type { RunContext } from "../driver/execute.ts"
 import type { Driver, ExecuteResult, TransactionOptions } from "../driver/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 
@@ -8,6 +9,8 @@ export interface MigrationDb {
   transactionalDdl(): boolean
   compile(node: ASTNode): CompiledQuery
   driverOrNull(): Driver | undefined
+  /** @internal */
+  runContext?(): RunContext
   executeCompiledNoRows(query: CompiledQuery): Promise<ExecuteResult>
   transaction<T>(
     fn: (tx: MigrationDb) => Promise<T>,

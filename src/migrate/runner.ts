@@ -15,6 +15,18 @@ import { quoteIdentifier } from "../utils/identifier.ts"
 import type { MigrationDb } from "./db.ts"
 import type { DiffOptions, SchemaLike } from "./diff.ts"
 import { diffSchemas, isDestructive, normalizeSchema, splitSchema } from "./diff.ts"
+import {
+  DEFAULT_LOCK_TIMEOUT_MS,
+  hasAdvisoryLock,
+  lockWaitValue,
+  readLockWait,
+  releaseLock,
+  setLockWait,
+  sqliteSession,
+  sqliteTransaction,
+  takeLock,
+} from "./lock.ts"
+import type { MigrationLock } from "./lock.ts"
 
 /**
  * A planned migration — the diff output, each DDL node compiled to
@@ -52,21 +64,51 @@ export interface MigrationOptions extends DiffOptions {
   transaction?: boolean
 
   /**
-   * When true (default), serialize concurrent `applyMigration` calls with a database lock held on
-   * the connection that runs the migration, so two deploys racing on the same database don't
-   * interleave DDL:
-   *   - **pg**: `pg_advisory_xact_lock` right after BEGIN, released by COMMIT or ROLLBACK; with
-   *     `transaction: false`, `pg_advisory_lock` / `pg_advisory_unlock` on one pinned connection.
+   * What keeps two migrations of one database from running at the same time.
+   *
+   * `"advisory"` (the default; `true` means the same) is a database lock on the connection that
+   * runs the migration:
+   *   - **pg**: `pg_try_advisory_xact_lock` right after BEGIN, asked again until it is free and
+   *     released by COMMIT or ROLLBACK; with `transaction: false`, `pg_try_advisory_lock` /
+   *     `pg_advisory_unlock` on one pinned connection.
    *   - **mysql**: `GET_LOCK` / `RELEASE_LOCK` on one pinned connection.
    *   - **mssql**: `sp_getapplock` owned by the transaction; with `transaction: false`, owned by
    *     the session of one pinned connection.
    *   - **sqlite**: the transaction's own `BEGIN IMMEDIATE`; `transaction: false` needs
-   *     `lock: false` too, anything else throws SumakError.
+   *     `lock: false` or a lock of your own, anything else throws SumakError.
    *
-   * Pass `false` to skip the lock (e.g. when the caller owns lock coordination itself — a CI
-   * system that gates deploys behind its own mutex).
+   * A {@link MigrationLock} is a lock of your own, taken once on a pinned connection around the
+   * whole run. `false` takes no lock, for a caller that already makes sure only one runs.
+   *
+   * A lock or setting of a session does not work behind a transaction pooler (PgBouncer with
+   * `pool_mode = transaction`): there, `transaction: false` needs a direct connection.
    */
-  lock?: boolean
+  lock?: boolean | "advisory" | MigrationLock
+
+  /**
+   * How long to wait for the `"advisory"` lock, in milliseconds; then the run throws
+   * {@link MigrationLockTimeoutError} and nothing was applied. 0 does not wait. MySQL waits whole
+   * seconds, rounded up. Default: 30000; a SQLite driver with its own `transaction()` keeps its
+   * own wait unless this is set. Throws with `lock: false` and with a lock of your own,
+   * which have no wait it could limit.
+   *
+   * ```ts
+   * import { applyMigration } from "sumak/migrate"
+   *
+   * await applyMigration(db, before, after, { lockTimeoutMs: 60_000, ddlLockTimeoutMs: 5_000 })
+   * ```
+   */
+  lockTimeoutMs?: number
+
+  /**
+   * How long one statement waits for a table lock, in milliseconds, so a blocked `ALTER TABLE`
+   * does not hold up every query queued behind it. A statement that waits longer fails with
+   * {@link MigrationStepError}. Sent as `lock_timeout` (pg), `lock_wait_timeout` in whole seconds,
+   * rounded up (mysql), `LOCK_TIMEOUT` (mssql) or `busy_timeout` (sqlite), and put back afterwards.
+   * Not applied to a `CONCURRENTLY` statement, which PostgreSQL would cancel half done. No default:
+   * the session's own setting stays.
+   */
+  ddlLockTimeoutMs?: number
 
   /**
    * PostgreSQL schema the statements run in. The plan prints unqualified names, so a non-default
@@ -218,19 +260,42 @@ export async function applyMigration(
   return runPlan(db, plan, opts)
 }
 
-/** Refuse a `transaction` / `lock` combination the dialect cannot honour. */
+const MAX_TIMEOUT_MS = 2_147_483_647
+
+function assertTimeout(option: string, value: number | undefined, min: number): void {
+  if (value === undefined) return
+  if (Number.isInteger(value) && value >= min && value <= MAX_TIMEOUT_MS) return
+  throw new InvalidConfigError(
+    `${option} takes a whole number of milliseconds from ${min} to ${MAX_TIMEOUT_MS}, got ${String(value)}`,
+    option,
+  )
+}
+
+/** Refuse run options the dialect or each other cannot honour. */
 export function assertRunOptions(
   db: MigrationDb,
-  opts: Pick<MigrationOptions, "transaction" | "lock">,
+  opts: Pick<MigrationOptions, "transaction" | "lock" | "lockTimeoutMs" | "ddlLockTimeoutMs">,
 ): void {
   const dialect = db.dialectName()
+  const { lock } = opts
+  if (lock !== undefined && typeof lock !== "boolean" && lock !== "advisory" && !isCustom(lock)) {
+    throw new InvalidConfigError('lock takes "advisory", false or { acquire, release }', "lock")
+  }
+  assertTimeout("lockTimeoutMs", opts.lockTimeoutMs, 0)
+  assertTimeout("ddlLockTimeoutMs", opts.ddlLockTimeoutMs, 1)
+  if (opts.lockTimeoutMs !== undefined && (lock === false || isCustom(lock))) {
+    throw new InvalidConfigError(
+      'lockTimeoutMs limits the wait for the "advisory" lock; remove it with lock: false or a lock of your own',
+      "lockTimeoutMs",
+    )
+  }
   if (opts.transaction === true && !db.transactionalDdl()) {
     const name = dialect === "mysql" ? "MySQL" : dialect
     throw new InvalidConfigError(
       `${name} commits each DDL statement on its own; a migration cannot run in one transaction there. Remove transaction: true.`,
     )
   }
-  if (dialect === "sqlite" && opts.transaction === false && (opts.lock ?? true)) {
+  if (dialect === "sqlite" && opts.transaction === false && (lock ?? true) && !isCustom(lock)) {
     throw new InvalidConfigError(
       "SQLite has no migration lock apart from the transaction itself; a migration without a transaction cannot be locked. Pass --no-lock / lock: false as well, or keep the transaction.",
     )
@@ -255,35 +320,109 @@ export async function runPlan(
     throw new MigrationRequiresDriverError("applyMigration")
   }
 
+  if (db.dialectName() === "sqlite") await assertSqliteConstraintSteps(db, plan.nodes)
+  const { lock } = opts
+  if (isCustom(lock)) {
+    return pinned(db, (conn) => customLock(conn, lock, () => runSteps(conn, plan, opts, false)))
+  }
+  return runSteps(db, plan, opts, lock !== false)
+}
+
+async function runSteps(
+  db: MigrationDb,
+  plan: MigrationPlan,
+  opts: MigrationOptions,
+  locked: boolean,
+): Promise<ApplyResult> {
   const dialect = db.dialectName()
-  if (dialect === "sqlite") await assertSqliteConstraintSteps(db, plan.nodes)
-  const useLock = (opts.lock ?? true) && acquireLockSql(dialect, LOCK_KEY) !== undefined
-  const useTransaction = opts.transaction ?? db.transactionalDdl()
+  const { ddlLockTimeoutMs } = opts
+  const lockTimeoutMs = opts.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS
   const searchPath = searchPathStep(db, opts)
 
-  const steps = (on: MigrationDb, transactional: boolean): Promise<ApplyResult> =>
-    executeSteps(on, plan.steps, { transactional, dialect })
-
-  if (useTransaction) {
-    return db.transaction(async (tx) => {
-      if (useLock)
-        await tx.executeCompiledNoRows({ sql: transactionLockSql(dialect, LOCK_KEY), params: [] })
+  if (opts.transaction ?? db.transactionalDdl()) {
+    const inTransaction = async (tx: MigrationDb): Promise<ApplyResult> => {
+      if (locked) await takeLock(tx, "transaction", lockTimeoutMs)
+      const limited = dialect === "pg" && ddlLockTimeoutMs !== undefined
+      const before = limited ? await readLockWait(tx) : undefined
+      if (limited) {
+        await send(tx, `SET LOCAL lock_timeout = '${lockWaitValue(dialect, ddlLockTimeoutMs)}'`)
+      }
       if (searchPath) await tx.executeCompiledNoRows(searchPath)
-      return steps(tx, true)
-    })
-  }
-  if (!useLock && !searchPath) return steps(db, false)
-
-  return pinned(db, async (conn) => {
-    const run = async (): Promise<ApplyResult> => {
-      if (!searchPath) return steps(conn, false)
-      return around(conn, searchPath.sql, "RESET search_path", () => steps(conn, false))
+      const result = await executeSteps(tx, plan, { transactional: true })
+      // In a caller's transaction this one is a savepoint, and SET LOCAL outlives its release.
+      if (before !== undefined) await send(tx, `SET LOCAL lock_timeout = '${before}'`)
+      return result
     }
-    return useLock ? sessionLock(conn, run) : run()
+    // A driver with its own transaction() keeps its own busy timeout unless one is asked for.
+    const waits = opts.lockTimeoutMs !== undefined || ddlLockTimeoutMs !== undefined
+    if (dialect === "sqlite" && (waits || (locked && sendsBegin(db)))) {
+      const limits = { lockTimeoutMs: locked ? lockTimeoutMs : undefined, ddlLockTimeoutMs }
+      return pinned(db, (conn) => sqliteTransaction(conn, limits, inTransaction))
+    }
+    if (dialect === "mssql" && ddlLockTimeoutMs !== undefined) {
+      return pinned(db, (conn) =>
+        withDdlLockWait(conn, ddlLockTimeoutMs, () => conn.transaction(inTransaction)),
+      )
+    }
+    return db.transaction(inTransaction)
+  }
+
+  const advisory = locked && hasAdvisoryLock(dialect)
+  if (!advisory && !searchPath && ddlLockTimeoutMs === undefined) {
+    return executeSteps(db, plan, { transactional: false })
+  }
+  return pinned(db, async (conn) => {
+    const withPath = (pause?: LockWaitPause): Promise<ApplyResult> => {
+      const steps = (): Promise<ApplyResult> =>
+        executeSteps(conn, plan, { transactional: false, pause })
+      if (!searchPath) return steps()
+      return around(
+        () => send(conn, searchPath.sql),
+        () => send(conn, "RESET search_path"),
+        steps,
+      )
+    }
+    const run = (): Promise<ApplyResult> =>
+      ddlLockTimeoutMs === undefined
+        ? withPath()
+        : withDdlLockWait(conn, ddlLockTimeoutMs, withPath)
+    return advisory ? sessionLock(conn, lockTimeoutMs, run) : run()
   })
 }
 
-const LOCK_KEY = "sumak-migrate"
+/** Runs one statement with the wait the session had before. */
+type LockWaitPause = (step: () => Promise<void>) => Promise<void>
+
+/** Limit how long a statement of `conn` waits for a table lock while `fn` runs. */
+async function withDdlLockWait<T>(
+  conn: MigrationDb,
+  ms: number,
+  fn: (pause: LockWaitPause) => Promise<T>,
+): Promise<T> {
+  const before = await readLockWait(conn)
+  const limited = lockWaitValue(conn.dialectName(), ms)
+  const limit = (): Promise<void> => setLockWait(conn, limited)
+  const restore = (): Promise<void> => setLockWait(conn, before)
+  return around(limit, restore, () => fn((step) => around(restore, limit, step)))
+}
+
+function isCustom(lock: MigrationOptions["lock"]): lock is MigrationLock {
+  return (
+    typeof lock === "object" &&
+    lock !== null &&
+    typeof lock.acquire === "function" &&
+    typeof lock.release === "function"
+  )
+}
+
+function customLock<T>(conn: MigrationDb, lock: MigrationLock, fn: () => Promise<T>): Promise<T> {
+  const driver = conn.driverOrNull()!
+  return around(
+    async () => void (await lock.acquire(driver)),
+    async () => void (await lock.release(driver)),
+    fn,
+  )
+}
 
 function versionAtLeast(version: string, minimum: string): boolean {
   const have = version.split(".").map((n) => Number.parseInt(n, 10) || 0)
@@ -319,56 +458,80 @@ async function assertSqliteConstraintSteps(
   }
 }
 
-async function pinned<T>(db: MigrationDb, fn: (conn: MigrationDb) => Promise<T>): Promise<T> {
+function canPin(db: MigrationDb): boolean {
   const driver = db.driverOrNull()
-  if (driver && !driver.pin && driver.connection !== "single") {
+  return !driver || driver.pin !== undefined || driver.connection === "single"
+}
+
+/** Whether sumak sends BEGIN to the driver itself, so a pinned connection begins the same way. */
+function sendsBegin(db: MigrationDb): boolean {
+  return canPin(db) && db.driverOrNull()?.transaction === undefined
+}
+
+async function pinned<T>(db: MigrationDb, fn: (conn: MigrationDb) => Promise<T>): Promise<T> {
+  if (!canPin(db)) {
     throw new ConnectionNotSupportedError(
-      'this migration needs one connection for its lock or its search_path, and the driver cannot pin one; implement Driver.pin() or declare connection: "single", or pass lock: false',
+      'this migration needs one connection for its lock, its timeouts or its search_path, and the driver cannot pin one; implement Driver.pin() or declare connection: "single", or pass lock: false',
     )
   }
   return db.connection(fn)
 }
 
 /** Hold the session-scoped migration lock of `conn`'s dialect around `fn`. */
-async function sessionLock<T>(conn: MigrationDb, fn: () => Promise<T>): Promise<T> {
-  const dialect = conn.dialectName()
-  const acquire = acquireLockSql(dialect, LOCK_KEY)
-  const release = releaseLockSql(dialect, LOCK_KEY)
-  if (!acquire || !release) return fn()
-  return around(conn, acquire, release, fn)
+function sessionLock<T>(conn: MigrationDb, timeoutMs: number, fn: () => Promise<T>): Promise<T> {
+  return around(
+    () => takeLock(conn, "session", timeoutMs),
+    () => releaseLock(conn),
+    fn,
+  )
 }
 
-/** Send `before`, run `fn`, send `after` whatever the outcome; `fn`'s error wins over `after`'s. */
+async function send(conn: MigrationDb, sql: string): Promise<void> {
+  await conn.executeCompiledNoRows({ sql, params: [] })
+}
+
+/** Run `before`, `fn`, then `after` whatever the outcome; `fn`'s error wins over `after`'s. */
 async function around<T>(
-  conn: MigrationDb,
-  before: string,
-  after: string,
+  before: () => Promise<void>,
+  after: () => Promise<void>,
   fn: () => Promise<T>,
 ): Promise<T> {
-  await conn.executeCompiledNoRows({ sql: before, params: [] })
+  await before()
   let result: T
   try {
     result = await fn()
   } catch (err) {
-    await conn.executeCompiledNoRows({ sql: after, params: [] }).catch(() => {})
+    await after().catch(() => {})
     throw err
   }
-  await conn.executeCompiledNoRows({ sql: after, params: [] })
+  await after()
   return result
 }
 
 /**
- * Pin one connection, hold the session-scoped migration lock on it, and run `fn` with that
- * connection; everything `fn` sends reaches the connection that holds the lock.
+ * Pin one connection, hold the lock `opts` ask for on it, and run `fn` with that connection;
+ * everything `fn` sends reaches the connection that holds the lock. `left` is what `fn` passes on
+ * to {@link runPlan}: SQLite has no lock apart from the transaction, so there the run takes it.
  */
 export async function withMigrationLock<Db extends MigrationDb, T>(
   db: Db,
-  fn: (conn: Db) => Promise<T>,
+  fn: (conn: Db, left: LockOptions) => Promise<T>,
+  opts: LockOptions = {},
 ): Promise<T> {
-  if (acquireLockSql(db.dialectName(), LOCK_KEY) === undefined) return fn(db)
+  const { lock } = opts
   // `connection()` hands back an instance of the same class as `db`.
-  return pinned(db, (conn) => sessionLock(conn, () => fn(conn as Db)))
+  const run = (conn: MigrationDb): Promise<T> => fn(conn as Db, { lock: false })
+  if (isCustom(lock)) return pinned(db, (conn) => customLock(conn, lock, () => run(conn)))
+  if (lock === false) return fn(db, { lock })
+  const timeoutMs = opts.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS
+  if (!hasAdvisoryLock(db.dialectName())) {
+    if (opts.lockTimeoutMs === undefined && !sendsBegin(db)) return fn(db, opts)
+    return pinned(db, (conn) => sqliteSession(conn, timeoutMs, () => fn(conn as Db, opts)))
+  }
+  return pinned(db, (conn) => sessionLock(conn, timeoutMs, () => run(conn)))
 }
+
+type LockOptions = Pick<MigrationOptions, "lock" | "lockTimeoutMs">
 
 function searchPathStep(db: MigrationDb, opts: MigrationOptions): CompiledQuery | undefined {
   if (db.dialectName() !== "pg" || opts.searchPath === undefined || opts.searchPath === "public") {
@@ -378,67 +541,38 @@ function searchPathStep(db: MigrationDb, opts: MigrationOptions): CompiledQuery 
   return { sql: `SET ${scope}search_path TO ${quoteIdentifier(opts.searchPath, "pg")}`, params: [] }
 }
 
-function transactionLockSql(dialect: string, key: string): string {
-  return dialect === "mssql"
-    ? `BEGIN EXEC sp_getapplock @Resource = ${escapeSqlString(key)}, @LockMode = 'Exclusive', @LockOwner = 'Transaction' END`
-    : `SELECT pg_advisory_xact_lock(hashtext(${escapeSqlString(key)}))`
-}
-
-function acquireLockSql(dialect: string, key: string): string | undefined {
-  switch (dialect) {
-    case "pg":
-      return `SELECT pg_advisory_lock(hashtext(${escapeSqlString(key)}))`
-    case "mysql":
-      return `SELECT GET_LOCK(${escapeSqlString(key)}, -1)`
-    case "mssql":
-      return `BEGIN EXEC sp_getapplock @Resource = ${escapeSqlString(key)}, @LockMode = 'Exclusive', @LockOwner = 'Session' END`
-    default:
-      return undefined
-  }
-}
-
-function releaseLockSql(dialect: string, key: string): string | undefined {
-  switch (dialect) {
-    case "pg":
-      return `SELECT pg_advisory_unlock(hashtext(${escapeSqlString(key)}))`
-    case "mysql":
-      return `SELECT RELEASE_LOCK(${escapeSqlString(key)})`
-    case "mssql":
-      return `BEGIN EXEC sp_releaseapplock @Resource = ${escapeSqlString(key)}, @LockOwner = 'Session' END`
-    default:
-      return undefined
-  }
-}
-
-function escapeSqlString(s: string): string {
-  // Minimal single-quote escape — the key is a compile-time literal
-  // so this is defense in depth, not user-input sanitisation.
-  return `'${s.replace(/'/g, "''")}'`
-}
-
 async function executeSteps(
   db: MigrationDb,
-  steps: readonly CompiledQuery[],
-  ctx: { transactional: boolean; dialect: string },
+  plan: MigrationPlan,
+  ctx: { transactional: boolean; pause?: LockWaitPause | undefined },
 ): Promise<ApplyResult> {
+  const { steps, nodes } = plan
   const statements: string[] = []
   for (const [index, step] of steps.entries()) {
-    try {
-      await db.executeCompiledNoRows(step)
-    } catch (cause) {
-      throw new MigrationStepError({
-        index,
-        total: steps.length,
-        sql: step.sql,
-        applied: ctx.transactional ? [] : statements,
-        transactional: ctx.transactional,
-        dialect: ctx.dialect,
-        cause,
-      })
+    const run = async (): Promise<void> => {
+      try {
+        await db.executeCompiledNoRows(step)
+      } catch (cause) {
+        throw new MigrationStepError({
+          index,
+          total: steps.length,
+          sql: step.sql,
+          applied: ctx.transactional ? [] : statements,
+          transactional: ctx.transactional,
+          dialect: db.dialectName(),
+          cause,
+        })
+      }
     }
+    await (ctx.pause && isConcurrent(nodes[index]) ? ctx.pause(run) : run())
     statements.push(step.sql)
   }
   return { applied: steps.length, statements }
+}
+
+/** PostgreSQL cancels a `CONCURRENTLY` build that waits longer than `lock_timeout` and leaves an invalid index. */
+function isConcurrent(node: DDLNode | undefined): boolean {
+  return node !== undefined && "concurrently" in node && node.concurrently === true
 }
 
 /**

@@ -68,7 +68,7 @@ src/introspect/
   generate.ts index.ts mssql.ts mysql.ts pg-objects.ts pg-roles.ts pg.ts sqlite.ts types.ts
 src/migrate/
   db.ts diff.ts live-mssql.ts live-mysql.ts live-pg.ts live-shared.ts live-sql.ts live-sqlite.ts
-  live-tables.ts live.ts lower.ts runner.ts schema-namespaces.ts schema-objects.ts
+  live-tables.ts live.ts lock.ts lower.ts runner.ts schema-namespaces.ts schema-objects.ts
   schema-policies.ts schema-roles.ts schema-routines.ts
 src/normalize/
   expression.ts index.ts query.ts types.ts

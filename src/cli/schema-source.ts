@@ -11,6 +11,11 @@ export interface ResolvedSchema {
   readonly db: Sumak<any, any>
 }
 
+/** The driver of `migrate` and `generate`: the direct connection when the config has one. */
+export async function migrationDriver(config: CliConfig): Promise<Driver> {
+  return (config.migrate?.driver ?? config.driver)()
+}
+
 /**
  * Turn whatever `config.schema()` returned into the value the diff compares against and a
  * `Sumak` bound to the driver. A `defineSchema()` value is kept whole, and so is the one a

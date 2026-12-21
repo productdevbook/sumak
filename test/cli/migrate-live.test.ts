@@ -270,7 +270,7 @@ describe("sumak migrate against a live PostgreSQL database", () => {
     await migrate(cfg, "up")
     log.length = 0
     await migrate(forSchema({ scoreDefault: 8 }), "up")
-    const lock = log.findIndex((s) => s.includes("pg_advisory_lock"))
+    const lock = log.findIndex((s) => s.includes("pg_try_advisory_lock"))
     const firstRead = log.findIndex((s) => s.includes("pg_attribute"))
     const lastStep = log.findLastIndex((s) => s.includes("SET DEFAULT 8"))
     const unlock = log.findIndex((s) => s.includes("pg_advisory_unlock"))
@@ -282,7 +282,7 @@ describe("sumak migrate against a live PostgreSQL database", () => {
   it("does not take the lock for plan, or for up with --no-lock", async () => {
     await migrate(forSchema(), "plan")
     await migrate(forSchema(), "up", { lock: false })
-    expect(log.some((s) => s.includes("pg_advisory_lock"))).toBe(false)
+    expect(log.some((s) => s.includes("advisory"))).toBe(false)
   })
 
   it("removes the scratch schema when reading the live schema fails", async () => {

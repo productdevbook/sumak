@@ -28,7 +28,8 @@ function recordingDriver(): Driver & {
     connection: "single",
     async query(sql, params) {
       calls.push({ kind: "query", sql, params })
-      return []
+      if (sql.includes("GET_LOCK")) return [{ code: 1 }]
+      return sql.includes("pg_try_advisory") ? [{ locked: true }] : []
     },
     async execute(sql, params) {
       calls.push({ kind: "execute", sql, params })
@@ -84,7 +85,7 @@ describe("applyMigration / runPlan", () => {
 
     expect(driver.calls.map((c) => c.sql)).toEqual([
       "BEGIN",
-      "SELECT pg_advisory_xact_lock(hashtext('sumak-migrate'))",
+      "SELECT pg_try_advisory_xact_lock(hashtext('sumak-migrate')) AS locked",
       result.statements[0],
       "COMMIT",
     ])
@@ -120,7 +121,7 @@ describe("applyMigration / runPlan", () => {
     const driver: Driver = {
       connection: "single",
       async query() {
-        return []
+        return [{ locked: true }]
       },
       async execute(sql) {
         if (/^CREATE TABLE/i.test(sql.trim())) throw new Error("mock DDL fail")

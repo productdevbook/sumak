@@ -1,4 +1,5 @@
 import type { Driver } from "../driver/types.ts"
+import type { MigrationOptions } from "../migrate/runner.ts"
 import type { Schema } from "../schema/define-schema.ts"
 import type { Sumak } from "../sumak.ts"
 
@@ -67,6 +68,40 @@ export interface CliConfig {
    * `schemas` of the schema definition; `introspect` reads only `namespace` unless this is set.
    */
   readonly namespaces?: readonly string[]
+  /**
+   * Settings of `migrate`; `generate` uses its `driver` too.
+   *
+   * ```ts
+   * import { Pool } from "pg"
+   * import { defineConfig } from "sumak/cli"
+   * import { pgDriver } from "sumak/drivers/pg"
+   *
+   * export default defineConfig({
+   *   dialect: "pg",
+   *   driver: () => pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
+   *   schema: () => schema,
+   *   migrate: {
+   *     driver: () => pgDriver(new Pool({ connectionString: process.env.DIRECT_DATABASE_URL })),
+   *     lockTimeoutMs: 60_000,
+   *     ddlLockTimeoutMs: 5_000,
+   *   },
+   * })
+   * ```
+   */
+  readonly migrate?: {
+    /**
+     * A direct connection for the migration, used instead of `driver`. The migration lock of the
+     * CLI and `SET` belong to a session, which a transaction pooler (PgBouncer with
+     * `pool_mode = transaction`) does not keep between statements.
+     */
+    readonly driver?: () => Driver | Promise<Driver>
+    /** `"advisory"` (default), `false` or a lock of your own; `--no-lock` wins over it. */
+    readonly lock?: MigrationOptions["lock"]
+    /** How long to wait for the `"advisory"` lock. Default: 30000. */
+    readonly lockTimeoutMs?: number
+    /** How long one statement waits for a table lock. No default. */
+    readonly ddlLockTimeoutMs?: number
+  }
 }
 
 /**

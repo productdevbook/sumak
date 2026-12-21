@@ -114,8 +114,9 @@ describe("withMigrationLock", () => {
     const sql: string[] = []
     const driver: Driver = {
       connection: "single",
-      async query() {
-        return []
+      async query(s) {
+        sql.push(s)
+        return [{ locked: true }]
       },
       async execute(s) {
         sql.push(s)
@@ -127,7 +128,7 @@ describe("withMigrationLock", () => {
       sql.push("work")
     })
     expect(sql.map((s) => s.split("(")[0])).toEqual([
-      "SELECT pg_advisory_lock",
+      "SELECT pg_try_advisory_lock",
       "work",
       "SELECT pg_advisory_unlock",
     ])

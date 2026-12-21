@@ -56,6 +56,7 @@ const {
 } = main
 const {
   InvalidMigrationPlanError,
+  MigrationLockTimeoutError,
   MigrationRenameError,
   MigrationRequiresDriverError,
   MigrationStepError,
@@ -190,6 +191,12 @@ export const ERROR_SAMPLES: readonly ErrorSample[] = [
     entry: "sumak",
     make: () => new InvalidSchemaError("x"),
     when: "`defineSchema()` or a chained call got a contradiction.",
+  },
+  {
+    name: "MigrationLockTimeoutError",
+    entry: "sumak/migrate",
+    make: () => new MigrationLockTimeoutError({ key: "sumak-migrate", timeoutMs: 30000 }),
+    when: "Another migration holds the migration lock; nothing was applied.",
   },
   {
     name: "MigrationRenameError",

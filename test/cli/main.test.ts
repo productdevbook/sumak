@@ -112,6 +112,23 @@ describe("runCli — migrate plan", () => {
   })
 })
 
+describe("runCli — config", () => {
+  it("exits 1 when migrate.driver is not a factory", async () => {
+    const path = await writeConfig(`
+      export default {
+        dialect: "pg",
+        driver: () => ({}),
+        schema: () => ({}),
+        migrate: { driver: "postgres://direct" },
+      }
+    `)
+    expect(await runCli(["migrate", "plan", "--config", path])).toBe(1)
+    expect(stderrBuf).toBe(
+      `error: Config at ${path}: \`migrate.driver\` must be a factory, like \`driver\`.\n`,
+    )
+  })
+})
+
 describe("runCli — unknown command", () => {
   it("exits 1 with a helpful error", async () => {
     const path = await writeConfig(`
