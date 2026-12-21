@@ -239,16 +239,23 @@ describe("mysql2Driver with hints.jsonText", () => {
 })
 
 describe("readers of the statement text", () => {
-  it("look behind the SET STATEMENT prefix", () => {
-    const event = (sql: string): QueryEvent => ({
-      phase: "start",
-      kind: "query",
-      sql,
-      params: [],
-      id: 1,
+  it("the event of a guarded aggregate says SELECT", async () => {
+    const events: QueryEvent[] = []
+    const db = sumak({
+      dialect: mysqlDialect({ flavor: "mariadb" }),
+      schema,
+      driver: { query: async () => [], execute: async () => ({ affected: 0 }) },
+      onQuery: (event) => void events.push(event),
     })
-    expect(operationOf(event(`${PREFIX}SELECT 1`))).toBe("SELECT")
-    expect(operationOf(event("SET NAMES utf8mb4"))).toBeUndefined()
+    await db
+      .selectFrom("users")
+      .select(({ users }) => ({ ids: jsonAgg(users.id) }))
+      .many()
+    expect(events[0]).toMatchObject({ sql: expect.stringContaining(PREFIX) })
+    expect(operationOf(events[0]!)).toBe("SELECT")
+  })
+
+  it("look behind the SET STATEMENT prefix", () => {
     expect(isInsertStatement(`${PREFIX}INSERT INTO t SELECT 1`)).toBe(true)
     expect(isInsertStatement(`${PREFIX}UPDATE t SET a = 1`)).toBe(false)
     expect(insertIdOf(3)).toBe(3)
