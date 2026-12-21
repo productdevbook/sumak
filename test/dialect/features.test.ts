@@ -146,6 +146,8 @@ describe("dialect feature matrix", () => {
       expect(supportsFeature(pgDialect({ version: 16 }), "ANY_VALUE_FN")).toBe(true)
       expect(supportsFeature(mssqlDialect({ version: 2022 }), "DATE_TRUNC_FN")).toBe(true)
       expect(supportsFeature(mssqlDialect(), "DATE_TRUNC_FN")).toBe(false)
+      expect(supportsFeature(mssqlDialect({ version: 2022 }), "GREATEST_LEAST_FNS")).toBe(true)
+      expect(supportsFeature(mssqlDialect(), "GREATEST_LEAST_FNS")).toBe(false)
       expect(supportsFeature(sqliteDialect({ version: "3.53" }), "ALTER_TABLE_CONSTRAINTS")).toBe(
         true,
       )

@@ -109,6 +109,7 @@ const PROBES: Record<string, Probe> = {
   EXTRACT_FN: select("extract(year FROM now())"),
   DATE_TRUNC_FN: select("date_trunc('day', now())"),
   AGE_FN: select("age(now(), now())"),
+  GREATEST_LEAST_FNS: select("greatest(1, 2), least(1, 2)"),
   PI_FN: select("pi()"),
   TRIGONOMETRY_FNS: select("sin(1), cos(1), tan(1), degrees(1), radians(1)"),
   IF_NOT_EXISTS_TABLE: one("CREATE TABLE IF NOT EXISTS pgv_tmp (id int)"),
