@@ -16,11 +16,15 @@ type Found = { rowCount: number; sql: string }
 
 describe(".one() options", () => {
   it("takes signal and error on a select", () => {
-    expectTypeOf(db.selectFrom("users").one)
-      .parameter(0)
-      .toEqualTypeOf<
-        { signal?: AbortSignal; label?: string; error?: (found: Found) => unknown } | undefined
-      >()
+    expectTypeOf(db.selectFrom("users").one).parameter(0).toEqualTypeOf<
+      | {
+          signal?: AbortSignal
+          timeoutMs?: number
+          label?: string
+          error?: (found: Found) => unknown
+        }
+      | undefined
+    >()
   })
 
   it("takes error on a write with returning, and on compiled queries", () => {
@@ -29,22 +33,30 @@ describe(".one() options", () => {
       .set({ name: "x" })
       .where(({ users }) => users.id.eq(1))
       .returning("id")
-    expectTypeOf(update.one)
-      .parameter(0)
-      .toEqualTypeOf<
-        { signal?: AbortSignal; label?: string; error?: (found: Found) => unknown } | undefined
-      >()
+    expectTypeOf(update.one).parameter(0).toEqualTypeOf<
+      | {
+          signal?: AbortSignal
+          timeoutMs?: number
+          label?: string
+          error?: (found: Found) => unknown
+        }
+      | undefined
+    >()
     const compiled = db.selectFrom("users").select("id").toCompiled<{}>()
-    expectTypeOf(compiled.one)
-      .parameter(1)
-      .toEqualTypeOf<
-        { signal?: AbortSignal; label?: string; error?: (found: Found) => unknown } | undefined
-      >()
+    expectTypeOf(compiled.one).parameter(1).toEqualTypeOf<
+      | {
+          signal?: AbortSignal
+          timeoutMs?: number
+          label?: string
+          error?: (found: Found) => unknown
+        }
+      | undefined
+    >()
   })
 
   it("is not on first()", () => {
     expectTypeOf(db.selectFrom("users").first)
       .parameter(0)
-      .toEqualTypeOf<{ signal?: AbortSignal; label?: string } | undefined>()
+      .toEqualTypeOf<{ signal?: AbortSignal; timeoutMs?: number; label?: string } | undefined>()
   })
 })

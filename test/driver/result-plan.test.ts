@@ -8,6 +8,8 @@ import { ResultDecodeError } from "../../src/errors.ts"
 import { bigint, boolean, integer, json, serial, text, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import type { SQLDialect } from "../../src/types.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const schema = defineSchema({
   tables: {
@@ -29,8 +31,8 @@ const schema = defineSchema({
   },
 })
 
-function driverOf(rows: Row[]): Driver & { calls: number } {
-  const driver = {
+function driverOf(rows: Row[], dialect: SQLDialect = "sqlite"): Driver & { calls: number } {
+  const driver = mockDriver(dialect, {
     calls: 0,
     async query() {
       driver.calls++
@@ -39,7 +41,7 @@ function driverOf(rows: Row[]): Driver & { calls: number } {
     async execute() {
       return { affected: 0 }
     },
-  }
+  })
   return driver
 }
 
@@ -111,7 +113,7 @@ describe("decoding the rows of a statement", () => {
   it("decodes RETURNING of the target and of every other source", async () => {
     const db = sumak({
       dialect: pgDialect(),
-      driver: driverOf([{ id: 1, big: "7", copy: "8" }]),
+      driver: driverOf([{ id: 1, big: "7", copy: "8" }], "pg"),
       schema,
     })
     const source = db.selectFrom("users").select(({ users }) => ({ key: users.id, n: users.big }))

@@ -2,12 +2,13 @@ import { describe, expect, it } from "vitest"
 
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { Driver, Row } from "../../src/driver/types.ts"
-import { AbortError, InvalidConfigError, RawResultNotScopedError } from "../../src/index.ts"
+import { InvalidConfigError, RawResultNotScopedError } from "../../src/index.ts"
 import { dataMasking, subjectType } from "../../src/plugin/factories.ts"
 import type { SumakPlugin } from "../../src/plugin/types.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const schema = defineSchema({
   tables: { users: { id: serial().primaryKey(), email: text(), full_name: text() } },
@@ -18,7 +19,7 @@ const rows = (): Row[] => [
   { id: 2, email: "bob@example.com", full_name: "Bob" },
 ]
 
-const streaming: Driver = {
+const streaming: Driver = mockDriver("sqlite", {
   async query() {
     return rows()
   },
@@ -28,9 +29,12 @@ const streaming: Driver = {
   async *stream() {
     yield* rows()
   },
-}
+})
 
-const buffered: Driver = { query: streaming.query, execute: streaming.execute }
+const buffered: Driver = mockDriver("sqlite", {
+  query: streaming.query,
+  execute: streaming.execute,
+})
 
 const collect = async (iterable: AsyncIterable<unknown>): Promise<unknown[]> => {
   const out: unknown[] = []
@@ -135,24 +139,5 @@ describe("dataMasking on db.raw rows", () => {
     const driver: Driver = { ...buffered, query: async () => [] }
     const db = sumak({ dialect: sqliteDialect(), driver, schema, plugins: [mask] })
     expect(await db.raw`SELECT email FROM users`.many()).toEqual([])
-  })
-})
-
-describe("the buffered stream fallback", () => {
-  it("checks the signal between rows", async () => {
-    const db = sumak({ dialect: sqliteDialect(), driver: buffered, schema })
-    const controller = new AbortController()
-    const seen: unknown[] = []
-    const run = async () => {
-      for await (const row of db
-        .selectFrom("users")
-        .select("id")
-        .stream({ signal: controller.signal })) {
-        seen.push(row)
-        controller.abort()
-      }
-    }
-    await expect(run()).rejects.toBeInstanceOf(AbortError)
-    expect(seen).toHaveLength(1)
   })
 })

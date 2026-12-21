@@ -105,7 +105,10 @@ describe("hints and WITH options on SQLite", () => {
         .where(({ people }) => people.name.eq("ann"))
         .many()
     expect(await names("people_name")).toEqual([{ name: "ann" }])
-    await expect(names("missing")).rejects.toThrow(/no such index/)
+    await expect(names("missing")).rejects.toMatchObject({
+      name: "DbError",
+      cause: { message: expect.stringMatching(/no such index/) },
+    })
     expect(
       await db
         .selectFrom("people", { hints: { sqlite: { notIndexed: true } } })

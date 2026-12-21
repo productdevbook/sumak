@@ -75,7 +75,7 @@ describe("the migration lock on a SQLite file", () => {
     )) as MigrationLockTimeoutError
     expect(error).toBeInstanceOf(MigrationLockTimeoutError)
     expect(error.message).toBe('could not take the migration lock "sumak-migrate" within 200 ms')
-    expect((error.cause as { code: string }).code).toBe("SQLITE_BUSY")
+    expect(error.cause).toMatchObject({ kind: "timeout", nativeCode: "SQLITE_BUSY" })
     expect(Date.now() - started).toBeGreaterThanOrEqual(150)
     expect(seen).toEqual([])
     expect(wait()).toBe(1234)
@@ -104,7 +104,7 @@ describe("the migration lock on a SQLite file", () => {
       ddlLockTimeoutMs: 100,
     }).catch((e: unknown) => e)
     expect(error).not.toBeInstanceOf(MigrationLockTimeoutError)
-    expect((error as { code: string }).code).toBe("SQLITE_BUSY")
+    expect(error).toMatchObject({ kind: "timeout", nativeCode: "SQLITE_BUSY" })
     expect(wait()).toBe(1234)
   })
 })

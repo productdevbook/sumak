@@ -1,6 +1,6 @@
 import type { Engine } from "../dialect/types.ts"
-import { SumakError } from "../errors.ts"
-import type { CompiledQuery, ParamType } from "../types.ts"
+import { QueryTimeoutError, SumakError } from "../errors.ts"
+import type { CompiledQuery, ParamType, SQLDialect } from "../types.ts"
 
 /**
  * A single row returned from the database. Shape depends on the query's
@@ -25,51 +25,43 @@ export interface ExecuteResult {
 }
 
 /**
- * Driver interface — the single contract between sumak and an
- * underlying database client (pg, mysql2, better-sqlite3, tedious, …).
- *
- * sumak never imports a driver; user code provides this interface. The
- * sumak repository may ship thin convenience adapters, but they remain
- * optional — implementing `Driver` directly is 5–15 lines of glue.
+ * What every call that reaches the driver takes: `.many()`, `.one()`, `.first()`, `.exec()`,
+ * `.stream()`, the same methods of a compiled query, `db.executeCompiled()` and
+ * `db.transaction()`.
  *
  * ```ts
- * // A minimal node-postgres adapter (sumak has no dependency on pg).
+ * import { sumak } from "sumak"
+ * import type { RunOptions } from "sumak"
+ * import { pgDriver } from "sumak/drivers/pg"
+ * import { pgDialect } from "sumak/pg"
  * import { Pool } from "pg"
- * import type { Driver } from "sumak"
  *
- * export function pgDriver(pool: Pool): Driver {
- *   return {
- *     async query(sql, params) {
- *       const r = await pool.query(sql, [...params])
- *       return r.rows
- *     },
- *     async execute(sql, params) {
- *       const r = await pool.query(sql, [...params])
- *       return { affected: r.rowCount ?? 0 }
- *     },
- *   }
- * }
+ * const db = sumak({ dialect: pgDialect(), driver: pgDriver(new Pool()), schema })
+ * const options: RunOptions = { timeoutMs: 2000, label: "list users" }
+ * const users = await db.selectFrom("users").select("id", "name").many(options)
  * ```
- *
- * **Error model.** Drivers are expected to throw on SQL / connection
- * errors. sumak does not wrap driver errors — they surface unchanged to
- * the caller so tooling like retry wrappers and connection-pool
- * instrumentation keeps working.
  */
-/**
- * Per-call options shared by {@link Driver.query} and
- * {@link Driver.execute}. Kept open so follow-ups (per-query timeout,
- * prepared-statement hints) can land additively without renaming.
- */
-export interface DriverCallOptions {
+export interface RunOptions {
+  /** Aborts the call: it rejects with `AbortError`. */
+  signal?: AbortSignal
   /**
-   * Abort signal. When the signal fires mid-flight the driver should
-   * attempt to cancel the in-progress statement — the exact mechanism
-   * depends on the wire protocol (PG has a Cancel message; mysql2 has
-   * `connection.destroy()` as the last resort; better-sqlite3 is
-   * synchronous so the signal is checked pre-call only). Drivers that
-   * can't truly cancel should still reject with `AbortError` when the
-   * signal is already aborted at call time.
+   * Milliseconds the call may take, waiting for a connection included; then it rejects with
+   * `QueryTimeoutError`. 0 turns `defaults.timeoutMs` off. An integer from 0 to 2147483647.
+   */
+  timeoutMs?: number
+  /**
+   * Names this run in query events and timeout errors; wins over the `.label()` of the statement.
+   */
+  label?: string
+}
+
+/** What sumak passes to {@link Driver.query}, {@link Driver.execute} and {@link Driver.stream}. */
+export interface DriverCallOptions extends RunOptions {
+  /**
+   * Fires when the caller gave up or the time limit passed; sumak runs the clock, so a driver
+   * needs no timer of its own. A driver rejects before it touches the client when the signal is
+   * already aborted, and does what its `capabilities.cancel` says when it fires later.
+   * `withSignal()` does the rejecting.
    */
   readonly signal?: AbortSignal
   /**
@@ -112,15 +104,148 @@ export interface TransactionOptions {
   readonly locking?: "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE"
 }
 
-export interface DriverTransactionOptions extends TransactionOptions {
-  readonly signal?: AbortSignal
-}
+/** What sumak passes to {@link Driver.transaction}. sumak runs the clock of `timeoutMs`. */
+export interface DriverTransactionOptions extends TransactionOptions, RunOptions {}
 
 export interface DriverPinOptions {
   readonly signal?: AbortSignal
 }
 
+/** An isolation level of a transaction. */
+export type IsolationLevel = NonNullable<TransactionOptions["isolation"]>
+
+/**
+ * What a driver can do. sumak refuses what it cannot, with `UnsupportedDriverFeatureError` and
+ * before anything is sent, so a driver never has to ignore an option.
+ *
+ * ```ts
+ * import type { DriverCapabilities } from "sumak"
+ *
+ * const capabilities: DriverCapabilities = {
+ *   dialect: "pg",
+ *   transactions: "interactive",
+ *   savepoints: true,
+ *   isolation: ["READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"],
+ *   stream: false,
+ *   cancel: "local",
+ *   namedStatements: false,
+ *   settings: false,
+ *   copy: false,
+ * }
+ * ```
+ */
+export interface DriverCapabilities {
+  /** The dialect whose SQL this driver sends; `sumak()` compares it with its `dialect`. */
+  readonly dialect: SQLDialect
+  /**
+   * `"interactive"`: `db.transaction()` works, through {@link Driver.transaction} or, on a
+   * `connection: "single"` driver, through BEGIN and COMMIT. `"batch"`: only
+   * {@link Driver.batch} is atomic. `"none"`: neither.
+   */
+  readonly transactions: "interactive" | "batch" | "none"
+  /** Whether SAVEPOINT works inside a transaction. */
+  readonly savepoints: boolean
+  /** The isolation levels a transaction can ask for. */
+  readonly isolation: readonly IsolationLevel[]
+  /**
+   * `"interleaved"`: other statements may run on the connection while a stream is open.
+   * `"exclusive"`: they may not. `false`: no {@link Driver.stream}.
+   */
+  readonly stream: false | "interleaved" | "exclusive"
+  /**
+   * What a signal does to a statement that was sent. `"server"`: the driver stops it on the
+   * database. `"local"`: the call rejects and the statement may still run and commit. `"none"`:
+   * the call cannot reject while the statement runs, so `timeoutMs` on a statement is refused.
+   */
+  readonly cancel: "server" | "local" | "none"
+  /** Whether `statementName` keeps a prepared statement on the server. */
+  readonly namedStatements: boolean
+  /** Whether the driver can set session settings for one transaction. */
+  readonly settings: boolean
+  /** Whether {@link Driver.copy} is there. */
+  readonly copy: boolean
+  /** The most parameters one statement may bind, when the client allows fewer than the database. */
+  readonly maxParameters?: number
+}
+
+/**
+ * What a driver read from its client's error. A field it leaves out is read from the error the
+ * way node-postgres, mysql2, mssql and better-sqlite3 lay it out.
+ *
+ * ```ts
+ * import type { DriverErrorInfo } from "sumak"
+ *
+ * const errorInfo = (error: unknown): DriverErrorInfo => {
+ *   const e = error as { sqlState?: string; constraintName?: string }
+ *   return { nativeCode: e.sqlState, constraint: e.constraintName }
+ * }
+ * ```
+ */
+export interface DriverErrorInfo {
+  /** A SQLSTATE, a MySQL or SQL Server error number, or a SQLite result code name. */
+  readonly nativeCode?: string | number | undefined
+  readonly constraint?: string | undefined
+  readonly table?: string | undefined
+  readonly column?: string | undefined
+}
+
+/** One statement of {@link Driver.batch}. */
+export interface BatchStatement {
+  readonly sql: string
+  readonly params: readonly unknown[]
+  /** Whether the result of this statement is its rows rather than an {@link ExecuteResult}. */
+  readonly returnsRows: boolean
+}
+
+/** The rows of a statement with `returnsRows`, an {@link ExecuteResult} of any other. */
+export type BatchResult = Row[] | ExecuteResult
+
+/** What sumak passes to {@link Driver.batch}. */
+export interface BatchOptions
+  extends RunOptions, Pick<TransactionOptions, "isolation" | "readOnly" | "deferrable"> {}
+
+/**
+ * The contract between sumak and a database client. sumak never imports a client: an adapter of
+ * `sumak/drivers/*` or your own object provides this interface.
+ *
+ * ```ts
+ * import type { Driver } from "sumak"
+ *
+ * type Query = (sql: string, params: unknown[]) => Promise<Record<string, unknown>[]>
+ *
+ * export function myDriver(query: Query): Driver {
+ *   return {
+ *     name: "myDriver",
+ *     connection: "single",
+ *     capabilities: {
+ *       dialect: "pg",
+ *       transactions: "interactive",
+ *       savepoints: true,
+ *       isolation: ["READ COMMITTED", "SERIALIZABLE"],
+ *       stream: false,
+ *       cancel: "none",
+ *       namedStatements: false,
+ *       settings: false,
+ *       copy: false,
+ *     },
+ *     query: (sql, params) => query(sql, [...params]),
+ *     async execute(sql, params) {
+ *       return { affected: (await query(sql, [...params])).length }
+ *     },
+ *   }
+ * }
+ * ```
+ *
+ * A driver rejects with the client's own error, unchanged; sumak turns it into a `DbError` whose
+ * `cause` is that error.
+ */
 export interface Driver {
+  /** What the driver can do; `sumak()` checks it against the dialect and the methods below. */
+  readonly capabilities: DriverCapabilities
+
+  /** The factory's name, used in messages: `"pgDriver"`. */
+  readonly name?: string
+
   /**
    * `"single"`: one connection serves every call, so sumak may send BEGIN / COMMIT itself and
    * serialises callers. Default `"pooled"`: calls may land on different connections, and
@@ -161,20 +286,29 @@ export interface Driver {
   pin?<T>(fn: (conn: Driver) => Promise<T>, options: DriverPinOptions): Promise<T>
 
   /**
-   * Optional: row-by-row streaming. When present, sumak's
-   * `.stream()` builder method delegates to this — the driver is
-   * responsible for pulling rows from the server in batches (pg's
-   * `pg-query-stream`, mysql2's `.stream()`, tedious's row events,
-   * better-sqlite3's `iterate()`). When absent, `.stream()` falls
-   * back to `query()` + a synthetic AsyncIterable that yields the
-   * full row set — correct, but loses the memory benefit.
-   *
-   * Cleanup on early `break`: the iterator's `.return()` is called
-   * by the `for await … of` protocol; drivers should release their
-   * server-side cursor at that point. Aborting via `options.signal`
-   * should also terminate the stream (same cleanup path).
+   * Optional: row-by-row streaming for `.stream()`, declared by `capabilities.stream`. The
+   * driver pulls rows from the server in batches. A `break` in the consumer calls the iterator's
+   * `return()`, which frees the cursor; `options.signal` ends the iteration the same way.
    */
   stream?(sql: string, params: readonly unknown[], options?: DriverCallOptions): AsyncIterable<Row>
+
+  /**
+   * Optional: runs every statement or none, and returns one result per statement in order.
+   * Needed by `capabilities.transactions: "batch"`.
+   */
+  batch?(
+    statements: readonly BatchStatement[],
+    options?: BatchOptions,
+  ): Promise<readonly BatchResult[]>
+
+  /**
+   * Optional: sends `chunks` as the data of a `COPY … FROM STDIN` and resolves the number of
+   * rows. Needed by `capabilities.copy`.
+   */
+  copy?(sql: string, chunks: AsyncIterable<string>, options?: DriverCallOptions): Promise<number>
+
+  /** Optional: reads the client's error, when its fields are not where sumak looks for them. */
+  errorInfo?(error: unknown): DriverErrorInfo
 
   /**
    * Optional: closes the driver's underlying connection / pool. sumak
@@ -208,9 +342,16 @@ export class AbortError extends SumakError {
   }
 }
 
+/** What a call rejects with once `signal` has fired: the time limit's error, or an `AbortError`. */
+export function abortError(signal: AbortSignal): AbortError | QueryTimeoutError {
+  const reason: unknown = signal.reason
+  return reason instanceof QueryTimeoutError ? reason : new AbortError(undefined, { cause: reason })
+}
+
 /**
  * Wrap a driver's in-flight Promise so it rejects with
- * {@link AbortError} the moment the caller's signal fires. If the
+ * {@link AbortError} (or `QueryTimeoutError`, when sumak's time limit fired it) the moment the
+ * signal fires. If the
  * signal is already aborted at call time, throws synchronously-ish
  * (after one microtask). Drivers with native cancellation layers
  * (mysql2's `conn.destroy()`, mssql's `request.cancel()`) should
@@ -226,15 +367,16 @@ export async function withSignal<T>(
 ): Promise<T> {
   if (!signal) return task
   if (signal.aborted) {
+    task.catch(() => {})
     onAbort?.()
-    throw new AbortError()
+    throw abortError(signal)
   }
   return new Promise<T>((resolve, reject) => {
     const handleAbort = (): void => {
       try {
         onAbort?.()
       } finally {
-        reject(new AbortError())
+        reject(abortError(signal))
       }
     }
     signal.addEventListener("abort", handleAbort, { once: true })

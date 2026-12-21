@@ -7,16 +7,17 @@ import { subjectType } from "../../src/plugin/subject-type.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { integer, serial, text } from "../../src/schema/index.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 function canned(rows: Record<string, unknown>[]): Driver {
-  return {
+  return mockDriver("pg", {
     async query() {
       return rows
     },
     async execute() {
       return { affected: rows.length }
     },
-  }
+  })
 }
 
 const TABLES = {

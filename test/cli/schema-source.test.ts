@@ -10,15 +10,16 @@ import type { Driver } from "../../src/driver/types.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
-const driver: Driver = {
+const driver: Driver = mockDriver("pg", {
   async query() {
     return []
   },
   async execute() {
     return { affected: 0 }
   },
-}
+})
 
 const tables = { ss_users: { id: serial().primaryKey(), name: text().notNull() } }
 
@@ -52,9 +53,10 @@ describe("resolveSchema", () => {
       dialect: mysqlDialect({ flavor: "mariadb", version: "11.4" }),
       schema,
     })
+    const mysql = mockDriver("mysql", { query: driver.query, execute: driver.execute })
     const { db } = await resolveSchema(
-      { dialect: "mysql", driver: () => driver, schema: () => instance },
-      driver,
+      { dialect: "mysql", driver: () => mysql, schema: () => instance },
+      mysql,
     )
     expect(db.dialect.flavor).toBe("mariadb")
     expect(db.dialect.version).toMatchObject({ major: 11, minor: 4 })

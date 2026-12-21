@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import type { Driver } from "../../src/driver/types.ts"
 import { introspectMysql } from "../../src/introspect/mysql.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 /**
  * Minimal mock driver: dispatch canned rows based on a SQL prefix so
@@ -14,7 +15,7 @@ function mockDriver(byMatch: Array<{ matches: (sql: string) => boolean; rows: un
   queries: string[]
 } {
   const queries: string[] = []
-  const driver: Driver = {
+  const driver: Driver = mockDriver("mysql", {
     async query(sql: string) {
       queries.push(sql)
       for (const r of byMatch) {
@@ -25,7 +26,7 @@ function mockDriver(byMatch: Array<{ matches: (sql: string) => boolean; rows: un
     async execute() {
       return { affected: 0 }
     },
-  }
+  })
   return { driver, queries }
 }
 
@@ -366,7 +367,7 @@ describe("introspectMysql — constraints + indexes", () => {
   })
 
   it("swallows a missing check_constraints view (MySQL < 8.0.16)", async () => {
-    const driver: Driver = {
+    const driver: Driver = mockDriver("mysql", {
       async query(sql: string) {
         if (/FROM information_schema\.tables/i.test(sql)) return [{ table_name: "t" }]
         if (/FROM information_schema\.columns/i.test(sql))
@@ -390,7 +391,7 @@ describe("introspectMysql — constraints + indexes", () => {
       async execute() {
         return { affected: 0 }
       },
-    }
+    })
 
     const schema = await introspectMysql(driver)
     // Older MySQL/MariaDB — the missing view shouldn't kill the whole

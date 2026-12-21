@@ -15,6 +15,7 @@ import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { recordingDriver, tick } from "../driver/recording-driver.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const schema = defineSchema({
   tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
@@ -78,14 +79,14 @@ describe("recipes for query events", () => {
   it("puts the request id on every line", async () => {
     const lines: string[] = []
     const request = new AsyncLocalStorage<{ requestId: string }>()
-    const slow: Driver = {
+    const slow: Driver = mockDriver("pg", {
       connection: "pooled",
       query: async () => {
         await tick()
         return []
       },
       execute: async () => ({ affected: 0 }),
-    }
+    })
     const db = sumak({
       dialect: pgDialect(),
       schema,

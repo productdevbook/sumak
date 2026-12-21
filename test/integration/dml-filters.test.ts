@@ -221,7 +221,10 @@ describe("an unnest insert on PostgreSQL", () => {
         .insertInto("bulk")
         .values({ name: "a", code: "abcd" }, { strategy: "unnest" })
         .exec(),
-    ).rejects.toThrow(/too long/)
+    ).rejects.toMatchObject({
+      name: "DbError",
+      cause: { message: expect.stringMatching(/too long/) },
+    })
   })
 
   it("inserts 10,000 rows, and updates them on conflict", async () => {

@@ -8,6 +8,7 @@ import { scalar } from "../../src/query/expression.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const schema = defineSchema({
   tables: { users: { id: serial().primaryKey(), name: text() } },
@@ -16,10 +17,10 @@ const answering = (row: Row) =>
   sumak({
     dialect: mysqlDialect({ flavor: "mariadb" }),
     schema,
-    driver: {
+    driver: mockDriver("mysql", {
       query: async () => [{ ...row }],
       execute: async () => ({ affected: 0 }),
-    },
+    }),
   })
 const names = (db: ReturnType<typeof answering>) =>
   db.selectFrom("users").select(({ users }) => ({ names: stringAgg(users.name, ",") }))

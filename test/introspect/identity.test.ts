@@ -4,6 +4,7 @@ import type { Driver } from "../../src/driver/types.ts"
 import { generateSchemaCode } from "../../src/introspect/generate.ts"
 import { introspectMssql } from "../../src/introspect/mssql.ts"
 import type { IntrospectedColumn, IntrospectedSchema } from "../../src/introspect/types.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const column = (patch: Partial<IntrospectedColumn> & { name: string }): IntrospectedColumn => ({
   dataType: "integer",
@@ -46,7 +47,7 @@ describe("generateSchemaCode of an identity column", () => {
 })
 
 function mssqlDriver(columns: object[]): Driver {
-  return {
+  return mockDriver("mssql", {
     async query(sql: string) {
       if (/FROM INFORMATION_SCHEMA\.TABLES/i.test(sql)) return [{ TABLE_NAME: "t" }]
       if (/FROM INFORMATION_SCHEMA\.COLUMNS/i.test(sql)) return columns as never
@@ -55,7 +56,7 @@ function mssqlDriver(columns: object[]): Driver {
     async execute() {
       return { affected: 0 }
     },
-  }
+  })
 }
 
 const mssqlColumn = (

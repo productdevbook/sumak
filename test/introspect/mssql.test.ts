@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest"
 
 import type { Driver } from "../../src/driver/types.ts"
 import { introspectMssql } from "../../src/introspect/mssql.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 function mockDriver(byMatch: Array<{ matches: (sql: string) => boolean; rows: unknown[] }>): {
   driver: Driver
 } {
-  const driver: Driver = {
+  const driver: Driver = mockDriver("mssql", {
     async query(sql: string) {
       for (const r of byMatch) {
         if (r.matches(sql)) return r.rows as Record<string, unknown>[]
@@ -16,7 +17,7 @@ function mockDriver(byMatch: Array<{ matches: (sql: string) => boolean; rows: un
     async execute() {
       return { affected: 0 }
     },
-  }
+  })
   return { driver }
 }
 

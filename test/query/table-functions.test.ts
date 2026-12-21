@@ -22,6 +22,7 @@ import {
   unnest,
 } from "../../src/pg.ts"
 import * as sqliteEntry from "../../src/sqlite.ts"
+import { mockDriver } from "../helpers/driver.ts"
 import { mariadb, mssql, mysql, pg, schema, sqlite } from "./from-fixture.ts"
 import type { Row } from "./from-fixture.ts"
 
@@ -467,14 +468,14 @@ describe("jsonElements()", () => {
     const db = sumak({
       dialect: mysqlEntry.mysqlDialect({ flavor: "mariadb" }),
       schema,
-      driver: {
+      driver: mockDriver("mysql", {
         async query() {
           return ["1", '"a"', "null", '{"b":[1]}'].map((value) => ({ value }))
         },
         async execute() {
           return { affected: 0 }
         },
-      },
+      }),
     })
     const rows = (type: "json" | "text") =>
       db
@@ -494,14 +495,14 @@ describe("jsonElements()", () => {
     const db = sumak({
       dialect: mysqlEntry.mysqlDialect({ flavor: "mariadb" }),
       schema,
-      driver: {
+      driver: mockDriver("mysql", {
         async query() {
           return ['"1"', "[1,2]"].map((value) => ({ value, sumak_packet: 1024 }))
         },
         async execute() {
           return { affected: 0 }
         },
-      },
+      }),
     })
     const aggregate = db
       .selectFrom("users")

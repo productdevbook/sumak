@@ -13,6 +13,7 @@ import type { Driver } from "../../src/driver/types.ts"
 import type { LiveSchema } from "../../src/migrate/live.ts"
 import { serial } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const live = (removals: string[], warnings: string[] = []): LiveSchema => ({
   before: {},
@@ -66,7 +67,7 @@ describe("readLive", () => {
     tables: string[],
     migrate?: CliConfig["migrate"],
   ) => {
-    const driver: Driver = {
+    const driver: Driver = mockDriver(dialect, {
       connection: "single",
       async query(sql) {
         if (/DATABASE\(\)/.test(sql)) return [{ db: "app" }]
@@ -75,7 +76,7 @@ describe("readLive", () => {
       async execute() {
         return { affected: 0 }
       },
-    }
+    })
     const config: CliConfig = {
       dialect,
       driver: () => driver,

@@ -14,7 +14,7 @@ import type {
   Row,
   TransactionOptions,
 } from "../driver/types.ts"
-import { AbortError, withSignal } from "../driver/types.ts"
+import { abortError, withSignal } from "../driver/types.ts"
 import type { ParamType } from "../types.ts"
 
 export interface MssqlResult {
@@ -48,11 +48,8 @@ export interface MssqlRequest {
    */
   batch?(sql: string): Promise<MssqlResult>
   /**
-   * Optional native cancellation — the `mssql` package's Request
-   * object exposes `.cancel()` which sends an attention token down
-   * the wire. sumak's adapter wires `AbortSignal` to it when the
-   * method exists so aborted queries really stop on the server
-   * rather than merely rejecting on the client side.
+   * Sends an attention token on the connection of the request, which stops the statement on the
+   * server. The server acknowledges it on the same connection, so a pooled one can be used again.
    */
   cancel?(): void
 }
@@ -225,6 +222,7 @@ export function mssqlDriver(pool: MssqlPool, options: MssqlDriverOptions = {}): 
     opts: DriverCallOptions | undefined,
     on?: Lease,
   ): Promise<Row[]> => {
+    if (opts?.signal?.aborted) throw abortError(opts.signal)
     const request = bindParams(requestFactory(), params, opts)
     const sent = request.query(sql)
     on?.track(sent, sql)
@@ -239,6 +237,7 @@ export function mssqlDriver(pool: MssqlPool, options: MssqlDriverOptions = {}): 
     opts: DriverCallOptions | undefined,
     on?: Lease,
   ): Promise<ExecuteResult> => {
+    if (opts?.signal?.aborted) throw abortError(opts.signal)
     const request = bindParams(requestFactory(), params, opts)
     const sent = on && params.length === 0 ? sendBatch(request, sql) : request.query(sql)
     on?.track(sent, sql)
@@ -251,7 +250,30 @@ export function mssqlDriver(pool: MssqlPool, options: MssqlDriverOptions = {}): 
     return withSignal(opts?.signal, task, () => request.cancel?.())
   }
 
+  const says = {
+    name: "mssqlDriver",
+    capabilities: {
+      dialect: "mssql",
+      transactions: "interactive",
+      savepoints: true,
+      isolation: [
+        "READ UNCOMMITTED",
+        "READ COMMITTED",
+        "REPEATABLE READ",
+        "SERIALIZABLE",
+        "SNAPSHOT",
+      ],
+      stream: false,
+      cancel: "server",
+      namedStatements: false,
+      settings: false,
+      copy: false,
+    },
+  } satisfies Pick<Driver, "name" | "capabilities">
+
   const bind = (requestFactory: () => MssqlRequest, on?: Lease): Driver => ({
+    ...says,
+    connection: "single",
     async query(sql, params, opts) {
       return runQuery(requestFactory, sql, params, opts, on)
     },
@@ -267,7 +289,7 @@ export function mssqlDriver(pool: MssqlPool, options: MssqlDriverOptions = {}): 
     options: DriverTransactionOptions = {},
   ): Promise<T> => {
     assertTransactionOptions("mssql", options)
-    if (options.signal?.aborted) throw new AbortError()
+    if (options.signal?.aborted) throw abortError(options.signal)
     const tx = pool.transaction()
     if (options.isolation === undefined) await tx.begin()
     else await tx.begin(ISOLATION_LEVEL[options.isolation])
@@ -285,9 +307,9 @@ export function mssqlDriver(pool: MssqlPool, options: MssqlDriverOptions = {}): 
     }
     if (options.signal?.aborted) {
       await end("rollback")
-      throw new AbortError()
+      throw abortError(options.signal)
     }
-    const on = lease(undefined)
+    const on = lease()
     let result: T
     try {
       result = await fn(bind(() => tx.request(), on))
@@ -316,7 +338,7 @@ export function mssqlDriver(pool: MssqlPool, options: MssqlDriverOptions = {}): 
     options: DriverPinOptions = {},
   ): Promise<T> => {
     const signal = options.signal
-    if (signal?.aborted) throw new AbortError()
+    if (signal?.aborted) throw abortError(signal)
     const probe = pool.request()
     const connection = await acquire.call(pool, probe)
     const on = lease(signal)
@@ -339,7 +361,7 @@ export function mssqlDriver(pool: MssqlPool, options: MssqlDriverOptions = {}): 
     }
     const Request = probe.constructor as new (parent: unknown) => MssqlRequest
     try {
-      if (signal?.aborted) throw new AbortError()
+      if (signal?.aborted) throw abortError(signal)
       return await fn(bind(() => new Request(parent), on))
     } finally {
       // The package's pool closes a connection marked this way when it is given back.

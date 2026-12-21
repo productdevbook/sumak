@@ -192,7 +192,7 @@ describe("log", () => {
     const lines = info.mock.calls.map((c) => c.join(" ").replace(/\d+\.\d\dms/, "1.42ms"))
     expect(lines).toEqual([
       'SELECT "id" FROM "users" WHERE ("id" = $1) -- $1=<number> (1.42ms)',
-      'DELETE FROM "users" WHERE ("name" = $1) -- $1=<string> (1.42ms) error=Error',
+      'DELETE FROM "users" WHERE ("name" = $1) -- $1=<string> (1.42ms) error=SUMAK_DB_UNKNOWN: database error',
     ])
     expect(error).not.toHaveBeenCalled()
   })
@@ -203,7 +203,7 @@ describe("log", () => {
     await expect(remove(db)).rejects.toThrow()
     expect(info).not.toHaveBeenCalled()
     expect(error).toHaveBeenCalledTimes(1)
-    expect(error.mock.calls[0]![0]).toMatch(/^DELETE .* error=Error$/)
+    expect(error.mock.calls[0]![0]).toMatch(/^DELETE .* error=SUMAK_DB_UNKNOWN: database error$/)
   })
 
   it("a function gets every event, with printed parameters and a safe error", async () => {
@@ -214,7 +214,9 @@ describe("log", () => {
       ["start", ["<string>"], "DELETE", "users"],
       ["error", ["<string>"], "DELETE", "users"],
     ])
-    expect(events[1]).toMatchObject({ error: { name: "Error" } })
+    expect(events[1]).toMatchObject({
+      error: { name: "DbError", code: "SUMAK_DB_UNKNOWN", message: "database error" },
+    })
     expect(JSON.stringify(events)).not.toContain("ada")
   })
 

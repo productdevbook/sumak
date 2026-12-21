@@ -8,6 +8,7 @@ import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import type { SQLDialect } from "../../src/types.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const schema = defineSchema({
   tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
@@ -20,7 +21,13 @@ const dialects: Record<SQLDialect, () => Dialect> = {
   mssql: mssqlDialect,
 }
 
-export function usersDb(dialect: SQLDialect, driver: Driver, onQuery?: OnQueryListener) {
+/** A driver without a name is a mock: it gets the capabilities its methods stand for. */
+export function usersDb(
+  dialect: SQLDialect,
+  given: Omit<Driver, "capabilities">,
+  onQuery?: OnQueryListener,
+) {
+  const driver = given && given.name === undefined ? mockDriver(dialect, given) : (given as Driver)
   return sumak({ dialect: dialects[dialect](), driver, schema, ...(onQuery ? { onQuery } : {}) })
 }
 
@@ -34,7 +41,7 @@ export function recordingDriver(
     sql.push(text)
     if (failOn?.(text)) throw new Error(`mock fail: ${text}`)
   }
-  return {
+  return mockDriver("pg", {
     sql,
     ...(connection ? { connection } : {}),
     async query(text) {
@@ -45,7 +52,7 @@ export function recordingDriver(
       record(text)
       return { affected: 1 }
     },
-  }
+  })
 }
 
 interface MockClient {

@@ -9,6 +9,7 @@ import { sql } from "../../src/query/sql.ts"
 import { customType } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 import { all, mssql, mysql, pg, schema, sqlite } from "./template-fixture.ts"
 
 const row = {
@@ -118,7 +119,7 @@ describe("toDebugSQL", () => {
 
   it("never reaches the driver, a query hook or the next compile", async () => {
     const sent: { sql: string; params: readonly unknown[] }[] = []
-    const record: Driver = {
+    const record: Driver = mockDriver("pg", {
       connection: "single",
       async query(text, params) {
         sent.push({ sql: text, params })
@@ -128,7 +129,7 @@ describe("toDebugSQL", () => {
         sent.push({ sql: text, params })
         return { affected: 1 }
       },
-    }
+    })
     const db = sumak({ dialect: pgDialect(), schema, driver: record })
     const seen: string[] = []
     db.hook("query:after", (ctx) => {

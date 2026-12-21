@@ -38,7 +38,7 @@ describe("table indexes — pglite roundtrip", () => {
     await db.insertInto("ix_users").values({ id: 1, email: "a@example.com" }).exec()
     await expect(
       db.insertInto("ix_users").values({ id: 2, email: "a@example.com" }).exec(),
-    ).rejects.toThrow(/duplicate|unique|uq_ix_users_email/i)
+    ).rejects.toMatchObject({ kind: "unique", constraint: "uq_ix_users_email" })
   })
 
   it("creates a partial index that only matches matching rows", async () => {

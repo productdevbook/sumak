@@ -12,6 +12,7 @@ Prisma is intentionally **not** included: Prisma is a code-gen + engine layer ra
 bun install
 bunx vitest bench --run bench/compile.bench.ts   # sumak vs kysely vs drizzle
 bunx vitest bench --run bench/prepared.bench.ts  # the two paths within sumak
+bunx vitest bench --run bench/run.bench.ts       # what a call adds: the caller's stack, the clock
 ```
 
 ## Smoke test

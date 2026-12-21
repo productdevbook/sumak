@@ -12,12 +12,13 @@ import { serial, text, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { EVENT_BASE } from "../driver/event-base.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 // A lightweight in-memory Driver for tests that need to drive
 // `onQuery` events without pulling a real database in. Each method
 // records its call and returns the canned result the test supplied.
 function makeDriver(opts: { rows?: Row[]; affected?: number; shouldThrow?: () => Error }): Driver {
-  return {
+  return mockDriver("pg", {
     connection: "single",
     async query() {
       if (opts.shouldThrow) throw opts.shouldThrow()
@@ -27,7 +28,7 @@ function makeDriver(opts: { rows?: Row[]; affected?: number; shouldThrow?: () =>
       if (opts.shouldThrow) throw opts.shouldThrow()
       return { affected: opts.affected ?? 0 }
     },
-  }
+  })
 }
 
 const tables = {
@@ -288,11 +289,18 @@ describe("debugLogger — exec phase via driver path", () => {
       driver: makeDriver({ shouldThrow: () => new Error("boom") }),
       plugins: [debugLogger({ sink: (e) => entries.push(e), color: false })],
     })
-    await expect(db.selectFrom("users").selectAll().many()).rejects.toThrow("boom")
+    await expect(db.selectFrom("users").selectAll().many()).rejects.toMatchObject({
+      name: "DbError",
+      cause: { message: "boom" },
+    })
     const phases = entries.map((e) => e.phase)
     expect(phases).toContain("exec-error")
     const errEntry = entries.find((e) => e.phase === "exec-error")
-    expect(errEntry?.error).toEqual({ name: "Error" })
+    expect(errEntry?.error).toEqual({
+      name: "DbError",
+      code: "SUMAK_DB_UNKNOWN",
+      message: "database error",
+    })
     expect(errEntry?.durationMs).toBeGreaterThanOrEqual(0)
   })
 

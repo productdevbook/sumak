@@ -10,6 +10,7 @@ import type { Mysql2Queryable } from "../../src/drivers/mysql2.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const schema = defineSchema({
   tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
@@ -89,10 +90,10 @@ describe("insertId on exec()", () => {
   it("a driver that reports no insertId leaves the result as it was", async () => {
     const db = sumak({
       dialect: pgDialect(),
-      driver: {
+      driver: mockDriver("pg", {
         query: async () => [],
         execute: async () => ({ affected: 1 }),
-      },
+      }),
       schema,
     })
     expect(await db.insertInto("users").values({ name: "Ada" }).exec()).toEqual({ affected: 1 })

@@ -18,6 +18,8 @@ import type { InstrumentOptions } from "../../src/otel.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import type { SQLDialect } from "../../src/types.ts"
+import { mockDriver } from "../helpers/driver.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
 import { EVENT_BASE } from "./event-base.ts"
@@ -56,11 +58,12 @@ function traced(
   return { db, spans: () => exporter.getFinishedSpans() }
 }
 
-const failing = (error: unknown): Driver => ({
-  connection: "single",
-  query: () => Promise.reject(error),
-  execute: () => Promise.reject(error),
-})
+const failing = (error: unknown, dialect: SQLDialect = "pg"): Driver =>
+  mockDriver(dialect, {
+    connection: "single",
+    query: () => Promise.reject(error),
+    execute: () => Promise.reject(error),
+  })
 
 describe("createOtelListener with the OpenTelemetry SDK", () => {
   it("describes a read with the stable attribute names only", async () => {
@@ -169,7 +172,7 @@ describe("createOtelListener with the OpenTelemetry SDK", () => {
     ["sqlite", sqliteDialect()],
     ["microsoft.sql_server", mssqlDialect()],
   ] as [string, Dialect][])("db.system.name is %s", async (system, dialect) => {
-    const { db, spans } = traced({}, failing(new Error("x")), dialect)
+    const { db, spans } = traced({}, failing(new Error("x"), dialect.name), dialect)
     await expect(db.selectFrom("ot_users").select("id").many()).rejects.toThrow()
     expect(spans()[0]!.attributes["db.system.name"]).toBe(system)
   })
@@ -190,15 +193,17 @@ describe("createOtelListener with the OpenTelemetry SDK", () => {
     expect(seen).not.toContain(secret)
   })
 
-  it("error.type falls back to the error name, then to _OTHER", async () => {
+  it("error.type falls back to the error name", async () => {
     const byName = traced({}, failing(new TypeError("x")))
     await expect(byName.db.selectFrom("ot_users").select("id").many()).rejects.toThrow()
-    expect(byName.spans()[0]!.attributes["error.type"]).toBe("TypeError")
+    expect(byName.spans()[0]!.attributes["error.type"]).toBe("DbError")
     expect(byName.spans()[0]!.attributes["db.response.status_code"]).toBeUndefined()
 
     const other = traced({}, failing("a string"))
-    await expect(other.db.selectFrom("ot_users").select("id").many()).rejects.toBe("a string")
-    expect(other.spans()[0]!.attributes["error.type"]).toBe("_OTHER")
+    await expect(other.db.selectFrom("ot_users").select("id").many()).rejects.toMatchObject({
+      cause: "a string",
+    })
+    expect(other.spans()[0]!.attributes["error.type"]).toBe("DbError")
   })
 
   it("with api, the statements are children of the transaction span", async () => {

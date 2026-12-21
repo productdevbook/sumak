@@ -12,6 +12,7 @@ import { audit, multiTenant, softDelete, withSchema } from "../src/plugin/factor
 import { boolean, integer, serial, text, timestamp } from "../src/schema/column.ts"
 import { defineSchema } from "../src/schema/define-schema.ts"
 import { Sumak, sumak } from "../src/sumak.ts"
+import { mockDriver } from "./helpers/driver.ts"
 
 const schema = defineSchema({
   tables: {
@@ -38,7 +39,7 @@ const db = sumak({ dialect: pgDialect(), schema })
 
 function recordingDriver(): { driver: Driver; log: string[] } {
   const log: string[] = []
-  const driver: Driver = {
+  const driver: Driver = mockDriver("pg", {
     connection: "single",
     async query(sql, params) {
       log.push(`query ${sql} ${JSON.stringify(params)}`)
@@ -48,7 +49,7 @@ function recordingDriver(): { driver: Driver; log: string[] } {
       log.push(`execute ${sql} ${JSON.stringify(params)}`)
       return { affected: 1 }
     },
-  }
+  })
   return { driver, log }
 }
 

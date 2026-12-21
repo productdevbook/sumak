@@ -14,6 +14,7 @@ import {
 } from "../../src/index.ts"
 import { count, lower, sum } from "../../src/pg.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
+import { mockDriver } from "../helpers/driver.ts"
 import { dialects, makeDb, tables } from "./fixture.ts"
 import { namedDb } from "./names-fixture.ts"
 
@@ -259,7 +260,7 @@ describe("running a count", () => {
   function open(value: unknown, dialect: unknown = dialects.pg) {
     const sent: string[] = []
     const signals: unknown[] = []
-    const driver: Driver = {
+    const driver: Driver = mockDriver((dialect as typeof dialects.pg).name, {
       async query(sql, _params, options) {
         sent.push(sql)
         signals.push(options?.signal)
@@ -268,7 +269,7 @@ describe("running a count", () => {
       async execute() {
         return { affected: 0 }
       },
-    }
+    })
     const live = sumak({
       dialect: dialect as typeof dialects.pg,
       driver,

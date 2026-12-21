@@ -2267,9 +2267,10 @@ export class SelectBuilder<
   }
 }
 
-function runOptionsOf({ signal, label }: RunOptions): RunOptions {
+function runOptionsOf({ signal, timeoutMs, label }: RunOptions): RunOptions {
   return {
     ...(signal === undefined ? {} : { signal }),
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
     ...(label === undefined ? {} : { label }),
   }
 }

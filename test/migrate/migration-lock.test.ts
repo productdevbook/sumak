@@ -21,6 +21,7 @@ import { integer } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import type { SQLDialect } from "../../src/types.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const dialects: Record<SQLDialect, () => Dialect> = {
   pg: () => pgDialect(),
@@ -37,7 +38,11 @@ function healthy(sql: string): unknown {
 }
 
 /** Each call, transaction and pin takes the next connection of a two-connection pool. */
-function twoConnectionPool(failOn?: RegExp, answer: (sql: string) => unknown = healthy) {
+function twoConnectionPool(
+  dialect: SQLDialect,
+  failOn?: RegExp,
+  answer: (sql: string) => unknown = healthy,
+) {
   const log: { conn: number; sql: string }[] = []
   let next = 0
   const checkout = (): number => (next++ % 2) + 1
@@ -46,7 +51,7 @@ function twoConnectionPool(failOn?: RegExp, answer: (sql: string) => unknown = h
       log.push({ conn: conn(), sql })
       if (failOn?.test(sql)) throw new Error("boom")
     }
-    return {
+    return mockDriver(dialect, {
       async query(sql) {
         run(sql)
         return [{ code: answer(sql) }]
@@ -55,9 +60,9 @@ function twoConnectionPool(failOn?: RegExp, answer: (sql: string) => unknown = h
         run(sql)
         return { affected: 0 }
       },
-    }
+    })
   }
-  const driver: Driver = {
+  const driver: Driver = mockDriver(dialect, {
     ...on(checkout),
     async transaction(fn) {
       const id = checkout()
@@ -70,7 +75,7 @@ function twoConnectionPool(failOn?: RegExp, answer: (sql: string) => unknown = h
       const id = checkout()
       return fn(on(() => id))
     },
-  }
+  })
   return { driver, log }
 }
 
@@ -79,7 +84,7 @@ async function migrate(
   options: MigrationOptions = {},
   failOn?: RegExp,
 ) {
-  const { driver, log } = twoConnectionPool(failOn)
+  const { driver, log } = twoConnectionPool(dialect, failOn)
   const db = sumak({ dialect: dialects[dialect](), driver, schema: defineSchema({ tables: {} }) })
   await applyMigration(db, {}, { ml_a: { id: integer() }, ml_b: { id: integer() } }, options).catch(
     (e: Error) => {
@@ -183,7 +188,7 @@ describe("the migration lock is held on the connection that migrates", () => {
   })
 
   it("says what a driver that cannot pin needs, before sending anything", async () => {
-    const { driver, log } = twoConnectionPool()
+    const { driver, log } = twoConnectionPool("mysql")
     const { pin: _pin, ...unpinnable } = driver
     const db = sumak({
       dialect: mysqlDialect(),
@@ -203,7 +208,7 @@ describe("a lock that is not taken stops the migration", () => {
     answers: unknown[],
     options: MigrationOptions = {},
   ) => {
-    const { driver, log } = twoConnectionPool(undefined, () => answers.shift())
+    const { driver, log } = twoConnectionPool(dialect, undefined, () => answers.shift())
     const db = sumak({ dialect: dialects[dialect](), driver, schema: defineSchema({ tables: {} }) })
     const error = await applyMigration(db, {}, { ml_a: { id: integer() } }, options).catch(
       (e: unknown) => e as MigrationLockTimeoutError,
@@ -247,7 +252,7 @@ describe("lockTimeoutMs", () => {
     options: MigrationOptions,
     answers: unknown[],
   ): Promise<{ error: unknown; sql: string[] }> => {
-    const { driver, log } = twoConnectionPool(undefined, () => answers.shift() ?? false)
+    const { driver, log } = twoConnectionPool(dialect, undefined, () => answers.shift() ?? false)
     const db = sumak({ dialect: dialects[dialect](), driver, schema: defineSchema({ tables: {} }) })
     let error: unknown
     await applyMigration(db, {}, { ml_a: { id: integer() } }, options).catch((e: unknown) => {
@@ -304,10 +309,14 @@ describe("lockTimeoutMs", () => {
   })
 
   it("sqlite waits 30 s by default where sumak sends BEGIN itself", async () => {
-    const { driver, log } = twoConnectionPool()
+    const { driver, log } = twoConnectionPool("sqlite")
     const db = sumak({
       dialect: sqliteDialect(),
-      driver: { connection: "single", query: driver.query, execute: driver.execute },
+      driver: mockDriver("sqlite", {
+        connection: "single",
+        query: driver.query,
+        execute: driver.execute,
+      }),
       schema: defineSchema({ tables: {} }),
     })
     await applyMigration(db, {}, { ml_a: { id: integer() } })
@@ -323,7 +332,7 @@ describe("lockTimeoutMs", () => {
   })
 
   it("sqlite under withMigrationLock still begins through the driver's own transaction()", async () => {
-    const { driver, log } = twoConnectionPool()
+    const { driver, log } = twoConnectionPool("sqlite")
     const db = sumak({
       dialect: sqliteDialect(),
       driver,
@@ -336,7 +345,7 @@ describe("lockTimeoutMs", () => {
   })
 
   it("sqlite leaves a driver that cannot pin its own busy timeout, unless one is asked for", async () => {
-    const { driver, log } = twoConnectionPool()
+    const { driver, log } = twoConnectionPool("sqlite")
     const { pin: _pin, ...unpinnable } = driver
     const db = sumak({
       dialect: sqliteDialect(),
@@ -435,7 +444,7 @@ describe("ddlLockTimeoutMs", () => {
   })
 
   it("is lifted for a CONCURRENTLY statement", async () => {
-    const { driver, log } = twoConnectionPool()
+    const { driver, log } = twoConnectionPool("pg")
     const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: {} }) })
     const nodes = [
       ddl(db).createTable("ml_a").addColumn("id", "integer").build(),
@@ -477,7 +486,7 @@ describe("a lock of your own", () => {
     fail?: "acquire" | "release",
     failOn?: RegExp,
   ) => {
-    const { driver, log } = twoConnectionPool(failOn)
+    const { driver, log } = twoConnectionPool(dialect, failOn)
     const db = sumak({ dialect: dialects[dialect](), driver, schema: defineSchema({ tables: {} }) })
     const error = await applyMigration(
       db,
@@ -549,7 +558,7 @@ describe("run options that cannot be honoured throw before anything is sent", ()
     [{ ddlLockTimeoutMs: 0 }, "ddlLockTimeoutMs takes a whole number of milliseconds from 1"],
     [{ ddlLockTimeoutMs: 1.5 }, "got 1.5"],
   ])("%o", async (options, message) => {
-    const { driver, log } = twoConnectionPool()
+    const { driver, log } = twoConnectionPool("pg")
     const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: {} }) })
     const error = await applyMigration(
       db,

@@ -12,6 +12,7 @@ import type { DestructiveMigrationError, DiffOptions, SchemaDef } from "../../sr
 import type { ApplyResult, MigrationPlan } from "../../src/migrate/runner.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineTable } from "../../src/schema/table.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 // Migration / introspection / driver types aren't used via builders —
 // users import them directly. These assertions pin the public surface.
@@ -67,7 +68,7 @@ describe("DiffOptions — boolean | 'ignore' for allowDestructive", () => {
 
 describe("Driver contract — options third arg, signal optional", () => {
   it("query/execute accept (sql, params, options?)", () => {
-    const d: Driver = {
+    const d: Driver = mockDriver("pg", {
       async query(_sql, _params, options) {
         expectTypeOf(options).toEqualTypeOf<DriverCallOptions | undefined>()
         return []
@@ -76,7 +77,7 @@ describe("Driver contract — options third arg, signal optional", () => {
         expectTypeOf(options).toEqualTypeOf<DriverCallOptions | undefined>()
         return { affected: 0 }
       },
-    }
+    })
     void d
   })
 
