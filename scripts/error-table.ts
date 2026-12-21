@@ -334,7 +334,7 @@ export const ERROR_SAMPLES: readonly ErrorSample[] = [
     name: "UnknownColumnError",
     entry: "sumak",
     make: () => new UnknownColumnError({ table: "t", column: "c" }),
-    when: "`values()`, `set()`, an upsert or MERGE names a column the table does not have.",
+    when: "A query reads or writes a column the table or source does not have.",
   },
   {
     name: "UnreachableNodeError",

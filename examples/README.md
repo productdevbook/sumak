@@ -34,4 +34,4 @@ Each example's README explains the minimal schema it needs and includes a `bun r
 
 ## Why not Prisma-style code generation?
 
-None of these examples require a build step. `import { schema } from "./schema"` (a `defineSchema` value) gives you the typed query builder directly; no `prisma generate`, no `drizzle-kit` before first run. If you want generated files (e.g. for introspection round-trips), `sumak introspect --out src/schema.generated.ts` handles that — but it's opt-in.
+None of these examples require a build step. `import { schema } from "./schema"` (a `defineSchema` value) gives you the typed query builder directly; no `prisma generate`, no `drizzle-kit` before first run. If you want generated files (e.g. for introspection round-trips), `sumak introspect --out src/schema.generated.ts --force` handles that (`--force` overwrites the file of the last run) — but it's opt-in.

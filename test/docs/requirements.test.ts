@@ -15,7 +15,7 @@ const rows = new Map(
     .map((cells) => [cells[1]!, cells[2]!] as const),
 )
 
-describe.skipIf(section === undefined)("the Requirements table of README", () => {
+describe("the Requirements table of README", () => {
   it("names the Node version of package.json engines", () => {
     const { engines } = JSON.parse(readFileSync("package.json", "utf8")) as {
       engines: { node: string }

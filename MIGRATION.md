@@ -1,7 +1,20 @@
 # Migrating sumak
 
-Four guides, newest first: [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.3 to 0.4](#03-to-04) and [0.2 to 0.3](#02-to-03). Code marked **Before** is the old version. Code marked **After** compiles against the new one.
+Five guides, newest first: [0.6 to 0.7](#06-to-07), [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.3 to 0.4](#03-to-04) and [0.2 to 0.3](#02-to-03). Code marked **Before** is the old version. Code marked **After** compiles against the new one.
 
+- [0.6 to 0.7](#06-to-07)
+  - [Limits are parameters](#limits-are-parameters)
+  - [queryLimit limits the statement only](#querylimit-limits-the-statement-only)
+  - [Values in a PostgreSQL select list](#values-in-a-postgresql-select-list)
+  - [Raw SQL and unknown columns](#raw-sql-and-unknown-columns)
+  - [Logs, events and OpenTelemetry](#logs-events-and-opentelemetry)
+  - [Migration locks](#migration-locks)
+  - [Migration steps](#migration-steps)
+  - [Introspection and the CLI](#introspection-and-the-cli)
+  - [Generated DDL](#generated-ddl)
+  - [Aggregates on MySQL and MariaDB](#aggregates-on-mysql-and-mariadb)
+  - [Statements that threw and now run](#statements-that-threw-and-now-run)
+  - [Smaller changes](#smaller-changes)
 - [0.5 to 0.6](#05-to-06)
   - [Column names](#column-names)
   - [Removed names](#removed-names)
@@ -37,6 +50,271 @@ Four guides, newest first: [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.
   - [DDL and migrations](#ddl-and-migrations)
   - [Plugins](#plugins-1)
   - [Types](#types)
+
+## 0.6 to 0.7
+
+0.7 prints limits as parameters, reads related rows in one statement, runs many statements on databases that refused them, makes logs and spans safe by default, and rebuilds SQLite tables in a migration. Run `tsc`, then your tests, then plan a migration against each database. The SQL text of many statements changes, so tests that compare SQL need an update. The subsections go from what most programs meet to what few do.
+
+### Limits are parameters
+
+**`limit()` and `offset()` are bound.** Every page of a query has one text, so a prepared statement is reused.
+
+**Before**
+
+```ts old
+db.selectFrom("users").select("id").limit(10).toSQL()
+// { sql: 'SELECT "id" FROM "users" LIMIT 10', params: [] }
+```
+
+**After**
+
+```ts
+import { defineSchema, serial, sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const schema = defineSchema({ tables: { users: { id: serial().primaryKey() } } })
+const db = sumak({ dialect: pgDialect(), schema })
+
+db.selectFrom("users").select("id").limit(10).toSQL()
+// { sql: 'SELECT "id" FROM "users" LIMIT $1', params: [10] }
+```
+
+- The limit that `.one()`, `.first()`, `queryLimit()` or a rewrite rule adds is bound too, and a limit counts toward `maxParameters`. The text of a view or a function body keeps the number.
+- On SQL Server `.limit(10).offset(0)` now prints `OFFSET @p0 ROWS`, which needs an `orderBy()`. Add one, or leave the offset out.
+- A driver of your own has to send a limit as an integer; one that binds every number as a float or as text fails.
+- On PostgreSQL a named prepared statement can switch to a generic plan that does not know the limit. If a query gets slower, set `plan_cache_mode = force_custom_plan` for it.
+
+### queryLimit limits the statement only
+
+**`queryLimit()` no longer adds a limit to a subquery, a CTE, a set operation operand, the SELECT of an INSERT or the query of a view,** where it cut rows without a sign. With `queryLimit({ maxRows: 50 })`:
+
+**Before**
+
+```sql
+SELECT "id" FROM "users" WHERE ("id" IN (SELECT "userId" FROM "posts" LIMIT 50)) LIMIT 50
+```
+
+**After**
+
+```sql
+SELECT "id" FROM "users" WHERE ("id" IN (SELECT "userId" FROM "posts")) LIMIT $1
+```
+
+Write `.limit(n)` on the nested query to keep the old limit.
+
+### Values in a PostgreSQL select list
+
+**A bound number, boolean or `Date` in a select list, in RETURNING or as a CASE result gets a cast, and the row holds its own type.** PostgreSQL read an uncast parameter as text.
+
+**Before**
+
+```ts old
+db.selectFrom("users")
+  .select({ one: val(1) })
+  .toSQL()
+// SELECT $1 AS "one" FROM "users", and the row is { one: "1" }
+```
+
+**After**
+
+```ts
+import { defineSchema, serial, sumak, val } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const schema = defineSchema({ tables: { users: { id: serial().primaryKey() } } })
+const db = sumak({ dialect: pgDialect(), schema })
+
+db.selectFrom("users")
+  .select({ one: val(1) })
+  .toSQL()
+// SELECT $1::int4 AS "one" FROM "users", and the row is { one: 1 }
+```
+
+- The casts are `int4`, `float8`, `boolean` and `timestamptz`. A string, null, a placeholder and the select list of an `INSERT ... SELECT` get none. Remove a `Number()` you put around such a value.
+- `round(x, n)` prints `ROUND("x"::numeric, n)::float8`. It was an error on a float column. A numeric with more digits than a `float8` holds loses them: write it with `sql`.
+- `sql.json(value)` prints `$1::jsonb`, not `$1`.
+- On every database `scalar(query)` decodes its value like the column it reads: `true` and a parsed JSON value on SQLite, where 0.6 gave `1` and text. Remove a `Boolean()` or `JSON.parse()` around it.
+
+### Raw SQL and unknown columns
+
+**Mistakes that reached the database throw when the query is built.**
+
+- `undefined` or a function in `sql` and `db.raw` is a type error and throws `InvalidArgumentError`. Write `null` for NULL.
+- An expression `sql` could not embed (`cannot inline a ... expression`) is now printed in place.
+- Reading a column the table does not have throws `UnknownColumnError` with the nearest name, also in a view definition and in `onConflict([...])`. Only untyped code could do this. Declare the column in the schema, or name it with `sql`.
+- Since 0.6.1 a raw predicate is printed in parentheses under AND and NOT: `WHERE ((a = 1 OR b = 2) AND ("id" = $1))`.
+
+### Logs, events and OpenTelemetry
+
+**`debugLogger` and OpenTelemetry spans no longer hold values unless you ask.**
+
+`debugLogger` entries hold `params` as printed types and `error` as `{ name, code?, message? }`:
+
+**Before**
+
+```ts old
+debugLogger({ sink: (entry) => console.log(entry.params, entry.error.message) })
+```
+
+**After**
+
+```ts
+import { debugLogger } from "sumak"
+
+debugLogger({ params: "show", sink: (entry) => console.log(entry.params, entry.error?.message) })
+```
+
+The raw values and the raw error are on `onQuery` only.
+
+`createOtelListener` follows the names of the OpenTelemetry database conventions, takes the system from the dialect, and has `namespace` in place of `dbName`:
+
+**Before**
+
+```ts old
+createOtelListener({ tracer, dbSystem: "postgresql", dbName: "app" })
+```
+
+**After**
+
+```ts
+import { trace } from "@opentelemetry/api"
+import { createOtelListener } from "sumak/otel"
+
+createOtelListener({ tracer: trace.getTracer("app"), namespace: "app" })
+```
+
+| 0.6                                    | 0.7                                                   |
+| -------------------------------------- | ----------------------------------------------------- |
+| `db.system`                            | `db.system.name` (SQL Server: `microsoft.sql_server`) |
+| `db.name`                              | `db.namespace`                                        |
+| `db.operation`                         | `db.operation.name`                                   |
+| `db.statement`                         | `db.query.text`                                       |
+| `db.sumak.row_count`                   | `db.response.returned_rows`                           |
+| `db.sumak.kind`, `db.sumak.tx_phase`   | removed; a transaction is one INTERNAL span           |
+| the span name `SELECT postgresql`      | `SELECT users`                                        |
+| status OK after a success              | status unset                                          |
+| an exception with the driver's message | an exception with the name or code only               |
+
+- An error a listener throws is printed once per listener with `console.error`. It was dropped. Pass `onQueryError` to handle it. `combineListeners` calls every listener and then throws the first error again.
+- `operationOf(event)` returns `event.operation`: `undefined` for raw SQL, and `INSERT`, not `WITH`, for an INSERT with a CTE.
+- The `statementName` of a compiled query is `sumak_` and a hash of its SQL, not a counter, so equal text has one name.
+- `QueryEvent` has the new required fields `engine`, `tables`, `sensitiveParams`, `depth` and `attempt`, which matters to code that builds events. `OtelSpan.recordException` receives `{ name, message? }`.
+
+### Migration locks
+
+**The wait for the migration lock ends after 30 seconds.** PostgreSQL and MySQL waited for ever. Now the run throws `MigrationLockTimeoutError` and nothing was applied.
+
+**Before**
+
+```ts old
+await applyMigration(db, before, after) // waits for as long as it takes
+```
+
+**After**
+
+```ts
+import { defineSchema, serial, sumak, text } from "sumak"
+import { applyMigration } from "sumak/migrate"
+import { pgDialect } from "sumak/pg"
+
+const before = defineSchema({ tables: { users: { id: serial().primaryKey() } } })
+const after = defineSchema({ tables: { users: { id: serial().primaryKey(), name: text() } } })
+const db = sumak({ dialect: pgDialect(), schema: after, driver })
+
+await applyMigration(db, before, after, { lockTimeoutMs: 600_000 }) // ten minutes
+```
+
+- The lock was not held on MariaDB, nor on SQL Server after a `LOCK_TIMEOUT`, so two deploys could run at once. Now the second one waits.
+- SQLite waits 30 seconds for another writer, not the busy timeout of the driver. better-sqlite3 blocks the event loop while it waits: pass a smaller `lockTimeoutMs` inside a serving process. The error is `MigrationLockTimeoutError` with the `SQLITE_BUSY` error as its `cause`.
+- A hand-written test driver has to answer the lock statement in `query()`: `[{ locked: true }]` for `pg_try_advisory_*lock`, `[{ code: 1 }]` for `GET_LOCK`, `[{ code: 0 }]` for `sp_getapplock`.
+
+### Migration steps
+
+**Changes that threw are planned now.**
+
+| Change                                                                              | 0.6                               | 0.7                                                                   |
+| ----------------------------------------------------------------------------------- | --------------------------------- | --------------------------------------------------------------------- |
+| SQLite: a type, default, key, generated column, STRICT or WITHOUT ROWID             | threw                             | the table is rebuilt                                                  |
+| SQLite: a named constraint, `oneOf`, NOT NULL                                       | `ALTER TABLE`, refused below 3.53 | the table is rebuilt, unless `sqliteDialect({ version: "3.53" })`     |
+| SQLite: column-level `.unique()`, `.references()`, `.check()` on an existing column | a warning, no step                | the table is rebuilt                                                  |
+| MySQL, MariaDB: the type of a column under a foreign key                            | threw                             | the key is dropped and added again; throws when one side only changes |
+| PostgreSQL: a new enum value                                                        | in the transaction of the plan    | committed first, in a transaction of its own                          |
+
+- The first plan on SQLite after the upgrade can hold rebuilds for differences that were only warnings. Read it with `sumak migrate plan` before you apply it.
+- With a new enum value a plan is several transactions, so `MigrationStepError.applied` can hold statements with `transaction: true` too.
+- `MigrationPlan` has the required field `modes`. Code that builds a plan object by hand adds it.
+
+### Introspection and the CLI
+
+**`sumak introspect` does not overwrite a file.** It exits 1 with `src/schema.generated.ts exists; pass --force to overwrite it`, also for the `outFile` of the config.
+
+**Before**
+
+```bash
+sumak introspect --out src/schema.generated.ts
+```
+
+**After**
+
+```bash
+sumak introspect --out src/schema.generated.ts --force
+```
+
+- Types are read exactly, so a generated file changes: `varchar(10)` was `varchar()` or `text()`, and a SQL Server `varchar(max)`, which was `text()`, is a `customType`. `IntrospectedColumn.dataType`, `typeArgs` and `customType` change with it.
+- A default the generator left as `// TODO: DEFAULT ...` is now `.defaultTo(sql`...`)`. Generated columns, indexes, composite keys and comments are written too.
+- An undeclared namespace passed in `namespaces` is dropped only when the schema lists `schemas`, and it is then in `removals`.
+- An existing view that cannot be compared has a warning line of its own; `--recreate-views` creates it again.
+- `sumak --help` exits 0. It exited 1.
+
+### Generated DDL
+
+- `generateDDL` on PostgreSQL returns `CREATE TYPE ... AS ENUM` for the enums of the schema, before the tables. Remove your own statement for the type, or pass `{ ifNotExists: true }`.
+- A generated column prints as `[total] AS (a + b) PERSISTED` on SQL Server, and on MySQL the generation clause comes before `NOT NULL`.
+
+### Aggregates on MySQL and MariaDB
+
+**`stringAgg` and `jsonAgg` are no longer cut without an error, and their SQL text changes.**
+
+**Before**
+
+```sql
+SELECT JSON_ARRAYAGG(`id`) AS `ids` FROM `posts`
+```
+
+**After (MariaDB)**
+
+```sql
+SET STATEMENT group_concat_max_len=4294967295 FOR SELECT JSON_ARRAYAGG(`id`) AS `ids`, @@max_allowed_packet AS `sumak_packet` FROM `posts`
+```
+
+- sumak removes `sumak_packet` from the rows. Code that runs the text of `.toSQL()` itself sees the column.
+- A result that reached `max_allowed_packet` throws `ResultDecodeError`: aggregate fewer rows or raise the setting.
+- `stringAgg` on MySQL carries `/*+ SET_VAR(group_concat_max_len=4294967295) */`. MySQL ignores the hint in a view.
+
+### Statements that threw and now run
+
+These compiled to `UnsupportedDialectFeatureError` or a type error on some databases and now print SQL: `distinctOn`, lateral joins and row locks on SQL Server, `onConflict` on SQL Server, `update().from()` on MySQL, `deleteFrom().using()` everywhere, `orderBy()` with `limit()` on an UPDATE or DELETE, NULLS FIRST / LAST, `.filter()`, `like(..., { insensitive: true })` outside SQLite, and `.at()` / `.text()` on SQL Server.
+
+- Remove a `// @ts-expect-error` over such a call.
+- `supportsFeature()` and `dialectsForFeature()` answer yes for more databases, so code that branches on them takes the other branch:
+
+| Feature                                                                               | New in                              |
+| ------------------------------------------------------------------------------------- | ----------------------------------- |
+| `DISTINCT_ON`, `FILTER_WHERE`                                                         | every dialect                       |
+| `LATERAL_JOIN`, `FOR_UPDATE`, `FOR_UPDATE_OF`, `SKIP_LOCKED`, `NOWAIT`, `ON_CONFLICT` | `mssql`                             |
+| `UPDATE_ORDER_LIMIT`                                                                  | `pg`, `mssql`                       |
+| `ILIKE`                                                                               | `mysql` (MariaDB included), `mssql` |
+| `JSON_ARROW`, `JSON_PATH_ARROW`                                                       | `mssql`                             |
+
+### Smaller changes
+
+- **Node.** `package.json` declares `"engines": { "node": ">=22.12" }`. Node 20 happened to work.
+- **SQL Server.** `greatest()` and `least()` throw unless the dialect is `mssqlDialect({ version: 2022 })`; a 2019 server refuses them. `tuple()` outside a comparison throws. `isJson()` accepts a string, a number, a boolean and null, not only an object or an array.
+- **Tuples.** `tuple(a, b).in(rows)` takes one array per row, `.in([[1, 2], [3, 4]])`, as its type said. It used to throw.
+- **Hand-built nodes.** `UpdateNode.from` and `DeleteNode.using` are a table, a subquery or a VALUES clause: check `type === "table_ref"` before you read `name`. A second `.from()` or `.using()` adds a source; it threw.
+- **MySQL.** `orderBy()` or `limit()` on an UPDATE with a join throws `ConflictingClausesError`, not `UnsupportedDialectFeatureError`.
+- **Plugins.** The `transformResult` of a plugin with `perRow: true` also gets nested rows. `result:transform` hooks still run once, on the rows of the statement.
+- **Types.** `unnest()` returns `UnnestExpression<T>`, a subclass of `Expression<T>`.
 
 ## 0.5 to 0.6
 
