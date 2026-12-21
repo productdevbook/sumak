@@ -20,6 +20,7 @@ import type {
 import type { ExpressionNode } from "../ast/nodes.ts"
 import type { TableRefNode } from "../ast/nodes.ts"
 import { tableRef } from "../ast/nodes.ts"
+import type { DialectLike } from "../dialect/types.ts"
 import { InvalidMigrationPlanError, InvalidSchemaError, SumakError } from "../errors.ts"
 import { mapColumnType, oneOfExpression } from "../printer/ddl-types.ts"
 import type { ColumnShape } from "../printer/ddl-types.ts"
@@ -64,6 +65,8 @@ import type { PoliciesList, RlsMap } from "./schema-policies.ts"
 import { diffGrants, diffRoles } from "./schema-roles.ts"
 import type { RolesMap } from "./schema-roles.ts"
 import { diffRoutines } from "./schema-routines.ts"
+import { isSchemaSnapshot, reviveSnapshot, splitWithSnapshot } from "./snapshot.ts"
+import type { SchemaSnapshot } from "./snapshot.ts"
 
 /**
  * Schema shape — the same `tables` object you'd hand to `sumak({ tables })`.
@@ -216,15 +219,16 @@ export interface DiffOptions {
   alterConstraints?: boolean
 
   /**
-   * The dialect the steps will print on. `planMigration` sets it so comment steps are planned
-   * only where the dialect stores comments; without it the diff plans the PostgreSQL form.
-   * @internal
+   * The dialect the steps will print on, by name or as a value; `planMigration` sets it to that of
+   * `db`. Without it the diff plans the PostgreSQL form. A snapshot as `before` needs the value, the
+   * one it was made with: `{ dialect: pgDialect() }`.
    */
-  dialect?: SQLDialect
+  dialect?: DialectLike
 }
 
 /**
- * Compute the DDL steps that bring `before` up to `after`.
+ * Compute the DDL steps that bring `before` up to `after`. `before` can also be a snapshot from
+ * `serializeSchema()`, whose stored SQL is compared with the SQL `after` prints.
  *
  * Ordering is chosen so the migration is safe to apply as a single
  * transaction on PG:
@@ -241,12 +245,15 @@ export interface DiffOptions {
  * table that references another new table comes after it.
  */
 export function diffSchemas(
-  beforeInput: SchemaLike,
+  beforeInput: SchemaLike | SchemaSnapshot,
   afterInput: SchemaLike,
-  opts: DiffOptions = {},
+  options: DiffOptions = {},
 ): DDLNode[] {
-  const before = splitSchema(beforeInput)
-  const after = splitSchema(afterInput)
+  const { before, after } = isSchemaSnapshot(beforeInput)
+    ? splitWithSnapshot(beforeInput, splitSchema(afterInput), options.dialect)
+    : { before: splitSchema(beforeInput), after: splitSchema(afterInput) }
+  const dialect = typeof options.dialect === "object" ? options.dialect.name : options.dialect
+  const opts = { ...options, dialect }
   const beforeNorm = normalizeSchema(before.tables)
   const afterNorm = normalizeSchema(after.tables)
   for (const side of [
@@ -1891,7 +1898,7 @@ function signExcludeBody(node: ExcludeConstraintNode): string {
 
 // ── Input normalization ────────────────────────────────────────────────
 
-export function splitSchema(input: SchemaLike): {
+export function splitSchema(input: SchemaLike | SchemaSnapshot): {
   tables: SchemaDef
   schemas: readonly string[]
   sequences: SequencesMap
@@ -1904,6 +1911,7 @@ export function splitSchema(input: SchemaLike): {
   rls: RlsMap
   policies: PoliciesList
 } {
+  if (isSchemaSnapshot(input)) return reviveSnapshot(input)
   if (isSchema(input)) {
     const lowered = lowerSchema(input)
     return {

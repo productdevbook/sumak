@@ -19,4 +19,16 @@ export {
   planMigration,
   runPlan,
 } from "./migrate/runner.ts"
+export {
+  MigrationChecksumError,
+  MigrationFileError,
+  MigrationHistoryError,
+} from "./migrate/file-errors.ts"
+export type { MigrationFile } from "./migrate/files.ts"
+export { createMigrator } from "./migrate/migrator.ts"
+export type { MigrationStatus, Migrator, MigratorOptions } from "./migrate/migrator.ts"
+export { splitMigrationSql } from "./migrate/split-sql.ts"
+export type { MigrationSql } from "./migrate/split-sql.ts"
+export { serializeSchema } from "./migrate/snapshot.ts"
+export type { SchemaSnapshot } from "./migrate/snapshot.ts"
 export type { ApplyResult, MigrationOptions, MigrationPlan, StepMode } from "./migrate/runner.ts"

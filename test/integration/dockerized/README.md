@@ -42,7 +42,9 @@ The `live-servers`, `live-postgres` and `live-mariadb` jobs in `.github/workflow
 
 ## What's covered
 
-`cli-live-mysql.test.ts` and `cli-live-mssql.test.ts` drive `sumak migrate` and `sumak generate` against a database that already has tables (shared scenarios in `live-cli.ts`). They create their own database `sumak_live_cli`. `LIVE_MYSQL_PORT` and `LIVE_MSSQL_PORT` override the ports.
+`cli-live-mysql.test.ts` and `cli-live-mssql.test.ts` drive `sumak migrate push` and `sumak migrate plan` against a database that already has tables (shared scenarios in `live-cli.ts`). They create their own database `sumak_live_cli`. `LIVE_MYSQL_PORT` and `LIVE_MSSQL_PORT` override the ports.
+
+`migration-files-live.test.ts` runs `createMigrator()` on the servers named in `LIVE_MIGRATION_FILES=mysql:3307,mssql:1434,pg:5433` (MariaDB: `mariadb:3308`), in a database `sumak_files` of its own.
 
 `migration-lock-live.test.ts` runs two migrations at once and checks that their steps never mix, and that a held migration lock and a held table lock end in their own timeout. `LIVE_LOCKS=mysql:3307,mssql:1434,pg:5433` names the engines and their ports; without it the file is skipped. It creates its own database `sumak_locks`.
 

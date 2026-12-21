@@ -4,7 +4,6 @@ import { join } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { generateCommand } from "../../src/cli/commands/generate.ts"
 import { migrateCommand } from "../../src/cli/commands/migrate.ts"
 import type { CliConfig } from "../../src/cli/config.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
@@ -119,7 +118,7 @@ describe("the `migrate` settings of the CLI", () => {
     schema: () => defineSchema({ tables: table }),
     migrate: { driver: watched, ...migrate },
   })
-  const run = (cfg: CliConfig, flags: Record<string, boolean> = {}, command = "up") =>
+  const run = (cfg: CliConfig, flags: Record<string, boolean> = {}, command = "push") =>
     migrateCommand(cfg, { flags, positional: [command] })
 
   beforeEach(() => {
@@ -127,9 +126,8 @@ describe("the `migrate` settings of the CLI", () => {
     vi.spyOn(process.stdout, "write").mockImplementation(() => true)
   })
 
-  it("migrate.driver is the connection of up, plan and generate", async () => {
+  it("migrate.driver is the connection of push and plan", async () => {
     await run(config({}), {}, "plan")
-    await generateCommand(config({}), { flags: {}, positional: [] })
     expect(tables()).toEqual([])
     await run(config({}))
     expect(tables()).toEqual([{ name: "lks" }])

@@ -1,4 +1,5 @@
 import type { Driver } from "../driver/types.ts"
+import { HISTORY_TABLE } from "../migrate/history-table.ts"
 import { buildConstraints } from "./keys.ts"
 import type { KeyedForeignKey } from "./keys.ts"
 import { ownType } from "./own-type.ts"
@@ -26,7 +27,7 @@ export async function introspectMssql(
   const tables = (await driver.query(
     `SELECT TABLE_NAME
        FROM INFORMATION_SCHEMA.TABLES
-       WHERE TABLE_SCHEMA = @p0 AND TABLE_TYPE = 'BASE TABLE'
+       WHERE TABLE_SCHEMA = @p0 AND TABLE_TYPE = 'BASE TABLE' AND TABLE_NAME <> '${HISTORY_TABLE}'
        ORDER BY TABLE_NAME`,
     [schema],
   )) as { TABLE_NAME: string }[]

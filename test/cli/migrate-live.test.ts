@@ -2,7 +2,6 @@ import type { PGlite } from "@electric-sql/pglite"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { parseArgs } from "../../src/cli/args.ts"
-import { generateCommand } from "../../src/cli/commands/generate.ts"
 import { migrateCommand } from "../../src/cli/commands/migrate.ts"
 import type { SchemaSource, CliConfig } from "../../src/cli/config.ts"
 import { CliError } from "../../src/cli/errors.ts"
@@ -67,7 +66,7 @@ const forSchema = (v: Variant = {}, extra: Partial<CliConfig> = {}) =>
 
 const migrate = async (
   cfg: CliConfig,
-  sub: "up" | "plan",
+  sub: "push" | "plan",
   flags: Record<string, string | boolean> = {},
 ): Promise<string> => {
   stdout = ""
@@ -110,12 +109,12 @@ describe("sumak migrate against a live PostgreSQL database", () => {
       "create_policy",
     ])
 
-    await migrate(cfg, "up")
+    await migrate(cfg, "push")
     expect(stderr).toContain("applied 11 step(s)")
     expect(await migrate(cfg, "plan")).toBe("-- no changes\n")
     expect(await scratchSchemas()).toEqual([])
 
-    await migrate(cfg, "up")
+    await migrate(cfg, "push")
     expect(stderr).toContain("schema already up to date")
   })
 
@@ -136,14 +135,14 @@ describe("sumak migrate against a live PostgreSQL database", () => {
   it.each(changes)(
     "plans only %s, applies it, then reports no changes",
     async (_, variant, steps) => {
-      await migrate(forSchema(), "up")
+      await migrate(forSchema(), "push")
 
       const next = forSchema(variant)
       const plan = await migrate(next, "plan")
       expect(stepTypes(plan)).toEqual(steps)
       expect(stderr).toBe("")
 
-      await migrate(next, "up")
+      await migrate(next, "push")
       expect(await migrate(next, "plan")).toBe("-- no changes\n")
       expect(await scratchSchemas()).toEqual([])
     },
@@ -161,7 +160,7 @@ describe("sumak migrate against a live PostgreSQL database", () => {
   })
 
   it("keeps the schema objects when config.schema() returns a sumak() instance", async () => {
-    await migrate(forSchema(), "up")
+    await migrate(forSchema(), "push")
     const viaInstance = config(() =>
       sumak({ dialect: pgDialect(), schema: buildSchema({ viewMin: 9 }) }),
     )
@@ -169,7 +168,7 @@ describe("sumak migrate against a live PostgreSQL database", () => {
   })
 
   it("leaves live views, functions, triggers and policies alone when the schema declares only tables and enums", async () => {
-    await migrate(forSchema(), "up")
+    await migrate(forSchema(), "push")
     await pg.exec(`
       CREATE VIEW hand_view AS SELECT 1 AS x;
       CREATE FUNCTION hand_fn() RETURNS int LANGUAGE sql AS 'SELECT 1';
@@ -177,7 +176,7 @@ describe("sumak migrate against a live PostgreSQL database", () => {
     const { tables, objects } = buildSchema()
     const tablesOnly = config(() => defineSchema({ tables, enums: objects.enums }))
     expect(await migrate(tablesOnly, "plan")).toBe("-- no changes\n")
-    await migrate(tablesOnly, "up", { "allow-destructive": true })
+    await migrate(tablesOnly, "push", { "allow-destructive": true })
     expect(await exists("hand_view")).toBe(true)
     expect(await exists("lcl_big_orders")).toBe(true)
     expect(
@@ -193,14 +192,14 @@ describe("sumak migrate against a live PostgreSQL database", () => {
       CREATE TYPE hand_enum AS ENUM ('a');
     `
 
-    it("fails up without --allow-destructive, lists what would be dropped and changes nothing", async () => {
+    it("fails push without --allow-destructive, lists what would be dropped and changes nothing", async () => {
       const cfg = forSchema()
-      await migrate(cfg, "up")
+      await migrate(cfg, "push")
       await pg.exec(handWritten)
       log.length = 0
 
       const next = forSchema({ scoreDefault: 3 })
-      const error = await migrate(next, "up").catch((e: unknown) => e)
+      const error = await migrate(next, "push").catch((e: unknown) => e)
       expect(error).toBeInstanceOf(CliError)
       const message = (error as Error).message
       expect(message).toContain("--allow-destructive")
@@ -225,7 +224,7 @@ describe("sumak migrate against a live PostgreSQL database", () => {
     })
 
     it("prints the full plan and warns on stderr for plan", async () => {
-      await migrate(forSchema(), "up")
+      await migrate(forSchema(), "push")
       await pg.exec(handWritten)
       const plan = await migrate(forSchema({ scoreDefault: 3 }), "plan")
       expect(stepTypes(plan)).toEqual(
@@ -240,27 +239,27 @@ describe("sumak migrate against a live PostgreSQL database", () => {
 
     it("drops them with --allow-destructive and then reports no changes", async () => {
       const cfg = forSchema()
-      await migrate(cfg, "up")
+      await migrate(cfg, "push")
       await pg.exec(handWritten)
-      await migrate(cfg, "up", { "allow-destructive": true })
+      await migrate(cfg, "push", { "allow-destructive": true })
       expect(await exists("hand_table")).toBe(false)
       expect(await exists("hand_view")).toBe(false)
       expect(await migrate(cfg, "plan")).toBe("-- no changes\n")
     })
 
     it("treats a changed constraint as a replacement, not a removal", async () => {
-      await migrate(forSchema(), "up")
-      await expect(migrate(forSchema({ checkMin: 2 }), "up")).resolves.toBeDefined()
+      await migrate(forSchema(), "push")
+      await expect(migrate(forSchema({ checkMin: 2 }), "push")).resolves.toBeDefined()
       expect(stderr).toContain("applied")
     })
 
     it("lists a column and an index the schema no longer has", async () => {
-      await migrate(forSchema(), "up")
+      await migrate(forSchema(), "push")
       await pg.exec(`
         ALTER TABLE lcl_users ADD COLUMN legacy text;
         CREATE INDEX hand_idx ON lcl_users (name);
       `)
-      const error = await migrate(forSchema(), "up").catch((e: unknown) => e)
+      const error = await migrate(forSchema(), "push").catch((e: unknown) => e)
       expect((error as Error).message).toContain("column lcl_users.legacy")
       expect((error as Error).message).toContain("index hand_idx")
     })
@@ -279,18 +278,18 @@ describe("sumak migrate against a live PostgreSQL database", () => {
       )
     }
     const rebuild = { migrate: { enumRebuild: true } }
-    await migrate(withMoods(["sad", "ok"]), "up")
+    await migrate(withMoods(["sad", "ok"]), "push")
     await pg.exec("INSERT INTO lcl_moods (mood) VALUES ('ok')")
 
-    await expect(migrate(withMoods(["ok"]), "up", { "allow-destructive": true })).rejects.toThrow(
+    await expect(migrate(withMoods(["ok"]), "push", { "allow-destructive": true })).rejects.toThrow(
       /enumRebuild/,
     )
-    const refused = await migrate(withMoods(["ok"], rebuild), "up").catch((e: unknown) => e)
+    const refused = await migrate(withMoods(["ok"], rebuild), "push").catch((e: unknown) => e)
     expect(refused).toBeInstanceOf(CliError)
     expect((refused as Error).message).toContain("enum lcl_mood")
     expect((refused as Error).message).toContain("--allow-destructive")
 
-    await migrate(withMoods(["ok"], rebuild), "up", { "allow-destructive": true })
+    await migrate(withMoods(["ok"], rebuild), "push", { "allow-destructive": true })
     expect(await migrate(withMoods(["ok"], rebuild), "plan")).toBe("-- no changes\n")
     expect((await pg.query("SELECT mood::text AS mood FROM lcl_moods")).rows).toEqual([
       { mood: "ok" },
@@ -299,9 +298,9 @@ describe("sumak migrate against a live PostgreSQL database", () => {
 
   it("takes the advisory lock before reading the live schema and releases it after the last step", async () => {
     const cfg = forSchema()
-    await migrate(cfg, "up")
+    await migrate(cfg, "push")
     log.length = 0
-    await migrate(forSchema({ scoreDefault: 8 }), "up")
+    await migrate(forSchema({ scoreDefault: 8 }), "push")
     const lock = log.findIndex((s) => s.includes("pg_try_advisory_lock"))
     const firstRead = log.findIndex((s) => s.includes("pg_attribute"))
     const lastStep = log.findLastIndex((s) => s.includes("SET DEFAULT 8"))
@@ -311,9 +310,9 @@ describe("sumak migrate against a live PostgreSQL database", () => {
     expect(lastStep).toBeLessThan(unlock)
   })
 
-  it("does not take the lock for plan, or for up with --no-lock", async () => {
+  it("does not take the lock for plan, or for push with --no-lock", async () => {
     await migrate(forSchema(), "plan")
-    await migrate(forSchema(), "up", { lock: false })
+    await migrate(forSchema(), "push", { lock: false })
     expect(log.some((s) => s.includes("advisory"))).toBe(false)
   })
 
@@ -341,7 +340,7 @@ describe("sumak migrate against a live PostgreSQL database", () => {
   it("reads and migrates the namespace named in the config", async () => {
     await pg.exec("CREATE SCHEMA app")
     const cfg = forSchema({}, { namespace: "app" })
-    await migrate(cfg, "up")
+    await migrate(cfg, "push")
     expect(
       (
         await pg.query(
@@ -370,48 +369,9 @@ describe("sumak migrate against a live PostgreSQL database", () => {
         },
       }),
     )
-    await migrate(withComment, "up")
+    await migrate(withComment, "push")
     expect(stderr).not.toContain("comments")
     await migrate(withComment, "plan")
     expect(stderr).toContain("comments")
-  })
-})
-
-describe("sumak generate against a live PostgreSQL database", () => {
-  const generate = async (
-    cfg: CliConfig,
-    flags: Record<string, string | boolean> = {},
-  ): Promise<string> => {
-    stdout = ""
-    stderr = ""
-    await generateCommand(cfg, { flags, positional: [] })
-    return stdout
-  }
-
-  it("emits every statement for an empty database and none once it is up to date", async () => {
-    const cfg = forSchema()
-    const first = await generate(cfg)
-    expect(first).toContain('CREATE TYPE "lcl_role"')
-    expect(first).toContain("CREATE POLICY")
-
-    await migrate(cfg, "up")
-    const second = await generate(cfg)
-    expect(second.replace(/^--.*\n/gm, "").trim()).toBe("")
-  })
-
-  it("emits only the change for a changed schema", async () => {
-    await migrate(forSchema(), "up")
-    const sql = await generate(forSchema({ scoreDefault: 6 }))
-    expect(sql).toContain('ALTER TABLE "lcl_users" ALTER COLUMN "score" SET DEFAULT 6')
-    expect(sql.match(/;\n/g)).toHaveLength(1)
-  })
-
-  it("refuses to write a file that drops live objects without --allow-destructive", async () => {
-    await migrate(forSchema(), "up")
-    await pg.exec("CREATE TABLE hand_table (id int)")
-    await expect(generate(forSchema())).rejects.toBeInstanceOf(CliError)
-    expect(await generate(forSchema(), { "allow-destructive": true })).toContain(
-      'DROP TABLE IF EXISTS "hand_table"',
-    )
   })
 })

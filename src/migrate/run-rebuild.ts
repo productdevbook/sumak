@@ -23,7 +23,7 @@ async function readFlag(driver: Driver, pragma: string): Promise<boolean> {
   return Number(rows[0]?.[pragma] ?? 0) === 1
 }
 
-const send = (db: MigrationDb, sql: string): Promise<unknown> =>
+export const send = (db: MigrationDb, sql: string): Promise<unknown> =>
   db.executeCompiledNoRows({ sql, params: [] }, NO_LIMIT)
 
 /**
@@ -58,21 +58,22 @@ export async function withoutForeignKeys<T>(conn: MigrationDb, fn: () => Promise
   return result
 }
 
-interface SchemaObject {
+export interface SchemaObject {
   readonly type: string
   readonly name: string
   readonly tbl_name: string
   readonly sql: string
 }
 
-const objects = async (driver: Driver): Promise<SchemaObject[]> =>
+/** The tables, indexes, triggers and views of the database with their text. */
+export const objects = async (driver: Driver): Promise<SchemaObject[]> =>
   (await driver.query(
     "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name",
     [],
   )) as unknown as SchemaObject[]
 
 /** SQLite compares names without case, and keeps `ON Users` of a trigger as it was written. */
-const key = (name: string): string => name.toLowerCase()
+export const key = (name: string): string => name.toLowerCase()
 
 /** Run the steps of a plan that rebuilds tables, then refuse to commit what a rebuild has broken. */
 export async function checkedRebuild<T>(
@@ -171,7 +172,12 @@ async function assertCopiesAll(driver: Driver, node: RebuildCopyNode): Promise<v
   assertKeepsClauses("the rebuild was rolled back", table, text(table), text(node.to.name))
 }
 
-function assertKeepsClauses(prefix: string, table: string, before: string, after: string): void {
+export function assertKeepsClauses(
+  prefix: string,
+  table: string,
+  before: string,
+  after: string,
+): void {
   const next = tableParts(after)
   for (const { column, text } of tableParts(before)) {
     const target =
@@ -192,20 +198,6 @@ function assertKeepsClauses(prefix: string, table: string, before: string, after
   }
 }
 
-/** What {@link checkedRebuild} finds before a copy, for a plan that is printed and not run. */
-export async function assertScriptKeepsClauses(
-  driver: Driver,
-  plan: PlannedNodes & { readonly steps: readonly CompiledQuery[] },
-): Promise<void> {
-  const stored = (await objects(driver)).filter((o) => o.type === "table")
-  plan.nodes.forEach((n, i) => {
-    if (!isRebuild(n)) return
-    const table = n.rebuildOf
-    const before = stored.find((o) => key(o.name) === key(table))?.sql ?? ""
-    assertKeepsClauses("cannot generate the rebuild", table, before, plan.steps[i]!.sql)
-  })
-}
-
 function assertKeepsCounter(table: string, node: CreateTableNode): void {
   if (node.withoutRowid || node.columns.some((c) => c.autoIncrement)) return
   const primary =
@@ -219,7 +211,7 @@ function assertKeepsCounter(table: string, node: CreateTableNode): void {
 }
 
 /** Renaming any table makes SQLite parse every view and trigger. */
-async function assertSchemaParses(tx: MigrationDb): Promise<void> {
+export async function assertSchemaParses(tx: MigrationDb): Promise<void> {
   const [first, second] = [CHECK_TABLE, `${CHECK_TABLE}_renamed`].map((n) =>
     quoteIdentifier(n, "sqlite"),
   )
@@ -255,7 +247,7 @@ async function assertNothingLost(
   )
 }
 
-async function assertForeignKeys(driver: Driver): Promise<void> {
+export async function assertForeignKeys(driver: Driver): Promise<void> {
   const rows = await driver.query("PRAGMA foreign_key_check", [])
   if (rows.length === 0) return
   const shown = rows

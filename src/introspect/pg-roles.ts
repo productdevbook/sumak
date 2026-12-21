@@ -1,4 +1,5 @@
 import type { Driver } from "../driver/types.ts"
+import { HISTORY_TABLE } from "../migrate/history-table.ts"
 import type { IntrospectedRole } from "./types.ts"
 
 export const TABLE_PRIVILEGES = [
@@ -75,7 +76,7 @@ export async function readGrantRows(
        JOIN pg_namespace n ON n.oid = c.relnamespace
        CROSS JOIN LATERAL aclexplode(c.relacl) a
        JOIN pg_roles g ON g.oid = a.grantee
-      WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition
+      WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition AND c.relname <> '${HISTORY_TABLE}'
         AND NOT EXISTS (SELECT 1 FROM pg_depend dep WHERE dep.classid = 'pg_class'::regclass AND dep.objid = c.oid AND dep.deptype = 'e')
         AND a.grantee <> c.relowner
         AND n.nspname IN (${placeholders(namespaces.length, 1)})

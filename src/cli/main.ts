@@ -1,8 +1,12 @@
 import { resolve } from "node:path"
 
 import { InvalidConfigError } from "../errors.ts"
+import {
+  MigrationChecksumError,
+  MigrationFileError,
+  MigrationHistoryError,
+} from "../migrate/file-errors.ts"
 import { parseArgs } from "./args.ts"
-import { generateCommand } from "./commands/generate.ts"
 import { introspectCommand } from "./commands/introspect.ts"
 import { migrateCommand } from "./commands/migrate.ts"
 import { CliError } from "./errors.ts"
@@ -16,9 +20,8 @@ import { loadConfig } from "./load-config.ts"
  *   sumak <command> [options]
  *
  * Commands:
- *   migrate [up|plan]     apply / preview pending DDL
+ *   migrate <subcommand>  write and apply migration files, or push the schema
  *   introspect            read the DB, emit a sumak schema file
- *   generate              emit the migration SQL without running it
  *
  * Global options:
  *   --config <path>       path to sumak config (default: ./sumak.config.ts)
@@ -33,6 +36,13 @@ export async function runCli(argv: readonly string[]): Promise<number> {
       return args.flags.help === true || args.command ? 0 : 1
     }
 
+    if (args.command === "generate") {
+      throw new CliError(
+        "SUMAK_CLI_USAGE",
+        "`sumak generate` is gone: `sumak migrate generate --name <name>` writes a migration file, `sumak migrate plan` prints the SQL.",
+      )
+    }
+
     const configPath = resolve(
       process.cwd(),
       typeof args.flags.config === "string" ? args.flags.config : "sumak.config.ts",
@@ -42,13 +52,9 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     const forwardedArgs = { flags: args.flags, positional: args.positional }
     switch (args.command) {
       case "migrate":
-        await migrateCommand(config, forwardedArgs)
-        return 0
+        return await migrateCommand(config, forwardedArgs)
       case "introspect":
         await introspectCommand(config, forwardedArgs)
-        return 0
-      case "generate":
-        await generateCommand(config, forwardedArgs)
         return 0
       default:
         throw new CliError(
@@ -57,13 +63,21 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         )
     }
   } catch (err) {
-    if (err instanceof CliError || err instanceof InvalidConfigError) {
-      process.stderr.write(`error: ${err.message}\n`)
+    if (EXPECTED.some((type) => err instanceof type)) {
+      process.stderr.write(`error: ${(err as Error).message}\n`)
       return 1
     }
     throw err
   }
 }
+
+const EXPECTED = [
+  CliError,
+  InvalidConfigError,
+  MigrationChecksumError,
+  MigrationFileError,
+  MigrationHistoryError,
+]
 
 function printHelp(): void {
   process.stdout.write(
@@ -73,30 +87,37 @@ Usage:
   sumak <command> [options]
 
 Commands:
-  migrate [up|plan]     apply or preview pending DDL
+  migrate generate      write a migration file from the schema; opens no database
+  migrate up            apply the pending migration files
+  migrate status        list the files as applied, pending, failed, modified or missing
+  migrate check         check the files and snapshots without a database
+  migrate hash          rewrite sumak.sum after a file was edited or added by hand
+  migrate push          change the live database to the schema, without files
+  migrate plan          print what migrate push would run
   introspect            read the live database, emit a sumak schema file
-  generate              emit the migration SQL without running it
 
 Options:
   --config <path>       path to sumak.config.ts (default ./sumak.config.ts)
-  --out <path>          output file override (introspect / generate)
+  --name <name>         name of the file migrate generate writes: a-z, 0-9 and _
+  --out <path>          output file override (introspect)
   --force               overwrite the file introspect writes when it exists
   --print               force stdout even when outFile is set (introspect)
   --casing <mode>       auto | snake_case | none: how introspect writes column keys (default auto)
   --roles <a,b>         PostgreSQL: introspect also reads these roles and their grants
-  --allow-destructive   permit dropping live objects the schema does not contain
-  --recreate-views      migrate / generate: drop and create again each existing view that cannot be
+  --allow-destructive   permit statements that drop or narrow (migrate generate / push)
+  --allow-unordered     let migrate up apply a file older than an applied one
+  --recreate-views      migrate push / plan: drop and create again each existing view that cannot be
                         compared (views on MySQL and MariaDB, materialized views on PostgreSQL)
-  --no-transaction      disable the BEGIN/COMMIT wrapper around migrate up
+  --no-transaction      disable the BEGIN/COMMIT wrapper around migrate push
                         (on sqlite only together with --no-lock)
-  --no-lock             skip the migration lock during migrate up
+  --no-lock             skip the migration lock during migrate up and migrate push
   --help                print this help
 
 Examples:
-  sumak migrate plan
-  sumak migrate up --allow-destructive
+  sumak migrate generate --name add_posts
+  sumak migrate up
+  sumak migrate push --allow-destructive
   sumak introspect --out src/schema.generated.ts
-  sumak generate --out ./migrations/001_init.sql
 `,
   )
 }

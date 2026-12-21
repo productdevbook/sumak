@@ -1,5 +1,6 @@
 import type { Driver } from "../driver/types.ts"
 import { InvalidArgumentError } from "../errors.ts"
+import { HISTORY_TABLE } from "../migrate/history-table.ts"
 import { isDefaultName, ownType } from "./own-type.ts"
 import type { ReadType } from "./own-type.ts"
 import { introspectPgObjects, notExtensionOwned } from "./pg-objects.ts"
@@ -179,6 +180,7 @@ async function introspectNamespace(
        FROM pg_class c
        JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+        AND c.relname <> '${HISTORY_TABLE}'
         AND ${notExtensionOwned("pg_class", "c.oid")}
       ORDER BY c.relname`,
     [schema],
