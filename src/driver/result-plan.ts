@@ -26,6 +26,13 @@ interface Out {
 
 type Tables = CodecTables[string]
 type Scope = ScopeOf<Tables, ReadonlyMap<string, Out>>
+type Ctes = ReadonlyMap<string, ReadonlyMap<string, Out>>
+
+/** Where an expression stands: the scopes it sees, the innermost last, and the CTEs in reach. */
+interface Place {
+  readonly scopes: readonly Scope[]
+  readonly ctes: Ctes
+}
 
 const JSON_FUNCTIONS: ReadonlySet<string> = new Set([
   "JSON_AGG",
@@ -51,7 +58,7 @@ class Planner {
 
   scopeOf(
     refs: readonly (TableRefNode | SelectNode["from"] | undefined)[],
-    ctes: ReadonlyMap<string, ReadonlyMap<string, Out>>,
+    ctes: Ctes,
     nested: (query: SelectNode) => ReadonlyMap<string, Out>,
   ): Scope {
     return scopeOf(refs, this.#tables, ctes, nested)
@@ -63,27 +70,39 @@ class Planner {
     return ctes
   }
 
-  select(
-    node: SelectNode,
-    outer: ReadonlyMap<string, ReadonlyMap<string, Out>> = new Map(),
-  ): Map<string, Out> {
-    const ctes = node.ctes.length === 0 ? outer : new Map([...outer, ...this.ctesOf(node)])
+  select(node: SelectNode, outer: Ctes = new Map()): Map<string, Out> {
+    return this.outputs(node.columns, this.placeOf(node, { scopes: [], ctes: outer }))
+  }
+
+  placeOf(node: SelectNode, outer: Place): Place {
+    const ctes =
+      node.ctes.length === 0 ? outer.ctes : new Map([...outer.ctes, ...this.ctesOf(node)])
     const scope = this.scopeOf([node.from, ...node.joins.map((j) => j.table)], ctes, (query) =>
       this.select(query, ctes),
     )
-    return this.outputs(node.columns, scope)
+    return { scopes: [...outer.scopes, scope], ctes }
   }
 
-  outputs(columns: readonly ExpressionNode[], scope: Scope): Map<string, Out> {
+  /** A one-column subquery used as a value decodes like that column. */
+  scalar(query: SelectNode, outer: Place, key: string): Out | undefined {
+    const [only, ...rest] = query.columns
+    if (only === undefined || rest.length > 0) return undefined
+    const place = this.placeOf(query, outer)
+    if (only.type !== "star") return this.tagOf(only, place, key)
+    const outputs = [...this.outputs(query.columns, place).values()]
+    return outputs.length === 1 ? outputs[0] : undefined
+  }
+
+  outputs(columns: readonly ExpressionNode[], place: Place): Map<string, Out> {
     const out = new Map<string, Out>()
     for (const expr of columns) {
       if (expr.type === "star") {
-        this.expand(expr.table, scope, out)
+        this.expand(expr.table, place.scopes.at(-1)!, out)
         continue
       }
       const key = outputName(expr)
       if (key === undefined) continue
-      const tag = this.tagOf(expr, scope, key)
+      const tag = this.tagOf(expr, place, key)
       if (tag !== undefined) out.set(key, tag)
       else out.delete(key)
     }
@@ -106,12 +125,14 @@ class Planner {
     }
   }
 
-  tagOf(expr: ExpressionNode, scope: Scope, key: string): Out | undefined {
+  tagOf(expr: ExpressionNode, place: Place, key: string): Out | undefined {
     switch (expr.type) {
       case "column_ref":
-        return this.columnOf(expr.table, expr.column, scope)
+        return this.columnOf(expr.table, expr.column, place)
       case "aliased_expr":
-        return this.tagOf(expr.expr, scope, key)
+        return this.tagOf(expr.expr, place, key)
+      case "subquery":
+        return this.scalar(expr.query, place, key)
       case "function_call": {
         const name = expr.name.toUpperCase()
         if (name === "COUNT") return { codec: countCodec, table: undefined, column: key }
@@ -122,7 +143,7 @@ class Planner {
           return { codec: jsonResultCodec, table: undefined, column: key }
         }
         if (KEEPS_ARGUMENT.has(name) && expr.args[0] !== undefined) {
-          return this.tagOf(expr.args[0], scope, key)
+          return this.tagOf(expr.args[0], place, key)
         }
         return undefined
       }
@@ -135,8 +156,8 @@ class Planner {
     }
   }
 
-  columnOf(table: string | undefined, column: string, scope: Scope): Out | undefined {
-    const found = resolveColumn([scope], table, column, (s, c) =>
+  columnOf(table: string | undefined, column: string, place: Place): Out | undefined {
+    const found = resolveColumn(place.scopes, table, column, (s, c) =>
       s.kind === "table" ? Object.hasOwn(s.table.columns, c) : s.outputs.has(c),
     )
     if (found.kind !== "source") return undefined
@@ -209,14 +230,14 @@ export function buildResultPlan(
       if (node.returning.length === 0) return EMPTY
       const ctes = planner.ctesOf(node)
       const scope = planner.scopeOf([node.table], ctes, (query) => planner.select(query, ctes))
-      outputs = planner.outputs(node.returning, scope)
+      outputs = planner.outputs(node.returning, { scopes: [scope], ctes })
       break
     }
     case "merge": {
       if (node.returning.length === 0) return EMPTY
       const ctes = planner.ctesOf(node)
       const scope = planner.scopeOf([node.target], ctes, (query) => planner.select(query, ctes))
-      outputs = planner.outputs(node.returning, scope)
+      outputs = planner.outputs(node.returning, { scopes: [scope], ctes })
       break
     }
     default:
