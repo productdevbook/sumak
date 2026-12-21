@@ -1,0 +1,48 @@
+name: Bug report
+description: sumak builds wrong SQL, throws, or has a wrong type
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        A security problem does not belong here. Report it at
+        https://github.com/productdevbook/sumak/security/advisories/new.
+  - type: input
+    id: sumak
+    attributes:
+      label: sumak version
+      placeholder: 0.6.0
+    validations:
+      required: true
+  - type: input
+    id: typescript
+    attributes:
+      label: TypeScript version
+      placeholder: 5.9.3
+    validations:
+      required: true
+  - type: input
+    id: dialect
+    attributes:
+      label: Dialect and server version
+      placeholder: "pgDialect({ version: 17 }), PostgreSQL 17.2"
+    validations:
+      required: true
+  - type: input
+    id: runtime
+    attributes:
+      label: Driver and runtime
+      placeholder: pg 8.23 on Node 24
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: The schema, the query, the SQL you got and the SQL or behaviour you expected.
+      render: ts
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
