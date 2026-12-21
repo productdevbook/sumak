@@ -3007,6 +3007,12 @@ export class DDLPrinter {
     return parts.join(" ")
   }
 
+  /** Raw SQL may hold an OR, which binds weaker than the AND or NOT around it. */
+  private printOperand(node: import("../ast/nodes.ts").ExpressionNode, op: string): string {
+    const printed = this.printExpr(node)
+    return node.type === "raw" && (op === "AND" || op === "NOT") ? `(${printed})` : printed
+  }
+
   private printExpr(node: import("../ast/nodes.ts").ExpressionNode): string {
     // DDL expression contexts: CHECK, DEFAULT, GENERATED ALWAYS AS,
     // partial-index WHERE. None of these go through param binding —
@@ -3064,11 +3070,11 @@ export class DDLPrinter {
         return this.dialect === "pg" ? `$${idx}` : "?"
       }
       case "binary_op":
-        return `(${this.printExpr(node.left)} ${node.op} ${this.printExpr(node.right)})`
+        return `(${this.printOperand(node.left, node.op)} ${node.op} ${this.printOperand(node.right, node.op)})`
       case "unary_op":
         return node.position === "postfix"
           ? `(${this.printExpr(node.operand)} ${node.op})`
-          : `(${node.op} ${this.printExpr(node.operand)})`
+          : `(${node.op} ${this.printOperand(node.operand, node.op)})`
       case "is_null":
         return `(${this.printExpr(node.expr)} IS${node.negated ? " NOT" : ""} NULL)`
       case "is_json": {

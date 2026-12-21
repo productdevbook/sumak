@@ -44,6 +44,14 @@ describe("CREATE POLICY — PG emission", () => {
     expect(q.sql).toBe('CREATE POLICY "p1" ON "orders"')
   })
 
+  it("raw SQL with an OR keeps its grouping next to AND", () => {
+    const using = sql<boolean>`owner = 1 OR owner = 2`.and(sql<boolean>`tenant = 7`)
+    const q = compileDDL(pg, createPolicy("p1").on("orders").using(using).build())
+    expect(q.sql).toBe(
+      'CREATE POLICY "p1" ON "orders" USING (((owner = 1 OR owner = 2) AND (tenant = 7)))',
+    )
+  })
+
   it("schema-qualified table", () => {
     const q = compileDDL(pg, createPolicy("p1").on("orders", "shop").build())
     expect(q.sql).toBe('CREATE POLICY "p1" ON "shop"."orders"')
