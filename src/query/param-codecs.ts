@@ -96,12 +96,13 @@ class Annotate extends ASTWalker {
   }
 
   override visitUpdate(node: UpdateNode): UpdateNode {
+    const table = node.table.alias ?? node.table.name
     return this.#within(this.#scopeOf(node), () => {
       const visited = super.visitUpdate(node)
       if (!this.#typed && !this.#marks) return visited
       let changed = false
       const set = visited.set.map((s) => {
-        const typed = this.#typed ? this.#annotated(s.value, { column: s.column }) : s.value
+        const typed = this.#typed ? this.#annotated(s.value, { table, column: s.column }) : s.value
         const value = this.#written(typed, visited.table, s.column)
         if (value === s.value) return s
         changed = true

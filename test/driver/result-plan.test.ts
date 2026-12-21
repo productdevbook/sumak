@@ -108,6 +108,25 @@ describe("decoding the rows of a statement", () => {
     expect(rows).toEqual([{ id: 1, active: true }])
   })
 
+  it("decodes RETURNING of the target and of every other source", async () => {
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: driverOf([{ id: 1, big: "7", copy: "8" }]),
+      schema,
+    })
+    const source = db.selectFrom("users").select(({ users }) => ({ key: users.id, n: users.big }))
+    const updated = await db
+      .update("users")
+      .from(source.as("s"))
+      .from(db.values("v", [{ label: "x" }]))
+      .set({ name: "a" })
+      .where(({ users, s }) => users.id.eq(s.key))
+      .returning("id", "big")
+      .returning(({ s }) => ({ copy: s.n }))
+      .many()
+    expect(updated).toEqual([{ id: 1, big: 7n, copy: 8n }])
+  })
+
   it("runs before the result:transform hook and result plugins", async () => {
     const db = sqliteDb([{ active: 1 }])
     const seen: unknown[] = []

@@ -89,6 +89,24 @@ describe("paramTypes on SQL Server", () => {
     expect(update.paramTypes).toEqual([{ kind: "varchar", length: 40 }, undefined])
   })
 
+  it("types an assignment next to a source with the same column", () => {
+    const q = db
+      .update("items")
+      .from(db.values("v", [{ id: 1, name: "x" }]))
+      .set({ name: "bo" })
+      .where(({ items, v }) => items.id.eq(v.id))
+      .toSQL()
+    expect(q.params).toEqual(["bo", 1, "x"])
+    expect(q.paramTypes).toEqual([{ kind: "varchar", length: 40 }, undefined, undefined])
+    const joined = db
+      .update("items")
+      .from("items", "other")
+      .set({ name: "bo" })
+      .where(({ items, other }) => items.id.eq(other.id))
+      .toSQL()
+    expect(joined.paramTypes).toEqual([{ kind: "varchar", length: 40 }])
+  })
+
   it("keeps the types of a compiled query for every call", () => {
     const find = db
       .selectFrom("items")

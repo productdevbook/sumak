@@ -1,7 +1,7 @@
 import type { ASTNode, ExpressionNode, SelectNode, TableRefNode } from "../ast/nodes.ts"
 import { ResultDecodeError } from "../errors.ts"
 import type { CodecTables } from "../query/param-codecs.ts"
-import { resolveColumn, scopeOf } from "../query/scope-resolve.ts"
+import { resolveColumn, scopeOf, statementRefs } from "../query/scope-resolve.ts"
 import type { Scope as ScopeOf } from "../query/scope-resolve.ts"
 import { countCodec, jsonResultCodec, measureCodec } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
@@ -265,8 +265,12 @@ export function buildResultPlan(
     case "delete": {
       if (node.returning.length === 0) return EMPTY
       const ctes = planner.ctesOf(node)
-      const scope = planner.scopeOf([node.table], ctes, (query) => planner.select(query, ctes))
-      outputs = planner.outputs(node.returning, { scopes: [scope], ctes })
+      const nested = (query: SelectNode) => planner.select(query, ctes)
+      const { sources } = planner.scopeOf(statementRefs(node), ctes, nested)
+      // The builder names the table of a column two sources share, so a bare name is the target's
+      // even next to a source the schema does not know.
+      const { opaque } = planner.scopeOf([node.table], ctes, nested)
+      outputs = planner.outputs(node.returning, { scopes: [{ sources, opaque }], ctes })
       break
     }
     case "merge": {

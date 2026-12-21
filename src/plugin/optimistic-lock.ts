@@ -2,6 +2,7 @@ import { and, binOp, col, eq, param } from "../ast/expression.ts"
 import type { ASTNode, InsertNode, TableRefNode, UpdateNode } from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
 import { defaultKey } from "./bind.ts"
+import { sourceName } from "./row-scope.ts"
 import { tableKey } from "./table-key.ts"
 import type { TableKeys } from "./table-key.ts"
 import type { PluginSchema, PluginTargets, SumakPlugin } from "./types.ts"
@@ -124,10 +125,12 @@ export class OptimisticLockPlugin implements SumakPlugin {
     // column — PG rejects it, other dialects pick a value nondeterministic).
     if (flags & QueryFlags.OptimisticLockApplied) return node
 
-    const versionCondition = eq(col(this.column), param(0, this.getVersion()))
+    const joined = node.from !== undefined || node.joins.length > 0
+    const version = col(this.column, joined ? sourceName(node.table) : undefined)
+    const versionCondition = eq(version, param(0, this.getVersion()))
     const where = node.where ? and(node.where, versionCondition) : versionCondition
 
-    const versionIncrement = binOp("+", col(this.column), { type: "literal", value: 1 })
+    const versionIncrement = binOp("+", version, { type: "literal", value: 1 })
     const set = [...node.set, { column: this.column, value: versionIncrement }]
 
     return { ...node, set, where, flags: flags | QueryFlags.OptimisticLockApplied }
