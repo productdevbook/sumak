@@ -3,6 +3,7 @@ import type {
   ArrayExprNode,
   ASTNode,
   BinaryOpNode,
+  CTENode,
   DateIntervalNode,
   DeleteNode,
   ExpressionNode,
@@ -56,6 +57,9 @@ function operandsSelectingPacket(op: SetOperation): SetOperation {
 
 /** @internal */
 export class MysqlPrinter extends BasePrinter {
+  #concatenates = false
+  #hintPending = false
+
   constructor(dialect?: Dialect) {
     super("mysql", dialect)
   }
@@ -65,12 +69,26 @@ export class MysqlPrinter extends BasePrinter {
   }
 
   /**
-   * MariaDB cuts a JSON aggregate at `group_concat_max_len`, and at `max_allowed_packet` whatever
-   * that is set to, and only warns. The statement lifts the first limit and returns the second,
-   * so the rows can be checked against it.
+   * Both servers cut `GROUP_CONCAT` at `group_concat_max_len` and only warn. On MySQL, where it is
+   * 1024 bytes by default, a hint lifts it for the whole statement, subqueries and CTEs included.
    */
   override print(node: ASTNode): CompiledQuery {
-    if (!this.mariadb || inNestedStatement()) return super.print(node)
+    if (this.mariadb) return this.printGuarded(node)
+    this.#concatenates = false
+    this.#hintPending = false
+    const query = super.print(node)
+    if (!this.#concatenates) return query
+    this.#hintPending = true
+    return super.print(node)
+  }
+
+  /**
+   * MariaDB cuts a JSON aggregate at `max_allowed_packet` too, whatever
+   * `group_concat_max_len` is set to. The statement lifts the first limit and returns the second,
+   * so the rows can be checked against it.
+   */
+  private printGuarded(node: ASTNode): CompiledQuery {
+    if (inNestedStatement()) return super.print(node)
     let guarded: ASTNode
     switch (node.type) {
       case "select":
@@ -93,6 +111,23 @@ export class MysqlPrinter extends BasePrinter {
     }
     const query = super.print(guarded)
     return { ...query, sql: GUARD_PREFIX + query.sql }
+  }
+
+  protected override statementVerb(verb: string): string {
+    if (!this.#hintPending) return verb
+    this.#hintPending = false
+    return `${verb} /*+ SET_VAR(group_concat_max_len=4294967295) */`
+  }
+
+  /** The hint counts only on the statement's own verb, which is printed after the CTEs. */
+  protected override printCTEs(ctes: CTENode[]): string {
+    const pending = this.#hintPending
+    this.#hintPending = false
+    try {
+      return super.printCTEs(ctes)
+    } finally {
+      this.#hintPending = pending
+    }
   }
 
   private atLeast(since: string): boolean {
@@ -331,7 +366,7 @@ export class MysqlPrinter extends BasePrinter {
     const parts: string[] = []
     if (node.ctes.length > 0) parts.push(this.printCTEs(node.ctes))
 
-    parts.push("UPDATE", this.printTableRef(node.table))
+    parts.push(this.statementVerb("UPDATE"), this.printTableRef(node.table))
     for (const join of joins) parts.push(this.printJoin(join))
 
     const target = node.table.alias
@@ -501,7 +536,7 @@ export class MysqlPrinter extends BasePrinter {
       const parts: string[] = []
       if (node.ctes.length > 0) parts.push(this.printCTEs(node.ctes))
       const tableName = node.table.alias ?? node.table.name
-      parts.push("DELETE", quoteIdentifier(tableName, this.dialect))
+      parts.push(this.statementVerb("DELETE"), quoteIdentifier(tableName, this.dialect))
       parts.push("FROM", this.printTableRef(node.table))
       for (const join of joins) parts.push(this.printJoin(join))
       if (node.where) parts.push("WHERE", this.printExpression(node.where))
@@ -605,6 +640,9 @@ export class MysqlPrinter extends BasePrinter {
       }
       case "STRING_AGG":
         return this.printGroupConcat(node)
+      case "GROUP_CONCAT":
+        this.#concatenates = true
+        return undefined
       case "SESSION_USER":
       case "SYSTEM_USER":
         return node.args.length === 0 ? this.withAlias(node, `${upper}()`) : undefined
@@ -613,6 +651,7 @@ export class MysqlPrinter extends BasePrinter {
   }
 
   private printGroupConcat(node: FunctionCallNode): string {
+    this.#concatenates = true
     const [expr, separator] = node.args
     if (!expr || !separator || node.args.length !== 2) {
       throw new InvalidExpressionError(

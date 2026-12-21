@@ -2435,7 +2435,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: ["héllo wörld,abc,abc"],
     },
     mysql: {
-      sql: "SELECT GROUP_CONCAT(`s` ORDER BY `id` ASC SEPARATOR ',') AS `v` FROM `fn_rows`",
+      sql: "SELECT /*+ SET_VAR(group_concat_max_len=4294967295) */ GROUP_CONCAT(`s` ORDER BY `id` ASC SEPARATOR ',') AS `v` FROM `fn_rows`",
       params: [],
       value: ["héllo wörld,abc,abc"],
     },
@@ -2457,7 +2457,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: ["abc,abc,héllo wörld"],
     },
     mysql: {
-      sql: "SELECT GROUP_CONCAT(`s` ORDER BY `id` DESC SEPARATOR ',') AS `v` FROM `fn_rows`",
+      sql: "SELECT /*+ SET_VAR(group_concat_max_len=4294967295) */ GROUP_CONCAT(`s` ORDER BY `id` DESC SEPARATOR ',') AS `v` FROM `fn_rows`",
       params: [],
       value: ["abc,abc,héllo wörld"],
     },

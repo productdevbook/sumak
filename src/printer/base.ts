@@ -166,6 +166,10 @@ export class BasePrinter implements Printer {
     }
   }
 
+  protected statementVerb(verb: string): string {
+    return verb
+  }
+
   protected printSelect(node: SelectNode): string {
     const parts: string[] = []
 
@@ -175,7 +179,7 @@ export class BasePrinter implements Printer {
     }
     const bodyStart = parts.length
 
-    parts.push("SELECT")
+    parts.push(this.statementVerb("SELECT"))
 
     if (node.distinctOn && node.distinctOn.length > 0) {
       parts.push(`DISTINCT ON (${node.distinctOn.map((e) => this.printExpression(e)).join(", ")})`)
@@ -325,7 +329,7 @@ export class BasePrinter implements Printer {
     }
 
     const insertKeyword = node.insertMode ?? "INSERT"
-    parts.push(`${insertKeyword} INTO`, this.printTableRef(node.table))
+    parts.push(`${this.statementVerb(insertKeyword)} INTO`, this.printTableRef(node.table))
 
     if (node.columns.length > 0) {
       parts.push(`(${node.columns.map((c) => quoteIdentifier(c, this.dialect)).join(", ")})`)
@@ -412,7 +416,7 @@ export class BasePrinter implements Printer {
       parts.push(this.printCTEs(node.ctes))
     }
 
-    parts.push("UPDATE", this.printTableRef(node.table), "SET")
+    parts.push(this.statementVerb("UPDATE"), this.printTableRef(node.table), "SET")
 
     const sets = node.set.map(
       (s) => `${quoteIdentifier(s.column, this.dialect)} = ${this.printExpression(s.value)}`,
@@ -454,7 +458,7 @@ export class BasePrinter implements Printer {
       parts.push(this.printCTEs(node.ctes))
     }
 
-    parts.push("DELETE FROM", this.printTableRef(node.table))
+    parts.push(`${this.statementVerb("DELETE")} FROM`, this.printTableRef(node.table))
 
     if (node.using) {
       parts.push("USING", this.printSourceList(node.using, node.joins))
