@@ -3,13 +3,14 @@ import { describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import type { Driver } from "../../src/driver/types.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 import { namedSchema } from "./names-fixture.ts"
 
-const driver: Driver = {
+const driver: Driver = mockDriver("pg", {
   connection: "single",
   query: async () => [{ created_at: "x", createdAt: "y" }],
   execute: async () => ({ affected: 0 }),
-}
+})
 
 describe("rows of a raw statement", () => {
   it("are keyed by what the database names the column", async () => {

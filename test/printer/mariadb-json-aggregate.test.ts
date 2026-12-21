@@ -14,6 +14,7 @@ import { sql } from "../../src/query/sql.ts"
 import { integer, json, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const schema = defineSchema({
   tables: {
@@ -30,15 +31,15 @@ function answering(rows: Row[], maria = true) {
   const db = sumak({
     dialect: mysqlDialect(maria ? { flavor: "mariadb" } : {}),
     schema,
-    driver: {
-      async query(_sql, _params, options) {
+    driver: mockDriver("mysql", {
+      async query(_sql: string, _params: readonly unknown[], options?: DriverCallOptions) {
         calls.push(options)
         return rows.map((row) => ({ ...row }))
       },
       async execute() {
         return { affected: 0 }
       },
-    },
+    }),
   })
   return { db, calls }
 }
@@ -274,7 +275,10 @@ describe("readers of the statement text", () => {
     const db = sumak({
       dialect: mysqlDialect({ flavor: "mariadb" }),
       schema,
-      driver: { query: async () => [], execute: async () => ({ affected: 0 }) },
+      driver: mockDriver("mysql", {
+        query: async () => [],
+        execute: async () => ({ affected: 0 }),
+      }),
       onQuery: (event) => void events.push(event),
     })
     await db

@@ -18,6 +18,7 @@ import { unnest } from "../../src/pg.ts"
 import type { SumakPlugin } from "../../src/plugin/types.ts"
 import { integer, serial, text, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
+import { mockDriver } from "../helpers/driver.ts"
 import { engineNames, engines } from "../query/json-from-cases.ts"
 import type { EngineName } from "../query/json-from-cases.ts"
 
@@ -55,13 +56,14 @@ const nested = (db: Db) =>
     ),
   }))
 
-const answering = (rows: Row[]): Driver => ({
-  query: async () => rows,
-  execute: async () => ({ affected: 0 }),
-  async *stream() {
-    yield* rows
-  },
-})
+const answering = (rows: Row[]): Driver =>
+  mockDriver("pg", {
+    query: async () => rows,
+    execute: async () => ({ affected: 0 }),
+    async *stream() {
+      yield* rows
+    },
+  })
 
 const ROWS = (): Row[] => [
   {

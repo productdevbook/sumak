@@ -179,6 +179,12 @@ jobs:
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/migration-lock-live.test.ts
+      - name: 🧪 Cancelled statements, deadlocks and database errors
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/cancel.test.ts
+          test/integration/dockerized/deadlock.test.ts
+          test/integration/dockerized/db-error.test.ts
       - name: 🧪 Statement and name limits on MySQL
         env:
           LIVE_LIMITS_PORT: "3307"
@@ -315,6 +321,14 @@ jobs:
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/migration-lock-live.test.ts
+      - name: 🧪 Cancelled statements, deadlocks and database errors on MariaDB ${{ matrix.mariadb }}
+        env:
+          LIVE_ENGINES: mariadb
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/cancel.test.ts
+          test/integration/dockerized/deadlock.test.ts
+          test/integration/dockerized/db-error.test.ts
       - name: 🧪 Statement and name limits on MariaDB ${{ matrix.mariadb }}
         env:
           LIVE_LIMITS_PORT: "3308"

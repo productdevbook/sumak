@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import type { Driver } from "../../src/driver/types.ts"
-import { SumakError } from "../../src/errors.ts"
+import { DbError, SumakError } from "../../src/errors.ts"
 import {
   applyMigration,
   MigrationRequiresDriverError,
@@ -14,8 +14,10 @@ import {
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { serial, text } from "../../src/schema/index.ts"
 import { sumak } from "../../src/sumak.ts"
+import type { SQLDialect } from "../../src/types.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
-function recordingDriver(): Driver & {
+function recordingDriver(dialect: SQLDialect = "pg"): Driver & {
   calls: { kind: "query" | "execute"; sql: string; params: readonly unknown[] }[]
 } {
   const calls: {
@@ -23,7 +25,7 @@ function recordingDriver(): Driver & {
     sql: string
     params: readonly unknown[]
   }[] = []
-  return {
+  return mockDriver(dialect, {
     calls,
     connection: "single",
     async query(sql, params) {
@@ -35,7 +37,7 @@ function recordingDriver(): Driver & {
       calls.push({ kind: "execute", sql, params })
       return { affected: 0 }
     },
-  }
+  })
 }
 
 describe("planMigration", () => {
@@ -118,7 +120,7 @@ describe("applyMigration / runPlan", () => {
 
   it("rolls back on a mid-migration failure (transaction path)", async () => {
     // Driver that succeeds on BEGIN, fails on the first CREATE.
-    const driver: Driver = {
+    const driver: Driver = mockDriver("pg", {
       connection: "single",
       async query() {
         return [{ locked: true }]
@@ -127,14 +129,14 @@ describe("applyMigration / runPlan", () => {
         if (/^CREATE TABLE/i.test(sql.trim())) throw new Error("mock DDL fail")
         return { affected: 0 }
       },
-    }
+    })
     const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: {} }) })
     const error = await applyMigration(db, {}, { users: { id: serial().primaryKey() } }).catch(
       (e: unknown) => e,
     )
     expect(error).toBeInstanceOf(MigrationStepError)
-    expect((error as MigrationStepError).cause).toBeInstanceOf(Error)
-    expect(((error as MigrationStepError).cause as Error).message).toBe("mock DDL fail")
+    expect((error as MigrationStepError).cause).toBeInstanceOf(DbError)
+    expect(error).toHaveProperty("cause.cause.message", "mock DDL fail")
   })
 
   describe("a failing step", () => {
@@ -145,8 +147,8 @@ describe("applyMigration / runPlan", () => {
     }
     const failure = new Error("boom")
 
-    function failingDriver(): ReturnType<typeof recordingDriver> {
-      const driver = recordingDriver()
+    function failingDriver(dialect: SQLDialect = "pg"): ReturnType<typeof recordingDriver> {
+      const driver = recordingDriver(dialect)
       const execute = driver.execute.bind(driver)
       driver.execute = async (sql, params) => {
         if (sql.includes('"c"') || sql.includes("`c`")) throw failure
@@ -156,7 +158,7 @@ describe("applyMigration / runPlan", () => {
     }
 
     it("on mysql sends no BEGIN or COMMIT and reports what stays applied", async () => {
-      const driver = failingDriver()
+      const driver = failingDriver("mysql")
       const db = sumak({ dialect: mysqlDialect(), driver, schema: defineSchema({ tables: {} }) })
       const error = (await applyMigration(db, {}, after).catch(
         (e: unknown) => e,
@@ -170,13 +172,13 @@ describe("applyMigration / runPlan", () => {
       expect(error.message).toBe(
         `step 3/3 failed: ${error.sql}; 2 earlier statements stay applied because mysql DDL is not transactional`,
       )
-      expect(error.cause).toBe(failure)
+      expect(error.cause).toMatchObject({ name: "DbError", cause: failure })
       const sqls = driver.calls.map((c) => c.sql.toUpperCase())
       expect(sqls.some((s) => s.startsWith("BEGIN") || s.startsWith("COMMIT"))).toBe(false)
     })
 
     it("on mysql refuses transaction: true before anything runs", async () => {
-      const driver = recordingDriver()
+      const driver = recordingDriver("mysql")
       const db = sumak({ dialect: mysqlDialect(), driver, schema: defineSchema({ tables: {} }) })
       const error = await applyMigration(db, {}, after, { transaction: true }).catch(
         (e: unknown) => e,
@@ -190,7 +192,7 @@ describe("applyMigration / runPlan", () => {
 
     it("on mysql defaults to no transaction and accepts transaction: false", async () => {
       for (const opts of [{}, { transaction: false }]) {
-        const driver = recordingDriver()
+        const driver = recordingDriver("mysql")
         const db = sumak({ dialect: mysqlDialect(), driver, schema: defineSchema({ tables: {} }) })
         await applyMigration(db, {}, after, opts)
         const sqls = driver.calls.map((c) => c.sql.toUpperCase())
@@ -210,7 +212,7 @@ describe("applyMigration / runPlan", () => {
       expect(error.message).toBe(
         `step 3/3 failed: ${error.sql}; rolled back, nothing from this migration stays applied`,
       )
-      expect(error.cause).toBe(failure)
+      expect(error.cause).toMatchObject({ name: "DbError", cause: failure })
     })
 
     it("on pg without a transaction lists the statements that stay applied", async () => {

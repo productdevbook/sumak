@@ -8,6 +8,7 @@ import type { Driver } from "../../../src/driver/types.ts"
 import { mssqlDriver } from "../../../src/drivers/mssql.ts"
 import { mysql2Driver } from "../../../src/drivers/mysql2.ts"
 import { pgDriver } from "../../../src/drivers/pg.ts"
+import type { DbError } from "../../../src/errors.ts"
 import { MigrationLockTimeoutError } from "../../../src/migrate/lock.ts"
 import { applyMigration, MigrationStepError } from "../../../src/migrate/runner.ts"
 import { integer } from "../../../src/schema/column.ts"
@@ -256,7 +257,7 @@ for (const target of targets) {
           await other.query(engine.block, [])
           const error = (await alter().catch((e: unknown) => e)) as MigrationStepError
           expect(error).toBeInstanceOf(MigrationStepError)
-          expect(engine.code(error.cause)).toBe(engine.timedOut)
+          expect(engine.code((error.cause as DbError).cause)).toBe(engine.timedOut)
         }, {})
         expect(await driver.query(engine.readWait, [])).toEqual(before)
         expect((await alter()).applied).toBe(1)

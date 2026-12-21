@@ -1,5 +1,6 @@
 import type { BeginNode, TclNode } from "../ast/tcl-nodes.ts"
 import {
+  SumakError,
   UnsupportedDialectFeatureError,
   TransactionNotSupportedError,
   NestedTransactionOptionsError,
@@ -7,13 +8,18 @@ import {
 } from "../errors.ts"
 import { TclPrinter } from "../printer/tcl.ts"
 import type { SQLDialect } from "../types.ts"
-import { allocQueryEventId, now, runExecute } from "./execute.ts"
+import { assertInteractive, assertSavepoints, assertSettings } from "./capabilities.ts"
+import { allocQueryEventId, runExecute } from "./execute.ts"
 import type { RunContext } from "./execute.ts"
+import { assertTimeout, now, startLimit } from "./limit.ts"
+import type { Limit } from "./limit.ts"
 import { Scope, runScoped, untilSettled, withDriverLock } from "./scope.ts"
 import type { TxRun } from "./scope.ts"
 import { StatementInfo, assertLabel, describeStatement } from "./statement.ts"
-import { AbortError } from "./types.ts"
-import type { Driver, QueryEventBase, TransactionOptions } from "./types.ts"
+import { abortError } from "./types.ts"
+import type { Driver, QueryEventBase, RunOptions, TransactionOptions } from "./types.ts"
+import { atCaller, callSite, wrapDriverError } from "./wrap-error.ts"
+import type { CallSite } from "./wrap-error.ts"
 
 export type { TransactionOptions } from "./types.ts"
 
@@ -90,9 +96,12 @@ function pickTransactionOptions(options: TransactionOptions): TransactionOptions
   return out
 }
 
+const RAW_ERRORS = { errors: { wrapDriverErrors: false } } as RunContext
+
 /**
  * Run `fn` inside a transaction on a bare driver, by the rules of {@link runTransaction}. Used by
- * the live-schema readers, which hold a driver rather than an instance.
+ * the live-schema readers, which hold a driver rather than an instance and read with it directly,
+ * so an error is the client's own on both ways.
  */
 export async function runInTransaction<T>(
   driver: Driver,
@@ -104,7 +113,7 @@ export async function runInTransaction<T>(
     pin: undefined,
     dialect,
     options: {},
-    context: undefined,
+    context: RAW_ERRORS,
     fn: (scope) => fn(scope.facade),
   })
 }
@@ -161,24 +170,75 @@ async function runWithTxEvents<T>(
   return result
 }
 
+/** One top-level transaction: what both ways of running it need. */
+interface Run<T> {
+  /** The driver that declares the capabilities. */
+  readonly root: Driver
+  readonly dialect: SQLDialect
+  readonly options: TransactionOptions
+  readonly timeoutMs: number
+  readonly limit: Limit
+  readonly context: RunContext | undefined
+  readonly site: CallSite | undefined
+  readonly tx: TxRun
+  readonly fn: (scope: Scope) => Promise<T>
+  /** Called once the outcome is decided; from then on the signal and the clock are ignored. */
+  readonly settled: () => void
+}
+
+/** The error of a statement the transaction itself needed: BEGIN, COMMIT or ROLLBACK. */
+function boundaryError(run: Run<unknown>, cause: unknown, sql: string): unknown {
+  const { root: driver, context, site } = run
+  return atCaller(wrapDriverError(cause, { driver, context, sql, params: [] }), site)
+}
+
+/** Runs the callback on `conn` and settles as the transaction has to: commit or roll back. */
+function inside<T>(run: Run<T>, conn: Driver, parent?: Scope): { scope: Scope; done: Promise<T> } {
+  const { root, context, limit, tx, dialect, timeoutMs } = run
+  const scope = new Scope({
+    kind: "transaction",
+    depth: (parent?.depth ?? 0) + 1,
+    driver: conn,
+    root,
+    context,
+    parent,
+    limit,
+    tx,
+  })
+  const body = async (): Promise<T> => {
+    // A backstop for a client that dies: the server then gives up on each statement by itself.
+    if (dialect === "pg" && timeoutMs > 0) {
+      await scope.facade.execute(`SET LOCAL statement_timeout = ${timeoutMs}`, [])
+    }
+    return run.fn(scope)
+  }
+  return { scope, done: runScoped(scope, body, run.settled) }
+}
+
+/** The ROLLBACK after a failure that ended the transaction on the server has nothing to say. */
+function forgetRollbackError(error: unknown): void {
+  if (error instanceof Error && !Object.isFrozen(error)) {
+    delete (error as Error & { rollbackError?: unknown }).rollbackError
+  }
+}
+
 /**
  * BEGIN, the callback and COMMIT or ROLLBACK, all sent by sumak through `driver.execute`. Only
  * sound when every call reaches one connection.
  */
-async function beginCommit<T>(
-  driver: Driver,
-  dialect: SQLDialect,
-  options: TransactionOptions,
-  signal: AbortSignal | undefined,
-  parent: Scope | undefined,
-  tx: TxRun,
-  fn: (scope: Scope) => Promise<T>,
-  settled: () => void,
-): Promise<T> {
-  if (signal?.aborted) throw new AbortError()
+async function beginCommit<T>(run: Run<T>, driver: Driver, parent?: Scope): Promise<T> {
+  const { dialect, options } = run
+  const { signal } = run.limit
+  if (signal?.aborted) throw abortError(signal)
   const printer = new TclPrinter(dialect)
-  const send = (sql: string): Promise<unknown> => driver.execute(sql, [])
-  const end = (node: TclNode): Promise<unknown> => send(printer.print(node).sql)
+  const send = async (sql: string): Promise<void> => {
+    try {
+      await driver.execute(sql, [])
+    } catch (cause) {
+      throw boundaryError(run, cause, sql)
+    }
+  }
+  const end = (node: TclNode): Promise<void> => send(printer.print(node).sql)
   const reset = async (): Promise<void> => {
     const sql = isolationReset(dialect, options)
     if (!sql) return
@@ -200,17 +260,20 @@ async function beginCommit<T>(
   if (signal?.aborted) {
     await rollbackQuietly()
     await reset()
-    throw new AbortError()
+    throw abortError(signal)
   }
-  const scope = new Scope("transaction", (parent?.depth ?? 0) + 1, driver, parent, signal, tx)
+  const { scope, done } = inside(run, driver, parent)
   let value: T
   try {
-    value = await runScoped(scope, () => fn(scope), settled)
+    value = await done
   } catch (err) {
-    try {
-      await end({ type: "tcl_rollback" })
-    } catch (rollbackError) {
-      attachRollbackError(err, rollbackError)
+    if (scope.ended) await rollbackQuietly()
+    else {
+      try {
+        await end({ type: "tcl_rollback" })
+      } catch (rollbackError) {
+        attachRollbackError(err, rollbackError)
+      }
     }
     await reset()
     throw err
@@ -226,53 +289,120 @@ async function beginCommit<T>(
   return value
 }
 
+/** The transaction through `driver.transaction()`, which sends BEGIN, COMMIT and ROLLBACK itself. */
+async function throughDriver<T>(
+  run: Run<T>,
+  driver: Driver & Required<Pick<Driver, "transaction">>,
+  given: RunOptions,
+): Promise<T> {
+  const { dialect, options, limit, timeoutMs } = run
+  let scope: Scope | undefined
+  let thrown: { error: unknown } | undefined
+  const { signal } = limit
+  try {
+    return await driver.transaction(
+      async (conn) => {
+        const started = inside(run, conn)
+        scope = started.scope
+        try {
+          return await started.done
+        } catch (error) {
+          thrown = { error }
+          throw error
+        }
+      },
+      {
+        ...options,
+        ...(signal ? { signal } : {}),
+        ...(timeoutMs > 0 ? { timeoutMs } : {}),
+        ...(given.label === undefined ? {} : { label: given.label }),
+      },
+    )
+  } catch (cause) {
+    const printer = new TclPrinter(dialect)
+    if (thrown) {
+      const { error } = thrown
+      if (scope?.ended) forgetRollbackError(error)
+      else wrapRollbackError(run, error, printer.print({ type: "tcl_rollback" }).sql)
+      throw error
+    }
+    throw boundaryError(
+      run,
+      cause,
+      scope === undefined
+        ? beginStatements(dialect, options).at(-1)!
+        : printer.print({ type: "tcl_commit" }).sql,
+    )
+  }
+}
+
+function wrapRollbackError(run: Run<unknown>, error: unknown, sql: string): void {
+  if (!(error instanceof Error)) return
+  const { rollbackError } = error as Error & { rollbackError?: unknown }
+  if (rollbackError === undefined || rollbackError instanceof SumakError) return
+  attachRollbackError(error, boundaryError(run, rollbackError, sql))
+}
+
 /**
  * `db.transaction()` at depth 0, or on a pinned instance (`pin`). Options are checked against the
- * dialect before anything is acquired; a pooled driver without `transaction()` is refused.
+ * dialect and the driver before anything is acquired; a pooled driver without `transaction()` is
+ * refused.
  */
 export async function runTransaction<T>(args: {
   driver: Driver
   pin: Scope | undefined
   dialect: SQLDialect
-  options: TransactionOptions & { readonly signal?: AbortSignal; readonly label?: string }
+  options: TransactionOptions & RunOptions
   context: RunContext | undefined
   fn: (scope: Scope) => Promise<T>
 }): Promise<T> {
-  const { driver, pin, dialect, fn } = args
-  const signal = args.options.signal
+  const { driver, pin, dialect, context, fn } = args
+  const site = callSite(context, runTransaction)
+  const { signal, label, timeoutMs = 0 } = args.options
   const options = pickTransactionOptions(args.options)
-  if (signal?.aborted) throw new AbortError()
-  assertTransactionOptions(dialect, options)
-  const { label } = args.options
+  if (signal?.aborted) throw abortError(signal)
+  assertTimeout(timeoutMs)
   if (label !== undefined) assertLabel(label)
-
-  let inner: (settled: () => void, tx: TxRun) => Promise<T>
-  if (pin) {
-    pin.check()
-    inner = (settled, tx) =>
-      pin.hold(() => beginCommit(pin.driver, dialect, options, signal, pin, tx, fn, settled))
-  } else if (driver.transaction) {
-    inner = (settled, tx) =>
-      withDriverLock(driver, signal, () =>
-        driver.transaction!(
-          async (conn) => {
-            const scope = new Scope("transaction", 1, conn, undefined, signal, tx)
-            return runScoped(scope, () => fn(scope), settled)
-          },
-          signal ? { ...options, signal } : options,
-        ),
-      )
-  } else if (driver.connection === "single") {
-    inner = (settled, tx) =>
-      withDriverLock(driver, signal, () =>
-        beginCommit(driver, dialect, options, signal, undefined, tx, fn, settled),
-      )
-  } else {
+  const root = pin ? pin.root : driver
+  assertTransactionOptions(dialect, options)
+  assertInteractive(root, options.isolation)
+  if ((args.options as { settings?: unknown }).settings !== undefined) assertSettings(root)
+  if (pin) pin.check()
+  else if (!driver.transaction && driver.connection !== "single") {
     throw new TransactionNotSupportedError()
   }
-  return runWithTxEvents(args.context, label, (tx) =>
-    untilSettled(signal, (settled) => inner(settled, tx)),
-  )
+
+  const limit = startLimit({ signal, timeoutMs, label, scope: "transaction" })
+  const inner = (settled: () => void, tx: TxRun): Promise<T> => {
+    const run: Run<T> = {
+      root,
+      dialect,
+      options,
+      timeoutMs,
+      limit,
+      context,
+      site,
+      tx,
+      fn,
+      settled: () => {
+        limit.pause()
+        settled()
+      },
+    }
+    if (pin) return pin.hold(() => beginCommit(run, pin.driver, pin))
+    return withDriverLock(driver, limit.signal, () =>
+      driver.transaction
+        ? throughDriver(run, driver as Driver & Required<Pick<Driver, "transaction">>, args.options)
+        : beginCommit(run, driver),
+    )
+  }
+  try {
+    return await runWithTxEvents(context, label, (tx) =>
+      untilSettled(limit.signal, (settled) => inner(settled, tx)),
+    )
+  } finally {
+    limit.dispose()
+  }
 }
 
 /** `trx.transaction(fn)` inside a transaction: a savepoint on the transaction's connection. */
@@ -287,24 +417,32 @@ export async function runSavepoint<T>(
   if (Object.values(options).some((v) => v !== undefined)) {
     throw new NestedTransactionOptionsError()
   }
+  assertSavepoints(parent.root)
   const name = `sumak_sp_${parent.depth}`
   const printer = new TclPrinter(dialect)
   const send = (node: TclNode): Promise<unknown> =>
     runExecute(
-      parent.driver,
+      parent.direct,
       describeStatement(printer.print(node), new StatementInfo(node)),
       undefined,
-      context,
+      { ...context, timeoutMs: undefined },
     )
   return parent.hold(async () => {
     await send({ type: "tcl_savepoint", name })
-    const child = new Scope("savepoint", parent.depth + 1, parent.driver, parent)
+    const child = new Scope({
+      kind: "savepoint",
+      depth: parent.depth + 1,
+      driver: parent.driver,
+      root: parent.root,
+      context,
+      parent,
+    })
     try {
       const value = await runScoped(child, () => fn(child))
       if (dialect !== "mssql") await send({ type: "tcl_release_savepoint", name })
       return value
     } catch (err) {
-      if (!parent.isAborted()) {
+      if (!parent.isAborted() && !parent.ended) {
         try {
           await send({ type: "tcl_rollback", toSavepoint: name })
         } catch (rollbackError) {
@@ -321,21 +459,35 @@ export async function runSavepoint<T>(
 export async function runPinned<T>(
   driver: Driver,
   signal: AbortSignal | undefined,
+  context: RunContext,
   fn: (scope: Scope) => Promise<T>,
 ): Promise<T> {
-  if (signal?.aborted) throw new AbortError()
+  const site = callSite(context, runPinned)
+  if (signal?.aborted) throw abortError(signal)
   if (!driver.pin && driver.connection !== "single") {
     throw new ConnectionNotSupportedError(
       'this driver cannot pin a connection; implement Driver.pin() or declare connection: "single"',
     )
   }
-  return untilSettled(signal, (settled) => {
+  const limit = startLimit({ signal, timeoutMs: 0, label: undefined, scope: "statement" })
+  let thrown: { error: unknown } | undefined
+  const run = async (settled: () => void): Promise<T> => {
     const scoped = async (conn: Driver): Promise<T> => {
-      const scope = new Scope("pin", 0, conn, undefined, signal)
-      return runScoped(scope, () => fn(scope), settled)
+      const scope = new Scope({ kind: "pin", depth: 0, driver: conn, root: driver, context, limit })
+      try {
+        return await runScoped(scope, () => fn(scope), settled)
+      } catch (error) {
+        thrown = { error }
+        throw error
+      }
     }
-    return withDriverLock(driver, signal, () =>
-      driver.pin ? driver.pin(scoped, signal ? { signal } : {}) : scoped(driver),
-    )
-  })
+    if (!driver.pin) return scoped(driver)
+    try {
+      return await driver.pin(scoped, signal ? { signal } : {})
+    } catch (cause) {
+      if (thrown) throw thrown.error
+      throw atCaller(wrapDriverError(cause, { driver, context, sql: "", params: [], signal }), site)
+    }
+  }
+  return untilSettled(signal, (settled) => withDriverLock(driver, signal, () => run(settled)))
 }

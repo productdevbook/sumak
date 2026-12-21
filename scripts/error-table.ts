@@ -19,6 +19,7 @@ const {
   ConnectionClosedError,
   ConnectionNotSupportedError,
   CrossTenantJoinError,
+  DbError,
   EmptyQueryError,
   ForbiddenByCaslError,
   GeneratedColumnError,
@@ -40,6 +41,7 @@ const {
   NoReturningError,
   NotFoundError,
   ParameterLimitError,
+  QueryTimeoutError,
   RawResultNotScopedError,
   ResultDecodeError,
   ResultValidationError,
@@ -54,6 +56,7 @@ const {
   UnsafeInputError,
   UnsupportedCaslOperatorError,
   UnsupportedDialectFeatureError,
+  UnsupportedDriverFeatureError,
   ValidationError,
 } = main
 const {
@@ -66,6 +69,19 @@ const {
   EnumMigrationError,
 } = migrate
 const { CliError } = cli
+
+const DB_ERRORS: readonly (readonly [main.DbErrorKind, string])[] = [
+  ["unique", "A unique constraint or primary key refused a row."],
+  ["foreignKey", "A foreign key refused a row, or the removal of a row another one points to."],
+  ["notNull", "A NOT NULL column got no value."],
+  ["check", "A CHECK or exclusion constraint refused a row."],
+  ["serialization", "The transaction conflicts with a concurrent one; run it again."],
+  ["deadlock", "The database ended the transaction to break a deadlock; run it again."],
+  ["timeout", "The database gave up waiting: a lock wait or its own statement timeout."],
+  ["cancelled", "The statement was cancelled on the server by someone else."],
+  ["connection", "The connection could not be made or was lost."],
+  ["unknown", "Any other database error; `nativeCode` and `cause` say which."],
+]
 
 export const ERROR_SAMPLES: readonly ErrorSample[] = [
   {
@@ -366,6 +382,24 @@ export const ERROR_SAMPLES: readonly ErrorSample[] = [
     make: () => new ValidationError({ table: "t", column: "c", value: 1, message: "x" }),
     when: "A `validators()` predicate rejected a value at compile time.",
   },
+  {
+    name: "UnsupportedDriverFeatureError",
+    entry: "sumak",
+    make: () => new UnsupportedDriverFeatureError({ driver: "x", feature: "stream", message: "x" }),
+    when: "The driver cannot do what was asked: a transaction, a savepoint, an isolation level, a stream or a statement timeout.",
+  },
+  {
+    name: "QueryTimeoutError",
+    entry: "sumak",
+    make: () => new QueryTimeoutError({ timeoutMs: 1, scope: "statement" }),
+    when: "A statement or a transaction outlived its `timeoutMs`.",
+  },
+  ...DB_ERRORS.map(([kind, when]): ErrorSample => ({
+    name: "DbError",
+    entry: "sumak",
+    make: () => new DbError({ kind, dialect: "pg", sql: "x", cause: undefined }),
+    when,
+  })),
   {
     name: "DestructiveMigrationError",
     entry: "sumak/migrate",

@@ -108,7 +108,7 @@ describe("db.client.operation.duration from query events", () => {
           ...system,
           "db.operation.name": "DELETE",
           "db.collection.name": "users",
-          "error.type": "Error",
+          "error.type": "DbError",
         },
         count: 1,
       },

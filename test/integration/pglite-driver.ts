@@ -18,6 +18,17 @@ const AS_TEXT = { 1114: text, 1082: text, 1115: text, 1182: text }
 export function pgliteDriver(pg: PGlite): Driver {
   return {
     connection: "single",
+    capabilities: {
+      dialect: "pg",
+      transactions: "interactive",
+      savepoints: true,
+      isolation: ["READ UNCOMMITTED", "READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"],
+      stream: "interleaved",
+      cancel: "local",
+      namedStatements: false,
+      settings: false,
+      copy: false,
+    },
     async query(sql, params, options) {
       if (options?.signal?.aborted) {
         const err = new Error("The operation was aborted.")

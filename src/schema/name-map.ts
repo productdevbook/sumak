@@ -77,6 +77,22 @@ function tableNames(
   return Object.freeze({ key, toDb, toKey, order: Object.freeze([...keys]), differs })
 }
 
+/** The keys of the database columns of `table`, as an error names them; a name not known stays. */
+export function columnKeysOf(
+  names: NameMap,
+  table: string,
+  columns: readonly string[],
+): readonly string[] {
+  if (!names.differs) return columns
+  const keys = Object.hasOwn(names.tables, table)
+    ? [table]
+    : Object.keys(names.tables).filter((key) => key.endsWith(`.${table}`))
+  // Two namespaces can hold the same name; which one failed is not told.
+  if (keys.length !== 1) return columns
+  const { toKey } = names.tables[keys[0]!]!
+  return columns.map((column) => toKey.get(column) ?? column)
+}
+
 function selectOutputs(select: SelectNode, tables: Readonly<Record<string, TableNames>>): string[] {
   const out: string[] = []
   const from = select.from

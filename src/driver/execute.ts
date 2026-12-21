@@ -3,6 +3,9 @@ import type { Engine } from "../dialect/types.ts"
 import { SumakError } from "../errors.ts"
 import type { ResultContext } from "../plugin/types.ts"
 import type { CompiledQuery } from "../types.ts"
+import { assertStreams, assertTimeouts } from "./capabilities.ts"
+import { assertTimeout, now, startLimit } from "./limit.ts"
+import type { Limit } from "./limit.ts"
 import { applyResultPlan } from "./result-plan.ts"
 import type { NestedPlan, ResultPlan } from "./result-plan.ts"
 import type { OutputSources } from "./result-sources.ts"
@@ -13,7 +16,6 @@ import {
   statementNameOf,
   withLabelComment,
 } from "./statement.ts"
-import { AbortError } from "./types.ts"
 import type {
   Driver,
   DriverCallOptions,
@@ -22,7 +24,10 @@ import type {
   QueryEventBase,
   QueryEventKind,
   Row,
+  RunOptions,
 } from "./types.ts"
+import { atCaller, callSite, wrapDriverError } from "./wrap-error.ts"
+import type { CallSite, ErrorOptions } from "./wrap-error.ts"
 
 /**
  * Minimal surface a builder needs to execute. Lets builders call into
@@ -66,9 +71,14 @@ export interface RunContext {
   readonly txId: number | undefined
   readonly depth: number
   readonly attempt: number
+  /** The time limit of a statement that has none of its own; 0 or `undefined` for no limit. */
+  readonly timeoutMs?: number | undefined
+  readonly errors?: ErrorOptions | undefined
+  /** The schema's keys for column names of `table` in the database. */
+  readonly columnKeys?: (table: string, columns: readonly string[]) => readonly string[]
 }
 
-export type { ASTNode }
+export type { ASTNode, RunOptions }
 
 /**
  * What `.one()` throws when the statement did not return exactly one row:
@@ -126,23 +136,6 @@ export function bounded(ast: ASTNode, n: number): ASTNode {
   }) as ASTNode
 }
 
-/**
- * What every method that runs a statement takes: `.many()`, `.one()`, `.first()`, `.exec()`,
- * `.stream()` and the methods of a compiled query.
- *
- * ```ts
- * import type { RunOptions } from "sumak"
- *
- * const options: RunOptions = { label: "users.list", signal: AbortSignal.timeout(1000) }
- * await db.selectFrom("users").select("id").many(options)
- * ```
- */
-export interface RunOptions {
-  signal?: AbortSignal
-  /** Names this run in query events; wins over the `.label()` of the statement. */
-  label?: string
-}
-
 export interface OneOptions extends RunOptions {
   /** Returns what `.one()` throws instead of {@link NotFoundError} / {@link TooManyRowsError}. */
   error?: (found: { rowCount: number; sql: string }) => unknown
@@ -188,41 +181,37 @@ export function allocQueryEventId(): number {
   return nextEventId++
 }
 
-/** Current time in ms with as much precision as the runtime offers. */
-export function now(): number {
-  return typeof performance !== "undefined" && typeof performance.now === "function"
-    ? performance.now()
-    : Date.now()
-}
-
 interface Sent {
   readonly sql: string
   readonly label: string | undefined
   readonly call: DriverCallOptions | undefined
+  readonly limit: Limit
 }
 
-/** The text and the options that reach the driver. */
+/** The text and the options that reach the driver, with the clock of the call already running. */
 function sent(
+  driver: Driver,
   query: CompiledQuery,
-  options: (DriverCallOptions & RunOptions) | undefined,
+  options: DriverCallOptions | undefined,
   context: RunContext | undefined,
   hints?: DriverCallOptions["hints"],
 ): Sent {
-  let call: DriverCallOptions | undefined = options
-  let label = statementInfoOf(query)?.label
-  if (options !== undefined && "label" in options) {
-    const { label: own, ...rest } = options
-    call = rest
-    label = own ?? label
-  }
+  assertTimeout(options?.timeoutMs)
+  if (options?.timeoutMs) assertTimeouts(driver)
+  const label = options?.label ?? statementInfoOf(query)?.label
   if (label !== undefined) assertLabel(label)
+  let call: DriverCallOptions | undefined = options
+  if (label !== options?.label) call = { ...call, label }
   let sql = query.sql
   if (label !== undefined && context?.sqlComments) {
     sql = withLabelComment(sql, label)
     // A prepared statement's name stands for one text, and the comment is part of it.
     if (call?.statementName !== undefined) call = { ...call, statementName: statementNameOf(sql) }
   }
-  return { sql, label, call: callOptions(query, call, hints) }
+  const timeoutMs = options?.timeoutMs ?? context?.timeoutMs ?? 0
+  const limit = startLimit({ signal: options?.signal, timeoutMs, label, scope: "statement" })
+  if (timeoutMs > 0) call = { ...call, timeoutMs, signal: limit.signal }
+  return { sql, label, call: callOptions(query, call, hints), limit }
 }
 
 function sensitiveParams(query: CompiledQuery, context: RunContext): readonly number[] {
@@ -257,32 +246,50 @@ function eventBase(
 }
 
 /**
- * Wrap a driver call in start / end / error events. Kept internal because the variance (row count
- * vs affected) is only needed by the helper functions below; external plugins use the hooks
- * system instead.
+ * Send a statement, stop its clock when it settles, turn a rejection into what the caller gets and
+ * wrap it all in start / end / error events.
  */
-async function withEvents<T>(
+async function send<T>(
   kind: QueryEventKind,
+  driver: Driver,
   query: CompiledQuery,
   statement: Sent,
   context: RunContext | undefined,
+  site: CallSite | undefined,
   run: () => Promise<T>,
   endExtras: (result: T) => { rowCount?: number; affected?: number },
 ): Promise<T> {
   const emit = context?.emit
-  if (context === undefined || emit === undefined) return run()
-  const base = eventBase(kind, query, statement, context)
+  const base = emit && eventBase(kind, query, statement, context!)
   const start = now()
-  emit({ ...base, phase: "start" })
+  if (base) emit({ ...base, phase: "start" })
   let result: T
   try {
     result = await run()
-  } catch (error) {
-    emit({ ...base, phase: "error", durationMs: now() - start, error })
+  } catch (cause) {
+    const error = failure(cause, driver, query, statement, context, site)
+    if (base) emit({ ...base, phase: "error", durationMs: now() - start, error })
     throw error
+  } finally {
+    statement.limit.dispose()
   }
-  emit({ ...base, phase: "end", durationMs: now() - start, ...endExtras(result) })
+  if (base) emit({ ...base, phase: "end", durationMs: now() - start, ...endExtras(result) })
   return result
+}
+
+function failure(
+  cause: unknown,
+  driver: Driver,
+  query: CompiledQuery,
+  { sql, limit }: Sent,
+  context: RunContext | undefined,
+  site: CallSite | undefined,
+): unknown {
+  const { signal, check } = limit
+  return atCaller(
+    wrapDriverError(cause, { driver, context, sql, params: query.params, signal, check }),
+    site,
+  )
 }
 
 function callOptions(
@@ -307,15 +314,18 @@ export async function runQuery(
   driver: Driver,
   query: CompiledQuery,
   transform: RowTransformer,
-  options?: DriverCallOptions & RunOptions,
+  options?: DriverCallOptions,
   context?: RunContext,
 ): Promise<Row[]> {
-  const statement = sent(query, options, context, transform.hints)
-  const rows = await withEvents(
+  const site = callSite(context, runQuery)
+  const statement = sent(driver, query, options, context, transform.hints)
+  const rows = await send(
     "query",
+    driver,
     query,
     statement,
     context,
+    site,
     () => driver.query(statement.sql, query.params, statement.call),
     (r) => ({ rowCount: r.length }),
   )
@@ -349,15 +359,18 @@ export function resultTransformer(exec: SumakExecutor, given?: ResultContext): R
 export async function runExecute(
   driver: Driver,
   query: CompiledQuery,
-  options?: DriverCallOptions & RunOptions,
+  options?: DriverCallOptions,
   context?: RunContext,
 ): Promise<ExecuteResult> {
-  const statement = sent(query, options, context)
-  return withEvents(
+  const site = callSite(context, runExecute)
+  const statement = sent(driver, query, options, context)
+  return send(
     "execute",
+    driver,
     query,
     statement,
     context,
+    site,
     () => driver.execute(statement.sql, query.params, statement.call),
     (r) => ({ affected: r.affected }),
   )
@@ -374,7 +387,7 @@ export async function runOne(
   options?: DriverCallOptions & OneOptions,
   context?: RunContext,
 ): Promise<Row> {
-  let call: (DriverCallOptions & RunOptions) | undefined = options
+  let call: DriverCallOptions | undefined = options
   let error: OneOptions["error"]
   if (options !== undefined && "error" in options) {
     ;({ error, ...call } = options)
@@ -394,7 +407,7 @@ export async function runFirst(
   driver: Driver,
   query: CompiledQuery,
   transform: RowTransformer,
-  options?: DriverCallOptions & RunOptions,
+  options?: DriverCallOptions,
   context?: RunContext,
 ): Promise<Row | null> {
   const rows = await runQuery(driver, query, transform, options, context)
@@ -402,12 +415,8 @@ export async function runFirst(
 }
 
 /**
- * Run a compiled query as a row stream. Delegates to the driver's
- * `stream()` when present; otherwise falls back to buffering via
- * `query()` + yielding one-by-one from memory. The fallback is
- * correct but loses the memory benefit — callers who care about
- * memory on huge results should pair sumak with a driver that
- * implements `stream()` natively.
+ * Run a compiled query as a row stream through the driver's `stream()`; a driver without one is
+ * refused at the first read. A time limit bounds each wait for the driver, not the iteration.
  *
  * onQuery events: one start, one end (after the iterator drains),
  * or one error (if the driver / transform throws). Early `break` in
@@ -418,11 +427,13 @@ export async function* runStream(
   driver: Driver,
   query: CompiledQuery,
   transform: RowTransformer,
-  options?: DriverCallOptions & RunOptions,
+  options?: DriverCallOptions,
   context?: RunContext,
 ): AsyncIterable<Row> {
-  const statement = sent(query, options, context, transform.hints)
-  const { sql, call } = statement
+  const site = callSite(context, runStream)
+  assertStreams(driver)
+  const statement = sent(driver, query, options, context, transform.hints)
+  const { sql, call, limit } = statement
   const emit = context?.emit
   const base = emit && eventBase("query", query, statement, context!)
   const start = now()
@@ -430,36 +441,25 @@ export async function* runStream(
 
   let yielded = 0
   let errored = false
+  let waiting = true
   try {
-    if (driver.stream) {
-      // Native streaming: the driver handles cursor lifecycle. We
-      // pass rows through the row transform one by one so a
-      // subjectType / masking plugin sees every row regardless of
-      // whether it was buffered or streamed.
-      for await (const row of driver.stream(sql, query.params, call)) {
-        const [transformed] = transform([row])
-        yielded++
-        if (transformed) yield transformed
-      }
-    } else {
-      // Fallback: buffer the result set once, then yield in order.
-      // Not a true stream; documented on `.stream()` so callers
-      // know to pair sumak with a streaming-capable driver when
-      // memory matters.
-      const rows = await driver.query(sql, query.params, call)
-      const transformed = transform(rows)
-      for (const row of transformed) {
-        if (options?.signal?.aborted)
-          throw new AbortError(undefined, { cause: options.signal.reason })
-        yielded++
-        yield row
-      }
+    // Rows pass through the row transform one by one, so a masking plugin sees every row.
+    for await (const row of driver.stream(sql, query.params, call)) {
+      waiting = false
+      limit.pause()
+      const [transformed] = transform([row])
+      yielded++
+      if (transformed) yield transformed
+      waiting = true
+      limit.restart()
     }
-  } catch (error) {
+  } catch (cause) {
     errored = true
+    const error = waiting ? failure(cause, driver, query, statement, context, site) : cause
     if (base) emit({ ...base, phase: "error", durationMs: now() - start, error })
     throw error
   } finally {
+    limit.dispose()
     // The finally fires for both natural completion and for early
     // `break` from the consumer — in both cases we want an `end`
     // event so observers see the actual rowCount. An explicit

@@ -41,6 +41,7 @@ import { PgPrinter } from "../../src/printer/pg.ts"
 import { integer, serial, text, timestamptz } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const columns = () => ({
   id: serial().primaryKey(),
@@ -589,11 +590,11 @@ describe("db.softDelete() and db.restore() on a qualified table", () => {
 
 describe("the table a hook and a result plugin see", () => {
   const rows = [{ id: 1 }]
-  const driver = {
+  const driver = mockDriver("pg", {
     connection: "single" as const,
     query: async () => rows,
     execute: async () => ({ affected: 1 }),
-  }
+  })
 
   it("is the qualified key when the schema defines it", () => {
     const db = sumak({ dialect: pgDialect(), schema })

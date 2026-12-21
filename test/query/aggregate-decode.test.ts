@@ -22,6 +22,8 @@ import {
   count as sqliteCount,
 } from "../../src/sqlite.ts"
 import { sumak } from "../../src/sumak.ts"
+import type { SQLDialect } from "../../src/types.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const schema = defineSchema({
   tables: {
@@ -35,14 +37,15 @@ const schema = defineSchema({
   },
 })
 
-const rowsDriver = (rows: Row[]): Driver => ({
-  async query() {
-    return rows
-  },
-  async execute() {
-    return { affected: 0 }
-  },
-})
+const rowsDriver = (rows: Row[], dialect: SQLDialect = "pg"): Driver =>
+  mockDriver(dialect, {
+    async query() {
+      return rows
+    },
+    async execute() {
+      return { affected: 0 }
+    },
+  })
 
 describe("count, sum and avg on node-postgres, which returns int8 and numeric as strings", () => {
   const db = (rows: Row[]) => sumak({ dialect: pgDialect(), driver: rowsDriver(rows), schema })
@@ -106,7 +109,11 @@ describe("count, sum and avg on node-postgres, which returns int8 and numeric as
 describe("JSON-valued expressions", () => {
   it("are left alone where the driver already parsed them (pg and mysql)", async () => {
     for (const dialect of [pgDialect(), mysqlDialect()]) {
-      const db = sumak({ dialect, driver: rowsDriver([{ tags: ["a", "b"], s: '"x"' }]), schema })
+      const db = sumak({
+        dialect,
+        driver: rowsDriver([{ tags: ["a", "b"], s: '"x"' }], dialect.name),
+        schema,
+      })
       const rows = await db
         .selectFrom("items")
         .select(({ items }) => ({ tags: pgJsonAgg(items.name), s: pgJsonAgg(items.raw) }))
@@ -147,7 +154,7 @@ describe("JSON-valued expressions", () => {
   it("throws a SumakError naming the column when the text is not JSON", async () => {
     const db = sumak({
       dialect: sqliteDialect(),
-      driver: rowsDriver([{ tags: "[oops" }]),
+      driver: rowsDriver([{ tags: "[oops" }], "sqlite"),
       schema,
     })
     try {

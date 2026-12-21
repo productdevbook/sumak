@@ -1,3 +1,4 @@
+import type { SQLDialect } from "./types.ts"
 import { closest } from "./utils/suggest.ts"
 import { utf8Length } from "./utils/utf8.ts"
 
@@ -114,6 +115,160 @@ export class UnsupportedDialectFeatureError extends SumakError {
     this.feature = feature
     this.alternatives = Object.freeze([...(details?.alternatives ?? [])])
     if (details?.since !== undefined) this.since = details.since
+  }
+}
+
+/**
+ * The driver cannot do what was asked: a transaction on an HTTP driver, a statement timeout on a
+ * synchronous one. Nothing was sent.
+ *
+ * ```ts
+ * import { UnsupportedDriverFeatureError } from "sumak"
+ *
+ * try {
+ *   await db.selectFrom("users").select("id").many({ timeoutMs: 100 })
+ * } catch (error) {
+ *   if (error instanceof UnsupportedDriverFeatureError) console.log(error.driver, error.feature)
+ * }
+ * ```
+ */
+export class UnsupportedDriverFeatureError extends SumakError {
+  readonly code = "SUMAK_DRIVER_UNSUPPORTED"
+  /** The driver's `name`; `undefined` when it gave none. */
+  readonly driver: string | undefined
+  readonly feature: string
+  constructor(args: { driver: string | undefined; feature: string; message: string }) {
+    super(args.message)
+    this.name = "UnsupportedDriverFeatureError"
+    this.driver = args.driver
+    this.feature = args.feature
+  }
+}
+
+/**
+ * A statement outlived its `timeoutMs` (or `defaults.timeoutMs`), or a transaction its own. A
+ * limit the database set itself is a `DbError` of kind `"timeout"`.
+ *
+ * ```ts
+ * import { QueryTimeoutError } from "sumak"
+ *
+ * try {
+ *   await db.selectFrom("users").select("id").many({ timeoutMs: 200, label: "ids" })
+ * } catch (error) {
+ *   if (!(error instanceof QueryTimeoutError)) throw error
+ *   console.log(error.message) // statement timed out after 200 ms (label "ids")
+ * }
+ * ```
+ */
+export class QueryTimeoutError extends SumakError {
+  readonly code = "SUMAK_RUN_TIMEOUT"
+  readonly timeoutMs: number
+  readonly scope: "statement" | "transaction"
+  readonly label?: string
+  constructor(args: {
+    timeoutMs: number
+    scope: "statement" | "transaction"
+    label?: string | undefined
+    cause?: unknown
+  }) {
+    const label = args.label === undefined ? "" : ` (label "${args.label}")`
+    super(
+      `${args.scope} timed out after ${args.timeoutMs} ms${label}`,
+      args.cause === undefined ? undefined : { cause: args.cause },
+    )
+    this.name = "QueryTimeoutError"
+    this.timeoutMs = args.timeoutMs
+    this.scope = args.scope
+    if (args.label !== undefined) this.label = args.label
+  }
+}
+
+/** What went wrong in the database, the same word on every dialect. */
+export type DbErrorKind =
+  | "unique"
+  | "foreignKey"
+  | "notNull"
+  | "check"
+  | "serialization"
+  | "deadlock"
+  | "timeout"
+  | "cancelled"
+  | "connection"
+  | "unknown"
+
+type DbErrorCode = Extract<SumakErrorCode, `SUMAK_DB_${string}`>
+
+const DB_ERRORS: Record<DbErrorKind, readonly [DbErrorCode, string]> = {
+  unique: ["SUMAK_DB_UNIQUE", "unique constraint violated"],
+  foreignKey: ["SUMAK_DB_FOREIGN_KEY", "foreign key constraint violated"],
+  notNull: ["SUMAK_DB_NOT_NULL", "not-null constraint violated"],
+  check: ["SUMAK_DB_CHECK", "check constraint violated"],
+  serialization: ["SUMAK_DB_SERIALIZATION", "transaction could not be serialized"],
+  deadlock: ["SUMAK_DB_DEADLOCK", "deadlock detected"],
+  timeout: ["SUMAK_DB_TIMEOUT", "statement timed out"],
+  cancelled: ["SUMAK_DB_CANCELLED", "statement was cancelled"],
+  connection: ["SUMAK_DB_CONNECTION", "connection failed"],
+  unknown: ["SUMAK_DB_UNKNOWN", "database error"],
+}
+
+/**
+ * The database or its client failed. `kind` is the same word on every dialect, `sql` is the
+ * statement and `cause` the client's own error, untouched. The message never holds a value;
+ * `cause` can.
+ *
+ * ```ts
+ * import { DbError } from "sumak"
+ *
+ * try {
+ *   await db.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).exec()
+ * } catch (error) {
+ *   if (!(error instanceof DbError) || error.kind !== "unique") throw error
+ *   console.log(error.constraint, error.columns) // users_email_key [ "email" ]
+ * }
+ * ```
+ */
+export class DbError extends SumakError {
+  readonly code: DbErrorCode
+  readonly kind: DbErrorKind
+  readonly dialect: SQLDialect
+  /** The statement with placeholders and no values. Empty when no statement was involved. */
+  readonly sql: string
+  /** The bound values, only with `sumak({ errors: { params: true } })`. */
+  readonly params?: readonly unknown[]
+  /** The client's own code: a SQLSTATE, a MySQL or SQL Server error number, a SQLite result code name. */
+  readonly nativeCode?: string | number
+  readonly constraint?: string
+  readonly table?: string
+  /** The columns, as the keys of the schema where the table is in it. */
+  readonly columns?: readonly string[]
+  /** @internal sumak creates it. */
+  constructor(args: {
+    kind: DbErrorKind
+    dialect: SQLDialect
+    sql: string
+    cause: unknown
+    params?: readonly unknown[] | undefined
+    nativeCode?: string | number | undefined
+    constraint?: string | undefined
+    table?: string | undefined
+    columns?: readonly string[] | undefined
+  }) {
+    const [code, text] = DB_ERRORS[args.kind]
+    const parts: string[] = []
+    if (args.constraint !== undefined) parts.push(`constraint "${args.constraint}"`)
+    if (args.table !== undefined) parts.push(`table "${args.table}"`)
+    if (args.nativeCode !== undefined) parts.push(`code ${args.nativeCode}`)
+    super(parts.length === 0 ? text : `${text} (${parts.join(", ")})`, { cause: args.cause })
+    this.name = "DbError"
+    this.code = code
+    this.kind = args.kind
+    this.dialect = args.dialect
+    this.sql = args.sql
+    if (args.params !== undefined) this.params = args.params
+    if (args.nativeCode !== undefined) this.nativeCode = args.nativeCode
+    if (args.constraint !== undefined) this.constraint = args.constraint
+    if (args.table !== undefined) this.table = args.table
+    if (args.columns !== undefined) this.columns = args.columns
   }
 }
 

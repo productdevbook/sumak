@@ -1,7 +1,7 @@
 import type { ASTNode } from "../ast/nodes.ts"
 import type { DialectLike } from "../dialect/types.ts"
 import type { RunContext } from "../driver/execute.ts"
-import type { Driver, ExecuteResult, TransactionOptions } from "../driver/types.ts"
+import type { Driver, ExecuteResult, RunOptions, TransactionOptions } from "../driver/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 
 /** What the migration runner and the live-schema readers need of a `sumak()` instance. */
@@ -14,10 +14,10 @@ export interface MigrationDb {
   driverOrNull(): Driver | undefined
   /** @internal */
   runContext?(): RunContext
-  executeCompiledNoRows(query: CompiledQuery): Promise<ExecuteResult>
+  executeCompiledNoRows(query: CompiledQuery, opts?: RunOptions): Promise<ExecuteResult>
   transaction<T>(
     fn: (tx: MigrationDb) => Promise<T>,
-    opts?: TransactionOptions & { readonly signal?: AbortSignal },
+    opts?: TransactionOptions & RunOptions,
   ): Promise<T>
   connection<T>(
     fn: (conn: MigrationDb) => Promise<T>,

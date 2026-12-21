@@ -6,6 +6,7 @@ import { SumakError } from "../../src/errors.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const schema = defineSchema({
   tables: { users: { id: serial().primaryKey(), name: text().notNull(), age: integer() } },
@@ -13,7 +14,7 @@ const schema = defineSchema({
 
 function make() {
   const calls: string[] = []
-  const driver: Driver = {
+  const driver: Driver = mockDriver("pg", {
     async query(sql) {
       calls.push(sql)
       return [{ id: 1, name: "a" }]
@@ -22,7 +23,7 @@ function make() {
       calls.push(sql)
       return { affected: 1 }
     },
-  }
+  })
   return { db: sumak({ dialect: pgDialect(), schema, driver }), calls }
 }
 

@@ -6,6 +6,7 @@ import { ResultDecodeError } from "../../src/errors.ts"
 import { boolean, serial, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const schema = defineSchema({
   tables: { t: { id: serial().primaryKey(), ok: boolean(), at: timestamp() } },
@@ -16,7 +17,7 @@ const rows: Row[] = [
   { ok: 0, at: "1970-01-01T00:00:01.000Z" },
 ]
 
-const streaming: Driver = {
+const streaming: Driver = mockDriver("sqlite", {
   async query() {
     return rows.map((r) => ({ ...r }))
   },
@@ -26,9 +27,7 @@ const streaming: Driver = {
   async *stream() {
     for (const row of rows) yield { ...row }
   },
-}
-
-const buffered: Driver = { query: streaming.query, execute: streaming.execute }
+})
 
 const collect = async (iterable: AsyncIterable<unknown>): Promise<unknown[]> => {
   const out: unknown[] = []
@@ -37,11 +36,8 @@ const collect = async (iterable: AsyncIterable<unknown>): Promise<unknown[]> => 
 }
 
 describe("stream() decodes each row", () => {
-  it.each([
-    ["a streaming driver", streaming],
-    ["the buffered fallback", buffered],
-  ] as const)("through %s", async (_name, driver) => {
-    const db = sumak({ dialect: sqliteDialect(), driver, schema })
+  it("as its column declares", async () => {
+    const db = sumak({ dialect: sqliteDialect(), driver: streaming, schema })
     expect(await collect(db.selectFrom("t").select("ok", "at").stream())).toEqual([
       { ok: true, at: new Date(0) },
       { ok: false, at: new Date(1000) },

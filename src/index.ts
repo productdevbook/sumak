@@ -202,6 +202,7 @@ export {
   ConnectionClosedError,
   ConnectionNotSupportedError,
   CrossTenantJoinError,
+  DbError,
   EmptyQueryError,
   GeneratedColumnError,
   IdentifierTooLongError,
@@ -220,6 +221,7 @@ export {
   NestedTransactionOptionsError,
   NoReturningError,
   ParameterLimitError,
+  QueryTimeoutError,
   RawResultNotScopedError,
   ResultDecodeError,
   ResultValidationError,
@@ -234,17 +236,24 @@ export {
   UnreachableNodeError,
   UnsafeInputError,
   UnsupportedDialectFeatureError,
+  UnsupportedDriverFeatureError,
   ValidationError,
 } from "./errors.ts"
-export type { SumakErrorCode } from "./errors.ts"
+export type { DbErrorKind, SumakErrorCode } from "./errors.ts"
 
 // ─── Driver ────────────────────────────────────────────────────────────────
 export type {
+  BatchOptions,
+  BatchResult,
+  BatchStatement,
   Driver,
   DriverCallOptions,
+  DriverCapabilities,
+  DriverErrorInfo,
   DriverPinOptions,
   DriverTransactionOptions,
   ExecuteResult,
+  IsolationLevel,
   OnQueryErrorHandler,
   OnQueryListener,
   QueryEndEvent,
@@ -254,10 +263,12 @@ export type {
   QueryOperation,
   QueryStartEvent,
   Row,
+  RunOptions,
 } from "./driver/types.ts"
 export { AbortError, isAbortError, withSignal } from "./driver/types.ts"
-export type { OneOptions, RunOptions } from "./driver/execute.ts"
+export type { OneOptions } from "./driver/execute.ts"
 export type { LogEvent, LogOption } from "./driver/log.ts"
+export type { ErrorOptions } from "./driver/wrap-error.ts"
 export type { ParamFormat, SafeError } from "./driver/redact.ts"
 export {
   MissingDriverError,

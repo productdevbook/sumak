@@ -48,7 +48,7 @@ describe("table-level constraints — pglite roundtrip", () => {
     // Duplicate (orderId, sku) — must fail on the composite PK.
     await expect(
       db.insertInto("oi_composite").values({ orderId: 1, sku: "A", qty: 99 }).exec(),
-    ).rejects.toThrow(/duplicate key|primary key/i)
+    ).rejects.toMatchObject({ kind: "unique", table: "oi_composite" })
   })
 
   it("enforces a named table-level CHECK", async () => {
@@ -68,9 +68,9 @@ describe("table-level constraints — pglite roundtrip", () => {
     await applyMigration(db, {}, schema)
 
     await db.insertInto("tc_products").values({ id: 1, price: 10 }).exec()
-    await expect(db.insertInto("tc_products").values({ id: 2, price: 0 }).exec()).rejects.toThrow(
-      /ck_tc_price_pos|check/i,
-    )
+    await expect(
+      db.insertInto("tc_products").values({ id: 2, price: 0 }).exec(),
+    ).rejects.toMatchObject({ kind: "check", constraint: "ck_tc_price_pos" })
   })
 
   it("enforces a named composite UNIQUE added via ALTER", async () => {
@@ -101,7 +101,7 @@ describe("table-level constraints — pglite roundtrip", () => {
     // Unique now active — a duplicate must fail.
     await expect(
       db.insertInto("tc_members").values({ orgId: 1, userId: 1 }).exec(),
-    ).rejects.toThrow(/duplicate key|uq_tc_members|unique/i)
+    ).rejects.toMatchObject({ kind: "unique", constraint: "uq_tc_members" })
   })
 
   it("PG 15+ column-level UNIQUE NULLS NOT DISTINCT prevents two NULL rows", async () => {
@@ -118,9 +118,9 @@ describe("table-level constraints — pglite roundtrip", () => {
     // First NULL row goes in.
     await db.insertInto("tc_nnd_col").values({ id: 1, email: null }).exec()
     // Second NULL row must fail under NULLS NOT DISTINCT.
-    await expect(db.insertInto("tc_nnd_col").values({ id: 2, email: null }).exec()).rejects.toThrow(
-      /duplicate key|unique/i,
-    )
+    await expect(
+      db.insertInto("tc_nnd_col").values({ id: 2, email: null }).exec(),
+    ).rejects.toMatchObject({ kind: "unique", columns: ["email"] })
     // Distinct non-NULL values are still allowed.
     await db.insertInto("tc_nnd_col").values({ id: 3, email: "a@b" }).exec()
     await db.insertInto("tc_nnd_col").values({ id: 4, email: "c@d" }).exec()
@@ -148,7 +148,7 @@ describe("table-level constraints — pglite roundtrip", () => {
     // Second (1, NULL) must fail.
     await expect(
       db.insertInto("tc_nnd_tbl").values({ orgId: 1, userId: null }).exec(),
-    ).rejects.toThrow(/duplicate key|uq_tc_nnd_tbl|unique/i)
+    ).rejects.toMatchObject({ kind: "unique", constraint: "uq_tc_nnd_tbl" })
     // (2, NULL) is fine — different orgId.
     await db.insertInto("tc_nnd_tbl").values({ orgId: 2, userId: null }).exec()
   })

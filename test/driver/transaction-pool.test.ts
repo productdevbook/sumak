@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { TransactionNotSupportedError } from "../../src/errors.ts"
+import { UnsupportedDriverFeatureError } from "../../src/errors.ts"
 import { recordingDriver, usersDb } from "./recording-driver.ts"
 
 describe("db.transaction() without Driver.transaction()", () => {
@@ -13,10 +13,8 @@ describe("db.transaction() without Driver.transaction()", () => {
           await trx.insertInto("users").values({ name: "a" }).exec()
         })
         .catch((e: unknown) => e)
-      expect(error).toBeInstanceOf(TransactionNotSupportedError)
-      expect((error as Error).message).toBe(
-        'this driver may run statements on several connections; implement Driver.transaction() or declare connection: "single"',
-      )
+      expect(error).toBeInstanceOf(UnsupportedDriverFeatureError)
+      expect((error as Error).message).toBe("transactions are not supported by this driver")
       expect(driver.sql).toEqual([])
     },
   )

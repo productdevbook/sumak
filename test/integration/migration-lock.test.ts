@@ -8,6 +8,7 @@ import { applyMigration, MigrationStepError } from "../../src/migrate/runner.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockCapabilities } from "../helpers/driver.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -178,7 +179,10 @@ describe("applyMigration — advisory lock", () => {
     // actual queries fire through the driver beyond the DDL itself.
     const { sqliteDialect } = await import("../../src/dialect/sqlite.ts")
     const events: QueryEvent[] = []
-    const driver = pgliteDriver(pg)
+    const driver: Driver = {
+      ...pgliteDriver(pg),
+      capabilities: mockCapabilities("sqlite", { stream: "interleaved" }),
+    }
     const db = sumak({
       dialect: sqliteDialect(),
       driver,

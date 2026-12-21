@@ -19,6 +19,7 @@ import {
   DEFAULT_LOCK_TIMEOUT_MS,
   hasAdvisoryLock,
   lockWaitValue,
+  NO_LIMIT,
   readLockWait,
   releaseLock,
   setLockWait,
@@ -332,7 +333,7 @@ async function runSteps(
         if (limited) {
           await send(tx, `SET LOCAL lock_timeout = '${lockWaitValue(dialect, ddlLockTimeoutMs)}'`)
         }
-        if (searchPath) await tx.executeCompiledNoRows(searchPath)
+        if (searchPath) await tx.executeCompiledNoRows(searchPath, NO_LIMIT)
         const steps = (beforeStep?: BeforeStep): Promise<ApplyResult> =>
           executeSteps(tx, group, { transactional: true, total, committed, beforeStep })
         const result = await (rebuilds ? checkedRebuild(tx, plan, steps) : steps())
@@ -519,7 +520,7 @@ function sessionLock<T>(conn: MigrationDb, timeoutMs: number, fn: () => Promise<
 }
 
 async function send(conn: MigrationDb, sql: string): Promise<void> {
-  await conn.executeCompiledNoRows({ sql, params: [] })
+  await conn.executeCompiledNoRows({ sql, params: [] }, NO_LIMIT)
 }
 
 /** Run `before`, `fn`, then `after` whatever the outcome; `fn`'s error wins over `after`'s. */
@@ -596,7 +597,7 @@ async function executeSteps(
     const step = (await ctx.beforeStep?.(index)) ?? planned
     const run = async (): Promise<void> => {
       try {
-        await db.executeCompiledNoRows(step)
+        await db.executeCompiledNoRows(step, NO_LIMIT)
       } catch (cause) {
         throw new MigrationStepError({
           index: committed.length + index,
@@ -621,10 +622,11 @@ function isConcurrent(node: DDLNode | undefined): boolean {
 }
 
 /**
- * Thrown by `applyMigration` / `runPlan` when a step fails. `cause` is the driver's error,
- * unchanged. `index` is the zero-based position in `plan.steps`. `applied` lists the statements that
- * stay applied: none when the run was wrapped in a transaction (it was rolled back), those of the
- * transactions committed before when the plan has several, every earlier statement without one.
+ * Thrown by `applyMigration` / `runPlan` when a step fails. `cause` is what the statement rejected
+ * with: a `DbError`, whose own `cause` is the client's error. `index` is the zero-based position in
+ * `plan.steps`. `applied` lists the statements that stay applied: none when the run was wrapped in a
+ * transaction (it was rolled back), those of the transactions committed before when the plan has
+ * several, every earlier statement without one.
  */
 export class MigrationStepError extends SumakError {
   readonly code = "SUMAK_MIGRATE_STEP_FAILED"

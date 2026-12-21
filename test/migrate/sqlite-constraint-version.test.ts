@@ -7,13 +7,14 @@ import { applyMigration } from "../../src/migrate/runner.ts"
 import { integer, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const withValues = (values: [string, ...string[]]) =>
   defineSchema({ tables: { t: { id: integer().primaryKey(), s: text().oneOf(values) } } })
 
 const driverAt = (version: string): { driver: Driver; ran: string[] } => {
   const ran: string[] = []
-  const driver: Driver = {
+  const driver: Driver = mockDriver("sqlite", {
     connection: "single",
     async query(sql: string) {
       if (sql.includes("sqlite_version")) return [{ version }]
@@ -23,7 +24,7 @@ const driverAt = (version: string): { driver: Driver; ran: string[] } => {
       ran.push(sql)
       return { affected: 0 }
     },
-  }
+  })
   return { driver, ran }
 }
 

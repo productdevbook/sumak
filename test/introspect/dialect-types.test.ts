@@ -5,9 +5,10 @@ import { generateSchemaCode } from "../../src/introspect/generate.ts"
 import { introspectMssql } from "../../src/introspect/mssql.ts"
 import { introspectMysql, parseEnumValues } from "../../src/introspect/mysql.ts"
 import type { IntrospectedColumn, IntrospectedSchema } from "../../src/introspect/types.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 function driverOf(rowsets: Array<[RegExp, unknown[]]>): Driver {
-  return {
+  return mockDriver("mysql", {
     async query(sql: string) {
       for (const [pattern, rows] of rowsets) {
         if (pattern.test(sql)) return rows as Record<string, unknown>[]
@@ -17,7 +18,7 @@ function driverOf(rowsets: Array<[RegExp, unknown[]]>): Driver {
     async execute() {
       return { affected: 0 }
     },
-  }
+  })
 }
 
 const mysqlColumn = (name: string, data_type: string, column_type: string) => ({

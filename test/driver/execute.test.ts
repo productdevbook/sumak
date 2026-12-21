@@ -12,6 +12,7 @@ import { SumakError } from "../../src/errors.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { integer, serial, text } from "../../src/schema/index.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 // ── Fake driver ───────────────────────────────────────────────────
 // Records every (sql, params) pair and returns canned rows. No real
@@ -21,7 +22,7 @@ function fakeDriver(rows: Record<string, unknown>[] = []): Driver & {
   calls: { kind: "query" | "execute"; sql: string; params: readonly unknown[] }[]
 } {
   const calls: { kind: "query" | "execute"; sql: string; params: readonly unknown[] }[] = []
-  return {
+  return mockDriver("pg", {
     calls,
     async query(sql, params) {
       calls.push({ kind: "query", sql, params })
@@ -31,7 +32,7 @@ function fakeDriver(rows: Record<string, unknown>[] = []): Driver & {
       calls.push({ kind: "execute", sql, params })
       return { affected: rows.length || 1 }
     },
-  }
+  })
 }
 
 const TABLES = {

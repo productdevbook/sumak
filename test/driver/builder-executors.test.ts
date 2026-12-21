@@ -7,10 +7,11 @@ import { softDelete } from "../../src/plugin/factories.ts"
 import { integer, serial, text, timestamptz } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 function fakeDriver(rows: Record<string, unknown>[] = []) {
   const calls: { kind: "query" | "execute"; sql: string; params: readonly unknown[] }[] = []
-  const driver: Driver = {
+  const driver: Driver = mockDriver("pg", {
     async query(sql, params) {
       calls.push({ kind: "query", sql, params })
       return rows
@@ -19,7 +20,7 @@ function fakeDriver(rows: Record<string, unknown>[] = []) {
       calls.push({ kind: "execute", sql, params })
       return { affected: 3 }
     },
-  }
+  })
   return { driver, calls }
 }
 
