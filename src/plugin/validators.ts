@@ -1,9 +1,12 @@
 import type { ASTNode, ExpressionNode, InsertNode, UpdateNode } from "../ast/nodes.ts"
+import { isPlaceholder } from "../builder/compiled.ts"
 import { ValidationError } from "../errors.ts"
+import { columnCheck } from "../schema/row-check.ts"
 import { unwrapBound } from "../utils/bind.ts"
+import { LateValue } from "./late-bound.ts"
 import { tableKey } from "./table-key.ts"
 import type { TableKeys } from "./table-key.ts"
-import type { SumakPlugin } from "./types.ts"
+import type { PluginSchema, SumakPlugin } from "./types.ts"
 
 /**
  * A per-column validator predicate.
@@ -21,7 +24,10 @@ import type { SumakPlugin } from "./types.ts"
 export type Validator = (value: unknown) => true | string | false
 
 /**
- * Plugin config: `{ [table]: { [column]: validator | validator[] } }`.
+ * Plugin config: `{ [table]: { [column]: validator | validator[] } }`, or `{ [table]: true }`
+ * for the checks of the schema: every literal must fit the type, length, member list and
+ * nullability of its column. `true` does not look for missing or unknown columns; use
+ * `insertSchema()` of `sumak/validate` for that.
  *
  * Tables not present in the config are pass-through. Columns not present
  * in a configured table's map are pass-through. A single validator or an
@@ -30,7 +36,7 @@ export type Validator = (value: unknown) => true | string | false
  * run).
  */
 export type ValidatorsConfig = Readonly<
-  Record<string, Readonly<Record<string, Validator | Validator[]>>>
+  Record<string, true | Readonly<Record<string, Validator | Validator[]>>>
 >
 
 /**
@@ -111,6 +117,18 @@ function runValidators(
  * db.insertInto("users").values({ name: "Ann", email: "not-an-email" }).toSQL()
  * ```
  *
+ * `true` for a table takes the checks from the schema:
+ *
+ * ```ts
+ * import { sumak, validators } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * const db = sumak({ dialect: pgDialect(), schema, plugins: [validators({ users: true })] })
+ *
+ * // Throws ValidationError("users.age: must be an integer from -2147483648 to 2147483647").
+ * db.insertInto("users").values({ name: "Ann", email: "a@b.c", age: 1.5 }).toSQL()
+ * ```
+ *
  * Behaviour rules:
  *
  * - **INSERT and UPDATE** are validated. SELECT / DELETE / MERGE pass
@@ -138,19 +156,38 @@ function runValidators(
  *   `return true` on `value === null`.
  */
 export function validators(config: ValidatorsConfig): SumakPlugin {
-  return validatorsFor(config, undefined)
+  return validatorsFor(config, undefined, undefined)
 }
 
-function validatorsFor(config: ValidatorsConfig, known: TableKeys | undefined): SumakPlugin {
+function schemaValidators(
+  schema: PluginSchema | undefined,
+  table: string,
+): Readonly<Record<string, Validator>> {
+  return Object.fromEntries(
+    Object.entries(schema?.columnsOf(table) ?? {}).map(([column, def]) => {
+      const check = columnCheck(def, "write")
+      const validator: Validator = (value) =>
+        isPlaceholder(value) || value instanceof LateValue ? true : (check(value) ?? true)
+      return [column, validator]
+    }),
+  )
+}
+
+function validatorsFor(
+  config: ValidatorsConfig,
+  schema: PluginSchema | undefined,
+  known: TableKeys | undefined,
+): SumakPlugin {
   // Pre-build a Map<table, Map<column, Validator[]>> so per-row lookups
   // are O(1) regardless of how the user typed the config object. We
   // also normalise the "single validator" form into a single-element
   // array — the runtime loop is then uniform.
   const tables = new Map<string, Map<string, Validator[]>>()
-  for (const [table, cols] of Object.entries(config)) {
+  for (const [table, spec] of Object.entries(config)) {
+    const cols = spec === true ? schemaValidators(schema, table) : spec
     const m = new Map<string, Validator[]>()
-    for (const [col, spec] of Object.entries(cols)) {
-      m.set(col, Array.isArray(spec) ? spec : [spec])
+    for (const [col, list] of Object.entries(cols)) {
+      m.set(col, Array.isArray(list) ? list : [list])
     }
     if (m.size > 0) tables.set(table, m)
   }
@@ -211,9 +248,10 @@ function validatorsFor(config: ValidatorsConfig, known: TableKeys | undefined): 
 
   return {
     name: "validators",
-    forTables: (tableKeys) => validatorsFor(config, tableKeys),
+    bind: (bound) => validatorsFor(config, bound, known),
+    forTables: (tableKeys) => validatorsFor(config, schema, tableKeys),
     targets: {
-      tables: [...tables.keys()],
+      tables: Object.keys(config).filter((table) => config[table] === true || tables.has(table)),
       columns: [...tables].flatMap(([table, cols]) =>
         [...cols.keys()].map((column) => ({ table, column })),
       ),

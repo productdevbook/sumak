@@ -77,6 +77,10 @@
       "types": "./dist/otel.d.mts",
       "default": "./dist/otel.mjs"
     },
+    "./validate": {
+      "types": "./dist/validate.d.mts",
+      "default": "./dist/validate.mjs"
+    },
     "./cli": {
       "types": "./dist/cli/index.d.mts",
       "default": "./dist/cli/index.mjs"
@@ -142,8 +146,10 @@
     "publint": "0.3.25",
     "tsdown": "^0.23.10",
     "typescript": "^7.1.2",
+    "valibot": "^1.6.0",
     "vitest": "^5.1.2",
-    "yaml": "2.9.1"
+    "yaml": "2.9.1",
+    "zod": "^4.6.7"
   },
   "engines": {
     "node": ">=22.12"

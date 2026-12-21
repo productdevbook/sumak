@@ -66,7 +66,7 @@ export type SumakErrorCode =
   | "SUMAK_DIALECT_PARAM_LIMIT"
   | "SUMAK_DIALECT_IDENTIFIER_LENGTH"
   | "SUMAK_RESULT_NOT_SCOPED"
-  | "SUMAK_VALIDATION_ROW"
+  | "SUMAK_RESULT_INVALID"
   | "SUMAK_CURSOR_INVALID"
 
 /**
@@ -582,6 +582,36 @@ export class ValidationError extends SumakError {
     this.table = args.table
     this.column = args.column
     this.value = args.value
+  }
+}
+
+/**
+ * A row does not match the schema of `.validateWith()`. It holds what the schema reported and no
+ * row: the issues are reduced to their `message` and `path`.
+ */
+export class ResultValidationError extends SumakError {
+  readonly code = "SUMAK_RESULT_INVALID"
+  /** The position of the row in the result, from 0. */
+  readonly rowIndex: number
+  readonly issues: readonly { readonly message: string; readonly path?: readonly PropertyKey[] }[]
+  constructor(args: { rowIndex: number; issues: ResultValidationError["issues"] }) {
+    const at = [...new Set(args.issues.map((i) => (i.path ?? []).map(String).join(".")))]
+    const named = at.filter((path) => path !== "")
+    super(
+      `row ${args.rowIndex} does not match the schema of .validateWith()${named.length === 0 ? "" : `: ${named.join(", ")}`}`,
+    )
+    this.name = "ResultValidationError"
+    this.rowIndex = args.rowIndex
+    this.issues = Object.freeze([...args.issues])
+  }
+}
+
+/** A cursor given to `.page()` was not made by this query, or was changed. No statement has run. */
+export class InvalidCursorError extends SumakError {
+  readonly code = "SUMAK_CURSOR_INVALID"
+  constructor(reason: string) {
+    super(`the cursor is not valid: ${reason}`)
+    this.name = "InvalidCursorError"
   }
 }
 

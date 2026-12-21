@@ -13,6 +13,7 @@ import { mysqlDialect } from "sumak/mysql"
 import * as otel from "sumak/otel"
 import { count, pgDialect } from "sumak/pg"
 import { sqliteDialect } from "sumak/sqlite"
+import * as validate from "sumak/validate"
 
 export const entries = [
   cli,
@@ -24,6 +25,7 @@ export const entries = [
   introspect,
   migrate,
   otel,
+  validate,
 ]
 
 const schema = defineSchema({

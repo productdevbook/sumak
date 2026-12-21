@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
 import { describe, expect, it } from "vitest"
@@ -25,6 +25,18 @@ describe("package.json", () => {
     expect(pkg.engines.node).toBe(before1 ? ">=22.12" : ">=24")
   })
 
+  it("imports no validation library in src: zod and valibot are for the tests", () => {
+    const files = readdirSync("src", { recursive: true, encoding: "utf8" })
+    const importing = files
+      .filter((f) => f.endsWith(".ts"))
+      .filter((f) =>
+        /^(?:import|export|\}).*from "(?:zod|valibot)/m.test(
+          readFileSync(resolve("src", f), "utf8"),
+        ),
+      )
+    expect(importing).toEqual([])
+  })
+
   it("exports the sub-paths that keep the heavy parts out of the main entry", () => {
     for (const key of [
       "./pg",
@@ -34,6 +46,7 @@ describe("package.json", () => {
       "./ddl",
       "./migrate",
       "./introspect",
+      "./validate",
     ]) {
       expect(Object.keys(pkg.exports), key).toContain(key)
     }

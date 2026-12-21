@@ -21,7 +21,7 @@ import type { CompiledQueryFn, PlaceholderMarker } from "../builder/compiled.ts"
 import { ExplainBuilder } from "../builder/explain.ts"
 import { compiledFor } from "../builder/runners.ts"
 import type { Supports } from "../dialect/features.ts"
-import type { OneOptions, RunOptions, SumakExecutor } from "../driver/execute.ts"
+import type { OneOptions, RowTransformer, RunOptions, SumakExecutor } from "../driver/execute.ts"
 import {
   bounded,
   resultTransformer,
@@ -31,16 +31,21 @@ import {
   runStream,
   MissingDriverError,
 } from "../driver/execute.ts"
+import { assertStandardSchema, validatedRow, validatedRows } from "../driver/row-validation.ts"
 import { assertLabel } from "../driver/statement.ts"
+import type { Row } from "../driver/types.ts"
 import {
   EmptyQueryError,
+  UnknownColumnError,
   ConflictingClausesError,
   InvalidQueryError,
   InvalidArgumentError,
 } from "../errors.ts"
 import { deriveResultContext } from "../plugin/result-context.ts"
-import { schemaTableKeys } from "../plugin/table-key.ts"
+import { schemaTableKeys, tableKey } from "../plugin/table-key.ts"
+import { countCodec } from "../schema/codec.ts"
 import type { Problem } from "../schema/schema-types.ts"
+import type { StandardSchemaOutput, StandardSchemaV1 } from "../schema/standard-schema.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, JoinType, SetOperator, SQLDialect } from "../types.ts"
 import { checkFrame } from "../utils/integer.ts"
@@ -65,7 +70,20 @@ import type { Gate } from "./gate.ts"
 import type { ScopeRef, ScopeSource, VisibleCte } from "./known-columns.ts"
 import { assertColumnNames, scopeSources } from "./known-columns.ts"
 import { outputName } from "./map-names.ts"
+import {
+  beyond,
+  cursorOf,
+  hiddenColumns,
+  pageKeys,
+  positionOf,
+  positiveInteger,
+  TOTAL,
+  totalQuery,
+  withoutHidden,
+} from "./page.ts"
+import type { CursorPage, CursorPageOptions, OffsetPage, OffsetPageOptions } from "./page.ts"
 import { rowCountNode } from "./row-count.ts"
+import type { Narrowed, Narrowing, NotNullRow } from "./row-types.ts"
 import type {
   AllColumns,
   AmbiguousName,
@@ -137,6 +155,11 @@ type NoDuplicateColumns<S, Self> = [keyof S] extends [never]
     ? Self
     : `selectAll() would return the column "${AmbiguousName<S> & string}" more than once: use selectAll("<table>") or name the columns`
 
+type BeforeJoins<S> =
+  IsUnion<keyof S> extends true
+    ? Problem<"selectAllExcept() lists the FROM table: call it before the joins">
+    : unknown
+
 export type RowOf<Q extends RowSource<unknown>> = Q["__row"]
 
 type KeyValue<K> = K extends OrderTerm<infer V> ? V : K extends ExpressionLike<infer V> ? V : never
@@ -199,6 +222,7 @@ function toArray<T>(chain: Chain<T> | undefined): T[] {
 }
 
 interface State {
+  readonly rowSchema?: StandardSchemaV1 | undefined
   readonly from: TableRefNode | SubqueryNode | ValuesClauseNode | GraphTableNode | undefined
   readonly aliases: Chain<string> | undefined
   readonly sourceCount: number
@@ -225,6 +249,16 @@ interface State {
   readonly label: string | undefined
   /** A `before` page runs in reverse order; its rows are turned back to the order of an `after` page. */
   readonly reversed: boolean
+  readonly keyset?: Keyset | undefined
+}
+
+/** What `.cursor()` set, so `.page()` can tell whether the query still has it. */
+interface Keyset {
+  readonly terms: readonly OrderTerm<unknown>[]
+  readonly given: boolean
+  readonly orderBy: State["orderBy"]
+  readonly limit: ExpressionNode
+  readonly pageSize: number
 }
 
 function attachSetOp(query: SelectNode, next: { op: SetOperator; query: SelectNode }): SelectNode {
@@ -235,6 +269,14 @@ function attachSetOp(query: SelectNode, next: { op: SetOperator; query: SelectNo
 }
 
 const TRUE: ExpressionNode = Object.freeze({ type: "literal", value: true })
+
+function flipped(orderBy: Chain<OrderByNode> | undefined): Chain<OrderByNode> | undefined {
+  let out: Chain<OrderByNode> | undefined
+  for (const term of toArray(orderBy)) {
+    out = push(out, { expr: term.expr, direction: term.direction === "ASC" ? "DESC" : "ASC" })
+  }
+  return out
+}
 
 function nameNode(name: string): ExpressionNode {
   return { type: "column_ref", column: name, table: undefined }
@@ -399,6 +441,55 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     }
     const node: ExpressionNode = Object.freeze({ type: "star", table })
     return self.#next({ columns: push(self.#state.columns, node) })
+  }
+
+  /**
+   * Selects every column of the FROM table except the named ones, as an explicit list in schema
+   * order. The list is fixed by the schema, so a column the database gained is not selected. Call it
+   * before a join.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("posts").selectAllExcept("published", "tenantId").toSQL()
+   * // SELECT "id", "userId", "title" FROM "posts"
+   * ```
+   */
+  selectAllExcept<K extends ColumnName<S>>(
+    this: BeforeJoins<S>,
+    ...names: K[]
+  ): SelectBuilder<S, Merge<O, Omit<AllColumns<S>, K>>, D, Dia>
+  selectAllExcept(this: unknown, ...names: string[]): unknown {
+    const self = this as SelectBuilder<S, O, D, Dia>
+    const { from, ctes, aliases } = self.#state
+    const { schema } = self.#ctx
+    const known = schemaTableKeys(schema)
+    const key =
+      from?.type === "table_ref" && known !== undefined ? tableKey(from, known) : undefined
+    const table =
+      key === undefined || toArray(ctes).some((c) => c.name === key)
+        ? undefined
+        : schema?.normalized[key]
+    if (key === undefined || table === undefined) {
+      throw new InvalidQueryError(
+        ".selectAllExcept() needs a table of the schema in FROM; name the columns with .select().",
+      )
+    }
+    const all = Object.keys(table.columns)
+    for (const name of names) {
+      if (!all.includes(name)) {
+        throw new UnknownColumnError({ table: key, column: name, known: all })
+      }
+    }
+    const kept = all.filter((name) => !names.includes(name))
+    if (kept.length === 0) {
+      throw new EmptyQueryError(`.selectAllExcept() leaves no column of "${key}".`)
+    }
+    const alias = toArray(aliases)[0]!
+    let columns = self.#state.columns
+    for (const column of kept) {
+      columns = push(columns, Object.freeze({ type: "column_ref", table: alias, column }))
+    }
+    return self.#next({ columns })
   }
 
   /**
@@ -1313,7 +1404,15 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
         orderBy: push(next.#state.orderBy, Object.freeze({ expr: term.node, direction })),
       })
     }
-    return next.limit(page.limit).#next({ reversed: backward })
+    const limited = next.limit(page.limit)
+    const keyset: Keyset = {
+      terms,
+      given: given !== undefined,
+      orderBy: limited.#state.orderBy,
+      limit: limited.#state.limit!,
+      pageSize: page.limit,
+    }
+    return limited.#next({ reversed: backward, keyset })
   }
 
   /**
@@ -1561,6 +1660,77 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   }
 
   /**
+   * Checks every row against a Standard Schema (zod, valibot, arktype, `sumak/validate`) before it
+   * is returned, and returns what the schema makes of it. A row the schema refuses throws
+   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()`, `.stream()`,
+   * `.page()`, `.paginate()` and `toCompiled()`; a subquery is not checked. A second call replaces the
+   * first schema.
+   *
+   * @example
+   * ```ts
+   * import { z } from "zod"
+   *
+   * const rows = await db.selectFrom("users").select("id", "age")
+   *   .validateWith(z.object({ id: z.number(), age: z.number().nullable() }))
+   *   .many()
+   * // SELECT "id", "age" FROM "users"
+   * ```
+   */
+  validateWith<V extends StandardSchemaV1>(
+    schema: V,
+  ): SelectBuilder<S, StandardSchemaOutput<V>, D, Dia> {
+    assertStandardSchema(schema)
+    return this.#next<S, StandardSchemaOutput<V>>({ rowSchema: schema })
+  }
+
+  /**
+   * Gives the named columns of the row a narrower type. Types only: the statement is the same and
+   * nothing is checked at run time, so a wrong type here is a wrong row there. A type that does not
+   * fit the current one is a type error.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id", "age")
+   *   .$narrowType<{ age: 18 | 21 }>()
+   *   .toSQL()
+   * // SELECT "id", "age" FROM "users"
+   * ```
+   */
+  $narrowType<N extends Narrowing<O, N>>(): SelectBuilder<S, Narrowed<O, N>, D, Dia> {
+    return this as unknown as SelectBuilder<S, Narrowed<O, N>, D, Dia>
+  }
+
+  /**
+   * Takes `null` out of the named columns. Types only: nothing is checked at run time.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id", "age")
+   *   .$notNull<"age">()
+   *   .toSQL()
+   * // SELECT "id", "age" FROM "users"
+   * ```
+   */
+  $notNull<K extends keyof O>(): SelectBuilder<S, NotNullRow<O, K>, D, Dia> {
+    return this as unknown as SelectBuilder<S, NotNullRow<O, K>, D, Dia>
+  }
+
+  /**
+   * Replaces the row type. Types only: nothing is checked at run time, and any type is accepted.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id", "age")
+   *   .$castTo<{ id: number; age: number }>()
+   *   .toSQL()
+   * // SELECT "id", "age" FROM "users"
+   * ```
+   */
+  $castTo<R>(): SelectBuilder<S, R, D, Dia> {
+    return this as unknown as SelectBuilder<S, R, D, Dia>
+  }
+
+  /**
    * Runs the query and returns every row. Needs a `driver`; without one it throws
    * `MissingDriverError`.
    *
@@ -1571,6 +1741,10 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * ```
    */
   async many(options?: RunOptions): Promise<O[]> {
+    return (await validatedRows(this.#state.rowSchema, await this.#fetch(options))) as O[]
+  }
+
+  async #fetch(options?: RunOptions): Promise<Row[]> {
     const exec = this.#executor()
     const ast = this.build()
     const rows = await runQuery(
@@ -1580,7 +1754,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
       options,
       exec.runContext?.(),
     )
-    return (this.#state.reversed ? rows.toReversed() : rows) as unknown as O[]
+    return this.#state.reversed ? rows.toReversed() : rows
   }
 
   /**
@@ -1607,7 +1781,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
       options,
       exec.runContext?.(),
     )
-    return row as unknown as O
+    return (await validatedRow(this.#state.rowSchema, row, 0)) as unknown as O
   }
 
   /**
@@ -1620,7 +1794,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * ```
    */
   async first(options?: RunOptions): Promise<O | null> {
-    if (this.#state.reversed) return ((await this.many(options)).at(0) ?? null) as O | null
+    if (this.#state.reversed) return this.#checked((await this.#fetch(options)).at(0) ?? null)
     const exec = this.#executor()
     const ast = bounded(this.build(), 1)
     const row = await runFirst(
@@ -1630,7 +1804,11 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
       options,
       exec.runContext?.(),
     )
-    return row as unknown as O | null
+    return this.#checked(row)
+  }
+
+  async #checked(row: Row | null): Promise<O | null> {
+    return (row && (await validatedRow(this.#state.rowSchema, row, 0))) as O | null
   }
 
   /**
@@ -1683,9 +1861,11 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   async *#rows(exec: SumakExecutor, options?: RunOptions): AsyncIterable<O> {
     const ast = this.build()
     if (this.#state.reversed) {
-      for (const row of (await this.many(options)) as O[]) yield row
+      for (const [i, row] of (await this.#fetch(options)).entries())
+        yield (await validatedRow(this.#state.rowSchema, row, i)) as O
       return
     }
+    let index = 0
     for await (const row of runStream(
       exec.driver(),
       this.#ctx.compile(ast),
@@ -1693,8 +1873,144 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
       options,
       exec.runContext?.(),
     )) {
-      yield row as unknown as O
+      yield (await validatedRow(this.#state.rowSchema, row, index++)) as O
     }
+  }
+
+  /**
+   * Reads one page of a `.cursor()` query and returns it with the cursors of its neighbours:
+   * `{ rows, hasNext, hasPrev, startCursor, endCursor }`. Pass `endCursor` as `after` for the next
+   * page and `startCursor` as `before` for the previous one. A cursor that is damaged, or that
+   * belongs to another ordering, throws `InvalidCursorError` before a statement runs.
+   *
+   * The keys must be `.notNull()` columns of the FROM table that include its primary key or a
+   * unique constraint. A timestamp or a numeric key keeps every digit the database has. A cursor
+   * holds the key values and anyone can read them; `secret` signs it, so nobody can change them.
+   * A column `dataMasking` masks cannot be a key: `.page()` throws `InvalidQueryError`.
+   * A join that repeats a row of the FROM table can lose rows between two pages.
+   *
+   * @example
+   * ```ts
+   * const page = (after: string | null) =>
+   *   db.selectFrom("users")
+   *     .select("name")
+   *     .cursor(({ users }) => [users.name.desc(), users.id], { limit: 20 })
+   *     .page({ after, secret: process.env.CURSOR_SECRET })
+   *
+   * const first = await page(null)
+   * // SELECT "name", "name" AS "sumak_c0", "id" AS "sumak_c1" FROM "users"
+   * //   ORDER BY "name" DESC, "id" ASC LIMIT $1
+   * // params: [21]
+   * const second = await page(first.endCursor)
+   * // ... WHERE (("name" < $1) OR (("name" = $2) AND ("id" > $3))) ORDER BY ... LIMIT $4
+   * // params: ["Ada", "Ada", 7, 21]
+   * ```
+   */
+  async page(options: CursorPageOptions = {}): Promise<CursorPage<O>> {
+    const st = this.#state
+    const { keyset } = st
+    if (keyset === undefined) {
+      throw new InvalidQueryError(".page() needs .cursor(keys, { limit }) before it.")
+    }
+    if (keyset.given) {
+      throw new ConflictingClausesError(
+        ".page() takes the position itself: leave after and before out of .cursor().",
+      )
+    }
+    if (st.orderBy !== keyset.orderBy || st.limit !== keyset.limit || st.offset !== undefined) {
+      throw new ConflictingClausesError(
+        ".page() uses the ordering and the limit of .cursor(); remove orderBy(), limit() and offset().",
+      )
+    }
+    const limit = positiveInteger(keyset.pageSize, ".page(): the limit")
+    const dialect = this.#ctx.dialect.name
+    const keys = pageKeys(this.#ctx, this.build(), toArray(st.aliases)[0]!, keyset.terms)
+    const position = await positionOf(keys, options, dialect)
+    const backward = position?.backward === true
+
+    let query = this.limit(limit + 1).#next({
+      columns: st.columns ?? push(undefined, { type: "star" } as ExpressionNode),
+    }) as SelectBuilder<S, O, D, Dia>
+    if (position !== undefined) query = query.where(beyond(keys, position.values, backward))
+    if (backward) query = query.#next({ orderBy: flipped(st.orderBy) })
+    const visible = query.build()
+    let columns = query.#state.columns
+    for (const column of hiddenColumns(keys)) columns = push(columns, column)
+    const ast = query.#next({ columns }).build()
+
+    const exec = this.#executor()
+    const transform = resultTransformer(
+      exec,
+      deriveResultContext(visible, schemaTableKeys(this.#ctx.schema)),
+    )
+    const untouched: RowTransformer = (rows) => rows
+    if (transform.hints !== undefined) untouched.hints = transform.hints
+    const read = await runQuery(
+      exec.driver(),
+      this.#ctx.compile(ast),
+      untouched,
+      runOptionsOf(options),
+      exec.runContext?.(),
+    )
+    const more = read.length > limit
+    const page = read.slice(0, limit)
+    if (backward) page.reverse()
+    const cursorAt = (row: Row | undefined): Promise<string> | null =>
+      row === undefined ? null : cursorOf(keys, row, options.secret)
+    const startCursor = await cursorAt(page[0])
+    const endCursor = await cursorAt(page.at(-1))
+    const rows = transform(page.map((row) => withoutHidden(keys, row)))
+    return {
+      rows: (await validatedRows(st.rowSchema, rows)) as O[],
+      hasNext: backward || more,
+      hasPrev: backward ? more : position !== undefined,
+      startCursor,
+      endCursor,
+    }
+  }
+
+  /**
+   * Reads page `page` (from 1) of `pageSize` rows and counts all of them in a second statement:
+   * `{ rows, total, page, pageSize, pageCount }`. The count keeps the joins and the conditions; a
+   * query that is distinct, grouped, aggregated or a set operation is counted as a subquery. A page
+   * past the end has no rows and the real total. Add an `orderBy()` that no two rows share, or a
+   * row can be on two pages.
+   *
+   * @example
+   * ```ts
+   * const { rows, total, pageCount } = await db.selectFrom("users")
+   *   .select("id", "name")
+   *   .where(({ users }) => users.active.eq(true))
+   *   .orderBy("id")
+   *   .paginate({ page: 2, pageSize: 20 })
+   * // SELECT "id", "name" FROM "users" WHERE ("active" = $1) ORDER BY "id" ASC LIMIT $2 OFFSET $3
+   * // params: [true, 20, 20]
+   * // SELECT COUNT(*) AS "sumak_total" FROM "users" WHERE ("active" = $1)
+   * // params: [true]
+   * ```
+   */
+  async paginate(options: OffsetPageOptions): Promise<OffsetPage<O>> {
+    const page = positiveInteger(options.page, ".paginate(): page")
+    const pageSize = positiveInteger(options.pageSize, ".paginate(): pageSize")
+    if (this.#state.limit !== undefined || this.#state.offset !== undefined) {
+      throw new ConflictingClausesError(
+        ".paginate() sets LIMIT and OFFSET itself; remove limit(), offset() and cursor().",
+      )
+    }
+    const call = runOptionsOf(options)
+    const exec = this.#executor()
+    const rows = await this.limit(pageSize)
+      .offset((page - 1) * pageSize)
+      .many(call)
+    const [counted] = await runQuery(
+      exec.driver(),
+      this.#ctx.compile(totalQuery(this.build())),
+      (read) => read,
+      call,
+      exec.runContext?.(),
+    )
+    const total = countCodec.decode(counted?.[TOTAL], this.#ctx.dialect.name)
+    return { rows, total, page, pageSize, pageCount: Math.ceil(total / pageSize) }
   }
 
   /**
@@ -1746,6 +2062,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
       this.#ctx.dialect.createPrinter(),
       this.#ctx.compile,
       this.#ctx.executor,
+      this.#state.rowSchema,
     )
   }
 
@@ -1755,6 +2072,13 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
       throw new MissingDriverError()
     }
     return exec
+  }
+}
+
+function runOptionsOf({ signal, label }: RunOptions): RunOptions {
+  return {
+    ...(signal === undefined ? {} : { signal }),
+    ...(label === undefined ? {} : { label }),
   }
 }
 

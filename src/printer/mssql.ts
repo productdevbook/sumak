@@ -3,6 +3,7 @@ import type {
   ASTNode,
   ArrayExprNode,
   BinaryOpNode,
+  CastNode,
   CTENode,
   ColumnRefNode,
   DateIntervalNode,
@@ -41,6 +42,7 @@ import { outputName } from "../query/map-names.ts"
 import type { CompiledQuery } from "../types.ts"
 import { quoteAlias, quoteIdentifier } from "../utils/identifier.ts"
 import { assertValuesRows } from "../utils/limits.ts"
+import { validateDataType } from "../utils/security.ts"
 import { withFilterAsCase } from "./aggregate-filter.ts"
 import { BasePrinter } from "./base.ts"
 import { distinctOnAsRowNumber } from "./distinct-on.ts"
@@ -219,6 +221,16 @@ function mergeKeys(
 export class MssqlPrinter extends BasePrinter {
   constructor(dialect?: Dialect) {
     super("mssql", dialect)
+  }
+
+  /** Style 126 writes every fractional digit, and CAST reads it back whatever the session's language. */
+  protected override printCast(node: CastNode): string {
+    if (node.exact === undefined) return super.printCast(node)
+    validateDataType(node.dataType)
+    const expr = this.printExpression(node.expr)
+    return node.exact === "text"
+      ? `CONVERT(nvarchar(50), ${expr}, 126)`
+      : `CAST(${expr} AS ${node.dataType})`
   }
 
   #output: { prefix: string; target: string } | undefined

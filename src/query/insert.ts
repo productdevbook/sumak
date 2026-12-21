@@ -14,6 +14,7 @@ import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
 import { assertFeature } from "../dialect/features.ts"
 import type { OneOptions, RunOptions } from "../driver/execute.ts"
+import { assertStandardSchema } from "../driver/row-validation.ts"
 import { assertLabel } from "../driver/statement.ts"
 import type { ExecuteResult } from "../driver/types.ts"
 import {
@@ -24,6 +25,7 @@ import {
   InvalidArgumentError,
 } from "../errors.ts"
 import type { Problem } from "../schema/schema-types.ts"
+import type { StandardSchemaOutput, StandardSchemaV1 } from "../schema/standard-schema.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
@@ -31,6 +33,7 @@ import type { Aliased, ExpressionLike, RowSource } from "./expression.ts"
 import type { AnyOf, Gate, In, Needs } from "./gate.ts"
 import type { ScopeSource } from "./known-columns.ts"
 import { assertColumnNames, writeSources } from "./known-columns.ts"
+import type { Narrowed, Narrowing, NotNullRow } from "./row-types.ts"
 import type { Merge, Tables, TypeOfColumn, UniqueName } from "./scope.ts"
 import { tableProxies } from "./scope.ts"
 import type { TableAlias } from "./select.ts"
@@ -114,6 +117,7 @@ interface Conflict {
 }
 
 export interface InsertState {
+  readonly rowSchema?: StandardSchemaV1 | undefined
   readonly table: TableRefNode
   readonly alias: string
   readonly rows: readonly (readonly (readonly [string, ExpressionNode])[])[]
@@ -827,6 +831,96 @@ export class InsertBuilder<
   }
 
   /**
+   * Checks every row against a Standard Schema (zod, valibot, arktype, `sumak/validate`) before it
+   * is returned, and returns what the schema makes of it. A row the schema refuses throws
+   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()` and
+   * compiled queries, not `.exec()`: the write has already happened when a row is refused. A second
+   * call replaces the first schema.
+   *
+   * @example
+   * ```ts
+   * import { z } from "zod"
+   *
+   * const rows = await db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .returning("id", "age")
+   *   .validateWith(z.object({ id: z.number(), age: z.number().nullable() }))
+   *   .many()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING "id", "age"
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
+  validateWith<V extends StandardSchemaV1>(
+    this: Returned<O>,
+    schema: V,
+  ): InsertBuilder<DB, T, Dia, StandardSchemaOutput<V>>
+  validateWith(this: unknown, schema: StandardSchemaV1): unknown {
+    assertStandardSchema(schema)
+    return (this as InsertBuilder<DB, T, Dia, O>).#next({ rowSchema: schema })
+  }
+
+  /**
+   * Gives the named columns of the row a narrower type. Types only: the statement is the same and
+   * nothing is checked at run time, so a wrong type here is a wrong row there. A type that does not
+   * fit the current one is a type error.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .returning("id", "age")
+   *   .$narrowType<{ age: 18 | 21 }>()
+   *   .toSQL()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING "id", "age"
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
+  $narrowType<N extends Narrowing<O, N>>(
+    this: Returned<O>,
+  ): InsertBuilder<DB, T, Dia, Narrowed<O, N>>
+  $narrowType(this: unknown): unknown {
+    return this
+  }
+
+  /**
+   * Takes `null` out of the named columns. Types only: nothing is checked at run time.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .returning("id", "age")
+   *   .$notNull<"age">()
+   *   .toSQL()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING "id", "age"
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
+  $notNull<K extends keyof O>(this: Returned<O>): InsertBuilder<DB, T, Dia, NotNullRow<O, K>>
+  $notNull(this: unknown): unknown {
+    return this
+  }
+
+  /**
+   * Replaces the row type. Types only: nothing is checked at run time, and any type is accepted.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .returning("id", "age")
+   *   .$castTo<{ id: number; age: number }>()
+   *   .toSQL()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING "id", "age"
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
+  $castTo<R>(this: Returned<O>): InsertBuilder<DB, T, Dia, R>
+  $castTo(this: unknown): unknown {
+    return this
+  }
+
+  /**
    * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
    * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
    *
@@ -920,7 +1014,7 @@ export class InsertBuilder<
   }
 
   #runner(): Runner<O> {
-    return new Runner<O>(this.#ctx, () => this.build())
+    return new Runner<O>(this.#ctx, () => this.build(), this.#state.rowSchema)
   }
 }
 

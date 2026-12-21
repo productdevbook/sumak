@@ -1,9 +1,14 @@
 import { InvalidConfigError } from "../errors.ts"
 import type { NameMap } from "../schema/name-map.ts"
+import type { NormalizedTable } from "../schema/table.ts"
 import type { PluginSchema } from "./types.ts"
 
 /** What a plugin sees of the schema when it is bound: the key behind a database name. */
-export function pluginSchema(names: NameMap, tables: ReadonlySet<string>): PluginSchema {
+export function pluginSchema(
+  names: NameMap,
+  definitions: Readonly<Record<string, NormalizedTable>>,
+): PluginSchema {
+  const tables = new Set(Object.keys(definitions))
   return {
     hasTable: (table) => tables.has(table) || Object.hasOwn(names.tables, table),
     keyOf(table, databaseName) {
@@ -14,6 +19,12 @@ export function pluginSchema(names: NameMap, tables: ReadonlySet<string>): Plugi
     databaseNames(column) {
       const found = Object.values(names.tables).map((table) => table.toDb.get(column))
       return [...new Set(found.filter((name) => name !== undefined))]
+    },
+    columnsOf(table) {
+      if (!tables.has(table)) return undefined
+      return Object.fromEntries(
+        Object.entries(definitions[table]!.columns).map(([key, column]) => [key, column._def]),
+      )
     },
   }
 }

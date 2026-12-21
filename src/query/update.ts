@@ -13,10 +13,12 @@ import type { CompiledQueryFn, PlaceholderMarker } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
 import type { OneOptions, RunOptions } from "../driver/execute.ts"
+import { assertStandardSchema } from "../driver/row-validation.ts"
 import { assertLabel } from "../driver/statement.ts"
 import type { ExecuteResult } from "../driver/types.ts"
 import { EmptyQueryError, ConflictingClausesError, InvalidQueryError } from "../errors.ts"
 import type { Problem } from "../schema/schema-types.ts"
+import type { StandardSchemaOutput, StandardSchemaV1 } from "../schema/standard-schema.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
@@ -26,6 +28,7 @@ import type { AnyOf, Gate, In, Needs } from "./gate.ts"
 import type { ScopeRef, ScopeSource } from "./known-columns.ts"
 import { assertColumnNames, writeSources } from "./known-columns.ts"
 import { rowCountNode } from "./row-count.ts"
+import type { Narrowed, Narrowing, NotNullRow } from "./row-types.ts"
 import type { Merge, NullRow, Tables, TypeOfColumn, UniqueName } from "./scope.ts"
 import { tableProxies } from "./scope.ts"
 import type { DerivedTable, TableAlias } from "./select.ts"
@@ -74,6 +77,7 @@ type JoinGate<D extends SQLDialect, HasFrom extends boolean> = true extends In<D
   : Problem<`UPDATE ... JOIN on ${D} needs .from(table) first`>
 
 export interface UpdateState {
+  readonly rowSchema?: StandardSchemaV1 | undefined
   readonly table: TableRefNode
   readonly alias: string
   readonly aliases: readonly string[]
@@ -693,6 +697,102 @@ export class UpdateBuilder<
   }
 
   /**
+   * Checks every row against a Standard Schema (zod, valibot, arktype, `sumak/validate`) before it
+   * is returned, and returns what the schema makes of it. A row the schema refuses throws
+   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()` and
+   * compiled queries, not `.exec()`: the write has already happened when a row is refused. A second
+   * call replaces the first schema.
+   *
+   * @example
+   * ```ts
+   * import { z } from "zod"
+   *
+   * const rows = await db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "age")
+   *   .validateWith(z.object({ id: z.number(), age: z.number().nullable() }))
+   *   .many()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2) RETURNING "id", "age"
+   * // params: [false, 1]
+   * ```
+   */
+  validateWith<V extends StandardSchemaV1>(
+    this: Returned<O>,
+    schema: V,
+  ): UpdateBuilder<DB, T, S, Dia, StandardSchemaOutput<V>, HasFrom>
+  validateWith(this: unknown, schema: StandardSchemaV1): unknown {
+    assertStandardSchema(schema)
+    return (this as UpdateBuilder<DB, T, S, Dia, O, HasFrom>).#next({ rowSchema: schema })
+  }
+
+  /**
+   * Gives the named columns of the row a narrower type. Types only: the statement is the same and
+   * nothing is checked at run time, so a wrong type here is a wrong row there. A type that does not
+   * fit the current one is a type error.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "age")
+   *   .$narrowType<{ age: 18 | 21 }>()
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2) RETURNING "id", "age"
+   * // params: [false, 1]
+   * ```
+   */
+  $narrowType<N extends Narrowing<O, N>>(
+    this: Returned<O>,
+  ): UpdateBuilder<DB, T, S, Dia, Narrowed<O, N>, HasFrom>
+  $narrowType(this: unknown): unknown {
+    return this
+  }
+
+  /**
+   * Takes `null` out of the named columns. Types only: nothing is checked at run time.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "age")
+   *   .$notNull<"age">()
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2) RETURNING "id", "age"
+   * // params: [false, 1]
+   * ```
+   */
+  $notNull<K extends keyof O>(
+    this: Returned<O>,
+  ): UpdateBuilder<DB, T, S, Dia, NotNullRow<O, K>, HasFrom>
+  $notNull(this: unknown): unknown {
+    return this
+  }
+
+  /**
+   * Replaces the row type. Types only: nothing is checked at run time, and any type is accepted.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "age")
+   *   .$castTo<{ id: number; age: number }>()
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2) RETURNING "id", "age"
+   * // params: [false, 1]
+   * ```
+   */
+  $castTo<R>(this: Returned<O>): UpdateBuilder<DB, T, S, Dia, R, HasFrom>
+  $castTo(this: unknown): unknown {
+    return this
+  }
+
+  /**
    * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
    * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
    *
@@ -791,7 +891,7 @@ export class UpdateBuilder<
   }
 
   #runner(): Runner<O> {
-    return new Runner<O>(this.#ctx, () => this.build())
+    return new Runner<O>(this.#ctx, () => this.build(), this.#state.rowSchema)
   }
 }
 

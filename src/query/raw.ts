@@ -8,19 +8,23 @@ import {
   MissingDriverError,
 } from "../driver/execute.ts"
 import type { OneOptions, RunOptions, SumakExecutor } from "../driver/execute.ts"
+import { assertStandardSchema, validatedRow, validatedRows } from "../driver/row-validation.ts"
 import { assertLabel } from "../driver/statement.ts"
 import type { ExecuteResult } from "../driver/types.ts"
+import type { StandardSchemaOutput, StandardSchemaV1 } from "../schema/standard-schema.ts"
 import type { CompiledQuery } from "../types.ts"
 import type { QueryContext } from "./context.ts"
 
 /** A statement written as an `sql` template: run it as it is. Values in the template are bound as parameters. */
-export class RawStatement<R extends Readonly<Record<string, unknown>>> {
+export class RawStatement<R> {
   readonly #ctx: QueryContext
   readonly #node: ExpressionNode
+  readonly #rowSchema: StandardSchemaV1 | undefined
 
-  constructor(ctx: QueryContext, node: ExpressionNode) {
+  constructor(ctx: QueryContext, node: ExpressionNode, rowSchema?: StandardSchemaV1) {
     this.#ctx = ctx
     this.#node = node
+    this.#rowSchema = rowSchema
   }
 
   build(): ExpressionNode {
@@ -41,6 +45,7 @@ export class RawStatement<R extends Readonly<Record<string, unknown>>> {
     return new RawStatement<R>(
       this.#ctx,
       Object.freeze({ ...this.#node, label: assertLabel(name) }),
+      this.#rowSchema,
     )
   }
 
@@ -72,37 +77,59 @@ export class RawStatement<R extends Readonly<Record<string, unknown>>> {
     return this.#ctx.compile(this.#node, undefined, { inline: true }).sql
   }
 
+  /**
+   * Checks every row against a Standard Schema (zod, valibot, arktype, `sumak/validate`) before it
+   * is returned, and returns what the schema makes of it. A row the schema refuses throws
+   * `ResultValidationError`.
+   *
+   * @example
+   * ```ts
+   * import { z } from "zod"
+   *
+   * const rows = await db.raw`SELECT version() AS version`
+   *   .validateWith(z.object({ version: z.string() }))
+   *   .many()
+   * ```
+   */
+  validateWith<V extends StandardSchemaV1>(schema: V): RawStatement<StandardSchemaOutput<V>> {
+    assertStandardSchema(schema)
+    return new RawStatement<StandardSchemaOutput<V>>(this.#ctx, this.#node, schema)
+  }
+
   async many(options?: RunOptions): Promise<R[]> {
     const exec = this.#executor()
-    return (await runQuery(
+    const rows = await runQuery(
       exec.driver(),
       this.toSQL(),
       resultTransformer(exec, { raw: true }),
       options,
       exec.runContext?.(),
-    )) as unknown as R[]
+    )
+    return (await validatedRows(this.#rowSchema, rows)) as unknown as R[]
   }
 
   async one(options?: OneOptions): Promise<R> {
     const exec = this.#executor()
-    return (await runOne(
+    const row = await runOne(
       exec.driver(),
       this.toSQL(),
       resultTransformer(exec, { raw: true }),
       options,
       exec.runContext?.(),
-    )) as unknown as R
+    )
+    return (await validatedRow(this.#rowSchema, row, 0)) as unknown as R
   }
 
   async first(options?: RunOptions): Promise<R | null> {
     const exec = this.#executor()
-    return (await runFirst(
+    const row = await runFirst(
       exec.driver(),
       this.toSQL(),
       resultTransformer(exec, { raw: true }),
       options,
       exec.runContext?.(),
-    )) as unknown as R | null
+    )
+    return (row && (await validatedRow(this.#rowSchema, row, 0))) as unknown as R | null
   }
 
   async exec(options?: RunOptions): Promise<ExecuteResult> {

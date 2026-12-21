@@ -280,6 +280,11 @@ export interface CastNode {
   type: "cast"
   expr: ExpressionNode
   dataType: string
+  /**
+   * A value on its way through a page cursor. `"text"` writes it as text that keeps every digit;
+   * `"value"` turns that text back into `dataType`. Each printer picks what its database needs.
+   */
+  exact?: "text" | "value"
 }
 
 export interface CollateNode {

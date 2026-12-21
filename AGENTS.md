@@ -40,7 +40,7 @@ The tree below is generated from `git ls-files src`: `bun run agents:tree` rewri
 ```
 src/
   ddl.ts errors.ts index.ts introspect.ts migrate.ts mssql.ts mysql.ts otel.ts pg.ts security.ts
-  sqlite.ts sumak.ts types.ts
+  sqlite.ts sumak.ts types.ts validate.ts
 src/ast/
   ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts injected.ts mssql-action.ts nodes.ts
   parameterless.ts role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
@@ -61,7 +61,7 @@ src/dialect/
   capabilities.ts features.ts make.ts mssql.ts mysql.ts pg.ts sqlite.ts types.ts version.ts
 src/driver/
   execute.ts insert-id.ts lease.ts listeners.ts log.ts redact.ts result-plan.ts result-sources.ts
-  scope.ts statement.ts transaction.ts types.ts
+  row-validation.ts scope.ts statement.ts transaction.ts types.ts
 src/drivers/
   better-sqlite3.ts mssql.ts mysql2.ts pg.ts
 src/introspect/
@@ -90,13 +90,13 @@ src/printer/
 src/query/
   catalog-refs.ts context.ts count-query.ts delete.ts expression.ts freeze.ts functions-mssql.ts
   functions-mysql.ts functions-pg.ts functions-portable.ts functions-sqlite.ts functions.ts gate.ts
-  insert.ts known-columns.ts map-names.ts merge.ts param-codecs.ts raw.ts row-count.ts
-  schema-root.ts scope-resolve.ts scope.ts select.ts soft-delete.ts sources.ts sql.ts unnest.ts
-  update.ts where-eq.ts write-root.ts write.ts
+  insert.ts known-columns.ts map-names.ts merge.ts page.ts param-codecs.ts raw.ts row-count.ts
+  row-types.ts schema-root.ts scope-resolve.ts scope.ts select.ts soft-delete.ts sources.ts sql.ts
+  unnest.ts update.ts where-eq.ts write-root.ts write.ts
 src/schema/
   array-type.ts catalog.ts codec.ts column.ts define-schema.ts dialect-types.ts index.ts name-map.ts
-  named-enum.ts object-keys.ts param-type.ts pg-types.ts role.ts schema-types.ts sequence.ts
-  table-checks.ts table-key.ts table.ts typed-ddl.ts types.ts
+  named-enum.ts object-keys.ts param-type.ts pg-types.ts role.ts row-check.ts schema-types.ts
+  sequence.ts standard-schema.ts table-checks.ts table-key.ts table.ts typed-ddl.ts types.ts
 src/utils/
   bind.ts constraint-name.ts edit-distance.ts identifier.ts integer.ts json-aggregate.ts
   json-path.ts json-text.ts like.ts limits.ts nested-statement.ts param.ts raw-sentinel.ts
@@ -110,7 +110,7 @@ What the directories hold:
 - `src/index.ts`: the main entry: `sumak()`, `defineSchema()`, columns, expression helpers, plugin factories, errors, Driver types.
 - `src/sumak.ts`: the `sumak()` factory and the `Sumak<S, D>` class (extends `SchemaRoot`); `compile()` takes query and TCL nodes.
 - `src/pg.ts`, `src/mysql.ts`, `src/sqlite.ts`, `src/mssql.ts`: sub-paths with the dialect factory, `Dialect<D>` and the SQL functions that exist on that database.
-- `src/ddl.ts`, `src/migrate.ts`, `src/introspect.ts`, `src/otel.ts`: the sub-paths `sumak/ddl`, `sumak/migrate`, `sumak/introspect` and `sumak/otel`.
+- `src/ddl.ts`, `src/migrate.ts`, `src/introspect.ts`, `src/otel.ts`, `src/validate.ts`: the sub-paths `sumak/ddl`, `sumak/migrate`, `sumak/introspect`, `sumak/otel` and `sumak/validate`.
 - `src/security.ts`, `src/errors.ts`, `src/types.ts`: unsafe-SQL warning hooks, the error classes, shared types.
 - `src/query/`: the query layer the public API is built on: the immutable builders (`select.ts`, `insert.ts`, `update.ts`, `delete.ts`, `merge.ts`, `soft-delete.ts`), `schema-root.ts` and `write-root.ts` (`db.selectFrom`, `insertInto`, `db.fn`, views), `map-names.ts` (keys to database names, right before the printer), `scope.ts` (the alias-to-row scope every callback receives), `expression.ts` (the one `Expression<T>` class), `functions.ts` and `functions-<dialect>.ts` (SQL functions, defined once, exported per dialect), `sql.ts` and `sources.ts` (the `sql` template, `sql.unsafe`, `values()`, `graphTable()`), `gate.ts` (a method a dialect lacks has a this-type error).
 - `src/dialect/`: the dialect factories (`pgDialect({ version })`, `mysqlDialect({ flavor, version })`, `sqliteDialect({ version })`, `mssqlDialect({ version })`), `version.ts` (the oldest supported release, the default: PostgreSQL 15, MySQL 8.4, MariaDB 10.11, SQLite 3.45, SQL Server 2019), `capabilities.ts` (the limits, read by `src/utils/limits.ts`), `features.ts` (the FEATURES matrix with `since` per engine, `Supports<D, F>`, `supportsFeature`, `assertFeature`, `dialectsForFeature`) and `types.ts` (`Dialect<D>`: `name`, `flavor`, `engine`, `version`, `versionGiven`, `capabilities`, `transactionalDdl`, `supports(feature)`). MariaDB is `mysqlDialect({ flavor: "mariadb" })`: `name` stays `"mysql"`, `engine` is `"mariadb"`.
@@ -148,12 +148,13 @@ The public API is the new core in `src/query`. Internals (AST factories, printer
 - `db.count(table, where?)` and `count()` on a select return a number, `toCountSQL()` the statement (`src/query/count-query.ts`). The plugins run inside the counted query.
 - `onConflict([...], { where })` names a partial unique index; the predicate takes no parameters (`src/ast/parameterless.ts`). `values(rows, { strategy: "unnest" })` sends one array per column on PostgreSQL (`src/query/unnest.ts`).
 - `.toSQL()` is the one way to SQL. `.many()`, `.one()`, `.first()`, `.exec()`, `.stream()` run it. `.toCompiled<P>()` and `db.prepared()` are the fast path.
+- `.cursor(...).page({ after, before, secret })` and `.paginate({ page, pageSize })` read pages (`src/query/page.ts`). A cursor key is read as the text the database writes (`CastNode.exact`, printed per dialect). `.validateWith(schema)` takes any Standard Schema and runs after decoding and result plugins; `sumak/validate` makes `insertSchema` / `updateSchema` / `selectSchema` from the schema. `$narrowType`, `$notNull` and `$castTo` change types only.
 - Plugins are factory functions: `softDelete`, `audit`, `multiTenant`, `queryLimit`, `optimisticLock`, `dataMasking`, `subjectType`, `caslAuthz`, `withSchema`, `defaults`, `validators`, `normalizeStrings`, `debugLogger`. A plugin option names a table by its schema key (`"billing.invoices"` for a namespaced table); one that names a table the schema does not have, or a default column (`deleted_at`, `tenant_id`, ...) a listed table lacks, throws at `sumak()` and `db.use()` (`validate-targets.ts`).
 - Other exports: `tx` (TCL nodes), `createRule`, `TransactionClosedError`, `ConnectionClosedError`, `caslToSumakWhere`, the error classes, `findRawNodes` / `hasRawNodes` / `setUnsafeWarnHandler`, the Driver types, `AbortError`, `withSignal`, `MissingDriverError`, `UnexpectedRowCountError`, `FEATURES` / `supportsFeature` / `assertFeature` / `dialectsForFeature`, `customType`, `sequence`, `role`, `grant`, `escapeLike`, `ParameterLimitError`, `IdentifierTooLongError`, the types `Dialect`, `DialectVersion`, `Engine` and `Capabilities`, and the `Infer*Model` types.
 
 ### Sub-paths
 
-`sumak`, `sumak/pg`, `sumak/mysql`, `sumak/sqlite`, `sumak/mssql` (dialect, its functions and the column types only that database has: `vector`, `inet`, `tinyint`, `blob`, `nvarchar`, ...), `sumak/ddl`, `sumak/migrate`, `sumak/introspect`, `sumak/otel`, `sumak/cli`, `sumak/drivers/pg`, `sumak/drivers/mysql2`, `sumak/drivers/better-sqlite3`, `sumak/drivers/mssql`.
+`sumak`, `sumak/pg`, `sumak/mysql`, `sumak/sqlite`, `sumak/mssql` (dialect, its functions and the column types only that database has: `vector`, `inet`, `tinyint`, `blob`, `nvarchar`, ...), `sumak/ddl`, `sumak/migrate`, `sumak/introspect`, `sumak/otel`, `sumak/validate`, `sumak/cli`, `sumak/drivers/pg`, `sumak/drivers/mysql2`, `sumak/drivers/better-sqlite3`, `sumak/drivers/mssql`.
 
 DDL is not on the `Sumak` class: `ddl(db)`, `generateDDL(db, options?)` and `compileDDL(db, node)` come from `sumak/ddl`, and `db.compile(node)` takes query and TCL nodes only.
 

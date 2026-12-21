@@ -8,10 +8,12 @@ import {
   runOne,
   runQuery,
 } from "../driver/execute.ts"
+import { validatedRow, validatedRows, withRowSchema } from "../driver/row-validation.ts"
 import { InternalError } from "../errors.ts"
 import type { CompileFn } from "../plugin/late-bound.ts"
 import { deriveResultContext } from "../plugin/result-context.ts"
 import type { Printer } from "../printer/types.ts"
+import type { StandardSchemaV1 } from "../schema/standard-schema.ts"
 import type { CompiledQuery } from "../types.ts"
 import type { CompiledQueryFn, CompiledRunners } from "./compiled.ts"
 import { compileQuery } from "./compiled.ts"
@@ -30,6 +32,7 @@ export function runnersFor<P extends Record<string, unknown>, Row>(
   ast: ASTNode,
   printer: Printer,
   compile: CompileFn | undefined,
+  rowSchema?: StandardSchemaV1,
 ): (
   bind: (params: P) => CompiledQuery,
   statementName: string | undefined,
@@ -67,33 +70,37 @@ export function runnersFor<P extends Record<string, unknown>, Row>(
       statementName,
     })
     return {
-      many: async (params, options) =>
-        (await runQuery(
+      many: async (params, options) => {
+        const rows = await runQuery(
           executor.driver(),
           bind(params),
           resultTransformer(executor, ctx),
           withName(options),
           executor.runContext?.(),
-        )) as unknown as Row[],
+        )
+        return (await validatedRows(rowSchema, rows)) as unknown as Row[]
+      },
       one: async (params, options) => {
         const by = rowsOf(2, bind, statementName)
-        return (await runOne(
+        const row = await runOne(
           executor.driver(),
           by.bind(params),
           resultTransformer(executor, ctx),
           { ...options, statementName: by.statementName },
           executor.runContext?.(),
-        )) as unknown as Row
+        )
+        return (await validatedRow(rowSchema, row, 0)) as unknown as Row
       },
       first: async (params, options) => {
         const by = rowsOf(1, bind, statementName)
-        return (await runFirst(
+        const row = await runFirst(
           executor.driver(),
           by.bind(params),
           resultTransformer(executor, ctx),
           { ...options, statementName: by.statementName },
           executor.runContext?.(),
-        )) as unknown as Row | null
+        )
+        return (row && (await validatedRow(rowSchema, row, 0))) as unknown as Row | null
       },
       run: async (params, options) =>
         (
@@ -134,16 +141,19 @@ export function compiledFor<P extends Record<string, unknown>, Row>(
   printer: Printer | undefined,
   compile: CompileFn | undefined,
   executor: SumakExecutor | undefined,
+  rowSchema?: StandardSchemaV1,
 ): CompiledQueryFn<P, Row> {
   if (!printer) {
     throw new InternalError(`toCompiled() has no printer; ${entryPoint} did not wire one`)
   }
-  return executor === undefined
-    ? compileQuery<P, Row>(ast, printer, compile)
-    : compileQuery<P, Row>(
-        ast,
-        printer,
-        compile,
-        runnersFor<P, Row>(executor, ast, printer, compile),
-      )
+  const fn =
+    executor === undefined
+      ? compileQuery<P, Row>(ast, printer, compile)
+      : compileQuery<P, Row>(
+          ast,
+          printer,
+          compile,
+          runnersFor<P, Row>(executor, ast, printer, compile, rowSchema),
+        )
+  return withRowSchema(fn, rowSchema)
 }
