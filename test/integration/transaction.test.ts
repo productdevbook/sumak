@@ -57,6 +57,43 @@ describe("db.transaction() on PostgreSQL", () => {
     expect(await names()).toEqual(["outer", "after"])
   })
 
+  it("afterCommit() sees the committed rows, afterRollback() the undone ones gone", async () => {
+    const seen: string[][] = []
+    const look = async () => void seen.push(await names())
+    await db.transaction(async (trx) => {
+      trx.afterCommit(look)
+      await add(trx, "kept")
+      await trx
+        .transaction(async (sp) => {
+          sp.afterCommit(look)
+          throw new Error("inner")
+        })
+        .catch(() => {})
+    })
+    await db
+      .transaction(async (trx) => {
+        trx.afterRollback(look)
+        await add(trx, "lost")
+        throw new Error("no")
+      })
+      .catch(() => {})
+    expect(seen).toEqual([["kept"], ["kept"]])
+  })
+
+  it("keeps what a controlled transaction committed and loses what it left open", async () => {
+    const kept = await db.startTransaction()
+    await add(kept, "kept")
+    await kept.savepoint("one")
+    await add(kept, "undone")
+    await kept.rollbackTo("one")
+    await kept.commit()
+    {
+      await using open = await db.startTransaction()
+      await add(open, "open")
+    }
+    expect(await names()).toEqual(["kept"])
+  })
+
   it("loses both inserts when the outer block throws after the inner one succeeded", async () => {
     await expect(
       db.transaction(async (trx) => {

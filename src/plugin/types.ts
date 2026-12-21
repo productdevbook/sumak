@@ -34,6 +34,8 @@ export interface ResultContext {
   raw?: boolean
   /** The schema columns each output reads; present when a plugin sets `needsOutputSources`. */
   outputSources?: OutputSources
+  /** What `db.withContext()` was given. */
+  context?: unknown
 }
 
 /**
@@ -132,14 +134,17 @@ export interface SumakPlugin {
   /** Called with the schema's views when the plugin joins a `Sumak`; returns the plugin to use. */
   forViews?(views: PluginViews): SumakPlugin
 
-  /** Transform AST before compilation. Return a new node (never mutate). */
-  transformNode?(node: ASTNode): ASTNode
+  /**
+   * Transform AST before compilation. Return a new node (never mutate). `context` is what
+   * `db.withContext()` was given; a compiled query calls this once, when it is compiled.
+   */
+  transformNode?(node: ASTNode, context?: unknown): ASTNode
 
   /**
    * Transform the whole statement once, after every plugin's `transformNode` has run on it and on
    * the statements nested in it. For a rewrite that needs to see the enclosing statements.
    */
-  transformTree?(node: ASTNode): ASTNode
+  transformTree?(node: ASTNode, context?: unknown): ASTNode
 
   /**
    * Transform result rows after execution. The second parameter carries

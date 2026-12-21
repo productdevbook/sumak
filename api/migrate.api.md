@@ -273,10 +273,8 @@ export interface MigrationDb {
   transactionalDdl(): boolean;
   compile(node: ASTNode): CompiledQuery;
   driverOrNull(): Driver | undefined;
-  executeCompiledNoRows(query: CompiledQuery): Promise<ExecuteResult>;
-  transaction<T>(fn: (tx: MigrationDb) => Promise<T>, opts?: TransactionOptions & {
-    readonly signal?: AbortSignal;
-  }): Promise<T>;
+  executeCompiledNoRows(query: CompiledQuery, opts?: RunOptions): Promise<ExecuteResult>;
+  transaction<T>(fn: (tx: MigrationDb) => Promise<T>, opts?: TransactionOptions & RunOptions): Promise<T>;
   connection<T>(fn: (conn: MigrationDb) => Promise<T>, opts?: {
     readonly signal?: AbortSignal;
   }): Promise<T>;

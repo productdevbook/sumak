@@ -12,6 +12,7 @@ import { ASTWalker } from "../ast/walker.ts"
 import type { NestedPlan } from "../driver/result-plan.ts"
 import type { OutputSources } from "../driver/result-sources.ts"
 import { InvalidConfigError } from "../errors.ts"
+import { currentContext } from "./late-bound.ts"
 import type { ResultContext, SumakPlugin } from "./types.ts"
 
 function markPredicates(before: ASTNode, after: ASTNode, plugin: string): ASTNode {
@@ -84,7 +85,7 @@ export class PluginManager extends ASTWalker {
     // Top-level chain application is done inside those overrides too.
     let result = this.visitNode(node)
     for (const plugin of this.plugins) {
-      if (plugin.transformTree) result = plugin.transformTree(result)
+      if (plugin.transformTree) result = plugin.transformTree(result, currentContext())
     }
     return result
   }
@@ -93,7 +94,7 @@ export class PluginManager extends ASTWalker {
     let result = node
     for (const plugin of this.plugins) {
       if (!plugin.transformNode) continue
-      const next = plugin.transformNode(result)
+      const next = plugin.transformNode(result, currentContext())
       result = next === result ? result : markPredicates(result, next, plugin.name)
     }
     return result

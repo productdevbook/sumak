@@ -14,7 +14,7 @@ import { ASTWalker } from "../ast/walker.ts"
 import { buildWhereNode, ForbiddenByCaslError } from "../casl/where.ts"
 import type { AbilityLike } from "../casl/where.ts"
 import { RowScopeError } from "../errors.ts"
-import { currentBinding } from "./late-bound.ts"
+import { currentBinding, currentContext } from "./late-bound.ts"
 import {
   andInto,
   deriveTable,
@@ -137,11 +137,14 @@ export interface CaslAuthzConfig<DB = Record<string, unknown>> {
    * abilityCtx.run(buildAbility({ id: 1 }), () => db.selectFrom("posts").select("id").toSQL())
    * ```
    *
+   * The factory also receives what `db.withContext()` was given, which needs no
+   * `AsyncLocalStorage`: `ability: (ctx) => ctx.ability`.
+   *
    * Anything with a `rulesFor(action, subject)` method satisfies
    * {@link AbilityLike} — `PureAbility`, `MongoAbility`, `Ability`,
    * `@casl/prisma`, `@casl/mongoose`, etc. all work.
    */
-  readonly ability: AbilityLike | (() => AbilityLike)
+  readonly ability: AbilityLike | ((context: any) => AbilityLike)
   /**
    * Table-name → CASL-subject-string map. Only tables listed here are
    * authz-filtered; everything else passes through untouched.
@@ -264,7 +267,7 @@ function buildCasl<DB>(
     if (typeof abilityFactory !== "function") return abilityFactory
     const binding = currentBinding()
     if (binding) binding.perCall = true
-    const ability: AbilityLike | null | undefined = abilityFactory()
+    const ability: AbilityLike | null | undefined = abilityFactory(currentContext())
     if (typeof ability?.rulesFor !== "function") {
       const got = ability === undefined || ability === null ? String(ability) : typeof ability
       throw new RowScopeError({

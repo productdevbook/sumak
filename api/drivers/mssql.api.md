@@ -25,10 +25,13 @@ export interface MssqlPool {
   transaction(): MssqlTransaction;
   /**
    * The `mssql` package's `ConnectionPool.acquire()` / `release()`. When both are present the
-   * driver has `pin()`: requests are made on the one acquired connection.
+   * driver has `pin()` and takes the `settings` of a transaction: requests are made on the one
+   * acquired connection.
    */
   acquire?(requester: unknown): Promise<unknown>;
   release?(connection: unknown): unknown;
+  /** Closes the pool; `db.close()` calls it. */
+  close?(): Promise<unknown>;
   readonly config?: unknown;
 }
 ````
@@ -64,11 +67,8 @@ export interface MssqlRequest {
    */
   batch?(sql: string): Promise<MssqlResult>;
   /**
-   * Optional native cancellation — the `mssql` package's Request
-   * object exposes `.cancel()` which sends an attention token down
-   * the wire. sumak's adapter wires `AbortSignal` to it when the
-   * method exists so aborted queries really stop on the server
-   * rather than merely rejecting on the client side.
+   * Sends an attention token on the connection of the request, which stops the statement on the
+   * server. The server acknowledges it on the same connection, so a pooled one can be used again.
    */
   cancel?(): void;
 }

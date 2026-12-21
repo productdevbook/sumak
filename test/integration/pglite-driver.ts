@@ -26,7 +26,7 @@ export function pgliteDriver(pg: PGlite): Driver {
       stream: "interleaved",
       cancel: "local",
       namedStatements: false,
-      settings: false,
+      settings: true,
       copy: false,
     },
     async query(sql, params, options) {

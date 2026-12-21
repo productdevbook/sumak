@@ -1,5 +1,6 @@
 import type { BeginNode, TclNode } from "../ast/tcl-nodes.ts"
 import {
+  DbError,
   SumakError,
   UnsupportedDialectFeatureError,
   TransactionNotSupportedError,
@@ -8,13 +9,19 @@ import {
 } from "../errors.ts"
 import { TclPrinter } from "../printer/tcl.ts"
 import type { SQLDialect } from "../types.ts"
+import { runCallbacks } from "./callbacks.ts"
+import type { Callback, CallbackPhase } from "./callbacks.ts"
 import { assertInteractive, assertSavepoints, assertSettings } from "./capabilities.ts"
 import { allocQueryEventId, runExecute } from "./execute.ts"
 import type { RunContext } from "./execute.ts"
 import { assertTimeout, now, startLimit } from "./limit.ts"
 import type { Limit } from "./limit.ts"
+import { kindOf, limitOfRun, retryPolicy, runWithRetry } from "./retry.ts"
+import type { RetryOptions } from "./retry.ts"
 import { Scope, runScoped, untilSettled, withDriverLock } from "./scope.ts"
 import type { TxRun } from "./scope.ts"
+import { assertSettingValues, setStatements, unsetStatements } from "./settings.ts"
+import type { SettingStatement } from "./settings.ts"
 import { StatementInfo, assertLabel, describeStatement } from "./statement.ts"
 import { abortError } from "./types.ts"
 import type { Driver, QueryEventBase, RunOptions, TransactionOptions } from "./types.ts"
@@ -40,6 +47,10 @@ export function assertTransactionOptions(dialect: SQLDialect, options: Transacti
   if (options.deferrable === true && dialect !== "pg") refuse('"deferrable"')
   if (options.consistentSnapshot === true && dialect !== "mysql") refuse('"consistentSnapshot"')
   if (options.locking !== undefined && dialect !== "sqlite") refuse('"locking"')
+  if (options.settings !== undefined) {
+    if (dialect === "sqlite") refuse('"settings"')
+    assertSettingValues(options.settings)
+  }
 }
 
 /** The statements that begin a transaction with `options`, in the order they are sent. */
@@ -93,6 +104,7 @@ function pickTransactionOptions(options: TransactionOptions): TransactionOptions
   if (options.deferrable !== undefined) out.deferrable = options.deferrable
   if (options.consistentSnapshot !== undefined) out.consistentSnapshot = options.consistentSnapshot
   if (options.locking !== undefined) out.locking = options.locking
+  if (options.settings !== undefined) out.settings = options.settings
   return out
 }
 
@@ -125,9 +137,10 @@ export async function runInTransaction<T>(
 async function runWithTxEvents<T>(
   context: RunContext | undefined,
   label: string | undefined,
+  attempt: number,
   run: (tx: TxRun) => Promise<T>,
 ): Promise<T> {
-  const tx: TxRun = { id: allocQueryEventId(), attempt: 1 }
+  const tx: TxRun = { id: allocQueryEventId(), attempt }
   const emit = context?.emit
   if (context === undefined || emit === undefined) return run(tx)
   const base: Omit<QueryEventBase, "sql" | "operation"> = {
@@ -139,6 +152,7 @@ async function runWithTxEvents<T>(
     txId: tx.id,
     depth: context.depth + 1,
     attempt: tx.attempt,
+    context: context.context,
     label,
     id: tx.id,
   }
@@ -184,12 +198,29 @@ interface Run<T> {
   readonly fn: (scope: Scope) => Promise<T>
   /** Called once the outcome is decided; from then on the signal and the clock are ignored. */
   readonly settled: () => void
+  readonly outcome: Outcome
+}
+
+interface Outcome {
+  /** The scope of the callback; `undefined` when BEGIN did not succeed. */
+  scope?: Scope
+  /** The connection was lost during COMMIT, so nobody knows whether it happened. */
+  unknown?: boolean
+}
+
+function commitFailed(run: Run<unknown>, error: unknown): void {
+  run.outcome.unknown = kindOf(run.root, error) === "connection"
 }
 
 /** The error of a statement the transaction itself needed: BEGIN, COMMIT or ROLLBACK. */
-function boundaryError(run: Run<unknown>, cause: unknown, sql: string): unknown {
+function boundaryError(
+  run: Run<unknown>,
+  cause: unknown,
+  sql: string,
+  params: readonly unknown[] = [],
+): unknown {
   const { root: driver, context, site } = run
-  return atCaller(wrapDriverError(cause, { driver, context, sql, params: [] }), site)
+  return atCaller(wrapDriverError(cause, { driver, context, sql, params }), site)
 }
 
 /** Runs the callback on `conn` and settles as the transaction has to: commit or roll back. */
@@ -205,6 +236,7 @@ function inside<T>(run: Run<T>, conn: Driver, parent?: Scope): { scope: Scope; d
     limit,
     tx,
   })
+  run.outcome.scope = scope
   const body = async (): Promise<T> => {
     // A backstop for a client that dies: the server then gives up on each statement by itself.
     if (dialect === "pg" && timeoutMs > 0) {
@@ -231,21 +263,24 @@ async function beginCommit<T>(run: Run<T>, driver: Driver, parent?: Scope): Prom
   const { signal } = run.limit
   if (signal?.aborted) throw abortError(signal)
   const printer = new TclPrinter(dialect)
-  const send = async (sql: string): Promise<void> => {
+  const send = async (sql: string, params: readonly unknown[] = []): Promise<void> => {
     try {
-      await driver.execute(sql, [])
+      await driver.execute(sql, params)
     } catch (cause) {
-      throw boundaryError(run, cause, sql)
+      throw boundaryError(run, cause, sql, params)
     }
   }
   const end = (node: TclNode): Promise<void> => send(printer.print(node).sql)
   const reset = async (): Promise<void> => {
-    const sql = isolationReset(dialect, options)
-    if (!sql) return
-    try {
-      await send(sql)
-    } catch {
-      // The transaction has ended either way; a broken session fails its next statement.
+    const isolation = isolationReset(dialect, options)
+    const statements: SettingStatement[] = unsetStatements(dialect, options.settings)
+    if (isolation) statements.push({ sql: isolation, params: [] })
+    for (const { sql, params } of statements) {
+      try {
+        await send(sql, params)
+      } catch {
+        // The transaction has ended either way; a broken session fails its next statement.
+      }
     }
   }
   const rollbackQuietly = async (): Promise<void> => {
@@ -261,6 +296,13 @@ async function beginCommit<T>(run: Run<T>, driver: Driver, parent?: Scope): Prom
     await rollbackQuietly()
     await reset()
     throw abortError(signal)
+  }
+  try {
+    for (const { sql, params } of setStatements(dialect, options.settings)) await send(sql, params)
+  } catch (err) {
+    await rollbackQuietly()
+    await reset()
+    throw err
   }
   const { scope, done } = inside(run, driver, parent)
   let value: T
@@ -281,6 +323,7 @@ async function beginCommit<T>(run: Run<T>, driver: Driver, parent?: Scope): Prom
   try {
     await end({ type: "tcl_commit" })
   } catch (err) {
+    commitFailed(run, err)
     await rollbackQuietly()
     await reset()
     throw err
@@ -326,13 +369,12 @@ async function throughDriver<T>(
       else wrapRollbackError(run, error, printer.print({ type: "tcl_rollback" }).sql)
       throw error
     }
-    throw boundaryError(
-      run,
-      cause,
-      scope === undefined
-        ? beginStatements(dialect, options).at(-1)!
-        : printer.print({ type: "tcl_commit" }).sql,
-    )
+    if (scope === undefined) {
+      throw boundaryError(run, cause, beginStatements(dialect, options).at(-1)!)
+    }
+    const error = boundaryError(run, cause, printer.print({ type: "tcl_commit" }).sql)
+    commitFailed(run, error)
+    throw error
   }
 }
 
@@ -352,7 +394,7 @@ export async function runTransaction<T>(args: {
   driver: Driver
   pin: Scope | undefined
   dialect: SQLDialect
-  options: TransactionOptions & RunOptions
+  options: TransactionOptions & RunOptions & { readonly retry?: RetryOptions }
   context: RunContext | undefined
   fn: (scope: Scope) => Promise<T>
 }): Promise<T> {
@@ -363,17 +405,19 @@ export async function runTransaction<T>(args: {
   if (signal?.aborted) throw abortError(signal)
   assertTimeout(timeoutMs)
   if (label !== undefined) assertLabel(label)
+  const retry = retryPolicy(args.options.retry)
   const root = pin ? pin.root : driver
   assertTransactionOptions(dialect, options)
   assertInteractive(root, options.isolation)
-  if ((args.options as { settings?: unknown }).settings !== undefined) assertSettings(root)
+  if (options.settings !== undefined) assertSettings(root)
   if (pin) pin.check()
   else if (!driver.transaction && driver.connection !== "single") {
     throw new TransactionNotSupportedError()
   }
 
-  const limit = startLimit({ signal, timeoutMs, label, scope: "transaction" })
-  const inner = (settled: () => void, tx: TxRun): Promise<T> => {
+  const whole = startLimit({ signal, timeoutMs, label, scope: "transaction" })
+  const limit = retry ? limitOfRun(whole) : whole
+  const inner = (settled: () => void, tx: TxRun, outcome: Outcome): Promise<T> => {
     const run: Run<T> = {
       root,
       dialect,
@@ -388,6 +432,7 @@ export async function runTransaction<T>(args: {
         limit.pause()
         settled()
       },
+      outcome,
     }
     if (pin) return pin.hold(() => beginCommit(run, pin.driver, pin))
     return withDriverLock(driver, limit.signal, () =>
@@ -396,12 +441,49 @@ export async function runTransaction<T>(args: {
         : beginCommit(run, driver),
     )
   }
+  const once = async (attempt: number): Promise<T> => {
+    const outcome: Outcome = {}
+    let txId: number | undefined
+    let over = false
+    let finished: Promise<void> = Promise.resolve()
+    const after = async (phase: CallbackPhase): Promise<void> => {
+      const { scope } = outcome
+      if (scope === undefined || outcome.unknown) return
+      const { callbacks, depth } = scope
+      const list = phase === "after-commit" ? callbacks.committed() : callbacks.rolledBack()
+      await runCallbacks(list, phase, { context, txId, attempt, depth, label })
+    }
+    let value: T
+    try {
+      value = await runWithTxEvents(context, label, attempt, (tx) => {
+        txId = tx.id
+        return untilSettled(limit.signal, (settled) => {
+          const done = inner(settled, tx, outcome)
+          const mark = (): void => {
+            over = true
+          }
+          finished = done.then(mark, mark)
+          return finished.then(() => done)
+        })
+      })
+    } catch (error) {
+      // An abort rejects before ROLLBACK is sent; the callbacks then follow it by themselves.
+      const rolledBack = finished.then(() => after("after-rollback"))
+      if (over) await rolledBack
+      throw error
+    }
+    await after("after-commit")
+    return value
+  }
+  const raw = context?.errors?.wrapDriverErrors === false
+  const retryable = (error: unknown): boolean => {
+    const kind = raw || error instanceof DbError ? kindOf(root, error) : undefined
+    return kind === "deadlock" || kind === "serialization"
+  }
   try {
-    return await runWithTxEvents(context, label, (tx) =>
-      untilSettled(limit.signal, (settled) => inner(settled, tx)),
-    )
+    return await (retry ? runWithRetry(retry, whole.signal, retryable, once) : once(1))
   } finally {
-    limit.dispose()
+    whole.dispose()
   }
 }
 
@@ -419,15 +501,9 @@ export async function runSavepoint<T>(
   }
   assertSavepoints(parent.root)
   const name = `sumak_sp_${parent.depth}`
-  const printer = new TclPrinter(dialect)
-  const send = (node: TclNode): Promise<unknown> =>
-    runExecute(
-      parent.direct,
-      describeStatement(printer.print(node), new StatementInfo(node)),
-      undefined,
-      { ...context, timeoutMs: undefined },
-    )
-  return parent.hold(async () => {
+  const send = (node: TclNode): Promise<void> => sendTcl(parent, dialect, context, node)
+  let undone: Callback[] = []
+  const run = parent.hold(async () => {
     await send({ type: "tcl_savepoint", name })
     const child = new Scope({
       kind: "savepoint",
@@ -440,19 +516,44 @@ export async function runSavepoint<T>(
     try {
       const value = await runScoped(child, () => fn(child))
       if (dialect !== "mssql") await send({ type: "tcl_release_savepoint", name })
+      parent.callbacks.adopt(child.callbacks)
       return value
     } catch (err) {
       if (!parent.isAborted() && !parent.ended) {
         try {
           await send({ type: "tcl_rollback", toSavepoint: name })
+          undone = child.callbacks.rolledBack()
         } catch (rollbackError) {
           attachRollbackError(err, rollbackError)
           parent.markFailed(err)
         }
       }
+      parent.callbacks.adoptRollback(child.callbacks)
       throw err
     }
   })
+  try {
+    return await run
+  } finally {
+    await runUndone(parent, context, undone)
+  }
+}
+
+/** Sends a savepoint statement on the connection of `scope`, whose queue the caller holds. */
+export async function sendTcl(
+  scope: Scope,
+  dialect: SQLDialect,
+  context: RunContext,
+  node: TclNode,
+): Promise<void> {
+  const statement = describeStatement(new TclPrinter(dialect).print(node), new StatementInfo(node))
+  await runExecute(scope.direct, statement, undefined, { ...context, timeoutMs: undefined })
+}
+
+/** The `afterRollback` callbacks of a savepoint in `scope` that was rolled back. */
+export function runUndone(scope: Scope, context: RunContext, undone: Callback[]): Promise<void> {
+  const { txId, attempt } = context
+  return runCallbacks(undone, "after-rollback", { context, txId, attempt, depth: scope.depth })
 }
 
 /** `db.connection(fn)`: one connection for the whole callback, without a transaction. */

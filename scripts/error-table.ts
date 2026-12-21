@@ -48,6 +48,7 @@ const {
   RowScopeError,
   TooManyRowsError,
   TransactionClosedError,
+  TransactionCloseError,
   TransactionNotSupportedError,
   TransactionRolledBackError,
   UnknownAliasError,
@@ -106,7 +107,7 @@ export const ERROR_SAMPLES: readonly ErrorSample[] = [
     name: "ConnectionClosedError",
     entry: "sumak",
     make: () => new ConnectionClosedError(),
-    when: "A pinned instance is used after its `db.connection()` callback settled.",
+    when: "A pinned instance is used after its `db.connection()` callback settled, or any instance after `db.close()`.",
   },
   {
     name: "ConnectionNotSupportedError",
@@ -329,6 +330,12 @@ export const ERROR_SAMPLES: readonly ErrorSample[] = [
     when: "A transaction-scoped instance is used after its transaction ended.",
   },
   {
+    name: "TransactionCloseError",
+    entry: "sumak",
+    make: () => new TransactionCloseError(),
+    when: "`close()` is called on the instance of a transaction or of `db.connection()`.",
+  },
+  {
     name: "TransactionNotSupportedError",
     entry: "sumak",
     make: () => new TransactionNotSupportedError(),
@@ -338,7 +345,7 @@ export const ERROR_SAMPLES: readonly ErrorSample[] = [
     name: "TransactionRolledBackError",
     entry: "sumak",
     make: () => new TransactionRolledBackError(),
-    when: "PostgreSQL answered COMMIT with ROLLBACK.",
+    when: "PostgreSQL answered COMMIT with ROLLBACK. Also the `error` of the event after `trx.rollback()`.",
   },
   {
     name: "UnknownAliasError",

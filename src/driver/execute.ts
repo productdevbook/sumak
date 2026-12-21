@@ -71,6 +71,8 @@ export interface RunContext {
   readonly txId: number | undefined
   readonly depth: number
   readonly attempt: number
+  /** What `db.withContext()` was given. */
+  readonly context?: unknown
   /** The time limit of a statement that has none of its own; 0 or `undefined` for no limit. */
   readonly timeoutMs?: number | undefined
   readonly errors?: ErrorOptions | undefined
@@ -239,6 +241,7 @@ function eventBase(
     txId: context.txId,
     depth: context.depth,
     attempt: context.attempt,
+    context: context.context,
     label: statement.label,
     crossTenantReason: facts?.crossTenantReason,
     id: allocQueryEventId(),

@@ -4,6 +4,9 @@ import type { CompiledQueryFn } from "./builder/compiled.ts"
 import { compiledFor } from "./builder/runners.ts"
 import type { Dialect } from "./dialect/types.ts"
 import { assertDriver, assertTimeouts } from "./driver/capabilities.ts"
+import { assertOpen, closeDriver } from "./driver/close.ts"
+import { startControlled } from "./driver/controlled.ts"
+import type { TransactionControl } from "./driver/controlled.ts"
 import { MissingDriverError, runExecute, runQuery } from "./driver/execute.ts"
 import type { RunContext, SumakExecutor } from "./driver/execute.ts"
 import { isTimeout } from "./driver/limit.ts"
@@ -14,6 +17,7 @@ import { buildResultPlan } from "./driver/result-plan.ts"
 import type { NestedPlan, ResultPlan } from "./driver/result-plan.ts"
 import { buildOutputSources } from "./driver/result-sources.ts"
 import type { OutputSources } from "./driver/result-sources.ts"
+import type { RetryOptions } from "./driver/retry.ts"
 import { rowSchemaOf } from "./driver/row-validation.ts"
 import { gatedDriver } from "./driver/scope.ts"
 import type { Scope } from "./driver/scope.ts"
@@ -29,7 +33,7 @@ import type {
   TransactionOptions,
 } from "./driver/types.ts"
 import type { ErrorOptions } from "./driver/wrap-error.ts"
-import { InvalidArgumentError, InvalidConfigError } from "./errors.ts"
+import { InvalidArgumentError, InvalidConfigError, TransactionCloseError } from "./errors.ts"
 import { normalizeQuery } from "./normalize/query.ts"
 import type { NormalizeOptions } from "./normalize/types.ts"
 import { optimize } from "./optimize/optimizer.ts"
@@ -231,6 +235,8 @@ interface Core {
   readonly timeoutMs: number
   readonly errors: ErrorOptions | undefined
   readonly columnKeys: RunContext["columnKeys"]
+  /** What `withContext()` was given. */
+  readonly context?: unknown
   combinedOnQuery?: OnQueryListener
 }
 
@@ -451,8 +457,9 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
 
   /**
    * Run a block inside a database transaction; commits when it resolves, rolls back when it
-   * throws. The callback gets the same typed object, bound to the transaction's connection; it
-   * refuses every call once the block has ended. Called on that object, it opens a savepoint.
+   * throws. The callback gets the same typed object, bound to the transaction's connection and with
+   * `afterCommit()` and `afterRollback()`; it refuses every call once the block has ended. Called on
+   * that object, it opens a savepoint.
    * `label` names the transaction's own events, not the statements in it. `timeoutMs` limits the
    * whole transaction, from this call: past it nothing is committed.
    *
@@ -464,25 +471,61 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
    *   { isolation: "SERIALIZABLE", timeoutMs: 5000 },
    * )
    * ```
+   *
+   * `retry` runs the callback again after a deadlock or a serialization failure, each time in a new
+   * transaction; `signal` and `timeoutMs` cover all runs and the waits between them.
    */
   async transaction<T>(
-    fn: (tx: Sumak<S, D>) => Promise<T>,
-    options: TransactionOptions & RunOptions = {},
+    fn: (tx: Transaction<S, D>) => Promise<T>,
+    options: TransactionOptions & RunOptions & { readonly retry?: RetryOptions } = {},
   ): Promise<T> {
     const scope = this.#scope
-    const scoped = (s: Scope): Promise<T> => fn(new Sumak<S, D>(this.#core, this.#driver, s))
+    const scoped = (s: Scope): Promise<T> => fn(new Transaction<S, D>(this.#core, this.#driver, s))
     if (scope && scope.kind !== "pin") {
       return runSavepoint(scope, this.#core.dialect.name, options, this.runContext(), scoped)
     }
-    if (!scope && !this.#driver) throw new MissingDriverError()
     return runTransaction({
-      driver: scope ? scope.driver : this.#driver!,
+      driver: scope ? scope.driver : this.#open(),
       pin: scope,
       dialect: this.#core.dialect.name,
       options,
       context: this.runContext(),
       fn: scoped,
     })
+  }
+
+  /**
+   * Begin a transaction and hand it over as an object, for code that cannot be one callback. The
+   * object is the typed database on the transaction's connection with `commit()`, `rollback()` and
+   * named savepoints. `await using` rolls back at the end of the block unless one of the two was
+   * called; without it, call one of them, or the connection is never given back. Takes the options
+   * of `transaction()` except `retry`. Inside a transaction, use `trx.transaction()` or
+   * `trx.savepoint()`.
+   *
+   * ```ts
+   * await using trx = await db.startTransaction({ isolation: "SERIALIZABLE" })
+   * await trx.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).exec()
+   * await trx.commit()
+   * ```
+   */
+  async startTransaction(
+    options: TransactionOptions & RunOptions = {},
+  ): Promise<ControlledTransaction<S, D>> {
+    const pin = this.#scope
+    if (pin && pin.kind !== "pin") {
+      pin.check()
+      throw new InvalidArgumentError(
+        "startTransaction() cannot begin inside a transaction; use trx.transaction() for a savepoint.",
+      )
+    }
+    const { scope, control } = await startControlled({
+      driver: pin ? pin.driver : this.#open(),
+      pin,
+      dialect: this.#core.dialect.name,
+      options,
+      context: this.runContext(),
+    })
+    return new ControlledTransaction<S, D>(this.#core, this.#driver, scope, control)
   }
 
   /**
@@ -498,10 +541,35 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
       this.#scope.check()
       return fn(this)
     }
-    if (!this.#driver) throw new MissingDriverError()
-    return runPinned(this.#driver, options.signal, this.runContext(), (s) =>
+    return runPinned(this.#open(), options.signal, this.runContext(), (s) =>
       fn(new Sumak<S, D>(this.#core, this.#driver, s)),
     )
+  }
+
+  /**
+   * Closes the driver, and with it the pool or connection it was given, once. From then on every
+   * instance built on that driver rejects with `ConnectionClosedError`. sumak does not wait for
+   * calls in flight; the client does what its own `end()` or `close()` does. On the instance of a
+   * transaction or of `db.connection()` it rejects with `TransactionCloseError`.
+   *
+   * ```ts
+   * await db.close()
+   * ```
+   */
+  close(): Promise<void> {
+    if (this.#scope) return Promise.reject(new TransactionCloseError())
+    return this.#driver ? closeDriver(this.#driver) : Promise.resolve()
+  }
+
+  /** `await using db = sumak(...)` calls `close()` at the end of the block. */
+  [Symbol.asyncDispose](): Promise<void> {
+    return this.close()
+  }
+
+  #open(): Driver {
+    if (!this.#driver) throw new MissingDriverError()
+    assertOpen(this.#driver)
+    return this.#driver
   }
 
   /** A new instance with more plugins; this one is unchanged. */
@@ -509,7 +577,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     const adopted = adoptPlugins(this.#core.schema, plugins)
     const core = rebuild(this.#core, [...this.#core.plugins, ...adopted], this.#core.hooks.fork())
     runSetup(core, adopted)
-    return new Sumak<S, D>(core, this.#driver, this.#scope)
+    return this.#on(core)
   }
 
   /** A new instance whose unqualified table names are prefixed with `schema`; `"audit.logs"` is left alone. */
@@ -519,7 +587,36 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
       [...this.#core.plugins, new WithSchemaPlugin(schema)],
       this.#core.hooks,
     )
-    return new Sumak<S, D>(core, this.#driver, this.#scope)
+    return this.#on(core)
+  }
+
+  /**
+   * A new instance on the same driver that carries `context`, such as the current request's user.
+   * Plugin functions get it (`tenantId`, `ability`, `userId`, `defaults`), and so do hooks and
+   * events, as `context`. Its transactions and what `use()` and `withSchema()` make of it keep it.
+   * Hooks are shared with this instance. Making one costs no connection, so make one per request.
+   *
+   * ```ts
+   * import { multiTenant, sumak } from "sumak"
+   * import { pgDialect } from "sumak/pg"
+   *
+   * const app = sumak({
+   *   dialect: pgDialect(),
+   *   schema,
+   *   plugins: [multiTenant({ tables: ["users"], tenantId: (ctx) => ctx.tenantId })],
+   * })
+   * app.withContext({ tenantId: 7 }).selectFrom("users").select("id").toSQL().params // [7]
+   * ```
+   */
+  withContext(context: unknown): Sumak<S, D> {
+    return this.#on({ ...this.#core, context })
+  }
+
+  #on(core: Core): Sumak<S, D> {
+    const scope = this.#scope
+    return scope === undefined || scope.kind === "pin"
+      ? new Sumak<S, D>(core, this.#driver, scope)
+      : new Transaction<S, D>(core, this.#driver, scope)
   }
 
   /** Register a hook handler. Returns the function that removes it. */
@@ -551,12 +648,12 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
 
   driver(): Driver {
     if (this.#scope) return this.#scope.facade
-    if (!this.#driver) throw new MissingDriverError()
-    return gatedDriver(this.#driver)
+    return gatedDriver(this.#open())
   }
 
   driverOrNull(): Driver | undefined {
-    return this.#scope ? this.#scope.facade : this.#driver
+    if (this.#scope) return this.#scope.facade
+    return this.#driver && this.#open()
   }
 
   dialectName(): D {
@@ -597,6 +694,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
       timeoutMs: core.timeoutMs,
       errors: core.errors,
       columnKeys: core.columnKeys,
+      context: core.context,
     }
   }
 
@@ -623,6 +721,8 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
       if (ctx === undefined) {
         ctx = deriveResultContext(plan.query, schemaTableKeys(this.#core.schema))
         if (outputSources !== undefined) ctx = { ...ctx, outputSources }
+        const { context } = this.#core
+        if (context !== undefined) ctx = { ...ctx, context }
         this.#contexts.set(plan, ctx)
       }
       return ctx
@@ -646,8 +746,10 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
 
   /** Rows through the plugins' and hooks' `transformResult`. */
   transformResult(rows: Row[], ctx?: ResultContext): Row[] {
-    let result = this.#core.manager.transformResult(rows, ctx)
-    const hooked = this.#core.hooks.callHook("result:transform", result, ctx)
+    const { context } = this.#core
+    const given = context === undefined ? ctx : { ...ctx, context }
+    let result = this.#core.manager.transformResult(rows, given)
+    const hooked = this.#core.hooks.callHook("result:transform", result, given)
     if (hooked) result = hooked
     return result
   }
@@ -665,6 +767,159 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   /** Run a compiled statement that returns no rows. */
   async executeCompiledNoRows(query: CompiledQuery, options?: RunOptions): Promise<ExecuteResult> {
     return runExecute(this.driver(), query, options, this.runContext())
+  }
+}
+
+/**
+ * What the callback of `db.transaction()` receives: the typed database on the transaction's
+ * connection. It refuses every call once its block has ended.
+ *
+ * ```ts
+ * import type { Transaction } from "sumak"
+ *
+ * declare function sendWelcome(email: string): Promise<void>
+ *
+ * async function signUp(trx: Transaction<typeof schema, "pg">, name: string, email: string) {
+ *   await trx.insertInto("users").values({ name, email }).exec()
+ *   trx.afterCommit(() => sendWelcome(email))
+ * }
+ * ```
+ */
+export class Transaction<S extends AnySchema, D extends SQLDialect = SQLDialect> extends Sumak<
+  S,
+  D
+> {
+  readonly #scope: Scope
+
+  /** @internal Use `db.transaction()`. */
+  constructor(core: Core, driver: Driver | undefined, scope: Scope) {
+    super(core, driver, scope)
+    this.#scope = scope
+  }
+
+  /**
+   * Runs `fn` once the outermost transaction has committed and its connection is free again. The
+   * callbacks run one at a time in the order they were registered, and `db.transaction()` resolves
+   * after the last one. A savepoint that rolls back drops its own. What `fn` throws changes nothing:
+   * it is an `error` event with `txPhase: "after-commit"`, or `console.error` without a listener.
+   *
+   * ```ts
+   * declare function enqueue(job: string, id: number): Promise<void>
+   *
+   * await db.transaction(async (trx) => {
+   *   const user = await trx
+   *     .insertInto("users")
+   *     .values({ name: "Ada", email: "ada@example.com" })
+   *     .returning("id")
+   *     .one()
+   *   trx.afterCommit(() => enqueue("welcome", user.id))
+   * })
+   * ```
+   */
+  afterCommit(fn: () => unknown): void {
+    this.#scope.check()
+    this.#scope.callbacks.afterCommit(fn)
+  }
+
+  /**
+   * Runs `fn` once the transaction, or the savepoint this object belongs to, has rolled back.
+   * Neither list runs when the connection was lost during COMMIT, because the outcome is unknown.
+   *
+   * ```ts
+   * declare function removeUpload(key: string): Promise<void>
+   *
+   * await db.transaction(async (trx) => {
+   *   trx.afterRollback(() => removeUpload("avatars/1.webp"))
+   *   await trx.update("users").set({ bio: "new" }).where(({ users }) => users.id.eq(1)).exec()
+   * })
+   * ```
+   */
+  afterRollback(fn: () => unknown): void {
+    this.#scope.check()
+    this.#scope.callbacks.afterRollback(fn)
+  }
+
+  override use(...plugins: SumakPlugin[]): Transaction<S, D> {
+    return super.use(...plugins) as Transaction<S, D>
+  }
+
+  override withSchema(schema: string): Transaction<S, D> {
+    return super.withSchema(schema) as Transaction<S, D>
+  }
+
+  override withContext(context: unknown): Transaction<S, D> {
+    return super.withContext(context) as Transaction<S, D>
+  }
+}
+
+/**
+ * What `db.startTransaction()` resolves: a {@link Transaction} that ends when you say so.
+ *
+ * ```ts
+ * import type { ControlledTransaction } from "sumak"
+ *
+ * async function addAll(trx: ControlledTransaction<typeof schema, "pg">, titles: string[]) {
+ *   for (const title of titles) {
+ *     await trx.savepoint("post")
+ *     try {
+ *       await trx.insertInto("posts").values({ userId: 1, title }).exec()
+ *     } catch {
+ *       await trx.rollbackTo("post")
+ *     }
+ *   }
+ *   await trx.commit()
+ * }
+ * ```
+ */
+export class ControlledTransaction<
+  S extends AnySchema,
+  D extends SQLDialect = SQLDialect,
+> extends Transaction<S, D> {
+  readonly #control: TransactionControl
+
+  /** @internal Use `db.startTransaction()`. */
+  constructor(core: Core, driver: Driver | undefined, scope: Scope, control: TransactionControl) {
+    super(core, driver, scope)
+    this.#control = control
+  }
+
+  /**
+   * Commits; resolves after COMMIT and the `afterCommit()` callbacks. Rejects, with the transaction
+   * rolled back, for everything `db.transaction()` rejects for. The object is closed either way.
+   */
+  commit(): Promise<void> {
+    return this.#control.commit()
+  }
+
+  /** Rolls back; resolves after ROLLBACK and the `afterRollback()` callbacks. */
+  rollback(): Promise<void> {
+    return this.#control.rollback()
+  }
+
+  /**
+   * Opens a savepoint. The name is letters, digits and underscores, does not start with a digit
+   * and does not start with `sumak_sp_`.
+   */
+  savepoint(name: string): Promise<void> {
+    return this.#control.savepoint(name, this.runContext())
+  }
+
+  /**
+   * Undoes what was done since `savepoint(name)`, which stays open. `afterCommit()` callbacks
+   * registered since then are dropped and the `afterRollback()` ones run.
+   */
+  rollbackTo(name: string): Promise<void> {
+    return this.#control.rollbackTo(name, this.runContext())
+  }
+
+  /** Forgets a savepoint and keeps its work. Sends nothing on SQL Server, which has no RELEASE. */
+  release(name: string): Promise<void> {
+    return this.#control.release(name, this.runContext())
+  }
+
+  /** Rolls back unless `commit()` or `rollback()` was called. */
+  override [Symbol.asyncDispose](): Promise<void> {
+    return this.#control.dispose()
   }
 }
 
@@ -708,7 +963,7 @@ function compileWith(
   let ast = runBeforeHooks(core, node as ASTNode)
   if (core.optimize) ast = optimize(ast, core.optimize)
   const scoped = ast
-  ast = withBinding(binding, () => core.manager.transformNode(scoped))
+  ast = withBinding(binding, () => core.manager.transformNode(scoped), core.context)
   if (core.normalize !== false) ast = normalizeQuery(ast, core.normalize)
 
   assertFiltersRows(ast, core.dialect.name)
@@ -739,6 +994,7 @@ function compileWith(
     node: ast,
     table: extractTableName(ast, core.schema),
     query,
+    ...contextOf(core),
   })
   if (!after || after === query) return query
   return describeStatement(
@@ -747,32 +1003,37 @@ function compileWith(
   )
 }
 
+function contextOf(core: Core): { readonly context?: unknown } {
+  return core.context === undefined ? {} : { context: core.context }
+}
+
 function runBeforeHooks(core: Core, node: ASTNode): ASTNode {
   let ast = node
+  const given = contextOf(core)
   const table = extractTableName(ast, core.schema)
   switch (ast.type) {
     case "select": {
-      const result = core.hooks.callHook("select:before", { node: ast, table })
+      const result = core.hooks.callHook("select:before", { node: ast, table, ...given })
       if (result) ast = result
       break
     }
     case "insert": {
-      const result = core.hooks.callHook("insert:before", { node: ast, table })
+      const result = core.hooks.callHook("insert:before", { node: ast, table, ...given })
       if (result) ast = result
       break
     }
     case "update": {
-      const result = core.hooks.callHook("update:before", { node: ast, table })
+      const result = core.hooks.callHook("update:before", { node: ast, table, ...given })
       if (result) ast = result
       break
     }
     case "delete": {
-      const result = core.hooks.callHook("delete:before", { node: ast, table })
+      const result = core.hooks.callHook("delete:before", { node: ast, table, ...given })
       if (result) ast = result
       break
     }
   }
-  const before = core.hooks.callHook("query:before", { node: ast, table })
+  const before = core.hooks.callHook("query:before", { node: ast, table, ...given })
   if (before) ast = before
   return ast
 }

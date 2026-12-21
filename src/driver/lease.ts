@@ -1,3 +1,5 @@
+import { unsetsSetting } from "./settings.ts"
+
 /** Bookkeeping for one connection: a pooled one while it is checked out, a single one for good. */
 export interface Lease {
   /** Register a statement as sent on the connection. */
@@ -20,9 +22,9 @@ export interface Lease {
 const TRANSACTION_END = /^(?:COMMIT|ROLLBACK)(?: TRANSACTION)?$/
 
 /**
- * A connection is destroyed instead of released when its COMMIT or ROLLBACK failed, when a
- * statement on it was cancelled, or when one was in flight as `signal` fired: a late cancel or
- * reply must not reach its next user.
+ * A connection is destroyed instead of released when its COMMIT or ROLLBACK failed, when a setting
+ * of its transaction could not be unset, when a statement on it was cancelled, or when one was in
+ * flight as `signal` fired: a late cancel or reply must not reach its next user.
  */
 export function lease(signal?: AbortSignal): Lease {
   const pending = new Set<Promise<unknown>>()
@@ -42,7 +44,7 @@ export function lease(signal?: AbortSignal): Lease {
         () => pending.delete(sent),
         () => {
           pending.delete(sent)
-          if (TRANSACTION_END.test(sql)) destroy = true
+          if (TRANSACTION_END.test(sql) || unsetsSetting(sql)) destroy = true
         },
       )
     },

@@ -30,19 +30,24 @@ export interface Binding {
 export type CompileFn = (node: ASTNode, binding?: Binding, options?: PrintOptions) => CompiledQuery
 
 let current: Binding | undefined
+let instanceContext: unknown
 
 /**
  * Run the plugins for a statement; a nested compile inside them starts with its own binding.
+ * `context` is what `db.withContext()` gave the instance that compiles.
  *
  * @internal
  */
-export function withBinding<T>(binding: Binding | undefined, run: () => T): T {
+export function withBinding<T>(binding: Binding | undefined, run: () => T, context?: unknown): T {
   const outer = current
+  const outerContext = instanceContext
   current = binding
+  instanceContext = context
   try {
     return run()
   } finally {
     current = outer
+    instanceContext = outerContext
   }
 }
 
@@ -53,6 +58,16 @@ export function withBinding<T>(binding: Binding | undefined, run: () => T): T {
  */
 export function currentBinding(): Binding | undefined {
   return current
+}
+
+/**
+ * The context of the instance whose statement the plugins run on. Compiling is synchronous, so a
+ * plugin that reads it while it runs never sees another instance's.
+ *
+ * @internal
+ */
+export function currentContext(): unknown {
+  return instanceContext
 }
 
 let lateDefaults = false

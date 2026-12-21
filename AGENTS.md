@@ -60,9 +60,9 @@ src/cli/commands/
 src/dialect/
   capabilities.ts features.ts make.ts mssql.ts mysql.ts pg.ts sqlite.ts types.ts version.ts
 src/driver/
-  capabilities.ts execute.ts insert-id.ts lease.ts limit.ts listeners.ts log.ts native-error.ts
-  redact.ts result-plan.ts result-sources.ts row-validation.ts scope.ts statement.ts transaction.ts
-  types.ts wrap-error.ts
+  callbacks.ts capabilities.ts close.ts controlled.ts execute.ts insert-id.ts lease.ts limit.ts
+  listeners.ts log.ts native-error.ts redact.ts result-plan.ts result-sources.ts retry.ts
+  row-validation.ts scope.ts settings.ts statement.ts transaction.ts types.ts wrap-error.ts
 src/drivers/
   better-sqlite3.ts mssql.ts mysql2.ts pg.ts
 src/introspect/
