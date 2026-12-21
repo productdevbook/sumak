@@ -202,6 +202,8 @@ function attachSetOp(query: SelectNode, next: { op: SetOperator; query: SelectNo
   return { ...query, setOp }
 }
 
+const TRUE: ExpressionNode = Object.freeze({ type: "literal", value: true })
+
 function literal(value: number): ExpressionNode {
   return { type: "literal", value }
 }
@@ -433,8 +435,10 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   }
 
   /**
-   * Keeps the first row of each group of the named columns (`DISTINCT ON`, PostgreSQL).
-   * Order by the same columns to choose which row is first.
+   * Keeps the first row of each group of the named columns (`DISTINCT ON`). Order by the
+   * same columns first, then by what chooses the row. The other databases have no such
+   * clause: they get the same rows from `ROW_NUMBER()` in a derived table, which needs that
+   * `orderBy()` and named columns instead of `selectAll()`.
    *
    * @example
    * ```ts
@@ -444,6 +448,9 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    *   .orderBy("userId")
    *   .toSQL()
    * // SELECT DISTINCT ON ("userId") "userId", "title" FROM "posts" ORDER BY "userId" ASC
+   * // MySQL: SELECT `userId`, `title` FROM (SELECT `userId`, `title`, `userId` AS
+   * //   `sumak_o0`, ROW_NUMBER() OVER (PARTITION BY `userId`) AS `sumak_rn` FROM
+   * //   `posts`) AS `sumak_d` WHERE (`sumak_rn` = 1) ORDER BY `sumak_o0` ASC
    * ```
    */
   distinctOn<C extends ColumnName<S> | (keyof O & string)>(
@@ -638,7 +645,9 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
 
   /**
    * Locks the selected rows: `FOR UPDATE`, `FOR SHARE`, `FOR NO KEY UPDATE` or `FOR KEY
-   * SHARE`. `skipLocked` and `noWait` are exclusive.
+   * SHARE`. `skipLocked` and `noWait` are exclusive. The lock lasts until the transaction
+   * ends. SQL Server takes `update` and `share` as table hints and locks every row the plan
+   * reads: index the columns you filter and order by.
    *
    * @example
    * ```ts
@@ -648,6 +657,8 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    *   .lock({ mode: "update", skipLocked: true })
    *   .toSQL()
    * // SELECT "id" FROM "users" WHERE ("active" = $1) FOR UPDATE SKIP LOCKED
+   * // SQL Server: SELECT [id] FROM [users] WITH (UPDLOCK, ROWLOCK, READPAST) WHERE
+   * //   ([active] = @p0)
    * // params: [true]
    * ```
    */
@@ -991,48 +1002,52 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
 
   /**
    * Adds a `INNER JOIN LATERAL` of a query that may read the tables to its left. The
-   * callback returns a query named with `.as()`.
+   * callback returns a query named with `.as()`. Without `on` the condition is `TRUE`. SQL
+   * Server prints `CROSS APPLY`, which has no condition: put it in the WHERE of the query.
    *
    * @example
    * ```ts
    * db.selectFrom("users")
    *   .innerJoinLateral(({ users }) =>
    *     db.selectFrom("posts").select("title").where(({ posts }) => posts.userId.eq(users.id)).limit(1).as("latest"),
-   *     () => sql<boolean>`true`,
    *   )
    *   .select("name", "title")
    *   .toSQL()
    * // SELECT "name", "title" FROM "users" INNER JOIN LATERAL (SELECT "title" FROM
-   * //   "posts" WHERE ("userId" = "users"."id") LIMIT 1) AS "latest" ON true
+   * //   "posts" WHERE ("userId" = "users"."id") LIMIT 1) AS "latest" ON TRUE
+   * // SQL Server: SELECT [name], [title] FROM [users] CROSS APPLY (SELECT TOP 1 [title]
+   * //   FROM [posts] WHERE ([userId] = [users].[id])) AS [latest]
    * ```
    */
   innerJoinLateral<A extends string, R>(
     source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>,
-    on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
+    on?: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
   ): SelectBuilder<Joined<S, A, R>, O, D, Dia> {
     return this.#join("INNER", [source, on], true) as SelectBuilder<Joined<S, A, R>, O, D, Dia>
   }
 
   /**
    * Adds a `LEFT JOIN LATERAL` of a query that may read the tables to its left. The callback
-   * returns a query named with `.as()`.
+   * returns a query named with `.as()`. Without `on` the condition is `TRUE`. SQL Server
+   * prints `OUTER APPLY`, which has no condition: put it in the WHERE of the query.
    *
    * @example
    * ```ts
    * db.selectFrom("users")
    *   .leftJoinLateral(({ users }) =>
    *     db.selectFrom("posts").select("title").where(({ posts }) => posts.userId.eq(users.id)).limit(1).as("latest"),
-   *     () => sql<boolean>`true`,
    *   )
    *   .select("name", "title")
    *   .toSQL()
    * // SELECT "name", "title" FROM "users" LEFT JOIN LATERAL (SELECT "title" FROM "posts"
-   * //   WHERE ("userId" = "users"."id") LIMIT 1) AS "latest" ON true
+   * //   WHERE ("userId" = "users"."id") LIMIT 1) AS "latest" ON TRUE
+   * // SQL Server: SELECT [name], [title] FROM [users] OUTER APPLY (SELECT TOP 1 [title]
+   * //   FROM [posts] WHERE ([userId] = [users].[id])) AS [latest]
    * ```
    */
   leftJoinLateral<A extends string, R>(
     source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>,
-    on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
+    on?: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
   ): SelectBuilder<Joined<S, A, NullRow<R>>, O, D, Dia> {
     return this.#join("LEFT", [source, on], true) as SelectBuilder<
       Joined<S, A, NullRow<R>>,
@@ -1044,7 +1059,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
 
   /**
    * Adds a `CROSS JOIN LATERAL` of a query that may read the tables to its left. The
-   * callback returns a query named with `.as()`.
+   * callback returns a query named with `.as()`. SQL Server prints `CROSS APPLY`.
    *
    * @example
    * ```ts
@@ -1098,7 +1113,9 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     const onNode =
       type === "CROSS"
         ? undefined
-        : predicateNode(on, `.${type.toLowerCase()}Join`, this.#tables(alias))
+        : lateral && on === undefined
+          ? TRUE
+          : predicateNode(on, `.${type.toLowerCase()}Join`, this.#tables(alias))
     const join: JoinNode = Object.freeze({
       type: "join",
       joinType: type,

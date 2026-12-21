@@ -7,6 +7,11 @@ export function hasPagination(query: SelectNode): boolean {
   return query.orderBy.length > 0 || query.limit !== undefined || query.offset !== undefined
 }
 
+/** @internal */
+export function hasDistinctOn(query: SelectNode): boolean {
+  return query.distinctOn !== undefined && query.distinctOn.length > 0
+}
+
 /**
  * Operations from the first applied to the last.
  *

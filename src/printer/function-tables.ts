@@ -30,6 +30,46 @@ export const WINDOW_ONLY_FUNCTIONS: ReadonlySet<string> = new Set([
 ])
 
 /**
+ * Functions that read a group of rows and return one. A user-defined aggregate is not listed.
+ *
+ * @internal
+ */
+export const AGGREGATE_FUNCTIONS: ReadonlySet<string> = new Set([
+  "COUNT",
+  "SUM",
+  "AVG",
+  "MIN",
+  "MAX",
+  "ANY_VALUE",
+  "STDDEV",
+  "STDDEV_POP",
+  "STDDEV_SAMP",
+  "VARIANCE",
+  "VAR_POP",
+  "VAR_SAMP",
+  "CORR",
+  "COVAR_POP",
+  "COVAR_SAMP",
+  "REGR_SLOPE",
+  "REGR_INTERCEPT",
+  "REGR_R2",
+  "STRING_AGG",
+  "GROUP_CONCAT",
+  "ARRAY_AGG",
+  "JSON_AGG",
+  "JSONB_AGG",
+  "JSON_OBJECT_AGG",
+  "PERCENTILE_CONT",
+  "PERCENTILE_DISC",
+  "MODE",
+  "BIT_AND",
+  "BIT_OR",
+  "BIT_XOR",
+  "BOOL_AND",
+  "BOOL_OR",
+])
+
+/**
  * SQL:92 niladic functions — these are spelled as bare keywords,
  * without parentheses, on MSSQL. Other dialects accept either form
  * but the parens-free version is universally portable.

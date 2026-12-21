@@ -287,9 +287,9 @@ describe("SELECT SQL on every dialect", () => {
   it("distinct on", () => {
     expectSql((q) => q.selectFrom("users").select("name", "age").distinctOn("name"), {
       pg: ['SELECT DISTINCT ON ("name") "name", "age" FROM "users"'],
-      mysql: { throws: "DISTINCT ON is not supported in mysql" },
-      sqlite: { throws: "DISTINCT ON is not supported in sqlite" },
-      mssql: { throws: "DISTINCT ON is not supported in mssql" },
+      mysql: { throws: "DISTINCT ON without an orderBy()" },
+      sqlite: { throws: "DISTINCT ON without an orderBy()" },
+      mssql: { throws: "DISTINCT ON without an orderBy()" },
     })
   })
 
@@ -313,9 +313,7 @@ describe("SELECT SQL on every dialect", () => {
         pg: ['SELECT "id" FROM "users" FOR UPDATE OF "users" SKIP LOCKED'],
         mysql: ["SELECT `id` FROM `users` FOR UPDATE OF `users` SKIP LOCKED"],
         sqlite: { throws: "FOR UPDATE/SHARE is not supported in sqlite" },
-        mssql: {
-          throws: "FOR UPDATE/SHARE (use WITH (UPDLOCK) hints instead) is not supported in mssql",
-        },
+        mssql: ["SELECT [id] FROM [users] WITH (UPDLOCK, ROWLOCK, READPAST)"],
       },
     )
   })
@@ -519,7 +517,7 @@ describe("SELECT SQL on every dialect", () => {
         sqlite: { throws: "LATERAL JOIN is not supported in sqlite" },
         mssql: {
           throws:
-            "LATERAL JOIN (use CROSS APPLY / OUTER APPLY via raw SQL) is not supported in mssql",
+            "a condition on a lateral join (move the join condition into the lateral subquery's WHERE) is not supported in mssql",
         },
       },
     )
@@ -557,7 +555,7 @@ describe("SELECT SQL on every dialect", () => {
         sqlite: { throws: "LATERAL JOIN is not supported in sqlite" },
         mssql: {
           throws:
-            "LATERAL JOIN (use CROSS APPLY / OUTER APPLY via raw SQL) is not supported in mssql",
+            "a condition on a lateral join (move the join condition into the lateral subquery's WHERE) is not supported in mssql",
         },
       },
     )

@@ -46,6 +46,8 @@ The `live-servers` job in `.github/workflows/ci.yml` starts MySQL 8.4 and SQL Se
 
 `types-roundtrip.test.ts` creates a table with every column factory, inserts, reads back and plans to no changes.
 
+`emulation-distinct-on.test.ts` (MySQL, MariaDB) and `emulation-apply.test.ts` (SQL Server) run each query of `../select-emulation-cases.ts` on the server and on PGlite and compare the rows. `emulation-lock.test.ts` holds row locks from two sessions on SQL Server.
+
 The roundtrip suites give each dialect a small test: apply a two-table schema (users + posts with a FK and a UNIQUE), introspect it back, run a SELECT that forces a real plan, then drop. The goal isn't comprehensive coverage — that's what the mocked catalog tests in `test/introspect/` do — but to catch cases where the mock was too forgiving.
 
 If you add a new feature that interacts with dialect-specific catalog quirks (index definitions, CHECK-constraint wrapping, computed columns), consider adding an integration case here alongside the mock test.

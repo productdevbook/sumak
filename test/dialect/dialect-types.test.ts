@@ -45,7 +45,8 @@ describe("sumak() dialect inference", () => {
 describe("Supports<D, F>", () => {
   it("resolves to a boolean literal from FEATURES", () => {
     expectTypeOf<Supports<"pg", "DISTINCT_ON">>().toEqualTypeOf<true>()
-    expectTypeOf<Supports<"mysql", "DISTINCT_ON">>().toEqualTypeOf<false>()
+    expectTypeOf<Supports<"mysql", "DISTINCT_ON">>().toEqualTypeOf<true>()
+    expectTypeOf<Supports<"mysql", "BETWEEN_SYMMETRIC">>().toEqualTypeOf<false>()
     expectTypeOf<Supports<"sqlite", "RETURNING">>().toEqualTypeOf<true>()
     expectTypeOf<Supports<"mssql", "RETURNING">>().toEqualTypeOf<false>()
   })
@@ -56,6 +57,6 @@ describe("Supports<D, F>", () => {
   })
 
   it("FEATURES keeps literal dialect lists", () => {
-    expectTypeOf(FEATURES.DISTINCT_ON.dialects).toEqualTypeOf<readonly ["pg"]>()
+    expectTypeOf(FEATURES.BETWEEN_SYMMETRIC.dialects).toEqualTypeOf<readonly ["pg"]>()
   })
 })

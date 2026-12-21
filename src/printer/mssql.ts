@@ -1,5 +1,6 @@
 import { MSSQL_ACTION_FUNCTION_NAME } from "../ast/mssql-action.ts"
 import type {
+  ASTNode,
   ArrayExprNode,
   BinaryOpNode,
   CTENode,
@@ -12,6 +13,7 @@ import type {
   FunctionCallNode,
   InsertNode,
   IsJsonNode,
+  JoinNode,
   JsonAccessNode,
   LiteralNode,
   MergeNode,
@@ -25,10 +27,15 @@ import type {
 import { assertFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
 import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
+import { outputName } from "../query/map-names.ts"
+import type { CompiledQuery } from "../types.ts"
 import { quoteAlias, quoteIdentifier } from "../utils/identifier.ts"
 import { assertValuesRows } from "../utils/limits.ts"
 import { BasePrinter } from "./base.ts"
-import { collectSetOperationCtes } from "./set-operation.ts"
+import { distinctOnAsRowNumber } from "./distinct-on.ts"
+import { lockHints } from "./lock-hints.ts"
+import type { LockHints } from "./lock-hints.ts"
+import { collectSetOperationCtes, hasDistinctOn } from "./set-operation.ts"
 
 const DATETRUNC_UNITS: Readonly<Record<string, string>> = {
   year: "year",
@@ -65,6 +72,13 @@ const CONDITION_OPS: ReadonlySet<string> = new Set([
   "IS NOT DISTINCT FROM",
 ])
 
+const NEVER_NULL_CONDITIONS: ReadonlySet<string> = new Set(["is_null", "exists"])
+
+function isTrue(node: ExpressionNode): boolean {
+  if (node.type === "literal") return node.value === true
+  return node.type === "raw" && node.sql.trim().toLowerCase() === "true"
+}
+
 function isLogical(node: ExpressionNode): boolean {
   return (
     (node.type === "binary_op" && (node.op === "AND" || node.op === "OR")) ||
@@ -99,17 +113,45 @@ export class MssqlPrinter extends BasePrinter {
   #output: { prefix: string; target: string } | undefined
   #position: "predicate" | "value" = "value"
 
+  #ctes: ReadonlySet<string> = new Set()
+  #locks: LockHints | undefined
+  #outermost = false
+
+  override print(node: ASTNode): CompiledQuery {
+    this.#ctes = new Set("ctes" in node ? node.ctes.map((c) => c.name) : [])
+    this.#outermost = node.type === "select"
+    return super.print(node)
+  }
+
   protected override printSelect(node: SelectNode): string {
     const outer = this.#output
     const position = this.#position
+    const ctes = this.#ctes
+    const locks = this.#locks
+    const outermost = this.#outermost
     this.#output = undefined
     this.#position = "value"
+    this.#locks = undefined
+    this.#outermost = false
     try {
-      return this.#printSelectBody(node)
+      return this.#printSelectBody(
+        hasDistinctOn(node) ? this.#distinctOnAsRowNumber(node, outermost) : node,
+      )
     } finally {
       this.#output = outer
       this.#position = position
+      this.#ctes = ctes
+      this.#locks = locks
+      this.#outermost = outermost
     }
+  }
+
+  /** SQL Server rejects ORDER BY in a subquery without TOP or OFFSET, where the order has no effect. */
+  #distinctOnAsRowNumber(node: SelectNode, outermost: boolean): SelectNode {
+    const numbered = distinctOnAsRowNumber(node, "mssql", (key) => {
+      return isCondition(key) && !NEVER_NULL_CONDITIONS.has(key.type)
+    })
+    return outermost || node.limit || node.offset ? numbered : { ...numbered, orderBy: [] }
   }
 
   /**
@@ -179,6 +221,12 @@ export class MssqlPrinter extends BasePrinter {
   }
 
   protected override printSetOperand(query: SelectNode): string {
+    if (query.lock) {
+      throw new UnsupportedDialectFeatureError(
+        "mssql",
+        `FOR ${query.lock.mode} with a set operation`,
+      )
+    }
     if (query.orderBy.length > 0 && !query.limit && !query.offset) {
       throw new UnsupportedDialectFeatureError(
         "mssql",
@@ -197,9 +245,8 @@ export class MssqlPrinter extends BasePrinter {
     }
     const bodyStart = parts.length
 
-    if (node.distinctOn) {
-      assertFeature(this.info, "DISTINCT_ON")
-    }
+    if (ctes.length > 0) this.#ctes = new Set([...this.#ctes, ...ctes.map((c) => c.name)])
+    if (node.lock) this.#locks = lockHints(node, node.lock, this.#ctes, this.info)
 
     // SQL Server supports OVER but not the SQL:2003 named `WINDOW` clause —
     // there's no way to register a reusable window spec on a SELECT. Reject
@@ -300,14 +347,12 @@ export class MssqlPrinter extends BasePrinter {
       }
     }
 
-    if (node.lock) {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
-        "FOR UPDATE/SHARE (use WITH (UPDLOCK) hints instead)",
-      )
-    }
-
     return parts.join(" ")
+  }
+
+  protected override printTableRef(ref: TableRefNode): string {
+    const table = super.printTableRef(ref)
+    return this.#locks?.tables.has(ref) ? `${table} ${this.#locks.sql}` : table
   }
 
   /**
@@ -373,20 +418,29 @@ export class MssqlPrinter extends BasePrinter {
     )
   }
 
-  /**
-   * MSSQL does not support `LATERAL` — it has `CROSS APPLY` / `OUTER
-   * APPLY` which are semantically similar but syntactically different.
-   * Throw rather than silently emit invalid SQL; users who need the
-   * correlated-subquery pattern on MSSQL should use raw SQL for now.
-   */
-  protected override printJoin(node: import("../ast/nodes.ts").JoinNode): string {
-    if (node.lateral) {
+  /** `LATERAL` is `CROSS APPLY` (inner, cross) or `OUTER APPLY` (left), which take no ON condition. */
+  protected override printJoin(node: JoinNode): string {
+    if (!node.lateral) return super.printJoin(node)
+    if (node.joinType === "RIGHT" || node.joinType === "FULL") {
+      throw new UnsupportedDialectFeatureError("mssql", `${node.joinType} JOIN LATERAL`)
+    }
+    if (node.on && !isTrue(node.on)) {
       throw new UnsupportedDialectFeatureError(
         "mssql",
-        "LATERAL JOIN (use CROSS APPLY / OUTER APPLY via raw SQL)",
+        "a condition on a lateral join (move the join condition into the lateral subquery's WHERE)",
       )
     }
-    return super.printJoin(node)
+    const apply = node.joinType === "LEFT" ? "OUTER APPLY" : "CROSS APPLY"
+    const { table } = node
+    if (table.type === "values_clause") return `${apply} ${this.printValuesClause(table)}`
+    if (table.type === "table_ref") return `${apply} ${this.printTableRef(table)}`
+    if (table.query.columns.some((c) => c.type !== "star" && outputName(c) === undefined)) {
+      throw new UnsupportedDialectFeatureError(
+        "mssql",
+        "a lateral subquery with a column that has no name (give it an alias)",
+      )
+    }
+    return `${apply} ${this.printSubquery(table)}`
   }
 
   /**
@@ -463,7 +517,9 @@ export class MssqlPrinter extends BasePrinter {
     if (node.defaultValues) {
       parts.push("DEFAULT VALUES")
     } else if (node.source) {
+      this.#outermost = true
       parts.push(this.printSelect(node.source))
+      this.#outermost = false
     } else {
       assertValuesRows(node.values.length, node, this.dialect)
       parts.push("VALUES")

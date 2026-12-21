@@ -61,7 +61,7 @@ describe("parity: core DML", () => {
     })
   })
 
-  it("DISTINCT ON is PG-only", () => {
+  it("DISTINCT ON with every column is PG-only", () => {
     assertParity(
       (db) => db.selectFrom("users").selectAll().distinctOn("age").orderBy("age"),
       schema,

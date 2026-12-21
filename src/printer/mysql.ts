@@ -33,6 +33,8 @@ import { GUARD_PREFIX, hasJsonAggregate, PACKET_COLUMN } from "../utils/json-agg
 import { jsonPathLiteral } from "../utils/json-path.ts"
 import { inNestedStatement } from "../utils/nested-statement.ts"
 import { BasePrinter } from "./base.ts"
+import { distinctOnAsRowNumber } from "./distinct-on.ts"
+import { hasDistinctOn } from "./set-operation.ts"
 
 const PACKET: ExpressionNode = Object.freeze({
   type: "aliased_expr",
@@ -321,8 +323,8 @@ export class MysqlPrinter extends BasePrinter {
   }
 
   protected override printSelect(node: SelectNode): string {
-    if (node.distinctOn) {
-      assertFeature(this.info, "DISTINCT_ON")
+    if (hasDistinctOn(node)) {
+      return this.printSelect(distinctOnAsRowNumber(node, this.engine))
     }
     // MySQL 8.0 supports `FOR UPDATE` and `FOR SHARE` only. PG's finer-
     // grained lock modes (`NO KEY UPDATE`, `KEY SHARE`) are unknown to

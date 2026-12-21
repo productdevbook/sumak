@@ -101,14 +101,16 @@ describe("Row locking", () => {
     expect(q.sql).toContain("FOR SHARE")
   })
 
-  it("MSSQL throws on FOR UPDATE", () => {
+  it("MSSQL prints FOR UPDATE as table hints", () => {
     const msdb = sumak({
       dialect: mssqlDialect(),
       schema: defineSchema({
         tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
       }),
     })
-    expect(() => msdb.selectFrom("users").select("id").lock({ mode: "update" }).toSQL()).toThrow()
+    expect(msdb.selectFrom("users").select("id").lock({ mode: "update" }).toSQL().sql).toBe(
+      "SELECT [id] FROM [users] WITH (UPDLOCK, ROWLOCK)",
+    )
   })
 
   it("SQLite throws on FOR UPDATE", () => {

@@ -50,6 +50,7 @@ import type {
 import { isPlaceholder } from "../builder/compiled.ts"
 import { assertFeature } from "../dialect/features.ts"
 import type { DialectLike } from "../dialect/types.ts"
+import type { Engine } from "../dialect/version.ts"
 import {
   InvalidExpressionError,
   UnsupportedDialectFeatureError,
@@ -77,6 +78,7 @@ import {
 } from "./function-tables.ts"
 import {
   collectSetOperationCtes,
+  hasDistinctOn,
   hasPagination,
   setOperations,
   setOperatorLevel,
@@ -102,6 +104,10 @@ export class BasePrinter implements Printer {
   constructor(dialect: SQLDialect, info?: DialectLike) {
     this.dialect = dialect
     this.info = info ?? dialect
+  }
+
+  protected get engine(): Engine {
+    return typeof this.info === "string" ? this.info : this.info.engine
   }
 
   print(node: ASTNode): CompiledQuery {
@@ -293,6 +299,12 @@ export class BasePrinter implements Printer {
   }
 
   protected printSetOperand(query: SelectNode): string {
+    if (this.dialect !== "pg" && hasDistinctOn(query)) {
+      throw new UnsupportedDialectFeatureError(
+        this.engine,
+        "DISTINCT ON in a set operation (name the query with .as() and select from it)",
+      )
+    }
     const sql = this.printSelect(withoutCtes(query))
     return query.setOp || hasPagination(query) ? this.groupSetOperand(sql) : sql
   }

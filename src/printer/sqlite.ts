@@ -19,6 +19,8 @@ import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../error
 import { quoteAlias } from "../utils/identifier.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
 import { BasePrinter } from "./base.ts"
+import { distinctOnAsRowNumber } from "./distinct-on.ts"
+import { hasDistinctOn } from "./set-operation.ts"
 
 /** @internal */
 export class SqlitePrinter extends BasePrinter {
@@ -31,8 +33,8 @@ export class SqlitePrinter extends BasePrinter {
   }
 
   protected override printSelect(node: SelectNode): string {
-    if (node.distinctOn) {
-      assertFeature(this.info, "DISTINCT_ON")
+    if (hasDistinctOn(node)) {
+      return this.printSelect(distinctOnAsRowNumber(node, this.engine))
     }
     if (node.lock) {
       assertFeature(this.info, "FOR_UPDATE")

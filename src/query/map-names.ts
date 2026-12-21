@@ -24,7 +24,8 @@ type Scope = ScopeOf<TableNames, Outputs>
 type Ctes = ReadonlyMap<string, Outputs>
 type Ref = Parameters<typeof scopeOf>[0][number]
 
-function outputName(expr: ExpressionNode): string | undefined {
+/** The name an item of a select list gives its column. */
+export function outputName(expr: ExpressionNode): string | undefined {
   switch (expr.type) {
     case "column_ref":
       return expr.alias ?? expr.column
