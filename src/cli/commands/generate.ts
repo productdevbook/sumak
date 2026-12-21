@@ -17,6 +17,7 @@ import {
   REBUILD,
   REPLACES,
   STATEMENT,
+  dropsForeignKey,
 } from "../../migrate/split-sql.ts"
 import type { CliConfig } from "../config.ts"
 import { CliError } from "../errors.ts"
@@ -123,6 +124,11 @@ function fileText(group: StepGroup, marks: readonly string[] = []): string {
     ...marks,
     ...(group.mode === "none" ? [NO_TRANSACTION] : []),
     ...(group.nodes.some(isRebuild) ? [REBUILD] : []),
+    ...group.nodes.flatMap((n) =>
+      n.type === "rebuild_copy"
+        ? (n.droppedKeys ?? []).map((k) => dropsForeignKey(n.from.name, k.columns, k.table))
+        : [],
+    ),
   ]
   const statements = group.steps.map(({ sql, params }, i) => {
     if (params.length > 0) {

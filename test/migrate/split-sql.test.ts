@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { MigrationFileError } from "../../src/migrate/file-errors.ts"
 import {
+  dropsForeignKey,
   endsTransaction,
   parseMigrationSql,
   splitMigrationSql,
@@ -64,11 +65,21 @@ SELECT '
       "-- sumak:statement\nSELECT 1;\n-- sumak:statement destructve\nSELECT 2;",
     ],
     ["SQL before the first marker", "SELECT 1;\n-- sumak:statement\nSELECT 2;"],
+    ["a foreign key without its parent", '-- sumak:drops foreign key "a" ("b")\nSELECT 1;'],
     ["a header after a statement", "SELECT 1;\n-- sumak:transaction none\n"],
     ["a header after a marker", "-- sumak:statement\n-- sumak:rebuild\nSELECT 1;"],
     ["a rebuild without a transaction", "-- sumak:rebuild\n-- sumak:transaction none\n"],
   ])("throws on %s", (_name, text) => {
     expect(() => splitMigrationSql(text)).toThrow(MigrationFileError)
+  })
+
+  it("takes the header that drops a foreign key, with any name in quotes", () => {
+    const header = dropsForeignKey('a"b', ["x, y", "z)"], "The Parent")
+    expect(header).toBe('-- sumak:drops foreign key "a""b" ("x, y", "z)") REFERENCES "The Parent"')
+    expect(splitMigrationSql(`-- sumak:rebuild\n${header}\nSELECT 1;`).headers).toEqual([
+      "-- sumak:rebuild",
+      header,
+    ])
   })
 
   it("names the file in the error", () => {

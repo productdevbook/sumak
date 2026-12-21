@@ -629,3 +629,87 @@ describe("a table renamed in the same plan as a rebuild", () => {
     await expectClean()
   })
 })
+
+describe("a rebuild of a table with a foreign key the plan does not know", () => {
+  const id = integer().primaryKey()
+  const free = integer()
+  const tied = integer().references("p", "id")
+  const t = (p_id: unknown, title: unknown = text()) => ({ id, p_id, q_id: integer(), title })
+  const required = text().notNull()
+  const keys = async () => (await query("PRAGMA foreign_key_list(t)")).map((r) => r.from).sort()
+  const create = (p_id: string, q_id = "integer") =>
+    raw.exec(`
+      CREATE TABLE p (id integer PRIMARY KEY NOT NULL);
+      CREATE TABLE q (id integer PRIMARY KEY NOT NULL);
+      CREATE TABLE t (id integer PRIMARY KEY NOT NULL, p_id ${p_id}, q_id ${q_id}, title text);
+      INSERT INTO p VALUES (1);
+      INSERT INTO q VALUES (1);
+      INSERT INTO t VALUES (1, 1, 1, 'a');
+    `)
+  const P = "integer REFERENCES p (id)"
+  const Q = "integer REFERENCES q (id)"
+  const [parent, other] = [{ id }, { id }]
+
+  it("rolls back and names each key", async () => {
+    create(P, Q)
+    const before = { p: parent, q: other, t: t(free) }
+    const next = { p: parent, q: other, t: t(free, required) }
+    const error = await applyMigration(connect(next), before, next).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(InvalidMigrationPlanError)
+    expect((error as Error).message).toContain('foreign key ("p_id") REFERENCES "p" of "t"')
+    expect((error as Error).message).toContain('foreign key ("q_id") REFERENCES "q" of "t"')
+    expect((error as Error).message).toContain("readLiveSchema()")
+    expect(await keys()).toEqual(["p_id", "q_id"])
+    expect(await query("SELECT * FROM t")).toEqual([{ id: 1, p_id: 1, q_id: 1, title: "a" }])
+    await expectClean()
+  })
+
+  it("names only the key the before schema lacks", async () => {
+    create(P, Q)
+    const before = { p: parent, q: other, t: t(tied) }
+    const next = { p: parent, q: other, t: t(free, required) }
+    const error = await applyMigration(connect(next), before, next).catch((e: unknown) => e)
+    expect((error as Error).message).toContain('("q_id") REFERENCES "q"')
+    expect((error as Error).message).not.toContain('"p_id"')
+    expect(await keys()).toEqual(["p_id", "q_id"])
+  })
+
+  it("drops a key the schema removes, from two schemas and from the live one", async () => {
+    create(P)
+    const before = { p: parent, q: other, t: t(tied) }
+    const next = { p: parent, q: other, t: t(free) }
+    const plan = planMigration(connect(next), before, next)
+    expect(plan.nodes.find((n) => n.type === "rebuild_copy")).toMatchObject({
+      droppedKeys: [{ columns: ["p_id"], table: "p" }],
+    })
+    await applyMigration(connect(next), before, next)
+    expect(await keys()).toEqual([])
+    raw.exec("DROP TABLE t; DROP TABLE p; DROP TABLE q")
+    create(P)
+    await push(next)
+    expect(await keys()).toEqual([])
+    await expectClean()
+  })
+
+  it("lets a key go with the column the plan drops", async () => {
+    create(P)
+    const { p_id: _gone, ...rest } = t(free)
+    const next = { p: parent, q: other, t: rest }
+    const before = { p: parent, q: other, t: t(free, required) }
+    await applyMigration(connect(next), before, next, { allowDestructive: true })
+    expect(await keys()).toEqual([])
+  })
+
+  it("follows a parent renamed in the same plan, whether the key stays or goes", async () => {
+    const before = { p: parent, q: other, t: t(tied) }
+    for (const stays of [true, false]) {
+      raw.exec("DROP TABLE IF EXISTS t; DROP TABLE IF EXISTS renamed; DROP TABLE IF EXISTS q")
+      create(P)
+      const p_id = stays ? integer().references("renamed", "id") : free
+      const next = { renamed: parent, q: other, t: t(p_id, required) }
+      await applyMigration(connect(next), before, next, { renames: { tables: { p: "renamed" } } })
+      expect(await keys()).toEqual(stays ? ["p_id"] : [])
+    }
+    await expectClean()
+  })
+})

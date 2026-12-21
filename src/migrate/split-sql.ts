@@ -1,4 +1,5 @@
 import type { SQLDialect } from "../types.ts"
+import { quoteIdentifier } from "../utils/identifier.ts"
 import { MigrationFileError } from "./file-errors.ts"
 
 /** What {@link splitMigrationSql} finds in a migration file. */
@@ -30,7 +31,16 @@ export const REBUILD = "-- sumak:rebuild"
 export const BASELINE = "-- sumak:baseline"
 export const REPLACES = "-- sumak:replaces"
 
-const HEADER = /^-- sumak:(?:transaction none|rebuild|baseline|replaces \d{14}(?: \d{14})*)$/
+/** The header by which a rebuild may lose a foreign key; SQLite has no name for one. */
+export function dropsForeignKey(table: string, columns: readonly string[], parent: string): string {
+  const quoted = (name: string): string => quoteIdentifier(name, "sqlite")
+  return `-- sumak:drops foreign key ${quoted(table)} (${columns.map(quoted).join(", ")}) REFERENCES ${quoted(parent)}`
+}
+
+const QUOTED = '"(?:[^"]|"")+"'
+const HEADER = new RegExp(
+  `^-- sumak:(?:transaction none|rebuild|baseline|replaces \\d{14}(?: \\d{14})*|drops foreign key ${QUOTED} \\(${QUOTED}(?:, ${QUOTED})*\\) REFERENCES ${QUOTED})$`,
+)
 
 /**
  * Read a migration file: its headers and its statements. With a `-- sumak:statement` line in the

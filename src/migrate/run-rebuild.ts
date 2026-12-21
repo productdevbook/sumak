@@ -6,6 +6,7 @@ import { quoteIdentifier } from "../utils/identifier.ts"
 import type { MigrationDb } from "./db.ts"
 import { NO_LIMIT } from "./lock.ts"
 import { REBUILD_PREFIX } from "./rebuild-sqlite.ts"
+import { dropsForeignKey } from "./split-sql.ts"
 import { isAutoincrement, tableParts, undeclarableClauses } from "./sqlite-text.ts"
 
 interface PlannedNodes {
@@ -166,10 +167,70 @@ async function assertCopiesAll(driver: Driver, node: RebuildCopyNode): Promise<v
     )
   }
 
+  await assertKeepsForeignKeys(driver, table, {
+    marks: (node.droppedKeys ?? []).map((k) => dropsForeignKey(table, k.columns, k.table)),
+    leaves: (column) => left.has(column) && !target.has(column),
+    advice: () =>
+      "The plan does not know it: plan from readLiveSchema(), or declare it in both schemas.",
+  })
   const stored = await objects(driver)
   const text = (name: string): string =>
     stored.find((o) => o.type === "table" && key(o.name) === key(name))?.sql ?? ""
   assertKeepsClauses("the rebuild was rolled back", table, text(table), text(node.to.name))
+}
+
+interface ForeignKey {
+  readonly columns: readonly string[]
+  readonly parent: string
+}
+
+async function foreignKeysOf(driver: Driver, table: string): Promise<ForeignKey[]> {
+  const rows = await driver.query(
+    `PRAGMA foreign_key_list(${quoteIdentifier(table, "sqlite")})`,
+    [],
+  )
+  const found = new Map<number, { columns: string[]; parent: string }>()
+  for (const r of [...rows].sort((a, b) => Number(a.seq) - Number(b.seq))) {
+    const id = Number(r.id)
+    const entry = found.get(id) ?? { columns: [], parent: String(r.table) }
+    entry.columns.push(String(r.from))
+    found.set(id, entry)
+  }
+  return [...found.values()]
+}
+
+const sameKey = (a: ForeignKey, b: ForeignKey): boolean =>
+  key(a.parent) === key(b.parent) &&
+  a.columns.map(key).sort().join("\0") === b.columns.map(key).sort().join("\0")
+
+/** Compare the live keys of `table` with those of the table made to replace it. */
+export async function assertKeepsForeignKeys(
+  driver: Driver,
+  table: string,
+  rules: {
+    /** A {@link dropsForeignKey} line for each key that may go; other lines are ignored. */
+    readonly marks: readonly string[]
+    /** Whether the rebuild gives up a column, by its name in lower case; its keys go with it. */
+    readonly leaves: (column: string) => boolean
+    /** What to do about the lost keys, from the marks that would let them go. */
+    readonly advice: (marks: readonly string[]) => string
+  },
+): Promise<void> {
+  const kept = await foreignKeysOf(driver, `${REBUILD_PREFIX}${table}`)
+  const marks = new Set(rules.marks.map(key))
+  const markOf = (k: ForeignKey): string => dropsForeignKey(table, k.columns, k.parent)
+  const lost = (await foreignKeysOf(driver, table)).filter(
+    (k) =>
+      !kept.some((other) => sameKey(k, other)) &&
+      !marks.has(key(markOf(k))) &&
+      !k.columns.some((c) => rules.leaves(key(c))),
+  )
+  if (lost.length === 0) return
+  const list = (names: readonly string[]): string =>
+    names.map((n) => quoteIdentifier(n, "sqlite")).join(", ")
+  throw new InvalidMigrationPlanError(
+    `the rebuild was rolled back, it would lose ${lost.map((k) => `foreign key (${list(k.columns)}) REFERENCES ${list([k.parent])} of ${list([table])}`).join(", ")}. ${rules.advice(lost.map(markOf))}`,
+  )
 }
 
 export function assertKeepsClauses(

@@ -406,7 +406,7 @@ async function rehearseFile(tx: MigrationDb, file: ParsedFile, enforced: boolean
     }
   }
   if (tx.dialectName() === "sqlite" && file.headers.includes(REBUILD)) {
-    await checkedFileRebuild(tx, file.statements, run)
+    await checkedFileRebuild(tx, file, run)
     return
   }
   await run()
@@ -533,7 +533,7 @@ async function runStatements(
       })
     }
   }
-  await (how.rebuilds ? checkedFileRebuild(conn, statements, run) : run())
+  await (how.rebuilds ? checkedFileRebuild(conn, file, run) : run())
   await updateRow(conn, {
     id,
     checksum,

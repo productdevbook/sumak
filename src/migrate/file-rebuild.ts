@@ -6,6 +6,7 @@ import { REBUILD_PREFIX } from "./rebuild-sqlite.ts"
 import {
   assertForeignKeys,
   assertKeepsClauses,
+  assertKeepsForeignKeys,
   assertSchemaParses,
   key,
   objects,
@@ -41,9 +42,10 @@ const nameIn = (pattern: RegExp, sql: string): string | undefined =>
  */
 export async function checkedFileRebuild<T>(
   tx: MigrationDb,
-  statements: readonly Statement[],
+  file: { readonly headers: readonly string[]; readonly statements: readonly Statement[] },
   run: (before: (statement: Statement) => Promise<void>) => Promise<T>,
 ): Promise<T> {
+  const { headers, statements } = file
   const driver = tx.driverOrNull()!
   const rebuilt = new Set(
     statements.flatMap((s) => {
@@ -65,7 +67,7 @@ export async function checkedFileRebuild<T>(
   const result = await run(async (statement) => {
     await setLegacy(!RENAME.test(statement.sql) || RENAME_NEW.test(statement.sql))
     const table = nameIn(COPY, statement.sql)
-    if (table !== undefined) await assertCopyKeeps(driver, table, statement)
+    if (table !== undefined) await assertCopyKeeps(driver, table, statement, headers)
   })
   await setLegacy(false)
 
@@ -85,7 +87,12 @@ export async function checkedFileRebuild<T>(
   return result
 }
 
-async function assertCopyKeeps(driver: Driver, table: string, copy: Statement): Promise<void> {
+async function assertCopyKeeps(
+  driver: Driver,
+  table: string,
+  copy: Statement,
+  headers: readonly string[],
+): Promise<void> {
   const next = `${REBUILD_PREFIX}${table}`
   const stored = await objects(driver)
   const textOf = (name: string): string =>
@@ -95,8 +102,8 @@ async function assertCopyKeeps(driver: Driver, table: string, copy: Statement): 
     driver.query(`PRAGMA table_xinfo(${quoteIdentifier(name, "sqlite")})`, [])
 
   const target = await columnsOf(next)
+  const names = new Set(target.map((c) => key(String(c.name))))
   if (!copy.destructive) {
-    const names = new Set(target.map((c) => key(String(c.name))))
     const lost = (await columnsOf(table))
       .map((c) => String(c.name))
       .filter((name) => !names.has(key(name)) && !key(copy.sql).includes(`"${key(name)}"`))
@@ -106,6 +113,12 @@ async function assertCopyKeeps(driver: Driver, table: string, copy: Statement): 
       )
     }
   }
+  await assertKeepsForeignKeys(driver, table, {
+    marks: headers,
+    leaves: (column) => copy.destructive && !names.has(column),
+    advice: (marks) =>
+      `Add it to the CREATE TABLE in the file, or drop it with this at the top of the file:\n${marks.join("\n")}`,
+  })
   assertKeepsClauses("the rebuild was rolled back", table, oldText, newText)
   const primary = target.filter((c) => Number(c.pk) > 0)
   const countsRowids =

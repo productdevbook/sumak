@@ -1852,6 +1852,8 @@ export interface RebuildCopyNode {
   columns: { name: string; value?: ExpressionNode }[]
   /** Columns of `from` whose values the plan gives up; any other that is not copied stops the run. */
   left?: string[]
+  /** The foreign keys the schema removes, except those whose column goes away. */
+  droppedKeys?: { columns: string[]; table: string }[]
   /** Set when a column is left behind or a type narrows. */
   destructive?: boolean
 }
