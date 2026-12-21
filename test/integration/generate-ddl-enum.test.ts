@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { generateDDL } from "../../src/builder/ddl/db.ts"
@@ -10,6 +10,7 @@ import { defineSchema } from "../../src/schema/define-schema.ts"
 import { namedEnum } from "../../src/schema/named-enum.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
+import { sharedPglite } from "./shared-pglite.ts"
 
 const mood = namedEnum("ge_mood", ["sad", "it's ok", "$sumak$"])
 const level = namedEnum("ge_ns.level", ["low", "high"])
@@ -29,7 +30,7 @@ const schema = defineSchema({
 let pg: PGlite
 
 beforeAll(async () => {
-  pg = new PGlite()
+  pg = await sharedPglite()
 })
 
 afterAll(async () => {
