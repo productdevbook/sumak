@@ -53,6 +53,18 @@ describe("a MariaDB statement with jsonAgg", () => {
     )
   })
 
+  it("returns the packet size through the derived table of distinctOn()", () => {
+    const q = db
+      .selectFrom("posts")
+      .select(({ posts }) => ({ title: posts.title, ids: jsonAgg(posts.id) }))
+      .groupBy("title", "userId")
+      .distinctOn("title")
+      .orderBy("title")
+    expect(q.toSQL().sql).toBe(
+      `${PREFIX}SELECT \`title\`, \`ids\`, \`sumak_packet\` FROM (SELECT \`title\` AS \`title\`, JSON_ARRAYAGG(\`id\`) AS \`ids\`, ${PACKET}, \`title\` AS \`sumak_o0\`, ROW_NUMBER() OVER (PARTITION BY \`title\`) AS \`sumak_rn\` FROM \`posts\` GROUP BY \`title\`, \`userId\`) AS \`sumak_d\` WHERE (\`sumak_rn\` = 1) ORDER BY \`sumak_o0\` ASC`,
+    )
+  })
+
   it("adds the packet size once, to the outer select of a nested aggregate", () => {
     expect(
       db

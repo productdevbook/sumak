@@ -107,6 +107,9 @@ jobs:
           test/integration/mysql.test.ts
           test/integration/dockerized/pg-versions.test.ts
           test/integration/dockerized/mysql-upsert.test.ts
+          test/integration/dockerized/emulation-distinct-on.test.ts
+          test/integration/dockerized/emulation-apply.test.ts
+          test/integration/dockerized/emulation-lock.test.ts
       - name: 🧪 Query events, labels and redaction
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
@@ -193,11 +196,14 @@ jobs:
       - name: ⏳ Wait for MariaDB
         run: node .github/scripts/wait-for-databases.mjs
       - name: 🧪 MariaDB ${{ matrix.mariadb }}
+        env:
+          LIVE_MYSQL_PORT: "3308"
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/mariadb.test.ts
           test/integration/dockerized/mariadb-json-aggregate.test.ts
           test/integration/dockerized/mysql-upsert.test.ts
+          test/integration/dockerized/emulation-distinct-on.test.ts
       - name: 🧪 Query events, labels and redaction on MariaDB ${{ matrix.mariadb }}
         env:
           LIVE_OBSERVABILITY: mariadb

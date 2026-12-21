@@ -63,8 +63,8 @@ export const FEATURES = {
   },
   DISTINCT_ON: {
     label: "DISTINCT ON",
-    dialects: ["pg"],
-    since: { pg: "15" },
+    dialects: ["pg", "mysql", "sqlite", "mssql"],
+    since: { pg: "15", mysql: "8.4", mariadb: "10.11", sqlite: "3.45", mssql: "2019" },
     hint: "Use ROW_NUMBER() OVER (PARTITION BY …) in a subquery and keep row 1.",
   },
   INTERSECT_ALL: {
@@ -99,8 +99,8 @@ export const FEATURES = {
   },
   LATERAL_JOIN: {
     label: "LATERAL JOIN",
-    dialects: ["pg", "mysql"],
-    since: { pg: "15", mysql: "8.4" },
+    dialects: ["pg", "mysql", "mssql"],
+    since: { pg: "15", mysql: "8.4", mssql: "2019" },
     hint: "Use a correlated subquery or a window function.",
   },
   FULL_OUTER_JOIN: {
@@ -175,8 +175,8 @@ export const FEATURES = {
   // ── Row locking ───────────────────────────────────────────────────
   FOR_UPDATE: {
     label: "FOR UPDATE/SHARE",
-    dialects: ["pg", "mysql"],
-    since: { pg: "15", mysql: "8.4", mariadb: "10.11" },
+    dialects: ["pg", "mysql", "mssql"],
+    since: { pg: "15", mysql: "8.4", mariadb: "10.11", mssql: "2019" },
     hint: "Lock by writing inside a transaction.",
   },
   FOR_NO_KEY_UPDATE: {
@@ -187,20 +187,20 @@ export const FEATURES = {
   },
   FOR_UPDATE_OF: {
     label: "FOR UPDATE OF",
-    dialects: ["pg"],
-    since: { pg: "15" },
+    dialects: ["pg", "mssql"],
+    since: { pg: "15", mssql: "2019" },
     hint: "Use plain FOR UPDATE.",
   },
   SKIP_LOCKED: {
     label: "SKIP LOCKED",
-    dialects: ["pg", "mysql"],
-    since: { pg: "15", mysql: "8.4", mariadb: "10.6" },
+    dialects: ["pg", "mysql", "mssql"],
+    since: { pg: "15", mysql: "8.4", mariadb: "10.6", mssql: "2019" },
     hint: "Remove the modifier; no portable form exists.",
   },
   NOWAIT: {
     label: "NOWAIT",
-    dialects: ["pg", "mysql"],
-    since: { pg: "15", mysql: "8.4", mariadb: "10.11" },
+    dialects: ["pg", "mysql", "mssql"],
+    since: { pg: "15", mysql: "8.4", mariadb: "10.11", mssql: "2019" },
     hint: "Remove the modifier; no portable form exists.",
   },
 

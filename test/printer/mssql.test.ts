@@ -84,14 +84,14 @@ describe("MssqlPrinter", () => {
       expect(r.sql).toBe("SELECT * FROM [users] ORDER BY [id] ASC OFFSET 5 ROWS")
     })
 
-    it("throws on FOR UPDATE", () => {
+    it("prints FOR UPDATE as table hints", () => {
       const node: SelectNode = {
         ...createSelectNode(),
         columns: [star()],
         from: { type: "table_ref", name: "users" },
         lock: { mode: "UPDATE" },
       }
-      expect(() => printer().print(node)).toThrow("FOR UPDATE")
+      expect(printer().print(node).sql).toBe("SELECT * FROM [users] WITH (UPDLOCK, ROWLOCK)")
     })
   })
 

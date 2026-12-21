@@ -40,7 +40,7 @@ describe("DISTINCT ON (PG)", () => {
     expect(q.sql).toContain('DISTINCT ON ("dept", "name")')
   })
 
-  it("MySQL throws on DISTINCT ON", () => {
+  it("MySQL throws on DISTINCT ON without an orderBy() of its keys", () => {
     const mydb = sumak({
       dialect: mysqlDialect(),
       schema: defineSchema({
@@ -52,7 +52,7 @@ describe("DISTINCT ON (PG)", () => {
     )
   })
 
-  it("SQLite throws on DISTINCT ON", () => {
+  it("SQLite throws on DISTINCT ON without an orderBy() of its keys", () => {
     const sldb = sumak({
       dialect: sqliteDialect(),
       schema: defineSchema({
@@ -64,7 +64,7 @@ describe("DISTINCT ON (PG)", () => {
     )
   })
 
-  it("MSSQL throws on DISTINCT ON", () => {
+  it("MSSQL throws on DISTINCT ON without an orderBy() of its keys", () => {
     const msdb = sumak({
       dialect: mssqlDialect(),
       schema: defineSchema({

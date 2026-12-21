@@ -73,10 +73,20 @@ describe("dialect feature matrix", () => {
 
   describe("supportsFeature", () => {
     it("agrees with the matrix entry", () => {
-      expect(supportsFeature("pg", "DISTINCT_ON")).toBe(true)
-      expect(supportsFeature("mysql", "DISTINCT_ON")).toBe(false)
-      expect(supportsFeature("sqlite", "DISTINCT_ON")).toBe(false)
-      expect(supportsFeature("mssql", "DISTINCT_ON")).toBe(false)
+      expect(supportsFeature("pg", "BETWEEN_SYMMETRIC")).toBe(true)
+      expect(supportsFeature("mysql", "BETWEEN_SYMMETRIC")).toBe(false)
+      expect(supportsFeature("sqlite", "BETWEEN_SYMMETRIC")).toBe(false)
+      expect(supportsFeature("mssql", "BETWEEN_SYMMETRIC")).toBe(false)
+
+      for (const dialect of ALL_DIALECTS) {
+        expect(supportsFeature(dialect, "DISTINCT_ON")).toBe(true)
+      }
+      expect(supportsFeature("mssql", "LATERAL_JOIN")).toBe(true)
+      expect(supportsFeature("sqlite", "LATERAL_JOIN")).toBe(false)
+      for (const feature of ["FOR_UPDATE", "FOR_UPDATE_OF", "SKIP_LOCKED", "NOWAIT"] as const) {
+        expect(supportsFeature("mssql", feature)).toBe(true)
+      }
+      expect(supportsFeature("mssql", "FOR_NO_KEY_UPDATE")).toBe(false)
 
       expect(supportsFeature("mysql", "ON_DUPLICATE_KEY_UPDATE")).toBe(true)
       expect(supportsFeature("pg", "ON_DUPLICATE_KEY_UPDATE")).toBe(false)
@@ -182,7 +192,7 @@ describe("dialect feature matrix", () => {
 
   describe("dialectsForFeature", () => {
     it("returns the configured list", () => {
-      expect([...dialectsForFeature("DISTINCT_ON")]).toEqual(["pg"])
+      expect([...dialectsForFeature("BETWEEN_SYMMETRIC")]).toEqual(["pg"])
       const onConflict = [...dialectsForFeature("ON_CONFLICT")].sort()
       expect(onConflict).toEqual(["pg", "sqlite"])
     })
