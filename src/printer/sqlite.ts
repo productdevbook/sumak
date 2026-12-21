@@ -38,7 +38,7 @@ export class SqlitePrinter extends BasePrinter {
   }
 
   protected override groupSetOperand(sql: string): string {
-    return `SELECT * FROM (${sql})`
+    return this.joinClauses(["SELECT *", this.line(`FROM ${this.wrap(sql)}`)])
   }
 
   protected override printSelect(node: SelectNode): string {
@@ -132,13 +132,19 @@ export class SqlitePrinter extends BasePrinter {
 
     const parts: string[] = []
     if (node.ctes.length > 0) parts.push(this.printCTEs(node.ctes))
-    parts.push("DELETE FROM", this.printTableRef(node.table), "WHERE")
+    parts.push(this.line("DELETE FROM"), this.printTableRef(node.table), this.line("WHERE"))
     const conditions = [on, node.where].filter((c) => c !== undefined)
-    const from = this.printSourceList(first, rest)
-    const where = conditions.map((c) => this.printPredicate(grouped(c))).join(" AND ")
-    parts.push(`EXISTS (SELECT 1 FROM ${from}${where === "" ? "" : ` WHERE ${where}`})`)
-    if (node.returning.length > 0) parts.push("RETURNING", this.printReturning(node.returning))
-    return parts.join(" ")
+    const rows = this.deeper(() => {
+      const select = [this.line("SELECT 1"), this.line("FROM"), this.printSourceList(first, rest)]
+      const where = conditions.map((c) => this.printPredicate(grouped(c))).join(" AND ")
+      if (where !== "") select.push(this.line("WHERE"), where)
+      return this.joinClauses(select)
+    })
+    parts.push(`EXISTS ${this.wrap(rows)}`)
+    if (node.returning.length > 0) {
+      parts.push(this.line("RETURNING"), this.printReturning(node.returning))
+    }
+    return this.joinClauses(parts)
   }
 
   /** SQLite has no `ARRAY[...]` literal syntax. */

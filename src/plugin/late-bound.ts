@@ -1,4 +1,5 @@
 import type { ASTNode } from "../ast/nodes.ts"
+import type { PrintOptions } from "../printer/types.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { CompiledQuery } from "../types.ts"
 
@@ -26,7 +27,7 @@ export interface Binding {
 }
 
 /** `binding` is given by a query compiled once and called many times, and omitted otherwise. */
-export type CompileFn = (node: ASTNode, binding?: Binding) => CompiledQuery
+export type CompileFn = (node: ASTNode, binding?: Binding, options?: PrintOptions) => CompiledQuery
 
 let current: Binding | undefined
 

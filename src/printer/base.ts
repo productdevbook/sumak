@@ -68,9 +68,10 @@ import { bindParam } from "../utils/bind.ts"
 import { quoteAlias, quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { assertValuesRows } from "../utils/limits.ts"
 import { formatParam } from "../utils/param.ts"
-import { resolveRawSentinels } from "../utils/raw-sentinel.ts"
+import { hasParamSentinel, resolveRawSentinels } from "../utils/raw-sentinel.ts"
 import { quoteStringLiteral, validateDataType, validateFunctionName } from "../utils/security.ts"
 import { castTypeFor, isJsonType } from "./cast-types.ts"
+import { debugLiteral } from "./debug-literal.ts"
 import {
   FUNCTION_FEATURES,
   NILADIC_FUNCTIONS,
@@ -86,7 +87,7 @@ import {
   setOperatorLevel,
   withoutCtes,
 } from "./set-operation.ts"
-import type { Printer } from "./types.ts"
+import type { Printer, PrintOptions } from "./types.ts"
 
 /** @internal */
 export class BasePrinter implements Printer {
@@ -102,6 +103,10 @@ export class BasePrinter implements Printer {
    * OVER clause, but accept the same function inside one.
    */
   protected insideOver = false
+  /** Values are written into the text as literals instead of being bound. */
+  protected inline = false
+  protected depth = 0
+  #pretty = false
 
   constructor(dialect: SQLDialect, info?: DialectLike) {
     this.dialect = dialect
@@ -112,14 +117,53 @@ export class BasePrinter implements Printer {
     return typeof this.info === "string" ? this.info : this.info.engine
   }
 
-  print(node: ASTNode): CompiledQuery {
+  print(node: ASTNode, options?: PrintOptions): CompiledQuery {
     this.params = []
     this.paramTypes = []
     this.visibleParams = new Set()
+    this.inline = options?.inline === true
+    this.#pretty = options?.pretty === true
+    this.depth = 0
     const sql = this.printNode(node)
     return this.paramTypes.length === 0
       ? { sql, params: [...this.params] }
       : { sql, params: [...this.params], paramTypes: this.params.map((_, i) => this.paramTypes[i]) }
+  }
+
+  /** Starts `sql` on a line of its own in the pretty layout. */
+  protected line(sql: string): string {
+    return this.#pretty ? `\n${"  ".repeat(this.depth)}${sql}` : sql
+  }
+
+  /** Joins the clauses of a statement; one made by `line()` brings its own separator. */
+  protected joinClauses(parts: readonly string[]): string {
+    if (!this.#pretty) return parts.join(" ")
+    let sql = (parts[0] ?? "").replace(/^\n */, "")
+    for (const part of parts.slice(1)) sql += part.startsWith("\n") ? part : ` ${part}`
+    return sql
+  }
+
+  /** `(sql)`, for text that was printed one level deeper. */
+  protected wrap(sql: string): string {
+    if (!this.#pretty) return `(${sql})`
+    this.depth++
+    const inner = this.line(sql)
+    this.depth--
+    return `(${inner}${this.line(")")}`
+  }
+
+  protected deeper(print: () => string): string {
+    this.depth++
+    try {
+      return print()
+    } finally {
+      this.depth--
+    }
+  }
+
+  /** A SELECT in parentheses. */
+  protected nested(query: SelectNode): string {
+    return this.wrap(this.deeper(() => this.printSelect(query)))
   }
 
   protected printNode(node: ASTNode): string {
@@ -172,12 +216,13 @@ export class BasePrinter implements Printer {
     const parts: string[] = []
     if (node.withTies) {
       assertFeature(this.info, "FETCH_WITH_TIES")
-      if (node.offset) parts.push(`OFFSET ${this.printExpression(node.offset)} ROWS`)
+      if (node.offset) parts.push(this.line(`OFFSET ${this.printExpression(node.offset)} ROWS`))
       const fetch = node.offset ? "FETCH NEXT" : "FETCH FIRST"
-      return [...parts, `${fetch} ${this.printExpression(node.limit!)} ROWS WITH TIES`]
+      parts.push(this.line(`${fetch} ${this.printExpression(node.limit!)} ROWS WITH TIES`))
+      return parts
     }
-    if (node.limit) parts.push("LIMIT", this.printExpression(node.limit))
-    if (node.offset) parts.push("OFFSET", this.printExpression(node.offset))
+    if (node.limit) parts.push(this.line("LIMIT"), this.printExpression(node.limit))
+    if (node.offset) parts.push(this.line("OFFSET"), this.printExpression(node.offset))
     return parts
   }
 
@@ -193,8 +238,9 @@ export class BasePrinter implements Printer {
       parts.push(this.printCTEs(ctes))
     }
     const bodyStart = parts.length
+    this.depth += this.leftGroups(node)
 
-    parts.push(this.statementVerb("SELECT"))
+    parts.push(this.line(this.statementVerb("SELECT")))
 
     if (node.distinctOn && node.distinctOn.length > 0) {
       parts.push(`DISTINCT ON (${node.distinctOn.map((e) => this.printExpression(e)).join(", ")})`)
@@ -205,11 +251,11 @@ export class BasePrinter implements Printer {
     if (node.columns.length === 0) {
       parts.push("*")
     } else {
-      parts.push(node.columns.map((c) => this.printExpression(c)).join(", "))
+      parts.push(node.columns.map((c) => this.printOutput(c)).join(", "))
     }
 
     if (node.from) {
-      parts.push("FROM")
+      parts.push(this.line("FROM"))
       if (node.from.type === "subquery") {
         parts.push(this.printSubquery(node.from))
       } else if (node.from.type === "graph_table") {
@@ -222,26 +268,26 @@ export class BasePrinter implements Printer {
     }
 
     for (const join of node.joins) {
-      parts.push(this.printJoin(join))
+      parts.push(this.line(this.printJoin(join)))
     }
 
     if (node.where) {
-      parts.push("WHERE", this.printPredicate(node.where))
+      parts.push(this.line("WHERE"), this.printPredicate(node.where))
     }
 
     if (node.groupBy.length > 0) {
-      parts.push("GROUP BY", this.printGroupBy(node.groupBy))
+      parts.push(this.line("GROUP BY"), this.printGroupBy(node.groupBy))
     }
 
     if (node.having) {
-      parts.push("HAVING", this.printPredicate(node.having))
+      parts.push(this.line("HAVING"), this.printPredicate(node.having))
     }
 
     // `WINDOW name AS (...)` lives between HAVING and ORDER BY in the
     // PG / MySQL / SQLite grammars (per SQL:2003). Skip it when empty so
     // existing inline-spec queries are unchanged.
     if (node.windows && node.windows.length > 0) {
-      parts.push("WINDOW", this.printNamedWindows(node.windows))
+      parts.push(this.line("WINDOW"), this.printNamedWindows(node.windows))
     }
 
     // SET OP ordering is tricky: in standard SQL, `ORDER BY / LIMIT / OFFSET`
@@ -250,21 +296,18 @@ export class BasePrinter implements Printer {
     // before the setOp produces a syntax error in PG/MySQL/SQLite.
     // Strategy: if a setOp is present, emit the right-hand SELECT first,
     // then the outer-query's ORDER BY/LIMIT/OFFSET.
-    if (!node.setOp) {
-      if (node.orderBy.length > 0) {
-        parts.push("ORDER BY", node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
-      }
-      parts.push(...this.printPaging(node))
-    } else {
-      parts.push(this.printSetOperations(parts.splice(bodyStart).join(" "), node))
-      if (node.orderBy.length > 0) {
-        parts.push("ORDER BY", node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
-      }
-      parts.push(...this.printPaging(node))
+    if (node.setOp) {
+      parts.push(
+        this.line(this.printSetOperations(this.joinClauses(parts.splice(bodyStart)), node)),
+      )
     }
+    if (node.orderBy.length > 0) {
+      parts.push(this.line("ORDER BY"), node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
+    }
+    parts.push(...this.printPaging(node))
 
     if (node.lock) {
-      parts.push(this.printLockMode(node.lock.mode))
+      parts.push(this.line(this.printLockMode(node.lock.mode)))
       if (node.lock.of && node.lock.of.length > 0) {
         parts.push("OF", node.lock.of.map((t) => quoteIdentifier(t, this.dialect)).join(", "))
       }
@@ -275,28 +318,40 @@ export class BasePrinter implements Printer {
       }
     }
 
-    return parts.join(" ")
+    return this.joinClauses(parts)
   }
 
   /**
    * Prints `body` (the leftmost operand) combined with the operations of `node.setOp` in the order
    * they were applied. The left side is grouped whenever the operator level changes and a
    * right operand that is itself compound or paginated is grouped, so no engine's precedence
-   * decides what a query means.
+   * decides what a query means. `body` was printed `leftGroups` levels deep.
    */
   protected printSetOperations(body: string, node: SelectNode): string {
     let sql = body
     let previous: SetOperator | undefined
     for (const operation of setOperations(node)) {
       this.assertSetOperator(operation.op)
-      const left =
-        previous !== undefined && setOperatorLevel(previous) !== setOperatorLevel(operation.op)
-          ? this.groupSetOperand(sql)
-          : sql
-      sql = `${left} ${operation.op} ${this.printSetOperand(operation.query)}`
+      if (previous !== undefined && setOperatorLevel(previous) !== setOperatorLevel(operation.op)) {
+        this.depth--
+        sql = this.groupSetOperand(sql)
+      }
+      const operand = this.line(this.printSetOperand(operation.query))
+      sql = this.joinClauses([sql, this.line(operation.op), operand])
       previous = operation.op
     }
     return sql
+  }
+
+  /** How many times the left side of the set operations is grouped. */
+  protected leftGroups(node: SelectNode): number {
+    let groups = 0
+    let previous: SetOperator | undefined
+    for (const { op } of node.setOp ? setOperations(node) : []) {
+      if (previous !== undefined && setOperatorLevel(previous) !== setOperatorLevel(op)) groups++
+      previous = op
+    }
+    return groups
   }
 
   protected assertSetOperator(op: SetOperator): void {
@@ -305,7 +360,7 @@ export class BasePrinter implements Printer {
   }
 
   protected groupSetOperand(sql: string): string {
-    return `(${sql})`
+    return this.wrap(sql)
   }
 
   protected printSetOperand(query: SelectNode): string {
@@ -315,8 +370,8 @@ export class BasePrinter implements Printer {
         "DISTINCT ON in a set operation (name the query with .as() and select from it)",
       )
     }
-    const sql = this.printSelect(withoutCtes(query))
-    return query.setOp || hasPagination(query) ? this.groupSetOperand(sql) : sql
+    const print = (): string => this.printSelect(withoutCtes(query))
+    return query.setOp || hasPagination(query) ? this.groupSetOperand(this.deeper(print)) : print()
   }
 
   protected printGroupBy(items: readonly ExpressionNode[]): string {
@@ -334,7 +389,10 @@ export class BasePrinter implements Printer {
     }
 
     const insertKeyword = node.insertMode ?? "INSERT"
-    parts.push(`${this.statementVerb(insertKeyword)} INTO`, this.printTableRef(node.table))
+    parts.push(
+      this.line(`${this.statementVerb(insertKeyword)} INTO`),
+      this.printTableRef(node.table),
+    )
 
     if (node.columns.length > 0) {
       parts.push(`(${node.columns.map((c) => quoteIdentifier(c, this.dialect)).join(", ")})`)
@@ -349,9 +407,9 @@ export class BasePrinter implements Printer {
     }
 
     if (node.defaultValues) {
-      parts.push("DEFAULT VALUES")
+      parts.push(this.line("DEFAULT VALUES"))
     } else if (node.source) {
-      parts.push(this.printSelect(node.source))
+      parts.push(this.line(this.printSelect(node.source)))
     } else {
       // Validate column/value dimensions upfront. A mismatch produces
       // cryptic driver errors ("INSERT has more target columns than
@@ -370,7 +428,7 @@ export class BasePrinter implements Printer {
         })
       }
       assertValuesRows(node.values.length, node, this.dialect)
-      parts.push("VALUES")
+      parts.push(this.line("VALUES"))
       const rows = node.values.map(
         (row) => `(${row.map((v) => this.printExpression(v)).join(", ")})`,
       )
@@ -378,14 +436,14 @@ export class BasePrinter implements Printer {
     }
 
     if (node.onConflict) {
-      parts.push(this.printOnConflict(node.onConflict))
+      parts.push(this.line(this.printOnConflict(node.onConflict)))
     }
 
     if (node.returning.length > 0) {
-      parts.push("RETURNING", this.printReturning(node.returning))
+      parts.push(this.line("RETURNING"), this.printReturning(node.returning))
     }
 
-    return parts.join(" ")
+    return this.joinClauses(parts)
   }
 
   protected printOnConflict(node: OnConflictNode): string {
@@ -421,7 +479,11 @@ export class BasePrinter implements Printer {
       parts.push(this.printCTEs(node.ctes))
     }
 
-    parts.push(this.statementVerb("UPDATE"), this.printTableRef(node.table), "SET")
+    parts.push(
+      this.line(this.statementVerb("UPDATE")),
+      this.printTableRef(node.table),
+      this.line("SET"),
+    )
 
     const sets = node.set.map(
       (s) => `${quoteIdentifier(s.column, this.dialect)} = ${this.printExpression(s.value)}`,
@@ -432,28 +494,28 @@ export class BasePrinter implements Printer {
     // MySQL's `UPDATE t JOIN ...` has no FROM. Emit FROM first when present,
     // then JOINs — the MySQL printer override handles its own form.
     if (node.from) {
-      parts.push("FROM", this.printSourceList(node.from, node.joins))
+      parts.push(this.line("FROM"), this.printSourceList(node.from, node.joins))
     } else {
-      for (const join of node.joins) parts.push(this.printJoin(join))
+      for (const join of node.joins) parts.push(this.line(this.printJoin(join)))
     }
 
     if (node.where) {
-      parts.push("WHERE", this.printPredicate(node.where))
+      parts.push(this.line("WHERE"), this.printPredicate(node.where))
     }
 
     if (node.orderBy && node.orderBy.length > 0) {
-      parts.push("ORDER BY", node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
+      parts.push(this.line("ORDER BY"), node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
     }
 
     if (node.limit) {
-      parts.push("LIMIT", this.printExpression(node.limit))
+      parts.push(this.line("LIMIT"), this.printExpression(node.limit))
     }
 
     if (node.returning.length > 0) {
-      parts.push("RETURNING", this.printReturning(node.returning))
+      parts.push(this.line("RETURNING"), this.printReturning(node.returning))
     }
 
-    return parts.join(" ")
+    return this.joinClauses(parts)
   }
 
   protected printDelete(node: DeleteNode): string {
@@ -463,31 +525,36 @@ export class BasePrinter implements Printer {
       parts.push(this.printCTEs(node.ctes))
     }
 
-    parts.push(`${this.statementVerb("DELETE")} FROM`, this.printTableRef(node.table))
+    parts.push(this.line(`${this.statementVerb("DELETE")} FROM`), this.printTableRef(node.table))
 
     if (node.using) {
-      parts.push("USING", this.printSourceList(node.using, node.joins))
+      parts.push(this.line("USING"), this.printSourceList(node.using, node.joins))
     } else {
-      for (const join of node.joins) parts.push(this.printJoin(join))
+      for (const join of node.joins) parts.push(this.line(this.printJoin(join)))
     }
 
     if (node.where) {
-      parts.push("WHERE", this.printPredicate(node.where))
+      parts.push(this.line("WHERE"), this.printPredicate(node.where))
     }
 
     if (node.orderBy && node.orderBy.length > 0) {
-      parts.push("ORDER BY", node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
+      parts.push(this.line("ORDER BY"), node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
     }
 
     if (node.limit) {
-      parts.push("LIMIT", this.printExpression(node.limit))
+      parts.push(this.line("LIMIT"), this.printExpression(node.limit))
     }
 
     if (node.returning.length > 0) {
-      parts.push("RETURNING", this.printReturning(node.returning))
+      parts.push(this.line("RETURNING"), this.printReturning(node.returning))
     }
 
-    return parts.join(" ")
+    return this.joinClauses(parts)
+  }
+
+  /** An output of a select list or RETURNING. */
+  protected printOutput(node: ExpressionNode): string {
+    return this.printExpression(node)
   }
 
   protected printSource(source: SourceNode): string {
@@ -500,7 +567,10 @@ export class BasePrinter implements Printer {
   protected printSourceList(first: SourceNode, joins: readonly JoinNode[]): string {
     return joins.every((j) => j.joinType === "CROSS")
       ? [first, ...joins.map((j) => j.table)].map((s) => this.printSource(s)).join(", ")
-      : [this.printSource(first), ...joins.map((j) => this.printJoin(j))].join(" ")
+      : this.joinClauses([
+          this.printSource(first),
+          ...joins.map((j) => this.line(this.printJoin(j))),
+        ])
   }
 
   /** An expression in a position that needs a truth value (WHERE, HAVING, ON, FILTER, CASE WHEN). */
@@ -851,9 +921,23 @@ export class BasePrinter implements Printer {
   }
 
   protected printParam(node: ParamNode): string {
-    this.params.push(this.bindValue(node.value, node.codec, node.column))
-    if (node.paramType !== undefined) this.paramTypes[this.params.length - 1] = node.paramType
-    if (node.visible) this.visibleParams.add(this.params.length - 1)
+    const slot = this.bindSlot(node.value, node.codec, node.column, node.paramType)
+    if (node.visible && !this.inline) this.visibleParams.add(this.params.length - 1)
+    return slot
+  }
+
+  /** Binds a value and returns its placeholder; with `inline`, returns it as a literal. */
+  protected bindSlot(
+    value: unknown,
+    codec?: Codec,
+    column?: string,
+    paramType?: ParamType,
+  ): string {
+    if (this.inline) {
+      return debugLiteral({ value, codec, column, dialect: this.dialect })
+    }
+    this.params.push(this.bindValue(value, codec, column))
+    if (paramType !== undefined) this.paramTypes[this.params.length - 1] = paramType
     return formatParam(this.params.length - 1, this.dialect)
   }
 
@@ -875,19 +959,26 @@ export class BasePrinter implements Printer {
 
   protected printRaw(node: RawNode): string {
     // `sql` tagged templates leave NUL-delimited sentinels (`raw-sentinel.ts`)
-    // that users can't type in a string literal: parameters, identifiers and
-    // literals. The printer fills them in for this dialect, numbering raw
-    // params from the current `this.params` length so they interleave
-    // correctly with surrounding param positions.
-    const baseIndex = this.params.length
-    for (const value of node.params) this.params.push(this.bindValue(value))
-    return resolveRawSentinels(node.sql, this.dialect, baseIndex, (value) =>
-      this.printLiteral({ type: "literal", value }),
-    )
+    // that users can't type in a string literal: parameters, expressions,
+    // identifiers and literals. They are filled in for this dialect in text
+    // order, which is the order positional `?` parameters bind in.
+    if (!hasParamSentinel(node.sql)) {
+      for (const value of node.params) this.params.push(this.bindValue(value))
+    }
+    return resolveRawSentinels(node.sql, this.dialect, {
+      param: (i) => this.bindSlot(node.params[i]),
+      expr: (i) => this.printEmbedded(node.exprs![i]!),
+      literal: (value) => this.printLiteral({ type: "literal", value }),
+    })
+  }
+
+  /** An expression inside the text of an `sql` template. */
+  protected printEmbedded(node: ExpressionNode): string {
+    return this.printExpression(node)
   }
 
   protected printSubquery(node: SubqueryNode): string {
-    let result = `(${this.printSelect(node.query)})`
+    let result = this.nested(node.query)
     if (node.alias) {
       result += ` AS ${quoteAlias(node.alias, this.dialect)}`
       if (node.columnAliases?.length) {
@@ -941,19 +1032,14 @@ export class BasePrinter implements Printer {
       if (allParams) {
         // Built by push rather than by length. `Array.from({ length })`
         // measures 20x slower and this is the IN(...) path.
+        const expr = this.printExpression(node.expr)
         const placeholders: string[] = []
-        for (let i = 0; i < len; i++) {
-          const p = values[i] as ParamNode
-          this.params.push(this.bindValue(p.value, p.codec, p.column))
-          if (p.paramType !== undefined) this.paramTypes[this.params.length - 1] = p.paramType
-          if (p.visible) this.visibleParams.add(this.params.length - 1)
-          placeholders.push(formatParam(this.params.length - 1, this.dialect))
-        }
-        return `(${this.printExpression(node.expr)} ${neg}IN (${placeholders.join(", ")}))`
+        for (let i = 0; i < len; i++) placeholders.push(this.printParam(values[i] as ParamNode))
+        return `(${expr} ${neg}IN (${placeholders.join(", ")}))`
       }
       return `(${this.printExpression(node.expr)} ${neg}IN (${values.map((v) => this.printExpression(v)).join(", ")}))`
     }
-    return `(${this.printExpression(node.expr)} ${neg}IN (${this.printSelect(node.values)}))`
+    return `(${this.printExpression(node.expr)} ${neg}IN ${this.nested(node.values)})`
   }
 
   protected printIsNull(node: IsNullNode): string {
@@ -998,14 +1084,19 @@ export class BasePrinter implements Printer {
         "WHEN",
         node.operand ? this.printExpression(when.condition) : this.printPredicate(when.condition),
         "THEN",
-        this.printExpression(when.result),
+        this.printBranch(when.result, node),
       )
     }
     if (node.else_) {
-      parts.push("ELSE", this.printExpression(node.else_))
+      parts.push("ELSE", this.printBranch(node.else_, node))
     }
     parts.push("END")
     return parts.join(" ")
+  }
+
+  /** A THEN or ELSE result of `_node`. */
+  protected printBranch(result: ExpressionNode, _node: CaseNode): string {
+    return this.printExpression(result)
   }
 
   protected printCast(node: CastNode): string {
@@ -1016,7 +1107,7 @@ export class BasePrinter implements Printer {
 
   protected printExists(node: ExistsNode): string {
     const neg = node.negated ? "NOT " : ""
-    return `(${neg}EXISTS (${this.printSelect(node.query)}))`
+    return `(${neg}EXISTS ${this.nested(node.query)})`
   }
 
   protected printStar(node: StarNode): string {
@@ -1073,8 +1164,7 @@ export class BasePrinter implements Printer {
     }
     let result = pieces[0] ?? ""
     for (let i = 0; i < pattern.paramValues.length; i++) {
-      this.params.push(this.bindValue(pattern.paramValues[i]))
-      result += formatParam(this.params.length - 1, this.dialect) + (pieces[i + 1] ?? "")
+      result += this.bindSlot(pattern.paramValues[i]) + (pieces[i + 1] ?? "")
     }
     return result
   }
@@ -1095,7 +1185,7 @@ export class BasePrinter implements Printer {
   }
 
   protected printReturning(returning: readonly ExpressionNode[]): string {
-    return returning.map((r) => this.printExpression(r)).join(", ")
+    return returning.map((r) => this.printOutput(r)).join(", ")
   }
 
   protected printJoin(node: JoinNode): string {
@@ -1163,7 +1253,7 @@ export class BasePrinter implements Printer {
     const hasRecursive = ctes.some((c) => c.recursive)
     const prefix = hasRecursive ? "WITH RECURSIVE" : "WITH"
     const cteParts = ctes.map(
-      (c) => `${quoteIdentifier(c.name, this.dialect)} AS (${this.printSelect(c.query)})`,
+      (c) => `${quoteIdentifier(c.name, this.dialect)} AS ${this.nested(c.query)}`,
     )
     return `${prefix} ${cteParts.join(", ")}`
   }
@@ -1323,8 +1413,8 @@ export class BasePrinter implements Printer {
       parts.push(this.printCTEs(node.ctes))
     }
 
-    parts.push("MERGE INTO", this.printTableRef(node.target))
-    parts.push("USING")
+    parts.push(this.line("MERGE INTO"), this.printTableRef(node.target))
+    parts.push(this.line("USING"))
 
     if (node.source.type === "subquery") {
       // MERGE carries its own `sourceAlias`; emitting the subquery's
@@ -1337,15 +1427,15 @@ export class BasePrinter implements Printer {
     }
 
     parts.push("AS", quoteAlias(node.sourceAlias, this.dialect))
-    parts.push("ON", this.printPredicate(node.on))
+    parts.push(this.line("ON"), this.printPredicate(node.on))
 
     for (const when of node.whens) {
       if (when.type === "matched") {
-        parts.push(this.printMergeWhenMatched(when))
+        parts.push(this.line(this.printMergeWhenMatched(when)))
       } else if (when.type === "not_matched") {
-        parts.push(this.printMergeWhenNotMatched(when))
+        parts.push(this.line(this.printMergeWhenNotMatched(when)))
       } else if (when.type === "not_matched_by_source") {
-        parts.push(this.printMergeWhenNotMatchedBySource(when))
+        parts.push(this.line(this.printMergeWhenNotMatchedBySource(when)))
       } else {
         assertNever(when, "printMerge")
       }
@@ -1353,10 +1443,10 @@ export class BasePrinter implements Printer {
 
     if (node.returning.length > 0) {
       assertFeature(this.info, "MERGE_RETURNING")
-      parts.push("RETURNING", this.printReturning(node.returning))
+      parts.push(this.line("RETURNING"), this.printReturning(node.returning))
     }
 
-    return parts.join(" ")
+    return this.joinClauses(parts)
   }
 
   protected printMergeWhenMatched(when: MergeWhenMatched): string {
@@ -1420,8 +1510,8 @@ export class BasePrinter implements Printer {
     if (node.format) {
       parts.push(`(FORMAT ${node.format})`)
     }
-    parts.push(this.printNode(node.statement))
-    return parts.join(" ")
+    parts.push(this.line(this.printNode(node.statement)))
+    return this.joinClauses(parts)
   }
 
   protected printFullTextSearch(node: FullTextSearchNode): string {

@@ -3,6 +3,7 @@ import type { ASTNode, ExpressionNode } from "../ast/nodes.ts"
 import { AllRowsError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
 import { quoteTableRef } from "../utils/identifier.ts"
+import { exprSentinel } from "../utils/raw-sentinel.ts"
 
 const TRUE_TEXT = new Set(["true", "1", "1=1"])
 
@@ -22,6 +23,8 @@ function constantOf(expr: ExpressionNode): boolean | undefined {
           ? false
           : undefined
     case "raw":
+      if (expr.exprs?.length === 1 && expr.sql === exprSentinel(0))
+        return constantOf(expr.exprs[0]!)
       return expr.params.length === 0 && rawIsTrue(expr.sql) ? true : undefined
     case "unary_op": {
       if (expr.op !== "NOT") return undefined

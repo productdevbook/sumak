@@ -66,6 +66,16 @@ describe("MySQL does not cut STRING_AGG at group_concat_max_len", () => {
     ).toMatch(/^DELETE \/\*\+ SET_VAR\(group_concat_max_len=4294967295\) \*\/ FROM `teams` WHERE /)
   })
 
+  it("covers a raw statement that embeds the aggregate, and the pretty and debug text", () => {
+    const inner = "(SELECT GROUP_CONCAT(`name` SEPARATOR ',') AS `members` FROM `users`)"
+    expect(db.raw`SELECT ${scalar(names())} AS x`.toSQL().sql).toBe(`SELECT ${HINT} ${inner} AS x`)
+    expect(db.raw`SELECT 1 AS x`.toSQL().sql).toBe("SELECT 1 AS x")
+    expect(names().toSQL({ pretty: true }).sql).toBe(
+      `SELECT ${HINT} GROUP_CONCAT(\`name\` SEPARATOR ',') AS \`members\`\nFROM \`users\``,
+    )
+    expect(names().toDebugSQL()).toBe(names().toSQL().sql)
+  })
+
   it("leaves the SELECT of a view alone, where the hint does nothing", () => {
     const view = ddl(db).createView("v").asSelect(names().build()).build()
     expect(compileDDL(db, view).sql).toBe(

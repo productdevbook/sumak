@@ -12,7 +12,10 @@ import type {
   TableRefNode,
   UpdateNode,
 } from "../ast/nodes.ts"
-import { ASTWalker } from "../ast/walker.ts"
+import { ASTWalker, mapPreserve } from "../ast/walker.ts"
+import { isPlaceholder } from "../builder/compiled.ts"
+import { LateValue } from "../plugin/late-bound.ts"
+import { arrayElementType } from "../schema/array-type.ts"
 import { jsonCodec } from "../schema/codec.ts"
 import type { ColumnBuilder, ColumnDef } from "../schema/column.ts"
 import { paramTypeOf } from "../schema/param-type.ts"
@@ -46,19 +49,31 @@ export function hasSensitiveColumn(tables: CodecTables): boolean {
   )
 }
 
+/** How `in()` binds a list of values: one parameter each, or one array on PostgreSQL. */
+export type InList = "values" | "array"
+
 class Annotate extends ASTWalker {
   readonly #tables: CodecTables
   readonly #typed: boolean
   readonly #marks: boolean
+  readonly #arrays: boolean
+  readonly #pg: boolean
   readonly #scopes: Scope[] = []
   /** The target of the INSERT being visited: `excluded` has its columns. */
   #inserted: string | undefined
 
-  constructor(tables: CodecTables, dialect: SQLDialect | undefined, marks: boolean) {
+  constructor(
+    tables: CodecTables,
+    dialect: SQLDialect | undefined,
+    marks: boolean,
+    inList: InList,
+  ) {
     super()
     this.#tables = tables
     this.#typed = dialect === "mssql"
     this.#marks = marks
+    this.#pg = dialect === "pg"
+    this.#arrays = dialect === "pg" && inList === "array"
   }
 
   #markedBy(def: ColumnDef | undefined, value: ExpressionNode): ExpressionNode {
@@ -99,16 +114,19 @@ class Annotate extends ASTWalker {
     const table = node.table.alias ?? node.table.name
     return this.#within(this.#scopeOf(node), () => {
       const visited = super.visitUpdate(node)
-      if (!this.#typed && !this.#marks) return visited
+      const stored = this.#storedSet(visited.set, node.table)
+      if (!this.#typed && !this.#marks) {
+        return stored === visited.set ? visited : Object.freeze({ ...visited, set: stored })
+      }
       let changed = false
-      const set = visited.set.map((s) => {
+      const set = stored.map((s) => {
         const typed = this.#typed ? this.#annotated(s.value, { table, column: s.column }) : s.value
         const value = this.#written(typed, visited.table, s.column)
         if (value === s.value) return s
         changed = true
         return { ...s, value }
       })
-      return changed ? Object.freeze({ ...visited, set }) : visited
+      return changed || stored !== visited.set ? Object.freeze({ ...visited, set }) : visited
     })
   }
 
@@ -123,7 +141,7 @@ class Annotate extends ASTWalker {
       this.#inserted = table
       let visited: InsertNode
       try {
-        visited = this.#upsert(super.visitInsert(node))
+        visited = this.#upsert(this.#storedInsert(super.visitInsert(node)))
       } finally {
         this.#inserted = outer
       }
@@ -170,19 +188,75 @@ class Annotate extends ASTWalker {
     }
     return this.#within(scope, () => {
       const visited = super.visitMerge(node)
-      if (!this.#marks) return visited
-      const whens = visited.whens.map((when) => {
+      if (!this.#pg && !this.#marks) return visited
+      const whens = mapPreserve(visited.whens, (when) => {
         if (when.type === "not_matched") {
-          const values = when.values.map((value, i) =>
-            this.#written(value, visited.target, when.columns[i]!),
-          )
-          return { ...when, values }
+          const values = this.#storedRow(when.values, when.columns, node.target)
+          if (this.#marks) {
+            const marked = values.map((v, i) => this.#written(v, visited.target, when.columns[i]!))
+            return { ...when, values: marked }
+          }
+          return values === when.values ? when : { ...when, values }
         }
-        return when.set === undefined
-          ? when
-          : { ...when, set: this.#assigned(when.set, visited.target) }
+        if (when.set === undefined) return when
+        const set = this.#storedSet(when.set, node.target)
+        if (this.#marks) return { ...when, set: this.#assigned(set, visited.target) }
+        return set === when.set ? when : { ...when, set }
       })
-      return { ...visited, whens }
+      return whens === visited.whens ? visited : Object.freeze({ ...visited, whens })
+    })
+  }
+
+  /**
+   * `sql.json()` for a column that is not `jsonb` goes without its cast: `jsonb` reorders the keys
+   * a `json` or text column would keep.
+   */
+  #stored(
+    value: ExpressionNode,
+    against: Pick<ColumnRefNode, "column" | "table"> | ExpressionNode,
+  ): ExpressionNode {
+    if (!this.#pg || value.type !== "param" || value.castType !== "jsonb") return value
+    if ("type" in against && against.type !== "column_ref") return value
+    const def = this.#found(against as Pick<ColumnRefNode, "column" | "table">)?.def
+    if (def === undefined) return value
+    if ((def.dialectTypes?.pg ?? def.dataType).toLowerCase() === "jsonb") return value
+    const { castType: _cast, ...plain } = value
+    return Object.freeze(plain)
+  }
+
+  #storedSet(set: UpdateNode["set"], target: TableRefNode): UpdateNode["set"] {
+    const table = target.alias ?? target.name
+    return mapPreserve(set, (s) => {
+      const value = this.#stored(s.value, { table, column: s.column })
+      return value === s.value ? s : { ...s, value }
+    })
+  }
+
+  #storedRow(
+    row: ExpressionNode[],
+    columns: readonly string[],
+    target: TableRefNode,
+  ): ExpressionNode[] {
+    const table = target.alias ?? target.name
+    let next: ExpressionNode[] | undefined
+    for (const [i, value] of row.entries()) {
+      const column = columns[i]
+      const stored = column === undefined ? value : this.#stored(value, { table, column })
+      if (stored !== value) (next ??= [...row])[i] = stored
+    }
+    return next ?? row
+  }
+
+  #storedInsert(node: InsertNode): InsertNode {
+    const values = mapPreserve(node.values, (row) => this.#storedRow(row, node.columns, node.table))
+    const action = node.onConflict?.action
+    const set = typeof action === "object" ? this.#storedSet(action.set, node.table) : undefined
+    const sameSet = typeof action !== "object" || set === action.set
+    if (values === node.values && sameSet) return node
+    return Object.freeze({
+      ...node,
+      values,
+      ...(sameSet ? {} : { onConflict: { ...node.onConflict!, action: { set: set! } } }),
     })
   }
 
@@ -217,19 +291,33 @@ class Annotate extends ASTWalker {
     return this.#markedBy(this.#found(against)?.def, typed)
   }
 
+  #arrayType(expr: ExpressionNode, values: readonly ExpressionNode[]): string | undefined {
+    if (!this.#arrays || expr.type !== "column_ref") return undefined
+    const plain = values.every(
+      (v) =>
+        v.type === "param" &&
+        v.castType === undefined &&
+        !isPlaceholder(v.value) &&
+        !(v.value instanceof LateValue),
+    )
+    const found = plain ? this.#found(expr) : undefined
+    return found && arrayElementType(found.def)
+  }
+
   #annotated(
-    operand: ExpressionNode,
+    value: ExpressionNode,
     against: Pick<ColumnRefNode, "column" | "table"> | ExpressionNode,
   ): ExpressionNode {
-    if (operand.type === "tuple" && "type" in against && against.type === "tuple") {
-      const elements = operand.elements.map((element, i) => {
+    if (value.type === "tuple" && "type" in against && against.type === "tuple") {
+      const elements = value.elements.map((element, i) => {
         const other = against.elements[i]
         return other === undefined ? element : this.#annotated(element, other)
       })
-      return elements.every((element, i) => element === operand.elements[i])
-        ? operand
-        : Object.freeze({ ...operand, elements })
+      return elements.every((element, i) => element === value.elements[i])
+        ? value
+        : Object.freeze({ ...value, elements })
     }
+    const operand = this.#stored(value, against)
     if (operand.type !== "param" || operand.value === null) return operand
     if (operand.codec !== undefined && !this.#typed) return operand
     if ("type" in against && against.type !== "column_ref") return operand
@@ -277,6 +365,8 @@ class Annotate extends ASTWalker {
           if (next !== v) changed = true
           return next
         })
+        const arrayType = this.#arrayType(visited.expr, values)
+        if (arrayType !== undefined) return Object.freeze({ ...visited, values, arrayType })
         return changed ? Object.freeze({ ...visited, values }) : visited
       }
       default:
@@ -288,13 +378,15 @@ class Annotate extends ASTWalker {
 /**
  * Gives every parameter that is compared with, or written to, a known column the codec of that
  * column, and on SQL Server the type of it. With `marks`, a parameter tied to a column that is not
- * sensitive is marked `visible`.
+ * sensitive is marked `visible`. With `inList: "array"` a list of values gets the array type of its
+ * column on PostgreSQL.
  */
 export function annotateParams<N extends ASTNode>(
   node: N,
   tables: CodecTables,
   dialect?: SQLDialect,
   marks = false,
+  inList: InList = "values",
 ): N {
-  return new Annotate(tables, dialect, marks).visitNode(node) as N
+  return new Annotate(tables, dialect, marks, inList).visitNode(node) as N
 }

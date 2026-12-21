@@ -62,7 +62,8 @@ import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { bindParam } from "../utils/bind.ts"
 import { columnConstraintName } from "../utils/constraint-name.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
-import { resolveRawSentinels } from "../utils/raw-sentinel.ts"
+import { formatParam } from "../utils/param.ts"
+import { hasParamSentinel, resolveRawSentinels } from "../utils/raw-sentinel.ts"
 import {
   quoteStringLiteral,
   validateDataType,
@@ -3028,13 +3029,16 @@ export class DDLPrinter {
         if (typeof node.value === "number") return String(node.value)
         return quoteStringLiteral(String(node.value), this.dialect)
       case "raw": {
-        const baseIndex = this.params.length
-        for (const value of node.params) {
+        const bind = (value: unknown): string => {
           this.params.push(bindParam(value, this.params.length + 1, this.dialect))
+          return formatParam(this.params.length - 1, this.dialect)
         }
-        return resolveRawSentinels(node.sql, this.dialect, baseIndex, (value) =>
-          this.printExpr({ type: "literal", value }),
-        )
+        if (!hasParamSentinel(node.sql)) for (const value of node.params) bind(value)
+        return resolveRawSentinels(node.sql, this.dialect, {
+          param: (i) => bind(node.params[i]),
+          expr: (i) => this.printExpr(node.exprs![i]!),
+          literal: (value) => this.printExpr({ type: "literal", value }),
+        })
       }
       case "column_ref":
         return node.table

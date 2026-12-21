@@ -169,6 +169,8 @@ export interface ParamNode {
    * not one: only then may a log print it.
    */
   visible?: boolean
+  /** PostgreSQL only: the type the placeholder is cast to (`$1::jsonb`). */
+  castType?: string
 }
 
 export interface RawNode {
@@ -177,6 +179,8 @@ export interface RawNode {
   params: unknown[]
   /** The name given to `.label()`; carried on query events and never printed by the printer. */
   label?: string
+  /** Expressions embedded in `sql`, each where its placeholder stands; the printer prints them. */
+  exprs?: ExpressionNode[]
 }
 
 export interface SubqueryNode {
@@ -200,6 +204,8 @@ export interface InNode {
   expr: ExpressionNode
   values: ExpressionNode[] | SelectNode
   negated: boolean
+  /** PostgreSQL only: bind the values as one array of this element type. */
+  arrayType?: string
 }
 
 export interface IsNullNode {

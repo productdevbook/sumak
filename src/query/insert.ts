@@ -681,7 +681,8 @@ export class InsertBuilder<
   }
 
   /**
-   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database. `pretty` puts
+   * each clause on a line of its own.
    *
    * @example
    * ```ts
@@ -690,8 +691,22 @@ export class InsertBuilder<
    * // params: ["Ada", "ada@example.com"]
    * ```
    */
-  toSQL(): CompiledQuery {
-    return this.#runner().toSQL()
+  toSQL(options?: { pretty?: boolean }): CompiledQuery {
+    return this.#runner().toSQL(options)
+  }
+
+  /**
+   * The statement as text with every value written into it, for a log or a database console. Do
+   * not execute it: the run methods bind the values.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).toDebugSQL()
+   * // INSERT INTO "users" ("name", "email") VALUES ('Ada', 'ada@example.com')
+   * ```
+   */
+  toDebugSQL(): string {
+    return this.#runner().toDebugSQL()
   }
 
   /**

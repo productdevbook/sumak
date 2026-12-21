@@ -512,7 +512,8 @@ export class MergeBuilder<
   }
 
   /**
-   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database. `pretty` puts
+   * each clause on a line of its own.
    *
    * @example
    * ```ts
@@ -526,8 +527,27 @@ export class MergeBuilder<
    * // params: [true]
    * ```
    */
-  toSQL(): CompiledQuery {
-    return this.#runner().toSQL()
+  toSQL(options?: { pretty?: boolean }): CompiledQuery {
+    return this.#runner().toSQL(options)
+  }
+
+  /**
+   * The statement as text with every value written into it, for a log or a database console. Do
+   * not execute it: the run methods bind the values.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .toDebugSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = TRUE
+   * ```
+   */
+  toDebugSQL(): string {
+    return this.#runner().toDebugSQL()
   }
 
   /**

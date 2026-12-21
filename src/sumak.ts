@@ -42,6 +42,7 @@ import type { ResultContext, SumakPlugin } from "./plugin/types.ts"
 import { adoptPlugins } from "./plugin/validate-targets.ts"
 import { WithSchemaPlugin } from "./plugin/with-schema.ts"
 import { TclPrinter } from "./printer/tcl.ts"
+import type { PrintOptions } from "./printer/types.ts"
 import { withCatalogs } from "./query/catalog-refs.ts"
 import type { QueryContext } from "./query/context.ts"
 import type { DeleteBuilder } from "./query/delete.ts"
@@ -50,6 +51,7 @@ import type { InsertBuilder } from "./query/insert.ts"
 import { mapNames } from "./query/map-names.ts"
 import type { MergeTarget } from "./query/merge.ts"
 import { annotateParams, hasSensitiveColumn } from "./query/param-codecs.ts"
+import type { InList } from "./query/param-codecs.ts"
 import { RawStatement } from "./query/raw.ts"
 import { SchemaRoot } from "./query/schema-root.ts"
 import type { TableAlias } from "./query/select.ts"
@@ -57,6 +59,7 @@ import type { SoftDeleteBuilder } from "./query/soft-delete.ts"
 import { graphTable, values } from "./query/sources.ts"
 import type { GraphTable } from "./query/sources.ts"
 import { sql } from "./query/sql.ts"
+import type { Interpolated } from "./query/sql.ts"
 import type { UpdateBuilder } from "./query/update.ts"
 import { writeRoot } from "./query/write-root.ts"
 import type { WriteRoot } from "./query/write-root.ts"
@@ -116,6 +119,13 @@ export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDial
    * database's own limit (PostgreSQL 65535, MySQL and MariaDB 65535, SQLite 32766, SQL Server 2098)
    */
   maxParameters?: number
+  /**
+   * How `in()` binds plain values on PostgreSQL. `"array"` binds the list as one array,
+   * `"id" = ANY($1::int4[])`, so the SQL text is the same for every length. It applies to a column
+   * of the schema; lists that hold expressions or placeholders, and the other databases, keep one
+   * parameter per value. Default: `"values"`
+   */
+  inList?: InList
 }
 
 const CONFIG_KEYS: Record<keyof SumakConfig<AnySchema>, true> = {
@@ -131,6 +141,7 @@ const CONFIG_KEYS: Record<keyof SumakConfig<AnySchema>, true> = {
   normalize: true,
   optimize: true,
   maxParameters: true,
+  inList: true,
 }
 
 const REMOVED_KEYS: Readonly<Record<string, string>> = {
@@ -190,6 +201,7 @@ interface Core {
   readonly normalize: NormalizeOptions | false
   readonly optimize: OptimizeOptions | undefined
   readonly maxParameters: number
+  readonly inList: InList
   readonly onQuery: OnQueryListener | undefined
   readonly pluginOnQuery: OnQueryListener[]
   readonly log: OnQueryListener | undefined
@@ -225,6 +237,12 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
     )
   }
   assertListenerOptions(config)
+  if (config.inList !== undefined && config.inList !== "values" && config.inList !== "array") {
+    throw new InvalidConfigError(
+      `inList must be "values" or "array", got ${JSON.stringify(config.inList)}.`,
+      "inList",
+    )
+  }
   if (!isSchema(config.schema)) {
     throw new InvalidConfigError(
       "sumak() needs a schema: sumak({ dialect, schema: defineSchema({ tables }) }).",
@@ -246,6 +264,7 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
           : {},
     optimize: config.optimize,
     maxParameters: config.maxParameters ?? config.dialect.capabilities.maxParameters,
+    inList: config.inList ?? "values",
     onQuery: config.onQuery,
     pluginOnQuery: [],
     log: logListener(config.log),
@@ -304,7 +323,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   constructor(core: Core, driver?: Driver, scope?: Scope) {
     const ctx: { -readonly [K in keyof QueryContext]: QueryContext[K] } = {
       dialect: core.dialect,
-      compile: (node, binding) => compileWith(core, node, binding),
+      compile: (node, binding, options) => compileWith(core, node, binding, options),
       schema: core.schema,
       softDelete: (table) => resolveSoftDelete(core, table),
     }
@@ -363,10 +382,21 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     return graphTable(graph)
   }
 
-  /** A statement written as an `sql` template, parameterized and run through the same pipeline. */
+  /**
+   * A statement written as an `sql` template, parameterized and run through the same pipeline. A
+   * query, a condition or another template embeds as it does in `sql`.
+   *
+   * @example
+   * ```ts
+   * const adult = sql`age >= ${18}`
+   * db.raw`SELECT name FROM users WHERE ${adult} AND id = ${10n}`.toSQL()
+   * // SELECT name FROM users WHERE age >= $1 AND id = $2
+   * // params: [18, "10"]
+   * ```
+   */
   raw<R extends Readonly<Record<string, unknown>> = Row>(
     strings: TemplateStringsArray,
-    ...bound: (string | number | boolean | Date | null)[]
+    ...bound: Interpolated[]
   ): RawStatement<R> {
     const node = sql(strings, ...bound).node as ExpressionNode
     return new RawStatement<R>(this.#ctx, node)
@@ -582,7 +612,12 @@ function resolveSoftDelete(core: Core, table: string) {
   return { column: cfg.column, flag: cfg.flag }
 }
 
-function compileWith(core: Core, node: ASTNode | TclNode, binding?: Binding): CompiledQuery {
+function compileWith(
+  core: Core,
+  node: ASTNode | TclNode,
+  binding?: Binding,
+  options?: PrintOptions,
+): CompiledQuery {
   if (DDL_NODE_TYPES.has(node.type)) {
     throw new InvalidArgumentError(
       `db.compile() takes query and transaction nodes; compile a "${node.type}" node with compileDDL(db, node) from "sumak/ddl".`,
@@ -600,12 +635,20 @@ function compileWith(core: Core, node: ASTNode | TclNode, binding?: Binding): Co
   if (core.normalize !== false) ast = normalizeQuery(ast, core.normalize)
 
   assertFiltersRows(ast, core.dialect.name)
-  ast = annotateParams(ast, core.schema.normalized, core.dialect.name, core.hidesParams)
+  ast = annotateParams(
+    ast,
+    core.schema.normalized,
+    core.dialect.name,
+    core.hidesParams,
+    core.inList,
+  )
   ast = mapNames(ast, nameMapOf(core.schema))
   ast = withCatalogs(ast, core.schema.normalized)
 
   const printer = core.dialect.createPrinter()
-  const printed = printer.print(ast)
+  const printed = printer.print(ast, options)
+  // Its text holds the values: a hook that logs statements must not see it.
+  if (options?.inline === true) return printed
   const info = new StatementInfo(
     ast,
     core.hidesParams ? (printer.visibleParams ?? new Set()) : undefined,

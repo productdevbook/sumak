@@ -423,8 +423,8 @@ class Mapper extends ASTWalker {
       const db = this.#dbName(expr.table, expr.column)
       return db === undefined || db === expr.column ? expr : Object.freeze({ ...expr, column: db })
     }
-    if (expr.type === "raw") return this.#raw(expr)
-    return super.visitExpression(expr)
+    const visited = super.visitExpression(expr)
+    return visited.type === "raw" ? this.#raw(visited) : visited
   }
 }
 

@@ -49,6 +49,10 @@ import {
 import { rankedSelect } from "./ranked-select.ts"
 import { assertRepeatable } from "./repeatable.ts"
 import { hasDistinctOn } from "./set-operation.ts"
+import type { PrintOptions } from "./types.ts"
+
+const CONCAT_HINT = "/*+ SET_VAR(group_concat_max_len=4294967295) */"
+const LEADING_VERB = /^\s*(?:select|insert|replace|update|delete)\b(?!\s*\/\*\+)/i
 
 const PACKET: ExpressionNode = Object.freeze({
   type: "aliased_expr",
@@ -86,14 +90,18 @@ export class MysqlPrinter extends BasePrinter {
    * 1024 bytes by default, a hint lifts it for the whole statement, subqueries and CTEs included. The
    * SELECT of a view gets none: there MySQL ignores the hint.
    */
-  override print(node: ASTNode): CompiledQuery {
-    if (this.mariadb) return this.printGuarded(node)
+  override print(node: ASTNode, options?: PrintOptions): CompiledQuery {
+    if (this.mariadb) return this.printGuarded(node, options)
     this.#concatenates = false
     this.#hintPending = false
-    const query = super.print(node)
+    const query = super.print(node, options)
     if (!this.#concatenates || inNestedStatement()) return query
+    if (node.type === "raw") {
+      const sql = query.sql.replace(LEADING_VERB, (verb) => `${verb} ${CONCAT_HINT}`)
+      return { ...query, sql }
+    }
     this.#hintPending = true
-    return super.print(node)
+    return super.print(node, options)
   }
 
   /**
@@ -101,36 +109,37 @@ export class MysqlPrinter extends BasePrinter {
    * `group_concat_max_len` is set to. The statement lifts the first limit and returns the second,
    * so the rows can be checked against it.
    */
-  private printGuarded(node: ASTNode): CompiledQuery {
-    if (inNestedStatement()) return super.print(node)
+  private printGuarded(node: ASTNode, options?: PrintOptions): CompiledQuery {
+    if (inNestedStatement()) return super.print(node, options)
     let guarded: ASTNode
     switch (node.type) {
       case "select":
-        if (!hasCutAggregate(node)) return super.print(node)
+        if (!hasCutAggregate(node)) return super.print(node, options)
         guarded = selectingPacket(node)
         break
       case "insert":
       case "update":
       case "delete":
-        if (!hasCutAggregate(node)) return super.print(node)
+        if (!hasCutAggregate(node)) return super.print(node, options)
         guarded =
           node.returning.length > 0 ? { ...node, returning: [...node.returning, PACKET] } : node
         break
       case "explain":
-        if (!hasCutAggregate(node)) return super.print(node)
+      case "raw":
+        if (!hasCutAggregate(node)) return super.print(node, options)
         guarded = node
         break
       default:
-        return super.print(node)
+        return super.print(node, options)
     }
-    const query = super.print(guarded)
+    const query = super.print(guarded, options)
     return { ...query, sql: GUARD_PREFIX + query.sql }
   }
 
   protected override statementVerb(verb: string): string {
     if (!this.#hintPending) return verb
     this.#hintPending = false
-    return `${verb} /*+ SET_VAR(group_concat_max_len=4294967295) */`
+    return `${verb} ${CONCAT_HINT}`
   }
 
   /** The hint counts only on the statement's own verb, which is printed after the CTEs. */
@@ -216,7 +225,7 @@ export class MysqlPrinter extends BasePrinter {
     let sql = statement.defaultValues
       ? super
           .printInsert({ ...statement, defaultValues: false, columns: [], values: [[]] })
-          .replace(/ VALUES \(\)$/, " () VALUES ()")
+          .replace(/(\s+)VALUES \(\)$/, " ()$1VALUES ()")
       : super.printInsert(statement)
 
     if (alias !== undefined && !statement.source) sql += ` AS ${quoteAlias(alias, this.dialect)}`
@@ -224,9 +233,11 @@ export class MysqlPrinter extends BasePrinter {
       const sets = updates
         .map((s) => `${quoteIdentifier(s.column, this.dialect)} = ${this.printExpression(s.value)}`)
         .join(", ")
-      sql += ` ON DUPLICATE KEY UPDATE ${sets}`
+      sql = this.joinClauses([sql, this.line(`ON DUPLICATE KEY UPDATE ${sets}`)])
     }
-    if (node.returning.length > 0) sql += ` RETURNING ${this.printReturning(node.returning)}`
+    if (node.returning.length > 0) {
+      sql = this.joinClauses([sql, this.line(`RETURNING ${this.printReturning(node.returning)}`)])
+    }
 
     return sql
   }
@@ -402,22 +413,22 @@ export class MysqlPrinter extends BasePrinter {
     const parts: string[] = []
     if (node.ctes.length > 0) parts.push(this.printCTEs(node.ctes))
 
-    parts.push(this.statementVerb("UPDATE"), this.printTableRef(node.table))
-    for (const join of joins) parts.push(this.printJoin(join))
+    parts.push(this.line(this.statementVerb("UPDATE")), this.printTableRef(node.table))
+    for (const join of joins) parts.push(this.line(this.printJoin(join)))
 
     const target = node.table.alias
       ? quoteAlias(node.table.alias, this.dialect)
       : quoteTableRef(node.table.name, this.dialect, node.table.schema, node.table.catalog)
-    parts.push("SET")
+    parts.push(this.line("SET"))
     const sets = node.set.map(
       (s) =>
         `${target}.${quoteIdentifier(s.column, this.dialect)} = ${this.printExpression(s.value)}`,
     )
     parts.push(sets.join(", "))
 
-    if (node.where) parts.push("WHERE", this.printExpression(node.where))
+    if (node.where) parts.push(this.line("WHERE"), this.printExpression(node.where))
 
-    return parts.join(" ")
+    return this.joinClauses(parts)
   }
 
   protected override printFullTextSearch(node: FullTextSearchNode): string {
@@ -514,8 +525,8 @@ export class MysqlPrinter extends BasePrinter {
     }
     // Route through printNode on `this` so dialect-specific statement
     // printers (printSelect, printUpdate, etc.) apply to the nested SQL.
-    parts.push(this.printNode(node.statement))
-    return parts.join(" ")
+    parts.push(this.line(this.printNode(node.statement)))
+    return this.joinClauses(parts)
   }
 
   /**
@@ -572,11 +583,11 @@ export class MysqlPrinter extends BasePrinter {
       const parts: string[] = []
       if (node.ctes.length > 0) parts.push(this.printCTEs(node.ctes))
       const tableName = node.table.alias ?? node.table.name
-      parts.push(this.statementVerb("DELETE"), quoteIdentifier(tableName, this.dialect))
-      parts.push("FROM", this.printTableRef(node.table))
-      for (const join of joins) parts.push(this.printJoin(join))
-      if (node.where) parts.push("WHERE", this.printExpression(node.where))
-      return parts.join(" ")
+      parts.push(this.line(this.statementVerb("DELETE")), quoteIdentifier(tableName, this.dialect))
+      parts.push(this.line("FROM"), this.printTableRef(node.table))
+      for (const join of joins) parts.push(this.line(this.printJoin(join)))
+      if (node.where) parts.push(this.line("WHERE"), this.printExpression(node.where))
+      return this.joinClauses(parts)
     }
     return super.printDelete(node)
   }

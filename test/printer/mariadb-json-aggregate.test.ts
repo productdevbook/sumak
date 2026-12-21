@@ -65,6 +65,24 @@ describe("a MariaDB statement with jsonAgg", () => {
     )
   })
 
+  it("is guarded in the pretty and the debug text", () => {
+    const pretty = ids().toSQL({ pretty: true }).sql
+    expect(pretty).toBe(
+      `${PREFIX}SELECT JSON_ARRAYAGG(\`id\`) AS \`ids\`, ${PACKET}\nFROM \`posts\``,
+    )
+    const one = ids().where(({ posts }) => posts.id.eq(1))
+    expect(one.toDebugSQL()).toBe(
+      `${PREFIX}SELECT JSON_ARRAYAGG(\`id\`) AS \`ids\`, ${PACKET} FROM \`posts\` WHERE (\`id\` = 1)`,
+    )
+  })
+
+  it("lifts group_concat_max_len when a raw statement embeds the aggregate", () => {
+    expect(db.raw`SELECT ${scalar(ids())} AS x`.toSQL().sql).toBe(
+      `${PREFIX}SELECT (SELECT JSON_ARRAYAGG(\`id\`) AS \`ids\` FROM \`posts\`) AS x`,
+    )
+    expect(db.raw`SELECT 1 AS x`.toSQL().sql).toBe("SELECT 1 AS x")
+  })
+
   it("adds the packet size once, to the outer select of a nested aggregate", () => {
     expect(
       db

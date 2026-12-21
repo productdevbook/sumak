@@ -5,6 +5,7 @@ import { arg, createFunction } from "../../src/builder/ddl/function.ts"
 import { compileDDL } from "../../src/ddl.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { InvalidArgumentError } from "../../src/errors.ts"
+import { coalesce } from "../../src/query/functions.ts"
 import { sql } from "../../src/query/sql.ts"
 import { serial } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -28,6 +29,15 @@ describe("CREATE VIEW ... AS raw SQL", () => {
       .asSql(sql`SELECT 1 AS a`)
       .build()
     expect(compileDDL(db, node).sql).toBe(`CREATE MATERIALIZED VIEW "app"."v" AS SELECT 1 AS a`)
+  })
+
+  it("prints names and expressions embedded in the template", () => {
+    const node = new CreateViewBuilder("v")
+      .asSql(sql`SELECT ${coalesce(sql.ref("a"), sql.lit(0))} FROM ${sql.id("app", "t")}`)
+      .build()
+    expect(compileDDL(db, node).sql).toBe(
+      'CREATE VIEW "v" AS SELECT COALESCE("a", 0) FROM "app"."t"',
+    )
   })
 
   it("refuses an expression that is not a sql template", () => {

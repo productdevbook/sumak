@@ -118,9 +118,7 @@ function walk(node: unknown, path: string, out: RawOccurrence[]): void {
   const n = node as Record<string, unknown> & { type?: string }
   if (n.type === "raw" && typeof n.sql === "string") {
     out.push({ sql: n.sql, path: path || "<root>" })
-    // A raw node has no meaningful child expressions to recurse into
-    // — its `params` list is values, not ASTNodes. Returning early
-    // keeps the report focused.
+    walk(n.exprs, path ? `${path}.exprs` : "exprs", out)
     return
   }
   if (Array.isArray(node)) {
