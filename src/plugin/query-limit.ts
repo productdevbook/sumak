@@ -1,4 +1,5 @@
 import type { ASTNode, LiteralNode, SelectNode } from "../ast/nodes.ts"
+import { inNestedStatement } from "../utils/nested-statement.ts"
 import type { SumakPlugin } from "./types.ts"
 
 export interface QueryLimitConfig {
@@ -6,7 +7,9 @@ export interface QueryLimitConfig {
 }
 
 /**
- * Plugin that auto-injects a LIMIT on SELECT queries that don't already have one.
+ * Plugin that adds a LIMIT to a SELECT statement that doesn't already have one. Only the statement
+ * itself is limited: a subquery, a CTE, a derived table, the SELECT of an INSERT and the query of a
+ * CREATE VIEW keep every row.
  *
  * ```ts
  * import { queryLimit, sumak } from "sumak"
@@ -28,9 +31,13 @@ export class QueryLimitPlugin implements SumakPlugin {
     this.maxRows = config?.maxRows ?? 1000
   }
 
-  transformNode(node: ASTNode): ASTNode {
-    if (node.type !== "select") return node
-    return this.transformSelect(node)
+  transformTree(node: ASTNode): ASTNode {
+    if (inNestedStatement()) return node
+    if (node.type === "select") return this.transformSelect(node)
+    if (node.type === "explain" && node.statement.type === "select") {
+      return { ...node, statement: this.transformSelect(node.statement) }
+    }
+    return node
   }
 
   private transformSelect(node: SelectNode): SelectNode {

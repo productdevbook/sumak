@@ -94,7 +94,7 @@ src/schema/
   table-key.ts table.ts typed-ddl.ts types.ts
 src/utils/
   bind.ts constraint-name.ts edit-distance.ts identifier.ts integer.ts json-path.ts like.ts
-  limits.ts param.ts raw-sentinel.ts security.ts table-ref.ts utf8.ts
+  limits.ts nested-statement.ts param.ts raw-sentinel.ts security.ts table-ref.ts utf8.ts
 ```
 
 <!-- tree:end -->

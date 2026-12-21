@@ -4936,8 +4936,8 @@ export declare function dropType(name: string | string[]): DropTypeBuilder;
 
 ````ts
 /**
- * CREATE SCHEMA, CREATE SEQUENCE, CREATE TABLE and CREATE INDEX statements for the schema of
- * `db`, in the order they can run.
+ * CREATE SCHEMA, CREATE SEQUENCE, CREATE TYPE (the schema's enums, PostgreSQL only), CREATE TABLE
+ * and CREATE INDEX statements for the schema of `db`, in the order they can run.
  */
 export declare function generateDDL(db: DdlDb & {
   readonly definition: AnySchema;
