@@ -70,7 +70,7 @@ class CatalogWalker extends ASTWalker {
     return this.#within(node, () => {
       const visited = super.visitUpdate(node)
       const table = this.#ref(visited.table)
-      const from = visited.from === undefined ? undefined : this.#ref(visited.from)
+      const from = visited.from?.type === "table_ref" ? this.#ref(visited.from) : visited.from
       const joins = visited.joins.map((j) => this.#join(j))
       const same =
         table === visited.table &&
@@ -84,7 +84,7 @@ class CatalogWalker extends ASTWalker {
     return this.#within(node, () => {
       const visited = super.visitDelete(node)
       const table = this.#ref(visited.table)
-      const using = visited.using === undefined ? undefined : this.#ref(visited.using)
+      const using = visited.using?.type === "table_ref" ? this.#ref(visited.using) : visited.using
       const joins = visited.joins.map((j) => this.#join(j))
       const same =
         table === visited.table &&

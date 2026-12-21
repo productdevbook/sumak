@@ -45,9 +45,11 @@ describe("Audit #21 regressions", () => {
       expect(r.sql).toMatch(/^DELETE \[o\] FROM \[orders\] AS \[o\] INNER JOIN/)
     })
 
-    it("rejects `USING` on MSSQL (pg-only syntax)", () => {
+    it("prints `USING` as a CROSS JOIN on MSSQL", () => {
       const node = { ...deleteNode("orders"), using: { type: "table_ref" as const, name: "users" } }
-      expect(() => new MssqlPrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
+      expect(new MssqlPrinter().print(node).sql).toBe(
+        "DELETE [orders] FROM [orders] CROSS JOIN [users]",
+      )
     })
   })
 

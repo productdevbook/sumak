@@ -108,6 +108,7 @@ const kinds = {
     softDeleteMode: "none",
     allRows: "none",
     label: "none",
+    primaryKey: "none",
   } satisfies Record<keyof UpdateNode, Kind>,
   delete: {
     type: "none",
@@ -122,6 +123,7 @@ const kinds = {
     flags: "none",
     allRows: "none",
     label: "none",
+    primaryKey: "none",
   } satisfies Record<keyof DeleteNode, Kind>,
   merge: {
     type: "none",

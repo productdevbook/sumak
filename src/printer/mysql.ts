@@ -3,7 +3,6 @@ import type {
   ArrayExprNode,
   ASTNode,
   BinaryOpNode,
-  ColumnRefNode,
   DateIntervalNode,
   DeleteNode,
   ExpressionNode,
@@ -22,7 +21,6 @@ import type {
   UpdateNode,
   ValuesClauseNode,
 } from "../ast/nodes.ts"
-import { ASTWalker } from "../ast/walker.ts"
 import { assertFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
 import { versionAtLeast } from "../dialect/version.ts"
@@ -34,6 +32,8 @@ import { jsonPathLiteral } from "../utils/json-path.ts"
 import { inNestedStatement } from "../utils/nested-statement.ts"
 import { BasePrinter } from "./base.ts"
 import { distinctOnAsRowNumber } from "./distinct-on.ts"
+import { sourceJoins } from "./dml-sources.ts"
+import { ExcludedRefs } from "./excluded.ts"
 import { hasDistinctOn } from "./set-operation.ts"
 
 const PACKET: ExpressionNode = Object.freeze({
@@ -52,41 +52,6 @@ function selectingPacket(node: SelectNode): SelectNode {
 function operandsSelectingPacket(op: SetOperation): SetOperation {
   const query = selectingPacket(op.query)
   return op.left ? { ...op, query, left: operandsSelectingPacket(op.left) } : { ...op, query }
-}
-
-class ExcludedRefs extends ASTWalker {
-  found = false
-  readonly #replace: (ref: ColumnRefNode) => ExpressionNode
-  readonly #qualifier: string | undefined
-  #depth = 0
-
-  constructor(replace: (ref: ColumnRefNode) => ExpressionNode, qualifier?: string) {
-    super()
-    this.#replace = replace
-    this.#qualifier = qualifier
-  }
-
-  override visitSelect(node: SelectNode): SelectNode {
-    this.#depth++
-    try {
-      return super.visitSelect(node)
-    } finally {
-      this.#depth--
-    }
-  }
-
-  override visitExpression(expr: ExpressionNode): ExpressionNode {
-    if (expr.type === "column_ref") {
-      if (expr.table === "excluded") {
-        this.found = true
-        return this.#replace(expr)
-      }
-      if (expr.table === undefined && this.#qualifier !== undefined && this.#depth === 0) {
-        return Object.freeze({ ...expr, table: this.#qualifier })
-      }
-    }
-    return super.visitExpression(expr)
-  }
 }
 
 /** @internal */
@@ -162,12 +127,6 @@ export class MysqlPrinter extends BasePrinter {
   protected override printInsert(node: InsertNode): string {
     if (node.returning.length > 0) {
       assertFeature(this.info, "RETURNING")
-    }
-    if (node.ctes.some((c) => c.recursive)) {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
-        "WITH RECURSIVE in INSERT (MySQL allows recursive CTEs only in SELECT)",
-      )
     }
     if (node.onConflict) {
       throw new UnsupportedDialectFeatureError(
@@ -348,31 +307,19 @@ export class MysqlPrinter extends BasePrinter {
 
   /**
    * MySQL multi-table UPDATE: `UPDATE t [JOIN t2 ON …] SET … WHERE …`.
-   * There is no `FROM` clause — JOINs follow the target table directly.
-   * If a caller used `.from()` with a MySQL dialect, surface a helpful error
-   * instead of silently emitting invalid SQL.
+   * There is no `FROM` clause — JOINs follow the target table directly, and
+   * a `.from()` source is a CROSS JOIN.
    */
   protected override printUpdate(node: UpdateNode): string {
+    const joins = sourceJoins(node.from, node.joins)
     if (node.returning.length > 0) {
       assertFeature(this.info, "RETURNING_UPDATE")
-      if (node.joins.length > 0) {
+      if (joins.length > 0) {
         throw new UnsupportedDialectFeatureError("mariadb", "RETURNING on a multi-table UPDATE")
       }
     }
     if (node.ctes.length > 0) assertFeature(this.info, "WITH_BEFORE_UPDATE_DELETE")
-    if (node.ctes.some((c) => c.recursive)) {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
-        "WITH RECURSIVE in UPDATE (MySQL allows recursive CTEs only in SELECT)",
-      )
-    }
-    if (node.from) {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
-        "UPDATE … FROM (use innerJoin/leftJoin instead — MySQL's multi-table UPDATE has no FROM clause)",
-      )
-    }
-    if (node.joins.length === 0) return super.printUpdate(node)
+    if (joins.length === 0) return super.printUpdate(node)
 
     if ((node.orderBy && node.orderBy.length > 0) || node.limit) {
       throw new UnsupportedDialectFeatureError(
@@ -385,7 +332,7 @@ export class MysqlPrinter extends BasePrinter {
     if (node.ctes.length > 0) parts.push(this.printCTEs(node.ctes))
 
     parts.push("UPDATE", this.printTableRef(node.table))
-    for (const join of node.joins) parts.push(this.printJoin(join))
+    for (const join of joins) parts.push(this.printJoin(join))
 
     const target = node.table.alias
       ? quoteAlias(node.table.alias, this.dialect)
@@ -532,44 +479,32 @@ export class MysqlPrinter extends BasePrinter {
 
   /** MySQL does not support `DELETE … RETURNING` — PG / SQLite 3.35+ only. */
   protected override printDelete(node: DeleteNode): string {
+    const joins = sourceJoins(node.using, node.joins)
     if (node.returning.length > 0) {
       assertFeature(this.info, "RETURNING_DELETE")
-      if (node.joins.length > 0) {
+      if (joins.length > 0) {
         throw new UnsupportedDialectFeatureError("mariadb", "RETURNING on a multi-table DELETE")
       }
     }
     if (node.ctes.length > 0) assertFeature(this.info, "WITH_BEFORE_UPDATE_DELETE")
-    if (node.ctes.some((c) => c.recursive)) {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
-        "WITH RECURSIVE in DELETE (MySQL allows recursive CTEs only in SELECT)",
-      )
-    }
-    if (node.using) {
-      // MySQL has no `DELETE FROM t USING other`; the multi-table
-      // form is `DELETE t FROM t JOIN other ON …`. Point the caller
-      // at `.innerJoin(...)` instead of silently emitting invalid SQL.
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
-        "DELETE ... USING (use .innerJoin(other, on) — MySQL multi-table form is `DELETE t FROM t JOIN other`)",
-      )
-    }
     // MySQL multi-table DELETE: target alias/name precedes FROM.
     //   DELETE t FROM t INNER JOIN u ON ... WHERE ...
     // The base printer emits `DELETE FROM t INNER JOIN u ...` which
     // MySQL rejects at parse.
-    if (node.joins.length > 0) {
+    if (joins.length > 0) {
+      if ((node.orderBy && node.orderBy.length > 0) || node.limit) {
+        throw new UnsupportedDialectFeatureError(
+          "mysql",
+          "ORDER BY / LIMIT on a multi-table DELETE (MySQL refuses them when the DELETE has a JOIN)",
+        )
+      }
       const parts: string[] = []
       if (node.ctes.length > 0) parts.push(this.printCTEs(node.ctes))
       const tableName = node.table.alias ?? node.table.name
       parts.push("DELETE", quoteIdentifier(tableName, this.dialect))
       parts.push("FROM", this.printTableRef(node.table))
-      for (const join of node.joins) parts.push(this.printJoin(join))
+      for (const join of joins) parts.push(this.printJoin(join))
       if (node.where) parts.push("WHERE", this.printExpression(node.where))
-      if (node.orderBy && node.orderBy.length > 0) {
-        parts.push("ORDER BY", node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
-      }
-      if (node.limit) parts.push("LIMIT", this.printExpression(node.limit))
       return parts.join(" ")
     }
     return super.printDelete(node)

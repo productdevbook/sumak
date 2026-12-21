@@ -208,7 +208,9 @@ describe("UPDATE SQL on every dialect", () => {
         pg: [
           'UPDATE "users" SET "name" = "p"."title" FROM "posts" AS "p" WHERE ("p"."user_id" = "users"."id")',
         ],
-        mysql: { throws: "UPDATE … FROM (use innerJoin/leftJoin instead — MySQL's multi-table UP" },
+        mysql: [
+          "UPDATE `users` CROSS JOIN `posts` AS `p` SET `users`.`name` = `p`.`title` WHERE (`p`.`user_id` = `users`.`id`)",
+        ],
         sqlite: [
           'UPDATE "users" SET "name" = "p"."title" FROM "posts" AS "p" WHERE ("p"."user_id" = "users"."id")',
         ],
@@ -231,7 +233,9 @@ describe("UPDATE SQL on every dialect", () => {
         pg: [
           'UPDATE "users" SET "name" = "posts"."title" FROM "posts" WHERE ("posts"."user_id" = "users"."id")',
         ],
-        mysql: { throws: "UPDATE … FROM (use innerJoin/leftJoin instead — MySQL's multi-table UP" },
+        mysql: [
+          "UPDATE `users` CROSS JOIN `posts` SET `users`.`name` = `posts`.`title` WHERE (`posts`.`user_id` = `users`.`id`)",
+        ],
         sqlite: [
           'UPDATE "users" SET "name" = "posts"."title" FROM "posts" WHERE ("posts"."user_id" = "users"."id")',
         ],
@@ -255,7 +259,9 @@ describe("UPDATE SQL on every dialect", () => {
         pg: [
           'UPDATE "users" SET "name" = "s"."name" FROM "posts" AS "p" INNER JOIN "staging" AS "s" ON ("s"."name" = "p"."title") WHERE ("p"."user_id" = "users"."id")',
         ],
-        mysql: { throws: "UPDATE … FROM (use innerJoin/leftJoin instead — MySQL's multi-table UP" },
+        mysql: [
+          "UPDATE `users` CROSS JOIN `posts` AS `p` INNER JOIN `staging` AS `s` ON (`s`.`name` = `p`.`title`) SET `users`.`name` = `s`.`name` WHERE (`p`.`user_id` = `users`.`id`)",
+        ],
         sqlite: [
           'UPDATE "users" SET "name" = "s"."name" FROM "posts" AS "p" INNER JOIN "staging" AS "s" ON ("s"."name" = "p"."title") WHERE ("p"."user_id" = "users"."id")',
         ],
@@ -313,19 +319,43 @@ describe("UPDATE SQL on every dialect", () => {
         .innerJoin("posts", "p", ({ users, p }) => p.user_id.eq(users.id))
         .set({ active: false })
         .where(({ p }) => p.views.gt(10))
-    expect(() => joined().limit(1).toSQL()).toThrow("ORDER BY / LIMIT on a multi-table UPDATE")
-    expect(() => joined().orderBy("age").toSQL()).toThrow(
-      "ORDER BY / LIMIT on a multi-table UPDATE",
+    expect(() => joined().limit(1).toSQL()).toThrow("cannot be combined with joins or FROM")
+    expect(() => joined().orderBy("age").toSQL()).toThrow("cannot be combined with joins or FROM")
+  })
+
+  it("a second source follows the first", () => {
+    expectWrite(
+      (w) =>
+        w
+          .update("users")
+          .from("posts", "p")
+          .from("staging", "s")
+          .set(({ s }) => ({ name: s.name }))
+          .where(({ users, p, s }) => and(p.user_id.eq(users.id), s.name.eq(p.title))),
+      {
+        pg: [
+          'UPDATE "users" SET "name" = "s"."name" FROM "posts" AS "p", "staging" AS "s" WHERE (("p"."user_id" = "users"."id") AND ("s"."name" = "p"."title"))',
+        ],
+        mysql: [
+          "UPDATE `users` CROSS JOIN `posts` AS `p` CROSS JOIN `staging` AS `s` SET `users`.`name` = `s`.`name` WHERE ((`p`.`user_id` = `users`.`id`) AND (`s`.`name` = `p`.`title`))",
+        ],
+        sqlite: [
+          'UPDATE "users" SET "name" = "s"."name" FROM "posts" AS "p", "staging" AS "s" WHERE (("p"."user_id" = "users"."id") AND ("s"."name" = "p"."title"))',
+        ],
+        mssql: [
+          "UPDATE [users] SET [name] = [s].[name] FROM [posts] AS [p], [staging] AS [s] WHERE (([p].[user_id] = [users].[id]) AND ([s].[name] = [p].[title]))",
+        ],
+      },
     )
   })
 
-  it("a second FROM table throws", () => {
-    expectWrite((w) => w.update("users").from("posts", "p").from("staging", "s"), {
-      pg: { throws: "UPDATE ... FROM takes one table: join the others with .innerJoin()." },
-      mysql: { throws: "UPDATE ... FROM takes one table: join the others with .innerJoin()." },
-      sqlite: { throws: "UPDATE ... FROM takes one table: join the others with .innerJoin()." },
-      mssql: { throws: "UPDATE ... FROM takes one table: join the others with .innerJoin()." },
-    })
+  it("a repeated source name throws", () => {
+    const run = () =>
+      roots.pg
+        .update("users")
+        .from("posts", "p")
+        .from("staging", "p" as string)
+    expect(run).toThrow('"p" is already in this statement')
   })
 
   it("orderBy and limit", () => {
@@ -338,7 +368,10 @@ describe("UPDATE SQL on every dialect", () => {
           .orderBy("age", "DESC")
           .limit(10),
       {
-        pg: { throws: "UPDATE with ORDER BY / LIMIT is not supported in pg" },
+        pg: [
+          'WITH "sumak_rows" AS MATERIALIZED (SELECT "id" FROM "users" WHERE ("age" > $1) ORDER BY "age" DESC LIMIT 10 FOR UPDATE) UPDATE "users" SET "active" = $2 WHERE ("id") IN (SELECT "id" FROM "sumak_rows")',
+          [18, false],
+        ],
         mysql: [
           "UPDATE `users` SET `active` = ? WHERE (`age` > ?) ORDER BY `age` DESC LIMIT 10",
           [false, 18],
@@ -347,7 +380,10 @@ describe("UPDATE SQL on every dialect", () => {
           'UPDATE "users" SET "active" = ? WHERE ("age" > ?) ORDER BY "age" DESC LIMIT 10',
           [0, 18],
         ],
-        mssql: { throws: "UPDATE with LIMIT/ORDER BY — use a CTE: WITH cte AS (SELECT TOP N ... " },
+        mssql: [
+          "WITH [sumak_rows] AS (SELECT TOP (10) * FROM [users] WHERE ([age] > @p0) ORDER BY [age] DESC) UPDATE [sumak_rows] SET [active] = @p1",
+          [18, false],
+        ],
       },
     )
   })
@@ -362,7 +398,10 @@ describe("UPDATE SQL on every dialect", () => {
           .orderBy(({ users }) => users.age.desc())
           .limit(10),
       {
-        pg: { throws: "UPDATE with ORDER BY / LIMIT is not supported in pg" },
+        pg: [
+          'WITH "sumak_rows" AS MATERIALIZED (SELECT "id" FROM "users" WHERE ("age" > $1) ORDER BY "age" DESC LIMIT 10 FOR UPDATE) UPDATE "users" SET "active" = $2 WHERE ("id") IN (SELECT "id" FROM "sumak_rows")',
+          [18, false],
+        ],
         mysql: [
           "UPDATE `users` SET `active` = ? WHERE (`age` > ?) ORDER BY `age` DESC LIMIT 10",
           [false, 18],
@@ -371,7 +410,10 @@ describe("UPDATE SQL on every dialect", () => {
           'UPDATE "users" SET "active" = ? WHERE ("age" > ?) ORDER BY "age" DESC LIMIT 10',
           [0, 18],
         ],
-        mssql: { throws: "UPDATE with LIMIT/ORDER BY — use a CTE: WITH cte AS (SELECT TOP N ... " },
+        mssql: [
+          "WITH [sumak_rows] AS (SELECT TOP (10) * FROM [users] WHERE ([age] > @p0) ORDER BY [age] DESC) UPDATE [sumak_rows] SET [active] = @p1",
+          [18, false],
+        ],
       },
     )
   })

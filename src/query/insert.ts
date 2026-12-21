@@ -50,6 +50,7 @@ import {
   DEFAULT_NODE,
   checkIdentityWrites,
   checkWritable,
+  conflictKeysOf,
   defaultEntries,
   hasThunks,
   onUpdateAssignments,
@@ -354,8 +355,10 @@ export class InsertBuilder<
 
   /**
    * Starts an upsert for a unique violation. Name the columns (or `{ constraint }` on
-   * PostgreSQL), then finish with `.doNothing()` or `.doUpdate(...)`. MySQL prints `ON
-   * DUPLICATE KEY UPDATE`.
+   * PostgreSQL), then finish with `.doNothing()` or `.doUpdate(...)`. Without columns
+   * `.doNothing()` skips a row that breaks any unique key, on every database. MySQL prints `ON
+   * DUPLICATE KEY UPDATE` and SQL Server a `MERGE`, which needs the key in the schema, with
+   * `NOT NULL` columns.
    *
    * @example
    * ```ts
@@ -366,6 +369,14 @@ export class InsertBuilder<
    *   .toSQL()
    * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) ON CONFLICT ("email") DO
    * //   NOTHING
+   * // params: ["Ada", "ada@example.com"]
+   *
+   * db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .onConflict()
+   *   .doNothing()
+   *   .toSQL()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) ON CONFLICT DO NOTHING
    * // params: ["Ada", "ada@example.com"]
    * ```
    */
@@ -639,6 +650,7 @@ export class InsertBuilder<
         action: action.kind === "nothing" ? "nothing" : { set: [...action.set] },
       }
       if (target?.constraint) out.constraint = target.constraint
+      if (this.#ctx.dialect.name === "mssql" && written) out.keys = conflictKeysOf(written)
       if (action.kind === "update" && action.where) out.where = action.where
       node.onConflict = out
       return

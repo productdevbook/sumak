@@ -472,11 +472,18 @@ describe("write builders through the plugin pipeline", () => {
           'DELETE FROM "users" USING "posts" AS "p" WHERE ((("p"."user_id" = "users"."id") AND ("users"."tenant_id" = $1)) AND ("p"."tenant_id" = $2))',
           [1, 1],
         ],
-        mysql: { throws: "DELETE ... USING (use .innerJoin(other, on) — MySQL multi-table form i" },
-        sqlite: {
-          throws: "multi-table DELETE (SQLite has no USING / JOIN on DELETE — rewrite as ",
-        },
-        mssql: { throws: "DELETE ... USING (use .innerJoin(other, on) — SQL Server multi-table f" },
+        mysql: [
+          "DELETE `users` FROM `users` CROSS JOIN `posts` AS `p` WHERE (((`p`.`user_id` = `users`.`id`) AND (`users`.`tenant_id` = ?)) AND (`p`.`tenant_id` = ?))",
+          [1, 1],
+        ],
+        sqlite: [
+          'DELETE FROM "users" WHERE EXISTS (SELECT 1 FROM "posts" AS "p" WHERE ((("p"."user_id" = "users"."id") AND ("users"."tenant_id" = ?)) AND ("p"."tenant_id" = ?)))',
+          [1, 1],
+        ],
+        mssql: [
+          "DELETE [users] FROM [users] CROSS JOIN [posts] AS [p] WHERE ((([p].[user_id] = [users].[id]) AND ([users].[tenant_id] = @p0)) AND ([p].[tenant_id] = @p1))",
+          [1, 1],
+        ],
       },
       pluginRoots.tenant,
     )
@@ -529,7 +536,10 @@ describe("write builders through the plugin pipeline", () => {
           'INSERT INTO "users" ("name", "age", "tenant_id") VALUES (?, ?, ?) ON CONFLICT ("id") DO UPDATE SET "name" = "excluded"."name" WHERE ("users"."tenant_id" = ?)',
           ["Ann", 30, 1, 1],
         ],
-        mssql: { throws: "ON CONFLICT (use MERGE for upsert in MSSQL) is not supported in mssql" },
+        mssql: {
+          throws:
+            "onConflict([id]) without a value for id (the MERGE matches on the inserted values) is not supported in mssql",
+        },
       },
       pluginRoots.tenant,
     )
@@ -610,7 +620,10 @@ describe("write builders through the plugin pipeline", () => {
           'INSERT INTO "users" ("name", "age", "tenant_id", "created_at", "updated_at") VALUES (?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) ON CONFLICT ("id") DO UPDATE SET "name" = "excluded"."name"',
           ["Ann", 30, 1],
         ],
-        mssql: { throws: "ON CONFLICT (use MERGE for upsert in MSSQL) is not supported in mssql" },
+        mssql: {
+          throws:
+            "onConflict([id]) without a value for id (the MERGE matches on the inserted values) is not supported in mssql",
+        },
       },
       pluginRoots.audit,
     )

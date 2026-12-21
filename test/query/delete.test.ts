@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { column } from "../../src/query/expression.ts"
+import { and, column } from "../../src/query/expression.ts"
 import { expectWrite, roots } from "./write-fixture.ts"
 
 describe("DELETE SQL on every dialect", () => {
@@ -68,22 +68,51 @@ describe("DELETE SQL on every dialect", () => {
           .where(({ users, p }) => p.user_id.eq(users.id)),
       {
         pg: ['DELETE FROM "users" USING "posts" AS "p" WHERE ("p"."user_id" = "users"."id")'],
-        mysql: { throws: "DELETE ... USING (use .innerJoin(other, on) — MySQL multi-table form i" },
-        sqlite: {
-          throws: "multi-table DELETE (SQLite has no USING / JOIN on DELETE — rewrite as ",
-        },
-        mssql: { throws: "DELETE ... USING (use .innerJoin(other, on) — SQL Server multi-table f" },
+        mysql: [
+          "DELETE `users` FROM `users` CROSS JOIN `posts` AS `p` WHERE (`p`.`user_id` = `users`.`id`)",
+        ],
+        sqlite: [
+          'DELETE FROM "users" WHERE EXISTS (SELECT 1 FROM "posts" AS "p" WHERE ("p"."user_id" = "users"."id"))',
+        ],
+        mssql: [
+          "DELETE [users] FROM [users] CROSS JOIN [posts] AS [p] WHERE ([p].[user_id] = [users].[id])",
+        ],
       },
     )
   })
 
-  it("a second USING table throws", () => {
-    expectWrite((w) => w.deleteFrom("users").using("posts", "p").using("staging", "s"), {
-      pg: { throws: "DELETE ... USING takes one table: add the others with a subquery." },
-      mysql: { throws: "DELETE ... USING takes one table: add the others with a subquery." },
-      sqlite: { throws: "DELETE ... USING takes one table: add the others with a subquery." },
-      mssql: { throws: "DELETE ... USING takes one table: add the others with a subquery." },
-    })
+  it("a second source follows the first", () => {
+    expectWrite(
+      (w) =>
+        w
+          .deleteFrom("users")
+          .using("posts", "p")
+          .using("staging", "s")
+          .where(({ users, p, s }) => and(p.user_id.eq(users.id), s.name.eq(p.title))),
+      {
+        pg: [
+          'DELETE FROM "users" USING "posts" AS "p", "staging" AS "s" WHERE (("p"."user_id" = "users"."id") AND ("s"."name" = "p"."title"))',
+        ],
+        mysql: [
+          "DELETE `users` FROM `users` CROSS JOIN `posts` AS `p` CROSS JOIN `staging` AS `s` WHERE ((`p`.`user_id` = `users`.`id`) AND (`s`.`name` = `p`.`title`))",
+        ],
+        sqlite: [
+          'DELETE FROM "users" WHERE EXISTS (SELECT 1 FROM "posts" AS "p", "staging" AS "s" WHERE (("p"."user_id" = "users"."id") AND ("s"."name" = "p"."title")))',
+        ],
+        mssql: [
+          "DELETE [users] FROM [users] CROSS JOIN [posts] AS [p] CROSS JOIN [staging] AS [s] WHERE (([p].[user_id] = [users].[id]) AND ([s].[name] = [p].[title]))",
+        ],
+      },
+    )
+  })
+
+  it("a repeated source name throws", () => {
+    const run = () =>
+      roots.pg
+        .deleteFrom("users")
+        .using("posts", "p")
+        .using("staging", "p" as string)
+    expect(run).toThrow('"p" is already in this statement')
   })
 
   it("innerJoin", () => {
@@ -94,14 +123,18 @@ describe("DELETE SQL on every dialect", () => {
           .innerJoin("posts", "p", ({ users, p }) => p.user_id.eq(users.id))
           .where(({ p }) => p.views.eq(0)),
       {
-        pg: { throws: "DELETE … JOIN (PG has no JOIN on DELETE — use `.using(other)` and move" },
+        pg: [
+          'DELETE FROM "users" USING "posts" AS "p" WHERE (("p"."user_id" = "users"."id") AND ("p"."views" = $1))',
+          [0],
+        ],
         mysql: [
           "DELETE `users` FROM `users` INNER JOIN `posts` AS `p` ON (`p`.`user_id` = `users`.`id`) WHERE (`p`.`views` = ?)",
           [0],
         ],
-        sqlite: {
-          throws: "multi-table DELETE (SQLite has no USING / JOIN on DELETE — rewrite as ",
-        },
+        sqlite: [
+          'DELETE FROM "users" WHERE EXISTS (SELECT 1 FROM "posts" AS "p" WHERE ("p"."user_id" = "users"."id") AND ("p"."views" = ?))',
+          [0],
+        ],
         mssql: [
           "DELETE [users] FROM [users] INNER JOIN [posts] AS [p] ON ([p].[user_id] = [users].[id]) WHERE ([p].[views] = @p0)",
           [0],
@@ -118,12 +151,16 @@ describe("DELETE SQL on every dialect", () => {
           .leftJoin("posts", "p", ({ users, p }) => p.user_id.eq(users.id))
           .where(({ p }) => p.id.isNull()),
       {
-        pg: { throws: "DELETE … JOIN (PG has no JOIN on DELETE — use `.using(other)` and move" },
+        pg: {
+          throws:
+            "LEFT JOIN in DELETE (only an inner join can move into the predicate; use where() with notExists()) is not supported in pg",
+        },
         mysql: [
           "DELETE `users` FROM `users` LEFT JOIN `posts` AS `p` ON (`p`.`user_id` = `users`.`id`) WHERE (`p`.`id` IS NULL)",
         ],
         sqlite: {
-          throws: "multi-table DELETE (SQLite has no USING / JOIN on DELETE — rewrite as ",
+          throws:
+            "LEFT JOIN in DELETE (only an inner join can move into the predicate; use where() with notExists()) is not supported in sqlite",
         },
         mssql: [
           "DELETE [users] FROM [users] LEFT JOIN [posts] AS [p] ON ([p].[user_id] = [users].[id]) WHERE ([p].[id] IS NULL)",
@@ -189,11 +226,15 @@ describe("DELETE SQL on every dialect", () => {
           .where(({ p }) => p.views.eq(0))
           .returning("name"),
       {
-        pg: { throws: "DELETE … JOIN (PG has no JOIN on DELETE — use `.using(other)` and move" },
+        pg: [
+          'DELETE FROM "users" USING "posts" AS "p" WHERE (("p"."user_id" = "users"."id") AND ("p"."views" = $1)) RETURNING "name"',
+          [0],
+        ],
         mysql: { throws: "RETURNING on DELETE is not supported in mysql" },
-        sqlite: {
-          throws: "multi-table DELETE (SQLite has no USING / JOIN on DELETE — rewrite as ",
-        },
+        sqlite: [
+          'DELETE FROM "users" WHERE EXISTS (SELECT 1 FROM "posts" AS "p" WHERE ("p"."user_id" = "users"."id") AND ("p"."views" = ?)) RETURNING "name"',
+          [0],
+        ],
         mssql: [
           "DELETE [users] OUTPUT DELETED.[name] FROM [users] INNER JOIN [posts] AS [p] ON ([p].[user_id] = [users].[id]) WHERE ([p].[views] = @p0)",
           [0],

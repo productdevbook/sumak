@@ -38,6 +38,9 @@ const PROBES: Record<string, Probe> = {
   ON_CONFLICT_CONSTRAINT: one(
     `INSERT INTO ${items} (id) VALUES (1) ON CONFLICT ON CONSTRAINT pgv_items_pkey DO NOTHING`,
   ),
+  UPDATE_ORDER_LIMIT: one(
+    `WITH r AS MATERIALIZED (SELECT id FROM ${items} ORDER BY id LIMIT 1 FOR UPDATE) UPDATE ${items} SET n = 1 WHERE (id) IN (SELECT id FROM r)`,
+  ),
   INSERT_OVERRIDING: one("INSERT INTO pgv_ident (id, v) OVERRIDING SYSTEM VALUE VALUES (5, 1)"),
   MERGE_STATEMENT: one(
     `MERGE INTO ${items} t USING pgv_other s ON t.id = s.item_id WHEN MATCHED THEN DELETE`,

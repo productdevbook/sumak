@@ -5,6 +5,7 @@ import type {
   ExpressionNode,
   JoinNode,
   SelectNode,
+  SourceNode,
   SubqueryNode,
   TableRefNode,
 } from "../ast/nodes.ts"
@@ -175,17 +176,18 @@ export function scopeSelectSources(
 
 /**
  * UPDATE and DELETE: the target is filtered in WHERE with `targetAction`; the
- * extra table (UPDATE ... FROM / DELETE ... USING) and every joined table are
- * read, so they take the read predicate. Those two slots hold a bare table
- * name, so a later RIGHT or FULL join (which would make them null-extended)
- * cannot be expressed exactly and refuses.
+ * extra source (UPDATE ... FROM / DELETE ... USING) and every joined table are
+ * read, so they take the read predicate. A further source is a CROSS join, whose
+ * predicate also goes to WHERE. The extra slot holds a bare table name, so a
+ * later RIGHT or FULL join (which would make it null-extended) cannot be
+ * expressed exactly and refuses. A subquery source is scoped as its own SELECT.
  *
  * @internal
  */
 export function scopeDmlSources(args: {
   scope: RowScope
   target: TableRefNode
-  extra: TableRefNode | undefined
+  extra: SourceNode | undefined
   joins: JoinNode[]
   where: ExpressionNode | undefined
   targetAction: ScopeAction
@@ -200,10 +202,11 @@ export function scopeDmlSources(args: {
     true,
   )
   if (targetPredicate) where = andInto(where, targetPredicate)
-  if (extra) {
+  const nullable = preservesLeft(joins)
+  if (extra?.type === "table_ref") {
     const predicate = scope.predicate(extra, sourceName(extra), "read", false)
     if (predicate) {
-      if (preservesLeft(joins)) {
+      if (nullable) {
         throw new RowScopeError({
           plugin: scope.plugin,
           table: extra.name,
@@ -214,7 +217,15 @@ export function scopeDmlSources(args: {
       where = andInto(where, predicate)
     }
   }
-  return { joins: scopeJoins(scope, joins, "read"), where }
+  const scoped = mapPreserve(joins, (join) => {
+    if (join.joinType !== "CROSS" || join.table.type !== "table_ref" || nullable) {
+      return scopeJoin(scope, join, "read")
+    }
+    const predicate = scope.predicate(join.table, sourceName(join.table), "read", false)
+    if (predicate) where = andInto(where, predicate)
+    return join
+  })
+  return { joins: scoped, where }
 }
 
 function referencedTables(node: unknown, keys: TableKeys, into: Set<string>): void {

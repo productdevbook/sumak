@@ -5,16 +5,16 @@ import type {
   JoinNode,
   OrderByNode,
   TableRefNode,
+  SourceNode,
 } from "../ast/nodes.ts"
 import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { CompiledQueryFn } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
-import { FEATURES } from "../dialect/features.ts"
 import type { OneOptions, RunOptions } from "../driver/execute.ts"
 import { assertLabel } from "../driver/statement.ts"
 import type { ExecuteResult } from "../driver/types.ts"
-import { UnsupportedDialectFeatureError, ConflictingClausesError } from "../errors.ts"
+import { ConflictingClausesError } from "../errors.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { nonNegativeInteger } from "../utils/integer.ts"
@@ -24,7 +24,7 @@ import { OrderTerm, assertOrderColumn, orderNode } from "./expression.ts"
 import type { AnyOf, Gate, In, Needs } from "./gate.ts"
 import type { Merge, NullRow, Tables, TypeOfColumn, UniqueName } from "./scope.ts"
 import { tableProxies } from "./scope.ts"
-import type { TableAlias } from "./select.ts"
+import type { DerivedTable, TableAlias } from "./select.ts"
 import type {
   AliasedFields,
   Base,
@@ -44,6 +44,11 @@ import {
   orderingsOf,
   predicateOf,
   starNode,
+  furtherSource,
+  primaryKeyOf,
+  qualifyReturning,
+  sourceOf,
+  writeTarget,
   unqualifyStatement,
 } from "./write.ts"
 
@@ -58,7 +63,7 @@ export interface DeleteState {
   readonly alias: string
   readonly aliases: readonly string[]
   readonly where: ExpressionNode | undefined
-  readonly using: TableRefNode | undefined
+  readonly using: SourceNode | undefined
   readonly joins: readonly JoinNode[]
   readonly orderBy: readonly OrderByNode[]
   readonly limit: ExpressionNode | undefined
@@ -125,7 +130,9 @@ export class DeleteBuilder<
   }
 
   /**
-   * Adds a table to read in `WHERE`: `DELETE ... USING` (PostgreSQL).
+   * Adds a source to read in `WHERE`: a table, `db.values()` or a query named with `.as()`. Call
+   * it again for another source. PostgreSQL prints `DELETE ... USING`, SQLite an `EXISTS`, MySQL,
+   * MariaDB and SQL Server a `CROSS JOIN`; the join condition goes in `where()`.
    *
    * @example
    * ```ts
@@ -134,36 +141,37 @@ export class DeleteBuilder<
    *   .where(({ users, posts }) => posts.userId.eq(users.id))
    *   .toSQL()
    * // DELETE FROM "users" USING "posts" WHERE ("posts"."userId" = "users"."id")
+   *
+   * sqliteDb.deleteFrom("users")
+   *   .using("posts")
+   *   .where(({ users, posts }) => posts.userId.eq(users.id))
+   *   .toSQL()
+   * // SQLite: DELETE FROM "users" WHERE EXISTS (SELECT 1 FROM "posts" WHERE
+   * //   ("posts"."userId" = "users"."id"))
    * ```
    */
   using<N extends Exclude<keyof DB & string, keyof S>>(
-    this: Gate<Dia, In<Dia, "pg">, "DELETE ... USING">,
     table: N,
   ): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O>
   using<N extends keyof DB & string, A extends string>(
-    this: Gate<Dia, In<Dia, "pg">, "DELETE ... USING">,
     table: N,
     alias: Exclude<A, keyof S>,
   ): DeleteBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O>
-  using(this: unknown, table: string, alias?: string): unknown {
-    const self = this as DeleteBuilder<DB, T, S, Dia, O>
-    if (self.#state.using) {
-      throw new ConflictingClausesError(
-        "DELETE ... USING takes one table: add the others with a subquery.",
-      )
-    }
-    const ref = parseTableRef(table, alias)
-    const name = ref.alias ?? ref.name
-    if (self.#state.aliases.includes(name)) {
-      throw new ConflictingClausesError(
-        `"${name}" is already in this statement: give the USING table another name.`,
-      )
-    }
-    return self.#next({ using: Object.freeze(ref), aliases: [...self.#state.aliases, name] })
+  using<A extends string, R>(
+    source: DerivedTable<Exclude<A, keyof S>, R>,
+  ): DeleteBuilder<DB, T, Joined<S, A, R>, Dia, O>
+  using(table: unknown, alias?: string): unknown {
+    const st = this.#state
+    const { node, name } = sourceOf(table, alias, st.aliases, "using")
+    const aliases = [...st.aliases, name]
+    return st.using === undefined
+      ? this.#next({ using: node, aliases })
+      : this.#next({ joins: [...st.joins, furtherSource(node)], aliases })
   }
 
   /**
-   * Joins a table into the delete (MySQL), or into the `using()` table (PostgreSQL).
+   * Joins a table into the delete. PostgreSQL prints it as `USING` and SQLite as an `EXISTS`,
+   * with the condition in `WHERE`, so name every column in it through the callback.
    *
    * @example
    * ```ts
@@ -177,22 +185,21 @@ export class DeleteBuilder<
    * ```
    */
   innerJoin<N extends Exclude<keyof DB & string, keyof S>>(
-    this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">,
     table: N,
     on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>,
   ): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O>
   innerJoin<N extends keyof DB & string, A extends string>(
-    this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">,
     table: N,
     alias: Exclude<A, keyof S>,
     on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>,
   ): DeleteBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O>
-  innerJoin(this: unknown, ...args: unknown[]): unknown {
-    return (this as DeleteBuilder<DB, T, S, Dia, O>).#join("INNER", args)
+  innerJoin(...args: unknown[]): unknown {
+    return this.#join("INNER", args)
   }
 
   /**
-   * Left-joins a table into the delete (MySQL), or into the `using()` table (PostgreSQL).
+   * Left-joins a table into the delete: MySQL, MariaDB and SQL Server. The other databases have no
+   * outer join in a DELETE; use `where()` with `notExists()` there.
    *
    * @example
    * ```ts
@@ -205,12 +212,12 @@ export class DeleteBuilder<
    * ```
    */
   leftJoin<N extends Exclude<keyof DB & string, keyof S>>(
-    this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">,
+    this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... LEFT JOIN">,
     table: N,
     on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>,
   ): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, NullRow<Row<DB, N>>>, Dia, O>
   leftJoin<N extends keyof DB & string, A extends string>(
-    this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">,
+    this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... LEFT JOIN">,
     table: N,
     alias: Exclude<A, keyof S>,
     on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>,
@@ -234,7 +241,8 @@ export class DeleteBuilder<
   }
 
   /**
-   * Orders the rows a delete with a `limit()` reaches. MySQL and SQLite only.
+   * Orders the rows a delete with a `limit()` reaches. PostgreSQL needs a
+   * primary key in the schema; there and on SQL Server a `limit()` must follow.
    *
    * @example
    * ```ts
@@ -283,7 +291,8 @@ export class DeleteBuilder<
   }
 
   /**
-   * Limits how many rows the delete removes. MySQL and SQLite only.
+   * Limits how many rows the delete removes. PostgreSQL needs a
+   * primary key in the schema; there and on SQL Server a `limit()` must follow.
    *
    * @example
    * ```ts
@@ -453,10 +462,12 @@ export class DeleteBuilder<
   build(): DeleteNode {
     if (this.#built) return this.#built
     const st = this.#state
+    const target = writeTarget(this.#ctx, st.table)
+    const sources = [...(st.using ? [st.using] : []), ...st.joins.map((j) => j.table)]
     let node: DeleteNode = {
       type: "delete",
       table: st.table,
-      returning: [...st.returning],
+      returning: qualifyReturning(this.#ctx, st.table, st.returning, sources),
       ctes: [...st.ctes],
       joins: [...st.joins],
     }
@@ -465,17 +476,16 @@ export class DeleteBuilder<
     if (st.label !== undefined) node.label = st.label
     if (st.using) node.using = st.using
     if (st.orderBy.length > 0 || st.limit) {
-      const dialect = this.#ctx.dialect.name
-      if (!(FEATURES.UPDATE_ORDER_LIMIT.dialects as readonly string[]).includes(dialect)) {
-        throw new UnsupportedDialectFeatureError(dialect, "DELETE ... ORDER BY / LIMIT")
-      }
       if (st.joins.length > 0 || st.using) {
         throw new ConflictingClausesError(
           "DELETE ... ORDER BY / LIMIT cannot be combined with joins or USING.",
         )
       }
       if (st.orderBy.length > 0) node.orderBy = [...st.orderBy]
-      if (st.limit) node.limit = st.limit
+      if (st.limit) {
+        node.limit = st.limit
+        if (target) node.primaryKey = primaryKeyOf(target)
+      }
     }
     if (st.aliases.length === 1) node = unqualifyStatement(node, st.alias)
     this.#built = deepFreeze(node)

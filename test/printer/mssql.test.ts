@@ -129,14 +129,14 @@ describe("MssqlPrinter", () => {
       expect(r.sql).toContain("OUTPUT INSERTED.[id], INSERTED.[name]")
     })
 
-    it("throws on ON CONFLICT", () => {
+    it("needs the unique keys for ON CONFLICT", () => {
       const node: InsertNode = {
         ...createInsertNode({ type: "table_ref", name: "users" }),
         columns: ["name"],
         values: [[param(0, "Alice")]],
         onConflict: { columns: ["name"], action: "nothing" },
       }
-      expect(() => printer().print(node)).toThrow("ON CONFLICT")
+      expect(() => printer().print(node)).toThrow("needs the table's unique keys")
     })
   })
 

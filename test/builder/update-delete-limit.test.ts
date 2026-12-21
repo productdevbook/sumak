@@ -65,7 +65,7 @@ describe("DELETE with ORDER BY and LIMIT (MySQL)", () => {
   })
 })
 
-describe("PG UPDATE rejects ORDER BY/LIMIT", () => {
+describe("PG UPDATE with ORDER BY/LIMIT", () => {
   const db = sumak({
     dialect: pgDialect(),
     schema: defineSchema({
@@ -75,10 +75,11 @@ describe("PG UPDATE rejects ORDER BY/LIMIT", () => {
     }),
   })
 
-  it("PG UPDATE with ORDER BY/LIMIT throws instead of printing SQL PG rejects", () => {
-    expect(() =>
-      // @ts-expect-error — UPDATE ORDER BY/LIMIT is a type error on pg
-      db.update("users").set({ name: "Bob" }).allRows().orderBy("id").limit(1).toSQL(),
-    ).toThrow(UnsupportedDialectFeatureError)
+  it("PG UPDATE with ORDER BY/LIMIT changes the rows of a CTE", () => {
+    expect(
+      db.update("users").set({ name: "Bob" }).allRows().orderBy("id").limit(1).toSQL().sql,
+    ).toBe(
+      'WITH "sumak_rows" AS MATERIALIZED (SELECT "id" FROM "users" ORDER BY "id" ASC LIMIT 1 FOR UPDATE) UPDATE "users" SET "name" = $1 WHERE ("id") IN (SELECT "id" FROM "sumak_rows")',
+    )
   })
 })

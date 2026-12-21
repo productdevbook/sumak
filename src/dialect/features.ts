@@ -57,8 +57,8 @@ export const FEATURES = {
   },
   UPDATE_ORDER_LIMIT: {
     label: "UPDATE with ORDER BY / LIMIT",
-    dialects: ["mysql", "sqlite"],
-    since: { mysql: "8.4", mariadb: "10.11", sqlite: "3.45" },
+    dialects: ["pg", "mysql", "sqlite", "mssql"],
+    since: { pg: "15", mysql: "8.4", mariadb: "10.11", sqlite: "3.45", mssql: "2019" },
     hint: "Filter with `WHERE id IN (SELECT id … ORDER BY … LIMIT n)`.",
   },
   DISTINCT_ON: {
@@ -113,9 +113,9 @@ export const FEATURES = {
   // ── Upsert / conflict ─────────────────────────────────────────────
   ON_CONFLICT: {
     label: "ON CONFLICT",
-    dialects: ["pg", "sqlite"],
-    since: { pg: "15", sqlite: "3.24" },
-    hint: "Use ON DUPLICATE KEY UPDATE on MySQL and MariaDB, MERGE on SQL Server.",
+    dialects: ["pg", "sqlite", "mssql"],
+    since: { pg: "15", sqlite: "3.24", mssql: "2019" },
+    hint: "Use ON DUPLICATE KEY UPDATE on MySQL and MariaDB.",
   },
   ON_CONFLICT_CONSTRAINT: {
     label: "ON CONFLICT ON CONSTRAINT",
@@ -127,7 +127,7 @@ export const FEATURES = {
     label: "ON DUPLICATE KEY UPDATE",
     dialects: ["mysql"],
     since: { mysql: "8.4", mariadb: "10.11" },
-    hint: "Use ON CONFLICT on PostgreSQL and SQLite, MERGE on SQL Server.",
+    hint: "Use ON CONFLICT on PostgreSQL, SQLite and SQL Server.",
   },
   INSERT_OR_IGNORE: {
     label: "INSERT OR IGNORE / OR REPLACE",

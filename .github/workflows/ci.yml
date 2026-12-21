@@ -135,6 +135,11 @@ jobs:
           test/integration/dockerized/emulation-distinct-on.test.ts
           test/integration/dockerized/emulation-apply.test.ts
           test/integration/dockerized/emulation-lock.test.ts
+          test/integration/dockerized/emulation-upsert.test.ts
+          test/integration/dockerized/emulation-dml-sources.test.ts
+          test/integration/dockerized/emulation-dml-limit.test.ts
+          test/integration/dockerized/emulation-insert-ignore.test.ts
+          test/integration/dockerized/emulation-recursive.test.ts
       - name: 🧪 Query events, labels and redaction
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
@@ -239,6 +244,9 @@ jobs:
           test/integration/dockerized/mariadb-json-aggregate.test.ts
           test/integration/dockerized/mysql-upsert.test.ts
           test/integration/dockerized/emulation-distinct-on.test.ts
+          test/integration/dockerized/emulation-dml-sources.test.ts
+          test/integration/dockerized/emulation-insert-ignore.test.ts
+          test/integration/dockerized/emulation-recursive.test.ts
       - name: 🧪 Query events, labels and redaction on MariaDB ${{ matrix.mariadb }}
         env:
           LIVE_OBSERVABILITY: mariadb

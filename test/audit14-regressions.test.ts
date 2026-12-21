@@ -13,17 +13,19 @@ import { defineSchema } from "../src/schema/define-schema.ts"
 import { sumak } from "../src/sumak.ts"
 
 describe("Audit #14 regressions", () => {
-  describe("MSSQL UPDATE/DELETE with LIMIT/ORDER BY is rejected", () => {
-    it("UPDATE with limit throws UnsupportedDialectFeatureError", () => {
+  describe("MSSQL UPDATE/DELETE with LIMIT/ORDER BY", () => {
+    it("UPDATE with limit goes through a CTE with TOP", () => {
       const upd: UpdateNode = {
         ...createUpdateNode({ type: "table_ref", name: "t" }),
         set: [{ column: "c", value: { type: "literal", value: 1 } }],
         limit: { type: "literal", value: 10 },
       }
-      expect(() => new MssqlPrinter().print(upd)).toThrow(UnsupportedDialectFeatureError)
+      expect(new MssqlPrinter().print(upd).sql).toBe(
+        "WITH [sumak_rows] AS (SELECT TOP (10) * FROM [t]) UPDATE [sumak_rows] SET [c] = 1",
+      )
     })
 
-    it("DELETE with orderBy throws UnsupportedDialectFeatureError", () => {
+    it("DELETE with orderBy and no limit throws UnsupportedDialectFeatureError", () => {
       const del: DeleteNode = {
         ...createDeleteNode({ type: "table_ref", name: "t" }),
         orderBy: [

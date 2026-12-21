@@ -21,6 +21,13 @@ import { quoteAlias } from "../utils/identifier.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
 import { BasePrinter } from "./base.ts"
 import { distinctOnAsRowNumber } from "./distinct-on.ts"
+import {
+  assertQualified,
+  assertReturnsTarget,
+  grouped,
+  isLimited,
+  movedJoins,
+} from "./dml-sources.ts"
 import { hasDistinctOn } from "./set-operation.ts"
 
 /** @internal */
@@ -75,12 +82,6 @@ export class SqlitePrinter extends BasePrinter {
   }
 
   protected override printInsert(node: InsertNode): string {
-    if (node.ctes.some((c) => c.recursive)) {
-      throw new UnsupportedDialectFeatureError(
-        "sqlite",
-        "WITH RECURSIVE in INSERT (SQLite allows recursive CTEs only in SELECT)",
-      )
-    }
     if (node.overriding) {
       // SQLite has no OVERRIDING clause and no SQL-standard identity
       // columns either — `INTEGER PRIMARY KEY` rowid columns accept
@@ -108,31 +109,32 @@ export class SqlitePrinter extends BasePrinter {
   }
 
   protected override printUpdate(node: UpdateNode): string {
-    if (node.ctes.some((c) => c.recursive)) {
-      throw new UnsupportedDialectFeatureError(
-        "sqlite",
-        "WITH RECURSIVE in UPDATE (SQLite allows recursive CTEs only in SELECT)",
-      )
+    if (node.from) {
+      const sources = [node.from, ...node.joins.map((j) => j.table)]
+      assertReturnsTarget(node.returning, node.table, sources)
     }
     return super.printUpdate(node)
   }
 
+  /** SQLite has no multi-table DELETE: the other tables go into an EXISTS. */
   protected override printDelete(node: DeleteNode): string {
-    if (node.ctes.some((c) => c.recursive)) {
-      throw new UnsupportedDialectFeatureError(
-        "sqlite",
-        "WITH RECURSIVE in DELETE (SQLite allows recursive CTEs only in SELECT)",
-      )
+    if (!node.using && node.joins.length === 0) return super.printDelete(node)
+    if (node.limit || (node.orderBy && node.orderBy.length > 0)) {
+      isLimited(node, node.using, "sqlite")
     }
-    // SQLite has no multi-table DELETE (no USING, no JOIN). Reject
-    // rather than silently emit SQL the parser rejects.
-    if (node.using || node.joins.length > 0) {
-      throw new UnsupportedDialectFeatureError(
-        "sqlite",
-        "multi-table DELETE (SQLite has no USING / JOIN on DELETE — rewrite as DELETE FROM t WHERE id IN (SELECT ...))",
-      )
-    }
-    return super.printDelete(node)
+    const { first, rest, on } = movedJoins(node, "sqlite")
+    assertReturnsTarget(node.returning, node.table, [first, ...rest.map((j) => j.table)])
+    if (node.where) assertQualified(node.where)
+
+    const parts: string[] = []
+    if (node.ctes.length > 0) parts.push(this.printCTEs(node.ctes))
+    parts.push("DELETE FROM", this.printTableRef(node.table), "WHERE")
+    const conditions = [on, node.where].filter((c) => c !== undefined)
+    const from = this.printSourceList(first, rest)
+    const where = conditions.map((c) => this.printPredicate(grouped(c))).join(" AND ")
+    parts.push(`EXISTS (SELECT 1 FROM ${from}${where === "" ? "" : ` WHERE ${where}`})`)
+    if (node.returning.length > 0) parts.push("RETURNING", this.printReturning(node.returning))
+    return parts.join(" ")
   }
 
   /** SQLite has no `ARRAY[...]` literal syntax. */

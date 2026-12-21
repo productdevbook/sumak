@@ -59,17 +59,21 @@ describe("Audit #12 regressions", () => {
         .allRows()
         .build()
 
-    it("MySQL rejects recursive CTE on UPDATE", () => {
-      expect(() => new MysqlPrinter().print(updateNode())).toThrow(UnsupportedDialectFeatureError)
+    it("MySQL allows recursive CTE on UPDATE", () => {
+      expect(new MysqlPrinter().print(updateNode()).sql).toBe(
+        "WITH RECURSIVE `cte` AS (SELECT `id` FROM `users`) UPDATE `users` SET `id` = ?",
+      )
     })
 
-    it("SQLite rejects recursive CTE on INSERT", () => {
+    it("SQLite allows recursive CTE on INSERT", () => {
       const node = db
         .insertInto("users")
         .with("cte", db.selectFrom("users").select("id"), recursive)
         .values({ id: 1 })
         .build()
-      expect(() => new SqlitePrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
+      expect(new SqlitePrinter().print(node).sql).toBe(
+        'WITH RECURSIVE "cte" AS (SELECT "id" FROM "users") INSERT INTO "users" ("id") VALUES (?)',
+      )
     })
 
     it("PG allows recursive CTE on UPDATE", () => {

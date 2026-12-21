@@ -12,6 +12,7 @@ import type {
   NamedWindow,
   OrderByNode,
   SelectNode,
+  SourceNode,
   SubqueryNode,
   TableRefNode,
   UpdateNode,
@@ -163,19 +164,25 @@ export class ASTWalker {
   protected visitSelectFrom(
     from: NonNullable<SelectNode["from"]>,
   ): NonNullable<SelectNode["from"]> {
-    if (from.type === "subquery") return this.visitSubquery(from)
-    if (from.type === "values_clause") {
-      // Walk the per-row expressions so plugins / normalizers see
-      // them. Keep identity-preserving: if no element changed we
-      // return the original node.
-      const rows = mapPreserve(from.rows, (row) => mapPreserve(row, (e) => this.visitExpression(e)))
-      return rows === from.rows ? from : { ...from, rows }
-    }
     if (from.type === "graph_table") {
       const where = from.where ? this.visitExpression(from.where) : from.where
       return where === from.where ? from : { ...from, where }
     }
-    return this.visitTemporal(from)
+    return this.visitSource(from)
+  }
+
+  protected visitSource(source: SourceNode): SourceNode {
+    if (source.type === "subquery") return this.visitSubquery(source)
+    if (source.type === "values_clause") {
+      // Walk the per-row expressions so plugins / normalizers see
+      // them. Keep identity-preserving: if no element changed we
+      // return the original node.
+      const rows = mapPreserve(source.rows, (row) =>
+        mapPreserve(row, (e) => this.visitExpression(e)),
+      )
+      return rows === source.rows ? source : { ...source, rows }
+    }
+    return this.visitTemporal(source)
   }
 
   /**
@@ -260,6 +267,7 @@ export class ASTWalker {
       const value = this.visitExpression(s.value)
       return value === s.value ? s : { ...s, value }
     })
+    const from = node.from ? this.visitSource(node.from) : node.from
     const joins = mapPreserve(node.joins, (j) => this.visitJoin(j))
     const where = node.where ? this.visitExpression(node.where) : node.where
     const returning = mapPreserve(node.returning, (r) => this.visitExpression(r))
@@ -271,6 +279,7 @@ export class ASTWalker {
     if (
       ctes === node.ctes &&
       set === node.set &&
+      from === node.from &&
       joins === node.joins &&
       where === node.where &&
       returning === node.returning &&
@@ -279,11 +288,12 @@ export class ASTWalker {
     ) {
       return node
     }
-    return { ...node, ctes, set, joins, where, returning, orderBy, limit }
+    return { ...node, ctes, set, from, joins, where, returning, orderBy, limit }
   }
 
   visitDelete(node: DeleteNode): DeleteNode {
     const ctes = mapPreserve(node.ctes, (c) => this.visitCTE(c))
+    const using = node.using ? this.visitSource(node.using) : node.using
     const joins = mapPreserve(node.joins, (j) => this.visitJoin(j))
     const where = node.where ? this.visitExpression(node.where) : node.where
     const returning = mapPreserve(node.returning, (r) => this.visitExpression(r))
@@ -294,6 +304,7 @@ export class ASTWalker {
 
     if (
       ctes === node.ctes &&
+      using === node.using &&
       joins === node.joins &&
       where === node.where &&
       returning === node.returning &&
@@ -302,7 +313,7 @@ export class ASTWalker {
     ) {
       return node
     }
-    return { ...node, ctes, joins, where, returning, orderBy, limit }
+    return { ...node, ctes, using, joins, where, returning, orderBy, limit }
   }
 
   visitMerge(node: MergeNode): MergeNode {
@@ -357,12 +368,7 @@ export class ASTWalker {
   }
 
   visitJoin(join: JoinNode): JoinNode {
-    const table =
-      join.table.type === "subquery"
-        ? this.visitSubquery(join.table)
-        : join.table.type === "table_ref"
-          ? this.visitTemporal(join.table)
-          : join.table
+    const table = this.visitSource(join.table)
     const on = join.on ? this.visitExpression(join.on) : join.on
     if (table === join.table && on === join.on) return join
     return { ...join, table, on }
