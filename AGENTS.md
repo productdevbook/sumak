@@ -83,8 +83,9 @@ src/plugin/
   table-key.ts types.ts validate-targets.ts validators.ts with-schema.ts
 src/printer/
   aggregate-filter.ts base.ts cast-types.ts ddl-roles.ts ddl-types.ts ddl.ts distinct-on.ts
-  function-tables.ts like-insensitive.ts lock-hints.ts mssql.ts mysql.ts openjson.ts order-nulls.ts
-  pg.ts ranked-select.ts repeatable.ts row-values.ts set-operation.ts sqlite.ts tcl.ts types.ts
+  dml-sources.ts excluded.ts function-tables.ts like-insensitive.ts lock-hints.ts mssql.ts mysql.ts
+  openjson.ts order-nulls.ts pg.ts ranked-select.ts repeatable.ts row-values.ts set-operation.ts
+  sqlite.ts tcl.ts types.ts
 src/query/
   catalog-refs.ts context.ts delete.ts expression.ts freeze.ts functions-mssql.ts functions-mysql.ts
   functions-pg.ts functions-portable.ts functions-sqlite.ts functions.ts gate.ts insert.ts
