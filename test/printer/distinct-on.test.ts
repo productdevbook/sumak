@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { compileDDL, ddl } from "../../src/builder/ddl/db.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
@@ -168,6 +169,9 @@ describe("DISTINCT ON as ROW_NUMBER() in a derived table", () => {
     expect(db.selectFrom(top(db).limit(3).as("t")).select("id").toSQL().sql).toContain(
       "ORDER BY [sumak_o0] ASC) AS [t]",
     )
+    expect(db.selectFrom(top(db).offset(0).as("t")).select("id").toSQL().sql).toBe(
+      db.selectFrom(top(db).as("t")).select("id").toSQL().sql,
+    )
     const copy = db
       .selectFrom("emp")
       .select(({ emp }: AnyDb) => ({ code: emp.dept, name: emp.name }))
@@ -176,6 +180,26 @@ describe("DISTINCT ON as ROW_NUMBER() in a derived table", () => {
     expect(db.insertInto("dept").fromSelect(["code", "name"], copy).toSQL().sql).toMatch(
       /ORDER BY \[sumak_o0\] ASC$/,
     )
+  })
+
+  it("prints a view on SQL Server without the order it would refuse", () => {
+    const db = dbs.mssql
+    const view = (query: AnyDb) =>
+      compileDDL(db, ddl(db).createView("v").asSelect(query.build()).build()).sql
+    expect(view(top(db))).toBe(
+      "CREATE VIEW [v] AS SELECT [id], [name] FROM (SELECT [id], [name] FROM (SELECT [id], [name], [dept] AS [sumak_o0], ROW_NUMBER() OVER (PARTITION BY [dept] ORDER BY (SELECT NULL) ASC) AS [sumak_rn] FROM [emp]) AS [sumak_d] WHERE ([sumak_rn] = 1)) AS [sumak_v]",
+    )
+    const withCte = db
+      .with("e", db.selectFrom("emp").select("id", "dept"))
+      .selectFrom("e")
+      .select("id")
+      .distinctOn("dept")
+      .orderBy("dept")
+    expect(view(withCte)).toMatch(
+      /^CREATE VIEW \[v\] AS WITH \[e\] AS \(.+\) SELECT \[id\] FROM \(/,
+    )
+    expect(view(withCte)).not.toContain("ORDER BY [sumak_o0]")
+    expect(view(top(db).limit(3))).toMatch(/AS SELECT TOP 3 .+ ORDER BY \[sumak_o0\] ASC$/)
   })
 
   it("qualifies a key that MariaDB would read as an output alias", () => {

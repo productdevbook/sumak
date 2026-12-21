@@ -51,10 +51,12 @@ import type {
   VacuumNode,
 } from "../ast/ddl-nodes.ts"
 import { isStatementBlock } from "../ast/ddl-nodes.ts"
+import { createSelectNode } from "../ast/nodes.ts"
 import type { ASTNode, ExpressionNode, SelectNode, TableRefNode } from "../ast/nodes.ts"
 import { assertFeature } from "../dialect/features.ts"
 import type { DialectLike } from "../dialect/types.ts"
 import { UnsupportedDialectFeatureError, InternalError, InvalidDdlError } from "../errors.ts"
+import { outputName } from "../query/map-names.ts"
 import type { IdentityDef } from "../schema/column.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { bindParam } from "../utils/bind.ts"
@@ -72,6 +74,7 @@ import {
 import { printRoleNode } from "./ddl-roles.ts"
 import { mapColumnType, oneOfExpression } from "./ddl-types.ts"
 import type { ColumnShape } from "./ddl-types.ts"
+import { cutsRows, hasDistinctOn } from "./set-operation.ts"
 
 /**
  * Optional callback used by CREATE TABLE ... AS SELECT and CREATE VIEW ... AS
@@ -127,6 +130,27 @@ function isMysqlModify(set: AlterColumnSet, definition: ColumnDefinitionNode | u
     set.type === "set_data_type" ||
     set.type === "set_comment"
   )
+}
+
+/**
+ * DISTINCT ON needs an order, and SQL Server rejects ORDER BY in a view without TOP or OFFSET. As
+ * a derived table the query prints without it.
+ */
+function withoutTopLevelOrder(node: SelectNode): SelectNode {
+  if (!hasDistinctOn(node) || node.setOp || cutsRows(node)) return node
+  const columns: ExpressionNode[] = []
+  for (const item of node.columns) {
+    const column = outputName(item)
+    if (column === undefined) return node
+    columns.push({ type: "column_ref", column })
+  }
+  if (columns.length === 0) return node
+  return {
+    ...createSelectNode(),
+    ctes: node.ctes,
+    columns,
+    from: { type: "subquery", query: { ...node, ctes: [] }, alias: "sumak_v" },
+  }
 }
 
 /** @internal */
@@ -1539,7 +1563,9 @@ export class DDLPrinter {
         "DDLPrinter has no SELECT printer for CREATE TABLE ... AS SELECT / CREATE VIEW AS",
       )
     }
-    const rendered = this.selectPrinter(node)
+    const rendered = this.selectPrinter(
+      this.dialect === "mssql" ? withoutTopLevelOrder(node) : node,
+    )
     this.params.push(...rendered.params)
     return rendered.sql
   }

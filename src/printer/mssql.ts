@@ -35,7 +35,7 @@ import { BasePrinter } from "./base.ts"
 import { distinctOnAsRowNumber } from "./distinct-on.ts"
 import { lockHints } from "./lock-hints.ts"
 import type { LockHints } from "./lock-hints.ts"
-import { collectSetOperationCtes, hasDistinctOn } from "./set-operation.ts"
+import { collectSetOperationCtes, cutsRows, hasDistinctOn } from "./set-operation.ts"
 
 const DATETRUNC_UNITS: Readonly<Record<string, string>> = {
   year: "year",
@@ -151,7 +151,7 @@ export class MssqlPrinter extends BasePrinter {
     const numbered = distinctOnAsRowNumber(node, "mssql", (key) => {
       return isCondition(key) && !NEVER_NULL_CONDITIONS.has(key.type)
     })
-    return outermost || node.limit || node.offset ? numbered : { ...numbered, orderBy: [] }
+    return outermost || cutsRows(node) ? numbered : { ...numbered, orderBy: [] }
   }
 
   /**

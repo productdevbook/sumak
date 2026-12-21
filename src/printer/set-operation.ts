@@ -7,6 +7,18 @@ export function hasPagination(query: SelectNode): boolean {
   return query.orderBy.length > 0 || query.limit !== undefined || query.offset !== undefined
 }
 
+/**
+ * True when the query prints TOP or OFFSET on SQL Server; `.offset(0)` alone prints neither.
+ *
+ * @internal
+ */
+export function cutsRows(query: SelectNode): boolean {
+  if (query.limit !== undefined) return true
+  return (
+    query.offset !== undefined && !(query.offset.type === "literal" && query.offset.value === 0)
+  )
+}
+
 /** @internal */
 export function hasDistinctOn(query: SelectNode): boolean {
   return query.distinctOn !== undefined && query.distinctOn.length > 0
