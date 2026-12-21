@@ -250,6 +250,17 @@ import type { Driver } from "sumak"
 
 const driver: Driver = {
   connection: "single",
+  capabilities: {
+    dialect: "pg",
+    transactions: "interactive",
+    savepoints: true,
+    isolation: ["READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"],
+    stream: false,
+    cancel: "none",
+    namedStatements: false,
+    settings: false,
+    copy: false,
+  },
   query: async () => [],
   execute: async () => ({ affected: 0 }),
 }
@@ -1063,6 +1074,17 @@ import type { Driver } from "sumak"
 
 const driver: Driver = {
   connection: "single",
+  capabilities: {
+    dialect: "pg",
+    transactions: "interactive",
+    savepoints: true,
+    isolation: ["READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"],
+    stream: false,
+    cancel: "none",
+    namedStatements: false,
+    settings: false,
+    copy: false,
+  },
   query: (sql, params) => client.query(sql, [...params]).then((r) => r.rows),
   execute: (sql, params) =>
     client.query(sql, [...params]).then((r) => ({ affected: r.rowCount ?? 0 })),

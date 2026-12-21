@@ -139,6 +139,17 @@ const sqliteDb = sumak({ dialect: sqliteDialect(), schema })
 const mssqlDb = sumak({ dialect: mssqlDialect(), schema })
 const driver: Driver = {
   connection: "single",
+  capabilities: {
+    dialect: "pg",
+    transactions: "interactive",
+    savepoints: true,
+    isolation: ["READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"],
+    stream: false,
+    cancel: "none",
+    namedStatements: false,
+    settings: false,
+    copy: false,
+  },
   query: async () => [],
   execute: async () => ({ affected: 0 }),
 }
@@ -3485,7 +3496,7 @@ import { mssqlDriver } from "sumak/drivers/mssql"
 const driver = mssqlDriver(await sql.connect(process.env.DATABASE_URL!), { types: sql })
 ```
 
-A driver is any object with `query(sql, params)` and `execute(sql, params)`, plus one thing about its connections. For a single client, declare `connection: "single"`:
+A driver is any object with `query(sql, params)`, `execute(sql, params)` and `capabilities`, plus one thing about its connections. For a single client, declare `connection: "single"`:
 
 ```ts
 import { Client } from "pg"
@@ -3496,6 +3507,17 @@ await client.connect()
 
 const driver: Driver = {
   connection: "single",
+  capabilities: {
+    dialect: "pg",
+    transactions: "interactive",
+    savepoints: true,
+    isolation: ["READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"],
+    stream: false,
+    cancel: "none",
+    namedStatements: false,
+    settings: false,
+    copy: false,
+  },
   async query(sql, params) {
     const result = await client.query(sql, [...params])
     return result.rows
@@ -3517,6 +3539,17 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL })
 
 function on(target: Pick<Pool, "query">): Driver {
   return {
+    capabilities: {
+      dialect: "pg",
+      transactions: "interactive",
+      savepoints: true,
+      isolation: ["READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"],
+      stream: false,
+      cancel: "none",
+      namedStatements: false,
+      settings: false,
+      copy: false,
+    },
     async query(sql, params) {
       const result = await target.query(sql, [...params])
       return result.rows
