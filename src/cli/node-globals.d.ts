@@ -17,6 +17,7 @@ declare module "node:path" {
 }
 
 declare module "node:fs/promises" {
+  export function access(path: string): Promise<void>
   export function writeFile(path: string, data: string, encoding?: string): Promise<void>
   export function mkdtemp(prefix: string): Promise<string>
   export function rm(

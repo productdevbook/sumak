@@ -646,6 +646,8 @@ export interface ColumnDef {
   readonly name?: string;
   /** Set by `.array()`: the declared dimensions, which PostgreSQL stores but does not enforce. */
   readonly arrayDims?: number;
+  /** Set by `.array()` on a `.notNull()` column: no element is `null`. */
+  readonly elementNotNull?: boolean;
   /** Set by `.oneOf()` and, for a `namedEnum` column, by `defineSchema`: the values a text column may hold. */
   readonly oneOf?: readonly string[];
   /** Set by `.sensitive()`: no log or span of sumak prints a value bound against the column. */
@@ -800,6 +802,41 @@ export declare class CrossTenantJoinError extends SecurityError {
     table: string;
     joinedTable: string;
   });
+}
+````
+
+## CursorPage
+
+- stability: stable
+- declared in: dist/query/page.d.mts
+
+````ts
+/** What `.page()` returns: one page and the cursors of the pages next to it. */
+export interface CursorPage<O> {
+  /** The rows in the order of the keys, whichever way the page was read. */
+  readonly rows: O[];
+  readonly hasNext: boolean;
+  readonly hasPrev: boolean;
+  /** The position of the first row, for `before`; `null` when the page is empty. */
+  readonly startCursor: string | null;
+  /** The position of the last row, for `after`; `null` when the page is empty. */
+  readonly endCursor: string | null;
+}
+````
+
+## CursorPageOptions
+
+- stability: stable
+- declared in: dist/query/page.d.mts
+
+````ts
+export interface CursorPageOptions extends RunOptions {
+  /** The `endCursor` of the page before this one. `null` reads the first page. */
+  after?: string | null | undefined;
+  /** The `startCursor` of the page after this one. */
+  before?: string | null | undefined;
+  /** Signs the cursors, so a reader of one cannot change it. */
+  secret?: string | undefined;
 }
 ````
 
@@ -1214,6 +1251,74 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    */
   exec(options?: RunOptions): Promise<ExecuteResult>;
   /**
+   * Checks every row against a Standard Schema (zod, valibot, arktype, `sumak/validate`) before it
+   * is returned, and returns what the schema makes of it. A row the schema refuses throws
+   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()` and
+   * compiled queries, not `.exec()`: the write has already happened when a row is refused. A second
+   * call replaces the first schema.
+   *
+   * @example
+   * ```ts
+   * import { z } from "zod"
+   *
+   * const rows = await db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "age")
+   *   .validateWith(z.object({ id: z.number(), age: z.number().nullable() }))
+   *   .many()
+   * // DELETE FROM "users" WHERE ("id" = $1) RETURNING "id", "age"
+   * // params: [1]
+   * ```
+   */
+  validateWith<V extends StandardSchemaV1>(this: Returned<O>, schema: V): DeleteBuilder<DB, T, S, Dia, StandardSchemaOutput<V>>;
+  /**
+   * Gives the named columns of the row a narrower type. Types only: the statement is the same and
+   * nothing is checked at run time, so a wrong type here is a wrong row there. A type that does not
+   * fit the current one is a type error.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "age")
+   *   .$narrowType<{ age: 18 | 21 }>()
+   *   .toSQL()
+   * // DELETE FROM "users" WHERE ("id" = $1) RETURNING "id", "age"
+   * // params: [1]
+   * ```
+   */
+  $narrowType<N extends Narrowing<O, N>>(this: Returned<O>): DeleteBuilder<DB, T, S, Dia, Narrowed<O, N>>;
+  /**
+   * Takes `null` out of the named columns. Types only: nothing is checked at run time.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "age")
+   *   .$notNull<"age">()
+   *   .toSQL()
+   * // DELETE FROM "users" WHERE ("id" = $1) RETURNING "id", "age"
+   * // params: [1]
+   * ```
+   */
+  $notNull<K extends keyof O>(this: Returned<O>): DeleteBuilder<DB, T, S, Dia, NotNullRow<O, K>>;
+  /**
+   * Replaces the row type. Types only: nothing is checked at run time, and any type is accepted.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "age")
+   *   .$castTo<{ id: number; age: number }>()
+   *   .toSQL()
+   * // DELETE FROM "users" WHERE ("id" = $1) RETURNING "id", "age"
+   * // params: [1]
+   * ```
+   */
+  $castTo<R>(this: Returned<O>): DeleteBuilder<DB, T, S, Dia, R>;
+  /**
    * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
    * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
    *
@@ -1320,14 +1425,14 @@ export interface DeleteNode {
 ## DerivedTable
 
 - stability: stable
-- declared in: dist/query/select.d.mts
+- declared in: dist/query/derived-table.d.mts
 
 ````ts
 export declare class DerivedTable<A extends string, R> {
   readonly __row: R;
   readonly alias: A;
-  readonly node: SubqueryNode | ValuesClauseNode;
-  constructor(alias: A, source: SelectNode | ValuesClauseNode);
+  readonly node: SubqueryNode | ValuesClauseNode | TableFunctionNode;
+  constructor(alias: A, source: SelectNode | ValuesClauseNode | TableFunctionNode);
 }
 ````
 
@@ -2019,6 +2124,79 @@ export declare const FEATURES: {
       readonly mssql: "2019";
     };
     readonly hint: "Use a correlated subquery or a window function.";
+  };
+  /** `TABLESAMPLE`. SQL Server has `SYSTEM` only, with `(n PERCENT)`; a sample there is of pages. */
+  readonly TABLESAMPLE: {
+    readonly label: "TABLESAMPLE";
+    readonly dialects: readonly ["pg", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Order by a random value and limit, or filter on a hash of the key.";
+  };
+  /** `AS [NOT] MATERIALIZED` on a CTE. */
+  readonly CTE_MATERIALIZED: {
+    readonly label: "MATERIALIZED on a CTE";
+    readonly dialects: readonly ["pg", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly sqlite: "3.35";
+    };
+    readonly hint: "Remove the materialized option.";
+  };
+  /** `SEARCH … SET` and `CYCLE … SET … USING` on a recursive CTE. */
+  readonly RECURSIVE_SEARCH_CYCLE: {
+    readonly label: "SEARCH / CYCLE on a recursive CTE";
+    readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Carry the path of the row in a column of the recursive query.";
+  };
+  /** `generate_series(start, stop, step)` in FROM; SQL Server 2022 has `GENERATE_SERIES`. */
+  readonly GENERATE_SERIES_FN: {
+    readonly label: "generateSeries()";
+    readonly dialects: readonly ["pg", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mssql: "2022";
+    };
+    readonly hint: "Count the rows with withRecursive().";
+  };
+  /** The elements of a JSON array as rows: `jsonb_array_elements`, `JSON_TABLE`, `json_each`, `OPENJSON`. */
+  readonly JSON_ELEMENTS_FN: {
+    readonly label: "jsonElements()";
+    readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.45";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Read the array in the application.";
+  };
+  /** The members of a JSON object as rows: `jsonb_each`, `json_each`, `OPENJSON`. */
+  readonly JSON_ENTRIES_FN: {
+    readonly label: "jsonEntries()";
+    readonly dialects: readonly ["pg", "sqlite", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly sqlite: "3.45";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Read the object in the application, or store a list of key and value and use jsonElements().";
+  };
+  /** The parts of a string as rows: `string_to_table`, `STRING_SPLIT`. */
+  readonly STRING_SPLIT_FN: {
+    readonly label: "stringSplit()";
+    readonly dialects: readonly ["pg", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Split the text in the application and pass the parts to jsonElements().";
   };
   readonly FULL_OUTER_JOIN: {
     readonly label: "FULL OUTER JOIN";
@@ -3830,6 +4008,19 @@ export interface ForeignKeyDef {
 }
 ````
 
+## FromOptions
+
+- stability: stable
+- declared in: dist/query/select.d.mts
+
+````ts
+/** What `selectFrom()` takes for its table. */
+export interface FromOptions {
+  /** Index and lock hints, per database. A dialect prints its own and ignores the others. */
+  readonly hints?: TableHints;
+}
+````
+
 ## FunctionNames
 
 - stability: stable
@@ -4038,6 +4229,31 @@ export interface IndexDef {
  * ```
  */
 export type InferInsertModel<T> = { [K in keyof T as IsRequired<T[K]> extends true ? K : never]: Writable<InsertType<T[K]>>; } & { [K in keyof T as IsOptional<T[K]> extends true ? K : never]?: Writable<InsertType<T[K]>>; };
+````
+
+## InferRow
+
+- stability: stable
+- declared in: dist/query/row-types.d.mts
+
+````ts
+/**
+ * The row type of a query: anything with `.many()`, and a query named with `.as()`. Any other type,
+ * a write without `returning()` included, gives a type no value fits.
+ *
+ * ```ts
+ * import type { InferRow } from "sumak"
+ *
+ * const active = db.selectFrom("users").select("id", "name")
+ * type ActiveUser = InferRow<typeof active>
+ * // = { id: number, name: string }
+ * ```
+ */
+export type InferRow<Q> = Q extends {
+  many(...args: any): Promise<(infer R)[]>;
+} ? Rows<R> : Q extends {
+  readonly __row: infer R;
+} ? Rows<R> : NotAQuery;
 ````
 
 ## InferSelectModel
@@ -4432,6 +4648,74 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
    */
   exec(options?: RunOptions): Promise<InsertResult<Dia>>;
   /**
+   * Checks every row against a Standard Schema (zod, valibot, arktype, `sumak/validate`) before it
+   * is returned, and returns what the schema makes of it. A row the schema refuses throws
+   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()` and
+   * compiled queries, not `.exec()`: the write has already happened when a row is refused. A second
+   * call replaces the first schema.
+   *
+   * @example
+   * ```ts
+   * import { z } from "zod"
+   *
+   * const rows = await db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .returning("id", "age")
+   *   .validateWith(z.object({ id: z.number(), age: z.number().nullable() }))
+   *   .many()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING "id", "age"
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
+  validateWith<V extends StandardSchemaV1>(this: Returned<O>, schema: V): InsertBuilder<DB, T, Dia, StandardSchemaOutput<V>>;
+  /**
+   * Gives the named columns of the row a narrower type. Types only: the statement is the same and
+   * nothing is checked at run time, so a wrong type here is a wrong row there. A type that does not
+   * fit the current one is a type error.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .returning("id", "age")
+   *   .$narrowType<{ age: 18 | 21 }>()
+   *   .toSQL()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING "id", "age"
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
+  $narrowType<N extends Narrowing<O, N>>(this: Returned<O>): InsertBuilder<DB, T, Dia, Narrowed<O, N>>;
+  /**
+   * Takes `null` out of the named columns. Types only: nothing is checked at run time.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .returning("id", "age")
+   *   .$notNull<"age">()
+   *   .toSQL()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING "id", "age"
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
+  $notNull<K extends keyof O>(this: Returned<O>): InsertBuilder<DB, T, Dia, NotNullRow<O, K>>;
+  /**
+   * Replaces the row type. Types only: nothing is checked at run time, and any type is accepted.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .returning("id", "age")
+   *   .$castTo<{ id: number; age: number }>()
+   *   .toSQL()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING "id", "age"
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
+  $castTo<R>(this: Returned<O>): InsertBuilder<DB, T, Dia, R>;
+  /**
    * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
    * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
    *
@@ -4610,6 +4894,19 @@ export declare class InvalidConfigError extends SumakError {
   readonly code = "SUMAK_CONFIG_INVALID";
   readonly option?: string;
   constructor(message: string, option?: string);
+}
+````
+
+## InvalidCursorError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/** A cursor given to `.page()` was not made by this query, or was changed. No statement has run. */
+export declare class InvalidCursorError extends SumakError {
+  readonly code = "SUMAK_CURSOR_INVALID";
+  constructor(reason: string);
 }
 ````
 
@@ -4968,6 +5265,82 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    */
   exec(options?: RunOptions): Promise<ExecuteResult>;
   /**
+   * Checks every row against a Standard Schema (zod, valibot, arktype, `sumak/validate`) before it
+   * is returned, and returns what the schema makes of it. A row the schema refuses throws
+   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()` and
+   * compiled queries, not `.exec()`: the write has already happened when a row is refused. A second
+   * call replaces the first schema.
+   *
+   * @example
+   * ```ts
+   * import { z } from "zod"
+   *
+   * const rows = await db17.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .delete()
+   *   .returning("name", "age")
+   *   .validateWith(z.object({ name: z.string(), age: z.number().nullable() }))
+   *   .many()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN DELETE RETURNING "name", "age"
+   * ```
+   */
+  validateWith<V extends StandardSchemaV1>(this: Returned<O>, schema: V): MergeBuilder<DB, T, TS, SS, Dia, StandardSchemaOutput<V>>;
+  /**
+   * Gives the named columns of the row a narrower type. Types only: the statement is the same and
+   * nothing is checked at run time, so a wrong type here is a wrong row there. A type that does not
+   * fit the current one is a type error.
+   *
+   * @example
+   * ```ts
+   * db17.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .delete()
+   *   .returning("name", "age")
+   *   .$narrowType<{ age: 18 | 21 }>()
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN DELETE RETURNING "name", "age"
+   * ```
+   */
+  $narrowType<N extends Narrowing<O, N>>(this: Returned<O>): MergeBuilder<DB, T, TS, SS, Dia, Narrowed<O, N>>;
+  /**
+   * Takes `null` out of the named columns. Types only: nothing is checked at run time.
+   *
+   * @example
+   * ```ts
+   * db17.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .delete()
+   *   .returning("name", "age")
+   *   .$notNull<"age">()
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN DELETE RETURNING "name", "age"
+   * ```
+   */
+  $notNull<K extends keyof O>(this: Returned<O>): MergeBuilder<DB, T, TS, SS, Dia, NotNullRow<O, K>>;
+  /**
+   * Replaces the row type. Types only: nothing is checked at run time, and any type is accepted.
+   *
+   * @example
+   * ```ts
+   * db17.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .delete()
+   *   .returning("name", "age")
+   *   .$castTo<{ name: string; age: number }>()
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN DELETE RETURNING "name", "age"
+   * ```
+   */
+  $castTo<R>(this: Returned<O>): MergeBuilder<DB, T, TS, SS, Dia, R>;
+  /**
    * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
    * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
    *
@@ -5192,6 +5565,38 @@ export declare class MissingDriverError extends SumakError {
 }
 ````
 
+## MssqlQueryHint
+
+- stability: experimental
+- declared in: dist/ast/hints.d.mts
+
+````ts
+/**
+ * A SQL Server query hint: `OPTION (RECOMPILE, MAXDOP 1)`.
+ *
+ * @experimental
+ */
+export type MssqlQueryHint = (typeof QUERY_HINTS)[number] | {
+  readonly maxdop: number;
+} | {
+  readonly maxrecursion: number;
+};
+````
+
+## MssqlTableHint
+
+- stability: experimental
+- declared in: dist/ast/hints.d.mts
+
+````ts
+/**
+ * A SQL Server table hint: `WITH (NOLOCK)`.
+ *
+ * @experimental
+ */
+export type MssqlTableHint = (typeof TABLE_HINTS)[number];
+````
+
 ## NamedEnum
 
 - stability: stable
@@ -5317,6 +5722,36 @@ export declare class NotFoundError extends UnexpectedRowCountError {
 ````ts
 /** Make all properties nullable. */
 export type Nullable<T> = { [K in keyof T]: T[K] | null; };
+````
+
+## OffsetPage
+
+- stability: stable
+- declared in: dist/query/page.d.mts
+
+````ts
+/** What `.paginate()` returns: one page and the size of the whole result. */
+export interface OffsetPage<O> {
+  readonly rows: O[];
+  /** The number of rows without the page. */
+  readonly total: number;
+  readonly page: number;
+  readonly pageSize: number;
+  readonly pageCount: number;
+}
+````
+
+## OffsetPageOptions
+
+- stability: stable
+- declared in: dist/query/page.d.mts
+
+````ts
+export interface OffsetPageOptions extends RunOptions {
+  /** From 1. */
+  page: number;
+  pageSize: number;
+}
 ````
 
 ## OnQueryErrorHandler
@@ -5689,6 +6124,22 @@ export type QueryFlags = number;
 export type QueryOperation = "SELECT" | "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "EXPLAIN" | "BEGIN" | "COMMIT" | "ROLLBACK" | "SAVEPOINT" | "RELEASE";
 ````
 
+## QueryOptions
+
+- stability: experimental
+- declared in: dist/ast/hints.d.mts
+
+````ts
+/**
+ * Hints for a whole statement. A dialect prints its own and ignores the others.
+ *
+ * @experimental
+ */
+export interface QueryOptions {
+  readonly mssql?: readonly MssqlQueryHint[];
+}
+````
+
 ## QueryRoot
 
 - stability: stable
@@ -5708,10 +6159,17 @@ export declare class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
    *
    * db.selectFrom("users", "u").select("id").toSQL()
    * // SELECT "id" FROM "users" AS "u"
+   *
+   * mysqlDb.selectFrom("users", { hints: { mysql: { useIndex: ["users_name"] } } })
+   *   .select("id")
+   *   .toSQL()
+   * // MySQL: SELECT `id` FROM `users` USE INDEX (`users_name`)
    * ```
    */
   selectFrom<T extends keyof D & string>(table: T): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T>; }, NoColumns, D, Dia>;
   selectFrom<T extends keyof D & string, A extends string>(table: T, alias: A): SelectBuilder<{ [K in A]: SelectRow<D, T>; }, NoColumns, D, Dia>;
+  selectFrom<T extends keyof D & string>(table: T, options: FromOptions): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T>; }, NoColumns, D, Dia>;
+  selectFrom<T extends keyof D & string, A extends string>(table: T, alias: A, options: FromOptions): SelectBuilder<{ [K in A]: SelectRow<D, T>; }, NoColumns, D, Dia>;
   selectFrom<A extends string, R>(source: DerivedTable<A, R> | GraphSource<A, R>): SelectBuilder<{ [K in A]: R; }, NoColumns, D, Dia>;
   /**
    * Starts a SELECT with no FROM: the values of its expressions, in one row. The callback gets no
@@ -5725,6 +6183,19 @@ export declare class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
    * ```
    */
   select<R extends Record<string, ExpressionLike<unknown>>>(fields: () => R): SelectBuilder<NoColumns, WidenedFields<R>, D, Dia>;
+  /**
+   * Starts a SELECT from a random sample of a table's rows. PostgreSQL and SQL Server; SQL Server
+   * samples pages (`method: "system"`) and takes a seed from 1. Conditions, also the ones a plugin
+   * adds, filter the sample.
+   *
+   * @example
+   * ```ts
+   * db.tableSample("users", { method: "bernoulli", percent: 1, seed: 42 }).select("id").toSQL()
+   * // SELECT "id" FROM "users" TABLESAMPLE BERNOULLI (1) REPEATABLE (42)
+   * ```
+   */
+  tableSample<T extends keyof D & string>(table: T & Sampled<Dia>, sample: TableSampleOptions<Dia>): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T>; }, NoColumns, D, Dia>;
+  tableSample<T extends keyof D & string, A extends string>(table: T & Sampled<Dia>, sample: TableSampleOptions<Dia>, alias: A): SelectBuilder<{ [K in A]: SelectRow<D, T>; }, NoColumns, D, Dia>;
   /**
    * Counts the rows of a table, all of them or the ones a condition keeps. Plugins apply:
    * `softDelete` leaves deleted rows out.
@@ -5750,7 +6221,8 @@ export declare class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
   toCountSQL<T extends keyof D & string>(table: T, where?: Predicate<{ [K in TableAlias<T>]: SelectRow<D, T>; }>): CompiledQuery;
   /**
    * Starts a query that has a recursive common table expression: the seed, then a step that
-   * reads the CTE.
+   * reads the CTE. On PostgreSQL `search` adds a column to order the rows by, and `cycle` stops at
+   * a row that was seen before.
    *
    * @example
    * ```ts
@@ -5768,11 +6240,11 @@ export declare class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
    * // params: [1, 10]
    * ```
    */
-  withRecursive<N extends string, R, R2>(name: N, seed: RowSource<R>, step: (root: QueryRoot<D & { [K in N]: R; }, Dia>) => RowSource<R2> & StepMatch<R, R2>, options?: {
-    distinct?: boolean;
-  }): QueryRoot<D & { [K in N]: R; }, Dia>;
+  withRecursive<N extends string, R, R2, Ord extends string = never, Cycle extends string = never, Path extends string = never>(name: N, seed: RowSource<R>, step: (root: QueryRoot<D & { [K in N]: R; }, Dia>) => RowSource<R2> & StepMatch<R, R2>, options?: RecursiveOptions<NoInfer<R>, Ord, Cycle, Path>): QueryRoot<D & { [K in N]: RecursiveRow<R, Ord, Cycle, Path>; }, Dia>;
   /**
    * Starts a query that has a common table expression. The query reads it by name.
+   * `materialized` says whether it is computed on its own (PostgreSQL and SQLite), `columns`
+   * prints its column list.
    *
    * @example
    * ```ts
@@ -5781,11 +6253,15 @@ export declare class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
    *   .select("userId")
    *   .toSQL()
    * // WITH "authors" AS (SELECT "userId" FROM "posts") SELECT "userId" FROM "authors"
+   *
+   * db.with("ids", db.selectFrom("users").select("id"), { materialized: true, columns: ["id"] })
+   *   .selectFrom("ids")
+   *   .select("id")
+   *   .toSQL()
+   * // WITH "ids" ("id") AS MATERIALIZED (SELECT "id" FROM "users") SELECT "id" FROM "ids"
    * ```
    */
-  with<N extends string, R>(name: N, query: RowSource<R>, options?: {
-    recursive?: boolean;
-  }): QueryRoot<D & { [K in N]: R; }, Dia>;
+  with<N extends string, R>(name: N, query: RowSource<R>, options?: WithOptions<R>): QueryRoot<D & { [K in N]: R; }, Dia>;
 }
 ````
 
@@ -5851,9 +6327,9 @@ export declare class RawResultNotScopedError extends SumakError {
 
 ````ts
 /** A statement written as an `sql` template: run it as it is. Values in the template are bound as parameters. */
-export declare class RawStatement<R extends Readonly<Record<string, unknown>>> {
+export declare class RawStatement<R> {
   #private;
-  constructor(ctx: QueryContext, node: ExpressionNode);
+  constructor(ctx: QueryContext, node: ExpressionNode, rowSchema?: StandardSchemaV1);
   build(): ExpressionNode;
   /**
    * Names the statement in query events, logs and spans, and with `sumak({ sqlComments: true })`
@@ -5890,6 +6366,21 @@ export declare class RawStatement<R extends Readonly<Record<string, unknown>>> {
    * ```
    */
   toDebugSQL(): string;
+  /**
+   * Checks every row against a Standard Schema (zod, valibot, arktype, `sumak/validate`) before it
+   * is returned, and returns what the schema makes of it. A row the schema refuses throws
+   * `ResultValidationError`.
+   *
+   * @example
+   * ```ts
+   * import { z } from "zod"
+   *
+   * const rows = await db.raw`SELECT version() AS version`
+   *   .validateWith(z.object({ version: z.string() }))
+   *   .many()
+   * ```
+   */
+  validateWith<V extends StandardSchemaV1>(schema: V): RawStatement<StandardSchemaOutput<V>>;
   many(options?: RunOptions): Promise<R[]>;
   one(options?: OneOptions): Promise<R>;
   first(options?: RunOptions): Promise<R | null>;
@@ -5905,6 +6396,20 @@ export declare class RawStatement<R extends Readonly<Record<string, unknown>>> {
 ````ts
 /** Everything a SELECT may read: tables and views. This is the `D` of `QueryRoot<D>`. */
 export type ReadableDb<S extends AnySchema> = S["__db"] & S["__views"];
+````
+
+## RecursiveOptions
+
+- stability: stable
+- declared in: dist/query/cte.d.mts
+
+````ts
+/** What `withRecursive()` takes after the step. `search` and `cycle` are PostgreSQL only. */
+export interface RecursiveOptions<R, Ord extends string = string, Cycle extends string = string, Path extends string = string> {
+  readonly distinct?: boolean;
+  readonly search?: SearchOptions<R, Ord>;
+  readonly cycle?: CycleOptions<R, Cycle, Path>;
+}
 ````
 
 ## ResultContext
@@ -5970,6 +6475,31 @@ export declare class ResultDecodeError extends SumakError {
     table?: string | undefined;
     column?: string | undefined;
     cause?: unknown;
+  });
+}
+````
+
+## ResultValidationError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/**
+ * A row does not match the schema of `.validateWith()`. It holds what the schema reported and no
+ * row: the issues are reduced to their `message` and `path`.
+ */
+export declare class ResultValidationError extends SumakError {
+  readonly code = "SUMAK_RESULT_INVALID";
+  /** The position of the row in the result, from 0. */
+  readonly rowIndex: number;
+  readonly issues: readonly {
+    readonly message: string;
+    readonly path?: readonly PropertyKey[];
+  }[];
+  constructor(args: {
+    rowIndex: number;
+    issues: ResultValidationError["issues"];
   });
 }
 ````
@@ -6220,6 +6750,18 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    */
   selectAll(this: NoDuplicateColumns<S, SelectBuilder<S, O, D, Dia>>): SelectBuilder<S, Merge<O, AllColumns<S>>, D, Dia>;
   selectAll<A extends keyof S & string>(table: A): SelectBuilder<S, Merge<O, S[A]>, D, Dia>;
+  /**
+   * Selects every column of the FROM table except the named ones, as an explicit list in schema
+   * order. The list is fixed by the schema, so a column the database gained is not selected. Call it
+   * before a join.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("posts").selectAllExcept("published", "tenantId").toSQL()
+   * // SELECT "id", "userId", "title" FROM "posts"
+   * ```
+   */
+  selectAllExcept<K extends ColumnName<S>>(this: BeforeJoins<S>, ...names: K[]): SelectBuilder<S, Merge<O, Omit<AllColumns<S>, K>>, D, Dia>;
   /**
    * Reads soft-deleted rows too. With the `softDelete` plugin a read adds `deletedAt IS
    * NULL` unless this is called.
@@ -6484,9 +7026,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * //   JOIN "authors" ON ("authors"."userId" = "users"."id")
    * ```
    */
-  with<N extends string, R>(name: N, query: RowSource<R>, options?: {
-    recursive?: boolean;
-  }): SelectBuilder<S, O, D & { [K in N]: R; }, Dia>;
+  with<N extends string, R>(name: N, query: RowSource<R>, options?: WithOptions<R>): SelectBuilder<S, O, D & { [K in N]: R; }, Dia>;
   /**
    * Defines a named window that `.over("name")` refers to. `from` builds on another named
    * window.
@@ -6577,6 +7117,20 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    */
   exceptAll<R>(this: Gate<Dia, Supports<Dia, "EXCEPT_ALL">, "EXCEPT ALL">, query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia>;
   /**
+   * Adds hints for the whole statement. SQL Server prints them as `OPTION (…)` at the end; the
+   * other dialects ignore them. Each call adds hints. In a set operation, call it last.
+   *
+   * @example
+   * ```ts
+   * mssqlDb.selectFrom("users")
+   *   .select("id")
+   *   .option({ mssql: ["RECOMPILE", { maxdop: 1 }] })
+   *   .toSQL()
+   * // SQL Server: SELECT [id] FROM [users] OPTION (RECOMPILE, MAXDOP 1)
+   * ```
+   */
+  option(options: QueryOptions): SelectBuilder<S, O, D, Dia>;
+  /**
    * Adds a `INNER JOIN`. Give the table, optionally an alias, and the ON condition; or join
    * a query named with `.as()`. The row type of a nullable side becomes nullable.
    *
@@ -6658,8 +7212,9 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
   crossJoin<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>): SelectBuilder<Joined<S, A, R>, O, D, Dia>;
   /**
    * Adds a `INNER JOIN LATERAL` of a query that may read the tables to its left. The
-   * callback returns a query named with `.as()`. Without `on` the condition is `TRUE`. SQL
-   * Server prints `CROSS APPLY`, which has no condition: put it in the WHERE of the query.
+   * callback returns a query or a table function named with `.as()`. Without `on` the condition
+   * is `TRUE`. SQL Server prints `CROSS APPLY`, which has no condition: put it in the WHERE of
+   * the query. A condition on a table function filters its rows.
    *
    * @example
    * ```ts
@@ -6679,8 +7234,9 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
   innerJoinLateral<A extends string, R>(source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>, on?: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, R>, O, D, Dia>;
   /**
    * Adds a `LEFT JOIN LATERAL` of a query that may read the tables to its left. The callback
-   * returns a query named with `.as()`. Without `on` the condition is `TRUE`. SQL Server
-   * prints `OUTER APPLY`, which has no condition: put it in the WHERE of the query.
+   * returns a query or a table function named with `.as()`. Without `on` the condition is
+   * `TRUE`. SQL Server prints `OUTER APPLY`, which has no condition: put it in the WHERE of the
+   * query. A condition on a table function filters its rows.
    *
    * @example
    * ```ts
@@ -6700,7 +7256,8 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
   leftJoinLateral<A extends string, R>(source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>, on?: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, NullRow<R>>, O, D, Dia>;
   /**
    * Adds a `CROSS JOIN LATERAL` of a query that may read the tables to its left. The
-   * callback returns a query named with `.as()`. SQL Server prints `CROSS APPLY`.
+   * callback returns a query or a table function named with `.as()`. SQL Server prints
+   * `CROSS APPLY`.
    *
    * @example
    * ```ts
@@ -6774,9 +7331,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // params: [1, 10]
    * ```
    */
-  withRecursive<N extends string, R, R2>(name: N, seed: RowSource<R>, step: (root: QueryRoot<D & { [K in N]: R; }, Dia>) => RowSource<R2> & StepMatch<R, R2>, options?: {
-    distinct?: boolean;
-  }): SelectBuilder<S, O, D & { [K in N]: R; }, Dia>;
+  withRecursive<N extends string, R, R2, Ord extends string = never, Cycle extends string = never, Path extends string = never>(name: N, seed: RowSource<R>, step: (root: QueryRoot<D & { [K in N]: R; }, Dia>) => RowSource<R2> & StepMatch<R, R2>, options?: RecursiveOptions<NoInfer<R>, Ord, Cycle, Path>): SelectBuilder<S, O, D & { [K in N]: RecursiveRow<R, Ord, Cycle, Path>; }, Dia>;
   /**
    * Removes every `where()` and `orWhere()` condition added so far.
    *
@@ -6927,6 +7482,62 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    */
   toDebugSQL(): string;
   /**
+   * Checks every row against a Standard Schema (zod, valibot, arktype, `sumak/validate`) before it
+   * is returned, and returns what the schema makes of it. A row the schema refuses throws
+   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()`, `.stream()`,
+   * `.page()`, `.paginate()` and `toCompiled()`; a subquery is not checked. A second call replaces the
+   * first schema.
+   *
+   * @example
+   * ```ts
+   * import { z } from "zod"
+   *
+   * const rows = await db.selectFrom("users").select("id", "age")
+   *   .validateWith(z.object({ id: z.number(), age: z.number().nullable() }))
+   *   .many()
+   * // SELECT "id", "age" FROM "users"
+   * ```
+   */
+  validateWith<V extends StandardSchemaV1>(schema: V): SelectBuilder<S, StandardSchemaOutput<V>, D, Dia>;
+  /**
+   * Gives the named columns of the row a narrower type. Types only: the statement is the same and
+   * nothing is checked at run time, so a wrong type here is a wrong row there. A type that does not
+   * fit the current one is a type error.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id", "age")
+   *   .$narrowType<{ age: 18 | 21 }>()
+   *   .toSQL()
+   * // SELECT "id", "age" FROM "users"
+   * ```
+   */
+  $narrowType<N extends Narrowing<O, N>>(): SelectBuilder<S, Narrowed<O, N>, D, Dia>;
+  /**
+   * Takes `null` out of the named columns. Types only: nothing is checked at run time.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id", "age")
+   *   .$notNull<"age">()
+   *   .toSQL()
+   * // SELECT "id", "age" FROM "users"
+   * ```
+   */
+  $notNull<K extends keyof O>(): SelectBuilder<S, NotNullRow<O, K>, D, Dia>;
+  /**
+   * Replaces the row type. Types only: nothing is checked at run time, and any type is accepted.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id", "age")
+   *   .$castTo<{ id: number; age: number }>()
+   *   .toSQL()
+   * // SELECT "id", "age" FROM "users"
+   * ```
+   */
+  $castTo<R>(): SelectBuilder<S, R, D, Dia>;
+  /**
    * Runs the query and returns every row. Needs a `driver`; without one it throws
    * `MissingDriverError`.
    *
@@ -6999,6 +7610,57 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    */
   stream(options?: RunOptions): AsyncIterable<O>;
   /**
+   * Reads one page of a `.cursor()` query and returns it with the cursors of its neighbours:
+   * `{ rows, hasNext, hasPrev, startCursor, endCursor }`. Pass `endCursor` as `after` for the next
+   * page and `startCursor` as `before` for the previous one. A cursor that is damaged, or that
+   * belongs to another ordering, throws `InvalidCursorError` before a statement runs.
+   *
+   * The keys must be `.notNull()` columns of the FROM table that include its primary key or a
+   * unique constraint. A timestamp or a numeric key keeps every digit the database has. A cursor
+   * holds the key values and anyone can read them; `secret` signs it, so nobody can change them.
+   * A column `dataMasking` masks cannot be a key: `.page()` throws `InvalidQueryError`.
+   * A join that repeats a row of the FROM table can lose rows between two pages.
+   *
+   * @example
+   * ```ts
+   * const page = (after: string | null) =>
+   *   db.selectFrom("users")
+   *     .select("name")
+   *     .cursor(({ users }) => [users.name.desc(), users.id], { limit: 20 })
+   *     .page({ after, secret: process.env.CURSOR_SECRET })
+   *
+   * const first = await page(null)
+   * // SELECT "name", "name" AS "sumak_c0", "id" AS "sumak_c1" FROM "users"
+   * //   ORDER BY "name" DESC, "id" ASC LIMIT $1
+   * // params: [21]
+   * const second = await page(first.endCursor)
+   * // ... WHERE (("name" < $1) OR (("name" = $2) AND ("id" > $3))) ORDER BY ... LIMIT $4
+   * // params: ["Ada", "Ada", 7, 21]
+   * ```
+   */
+  page(options?: CursorPageOptions): Promise<CursorPage<O>>;
+  /**
+   * Reads page `page` (from 1) of `pageSize` rows and counts all of them in a second statement:
+   * `{ rows, total, page, pageSize, pageCount }`. The count keeps the joins and the conditions; a
+   * query that is distinct, grouped, aggregated or a set operation is counted as a subquery. A page
+   * past the end has no rows and the real total. Add an `orderBy()` that no two rows share, or a
+   * row can be on two pages.
+   *
+   * @example
+   * ```ts
+   * const { rows, total, pageCount } = await db.selectFrom("users")
+   *   .select("id", "name")
+   *   .where(({ users }) => users.active.eq(true))
+   *   .orderBy("id")
+   *   .paginate({ page: 2, pageSize: 20 })
+   * // SELECT "id", "name" FROM "users" WHERE ("active" = $1) ORDER BY "id" ASC LIMIT $2 OFFSET $3
+   * // params: [true, 20, 20]
+   * // SELECT COUNT(*) AS "sumak_total" FROM "users" WHERE ("active" = $1)
+   * // params: [true]
+   * ```
+   */
+  paginate(options: OffsetPageOptions): Promise<OffsetPage<O>>;
+  /**
    * Returns an `EXPLAIN` of the query. `analyze` runs it and reports real timings.
    *
    * @example
@@ -7042,7 +7704,7 @@ export interface SelectNode {
   distinct: boolean;
   distinctOn?: ExpressionNode[];
   columns: ExpressionNode[];
-  from?: TableRefNode | SubqueryNode | ValuesClauseNode | GraphTableNode;
+  from?: TableRefNode | SubqueryNode | ValuesClauseNode | TableFunctionNode | GraphTableNode;
   joins: JoinNode[];
   where?: ExpressionNode;
   groupBy: ExpressionNode[];
@@ -7071,6 +7733,8 @@ export interface SelectNode {
   crossTenantReason?: string;
   /** The name given to `.label()`; carried on query events and never printed by the printer. */
   label?: string;
+  /** Hints for the whole statement. */
+  options?: QueryOptions;
 }
 ````
 
@@ -7283,6 +7947,78 @@ export declare class SoftDeleteBuilder<DB, T extends keyof DB & string, Dia exte
    */
   exec(options?: RunOptions): Promise<ExecuteResult>;
   /**
+   * Checks every row against a Standard Schema (zod, valibot, arktype, `sumak/validate`) before it
+   * is returned, and returns what the schema makes of it. A row the schema refuses throws
+   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()` and `.first()`, not
+   * `.exec()`: the write has already happened when a row is refused. A second call replaces the first
+   * schema.
+   *
+   * @example
+   * ```ts
+   * import { z } from "zod"
+   *
+   * const rows = await softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "age")
+   *   .validateWith(z.object({ id: z.number(), age: z.number().nullable() }))
+   *   .many()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL)) RETURNING "id", "age"
+   * // params: [1]
+   * ```
+   */
+  validateWith<V extends StandardSchemaV1>(this: Returned<O>, schema: V): SoftDeleteBuilder<DB, T, Dia, StandardSchemaOutput<V>>;
+  /**
+   * Gives the named columns of the row a narrower type. Types only: the statement is the same and
+   * nothing is checked at run time, so a wrong type here is a wrong row there. A type that does not
+   * fit the current one is a type error.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "age")
+   *   .$narrowType<{ age: 18 | 21 }>()
+   *   .toSQL()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL)) RETURNING "id", "age"
+   * // params: [1]
+   * ```
+   */
+  $narrowType<N extends Narrowing<O, N>>(this: Returned<O>): SoftDeleteBuilder<DB, T, Dia, Narrowed<O, N>>;
+  /**
+   * Takes `null` out of the named columns. Types only: nothing is checked at run time.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "age")
+   *   .$notNull<"age">()
+   *   .toSQL()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL)) RETURNING "id", "age"
+   * // params: [1]
+   * ```
+   */
+  $notNull<K extends keyof O>(this: Returned<O>): SoftDeleteBuilder<DB, T, Dia, NotNullRow<O, K>>;
+  /**
+   * Replaces the row type. Types only: nothing is checked at run time, and any type is accepted.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "age")
+   *   .$castTo<{ id: number; age: number }>()
+   *   .toSQL()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL)) RETURNING "id", "age"
+   * // params: [1]
+   * ```
+   */
+  $castTo<R>(this: Returned<O>): SoftDeleteBuilder<DB, T, Dia, R>;
+  /**
    * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
    * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
    *
@@ -7344,6 +8080,69 @@ export declare class SoftDeleteBuilder<DB, T extends keyof DB & string, Dia exte
     analyze?: boolean;
     format?: "TEXT" | "JSON" | "YAML" | "XML";
   }): ExplainBuilder;
+}
+````
+
+## StandardSchemaIssue
+
+- stability: stable
+- declared in: dist/schema/standard-schema.d.mts
+
+````ts
+/** One thing wrong with a value, as a Standard Schema reports it. */
+export interface StandardSchemaIssue {
+  readonly message: string;
+  readonly path?: ReadonlyArray<PropertyKey | {
+    readonly key: PropertyKey;
+  }> | undefined;
+}
+````
+
+## StandardSchemaOutput
+
+- stability: stable
+- declared in: dist/schema/standard-schema.d.mts
+
+````ts
+/** The type a Standard Schema produces. */
+export type StandardSchemaOutput<S extends StandardSchemaV1> = NonNullable<S["~standard"]["types"]>["output"];
+````
+
+## StandardSchemaResult
+
+- stability: stable
+- declared in: dist/schema/standard-schema.d.mts
+
+````ts
+/** What `validate` returns: the value, or every issue found in it. */
+export type StandardSchemaResult<T> = {
+  readonly value: T;
+  readonly issues?: undefined;
+} | {
+  readonly issues: ReadonlyArray<StandardSchemaIssue>;
+};
+````
+
+## StandardSchemaV1
+
+- stability: stable
+- declared in: dist/schema/standard-schema.d.mts
+
+````ts
+/**
+ * The [Standard Schema](https://standardschema.dev) v1 interface, which zod, valibot, arktype and
+ * others implement. sumak declares it itself and depends on none of them.
+ */
+export interface StandardSchemaV1<Input = unknown, Output = Input> {
+  readonly "~standard": {
+    readonly version: 1;
+    readonly vendor: string;
+    readonly validate: (value: unknown) => StandardSchemaResult<Output> | Promise<StandardSchemaResult<Output>>;
+    readonly types?: {
+      readonly input: Input;
+      readonly output: Output;
+    } | undefined;
+  };
 }
 ````
 
@@ -7552,7 +8351,7 @@ export declare abstract class SumakError extends Error {
 - declared in: dist/errors.d.mts
 
 ````ts
-export type SumakErrorCode = "SUMAK_QUERY_EMPTY" | "SUMAK_QUERY_CONFLICT" | "SUMAK_QUERY_INVALID" | "SUMAK_QUERY_UNKNOWN_COLUMN" | "SUMAK_QUERY_GENERATED_COLUMN" | "SUMAK_QUERY_UNKNOWN_ALIAS" | "SUMAK_QUERY_ALL_ROWS" | "SUMAK_QUERY_NO_RETURNING" | "SUMAK_ARG_INVALID" | "SUMAK_EXPR_INVALID" | "SUMAK_AST_INVALID" | "SUMAK_AST_UNREACHABLE" | "SUMAK_INTERNAL_BUG" | "SUMAK_DDL_INVALID" | "SUMAK_DIALECT_UNSUPPORTED" | "SUMAK_PARAM_TYPE" | "SUMAK_RESULT_DECODE" | "SUMAK_SECURITY_UNSAFE_INPUT" | "SUMAK_ROW_SCOPE" | "SUMAK_ROW_CROSS_TENANT_JOIN" | "SUMAK_CONFIG_INVALID" | "SUMAK_CONTEXT_MISSING" | "SUMAK_SCHEMA_INVALID" | "SUMAK_VALIDATION_FAILED" | "SUMAK_CASL_FORBIDDEN" | "SUMAK_CASL_UNSUPPORTED_OPERATOR" | "SUMAK_CASL_NO_AST" | "SUMAK_DRIVER_MISSING" | "SUMAK_DRIVER_UNSUPPORTED" | "SUMAK_TX_UNSUPPORTED" | "SUMAK_TX_CLOSED" | "SUMAK_TX_NESTED_OPTIONS" | "SUMAK_TX_ROLLED_BACK" | "SUMAK_TX_CLOSE" | "SUMAK_CONNECTION_CLOSED" | "SUMAK_CONNECTION_UNSUPPORTED" | "SUMAK_RUN_ABORTED" | "SUMAK_RUN_TIMEOUT" | "SUMAK_ROW_NOT_FOUND" | "SUMAK_ROW_TOO_MANY" | "SUMAK_DB_UNIQUE" | "SUMAK_DB_FOREIGN_KEY" | "SUMAK_DB_NOT_NULL" | "SUMAK_DB_CHECK" | "SUMAK_DB_SERIALIZATION" | "SUMAK_DB_DEADLOCK" | "SUMAK_DB_TIMEOUT" | "SUMAK_DB_CANCELLED" | "SUMAK_DB_CONNECTION" | "SUMAK_DB_UNKNOWN" | "SUMAK_MIGRATE_STEP_FAILED" | "SUMAK_MIGRATE_DRIVER_REQUIRED" | "SUMAK_MIGRATE_RENAME" | "SUMAK_MIGRATE_DESTRUCTIVE" | "SUMAK_MIGRATE_ENUM" | "SUMAK_MIGRATE_PLAN_INVALID" | "SUMAK_MIGRATE_WOULD_FAIL" | "SUMAK_MIGRATE_LOCK_TIMEOUT" | "SUMAK_CLI_USAGE" | "SUMAK_CLI_CONFIG" | "SUMAK_CLI_REFUSED" | "SUMAK_DIALECT_PARAM_LIMIT" | "SUMAK_DIALECT_IDENTIFIER_LENGTH" | "SUMAK_RESULT_NOT_SCOPED" | "SUMAK_VALIDATION_ROW" | "SUMAK_CURSOR_INVALID";
+export type SumakErrorCode = "SUMAK_QUERY_EMPTY" | "SUMAK_QUERY_CONFLICT" | "SUMAK_QUERY_INVALID" | "SUMAK_QUERY_UNKNOWN_COLUMN" | "SUMAK_QUERY_GENERATED_COLUMN" | "SUMAK_QUERY_UNKNOWN_ALIAS" | "SUMAK_QUERY_ALL_ROWS" | "SUMAK_QUERY_NO_RETURNING" | "SUMAK_ARG_INVALID" | "SUMAK_EXPR_INVALID" | "SUMAK_AST_INVALID" | "SUMAK_AST_UNREACHABLE" | "SUMAK_INTERNAL_BUG" | "SUMAK_DDL_INVALID" | "SUMAK_DIALECT_UNSUPPORTED" | "SUMAK_PARAM_TYPE" | "SUMAK_RESULT_DECODE" | "SUMAK_SECURITY_UNSAFE_INPUT" | "SUMAK_ROW_SCOPE" | "SUMAK_ROW_CROSS_TENANT_JOIN" | "SUMAK_CONFIG_INVALID" | "SUMAK_CONTEXT_MISSING" | "SUMAK_SCHEMA_INVALID" | "SUMAK_VALIDATION_FAILED" | "SUMAK_CASL_FORBIDDEN" | "SUMAK_CASL_UNSUPPORTED_OPERATOR" | "SUMAK_CASL_NO_AST" | "SUMAK_DRIVER_MISSING" | "SUMAK_DRIVER_UNSUPPORTED" | "SUMAK_TX_UNSUPPORTED" | "SUMAK_TX_CLOSED" | "SUMAK_TX_NESTED_OPTIONS" | "SUMAK_TX_ROLLED_BACK" | "SUMAK_TX_CLOSE" | "SUMAK_CONNECTION_CLOSED" | "SUMAK_CONNECTION_UNSUPPORTED" | "SUMAK_RUN_ABORTED" | "SUMAK_RUN_TIMEOUT" | "SUMAK_ROW_NOT_FOUND" | "SUMAK_ROW_TOO_MANY" | "SUMAK_DB_UNIQUE" | "SUMAK_DB_FOREIGN_KEY" | "SUMAK_DB_NOT_NULL" | "SUMAK_DB_CHECK" | "SUMAK_DB_SERIALIZATION" | "SUMAK_DB_DEADLOCK" | "SUMAK_DB_TIMEOUT" | "SUMAK_DB_CANCELLED" | "SUMAK_DB_CONNECTION" | "SUMAK_DB_UNKNOWN" | "SUMAK_MIGRATE_STEP_FAILED" | "SUMAK_MIGRATE_DRIVER_REQUIRED" | "SUMAK_MIGRATE_RENAME" | "SUMAK_MIGRATE_DESTRUCTIVE" | "SUMAK_MIGRATE_ENUM" | "SUMAK_MIGRATE_PLAN_INVALID" | "SUMAK_MIGRATE_WOULD_FAIL" | "SUMAK_MIGRATE_LOCK_TIMEOUT" | "SUMAK_CLI_USAGE" | "SUMAK_CLI_CONFIG" | "SUMAK_CLI_REFUSED" | "SUMAK_DIALECT_PARAM_LIMIT" | "SUMAK_DIALECT_IDENTIFIER_LENGTH" | "SUMAK_RESULT_NOT_SCOPED" | "SUMAK_RESULT_INVALID" | "SUMAK_CURSOR_INVALID";
 ````
 
 ## SumakHooks
@@ -7617,6 +8416,11 @@ export interface SumakPlugin {
   readonly perRow?: boolean;
   /** `true` when `transformResult` needs `ctx.outputSources`, the columns each output reads. */
   readonly needsOutputSources?: boolean;
+  /**
+   * Whether `transformResult` hides the value of the output or column with this key. `.page()` refuses
+   * such a column as a key, because a cursor holds the value the database has.
+   */
+  masks?(column: string): boolean;
   /** Names this plugin's options refer to; a name missing from the schema makes `sumak()` throw. */
   readonly targets?: PluginTargets;
   /**
@@ -7753,6 +8557,24 @@ export interface TableDefinition<TName extends string = string, TColumns extends
 }
 ````
 
+## TableHints
+
+- stability: experimental
+- declared in: dist/ast/hints.d.mts
+
+````ts
+/**
+ * Hints for one table, per database. A dialect prints its own and ignores the others.
+ *
+ * @experimental
+ */
+export interface TableHints {
+  readonly mysql?: MysqlHints;
+  readonly mssql?: MssqlHints;
+  readonly sqlite?: SqliteHints;
+}
+````
+
 ## TableNames
 
 - stability: stable
@@ -7800,6 +8622,21 @@ export interface TableOptions {
   readonly strict?: boolean;
   /** SQLite only: `WITHOUT ROWID`, which needs a primary key and no `serial()`. Other dialects ignore it. */
   readonly withoutRowid?: boolean;
+}
+````
+
+## TableSampleOptions
+
+- stability: stable
+- declared in: dist/query/select.d.mts
+
+````ts
+/** A sample of a table's rows: `percent` is 0 to 100, `seed` repeats the same sample. */
+export interface TableSampleOptions<Dia extends SQLDialect = SQLDialect> {
+  /** `"bernoulli"` picks rows (PostgreSQL), `"system"` picks pages. */
+  readonly method: [Dia] extends ["mssql"] ? "system" : "bernoulli" | "system";
+  readonly percent: number;
+  readonly seed?: number;
 }
 ````
 
@@ -8445,6 +9282,78 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    */
   exec(options?: RunOptions): Promise<ExecuteResult>;
   /**
+   * Checks every row against a Standard Schema (zod, valibot, arktype, `sumak/validate`) before it
+   * is returned, and returns what the schema makes of it. A row the schema refuses throws
+   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()` and
+   * compiled queries, not `.exec()`: the write has already happened when a row is refused. A second
+   * call replaces the first schema.
+   *
+   * @example
+   * ```ts
+   * import { z } from "zod"
+   *
+   * const rows = await db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "age")
+   *   .validateWith(z.object({ id: z.number(), age: z.number().nullable() }))
+   *   .many()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2) RETURNING "id", "age"
+   * // params: [false, 1]
+   * ```
+   */
+  validateWith<V extends StandardSchemaV1>(this: Returned<O>, schema: V): UpdateBuilder<DB, T, S, Dia, StandardSchemaOutput<V>, HasFrom>;
+  /**
+   * Gives the named columns of the row a narrower type. Types only: the statement is the same and
+   * nothing is checked at run time, so a wrong type here is a wrong row there. A type that does not
+   * fit the current one is a type error.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "age")
+   *   .$narrowType<{ age: 18 | 21 }>()
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2) RETURNING "id", "age"
+   * // params: [false, 1]
+   * ```
+   */
+  $narrowType<N extends Narrowing<O, N>>(this: Returned<O>): UpdateBuilder<DB, T, S, Dia, Narrowed<O, N>, HasFrom>;
+  /**
+   * Takes `null` out of the named columns. Types only: nothing is checked at run time.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "age")
+   *   .$notNull<"age">()
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2) RETURNING "id", "age"
+   * // params: [false, 1]
+   * ```
+   */
+  $notNull<K extends keyof O>(this: Returned<O>): UpdateBuilder<DB, T, S, Dia, NotNullRow<O, K>, HasFrom>;
+  /**
+   * Replaces the row type. Types only: nothing is checked at run time, and any type is accepted.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id", "age")
+   *   .$castTo<{ id: number; age: number }>()
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2) RETURNING "id", "age"
+   * // params: [false, 1]
+   * ```
+   */
+  $castTo<R>(this: Returned<O>): UpdateBuilder<DB, T, S, Dia, R, HasFrom>;
+  /**
    * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
    * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
    *
@@ -8635,7 +9544,10 @@ export type Validator = (value: unknown) => true | string | false;
 
 ````ts
 /**
- * Plugin config: `{ [table]: { [column]: validator | validator[] } }`.
+ * Plugin config: `{ [table]: { [column]: validator | validator[] } }`, or `{ [table]: true }`
+ * for the checks of the schema: every literal must fit the type, length, member list and
+ * nullability of its column. `true` does not look for missing or unknown columns; use
+ * `insertSchema()` of `sumak/validate` for that.
  *
  * Tables not present in the config are pass-through. Columns not present
  * in a configured table's map are pass-through. A single validator or an
@@ -8643,7 +9555,7 @@ export type Validator = (value: unknown) => true | string | false;
  * declaration order and the first failure wins (later validators do not
  * run).
  */
-export type ValidatorsConfig = Readonly<Record<string, Readonly<Record<string, Validator | Validator[]>>>>;
+export type ValidatorsConfig = Readonly<Record<string, true | Readonly<Record<string, Validator | Validator[]>>>>;
 ````
 
 ## ViewNames
@@ -8654,6 +9566,25 @@ export type ValidatorsConfig = Readonly<Record<string, Readonly<Record<string, V
 ````ts
 /** Names of the views: readable like a table, never written. */
 export type ViewNames<S extends AnySchema> = keyof S["__views"] & string;
+````
+
+## WithOptions
+
+- stability: stable
+- declared in: dist/query/cte.d.mts
+
+````ts
+/** What `with()` takes after the query. */
+export interface WithOptions<R> {
+  readonly recursive?: boolean;
+  /**
+   * `true` computes the query once, `false` lets the planner merge it. PostgreSQL and SQLite; the
+   * other dialects throw.
+   */
+  readonly materialized?: boolean;
+  /** The column list after the name: the query's own column names, in its order. */
+  readonly columns?: Names<NoInfer<R>>;
+}
 ````
 
 ## WritableDb

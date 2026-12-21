@@ -73,6 +73,17 @@ describe("parseArgs", () => {
     expect(() => parseArgs(["migrate", "--zzzzzzzz"])).toThrow(/^unknown flag --zzzzzzzz$/)
   })
 
+  it("takes --recreate-views on migrate and generate, and --force on introspect", () => {
+    expect(parseArgs(["migrate", "plan", "--recreate-views"]).flags).toEqual({
+      "recreate-views": true,
+    })
+    expect(parseArgs(["generate", "--no-recreate-views"]).flags).toEqual({
+      "recreate-views": false,
+    })
+    expect(parseArgs(["introspect", "--force"]).flags).toEqual({ force: true })
+    expect(() => parseArgs(["migrate", "--force"])).toThrow("unknown flag --force")
+  })
+
   it("rejects a flag that belongs to another command", () => {
     expect(() => parseArgs(["migrate", "--out", "a.sql"])).toThrow("unknown flag --out")
   })

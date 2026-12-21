@@ -61,7 +61,11 @@ describe("printWarnings", () => {
 })
 
 describe("readLive", () => {
-  const read = async (dialect: "mysql" | "mssql", tables: string[]) => {
+  const read = async (
+    dialect: "mysql" | "mssql",
+    tables: string[],
+    migrate?: CliConfig["migrate"],
+  ) => {
     const driver: Driver = {
       connection: "single",
       async query(sql) {
@@ -76,12 +80,19 @@ describe("readLive", () => {
       dialect,
       driver: () => driver,
       schema: () => defineSchema({ tables: { t: { id: serial().primaryKey() } } }),
+      ...(migrate === undefined ? {} : { migrate }),
     }
     const { db, desired } = await resolveSchema(config, driver)
-    return readLive(config, db, desired)
+    return readLive(config, db, desired, {})
   }
 
   it.each(["mysql", "mssql"] as const)("treats an empty %s database as before", async (dialect) => {
     expect(await read(dialect, [])).toEqual({ before: {}, removals: [], warnings: [] })
+  })
+
+  it("passes migrate.exclude of the config to the reader", async () => {
+    await expect(read("mysql", [], { exclude: ["t"] })).rejects.toThrow(
+      'the schema declares the table "t", which the exclude pattern "t" leaves out',
+    )
   })
 })

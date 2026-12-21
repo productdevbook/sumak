@@ -13,9 +13,14 @@ type FlagSpec = Readonly<Record<string, FlagKind>>
 const GLOBAL_FLAGS: FlagSpec = { config: "value", help: "boolean" }
 
 const COMMAND_FLAGS: Readonly<Record<string, FlagSpec>> = {
-  migrate: { "allow-destructive": "boolean", transaction: "boolean", lock: "boolean" },
-  introspect: { out: "value", print: "boolean", casing: "value", roles: "value" },
-  generate: { out: "value", "allow-destructive": "boolean" },
+  migrate: {
+    "allow-destructive": "boolean",
+    transaction: "boolean",
+    lock: "boolean",
+    "recreate-views": "boolean",
+  },
+  introspect: { out: "value", print: "boolean", force: "boolean", casing: "value", roles: "value" },
+  generate: { out: "value", "allow-destructive": "boolean", "recreate-views": "boolean" },
 }
 
 function findCommand(argv: readonly string[]): string | undefined {

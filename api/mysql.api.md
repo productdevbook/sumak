@@ -462,6 +462,34 @@ export declare function jsonBuildObject<R extends Readonly<Record<string, Arg<un
 export declare function jsonContains<A extends ExpressionLike<unknown>>(a: A, b: unknown): Expression<Maybe<A, boolean>>;
 ````
 
+## jsonElements
+
+- stability: stable
+- declared in: dist/query/table-functions.d.mts
+
+````ts
+/**
+ * The elements of a JSON array as rows with one column, `value`. `type` says what the elements are;
+ * `"json"` returns each one parsed. An `"integer"` is a 32-bit integer. Correlate it with a table to
+ * its left in a lateral join.
+ *
+ * @example
+ * ```ts
+ * import { jsonElements } from "sumak/pg"
+ *
+ * db.selectFrom(jsonElements([3, 5], { type: "integer" }).as("e")).select("value").toSQL()
+ * // SELECT CAST("value" AS int4) AS "value" FROM jsonb_array_elements_text(CAST($1 AS
+ * //   jsonb)) AS "e"("value")
+ * // params: ["[3,5]"]
+ * ```
+ */
+export declare function jsonElements<X extends JsonArg, T extends JsonElementType>(json: X, options: {
+  readonly type: T;
+}): TableFunction<{
+  value: JsonElement<JsonValueOf<X>, T>;
+}>;
+````
+
 ## jsonExists
 
 - stability: stable

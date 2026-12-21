@@ -166,6 +166,8 @@ jobs:
           test/integration/dockerized/pg-expressions.test.ts
           test/integration/dockerized/from-sources-mysql.test.ts
           test/integration/dockerized/from-sources-mssql.test.ts
+          test/integration/dockerized/introspect-corpus-mysql.test.ts
+          test/integration/dockerized/introspect-corpus-mssql.test.ts
       - name: 🧪 Query events, labels and redaction
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
@@ -298,6 +300,7 @@ jobs:
           test/integration/dockerized/mysql-expressions.test.ts
           test/integration/dockerized/mysql-filters.test.ts
           test/integration/dockerized/from-sources-mysql.test.ts
+          test/integration/dockerized/introspect-corpus-mysql.test.ts
       - name: 🧪 Query events, labels and redaction on MariaDB ${{ matrix.mariadb }}
         env:
           LIVE_OBSERVABILITY: mariadb
@@ -381,9 +384,11 @@ jobs:
           test/integration/from-sources-sqlite.test.ts
           test/integration/function-live.test.ts
           test/integration/insert-id-sqlite.test.ts
+          test/integration/introspect-corpus-sqlite.test.ts
           test/integration/introspect-sqlite.test.ts
           test/integration/json-key-sqlite.test.ts
           test/integration/like-escape.test.ts
+          test/integration/live-filters-sqlite.test.ts
           test/integration/live-sqlite.test.ts
           test/integration/migrate-backfill.test.ts
           test/integration/migrate-cli-transaction.test.ts

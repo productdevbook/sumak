@@ -72,7 +72,8 @@ export interface CliConfig {
    */
   readonly namespaces?: readonly string[];
   /**
-   * Settings of `migrate`; `generate` uses its `driver` and `enumRebuild` too.
+   * Settings of `migrate`; `generate` uses `driver`, `enumRebuild`, `exclude`, `schemas` and
+   * `recreateViews` too.
    *
    * ```ts
    * import { Pool } from "pg"
@@ -110,6 +111,23 @@ export interface CliConfig {
      * `diffSchemas`.
      */
     readonly enumRebuild?: boolean;
+    /** Live tables and views to leave alone: `["other_svc_*", "!other_svc_shared"]`. */
+    readonly exclude?: readonly string[];
+    /** PostgreSQL: patterns that select the schemas to read besides `namespace`. */
+    readonly schemas?: readonly string[];
+    /** Drops and creates again each view that cannot be compared. The flag is `--recreate-views`. */
+    readonly recreateViews?: boolean;
+  };
+  /** What `introspect` reads and how it writes it, as in `introspect()` and `generateSchemaCode()`. */
+  readonly introspect?: {
+    /** The tables and views to read. Default: all of them. */
+    readonly include?: readonly string[];
+    /** The tables and views to leave out, applied after `include`. */
+    readonly exclude?: readonly string[];
+    /** PostgreSQL: patterns that select the schemas to read besides `namespace`. */
+    readonly schemas?: readonly string[];
+    /** The type of a JSON column: `{ "users.preferences": "UserPreferences from ./types" }`. */
+    readonly types?: Readonly<Record<string, string>>;
   };
 }
 ````

@@ -8,6 +8,8 @@ import type {
 import { compileDDL } from "../builder/ddl/db.ts"
 import { runInTransaction } from "../driver/transaction.ts"
 import type { Driver } from "../driver/types.ts"
+import { InvalidConfigError } from "../errors.ts"
+import { matchingNamespaces } from "../introspect/pg-namespaces.ts"
 import { introspectPgObjects } from "../introspect/pg-objects.ts"
 import { readGrantRows, readRoleRows } from "../introspect/pg-roles.ts"
 import type {
@@ -26,16 +28,24 @@ import type { GrantDef, RoleDef } from "../schema/role.ts"
 import { sameSequence } from "../schema/sequence.ts"
 import type { SequenceDef, SequenceType } from "../schema/sequence.ts"
 import type { NormalizedTable } from "../schema/table.ts"
+import { compileGlobs } from "../utils/globs.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import type { MigrationDb } from "./db.ts"
 import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
 import type { SchemaLike } from "./diff.ts"
 import { raw, same } from "./live-shared.ts"
 import type { Outcome } from "./live-shared.ts"
-import { mergeTable, nameConstraints, removedTable } from "./live-tables.ts"
+import { uncomparedView } from "./live-sql.ts"
+import {
+  ignoreExcludedReferences,
+  mergeTable,
+  nameConstraints,
+  removedTable,
+} from "./live-tables.ts"
 import type { Entry, LiveConstraint, LiveTable } from "./live-tables.ts"
 import type { LiveSchema } from "./live.ts"
 import { MigrationRequiresDriverError } from "./runner.ts"
+import { enumsInUse, viewIndexes } from "./schema-objects.ts"
 import { createRoleNode } from "./schema-roles.ts"
 
 type Objects = {
@@ -49,8 +59,23 @@ type Objects = {
 
 interface PgState {
   tables: Map<string, LiveTable>
-  matviews: { name: string; schema?: string }[]
+  matviews: LiveMatview[]
   objects: Objects
+}
+
+interface LiveMatview {
+  name: string
+  schema?: string
+  definition: string
+  indexes: string[]
+}
+
+export interface PgLiveOptions {
+  readonly namespace: string
+  readonly namespaces?: readonly string[]
+  readonly schemas?: readonly string[]
+  readonly excluded: (key: string) => boolean
+  readonly recreateViews: boolean
 }
 
 type Qualify = (namespace: string, name: string) => string
@@ -146,7 +171,11 @@ async function readState(
         [ns],
       ),
       driver.query(
-        `SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        `SELECT c.relname AS name, pg_get_viewdef(c.oid) AS def,
+              ARRAY(SELECT pg_get_indexdef(ix.indexrelid) FROM pg_index ix
+                      JOIN pg_class i ON i.oid = ix.indexrelid
+                     WHERE ix.indrelid = c.oid ORDER BY i.relname) AS indexes
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = $1 AND c.relkind = 'm' AND ${notExtensionOwned("c")} ORDER BY c.relname`,
         [ns],
       ),
@@ -214,8 +243,12 @@ async function readState(
   }
   return {
     tables,
-    matviews: (matviewRows as { name: string }[]).map((r) => ({
+    matviews: (
+      matviewRows as unknown as { name: string; def: string | null; indexes: string[] | null }[]
+    ).map((r) => ({
       name: r.name,
+      definition: r.def ?? "",
+      indexes: [...(r.indexes ?? [])],
       ...(ns === home ? {} : { schema: ns }),
     })),
     objects: {
@@ -225,6 +258,42 @@ async function readState(
       triggers: [...objects.triggers],
       rls: { ...objects.rls },
       policies: [...objects.policies],
+    },
+  }
+}
+
+/** What an excluded table uses stays too, unless the schema declares it: dropping it would fail. */
+function withoutExcluded(
+  s: PgState,
+  excluded: (key: string) => boolean,
+  spec: ReturnType<typeof splitSchema>,
+): PgState {
+  const kept = (o: { readonly name: string; readonly schema?: string }): boolean =>
+    !excluded(nsKey(o.schema, o.name))
+  const onKept = (o: { readonly table: string; readonly schema?: string }): boolean =>
+    !excluded(nsKey(o.schema, o.table))
+  const usedEnums = enumsInUse(
+    [...s.tables].flatMap(([key, t]) => (excluded(key) ? t.columns.map((c) => c.type) : [])),
+    s.objects.enums.map((e) => e.name),
+  )
+  const others = s.objects.triggers.filter((t) => !onKept(t))
+  const usedFunction = (f: IntrospectedFunction): boolean =>
+    others.some((t) => t.functionName === f.name && sameNs(t.functionSchema, f.schema))
+  return {
+    tables: new Map([...s.tables].filter(([key]) => !excluded(key))),
+    matviews: s.matviews.filter(kept),
+    objects: {
+      ...s.objects,
+      enums: s.objects.enums.filter((e) => e.name in spec.enums || !usedEnums.has(e.name)),
+      functions: s.objects.functions.filter(
+        (f) =>
+          spec.functions.some((d) => d.name === f.name && sameNs(d.schema, f.schema)) ||
+          !usedFunction(f),
+      ),
+      views: s.objects.views.filter(kept),
+      triggers: s.objects.triggers.filter(onKept),
+      rls: Object.fromEntries(Object.entries(s.objects.rls).filter(([key]) => !excluded(key))),
+      policies: s.objects.policies.filter(onKept),
     },
   }
 }
@@ -374,6 +443,7 @@ function mergeObjects(
   scratch: PgState,
   removedTables: ReadonlySet<string>,
   out: Outcome,
+  recreateViews: boolean,
 ) {
   const enums: Record<string, readonly string[]> = {}
   if (managed.has("enums")) {
@@ -402,16 +472,24 @@ function mergeObjects(
     for (const m of live.matviews) {
       const user = specView(m.name, m.schema)
       const key = place(m.name, m.schema, user)
-      if (user?.materialized) views[key] = user
-      else {
+      if (user?.materialized) {
+        const node = uncomparedView(user, m.definition, recreateViews, out)
+        viewIndexes.set(
+          node,
+          m.indexes.map((definition) => ({
+            type: "create_index",
+            name: "",
+            table: m.name,
+            ...(m.schema === undefined ? {} : { schema: m.schema }),
+            columns: [],
+            definition,
+          })),
+        )
+        views[key] = node
+      } else {
         views[key] = { ...liveViewNode(m.name, "", undefined, m.schema), materialized: true }
         if (!user) out.removals.push(`materialized view ${nsKey(m.schema, m.name)}`)
       }
-    }
-    if (Object.values(spec.views).some((v) => v.materialized)) {
-      out.warnings.push(
-        "materialized views are only created when missing; their definition is not compared with the live database",
-      )
     }
   }
 
@@ -634,6 +712,8 @@ function compose(
   schemas: readonly string[],
   roles: ReadonlyMap<string, RoleDef>,
   grants: readonly GrantDef[],
+  excluded: (key: string) => boolean,
+  recreateViews: boolean,
 ): LiveSchema {
   const out: Outcome = { removals: [], warnings: [] }
   const desiredTables = normalizeSchema(spec.tables)
@@ -649,7 +729,14 @@ function compose(
         name,
         user,
         entriesByTable.get(name) ?? [],
-        l,
+        ignoreExcludedReferences(
+          name,
+          l,
+          scratch.tables.get(name),
+          entriesByTable.get(name) ?? [],
+          excluded,
+          out,
+        ),
         scratch.tables.get(name),
         out,
         "pg",
@@ -666,8 +753,13 @@ function compose(
     )
   }
   const objects = {
-    ...mergeObjects(spec, managed, live, scratch, removed, out),
-    schemas,
+    ...mergeObjects(spec, managed, live, scratch, removed, out, recreateViews),
+    schemas: schemas.filter((name) => {
+      if (spec.schemas.includes(name)) return true
+      if (!managed.has("schemas")) return false
+      out.removals.push(`schema ${name}`)
+      return true
+    }),
     sequences: mergeSequences(spec, managed, sequences, out),
     roles: mergeRoles(spec, roles),
     grants,
@@ -679,18 +771,40 @@ function compose(
   }
 }
 
+async function namespacesToRead(
+  driver: Driver,
+  options: PgLiveOptions,
+  declared: readonly string[],
+): Promise<string[]> {
+  const { namespace, namespaces, schemas } = options
+  if (schemas === undefined) {
+    return [...new Set(namespaces ?? declared)].filter((n) => n !== namespace)
+  }
+  const matches = compileGlobs(schemas, "schemas")
+  const named = new Set(namespaces ?? [])
+  const missed = declared.find((n) => n !== namespace && !named.has(n) && matches(n) === undefined)
+  if (missed !== undefined) {
+    throw new InvalidConfigError(
+      `the schema declares the namespace "${missed}", which no pattern of schemas selects: ${schemas.map((p) => `"${p}"`).join(", ")}`,
+      "schemas",
+    )
+  }
+  const live = await matchingNamespaces(driver, schemas)
+  return [...new Set([...named, ...declared, ...live])].filter((n) => n !== namespace)
+}
+
 export async function readLivePg(
   db: MigrationDb,
   desired: SchemaLike,
-  namespace: string,
-  namespaces?: readonly string[],
+  options: PgLiveOptions,
 ): Promise<LiveSchema> {
+  const { namespace, excluded, recreateViews } = options
   const driver = db.driverOrNull()
   if (!driver) throw new MigrationRequiresDriverError("readLiveSchema")
   const spec = splitSchema(desired)
   const managed: ReadonlySet<SchemaKind> = isSchema(desired) ? managedKinds(desired) : new Set()
   const desiredTables = normalizeSchema(spec.tables)
-  const extra = [...new Set(namespaces ?? spec.schemas)].filter((n) => n !== namespace)
+  const extra = await namespacesToRead(driver, options, spec.schemas)
 
   let counter = 0
   const nextId = (): string => `__sumak_${counter++}`
@@ -724,15 +838,22 @@ export async function readLivePg(
       await tx.execute(`SET LOCAL search_path TO ${q(namespace)}`, [])
       const present = await existingNamespaces(tx, extra)
       const liveKey: Qualify = (ns, name) => (ns === namespace ? name : `${ns}.${name}`)
-      const live = await readState(tx, namespace, liveKey, namespace)
-      for (const ns of present) absorb(live, await readState(tx, ns, liveKey, namespace))
+      const all = await readState(tx, namespace, liveKey, namespace)
+      for (const ns of present) absorb(all, await readState(tx, ns, liveKey, namespace))
+      const live = withoutExcluded(all, excluded, spec)
+      const holdsExcluded = (ns: string): boolean =>
+        [...all.tables.keys(), ...all.objects.views.map((v) => nsKey(v.schema, v.name))]
+          .concat(all.matviews.map((v) => nsKey(v.schema, v.name)))
+          .some((key) => key.startsWith(`${ns}.`) && excluded(key))
       const liveSequences = managed.has("sequences")
         ? await readSequences(tx, [namespace, ...present], liveKey)
         : []
       const roleNames = managed.has("roles") ? Object.keys(spec.roles) : []
       const liveRoles = await readRoles(tx, roleNames)
       const liveGrants = managed.has("grants")
-        ? await readGrants(tx, [namespace, ...present], roleNames, liveKey)
+        ? (await readGrants(tx, [namespace, ...present], roleNames, liveKey)).filter(
+            (g) => !excluded(g.table),
+          )
         : []
       if (
         isEmpty(live, managed) &&
@@ -745,7 +866,8 @@ export async function readLivePg(
       }
       const scratchName = `sumak_scratch_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
       await tx.execute(`CREATE SCHEMA ${q(scratchName)}`, [])
-      for (const [i, ns] of present.entries()) {
+      const declared = present.filter((ns) => spec.schemas.includes(ns))
+      for (const [i, ns] of declared.entries()) {
         await tx.execute(`ALTER SCHEMA ${q(ns)} RENAME TO ${q(`${scratchName}_live${i}`)}`, [])
       }
       await tx.execute(`SET LOCAL search_path TO ${q(scratchName)}, ${q(namespace)}`, [])
@@ -760,7 +882,8 @@ export async function readLivePg(
       }
       const scratchKey: Qualify = (ns, name) => (ns === scratchName ? name : `${ns}.${name}`)
       const scratch = await readState(tx, scratchName, scratchKey, scratchName)
-      for (const ns of extra) absorb(scratch, await readState(tx, ns, scratchKey, scratchName))
+      for (const ns of extra.filter((n) => spec.schemas.includes(n)))
+        absorb(scratch, await readState(tx, ns, scratchKey, scratchName))
       result = compose(
         spec,
         managed,
@@ -768,9 +891,11 @@ export async function readLivePg(
         scratch,
         entriesByTable,
         liveSequences,
-        present,
+        present.filter((ns) => spec.schemas.includes(ns) || !holdsExcluded(ns)),
         liveRoles,
         liveGrants,
+        excluded,
+        recreateViews,
       )
       throw new RolledBack()
     })

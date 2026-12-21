@@ -1,5 +1,6 @@
 import type {
   AlterTypeAddValueNode,
+  CreateIndexNode,
   CreateTypeEnumNode,
   CreateViewNode,
   DDLNode,
@@ -121,6 +122,12 @@ export interface ViewDiff {
   create: DDLNode[]
 }
 
+/**
+ * The indexes of a live materialized view. A schema cannot declare them and a DROP takes them
+ * along, so a rebuild puts them back.
+ */
+export const viewIndexes = new WeakMap<CreateViewNode, readonly CreateIndexNode[]>()
+
 export function diffViews(
   before: ViewsMap,
   after: ViewsMap,
@@ -161,7 +168,10 @@ export function diffViews(
     .map((n) => dropViewNode(before[n]!))
 
   const toCreate = Object.keys(after).filter((n) => !before[n] || rebuild.has(n))
-  const create: DDLNode[] = topoOrder(toCreate, afterDeps).map((n) => ({ ...after[n]! }))
+  const create: DDLNode[] = topoOrder(toCreate, afterDeps).flatMap((n): DDLNode[] => [
+    { ...after[n]! },
+    ...((after[n]!.materialized && before[n] && viewIndexes.get(before[n]!)) || []),
+  ])
   return { dropFirst, create }
 }
 
@@ -178,7 +188,40 @@ function viewDeps(views: ViewsMap): Map<string, Set<string>> {
     collectTableRefs(node.asSelect, refs)
     out.set(name, new Set([...refs].filter((r) => r !== name && views[r] !== undefined)))
   }
+  const named = new Map<string, string[]>()
+  for (const [name, node] of Object.entries(views)) {
+    const text = rawText(node.asSelect) + rawText(node.asRaw)
+    if (text === "") continue
+    const words = new Set(text.match(/[\p{L}\p{N}_$]+/gu))
+    // A word can be an alias or a column: one that names a view reading from this one is no source.
+    named.set(
+      name,
+      Object.keys(views).filter((v) => v !== name && words.has(v) && !reaches(out, v, name)),
+    )
+  }
+  for (const [name, others] of named) for (const other of others) out.get(name)!.add(other)
   return out
+}
+
+function reaches(
+  deps: ReadonlyMap<string, ReadonlySet<string>>,
+  from: string,
+  to: string,
+  seen: Set<string> = new Set(),
+): boolean {
+  if (from === to) return true
+  if (seen.has(from)) return false
+  seen.add(from)
+  return [...(deps.get(from) ?? [])].some((d) => reaches(deps, d, to, seen))
+}
+
+/** The SQL text inside a node: a view it names is a dependency the AST does not show. */
+function rawText(value: unknown): string {
+  if (value === null || typeof value !== "object") return ""
+  if (Array.isArray(value)) return value.map(rawText).join("")
+  const obj = value as Record<string, unknown>
+  const own = obj["type"] === "raw" && typeof obj["sql"] === "string" ? ` ${obj["sql"]} ` : ""
+  return own + Object.values(obj).map(rawText).join("")
 }
 
 function collectTableRefs(value: unknown, into: Set<string>): void {

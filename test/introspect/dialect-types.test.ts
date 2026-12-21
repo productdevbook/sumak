@@ -41,6 +41,145 @@ const readMysql = async (cols: ReturnType<typeof mysqlColumn>[]) =>
     )
   ).tables[0]!.columns
 
+describe("the value type of a customType", () => {
+  it.each([
+    ["pg", "timestamp(3) without time zone", "Date"],
+    ["pg", "time(3) without time zone", "string"],
+    ["mysql", "blob", "Uint8Array"],
+    ["mysql", "binary(16)", "Uint8Array"],
+    ["mysql", "datetime(3)", "Date"],
+    ["mysql", "int unsigned", "number"],
+    ["mssql", "varbinary(16)", "Uint8Array"],
+    ["mssql", "timestamp", "Uint8Array"],
+    ["mssql", "time(3)", "Date"],
+    ["mssql", "decimal(10,2)", "number"],
+    ["mssql", "varchar(40)", "string"],
+  ] as const)("on %s, %s is what the driver returns: %s", (dialect, customType, data) => {
+    const code = generateSchemaCode({
+      dialect,
+      tables: [
+        {
+          name: "t",
+          columns: [
+            {
+              name: "a",
+              dataType: "x",
+              customType,
+              nullable: true,
+              isPrimaryKey: false,
+              isUnique: false,
+            },
+          ],
+        },
+      ],
+    })
+    expect(code).toContain(`customType<{ data: ${data} }>`)
+  })
+
+  it("reads bigint unsigned as a bigint, like bigint()", () => {
+    const code = generateSchemaCode({
+      dialect: "mysql",
+      tables: [
+        {
+          name: "t",
+          columns: [
+            {
+              name: "a",
+              dataType: "bigint",
+              customType: "bigint unsigned",
+              nullable: true,
+              isPrimaryKey: false,
+              isUnique: false,
+            },
+          ],
+        },
+      ],
+    })
+    expect(code).toContain(
+      'customType<{ data: bigint }>({ dataType: { mysql: "bigint unsigned" }, codec: { name: "bigint unsigned", encode: (v) => v, decode: (v) => BigInt(v as string | number) } })',
+    )
+  })
+})
+
+describe("a unique index MySQL also marks on its column", () => {
+  it("is listed once when a constraint cannot say it", async () => {
+    const live = await introspectMysql(
+      driverOf([
+        [/FROM information_schema\.tables/i, [{ table_name: "t" }]],
+        [
+          /FROM information_schema\.columns/i,
+          [{ ...mysqlColumn("a", "int", "int"), column_key: "UNI" }],
+        ],
+        [
+          /FROM information_schema\.table_constraints/i,
+          [
+            {
+              table_name: "t",
+              constraint_name: "ux",
+              constraint_type: "UNIQUE",
+              column_name: "a",
+              ordinal_position: 1,
+            },
+          ],
+        ],
+        [
+          /FROM information_schema\.statistics/i,
+          [
+            {
+              table_name: "t",
+              index_name: "ux",
+              column_name: "a",
+              seq_in_index: 1,
+              non_unique: 0,
+              index_type: "BTREE",
+              collation: "D",
+              sub_part: null,
+            },
+          ],
+        ],
+      ]),
+    )
+    expect(live.tables[0]!.columns[0]!.isUnique).toBe(false)
+    expect(live.tables[0]!.indexes).toEqual([
+      { name: "ux", columns: [{ column: "a", direction: "desc" }], unique: true },
+    ])
+  })
+})
+
+describe("a computed column of SQL Server", () => {
+  it.each([
+    [false, true],
+    [true, false],
+  ])(
+    "PERSISTED %s that the server reports NOT NULL is nullable: %s",
+    async (persisted, nullable) => {
+      const live = await introspectMssql(
+        driverOf([
+          [/FROM INFORMATION_SCHEMA\.TABLES/, [{ TABLE_NAME: "t" }]],
+          [
+            /FROM INFORMATION_SCHEMA\.COLUMNS/,
+            [
+              {
+                TABLE_NAME: "t",
+                COLUMN_NAME: "g",
+                IS_NULLABLE: "NO",
+                DATA_TYPE: "int",
+                COLUMN_DEFAULT: null,
+                computed: "(isnull([a],(0)))",
+                is_persisted: persisted,
+                is_identity: 0,
+                seed_value: null,
+                increment_value: null,
+              },
+            ],
+          ],
+        ]),
+      )
+      expect(live.tables[0]!.columns[0]!.nullable).toBe(nullable)
+    },
+  )
+})
+
 describe("MySQL introspection of the types", () => {
   it("reads the integer, decimal and year types as their factories", async () => {
     const cols = await readMysql([

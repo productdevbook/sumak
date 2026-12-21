@@ -57,12 +57,12 @@ function evaluate(code: string): Record<string, unknown> {
 }
 
 describe("generateSchemaCode defaults and constraints — pglite roundtrip", () => {
-  it("generates the mapped forms and leaves the unmapped one as a TODO", async () => {
+  it("generates the mapped forms and writes any other expression as sql", async () => {
     const code = generateSchemaCode(await introspectPg(pgliteDriver(source)), {
       includeImport: false,
     })
     expect(code).toContain('label: text().notNull().defaultTo("none"),')
-    expect(code).toContain('code: varchar().notNull().defaultTo("a\'b"),')
+    expect(code).toContain('code: varchar(10).notNull().defaultTo("a\'b"),')
     expect(code).toContain("qty: integer().notNull().defaultTo(5),")
     expect(code).toContain("delta: integer().notNull().defaultTo(-3),")
     expect(code).toContain("ratio: doublePrecision().notNull().defaultTo(0.5),")
@@ -71,7 +71,7 @@ describe("generateSchemaCode defaults and constraints — pglite roundtrip", () 
     expect(code).toContain("createdAt: timestamptz().notNull().defaultTo(sql`now()`),")
     expect(code).toContain("day: date().notNull().defaultTo(sql`CURRENT_DATE`),")
     expect(code).toContain("token: uuid().notNull().defaultTo(sql`gen_random_uuid()`),")
-    expect(code).toMatch(/tag: text\(\)\.notNull\(\), \/\/ TODO: DEFAULT .*lower/)
+    expect(code).toContain("tag: text().notNull().defaultTo(sql`(lower('X'::text) || 'y'::text)`),")
     expect(code).toContain('gd_lines: defineTable("gd_lines", {')
     expect(code).toContain('primaryKey: { name: "gd_lines_pkey", columns: ["orderId", "sku"] },')
     expect(code).toContain('casing: "snake_case"')
@@ -91,11 +91,7 @@ describe("generateSchemaCode defaults and constraints — pglite roundtrip", () 
       Object.fromEntries(
         s.tables.find((x) => x.name === table)!.columns.map((c) => [c.name, c.defaultExpression]),
       )
-    const expected = defaults(before, "gd_items")
-    delete expected["tag"]
-    const actual = defaults(after, "gd_items")
-    delete actual["tag"]
-    expect(actual).toEqual(expected)
+    expect(defaults(after, "gd_items")).toEqual(defaults(before, "gd_items"))
     expect(defaults(after, "gd_lines")).toEqual(defaults(before, "gd_lines"))
 
     const lines = after.tables.find((t) => t.name === "gd_lines")!

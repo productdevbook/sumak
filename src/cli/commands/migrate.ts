@@ -36,6 +36,7 @@ import {
  *   --allow-destructive   permit dropping live objects the schema does not contain
  *   --no-transaction      disable the BEGIN/COMMIT wrapper (on sqlite only with --no-lock)
  *   --no-lock             skip the migration lock, also one the config sets
+ *   --recreate-views      drop and create again each existing view that cannot be compared
  */
 export async function migrateCommand(
   config: CliConfig,
@@ -63,7 +64,7 @@ export async function migrateCommand(
   const searchPath = config.dialect === "pg" ? config.namespace : undefined
 
   if (sub === "plan") {
-    const live = await readLive(config, db, desired)
+    const live = await readLive(config, db, desired, args.flags)
     printWarnings(live)
     const plan = planMigration(db, live.before, desired, planOptions(config))
     if (plan.steps.length === 0) {
@@ -90,7 +91,7 @@ export async function migrateCommand(
   await withMigrationLock(
     db,
     async (on, left) => {
-      const live = await readLive(config, on, desired)
+      const live = await readLive(config, on, desired, args.flags)
       printWarnings(live)
       requireDestructive(live, allowDestructive)
       const plan = planMigration(on, live.before, desired, planOptions(config))

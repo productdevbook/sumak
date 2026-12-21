@@ -11,10 +11,16 @@ export async function readLive(
   config: CliConfig,
   db: Sumak<any, any>,
   desired: SchemaLike,
+  flags: Readonly<Record<string, string | boolean>>,
 ): Promise<LiveSchema> {
+  const { exclude, schemas, recreateViews } = config.migrate ?? {}
+  const flag = flags["recreate-views"]
   return readLiveSchema(db, desired, {
     namespace: config.namespace,
     ...(config.namespaces === undefined ? {} : { namespaces: config.namespaces }),
+    ...(exclude === undefined ? {} : { exclude }),
+    ...(schemas === undefined ? {} : { schemas }),
+    recreateViews: typeof flag === "boolean" ? flag : recreateViews === true,
   })
 }
 

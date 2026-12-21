@@ -1,4 +1,7 @@
-import { UnsupportedDialectFeatureError } from "../errors.ts"
+import { InvalidConfigError, UnsupportedDialectFeatureError } from "../errors.ts"
+import { joinTableKey } from "../schema/table-key.ts"
+import { compileGlobs } from "../utils/globs.ts"
+import type { GlobList } from "../utils/globs.ts"
 import type { MigrationDb } from "./db.ts"
 import type { SchemaLike } from "./diff.ts"
 import { normalizeSchema, splitSchema } from "./diff.ts"
@@ -37,6 +40,20 @@ function assertSingleNamespace(desired: SchemaLike): void {
   }
 }
 
+function assertNotExcluded(desired: SchemaLike, excludedBy: GlobList): void {
+  const spec = splitSchema(desired)
+  const refuse = (kind: string, name: string): void => {
+    const pattern = excludedBy(name)
+    if (pattern === undefined) return
+    throw new InvalidConfigError(
+      `the schema declares the ${kind} "${name}", which the exclude pattern "${pattern}" leaves out; remove one of them`,
+      "exclude",
+    )
+  }
+  for (const name of Object.keys(normalizeSchema(spec.tables))) refuse("table", name)
+  for (const v of Object.values(spec.views)) refuse("view", joinTableKey(v.schema, v.name))
+}
+
 export interface LiveSchemaOptions {
   /**
    * PostgreSQL schema (default `public`), SQL Server schema (default `dbo`) or MySQL database
@@ -49,6 +66,36 @@ export interface LiveSchemaOptions {
    * object in a namespace that is not read is not touched.
    */
   readonly namespaces?: readonly string[]
+  /**
+   * PostgreSQL: patterns that select the namespaces to read besides `namespace`, in place of the
+   * `schemas` of the desired schema. A declared namespace no pattern selects throws
+   * {@link InvalidConfigError}.
+   */
+  readonly schemas?: readonly string[]
+  /**
+   * The live tables and views to leave alone, as patterns on their `defineSchema` keys (`name`,
+   * or `namespace.name` outside the default namespace). `*` is any run of characters, a leading
+   * `!` takes back an earlier match, and the last match wins. An excluded table is not compared
+   * and never dropped, with its indexes, triggers, policies and grants; one the schema declares
+   * throws {@link InvalidConfigError}.
+   *
+   * ```ts
+   * import { readLiveSchema } from "sumak/migrate"
+   * import type { MigrationDb } from "sumak/migrate"
+   * import { defineSchema, serial } from "sumak"
+   *
+   * declare const db: MigrationDb
+   * const schema = defineSchema({ tables: { users: { id: serial().primaryKey() } } })
+   * await readLiveSchema(db, schema, { exclude: ["other_svc_*", "!other_svc_shared"] })
+   * ```
+   */
+  readonly exclude?: readonly string[]
+  /**
+   * Plans a DROP and a CREATE for each view that cannot be compared: an existing view on MySQL and
+   * MariaDB, an existing materialized view on PostgreSQL, the latter with its indexes. Without it
+   * each of them gets a warning and is left as it is.
+   */
+  readonly recreateViews?: boolean
 }
 
 export interface LiveSchema {
@@ -77,7 +124,8 @@ export interface LiveSchema {
  * database. SQL Server does the same with scratch tables in the live schema, and compares a view's
  * stored text with the text the printer produces. MySQL cannot roll back DDL, so the desired tables
  * are created as session TEMPORARY tables on one pinned connection and dropped again; foreign keys
- * are compared from their definitions, and an existing view is not compared. The `sumak`
+ * are compared from their definitions. An existing view on MySQL and an existing materialized view on
+ * PostgreSQL are not compared: each gets a warning, or is rebuilt with `recreateViews`. The `sumak`
  * instance needs a driver; on MySQL one with `transaction()`.
  */
 export async function readLiveSchema(
@@ -85,18 +133,32 @@ export async function readLiveSchema(
   desired: SchemaLike,
   options: LiveSchemaOptions = {},
 ): Promise<LiveSchema> {
-  switch (db.dialectName()) {
+  const dialect = db.dialectName()
+  if (options.schemas !== undefined && dialect !== "pg") {
+    throw new UnsupportedDialectFeatureError(dialect, "selecting several schemas")
+  }
+  const excludedBy = compileGlobs(options.exclude ?? [], "exclude")
+  assertNotExcluded(desired, excludedBy)
+  const excluded = (key: string): boolean => excludedBy(key) !== undefined
+  const recreateViews = options.recreateViews === true
+  switch (dialect) {
     case "pg":
-      return readLivePg(db, desired, options.namespace ?? "public", options.namespaces)
+      return readLivePg(db, desired, {
+        namespace: options.namespace ?? "public",
+        ...(options.namespaces === undefined ? {} : { namespaces: options.namespaces }),
+        ...(options.schemas === undefined ? {} : { schemas: options.schemas }),
+        excluded,
+        recreateViews,
+      })
     case "sqlite":
       assertNoNamespaces("sqlite", desired)
-      return readLiveSqlite(db, desired)
+      return readLiveSqlite(db, desired, excluded)
     case "mysql":
       assertNoNamespaces("mysql", desired)
-      return readLiveMysql(db, desired, options.namespace)
+      return readLiveMysql(db, desired, options.namespace, excluded, recreateViews)
     case "mssql":
       assertSingleNamespace(desired)
-      return readLiveMssql(db, desired, options.namespace ?? "dbo")
+      return readLiveMssql(db, desired, options.namespace ?? "dbo", excluded)
     default:
       throw new UnsupportedDialectFeatureError(db.dialectName(), "readLiveSchema")
   }

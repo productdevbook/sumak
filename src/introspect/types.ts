@@ -31,7 +31,15 @@ export interface IntrospectedColumn {
   readonly oneOf?: readonly string[]
   readonly isPrimaryKey: boolean
   readonly isUnique: boolean
+  /** PostgreSQL: the unique constraint is `NULLS NOT DISTINCT`. */
+  readonly uniqueNullsNotDistinct?: boolean
   readonly defaultExpression?: string
+  /** The default as SQL text a DEFAULT clause accepts. The generator uses it for a default that is not a literal it knows. */
+  readonly defaultSql?: string
+  /** The expression of a generated column, and whether the database stores its value. */
+  readonly generated?: { readonly expression: string; readonly stored: boolean }
+  /** PostgreSQL: the text of `COMMENT ON COLUMN`. */
+  readonly comment?: string
   /** An identity column; `startWith` and `incrementBy` are set only when they are not 1. */
   readonly identity?: {
     readonly kind: "always" | "byDefault"
@@ -54,7 +62,11 @@ export interface IntrospectedColumn {
  */
 export interface IntrospectedConstraints {
   readonly primaryKey?: { readonly name?: string; readonly columns: readonly string[] }
-  readonly uniques?: ReadonlyArray<{ readonly name?: string; readonly columns: readonly string[] }>
+  readonly uniques?: ReadonlyArray<{
+    readonly name?: string
+    readonly columns: readonly string[]
+    readonly nullsNotDistinct?: boolean
+  }>
   readonly checks?: ReadonlyArray<{ readonly name?: string; readonly expression: string }>
   readonly foreignKeys?: ReadonlyArray<{
     readonly name?: string
@@ -81,6 +93,8 @@ export interface IntrospectedIndex {
   readonly using?: string
   readonly with?: Readonly<Record<string, string | number | boolean>>
   readonly where?: string
+  /** Why the schema cannot declare this index; the generator leaves it out with this reason. */
+  readonly undeclarable?: string
 }
 
 export interface IntrospectedIndexColumn {
@@ -94,6 +108,8 @@ export interface IntrospectedIndexColumn {
   readonly opclass?: string
   /** Only when it differs from the collation of the column. */
   readonly collate?: string
+  /** MySQL: the length of a prefix key, `col(10)`. */
+  readonly prefix?: number
 }
 
 export interface IntrospectedTable {

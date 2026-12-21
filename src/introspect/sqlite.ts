@@ -1,9 +1,13 @@
 import type { Driver } from "../driver/types.ts"
 import { UnsafeInputError } from "../errors.ts"
+import { isDefaultName, ownType } from "./own-type.ts"
+import type { ReadType } from "./own-type.ts"
+import { generatedExpression, indexTerms, namedKeys } from "./sqlite-sql.ts"
 import type {
   IntrospectedColumn,
   IntrospectedConstraints,
   IntrospectedIndex,
+  IntrospectedIndexColumn,
   IntrospectedSchema,
   IntrospectedTable,
 } from "./types.ts"
@@ -30,7 +34,7 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
   const flags = await tableFlags(driver)
   const out: IntrospectedTable[] = []
   for (const t of tables) {
-    const cols = (await driver.query(`PRAGMA table_info(${quote(t.name)})`, [])) as {
+    const listedColumns = (await driver.query(`PRAGMA table_xinfo(${quote(t.name)})`, [])) as {
       cid: number
       name: string
       type: string
@@ -38,18 +42,32 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
       dflt_value: string | null
       // 0 = not PK, >0 = position in composite PK (1-based).
       pk: number
+      // 1 = hidden column of a virtual table, 2 = VIRTUAL generated column, 3 = STORED one.
+      hidden: number
     }[]
+    const cols = listedColumns.filter((c) => c.hidden !== 1)
+    const named = t.sql ? namedKeys(t.sql) : []
+    const nameOf = (kind: "p" | "u" | "f", columns: readonly string[]): { name?: string } => {
+      const hit = named.find(
+        (k) =>
+          k.kind === kind &&
+          k.columns.length === columns.length &&
+          k.columns.every((c, i) => c.toLowerCase() === columns[i]!.toLowerCase()),
+      )
+      return hit === undefined ? {} : { name: hit.name }
+    }
     const fks = (await driver.query(`PRAGMA foreign_key_list(${quote(t.name)})`, [])) as {
       id: number
       seq: number
       table: string
       from: string
-      to: string
+      // null when the clause names no column: the parent's primary key.
+      to: string | null
       on_update: string
       on_delete: string
       match: string
     }[]
-    const indexRows = (await driver.query(`PRAGMA index_list(${quote(t.name)})`, [])) as {
+    const listed = (await driver.query(`PRAGMA index_list(${quote(t.name)})`, [])) as {
       seq: number
       name: string
       unique: 0 | 1
@@ -58,6 +76,7 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
       origin: "c" | "u" | "pk"
       partial: 0 | 1
     }[]
+    const indexRows = [...listed].sort((x, y) => (x.name < y.name ? -1 : 1))
 
     // Walk each index row, fetch its columns, and bucket:
     //  - origin === 'u' + 1 column → column-level isUnique
@@ -65,7 +84,7 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
     //  - origin === 'c'            → named index (possibly unique)
     //  - origin === 'pk'           → implicit PK index (skip; pragma.pk covers it)
     const uniqueSet = new Set<string>()
-    const compositeUniques: Array<{ name: string; columns: string[] }> = []
+    const compositeUniques: Array<{ name?: string; columns: string[] }> = []
     const namedIndexes: IntrospectedIndex[] = []
     for (const idx of indexRows) {
       if (idx.origin === "pk") continue
@@ -79,10 +98,16 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
         .sort((a, b) => a.seqno - b.seqno)
         .map((r) => r.name)
       if (idx.origin === "u") {
+        const { name } = nameOf("u", colNames)
         if (colNames.length === 1) uniqueSet.add(colNames[0]!)
-        else compositeUniques.push({ name: idx.name, columns: colNames })
+        if (
+          colNames.length > 1 ||
+          (name !== undefined && !isDefaultName(name, t.name, colNames[0]!, "unique"))
+        ) {
+          compositeUniques.push({ ...(name === undefined ? {} : { name }), columns: colNames })
+        }
       } else {
-        namedIndexes.push({ name: idx.name, columns: colNames, unique: idx.unique === 1 })
+        namedIndexes.push(await readIndex(driver, idx.name, idx.unique === 1, colNames))
       }
     }
 
@@ -100,8 +125,9 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
       if (!fkById.has(fk.id)) fkById.set(fk.id, [])
       fkById.get(fk.id)!.push(fk)
     }
-    const fkSingle = new Map<string, (typeof fks)[number]>()
+    const fkSingle = new Map<string, (typeof fks)[number] & { to: string }>()
     const compositeFks: Array<{
+      name?: string
       columns: readonly string[]
       references: { table: string; columns: readonly string[] }
       onDelete?: string
@@ -109,12 +135,20 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
     }> = []
     for (const group of fkById.values()) {
       const sorted = group.slice().sort((a, b) => a.seq - b.seq)
-      if (sorted.length === 1) {
-        fkSingle.set(sorted[0]!.from, sorted[0]!)
-      } else {
+      const from = sorted.map((g) => g.from)
+      const to = sorted.some((g) => g.to === null)
+        ? await primaryKeyOf(driver, sorted[0]!.table)
+        : sorted.map((g) => g.to!)
+      const { name } = nameOf("f", from)
+      if (sorted.length === 1) fkSingle.set(from[0]!, { ...sorted[0]!, to: to[0] ?? "rowid" })
+      if (
+        sorted.length > 1 ||
+        (name !== undefined && !isDefaultName(name, t.name, from[0]!, "foreign_key"))
+      ) {
         compositeFks.push({
-          columns: sorted.map((g) => g.from),
-          references: { table: sorted[0]!.table, columns: sorted.map((g) => g.to) },
+          ...(name === undefined ? {} : { name }),
+          columns: from,
+          references: { table: sorted[0]!.table, columns: to },
           onDelete: sorted[0]!.on_delete,
           onUpdate: sorted[0]!.on_update,
         })
@@ -132,16 +166,28 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
 
     const columns: IntrospectedColumn[] = cols.map((c) => {
       const fk = fkSingle.get(c.name)
+      const rowidAlias =
+        pkCols.length === 1 &&
+        c.pk === 1 &&
+        c.type.trim().toLowerCase() === "integer" &&
+        flags.get(t.name)?.withoutRowid !== true
+      const generated = c.hidden === 2 || c.hidden === 3
       return {
         name: c.name,
-        dataType:
-          pkCols.length === 1 && c.pk === 1 && c.type.trim().toLowerCase() === "integer"
-            ? "serial"
-            : mapSqliteType(c.type),
+        ...(rowidAlias ? { dataType: "serial" } : mapSqliteType(c.type)),
         nullable: c.notnull === 0,
         isPrimaryKey: pkCols.length === 1 && c.pk === 1,
         isUnique: uniqueSet.has(c.name),
         defaultExpression: c.dflt_value ?? undefined,
+        ...(c.dflt_value === null ? {} : { defaultSql: `(${c.dflt_value})` }),
+        ...(generated
+          ? {
+              generated: {
+                expression: generatedExpression(t.sql ?? "", c.name) ?? "NULL",
+                stored: c.hidden === 3,
+              },
+            }
+          : {}),
         references: fk
           ? {
               table: fk.table,
@@ -153,8 +199,12 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
       }
     })
 
+    const byColumns = (x: { columns: readonly string[] }, y: typeof x): number =>
+      x.columns.join() < y.columns.join() ? -1 : 1
+    compositeUniques.sort(byColumns)
+    compositeFks.sort(byColumns)
     const constraints: Writable<IntrospectedConstraints> = {}
-    if (pkCols.length > 1) constraints.primaryKey = { columns: pkCols }
+    if (pkCols.length > 1) constraints.primaryKey = { ...nameOf("p", pkCols), columns: pkCols }
     if (compositeUniques.length > 0) constraints.uniques = compositeUniques
     if (checks.length > 0) constraints.checks = checks
     if (compositeFks.length > 0) constraints.foreignKeys = compositeFks
@@ -175,6 +225,44 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
   }
 
   return { dialect: "sqlite", tables: out }
+}
+
+async function primaryKeyOf(driver: Driver, table: string): Promise<string[]> {
+  const rows = (await driver.query(`PRAGMA table_info(${quote(table)})`, [])) as {
+    name: string
+    pk: number
+  }[]
+  return rows
+    .filter((r) => r.pk > 0)
+    .sort((a, b) => a.pk - b.pk)
+    .map((r) => r.name)
+}
+
+async function readIndex(
+  driver: Driver,
+  name: string,
+  unique: boolean,
+  columns: readonly (string | null)[],
+): Promise<IntrospectedIndex> {
+  const rows = (await driver.query(
+    "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?",
+    [name],
+  )) as { sql: string }[]
+  const { terms, where } = indexTerms(rows[0]?.sql ?? "")
+  return {
+    name,
+    columns: columns.map((column, i): string | IntrospectedIndexColumn => {
+      const term = terms[i]
+      const options = {
+        ...(term?.desc ? { direction: "desc" as const } : {}),
+        ...(term?.collate === undefined ? {} : { collate: term.collate }),
+      }
+      if (column === null) return { expression: term?.expression ?? "", ...options }
+      return Object.keys(options).length === 0 ? column : { column, ...options }
+    }),
+    unique,
+    ...(where === undefined ? {} : { where }),
+  }
 }
 
 /** `pragma_table_list` has STRICT and WITHOUT ROWID from SQLite 3.37; an older database reads as neither. */
@@ -289,15 +377,40 @@ function quote(name: string): string {
   return `"${name}"`
 }
 
-function mapSqliteType(declared: string): string {
-  const t = declared.toLowerCase()
-  // SQLite's storage classes are INTEGER, REAL, TEXT, BLOB, NUMERIC.
-  // Declared column types are mostly affinity-only. Best-effort mapping:
-  if (t.includes("int")) return "integer"
-  if (t.includes("char") || t.includes("text") || t.includes("clob")) return "text"
-  if (t.includes("real") || t.includes("floa") || t.includes("doub")) return "doublePrecision"
-  if (t.includes("blob")) return "blob"
-  if (t.includes("bool")) return "boolean"
-  if (t === "") return "text"
-  return t
+const SQLITE_FACTORIES: Readonly<Record<string, string>> = {
+  integer: "integer",
+  smallint: "smallint",
+  bigint: "bigint",
+  text: "text",
+  boolean: "boolean",
+  timestamp: "timestamp",
+  timestamptz: "timestamptz",
+  date: "date",
+  time: "time",
+  real: "real",
+  "double precision": "doublePrecision",
+  blob: "blob",
+}
+
+/** The declared type in the spelling the printer uses: lowercase, no space around `(`, `,` and `)`. */
+export function sqliteTypeName(declared: string): string {
+  return declared
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/ ?([(),]) ?/g, "$1")
+    .toLowerCase()
+}
+
+function mapSqliteType(declared: string): ReadType {
+  const type = sqliteTypeName(declared)
+  if (Object.hasOwn(SQLITE_FACTORIES, type)) return { dataType: SQLITE_FACTORIES[type]! }
+  const sized = /^(varchar|char|numeric)(?:\((\d+(?:,\d+)?)\))?$/.exec(type)
+  if (sized !== null && (sized[1] === "numeric" || !sized[2]?.includes(","))) {
+    return {
+      dataType: sized[1]!,
+      ...(sized[2] === undefined ? {} : { typeArgs: sized[2].split(",").map(Number) }),
+    }
+  }
+  if (type === "") return { dataType: "none declared" }
+  return ownType(type, type)
 }

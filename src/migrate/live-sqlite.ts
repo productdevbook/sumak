@@ -2,7 +2,8 @@ import type { ForeignKeyAction } from "../ast/ddl-nodes.ts"
 import { compileDDL } from "../builder/ddl/db.ts"
 import { runInTransaction } from "../driver/transaction.ts"
 import type { Driver } from "../driver/types.ts"
-import { introspectSqlite } from "../introspect/sqlite.ts"
+import { expressionSignature, indexSignature } from "../introspect/sqlite-sql.ts"
+import { introspectSqlite, sqliteTypeName } from "../introspect/sqlite.ts"
 import type { IntrospectedTable } from "../introspect/types.ts"
 import { ColumnBuilder } from "../schema/column.ts"
 import type { ColumnDef } from "../schema/column.ts"
@@ -45,6 +46,14 @@ interface SqliteState {
 
 const norm = (s: string): string => s.trim().replace(/\s+/g, " ")
 
+const KEYWORD_DEFAULTS: Readonly<Record<string, string>> = { true: "1", false: "0", null: "NULL" }
+
+/** SQLite keeps a default as it was written: TRUE and 1 are the same value. */
+function defaultText(text: string): string {
+  const word = text.toLowerCase()
+  return Object.hasOwn(KEYWORD_DEFAULTS, word) ? KEYWORD_DEFAULTS[word]! : text
+}
+
 async function readState(driver: Driver): Promise<SqliteState> {
   const intro = await introspectSqlite(driver)
   const stored = (await driver.query(
@@ -62,6 +71,7 @@ async function readState(driver: Driver): Promise<SqliteState> {
       type: string
       notnull: number
       dflt_value: string | null
+      pk: number
       hidden: number
     }[]
     const definitions = columnTexts(text)
@@ -72,20 +82,23 @@ async function readState(driver: Driver): Promise<SqliteState> {
       triggers: stored
         .filter((o) => o.type === "trigger" && o.tbl_name.toLowerCase() === t.name.toLowerCase())
         .map(({ name, sql }) => ({ name, sql })),
-      columns: rows.map((r) => ({
-        name: r.name,
-        type: norm(r.type).toLowerCase(),
-        notNull: r.notnull === 1,
-        ...(r.dflt_value === null ? {} : { default: r.dflt_value }),
-        ...(r.hidden > 1 ? { generated: generatedOf(definitions.get(r.name))! } : {}),
-      })),
+      columns: rows
+        .filter((r) => r.hidden !== 1)
+        .map((r) => ({
+          name: r.name,
+          type: sqliteTypeName(r.type),
+          // SQLite lets a primary key column hold NULL unless told otherwise; a schema cannot say so.
+          notNull: r.notnull === 1 || r.pk > 0,
+          ...(r.dflt_value === null ? {} : { default: defaultText(r.dflt_value) }),
+          ...(r.hidden > 1 ? { generated: generatedOf(definitions.get(r.name))! } : {}),
+        })),
       intro: t,
     })
   }
   const indexes = stored.filter((o) => o.type === "index")
   return {
     tables,
-    indexSql: new Map(indexes.map((r) => [r.name, norm(r.sql)])),
+    indexSql: new Map(indexes.map((r) => [r.name, indexSignature(r.sql)])),
     rawIndexes: new Map(indexes.map((r) => [r.name, r.sql])),
   }
 }
@@ -115,37 +128,48 @@ function keysOf(
   t: IntrospectedTable,
   strip: (s: string) => string,
   skip: ReadonlySet<string>,
+  excluded: (name: string) => boolean,
 ): Keys {
-  const uniques: string[][] = t.columns.filter((c) => c.isUnique).map((c) => [c.name])
-  for (const u of t.constraints?.uniques ?? []) uniques.push([...u.columns])
-  const fks = t.columns
-    .filter((c) => c.references)
-    .map((c) => ({
-      columns: [c.name],
-      references: { table: strip(c.references!.table), columns: [c.references!.column] },
-      ...actionsOf(c.references!),
-    }))
-  for (const f of t.constraints?.foreignKeys ?? []) {
-    fks.push({
-      columns: [...f.columns],
-      references: { table: strip(f.references.table), columns: [...f.references.columns] },
-      ...actionsOf(f),
-    })
+  const uniques: string[][] = (t.constraints?.uniques ?? []).map((u) => [...u.columns])
+  for (const c of t.columns) {
+    if (c.isUnique && !uniques.some((u) => same(u, [c.name]))) uniques.push([c.name])
   }
   const pk =
     t.constraints?.primaryKey?.columns ?? t.columns.filter((c) => c.isPrimaryKey).map((c) => c.name)
   return {
     pk: [...pk],
     uniques,
-    fks,
+    fks: foreignKeysOf(t, strip).flatMap(({ name: _name, ...f }) =>
+      excluded(f.references.table) ? [] : [f],
+    ),
     checks: (t.constraints?.checks ?? [])
       .filter((c) => c.name === undefined || !skip.has(strip(c.name)))
       .map((c) => ({
         ...(c.name === undefined ? {} : { name: strip(c.name) }),
-        expression: norm(c.expression),
+        expression: norm(strip(c.expression)),
       })),
   }
 }
+
+/** The reader lists a named key of one column both on the column and among the constraints. */
+function foreignKeysOf(t: IntrospectedTable, strip: (s: string) => string): ForeignKeyDef[] {
+  const out = (t.constraints?.foreignKeys ?? []).map((f): ForeignKeyDef => ({
+    ...(f.name === undefined ? {} : { name: f.name }),
+    columns: [...f.columns],
+    references: { table: strip(f.references.table), columns: [...f.references.columns] },
+    ...actionsOf(f),
+  }))
+  for (const { name, references: ref } of t.columns) {
+    if (ref === undefined) continue
+    const key = { columns: [name], references: { table: strip(ref.table), columns: [ref.column] } }
+    if (out.some((f) => sameTarget(f, key))) continue
+    out.push({ ...key, ...actionsOf(ref) })
+  }
+  return out
+}
+
+const sameTarget = (a: ForeignKeyDef, b: ForeignKeyDef): boolean =>
+  same([a.columns, a.references], [b.columns, b.references])
 
 function actionsOf(f: {
   readonly onDelete?: string
@@ -188,6 +212,12 @@ function withoutNewColumns(
 }
 
 type MutableDef = { -readonly [K in keyof ColumnDef]?: ColumnDef[K] }
+type Differs = (
+  label: (item: unknown) => string,
+  live: unknown[],
+  scratch: unknown[],
+  signature?: (item: unknown) => string,
+) => boolean
 type MutableConstraints = { -readonly [K in keyof TableConstraints]: TableConstraints[K] }
 
 /**
@@ -204,12 +234,12 @@ function mergeKeys(
 ): { columns: NormalizedTable["columns"]; constraints: MutableConstraints } {
   const constraints: MutableConstraints = { ...user.constraints }
   const cleared: (keyof ColumnDef)[] = []
-  const differs = (label: (item: unknown) => string, a: unknown[], b: unknown[]): boolean => {
-    const wanted = b.map(label)
+  const differs: Differs = (label, a, b, signature = label) => {
+    const wanted = b.map(signature)
     const extra: string[] = []
-    for (const item of a.map(label)) {
-      const at = wanted.indexOf(item)
-      if (at === -1) extra.push(item)
+    for (const item of a) {
+      const at = wanted.indexOf(signature(item))
+      if (at === -1) extra.push(label(item))
       else wanted.splice(at, 1)
     }
     for (const item of extra.slice(wanted.length)) {
@@ -264,15 +294,18 @@ function mergeChecks(
   cleared: (keyof ColumnDef)[],
   live: Keys,
   scratch: Keys,
-  differs: (label: (item: unknown) => string, a: unknown[], b: unknown[]) => boolean,
+  differs: Differs,
 ): void {
   const label = (item: unknown): string => {
     const c = item as Keys["checks"][number]
     return c.name === undefined ? `CHECK (${c.expression})` : `${c.name} CHECK (${c.expression})`
   }
-  if (!differs(label, live.checks, scratch.checks)) return
+  const text = (item: unknown): string => {
+    const c = item as Keys["checks"][number]
+    return label({ ...c, expression: expressionSignature(c.expression) })
+  }
+  if (!differs(label, live.checks, scratch.checks, text)) return
   const isNamed = (c: { name?: string }): boolean => c.name !== undefined
-  const text = (c: Keys["checks"][number]): string => label(c)
   const wanted = new Set(scratch.checks.map(text))
   const found = new Set(live.checks.map(text))
   const unnamed = (keys: Keys): string[] =>
@@ -348,7 +381,11 @@ function liveIndex(name: string, intro: IntrospectedTable): IndexDef {
   })
 }
 
-export async function readLiveSqlite(db: MigrationDb, desired: SchemaLike): Promise<LiveSchema> {
+export async function readLiveSqlite(
+  db: MigrationDb,
+  desired: SchemaLike,
+  excluded: (name: string) => boolean,
+): Promise<LiveSchema> {
   const driver = db.driverOrNull()
   if (!driver) throw new MigrationRequiresDriverError("readLiveSchema")
   const spec = splitSchema(desired)
@@ -359,7 +396,7 @@ export async function readLiveSqlite(db: MigrationDb, desired: SchemaLike): Prom
   try {
     await runInTransaction(driver, "sqlite", async (tx) => {
       const all = await readState(tx)
-      if (all.tables.size === 0) {
+      if ([...all.tables.keys()].every(excluded)) {
         result = { before: {}, removals: [], warnings: [] }
         throw new RolledBack()
       }
@@ -380,13 +417,13 @@ export async function readLiveSqlite(db: MigrationDb, desired: SchemaLike): Prom
       }
       for (const [name, t] of both.tables) {
         if (name.startsWith(PREFIX)) scratch.tables.set(strip(name), t)
-        else live.tables.set(name, t)
+        else if (!excluded(name)) live.tables.set(name, t)
       }
       for (const [name, sql] of both.indexSql) {
         if (name.startsWith(PREFIX)) scratch.indexSql.set(strip(name), strip(sql))
         else live.indexSql.set(name, sql)
       }
-      result = compose(desiredTables, live, scratch, strip)
+      result = compose(desiredTables, live, scratch, strip, excluded)
       throw new RolledBack()
     })
   } catch (err) {
@@ -414,18 +451,26 @@ function liveColumnBuilder(c: SqliteColumn): ColumnBuilder<unknown> {
     : new ColumnBuilder(c.type, { ...builder._def, ...generatedDef(c) })
 }
 
+const generatedSignature = ({ generated: g }: SqliteColumn): unknown =>
+  g && [expressionSignature(g.expression), g.stored]
+
 function mergedGenerated(
   merged: ColumnBuilder<any, any, any>,
   live: SqliteColumn,
   scratch: SqliteColumn,
 ): ColumnBuilder<any, any, any> {
-  if (same(live.generated, scratch.generated)) return merged
+  if (same(generatedSignature(live), generatedSignature(scratch))) return merged
   const { generated: _generated, isGenerated: _isGenerated, ...def } = merged._def
   return new ColumnBuilder(def.dataType, { ...def, ...generatedDef(live) })
 }
 
-const factsOf = (table: SqliteTable, state: SqliteState): SqliteTableFacts => ({
+const factsOf = (
+  table: SqliteTable,
+  state: SqliteState,
+  foreignKeys: readonly ForeignKeyDef[] = [],
+): SqliteTableFacts => ({
   autoincrement: table.autoincrement,
+  foreignKeys,
   indexes: state.rawIndexes,
   triggers: table.triggers,
 })
@@ -435,6 +480,7 @@ function compose(
   live: SqliteState,
   scratch: SqliteState,
   strip: (s: string) => string,
+  excluded: (name: string) => boolean,
 ): LiveSchema {
   const out: Outcome = { removals: [], warnings: [] }
   const tables: Record<string, NormalizedTable> = {}
@@ -451,6 +497,13 @@ function compose(
       continue
     }
     const s = scratch.tables.get(name)
+    const uncompared = foreignKeysOf(l.intro, strip).filter((f) => excluded(f.references.table))
+    for (const f of uncompared) {
+      const key = f.name === undefined ? `(${f.columns.join(", ")})` : `"${f.name}"`
+      out.warnings.push(
+        `foreign key ${key} on "${name}" references the excluded table "${f.references.table}"; it is not compared`,
+      )
+    }
     const columns: NormalizedTable["columns"] = {}
     const listed = new Set<string>()
     const liveChecks: { name: string; expression: string }[] = []
@@ -478,7 +531,7 @@ function compose(
       if (
         own !== undefined &&
         expected !== undefined &&
-        norm(own.expression) === norm(strip(expected.expression))
+        expressionSignature(own.expression) === expressionSignature(strip(expected.expression))
       ) {
         columns[cname] = merged
         continue
@@ -497,8 +550,8 @@ function compose(
           name,
           user,
           columns,
-          keysOf(l.intro, strip, listed),
-          withoutNewColumns(keysOf(s.intro, strip, listed), user, l, s),
+          keysOf(l.intro, strip, listed, excluded),
+          withoutNewColumns(keysOf(s.intro, strip, listed, excluded), user, l, s),
           out,
         )
       : { columns, constraints: user.constraints }
@@ -527,7 +580,9 @@ function compose(
       ...(user.comment === undefined ? {} : { comment: user.comment }),
       ...optionsOf(l.intro),
     }
-    noteSqliteTable(tables[name], factsOf(l, live))
+    const declared = s ? foreignKeysOf(s.intro, strip) : []
+    const undeclared = uncompared.filter((f) => !declared.some((d) => sameTarget(d, f)))
+    noteSqliteTable(tables[name], factsOf(l, live, undeclared))
   }
   return { before: tables, removals: out.removals, warnings: out.warnings }
 }

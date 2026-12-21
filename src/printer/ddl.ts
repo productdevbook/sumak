@@ -705,6 +705,14 @@ export class DDLPrinter {
     if (identity !== undefined) parts.push(identity)
     if (col.primaryKey) parts.push("PRIMARY KEY")
     if (trailingTokens.length > 0) parts.push(...trailingTokens)
+    if (this.dialect === "mssql" && col.generatedAs) {
+      const { expression, stored } = col.generatedAs
+      parts.splice(1, parts.length - 1, `AS (${this.printExpr(expression)})`)
+      if (stored) parts.push("PERSISTED")
+    }
+    // MySQL takes NOT NULL only after the generation clause.
+    if (this.dialect === "mysql" && col.generatedAs)
+      parts.push(this.printGenerated(col.generatedAs))
     if (col.notNull) parts.push("NOT NULL")
     const named = ctx !== undefined && (this.dialect === "mssql" || this.dialect === "mysql")
     if (col.unique) {
@@ -781,9 +789,8 @@ export class DDLPrinter {
       if (col.references.onDelete) parts.push("ON DELETE", col.references.onDelete)
       if (col.references.onUpdate) parts.push("ON UPDATE", col.references.onUpdate)
     }
-    if (col.generatedAs) {
-      parts.push("GENERATED ALWAYS AS", `(${this.printExpr(col.generatedAs.expression)})`)
-      if (col.generatedAs.stored) parts.push("STORED")
+    if (col.generatedAs && this.dialect !== "mysql" && this.dialect !== "mssql") {
+      parts.push(this.printGenerated(col.generatedAs))
     }
     // Inline column comment — MySQL only. PG has no inline form in
     // `CREATE TABLE`; the diff engine emits a follow-up `COMMENT ON
@@ -796,6 +803,11 @@ export class DDLPrinter {
       parts.push("COMMENT", quoteStringLiteral(col.comment, this.dialect))
     }
     return parts.join(" ")
+  }
+
+  private printGenerated(def: NonNullable<ColumnDefinitionNode["generatedAs"]>): string {
+    const as = `GENERATED ALWAYS AS (${this.printExpr(def.expression)})`
+    return def.stored ? `${as} STORED` : as
   }
 
   private constraintName(
@@ -1340,6 +1352,7 @@ export class DDLPrinter {
   }
 
   private printCreateIndex(node: CreateIndexNode): string {
+    if (node.definition !== undefined && this.dialect === "pg") return node.definition
     this.guardIfNotExistsOnMssql("CREATE INDEX", node.ifNotExists)
     const parts: string[] = ["CREATE"]
     if (node.unique) parts.push("UNIQUE")
