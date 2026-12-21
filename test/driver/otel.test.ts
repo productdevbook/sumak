@@ -1,264 +1,338 @@
 import type { PGlite } from "@electric-sql/pglite"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
-
-import { pgDialect } from "../../src/dialect/pg.ts"
-import type { QueryEvent } from "../../src/driver/types.ts"
+import { ROOT_CONTEXT, SpanKind, SpanStatusCode, context, trace } from "@opentelemetry/api"
 import {
-  combineListeners,
-  createOtelListener,
-  operationOf,
-  OtelSpanStatusCode,
-} from "../../src/otel.ts"
-import type { OtelSpan, OtelTracer } from "../../src/otel.ts"
+  BasicTracerProvider,
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+} from "@opentelemetry/sdk-trace-base"
+import { beforeAll, describe, expect, it } from "vitest"
+
+import { mssqlDialect } from "../../src/dialect/mssql.ts"
+import { mysqlDialect } from "../../src/dialect/mysql.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
+import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import type { Dialect } from "../../src/dialect/types.ts"
+import type { Driver, QueryEvent } from "../../src/driver/types.ts"
+import { combineListeners, createOtelListener, operationOf } from "../../src/otel.ts"
+import type { InstrumentOptions } from "../../src/otel.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
+import { EVENT_BASE } from "./event-base.ts"
 
-// A hand-rolled Tracer mock that records every span's lifecycle. Using
-// the structural `OtelTracer` shim means we don't need @opentelemetry/api
-// as a peer dep — tests just pass in an object with the right shape.
-
-interface RecordedSpan {
-  name: string
-  attributes: Record<string, string | number | boolean>
-  status: { code: number; message?: string } | null
-  ended: boolean
-  exception?: unknown
-}
-
-function mockTracer() {
-  const spans: RecordedSpan[] = []
-  const tracer: OtelTracer = {
-    startSpan(name, options) {
-      const span: RecordedSpan = {
-        name,
-        attributes: { ...options?.attributes },
-        status: null,
-        ended: false,
-      }
-      spans.push(span)
-      const api: OtelSpan = {
-        setAttribute(key, value) {
-          span.attributes[key] = value
-        },
-        setStatus(status) {
-          span.status = status
-        },
-        recordException(err) {
-          span.exception = err
-        },
-        end() {
-          span.ended = true
-        },
-      }
-      return api
+const schema = defineSchema({
+  tables: {
+    ot_users: {
+      id: serial().primaryKey(),
+      name: text().notNull().unique(),
+      token: text().sensitive(),
     },
-  }
-  return { tracer, spans }
-}
+    ot_posts: { id: serial().primaryKey(), title: text().notNull() },
+  },
+})
 
 let pg: PGlite
 
 beforeAll(async () => {
   pg = await sharedPglite()
   await pg.exec(`
-    DROP TABLE IF EXISTS ot_users;
-    CREATE TABLE ot_users (id SERIAL PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE ot_users (id SERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE, token TEXT);
+    CREATE TABLE ot_posts (id SERIAL PRIMARY KEY, title TEXT NOT NULL);
     INSERT INTO ot_users (name) VALUES ('A'), ('B');
   `)
 })
 
-afterAll(async () => {
-  await pg?.close()
-})
-
-const schema = {
-  ot_users: {
-    id: serial().primaryKey(),
-    name: text().notNull(),
-  },
+function traced(
+  options: Omit<InstrumentOptions, "tracer"> = {},
+  driver: Driver = pgliteDriver(pg),
+  dialect: Dialect = pgDialect(),
+) {
+  const exporter = new InMemorySpanExporter()
+  const provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] })
+  const tracer = provider.getTracer("test")
+  const db = sumak({ dialect, driver, schema, onQuery: createOtelListener({ tracer, ...options }) })
+  return { db, spans: () => exporter.getFinishedSpans() }
 }
 
-describe("createOtelListener", () => {
-  it("emits a CLIENT span per query with db.system and db.operation", async () => {
-    const { tracer, spans } = mockTracer()
-    const onQuery = createOtelListener({ tracer, dbSystem: "postgresql" })
-    const db = sumak({
-      dialect: pgDialect(),
-      driver: pgliteDriver(pg),
-      schema: defineSchema({ tables: schema }),
-      onQuery,
-    })
-    await db.selectFrom("ot_users").selectAll().many()
+const failing = (error: unknown): Driver => ({
+  connection: "single",
+  query: () => Promise.reject(error),
+  execute: () => Promise.reject(error),
+})
 
-    expect(spans).toHaveLength(1)
-    const [s] = spans
-    expect(s!.name).toBe("SELECT postgresql")
-    expect(s!.attributes["db.system"]).toBe("postgresql")
-    expect(s!.attributes["db.operation"]).toBe("SELECT")
-    expect(s!.attributes["db.sumak.kind"]).toBe("query")
-    expect(s!.attributes["db.sumak.row_count"]).toBe(2)
-    expect(s!.ended).toBe(true)
-    expect(s!.status?.code).toBe(OtelSpanStatusCode.OK)
+describe("createOtelListener with the OpenTelemetry SDK", () => {
+  it("describes a read with the stable attribute names only", async () => {
+    const { db, spans } = traced()
+    await db.selectFrom("ot_users").select("id").label("users.ids").many()
+
+    const [span, ...rest] = spans()
+    expect(rest).toEqual([])
+    expect(span!.name).toBe("SELECT ot_users")
+    expect(span!.kind).toBe(SpanKind.CLIENT)
+    expect(span!.status).toEqual({ code: SpanStatusCode.UNSET })
+    expect(span!.attributes).toEqual({
+      "db.system.name": "postgresql",
+      "db.operation.name": "SELECT",
+      "db.collection.name": "ot_users",
+      "db.query.summary": "SELECT ot_users",
+      "db.response.returned_rows": 2,
+      "db.sumak.label": "users.ids",
+    })
   })
 
-  it("omits db.statement unless includeSql is set", async () => {
-    const { tracer, spans } = mockTracer()
-    const listener = createOtelListener({ tracer, dbSystem: "postgresql" })
-    const db = sumak({
-      dialect: pgDialect(),
-      driver: pgliteDriver(pg),
-      schema: defineSchema({ tables: schema }),
-      onQuery: listener,
-    })
-    await db.selectFrom("ot_users").selectAll().many()
-    expect(spans[0]!.attributes["db.statement"]).toBeUndefined()
+  it("reports a CTE-prefixed INSERT as INSERT and names no single collection", async () => {
+    const { db, spans } = traced()
+    await db
+      .insertInto("ot_posts")
+      .with("u", db.selectFrom("ot_users").select("name"))
+      .fromSelect(
+        ["title"],
+        db.selectFrom("ot_users").select(({ ot_users }) => ({ title: ot_users.name })),
+      )
+      .exec()
+
+    const [span] = spans()
+    expect(span!.name).toBe("INSERT ot_posts ot_users")
+    expect(span!.attributes["db.operation.name"]).toBe("INSERT")
+    expect(span!.attributes["db.collection.name"]).toBeUndefined()
+    expect(span!.attributes["db.sumak.affected"]).toBe(2)
+    expect(span!.attributes["db.response.returned_rows"]).toBeUndefined()
   })
 
-  it("includeSql: true attaches db.statement", async () => {
-    const { tracer, spans } = mockTracer()
-    const listener = createOtelListener({
-      tracer,
-      dbSystem: "postgresql",
+  it("names a raw statement after the system", async () => {
+    const { db, spans } = traced()
+    await db.raw`SELECT 1 AS one`.many()
+    expect(spans()[0]!.name).toBe("postgresql")
+    expect(spans()[0]!.attributes).toEqual({
+      "db.system.name": "postgresql",
+      "db.response.returned_rows": 1,
+    })
+  })
+
+  it("adds namespace, attributes, the SQL and the parameters only when asked", async () => {
+    const { db, spans } = traced({
+      namespace: "app|public",
+      attributes: { "server.address": "db.internal", "server.port": 5432 },
       includeSql: true,
+      params: "show",
+      spanName: (event) => `db ${event.operation}`,
     })
-    const db = sumak({
-      dialect: pgDialect(),
-      driver: pgliteDriver(pg),
-      schema: defineSchema({ tables: schema }),
-      onQuery: listener,
+    await db
+      .selectFrom("ot_users")
+      .select("id")
+      .where(({ ot_users }) => ot_users.name.eq("A").and(ot_users.token.eq("t0ps3cret")))
+      .many()
+
+    const [span] = spans()
+    expect(span!.name).toBe("db SELECT")
+    expect(span!.attributes).toMatchObject({
+      "db.namespace": "app|public",
+      "server.address": "db.internal",
+      "server.port": 5432,
+      "db.query.text": 'SELECT "id" FROM "ot_users" WHERE (("name" = $1) AND ("token" = $2))',
+      "db.query.parameter.0": '"A"',
+      "db.query.parameter.1": "<redacted>",
     })
-    await db.selectFrom("ot_users").selectAll().many()
-    expect(String(spans[0]!.attributes["db.statement"])).toMatch(/SELECT/)
   })
 
-  it("error phase records exception and sets ERROR status", async () => {
-    const { tracer, spans } = mockTracer()
-    const listener = createOtelListener({ tracer, dbSystem: "postgresql" })
-    const db = sumak({
-      dialect: pgDialect(),
-      driver: pgliteDriver(pg),
-      schema: defineSchema({ tables: schema }),
-      onQuery: listener,
-    })
-    await expect(
-      db.executeCompiled({ sql: "SELECT * FROM missing_table", params: [] }),
-    ).rejects.toThrow()
-
-    expect(spans).toHaveLength(1)
-    const s = spans[0]!
-    expect(s.ended).toBe(true)
-    expect(s.exception).toBeDefined()
-    expect(s.status?.code).toBe(OtelSpanStatusCode.ERROR)
-  })
-
-  it("transaction spans carry tx_phase and correlate by id", async () => {
-    const { tracer, spans } = mockTracer()
-    const listener = createOtelListener({ tracer, dbSystem: "postgresql" })
-    const db = sumak({
-      dialect: pgDialect(),
-      driver: pgliteDriver(pg),
-      schema: defineSchema({ tables: schema }),
-      onQuery: listener,
-    })
-    await db.transaction(async (tx) => {
-      await tx.selectFrom("ot_users").selectAll().many()
-    })
-
-    // Exactly one tx-kind span (begin+end on same id) plus the inner SELECT.
-    const txSpans = spans.filter((s) => s.attributes["db.sumak.kind"] === "transaction")
-    expect(txSpans).toHaveLength(1)
-    expect(txSpans[0]!.attributes["db.sumak.tx_phase"]).toBe("begin")
-    expect(txSpans[0]!.ended).toBe(true)
-
-    const selectSpans = spans.filter((s) => s.attributes["db.sumak.kind"] === "query")
-    expect(selectSpans).toHaveLength(1)
-    expect(selectSpans[0]!.ended).toBe(true)
-  })
-
-  it("no tracer call happens when onQuery sees end without a matching start", () => {
-    // This is a stress-check: unusual event order can't crash.
-    const { tracer, spans } = mockTracer()
+  it("cuts the summary at 255 characters without splitting a name", async () => {
+    const listenerSpans = traced()
+    const tables = Array.from({ length: 30 }, (_, i) => `table_number_${i}`)
+    const exporter = new InMemorySpanExporter()
+    const tracer = new BasicTracerProvider({
+      spanProcessors: [new SimpleSpanProcessor(exporter)],
+    }).getTracer("t")
     const listener = createOtelListener({ tracer })
-    const fakeEnd: QueryEvent = {
+    const event = {
+      ...EVENT_BASE,
+      kind: "query",
+      sql: "",
+      params: [],
+      id: 1,
+      operation: "SELECT",
+      tables,
+    } as const
+    listener({ ...event, phase: "start" })
+    listener({ ...event, phase: "end", durationMs: 1, rowCount: 0 })
+    const summary = String(exporter.getFinishedSpans()[0]!.attributes["db.query.summary"])
+    expect(summary.length).toBeLessThanOrEqual(255)
+    expect(summary.split(" ").slice(1)).toEqual(tables.slice(0, summary.split(" ").length - 1))
+    expect(listenerSpans.spans()).toEqual([])
+  })
+
+  it.each([
+    ["postgresql", pgDialect()],
+    ["mysql", mysqlDialect()],
+    ["mariadb", mysqlDialect({ flavor: "mariadb" })],
+    ["sqlite", sqliteDialect()],
+    ["microsoft.sql_server", mssqlDialect()],
+  ] as [string, Dialect][])("db.system.name is %s", async (system, dialect) => {
+    const { db, spans } = traced({}, failing(new Error("x")), dialect)
+    await expect(db.selectFrom("ot_users").select("id").many()).rejects.toThrow()
+    expect(spans()[0]!.attributes["db.system.name"]).toBe(system)
+  })
+
+  it("keeps the value of a duplicate key out of the span", async () => {
+    const { db, spans } = traced({ includeSql: true, params: "redact" })
+    const secret = "duplicate-secret-value"
+    await db.insertInto("ot_users").values({ name: secret }).exec()
+    await expect(db.insertInto("ot_users").values({ name: secret }).exec()).rejects.toThrow()
+
+    const failed = spans()[1]!
+    expect(failed.status.code).toBe(SpanStatusCode.ERROR)
+    expect(failed.attributes["error.type"]).toBe("23505")
+    expect(failed.attributes["db.response.status_code"]).toBe("23505")
+    expect(failed.attributes["db.query.parameter.0"]).toBe("<string>")
+    expect(failed.events).toHaveLength(1)
+    const seen = JSON.stringify([failed.name, failed.status, failed.attributes, failed.events])
+    expect(seen).not.toContain(secret)
+  })
+
+  it("error.type falls back to the error name, then to _OTHER", async () => {
+    const byName = traced({}, failing(new TypeError("x")))
+    await expect(byName.db.selectFrom("ot_users").select("id").many()).rejects.toThrow()
+    expect(byName.spans()[0]!.attributes["error.type"]).toBe("TypeError")
+    expect(byName.spans()[0]!.attributes["db.response.status_code"]).toBeUndefined()
+
+    const other = traced({}, failing("a string"))
+    await expect(other.db.selectFrom("ot_users").select("id").many()).rejects.toBe("a string")
+    expect(other.spans()[0]!.attributes["error.type"]).toBe("_OTHER")
+  })
+
+  it("with api, the statements are children of the transaction span", async () => {
+    const { db, spans } = traced({ api: { context, trace } })
+    await db.transaction(
+      async (tx) => {
+        await tx.selectFrom("ot_users").select("id").many()
+        await tx.selectFrom("ot_posts").select("id").many()
+      },
+      { label: "report" },
+    )
+
+    const [first, second, transaction, ...rest] = spans()
+    expect(rest).toEqual([])
+    expect(transaction!.name).toBe("transaction postgresql")
+    expect(transaction!.kind).toBe(SpanKind.INTERNAL)
+    expect(transaction!.status.code).toBe(SpanStatusCode.UNSET)
+    expect(transaction!.attributes).toEqual({
+      "db.system.name": "postgresql",
+      "db.sumak.label": "report",
+    })
+    expect(transaction!.parentSpanContext).toBeUndefined()
+    for (const child of [first!, second!]) {
+      expect(child.parentSpanContext?.spanId).toBe(transaction!.spanContext().spanId)
+      expect(child.spanContext().traceId).toBe(transaction!.spanContext().traceId)
+    }
+  })
+
+  it("keeps the active context of the caller as the base of a child", async () => {
+    const key = Symbol("request")
+    const active = ROOT_CONTEXT.setValue(key, "r1")
+    const bases: unknown[] = []
+    const { db } = traced({
+      api: {
+        context: { active: () => active },
+        trace: {
+          setSpan: (base, span) => {
+            bases.push(base)
+            return trace.setSpan(base as typeof active, span as never)
+          },
+        },
+      },
+    })
+    await db.transaction((tx) => tx.selectFrom("ot_users").select("id").many())
+    expect(bases).toEqual([active])
+  })
+
+  it("without api, spans are siblings", async () => {
+    const { db, spans } = traced()
+    await db.transaction((tx) => tx.selectFrom("ot_users").select("id").many())
+    expect(spans().map((span) => span.parentSpanContext)).toEqual([undefined, undefined])
+  })
+
+  it("a rolled-back transaction ends with an error status and no message of the cause", async () => {
+    const { db, spans } = traced()
+    await expect(
+      db.transaction(async () => {
+        throw new TypeError("card 4242")
+      }),
+    ).rejects.toThrow()
+    const [span] = spans()
+    expect(span!.status).toEqual({ code: SpanStatusCode.ERROR, message: "TypeError" })
+    expect(span!.attributes["error.type"]).toBe("TypeError")
+    expect(JSON.stringify(span!.events)).not.toContain("4242")
+  })
+
+  it("ignores an end without a start", () => {
+    const exporter = new InMemorySpanExporter()
+    const tracer = new BasicTracerProvider({
+      spanProcessors: [new SimpleSpanProcessor(exporter)],
+    }).getTracer("t")
+    createOtelListener({ tracer })({
+      ...EVENT_BASE,
       phase: "end",
       kind: "query",
       sql: "SELECT 1",
       params: [],
       id: 9999,
       durationMs: 1,
-    }
-    // Should not throw; no span to finalize.
-    listener(fakeEnd)
-    expect(spans).toHaveLength(0)
+    })
+    expect(exporter.getFinishedSpans()).toEqual([])
   })
 })
 
+const started: QueryEvent = {
+  ...EVENT_BASE,
+  phase: "start",
+  kind: "query",
+  sql: "X",
+  params: [],
+  id: 1,
+}
+
 describe("combineListeners", () => {
   it("calls each listener in order", () => {
-    const log: string[] = []
-    const a = (e: QueryEvent) => log.push(`a:${e.phase}`)
-    const b = (e: QueryEvent) => log.push(`b:${e.phase}`)
-    const combined = combineListeners(a, b)
-    combined({
-      phase: "start",
-      kind: "query",
-      sql: "X",
-      params: [],
-      id: 1,
-    })
-    expect(log).toEqual(["a:start", "b:start"])
+    const calls: string[] = []
+    combineListeners(
+      (e) => calls.push(`a:${e.phase}`),
+      (e) => calls.push(`b:${e.phase}`),
+    )(started)
+    expect(calls).toEqual(["a:start", "b:start"])
   })
 
-  it("swallows errors from individual listeners", () => {
-    const log: string[] = []
-    const bomb = (): void => {
-      throw new Error("nope")
-    }
-    const b = (e: QueryEvent) => log.push(`b:${e.phase}`)
-    const combined = combineListeners(bomb, b)
-    combined({
-      phase: "start",
-      kind: "query",
-      sql: "X",
-      params: [],
-      id: 1,
-    })
-    expect(log).toEqual(["b:start"]) // b still runs after bomb
+  it("calls every listener, then throws the first error again", () => {
+    const calls: string[] = []
+    const combined = combineListeners(
+      () => {
+        throw new Error("first")
+      },
+      () => {
+        throw new Error("second")
+      },
+      (e) => calls.push(e.phase),
+    )
+    expect(() => combined(started)).toThrow("first")
+    expect(calls).toEqual(["start"])
+  })
+
+  it("hands the rejection of an async listener to the caller", async () => {
+    const combined = combineListeners(
+      () => {},
+      async () => {
+        throw new Error("late")
+      },
+    )
+    await expect(combined(started)).rejects.toThrow("late")
   })
 })
 
 describe("operationOf", () => {
-  const mk = (sql: string): QueryEvent => ({
-    phase: "start",
-    kind: "query",
-    sql,
-    params: [],
-    id: 1,
-  })
-
-  it("extracts the leading keyword", () => {
-    expect(operationOf(mk("SELECT 1"))).toBe("SELECT")
-    expect(operationOf(mk("  insert into t"))).toBe("INSERT")
-    expect(operationOf(mk("WITH cte AS (...)"))).toBe("WITH")
-  })
-
-  it("returns undefined for unknown keywords", () => {
-    expect(operationOf(mk("FOOBAR tbl"))).toBeUndefined()
-  })
-
-  it("for transactions uses txPhase", () => {
-    expect(
-      operationOf({
-        phase: "start",
-        kind: "transaction",
-        sql: "BEGIN",
-        params: [],
-        id: 1,
-        txPhase: "begin",
-      }),
-    ).toBe("BEGIN")
+  it("is the operation of the event, never the SQL text", () => {
+    expect(operationOf({ ...started, sql: "WITH x AS (…) INSERT", operation: "INSERT" })).toBe(
+      "INSERT",
+    )
+    expect(operationOf({ ...started, sql: "SELECT 1" })).toBeUndefined()
   })
 })

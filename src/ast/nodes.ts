@@ -164,12 +164,19 @@ export interface ParamNode {
   column?: string
   /** The type of the column this value is bound against, set for SQL Server only. */
   paramType?: import("../types.ts").ParamType
+  /**
+   * Set in a schema with a `.sensitive()` column when the value is bound against a column that is
+   * not one: only then may a log print it.
+   */
+  visible?: boolean
 }
 
 export interface RawNode {
   type: "raw"
   sql: string
   params: unknown[]
+  /** The name given to `.label()`; carried on query events and never printed by the printer. */
+  label?: string
 }
 
 export interface SubqueryNode {
@@ -603,6 +610,10 @@ export interface SelectNode {
   flags?: QueryFlags
   /** User-specified soft-delete filter mode. Unset = normal filter. */
   softDeleteMode?: SoftDeleteMode
+  /** The reason given to `.crossTenant()`. */
+  crossTenantReason?: string
+  /** The name given to `.label()`; carried on query events and never printed by the printer. */
+  label?: string
 }
 
 export type InsertMode =
@@ -641,6 +652,8 @@ export interface InsertNode {
   overriding?: "SYSTEM" | "USER"
   /** @see QueryFlags */
   flags?: QueryFlags
+  /** The name given to `.label()`; carried on query events and never printed by the printer. */
+  label?: string
 }
 
 export interface OnConflictNode {
@@ -668,6 +681,8 @@ export interface UpdateNode {
   softDeleteMode?: SoftDeleteMode
   /** The statement may write every row: set by `.allRows()`, checked after the plugins have run. */
   allRows?: boolean
+  /** The name given to `.label()`; carried on query events and never printed by the printer. */
+  label?: string
 }
 
 /** @experimental */
@@ -685,6 +700,8 @@ export interface DeleteNode {
   flags?: QueryFlags
   /** The statement may write every row: set by `.allRows()`, checked after the plugins have run. */
   allRows?: boolean
+  /** The name given to `.label()`; carried on query events and never printed by the printer. */
+  label?: string
 }
 
 export interface MergeWhenMatched {
@@ -741,6 +758,8 @@ export interface MergeNode {
   ctes: CTENode[]
   /** @see QueryFlags — used by soft-delete plugin for idempotency. */
   flags?: QueryFlags
+  /** The name given to `.label()`; carried on query events and never printed by the printer. */
+  label?: string
 }
 
 /** @internal */

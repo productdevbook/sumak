@@ -88,6 +88,7 @@ import type { Printer } from "./types.ts"
 export class BasePrinter implements Printer {
   protected params: unknown[] = []
   protected paramTypes: (ParamType | undefined)[] = []
+  visibleParams = new Set<number>()
   protected dialect: SQLDialect
   protected info: DialectLike
   /**
@@ -106,6 +107,7 @@ export class BasePrinter implements Printer {
   print(node: ASTNode): CompiledQuery {
     this.params = []
     this.paramTypes = []
+    this.visibleParams = new Set()
     const sql = this.printNode(node)
     return this.paramTypes.length === 0
       ? { sql, params: [...this.params] }
@@ -814,6 +816,7 @@ export class BasePrinter implements Printer {
   protected printParam(node: ParamNode): string {
     this.params.push(this.bindValue(node.value, node.codec, node.column))
     if (node.paramType !== undefined) this.paramTypes[this.params.length - 1] = node.paramType
+    if (node.visible) this.visibleParams.add(this.params.length - 1)
     return formatParam(this.params.length - 1, this.dialect)
   }
 
@@ -906,6 +909,7 @@ export class BasePrinter implements Printer {
           const p = values[i] as ParamNode
           this.params.push(this.bindValue(p.value, p.codec, p.column))
           if (p.paramType !== undefined) this.paramTypes[this.params.length - 1] = p.paramType
+          if (p.visible) this.visibleParams.add(this.params.length - 1)
           placeholders.push(formatParam(this.params.length - 1, this.dialect))
         }
         return `(${this.printExpression(node.expr)} ${neg}IN (${placeholders.join(", ")}))`

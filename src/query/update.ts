@@ -11,7 +11,8 @@ import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { CompiledQueryFn } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
-import type { OneOptions } from "../driver/execute.ts"
+import type { OneOptions, RunOptions } from "../driver/execute.ts"
+import { assertLabel } from "../driver/statement.ts"
 import type { ExecuteResult } from "../driver/types.ts"
 import { EmptyQueryError, ConflictingClausesError, InvalidQueryError } from "../errors.ts"
 import type { Problem } from "../schema/schema-types.ts"
@@ -77,6 +78,7 @@ export interface UpdateState {
   readonly ctes: readonly CTENode[]
   readonly softDeleteMode: SoftDeleteMode | undefined
   readonly allRows: boolean
+  readonly label?: string
 }
 
 export class UpdateBuilder<
@@ -525,6 +527,26 @@ export class UpdateBuilder<
   }
 
   /**
+   * Names the statement in query events, logs and spans. `toSQL()` does not change; with
+   * `sumak({ sqlComments: true })` the text sent starts with `/* label=... *\/`. The run option
+   * `label` wins over it. Use fixed names written in the code, never a value from a request.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .label("users.deactivate")
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+   * // params: [false, 1]
+   * ```
+   */
+  label(name: string): UpdateBuilder<DB, T, S, Dia, O, HasFrom> {
+    return this.#next({ label: assertLabel(name) })
+  }
+
+  /**
    * Returns the frozen statement node. `db.compile(node)` prints it.
    *
    * @example
@@ -566,6 +588,7 @@ export class UpdateBuilder<
     }
     if (st.where) node.where = st.where
     if (st.allRows) node.allRows = true
+    if (st.label !== undefined) node.label = st.label
     if (st.from) node.from = st.from
     if (st.orderBy.length > 0) node.orderBy = [...st.orderBy]
     if (st.limit) node.limit = st.limit
@@ -604,7 +627,7 @@ export class UpdateBuilder<
    * // params: [false, 1]
    * ```
    */
-  exec(options?: { signal?: AbortSignal }): Promise<ExecuteResult> {
+  exec(options?: RunOptions): Promise<ExecuteResult> {
     return this.#runner().exec(options)
   }
 
@@ -623,8 +646,8 @@ export class UpdateBuilder<
    * // params: [false, 1]
    * ```
    */
-  many(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O[]>
-  many(this: unknown, options?: { signal?: AbortSignal }): unknown {
+  many(this: Returned<O>, options?: RunOptions): Promise<O[]>
+  many(this: unknown, options?: RunOptions): unknown {
     return (this as UpdateBuilder<DB, T, S, Dia, O, HasFrom>).#runner().many(options)
   }
 
@@ -662,8 +685,8 @@ export class UpdateBuilder<
    * // params: [false, 1]
    * ```
    */
-  first(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O | null>
-  first(this: unknown, options?: { signal?: AbortSignal }): unknown {
+  first(this: Returned<O>, options?: RunOptions): Promise<O | null>
+  first(this: unknown, options?: RunOptions): unknown {
     return (this as UpdateBuilder<DB, T, S, Dia, O, HasFrom>).#runner().first(options)
   }
 

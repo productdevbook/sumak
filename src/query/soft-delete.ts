@@ -5,7 +5,8 @@ import { QueryFlags } from "../ast/nodes.ts"
 import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
-import type { OneOptions } from "../driver/execute.ts"
+import type { OneOptions, RunOptions } from "../driver/execute.ts"
+import { assertLabel } from "../driver/statement.ts"
 import type { ExecuteResult } from "../driver/types.ts"
 import { InvalidConfigError } from "../errors.ts"
 import type { SelectRow } from "../schema/types.ts"
@@ -64,6 +65,7 @@ interface State {
   readonly where: ExpressionNode | undefined
   readonly returning: readonly ExpressionNode[]
   readonly allRows: boolean
+  readonly label?: string
 }
 
 /**
@@ -190,6 +192,26 @@ export class SoftDeleteBuilder<
   }
 
   /**
+   * Names the statement in query events, logs and spans. `toSQL()` does not change; with
+   * `sumak({ sqlComments: true })` the text sent starts with `/* label=... *\/`. The run option
+   * `label` wins over it. Use fixed names written in the code, never a value from a request.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .label("users.archive")
+   *   .toSQL()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL))
+   * // params: [1]
+   * ```
+   */
+  label(name: string): SoftDeleteBuilder<DB, T, Dia, O> {
+    return this.#next({ label: assertLabel(name) })
+  }
+
+  /**
    * Returns the frozen statement node. `db.compile(node)` prints it.
    *
    * @example
@@ -230,6 +252,7 @@ export class SoftDeleteBuilder<
       flags: QueryFlags.SoftDeleteApplied,
     }
     if (st.allRows) built.allRows = true
+    if (st.label !== undefined) built.label = st.label
     if (this.#kind === "restore") built.softDeleteMode = "include"
     const node = unqualifyStatement(built, name)
     const frozen = deepFreeze(node)
@@ -266,7 +289,7 @@ export class SoftDeleteBuilder<
    * // params: [1]
    * ```
    */
-  exec(options?: { signal?: AbortSignal }): Promise<ExecuteResult> {
+  exec(options?: RunOptions): Promise<ExecuteResult> {
     return this.#runner().exec(options)
   }
 
@@ -285,8 +308,8 @@ export class SoftDeleteBuilder<
    * // params: [1]
    * ```
    */
-  many(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O[]>
-  many(this: unknown, options?: { signal?: AbortSignal }): unknown {
+  many(this: Returned<O>, options?: RunOptions): Promise<O[]>
+  many(this: unknown, options?: RunOptions): unknown {
     return (this as SoftDeleteBuilder<DB, T, Dia, O>).#runner().many(options)
   }
 
@@ -324,8 +347,8 @@ export class SoftDeleteBuilder<
    * // params: [1]
    * ```
    */
-  first(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O | null>
-  first(this: unknown, options?: { signal?: AbortSignal }): unknown {
+  first(this: Returned<O>, options?: RunOptions): Promise<O | null>
+  first(this: unknown, options?: RunOptions): unknown {
     return (this as SoftDeleteBuilder<DB, T, Dia, O>).#runner().first(options)
   }
 

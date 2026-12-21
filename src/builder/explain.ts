@@ -1,6 +1,6 @@
 import type { ExplainNode } from "../ast/nodes.ts"
-import type { SumakExecutor } from "../driver/execute.ts"
-import { listenerFor, runQuery, MissingDriverError } from "../driver/execute.ts"
+import type { RunOptions, SumakExecutor } from "../driver/execute.ts"
+import { runQuery, MissingDriverError } from "../driver/execute.ts"
 import { InternalError } from "../errors.ts"
 import type { CompileFn } from "../plugin/late-bound.ts"
 import type { Printer } from "../printer/types.ts"
@@ -39,7 +39,7 @@ export class ExplainBuilder {
    * right for one of them. Result plugins are deliberately not applied: a query
    * plan is not a row of your table.
    */
-  async many(options?: { signal?: AbortSignal }): Promise<Record<string, unknown>[]> {
+  async many(options?: RunOptions): Promise<Record<string, unknown>[]> {
     if (!this._executor) {
       throw new MissingDriverError()
     }
@@ -48,7 +48,7 @@ export class ExplainBuilder {
       this.toSQL(),
       (rows) => rows,
       options,
-      listenerFor(this._executor),
+      this._executor.runContext?.(),
     )
   }
 

@@ -8,7 +8,8 @@ import type {
 import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { CompiledQueryFn } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
-import type { OneOptions } from "../driver/execute.ts"
+import type { OneOptions, RunOptions } from "../driver/execute.ts"
+import { assertLabel } from "../driver/statement.ts"
 import type { ExecuteResult } from "../driver/types.ts"
 import {
   EmptyQueryError,
@@ -65,6 +66,7 @@ export interface MergeState {
   readonly whens: readonly When[]
   readonly returning: readonly ExpressionNode[]
   readonly ctes: readonly CTENode[]
+  readonly label?: string
 }
 
 export class MergeTarget<DB, T extends keyof DB & string, Dia extends SQLDialect> {
@@ -430,6 +432,25 @@ export class MergeBuilder<
   }
 
   /**
+   * Names the statement in query events, logs and spans. `toSQL()` does not change; with
+   * `sumak({ sqlComments: true })` the text sent starts with `/* label=... *\/`. The run option
+   * `label` wins over it. Use fixed names written in the code, never a value from a request.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .label("users.activateAuthors")
+   *   .toSQL()
+   * ```
+   */
+  label(name: string): MergeBuilder<DB, T, TS, SS, Dia, O> {
+    return this.#next({ label: assertLabel(name) })
+  }
+
+  /**
    * Returns the frozen statement node. `db.compile(node)` prints it.
    *
    * @example
@@ -463,6 +484,7 @@ export class MergeBuilder<
       returning: [...st.returning],
       ctes: [...st.ctes],
     }
+    if (st.label !== undefined) node.label = st.label
     const built = deepFreeze(node)
     const target = this.#write()
     if (!hasThunks(target, "defaultFn") && !hasThunks(target, "onUpdateFn")) this.#built = built
@@ -524,7 +546,7 @@ export class MergeBuilder<
    * // params: [true]
    * ```
    */
-  exec(options?: { signal?: AbortSignal }): Promise<ExecuteResult> {
+  exec(options?: RunOptions): Promise<ExecuteResult> {
     return this.#runner().exec(options)
   }
 
@@ -545,8 +567,8 @@ export class MergeBuilder<
    * // params: [true]
    * ```
    */
-  many(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O[]>
-  many(this: unknown, options?: { signal?: AbortSignal }): unknown {
+  many(this: Returned<O>, options?: RunOptions): Promise<O[]>
+  many(this: unknown, options?: RunOptions): unknown {
     return (this as MergeBuilder<DB, T, TS, SS, Dia, O>).#runner().many(options)
   }
 
@@ -588,8 +610,8 @@ export class MergeBuilder<
    * // params: [true]
    * ```
    */
-  first(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O | null>
-  first(this: unknown, options?: { signal?: AbortSignal }): unknown {
+  first(this: Returned<O>, options?: RunOptions): Promise<O | null>
+  first(this: unknown, options?: RunOptions): unknown {
     return (this as MergeBuilder<DB, T, TS, SS, Dia, O>).#runner().first(options)
   }
 

@@ -471,6 +471,20 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    * ```
    */
   $onUpdate(fn: () => Exclude<U, undefined>): ColumnBuilder<S, I, U, D, R, A>;
+  /**
+   * Hides the values of this column in everything sumak writes: `log`, `debugLogger` and
+   * OpenTelemetry spans print `<redacted>`, also with `params: "show"`. With one sensitive column
+   * in the schema, a value that is not tied to a column that is not sensitive is hidden too: one in
+   * raw SQL, in a function call or in `limit()`. SQL, DDL and types do not change, and `onQuery`
+   * still gets the raw values, with their positions in `event.sensitiveParams`.
+   *
+   * ```ts
+   * import { text } from "sumak"
+   *
+   * text().notNull().sensitive()
+   * ```
+   */
+  sensitive(): ColumnBuilder<S, I, U, D, R, A>;
   primaryKey(): ColumnBuilder<Exclude<S, null>, [D] extends [true] ? Exclude<I, null> : Exclude<I, null | undefined>, Exclude<U, null>, D, R, A>;
   /**
    * Mark the column as `UNIQUE`. By default, PostgreSQL treats NULLs as
@@ -634,6 +648,8 @@ export interface ColumnDef {
   readonly arrayDims?: number;
   /** Set by `.oneOf()` and, for a `namedEnum` column, by `defineSchema`: the values a text column may hold. */
   readonly oneOf?: readonly string[];
+  /** Set by `.sensitive()`: no log or span of sumak prints a value bound against the column. */
+  readonly sensitive?: boolean;
 }
 ````
 
@@ -702,8 +718,9 @@ export interface CompiledQueryFn<P extends Record<string, unknown>, Row = unknow
   /** The original AST node (for further optimization). */
   readonly node: ASTNode;
   /**
-   * The name this query is prepared under on the server, when the driver keeps
-   * prepared statements. Stable for the life of the process.
+   * The name this query is prepared under on the server, when the driver keeps prepared
+   * statements: a hash of `sql`, so the same text has the same name in every process. With
+   * `sqlComments` a labelled query is sent under the name of its commented text.
    */
   readonly statementName: string;
   /**
@@ -712,19 +729,13 @@ export interface CompiledQueryFn<P extends Record<string, unknown>, Row = unknow
    * Present only when the builder was constructed from a `sumak()` instance
    * with a driver — `compileQuery()` on a bare AST has nothing to run against.
    */
-  many(params: P, options?: {
-    signal?: AbortSignal;
-  }): Promise<Row[]>;
+  many(params: P, options?: RunOptions): Promise<Row[]>;
   /** Run the query and return the one row, or throw if that is not what came back. */
   one(params: P, options?: OneOptions): Promise<Row>;
   /** Run the query and return the first row, or null. */
-  first(params: P, options?: {
-    signal?: AbortSignal;
-  }): Promise<Row | null>;
+  first(params: P, options?: RunOptions): Promise<Row | null>;
   /** Run the query for its effect and return the number of rows it touched. */
-  run(params: P, options?: {
-    signal?: AbortSignal;
-  }): Promise<number>;
+  run(params: P, options?: RunOptions): Promise<number>;
 }
 ````
 
@@ -804,13 +815,19 @@ export declare class CrossTenantJoinError extends SecurityError {
 export interface DebugLogEntry {
   readonly phase: DebugLogPhase;
   readonly sql: string;
-  readonly params: readonly unknown[];
+  /** Each parameter as text, by {@link DebugLoggerConfig.params}; never the raw value. */
+  readonly params: readonly string[];
+  /** The name given to `.label()` or the run option `label`. */
+  readonly label?: string;
   /** Wall-clock duration of the driver call. Populated on `exec-end` / `exec-error`. */
   readonly durationMs?: number;
   /** Row count returned by `driver.query` (or affected rows from `execute`). Populated on `exec-end`. */
   readonly rowCount?: number;
-  /** Thrown value from the driver. Populated on `exec-error`. */
-  readonly error?: unknown;
+  /**
+   * What failed, without the values a database quotes in its messages. Populated on `exec-error`;
+   * the thrown error itself is on the `onQuery` event.
+   */
+  readonly error?: SafeError;
   /**
    * `true` when `slowQueryMs` is configured and the `exec-end` event
    * exceeded the threshold. Lets a sink colour or route slow queries
@@ -850,10 +867,17 @@ export type DebugLogPhase = "compile" | "exec-start" | "exec-end" | "exec-error"
 export interface DebugLoggerConfig {
   /**
    * Destination for log entries. Defaults to a human-readable
-   * `console.log` formatter that prints `[PHASE] sql -- params: [...]`,
-   * with optional ANSI colour on the phase tag.
+   * `console.log` formatter that prints `[PHASE] sql -- $1=<string>`,
+   * with optional ANSI colour on the phase tag. What it throws or rejects
+   * with goes to `onQueryError`.
    */
-  sink?: (entry: DebugLogEntry) => void;
+  sink?: (entry: DebugLogEntry) => unknown;
+  /**
+   * How parameters are printed. `"redact"` prints types (`$1=<string>`), `"show"` prints values
+   * and the message of a failed statement, and a function prints what it returns. A parameter of a
+   * `.sensitive()` column prints `<redacted>` under all three. Default: `"redact"`
+   */
+  params?: ParamFormat;
   /**
    * Returning `false` skips the entry. Use this to filter out noisy
    * health-check queries (`SELECT 1`, `BEGIN`, …) before they reach the
@@ -1097,6 +1121,19 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    */
   $if(condition: boolean, apply: (query: DeleteBuilder<DB, T, S, Dia, O>) => DeleteBuilder<DB, T, S, Dia, O>): DeleteBuilder<DB, T, S, Dia, O>;
   /**
+   * Names the statement in query events, logs and spans. `toSQL()` does not change; with
+   * `sumak({ sqlComments: true })` the text sent starts with `/* label=... *\/`. The run option
+   * `label` wins over it. Use fixed names written in the code, never a value from a request.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users").where(({ users }) => users.id.eq(1)).label("users.delete").toSQL()
+   * // DELETE FROM "users" WHERE ("id" = $1)
+   * // params: [1]
+   * ```
+   */
+  label(name: string): DeleteBuilder<DB, T, S, Dia, O>;
+  /**
    * Returns the frozen statement node. `db.compile(node)` prints it.
    *
    * @example
@@ -1132,9 +1169,7 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // params: [1]
    * ```
    */
-  exec(options?: {
-    signal?: AbortSignal;
-  }): Promise<ExecuteResult>;
+  exec(options?: RunOptions): Promise<ExecuteResult>;
   /**
    * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
    * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
@@ -1149,9 +1184,7 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // params: [1]
    * ```
    */
-  many(this: Returned<O>, options?: {
-    signal?: AbortSignal;
-  }): Promise<O[]>;
+  many(this: Returned<O>, options?: RunOptions): Promise<O[]>;
   /**
    * Runs the statement and returns the one row it must return: `NotFoundError` for none,
    * `TooManyRowsError` for more. Needs `.returning(...)` first.
@@ -1180,9 +1213,7 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // params: [1]
    * ```
    */
-  first(this: Returned<O>, options?: {
-    signal?: AbortSignal;
-  }): Promise<O | null>;
+  first(this: Returned<O>, options?: RunOptions): Promise<O | null>;
   /**
    * Returns an `EXPLAIN` of the statement.
    *
@@ -1235,6 +1266,8 @@ export interface DeleteNode {
   flags?: QueryFlags;
   /** The statement may write every row: set by `.allRows()`, checked after the plugins have run. */
   allRows?: boolean;
+  /** The name given to `.label()`; carried on query events and never printed by the printer. */
+  label?: string;
 }
 ````
 
@@ -3967,6 +4000,22 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
    */
   $if(condition: boolean, apply: (query: InsertBuilder<DB, T, Dia, O>) => InsertBuilder<DB, T, Dia, O>): InsertBuilder<DB, T, Dia, O>;
   /**
+   * Names the statement in query events, logs and spans. `toSQL()` does not change; with
+   * `sumak({ sqlComments: true })` the text sent starts with `/* label=... *\/`. The run option
+   * `label` wins over it. Use fixed names written in the code, never a value from a request.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .label("users.create")
+   *   .toSQL()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2)
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
+  label(name: string): InsertBuilder<DB, T, Dia, O>;
+  /**
    * Returns the frozen statement node. `db.compile(node)` prints it.
    *
    * @example
@@ -4008,9 +4057,7 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
    * // params: ["Ada", "ada@example.com"]
    * ```
    */
-  exec(options?: {
-    signal?: AbortSignal;
-  }): Promise<InsertResult<Dia>>;
+  exec(options?: RunOptions): Promise<InsertResult<Dia>>;
   /**
    * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
    * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
@@ -4025,9 +4072,7 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
    * // params: ["Ada", "ada@example.com"]
    * ```
    */
-  many(this: Returned<O>, options?: {
-    signal?: AbortSignal;
-  }): Promise<O[]>;
+  many(this: Returned<O>, options?: RunOptions): Promise<O[]>;
   /**
    * Runs the statement and returns the one row it must return: `NotFoundError` for none,
    * `TooManyRowsError` for more. Needs `.returning(...)` first.
@@ -4056,9 +4101,7 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
    * // params: ["Ada", "ada@example.com"]
    * ```
    */
-  first(this: Returned<O>, options?: {
-    signal?: AbortSignal;
-  }): Promise<O | null>;
+  first(this: Returned<O>, options?: RunOptions): Promise<O | null>;
   /**
    * Returns an `EXPLAIN` of the statement.
    *
@@ -4130,6 +4173,8 @@ export interface InsertNode {
   overriding?: "SYSTEM" | "USER";
   /** @see QueryFlags */
   flags?: QueryFlags;
+  /** The name given to `.label()`; carried on query events and never printed by the printer. */
+  label?: string;
 }
 ````
 
@@ -4278,6 +4323,53 @@ export declare class InvalidSchemaError extends SumakError {
 }
 ````
 
+## LogEvent
+
+- stability: stable
+- declared in: dist/driver/log.d.mts
+
+````ts
+/**
+ * What a `log` function receives: a {@link QueryEvent} whose `params` are printed types and whose
+ * `error` holds no value the database quoted.
+ *
+ * ```ts
+ * import { sumak } from "sumak"
+ * import type { LogEvent } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * const slow = (event: LogEvent) => {
+ *   if (event.phase === "end" && event.durationMs > 200) console.warn("slow", event.sql)
+ * }
+ * sumak({ dialect: pgDialect(), schema, log: slow })
+ * ```
+ */
+export type LogEvent = Printed<QueryStartEvent> | Printed<QueryEndEvent> | (Printed<QueryErrorEvent> & {
+  readonly error: SafeError;
+});
+````
+
+## LogOption
+
+- stability: stable
+- declared in: dist/driver/log.d.mts
+
+````ts
+/**
+ * The `log` option of `sumak()`: a switch, `"errors"`, or a function that gets every event.
+ *
+ * ```ts
+ * import { sumak } from "sumak"
+ * import type { LogOption } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * const log: LogOption = "errors"
+ * sumak({ dialect: pgDialect(), schema, log })
+ * ```
+ */
+export type LogOption = boolean | "errors" | ((event: LogEvent) => unknown);
+````
+
 ## MergeBuilder
 
 - stability: stable
@@ -4410,6 +4502,22 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    */
   $if(condition: boolean, apply: (query: MergeBuilder<DB, T, TS, SS, Dia, O>) => MergeBuilder<DB, T, TS, SS, Dia, O>): MergeBuilder<DB, T, TS, SS, Dia, O>;
   /**
+   * Names the statement in query events, logs and spans. `toSQL()` does not change; with
+   * `sumak({ sqlComments: true })` the text sent starts with `/* label=... *\/`. The run option
+   * `label` wins over it. Use fixed names written in the code, never a value from a request.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .label("users.activateAuthors")
+   *   .toSQL()
+   * ```
+   */
+  label(name: string): MergeBuilder<DB, T, TS, SS, Dia, O>;
+  /**
    * Returns the frozen statement node. `db.compile(node)` prints it.
    *
    * @example
@@ -4458,9 +4566,7 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    * // params: [true]
    * ```
    */
-  exec(options?: {
-    signal?: AbortSignal;
-  }): Promise<ExecuteResult>;
+  exec(options?: RunOptions): Promise<ExecuteResult>;
   /**
    * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
    * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
@@ -4478,9 +4584,7 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    * // params: [true]
    * ```
    */
-  many(this: Returned<O>, options?: {
-    signal?: AbortSignal;
-  }): Promise<O[]>;
+  many(this: Returned<O>, options?: RunOptions): Promise<O[]>;
   /**
    * Runs the statement and returns the one row it must return: `NotFoundError` for none,
    * `TooManyRowsError` for more. Needs `.returning(...)` first.
@@ -4515,9 +4619,7 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    * // params: [true]
    * ```
    */
-  first(this: Returned<O>, options?: {
-    signal?: AbortSignal;
-  }): Promise<O | null>;
+  first(this: Returned<O>, options?: RunOptions): Promise<O | null>;
   /**
    * Returns an `EXPLAIN` of the statement.
    *
@@ -4589,6 +4691,8 @@ export interface MergeNode {
   ctes: CTENode[];
   /** @see QueryFlags — used by soft-delete plugin for idempotency. */
   flags?: QueryFlags;
+  /** The name given to `.label()`; carried on query events and never printed by the printer. */
+  label?: string;
 }
 ````
 
@@ -4815,6 +4919,29 @@ export declare class NotFoundError extends UnexpectedRowCountError {
 export type Nullable<T> = { [K in keyof T]: T[K] | null; };
 ````
 
+## OnQueryErrorHandler
+
+- stability: stable
+- declared in: dist/driver/types.d.mts
+
+````ts
+/**
+ * The `onQueryError` option of `sumak()`: receives every error of an `onQuery` listener, a `log`
+ * function, or a `debugLogger` sink or filter. `event` is `undefined` for the entry
+ * `debugLogger` writes when a statement is compiled.
+ *
+ * ```ts
+ * import { sumak } from "sumak"
+ * import type { OnQueryErrorHandler } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * const onQueryError: OnQueryErrorHandler = (error, event) => console.error(event?.id, error)
+ * sumak({ dialect: pgDialect(), schema, onQueryError })
+ * ```
+ */
+export type OnQueryErrorHandler = (error: unknown, event: QueryEvent | undefined) => void;
+````
+
 ## OnQueryListener
 
 - stability: stable
@@ -4826,8 +4953,9 @@ export type Nullable<T> = { [K in keyof T]: T[K] | null; };
  * sumak never awaits it — so a slow observer doesn't become part of
  * the critical path. Observers that need async work (network export,
  * disk logging) should buffer in the handler and flush on their own
- * schedule. Thrown errors from the listener are swallowed so an
- * observability bug never takes down a query.
+ * schedule. What the listener throws, or a promise it returns rejects with,
+ * never reaches the query: it goes to `onQueryError`, or once per listener to
+ * `console.error`.
  */
 export type OnQueryListener = (event: QueryEvent) => void;
 ````
@@ -4838,8 +4966,7 @@ export type OnQueryListener = (event: QueryEvent) => void;
 - declared in: dist/driver/execute.d.mts
 
 ````ts
-export interface OneOptions {
-  signal?: AbortSignal;
+export interface OneOptions extends RunOptions {
   /** Returns what `.one()` throws instead of {@link NotFoundError} / {@link TooManyRowsError}. */
   error?: (found: {
     rowCount: number;
@@ -4877,6 +5004,28 @@ export declare class OrderTerm<T> {
   nullsFirst(): OrderTerm<T>;
   nullsLast(): OrderTerm<T>;
 }
+````
+
+## ParamFormat
+
+- stability: stable
+- declared in: dist/driver/redact.d.mts
+
+````ts
+/**
+ * How sumak prints parameter values. `"redact"` prints the type of each value, `"show"` the value,
+ * and a function what it returns; `index` is the position in `event.params`, from 0. A parameter of
+ * a `.sensitive()` column prints `<redacted>` under all three.
+ *
+ * ```ts
+ * import { debugLogger } from "sumak"
+ * import type { ParamFormat } from "sumak"
+ *
+ * const lengths: ParamFormat = (value) => (typeof value === "string" ? value.length : "?")
+ * debugLogger({ params: lengths })
+ * ```
+ */
+export type ParamFormat = "redact" | "show" | ((value: unknown, index: number) => unknown);
 ````
 
 ## ParamType
@@ -5119,6 +5268,27 @@ export declare const QueryFlags: {
 export type QueryFlags = number;
 ````
 
+## QueryOperation
+
+- stability: stable
+- declared in: dist/driver/types.d.mts
+
+````ts
+/**
+ * What a statement does, read from its AST and never from its SQL text. A set operation is
+ * `SELECT`, an upsert `INSERT`, and `db.softDelete()` / `db.restore()` are `UPDATE`.
+ *
+ * ```ts
+ * import type { QueryEvent, QueryOperation } from "sumak"
+ *
+ * const writes: QueryOperation[] = ["INSERT", "UPDATE", "DELETE", "MERGE"]
+ * const isWrite = (event: QueryEvent) =>
+ *   event.operation !== undefined && writes.includes(event.operation)
+ * ```
+ */
+export type QueryOperation = "SELECT" | "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "EXPLAIN" | "BEGIN" | "COMMIT" | "ROLLBACK" | "SAVEPOINT" | "RELEASE";
+````
+
 ## QueryRoot
 
 - stability: stable
@@ -5250,17 +5420,22 @@ export declare class RawStatement<R extends Readonly<Record<string, unknown>>> {
   #private;
   constructor(ctx: QueryContext, node: ExpressionNode);
   build(): ExpressionNode;
+  /**
+   * Names the statement in query events, logs and spans, and with `sumak({ sqlComments: true })`
+   * in a comment before the text sent. The run option `label` wins over it.
+   *
+   * @example
+   * ```ts
+   * db.raw`SELECT 1 AS "one"`.label("health.check").toSQL()
+   * // SELECT 1 AS "one"
+   * ```
+   */
+  label(name: string): RawStatement<R>;
   toSQL(): CompiledQuery;
-  many(options?: {
-    signal?: AbortSignal;
-  }): Promise<R[]>;
+  many(options?: RunOptions): Promise<R[]>;
   one(options?: OneOptions): Promise<R>;
-  first(options?: {
-    signal?: AbortSignal;
-  }): Promise<R | null>;
-  exec(options?: {
-    signal?: AbortSignal;
-  }): Promise<ExecuteResult>;
+  first(options?: RunOptions): Promise<R | null>;
+  exec(options?: RunOptions): Promise<ExecuteResult>;
 }
 ````
 
@@ -5446,6 +5621,30 @@ export interface RowSource<R> {
 }
 ````
 
+## RunOptions
+
+- stability: stable
+- declared in: dist/driver/execute.d.mts
+
+````ts
+/**
+ * What every method that runs a statement takes: `.many()`, `.one()`, `.first()`, `.exec()`,
+ * `.stream()` and the methods of a compiled query.
+ *
+ * ```ts
+ * import type { RunOptions } from "sumak"
+ *
+ * const options: RunOptions = { label: "users.list", signal: AbortSignal.timeout(1000) }
+ * await db.selectFrom("users").select("id").many(options)
+ * ```
+ */
+export interface RunOptions {
+  signal?: AbortSignal;
+  /** Names this run in query events; wins over the `.label()` of the statement. */
+  label?: string;
+}
+````
+
 ## SQLDialect
 
 - stability: stable
@@ -5453,6 +5652,38 @@ export interface RowSource<R> {
 
 ````ts
 export type SQLDialect = "pg" | "mysql" | "sqlite" | "mssql";
+````
+
+## SafeError
+
+- stability: stable
+- declared in: dist/driver/redact.d.mts
+
+````ts
+/**
+ * An error without the values a database puts in its messages. For an error of sumak it has the
+ * `code` and the message; for any other error only the `name`.
+ *
+ * ```ts
+ * import { sumak } from "sumak"
+ * import type { SafeError } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * const report = (error: SafeError) => console.warn(error.code ?? error.name)
+ * sumak({
+ *   dialect: pgDialect(),
+ *   schema,
+ *   log: (event) => {
+ *     if (event.phase === "error") report(event.error)
+ *   },
+ * })
+ * ```
+ */
+export interface SafeError {
+  readonly name: string;
+  readonly code?: string;
+  readonly message?: string;
+}
 ````
 
 ## Schema
@@ -5554,7 +5785,8 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
   onlyDeleted(): SelectBuilder<S, O, D, Dia>;
   /**
    * Opts this query out of the `multiTenant({ strict: true })` check that stops a listed and
-   * an unlisted table meeting in one SELECT. Listed tables stay filtered. Give the reason.
+   * an unlisted table meeting in one SELECT. Listed tables stay filtered. Give the reason; query
+   * events carry it as `crossTenantReason`.
    *
    * @example
    * ```ts
@@ -5569,9 +5801,22 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // params: [1]
    * ```
    */
-  crossTenant(_opts: {
+  crossTenant(opts: {
     reason: string;
   }): SelectBuilder<S, O, D, Dia>;
+  /**
+   * Names the statement in query events, logs and spans. `toSQL()` does not change; with
+   * `sumak({ sqlComments: true })` the text sent starts with `/* label=... *\/`. The run option
+   * `label` wins over it. Only the outermost
+   * statement's label counts. Use fixed names written in the code, never a value from a request.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").label("users.ids").toSQL()
+   * // SELECT "id" FROM "users"
+   * ```
+   */
+  label(name: string): SelectBuilder<S, O, D, Dia>;
   /**
    * Removes duplicate rows: `SELECT DISTINCT`.
    *
@@ -6161,9 +6406,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id", "name" FROM "users"
    * ```
    */
-  many(options?: {
-    signal?: AbortSignal;
-  }): Promise<O[]>;
+  many(options?: RunOptions): Promise<O[]>;
   /**
    * Runs the query and returns the one row it must produce: `NotFoundError` for none,
    * `TooManyRowsError` for more. `error` replaces the thrown error.
@@ -6188,9 +6431,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id", "name" FROM "users" ORDER BY "id" ASC
    * ```
    */
-  first(options?: {
-    signal?: AbortSignal;
-  }): Promise<O | null>;
+  first(options?: RunOptions): Promise<O | null>;
   /**
    * Runs the query and yields rows one at a time. The driver must support streaming.
    *
@@ -6202,9 +6443,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id", "name" FROM "users"
    * ```
    */
-  stream(options?: {
-    signal?: AbortSignal;
-  }): AsyncIterable<O>;
+  stream(options?: RunOptions): AsyncIterable<O>;
   /**
    * Returns an `EXPLAIN` of the query. `analyze` runs it and reports real timings.
    *
@@ -6272,6 +6511,10 @@ export interface SelectNode {
   flags?: QueryFlags;
   /** User-specified soft-delete filter mode. Unset = normal filter. */
   softDeleteMode?: SoftDeleteMode;
+  /** The reason given to `.crossTenant()`. */
+  crossTenantReason?: string;
+  /** The name given to `.label()`; carried on query events and never printed by the printer. */
+  label?: string;
 }
 ````
 
@@ -6410,6 +6653,23 @@ export declare class SoftDeleteBuilder<DB, T extends keyof DB & string, Dia exte
    */
   returningAll(this: Gate<Dia, CanReturn<Dia>, "RETURNING">): SoftDeleteBuilder<DB, T, Dia, Merge<Base<O>, Row<DB, T>>>;
   /**
+   * Names the statement in query events, logs and spans. `toSQL()` does not change; with
+   * `sumak({ sqlComments: true })` the text sent starts with `/* label=... *\/`. The run option
+   * `label` wins over it. Use fixed names written in the code, never a value from a request.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .label("users.archive")
+   *   .toSQL()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL))
+   * // params: [1]
+   * ```
+   */
+  label(name: string): SoftDeleteBuilder<DB, T, Dia, O>;
+  /**
    * Returns the frozen statement node. `db.compile(node)` prints it.
    *
    * @example
@@ -6450,9 +6710,7 @@ export declare class SoftDeleteBuilder<DB, T extends keyof DB & string, Dia exte
    * // params: [1]
    * ```
    */
-  exec(options?: {
-    signal?: AbortSignal;
-  }): Promise<ExecuteResult>;
+  exec(options?: RunOptions): Promise<ExecuteResult>;
   /**
    * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
    * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
@@ -6468,9 +6726,7 @@ export declare class SoftDeleteBuilder<DB, T extends keyof DB & string, Dia exte
    * // params: [1]
    * ```
    */
-  many(this: Returned<O>, options?: {
-    signal?: AbortSignal;
-  }): Promise<O[]>;
+  many(this: Returned<O>, options?: RunOptions): Promise<O[]>;
   /**
    * Runs the statement and returns the one row it must return: `NotFoundError` for none,
    * `TooManyRowsError` for more. Needs `.returning(...)` first.
@@ -6501,9 +6757,7 @@ export declare class SoftDeleteBuilder<DB, T extends keyof DB & string, Dia exte
    * // params: [1]
    * ```
    */
-  first(this: Returned<O>, options?: {
-    signal?: AbortSignal;
-  }): Promise<O | null>;
+  first(this: Returned<O>, options?: RunOptions): Promise<O | null>;
   /**
    * Returns an `EXPLAIN` of the statement.
    *
@@ -6583,9 +6837,11 @@ export declare class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialec
    * Run a block inside a database transaction; commits when it resolves, rolls back when it
    * throws. The callback gets the same typed object, bound to the transaction's connection; it
    * refuses every call once the block has ended. Called on that object, it opens a savepoint.
+   * `label` names the transaction's own events, not the statements in it.
    */
   transaction<T>(fn: (tx: Sumak<S, D>) => Promise<T>, options?: TransactionOptions & {
     readonly signal?: AbortSignal;
+    readonly label?: string;
   }): Promise<T>;
   /**
    * Run a block on one connection without a transaction; the callback gets the same typed object,
@@ -6612,6 +6868,7 @@ export declare class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialec
   driverOrNull(): Driver | undefined;
   dialectName(): D;
   transactionalDdl(): boolean;
+  /** Every listener in order (`onQuery`, the plugins', `log`) as one that never throws. */
   onQuery(): OnQueryListener | undefined;
   /** What decoding the rows of `node` needs; `undefined` when its rows pass through. */
   resultPlan(node: ASTNode): ResultPlan | undefined;
@@ -6648,10 +6905,27 @@ export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDial
    */
   driver?: Driver;
   /**
-   * Called synchronously around every driver call with `{ phase: "start" | "end" | "error", sql,
-   * params, durationMs?, rowCount?, error? }`. Errors it throws are swallowed. Default: none
+   * Called synchronously around every driver call with a `QueryEvent`: its phase, SQL, raw
+   * parameters, operation, tables, transaction and label. Nothing it throws reaches the query.
+   * Default: none
    */
   onQuery?: OnQueryListener;
+  /**
+   * Receives what an `onQuery` listener, a `log` function or a `debugLogger` sink throws or
+   * rejects with. Default: `console.error`, once per listener
+   */
+  onQueryError?: OnQueryErrorHandler;
+  /**
+   * `true` prints one line with `console.log` for each statement that ends or fails, `"errors"`
+   * one with `console.error` for each that fails, and a function receives every `LogEvent`.
+   * Parameter values are never printed, only their types. Default: `false`
+   */
+  log?: LogOption;
+  /**
+   * Starts the text of a labelled statement with `/* label=... *\/`, for `pg_stat_activity` and
+   * the server's logs. `toSQL()` does not change. Default: `false`
+   */
+  sqlComments?: boolean;
   /** Exact normalisation of the final statement (flatten AND/OR, drop TRUE conjuncts, int32 folding). Default: true */
   normalize?: boolean | NormalizeOptions;
   /** Rewrite rules to run on every statement before the plugins. Default: none, no rule runs */
@@ -6811,14 +7085,19 @@ export interface SumakPlugin {
  *
  * Listeners passed to `addOnQuery` are chained alongside the listener
  * configured via `sumak({ onQuery })`; sumak invokes each listener
- * exactly once per query event and swallows their thrown errors (so an
- * observability bug can't take down a query).
+ * exactly once per query event. What a listener throws or rejects with goes
+ * to `onQueryError` or the console and never reaches the query.
  */
 export interface SumakPluginSetupContext {
   /** Register a lifecycle hook. Returns an unregister function. */
   hook<K extends HookName>(name: K, handler: SumakHooks[K]): () => void;
   /** Append an extra `onQuery` listener. Fires after the user-provided one. */
   addOnQuery(listener: OnQueryListener): void;
+  /**
+   * Runs `call` for `listener` outside a query event, such as from a `query:after` hook: what it
+   * throws or rejects with is reported as an error of that listener.
+   */
+  observe(listener: OnQueryListener, call: () => unknown): void;
 }
 ````
 
@@ -7476,6 +7755,23 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    */
   $if(condition: boolean, apply: (query: UpdateBuilder<DB, T, S, Dia, O, HasFrom>) => UpdateBuilder<DB, T, S, Dia, O, HasFrom>): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
   /**
+   * Names the statement in query events, logs and spans. `toSQL()` does not change; with
+   * `sumak({ sqlComments: true })` the text sent starts with `/* label=... *\/`. The run option
+   * `label` wins over it. Use fixed names written in the code, never a value from a request.
+   *
+   * @example
+   * ```ts
+   * db.update("users")
+   *   .set({ active: false })
+   *   .where(({ users }) => users.id.eq(1))
+   *   .label("users.deactivate")
+   *   .toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+   * // params: [false, 1]
+   * ```
+   */
+  label(name: string): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
+  /**
    * Returns the frozen statement node. `db.compile(node)` prints it.
    *
    * @example
@@ -7515,9 +7811,7 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // params: [false, 1]
    * ```
    */
-  exec(options?: {
-    signal?: AbortSignal;
-  }): Promise<ExecuteResult>;
+  exec(options?: RunOptions): Promise<ExecuteResult>;
   /**
    * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
    * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
@@ -7533,9 +7827,7 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // params: [false, 1]
    * ```
    */
-  many(this: Returned<O>, options?: {
-    signal?: AbortSignal;
-  }): Promise<O[]>;
+  many(this: Returned<O>, options?: RunOptions): Promise<O[]>;
   /**
    * Runs the statement and returns the one row it must return: `NotFoundError` for none,
    * `TooManyRowsError` for more. Needs `.returning(...)` first.
@@ -7566,9 +7858,7 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // params: [false, 1]
    * ```
    */
-  first(this: Returned<O>, options?: {
-    signal?: AbortSignal;
-  }): Promise<O | null>;
+  first(this: Returned<O>, options?: RunOptions): Promise<O | null>;
   /**
    * Returns an `EXPLAIN` of the statement.
    *
@@ -7632,6 +7922,8 @@ export interface UpdateNode {
   softDeleteMode?: SoftDeleteMode;
   /** The statement may write every row: set by `.allRows()`, checked after the plugins have run. */
   allRows?: boolean;
+  /** The name given to `.label()`; carried on query events and never printed by the printer. */
+  label?: string;
 }
 ````
 

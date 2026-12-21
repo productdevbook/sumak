@@ -164,7 +164,7 @@ describe("sumak() options", () => {
 
   it("lists the options when nothing is near", () => {
     expect(() => withOption("transactions", true)).toThrow(
-      'unknown option "transactions"; the options are dialect, schema, plugins, hooks, driver, onQuery, normalize, optimize',
+      'unknown option "transactions"; the options are dialect, schema, plugins, hooks, driver, onQuery, onQueryError, log, sqlComments, normalize, optimize',
     )
   })
 

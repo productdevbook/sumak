@@ -223,16 +223,20 @@ export type {
   DriverPinOptions,
   DriverTransactionOptions,
   ExecuteResult,
+  OnQueryErrorHandler,
   OnQueryListener,
   QueryEndEvent,
   QueryErrorEvent,
   QueryEvent,
   QueryEventKind,
+  QueryOperation,
   QueryStartEvent,
   Row,
 } from "./driver/types.ts"
 export { AbortError, isAbortError, withSignal } from "./driver/types.ts"
-export type { OneOptions } from "./driver/execute.ts"
+export type { OneOptions, RunOptions } from "./driver/execute.ts"
+export type { LogEvent, LogOption } from "./driver/log.ts"
+export type { ParamFormat, SafeError } from "./driver/redact.ts"
 export {
   MissingDriverError,
   NotFoundError,

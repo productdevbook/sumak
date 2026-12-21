@@ -11,7 +11,8 @@ import type { CompiledQueryFn } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
 import { FEATURES } from "../dialect/features.ts"
-import type { OneOptions } from "../driver/execute.ts"
+import type { OneOptions, RunOptions } from "../driver/execute.ts"
+import { assertLabel } from "../driver/statement.ts"
 import type { ExecuteResult } from "../driver/types.ts"
 import { UnsupportedDialectFeatureError, ConflictingClausesError } from "../errors.ts"
 import type { SelectRow } from "../schema/types.ts"
@@ -64,6 +65,7 @@ export interface DeleteState {
   readonly returning: readonly ExpressionNode[]
   readonly ctes: readonly CTENode[]
   readonly allRows: boolean
+  readonly label?: string
 }
 
 export class DeleteBuilder<
@@ -422,6 +424,22 @@ export class DeleteBuilder<
   }
 
   /**
+   * Names the statement in query events, logs and spans. `toSQL()` does not change; with
+   * `sumak({ sqlComments: true })` the text sent starts with `/* label=... *\/`. The run option
+   * `label` wins over it. Use fixed names written in the code, never a value from a request.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users").where(({ users }) => users.id.eq(1)).label("users.delete").toSQL()
+   * // DELETE FROM "users" WHERE ("id" = $1)
+   * // params: [1]
+   * ```
+   */
+  label(name: string): DeleteBuilder<DB, T, S, Dia, O> {
+    return this.#next({ label: assertLabel(name) })
+  }
+
+  /**
    * Returns the frozen statement node. `db.compile(node)` prints it.
    *
    * @example
@@ -444,6 +462,7 @@ export class DeleteBuilder<
     }
     if (st.where) node.where = st.where
     if (st.allRows) node.allRows = true
+    if (st.label !== undefined) node.label = st.label
     if (st.using) node.using = st.using
     if (st.orderBy.length > 0 || st.limit) {
       const dialect = this.#ctx.dialect.name
@@ -490,7 +509,7 @@ export class DeleteBuilder<
    * // params: [1]
    * ```
    */
-  exec(options?: { signal?: AbortSignal }): Promise<ExecuteResult> {
+  exec(options?: RunOptions): Promise<ExecuteResult> {
     return this.#runner().exec(options)
   }
 
@@ -508,8 +527,8 @@ export class DeleteBuilder<
    * // params: [1]
    * ```
    */
-  many(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O[]>
-  many(this: unknown, options?: { signal?: AbortSignal }): unknown {
+  many(this: Returned<O>, options?: RunOptions): Promise<O[]>
+  many(this: unknown, options?: RunOptions): unknown {
     return (this as DeleteBuilder<DB, T, S, Dia, O>).#runner().many(options)
   }
 
@@ -545,8 +564,8 @@ export class DeleteBuilder<
    * // params: [1]
    * ```
    */
-  first(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O | null>
-  first(this: unknown, options?: { signal?: AbortSignal }): unknown {
+  first(this: Returned<O>, options?: RunOptions): Promise<O | null>
+  first(this: unknown, options?: RunOptions): unknown {
     return (this as DeleteBuilder<DB, T, S, Dia, O>).#runner().first(options)
   }
 

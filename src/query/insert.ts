@@ -12,7 +12,8 @@ import type { CompiledQueryFn } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
 import { assertFeature } from "../dialect/features.ts"
-import type { OneOptions } from "../driver/execute.ts"
+import type { OneOptions, RunOptions } from "../driver/execute.ts"
+import { assertLabel } from "../driver/statement.ts"
 import type { ExecuteResult } from "../driver/types.ts"
 import {
   UnsupportedDialectFeatureError,
@@ -111,6 +112,7 @@ export interface InsertState {
   readonly insertMode: InsertMode | undefined
   readonly overriding: "SYSTEM" | "USER" | undefined
   readonly ctes: readonly CTENode[]
+  readonly label?: string
 }
 
 function outputName(node: ExpressionNode): string | undefined {
@@ -517,6 +519,25 @@ export class InsertBuilder<
   }
 
   /**
+   * Names the statement in query events, logs and spans. `toSQL()` does not change; with
+   * `sumak({ sqlComments: true })` the text sent starts with `/* label=... *\/`. The run option
+   * `label` wins over it. Use fixed names written in the code, never a value from a request.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .label("users.create")
+   *   .toSQL()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2)
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
+  label(name: string): InsertBuilder<DB, T, Dia, O> {
+    return this.#next({ label: assertLabel(name) })
+  }
+
+  /**
    * Returns the frozen statement node. `db.compile(node)` prints it.
    *
    * @example
@@ -585,6 +606,7 @@ export class InsertBuilder<
     if (st.defaultValues) node.defaultValues = true
     if (st.insertMode) node.insertMode = st.insertMode
     if (st.overriding) node.overriding = st.overriding
+    if (st.label !== undefined) node.label = st.label
     if (st.conflict) this.#applyConflict(node, st.conflict, target)
     const built = deepFreeze(node)
     const dynamic =
@@ -677,7 +699,7 @@ export class InsertBuilder<
    * // params: ["Ada", "ada@example.com"]
    * ```
    */
-  async exec(options?: { signal?: AbortSignal }): Promise<InsertResult<Dia>> {
+  async exec(options?: RunOptions): Promise<InsertResult<Dia>> {
     const result = await this.#runner().exec(options)
     if (result.insertId === undefined) return result as InsertResult<Dia>
     const node = this.build()
@@ -702,8 +724,8 @@ export class InsertBuilder<
    * // params: ["Ada", "ada@example.com"]
    * ```
    */
-  many(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O[]>
-  many(this: unknown, options?: { signal?: AbortSignal }): unknown {
+  many(this: Returned<O>, options?: RunOptions): Promise<O[]>
+  many(this: unknown, options?: RunOptions): unknown {
     return (this as InsertBuilder<DB, T, Dia, O>).#runner().many(options)
   }
 
@@ -739,8 +761,8 @@ export class InsertBuilder<
    * // params: ["Ada", "ada@example.com"]
    * ```
    */
-  first(this: Returned<O>, options?: { signal?: AbortSignal }): Promise<O | null>
-  first(this: unknown, options?: { signal?: AbortSignal }): unknown {
+  first(this: Returned<O>, options?: RunOptions): Promise<O | null>
+  first(this: unknown, options?: RunOptions): unknown {
     return (this as InsertBuilder<DB, T, Dia, O>).#runner().first(options)
   }
 

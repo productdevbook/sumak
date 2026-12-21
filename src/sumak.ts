@@ -5,17 +5,22 @@ import { compileQuery } from "./builder/compiled.ts"
 import { runnersFor } from "./builder/runners.ts"
 import type { Dialect } from "./dialect/types.ts"
 import { MissingDriverError, runExecute, runQuery } from "./driver/execute.ts"
-import type { SumakExecutor } from "./driver/execute.ts"
+import type { RunContext, SumakExecutor } from "./driver/execute.ts"
+import { ListenerGuard } from "./driver/listeners.ts"
+import { logListener } from "./driver/log.ts"
+import type { LogOption } from "./driver/log.ts"
 import { buildResultPlan } from "./driver/result-plan.ts"
 import type { ResultPlan } from "./driver/result-plan.ts"
 import { buildOutputSources } from "./driver/result-sources.ts"
 import type { OutputSources } from "./driver/result-sources.ts"
 import { gatedDriver } from "./driver/scope.ts"
 import type { Scope } from "./driver/scope.ts"
+import { StatementInfo, describeStatement } from "./driver/statement.ts"
 import { runPinned, runSavepoint, runTransaction } from "./driver/transaction.ts"
 import type {
   Driver,
   ExecuteResult,
+  OnQueryErrorHandler,
   OnQueryListener,
   Row,
   TransactionOptions,
@@ -44,7 +49,7 @@ import type { Needs } from "./query/gate.ts"
 import type { InsertBuilder } from "./query/insert.ts"
 import { mapNames } from "./query/map-names.ts"
 import type { MergeTarget } from "./query/merge.ts"
-import { annotateParams } from "./query/param-codecs.ts"
+import { annotateParams, hasSensitiveColumn } from "./query/param-codecs.ts"
 import { RawStatement } from "./query/raw.ts"
 import { SchemaRoot } from "./query/schema-root.ts"
 import type { TableAlias } from "./query/select.ts"
@@ -80,10 +85,27 @@ export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDial
    */
   driver?: Driver
   /**
-   * Called synchronously around every driver call with `{ phase: "start" | "end" | "error", sql,
-   * params, durationMs?, rowCount?, error? }`. Errors it throws are swallowed. Default: none
+   * Called synchronously around every driver call with a `QueryEvent`: its phase, SQL, raw
+   * parameters, operation, tables, transaction and label. Nothing it throws reaches the query.
+   * Default: none
    */
   onQuery?: OnQueryListener
+  /**
+   * Receives what an `onQuery` listener, a `log` function or a `debugLogger` sink throws or
+   * rejects with. Default: `console.error`, once per listener
+   */
+  onQueryError?: OnQueryErrorHandler
+  /**
+   * `true` prints one line with `console.log` for each statement that ends or fails, `"errors"`
+   * one with `console.error` for each that fails, and a function receives every `LogEvent`.
+   * Parameter values are never printed, only their types. Default: `false`
+   */
+  log?: LogOption
+  /**
+   * Starts the text of a labelled statement with `/* label=... *\/`, for `pg_stat_activity` and
+   * the server's logs. `toSQL()` does not change. Default: `false`
+   */
+  sqlComments?: boolean
   /** Exact normalisation of the final statement (flatten AND/OR, drop TRUE conjuncts, int32 folding). Default: true */
   normalize?: boolean | NormalizeOptions
   /** Rewrite rules to run on every statement before the plugins. Default: none, no rule runs */
@@ -103,6 +125,9 @@ const CONFIG_KEYS: Record<keyof SumakConfig<AnySchema>, true> = {
   hooks: true,
   driver: true,
   onQuery: true,
+  onQueryError: true,
+  log: true,
+  sqlComments: true,
   normalize: true,
   optimize: true,
   maxParameters: true,
@@ -139,6 +164,23 @@ function assertKnownOptions(config: object): void {
   }
 }
 
+function assertListenerOptions(config: {
+  readonly onQueryError?: unknown
+  readonly log?: unknown
+  readonly sqlComments?: unknown
+}): void {
+  const { onQueryError, log, sqlComments } = config
+  if (onQueryError !== undefined && typeof onQueryError !== "function") {
+    throw new InvalidConfigError("onQueryError must be a function.", "onQueryError")
+  }
+  if (!["undefined", "boolean", "function"].includes(typeof log) && log !== "errors") {
+    throw new InvalidConfigError('log must be true, false, "errors" or a function.', "log")
+  }
+  if (sqlComments !== undefined && typeof sqlComments !== "boolean") {
+    throw new InvalidConfigError("sqlComments must be true or false.", "sqlComments")
+  }
+}
+
 interface Core {
   readonly dialect: Dialect<SQLDialect>
   readonly schema: AnySchema
@@ -150,6 +192,10 @@ interface Core {
   readonly maxParameters: number
   readonly onQuery: OnQueryListener | undefined
   readonly pluginOnQuery: OnQueryListener[]
+  readonly log: OnQueryListener | undefined
+  readonly guard: ListenerGuard
+  readonly sqlComments: boolean
+  readonly hidesParams: boolean
   combinedOnQuery?: OnQueryListener
 }
 
@@ -178,6 +224,7 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
       "maxParameters",
     )
   }
+  assertListenerOptions(config)
   if (!isSchema(config.schema)) {
     throw new InvalidConfigError(
       "sumak() needs a schema: sumak({ dialect, schema: defineSchema({ tables }) }).",
@@ -201,6 +248,10 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
     maxParameters: config.maxParameters ?? config.dialect.capabilities.maxParameters,
     onQuery: config.onQuery,
     pluginOnQuery: [],
+    log: logListener(config.log),
+    guard: new ListenerGuard(config.onQueryError),
+    sqlComments: config.sqlComments === true,
+    hidesParams: hasSensitiveColumn(config.schema.normalized),
   }
   for (const [name, handler] of Object.entries(config.hooks ?? {})) {
     if (handler) core.hooks.hook(name as HookName, handler as never)
@@ -217,6 +268,7 @@ function runSetup(core: Core, plugins: readonly SumakPlugin[]): void {
         core.pluginOnQuery.push(listener)
         core.combinedOnQuery = undefined
       },
+      observe: (listener, call) => core.guard.run(listener, undefined, call),
     })
   }
 }
@@ -324,15 +376,16 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
    * Run a block inside a database transaction; commits when it resolves, rolls back when it
    * throws. The callback gets the same typed object, bound to the transaction's connection; it
    * refuses every call once the block has ended. Called on that object, it opens a savepoint.
+   * `label` names the transaction's own events, not the statements in it.
    */
   async transaction<T>(
     fn: (tx: Sumak<S, D>) => Promise<T>,
-    options: TransactionOptions & { readonly signal?: AbortSignal } = {},
+    options: TransactionOptions & { readonly signal?: AbortSignal; readonly label?: string } = {},
   ): Promise<T> {
     const scope = this.#scope
     const scoped = (s: Scope): Promise<T> => fn(new Sumak<S, D>(this.#core, this.#driver, s))
     if (scope && scope.kind !== "pin") {
-      return runSavepoint(scope, this.#core.dialect.name, options, this.onQuery(), scoped)
+      return runSavepoint(scope, this.#core.dialect.name, options, this.runContext(), scoped)
     }
     if (!scope && !this.#driver) throw new MissingDriverError()
     return runTransaction({
@@ -340,7 +393,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
       pin: scope,
       dialect: this.#core.dialect.name,
       options,
-      listener: this.onQuery(),
+      context: this.runContext(),
       fn: scoped,
     })
   }
@@ -427,23 +480,34 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     return this.#core.dialect.transactionalDdl
   }
 
+  /** Every listener in order (`onQuery`, the plugins', `log`) as one that never throws. */
   onQuery(): OnQueryListener | undefined {
     const core = this.#core
-    if (core.pluginOnQuery.length === 0) return core.onQuery
     if (core.combinedOnQuery) return core.combinedOnQuery
-    const own = core.onQuery
-    const plugins = core.pluginOnQuery
+    const listeners = [core.onQuery, ...core.pluginOnQuery, core.log].filter(
+      (listener) => listener !== undefined,
+    )
+    if (listeners.length === 0) return undefined
     const combined: OnQueryListener = (event) => {
-      for (const listener of own ? [own, ...plugins] : plugins) {
-        try {
-          listener(event)
-        } catch {
-          // Same swallow policy as driver/execute.ts emit().
-        }
-      }
+      for (const listener of listeners) core.guard.run(listener, event, () => listener(event))
     }
     core.combinedOnQuery = combined
     return combined
+  }
+
+  /** @internal What this instance adds to the statements it runs. */
+  runContext(): RunContext {
+    const core = this.#core
+    const scope = this.#scope
+    return {
+      emit: this.onQuery(),
+      engine: core.dialect.engine,
+      sqlComments: core.sqlComments,
+      hidesParams: core.hidesParams,
+      txId: scope?.tx?.id,
+      depth: scope?.depth ?? 0,
+      attempt: scope?.tx?.attempt ?? 1,
+    }
   }
 
   /** What decoding the rows of `node` needs; `undefined` when its rows pass through. */
@@ -488,12 +552,12 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
       if (guarded) for (const row of rows) delete row[PACKET_COLUMN]
       return this.transformResult(rows)
     }
-    return runQuery(this.driver(), query, transform, undefined, this.onQuery())
+    return runQuery(this.driver(), query, transform, undefined, this.runContext())
   }
 
   /** Run a compiled statement that returns no rows. */
   async executeCompiledNoRows(query: CompiledQuery): Promise<ExecuteResult> {
-    return runExecute(this.driver(), query, undefined, this.onQuery())
+    return runExecute(this.driver(), query, undefined, this.runContext())
   }
 }
 
@@ -525,7 +589,8 @@ function compileWith(core: Core, node: ASTNode | TclNode, binding?: Binding): Co
     )
   }
   if (typeof node.type === "string" && node.type.startsWith("tcl_")) {
-    return new TclPrinter(core.dialect.name).print(node as TclNode)
+    const tcl = node as TclNode
+    return describeStatement(new TclPrinter(core.dialect.name).print(tcl), new StatementInfo(tcl))
   }
 
   let ast = runBeforeHooks(core, node as ASTNode)
@@ -535,11 +600,17 @@ function compileWith(core: Core, node: ASTNode | TclNode, binding?: Binding): Co
   if (core.normalize !== false) ast = normalizeQuery(ast, core.normalize)
 
   assertFiltersRows(ast, core.dialect.name)
-  ast = annotateParams(ast, core.schema.normalized, core.dialect.name)
+  ast = annotateParams(ast, core.schema.normalized, core.dialect.name, core.hidesParams)
   ast = mapNames(ast, nameMapOf(core.schema))
   ast = withCatalogs(ast, core.schema.normalized)
 
-  let query = core.dialect.createPrinter().print(ast)
+  const printer = core.dialect.createPrinter()
+  const printed = printer.print(ast)
+  const info = new StatementInfo(
+    ast,
+    core.hidesParams ? (printer.visibleParams ?? new Set()) : undefined,
+  )
+  const query = describeStatement(printed, info)
   if (query.params.length > core.maxParameters) {
     assertParameterCount(query.params.length, core.maxParameters, ast, core.dialect.name)
   }
@@ -548,8 +619,11 @@ function compileWith(core: Core, node: ASTNode | TclNode, binding?: Binding): Co
     table: extractTableName(ast, core.schema),
     query,
   })
-  if (after) query = after
-  return query
+  if (!after || after === query) return query
+  return describeStatement(
+    after,
+    after.params === query.params ? info : info.withoutVisibleParams(),
+  )
 }
 
 function runBeforeHooks(core: Core, node: ASTNode): ASTNode {
