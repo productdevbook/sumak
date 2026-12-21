@@ -1666,7 +1666,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: [1, 1, 1],
     },
     mssql: {
-      sql: "SELECT CASE WHEN (ISJSON([j]) = 1) THEN 1 ELSE 0 END AS [v] FROM [fn_rows] ORDER BY [id] ASC",
+      sql: "SELECT CASE WHEN (ISJSON([j], VALUE) = 1) THEN 1 ELSE 0 END AS [v] FROM [fn_rows] ORDER BY [id] ASC",
       params: [],
       value: [1, 1, 1],
     },
@@ -1688,7 +1688,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: [1, 1, 1],
     },
     mssql: {
-      sql: "SELECT CASE WHEN (ISJSON([s]) = 0) THEN 1 ELSE 0 END AS [v] FROM [fn_rows] ORDER BY [id] ASC",
+      sql: "SELECT CASE WHEN (ISJSON([s], VALUE) = 0) THEN 1 ELSE 0 END AS [v] FROM [fn_rows] ORDER BY [id] ASC",
       params: [],
       value: [1, 1, 1],
     },

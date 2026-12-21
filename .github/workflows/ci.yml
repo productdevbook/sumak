@@ -141,6 +141,7 @@ jobs:
           test/integration/dockerized/emulation-insert-ignore.test.ts
           test/integration/dockerized/emulation-recursive.test.ts
           test/integration/dockerized/group-concat-limit.test.ts
+          test/integration/dockerized/is-json-scalar.test.ts
       - name: 🧪 Query events, labels and redaction
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000

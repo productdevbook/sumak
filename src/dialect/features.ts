@@ -493,7 +493,7 @@ export const FEATURES = {
   /**
    * `expr IS [NOT] JSON` — SQL:2016 predicate. PG 16+ has it natively; MySQL
    * prints `JSON_VALID(expr)`, SQLite `json_valid(expr)`, MSSQL
-   * `ISJSON(expr) = 1`.
+   * `ISJSON(expr, VALUE) = 1`.
    */
   IS_JSON_PREDICATE: {
     label: "IS JSON predicate",

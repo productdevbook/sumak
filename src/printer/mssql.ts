@@ -25,7 +25,7 @@ import type {
   UpdateNode,
   WindowFunctionNode,
 } from "../ast/nodes.ts"
-import { assertFeature } from "../dialect/features.ts"
+import { assertFeature, supportsFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
 import {
   InvalidExpressionError,
@@ -1103,11 +1103,18 @@ export class MssqlPrinter extends BasePrinter {
     return this.withAlias(node, `DATETRUNC(${unit}, ${this.printExpression(ts)})`)
   }
 
+  /**
+   * `ISJSON(x)` is 0 for a string, a number, a boolean and `null`. SQL Server 2022 takes a kind;
+   * before it, `x` is one JSON value exactly when it stands both as an array element and as a member.
+   */
   protected override printIsJson(node: IsJsonNode): string {
-    const kind =
-      node.kind === undefined || node.kind === "value" ? "" : `, ${node.kind.toUpperCase()}`
-    if (kind !== "") assertFeature(this.info, "IS_JSON_KIND")
-    return `(ISJSON(${this.printExpression(node.expr)}${kind}) = ${node.negated ? 0 : 1})`
+    const kind = node.kind ?? "value"
+    if (kind !== "value") assertFeature(this.info, "IS_JSON_KIND")
+    const tested = this.printExpression(node.expr)
+    const call = supportsFeature(this.info, "IS_JSON_KIND")
+      ? `ISJSON(${tested}, ${kind.toUpperCase()})`
+      : `ISJSON(REPLACE(CAST(N'[[~],{"k":~}]' AS nvarchar(max)), N'~', ${tested}))`
+    return `(${call} = ${node.negated ? 0 : 1})`
   }
 
   /** MSSQL has no `ARRAY[...]` literal syntax. */
