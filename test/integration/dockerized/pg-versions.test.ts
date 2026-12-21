@@ -163,7 +163,8 @@ const PROBES: Record<string, Probe> = {
     ],
   },
   ROLES: { statements: ["CREATE ROLE pgv_role", `GRANT SELECT ON ${items} TO pgv_role`] },
-  EXTENSIONS: one("CREATE EXTENSION IF NOT EXISTS citext"),
+  // Not citext: pg-types-roundtrip installs it in the same database at the same time.
+  EXTENSIONS: one("CREATE EXTENSION IF NOT EXISTS fuzzystrmatch"),
   ALTER_COLUMN: one(`ALTER TABLE ${items} ALTER COLUMN name SET DEFAULT 'x'`),
   ALTER_TABLE_CONSTRAINTS: {
     statements: [
