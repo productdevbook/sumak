@@ -6,10 +6,18 @@ import { isDestructive } from "../../migrate/diff.ts"
 import { checksumOf } from "../../migrate/files.ts"
 import { isRebuild } from "../../migrate/run-rebuild.ts"
 import { planMigration, stepGroups } from "../../migrate/runner.ts"
-import type { StepGroup } from "../../migrate/runner.ts"
+import type { MigrationPlan, StepGroup } from "../../migrate/runner.ts"
 import { snapshotFile } from "../../migrate/snapshot-file.ts"
+import type { SnapshotFile } from "../../migrate/snapshot-file.ts"
 import { serializeSchema } from "../../migrate/snapshot.ts"
-import { DESTRUCTIVE, NO_TRANSACTION, REBUILD, STATEMENT } from "../../migrate/split-sql.ts"
+import {
+  BASELINE,
+  DESTRUCTIVE,
+  NO_TRANSACTION,
+  REBUILD,
+  REPLACES,
+  STATEMENT,
+} from "../../migrate/split-sql.ts"
 import type { CliConfig } from "../config.ts"
 import { CliError } from "../errors.ts"
 import {
@@ -61,31 +69,58 @@ export async function generateMigration(
 
   let id = [...files.map((f) => f.id), newest?.id ?? ""].reduce((a, b) => (a > b ? a : b), "")
   const now = idOf(new Date())
-  const written: { name: string; checksum: string; text: string }[] = []
+  const written: { name: string; text: string }[] = []
   for (const group of stepGroups(plan)) {
     id = written.length === 0 && now > id ? now : idAfter(id)
-    const text = fileText(group)
-    written.push({ name: `${id}_${name}.sql`, checksum: await checksumOf(text), text })
+    written.push({ name: `${id}_${name}.sql`, text: fileText(group) })
   }
+  await writeMigration(dir, {
+    dialect,
+    id,
+    parent: newest?.id ?? null,
+    files: written,
+    schema: serializeSchema(desired, db.dialect),
+    others: files,
+  })
+}
 
+/** Write the files, the snapshot after them and `sumak.sum` over them and `others`. */
+export async function writeMigration(
+  dir: string,
+  migration: Omit<SnapshotFile, "version" | "files"> & {
+    readonly files: readonly { readonly name: string; readonly text: string }[]
+    readonly others: readonly { readonly name: string; readonly checksum: string }[]
+  },
+): Promise<void> {
+  const { others, files, ...snapshot } = migration
+  const written = await Promise.all(
+    files.map(async ({ name, text }) => ({ name, checksum: await checksumOf(text) })),
+  )
   await mkdir(dir, { recursive: true })
-  for (const file of written) await writeFile(resolve(dir, file.name), file.text, "utf8")
+  for (const file of files) await writeFile(resolve(dir, file.name), file.text, "utf8")
   await writeSnapshot(
     dir,
     snapshotFile({
-      dialect,
-      id,
-      parent: newest?.id ?? null,
+      ...snapshot,
       files: Object.fromEntries(written.map((f) => [f.name, f.checksum])),
-      schema: serializeSchema(desired, db.dialect),
     }),
   )
-  await writeSum(dir, [...files, ...written])
-  for (const file of written) process.stderr.write(`✓ wrote ${resolve(dir, file.name)}\n`)
+  await writeSum(dir, [...others, ...written])
+  for (const file of files) process.stderr.write(`✓ wrote ${resolve(dir, file.name)}\n`)
 }
 
-function fileText(group: StepGroup): string {
+/** The whole of `plan`, made from an empty schema, as one file; `replaces` are the ids it stands for. */
+export function baselineText(plan: MigrationPlan, replaces: readonly string[] = []): string {
+  const mode = plan.modes?.includes("none") ? "none" : "shared"
+  return fileText({ mode, steps: plan.steps, nodes: plan.nodes }, [
+    BASELINE,
+    ...(replaces.length === 0 ? [] : [`${REPLACES} ${replaces.join(" ")}`]),
+  ])
+}
+
+function fileText(group: StepGroup, marks: readonly string[] = []): string {
   const headers = [
+    ...marks,
     ...(group.mode === "none" ? [NO_TRANSACTION] : []),
     ...(group.nodes.some(isRebuild) ? [REBUILD] : []),
   ]
@@ -107,7 +142,7 @@ function fileText(group: StepGroup): string {
   return [...headers.map((h) => `${h}\n`), ...statements].join("")
 }
 
-const idOf = (date: Date): string => date.toISOString().replaceAll(/\D/g, "").slice(0, 14)
+export const idOf = (date: Date): string => date.toISOString().replaceAll(/\D/g, "").slice(0, 14)
 
 /** One second after `id`; a hand-made id that is no time gets the next number. */
 function idAfter(id: string): string {

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest"
 
 import { MigrationFileError } from "../../src/migrate/file-errors.ts"
-import { parseMigrationSql, splitMigrationSql } from "../../src/migrate/split-sql.ts"
+import {
+  endsTransaction,
+  parseMigrationSql,
+  splitMigrationSql,
+} from "../../src/migrate/split-sql.ts"
 import type { SQLDialect } from "../../src/types.ts"
 
 const sqlOf = (text: string): string[] => splitMigrationSql(text).statements.map((s) => s.sql)
@@ -145,5 +149,40 @@ describe("splitMigrationSql without markers", () => {
       headers: ["-- sumak:transaction none"],
       statements: [{ sql: "VACUUM", destructive: false }],
     })
+  })
+})
+
+describe("endsTransaction", () => {
+  it.each<[SQLDialect, string]>([
+    ["pg", "COMMIT"],
+    ["pg", "/* done */ commit work"],
+    ["pg", "END"],
+    ["pg", "ABORT"],
+    ["pg", "ROLLBACK AND CHAIN"],
+    ["pg", "PREPARE TRANSACTION 'x'"],
+    ["pg", "CREATE TABLE a (id int); -- a note\nCOMMIT; SELECT 1"],
+    ["sqlite", "END TRANSACTION"],
+    ["sqlite", "ROLLBACK TRANSACTION"],
+    ["mssql", "CREATE TABLE a (id int) COMMIT TRAN"],
+    ["mssql", "IF @@TRANCOUNT > 0 ROLLBACK"],
+  ])("is true on %s for %s", (dialect, sql) => {
+    expect(endsTransaction(sql, dialect)).toBe(true)
+  })
+
+  it.each<[SQLDialect, string]>([
+    ["pg", "ROLLBACK TO SAVEPOINT a"],
+    ["pg", "ROLLBACK WORK TO a"],
+    ["pg", "CREATE TEMP TABLE a (id int) ON COMMIT DROP"],
+    ["pg", "CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END"],
+    ["pg", "CREATE PROCEDURE p() LANGUAGE plpgsql AS $$ BEGIN COMMIT; END $$"],
+    ["pg", "INSERT INTO a VALUES ('x; COMMIT')"],
+    ["pg", "SELECT 1 -- ; COMMIT"],
+    ["pg", 'ALTER TABLE a RENAME "commit" TO b'],
+    ["sqlite", "CREATE TRIGGER t AFTER INSERT ON a BEGIN DELETE FROM b; END"],
+    ["sqlite", "CREATE TABLE a (id integer UNIQUE ON CONFLICT ROLLBACK)"],
+    ["mssql", "CREATE OR ALTER PROCEDURE p AS BEGIN TRAN; COMMIT"],
+    ["mssql", "ALTER TABLE a ADD [commit] int"],
+  ])("is false on %s for %s", (dialect, sql) => {
+    expect(endsTransaction(sql, dialect)).toBe(false)
   })
 })

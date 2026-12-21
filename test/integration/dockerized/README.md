@@ -46,6 +46,8 @@ The `live-servers`, `live-postgres` and `live-mariadb` jobs in `.github/workflow
 
 `migration-files-live.test.ts` runs `createMigrator()` on the servers named in `LIVE_MIGRATION_FILES=mysql:3307,mssql:1434,pg:5433` (MariaDB: `mariadb:3308`), in a database `sumak_files` of its own.
 
+`migration-ops-live.test.ts` runs `sumak migrate check --against live`, `verify`, `baseline` and `squash` on the servers named in `LIVE_MIGRATION_OPS=mysql:3307,mssql:1434,pg:5433` (MariaDB: `mariadb:3308`), in databases `sumak_ops` and `sumak_ops_shadow` of its own.
+
 `migration-lock-live.test.ts` runs two migrations at once and checks that their steps never mix, and that a held migration lock and a held table lock end in their own timeout. `LIVE_LOCKS=mysql:3307,mssql:1434,pg:5433` names the engines and their ports; without it the file is skipped. It creates its own database `sumak_locks`.
 
 `types-roundtrip.test.ts` creates a table with every column factory, inserts, reads back and plans to no changes.

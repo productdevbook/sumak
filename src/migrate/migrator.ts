@@ -2,11 +2,19 @@ import type { SumakError } from "../errors.ts"
 import type { MigrationDb } from "./db.ts"
 import { MigrationChecksumError, MigrationHistoryError } from "./file-errors.ts"
 import { checkedFileRebuild } from "./file-rebuild.ts"
-import { parseFiles, prefixChecksum, SUM_FILE, sumErrors } from "./files.ts"
+import {
+  baselineName,
+  parseFiles,
+  prefixChecksum,
+  replacedIds,
+  SUM_FILE,
+  sumErrors,
+} from "./files.ts"
 import type { MigrationFile, ParsedFile } from "./files.ts"
-import { createHistory, insertRow, readHistory, updateRow } from "./history.ts"
+import { createHistory, deleteRow, insertRow, readHistory, updateRow } from "./history.ts"
 import type { HistoryRow } from "./history.ts"
 import { NO_LIMIT } from "./lock.ts"
+import { assertForeignKeys, readFlag } from "./run-rebuild.ts"
 import {
   assertRunOptions,
   insideTransaction,
@@ -14,10 +22,11 @@ import {
   MigrationRequiresDriverError,
   MigrationStepError,
   outsideTransaction,
+  pinned,
   withMigrationLock,
 } from "./runner.ts"
 import type { MigrationOptions } from "./runner.ts"
-import { NO_TRANSACTION, REBUILD } from "./split-sql.ts"
+import { endsTransaction, NO_TRANSACTION, REBUILD } from "./split-sql.ts"
 
 /** Options of {@link createMigrator}. The lock and the timeouts are those of `applyMigration`. */
 export interface MigratorOptions extends Pick<
@@ -43,6 +52,9 @@ export interface MigrationStatus {
    * - `failed`: stopped at a statement outside a transaction; `up()` continues there.
    * - `modified`: the file was edited after it was applied.
    * - `missing`: recorded, and there is no such file.
+   *
+   * A file `sumak migrate squash` wrote is `applied` when the files it replaces are; the next
+   * `up()` puts it in their place in the history.
    */
   readonly status: "applied" | "pending" | "failed" | "modified" | "missing"
   /** Why `up()` refuses it, or where it stopped. */
@@ -96,7 +108,20 @@ export interface NamedStatus extends MigrationStatus {
 
 interface State extends NamedStatus {
   readonly file?: ParsedFile
+  /** The database has all the files this one replaces, and its history still lists them. */
+  readonly converges?: true
 }
+
+/** What a rehearsal ran, by file name. */
+export interface Rehearsal {
+  readonly rehearsed: readonly string[]
+  /** From the first file that cannot run in the transaction of the rehearsal. */
+  readonly notRehearsed: readonly string[]
+  readonly failure?: { readonly file: string; readonly error: unknown }
+}
+
+/** Ends the transaction of a rehearsal that found nothing wrong. */
+class RolledBack extends Error {}
 
 /** {@link createMigrator} with the name of the file in each entry. */
 export function fileMigrator(
@@ -106,14 +131,34 @@ export function fileMigrator(
   up(): Promise<NamedStatus[]>
   status(): Promise<NamedStatus[]>
   check(): Promise<NamedStatus[]>
+  /** Run the pending files in one transaction and roll it back. */
+  rehearse(): Promise<Rehearsal>
+  /** Record `file` as the first one applied, without running it; false when it is recorded. */
+  record(file: ParsedFile): Promise<boolean>
 } {
   const named = (list: readonly State[]): NamedStatus[] =>
-    list.map(({ file: _file, ...status }) => status)
+    list.map(({ file: _file, converges: _converges, ...status }) => status)
   const sum = options.files.find((f) => f.name === SUM_FILE)?.sql
 
   const states = async (files: readonly ParsedFile[]): Promise<State[]> => {
     if (!db.driverOrNull()) throw new MigrationRequiresDriverError("createMigrator")
     return statesOf(files, await readRows(db, options), options.allowUnordered === true)
+  }
+
+  /** What `up` has to do; throws when it must refuse. */
+  const unapplied = async (): Promise<(State & { readonly file: ParsedFile })[]> => {
+    const files = await parseFiles(options.files, db.dialectName())
+    const [differs] = sum === undefined ? [] : await sumErrors(files, sum)
+    if (differs !== undefined) throw differs
+    assertRunOptions(db, options)
+    const found = await states(files)
+    const refused = found.find((s) => s.error !== undefined && s.status !== "failed")
+    if (refused !== undefined) throw refused.error!
+    return found.flatMap((s) =>
+      s.file !== undefined && (s.status !== "applied" || s.converges)
+        ? [{ ...s, file: s.file }]
+        : [],
+    )
   }
 
   return {
@@ -123,17 +168,25 @@ export function fileMigrator(
       const errors = sum === undefined ? [] : await sumErrors(files, sum)
       return withSumErrors(named(await states(files)), errors)
     },
-    up: async () => {
-      const files = await parseFiles(options.files, db.dialectName())
-      const [differs] = sum === undefined ? [] : await sumErrors(files, sum)
-      if (differs !== undefined) throw differs
-      assertRunOptions(db, options)
-      const found = await states(files)
-      const refused = found.find((s) => s.error !== undefined && s.status !== "failed")
-      if (refused !== undefined) throw refused.error!
-      const todo = found.flatMap((s) =>
-        s.file !== undefined && s.status !== "applied" ? [s.file] : [],
+    rehearse: async () => {
+      const todo = await unapplied()
+      return rehearseFiles(
+        db,
+        todo.filter((s) => s.converges !== true).map((s) => s.file),
+        options,
       )
+    },
+    record: async (file) => {
+      assertRunOptions(db, options)
+      return withFileLock(db, options, (on, scope, locked) => {
+        const run = (conn: MigrationDb): Promise<boolean> => recordFile(conn, file)
+        return db.transactionalDdl()
+          ? insideTransaction(on, scope, { locked, rebuilds: false }, run)
+          : outsideTransaction(on, scope, locked, run)
+      })
+    },
+    up: async () => {
+      const todo = (await unapplied()).map((s) => s.file)
       if (!db.transactionalDdl() || !todo.some(runsWithoutTransaction)) {
         return applyFiles(db, todo, options)
       }
@@ -172,28 +225,60 @@ async function statesOf(
   allowUnordered: boolean,
 ): Promise<State[]> {
   const byId = new Map(files.map((f) => [f.id, f]))
-  const last = lastApplied(rows)
+  const replaced = new Set(files.flatMap(replacedIds))
   const states: State[] = []
   for (const id of [...new Set([...byId.keys(), ...rows.keys()])].sort()) {
     const file = byId.get(id)
-    const row = rows.get(id)
-    if (file === undefined) {
-      const { name } = row!
+    if (file !== undefined) states.push(await stateOf(file, rows, allowUnordered))
+    else if (!replaced.has(id)) {
+      const { name } = rows.get(id)!
       const error = new MigrationHistoryError(`${name} was applied and its file is missing`)
       states.push({ id, name, status: "missing", error })
-    } else if (row === undefined) {
-      const unordered = last !== undefined && id < last.id && !allowUnordered
-      const error = unordered ? unorderedError(file, last) : undefined
-      states.push({
-        id,
-        name: file.name,
-        file,
-        status: "pending",
-        ...(error === undefined ? {} : { error }),
-      })
-    } else states.push(await recordedState(file, row))
+    }
   }
   return states
+}
+
+async function stateOf(
+  file: ParsedFile,
+  rows: ReadonlyMap<string, HistoryRow>,
+  allowUnordered: boolean,
+): Promise<State> {
+  const { id, name } = file
+  const row = rows.get(id)
+  const replaced = replacedIds(file)
+  const old =
+    replaced.some((r) => r !== id && rows.has(r)) ||
+    (replaced.length > 0 && row !== undefined && row.name !== name)
+  if (old) {
+    // MySQL can stop between the statements that put the new row in place of the old ones.
+    const moved = row?.complete === true && row.checksum === file.checksum
+    if (moved || hasReplaced(id, replaced, rows)) {
+      return { id, name, file, status: "applied", converges: true }
+    }
+    const error = new MigrationHistoryError(
+      `the database has only part of the migrations ${name} replaces; deploy the files from before the squash first`,
+    )
+    return { id, name, file, status: "pending", error }
+  }
+  if (row !== undefined) return recordedState(file, row)
+  const last = lastApplied(rows)
+  const unordered = last !== undefined && id < last.id && !allowUnordered
+  const error = unordered ? unorderedError(file, last) : undefined
+  return { id, name, file, status: "pending", ...(error === undefined ? {} : { error }) }
+}
+
+/** An earlier squash has taken the rows below its own away. */
+function hasReplaced(
+  id: string,
+  replaced: readonly string[],
+  rows: ReadonlyMap<string, HistoryRow>,
+): boolean {
+  const complete = (r: string): boolean => rows.get(r)?.complete === true
+  const squashed = replaced.filter(
+    (r) => r !== id && complete(r) && rows.get(r)!.name === baselineName(r),
+  )
+  return replaced.every((r) => complete(r) || (!rows.has(r) && squashed.some((s) => r < s)))
 }
 
 async function recordedState(file: ParsedFile, row: HistoryRow): Promise<State> {
@@ -233,9 +318,7 @@ async function applyFiles(
   options: MigratorOptions,
 ): Promise<NamedStatus[]> {
   if (files.length === 0) return []
-  const { lock, lockTimeoutMs, ddlLockTimeoutMs, searchPath, allowUnordered } = options
-  const scope = { lockTimeoutMs, ddlLockTimeoutMs, searchPath, allowUnordered }
-  const each = async (on: MigrationDb, locked: boolean): Promise<NamedStatus[]> => {
+  return withFileLock(db, options, async (on, scope, locked) => {
     const applied: NamedStatus[] = []
     for (const file of files) {
       if (await applyFile(on, file, scope, locked)) {
@@ -243,23 +326,156 @@ async function applyFiles(
       }
     }
     return applied
-  }
-  if (lock === false) return each(db, false)
+  })
+}
+
+type FileScope = Pick<
+  MigratorOptions,
+  "lockTimeoutMs" | "ddlLockTimeoutMs" | "searchPath" | "allowUnordered"
+>
+
+/** Run `fn` under the lock the options ask for; `locked` leaves taking it to each file. */
+async function withFileLock<T>(
+  db: MigrationDb,
+  options: MigratorOptions,
+  fn: (on: MigrationDb, scope: FileScope, locked: boolean) => Promise<T>,
+): Promise<T> {
+  const { lock, lockTimeoutMs, ddlLockTimeoutMs, searchPath, allowUnordered } = options
+  const scope = { lockTimeoutMs, ddlLockTimeoutMs, searchPath, allowUnordered }
+  if (lock === false) return fn(db, scope, false)
   // MySQL's lock belongs to the session in any case, and a lock of the caller is taken once.
   if (isCustom(lock) || !db.transactionalDdl()) {
-    return withMigrationLock(db, (conn) => each(conn, false), { lock, lockTimeoutMs })
+    return withMigrationLock(db, (conn) => fn(conn, scope, false), { lock, lockTimeoutMs })
   }
-  return each(db, true)
+  return fn(db, scope, true)
+}
+
+async function rehearseFiles(
+  db: MigrationDb,
+  files: readonly ParsedFile[],
+  options: MigratorOptions,
+): Promise<Rehearsal> {
+  const names = files.map((f) => f.name)
+  const dialect = db.dialectName()
+  const stop = files.findIndex(
+    (f) => runsWithoutTransaction(f) || f.statements.some((s) => endsTransaction(s.sql, dialect)),
+  )
+  const run = stop === -1 ? files : files.slice(0, stop)
+  if (run.length === 0) return { rehearsed: [], notRehearsed: names }
+  const rebuilds = dialect === "sqlite" && run.some((f) => f.headers.includes(REBUILD))
+  let at = -1
+  try {
+    await withFileLock(db, options, (on, scope, locked) =>
+      pinnedFlag(on, rebuilds, (conn, enforced) =>
+        insideTransaction(conn, scope, { locked, rebuilds }, async (tx) => {
+          const rows = await readHistory(tx)
+          for (const [i, file] of run.entries()) {
+            at = i
+            if (rows.get(file.id)?.complete !== true) await rehearseFile(tx, file, enforced)
+          }
+          throw new RolledBack()
+        }),
+      ),
+    )
+  } catch (error) {
+    if (at === -1) throw error
+    if (!(error instanceof RolledBack)) {
+      const done = { rehearsed: names.slice(0, at), notRehearsed: names.slice(at) }
+      if (waitsForCommit(error, run, at)) return done
+      return { ...done, failure: { file: names[at]!, error } }
+    }
+  }
+  return { rehearsed: run.map((f) => f.name), notRehearsed: names.slice(run.length) }
+}
+
+/** Whether foreign keys are enforced on the connection, read before a rebuild turns them off. */
+async function pinnedFlag<T>(
+  db: MigrationDb,
+  rebuilds: boolean,
+  fn: (conn: MigrationDb, enforced: boolean) => Promise<T>,
+): Promise<T> {
+  if (!rebuilds) return fn(db, false)
+  return pinned(db, async (conn) => fn(conn, await readFlag(conn.driverOrNull()!, "foreign_keys")))
+}
+
+async function rehearseFile(tx: MigrationDb, file: ParsedFile, enforced: boolean): Promise<void> {
+  const run = async (before?: (statement: Statement) => Promise<void>): Promise<void> => {
+    for (const [index, statement] of file.statements.entries()) {
+      await before?.(statement)
+      await runStatement(tx, file, index, { transactional: true })
+    }
+  }
+  if (tx.dialectName() === "sqlite" && file.headers.includes(REBUILD)) {
+    await checkedFileRebuild(tx, file.statements, run)
+    return
+  }
+  await run()
+  if (enforced) await assertForeignKeys(tx.driverOrNull()!)
+  if (tx.dialectName() === "pg") await checkDeferred(tx)
+}
+
+/**
+ * `up` commits after each file, which is when PostgreSQL checks the deferred constraints. They are
+ * named, because `ALL` would also change the ones the next files create. A name is all of its
+ * schema's constraints, and the server refuses to defer it when one of them is not deferrable.
+ */
+async function checkDeferred(tx: MigrationDb): Promise<void> {
+  const [row] = await tx
+    .driverOrNull()!
+    .query(
+      "SELECT string_agg(DISTINCT quote_ident(n.nspname) || '.' || quote_ident(c.conname), ', ') AS names FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace WHERE c.condeferred AND has_schema_privilege(n.oid, 'USAGE') AND NOT EXISTS (SELECT 1 FROM pg_constraint o WHERE o.connamespace = c.connamespace AND o.conname = c.conname AND NOT o.condeferrable)",
+      [],
+    )
+  if (typeof row?.names !== "string") return
+  for (const mode of ["IMMEDIATE", "DEFERRED"]) {
+    await tx.executeCompiledNoRows(
+      { sql: `SET CONSTRAINTS ${row.names} ${mode}`, params: [] },
+      NO_LIMIT,
+    )
+  }
+}
+
+const ADD_VALUE = /\bADD\s+VALUE\b/i
+
+/** PostgreSQL lets no statement use an enum value before the file that added it is committed. */
+function waitsForCommit(error: unknown, files: readonly ParsedFile[], at: number): boolean {
+  if (ADD_VALUE.test(files[at]!.text)) return false
+  if (!files.slice(0, at).some((f) => ADD_VALUE.test(f.text))) return false
+  for (let e = error; e instanceof Error; e = e.cause) {
+    if ((e as { code?: unknown }).code === "55P04") return true
+  }
+  return false
+}
+
+async function recordFile(conn: MigrationDb, file: ParsedFile): Promise<boolean> {
+  const { id, name, checksum } = file
+  await createHistory(conn)
+  const rows = await readHistory(conn)
+  if (rows.size > 0) {
+    const state = await stateOf(file, rows, false)
+    if (state.status === "applied" && !state.converges) return false
+    throw (
+      state.error ??
+      new MigrationHistoryError(
+        `this database has applied other migrations; sumak migrate up puts ${name} in their place`,
+      )
+    )
+  }
+  await insertRow(conn, { id, name, checksum })
+  await updateRow(conn, {
+    id,
+    checksum,
+    statementsApplied: file.statements.length,
+    durationMs: 0,
+  })
+  return true
 }
 
 /** Returns false when another run has applied the file in the meantime. */
 async function applyFile(
   db: MigrationDb,
   file: ParsedFile,
-  scope: Pick<
-    MigratorOptions,
-    "lockTimeoutMs" | "ddlLockTimeoutMs" | "searchPath" | "allowUnordered"
-  >,
+  scope: FileScope,
   locked: boolean,
 ): Promise<boolean> {
   const { allowUnordered } = scope
@@ -290,14 +506,14 @@ async function runStatements(
   await createHistory(conn)
   const rows = await readHistory(conn)
   const row = rows.get(id)
-  const state = row === undefined ? undefined : await recordedState(file, row)
-  if (state?.status === "applied") return false
-  if (state?.status === "modified") throw state.error!
-  // Another run can have applied a newer file while this one waited for the lock.
-  const last = lastApplied(rows)
-  if (row === undefined && last !== undefined && id < last.id && how.allowUnordered !== true) {
-    throw unorderedError(file, last)
+  // Another run can have changed the history while this one waited for the lock.
+  const state = await stateOf(file, rows, how.allowUnordered === true)
+  if (state.converges) {
+    await convergeHistory(conn, file, rows)
+    return false
   }
+  if (state.status === "applied") return false
+  if (state.status !== "failed" && state.error !== undefined) throw state.error
   const first = row?.statementsApplied ?? 0
   if (row === undefined)
     await insertRow(conn, { id, name, checksum: await prefixChecksum(file, 0) })
@@ -325,6 +541,17 @@ async function runStatements(
     durationMs: Date.now() - started,
   })
   return true
+}
+
+/** The file takes the place of those it replaces; the last of them has its id. */
+async function convergeHistory(
+  conn: MigrationDb,
+  file: ParsedFile,
+  rows: ReadonlyMap<string, HistoryRow>,
+): Promise<void> {
+  const { id, name, checksum, statements } = file
+  await updateRow(conn, { id, name, checksum, statementsApplied: statements.length })
+  for (const old of replacedIds(file)) if (old !== id && rows.has(old)) await deleteRow(conn, old)
 }
 
 async function runStatement(

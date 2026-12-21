@@ -43,10 +43,12 @@ export async function loadConfig(path: string): Promise<CliConfig> {
   if (typeof cfg.driver !== "function") {
     throw new CliError("SUMAK_CLI_CONFIG", `Config at ${path} is missing a \`driver()\` factory.`)
   }
-  if (cfg.migrate?.driver !== undefined && typeof cfg.migrate.driver !== "function") {
+  for (const key of ["driver", "shadow"] as const) {
+    const factory: unknown = cfg.migrate?.[key]
+    if (factory === undefined || typeof factory === "function") continue
     throw new CliError(
       "SUMAK_CLI_CONFIG",
-      `Config at ${path}: \`migrate.driver\` must be a factory, like \`driver\`.`,
+      `Config at ${path}: \`migrate.${key}\` must be a factory, like \`driver\`.`,
     )
   }
   if (typeof cfg.schema !== "function") {

@@ -27,6 +27,8 @@ export const STATEMENT = "-- sumak:statement"
 export const DESTRUCTIVE = `${STATEMENT} destructive`
 export const NO_TRANSACTION = "-- sumak:transaction none"
 export const REBUILD = "-- sumak:rebuild"
+export const BASELINE = "-- sumak:baseline"
+export const REPLACES = "-- sumak:replaces"
 
 const HEADER = /^-- sumak:(?:transaction none|rebuild|baseline|replaces \d{14}(?: \d{14})*)$/
 
@@ -183,6 +185,30 @@ function splitAtSemicolons(
   }
   out.push({ end: text.length, sql: text.slice(start), destructive: false })
   return out
+}
+
+const MODULE = /^(?:CREATE|ALTER)\s+(?:OR\s+ALTER\s+)?(?:PROC|PROCEDURE|TRIGGER|FUNCTION)\b/i
+const ENDS =
+  /^(?:COMMIT|ABORT|PREPARE\s+TRANSACTION|ROLLBACK(?!(?:\s+(?:WORK|TRANSACTION))?\s+TO\b))\b/i
+
+/** Whether the statement commits or rolls back the transaction it runs in. */
+export function endsTransaction(sql: string, dialect: SQLDialect): boolean {
+  let code = ""
+  for (let i = 0; i < sql.length;) {
+    const end = skipQuoted(sql, i, dialect)
+    const comment = skipComment(sql, i, dialect) !== undefined
+    code += end === undefined ? sql[i] : comment ? " " : "''"
+    i = end ?? i + 1
+  }
+  code = code.trim()
+  // T-SQL needs no semicolon between statements, so the word can stand anywhere.
+  if (dialect === "mssql") return !MODULE.test(code) && /\b(?:COMMIT|ROLLBACK)\b/i.test(code)
+  // The body of a SQLite trigger or a SQL function is closed by an END of its own.
+  const hasBody = /^CREATE\b/i.test(code)
+  return code
+    .split(";")
+    .map((part) => part.trim())
+    .some((part) => ENDS.test(part) || (!hasBody && /^END\b/i.test(part)))
 }
 
 function withoutComments(text: string, dialect?: SQLDialect): string {

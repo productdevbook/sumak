@@ -18,7 +18,7 @@ export function isRebuild(node: DDLNode): node is CreateTableNode & { rebuildOf:
   return node.type === "create_table" && node.rebuildOf !== undefined
 }
 
-async function readFlag(driver: Driver, pragma: string): Promise<boolean> {
+export async function readFlag(driver: Driver, pragma: string): Promise<boolean> {
   const rows = await driver.query(`PRAGMA ${pragma}`, [])
   return Number(rows[0]?.[pragma] ?? 0) === 1
 }
