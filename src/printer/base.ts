@@ -6,6 +6,7 @@ import type {
   BinaryOpNode,
   CaseNode,
   CastNode,
+  CollateNode,
   ColumnRefNode,
   CTENode,
   DateIntervalNode,
@@ -16,6 +17,7 @@ import type {
   FrameBound,
   FrameSpec,
   FunctionCallNode,
+  FunctionHelper,
   InNode,
   InsertNode,
   IsJsonNode,
@@ -69,11 +71,17 @@ import { quoteAlias, quoteIdentifier, quoteTableRef } from "../utils/identifier.
 import { assertValuesRows } from "../utils/limits.ts"
 import { formatParam } from "../utils/param.ts"
 import { hasParamSentinel, resolveRawSentinels } from "../utils/raw-sentinel.ts"
-import { quoteStringLiteral, validateDataType, validateFunctionName } from "../utils/security.ts"
+import {
+  collationName,
+  quoteStringLiteral,
+  validateDataType,
+  validateFunctionName,
+} from "../utils/security.ts"
 import { castTypeFor, isJsonType } from "./cast-types.ts"
 import { debugLiteral } from "./debug-literal.ts"
 import {
   FUNCTION_FEATURES,
+  HELPER_FEATURES,
   NILADIC_FUNCTIONS,
   STANDARD_FUNCTIONS,
   WINDOW_ONLY_FUNCTIONS,
@@ -194,6 +202,7 @@ export class BasePrinter implements Printer {
       case "is_json":
       case "case":
       case "cast":
+      case "collate":
       case "exists":
       case "star":
       case "json_access":
@@ -606,6 +615,8 @@ export class BasePrinter implements Printer {
         return this.printIsJson(node)
       case "cast":
         return this.printCast(node)
+      case "collate":
+        return this.printCollate(node)
       case "exists":
         return this.printExists(node)
       case "star":
@@ -808,6 +819,12 @@ export class BasePrinter implements Printer {
     if (node.withinGroup && node.withinGroup.length > 0) {
       assertFeature(this.info, "ORDERED_SET_AGGREGATES")
     }
+    if (node.helper !== undefined) {
+      const needs = HELPER_FEATURES[node.helper]
+      if (needs !== undefined) assertFeature(this.info, needs)
+      const helperSql = this.printHelper(node, node.helper)
+      if (helperSql !== undefined) return this.withAlias(node, helperSql)
+    }
     const dialectSql = this.printDialectFunction(node, upper)
     if (dialectSql !== undefined) return dialectSql
     // SQL:92 niladic functions are spelled as keywords (no parentheses).
@@ -880,6 +897,31 @@ export class BasePrinter implements Printer {
     return undefined
   }
 
+  /**
+   * Dialect hook for a call one of sumak's own functions built: the SQL without its alias, or
+   * `undefined` to print `name(args)`.
+   */
+  protected printHelper(_node: FunctionCallNode, _helper: FunctionHelper): string | undefined {
+    return undefined
+  }
+
+  /** `name(args)` of a helper call under another name. */
+  protected printNamed(
+    node: FunctionCallNode,
+    name: string,
+    args: readonly ExpressionNode[] = node.args,
+  ): string {
+    return this.printCallBody({ ...node, name, args: [...args], alias: undefined })
+  }
+
+  /** An operand of `::`, `COLLATE` or an operator whose own text may end in a looser operator. */
+  protected printTight(node: ExpressionNode): string {
+    const sql = this.printExpression(node)
+    return node.type === "json_access" || node.type === "raw" || node.type === "collate"
+      ? `(${sql})`
+      : sql
+  }
+
   protected withAlias(node: { readonly alias?: string }, sql: string): string {
     return node.alias ? `${sql} AS ${quoteAlias(node.alias, this.dialect)}` : sql
   }
@@ -916,6 +958,10 @@ export class BasePrinter implements Printer {
     }
     if (node.filter) {
       result += ` FILTER (WHERE ${this.printPredicate(node.filter)})`
+    }
+    if (node.ignoreNulls) {
+      assertFeature(this.info, "WINDOW_NULL_TREATMENT")
+      result += " IGNORE NULLS"
     }
     return this.withAlias(node, result)
   }
@@ -1103,6 +1149,11 @@ export class BasePrinter implements Printer {
     validateDataType(node.dataType)
     if (isJsonType(node.dataType)) assertFeature(this.info, "CAST_AS_JSON")
     return `CAST(${this.printExpression(node.expr)} AS ${castTypeFor(this.dialect, node.dataType)})`
+  }
+
+  /** COLLATE binds tighter than any operator, so an operand that ends in one is parenthesised. */
+  protected printCollate(node: CollateNode): string {
+    return `${this.printTight(node.expr)} COLLATE ${collationName(node.collation, this.dialect)}`
   }
 
   protected printExists(node: ExistsNode): string {
@@ -1515,17 +1566,27 @@ export class BasePrinter implements Printer {
   }
 
   protected printFullTextSearch(node: FullTextSearchNode): string {
-    // Default: PostgreSQL style — to_tsvector(cols) @@ to_tsquery(query)
-    const cols = node.columns.map((c) => this.printExpression(c)).join(" || ' ' || ")
-    // `language` is emitted as a SQL string literal. Escape to prevent
-    // breakout: without escaping any `'` in the config
-    // name (or deliberately crafted input) terminates the literal.
-    const lang = node.language ? `${quoteStringLiteral(node.language, this.dialect)}, ` : ""
-    let result = `(to_tsvector(${lang}${cols}) @@ to_tsquery(${lang}${this.printExpression(node.query)}))`
+    let result = `(${this.printTsVector(node)} @@ ${this.printTsQuery(node)})`
     if (node.alias) {
       result += ` AS ${quoteAlias(node.alias, this.dialect)}`
     }
     return result
+  }
+
+  protected printTsVector(node: FullTextSearchNode): string {
+    const cols = node.columns.map((c) => this.printExpression(c)).join(" || ' ' || ")
+    return `to_tsvector(${this.printTsConfig(node)}${cols})`
+  }
+
+  protected printTsQuery(node: FullTextSearchNode): string {
+    if (node.mode === "web") assertFeature(this.info, "FTS_WEB_QUERY")
+    const parse = node.mode === "web" ? "websearch_to_tsquery" : "to_tsquery"
+    return `${parse}(${this.printTsConfig(node)}${this.printExpression(node.query)})`
+  }
+
+  /** `language` prints as an escaped string literal, so it cannot end the argument. */
+  protected printTsConfig(node: FullTextSearchNode): string {
+    return node.language ? `${quoteStringLiteral(node.language, this.dialect)}, ` : ""
   }
 }
 

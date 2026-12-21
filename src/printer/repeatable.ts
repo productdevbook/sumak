@@ -26,8 +26,16 @@ const DETERMINISTIC_FUNCTIONS: ReadonlySet<string> = new Set([
   "REPLACE",
   "POSITION",
   "REVERSE",
+  "LPAD",
+  "RPAD",
+  "LEFT",
+  "RIGHT",
+  "REPEAT",
+  "CONCAT_WS",
   "ABS",
   "ROUND",
+  "TRUNC",
+  "ATAN2",
   "CEIL",
   "CEILING",
   "FLOOR",
@@ -69,6 +77,7 @@ export function isRepeatable(node: ExpressionNode): boolean {
     case "star":
       return true
     case "cast":
+    case "collate":
     case "is_null":
     case "is_json":
     case "json_access":

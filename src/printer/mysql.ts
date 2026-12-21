@@ -10,6 +10,7 @@ import type {
   FrameSpec,
   FullTextSearchNode,
   FunctionCallNode,
+  FunctionHelper,
   GroupingExprNode,
   InsertNode,
   IsJsonNode,
@@ -431,7 +432,41 @@ export class MysqlPrinter extends BasePrinter {
     return this.joinClauses(parts)
   }
 
+  protected override printHelper(
+    node: FunctionCallNode,
+    helper: FunctionHelper,
+  ): string | undefined {
+    const [first, second] = node.args
+    const signed = (sql: string): string => `CAST(${sql} AS SIGNED)`
+    const year = (arg: ExpressionNode): string => `YEAR(${this.printExpression(arg)})`
+    const months = (arg: ExpressionNode): string =>
+      signed(`${year(arg)} * 12 + MONTH(${this.printExpression(arg)})`)
+    switch (helper) {
+      case "lpad":
+      case "rpad":
+      case "left":
+      case "right":
+      case "repeat":
+        return this.printNamed(node, helper.toUpperCase())
+      case "random":
+        return "rand()"
+      case "trunc":
+        return this.printNamed(node, "TRUNCATE")
+      case "dateDiffDay":
+        return this.printNamed(node, "DATEDIFF", [second!, first!])
+      // YEAR() is unsigned: a negative difference would be out of range.
+      case "dateDiffMonth":
+        return `(${months(second!)} - ${months(first!)})`
+      case "dateDiffYear":
+        return `(${signed(year(second!))} - ${signed(year(first!))})`
+      case "jsonContains":
+        return this.printNamed(node, "JSON_CONTAINS")
+    }
+    return undefined
+  }
+
   protected override printFullTextSearch(node: FullTextSearchNode): string {
+    if (node.mode === "web") assertFeature(this.info, "FTS_WEB_QUERY")
     const cols = node.columns.map((c) => this.printExpression(c)).join(", ")
     const query = this.printExpression(node.query)
     let mode = ""

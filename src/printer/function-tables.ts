@@ -1,3 +1,4 @@
+import type { FunctionHelper } from "../ast/nodes.ts"
 import type { FeatureKey } from "../dialect/features.ts"
 
 /**
@@ -234,6 +235,34 @@ export const STANDARD_FUNCTIONS: ReadonlySet<string> = new Set([
   "ARRAY_TO_STRING",
   "UNNEST",
 ])
+
+/**
+ * The same for the calls a sumak function builds with a `helper`; one without an entry prints on
+ * every dialect.
+ *
+ * @internal
+ */
+export const HELPER_FEATURES: Readonly<Partial<Record<FunctionHelper, FeatureKey>>> = {
+  lpad: "PAD_FNS",
+  rpad: "PAD_FNS",
+  repeat: "REPEAT_FN",
+  random: "RANDOM_FN",
+  jsonContains: "JSON_CONTAINS_FN",
+  jsonContainedBy: "JSONB_OPERATORS",
+  jsonHasKey: "JSONB_OPERATORS",
+  jsonHasAnyKey: "JSONB_OPERATORS",
+  jsonHasAllKeys: "JSONB_OPERATORS",
+  jsonConcat: "JSONB_OPERATORS",
+  jsonDeletePath: "JSONB_OPERATORS",
+  jsonSet: "JSONB_OPERATORS",
+  l2Distance: "VECTOR_DISTANCE",
+  cosineDistance: "VECTOR_DISTANCE",
+  negativeInnerProduct: "VECTOR_DISTANCE",
+  l1Distance: "VECTOR_DISTANCE",
+  textRank: "FTS_RANK",
+  tsHeadline: "FTS_HIGHLIGHT",
+  ftsHighlight: "FTS_HIGHLIGHT",
+}
 
 /**
  * Function name → the feature that says which dialects accept it. The

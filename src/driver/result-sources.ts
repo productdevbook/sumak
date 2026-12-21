@@ -1,6 +1,7 @@
 import type {
   ASTNode,
   ExpressionNode,
+  FunctionHelper,
   SelectNode,
   SetOperation,
   TableRefNode,
@@ -47,6 +48,14 @@ const NONE: Info = { refs: new Set(), exact: false }
 
 const NOT_CARRYING_FUNCTIONS: ReadonlySet<string> = new Set(["COUNT", "SUM", "AVG"])
 const KEEPS_ARGUMENT: ReadonlySet<string> = new Set(["MIN", "MAX", "COALESCE", "NULLIF"])
+const NOT_CARRYING_HELPERS: ReadonlySet<FunctionHelper> = new Set<FunctionHelper>([
+  "jsonContains",
+  "jsonContainedBy",
+  "jsonHasKey",
+  "jsonHasAnyKey",
+  "jsonHasAllKeys",
+  "random",
+])
 const NOT_CARRYING_OPERATORS: ReadonlySet<string> = new Set([
   "=",
   "<>",
@@ -239,6 +248,7 @@ class Analyzer {
       case "aliased_expr":
         return this.info(expr.expr, scope)
       case "cast":
+      case "collate":
         return this.info(expr.expr, scope)
       case "raw":
         return rawInfo(
@@ -254,6 +264,8 @@ class Analyzer {
       case "function_call": {
         const name = expr.name.toUpperCase()
         if (NOT_CARRYING_FUNCTIONS.has(name)) return NONE
+        if (expr.helper !== undefined && NOT_CARRYING_HELPERS.has(expr.helper)) return NONE
+        if (expr.helper === "ftsHighlight") return this.highlighted(expr.args[0], scope)
         const args = expr.args.map((arg) => this.info(arg, scope))
         return merge(args, KEEPS_ARGUMENT.has(name))
       }
@@ -271,6 +283,23 @@ class Analyzer {
       default:
         return merge(this.children(expr, scope), false)
     }
+  }
+
+  /** SQLite's highlight() names its column by a number, so its text can be any column of the table. */
+  highlighted(search: ExpressionNode | undefined, scope: Scope): Info {
+    if (search?.type !== "full_text_search") return NONE
+    const refs = search.columns.map((c) => this.info(c, scope))
+    for (const c of search.columns) {
+      if (c.type !== "column_ref") continue
+      const sources =
+        c.table === undefined ? [...scope.sources.values()] : [scope.sources.get(c.table)]
+      for (const source of sources) {
+        if (source?.kind === "table") {
+          refs.push(...Object.keys(source.table.columns).map((name) => column(name)))
+        }
+      }
+    }
+    return merge(refs, false)
   }
 
   children(value: unknown, scope: Scope): Info[] {

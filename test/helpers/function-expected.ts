@@ -483,9 +483,31 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: [3],
     },
   },
+  "round/float": {
+    pg: {
+      sql: 'SELECT ROUND(("x" + 0.123)::numeric, 1)::float8 AS "v" FROM "fn_rows" WHERE ("id" = $1)',
+      params: [1],
+      value: [2.6],
+    },
+    mysql: {
+      sql: "SELECT ROUND((`x` + 0.123), 1) AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: [1],
+      value: [2.6],
+    },
+    sqlite: {
+      sql: 'SELECT ROUND(("x" + 0.123), 1) AS "v" FROM "fn_rows" WHERE ("id" = ?)',
+      params: [1],
+      value: [2.6],
+    },
+    mssql: {
+      sql: "SELECT ROUND(([x] + 0.123), 1) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      params: [1],
+      value: [2.6],
+    },
+  },
   "round/precision": {
     pg: {
-      sql: 'SELECT ROUND("n", 1) AS "v" FROM "fn_rows" WHERE ("id" = $1)',
+      sql: 'SELECT ROUND("n"::numeric, 1)::float8 AS "v" FROM "fn_rows" WHERE ("id" = $1)',
       params: [1],
       value: [-7],
     },
@@ -3344,6 +3366,527 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       sql: "SELECT upper(substring(lower([s]), 2, 3)) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
       params: [1],
       value: ["ÉLL"],
+    },
+  },
+  lpad: {
+    pg: {
+      sql: 'SELECT lpad(\'ab\', 5, \'xy\') AS "v" FROM "fn_rows" WHERE ("id" = $1)',
+      params: [1],
+      value: ["xyxab"],
+    },
+    mysql: {
+      sql: "SELECT LPAD('ab', 5, 'xy') AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: [1],
+      value: ["xyxab"],
+    },
+    sqlite: { unsupported: "lpad() / rpad() is not supported in sqlite 3" },
+    mssql: { unsupported: "lpad() / rpad() is not supported in mssql 2022" },
+  },
+  "lpad/cut": {
+    pg: {
+      sql: 'SELECT lpad("s", 3, $1) AS "v" FROM "fn_rows" WHERE ("id" = $2)',
+      params: ["*", 1],
+      value: ["hél"],
+    },
+    mysql: {
+      sql: "SELECT LPAD(`s`, 3, ?) AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: ["*", 1],
+      value: ["hél"],
+    },
+    sqlite: { unsupported: "lpad() / rpad() is not supported in sqlite 3" },
+    mssql: { unsupported: "lpad() / rpad() is not supported in mssql 2022" },
+  },
+  rpad: {
+    pg: {
+      sql: 'SELECT rpad("s", 13, $1) AS "v" FROM "fn_rows" WHERE ("id" = $2)',
+      params: ["*", 1],
+      value: ["héllo wörld**"],
+    },
+    mysql: {
+      sql: "SELECT RPAD(`s`, 13, ?) AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: ["*", 1],
+      value: ["héllo wörld**"],
+    },
+    sqlite: { unsupported: "lpad() / rpad() is not supported in sqlite 3" },
+    mssql: { unsupported: "lpad() / rpad() is not supported in mssql 2022" },
+  },
+  left: {
+    pg: {
+      sql: 'SELECT left("s", 3) AS "v" FROM "fn_rows" WHERE ("id" = $1)',
+      params: [1],
+      value: ["hél"],
+    },
+    mysql: {
+      sql: "SELECT LEFT(`s`, 3) AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: [1],
+      value: ["hél"],
+    },
+    sqlite: {
+      sql: 'SELECT substr("s", 1, 3) AS "v" FROM "fn_rows" WHERE ("id" = ?)',
+      params: [1],
+      value: ["hél"],
+    },
+    mssql: {
+      sql: "SELECT LEFT([s], 3) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      params: [1],
+      value: ["hél"],
+    },
+  },
+  "left/zero": {
+    pg: {
+      sql: 'SELECT left("s", 0) AS "v" FROM "fn_rows" WHERE ("id" = $1)',
+      params: [1],
+      value: [""],
+    },
+    mysql: {
+      sql: "SELECT LEFT(`s`, 0) AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: [1],
+      value: [""],
+    },
+    sqlite: {
+      sql: 'SELECT substr("s", 1, 0) AS "v" FROM "fn_rows" WHERE ("id" = ?)',
+      params: [1],
+      value: [""],
+    },
+    mssql: {
+      sql: "SELECT LEFT([s], 0) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      params: [1],
+      value: [""],
+    },
+  },
+  right: {
+    pg: {
+      sql: 'SELECT right("s", 3) AS "v" FROM "fn_rows" WHERE ("id" = $1)',
+      params: [1],
+      value: ["rld"],
+    },
+    mysql: {
+      sql: "SELECT RIGHT(`s`, 3) AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: [1],
+      value: ["rld"],
+    },
+    sqlite: {
+      sql: 'SELECT substr("s", -3, 3) AS "v" FROM "fn_rows" WHERE ("id" = ?)',
+      params: [1],
+      value: ["rld"],
+    },
+    mssql: {
+      sql: "SELECT RIGHT([s], 3) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      params: [1],
+      value: ["rld"],
+    },
+  },
+  "right/zero": {
+    pg: {
+      sql: 'SELECT right("s", 0) AS "v" FROM "fn_rows" WHERE ("id" = $1)',
+      params: [1],
+      value: [""],
+    },
+    mysql: {
+      sql: "SELECT RIGHT(`s`, 0) AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: [1],
+      value: [""],
+    },
+    sqlite: {
+      sql: 'SELECT substr("s", 0, 0) AS "v" FROM "fn_rows" WHERE ("id" = ?)',
+      params: [1],
+      value: [""],
+    },
+    mssql: {
+      sql: "SELECT RIGHT([s], 0) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      params: [1],
+      value: [""],
+    },
+  },
+  "right/longer": {
+    pg: {
+      sql: 'SELECT right(\'abc\', 9) AS "v" FROM "fn_rows" WHERE ("id" = $1)',
+      params: [1],
+      value: ["abc"],
+    },
+    mysql: {
+      sql: "SELECT RIGHT('abc', 9) AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: [1],
+      value: ["abc"],
+    },
+    sqlite: {
+      sql: 'SELECT substr(\'abc\', -9, 9) AS "v" FROM "fn_rows" WHERE ("id" = ?)',
+      params: [1],
+      value: ["abc"],
+    },
+    mssql: {
+      sql: "SELECT RIGHT(N'abc', 9) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      params: [1],
+      value: ["abc"],
+    },
+  },
+  repeat: {
+    pg: {
+      sql: 'SELECT repeat(\'ab\', 3) AS "v" FROM "fn_rows" WHERE ("id" = $1)',
+      params: [1],
+      value: ["ababab"],
+    },
+    mysql: {
+      sql: "SELECT REPEAT('ab', 3) AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: [1],
+      value: ["ababab"],
+    },
+    sqlite: { unsupported: "repeat() is not supported in sqlite 3" },
+    mssql: {
+      sql: "SELECT REPLICATE(N'ab', 3) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      params: [1],
+      value: ["ababab"],
+    },
+  },
+  concatWs: {
+    pg: {
+      sql: 'SELECT concat_ws($1::text, \'a\', "nul", $2::text) AS "v" FROM "fn_rows" WHERE ("id" = $3)',
+      params: ["-", "b", 1],
+      value: ["a-b"],
+    },
+    mysql: {
+      sql: "SELECT concat_ws(?, 'a', `nul`, ?) AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: ["-", "b", 1],
+      value: ["a-b"],
+    },
+    sqlite: {
+      sql: 'SELECT concat_ws(?, \'a\', "nul", ?) AS "v" FROM "fn_rows" WHERE ("id" = ?)',
+      params: ["-", "b", 1],
+      value: ["a-b"],
+    },
+    mssql: {
+      sql: "SELECT concat_ws(@p0, N'a', [nul], @p1) AS [v] FROM [fn_rows] WHERE ([id] = @p2)",
+      params: ["-", "b", 1],
+      value: ["a-b"],
+    },
+  },
+  trunc: {
+    pg: {
+      sql: 'SELECT trunc(("x" * -1)::numeric, 0)::float8 AS "v" FROM "fn_rows" WHERE ("id" = $1)',
+      params: [1],
+      value: [-2],
+    },
+    mysql: {
+      sql: "SELECT TRUNCATE((`x` * -1), 0) AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: [1],
+      value: [-2],
+    },
+    sqlite: {
+      sql: 'SELECT trunc(("x" * -1)) AS "v" FROM "fn_rows" WHERE ("id" = ?)',
+      params: [1],
+      value: [-2],
+    },
+    mssql: {
+      sql: "SELECT ROUND(([x] * -1), 0, 1) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      params: [1],
+      value: [-2],
+    },
+  },
+  "trunc/digits": {
+    pg: {
+      sql: 'SELECT trunc(("x" + 0.128)::numeric, 1)::float8 AS "v" FROM "fn_rows" WHERE ("id" = $1)',
+      params: [1],
+      value: [2.6],
+    },
+    mysql: {
+      sql: "SELECT TRUNCATE((`x` + 0.128), 1) AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: [1],
+      value: [2.6],
+    },
+    sqlite: {
+      unsupported:
+        "trunc() with digits (SQLite's trunc() cuts to a whole number — scale the value, or use round()) is not supported in sqlite",
+    },
+    mssql: {
+      sql: "SELECT ROUND(([x] + 0.128), 1, 1) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      params: [1],
+      value: [2.6],
+    },
+  },
+  atan2: {
+    pg: {
+      sql: 'SELECT atan2(1, 1) AS "v" FROM "fn_rows" WHERE ("id" = $1)',
+      params: [1],
+      value: [0.785398163],
+    },
+    mysql: {
+      sql: "SELECT atan2(1, 1) AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: [1],
+      value: [0.785398163],
+    },
+    sqlite: {
+      sql: 'SELECT atan2(1, 1) AS "v" FROM "fn_rows" WHERE ("id" = ?)',
+      params: [1],
+      value: [0.785398163],
+    },
+    mssql: {
+      sql: "SELECT ATN2(1, 1) AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      params: [1],
+      value: [0.785398163],
+    },
+  },
+  random: {
+    pg: {
+      sql: 'SELECT CASE WHEN ((random() >= 0) AND (random() < 1)) THEN 1 ELSE 0 END AS "v" FROM "fn_rows" ORDER BY "id" ASC',
+      params: [],
+      value: [1, 1, 1],
+    },
+    mysql: {
+      sql: "SELECT CASE WHEN ((rand() >= 0) AND (rand() < 1)) THEN 1 ELSE 0 END AS `v` FROM `fn_rows` ORDER BY `id` ASC",
+      params: [],
+      value: [1, 1, 1],
+    },
+    sqlite: {
+      sql: 'SELECT CASE WHEN (((abs(random() % 1000000007) / 1000000007.0) >= 0) AND ((abs(random() % 1000000007) / 1000000007.0) < 1)) THEN 1 ELSE 0 END AS "v" FROM "fn_rows" ORDER BY "id" ASC',
+      params: [],
+      value: [1, 1, 1],
+    },
+    mssql: { unsupported: "random() is not supported in mssql 2022" },
+  },
+  "dateDiff/day": {
+    pg: {
+      sql: 'SELECT ($1::date - "d"::date) AS "v" FROM "fn_rows" WHERE ("id" = $2)',
+      params: ["2025-01-01 00:00:00", 1],
+      value: [292],
+    },
+    mysql: {
+      sql: "SELECT DATEDIFF(?, `d`) AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: ["2025-01-01 00:00:00", 1],
+      value: [292],
+    },
+    sqlite: {
+      sql: 'SELECT CAST(julianday(date(?)) - julianday(date("d")) AS INTEGER) AS "v" FROM "fn_rows" WHERE ("id" = ?)',
+      params: ["2025-01-01 00:00:00", 1],
+      value: [292],
+    },
+    mssql: {
+      sql: "SELECT DATEDIFF(day, [d], @p0) AS [v] FROM [fn_rows] WHERE ([id] = @p1)",
+      params: ["2025-01-01 00:00:00", 1],
+      value: [292],
+    },
+  },
+  "dateDiff/month": {
+    pg: {
+      sql: 'SELECT ((EXTRACT(YEAR FROM $1::date) * 12 + EXTRACT(MONTH FROM $2::date)) - (EXTRACT(YEAR FROM "d"::date) * 12 + EXTRACT(MONTH FROM "d"::date)))::int4 AS "v" FROM "fn_rows" WHERE ("id" = $3)',
+      params: ["2025-01-01 00:00:00", "2025-01-01 00:00:00", 1],
+      value: [10],
+    },
+    mysql: {
+      sql: "SELECT (CAST(YEAR(?) * 12 + MONTH(?) AS SIGNED) - CAST(YEAR(`d`) * 12 + MONTH(`d`) AS SIGNED)) AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: ["2025-01-01 00:00:00", "2025-01-01 00:00:00", 1],
+      value: [10],
+    },
+    sqlite: {
+      sql: 'SELECT ((CAST(strftime(\'%Y\', ?) AS INTEGER) * 12 + CAST(strftime(\'%m\', ?) AS INTEGER)) - (CAST(strftime(\'%Y\', "d") AS INTEGER) * 12 + CAST(strftime(\'%m\', "d") AS INTEGER))) AS "v" FROM "fn_rows" WHERE ("id" = ?)',
+      params: ["2025-01-01 00:00:00", "2025-01-01 00:00:00", 1],
+      value: [10],
+    },
+    mssql: {
+      sql: "SELECT DATEDIFF(month, [d], @p0) AS [v] FROM [fn_rows] WHERE ([id] = @p1)",
+      params: ["2025-01-01 00:00:00", 1],
+      value: [10],
+    },
+  },
+  "dateDiff/year": {
+    pg: {
+      sql: 'SELECT (EXTRACT(YEAR FROM "d"::date) - EXTRACT(YEAR FROM $1::date))::int4 AS "v" FROM "fn_rows" WHERE ("id" = $2)',
+      params: ["2025-01-01 00:00:00", 1],
+      value: [-1],
+    },
+    mysql: {
+      sql: "SELECT (CAST(YEAR(`d`) AS SIGNED) - CAST(YEAR(?) AS SIGNED)) AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: ["2025-01-01 00:00:00", 1],
+      value: [-1],
+    },
+    sqlite: {
+      sql: 'SELECT (CAST(strftime(\'%Y\', "d") AS INTEGER) - CAST(strftime(\'%Y\', ?) AS INTEGER)) AS "v" FROM "fn_rows" WHERE ("id" = ?)',
+      params: ["2025-01-01 00:00:00", 1],
+      value: [-1],
+    },
+    mssql: {
+      sql: "SELECT DATEDIFF(year, @p0, [d]) AS [v] FROM [fn_rows] WHERE ([id] = @p1)",
+      params: ["2025-01-01 00:00:00", 1],
+      value: [-1],
+    },
+  },
+  "dateDiff/boundary": {
+    pg: {
+      sql: 'SELECT ((EXTRACT(YEAR FROM $1::date) * 12 + EXTRACT(MONTH FROM $2::date)) - (EXTRACT(YEAR FROM $3::date) * 12 + EXTRACT(MONTH FROM $4::date)))::int4 AS "v" FROM "fn_rows" WHERE ("id" = $5)',
+      params: [
+        "2024-03-01T00:00:00.000Z",
+        "2024-03-01T00:00:00.000Z",
+        "2024-02-29T23:59:59.000Z",
+        "2024-02-29T23:59:59.000Z",
+        1,
+      ],
+      value: [1],
+    },
+    mysql: {
+      sql: "SELECT (CAST(YEAR(?) * 12 + MONTH(?) AS SIGNED) - CAST(YEAR(?) * 12 + MONTH(?) AS SIGNED)) AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: [
+        "2024-03-01 00:00:00.000",
+        "2024-03-01 00:00:00.000",
+        "2024-02-29 23:59:59.000",
+        "2024-02-29 23:59:59.000",
+        1,
+      ],
+      value: [1],
+    },
+    sqlite: {
+      sql: "SELECT ((CAST(strftime('%Y', ?) AS INTEGER) * 12 + CAST(strftime('%m', ?) AS INTEGER)) - (CAST(strftime('%Y', ?) AS INTEGER) * 12 + CAST(strftime('%m', ?) AS INTEGER))) AS \"v\" FROM \"fn_rows\" WHERE (\"id\" = ?)",
+      params: [
+        "2024-03-01T00:00:00.000Z",
+        "2024-03-01T00:00:00.000Z",
+        "2024-02-29T23:59:59.000Z",
+        "2024-02-29T23:59:59.000Z",
+        1,
+      ],
+      value: [1],
+    },
+    mssql: {
+      sql: "SELECT DATEDIFF(month, @p0, @p1) AS [v] FROM [fn_rows] WHERE ([id] = @p2)",
+      params: ["2024-02-29T23:59:59.000", "2024-03-01T00:00:00.000", 1],
+      value: [1],
+    },
+  },
+  jsonContains: {
+    pg: {
+      sql: 'SELECT CASE WHEN ("j" @> $1::jsonb) THEN 1 ELSE 0 END AS "v" FROM "fn_rows" ORDER BY "id" ASC',
+      params: ['{"a":{"b":1}}'],
+      value: [1, 0, 0],
+    },
+    mysql: {
+      sql: "SELECT CASE WHEN JSON_CONTAINS(`j`, ?) THEN 1 ELSE 0 END AS `v` FROM `fn_rows` ORDER BY `id` ASC",
+      params: ['{"a":{"b":1}}'],
+      value: [1, 0, 0],
+    },
+    sqlite: { unsupported: "jsonContains() is not supported in sqlite 3" },
+    mssql: { unsupported: "jsonContains() is not supported in mssql 2022" },
+  },
+  "jsonContains/expression": {
+    pg: {
+      sql: 'SELECT CASE WHEN ("j" @> "j") THEN 1 ELSE 0 END AS "v" FROM "fn_rows" ORDER BY "id" ASC',
+      params: [],
+      value: [1, 1, 1],
+    },
+    mysql: {
+      sql: "SELECT CASE WHEN JSON_CONTAINS(`j`, `j`) THEN 1 ELSE 0 END AS `v` FROM `fn_rows` ORDER BY `id` ASC",
+      params: [],
+      value: [1, 1, 1],
+    },
+    sqlite: { unsupported: "jsonContains() is not supported in sqlite 3" },
+    mssql: { unsupported: "jsonContains() is not supported in mssql 2022" },
+  },
+  jsonContainedBy: {
+    pg: {
+      sql: 'SELECT CASE WHEN ("j" <@ $1::jsonb) THEN 1 ELSE 0 END AS "v" FROM "fn_rows" ORDER BY "id" ASC',
+      params: ['{"a":{"b":1,"c":2},"tags":[2,1],"name":"x"}'],
+      value: [1, 1, 1],
+    },
+    mysql: { unsupported: "jsonb operators is not supported in mysql 8" },
+    sqlite: { unsupported: "jsonb operators is not supported in sqlite 3" },
+    mssql: { unsupported: "jsonb operators is not supported in mssql 2022" },
+  },
+  jsonHasKey: {
+    pg: {
+      sql: 'SELECT CASE WHEN ("j" ? $1) THEN 1 ELSE 0 END AS "v" FROM "fn_rows" ORDER BY "id" ASC',
+      params: ["name"],
+      value: [1, 0, 0],
+    },
+    mysql: { unsupported: "jsonb operators is not supported in mysql 8" },
+    sqlite: { unsupported: "jsonb operators is not supported in sqlite 3" },
+    mssql: { unsupported: "jsonb operators is not supported in mssql 2022" },
+  },
+  jsonHasAnyKey: {
+    pg: {
+      sql: 'SELECT CASE WHEN ("j" ?| $1::text[]) THEN 1 ELSE 0 END AS "v" FROM "fn_rows" ORDER BY "id" ASC',
+      params: [["zz", "name"]],
+      value: [1, 0, 0],
+    },
+    mysql: { unsupported: "jsonb operators is not supported in mysql 8" },
+    sqlite: { unsupported: "jsonb operators is not supported in sqlite 3" },
+    mssql: { unsupported: "jsonb operators is not supported in mssql 2022" },
+  },
+  jsonHasAllKeys: {
+    pg: {
+      sql: 'SELECT CASE WHEN ("j" ?& $1::text[]) THEN 1 ELSE 0 END AS "v" FROM "fn_rows" ORDER BY "id" ASC',
+      params: [["zz", "name"]],
+      value: [0, 0, 0],
+    },
+    mysql: { unsupported: "jsonb operators is not supported in mysql 8" },
+    sqlite: { unsupported: "jsonb operators is not supported in sqlite 3" },
+    mssql: { unsupported: "jsonb operators is not supported in mssql 2022" },
+  },
+  jsonConcat: {
+    pg: {
+      sql: 'SELECT ("j" || $1::jsonb) AS "v" FROM "fn_rows" WHERE ("id" = $2)',
+      params: ['{"name":"y","z":null}', 1],
+      value: [{ a: { b: 1 }, z: null, name: "y", tags: [1, 2] }],
+    },
+    mysql: { unsupported: "jsonb operators is not supported in mysql 8" },
+    sqlite: { unsupported: "jsonb operators is not supported in sqlite 3" },
+    mssql: { unsupported: "jsonb operators is not supported in mssql 2022" },
+  },
+  jsonDeletePath: {
+    pg: {
+      sql: 'SELECT ("j" #- $1::text[]) AS "v" FROM "fn_rows" WHERE ("id" = $2)',
+      params: [["tags", "0"], 1],
+      value: [{ a: { b: 1 }, name: "x", tags: [2] }],
+    },
+    mysql: { unsupported: "jsonb operators is not supported in mysql 8" },
+    sqlite: { unsupported: "jsonb operators is not supported in sqlite 3" },
+    mssql: { unsupported: "jsonb operators is not supported in mssql 2022" },
+  },
+  jsonSet: {
+    pg: {
+      sql: 'SELECT jsonb_set("j", $1::text[], $2::jsonb, true) AS "v" FROM "fn_rows" WHERE ("id" = $3)',
+      params: [["a", "b"], "null", 1],
+      value: [{ a: { b: null }, name: "x", tags: [1, 2] }],
+    },
+    mysql: { unsupported: "jsonb operators is not supported in mysql 8" },
+    sqlite: { unsupported: "jsonb operators is not supported in sqlite 3" },
+    mssql: { unsupported: "jsonb operators is not supported in mssql 2022" },
+  },
+  "jsonSet/create": {
+    pg: {
+      sql: 'SELECT jsonb_set("j", $1::text[], $2::jsonb, false) AS "v" FROM "fn_rows" WHERE ("id" = $3)',
+      params: [["a", "c"], "[1]", 1],
+      value: [{ a: { b: 1 }, name: "x", tags: [1, 2] }],
+    },
+    mysql: { unsupported: "jsonb operators is not supported in mysql 8" },
+    sqlite: { unsupported: "jsonb operators is not supported in sqlite 3" },
+    mssql: { unsupported: "jsonb operators is not supported in mssql 2022" },
+  },
+  "lag/ignoreNulls": {
+    pg: { unsupported: "IGNORE NULLS needs PostgreSQL 19 or later; this dialect is 17" },
+    mysql: { unsupported: "IGNORE NULLS is not supported in mysql 8" },
+    sqlite: { unsupported: "IGNORE NULLS is not supported in sqlite 3" },
+    mssql: {
+      sql: "SELECT LAG(NULLIF([n], 4)) IGNORE NULLS OVER (ORDER BY [id] ASC) AS [v] FROM [fn_rows] ORDER BY [id] ASC",
+      params: [],
+      value: [null, -7, -7],
+    },
+  },
+  "dateDiff/month-back": {
+    pg: {
+      sql: 'SELECT ((EXTRACT(YEAR FROM "d"::date) * 12 + EXTRACT(MONTH FROM "d"::date)) - (EXTRACT(YEAR FROM $1::date) * 12 + EXTRACT(MONTH FROM $2::date)))::int4 AS "v" FROM "fn_rows" WHERE ("id" = $3)',
+      params: ["2025-01-01 00:00:00", "2025-01-01 00:00:00", 1],
+      value: [-10],
+    },
+    mysql: {
+      sql: "SELECT (CAST(YEAR(`d`) * 12 + MONTH(`d`) AS SIGNED) - CAST(YEAR(?) * 12 + MONTH(?) AS SIGNED)) AS `v` FROM `fn_rows` WHERE (`id` = ?)",
+      params: ["2025-01-01 00:00:00", "2025-01-01 00:00:00", 1],
+      value: [-10],
+    },
+    sqlite: {
+      sql: 'SELECT ((CAST(strftime(\'%Y\', "d") AS INTEGER) * 12 + CAST(strftime(\'%m\', "d") AS INTEGER)) - (CAST(strftime(\'%Y\', ?) AS INTEGER) * 12 + CAST(strftime(\'%m\', ?) AS INTEGER))) AS "v" FROM "fn_rows" WHERE ("id" = ?)',
+      params: ["2025-01-01 00:00:00", "2025-01-01 00:00:00", 1],
+      value: [-10],
+    },
+    mssql: {
+      sql: "SELECT DATEDIFF(month, @p0, [d]) AS [v] FROM [fn_rows] WHERE ([id] = @p1)",
+      params: ["2025-01-01 00:00:00", 1],
+      value: [-10],
     },
   },
 }

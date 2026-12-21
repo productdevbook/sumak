@@ -158,6 +158,9 @@ jobs:
           test/integration/dockerized/emulation-json.test.ts
           test/integration/emulation-ties.test.ts
           test/integration/dockerized/debug-sql-live.test.ts
+          test/integration/dockerized/mysql-expressions.test.ts
+          test/integration/dockerized/mssql-expressions.test.ts
+          test/integration/dockerized/pg-expressions.test.ts
       - name: 🧪 Query events, labels and redaction
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
@@ -215,6 +218,7 @@ jobs:
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/pg-versions.test.ts
           test/integration/dockerized/pg-types-roundtrip.test.ts
+          test/integration/dockerized/pg-expressions.test.ts
 
   live-mariadb:
     runs-on: ubuntu-latest
@@ -272,6 +276,7 @@ jobs:
           test/integration/dockerized/emulation-like-ci.test.ts
           test/integration/emulation-ties.test.ts
           test/integration/dockerized/debug-sql-live.test.ts
+          test/integration/dockerized/mysql-expressions.test.ts
       - name: 🧪 Query events, labels and redaction on MariaDB ${{ matrix.mariadb }}
         env:
           LIVE_OBSERVABILITY: mariadb

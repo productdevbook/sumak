@@ -40,6 +40,7 @@ export type ExpressionNode =
   | IsJsonNode
   | CaseNode
   | CastNode
+  | CollateNode
   | ExistsNode
   | StarNode
   | JsonAccessNode
@@ -151,8 +152,45 @@ export interface FunctionCallNode {
    * ignore this slot at print time.
    */
   isOverlayCall?: boolean
+  /**
+   * The sumak function that built this call, for the ones a dialect spells as more than
+   * `name(args)`. `sqlFn(name, ...)` never sets it, so a call by name prints as written.
+   */
+  helper?: FunctionHelper
+  /** `IGNORE NULLS` between the call and its `OVER`. */
+  ignoreNulls?: boolean
   alias?: string
 }
+
+export type FunctionHelper =
+  | "round"
+  | "trunc"
+  | "lpad"
+  | "rpad"
+  | "left"
+  | "right"
+  | "repeat"
+  | "random"
+  | "atan2"
+  | "concatWs"
+  | "dateDiffDay"
+  | "dateDiffMonth"
+  | "dateDiffYear"
+  | "jsonContains"
+  | "jsonContainedBy"
+  | "jsonHasKey"
+  | "jsonHasAnyKey"
+  | "jsonHasAllKeys"
+  | "jsonConcat"
+  | "jsonDeletePath"
+  | "jsonSet"
+  | "l2Distance"
+  | "cosineDistance"
+  | "negativeInnerProduct"
+  | "l1Distance"
+  | "textRank"
+  | "tsHeadline"
+  | "ftsHighlight"
 
 export interface ParamNode {
   type: "param"
@@ -244,6 +282,12 @@ export interface CastNode {
   dataType: string
 }
 
+export interface CollateNode {
+  type: "collate"
+  expr: ExpressionNode
+  collation: string
+}
+
 export interface ExistsNode {
   type: "exists"
   query: SelectNode
@@ -255,7 +299,7 @@ export interface StarNode {
   table?: string
 }
 
-export type FullTextSearchMode = "natural" | "boolean" | "expansion"
+export type FullTextSearchMode = "natural" | "boolean" | "expansion" | "web"
 
 export interface FullTextSearchNode {
   type: "full_text_search"

@@ -218,6 +218,12 @@ export const FEATURES = {
     since: { pg: "15", mysql: "8.4", mariadb: "10.11", sqlite: "3.25", mssql: "2019" },
     hint: "Compute the value in a subquery, or in the application.",
   },
+  WINDOW_NULL_TREATMENT: {
+    label: "IGNORE NULLS",
+    dialects: ["pg", "mssql"],
+    since: { pg: "19", mssql: "2022" },
+    hint: "Filter the NULLs in a subquery, or order so they sort last.",
+  },
   WINDOW_FRAME_ROWS: {
     label: "ROWS frame",
     dialects: ["pg", "mysql", "sqlite", "mssql"],
@@ -496,6 +502,25 @@ export const FEATURES = {
     since: { pg: "15", mssql: "2019" },
     hint: "Chain `->` one key at a time.",
   },
+  /** `@>` on PostgreSQL, `JSON_CONTAINS` on MySQL and MariaDB: each engine's own containment. */
+  JSON_CONTAINS_FN: {
+    label: "jsonContains()",
+    dialects: ["pg", "mysql"],
+    since: { pg: "15", mysql: "8.4", mariadb: "10.11" },
+    hint: "Read the value with `.text()` and compare it.",
+  },
+  JSONB_OPERATORS: {
+    label: "jsonb operators",
+    dialects: ["pg"],
+    since: { pg: "15" },
+    hint: "Read the value with `.text()`, or use the database's own JSON functions through `sql`.",
+  },
+  VECTOR_DISTANCE: {
+    label: "pgvector distance operators",
+    dialects: ["pg"],
+    since: { pg: "15" },
+    hint: "Use the database's own vector functions through `sql`.",
+  },
   JSONB: { label: "JSONB", dialects: ["pg"], since: { pg: "15" }, hint: "Use a `json` column." },
   /**
    * `expr IS [NOT] JSON` — SQL:2016 predicate. PG 16+ has it natively; MySQL
@@ -587,6 +612,24 @@ export const FEATURES = {
     dialects: ["pg"],
     since: { pg: "15" },
     hint: "Use MATCH AGAINST, FTS5 or CONTAINS on the other databases.",
+  },
+  FTS_WEB_QUERY: {
+    label: "websearch_to_tsquery",
+    dialects: ["pg"],
+    since: { pg: "15" },
+    hint: "Use another text search mode.",
+  },
+  FTS_RANK: {
+    label: "textRank()",
+    dialects: ["pg", "sqlite"],
+    since: { pg: "15", sqlite: "3.45" },
+    hint: "Order by a rank the database gives you through `sql`.",
+  },
+  FTS_HIGHLIGHT: {
+    label: "highlight()",
+    dialects: ["pg", "sqlite"],
+    since: { pg: "15", sqlite: "3.45" },
+    hint: "Mark the matches in the application.",
   },
   FTS_MATCH: {
     label: "MATCH AGAINST",
@@ -987,6 +1030,25 @@ export const FEATURES = {
     dialects: ["pg", "mssql"],
     since: { pg: "15", mssql: "2019" },
     hint: "Use an identity column.",
+  },
+  PAD_FNS: {
+    label: "lpad() / rpad()",
+    dialects: ["pg", "mysql"],
+    since: { pg: "15", mysql: "8.4", mariadb: "10.11" },
+    hint: "Pad the value in the application.",
+  },
+  REPEAT_FN: {
+    label: "repeat()",
+    dialects: ["pg", "mysql", "mssql"],
+    since: { pg: "15", mysql: "8.4", mariadb: "10.11", mssql: "2019" },
+    hint: "Repeat the value in the application.",
+  },
+  /** SQL Server's `RAND()` is one value for the whole statement, not one per row. */
+  RANDOM_FN: {
+    label: "random()",
+    dialects: ["pg", "mysql", "sqlite"],
+    since: { pg: "15", mysql: "8.4", mariadb: "10.11", sqlite: "3.45" },
+    hint: "Order by `sql`NEWID()``, or draw the numbers in the application.",
   },
   /**
    * Runtime sequence helpers — `nextval('seq')`, `currval('seq')`,

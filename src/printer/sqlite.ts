@@ -6,9 +6,11 @@ import type {
   ExpressionNode,
   FullTextSearchNode,
   FunctionCallNode,
+  FunctionHelper,
   InsertNode,
   IsJsonNode,
   JoinNode,
+  LiteralNode,
   QuantifiedExprNode,
   SelectNode,
   UpdateNode,
@@ -17,7 +19,7 @@ import type {
 import { assertFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
 import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
-import { quoteAlias } from "../utils/identifier.ts"
+import { quoteAlias, quoteIdentifier } from "../utils/identifier.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
 import { BasePrinter } from "./base.ts"
 import { distinctOnAsRowNumber } from "./distinct-on.ts"
@@ -29,6 +31,7 @@ import {
   movedJoins,
 } from "./dml-sources.ts"
 import { rankedSelect } from "./ranked-select.ts"
+import { searchOf } from "./search.ts"
 import { hasDistinctOn } from "./set-operation.ts"
 
 /** @internal */
@@ -41,7 +44,18 @@ export class SqlitePrinter extends BasePrinter {
     return this.joinClauses(["SELECT *", this.line(`FROM ${this.wrap(sql)}`)])
   }
 
+  #selects: SelectNode[] = []
+
   protected override printSelect(node: SelectNode): string {
+    this.#selects.push(node)
+    try {
+      return this.#printSelect(node)
+    } finally {
+      this.#selects.pop()
+    }
+  }
+
+  #printSelect(node: SelectNode): string {
     if (hasDistinctOn(node)) {
       return this.printSelect(distinctOnAsRowNumber(node, this.engine))
     }
@@ -328,7 +342,88 @@ export class SqlitePrinter extends BasePrinter {
     return super.printBinaryOp(node)
   }
 
+  protected override printHelper(
+    node: FunctionCallNode,
+    helper: FunctionHelper,
+  ): string | undefined {
+    const [first, second] = node.args
+    const part = (format: string, arg: ExpressionNode): string =>
+      `CAST(strftime('${format}', ${this.printExpression(arg)}) AS INTEGER)`
+    switch (helper) {
+      case "left":
+        return this.printNamed(node, "substr", [first!, { type: "literal", value: 1 }, second!])
+      case "right": {
+        const length = (second as LiteralNode).value as number
+        return this.printNamed(node, "substr", [
+          first!,
+          { type: "literal", value: length === 0 ? 0 : -length },
+          second!,
+        ])
+      }
+      case "random":
+        return "(abs(random() % 1000000007) / 1000000007.0)"
+      case "trunc":
+        if ((second as LiteralNode).value !== 0) {
+          throw new UnsupportedDialectFeatureError(
+            "sqlite",
+            "trunc() with digits (SQLite's trunc() cuts to a whole number — scale the value, or use round())",
+          )
+        }
+        return this.printNamed(node, "trunc", [first!])
+      case "dateDiffDay": {
+        const day = (arg: ExpressionNode): string => `julianday(date(${this.printExpression(arg)}))`
+        return `CAST(${day(second!)} - ${day(first!)} AS INTEGER)`
+      }
+      case "dateDiffMonth": {
+        const months = (arg: ExpressionNode): string =>
+          `(${part("%Y", arg)} * 12 + ${part("%m", arg)})`
+        return `(${months(second!)} - ${months(first!)})`
+      }
+      case "dateDiffYear":
+        return `(${part("%Y", second!)} - ${part("%Y", first!)})`
+      case "textRank":
+        return `-bm25(${this.#ftsTable(searchOf(first))})`
+      case "ftsHighlight": {
+        const [column, start, stop] = node.args.slice(1).map((arg) => this.printExpression(arg))
+        return `highlight(${this.#ftsTable(searchOf(first))}, ${column}, ${start}, ${stop})`
+      }
+      case "tsHeadline":
+        throw new InvalidExpressionError(
+          "highlight(column, search, { start, stop }) is the PostgreSQL form. On SQLite call highlight(search, { column, start, stop }).",
+        )
+    }
+    return undefined
+  }
+
+  /** The name bm25() and highlight() take: they do not resolve an alias. */
+  #ftsTable(search: FullTextSearchNode): string {
+    const column = search.columns[0]
+    if (column?.type === "column_ref") {
+      for (let i = this.#selects.length - 1; i >= 0; i--) {
+        const { from, joins } = this.#selects[i]!
+        const sources = [...(from === undefined ? [] : [from]), ...joins.map((j) => j.table)]
+        const source =
+          column.table === undefined
+            ? sources.length === 1
+              ? sources[0]
+              : undefined
+            : sources.find(
+                (s) => (s.alias ?? (s.type === "table_ref" ? s.name : "")) === column.table,
+              )
+        if (source === undefined) continue
+        if (source.type === "table_ref" && (source.alias ?? source.name) === source.name) {
+          return quoteIdentifier(source.name, this.dialect)
+        }
+        break
+      }
+    }
+    throw new InvalidExpressionError(
+      "textRank() and highlight() need the search column of an FTS5 table that is in FROM without an alias: SQLite's bm25() and highlight() take the table's name.",
+    )
+  }
+
   protected override printFullTextSearch(node: FullTextSearchNode): string {
+    if (node.mode === "web") assertFeature(this.info, "FTS_WEB_QUERY")
     // SQLite FTS5: table MATCH query
     const col = node.columns.length > 0 ? this.printExpression(node.columns[0]) : "'*'"
     let result = `(${col} MATCH ${this.printExpression(node.query)})`

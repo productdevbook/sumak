@@ -64,6 +64,8 @@ const JSON_FUNCTIONS: ReadonlySet<string> = new Set([
   "TO_JSONB",
 ])
 
+const JSON_HELPERS: ReadonlySet<string> = new Set(["jsonConcat", "jsonDeletePath", "jsonSet"])
+
 const KEEPS_ARGUMENT: ReadonlySet<string> = new Set(["MIN", "MAX", "COALESCE", "NULLIF"])
 
 const textCodec: Codec<unknown> = {
@@ -183,6 +185,7 @@ class Planner {
       case "column_ref":
         return this.columnOf(expr.table, expr.column, place)
       case "aliased_expr":
+      case "collate":
         return this.tagOf(expr.expr, place, key)
       case "subquery":
         return this.scalar(expr.query, place, key)
@@ -192,7 +195,10 @@ class Planner {
         if (name === "SUM" || name === "AVG") {
           return { codec: measureCodec, table: undefined, column: key }
         }
-        if (JSON_FUNCTIONS.has(name)) {
+        if (
+          JSON_FUNCTIONS.has(name) ||
+          (expr.helper !== undefined && JSON_HELPERS.has(expr.helper))
+        ) {
           const aggregate = hasJsonAggregate(expr) ? "json" : undefined
           return { codec: jsonResultCodec, table: undefined, column: key, aggregate }
         }

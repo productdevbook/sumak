@@ -5,10 +5,10 @@ import { join, resolve } from "node:path"
 const root = resolve(".")
 const work = join(root, ".jsdoc-check")
 
-const preludeModule = `import { boolean, defineSchema, integer, multiTenant, serial, softDelete, sumak, text, timestamp } from "sumak"
+const preludeModule = `import { boolean, defineSchema, integer, jsonb, multiTenant, serial, softDelete, sumak, text, timestamp } from "sumak"
 import { mssqlDialect } from "sumak/mssql"
 import { mysqlDialect } from "sumak/mysql"
-import { pgDialect } from "sumak/pg"
+import { pgDialect, vector } from "sumak/pg"
 import { sqliteDialect } from "sumak/sqlite"
 
 export const schema = defineSchema({
@@ -30,6 +30,12 @@ export const schema = defineSchema({
       title: text().notNull(),
       published: boolean().notNull().defaultTo(false),
       tenantId: integer(),
+    },
+    articles: {
+      id: serial().primaryKey(),
+      body: text().notNull(),
+      meta: jsonb().notNull(),
+      embedding: vector(3),
     },
   },
 })

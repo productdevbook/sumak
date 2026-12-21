@@ -4,21 +4,26 @@ import type {
   CTENode,
   DeleteNode,
   ExpressionNode,
+  FunctionCallNode,
+  FunctionHelper,
   InNode,
   InsertNode,
+  MergeNode,
   ParamNode,
   RawNode,
   SelectNode,
+  SetOperation,
   UpdateNode,
 } from "../ast/nodes.ts"
 import type { Dialect } from "../dialect/types.ts"
-import { UnsupportedDialectFeatureError } from "../errors.ts"
+import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
 import { encodeParam } from "../schema/codec.ts"
 import { Bound } from "../utils/bind.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import { validateDataType } from "../utils/security.ts"
 import { BasePrinter } from "./base.ts"
 import { LIMITED_ROWS, conjunction, isLimited, limitedKey, movedJoins } from "./dml-sources.ts"
+import { searchOf } from "./search.ts"
 import { setOperations } from "./set-operation.ts"
 
 const INT32 = 2 ** 31
@@ -72,6 +77,63 @@ function armsOf(node: SelectNode): SelectNode[] {
   return [node, ...setOperations(node).flatMap((operation) => armsOf(operation.query))]
 }
 
+/**
+ * The cast of a value in one output of a set operation, beside those of the other operands. Beside
+ * an untyped value there is none. Beside an expression with a type of its own only a cast that
+ * keeps that type is given: `float8` would round a `numeric` column and `timestamptz` would shift
+ * a `timestamp` one.
+ */
+function castBeside(
+  type: string | undefined,
+  kinds: ReadonlySet<ValueKind | undefined>,
+): string | undefined {
+  if (type === undefined || kinds.has("untyped")) return undefined
+  return type === "int4" || type === "boolean" || !kinds.has("expression") ? type : undefined
+}
+
+/** round() and trunc() calls whose `numeric` result is stored or summed, not returned. */
+const EXACT = new WeakSet<ExpressionNode>()
+
+/** A money column must not lose digits to `float8` on its way into a table or a sum. */
+function exact(node: ExpressionNode): ExpressionNode {
+  if (node.type === "aliased_expr") {
+    const expr = exact(node.expr)
+    return expr === node.expr ? node : { ...node, expr }
+  }
+  if (node.type !== "function_call" || (node.helper !== "round" && node.helper !== "trunc")) {
+    return node
+  }
+  const copy = { ...node }
+  EXACT.add(copy)
+  return copy
+}
+
+function exactAll(values: ExpressionNode[]): ExpressionNode[] {
+  return values.some((value) => exact(value) !== value) ? values.map(exact) : values
+}
+
+function exactSet<S extends { column: string; value: ExpressionNode }>(set: S[]): S[] {
+  return set.map((s) => ({ ...s, value: exact(s.value) }))
+}
+
+/** GROUP BY, ORDER BY and DISTINCT ON have to repeat an output as it is printed. */
+function exactSelect(node: SelectNode): SelectNode {
+  const copy: SelectNode = { ...node }
+  if (!node.groupBy.some((item) => item.type === "grouping")) {
+    copy.columns = exactAll(node.columns)
+    copy.groupBy = exactAll(node.groupBy)
+    copy.orderBy = node.orderBy.map((term) => ({ ...term, expr: exact(term.expr) }))
+    if (node.distinctOn) copy.distinctOn = exactAll(node.distinctOn)
+  }
+  if (node.setOp) copy.setOp = exactOperation(node.setOp)
+  return copy
+}
+
+function exactOperation(op: SetOperation): SetOperation {
+  const query = exactSelect(op.query)
+  return op.left ? { ...op, query, left: exactOperation(op.left) } : { ...op, query }
+}
+
 /** @internal */
 export class PgPrinter extends BasePrinter {
   constructor(dialect?: Dialect) {
@@ -81,7 +143,7 @@ export class PgPrinter extends BasePrinter {
   #source: SelectNode | undefined
   #typedOutputs = true
   /** Outputs of a set operation that take their type from the other operands. */
-  readonly #untyped = new WeakSet<ExpressionNode>()
+  #untyped: ReadonlySet<ExpressionNode> = new Set()
   readonly #recursive = new WeakSet<SelectNode>()
   readonly #casts = new Map<CaseNode, boolean>()
 
@@ -92,32 +154,34 @@ export class PgPrinter extends BasePrinter {
     return `${slot.startsWith("-") ? `(${slot})` : slot}::${node.castType}`
   }
 
-  /** The select list of a plain INSERT ... SELECT takes its types from the target columns. */
-  protected override printSelect(node: SelectNode): string {
-    const outer = this.#typedOutputs
-    this.#typedOutputs = node !== this.#source || node.setOp !== undefined
-    if (node.setOp !== undefined) this.#matchOperands(node)
-    try {
-      return super.printSelect(node)
-    } finally {
-      this.#typedOutputs = outer
-    }
-  }
-
   protected override printCTEs(ctes: CTENode[]): string {
     for (const cte of ctes) if (cte.recursive) this.#recursive.add(cte.query)
     return super.printCTEs(ctes)
   }
 
+  /** The select list of a plain INSERT ... SELECT takes its types from the target columns. */
+  protected override printSelect(node: SelectNode): string {
+    const outer = this.#typedOutputs
+    const untyped = this.#untyped
+    this.#typedOutputs = node !== this.#source || node.setOp !== undefined || node.distinct === true
+    if (node.setOp !== undefined) this.#untyped = this.#openOutputs(node)
+    try {
+      return super.printSelect(node)
+    } finally {
+      this.#typedOutputs = outer
+      this.#untyped = untyped
+    }
+  }
+
   /**
-   * An output beside a column stays untyped where a cast would change the column's type: `float8`
-   * rounds a `numeric` and `timestamptz` shifts a `timestamp`. The first operand of a recursive
-   * query keeps its cast, because it gives the query its types.
+   * The outputs of a set operation that get no cast. The first operand of a recursive query keeps
+   * its casts, because it gives the query its types.
    */
-  #matchOperands(node: SelectNode): void {
+  #openOutputs(node: SelectNode): Set<ExpressionNode> {
+    const found = new Set(this.#untyped)
     const arms = armsOf(node)
     const unknown = arms.some(
-      (arm) => arm.columns.length === 0 || arm.columns.some((c) => c.type === "star"),
+      (arm) => arm.columns.length === 0 || arm.columns.some((c) => outputOf(c).type === "star"),
     )
     for (const arm of this.#recursive.has(node) ? arms.slice(1) : arms) {
       for (const [i, column] of arm.columns.entries()) {
@@ -131,17 +195,13 @@ export class PgPrinter extends BasePrinter {
             return (expr.type === "case" ? resultsOf(expr) : [expr]).map(kindOf)
           }),
         )
-        const castType = output.type === "param" ? outputType(output) : "timestamptz"
-        const converts = castType === "float8" || castType === "timestamptz"
-        if (
-          kinds.has("untyped") ||
-          (converts && (unknown || kinds.has("expression"))) ||
-          (castType === "timestamptz" && node === this.#source)
-        ) {
-          this.#untyped.add(column)
-        }
+        if (unknown) kinds.add("expression")
+        const type = output.type === "param" ? outputType(output) : "timestamptz"
+        const shifts = type === "timestamptz" && node === this.#source
+        if (shifts || castBeside(type, kinds) === undefined) found.add(column)
       }
     }
+    return found
   }
 
   protected override printOutput(node: ExpressionNode): string {
@@ -189,8 +249,94 @@ export class PgPrinter extends BasePrinter {
     return node.negated ? `(${expr} <> ALL(${list}))` : `(${expr} = ANY(${list}))`
   }
 
+  protected override printDialectFunction(
+    node: FunctionCallNode,
+    upper: string,
+  ): string | undefined {
+    if ((upper === "SUM" || upper === "AVG") && !this.insideOver) {
+      const args = exactAll(node.args)
+      if (args !== node.args) return this.printCallBody({ ...node, args })
+    }
+    return super.printDialectFunction(node, upper)
+  }
+
+  protected override printMerge(node: MergeNode): string {
+    const whens = node.whens.map((when) => {
+      if (when.type === "not_matched") return { ...when, values: exactAll(when.values) }
+      return when.set ? { ...when, set: exactSet(when.set) } : when
+    })
+    return super.printMerge({ ...node, whens })
+  }
+
+  protected override printHelper(
+    node: FunctionCallNode,
+    helper: FunctionHelper,
+  ): string | undefined {
+    const args = node.args
+    const cast = (arg: ExpressionNode, type: string): string => `${this.printTight(arg)}::${type}`
+    const bound = (arg: ExpressionNode, type: string): string =>
+      arg.type === "param" && arg.castType === undefined ? cast(arg, type) : this.printTight(arg)
+    const operator = (op: string, type?: string): string =>
+      `(${this.printTight(args[0]!)} ${op} ${type === undefined ? this.printTight(args[1]!) : bound(args[1]!, type)})`
+    const part = (field: "YEAR" | "MONTH", arg: ExpressionNode): string =>
+      `EXTRACT(${field} FROM ${cast(arg, "date")})`
+    switch (helper) {
+      // PostgreSQL has these with digits for numeric only; ::float8 keeps the result a number.
+      case "round":
+      case "trunc":
+        return `${node.name}(${cast(args[0]!, "numeric")}, ${this.printExpression(args[1]!)})${EXACT.has(node) ? "" : "::float8"}`
+      case "concatWs":
+        return `concat_ws(${args.map((arg) => bound(arg, "text")).join(", ")})`
+      case "dateDiffDay":
+        return `(${cast(args[1]!, "date")} - ${cast(args[0]!, "date")})`
+      case "dateDiffMonth": {
+        const months = (arg: ExpressionNode): string =>
+          `(${part("YEAR", arg)} * 12 + ${part("MONTH", arg)})`
+        return `(${months(args[1]!)} - ${months(args[0]!)})::int4`
+      }
+      case "dateDiffYear":
+        return `(${part("YEAR", args[1]!)} - ${part("YEAR", args[0]!)})::int4`
+      case "jsonContains":
+        return operator("@>", "jsonb")
+      case "jsonContainedBy":
+        return operator("<@", "jsonb")
+      case "jsonHasKey":
+        return operator("?")
+      case "jsonHasAnyKey":
+        return operator("?|", "text[]")
+      case "jsonHasAllKeys":
+        return operator("?&", "text[]")
+      case "jsonConcat":
+        return operator("||", "jsonb")
+      case "jsonDeletePath":
+        return operator("#-", "text[]")
+      case "jsonSet":
+        return `jsonb_set(${this.printExpression(args[0]!)}, ${bound(args[1]!, "text[]")}, ${bound(args[2]!, "jsonb")}, ${this.printExpression(args[3]!).toLowerCase()})`
+      case "l2Distance":
+        return operator("<->", "vector")
+      case "cosineDistance":
+        return operator("<=>", "vector")
+      case "negativeInnerProduct":
+        return operator("<#>", "vector")
+      case "l1Distance":
+        return operator("<+>", "vector")
+      case "textRank": {
+        const search = searchOf(args[0])
+        return `ts_rank(${this.printTsVector(search)}, ${this.printTsQuery(search)})`
+      }
+      case "tsHeadline": {
+        const search = searchOf(args[1])
+        return `ts_headline(${this.printTsConfig(search)}${this.printExpression(args[0]!)}, ${this.printTsQuery(search)}, ${this.printExpression(args[2]!)})`
+      }
+      case "ftsHighlight":
+        throw new InvalidExpressionError(
+          "highlight(search, { column, start, stop }) is the SQLite form. On PostgreSQL call highlight(column, search, { start, stop }).",
+        )
+    }
+    return undefined
+  }
+
   protected override printInsert(node: InsertNode): string {
-    this.#source = node.source
     if (node.insertMode && node.insertMode !== "INSERT") {
       // `INSERT OR IGNORE / REPLACE / ...` is SQLite-only. Point callers
       // at PG's native upsert path so they don't silently ship invalid SQL.
@@ -199,13 +345,22 @@ export class PgPrinter extends BasePrinter {
         `${node.insertMode} (SQLite-only — use .onConflict({ columns, do: ... }) on PG)`,
       )
     }
-    return super.printInsert(node)
+    const source = node.source && exactSelect(node.source)
+    this.#source = source
+    const values = node.values.map(exactAll)
+    const conflict = node.onConflict
+    const onConflict =
+      conflict && conflict.action !== "nothing"
+        ? { ...conflict, action: { set: exactSet(conflict.action.set) } }
+        : conflict
+    return super.printInsert({ ...node, source, values, onConflict })
   }
 
   protected override printUpdate(node: UpdateNode): string {
-    if (!isLimited(node, node.from, "pg")) return super.printUpdate(node)
+    const stored = { ...node, set: exactSet(node.set) }
+    if (!isLimited(node, node.from, "pg")) return super.printUpdate(stored)
     const { ctes, where } = this.printLimitedRows(node)
-    const update = { ...node, ctes: [], orderBy: undefined, limit: undefined, where }
+    const update = { ...stored, ctes: [], orderBy: undefined, limit: undefined, where }
     return this.joinClauses([ctes, this.line(super.printUpdate(update))])
   }
 

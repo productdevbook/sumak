@@ -320,6 +320,9 @@ class Annotate extends ASTWalker {
     const operand = this.#stored(value, against)
     if (operand.type !== "param" || operand.value === null) return operand
     if (operand.codec !== undefined && !this.#typed) return operand
+    if ("type" in against && against.type === "collate") {
+      return this.#annotated(operand, against.expr)
+    }
     if ("type" in against && against.type !== "column_ref") return operand
     const found = this.#columnOf(against as Pick<ColumnRefNode, "column" | "table">)
     if (found === undefined) return operand

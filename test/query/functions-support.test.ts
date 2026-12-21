@@ -108,5 +108,33 @@ describe("functions per dialect", () => {
     void sqlite.reverse
     // @ts-expect-error SQL Server has no aggregate that builds a JSON array
     void mssql.jsonAgg
+    // @ts-expect-error SQLite has no LPAD
+    void sqlite.lpad
+    // @ts-expect-error SQL Server 2022 has no RPAD
+    void mssql.rpad
+    // @ts-expect-error SQLite has no REPEAT
+    void sqlite.repeat
+    // @ts-expect-error RAND() is one value per query on SQL Server
+    void mssql.random
+    // @ts-expect-error SQLite has no containment test
+    void sqlite.jsonContains
+    // @ts-expect-error SQL Server has no containment test
+    void mssql.jsonContains
+    // @ts-expect-error the jsonb operators are PostgreSQL only
+    void mysql.jsonHasKey
+    // @ts-expect-error jsonb_set is PostgreSQL only
+    void sqlite.jsonSet
+    // @ts-expect-error pgvector is a PostgreSQL extension
+    void mysql.l2Distance
+    // @ts-expect-error pgvector is a PostgreSQL extension
+    void sqlite.cosineDistance
+    // @ts-expect-error pgvector is a PostgreSQL extension
+    void mssql.negativeInnerProduct
+    // @ts-expect-error pgvector is a PostgreSQL extension
+    void portable.l1Distance
+    // @ts-expect-error MySQL has no ranking function
+    void mysql.textRank
+    // @ts-expect-error SQL Server has no highlighting function
+    void mssql.highlight
   })
 })

@@ -8,6 +8,7 @@ import type {
   FullTextSearchMode,
   FullTextSearchNode,
   FunctionCallNode,
+  FunctionHelper,
   TupleNode,
 } from "./nodes.ts"
 
@@ -79,6 +80,15 @@ function validateSequenceName(name: string): void {
 
 function binOp(op: string, left: ExpressionNode, right: ExpressionNode): ExpressionNode {
   return { type: "binary_op", op, left, right }
+}
+
+/** @internal */
+export function helperCall(
+  helper: FunctionHelper,
+  name: string,
+  args: ExpressionNode[],
+): FunctionCallNode {
+  return { ...rawFn(name, args), helper }
 }
 
 /** @internal */
@@ -474,9 +484,8 @@ export function abs(expr: ExpressionNode): ExpressionNode {
 
 /** @internal */
 export function round(expr: ExpressionNode, precision?: number): ExpressionNode {
-  const args: ExpressionNode[] = [expr]
-  if (precision !== undefined) args.push(rawLit(precision))
-  return rawFn("ROUND", args)
+  if (precision === undefined) return rawFn("ROUND", [expr])
+  return helperCall("round", "ROUND", [expr, rawLit(precision)])
 }
 
 /** @internal */

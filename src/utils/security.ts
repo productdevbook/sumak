@@ -36,6 +36,17 @@ export function validateFunctionName(name: string): void {
   }
 }
 
+/** A collation name as it is printed: PostgreSQL and SQLite take it quoted, the others bare. */
+export function collationName(name: string, dialect: SQLDialect): string {
+  const quoted = dialect === "pg" || dialect === "sqlite"
+  if (typeof name !== "string" || !(quoted ? /^[A-Za-z0-9_.@-]+$/ : /^[A-Za-z0-9_]+$/).test(name)) {
+    throw new UnsafeInputError(
+      `Unsafe collation name: ${JSON.stringify(name)}. A ${dialect} collation name holds letters, digits and ${quoted ? "_ . @ -" : "_"} only.`,
+    )
+  }
+  return quoted ? `"${name}"` : name
+}
+
 /**
  * Validates that a PostgreSQL extension name is safe — alphanumeric
  * plus underscore and hyphen (the latter is needed for `uuid-ossp`).
