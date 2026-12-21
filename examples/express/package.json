@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node --watch --env-file=.env src/server.ts",
-    "migrate": "sumak migrate up",
+    "migrate": "sumak migrate push",
     "migrate:plan": "sumak migrate plan"
   },
   "dependencies": {

@@ -181,6 +181,23 @@ export class DDLPrinter {
     return { sql, params: [...this.params] }
   }
 
+  /**
+   * The text of one part of a schema: an expression, the query of a view, or the body of a function
+   * as it stands between the dollar quotes.
+   *
+   * @internal
+   */
+  fragment(part: ExpressionNode | CreateViewNode | CreateFunctionNode): CompiledQuery {
+    this.params = []
+    const sql =
+      part.type === "create_view"
+        ? this.viewQuery(part)
+        : part.type === "create_function"
+          ? this.functionBody(part)
+          : this.printExpr(part)
+    return { sql, params: [...this.params] }
+  }
+
   private printNode(node: DDLNode): string {
     switch (node.type) {
       case "create_table":
@@ -1572,14 +1589,7 @@ export class DDLPrinter {
       parts.push(`(${node.columns.map((c) => quoteIdentifier(c, this.dialect)).join(", ")})`)
     }
 
-    if (!node.asSelect && !node.asRaw) {
-      throw new InvalidDdlError(
-        `CREATE VIEW "${node.name}" requires an AS SELECT clause. ` +
-          "Call .asSelect(query) on the view builder before compiling.",
-      )
-    }
-    parts.push("AS")
-    parts.push(node.asSelect ? this.renderSelect(node.asSelect) : this.printExpr(node.asRaw!))
+    parts.push("AS", this.viewQuery(node))
 
     // `WITH [NO] DATA` — PG MATERIALIZED VIEW only. The default at PG
     // is `WITH DATA` (populate at creation); we only emit the explicit
@@ -1590,6 +1600,15 @@ export class DDLPrinter {
       parts.push("WITH NO DATA")
     }
     return parts.join(" ")
+  }
+
+  private viewQuery(node: CreateViewNode): string {
+    if (node.asSelect) return this.renderSelect(node.asSelect)
+    if (node.asRaw) return this.printExpr(node.asRaw)
+    throw new InvalidDdlError(
+      `CREATE VIEW "${node.name}" requires an AS SELECT clause. ` +
+        "Call .asSelect(query) on the view builder before compiling.",
+    )
   }
 
   private printRefreshMaterializedView(node: RefreshMaterializedViewNode): string {
@@ -2745,11 +2764,12 @@ export class DDLPrinter {
       parts.push("SECURITY", node.security === "definer" ? "DEFINER" : "INVOKER")
     }
 
-    if (node.body.type === "raw_function_body") {
-      parts.push(`AS ${dollarQuote(node.body.text)}`)
-      return parts.join(" ")
-    }
+    parts.push(`AS ${dollarQuote(this.functionBody(node))}`)
+    return parts.join(" ")
+  }
 
+  private functionBody(node: CreateFunctionNode): string {
+    if (node.body.type === "raw_function_body") return node.body.text
     if (isStatementBlock(node.body)) {
       if (node.language !== "plpgsql") {
         throw new InvalidDdlError(
@@ -2757,18 +2777,10 @@ export class DDLPrinter {
             "call .languagePlpgsql(), or give an expression body for LANGUAGE sql.",
         )
       }
-      parts.push(`AS $$ ${this.printBlock(node.body)} $$`)
-      return parts.join(" ")
+      return ` ${this.printBlock(node.body)} `
     }
-
-    const bodyExpr = this.printExpr(node.body)
-    const bodyText =
-      node.language === "sql"
-        ? `AS $$ SELECT ${bodyExpr} $$`
-        : `AS $$ BEGIN RETURN ${bodyExpr}; END $$`
-    parts.push(bodyText)
-
-    return parts.join(" ")
+    const body = this.printExpr(node.body)
+    return node.language === "sql" ? ` SELECT ${body} ` : ` BEGIN RETURN ${body}; END `
   }
 
   /** `[<<label>>] [DECLARE …] BEGIN … END` — the plpgsql body. */

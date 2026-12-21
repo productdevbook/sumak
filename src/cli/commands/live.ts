@@ -6,7 +6,7 @@ import type { Sumak } from "../../sumak.ts"
 import type { CliConfig } from "../config.ts"
 import { CliError } from "../errors.ts"
 
-/** Read the live database for `migrate` and `generate`. */
+/** Read the live database for `migrate push` and `plan`. */
 export async function readLive(
   config: CliConfig,
   db: Sumak<any, any>,

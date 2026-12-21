@@ -53,8 +53,8 @@ src/builder/ddl/
 src/casl/
   ucast-to-ast.ts where.ts
 src/cli/
-  args.ts config.ts dialect.ts errors.ts index.ts load-config.ts main.ts node-globals.d.ts
-  schema-source.ts
+  args.ts config.ts dialect.ts errors.ts index.ts load-config.ts main.ts migration-files.ts
+  node-globals.d.ts schema-source.ts
 src/cli/commands/
   generate.ts introspect.ts live.ts migrate.ts
 src/dialect/
@@ -70,10 +70,11 @@ src/introspect/
   filter.ts generate.ts index.ts keys.ts mssql.ts mysql.ts own-type.ts pg-namespaces.ts
   pg-objects.ts pg-roles.ts pg.ts sqlite-sql.ts sqlite.ts types.ts
 src/migrate/
-  db.ts diff.ts lift-keys.ts live-mssql.ts live-mysql.ts live-pg.ts live-shared.ts live-sql.ts
-  live-sqlite.ts live-tables.ts live.ts lock.ts lower.ts rebuild-script.ts rebuild-sqlite.ts
-  run-rebuild.ts runner.ts schema-namespaces.ts schema-objects.ts schema-policies.ts schema-roles.ts
-  schema-routines.ts sqlite-text.ts
+  db.ts diff.ts file-errors.ts file-rebuild.ts files.ts history-table.ts history.ts lift-keys.ts
+  live-mssql.ts live-mysql.ts live-pg.ts live-shared.ts live-sql.ts live-sqlite.ts live-tables.ts
+  live.ts lock.ts lower.ts migrator.ts rebuild-sqlite.ts run-rebuild.ts runner.ts
+  schema-namespaces.ts schema-objects.ts schema-policies.ts schema-roles.ts schema-routines.ts
+  snapshot-file.ts snapshot.ts split-sql.ts sqlite-text.ts
 src/normalize/
   expression.ts index.ts query.ts types.ts
 src/ns/
@@ -131,7 +132,7 @@ What the directories hold:
 - `src/drivers/`: the pg, mysql2, better-sqlite3 and mssql adapters (`sumak/drivers/*`).
 - `src/migrate/`: diff, runner, schema objects, routines, policies, live readers per dialect.
 - `src/introspect/`: catalog readers per dialect, `generateSchemaCode`.
-- `src/cli/`: `sumak migrate / generate / introspect` and `defineConfig` (`sumak/cli`).
+- `src/cli/`: `sumak migrate <subcommand>`, `sumak introspect` and `defineConfig` (`sumak/cli`).
 - `src/normalize/`, `src/optimize/`: exact NbE normalization; opt-in rewrite rules (`createRule`).
 - `src/ns/tx.ts`: `tx`, the TCL node factories (public).
 - `src/utils/`: `bind.ts` (the parameter rule: plain values, `sql.json`, `sql.array`), `limits.ts` (parameter, row and name limits, checked at compile), `like.ts` (`escapeLike`), `integer.ts`, `json-path.ts`, `identifier.ts`.
@@ -287,7 +288,7 @@ Every statement run through an instance gives `onQuery` a start and an end or er
 
 ### Schema as code
 
-`defineSchema(...).views().functions().triggers().rls().policies()` describe the database as typed code: a view's rows and a function's arguments are typed, a function is called as `db.fn.<key>(args)`. `schemas: ["billing"]` lists the PostgreSQL / SQL Server namespaces of `"billing.invoices"` table keys, `sequences` holds PostgreSQL sequences, `roles` and `grants` PostgreSQL roles and table privileges, and `defineTable(name, columns, { catalog })` is a table in another database that the migration never touches. `diffSchemas` / `planMigration` / `applyMigration` take a `Schema` or a plain tables record. Removing a view, function, trigger, policy, RLS entry or grant is not gated by `allowDestructive`; `DROP TABLE` / `DROP COLUMN` / `DROP TYPE` and dropping a namespace, sequence or role are. Enums, functions, triggers, RLS, policies, sequences, roles and grants are PostgreSQL only; MySQL and SQLite throw for the DDL of a namespace or a sequence. A plan is ordered (a table is dropped after the foreign keys that depend on it) and every step is one statement; named constraints are compared by body, `renames` entries that match nothing throw `MigrationRenameError`, and a NOT NULL column added without a default needs `backfill`. A failed step throws `MigrationStepError`. `plan.modes[i]` says how a step commits: `shared` (one transaction with its neighbours), `own` (`ALTER TYPE … ADD VALUE`, first in the plan) or `none` (every step on MySQL and MariaDB); `MigrationStepError.applied` lists what stays committed. A change SQLite cannot ALTER rebuilds the table once (`src/migrate/rebuild-sqlite.ts`, `__sumak_new_<table>`); `run-rebuild.ts` runs it with foreign keys off and rolls back on a broken reference, view, or lost index, trigger, COLLATE, DEFERRABLE or ON CONFLICT; `rebuild-script.ts` prints it for `generate` so that a failed copy never drops the old table. NOT NULL and CHECK use ALTER with `sqliteDialect({ version: "3.53" })`. A type change of a column under a key takes the keys off and puts them back on MySQL, MariaDB and SQL Server (`lift-keys.ts`). `enumRebuild: true` (CLI config `migrate.enumRebuild`) rebuilds a PostgreSQL enum that loses or reorders values. `lock` is `"advisory"`, `false` or `{ acquire, release }`; the wait ends after `lockTimeoutMs` (30000) with `MigrationLockTimeoutError`, and `ddlLockTimeoutMs` limits the wait for a table lock (all lock SQL is in `src/migrate/lock.ts`). MySQL is never wrapped in BEGIN; on SQLite `--no-transaction` needs `--no-lock`. The CLI (`sumak migrate` / `generate` / `introspect`) reads the live database through `readLiveSchema()`, manages only the kinds the schema declares, needs `--allow-destructive` to drop live objects the schema lacks, takes a `defineSchema()` value or a `sumak()` instance as `schema()`, and builds its dialect with the defaults (the oldest version, no MariaDB flavor). The config keys `migrate` (`driver`, `lock`, `lockTimeoutMs`, `ddlLockTimeoutMs`, `enumRebuild`, `exclude`, `schemas`, `recreateViews`) and `introspect` (`include`, `exclude`, `schemas`, `types`) are read; `introspect` needs `--force` to overwrite a file.
+`defineSchema(...).views().functions().triggers().rls().policies()` describe the database as typed code: a view's rows and a function's arguments are typed, a function is called as `db.fn.<key>(args)`. `schemas: ["billing"]` lists the PostgreSQL / SQL Server namespaces of `"billing.invoices"` table keys, `sequences` holds PostgreSQL sequences, `roles` and `grants` PostgreSQL roles and table privileges, and `defineTable(name, columns, { catalog })` is a table in another database that the migration never touches. `diffSchemas` / `planMigration` / `applyMigration` take a `Schema` or a plain tables record. Removing a view, function, trigger, policy, RLS entry or grant is not gated by `allowDestructive`; `DROP TABLE` / `DROP COLUMN` / `DROP TYPE` and dropping a namespace, sequence or role are. Enums, functions, triggers, RLS, policies, sequences, roles and grants are PostgreSQL only; MySQL and SQLite throw for the DDL of a namespace or a sequence. A plan is ordered (a table is dropped after the foreign keys that depend on it) and every step is one statement; named constraints are compared by body, `renames` entries that match nothing throw `MigrationRenameError`, and a NOT NULL column added without a default needs `backfill`. A failed step throws `MigrationStepError`. `plan.modes[i]` says how a step commits: `shared` (one transaction with its neighbours), `own` (`ALTER TYPE … ADD VALUE`, first in the plan) or `none` (every step on MySQL and MariaDB); `MigrationStepError.applied` lists what stays committed. A change SQLite cannot ALTER rebuilds the table once (`src/migrate/rebuild-sqlite.ts`, `__sumak_new_<table>`); `run-rebuild.ts` runs it with foreign keys off and rolls back on a broken reference, view, or lost index, trigger, COLLATE, DEFERRABLE or ON CONFLICT; in a migration file the header `-- sumak:rebuild` asks for the same rules (`file-rebuild.ts`). NOT NULL and CHECK use ALTER with `sqliteDialect({ version: "3.53" })`. A type change of a column under a key takes the keys off and puts them back on MySQL, MariaDB and SQL Server (`lift-keys.ts`). `enumRebuild: true` (CLI config `migrate.enumRebuild`) rebuilds a PostgreSQL enum that loses or reorders values. `lock` is `"advisory"`, `false` or `{ acquire, release }`; the wait ends after `lockTimeoutMs` (30000) with `MigrationLockTimeoutError`, and `ddlLockTimeoutMs` limits the wait for a table lock (all lock SQL is in `src/migrate/lock.ts`). MySQL is never wrapped in BEGIN; on SQLite `--no-transaction` needs `--no-lock`. `sumak migrate generate` compares the newest snapshot with the schema and opens no database; `migrate up` applies the files; `migrate push` and `plan` read the live database through `readLiveSchema()`, manages only the kinds the schema declares, needs `--allow-destructive` to drop live objects the schema lacks, takes a `defineSchema()` value or a `sumak()` instance as `schema()`, and builds its dialect with the defaults (the oldest version, no MariaDB flavor). The config keys `migrate` (`driver`, `lock`, `lockTimeoutMs`, `ddlLockTimeoutMs`, `enumRebuild`, `exclude`, `schemas`, `recreateViews`) and `introspect` (`include`, `exclude`, `schemas`, `types`) are read; `introspect` needs `--force` to overwrite a file.
 
 ### DDL printing
 

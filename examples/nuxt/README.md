@@ -42,5 +42,5 @@ Set a `tid` cookie in the browser (`tid=1`) to scope to tenant 1.
 
 ## Notes
 
-- Targets **Node 24+**. Nuxt 4 runs on older Node versions but the CLI example uses the `sumak migrate up` command which expects a recent Node.
+- Targets **Node 24+**. Nuxt 4 runs on older Node versions but the CLI example uses the `sumak migrate push` command which expects a recent Node.
 - `compatibilityDate` pins Nitro's feature surface — bump it when upgrading Nuxt / Nitro to pick up the matching defaults.

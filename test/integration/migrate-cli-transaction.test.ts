@@ -46,7 +46,7 @@ const config: CliConfig = {
 }
 
 const up = (flags: Record<string, string | boolean>) =>
-  migrateCommand(config, { flags, positional: ["up"] })
+  migrateCommand(config, { flags, positional: ["push"] })
 
 const tables = () => db.prepare("SELECT name FROM sqlite_master WHERE name = 't'").all([])
 

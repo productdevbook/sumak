@@ -8,6 +8,7 @@ import type {
   DropViewNode,
 } from "../ast/ddl-nodes.ts"
 import { SumakError } from "../errors.ts"
+import { joinTableKey } from "../schema/table-key.ts"
 
 export class EnumMigrationError extends SumakError {
   readonly code = "SUMAK_MIGRATE_ENUM"
@@ -143,7 +144,7 @@ export function diffViews(
     if (!after[name]) removed.add(name)
     else if (
       canonicalJson(before[name]) !== canonicalJson(after[name]) ||
-      [...callNames(before[name]!.asSelect)].some((f) => droppedFunctions.has(f))
+      [...callNames(viewQuery(before[name]!))].some((f) => droppedFunctions.has(f))
     ) {
       rebuild.add(name)
     }
@@ -181,11 +182,11 @@ function dropViewNode(node: CreateViewNode): DropViewNode {
   return out
 }
 
-function viewDeps(views: ViewsMap): Map<string, Set<string>> {
+export function viewDeps(views: ViewsMap): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>()
   for (const [name, node] of Object.entries(views)) {
     const refs = new Set<string>()
-    collectTableRefs(node.asSelect, refs)
+    collectTableRefs(viewQuery(node), refs)
     out.set(name, new Set([...refs].filter((r) => r !== name && views[r] !== undefined)))
   }
   const named = new Map<string, string[]>()
@@ -219,9 +220,36 @@ function reaches(
 function rawText(value: unknown): string {
   if (value === null || typeof value !== "object") return ""
   if (Array.isArray(value)) return value.map(rawText).join("")
+  if (noted.get(value)?.tables !== undefined) return ""
   const obj = value as Record<string, unknown>
   const own = obj["type"] === "raw" && typeof obj["sql"] === "string" ? ` ${obj["sql"]} ` : ""
   return own + Object.values(obj).map(rawText).join("")
+}
+
+const viewQuery = (node: CreateViewNode): unknown => node.asSelect ?? node.asRaw
+
+interface References {
+  readonly tables?: readonly string[] | undefined
+  readonly calls?: readonly string[] | undefined
+}
+
+const noted = new WeakMap<object, References>()
+
+/** Say what a raw part of a snapshot reads and calls; its text does not tell. */
+export function noteReferences<T extends object>(node: T, references: References): T {
+  noted.set(node, references)
+  return node
+}
+
+/** The tables and views a query names, as table keys. */
+export function tableNames(value: unknown, into: Set<string> = new Set()): Set<string> {
+  if (value === null || typeof value !== "object") return into
+  const obj = value as Record<string, unknown>
+  if (obj["type"] === "table_ref" && typeof obj["name"] === "string") {
+    into.add(joinTableKey(obj["schema"] as string | undefined, obj["name"]))
+  }
+  for (const v of Object.values(obj)) tableNames(v, into)
+  return into
 }
 
 function collectTableRefs(value: unknown, into: Set<string>): void {
@@ -232,6 +260,7 @@ function collectTableRefs(value: unknown, into: Set<string>): void {
   }
   const obj = value as Record<string, unknown>
   if (obj["type"] === "table_ref" && typeof obj["name"] === "string") into.add(obj["name"])
+  for (const name of noted.get(obj)?.tables ?? []) into.add(name)
   for (const v of Object.values(obj)) collectTableRefs(v, into)
 }
 
@@ -243,6 +272,7 @@ export function callNames(value: unknown, into: Set<string> = new Set()): Set<st
   }
   const obj = value as Record<string, unknown>
   if (obj["type"] === "function_call" && typeof obj["name"] === "string") into.add(obj["name"])
+  for (const name of noted.get(obj)?.calls ?? []) into.add(name)
   for (const v of Object.values(obj)) callNames(v, into)
   return into
 }

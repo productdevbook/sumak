@@ -9,7 +9,7 @@ export type SchemaSource = Schema<any> | Sumak<any, any>
  * User-facing config file shape. A project places a `sumak.config.ts`
  * at the repository root (or passes `--config <path>`) exporting
  * `defineConfig({...})`. The CLI loads it with dynamic `import()` and
- * uses it to wire up migrate / introspect / generate.
+ * uses it to wire up migrate / introspect.
  *
  * ```ts
  * // sumak.config.ts
@@ -27,6 +27,7 @@ export type SchemaSource = Schema<any> | Sumak<any, any>
  *   driver: () => pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
  *   schema: () => schema,
  *   // optional:
+ *   migrations: "./db/migrations",
  *   outFile: "./src/schema.generated.ts",
  * })
  * ```
@@ -52,25 +53,27 @@ export interface CliConfig {
    */
   readonly schema: () => SchemaSource | Promise<SchemaSource>
   /**
-   * Output path for `sumak generate` / `sumak introspect`. Defaults to
-   * `./sumak-generated.ts` when omitted.
+   * The directory of the migration files, their snapshots and `sumak.sum`, from the working
+   * directory. Default: `./migrations`.
    */
+  readonly migrations?: string
+  /** Output path for `sumak introspect`; stdout when omitted. */
   readonly outFile?: string
   /**
    * Database / schema namespace override. For PG + MSSQL this is the
    * schema name (defaults to `public` / `dbo`); for MySQL the database
-   * name (defaults to whatever `DATABASE()` reports). `migrate` and `generate`
-   * read and write only this PostgreSQL schema.
+   * name (defaults to whatever `DATABASE()` reports). `migrate` reads and writes
+   * only this PostgreSQL schema, and `sumak_migrations` is in it.
    */
   readonly namespace?: string
   /**
-   * PostgreSQL schemas to read besides `namespace`. `migrate` and `generate` default to the
+   * PostgreSQL schemas to read besides `namespace`. `migrate push` and `plan` default to the
    * `schemas` of the schema definition; `introspect` reads only `namespace` unless this is set.
    */
   readonly namespaces?: readonly string[]
   /**
-   * Settings of `migrate`; `generate` uses `driver`, `enumRebuild`, `exclude`, `schemas` and
-   * `recreateViews` too.
+   * Settings of `migrate`. `exclude`, `schemas` and `recreateViews` are for the subcommands that
+   * read the live database; `migrate generate` opens none.
    *
    * ```ts
    * import { Pool } from "pg"
@@ -104,7 +107,7 @@ export interface CliConfig {
     readonly ddlLockTimeoutMs?: number
     /**
      * Rebuild a PostgreSQL enum that loses or reorders values, instead of refusing the change;
-     * `generate` reads it too. It needs `--allow-destructive` as well. See `enumRebuild` of
+     * `migrate generate`, `push` and `plan` read it. It needs `--allow-destructive` as well. See `enumRebuild` of
      * `diffSchemas`.
      */
     readonly enumRebuild?: boolean

@@ -1,5 +1,6 @@
 import type { Driver } from "../driver/types.ts"
 import { UnsafeInputError } from "../errors.ts"
+import { HISTORY_TABLE } from "../migrate/history-table.ts"
 import { isDefaultName, ownType } from "./own-type.ts"
 import type { ReadType } from "./own-type.ts"
 import { generatedExpression, indexTerms, namedKeys } from "./sqlite-sql.ts"
@@ -26,7 +27,7 @@ import type {
 export async function introspectSqlite(driver: Driver): Promise<IntrospectedSchema> {
   const tables = (await driver.query(
     `SELECT name, sql FROM sqlite_master
-       WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+       WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '${HISTORY_TABLE}'
        ORDER BY name`,
     [],
   )) as { name: string; sql: string | null }[]

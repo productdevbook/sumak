@@ -10,6 +10,7 @@ import { quoteIdentifier } from "../utils/identifier.ts"
 import type { MigrationDb } from "./db.ts"
 import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
 import type { SchemaLike } from "./diff.ts"
+import { HISTORY_TABLE } from "./history-table.ts"
 import type { LiveColumn, Outcome } from "./live-shared.ts"
 import {
   brandedSchema,
@@ -271,7 +272,8 @@ export async function readLiveMysql(
     await names(
       driver,
       `SELECT table_name AS name FROM information_schema.tables
-      WHERE table_schema = ? AND table_type = 'BASE TABLE' ORDER BY table_name`,
+      WHERE table_schema = ? AND table_type = 'BASE TABLE' AND table_name <> '${HISTORY_TABLE}'
+      ORDER BY table_name`,
       [database],
     )
   ).filter((name) => !excluded(name))

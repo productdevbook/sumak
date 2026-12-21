@@ -8,6 +8,7 @@ import type { NormalizedTable } from "../schema/table.ts"
 import type { MigrationDb } from "./db.ts"
 import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
 import type { SchemaLike } from "./diff.ts"
+import { HISTORY_TABLE } from "./history-table.ts"
 import type { LiveColumn, Outcome } from "./live-shared.ts"
 import {
   brandedSchema,
@@ -79,7 +80,7 @@ async function inOrder(
 }
 
 async function readState(driver: Driver, schema: string): Promise<MssqlState> {
-  const own = `s.name = @p0 AND t.is_ms_shipped = 0`
+  const own = `s.name = @p0 AND t.is_ms_shipped = 0 AND t.name <> '${HISTORY_TABLE}'`
   const [columnRows, keyRows, checkRows, fkRows, indexRows, viewRows] = await inOrder(driver, [
     [
       `SELECT t.name AS tbl, c.name AS name, ty.name AS type_name, c.max_length, c.precision, c.scale,

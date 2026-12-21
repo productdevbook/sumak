@@ -13,7 +13,7 @@ Minimal Express 5 server: paginated streaming, transactional writes, AbortSignal
 ```bash
 export DATABASE_URL="postgres://postgres:pg@localhost:5432/postgres"
 bun install
-bun run migrate     # creates tables via `sumak migrate up`
+bun run migrate     # creates tables via `sumak migrate push`
 bun run dev
 ```
 
