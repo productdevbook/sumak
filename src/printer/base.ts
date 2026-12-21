@@ -26,6 +26,9 @@ import type {
   IsNullNode,
   JoinNode,
   JsonAccessNode,
+  JsonFromNode,
+  JsonOutput,
+  JsonShape,
   LiteralNode,
   NamedWindow,
   OnConflictNode,
@@ -92,6 +95,7 @@ import {
   TABLE_FUNCTION_FEATURES,
   WINDOW_ONLY_FUNCTIONS,
 } from "./function-tables.ts"
+import { ORDINAL, withOrdinal } from "./json-from.ts"
 import { assertTies } from "./ranked-select.ts"
 import { rowCountParam } from "./row-count.ts"
 import type { RowCountKind } from "./row-count.ts"
@@ -222,6 +226,7 @@ export class BasePrinter implements Printer {
       case "quantified":
       case "grouping":
       case "date_interval":
+      case "json_from":
         return this.printExpression(node)
       default:
         return assertNever(node, "BasePrinter.printNode")
@@ -700,9 +705,62 @@ export class BasePrinter implements Printer {
         return this.printGrouping(node)
       case "date_interval":
         return this.printDateInterval(node)
+      case "json_from":
+        return this.printJsonFrom(node)
       default:
         return assertNever(node, "BasePrinter.printExpression")
     }
+  }
+
+  /** The outputs of a `json_from`, which only the compile pipeline knows. */
+  protected jsonOutputs(node: JsonFromNode): readonly JsonOutput[] {
+    if (node.outputs === undefined) {
+      throw new InvalidNodeError("a json_from node prints only through a sumak() instance")
+    }
+    return node.outputs
+  }
+
+  /** `(query) AS "sumak_t"`, where an ordered array query also numbers its rows as `sumak_o`. */
+  protected printJsonRows(node: JsonFromNode, ordered: boolean): string {
+    return this.printSubquery({
+      type: "subquery",
+      query: ordered ? withOrdinal(node.query) : node.query,
+      alias: "sumak_t",
+    })
+  }
+
+  protected jsonColumn(name: string): string {
+    return `${quoteIdentifier("sumak_t", this.dialect)}.${quoteIdentifier(name, this.dialect)}`
+  }
+
+  /** `sql` as the JSON of `shape` holds it; `rebuilder` in query/json-shape.ts turns it back. */
+  protected printJsonValue(shape: JsonShape, sql: string): string {
+    switch (shape) {
+      case "int64":
+      case "numeric":
+      case "text":
+        return `${sql}::text`
+      case "textArray":
+        return `${sql}::text[]`
+      case "binary":
+        return `encode(${sql}, 'hex')`
+      default:
+        return sql
+    }
+  }
+
+  protected printJsonFrom(node: JsonFromNode): string {
+    const ordered = node.kind === "array" && node.query.orderBy.length > 0
+    const row = quoteIdentifier("sumak_r", this.dialect)
+    const items = this.jsonOutputs(node).map(({ name, shape }) => {
+      const column = this.jsonColumn(name)
+      const value = this.printJsonValue(shape, column)
+      return value === column ? column : `${value} AS ${quoteIdentifier(name, this.dialect)}`
+    })
+    const order = ordered ? ` ORDER BY ${this.jsonColumn(ORDINAL)}` : ""
+    const value =
+      node.kind === "array" ? `coalesce(json_agg(${row}${order}), '[]')` : `to_json(${row})`
+    return `(SELECT ${value} FROM ${this.printJsonRows(node, ordered)} CROSS JOIN LATERAL (SELECT ${items.join(", ")}) AS ${row})`
   }
 
   /**

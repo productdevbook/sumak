@@ -83,6 +83,7 @@ export type {
 } from "./schema/index.ts"
 
 // ─── Expressions (the SQL functions are exported per dialect: "sumak/pg" and the others) ──
+export { jsonArrayFrom, jsonObjectFrom } from "./query/json-from.ts"
 export { and, column, exists, expr, not, notExists, or, scalar, val } from "./query/expression.ts"
 export type {
   Aliased,
@@ -112,6 +113,8 @@ export type {
 } from "./query/select.ts"
 export type { RecursiveOptions, WithOptions } from "./query/cte.ts"
 export type { MssqlQueryHint, MssqlTableHint, QueryOptions, TableHints } from "./ast/hints.ts"
+export type { SchemaRelations } from "./query/with-relations.ts"
+export type { Relation } from "./schema/relations.ts"
 export type { SoftDeleteBuilder } from "./query/soft-delete.ts"
 export type { GraphTable } from "./query/sources.ts"
 export type { UpdateBuilder } from "./query/update.ts"

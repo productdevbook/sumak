@@ -9,7 +9,7 @@ import { ListenerGuard } from "./driver/listeners.ts"
 import { logListener } from "./driver/log.ts"
 import type { LogOption } from "./driver/log.ts"
 import { buildResultPlan } from "./driver/result-plan.ts"
-import type { ResultPlan } from "./driver/result-plan.ts"
+import type { NestedPlan, ResultPlan } from "./driver/result-plan.ts"
 import { buildOutputSources } from "./driver/result-sources.ts"
 import type { OutputSources } from "./driver/result-sources.ts"
 import { rowSchemaOf } from "./driver/row-validation.ts"
@@ -36,6 +36,7 @@ import type { HookName, SumakHooks } from "./plugin/hooks.ts"
 import { withBinding } from "./plugin/late-bound.ts"
 import type { Binding } from "./plugin/late-bound.ts"
 import { PluginManager } from "./plugin/plugin-manager.ts"
+import { deriveResultContext } from "./plugin/result-context.ts"
 import { SoftDeletePlugin } from "./plugin/soft-delete.ts"
 import { schemaTableKeys, tableKey } from "./plugin/table-key.ts"
 import type { ResultContext, SumakPlugin } from "./plugin/types.ts"
@@ -61,6 +62,7 @@ import type { GraphTable } from "./query/sources.ts"
 import { sql } from "./query/sql.ts"
 import type { Interpolated } from "./query/sql.ts"
 import type { UpdateBuilder } from "./query/update.ts"
+import type { SchemaRelations } from "./query/with-relations.ts"
 import { writeRoot } from "./query/write-root.ts"
 import type { WriteRoot } from "./query/write-root.ts"
 import { assertCatalogDialect } from "./schema/catalog.ts"
@@ -305,7 +307,12 @@ function rebuild(core: Core, plugins: readonly SumakPlugin[], hooks: Hookable): 
 }
 
 export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
-  extends SchemaRoot<ReadableDb<S>, S["__fns"], D>
+  extends SchemaRoot<
+    ReadableDb<S>,
+    S["__fns"],
+    D,
+    ReadableDb<S> & SchemaRelations<S["__relations"]>
+  >
   implements SumakExecutor
 {
   readonly #core: Core
@@ -315,6 +322,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   readonly #ctx: QueryContext
   readonly #plans = new WeakMap<ASTNode, ResultPlan>()
   readonly #sources = new WeakMap<ASTNode, OutputSources>()
+  readonly #contexts = new WeakMap<NestedPlan, ResultContext>()
 
   /** The `defineSchema()` value this instance was built from. */
   readonly definition: S
@@ -554,6 +562,23 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     return plan.columns.length === 0 && plan.aggregates === undefined ? undefined : plan
   }
 
+  /** The per-row result plugins on the rows inside nested columns; hooks see the outer rows only. */
+  transformNested(
+    rows: Row[],
+    nested: readonly NestedPlan[],
+    sources: OutputSources | undefined,
+  ): void {
+    this.#core.manager.transformNested(rows, nested, sources, (plan, outputSources) => {
+      let ctx = this.#contexts.get(plan)
+      if (ctx === undefined) {
+        ctx = deriveResultContext(plan.query, schemaTableKeys(this.#core.schema))
+        if (outputSources !== undefined) ctx = { ...ctx, outputSources }
+        this.#contexts.set(plan, ctx)
+      }
+      return ctx
+    })
+  }
+
   /** Which columns each output of `node` reads; `undefined` unless a plugin needs it. */
   outputSources(node: ASTNode): OutputSources | undefined {
     if (!this.#core.manager.needsOutputSources()) return undefined
@@ -643,6 +668,7 @@ function compileWith(
     core.dialect.name,
     core.hidesParams,
     core.inList,
+    core.dialect.engine === "mariadb",
   )
   ast = mapNames(annotated.node, nameMapOf(core.schema), annotated.functions)
   ast = withCatalogs(ast, core.schema.normalized)

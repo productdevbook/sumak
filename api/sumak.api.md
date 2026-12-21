@@ -1990,7 +1990,7 @@ export interface ExpressionLike<T> {
 
 ````ts
 /** @experimental */
-export type ExpressionNode = ColumnRefNode | LiteralNode | BinaryOpNode | UnaryOpNode | FunctionCallNode | ParamNode | RawNode | SubqueryNode | BetweenNode | InNode | IsNullNode | IsJsonNode | CaseNode | CastNode | CollateNode | ExistsNode | StarNode | JsonAccessNode | ArrayExprNode | WindowFunctionNode | AliasedExprNode | FullTextSearchNode | TupleNode | QuantifiedExprNode | GroupingExprNode | DateIntervalNode;
+export type ExpressionNode = ColumnRefNode | LiteralNode | BinaryOpNode | UnaryOpNode | FunctionCallNode | ParamNode | RawNode | SubqueryNode | BetweenNode | InNode | IsNullNode | IsJsonNode | CaseNode | CastNode | CollateNode | ExistsNode | StarNode | JsonAccessNode | ArrayExprNode | WindowFunctionNode | AliasedExprNode | FullTextSearchNode | TupleNode | QuantifiedExprNode | GroupingExprNode | DateIntervalNode | JsonFromNode;
 ````
 
 ## FEATURES
@@ -6146,7 +6146,8 @@ export interface QueryOptions {
 - declared in: dist/query/select.d.mts
 
 ````ts
-export declare class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
+/** `Source`: the tables and relations `.with({ ... })` reads; `never` where it cannot be used. */
+export declare class QueryRoot<D, Dia extends SQLDialect = SQLDialect, Source = any> {
   #private;
   constructor(ctx: QueryContext, ctes?: Chain<CTENode>, outer?: readonly VisibleCte[]);
   /**
@@ -6166,11 +6167,11 @@ export declare class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
    * // MySQL: SELECT `id` FROM `users` USE INDEX (`users_name`)
    * ```
    */
-  selectFrom<T extends keyof D & string>(table: T): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T>; }, NoColumns, D, Dia>;
-  selectFrom<T extends keyof D & string, A extends string>(table: T, alias: A): SelectBuilder<{ [K in A]: SelectRow<D, T>; }, NoColumns, D, Dia>;
-  selectFrom<T extends keyof D & string>(table: T, options: FromOptions): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T>; }, NoColumns, D, Dia>;
-  selectFrom<T extends keyof D & string, A extends string>(table: T, alias: A, options: FromOptions): SelectBuilder<{ [K in A]: SelectRow<D, T>; }, NoColumns, D, Dia>;
-  selectFrom<A extends string, R>(source: DerivedTable<A, R> | GraphSource<A, R>): SelectBuilder<{ [K in A]: R; }, NoColumns, D, Dia>;
+  selectFrom<T extends keyof D & string>(table: T): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T>; }, NoColumns, D, Dia, FromOf<Source, T>>;
+  selectFrom<T extends keyof D & string, A extends string>(table: T, alias: A): SelectBuilder<{ [K in A]: SelectRow<D, T>; }, NoColumns, D, Dia, FromOf<Source, T>>;
+  selectFrom<T extends keyof D & string>(table: T, options: FromOptions): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T>; }, NoColumns, D, Dia, FromOf<Source, T>>;
+  selectFrom<T extends keyof D & string, A extends string>(table: T, alias: A, options: FromOptions): SelectBuilder<{ [K in A]: SelectRow<D, T>; }, NoColumns, D, Dia, FromOf<Source, T>>;
+  selectFrom<A extends string, R>(source: DerivedTable<A, R> | GraphSource<A, R>): SelectBuilder<{ [K in A]: R; }, NoColumns, D, Dia, never>;
   /**
    * Starts a SELECT with no FROM: the values of its expressions, in one row. The callback gets no
    * tables. PostgreSQL would read an untyped value as text, so a value there is cast.
@@ -6182,7 +6183,7 @@ export declare class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
    * // params: [1]
    * ```
    */
-  select<R extends Record<string, ExpressionLike<unknown>>>(fields: () => R): SelectBuilder<NoColumns, WidenedFields<R>, D, Dia>;
+  select<R extends Record<string, ExpressionLike<unknown>>>(fields: () => R): SelectBuilder<NoColumns, WidenedFields<R>, D, Dia, never>;
   /**
    * Starts a SELECT from a random sample of a table's rows. PostgreSQL and SQL Server; SQL Server
    * samples pages (`method: "system"`) and takes a seed from 1. Conditions, also the ones a plugin
@@ -6194,8 +6195,8 @@ export declare class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
    * // SELECT "id" FROM "users" TABLESAMPLE BERNOULLI (1) REPEATABLE (42)
    * ```
    */
-  tableSample<T extends keyof D & string>(table: T & Sampled<Dia>, sample: TableSampleOptions<Dia>): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T>; }, NoColumns, D, Dia>;
-  tableSample<T extends keyof D & string, A extends string>(table: T & Sampled<Dia>, sample: TableSampleOptions<Dia>, alias: A): SelectBuilder<{ [K in A]: SelectRow<D, T>; }, NoColumns, D, Dia>;
+  tableSample<T extends keyof D & string>(table: T & Sampled<Dia>, sample: TableSampleOptions<Dia>): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T>; }, NoColumns, D, Dia, FromOf<Source, T>>;
+  tableSample<T extends keyof D & string, A extends string>(table: T & Sampled<Dia>, sample: TableSampleOptions<Dia>, alias: A): SelectBuilder<{ [K in A]: SelectRow<D, T>; }, NoColumns, D, Dia, FromOf<Source, T>>;
   /**
    * Counts the rows of a table, all of them or the ones a condition keeps. Plugins apply:
    * `softDelete` leaves deleted rows out.
@@ -6240,7 +6241,7 @@ export declare class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
    * // params: [1, 10]
    * ```
    */
-  withRecursive<N extends string, R, R2, Ord extends string = never, Cycle extends string = never, Path extends string = never>(name: N, seed: RowSource<R>, step: (root: QueryRoot<D & { [K in N]: R; }, Dia>) => RowSource<R2> & StepMatch<R, R2>, options?: RecursiveOptions<NoInfer<R>, Ord, Cycle, Path>): QueryRoot<D & { [K in N]: RecursiveRow<R, Ord, Cycle, Path>; }, Dia>;
+  withRecursive<N extends string, R, R2, Ord extends string = never, Cycle extends string = never, Path extends string = never>(name: N, seed: RowSource<R>, step: (root: QueryRoot<D & { [K in N]: R; }, Dia, never>) => RowSource<R2> & StepMatch<R, R2>, options?: RecursiveOptions<NoInfer<R>, Ord, Cycle, Path>): QueryRoot<D & { [K in N]: RecursiveRow<R, Ord, Cycle, Path>; }, Dia, Source>;
   /**
    * Starts a query that has a common table expression. The query reads it by name.
    * `materialized` says whether it is computed on its own (PostgreSQL and SQLite), `columns`
@@ -6261,7 +6262,7 @@ export declare class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
    * // WITH "ids" ("id") AS MATERIALIZED (SELECT "id" FROM "users") SELECT "id" FROM "ids"
    * ```
    */
-  with<N extends string, R>(name: N, query: RowSource<R>, options?: WithOptions<R>): QueryRoot<D & { [K in N]: R; }, Dia>;
+  with<N extends string, R>(name: N, query: RowSource<R>, options?: WithOptions<R>): QueryRoot<D & { [K in N]: R; }, Dia, Source>;
 }
 ````
 
@@ -6409,6 +6410,31 @@ export interface RecursiveOptions<R, Ord extends string = string, Cycle extends 
   readonly distinct?: boolean;
   readonly search?: SearchOptions<R, Ord>;
   readonly cycle?: CycleOptions<R, Cycle, Path>;
+}
+````
+
+## Relation
+
+- stability: stable
+- declared in: dist/schema/relations.d.mts
+
+````ts
+/**
+ * What `one()` and `many()` return: a value for `relations` of `defineSchema()`.
+ *
+ * ```ts
+ * import type { Relation } from "sumak"
+ *
+ * const describe = (relation: Relation) =>
+ *   `${relation.kind} ${relation.table} (${relation.to.join(", ")})`
+ * ```
+ */
+export declare class Relation<K extends "one" | "many" = "one" | "many", T extends string = string, F = unknown> {
+  readonly __from: F;
+  readonly kind: K;
+  readonly table: T;
+  readonly from: readonly string[];
+  readonly to: readonly string[];
 }
 ````
 
@@ -6680,7 +6706,7 @@ export interface SafeError {
 - declared in: dist/schema/define-schema.d.mts
 
 ````ts
-export interface Schema<T extends TablesConfig = any, V = any, F = any, R = any> {
+export interface Schema<T extends TablesConfig = any, V = any, F = any, R = any, Rel = any> {
   readonly __brand: "sumak.schema";
   readonly tables: T;
   /** The tables lowered to the form migrate, introspect and `sumak()` read. Computed once, by `defineSchema`. */
@@ -6690,16 +6716,37 @@ export interface Schema<T extends TablesConfig = any, V = any, F = any, R = any>
   readonly __db: DbOf<T>;
   readonly __views: V;
   readonly __fns: F;
+  readonly __relations: Rel;
   /**
    * Views, written as queries on the tables and the views before them. A view's row type is the
    * row of its query. Views are read-only: they are not accepted by insert, update or delete.
    */
-  views<NV extends Record<string, ViewEntry>>(define: (context: ViewContext<Readable<T, V>, F>) => NV): Schema<T, V & ViewRows<NV>, F, R>;
+  views<NV extends Record<string, ViewEntry>>(define: (context: ViewContext<Readable<T, V>, F>) => NV): Schema<T, V & ViewRows<NV>, F, R, Rel>;
   /** Functions, keyed by the name they are called by: `db.fn.<key>(args)`. */
-  functions<NF extends Record<string, TypedFunction<any, any>>>(define: (context: FunctionContext<Readable<T, V>, F>) => NF): Schema<T, V, F & NF, R>;
-  triggers(define: (context: TriggerContext<DbOf<T>, keyof F & string>) => readonly CreateTriggerNode[]): Schema<T, V, F, R>;
-  rls(modes: Partial<Record<keyof T & string, RlsMode>>): Schema<T, V, F, R>;
-  policies(define: (context: PolicyContext<DbOf<T>, R>) => readonly CreatePolicyNode[]): Schema<T, V, F, R>;
+  functions<NF extends Record<string, TypedFunction<any, any>>>(define: (context: FunctionContext<Readable<T, V>, F>) => NF): Schema<T, V, F & NF, R, Rel>;
+  triggers(define: (context: TriggerContext<DbOf<T>, keyof F & string>) => readonly CreateTriggerNode[]): Schema<T, V, F, R, Rel>;
+  rls(modes: Partial<Record<keyof T & string, RlsMode>>): Schema<T, V, F, R, Rel>;
+  policies(define: (context: PolicyContext<DbOf<T>, R>) => readonly CreatePolicyNode[]): Schema<T, V, F, R, Rel>;
+}
+````
+
+## SchemaRelations
+
+- stability: stable
+- declared in: dist/query/with-relations.d.mts
+
+````ts
+/**
+ * The relations of the schema, carried by the tables a query root reads.
+ *
+ * ```ts
+ * import type { ReadableDb, Schema, SchemaRelations } from "sumak"
+ *
+ * type Source<S extends Schema> = ReadableDb<S> & SchemaRelations<S["__relations"]>
+ * ```
+ */
+export interface SchemaRelations<Rel> {
+  readonly [RELATIONS]: Rel;
 }
 ````
 
@@ -6718,7 +6765,7 @@ export declare abstract class SecurityError extends SumakError {}
 - declared in: dist/query/select.d.mts
 
 ````ts
-export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> implements RowSource<O> {
+export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect, F = any> implements RowSource<O> {
   #private;
   readonly __row: O;
   /**
@@ -6735,10 +6782,10 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // params: [1]
    * ```
    */
-  select<R extends Record<string, ExpressionLike<unknown>>>(fields: (tables: Tables<S>) => R): SelectBuilder<S, Merge<O, FieldTypes<R>>, D, Dia>;
-  select<R extends Record<string, ExpressionLike<unknown>>>(fields: R): SelectBuilder<S, Merge<O, FieldTypes<R>>, D, Dia>;
-  select<A extends Aliased<unknown, string>[]>(...items: A): SelectBuilder<S, Merge<O, AliasedFields<A>>, D, Dia>;
-  select<K extends ColumnName<S>>(...names: (K & Unambiguous<S, NoColumns, K>)[]): SelectBuilder<S, Merge<O, { [P in K]: TypeOfColumn<S, P>; }>, D, Dia>;
+  select<R extends Record<string, ExpressionLike<unknown>>>(fields: (tables: Tables<S>) => R): SelectBuilder<S, Merge<O, FieldTypes<R>>, D, Dia, F>;
+  select<R extends Record<string, ExpressionLike<unknown>>>(fields: R): SelectBuilder<S, Merge<O, FieldTypes<R>>, D, Dia, F>;
+  select<A extends Aliased<unknown, string>[]>(...items: A): SelectBuilder<S, Merge<O, AliasedFields<A>>, D, Dia, F>;
+  select<K extends ColumnName<S>>(...names: (K & Unambiguous<S, NoColumns, K>)[]): SelectBuilder<S, Merge<O, { [P in K]: TypeOfColumn<S, P>; }>, D, Dia, F>;
   /**
    * Selects every column of the query, or of one table in it when a table name is given.
    *
@@ -6748,8 +6795,8 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT * FROM "users"
    * ```
    */
-  selectAll(this: NoDuplicateColumns<S, SelectBuilder<S, O, D, Dia>>): SelectBuilder<S, Merge<O, AllColumns<S>>, D, Dia>;
-  selectAll<A extends keyof S & string>(table: A): SelectBuilder<S, Merge<O, S[A]>, D, Dia>;
+  selectAll(this: NoDuplicateColumns<S, SelectBuilder<S, O, D, Dia, F>>): SelectBuilder<S, Merge<O, AllColumns<S>>, D, Dia, F>;
+  selectAll<A extends keyof S & string>(table: A): SelectBuilder<S, Merge<O, S[A]>, D, Dia, F>;
   /**
    * Selects every column of the FROM table except the named ones, as an explicit list in schema
    * order. The list is fixed by the schema, so a column the database gained is not selected. Call it
@@ -6761,7 +6808,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id", "userId", "title" FROM "posts"
    * ```
    */
-  selectAllExcept<K extends ColumnName<S>>(this: BeforeJoins<S>, ...names: K[]): SelectBuilder<S, Merge<O, Omit<AllColumns<S>, K>>, D, Dia>;
+  selectAllExcept<K extends ColumnName<S>>(this: BeforeJoins<S>, ...names: K[]): SelectBuilder<S, Merge<O, Omit<AllColumns<S>, K>>, D, Dia, F>;
   /**
    * Reads soft-deleted rows too. With the `softDelete` plugin a read adds `deletedAt IS
    * NULL` unless this is called.
@@ -6772,7 +6819,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id" FROM "users"
    * ```
    */
-  includeDeleted(): SelectBuilder<S, O, D, Dia>;
+  includeDeleted(): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Reads only the soft-deleted rows: the `softDelete` plugin adds `deletedAt IS NOT NULL`.
    *
@@ -6782,7 +6829,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id" FROM "users" WHERE ("deletedAt" IS NOT NULL)
    * ```
    */
-  onlyDeleted(): SelectBuilder<S, O, D, Dia>;
+  onlyDeleted(): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Opts this query out of the `multiTenant({ strict: true })` check that stops a listed and
    * an unlisted table meeting in one SELECT. Listed tables stay filtered. Give the reason; query
@@ -6803,7 +6850,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    */
   crossTenant(opts: {
     reason: string;
-  }): SelectBuilder<S, O, D, Dia>;
+  }): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Names the statement in query events, logs and spans. `toSQL()` does not change; with
    * `sumak({ sqlComments: true })` the text sent starts with `/* label=... *\/`. The run option
@@ -6816,7 +6863,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id" FROM "users"
    * ```
    */
-  label(name: string): SelectBuilder<S, O, D, Dia>;
+  label(name: string): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Removes duplicate rows: `SELECT DISTINCT`.
    *
@@ -6826,7 +6873,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT DISTINCT "name" FROM "users"
    * ```
    */
-  distinct(): SelectBuilder<S, O, D, Dia>;
+  distinct(): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Keeps the first row of each group of the named columns (`DISTINCT ON`). Order by the
    * same columns first, then by what chooses the row. The other databases have no such
@@ -6846,8 +6893,8 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * //   `posts`) AS `sumak_d` WHERE (`sumak_rn` = 1) ORDER BY `sumak_o0` ASC
    * ```
    */
-  distinctOn<C extends ColumnName<S> | (keyof O & string)>(...names: (C & Unambiguous<S, O, C>)[]): SelectBuilder<S, O, D, Dia>;
-  distinctOn(by: (tables: Tables<S>) => ExpressionLike<unknown> | ExpressionLike<unknown>[]): SelectBuilder<S, O, D, Dia>;
+  distinctOn<C extends ColumnName<S> | (keyof O & string)>(...names: (C & Unambiguous<S, O, C>)[]): SelectBuilder<S, O, D, Dia, F>;
+  distinctOn(by: (tables: Tables<S>) => ExpressionLike<unknown> | ExpressionLike<unknown>[]): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Adds a condition. The callback gets the scope; several calls are joined with AND.
    *
@@ -6858,7 +6905,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // params: [18]
    * ```
    */
-  where(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia>;
+  where(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Adds an equality for every key of the object; `null` means `IS NULL`. The keys are columns
    * of the `selectFrom()` table, so call it before a join. A key that is `undefined` throws.
@@ -6873,7 +6920,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // params: [true]
    * ```
    */
-  whereEq(this: IsUnion<keyof S> extends true ? Problem<"whereEq() reads the selectFrom() table: call it before the joins, or use where()"> : unknown, values: Equalities<S[keyof S]>): SelectBuilder<S, O, D, Dia>;
+  whereEq(this: IsUnion<keyof S> extends true ? Problem<"whereEq() reads the selectFrom() table: call it before the joins, or use where()"> : unknown, values: Equalities<S[keyof S]>): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Adds a condition joined to the earlier `where()` with OR.
    *
@@ -6888,7 +6935,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // params: [true, 65]
    * ```
    */
-  orWhere(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia>;
+  orWhere(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Filters groups after `groupBy()`. Several calls are joined with AND.
    *
@@ -6904,7 +6951,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // params: [1]
    * ```
    */
-  having(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia>;
+  having(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Groups rows by columns or by the expressions a callback returns.
    *
@@ -6917,8 +6964,8 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "userId" AS "userId", COUNT(*) AS "total" FROM "posts" GROUP BY "userId"
    * ```
    */
-  groupBy<C extends ColumnName<S> | (keyof O & string)>(...names: (C & Unambiguous<S, O, C>)[]): SelectBuilder<S, O, D, Dia>;
-  groupBy(by: (tables: Tables<S>) => ExpressionLike<unknown> | ExpressionLike<unknown>[]): SelectBuilder<S, O, D, Dia>;
+  groupBy<C extends ColumnName<S> | (keyof O & string)>(...names: (C & Unambiguous<S, O, C>)[]): SelectBuilder<S, O, D, Dia, F>;
+  groupBy(by: (tables: Tables<S>) => ExpressionLike<unknown> | ExpressionLike<unknown>[]): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Orders the rows by a column, or by the orderings a callback returns (`.asc()`,
    * `.desc()`). Direction and NULLS FIRST/LAST are the second and third argument of the
@@ -6934,8 +6981,8 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id", "name" FROM "users" ORDER BY "name" ASC, "age" DESC
    * ```
    */
-  orderBy<C extends ColumnName<S> | (keyof O & string)>(column: C & Unambiguous<S, O, C>, direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): SelectBuilder<S, O, D, Dia>;
-  orderBy(by: (tables: Tables<S>) => Ordering | Ordering[], direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): SelectBuilder<S, O, D, Dia>;
+  orderBy<C extends ColumnName<S> | (keyof O & string)>(column: C & Unambiguous<S, O, C>, direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): SelectBuilder<S, O, D, Dia, F>;
+  orderBy(by: (tables: Tables<S>) => Ordering | Ordering[], direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Returns at most `n` rows. `n` is a non-negative integer, sent as a parameter, or a
    * `placeholder()` that a compiled query checks at every call. `withTies` also keeps the rows
@@ -6963,7 +7010,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    */
   limit(n: number | PlaceholderMarker, options?: {
     withTies?: boolean;
-  }): SelectBuilder<S, O, D, Dia>;
+  }): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Skips the first `n` rows. `n` is a non-negative integer, sent as a parameter, or a
    * `placeholder()`. SQL Server needs an `orderBy()`, also for `offset(0)`.
@@ -6975,7 +7022,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // params: [10, 20]
    * ```
    */
-  offset(n: number | PlaceholderMarker): SelectBuilder<S, O, D, Dia>;
+  offset(n: number | PlaceholderMarker): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Reads a system-versioned (temporal) table as it was at a time. SQL Server only.
    *
@@ -6985,7 +7032,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SQL Server: SELECT * FROM [users] FOR SYSTEM_TIME ALL
    * ```
    */
-  forSystemTime(clause: TemporalClause): SelectBuilder<S, O, D, Dia>;
+  forSystemTime(clause: TemporalClause): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Locks the selected rows: `FOR UPDATE`, `FOR SHARE`, `FOR NO KEY UPDATE` or `FOR KEY
    * SHARE`. `skipLocked` and `noWait` are exclusive. The lock lasts until the transaction
@@ -7010,7 +7057,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
     skipLocked?: boolean;
     noWait?: boolean;
     of?: (keyof S & string)[];
-  }): SelectBuilder<S, O, D, Dia>;
+  }): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Adds a common table expression the query can read: its name joins the tables the
    * callbacks see.
@@ -7025,8 +7072,44 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // WITH "authors" AS (SELECT "userId" FROM "posts") SELECT "name" FROM "users" INNER
    * //   JOIN "authors" ON ("authors"."userId" = "users"."id")
    * ```
+   *
+   * With an object it reads related rows instead, in the same statement: each key is a relation
+   * of the table in FROM, declared under `relations` in `defineSchema()`. A `many()` relation adds
+   * an array to the row, a `one()` relation an object or `null`. `true` reads every column.
+   *
+   * @example
+   * ```ts
+   * import { defineSchema, integer, serial, sumak, text } from "sumak"
+   * import { pgDialect } from "sumak/pg"
+   *
+   * const db = sumak({
+   *   dialect: pgDialect(),
+   *   schema: defineSchema({
+   *     tables: {
+   *       users: { id: serial().primaryKey(), name: text().notNull() },
+   *       posts: { id: serial().primaryKey(), userId: integer().notNull(), title: text().notNull() },
+   *     },
+   *     relations: ({ one, many }) => ({
+   *       users: { posts: many("posts", { from: "id", to: "userId" }) },
+   *       posts: { author: one("users", { from: "userId", to: "id" }) },
+   *     }),
+   *   }),
+   * })
+   *
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .with({
+   *     posts: {
+   *       select: ["id", "title"],
+   *       where: ({ posts }) => posts.title.like("a%"),
+   *       orderBy: ({ posts }) => posts.id.desc(),
+   *       limit: 5,
+   *       with: { author: true },
+   *     },
+   *   })
+   * ```
    */
-  with<N extends string, R>(name: N, query: RowSource<R>, options?: WithOptions<R>): SelectBuilder<S, O, D & { [K in N]: R; }, Dia>;
+  get with(): WithMethod<S, O, D, Dia, F>;
   /**
    * Defines a named window that `.over("name")` refers to. `from` builds on another named
    * window.
@@ -7043,7 +7126,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    */
   window(name: string, spec: WindowSpec | ((tables: Tables<S>) => WindowSpec), options?: {
     from?: string;
-  }): SelectBuilder<S, O, D, Dia>;
+  }): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Appends `UNION` with another query that returns the same row shape.
    *
@@ -7053,7 +7136,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id" FROM "users" UNION SELECT "id" FROM "posts"
    * ```
    */
-  union<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia>;
+  union<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Appends `UNION ALL` with another query that returns the same row shape.
    *
@@ -7066,7 +7149,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id" FROM "users" UNION ALL SELECT "id" FROM "posts"
    * ```
    */
-  unionAll<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia>;
+  unionAll<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Appends `INTERSECT` with another query that returns the same row shape.
    *
@@ -7079,7 +7162,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id" FROM "users" INTERSECT SELECT "id" FROM "posts"
    * ```
    */
-  intersect<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia>;
+  intersect<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Appends `INTERSECT ALL` with another query that returns the same row shape.
    *
@@ -7092,7 +7175,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id" FROM "users" INTERSECT ALL SELECT "id" FROM "posts"
    * ```
    */
-  intersectAll<R>(this: Gate<Dia, Supports<Dia, "INTERSECT_ALL">, "INTERSECT ALL">, query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia>;
+  intersectAll<R>(this: Gate<Dia, Supports<Dia, "INTERSECT_ALL">, "INTERSECT ALL">, query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Appends `EXCEPT` with another query that returns the same row shape.
    *
@@ -7102,7 +7185,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id" FROM "users" EXCEPT SELECT "id" FROM "posts"
    * ```
    */
-  except<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia>;
+  except<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Appends `EXCEPT ALL` with another query that returns the same row shape.
    *
@@ -7115,7 +7198,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id" FROM "users" EXCEPT ALL SELECT "id" FROM "posts"
    * ```
    */
-  exceptAll<R>(this: Gate<Dia, Supports<Dia, "EXCEPT_ALL">, "EXCEPT ALL">, query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia>;
+  exceptAll<R>(this: Gate<Dia, Supports<Dia, "EXCEPT_ALL">, "EXCEPT ALL">, query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Adds hints for the whole statement. SQL Server prints them as `OPTION (…)` at the end; the
    * other dialects ignore them. Each call adds hints. In a set operation, call it last.
@@ -7129,7 +7212,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SQL Server: SELECT [id] FROM [users] OPTION (RECOMPILE, MAXDOP 1)
    * ```
    */
-  option(options: QueryOptions): SelectBuilder<S, O, D, Dia>;
+  option(options: QueryOptions): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Adds a `INNER JOIN`. Give the table, optionally an alias, and the ON condition; or join
    * a query named with `.as()`. The row type of a nullable side becomes nullable.
@@ -7144,9 +7227,9 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * //   "users"."id")
    * ```
    */
-  innerJoin<T extends keyof D & string>(table: T & Fresh<S, T>, on: (tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, TableAlias<T>, SelectRow<D, T>>, O, D, Dia>;
-  innerJoin<T extends keyof D & string, A extends string>(table: T, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, SelectRow<D, T>>, O, D, Dia>;
-  innerJoin<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>, on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, R>, O, D, Dia>;
+  innerJoin<T extends keyof D & string>(table: T & Fresh<S, T>, on: (tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, TableAlias<T>, SelectRow<D, T>>, O, D, Dia, F>;
+  innerJoin<T extends keyof D & string, A extends string>(table: T, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, SelectRow<D, T>>, O, D, Dia, F>;
+  innerJoin<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>, on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, R>, O, D, Dia, F>;
   /**
    * Adds a `LEFT JOIN`. Give the table, optionally an alias, and the ON condition; or join a
    * query named with `.as()`. The row type of a nullable side becomes nullable.
@@ -7161,9 +7244,9 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * //   "users"."id")
    * ```
    */
-  leftJoin<T extends keyof D & string>(table: T & Fresh<S, T>, on: (tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, TableAlias<T>, NullRow<SelectRow<D, T>>>, O, D, Dia>;
-  leftJoin<T extends keyof D & string, A extends string>(table: T, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, NullRow<SelectRow<D, T>>>, O, D, Dia>;
-  leftJoin<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>, on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, NullRow<R>>, O, D, Dia>;
+  leftJoin<T extends keyof D & string>(table: T & Fresh<S, T>, on: (tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, TableAlias<T>, NullRow<SelectRow<D, T>>>, O, D, Dia, F>;
+  leftJoin<T extends keyof D & string, A extends string>(table: T, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, NullRow<SelectRow<D, T>>>, O, D, Dia, F>;
+  leftJoin<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>, on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, NullRow<R>>, O, D, Dia, F>;
   /**
    * Adds a `RIGHT JOIN`. Give the table, optionally an alias, and the ON condition; or join
    * a query named with `.as()`. The row type of a nullable side becomes nullable.
@@ -7178,9 +7261,9 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * //   "users"."id")
    * ```
    */
-  rightJoin<T extends keyof D & string>(table: T & Fresh<S, T>, on: (tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<NullScope<S>, TableAlias<T>, SelectRow<D, T>>, O, D, Dia>;
-  rightJoin<T extends keyof D & string, A extends string>(table: T, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<NullScope<S>, A, SelectRow<D, T>>, O, D, Dia>;
-  rightJoin<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>, on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<NullScope<S>, A, R>, O, D, Dia>;
+  rightJoin<T extends keyof D & string>(table: T & Fresh<S, T>, on: (tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<NullScope<S>, TableAlias<T>, SelectRow<D, T>>, O, D, Dia, F>;
+  rightJoin<T extends keyof D & string, A extends string>(table: T, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<NullScope<S>, A, SelectRow<D, T>>, O, D, Dia, F>;
+  rightJoin<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>, on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<NullScope<S>, A, R>, O, D, Dia, F>;
   /**
    * Adds a `FULL JOIN`. Give the table, optionally an alias, and the ON condition; or join a
    * query named with `.as()`. The row type of a nullable side becomes nullable.
@@ -7195,9 +7278,9 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * //   "users"."id")
    * ```
    */
-  fullJoin<T extends keyof D & string>(table: T & Fresh<S, T>, on: (tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<NullScope<S>, TableAlias<T>, NullRow<SelectRow<D, T>>>, O, D, Dia>;
-  fullJoin<T extends keyof D & string, A extends string>(table: T, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<NullScope<S>, A, NullRow<SelectRow<D, T>>>, O, D, Dia>;
-  fullJoin<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>, on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<NullScope<S>, A, NullRow<R>>, O, D, Dia>;
+  fullJoin<T extends keyof D & string>(table: T & Fresh<S, T>, on: (tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<NullScope<S>, TableAlias<T>, NullRow<SelectRow<D, T>>>, O, D, Dia, F>;
+  fullJoin<T extends keyof D & string, A extends string>(table: T, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<NullScope<S>, A, NullRow<SelectRow<D, T>>>, O, D, Dia, F>;
+  fullJoin<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>, on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<NullScope<S>, A, NullRow<R>>, O, D, Dia, F>;
   /**
    * Adds a `CROSS JOIN`, which has no ON condition. Give the table and optionally an alias.
    *
@@ -7207,9 +7290,9 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "name", "title" FROM "users" CROSS JOIN "posts"
    * ```
    */
-  crossJoin<T extends keyof D & string>(table: T & Fresh<S, T>): SelectBuilder<Joined<S, TableAlias<T>, SelectRow<D, T>>, O, D, Dia>;
-  crossJoin<T extends keyof D & string, A extends string>(table: T, alias: Exclude<A, keyof S>): SelectBuilder<Joined<S, A, SelectRow<D, T>>, O, D, Dia>;
-  crossJoin<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>): SelectBuilder<Joined<S, A, R>, O, D, Dia>;
+  crossJoin<T extends keyof D & string>(table: T & Fresh<S, T>): SelectBuilder<Joined<S, TableAlias<T>, SelectRow<D, T>>, O, D, Dia, F>;
+  crossJoin<T extends keyof D & string, A extends string>(table: T, alias: Exclude<A, keyof S>): SelectBuilder<Joined<S, A, SelectRow<D, T>>, O, D, Dia, F>;
+  crossJoin<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>): SelectBuilder<Joined<S, A, R>, O, D, Dia, F>;
   /**
    * Adds a `INNER JOIN LATERAL` of a query that may read the tables to its left. The
    * callback returns a query or a table function named with `.as()`. Without `on` the condition
@@ -7231,7 +7314,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * //   FROM [posts] WHERE ([userId] = [users].[id])) AS [latest]
    * ```
    */
-  innerJoinLateral<A extends string, R>(source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>, on?: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, R>, O, D, Dia>;
+  innerJoinLateral<A extends string, R>(source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>, on?: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, R>, O, D, Dia, F>;
   /**
    * Adds a `LEFT JOIN LATERAL` of a query that may read the tables to its left. The callback
    * returns a query or a table function named with `.as()`. Without `on` the condition is
@@ -7253,7 +7336,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * //   FROM [posts] WHERE ([userId] = [users].[id])) AS [latest]
    * ```
    */
-  leftJoinLateral<A extends string, R>(source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>, on?: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, NullRow<R>>, O, D, Dia>;
+  leftJoinLateral<A extends string, R>(source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>, on?: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, NullRow<R>>, O, D, Dia, F>;
   /**
    * Adds a `CROSS JOIN LATERAL` of a query that may read the tables to its left. The
    * callback returns a query or a table function named with `.as()`. SQL Server prints
@@ -7272,7 +7355,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // params: [1]
    * ```
    */
-  crossJoinLateral<A extends string, R>(source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>): SelectBuilder<Joined<S, A, R>, O, D, Dia>;
+  crossJoinLateral<A extends string, R>(source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>): SelectBuilder<Joined<S, A, R>, O, D, Dia, F>;
   /**
    * Applies `apply` only when `condition` is true. Columns it adds are optional in the row
    * type.
@@ -7288,7 +7371,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // params: [true]
    * ```
    */
-  $if<O2>(condition: boolean, apply: (query: SelectBuilder<S, O, D, Dia>) => SelectBuilder<S, O2, D, Dia>): SelectBuilder<S, IfRow<O, O2>, D, Dia>;
+  $if<O2>(condition: boolean, apply: (query: SelectBuilder<S, O, D, Dia, F>) => SelectBuilder<S, O2, D, Dia, F>): SelectBuilder<S, IfRow<O, O2>, D, Dia, F>;
   /**
    * Keyset pagination on the ordering keys: the page after (or before) the last row seen.
    * Several keys expand to `a > ? OR (a = ? AND b > ?)`, which every dialect accepts. It
@@ -7308,7 +7391,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
     after?: CursorValue<K>;
     before?: CursorValue<K>;
     limit: number;
-  }): SelectBuilder<S, O, D, Dia>;
+  }): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Adds a recursive common table expression: the seed query, then a step that reads the CTE
    * itself. Rows are combined with `UNION ALL`, or `UNION` with `{ distinct: true }`.
@@ -7331,7 +7414,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // params: [1, 10]
    * ```
    */
-  withRecursive<N extends string, R, R2, Ord extends string = never, Cycle extends string = never, Path extends string = never>(name: N, seed: RowSource<R>, step: (root: QueryRoot<D & { [K in N]: R; }, Dia>) => RowSource<R2> & StepMatch<R, R2>, options?: RecursiveOptions<NoInfer<R>, Ord, Cycle, Path>): SelectBuilder<S, O, D & { [K in N]: RecursiveRow<R, Ord, Cycle, Path>; }, Dia>;
+  withRecursive<N extends string, R, R2, Ord extends string = never, Cycle extends string = never, Path extends string = never>(name: N, seed: RowSource<R>, step: (root: QueryRoot<D & { [K in N]: R; }, Dia, never>) => RowSource<R2> & StepMatch<R, R2>, options?: RecursiveOptions<NoInfer<R>, Ord, Cycle, Path>): SelectBuilder<S, O, D & { [K in N]: RecursiveRow<R, Ord, Cycle, Path>; }, Dia, F>;
   /**
    * Removes every `where()` and `orWhere()` condition added so far.
    *
@@ -7345,7 +7428,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id" FROM "users"
    * ```
    */
-  clearWhere(): SelectBuilder<S, O, D, Dia>;
+  clearWhere(): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Removes the ordering added so far.
    *
@@ -7355,7 +7438,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id" FROM "users"
    * ```
    */
-  clearOrderBy(): SelectBuilder<S, O, D, Dia>;
+  clearOrderBy(): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Removes the limit.
    *
@@ -7365,7 +7448,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id" FROM "users"
    * ```
    */
-  clearLimit(): SelectBuilder<S, O, D, Dia>;
+  clearLimit(): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Removes the offset.
    *
@@ -7376,7 +7459,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // params: [10]
    * ```
    */
-  clearOffset(): SelectBuilder<S, O, D, Dia>;
+  clearOffset(): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Removes the grouping.
    *
@@ -7386,7 +7469,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "userId" FROM "posts"
    * ```
    */
-  clearGroupBy(): SelectBuilder<S, O, D, Dia>;
+  clearGroupBy(): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Removes the HAVING conditions.
    *
@@ -7401,7 +7484,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "userId" FROM "posts" GROUP BY "userId"
    * ```
    */
-  clearHaving(): SelectBuilder<S, O, D, Dia>;
+  clearHaving(): SelectBuilder<S, O, D, Dia, F>;
   /**
    * Removes the selected columns, so a different set can be chosen. The row type is empty
    * until `select()` is called again.
@@ -7412,7 +7495,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "name" FROM "users"
    * ```
    */
-  clearSelect(): SelectBuilder<S, NoColumns, D, Dia>;
+  clearSelect(): SelectBuilder<S, NoColumns, D, Dia, F>;
   /**
    * Passes the builder to `fn` and returns what `fn` returns. Use it to keep a reusable
    * piece of a query in a function.
@@ -7427,7 +7510,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // params: [true]
    * ```
    */
-  $call<R>(fn: (query: SelectBuilder<S, O, D, Dia>) => R): R;
+  $call<R>(fn: (query: SelectBuilder<S, O, D, Dia, F>) => R): R;
   /**
    * Names the query so it can be a source: `selectFrom()` and the joins take the result.
    *
@@ -7498,7 +7581,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id", "age" FROM "users"
    * ```
    */
-  validateWith<V extends StandardSchemaV1>(schema: V): SelectBuilder<S, StandardSchemaOutput<V>, D, Dia>;
+  validateWith<V extends StandardSchemaV1>(schema: V): SelectBuilder<S, StandardSchemaOutput<V>, D, Dia, F>;
   /**
    * Gives the named columns of the row a narrower type. Types only: the statement is the same and
    * nothing is checked at run time, so a wrong type here is a wrong row there. A type that does not
@@ -7512,7 +7595,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id", "age" FROM "users"
    * ```
    */
-  $narrowType<N extends Narrowing<O, N>>(): SelectBuilder<S, Narrowed<O, N>, D, Dia>;
+  $narrowType<N extends Narrowing<O, N>>(): SelectBuilder<S, Narrowed<O, N>, D, Dia, F>;
   /**
    * Takes `null` out of the named columns. Types only: nothing is checked at run time.
    *
@@ -7524,7 +7607,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id", "age" FROM "users"
    * ```
    */
-  $notNull<K extends keyof O>(): SelectBuilder<S, NotNullRow<O, K>, D, Dia>;
+  $notNull<K extends keyof O>(): SelectBuilder<S, NotNullRow<O, K>, D, Dia, F>;
   /**
    * Replaces the row type. Types only: nothing is checked at run time, and any type is accepted.
    *
@@ -7536,7 +7619,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id", "age" FROM "users"
    * ```
    */
-  $castTo<R>(): SelectBuilder<S, R, D, Dia>;
+  $castTo<R>(): SelectBuilder<S, R, D, Dia, F>;
   /**
    * Runs the query and returns every row. Needs a `driver`; without one it throws
    * `MissingDriverError`.
@@ -8185,7 +8268,7 @@ export interface SubjectTypeConfig<DB = Record<string, unknown>> {
 - declared in: dist/sumak.d.mts
 
 ````ts
-export declare class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect> extends SchemaRoot<ReadableDb<S>, S["__fns"], D> implements SumakExecutor {
+export declare class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect> extends SchemaRoot<ReadableDb<S>, S["__fns"], D, ReadableDb<S> & SchemaRelations<S["__relations"]>> implements SumakExecutor {
   #private;
   /** The `defineSchema()` value this instance was built from. */
   readonly definition: S;
@@ -8253,6 +8336,8 @@ export declare class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialec
   onQuery(): OnQueryListener | undefined;
   /** What decoding the rows of `node` needs; `undefined` when its rows pass through. */
   resultPlan(node: ASTNode): ResultPlan | undefined;
+  /** The per-row result plugins on the rows inside nested columns; hooks see the outer rows only. */
+  transformNested(rows: Row[], nested: readonly NestedPlan[], sources: OutputSources | undefined): void;
   /** Which columns each output of `node` reads; `undefined` unless a plugin needs it. */
   outputSources(node: ASTNode): OutputSources | undefined;
   assertStreamable(): void;
@@ -8411,7 +8496,9 @@ export interface SumakPlugin {
   readonly name: string;
   /**
    * `true` when `transformResult` changes each row on its own, so it may be called with one row.
-   * A plugin with `transformResult` and without it makes `stream()` throw.
+   * A plugin with `transformResult` and without it makes `stream()` throw. Such a plugin also runs
+   * on the rows a `jsonArrayFrom()`, `jsonObjectFrom()` or relation nests in a column, with the
+   * context of the nested query.
    */
   readonly perRow?: boolean;
   /** `true` when `transformResult` needs `ctx.outputSources`, the columns each output reads. */
@@ -9894,11 +9981,12 @@ export declare const defaults: typeof defaults$1;
 /**
  * The one typed description of a database. Tables and enums go in the object; views, functions,
  * triggers, row level security and policies are chained on, each typed by what came before it.
+ * `relations` names how the tables relate, for `.with()`.
  *
  * A single object literal cannot say the same: a view that reads an earlier view needs that view's
  * row type before it is written, and one literal gives every property the same moment.
  */
-export declare function defineSchema<T extends TablesConfig, R extends Readonly<Record<string, RoleDef>> | undefined = undefined>(input: SchemaInput<T, R>): Schema<T, {}, {}, R>;
+export declare function defineSchema<T extends TablesConfig, R extends Readonly<Record<string, RoleDef>> | undefined = undefined, Rel extends RelationsConfig = {}>(input: SchemaInput<T, R, Rel>): Schema<T, {}, {}, R, Rel>;
 ````
 
 ## defineTable
@@ -10095,6 +10183,71 @@ export declare function isAbortError(err: unknown): boolean;
 
 ````ts
 export declare function json<T = unknown>(): NullableColumn<T>;
+````
+
+## jsonArrayFrom
+
+- stability: stable
+- declared in: dist/query/json-from.d.mts
+
+````ts
+/**
+ * The rows of a query as an array of objects in one column: the related rows of each row, in one
+ * statement. Use it as an item of a select list; anywhere else it throws `InvalidQueryError`.
+ *
+ * Every nested value is the value a flat select of the same column returns, so a `bigint` stays
+ * exact. An output that is not a column, an aggregate or a JSON function is what `JSON.parse`
+ * reads: a number beyond 2^53 is rounded. The array is `[]` when no row matches, and its order is
+ * undefined without `orderBy()`.
+ *
+ * When the query reads the same table as its parent, nothing tells the two apart in the
+ * condition: use the relation form of `.with()`, or a derived table with its own alias.
+ *
+ * ```ts
+ * import { jsonArrayFrom } from "sumak"
+ *
+ * db.selectFrom("users").select(({ users }) => ({
+ *   id: users.id,
+ *   posts: jsonArrayFrom(
+ *     db
+ *       .selectFrom("posts")
+ *       .select("id", "title")
+ *       .where(({ posts }) => posts.userId.eq(users.id))
+ *       .orderBy("id"),
+ *   ),
+ * }))
+ * // { id: number; posts: { id: number; title: string }[] }
+ * ```
+ */
+export declare function jsonArrayFrom<O>(query: RowSource<O>): Expression<O[]>;
+````
+
+## jsonObjectFrom
+
+- stability: stable
+- declared in: dist/query/json-from.d.mts
+
+````ts
+/**
+ * The first row of a query as one object, or `null` when it has no row. `LIMIT 1` is added when the
+ * query has no limit. The rules of {@link jsonArrayFrom} apply.
+ *
+ * ```ts
+ * import { jsonObjectFrom } from "sumak"
+ *
+ * db.selectFrom("posts").select(({ posts }) => ({
+ *   title: posts.title,
+ *   author: jsonObjectFrom(
+ *     db
+ *       .selectFrom("users")
+ *       .select("id", "name")
+ *       .where(({ users }) => users.id.eq(posts.userId)),
+ *   ),
+ * }))
+ * // { title: string; author: { id: number; name: string } | null }
+ * ```
+ */
+export declare function jsonObjectFrom<O>(query: RowSource<O>): Expression<O | null>;
 ````
 
 ## jsonb

@@ -88,6 +88,7 @@ export class ASTWalker {
       case "quantified":
       case "grouping":
       case "date_interval":
+      case "json_from":
         return this.visitExpression(node)
       default:
         return assertNever(node, "ASTWalker.visitNode")
@@ -496,6 +497,7 @@ export class ASTWalker {
         const e = this.visitExpression(expr.expr)
         return e === expr.expr ? expr : { ...expr, expr: e }
       }
+      case "json_from":
       case "exists": {
         const query = this.visitSelect(expr.query)
         return query === expr.query ? expr : { ...expr, query }

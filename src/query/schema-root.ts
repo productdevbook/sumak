@@ -44,7 +44,11 @@ function callsOf(fns: Readonly<Record<string, CreateFunctionNode>>): unknown {
 }
 
 /** A `QueryRoot` that also carries the schema's functions as `fn`. */
-export class SchemaRoot<D, F, Dia extends SQLDialect = SQLDialect> extends QueryRoot<D, Dia> {
+export class SchemaRoot<D, F, Dia extends SQLDialect = SQLDialect, Source = any> extends QueryRoot<
+  D,
+  Dia,
+  Source
+> {
   readonly fn: FnCalls<F>
 
   constructor(ctx: QueryContext, fns: Readonly<Record<string, CreateFunctionNode>> = {}) {

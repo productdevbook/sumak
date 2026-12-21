@@ -21,6 +21,7 @@ import { jsonCodec } from "../schema/codec.ts"
 import type { ColumnBuilder, ColumnDef } from "../schema/column.ts"
 import { paramTypeOf } from "../schema/param-type.ts"
 import type { SQLDialect } from "../types.ts"
+import { resolveJsonQueries } from "./json-queries.ts"
 import { cteNames, findTable, resolveColumn, scopeOf, statementRefs } from "./scope-resolve.ts"
 import type { Scope as ScopeOf } from "./scope-resolve.ts"
 import { unnestTypes } from "./unnest.ts"
@@ -64,6 +65,8 @@ class Annotate extends ASTWalker {
   /** The target of the INSERT being visited: `excluded` has its columns. */
   #inserted: string | undefined
   functions = false
+  /** The statement has a `json_from`, which `resolveJsonQueries` has to prepare. */
+  json = false
 
   constructor(
     tables: CodecTables,
@@ -388,6 +391,9 @@ class Annotate extends ASTWalker {
         if (arrayType !== undefined) return Object.freeze({ ...visited, values, arrayType })
         return changed ? Object.freeze({ ...visited, values }) : visited
       }
+      case "json_from":
+        this.json = true
+        return visited
       default:
         return visited
     }
@@ -398,7 +404,8 @@ class Annotate extends ASTWalker {
  * Gives every parameter that is compared with, or written to, a known column the codec of that
  * column, and on SQL Server the type of it. With `marks`, a parameter tied to a column that is not
  * sensitive is marked `visible`. With `inList: "array"` a list of values gets the array type of its
- * column on PostgreSQL. `functions` says whether it met a table function.
+ * column on PostgreSQL. Prepares the `json_from` queries of the statement. `functions` says whether
+ * it met a table function.
  */
 export function annotateParams<N extends ASTNode>(
   node: N,
@@ -406,8 +413,12 @@ export function annotateParams<N extends ASTNode>(
   dialect?: SQLDialect,
   marks = false,
   inList: InList = "values",
+  mariadb = false,
 ): { readonly node: N; readonly functions: boolean } {
-  const annotate = new Annotate(tables, dialect, marks, inList)
-  const annotated = annotate.visitNode(node) as N
-  return { node: annotated, functions: annotate.functions }
+  const pass = new Annotate(tables, dialect, marks, inList)
+  const annotated = pass.visitNode(node) as N
+  return {
+    node: pass.json ? resolveJsonQueries(annotated, tables, dialect ?? "pg", mariadb) : annotated,
+    functions: pass.functions,
+  }
 }

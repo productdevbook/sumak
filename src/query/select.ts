@@ -47,8 +47,10 @@ import {
 import { deriveResultContext } from "../plugin/result-context.ts"
 import { schemaTableKeys, tableKey } from "../plugin/table-key.ts"
 import { countCodec } from "../schema/codec.ts"
+import { relationsOf } from "../schema/relations.ts"
 import type { Problem } from "../schema/schema-types.ts"
 import type { StandardSchemaOutput, StandardSchemaV1 } from "../schema/standard-schema.ts"
+import { joinTableKey } from "../schema/table-key.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, JoinType, SetOperator, SQLDialect } from "../types.ts"
 import { checkFrame } from "../utils/integer.ts"
@@ -105,6 +107,8 @@ import type {
 import { tableProxies, unqualify } from "./scope.ts"
 import type { Equalities } from "./where-eq.ts"
 import { equalities } from "./where-eq.ts"
+import { relationFields } from "./with-relations.ts"
+import type { FromTable, RelationFields, RelationInput, RelationProblem } from "./with-relations.ts"
 
 export { DerivedTable } from "./derived-table.ts"
 
@@ -260,6 +264,8 @@ interface State {
   readonly ctes: Chain<CTENode> | undefined
   /** The CTEs of the statement this query is a part of: a recursive step reads them by name. */
   readonly outerCtes: readonly VisibleCte[]
+  /** The tables the relations of `.with({ ... })` read, which no CTE may take the name of. */
+  readonly relationTables?: readonly string[]
   readonly setOps: Chain<{ op: SetOperator; query: SelectNode }> | undefined
   readonly lock: LockClause | undefined
   readonly windows: Chain<NamedWindow> | undefined
@@ -299,6 +305,12 @@ function flipped(orderBy: Chain<OrderByNode> | undefined): Chain<OrderByNode> | 
   return out
 }
 
+function hiddenByCte(name: string): InvalidQueryError {
+  return new InvalidQueryError(
+    `a CTE named "${name}" hides the table a relation of .with({ ... }) reads: rename the CTE`,
+  )
+}
+
 function nameNode(name: string): ExpressionNode {
   return { type: "column_ref", column: name, table: undefined }
 }
@@ -333,7 +345,42 @@ function orderingsOf(result: unknown, direction: "ASC" | "DESC", nulls?: "FIRST"
   })
 }
 
-export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> implements RowSource<O> {
+interface CteWith<S, O, D, Dia extends SQLDialect, F> {
+  <N extends string, R>(
+    name: N,
+    query: RowSource<R>,
+    options?: WithOptions<R>,
+  ): SelectBuilder<S, O, D & { [K in N]: R }, Dia, F>
+}
+
+interface RelationWith<S, O, D, Dia extends SQLDialect, F, Source, T> {
+  <const W extends RelationInput<Source, T>>(
+    this: [RelationProblem<Source, T, O, W>] extends [never]
+      ? unknown
+      : Problem<RelationProblem<Source, T, O, W> & string>,
+    relations: W,
+  ): SelectBuilder<S, Merge<O, RelationFields<Source, T, W>>, D, Dia, F>
+}
+
+/**
+ * The relation form exists only where FROM is a table of a `sumak()` instance. On the builders of
+ * a schema's views it would make TypeScript compare two schemas without end.
+ */
+type WithMethod<S, O, D, Dia extends SQLDialect, F> = [F] extends [never]
+  ? CteWith<S, O, D, Dia, F>
+  : [F] extends [FromTable<infer Source, infer T>]
+    ? CteWith<S, O, D, Dia, F> & RelationWith<S, O, D, Dia, F, Source, T>
+    : CteWith<S, O, D, Dia, F>
+
+type FromOf<Source, T> = [Source] extends [never] ? never : FromTable<Source, T>
+
+export class SelectBuilder<
+  S,
+  O,
+  D,
+  Dia extends SQLDialect = SQLDialect,
+  F = any,
+> implements RowSource<O> {
   declare readonly __row: O
   readonly #ctx: QueryContext
   readonly #state: State
@@ -345,8 +392,8 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     this.#state = state
   }
 
-  #next<S2 = S, O2 = O, D2 = D>(patch: Partial<State>): SelectBuilder<S2, O2, D2, Dia> {
-    return new SelectBuilder<S2, O2, D2, Dia>(this.#ctx, { ...this.#state, ...patch })
+  #next<S2 = S, O2 = O, D2 = D>(patch: Partial<State>): SelectBuilder<S2, O2, D2, Dia, F> {
+    return new SelectBuilder<S2, O2, D2, Dia, F>(this.#ctx, { ...this.#state, ...patch })
   }
 
   #ctes(): VisibleCte[] {
@@ -389,16 +436,16 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    */
   select<R extends Record<string, ExpressionLike<unknown>>>(
     fields: (tables: Tables<S>) => R,
-  ): SelectBuilder<S, Merge<O, FieldTypes<R>>, D, Dia>
+  ): SelectBuilder<S, Merge<O, FieldTypes<R>>, D, Dia, F>
   select<R extends Record<string, ExpressionLike<unknown>>>(
     fields: R,
-  ): SelectBuilder<S, Merge<O, FieldTypes<R>>, D, Dia>
+  ): SelectBuilder<S, Merge<O, FieldTypes<R>>, D, Dia, F>
   select<A extends Aliased<unknown, string>[]>(
     ...items: A
-  ): SelectBuilder<S, Merge<O, AliasedFields<A>>, D, Dia>
+  ): SelectBuilder<S, Merge<O, AliasedFields<A>>, D, Dia, F>
   select<K extends ColumnName<S>>(
     ...names: (K & Unambiguous<S, NoColumns, K>)[]
-  ): SelectBuilder<S, Merge<O, { [P in K]: TypeOfColumn<S, P> }>, D, Dia>
+  ): SelectBuilder<S, Merge<O, { [P in K]: TypeOfColumn<S, P> }>, D, Dia, F>
   select(...args: unknown[]): unknown {
     if (args.length === 0)
       throw new EmptyQueryError(".select() requires at least one column or expression.")
@@ -452,11 +499,11 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * ```
    */
   selectAll(
-    this: NoDuplicateColumns<S, SelectBuilder<S, O, D, Dia>>,
-  ): SelectBuilder<S, Merge<O, AllColumns<S>>, D, Dia>
-  selectAll<A extends keyof S & string>(table: A): SelectBuilder<S, Merge<O, S[A]>, D, Dia>
+    this: NoDuplicateColumns<S, SelectBuilder<S, O, D, Dia, F>>,
+  ): SelectBuilder<S, Merge<O, AllColumns<S>>, D, Dia, F>
+  selectAll<A extends keyof S & string>(table: A): SelectBuilder<S, Merge<O, S[A]>, D, Dia, F>
   selectAll(this: unknown, table?: string): unknown {
-    const self = this as SelectBuilder<S, O, D, Dia>
+    const self = this as SelectBuilder<S, O, D, Dia, F>
     if (self.#state.from === undefined) {
       throw new InvalidQueryError("selectAll() needs a table: this query has no FROM")
     }
@@ -478,9 +525,9 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   selectAllExcept<K extends ColumnName<S>>(
     this: BeforeJoins<S>,
     ...names: K[]
-  ): SelectBuilder<S, Merge<O, Omit<AllColumns<S>, K>>, D, Dia>
+  ): SelectBuilder<S, Merge<O, Omit<AllColumns<S>, K>>, D, Dia, F>
   selectAllExcept(this: unknown, ...names: string[]): unknown {
-    const self = this as SelectBuilder<S, O, D, Dia>
+    const self = this as SelectBuilder<S, O, D, Dia, F>
     const { from, ctes, aliases } = self.#state
     const { schema } = self.#ctx
     const known = schemaTableKeys(schema)
@@ -523,7 +570,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "id" FROM "users"
    * ```
    */
-  includeDeleted(): SelectBuilder<S, O, D, Dia> {
+  includeDeleted(): SelectBuilder<S, O, D, Dia, F> {
     return this.#next({ softDeleteMode: "include" })
   }
 
@@ -536,7 +583,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "id" FROM "users" WHERE ("deletedAt" IS NOT NULL)
    * ```
    */
-  onlyDeleted(): SelectBuilder<S, O, D, Dia> {
+  onlyDeleted(): SelectBuilder<S, O, D, Dia, F> {
     return this.#next({ softDeleteMode: "only" })
   }
 
@@ -558,7 +605,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // params: [1]
    * ```
    */
-  crossTenant(opts: { reason: string }): SelectBuilder<S, O, D, Dia> {
+  crossTenant(opts: { reason: string }): SelectBuilder<S, O, D, Dia, F> {
     return this.#next({
       flags: this.#state.flags | QueryFlags.CrossTenantOptOut,
       crossTenantReason: opts.reason,
@@ -577,7 +624,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "id" FROM "users"
    * ```
    */
-  label(name: string): SelectBuilder<S, O, D, Dia> {
+  label(name: string): SelectBuilder<S, O, D, Dia, F> {
     return this.#next({ label: assertLabel(name) })
   }
 
@@ -590,7 +637,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT DISTINCT "name" FROM "users"
    * ```
    */
-  distinct(): SelectBuilder<S, O, D, Dia> {
+  distinct(): SelectBuilder<S, O, D, Dia, F> {
     return this.#next({ distinct: true })
   }
 
@@ -615,10 +662,10 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    */
   distinctOn<C extends ColumnName<S> | (keyof O & string)>(
     ...names: (C & Unambiguous<S, O, C>)[]
-  ): SelectBuilder<S, O, D, Dia>
+  ): SelectBuilder<S, O, D, Dia, F>
   distinctOn(
     by: (tables: Tables<S>) => ExpressionLike<unknown> | ExpressionLike<unknown>[],
-  ): SelectBuilder<S, O, D, Dia>
+  ): SelectBuilder<S, O, D, Dia, F>
   distinctOn(...args: unknown[]): unknown {
     const nodes =
       typeof args[0] === "function"
@@ -637,7 +684,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // params: [18]
    * ```
    */
-  where(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia> {
+  where(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia, F> {
     const node = predicateNode(predicate, ".where", this.#tables())
     const current = this.#state.where
     return this.#next({
@@ -666,9 +713,9 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
       ? Problem<"whereEq() reads the selectFrom() table: call it before the joins, or use where()">
       : unknown,
     values: Equalities<S[keyof S]>,
-  ): SelectBuilder<S, O, D, Dia>
+  ): SelectBuilder<S, O, D, Dia, F>
   whereEq(this: unknown, values: unknown): unknown {
-    const self = this as SelectBuilder<S, O, D, Dia>
+    const self = this as SelectBuilder<S, O, D, Dia, F>
     return self.where(equalities(values, self.#sources()[0]!))
   }
 
@@ -686,7 +733,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // params: [true, 65]
    * ```
    */
-  orWhere(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia> {
+  orWhere(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia, F> {
     const node = predicateNode(predicate, ".orWhere", this.#tables())
     const current = this.#state.where
     return this.#next({
@@ -711,7 +758,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // params: [1]
    * ```
    */
-  having(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia> {
+  having(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia, F> {
     const node = predicateNode(predicate, ".having", this.#tables())
     const current = this.#state.having
     return this.#next({
@@ -735,10 +782,10 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    */
   groupBy<C extends ColumnName<S> | (keyof O & string)>(
     ...names: (C & Unambiguous<S, O, C>)[]
-  ): SelectBuilder<S, O, D, Dia>
+  ): SelectBuilder<S, O, D, Dia, F>
   groupBy(
     by: (tables: Tables<S>) => ExpressionLike<unknown> | ExpressionLike<unknown>[],
-  ): SelectBuilder<S, O, D, Dia>
+  ): SelectBuilder<S, O, D, Dia, F>
   groupBy(...args: unknown[]): unknown {
     const nodes =
       typeof args[0] === "function"
@@ -768,12 +815,12 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     column: C & Unambiguous<S, O, C>,
     direction?: "ASC" | "DESC",
     nulls?: "FIRST" | "LAST",
-  ): SelectBuilder<S, O, D, Dia>
+  ): SelectBuilder<S, O, D, Dia, F>
   orderBy(
     by: (tables: Tables<S>) => Ordering | Ordering[],
     direction?: "ASC" | "DESC",
     nulls?: "FIRST" | "LAST",
-  ): SelectBuilder<S, O, D, Dia>
+  ): SelectBuilder<S, O, D, Dia, F>
   orderBy(by: unknown, direction: "ASC" | "DESC" = "ASC", nulls?: "FIRST" | "LAST"): unknown {
     if (typeof by === "string") assertOrderColumn(by)
     const terms =
@@ -813,7 +860,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   limit(
     n: number | PlaceholderMarker,
     options?: { withTies?: boolean },
-  ): SelectBuilder<S, O, D, Dia> {
+  ): SelectBuilder<S, O, D, Dia, F> {
     return this.#next({
       limit: rowCountNode(n, ".limit()"),
       withTies: options?.withTies === true,
@@ -831,7 +878,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // params: [10, 20]
    * ```
    */
-  offset(n: number | PlaceholderMarker): SelectBuilder<S, O, D, Dia> {
+  offset(n: number | PlaceholderMarker): SelectBuilder<S, O, D, Dia, F> {
     return this.#next({ offset: rowCountNode(n, ".offset()") })
   }
 
@@ -844,7 +891,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SQL Server: SELECT * FROM [users] FOR SYSTEM_TIME ALL
    * ```
    */
-  forSystemTime(clause: TemporalClause): SelectBuilder<S, O, D, Dia> {
+  forSystemTime(clause: TemporalClause): SelectBuilder<S, O, D, Dia, F> {
     const from = this.#state.from
     if (from?.type !== "table_ref") {
       throw new InvalidQueryError("forSystemTime() applies to a table source")
@@ -876,7 +923,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     skipLocked?: boolean
     noWait?: boolean
     of?: (keyof S & string)[]
-  }): SelectBuilder<S, O, D, Dia> {
+  }): SelectBuilder<S, O, D, Dia, F> {
     if (options.skipLocked === true && options.noWait === true) {
       throw new ConflictingClausesError(
         ".lock() cannot set both skipLocked and noWait: SQL only allows one.",
@@ -911,14 +958,99 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // WITH "authors" AS (SELECT "userId" FROM "posts") SELECT "name" FROM "users" INNER
    * //   JOIN "authors" ON ("authors"."userId" = "users"."id")
    * ```
+   *
+   * With an object it reads related rows instead, in the same statement: each key is a relation
+   * of the table in FROM, declared under `relations` in `defineSchema()`. A `many()` relation adds
+   * an array to the row, a `one()` relation an object or `null`. `true` reads every column.
+   *
+   * @example
+   * ```ts
+   * import { defineSchema, integer, serial, sumak, text } from "sumak"
+   * import { pgDialect } from "sumak/pg"
+   *
+   * const db = sumak({
+   *   dialect: pgDialect(),
+   *   schema: defineSchema({
+   *     tables: {
+   *       users: { id: serial().primaryKey(), name: text().notNull() },
+   *       posts: { id: serial().primaryKey(), userId: integer().notNull(), title: text().notNull() },
+   *     },
+   *     relations: ({ one, many }) => ({
+   *       users: { posts: many("posts", { from: "id", to: "userId" }) },
+   *       posts: { author: one("users", { from: "userId", to: "id" }) },
+   *     }),
+   *   }),
+   * })
+   *
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .with({
+   *     posts: {
+   *       select: ["id", "title"],
+   *       where: ({ posts }) => posts.title.like("a%"),
+   *       orderBy: ({ posts }) => posts.id.desc(),
+   *       limit: 5,
+   *       with: { author: true },
+   *     },
+   *   })
+   * ```
    */
-  with<N extends string, R>(
-    name: N,
-    query: RowSource<R>,
-    options?: WithOptions<R>,
-  ): SelectBuilder<S, O, D & { [K in N]: R }, Dia> {
-    const cte = withCte(name, query.build(), options)
-    return this.#next({ ctes: push(this.#state.ctes, cte) })
+  get with(): WithMethod<S, O, D, Dia, F> {
+    return this.#with as unknown as WithMethod<S, O, D, Dia, F>
+  }
+
+  #with(this: unknown, first: unknown, query?: unknown, options?: WithOptions<any>): unknown {
+    const self = this as SelectBuilder<S, O, D, Dia, F>
+    if (typeof first !== "string") return self.#withRelations(first)
+    return self.#withCte(withCte(first, (query as RowSource<unknown>).build(), options))
+  }
+
+  #withCte<N extends string, R>(cte: CTENode): SelectBuilder<S, O, D & { [K in N]: R }, Dia, F> {
+    if (this.#state.relationTables?.includes(cte.name)) throw hiddenByCte(cte.name)
+    return this.#next<S, O, D & { [K in N]: R }>({ ctes: push(this.#state.ctes, cte) })
+  }
+
+  #withRelations(input: unknown): unknown {
+    const { from, aliases, columns } = this.#state
+    const { schema } = this.#ctx
+    const cteNames = new Set(this.#ctes().map((c) => c.name))
+    if (
+      from?.type !== "table_ref" ||
+      (from.schema === undefined && cteNames.has(from.name)) ||
+      schema === undefined
+    ) {
+      throw new InvalidQueryError(
+        ".with({ ... }) reads relations of a schema table: put it in FROM",
+      )
+    }
+    const enclosing = toArray(aliases)
+    const relationTables = [...(this.#state.relationTables ?? [])]
+    const fields = relationFields(
+      input,
+      {
+        table: joinTableKey(from.schema, from.name),
+        alias: enclosing[0]!,
+        enclosing,
+        depth: 1,
+      },
+      {
+        relations: relationsOf(schema),
+        selectFrom: (table, alias) => {
+          if (cteNames.has(table)) throw hiddenByCte(table)
+          relationTables.push(table)
+          return new QueryRoot<any, Dia>(this.#ctx).selectFrom(table, alias as string) as any
+        },
+        columnsOf: (table) => {
+          const { columns: known } = schema.normalized[table]!
+          return { has: (name) => Object.hasOwn(known, name), names: () => Object.keys(known) }
+        },
+      },
+    )
+    const taken = new Set(toArray(columns).map(outputName))
+    for (const name of Object.keys(fields)) {
+      if (taken.has(name)) throw new InvalidQueryError(`.with(): "${name}" is already selected`)
+    }
+    return this.#next({ relationTables }).select(fields)
   }
 
   /**
@@ -939,7 +1071,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     name: string,
     spec: WindowSpec | ((tables: Tables<S>) => WindowSpec),
     options?: { from?: string },
-  ): SelectBuilder<S, O, D, Dia> {
+  ): SelectBuilder<S, O, D, Dia, F> {
     const resolved = typeof spec === "function" ? spec(this.#tables()() as Tables<S>) : spec
     checkFrame(resolved.frame)
     const entry: NamedWindow = {
@@ -961,7 +1093,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "id" FROM "users" UNION SELECT "id" FROM "posts"
    * ```
    */
-  union<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia> {
+  union<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia, F> {
     return this.#setOp("UNION", query)
   }
 
@@ -977,7 +1109,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "id" FROM "users" UNION ALL SELECT "id" FROM "posts"
    * ```
    */
-  unionAll<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia> {
+  unionAll<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia, F> {
     return this.#setOp("UNION ALL", query)
   }
 
@@ -993,7 +1125,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "id" FROM "users" INTERSECT SELECT "id" FROM "posts"
    * ```
    */
-  intersect<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia> {
+  intersect<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia, F> {
     return this.#setOp("INTERSECT", query)
   }
 
@@ -1012,9 +1144,9 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   intersectAll<R>(
     this: Gate<Dia, Supports<Dia, "INTERSECT_ALL">, "INTERSECT ALL">,
     query: RowSource<R> & SetOpMatch<O, R>,
-  ): SelectBuilder<S, O, D, Dia>
+  ): SelectBuilder<S, O, D, Dia, F>
   intersectAll(this: unknown, query: RowSource<unknown>): unknown {
-    return (this as SelectBuilder<S, O, D, Dia>).#setOp("INTERSECT ALL", query)
+    return (this as SelectBuilder<S, O, D, Dia, F>).#setOp("INTERSECT ALL", query)
   }
 
   /**
@@ -1026,7 +1158,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "id" FROM "users" EXCEPT SELECT "id" FROM "posts"
    * ```
    */
-  except<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia> {
+  except<R>(query: RowSource<R> & SetOpMatch<O, R>): SelectBuilder<S, O, D, Dia, F> {
     return this.#setOp("EXCEPT", query)
   }
 
@@ -1045,12 +1177,12 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   exceptAll<R>(
     this: Gate<Dia, Supports<Dia, "EXCEPT_ALL">, "EXCEPT ALL">,
     query: RowSource<R> & SetOpMatch<O, R>,
-  ): SelectBuilder<S, O, D, Dia>
+  ): SelectBuilder<S, O, D, Dia, F>
   exceptAll(this: unknown, query: RowSource<unknown>): unknown {
-    return (this as SelectBuilder<S, O, D, Dia>).#setOp("EXCEPT ALL", query)
+    return (this as SelectBuilder<S, O, D, Dia, F>).#setOp("EXCEPT ALL", query)
   }
 
-  #setOp(op: SetOperator, query: RowSource<unknown>): SelectBuilder<S, O, D, Dia> {
+  #setOp(op: SetOperator, query: RowSource<unknown>): SelectBuilder<S, O, D, Dia, F> {
     const operand = query.build()
     if (operand.options !== undefined) {
       throw new InvalidQueryError(
@@ -1073,7 +1205,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SQL Server: SELECT [id] FROM [users] OPTION (RECOMPILE, MAXDOP 1)
    * ```
    */
-  option(options: QueryOptions): SelectBuilder<S, O, D, Dia> {
+  option(options: QueryOptions): SelectBuilder<S, O, D, Dia, F> {
     const mssql = [
       ...(this.#state.options?.mssql ?? []),
       ...(checkQueryOptions(options).mssql ?? []),
@@ -1100,16 +1232,16 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     on: (
       tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>,
     ) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<S, TableAlias<T>, SelectRow<D, T>>, O, D, Dia>
+  ): SelectBuilder<Joined<S, TableAlias<T>, SelectRow<D, T>>, O, D, Dia, F>
   innerJoin<T extends keyof D & string, A extends string>(
     table: T,
     alias: Exclude<A, keyof S>,
     on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<S, A, SelectRow<D, T>>, O, D, Dia>
+  ): SelectBuilder<Joined<S, A, SelectRow<D, T>>, O, D, Dia, F>
   innerJoin<A extends string, R>(
     source: DerivedTable<Exclude<A, keyof S>, R>,
     on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<S, A, R>, O, D, Dia>
+  ): SelectBuilder<Joined<S, A, R>, O, D, Dia, F>
   innerJoin(...args: unknown[]): unknown {
     return this.#join("INNER", args)
   }
@@ -1133,16 +1265,16 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     on: (
       tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>,
     ) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<S, TableAlias<T>, NullRow<SelectRow<D, T>>>, O, D, Dia>
+  ): SelectBuilder<Joined<S, TableAlias<T>, NullRow<SelectRow<D, T>>>, O, D, Dia, F>
   leftJoin<T extends keyof D & string, A extends string>(
     table: T,
     alias: Exclude<A, keyof S>,
     on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<S, A, NullRow<SelectRow<D, T>>>, O, D, Dia>
+  ): SelectBuilder<Joined<S, A, NullRow<SelectRow<D, T>>>, O, D, Dia, F>
   leftJoin<A extends string, R>(
     source: DerivedTable<Exclude<A, keyof S>, R>,
     on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<S, A, NullRow<R>>, O, D, Dia>
+  ): SelectBuilder<Joined<S, A, NullRow<R>>, O, D, Dia, F>
   leftJoin(...args: unknown[]): unknown {
     return this.#join("LEFT", args)
   }
@@ -1166,16 +1298,16 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     on: (
       tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>,
     ) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<NullScope<S>, TableAlias<T>, SelectRow<D, T>>, O, D, Dia>
+  ): SelectBuilder<Joined<NullScope<S>, TableAlias<T>, SelectRow<D, T>>, O, D, Dia, F>
   rightJoin<T extends keyof D & string, A extends string>(
     table: T,
     alias: Exclude<A, keyof S>,
     on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<NullScope<S>, A, SelectRow<D, T>>, O, D, Dia>
+  ): SelectBuilder<Joined<NullScope<S>, A, SelectRow<D, T>>, O, D, Dia, F>
   rightJoin<A extends string, R>(
     source: DerivedTable<Exclude<A, keyof S>, R>,
     on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<NullScope<S>, A, R>, O, D, Dia>
+  ): SelectBuilder<Joined<NullScope<S>, A, R>, O, D, Dia, F>
   rightJoin(...args: unknown[]): unknown {
     return this.#join("RIGHT", args)
   }
@@ -1199,16 +1331,16 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     on: (
       tables: Tables<Joined<S, TableAlias<T>, SelectRow<D, T>>>,
     ) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<NullScope<S>, TableAlias<T>, NullRow<SelectRow<D, T>>>, O, D, Dia>
+  ): SelectBuilder<Joined<NullScope<S>, TableAlias<T>, NullRow<SelectRow<D, T>>>, O, D, Dia, F>
   fullJoin<T extends keyof D & string, A extends string>(
     table: T,
     alias: Exclude<A, keyof S>,
     on: (tables: Tables<Joined<S, A, SelectRow<D, T>>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<NullScope<S>, A, NullRow<SelectRow<D, T>>>, O, D, Dia>
+  ): SelectBuilder<Joined<NullScope<S>, A, NullRow<SelectRow<D, T>>>, O, D, Dia, F>
   fullJoin<A extends string, R>(
     source: DerivedTable<Exclude<A, keyof S>, R>,
     on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<NullScope<S>, A, NullRow<R>>, O, D, Dia>
+  ): SelectBuilder<Joined<NullScope<S>, A, NullRow<R>>, O, D, Dia, F>
   fullJoin(...args: unknown[]): unknown {
     return this.#join("FULL", args)
   }
@@ -1224,14 +1356,14 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    */
   crossJoin<T extends keyof D & string>(
     table: T & Fresh<S, T>,
-  ): SelectBuilder<Joined<S, TableAlias<T>, SelectRow<D, T>>, O, D, Dia>
+  ): SelectBuilder<Joined<S, TableAlias<T>, SelectRow<D, T>>, O, D, Dia, F>
   crossJoin<T extends keyof D & string, A extends string>(
     table: T,
     alias: Exclude<A, keyof S>,
-  ): SelectBuilder<Joined<S, A, SelectRow<D, T>>, O, D, Dia>
+  ): SelectBuilder<Joined<S, A, SelectRow<D, T>>, O, D, Dia, F>
   crossJoin<A extends string, R>(
     source: DerivedTable<Exclude<A, keyof S>, R>,
-  ): SelectBuilder<Joined<S, A, R>, O, D, Dia>
+  ): SelectBuilder<Joined<S, A, R>, O, D, Dia, F>
   crossJoin(...args: unknown[]): unknown {
     return this.#join("CROSS", args)
   }
@@ -1260,8 +1392,8 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   innerJoinLateral<A extends string, R>(
     source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>,
     on?: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<S, A, R>, O, D, Dia> {
-    return this.#join("INNER", [source, on], true) as SelectBuilder<Joined<S, A, R>, O, D, Dia>
+  ): SelectBuilder<Joined<S, A, R>, O, D, Dia, F> {
+    return this.#join("INNER", [source, on], true) as SelectBuilder<Joined<S, A, R>, O, D, Dia, F>
   }
 
   /**
@@ -1288,12 +1420,13 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   leftJoinLateral<A extends string, R>(
     source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>,
     on?: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>,
-  ): SelectBuilder<Joined<S, A, NullRow<R>>, O, D, Dia> {
+  ): SelectBuilder<Joined<S, A, NullRow<R>>, O, D, Dia, F> {
     return this.#join("LEFT", [source, on], true) as SelectBuilder<
       Joined<S, A, NullRow<R>>,
       O,
       D,
-      Dia
+      Dia,
+      F
     >
   }
 
@@ -1317,11 +1450,11 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    */
   crossJoinLateral<A extends string, R>(
     source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>,
-  ): SelectBuilder<Joined<S, A, R>, O, D, Dia> {
-    return this.#join("CROSS", [source], true) as SelectBuilder<Joined<S, A, R>, O, D, Dia>
+  ): SelectBuilder<Joined<S, A, R>, O, D, Dia, F> {
+    return this.#join("CROSS", [source], true) as SelectBuilder<Joined<S, A, R>, O, D, Dia, F>
   }
 
-  #join(type: JoinType, args: unknown[], lateral = false): SelectBuilder<unknown, O, D, Dia> {
+  #join(type: JoinType, args: unknown[], lateral = false): SelectBuilder<unknown, O, D, Dia, F> {
     const [first, second, third] = args
     if (this.#state.from === undefined) {
       throw new InvalidQueryError("a join needs a table before it: this query has no FROM")
@@ -1392,9 +1525,9 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    */
   $if<O2>(
     condition: boolean,
-    apply: (query: SelectBuilder<S, O, D, Dia>) => SelectBuilder<S, O2, D, Dia>,
-  ): SelectBuilder<S, IfRow<O, O2>, D, Dia> {
-    return (condition ? apply(this) : this) as unknown as SelectBuilder<S, IfRow<O, O2>, D, Dia>
+    apply: (query: SelectBuilder<S, O, D, Dia, F>) => SelectBuilder<S, O2, D, Dia, F>,
+  ): SelectBuilder<S, IfRow<O, O2>, D, Dia, F> {
+    return (condition ? apply(this) : this) as unknown as SelectBuilder<S, IfRow<O, O2>, D, Dia, F>
   }
 
   /**
@@ -1415,7 +1548,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   cursor<const K extends Ordering | readonly Ordering[]>(
     by: (tables: Tables<S>) => K,
     page: { after?: CursorValue<K>; before?: CursorValue<K>; limit: number },
-  ): SelectBuilder<S, O, D, Dia> {
+  ): SelectBuilder<S, O, D, Dia, F> {
     if (page.after !== undefined && page.before !== undefined) {
       throw new ConflictingClausesError(".cursor() takes after or before, not both.")
     }
@@ -1434,7 +1567,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
         : new OrderTerm<unknown>(expressionNode(key, ".cursor()"), "ASC"),
     )
     const given = backward ? page.before : page.after
-    let next = this.#next({}) as SelectBuilder<S, O, D, Dia>
+    let next = this.#next({}) as SelectBuilder<S, O, D, Dia, F>
     if (given !== undefined) {
       const values = (Array.isArray(returned) ? given : [given]) as unknown[]
       if (values.length !== terms.length) {
@@ -1498,13 +1631,11 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   >(
     name: N,
     seed: RowSource<R>,
-    step: (root: QueryRoot<D & { [K in N]: R }, Dia>) => RowSource<R2> & StepMatch<R, R2>,
+    step: (root: QueryRoot<D & { [K in N]: R }, Dia, never>) => RowSource<R2> & StepMatch<R, R2>,
     options?: RecursiveOptions<NoInfer<R>, Ord, Cycle, Path>,
-  ): SelectBuilder<S, O, D & { [K in N]: RecursiveRow<R, Ord, Cycle, Path> }, Dia> {
+  ): SelectBuilder<S, O, D & { [K in N]: RecursiveRow<R, Ord, Cycle, Path> }, Dia, F> {
     const cte = recursiveCte(this.#ctx, this.#ctes(), name, seed, step, options)
-    return this.#next<S, O, D & { [K in N]: RecursiveRow<R, Ord, Cycle, Path> }>({
-      ctes: push(this.#state.ctes, cte),
-    })
+    return this.#withCte<N, RecursiveRow<R, Ord, Cycle, Path>>(cte)
   }
 
   /**
@@ -1520,7 +1651,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "id" FROM "users"
    * ```
    */
-  clearWhere(): SelectBuilder<S, O, D, Dia> {
+  clearWhere(): SelectBuilder<S, O, D, Dia, F> {
     return this.#next({ where: undefined })
   }
 
@@ -1533,7 +1664,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "id" FROM "users"
    * ```
    */
-  clearOrderBy(): SelectBuilder<S, O, D, Dia> {
+  clearOrderBy(): SelectBuilder<S, O, D, Dia, F> {
     return this.#next({ orderBy: undefined })
   }
 
@@ -1546,7 +1677,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "id" FROM "users"
    * ```
    */
-  clearLimit(): SelectBuilder<S, O, D, Dia> {
+  clearLimit(): SelectBuilder<S, O, D, Dia, F> {
     return this.#next({ limit: undefined, withTies: false })
   }
 
@@ -1560,7 +1691,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // params: [10]
    * ```
    */
-  clearOffset(): SelectBuilder<S, O, D, Dia> {
+  clearOffset(): SelectBuilder<S, O, D, Dia, F> {
     return this.#next({ offset: undefined })
   }
 
@@ -1573,7 +1704,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "userId" FROM "posts"
    * ```
    */
-  clearGroupBy(): SelectBuilder<S, O, D, Dia> {
+  clearGroupBy(): SelectBuilder<S, O, D, Dia, F> {
     return this.#next({ groupBy: undefined })
   }
 
@@ -1591,7 +1722,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "userId" FROM "posts" GROUP BY "userId"
    * ```
    */
-  clearHaving(): SelectBuilder<S, O, D, Dia> {
+  clearHaving(): SelectBuilder<S, O, D, Dia, F> {
     return this.#next({ having: undefined })
   }
 
@@ -1605,7 +1736,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "name" FROM "users"
    * ```
    */
-  clearSelect(): SelectBuilder<S, NoColumns, D, Dia> {
+  clearSelect(): SelectBuilder<S, NoColumns, D, Dia, F> {
     return this.#next<S, NoColumns, D>({ columns: undefined })
   }
 
@@ -1623,7 +1754,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // params: [true]
    * ```
    */
-  $call<R>(fn: (query: SelectBuilder<S, O, D, Dia>) => R): R {
+  $call<R>(fn: (query: SelectBuilder<S, O, D, Dia, F>) => R): R {
     return fn(this)
   }
 
@@ -1739,7 +1870,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    */
   validateWith<V extends StandardSchemaV1>(
     schema: V,
-  ): SelectBuilder<S, StandardSchemaOutput<V>, D, Dia> {
+  ): SelectBuilder<S, StandardSchemaOutput<V>, D, Dia, F> {
     assertStandardSchema(schema)
     return this.#next<S, StandardSchemaOutput<V>>({ rowSchema: schema })
   }
@@ -1757,8 +1888,8 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "id", "age" FROM "users"
    * ```
    */
-  $narrowType<N extends Narrowing<O, N>>(): SelectBuilder<S, Narrowed<O, N>, D, Dia> {
-    return this as unknown as SelectBuilder<S, Narrowed<O, N>, D, Dia>
+  $narrowType<N extends Narrowing<O, N>>(): SelectBuilder<S, Narrowed<O, N>, D, Dia, F> {
+    return this as unknown as SelectBuilder<S, Narrowed<O, N>, D, Dia, F>
   }
 
   /**
@@ -1772,8 +1903,8 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "id", "age" FROM "users"
    * ```
    */
-  $notNull<K extends keyof O>(): SelectBuilder<S, NotNullRow<O, K>, D, Dia> {
-    return this as unknown as SelectBuilder<S, NotNullRow<O, K>, D, Dia>
+  $notNull<K extends keyof O>(): SelectBuilder<S, NotNullRow<O, K>, D, Dia, F> {
+    return this as unknown as SelectBuilder<S, NotNullRow<O, K>, D, Dia, F>
   }
 
   /**
@@ -1787,8 +1918,8 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "id", "age" FROM "users"
    * ```
    */
-  $castTo<R>(): SelectBuilder<S, R, D, Dia> {
-    return this as unknown as SelectBuilder<S, R, D, Dia>
+  $castTo<R>(): SelectBuilder<S, R, D, Dia, F> {
+    return this as unknown as SelectBuilder<S, R, D, Dia, F>
   }
 
   /**
@@ -1991,7 +2122,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
 
     let query = this.limit(limit + 1).#next({
       columns: st.columns ?? push(undefined, { type: "star" } as ExpressionNode),
-    }) as SelectBuilder<S, O, D, Dia>
+    }) as SelectBuilder<S, O, D, Dia, F>
     if (position !== undefined) query = query.where(beyond(keys, position.values, backward))
     if (backward) query = query.#next({ orderBy: flipped(st.orderBy) })
     const visible = query.build()
@@ -2162,12 +2293,12 @@ function recursiveCte<N extends string, R, R2, D, Dia extends SQLDialect>(
   outer: readonly VisibleCte[],
   name: N,
   seed: RowSource<R>,
-  step: (root: QueryRoot<D & { [K in N]: R }, Dia>) => RowSource<R2> & StepMatch<R, R2>,
+  step: (root: QueryRoot<D & { [K in N]: R }, Dia, never>) => RowSource<R2> & StepMatch<R, R2>,
   options: RecursiveOptions<R> | undefined,
 ): CTENode {
   const first = seed.build()
   const visible = [...outer, { name, query: first }]
-  const inner = step(new QueryRoot<D & { [K in N]: R }, Dia>(ctx, undefined, visible))
+  const inner = step(new QueryRoot<D & { [K in N]: R }, Dia, never>(ctx, undefined, visible))
   const query = attachSetOp(first, {
     op: options?.distinct === true ? "UNION" : "UNION ALL",
     query: inner.build(),
@@ -2175,7 +2306,8 @@ function recursiveCte<N extends string, R, R2, D, Dia extends SQLDialect>(
   return withSearchAndCycle({ name, query: deepFreeze(query), recursive: true }, options)
 }
 
-export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
+/** `Source`: the tables and relations `.with({ ... })` reads; `never` where it cannot be used. */
+export class QueryRoot<D, Dia extends SQLDialect = SQLDialect, Source = any> {
   readonly #ctx: QueryContext
   readonly #ctes: Chain<CTENode> | undefined
   readonly #outer: readonly VisibleCte[]
@@ -2209,23 +2341,23 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
    */
   selectFrom<T extends keyof D & string>(
     table: T,
-  ): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T> }, NoColumns, D, Dia>
+  ): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T> }, NoColumns, D, Dia, FromOf<Source, T>>
   selectFrom<T extends keyof D & string, A extends string>(
     table: T,
     alias: A,
-  ): SelectBuilder<{ [K in A]: SelectRow<D, T> }, NoColumns, D, Dia>
+  ): SelectBuilder<{ [K in A]: SelectRow<D, T> }, NoColumns, D, Dia, FromOf<Source, T>>
   selectFrom<T extends keyof D & string>(
     table: T,
     options: FromOptions,
-  ): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T> }, NoColumns, D, Dia>
+  ): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T> }, NoColumns, D, Dia, FromOf<Source, T>>
   selectFrom<T extends keyof D & string, A extends string>(
     table: T,
     alias: A,
     options: FromOptions,
-  ): SelectBuilder<{ [K in A]: SelectRow<D, T> }, NoColumns, D, Dia>
+  ): SelectBuilder<{ [K in A]: SelectRow<D, T> }, NoColumns, D, Dia, FromOf<Source, T>>
   selectFrom<A extends string, R>(
     source: DerivedTable<A, R> | GraphSource<A, R>,
-  ): SelectBuilder<{ [K in A]: R }, NoColumns, D, Dia>
+  ): SelectBuilder<{ [K in A]: R }, NoColumns, D, Dia, never>
   selectFrom(
     table: string | DerivedTable<string, unknown> | GraphSource<string, unknown>,
     second?: string | FromOptions,
@@ -2261,7 +2393,7 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
    */
   select<R extends Record<string, ExpressionLike<unknown>>>(
     fields: () => R,
-  ): SelectBuilder<NoColumns, WidenedFields<R>, D, Dia>
+  ): SelectBuilder<NoColumns, WidenedFields<R>, D, Dia, never>
   select(fields: unknown): unknown {
     if (typeof fields !== "function") {
       throw new InvalidArgumentError(
@@ -2287,12 +2419,12 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
   tableSample<T extends keyof D & string>(
     table: T & Sampled<Dia>,
     sample: TableSampleOptions<Dia>,
-  ): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T> }, NoColumns, D, Dia>
+  ): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T> }, NoColumns, D, Dia, FromOf<Source, T>>
   tableSample<T extends keyof D & string, A extends string>(
     table: T & Sampled<Dia>,
     sample: TableSampleOptions<Dia>,
     alias: A,
-  ): SelectBuilder<{ [K in A]: SelectRow<D, T> }, NoColumns, D, Dia>
+  ): SelectBuilder<{ [K in A]: SelectRow<D, T> }, NoColumns, D, Dia, FromOf<Source, T>>
   tableSample(table: string, sample: unknown, alias?: string): unknown {
     const ref = parseTableRef(table, alias)
     const from = Object.freeze({ ...ref, sample: checkTableSample(sample) })
@@ -2305,7 +2437,7 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
 
   #start(
     source: Pick<State, "from" | "aliases" | "sourceCount">,
-  ): SelectBuilder<NoColumns, NoColumns, D, Dia> {
+  ): SelectBuilder<NoColumns, NoColumns, D, Dia, never> {
     return new SelectBuilder(this.#ctx, {
       ...source,
       distinct: false,
@@ -2405,11 +2537,11 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
   >(
     name: N,
     seed: RowSource<R>,
-    step: (root: QueryRoot<D & { [K in N]: R }, Dia>) => RowSource<R2> & StepMatch<R, R2>,
+    step: (root: QueryRoot<D & { [K in N]: R }, Dia, never>) => RowSource<R2> & StepMatch<R, R2>,
     options?: RecursiveOptions<NoInfer<R>, Ord, Cycle, Path>,
-  ): QueryRoot<D & { [K in N]: RecursiveRow<R, Ord, Cycle, Path> }, Dia> {
+  ): QueryRoot<D & { [K in N]: RecursiveRow<R, Ord, Cycle, Path> }, Dia, Source> {
     const cte = recursiveCte(this.#ctx, this.#visible(), name, seed, step, options)
-    return new QueryRoot<D & { [K in N]: RecursiveRow<R, Ord, Cycle, Path> }, Dia>(
+    return new QueryRoot<D & { [K in N]: RecursiveRow<R, Ord, Cycle, Path> }, Dia, Source>(
       this.#ctx,
       push(this.#ctes, cte),
       this.#outer,
@@ -2440,9 +2572,13 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
     name: N,
     query: RowSource<R>,
     options?: WithOptions<R>,
-  ): QueryRoot<D & { [K in N]: R }, Dia> {
+  ): QueryRoot<D & { [K in N]: R }, Dia, Source> {
     const cte = withCte(name, query.build(), options)
-    return new QueryRoot<D & { [K in N]: R }, Dia>(this.#ctx, push(this.#ctes, cte), this.#outer)
+    return new QueryRoot<D & { [K in N]: R }, Dia, Source>(
+      this.#ctx,
+      push(this.#ctes, cte),
+      this.#outer,
+    )
   }
 }
 

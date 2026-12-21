@@ -67,6 +67,7 @@ export function normalizeQuery(node: ASTNode, opts?: NormalizeOptions): ASTNode 
     case "quantified":
     case "grouping":
     case "date_interval":
+    case "json_from":
       return normalizeExpression(node as ExpressionNode, o)
     default:
       return assertNever(node, "normalizeQuery")

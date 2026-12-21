@@ -12,6 +12,8 @@ import type {
   InsertNode,
   IsJsonNode,
   JoinNode,
+  JsonFromNode,
+  JsonShape,
   LiteralNode,
   QuantifiedExprNode,
   SelectNode,
@@ -24,6 +26,7 @@ import type { Dialect } from "../dialect/types.ts"
 import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
 import { quoteAlias, quoteIdentifier } from "../utils/identifier.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
+import { quoteStringLiteral } from "../utils/security.ts"
 import { BasePrinter } from "./base.ts"
 import { distinctOnAsRowNumber } from "./distinct-on.ts"
 import {
@@ -33,9 +36,13 @@ import {
   isLimited,
   movedJoins,
 } from "./dml-sources.ts"
+import { ORDINAL } from "./json-from.ts"
 import { rankedSelect } from "./ranked-select.ts"
 import { searchOf } from "./search.ts"
 import { hasDistinctOn } from "./set-operation.ts"
+
+/** A function took about 100 arguments before SQLite 3.48. */
+const OBJECT_PAIRS = 50
 
 /** @internal */
 export class SqlitePrinter extends BasePrinter {
@@ -72,6 +79,43 @@ export class SqlitePrinter extends BasePrinter {
       return super.printSelect({ ...node, limit: { type: "raw", sql: "-1", params: [] } })
     }
     return super.printSelect(node)
+  }
+
+  protected override printJsonValue(shape: JsonShape, sql: string): string {
+    switch (shape) {
+      case "int64":
+        return `CAST(${sql} AS TEXT)`
+      case "float":
+        return `CASE WHEN ${sql} IS NOT NULL THEN format('%!.17g', ${sql}) END`
+      case "binary":
+        return `CASE WHEN ${sql} IS NOT NULL THEN hex(${sql}) END`
+      case "json":
+      case "nested":
+        return `json(${sql})`
+      default:
+        return sql
+    }
+  }
+
+  protected override printJsonFrom(node: JsonFromNode): string {
+    const ordered = node.kind === "array" && node.query.orderBy.length > 0
+    const values = this.jsonOutputs(node).map(({ name, shape }) => ({
+      name,
+      sql: this.printJsonValue(shape, this.jsonColumn(name)),
+    }))
+    let object = `json_object(${values
+      .slice(0, OBJECT_PAIRS)
+      .map((v) => `${quoteStringLiteral(v.name, "sqlite")}, ${v.sql}`)
+      .join(", ")})`
+    for (let at = OBJECT_PAIRS; at < values.length; at += OBJECT_PAIRS - 1) {
+      const pairs = values
+        .slice(at, at + OBJECT_PAIRS - 1)
+        .map((v) => `${quoteStringLiteral(`$."${v.name}"`, "sqlite")}, ${v.sql}`)
+      object = `json_insert(${object}, ${pairs.join(", ")})`
+    }
+    const order = ordered ? ` ORDER BY ${this.jsonColumn(ORDINAL)}` : ""
+    const value = node.kind === "array" ? `json_group_array(${object}${order})` : object
+    return `(SELECT ${value} FROM ${this.printJsonRows(node, ordered)})`
   }
 
   /** SQLite rejects `"t".*` in RETURNING; its bare `*` already means the target's columns only. */
