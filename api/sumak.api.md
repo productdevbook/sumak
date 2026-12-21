@@ -1160,7 +1160,8 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    */
   build(): DeleteNode;
   /**
-   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database. `pretty` puts
+   * each clause on a line of its own.
    *
    * @example
    * ```ts
@@ -1169,7 +1170,20 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // params: [1]
    * ```
    */
-  toSQL(): CompiledQuery;
+  toSQL(options?: {
+    pretty?: boolean;
+  }): CompiledQuery;
+  /**
+   * The statement as text with every value written into it, for a log or a database console. Do
+   * not execute it: the run methods bind the values.
+   *
+   * @example
+   * ```ts
+   * db.deleteFrom("users").where(({ users }) => users.id.eq(1)).toDebugSQL()
+   * // DELETE FROM "users" WHERE ("id" = 1)
+   * ```
+   */
+  toDebugSQL(): string;
   /**
    * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
    * `driver`; without one it throws `MissingDriverError`.
@@ -4136,7 +4150,8 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
    */
   build(): InsertNode;
   /**
-   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database. `pretty` puts
+   * each clause on a line of its own.
    *
    * @example
    * ```ts
@@ -4145,7 +4160,20 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
    * // params: ["Ada", "ada@example.com"]
    * ```
    */
-  toSQL(): CompiledQuery;
+  toSQL(options?: {
+    pretty?: boolean;
+  }): CompiledQuery;
+  /**
+   * The statement as text with every value written into it, for a log or a database console. Do
+   * not execute it: the run methods bind the values.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).toDebugSQL()
+   * // INSERT INTO "users" ("name", "email") VALUES ('Ada', 'ada@example.com')
+   * ```
+   */
+  toDebugSQL(): string;
   /**
    * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
    * `driver`; without one it throws `MissingDriverError`.
@@ -4641,7 +4669,8 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    */
   build(): MergeNode;
   /**
-   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database. `pretty` puts
+   * each clause on a line of its own.
    *
    * @example
    * ```ts
@@ -4655,7 +4684,25 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    * // params: [true]
    * ```
    */
-  toSQL(): CompiledQuery;
+  toSQL(options?: {
+    pretty?: boolean;
+  }): CompiledQuery;
+  /**
+   * The statement as text with every value written into it, for a log or a database console. Do
+   * not execute it: the run methods bind the values.
+   *
+   * @example
+   * ```ts
+   * db.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .update({ active: true })
+   *   .toDebugSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN UPDATE SET "active" = TRUE
+   * ```
+   */
+  toDebugSQL(): string;
   /**
    * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
    * `driver`; without one it throws `MissingDriverError`.
@@ -5239,7 +5286,7 @@ export type PrimaryKeyDef = readonly string[] | {
 ````ts
 /** @experimental */
 export interface Printer {
-  print(node: ASTNode): CompiledQuery;
+  print(node: ASTNode, options?: PrintOptions): CompiledQuery;
   /**
    * Convert one value into the form the driver accepts.
    *
@@ -5420,6 +5467,18 @@ export declare class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
   selectFrom<T extends keyof D & string, A extends string>(table: T, alias: A): SelectBuilder<{ [K in A]: SelectRow<D, T>; }, NoColumns, D, Dia>;
   selectFrom<A extends string, R>(source: DerivedTable<A, R> | GraphSource<A, R>): SelectBuilder<{ [K in A]: R; }, NoColumns, D, Dia>;
   /**
+   * Starts a SELECT with no FROM: the values of its expressions, in one row. The callback gets no
+   * tables. PostgreSQL would read an untyped value as text, so a value there is cast.
+   *
+   * @example
+   * ```ts
+   * db.select(() => ({ now: sql<Date>`now()`, one: val(1) })).toSQL()
+   * // SELECT now() AS "now", $1::int4 AS "one"
+   * // params: [1]
+   * ```
+   */
+  select<R extends Record<string, ExpressionLike<unknown>>>(fields: () => R): SelectBuilder<NoColumns, WidenedFields<R>, D, Dia>;
+  /**
    * Starts a query that has a recursive common table expression: the seed, then a step that
    * reads the CTE.
    *
@@ -5537,7 +5596,30 @@ export declare class RawStatement<R extends Readonly<Record<string, unknown>>> {
    * ```
    */
   label(name: string): RawStatement<R>;
-  toSQL(): CompiledQuery;
+  /**
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
+   *
+   * @example
+   * ```ts
+   * db.raw`SELECT name FROM users WHERE id = ${1}`.toSQL()
+   * // SELECT name FROM users WHERE id = $1
+   * // params: [1]
+   * ```
+   */
+  toSQL(options?: {
+    pretty?: boolean;
+  }): CompiledQuery;
+  /**
+   * The statement as text with every value written into it, for a log or a database console. Do
+   * not execute it: run the statement itself, which binds its values.
+   *
+   * @example
+   * ```ts
+   * db.raw`SELECT name FROM users WHERE name = ${"O'Brien"}`.toDebugSQL()
+   * // SELECT name FROM users WHERE name = 'O''Brien'
+   * ```
+   */
+  toDebugSQL(): string;
   many(options?: RunOptions): Promise<R[]>;
   one(options?: OneOptions): Promise<R>;
   first(options?: RunOptions): Promise<R | null>;
@@ -6512,16 +6594,36 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    */
   build(): SelectNode;
   /**
-   * Compiles the query to `{ sql, params }`. Nothing is sent to the database.
+   * Compiles the query to `{ sql, params }`. Nothing is sent to the database. `pretty` puts each
+   * clause on a line of its own and indents nested selects.
    *
    * @example
    * ```ts
    * db.selectFrom("users").select("id").where(({ users }) => users.age.gte(18)).toSQL()
    * // SELECT "id" FROM "users" WHERE ("age" >= $1)
    * // params: [18]
+   *
+   * db.selectFrom("users").select("id").where(({ users }) => users.age.gte(18)).toSQL({ pretty: true })
+   * // SELECT "id"
+   * // FROM "users"
+   * // WHERE ("age" >= $1)
+   * // params: [18]
    * ```
    */
-  toSQL(): CompiledQuery;
+  toSQL(options?: {
+    pretty?: boolean;
+  }): CompiledQuery;
+  /**
+   * The query as text with every value written into it, for a log or a database console. Do not
+   * execute it: the run methods bind the values.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").where(({ users }) => users.name.eq("O'Brien")).toDebugSQL()
+   * // SELECT "id" FROM "users" WHERE ("name" = 'O''Brien')
+   * ```
+   */
+  toDebugSQL(): string;
   /**
    * Runs the query and returns every row. Needs a `driver`; without one it throws
    * `MissingDriverError`.
@@ -6813,7 +6915,8 @@ export declare class SoftDeleteBuilder<DB, T extends keyof DB & string, Dia exte
    */
   build(): UpdateNode;
   /**
-   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database. `pretty` puts
+   * each clause on a line of its own.
    *
    * @example
    * ```ts
@@ -6823,7 +6926,21 @@ export declare class SoftDeleteBuilder<DB, T extends keyof DB & string, Dia exte
    * // params: [1]
    * ```
    */
-  toSQL(): CompiledQuery;
+  toSQL(options?: {
+    pretty?: boolean;
+  }): CompiledQuery;
+  /**
+   * The statement as text with every value written into it, for a log or a database console. Do
+   * not execute it: the run methods bind the values.
+   *
+   * @example
+   * ```ts
+   * softDeleteDb.softDelete("users").where(({ users }) => users.id.eq(1)).toDebugSQL()
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = 1) AND
+   * //   ("deletedAt" IS NULL))
+   * ```
+   */
+  toDebugSQL(): string;
   /**
    * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
    * `driver`; without one it throws `MissingDriverError`.
@@ -6959,8 +7076,19 @@ export declare class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialec
   values: typeof values;
   /** `FROM GRAPH_TABLE(...)` (SQL:2023) or `cypher(...)` (Apache AGE) as a source. */
   graphTable(graph: string): GraphTable<Readonly<Record<string, unknown>>>;
-  /** A statement written as an `sql` template, parameterized and run through the same pipeline. */
-  raw<R extends Readonly<Record<string, unknown>> = Row>(strings: TemplateStringsArray, ...bound: (string | number | boolean | Date | null)[]): RawStatement<R>;
+  /**
+   * A statement written as an `sql` template, parameterized and run through the same pipeline. A
+   * query, a condition or another template embeds as it does in `sql`.
+   *
+   * @example
+   * ```ts
+   * const adult = sql`age >= ${18}`
+   * db.raw`SELECT name FROM users WHERE ${adult} AND id = ${10n}`.toSQL()
+   * // SELECT name FROM users WHERE age >= $1 AND id = $2
+   * // params: [18, "10"]
+   * ```
+   */
+  raw<R extends Readonly<Record<string, unknown>> = Row>(strings: TemplateStringsArray, ...bound: Interpolated[]): RawStatement<R>;
   /**
    * Run a block inside a database transaction; commits when it resolves, rolls back when it
    * throws. The callback gets the same typed object, bound to the transaction's connection; it
@@ -7064,6 +7192,13 @@ export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDial
    * database's own limit (PostgreSQL 65535, MySQL and MariaDB 65535, SQLite 32766, SQL Server 2098)
    */
   maxParameters?: number;
+  /**
+   * How `in()` binds plain values on PostgreSQL. `"array"` binds the list as one array,
+   * `"id" = ANY($1::int4[])`, so the SQL text is the same for every length. It applies to a column
+   * of the schema; lists that hold expressions or placeholders, and the other databases, keep one
+   * parameter per value. Default: `"values"`
+   */
+  inList?: InList;
 }
 ````
 
@@ -7928,7 +8063,8 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    */
   build(): UpdateNode;
   /**
-   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database. `pretty` puts
+   * each clause on a line of its own.
    *
    * @example
    * ```ts
@@ -7937,7 +8073,20 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // params: [false, 1]
    * ```
    */
-  toSQL(): CompiledQuery;
+  toSQL(options?: {
+    pretty?: boolean;
+  }): CompiledQuery;
+  /**
+   * The statement as text with every value written into it, for a log or a database console. Do
+   * not execute it: the run methods bind the values.
+   *
+   * @example
+   * ```ts
+   * db.update("users").set({ active: false }).where(({ users }) => users.id.eq(1)).toDebugSQL()
+   * // UPDATE "users" SET "active" = FALSE WHERE ("id" = 1)
+   * ```
+   */
+  toDebugSQL(): string;
   /**
    * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
    * `driver`; without one it throws `MissingDriverError`.
@@ -8919,19 +9068,87 @@ export declare function softDelete(config: SoftDeletePluginConfig): SumakPlugin;
 
 ````ts
 /**
- * Raw SQL with every interpolated value bound as a parameter; an interpolated expression is
- * embedded where it stands. Column references, `sql.ref`, `sql.table` and literals stay
- * placeholders that the printer fills in, so they are quoted and spelled for the target dialect.
+ * Raw SQL with every interpolated value bound as a parameter. An interpolated expression (a
+ * column, a function call, a condition, a subquery, another `sql` template) is printed where it
+ * stands, for the target dialect, and its parameters are numbered with the rest.
+ *
+ * @example
+ * ```ts
+ * db.selectFrom("users")
+ *   .select(({ users }) => ({ label: sql<string>`lower(${users.name}) || ${"!"}` }))
+ *   .where(({ users }) => sql<boolean>`${users.age.gte(18)} IS TRUE`)
+ *   .toSQL()
+ * // SELECT lower("users"."name") || $1 AS "label" FROM "users"
+ * //   WHERE ("users"."age" >= $2) IS TRUE
+ * // params: ["!", 18]
+ * ```
  */
 export declare function sql<T = unknown>(strings: TemplateStringsArray, ...values: Interpolated[]): Expression<T>;
 
 export declare namespace sql {
   function ref(name: string, table?: string): Expression<unknown>;
   function table(name: string, schema?: string): Expression<unknown>;
-  /** A JSON value, bound as one parameter holding its JSON text. */
+  /**
+   * A name the database knows, of one to three parts, quoted for the dialect. It is printed as
+   * given: a schema key is not translated to its database name (`sql.ref` does that).
+   *
+   * @example
+   * ```ts
+   * db.raw`SELECT ${sql.id("users", "name")} FROM ${sql.id("public", "users")}`.toSQL()
+   * // SELECT "users"."name" FROM "public"."users"
+   * ```
+   */
+  function id(...names: [string, string?, string?]): Expression<unknown>;
+  /**
+   * Joins expressions with a separator, `, ` when none is given. It takes expressions only, never
+   * a string: a string would have to be SQL text.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .where(({ users }) =>
+   *     sql<boolean>`${sql.join([users.age.gte(18), users.active.eq(true)], sql` AND `)}`,
+   *   )
+   *   .toSQL()
+   * // SELECT "id" FROM "users" WHERE ("users"."age" >= $1) AND ("users"."active" = $2)
+   * // params: [18, true]
+   * ```
+   */
+  function join<T = unknown>(parts: readonly ExpressionLike<unknown>[], separator?: ExpressionLike<unknown>): Expression<T>;
+  /**
+   * A parenthesised list, one parameter per value, for `IN`. An empty list throws, because
+   * `IN ()` is not SQL.
+   *
+   * @example
+   * ```ts
+   * db.raw`SELECT name FROM users WHERE id IN ${sql.list([1, 2, 3])}`.toSQL()
+   * // SELECT name FROM users WHERE id IN ($1, $2, $3)
+   * // params: [1, 2, 3]
+   * ```
+   */
+  function list<T = unknown>(values: readonly Interpolated[]): Expression<T>;
+  /**
+   * A JSON value, bound as one parameter that holds its JSON text. PostgreSQL gets a `jsonb` cast.
+   *
+   * @example
+   * ```ts
+   * db.raw`SELECT ${sql.json({ a: 1 })} -> 'a'`.toSQL()
+   * // SELECT $1::jsonb -> 'a'
+   * ```
+   */
   function json<T = unknown>(value: T): Expression<T>;
-  /** A PostgreSQL array value, bound as one parameter. */
-  function array<T>(values: readonly T[]): Expression<T[]>;
+  /**
+   * A PostgreSQL array, bound as one parameter. Give the element type where PostgreSQL cannot
+   * infer it. The other databases have no array type and throw.
+   *
+   * @example
+   * ```ts
+   * db.raw`SELECT name FROM users WHERE name = ANY(${sql.array(["Ada"], "text")})`.toSQL()
+   * // SELECT name FROM users WHERE name = ANY($1::text[])
+   * ```
+   */
+  function array<T>(values: readonly T[], type?: string): Expression<T[]>;
   /** Raw SQL text with no escaping: never pass user input. */
   function unsafe<T = unknown>(text: string): Expression<T>;
   function lit<T extends string | number | boolean | null>(value: T): Expression<T>;

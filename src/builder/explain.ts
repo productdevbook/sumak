@@ -3,7 +3,7 @@ import type { RunOptions, SumakExecutor } from "../driver/execute.ts"
 import { runQuery, MissingDriverError } from "../driver/execute.ts"
 import { InternalError } from "../errors.ts"
 import type { CompileFn } from "../plugin/late-bound.ts"
-import type { Printer } from "../printer/types.ts"
+import type { Printer, PrintOptions } from "../printer/types.ts"
 import type { CompiledQuery } from "../types.ts"
 import type { CompiledQueryFn } from "./compiled.ts"
 import { compileQuery } from "./compiled.ts"
@@ -60,13 +60,23 @@ export class ExplainBuilder {
     return printer.print(this._node)
   }
 
-  toSQL(): CompiledQuery {
-    if (this._compile) return this._compile(this._node)
+  toSQL(options?: { pretty?: boolean }): CompiledQuery {
+    return this.#print({ pretty: options?.pretty === true })
+  }
+
+  /** The EXPLAIN as text with every value written into it. For reading, not for execution. */
+  toDebugSQL(): string {
+    return this.#print({ inline: true }).sql
+  }
+
+  #print(options: PrintOptions): CompiledQuery {
+    if (this._compile) return this._compile(this._node, undefined, options)
     if (!this._printer) {
       throw new InternalError("explain().toSQL() has no printer")
     }
-    return this._printer.print(this._node)
+    return this._printer.print(this._node, options)
   }
+
   /**
    * Pre-compile the SQL with placeholders. See `TypedSelectBuilder.toCompiled()`.
    *

@@ -514,6 +514,8 @@ class StripAlias extends ASTWalker {
     if (this.#stars && expr.type === "star" && expr.table === this.#alias) {
       return Object.freeze({ type: "star" as const, table: undefined })
     }
+    // The text around an embedded column can open a SELECT, where the bare name is another table's.
+    if (expr.type === "raw") return expr
     return super.visitExpression(expr)
   }
 }
@@ -563,8 +565,12 @@ export class Runner<O> {
     this.#build = build
   }
 
-  toSQL(): CompiledQuery {
-    return this.#ctx.compile(this.#build())
+  toSQL(options?: { pretty?: boolean }): CompiledQuery {
+    return this.#ctx.compile(this.#build(), undefined, { pretty: options?.pretty === true })
+  }
+
+  toDebugSQL(): string {
+    return this.#ctx.compile(this.#build(), undefined, { inline: true }).sql
   }
 
   #executor(): SumakExecutor {

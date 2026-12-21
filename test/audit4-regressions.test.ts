@@ -86,14 +86,15 @@ describe("Audit #4 regressions", () => {
     })
   })
 
-  describe("sql`` template — complex expression rejection", () => {
-    it("throws with a helpful message instead of emitting `(?)`", () => {
-      // A case expression is a "complex" node the template can't inline.
+  describe("sql`` template — complex expressions", () => {
+    it("prints the expression instead of emitting `(?)`", () => {
       const complexExpr = case_()
         .when(sql<boolean>`true`, 1)
         .else_(0)
         .end()
-      expect(() => sql`SELECT ${complexExpr} FROM t`).toThrow(/cannot inline a case expression/)
+      const r = new SqlitePrinter().print(sql`SELECT ${complexExpr} FROM t`.node)
+      expect(r.sql).toBe("SELECT CASE WHEN true THEN ? ELSE ? END FROM t")
+      expect(r.params).toEqual([1, 0])
     })
   })
 

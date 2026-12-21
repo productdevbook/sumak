@@ -70,6 +70,7 @@ import type {
   Tables,
   TypeOfColumn,
   ColumnName,
+  IsUnion,
   Unambiguous,
 } from "./scope.ts"
 import { tableProxies, unqualify } from "./scope.ts"
@@ -94,6 +95,25 @@ type FieldTypes<R> = {
   [K in keyof R]: R[K] extends { readonly __type: infer T } ? T : never
 }
 
+/** `val(1)` is an `Expression<1>`; in a row made of values alone it reads as `number`. */
+type Widened<T> = unknown extends T
+  ? T
+  : [T] extends [boolean]
+    ? boolean
+    : IsUnion<T> extends true
+      ? T
+      : T extends string | number
+        ? {} extends Record<T, 1>
+          ? T
+          : T extends string
+            ? string
+            : number
+        : T
+
+type WidenedFields<R> = {
+  [K in keyof R]: R[K] extends { readonly __type: infer T } ? Widened<T> : never
+}
+
 type AliasedFields<A extends readonly Aliased<unknown, string>[]> = {
   [I in A[number] as I["alias"]]: I["__type"]
 }
@@ -104,9 +124,11 @@ type SetOpMatch<O, R> = [O] extends [R]
     : Problem<"set operation: the two queries select different columns">
   : Problem<"set operation: the two queries select different columns">
 
-type NoDuplicateColumns<S, Self> = [AmbiguousName<S>] extends [never]
-  ? Self
-  : `selectAll() would return the column "${AmbiguousName<S> & string}" more than once: use selectAll("<table>") or name the columns`
+type NoDuplicateColumns<S, Self> = [keyof S] extends [never]
+  ? "selectAll() needs a table: this query has no FROM"
+  : [AmbiguousName<S>] extends [never]
+    ? Self
+    : `selectAll() would return the column "${AmbiguousName<S> & string}" more than once: use selectAll("<table>") or name the columns`
 
 export type RowOf<Q extends RowSource<unknown>> = Q["__row"]
 
@@ -170,8 +192,8 @@ function toArray<T>(chain: Chain<T> | undefined): T[] {
 }
 
 interface State {
-  readonly from: TableRefNode | SubqueryNode | ValuesClauseNode | GraphTableNode
-  readonly aliases: Chain<string>
+  readonly from: TableRefNode | SubqueryNode | ValuesClauseNode | GraphTableNode | undefined
+  readonly aliases: Chain<string> | undefined
   readonly sourceCount: number
   readonly distinct: boolean
   readonly distinctOn: readonly ExpressionNode[] | undefined
@@ -350,6 +372,9 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   selectAll<A extends keyof S & string>(table: A): SelectBuilder<S, Merge<O, S[A]>, D, Dia>
   selectAll(this: unknown, table?: string): unknown {
     const self = this as SelectBuilder<S, O, D, Dia>
+    if (self.#state.from === undefined) {
+      throw new InvalidQueryError("selectAll() needs a table: this query has no FROM")
+    }
     const node: ExpressionNode = Object.freeze({ type: "star", table })
     return self.#next({ columns: push(self.#state.columns, node) })
   }
@@ -646,7 +671,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    */
   forSystemTime(clause: TemporalClause): SelectBuilder<S, O, D, Dia> {
     const from = this.#state.from
-    if (from.type !== "table_ref") {
+    if (from?.type !== "table_ref") {
       throw new InvalidQueryError("forSystemTime() applies to a table source")
     }
     return this.#next({ from: Object.freeze({ ...from, temporal: clause }) })
@@ -1090,6 +1115,9 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
 
   #join(type: JoinType, args: unknown[], lateral = false): SelectBuilder<unknown, O, D, Dia> {
     const [first, second, third] = args
+    if (this.#state.from === undefined) {
+      throw new InvalidQueryError("a join needs a table before it: this query has no FROM")
+    }
     let table: TableRefNode | SubqueryNode | ValuesClauseNode
     let alias: string
     let on: unknown
@@ -1431,17 +1459,38 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   }
 
   /**
-   * Compiles the query to `{ sql, params }`. Nothing is sent to the database.
+   * Compiles the query to `{ sql, params }`. Nothing is sent to the database. `pretty` puts each
+   * clause on a line of its own and indents nested selects.
    *
    * @example
    * ```ts
    * db.selectFrom("users").select("id").where(({ users }) => users.age.gte(18)).toSQL()
    * // SELECT "id" FROM "users" WHERE ("age" >= $1)
    * // params: [18]
+   *
+   * db.selectFrom("users").select("id").where(({ users }) => users.age.gte(18)).toSQL({ pretty: true })
+   * // SELECT "id"
+   * // FROM "users"
+   * // WHERE ("age" >= $1)
+   * // params: [18]
    * ```
    */
-  toSQL(): CompiledQuery {
-    return this.#ctx.compile(this.build())
+  toSQL(options?: { pretty?: boolean }): CompiledQuery {
+    return this.#ctx.compile(this.build(), undefined, { pretty: options?.pretty === true })
+  }
+
+  /**
+   * The query as text with every value written into it, for a log or a database console. Do not
+   * execute it: the run methods bind the values.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").where(({ users }) => users.name.eq("O'Brien")).toDebugSQL()
+   * // SELECT "id" FROM "users" WHERE ("name" = 'O''Brien')
+   * ```
+   */
+  toDebugSQL(): string {
+    return this.#ctx.compile(this.build(), undefined, { inline: true }).sql
   }
 
   /**
@@ -1676,7 +1725,7 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
     table: string | DerivedTable<string, unknown> | GraphSource<string, unknown>,
     alias?: string,
   ): unknown {
-    let from: State["from"]
+    let from: NonNullable<State["from"]>
     let name: string
     if (typeof table === "string") {
       const ref = parseTableRef(table, alias)
@@ -1688,10 +1737,39 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
     } else {
       throw new InvalidArgumentError("selectFrom() takes a table name or a query named with .as().")
     }
+    return this.#start({ from, aliases: { head: name, tail: undefined }, sourceCount: 1 })
+  }
+
+  /**
+   * Starts a SELECT with no FROM: the values of its expressions, in one row. The callback gets no
+   * tables. PostgreSQL would read an untyped value as text, so a value there is cast.
+   *
+   * @example
+   * ```ts
+   * db.select(() => ({ now: sql<Date>`now()`, one: val(1) })).toSQL()
+   * // SELECT now() AS "now", $1::int4 AS "one"
+   * // params: [1]
+   * ```
+   */
+  select<R extends Record<string, ExpressionLike<unknown>>>(
+    fields: () => R,
+  ): SelectBuilder<NoColumns, WidenedFields<R>, D, Dia>
+  select(fields: unknown): unknown {
+    if (typeof fields !== "function") {
+      throw new InvalidArgumentError(
+        "db.select() takes a callback that returns the outputs; start with selectFrom() to read a table.",
+      )
+    }
+    return this.#start({ from: undefined, aliases: undefined, sourceCount: 0 }).select(
+      fields as () => Record<string, ExpressionLike<unknown>>,
+    )
+  }
+
+  #start(
+    source: Pick<State, "from" | "aliases" | "sourceCount">,
+  ): SelectBuilder<NoColumns, NoColumns, D, Dia> {
     return new SelectBuilder(this.#ctx, {
-      from,
-      aliases: { head: name, tail: undefined },
-      sourceCount: 1,
+      ...source,
       distinct: false,
       distinctOn: undefined,
       columns: undefined,

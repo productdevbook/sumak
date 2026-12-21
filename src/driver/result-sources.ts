@@ -101,13 +101,18 @@ function merge(infos: readonly Info[], keepsValue: boolean): Info {
   return { refs, exact: exact && refs.size === 1 }
 }
 
-function rawInfo(sql: string): Info {
+function rawInfo(sql: string, embedded: readonly Info[]): Info {
   const refs = new Set<string>()
-  const text = sql.replace(RAW_SENTINEL_RE, (_, _param, ident: string | undefined) => {
-    if (ident !== undefined) for (const part of decodeIdentSentinel(ident)) refs.add(part)
-    return " "
-  })
+  const text = sql.replace(
+    RAW_SENTINEL_RE,
+    (_, _param, ident?: string, _literal?: string, _expr?: string, name?: string) => {
+      const parts = ident ?? name
+      if (parts !== undefined) for (const part of decodeIdentSentinel(parts)) refs.add(part)
+      return " "
+    },
+  )
   for (const word of text.match(/[A-Za-z_][A-Za-z0-9_$]*/g) ?? []) refs.add(word)
+  for (const info of embedded) for (const ref of info.refs) refs.add(ref)
   return refs.size === 0 ? NONE : { refs, exact: false }
 }
 
@@ -236,7 +241,10 @@ class Analyzer {
       case "cast":
         return this.info(expr.expr, scope)
       case "raw":
-        return rawInfo(expr.sql)
+        return rawInfo(
+          expr.sql,
+          (expr.exprs ?? []).map((e) => this.info(e, scope)),
+        )
       case "subquery":
         return this.nested(expr.query, scope)
       case "window_function":

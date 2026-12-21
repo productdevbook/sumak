@@ -3,15 +3,15 @@
   "typescript": "7.1.2",
   "fixtures": {
     "10": {
-      "instantiations": 41908,
+      "instantiations": 73050,
       "checkTimeSeconds": 0.086
     },
     "50": {
-      "instantiations": 50891,
+      "instantiations": 82062,
       "checkTimeSeconds": 0.144
     },
     "100": {
-      "instantiations": 58951,
+      "instantiations": 90122,
       "checkTimeSeconds": 0.107
     }
   }

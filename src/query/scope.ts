@@ -23,7 +23,7 @@ export type NullRow<R> = { [K in keyof R]: R[K] | null }
 /** After a RIGHT or FULL join every table that was already there may have no row. */
 export type NullScope<S> = { [A in keyof S]: NullRow<S[A]> }
 
-type IsUnion<U, C = U> = U extends unknown ? ([C] extends [U] ? false : true) : never
+export type IsUnion<U, C = U> = U extends unknown ? ([C] extends [U] ? false : true) : never
 
 type ColumnNames<S> = { [A in keyof S]: keyof S[A] & string }[keyof S]
 
@@ -137,6 +137,8 @@ class Unqualify extends ASTWalker {
       const bare: ColumnRefNode = Object.freeze({ ...expr, table: undefined })
       return bare
     }
+    // The text around an embedded column can open a SELECT, where the bare name is another table's.
+    if (expr.type === "raw") return expr
     return super.visitExpression(expr)
   }
 }

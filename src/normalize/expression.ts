@@ -388,11 +388,15 @@ function recurse(
       const inner = transform(expr.expr)
       return inner === expr.expr ? expr : { ...expr, expr: inner }
     }
+    case "raw": {
+      if (expr.exprs === undefined) return expr
+      const exprs = mapPreserve(expr.exprs, transform)
+      return exprs === expr.exprs ? expr : { ...expr, exprs }
+    }
     // Terminal / opaque nodes — no child expressions to walk.
     case "column_ref":
     case "literal":
     case "param":
-    case "raw":
     case "subquery":
     case "exists":
     case "star":

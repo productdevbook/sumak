@@ -157,6 +157,7 @@ jobs:
           test/integration/dockerized/emulation-row-values.test.ts
           test/integration/dockerized/emulation-json.test.ts
           test/integration/emulation-ties.test.ts
+          test/integration/dockerized/debug-sql-live.test.ts
       - name: 🧪 Query events, labels and redaction
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
@@ -270,6 +271,7 @@ jobs:
           test/integration/dockerized/emulation-filter.test.ts
           test/integration/dockerized/emulation-like-ci.test.ts
           test/integration/emulation-ties.test.ts
+          test/integration/dockerized/debug-sql-live.test.ts
       - name: 🧪 Query events, labels and redaction on MariaDB ${{ matrix.mariadb }}
         env:
           LIVE_OBSERVABILITY: mariadb
@@ -335,6 +337,7 @@ jobs:
           bunx vitest run
           test/integration/app-defaults-sqlite.test.ts
           test/integration/codec-roundtrip.test.ts
+          test/integration/debug-sql-sqlite.test.ts
           test/integration/function-live.test.ts
           test/integration/insert-id-sqlite.test.ts
           test/integration/introspect-sqlite.test.ts

@@ -44,8 +44,32 @@ export class RawStatement<R extends Readonly<Record<string, unknown>>> {
     )
   }
 
-  toSQL(): CompiledQuery {
-    return this.#ctx.compile(this.#node)
+  /**
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
+   *
+   * @example
+   * ```ts
+   * db.raw`SELECT name FROM users WHERE id = ${1}`.toSQL()
+   * // SELECT name FROM users WHERE id = $1
+   * // params: [1]
+   * ```
+   */
+  toSQL(options?: { pretty?: boolean }): CompiledQuery {
+    return this.#ctx.compile(this.#node, undefined, { pretty: options?.pretty === true })
+  }
+
+  /**
+   * The statement as text with every value written into it, for a log or a database console. Do
+   * not execute it: run the statement itself, which binds its values.
+   *
+   * @example
+   * ```ts
+   * db.raw`SELECT name FROM users WHERE name = ${"O'Brien"}`.toDebugSQL()
+   * // SELECT name FROM users WHERE name = 'O''Brien'
+   * ```
+   */
+  toDebugSQL(): string {
+    return this.#ctx.compile(this.#node, undefined, { inline: true }).sql
   }
 
   async many(options?: RunOptions): Promise<R[]> {

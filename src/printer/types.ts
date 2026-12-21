@@ -1,17 +1,16 @@
-import type { CompiledQuery, SQLDialect } from "../types.ts"
+import type { CompiledQuery } from "../types.ts"
 
-export type PrintMode = "compact" | "formatted" | "debug"
-
-export interface PrinterOptions {
-  dialect: SQLDialect
-  mode?: PrintMode
-  indent?: string
-  width?: number
+/** How the text is laid out. The SQL means the same whatever is given. */
+export interface PrintOptions {
+  /** Each clause on a line of its own, nested selects indented. */
+  readonly pretty?: boolean
+  /** Values written as literals instead of bound, for reading only: `params` is empty. */
+  readonly inline?: boolean
 }
 
 /** @experimental */
 export interface Printer {
-  print(node: import("../ast/nodes.ts").ASTNode): CompiledQuery
+  print(node: import("../ast/nodes.ts").ASTNode, options?: PrintOptions): CompiledQuery
   /** @internal The positions of the last printed statement whose value a log may show. */
   readonly visibleParams?: ReadonlySet<number>
   /**

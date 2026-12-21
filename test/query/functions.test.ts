@@ -108,7 +108,7 @@ describe("SQL functions per dialect", () => {
             .selectFrom("events")
             .select(({ events: e }) => ({ x: f.case_().when(e.points.gt(10), 1).end() })),
         {
-          pg: ['SELECT CASE WHEN ("points" > $1) THEN $2 END AS "x" FROM "events"', [10, 1]],
+          pg: ['SELECT CASE WHEN ("points" > $1) THEN $2::int4 END AS "x" FROM "events"', [10, 1]],
           mysql: ["SELECT CASE WHEN (`points` > ?) THEN ? END AS `x` FROM `events`", [10, 1]],
           sqlite: ['SELECT CASE WHEN ("points" > ?) THEN ? END AS "x" FROM "events"', [10, 1]],
           mssql: ["SELECT CASE WHEN ([points] > @p0) THEN @p1 END AS [x] FROM [events]", [10, 1]],
@@ -124,7 +124,7 @@ describe("SQL functions per dialect", () => {
           })),
         {
           pg: [
-            'SELECT CASE "name" WHEN $1 THEN $2 WHEN $3 THEN $4 ELSE $5 END AS "x" FROM "events"',
+            'SELECT CASE "name" WHEN $1 THEN $2::int4 WHEN $3 THEN $4::int4 ELSE $5::int4 END AS "x" FROM "events"',
             ["a", 1, "b", 2, 0],
           ],
           mysql: [

@@ -36,7 +36,7 @@ describe("a JSON value with a node key is a value, not an expression", () => {
       .selectFrom("docs")
       .select(({ docs }) => ({ d: coalesce(docs.data, sql.json(shaped)) }))
       .toSQL()
-    expect(q.sql).toBe('SELECT COALESCE("data", $1) AS "d" FROM "docs"')
+    expect(q.sql).toBe('SELECT COALESCE("data", $1::jsonb) AS "d" FROM "docs"')
     expect(q.params).toEqual([JSON.stringify(shaped)])
   })
 

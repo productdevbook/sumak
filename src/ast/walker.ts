@@ -396,9 +396,13 @@ export class ASTWalker {
       case "column_ref":
       case "literal":
       case "param":
-      case "raw":
       case "star":
         return expr
+      case "raw": {
+        if (expr.exprs === undefined) return expr
+        const exprs = mapPreserve(expr.exprs, (e) => this.visitExpression(e))
+        return exprs === expr.exprs ? expr : { ...expr, exprs }
+      }
       case "binary_op": {
         const left = this.visitExpression(expr.left)
         const right = this.visitExpression(expr.right)

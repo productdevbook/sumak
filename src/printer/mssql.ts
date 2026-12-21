@@ -60,6 +60,7 @@ import { assertRepeatable } from "./repeatable.ts"
 import { rowPairs } from "./row-values.ts"
 import type { RowPair } from "./row-values.ts"
 import { collectSetOperationCtes, cutsRows, hasDistinctOn, withoutCtes } from "./set-operation.ts"
+import type { PrintOptions } from "./types.ts"
 
 const DATETRUNC_UNITS: Readonly<Record<string, string>> = {
   year: "year",
@@ -221,10 +222,10 @@ export class MssqlPrinter extends BasePrinter {
   #locks: LockHints | undefined
   #outermost = false
 
-  override print(node: ASTNode): CompiledQuery {
+  override print(node: ASTNode, options?: PrintOptions): CompiledQuery {
     this.#ctes = new Set("ctes" in node ? node.ctes.map((c) => c.name) : [])
     this.#outermost = node.type === "select"
-    return super.print(node)
+    return super.print(node, options)
   }
 
   protected override printSelect(node: SelectNode): string {
@@ -301,6 +302,10 @@ export class MssqlPrinter extends BasePrinter {
     }
   }
 
+  protected override printEmbedded(node: ExpressionNode): string {
+    return isCondition(node) ? this.printPredicate(node) : this.printExpression(node)
+  }
+
   protected override printColumnRef(node: ColumnRefNode): string {
     const scope = this.#output
     if (scope && (node.table === undefined || node.table === scope.target)) {
@@ -319,9 +324,7 @@ export class MssqlPrinter extends BasePrinter {
     const outer = this.#output
     this.#output = { prefix, target }
     try {
-      return returning
-        .map((r) => (r.type === "star" ? star(r) : this.printExpression(r)))
-        .join(", ")
+      return returning.map((r) => (r.type === "star" ? star(r) : this.printOutput(r))).join(", ")
     } finally {
       this.#output = outer
     }
@@ -366,6 +369,7 @@ export class MssqlPrinter extends BasePrinter {
       parts.push(this.printCTEs(ctes))
     }
     const bodyStart = parts.length
+    this.depth += this.leftGroups(node)
 
     if (ctes.length > 0) this.#ctes = new Set([...this.#ctes, ...ctes.map((c) => c.name)])
     if (node.lock) this.#locks = lockHints(node, node.lock, this.#ctes, this.info)
@@ -381,7 +385,7 @@ export class MssqlPrinter extends BasePrinter {
       )
     }
 
-    parts.push("SELECT")
+    parts.push(this.line("SELECT"))
 
     if (node.distinct) {
       parts.push("DISTINCT")
@@ -401,11 +405,11 @@ export class MssqlPrinter extends BasePrinter {
     if (node.columns.length === 0) {
       parts.push("*")
     } else {
-      parts.push(node.columns.map((c) => this.printExpression(c)).join(", "))
+      parts.push(node.columns.map((c) => this.printOutput(c)).join(", "))
     }
 
     if (node.from) {
-      parts.push("FROM")
+      parts.push(this.line("FROM"))
       if (node.from.type === "subquery") {
         parts.push(this.printSubquery(node.from))
       } else if (node.from.type === "graph_table") {
@@ -418,19 +422,19 @@ export class MssqlPrinter extends BasePrinter {
     }
 
     for (const join of node.joins) {
-      parts.push(this.printJoin(join))
+      parts.push(this.line(this.printJoin(join)))
     }
 
     if (node.where) {
-      parts.push("WHERE", this.printPredicate(node.where))
+      parts.push(this.line("WHERE"), this.printPredicate(node.where))
     }
 
     if (node.groupBy.length > 0) {
-      parts.push("GROUP BY", this.printGroupBy(node.groupBy))
+      parts.push(this.line("GROUP BY"), this.printGroupBy(node.groupBy))
     }
 
     if (node.having) {
-      parts.push("HAVING", this.printPredicate(node.having))
+      parts.push(this.line("HAVING"), this.printPredicate(node.having))
     }
 
     // MSSQL: UNION / INTERSECT / EXCEPT come between HAVING and ORDER BY —
@@ -438,11 +442,13 @@ export class MssqlPrinter extends BasePrinter {
     // result, not to the left arm. Emitting OFFSET/FETCH before the
     // set-op was invalid SQL (SQL Server rejects the statement).
     if (node.setOp) {
-      parts.push(this.printSetOperations(parts.splice(bodyStart).join(" "), node))
+      parts.push(
+        this.line(this.printSetOperations(this.joinClauses(parts.splice(bodyStart)), node)),
+      )
     }
 
     if (node.orderBy.length > 0) {
-      parts.push("ORDER BY", node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
+      parts.push(this.line("ORDER BY"), node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
     }
 
     // MSSQL: OFFSET/FETCH instead of LIMIT/OFFSET (requires ORDER BY).
@@ -464,13 +470,13 @@ export class MssqlPrinter extends BasePrinter {
         )
       }
       const off = node.offset ?? { type: "literal" as const, value: 0 }
-      parts.push(`OFFSET ${this.printExpression(off)} ROWS`)
+      parts.push(this.line(`OFFSET ${this.printExpression(off)} ROWS`))
       if (node.limit) {
-        parts.push(`FETCH NEXT ${this.printExpression(node.limit)} ROWS ONLY`)
+        parts.push(this.line(`FETCH NEXT ${this.printExpression(node.limit)} ROWS ONLY`))
       }
     }
 
-    return parts.join(" ")
+    return this.joinClauses(parts)
   }
 
   protected override printTableRef(ref: TableRefNode): string {
@@ -485,7 +491,7 @@ export class MssqlPrinter extends BasePrinter {
    */
   protected override printCTEs(ctes: CTENode[]): string {
     const cteParts = ctes.map(
-      (c) => `${quoteIdentifier(c.name, this.dialect)} AS (${this.printSelect(c.query)})`,
+      (c) => `${quoteIdentifier(c.name, this.dialect)} AS ${this.nested(c.query)}`,
     )
     return `WITH ${cteParts.join(", ")}`
   }
@@ -658,7 +664,7 @@ export class MssqlPrinter extends BasePrinter {
       parts.push(this.printCTEs(node.ctes))
     }
 
-    parts.push("INSERT INTO", this.printTableRef(node.table))
+    parts.push(this.line("INSERT INTO"), this.printTableRef(node.table))
 
     if (node.columns.length > 0) {
       parts.push(`(${node.columns.map((c) => quoteIdentifier(c, this.dialect)).join(", ")})`)
@@ -666,25 +672,25 @@ export class MssqlPrinter extends BasePrinter {
 
     // MSSQL: OUTPUT instead of RETURNING
     if (node.returning.length > 0) {
-      parts.push("OUTPUT", this._outputCols(node.returning, "INSERTED", node.table))
+      parts.push(this.line("OUTPUT"), this._outputCols(node.returning, "INSERTED", node.table))
     }
 
     if (node.defaultValues) {
-      parts.push("DEFAULT VALUES")
+      parts.push(this.line("DEFAULT VALUES"))
     } else if (node.source) {
       this.#outermost = true
-      parts.push(this.printSelect(node.source))
+      parts.push(this.line(this.printSelect(node.source)))
       this.#outermost = false
     } else {
       assertValuesRows(node.values.length, node, this.dialect)
-      parts.push("VALUES")
+      parts.push(this.line("VALUES"))
       const rows = node.values.map(
         (row) => `(${row.map((v) => this.printExpression(v)).join(", ")})`,
       )
       parts.push(rows.join(", "))
     }
 
-    return parts.join(" ")
+    return this.joinClauses(parts)
   }
 
   protected override printUpdate(node: UpdateNode): string {
@@ -703,11 +709,11 @@ export class MssqlPrinter extends BasePrinter {
     }
 
     parts.push(
-      "UPDATE",
+      this.line("UPDATE"),
       node.table.alias === undefined
         ? this.printTableRef(node.table)
         : quoteIdentifier(node.table.alias, this.dialect),
-      "SET",
+      this.line("SET"),
     )
 
     const sets = node.set.map(
@@ -717,23 +723,24 @@ export class MssqlPrinter extends BasePrinter {
 
     // MSSQL: OUTPUT instead of RETURNING
     if (node.returning.length > 0) {
-      parts.push("OUTPUT", this._outputCols(node.returning, "INSERTED", node.table))
+      parts.push(this.line("OUTPUT"), this._outputCols(node.returning, "INSERTED", node.table))
     }
 
     // MSSQL `UPDATE t SET ... FROM t INNER JOIN ... WHERE`: FROM precedes JOINs.
     if (inFrom) {
-      parts.push("FROM", this.printSourceList(node.table, sourceJoins(node.from, node.joins)))
+      const joins = sourceJoins(node.from, node.joins)
+      parts.push(this.line("FROM"), this.printSourceList(node.table, joins))
     } else if (node.from) {
-      parts.push("FROM", this.printSourceList(node.from, node.joins))
+      parts.push(this.line("FROM"), this.printSourceList(node.from, node.joins))
     } else {
-      for (const join of node.joins) parts.push(this.printJoin(join))
+      for (const join of node.joins) parts.push(this.line(this.printJoin(join)))
     }
 
     if (node.where) {
-      parts.push("WHERE", this.printPredicate(node.where))
+      parts.push(this.line("WHERE"), this.printPredicate(node.where))
     }
 
-    return parts.join(" ")
+    return this.joinClauses(parts)
   }
 
   protected override printDelete(node: DeleteNode): string {
@@ -750,58 +757,62 @@ export class MssqlPrinter extends BasePrinter {
     // `DELETE FROM t INNER JOIN …` form is a MSSQL parse error.
     if (joins.length > 0) {
       const tableName = node.table.alias ?? node.table.name
-      parts.push("DELETE", quoteIdentifier(tableName, this.dialect))
+      parts.push(this.line("DELETE"), quoteIdentifier(tableName, this.dialect))
       // MSSQL: OUTPUT sits between target and FROM on delete-with-join.
       if (node.returning.length > 0) {
-        parts.push("OUTPUT", this._outputCols(node.returning, "DELETED", node.table))
+        parts.push(this.line("OUTPUT"), this._outputCols(node.returning, "DELETED", node.table))
       }
-      parts.push("FROM", this.printTableRef(node.table))
-      for (const join of joins) parts.push(this.printJoin(join))
-      if (node.where) parts.push("WHERE", this.printPredicate(node.where))
-      return parts.join(" ")
+      parts.push(this.line("FROM"), this.printTableRef(node.table))
+      for (const join of joins) parts.push(this.line(this.printJoin(join)))
+      if (node.where) parts.push(this.line("WHERE"), this.printPredicate(node.where))
+      return this.joinClauses(parts)
     }
 
-    parts.push("DELETE FROM", this.printTableRef(node.table))
+    parts.push(this.line("DELETE FROM"), this.printTableRef(node.table))
 
     // MSSQL: OUTPUT instead of RETURNING
     if (node.returning.length > 0) {
-      parts.push("OUTPUT", this._outputCols(node.returning, "DELETED", node.table))
+      parts.push(this.line("OUTPUT"), this._outputCols(node.returning, "DELETED", node.table))
     }
 
     if (node.where) {
-      parts.push("WHERE", this.printPredicate(node.where))
+      parts.push(this.line("WHERE"), this.printPredicate(node.where))
     }
 
-    return parts.join(" ")
+    return this.joinClauses(parts)
   }
 
   /** `UPDATE` and `DELETE` have no ORDER BY; a CTE with TOP is updatable. */
   #printLimited(node: UpdateNode | DeleteNode): string {
     const own = node.ctes.length > 0 ? `${this.printCTEs(node.ctes)},` : "WITH"
     const name = quoteIdentifier(LIMITED_ROWS, this.dialect)
-    const rows = [
-      `SELECT TOP (${this.printExpression(node.limit!)}) * FROM ${this.printTableRef(node.table)}`,
-    ]
-    if (node.where) rows.push("WHERE", this.printPredicate(node.where))
-    if (node.orderBy && node.orderBy.length > 0) {
-      rows.push("ORDER BY", node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
-    }
-    const parts = [`${own} ${name} AS (${rows.join(" ")})`]
+    const rows = this.deeper(() => {
+      const select = [
+        this.line(`SELECT TOP (${this.printExpression(node.limit!)}) *`),
+        this.line(`FROM ${this.printTableRef(node.table)}`),
+      ]
+      if (node.where) select.push(this.line("WHERE"), this.printPredicate(node.where))
+      if (node.orderBy && node.orderBy.length > 0) {
+        select.push(this.line("ORDER BY"), node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
+      }
+      return this.joinClauses(select)
+    })
+    const parts = [`${own} ${name} AS ${this.wrap(rows)}`]
     if (node.type === "update") {
       const sets = node.set.map(
         (s) =>
           `${quoteIdentifier(s.column, this.dialect)} = ${this.printExpression(throughRows(s.value, node.table))}`,
       )
-      parts.push("UPDATE", name, "SET", sets.join(", "))
+      parts.push(this.line("UPDATE"), name, this.line("SET"), sets.join(", "))
     } else {
-      parts.push("DELETE FROM", name)
+      parts.push(this.line("DELETE FROM"), name)
     }
     if (node.returning.length > 0) {
       const returning = node.returning.map((r) => throughRows(r, node.table))
       const prefix = node.type === "update" ? "INSERTED" : "DELETED"
-      parts.push("OUTPUT", this._outputCols(returning, prefix, node.table))
+      parts.push(this.line("OUTPUT"), this._outputCols(returning, prefix, node.table))
     }
-    return parts.join(" ")
+    return this.joinClauses(parts)
   }
 
   /**
@@ -840,13 +851,13 @@ export class MssqlPrinter extends BasePrinter {
     const parts: string[] = []
     if (ctes.length > 0) parts.push(this.printCTEs(ctes))
     parts.push(
-      "MERGE INTO",
+      this.line("MERGE INTO"),
       this.printTableRef({ ...node.table, alias: undefined }),
       "WITH (HOLDLOCK)",
     )
     if (node.table.alias !== undefined) parts.push("AS", quoteAlias(node.table.alias, this.dialect))
     parts.push(
-      "USING",
+      this.line("USING"),
       this.#upsertRows(node, conflict.action === "nothing" && rows !== 1 ? keys[0] : undefined),
       `AS ${quoteAlias(alias, this.dialect)} (${list})`,
     )
@@ -855,7 +866,7 @@ export class MssqlPrinter extends BasePrinter {
       const terms = key.map((c) => `${at(target, c)} = ${at(alias, c)}`).join(" AND ")
       return key.length > 1 && keys.length > 1 ? `(${terms})` : terms
     })
-    parts.push(`ON (${matches.join(" OR ")})`)
+    parts.push(this.line(`ON (${matches.join(" OR ")})`))
 
     if (conflict.action !== "nothing") {
       const excluded = new ExcludedRefs((ref) => {
@@ -866,7 +877,7 @@ export class MssqlPrinter extends BasePrinter {
         }
         return Object.freeze({ ...ref, table: alias })
       }, target)
-      parts.push("WHEN MATCHED")
+      parts.push(this.line("WHEN MATCHED"))
       if (conflict.where) {
         parts.push("AND", this.printPredicate(excluded.visitExpression(conflict.where)))
       }
@@ -877,11 +888,11 @@ export class MssqlPrinter extends BasePrinter {
       parts.push("THEN UPDATE SET", sets.join(", "))
     }
     const values = node.columns.map((c) => at(alias, c)).join(", ")
-    parts.push(`WHEN NOT MATCHED THEN INSERT (${list}) VALUES (${values})`)
+    parts.push(this.line(`WHEN NOT MATCHED THEN INSERT (${list}) VALUES (${values})`))
     if (node.returning.length > 0) {
-      parts.push("OUTPUT", this._mergeOutputCols(node.returning, node.table))
+      parts.push(this.line("OUTPUT"), this._mergeOutputCols(node.returning, node.table))
     }
-    return `${parts.join(" ")};`
+    return `${this.joinClauses(parts)};`
   }
 
   #upsertRows(node: InsertNode, firstOf: readonly string[] | undefined): string {
@@ -899,7 +910,7 @@ export class MssqlPrinter extends BasePrinter {
       }
       const select = withoutCtes(node.source)
       const ordered = cutsRows(select) || hasDistinctOn(select)
-      rows = `(${this.printSelect(ordered ? select : { ...select, orderBy: [] })})`
+      rows = this.nested(ordered ? select : { ...select, orderBy: [] })
       if (firstOf === undefined) return rows
     } else {
       const cells = node.values.map((row) =>
@@ -1337,6 +1348,7 @@ export class MssqlPrinter extends BasePrinter {
     // for the MERGE skeleton (target / source / ON / WHENs / CTEs)
     // and avoids duplicating that logic.
     const baseSql = super.printMerge({ ...node, returning: [] })
-    return `${baseSql} OUTPUT ${this._mergeOutputCols(node.returning, node.target)};`
+    const output = this.line(`OUTPUT ${this._mergeOutputCols(node.returning, node.target)};`)
+    return this.joinClauses([baseSql, output])
   }
 }
