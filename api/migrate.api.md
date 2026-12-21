@@ -226,6 +226,36 @@ export interface LiveSchemaOptions {
    * object in a namespace that is not read is not touched.
    */
   readonly namespaces?: readonly string[];
+  /**
+   * PostgreSQL: patterns that select the namespaces to read besides `namespace`, in place of the
+   * `schemas` of the desired schema. A declared namespace no pattern selects throws
+   * {@link InvalidConfigError}.
+   */
+  readonly schemas?: readonly string[];
+  /**
+   * The live tables and views to leave alone, as patterns on their `defineSchema` keys (`name`,
+   * or `namespace.name` outside the default namespace). `*` is any run of characters, a leading
+   * `!` takes back an earlier match, and the last match wins. An excluded table is not compared
+   * and never dropped, with its indexes, triggers, policies and grants; one the schema declares
+   * throws {@link InvalidConfigError}.
+   *
+   * ```ts
+   * import { readLiveSchema } from "sumak/migrate"
+   * import type { MigrationDb } from "sumak/migrate"
+   * import { defineSchema, serial } from "sumak"
+   *
+   * declare const db: MigrationDb
+   * const schema = defineSchema({ tables: { users: { id: serial().primaryKey() } } })
+   * await readLiveSchema(db, schema, { exclude: ["other_svc_*", "!other_svc_shared"] })
+   * ```
+   */
+  readonly exclude?: readonly string[];
+  /**
+   * Plans a DROP and a CREATE for each view that cannot be compared: an existing view on MySQL and
+   * MariaDB, an existing materialized view on PostgreSQL, the latter with its indexes. Without it
+   * each of them gets a warning and is left as it is.
+   */
+  readonly recreateViews?: boolean;
 }
 ````
 
@@ -591,7 +621,8 @@ export declare function planMigration(db: MigrationDb, before: SchemaLike, after
  * database. SQL Server does the same with scratch tables in the live schema, and compares a view's
  * stored text with the text the printer produces. MySQL cannot roll back DDL, so the desired tables
  * are created as session TEMPORARY tables on one pinned connection and dropped again; foreign keys
- * are compared from their definitions, and an existing view is not compared. The `sumak`
+ * are compared from their definitions. An existing view on MySQL and an existing materialized view on
+ * PostgreSQL are not compared: each gets a warning, or is rebuilt with `recreateViews`. The `sumak`
  * instance needs a driver; on MySQL one with `transaction()`.
  */
 export declare function readLiveSchema(db: MigrationDb, desired: SchemaLike, options?: LiveSchemaOptions): Promise<LiveSchema>;

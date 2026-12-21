@@ -296,6 +296,8 @@ export interface IndexColumnNode {
 
 export interface CreateIndexNode {
   type: "create_index"
+  /** The whole statement as `pg_get_indexdef` prints it, for an index no schema declares; PostgreSQL only. */
+  definition?: string
   name: string
   table: string
   /** The namespace of `table`; the index is created in it. */

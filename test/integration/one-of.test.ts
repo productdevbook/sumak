@@ -54,7 +54,7 @@ describe("oneOf on PostgreSQL", () => {
     expect(planMigration(db(), live.before, first).steps).toEqual([])
     const code = generateSchemaCode(await introspectPg(pgliteDriver(pg)))
     expect(code).toContain('stateName: text().oneOf(["draft","it\'s","a\\\\b","50%"]).notNull(),')
-    expect(code).toContain('kindCode: varchar().oneOf(["x%","y_z"]),')
+    expect(code).toContain('kindCode: varchar(8).oneOf(["x%","y_z"]),')
     expect(code).not.toContain("_check")
   })
 

@@ -16,6 +16,7 @@ import {
   composeTables,
   declaredForeignKeys,
   foreignKeyDef,
+  uncomparedView,
   viewNode,
   withoutForeignKeys,
 } from "./live-sql.ts"
@@ -249,6 +250,8 @@ export async function readLiveMysql(
   db: MigrationDb,
   desired: SchemaLike,
   namespace: string | undefined,
+  excluded: (name: string) => boolean,
+  recreateViews: boolean,
 ): Promise<LiveSchema> {
   const driver = db.driverOrNull()
   if (!driver) throw new MigrationRequiresDriverError("readLiveSchema")
@@ -264,12 +267,14 @@ export async function readLiveMysql(
       "readLiveSchema: no database is selected on the mysql connection; select one or set `namespace`",
     )
   }
-  const liveNames = await names(
-    driver,
-    `SELECT table_name AS name FROM information_schema.tables
+  const liveNames = (
+    await names(
+      driver,
+      `SELECT table_name AS name FROM information_schema.tables
       WHERE table_schema = ? AND table_type = 'BASE TABLE' ORDER BY table_name`,
-    [database],
-  )
+      [database],
+    )
+  ).filter((name) => !excluded(name))
   const liveViews = managed.has("views")
     ? (
         (await driver.query(
@@ -277,7 +282,9 @@ export async function readLiveMysql(
           WHERE table_schema = ? ORDER BY table_name`,
           [database],
         )) as { name: unknown; def: unknown }[]
-      ).map((r) => ({ name: text(r.name), def: text(r.def) }))
+      )
+        .map((r) => ({ name: text(r.name), def: text(r.def) }))
+        .filter((v) => !excluded(v.name))
     : []
   if (liveNames.length === 0 && liveViews.length === 0) {
     return { before: {}, removals: [], warnings: [] }
@@ -365,7 +372,7 @@ export async function readLiveMysql(
   if (cleanupFailure) throw cleanupFailure.error
 
   const out: Outcome = { removals: [], warnings: [] }
-  const tables = composeTables(desiredTables, entriesByTable, live, scratch, out, "mysql")
+  const tables = composeTables(desiredTables, entriesByTable, live, scratch, out, "mysql", excluded)
   for (const [name, table] of live) {
     for (const column of table.columns) {
       const wanted = desiredTables[name]?.columns[column.name]?._def.dataType
@@ -384,16 +391,12 @@ export async function readLiveMysql(
   if (managed.has("views")) {
     for (const l of liveViews) {
       const user = spec.views[l.name]
-      if (user) views[l.name] = user
-      else {
+      if (user) {
+        views[l.name] = uncomparedView(user, l.def, recreateViews, out)
+      } else {
         views[l.name] = viewNode(l.name, l.def)
         out.removals.push(`view ${l.name}`)
       }
-    }
-    if (liveViews.some((l) => spec.views[l.name])) {
-      out.warnings.push(
-        "views that already exist are not compared with the schema on mysql: the server rewrites a view's query, so a changed view is not detected",
-      )
     }
   }
   return {

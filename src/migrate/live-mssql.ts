@@ -279,6 +279,7 @@ export async function readLiveMssql(
   db: MigrationDb,
   desired: SchemaLike,
   schema: string,
+  excluded: (name: string) => boolean,
 ): Promise<LiveSchema> {
   const driver = db.driverOrNull()
   if (!driver) throw new MigrationRequiresDriverError("readLiveSchema")
@@ -304,7 +305,11 @@ export async function readLiveMssql(
   let result: LiveSchema | undefined
   try {
     await runInTransaction(driver, "mssql", async (tx) => {
-      const live = await readState(tx, schema)
+      const all = await readState(tx, schema)
+      const live: MssqlState = {
+        tables: new Map([...all.tables].filter(([name]) => !excluded(name))),
+        views: new Map([...all.views].filter(([name]) => !excluded(name))),
+      }
       const wantsViews = managed.has("views")
       if (live.tables.size === 0 && (!wantsViews || live.views.size === 0)) {
         result = { before: {}, removals: [], warnings: [] }
@@ -320,11 +325,19 @@ export async function readLiveMssql(
       for (const [name, t] of both.tables) {
         if (name.startsWith(PREFIX))
           scratch.set(name.slice(PREFIX.length), strip(t, name.slice(PREFIX.length)))
-        else liveTables.set(name, t)
+        else if (!excluded(name)) liveTables.set(name, t)
       }
 
       const out: Outcome = { removals: [], warnings: [] }
-      const tables = composeTables(desiredTables, entriesByTable, liveTables, scratch, out, "mssql")
+      const tables = composeTables(
+        desiredTables,
+        entriesByTable,
+        liveTables,
+        scratch,
+        out,
+        "mssql",
+        excluded,
+      )
 
       const views: Record<string, CreateViewNode> = {}
       if (wantsViews) {

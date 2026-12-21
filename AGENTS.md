@@ -39,8 +39,8 @@ The tree below is generated from `git ls-files src`: `bun run agents:tree` rewri
 
 ```
 src/
-  ddl.ts errors.ts index.ts index.ts index.ts introspect.ts migrate.ts mssql.ts mysql.ts otel.ts
-  pg.ts security.ts sqlite.ts sumak.ts types.ts validate.ts
+  ddl.ts errors.ts index.ts introspect.ts migrate.ts mssql.ts mysql.ts otel.ts pg.ts security.ts
+  sqlite.ts sumak.ts types.ts validate.ts
 src/ast/
   ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts hints.ts injected.ts mssql-action.ts
   nodes.ts parameterless.ts role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
@@ -65,7 +65,8 @@ src/driver/
 src/drivers/
   better-sqlite3.ts mssql.ts mysql2.ts pg.ts
 src/introspect/
-  generate.ts index.ts mssql.ts mysql.ts pg-objects.ts pg-roles.ts pg.ts sqlite.ts types.ts
+  filter.ts generate.ts index.ts keys.ts mssql.ts mysql.ts own-type.ts pg-namespaces.ts
+  pg-objects.ts pg-roles.ts pg.ts sqlite-sql.ts sqlite.ts types.ts
 src/migrate/
   db.ts diff.ts lift-keys.ts live-mssql.ts live-mysql.ts live-pg.ts live-shared.ts live-sql.ts
   live-sqlite.ts live-tables.ts live.ts lock.ts lower.ts rebuild-script.ts rebuild-sqlite.ts
@@ -92,14 +93,14 @@ src/query/
   freeze.ts functions-mssql.ts functions-mysql.ts functions-pg.ts functions-portable.ts
   functions-sqlite.ts functions.ts gate.ts insert.ts known-columns.ts map-names.ts merge.ts page.ts
   param-codecs.ts raw.ts row-count.ts row-types.ts schema-root.ts scope-resolve.ts scope.ts
-  select.ts select.ts select.ts soft-delete.ts sources.ts sql.ts table-functions.ts unnest.ts
-  update.ts where-eq.ts write-root.ts write.ts
+  select.ts soft-delete.ts sources.ts sql.ts table-functions.ts unnest.ts update.ts where-eq.ts
+  write-root.ts write.ts
 src/schema/
   array-type.ts catalog.ts codec.ts column.ts define-schema.ts dialect-types.ts index.ts name-map.ts
   named-enum.ts object-keys.ts param-type.ts pg-types.ts role.ts row-check.ts schema-types.ts
   sequence.ts standard-schema.ts table-checks.ts table-key.ts table.ts typed-ddl.ts types.ts
 src/utils/
-  array-element.ts bind.ts constraint-name.ts edit-distance.ts identifier.ts integer.ts
+  array-element.ts bind.ts constraint-name.ts edit-distance.ts globs.ts identifier.ts integer.ts
   json-aggregate.ts json-element.ts json-path.ts json-text.ts like.ts limits.ts nested-statement.ts
   param.ts raw-sentinel.ts security.ts suggest.ts table-ref.ts utf8.ts
 ```

@@ -382,3 +382,36 @@ export function removedTable(name: string, live: LiveTable, out: Outcome): Norma
     indexes: live.indexes.map(liveIndexDef),
   }
 }
+
+/**
+ * Both sides of a table without its foreign keys to excluded tables: a warning names each one. One
+ * the schema declares too is made equal on both sides, so no step touches it.
+ */
+export function ignoreExcludedReferences(
+  name: string,
+  live: LiveTable,
+  scratch: LiveTable | undefined,
+  entries: readonly Entry[],
+  excluded: (table: string) => boolean,
+  out: Outcome,
+): LiveTable {
+  const constraints: LiveConstraint[] = []
+  for (const c of live.constraints) {
+    if (c.kind !== "f" || c.refTable === undefined || !excluded(c.refTable)) {
+      constraints.push(c)
+      continue
+    }
+    out.warnings.push(
+      `foreign key "${c.name}" on "${name}" references the excluded table "${c.refTable}"; it is not compared`,
+    )
+    const own = scratch?.constraints.find((s) => s.kind === "f" && same(s.columns, c.columns))
+    if (own === undefined) continue
+    const listed = entries.some((e) => e.name === own.name)
+    constraints.push({
+      ...c,
+      def: own.def,
+      name: listed ? own.name : columnConstraintName(name, c.columns[0]!, "foreign_key"),
+    })
+  }
+  return { ...live, constraints }
+}

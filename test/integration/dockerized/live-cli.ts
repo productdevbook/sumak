@@ -233,7 +233,8 @@ export function describeLiveCli(target: LiveTarget): void {
         ).rejects.toThrow(/foreign key/i)
       })
 
-      const quiet = (s: string): string => s.replace(/^warning: views that already exist.*\n/gm, "")
+      const quiet = (s: string): string =>
+        s.replace(/^warning: view "lcs_big_orders" not compared.*\n/gm, "")
 
       const changes: [string, Variant, string[], boolean][] = [
         ["a column default", { scoreDefault: 5 }, ["alter_table"], false],
@@ -277,7 +278,15 @@ export function describeLiveCli(target: LiveTarget): void {
           expect(await migrate(config({ viewMin: 9 }), "plan")).toBe("-- no changes\n")
         } else {
           expect(plan).toBe("-- no changes\n")
-          expect(stderr).toContain("views that already exist are not compared")
+          expect(stderr).toBe(
+            'warning: view "lcs_big_orders" not compared; pass --recreate-views to recreate it\n',
+          )
+          const recreate = await migrate(config({ viewMin: 9 }), "plan", { "recreate-views": true })
+          expect(stepTypes(recreate)).toEqual(["drop_view", "create_view"])
+          expect(recreate).toContain("qty > 9")
+          expect(stderr).toBe("")
+          await migrate(config({ viewMin: 9 }, { migrate: { recreateViews: true } }), "up")
+          expect(await conn.views()).toContain("lcs_big_orders")
         }
       })
 
@@ -311,6 +320,28 @@ export function describeLiveCli(target: LiveTarget): void {
           expect(message).not.toContain("lcs_")
           expect(await conn.tables()).toContain("hand_table")
           expect(log.some((s) => /\b(ALTER TABLE|DROP TABLE|DROP VIEW)\b/i.test(s))).toBe(false)
+        })
+
+        it("leaves excluded tables and views alone and warns about a foreign key to one", async () => {
+          await migrate(config(), "up")
+          await conn.exec("CREATE TABLE hand_table (id int NOT NULL PRIMARY KEY)")
+          await conn.exec("CREATE VIEW hand_view AS SELECT 1 AS x")
+          await conn.exec(
+            "ALTER TABLE lcs_audit ADD CONSTRAINT hand_fk FOREIGN KEY (id) REFERENCES hand_table (id)",
+          )
+          const cfg = config({}, { migrate: { exclude: ["hand_*"] } })
+          expect(await migrate(cfg, "plan")).toBe("-- no changes\n")
+          expect(quiet(stderr)).toBe(
+            'warning: foreign key "hand_fk" on "lcs_audit" references the excluded table "hand_table"; it is not compared\n',
+          )
+          await migrate(cfg, "up")
+          expect(await conn.tables()).toContain("hand_table")
+          expect(await conn.views()).toContain("hand_view")
+
+          const declared = config({}, { migrate: { exclude: ["lcs_*"] } })
+          await expect(migrate(declared, "plan")).rejects.toThrow(
+            'the schema declares the table "lcs_users", which the exclude pattern "lcs_*" leaves out',
+          )
         })
 
         it("prints the full plan and warns on stderr for plan", async () => {

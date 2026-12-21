@@ -7,7 +7,7 @@ import type { SQLDialect } from "../types.ts"
 import type { SchemaLike } from "./diff.ts"
 import { raw } from "./live-shared.ts"
 import type { Outcome } from "./live-shared.ts"
-import { mergeTable, removedTable } from "./live-tables.ts"
+import { ignoreExcludedReferences, mergeTable, removedTable } from "./live-tables.ts"
 import type { Entry, LiveConstraint, LiveTable } from "./live-tables.ts"
 
 export const COMMENT_WARNING =
@@ -53,12 +53,28 @@ export function composeTables(
   scratch: ReadonlyMap<string, LiveTable>,
   out: Outcome,
   dialect?: SQLDialect,
+  excluded: (table: string) => boolean = () => false,
 ): Record<string, NormalizedTable> {
   const tables: Record<string, NormalizedTable> = {}
   for (const [name, l] of live) {
     const user = desired[name]
     tables[name] = user
-      ? mergeTable(name, user, entriesByTable.get(name) ?? [], l, scratch.get(name), out, dialect)
+      ? mergeTable(
+          name,
+          user,
+          entriesByTable.get(name) ?? [],
+          ignoreExcludedReferences(
+            name,
+            l,
+            scratch.get(name),
+            entriesByTable.get(name) ?? [],
+            excluded,
+            out,
+          ),
+          scratch.get(name),
+          out,
+          dialect,
+        )
       : removedTable(name, l, out)
   }
   const hasComments = Object.values(desired).some(
@@ -168,4 +184,17 @@ export function declaredForeignKeys(table: NormalizedTable, entries: Entry[]): L
     })
   }
   return out
+}
+
+/** A live view the database rewrites, so it cannot be compared: kept with a warning, or rebuilt. */
+export function uncomparedView(
+  user: CreateViewNode,
+  definition: string,
+  recreate: boolean,
+  out: Outcome,
+): CreateViewNode {
+  if (recreate) return { ...user, asRaw: raw(` ${definition}`) }
+  const kind = user.materialized ? "materialized view" : "view"
+  out.warnings.push(`${kind} "${user.name}" not compared; pass --recreate-views to recreate it`)
+  return { ...user }
 }

@@ -1,5 +1,6 @@
 import { resolve } from "node:path"
 
+import { InvalidConfigError } from "../errors.ts"
 import { parseArgs } from "./args.ts"
 import { generateCommand } from "./commands/generate.ts"
 import { introspectCommand } from "./commands/introspect.ts"
@@ -56,7 +57,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         )
     }
   } catch (err) {
-    if (err instanceof CliError) {
+    if (err instanceof CliError || err instanceof InvalidConfigError) {
       process.stderr.write(`error: ${err.message}\n`)
       return 1
     }
@@ -79,10 +80,13 @@ Commands:
 Options:
   --config <path>       path to sumak.config.ts (default ./sumak.config.ts)
   --out <path>          output file override (introspect / generate)
+  --force               overwrite the file introspect writes when it exists
   --print               force stdout even when outFile is set (introspect)
   --casing <mode>       auto | snake_case | none: how introspect writes column keys (default auto)
   --roles <a,b>         PostgreSQL: introspect also reads these roles and their grants
   --allow-destructive   permit dropping live objects the schema does not contain
+  --recreate-views      migrate / generate: drop and create again each existing view that cannot be
+                        compared (views on MySQL and MariaDB, materialized views on PostgreSQL)
   --no-transaction      disable the BEGIN/COMMIT wrapper around migrate up
                         (on sqlite only together with --no-lock)
   --no-lock             skip the migration lock during migrate up

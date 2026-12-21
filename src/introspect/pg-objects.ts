@@ -14,7 +14,7 @@ type Objects = Pick<
   "enums" | "views" | "functions" | "triggers" | "rls" | "policies"
 >
 
-const notExtensionOwned = (catalog: string, oid: string): string =>
+export const notExtensionOwned = (catalog: string, oid: string): string =>
   `NOT EXISTS (SELECT 1 FROM pg_depend dep WHERE dep.classid = '${catalog}'::regclass AND dep.objid = ${oid} AND dep.deptype = 'e')`
 
 const schemaField = (schema: string, home: string | undefined): { schema?: string } =>
@@ -231,6 +231,7 @@ async function readTriggers(
        JOIN pg_proc fn ON fn.oid = t.tgfoid
        JOIN pg_namespace fns ON fns.oid = fn.pronamespace
       WHERE n.nspname = $1 AND NOT t.tgisinternal AND t.tgparentid = 0
+        AND ${notExtensionOwned("pg_class", "c.oid")}
       ORDER BY c.relname, t.tgname`,
     [schema],
   )) as {
@@ -319,6 +320,7 @@ async function readRls(
        FROM pg_class c
        JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') AND c.relrowsecurity
+        AND ${notExtensionOwned("pg_class", "c.oid")}
       ORDER BY c.relname`,
     [schema],
   )) as { name: string; forced: boolean }[]
@@ -337,6 +339,7 @@ async function readPolicies(
             cmd, qual, with_check
        FROM pg_policies
       WHERE schemaname = $1
+        AND ${notExtensionOwned("pg_class", "format('%I.%I', schemaname, tablename)::regclass")}
       ORDER BY tablename, policyname`,
     [schema],
   )) as {

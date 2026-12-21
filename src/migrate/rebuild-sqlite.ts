@@ -13,7 +13,7 @@ import { mapColumnType } from "../printer/ddl-types.ts"
 import { ColumnBuilder } from "../schema/column.ts"
 import type { ColumnDef } from "../schema/column.ts"
 import { normalizeKeyDef } from "../schema/table.ts"
-import type { NormalizedTable } from "../schema/table.ts"
+import type { ForeignKeyDef, NormalizedTable } from "../schema/table.ts"
 import {
   columnDefinitionFromBuilder,
   createIndexFromDef,
@@ -29,6 +29,8 @@ export const REBUILD_PREFIX = "__sumak_new_"
 /** What the schema cannot say about a live SQLite table and a rebuild has to carry over. */
 export interface SqliteTableFacts {
   readonly autoincrement: boolean
+  /** The foreign keys to excluded tables that the schema does not declare. */
+  readonly foreignKeys: readonly ForeignKeyDef[]
   /** The text of each index in `sqlite_schema`, by name. */
   readonly indexes: ReadonlyMap<string, string>
   readonly triggers: readonly { readonly name: string; readonly sql: string }[]
@@ -63,8 +65,12 @@ export function rebuildSqliteTable(input: RebuildInput): TableDiff {
   if (!needsRebuild(input, diff)) return diff
 
   const { name, before } = input
-  const after = input.keepRemoved ? withRemoved(input) : input.after
   const live = facts.get(before.columns)
+  const after = withForeignKeys(
+    input.keepRemoved ? withRemoved(input) : input.after,
+    live?.foreignKeys ?? [],
+    diff,
+  )
   const old = tableRef(name)
   const next = tableRef(`${REBUILD_PREFIX}${name}`)
   const table = rebuiltTable(name, after, live?.autoincrement === true)
@@ -193,7 +199,12 @@ function needsRebuild(input: RebuildInput, diff: TableDiff): boolean {
         return !canAddColumn(a.column)
       case "drop_column": {
         const def = before.columns[a.column]!._def
-        return def.isPrimaryKey || def.isUnique || def.references !== undefined
+        return (
+          def.isPrimaryKey ||
+          def.isUnique ||
+          def.references !== undefined ||
+          facts.get(before.columns)?.foreignKeys.some((f) => f.columns.includes(a.column)) === true
+        )
       }
       case "alter_column":
         return !(
@@ -251,6 +262,27 @@ function withRemoved(input: RebuildInput): NormalizedTable {
   }
   for (const name of diff.removed) columns[name] = before.columns[name]!
   return { ...after, columns }
+}
+
+/** A key whose column goes away goes with it. */
+function withForeignKeys(
+  table: NormalizedTable,
+  keys: readonly ForeignKeyDef[],
+  diff: TableDiff,
+): NormalizedTable {
+  const newNames = new Map([...diff.renamedTo].map(([to, from]) => [from, to]))
+  const carried = keys
+    .map((f) => ({ ...f, columns: f.columns.map((c) => newNames.get(c) ?? c) }))
+    .filter((f) => f.columns.every((c) => Object.hasOwn(table.columns, c)))
+  if (carried.length === 0) return table
+  const { constraints } = table
+  return {
+    ...table,
+    constraints: {
+      ...constraints,
+      foreignKeys: [...(constraints?.foreignKeys ?? []), ...carried],
+    },
+  }
 }
 
 function rebuiltTable(

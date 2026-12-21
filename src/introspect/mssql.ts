@@ -1,8 +1,12 @@
 import type { Driver } from "../driver/types.ts"
+import { buildConstraints } from "./keys.ts"
+import type { KeyedForeignKey } from "./keys.ts"
+import { ownType } from "./own-type.ts"
+import type { ReadType } from "./own-type.ts"
 import type {
   IntrospectedColumn,
-  IntrospectedConstraints,
   IntrospectedIndex,
+  IntrospectedIndexColumn,
   IntrospectedSchema,
   IntrospectedTable,
 } from "./types.ts"
@@ -31,6 +35,8 @@ export async function introspectMssql(
     `SELECT
        c.TABLE_NAME, c.COLUMN_NAME, c.IS_NULLABLE, c.DATA_TYPE,
        c.COLUMN_DEFAULT, c.CHARACTER_MAXIMUM_LENGTH, c.DATETIME_PRECISION,
+       sc.precision AS type_precision, sc.scale AS type_scale,
+       cc.definition AS computed, cc.is_persisted,
        sc.is_identity,
        CAST(ic.seed_value AS varchar(40)) AS seed_value,
        CAST(ic.increment_value AS varchar(40)) AS increment_value
@@ -40,6 +46,8 @@ export async function introspectMssql(
       AND sc.name = c.COLUMN_NAME
      LEFT JOIN sys.identity_columns ic
        ON ic.object_id = sc.object_id AND ic.column_id = sc.column_id
+     LEFT JOIN sys.computed_columns cc
+       ON cc.object_id = sc.object_id AND cc.column_id = sc.column_id
      WHERE c.TABLE_SCHEMA = @p0
      ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION`,
     [schema],
@@ -51,6 +59,10 @@ export async function introspectMssql(
     COLUMN_DEFAULT: string | null
     CHARACTER_MAXIMUM_LENGTH?: number | null
     DATETIME_PRECISION?: number | null
+    type_precision?: number | null
+    type_scale?: number | null
+    computed?: string | null
+    is_persisted?: boolean | 0 | 1 | null
     is_identity: 0 | 1
     seed_value: string | null
     increment_value: string | null
@@ -77,8 +89,6 @@ export async function introspectMssql(
     ORDINAL_POSITION: number
   }[]
   const pkByTable = new Map<string, { name: string; columns: string[] }>()
-  const uqSingle = new Set<string>()
-  const uqCompositeByTable = new Map<string, Array<{ name: string; columns: string[] }>>()
   const pkSet = new Set<string>()
   const uqGroups = new Map<string, Map<string, string[]>>()
   const pkAgg = new Map<string, { name: string; columns: string[] }>()
@@ -99,17 +109,6 @@ export async function introspectMssql(
     }
   }
   for (const [table, g] of pkAgg) pkByTable.set(table, g)
-  for (const [table, groups] of uqGroups) {
-    for (const [name, cols] of groups) {
-      if (cols.length === 1) {
-        uqSingle.add(`${table}.${cols[0]!}`)
-      } else {
-        if (!uqCompositeByTable.has(table)) uqCompositeByTable.set(table, [])
-        uqCompositeByTable.get(table)!.push({ name, columns: cols })
-      }
-    }
-  }
-
   // CHECK constraints — sys.check_constraints gives us the definition
   // body directly. Joining via sys.objects gets us the parent table.
   const checkRows = (await driver.query(
@@ -157,26 +156,8 @@ export async function introspectMssql(
     on_delete: string
     on_update: string
   }[]
-  const fkMap = new Map<string, (typeof fkRows)[number]>()
-  const fkGroups = new Map<
-    string,
-    Map<
-      string,
-      {
-        name: string
-        columns: string[]
-        to_table: string
-        to_columns: string[]
-        on_delete: string
-        on_update: string
-      }
-    >
-  >()
+  const fkGroups = new Map<string, Map<string, KeyedForeignKey>>()
   for (const r of fkRows) {
-    const key = `${r.from_table}.${r.from_column}`
-    // First entry for a column wins — sufficient for single-column FK
-    // resolution; composite FKs are reconstructed from fkGroups below.
-    if (!fkMap.has(key)) fkMap.set(key, r)
     if (!fkGroups.has(r.from_table)) fkGroups.set(r.from_table, new Map())
     const byName = fkGroups.get(r.from_table)!
     let g = byName.get(r.constraint_name)
@@ -184,15 +165,14 @@ export async function introspectMssql(
       g = {
         name: r.constraint_name,
         columns: [],
-        to_table: r.to_table,
-        to_columns: [],
-        on_delete: r.on_delete,
-        on_update: r.on_update,
+        references: { table: r.to_table, columns: [] },
+        onDelete: r.on_delete.replaceAll("_", " "),
+        onUpdate: r.on_update.replaceAll("_", " "),
       }
       byName.set(r.constraint_name, g)
     }
     g.columns.push(r.from_column)
-    g.to_columns.push(r.to_column)
+    g.references.columns.push(r.to_column)
   }
 
   // Named indexes — skip PK/UQ-constraint-backed ones (is_primary_key
@@ -207,19 +187,20 @@ export async function introspectMssql(
        i.has_filter             AS has_filter,
        i.filter_definition      AS filter_definition,
        COL_NAME(ic.object_id, ic.column_id) AS column_name,
-       ic.key_ordinal           AS key_ordinal
+       ic.key_ordinal           AS key_ordinal,
+       ic.is_descending_key     AS is_descending,
+       ic.is_included_column    AS is_included
      FROM sys.indexes i
      JOIN sys.objects o ON o.object_id = i.object_id
      JOIN sys.schemas s ON s.schema_id = o.schema_id
      LEFT JOIN sys.index_columns ic
        ON ic.object_id = i.object_id AND ic.index_id = i.index_id
-      AND ic.is_included_column = 0
      WHERE s.name = @p0
        AND o.type = 'U'
        AND i.is_primary_key = 0
        AND i.is_unique_constraint = 0
        AND i.name IS NOT NULL
-     ORDER BY OBJECT_NAME(i.object_id), i.name, ic.key_ordinal`,
+     ORDER BY OBJECT_NAME(i.object_id), i.name, ic.key_ordinal, ic.index_column_id`,
     [schema],
   )) as {
     table_name: string
@@ -230,8 +211,10 @@ export async function introspectMssql(
     filter_definition: string | null
     column_name: string | null
     key_ordinal: number | null
+    is_descending?: boolean | 0 | 1 | null
+    is_included?: boolean | 0 | 1 | null
   }[]
-  const indexGroups = new Map<string, Map<string, IntrospectedIndex & { columns: string[] }>>()
+  const indexGroups = new Map<string, Map<string, MutableIndex>>()
   for (const r of indexRows) {
     if (!r.column_name) continue
     if (!indexGroups.has(r.table_name)) indexGroups.set(r.table_name, new Map())
@@ -240,14 +223,18 @@ export async function introspectMssql(
     if (!g) {
       g = { name: r.index_name, columns: [], unique: r.is_unique }
       if (r.type_desc && r.type_desc.toUpperCase() !== "NONCLUSTERED") {
-        ;(g as { using?: string }).using = r.type_desc.toLowerCase()
+        g.using = r.type_desc.toLowerCase()
+        g.undeclarable = `it is a ${r.type_desc} index`
       }
       if (r.has_filter && r.filter_definition) {
-        ;(g as { where?: string }).where = stripOuterParens(r.filter_definition)
+        g.where = stripOuterParens(r.filter_definition)
+        g.undeclarable = "it has a filter"
       }
       byName.set(r.index_name, g)
     }
-    g.columns.push(r.column_name)
+    if (r.is_included) (g.include ??= []).push(r.column_name)
+    else if (r.is_descending) g.columns.push({ column: r.column_name, direction: "desc" })
+    else g.columns.push(r.column_name)
   }
   const indexesByTable = new Map<string, IntrospectedIndex[]>()
   for (const [table, groups] of indexGroups) {
@@ -258,22 +245,36 @@ export async function introspectMssql(
   const byTable = new Map<string, IntrospectedColumn[]>()
   for (const row of columns) {
     const pkKey = `${row.TABLE_NAME}.${row.COLUMN_NAME}`
-    const fk = fkMap.get(pkKey)
+    const alone = (columns: readonly string[]): boolean =>
+      columns.length === 1 && columns[0] === row.COLUMN_NAME
+    const fk = [...(fkGroups.get(row.TABLE_NAME)?.values() ?? [])].find((f) => alone(f.columns))
     const identity = identityOf(row.DATA_TYPE, row.is_identity, row.seed_value, row.increment_value)
     const col: IntrospectedColumn = {
       name: row.COLUMN_NAME,
       ...mssqlColumnType({ ...row, is_identity: identity === undefined ? row.is_identity : 0 }),
       ...(identity === undefined ? {} : { identity }),
-      nullable: row.IS_NULLABLE === "YES",
+      // SQL Server takes NOT NULL on a computed column only when it is PERSISTED.
+      nullable: row.IS_NULLABLE === "YES" || (Boolean(row.computed) && !row.is_persisted),
       isPrimaryKey: pkSet.has(pkKey) && (pkByTable.get(row.TABLE_NAME)?.columns.length ?? 0) === 1,
-      isUnique: uqSingle.has(pkKey),
+      isUnique: [...(uqGroups.get(row.TABLE_NAME)?.values() ?? [])].some(alone),
       defaultExpression: row.COLUMN_DEFAULT ?? undefined,
+      ...(row.COLUMN_DEFAULT === null || row.COLUMN_DEFAULT === undefined
+        ? {}
+        : { defaultSql: row.COLUMN_DEFAULT }),
+      ...(row.computed
+        ? {
+            generated: {
+              expression: stripOuterParens(row.computed),
+              stored: Boolean(row.is_persisted),
+            },
+          }
+        : {}),
       references: fk
         ? {
-            table: fk.to_table,
-            column: fk.to_column,
-            onDelete: fk.on_delete,
-            onUpdate: fk.on_update,
+            table: fk.references.table,
+            column: fk.references.columns[0]!,
+            onDelete: fk.onDelete,
+            onUpdate: fk.onUpdate,
           }
         : undefined,
     }
@@ -285,10 +286,10 @@ export async function introspectMssql(
     const name = t.TABLE_NAME
     const constraints = buildConstraints(
       name,
-      pkByTable,
-      uqCompositeByTable,
-      checksByTable,
-      fkGroups,
+      pkByTable.get(name),
+      uqGroups.get(name),
+      checksByTable.get(name),
+      fkGroups.get(name),
     )
     const indexes = indexesByTable.get(name)
     const entry: IntrospectedTable = {
@@ -296,7 +297,7 @@ export async function introspectMssql(
       schema: schema === "dbo" ? undefined : schema,
       columns: byTable.get(name) ?? [],
     }
-    if (constraints) (entry as { constraints?: IntrospectedConstraints }).constraints = constraints
+    if (constraints) Object.assign(entry, { constraints })
     if (indexes && indexes.length > 0) {
       ;(entry as { indexes?: readonly IntrospectedIndex[] }).indexes = indexes
     }
@@ -305,75 +306,10 @@ export async function introspectMssql(
   return { dialect: "mssql", tables: out }
 }
 
-function buildConstraints(
-  table: string,
-  pk: Map<string, { name: string; columns: string[] }>,
-  uqComposite: Map<string, Array<{ name: string; columns: string[] }>>,
-  checks: Map<string, Array<{ name: string; expression: string }>>,
-  fks: Map<
-    string,
-    Map<
-      string,
-      {
-        name: string
-        columns: string[]
-        to_table: string
-        to_columns: string[]
-        on_delete: string
-        on_update: string
-      }
-    >
-  >,
-): IntrospectedConstraints | undefined {
-  const pkEntry = pk.get(table)
-  const uqs = uqComposite.get(table)
-  const cks = checks.get(table)
-  const fkByName = fks.get(table)
-
-  type FkEntry = {
-    name?: string
-    columns: readonly string[]
-    references: { table: string; columns: readonly string[] }
-    onDelete?: string
-    onUpdate?: string
-  }
-  const compositeFks: FkEntry[] = []
-  if (fkByName) {
-    for (const fk of fkByName.values()) {
-      if (fk.columns.length === 1) continue
-      compositeFks.push({
-        name: fk.name,
-        columns: [...fk.columns],
-        references: { table: fk.to_table, columns: [...fk.to_columns] },
-        onDelete: fk.on_delete,
-        onUpdate: fk.on_update,
-      })
-    }
-  }
-
-  const hasAnything =
-    pkEntry !== undefined ||
-    (uqs && uqs.length > 0) ||
-    (cks && cks.length > 0) ||
-    compositeFks.length > 0
-  if (!hasAnything) return undefined
-
-  const out: Writable<IntrospectedConstraints> = {}
-  if (pkEntry) {
-    out.primaryKey =
-      pkEntry.columns.length === 1
-        ? { columns: [...pkEntry.columns] }
-        : { name: pkEntry.name, columns: [...pkEntry.columns] }
-  }
-  if (uqs && uqs.length > 0)
-    out.uniques = uqs.map((u) => ({ name: u.name, columns: [...u.columns] }))
-  if (cks && cks.length > 0)
-    out.checks = cks.map((c) => ({ name: c.name, expression: c.expression }))
-  if (compositeFks.length > 0) out.foreignKeys = compositeFks
-  return out
+type MutableIndex = { -readonly [K in keyof IntrospectedIndex]: IntrospectedIndex[K] } & {
+  columns: (string | IntrospectedIndexColumn)[]
+  include?: string[]
 }
-
-type Writable<T> = { -readonly [K in keyof T]: T[K] }
 
 /**
  * MSSQL's CHECK / filter definitions come back wrapped in parens
@@ -421,70 +357,67 @@ function identityOf(
   }
 }
 
-function mssqlColumnType(row: {
+const MSSQL_FACTORIES: Readonly<Record<string, string>> = {
+  smallint: "smallint",
+  int: "integer",
+  bigint: "bigint",
+  real: "real",
+  float: "doublePrecision",
+  bit: "boolean",
+  "nvarchar(max)": "text",
+  "varbinary(max)": "bytea",
+  "datetimeoffset(7)": "timestamptz",
+  date: "date",
+  "time(7)": "time",
+  uniqueidentifier: "uuid",
+  money: "money",
+}
+
+interface MssqlColumnType {
   DATA_TYPE: string
   is_identity: 0 | 1
   CHARACTER_MAXIMUM_LENGTH?: number | null
   DATETIME_PRECISION?: number | null
-}): { dataType: string; typeArgs?: readonly number[] } {
-  const t = row.DATA_TYPE.toLowerCase()
-  const length = row.CHARACTER_MAXIMUM_LENGTH
-  if (t === "nvarchar" && typeof length === "number" && length > 0) {
-    return { dataType: "nvarchar", typeArgs: [length] }
-  }
-  if (t === "datetime2") return { dataType: "datetime2", typeArgs: [row.DATETIME_PRECISION ?? 7] }
-  if (t === "money") return { dataType: "money" }
-  return { dataType: mapMssqlType(row.DATA_TYPE, Boolean(row.is_identity), length) }
+  type_precision?: number | null
+  type_scale?: number | null
 }
 
-function mapMssqlType(dataType: string, isIdentity: boolean, maxLength?: number | null): string {
-  const t = dataType.toLowerCase()
-  if (maxLength === -1 && (t === "nvarchar" || t === "varchar")) return "text"
-  if (isIdentity && (t === "int" || t === "integer")) return "serial"
-  if (isIdentity && t === "bigint") return "bigserial"
+function fullType(row: MssqlColumnType): string {
+  const t = row.DATA_TYPE.toLowerCase()
+  const length = row.CHARACTER_MAXIMUM_LENGTH
   switch (t) {
-    case "smallint":
-      return "smallint"
-    case "int":
-      return "integer"
-    case "bigint":
-      return "bigint"
-    case "real":
-      return "real"
-    case "float":
-      return "doublePrecision"
-    case "decimal":
-    case "numeric":
-    case "money":
-      return "numeric"
-    case "bit":
-      return "boolean"
-    case "nvarchar":
     case "varchar":
-      return "varchar"
-    case "nchar":
     case "char":
-      return "char"
-    case "ntext":
-    case "text":
-      return "text"
-    case "datetime":
-    case "datetime2":
-    case "smalldatetime":
-      return "timestamp"
-    case "datetimeoffset":
-      return "timestamptz"
-    case "date":
-      return "date"
-    case "time":
-      return "time"
-    case "uniqueidentifier":
-      return "uuid"
+    case "nvarchar":
+    case "nchar":
     case "varbinary":
     case "binary":
-    case "image":
-      return "bytea"
-    default:
-      return t
+      return typeof length === "number" ? `${t}(${length === -1 ? "max" : length})` : t
+    case "decimal":
+    case "numeric":
+      return typeof row.type_precision === "number"
+        ? `${t}(${row.type_precision},${row.type_scale ?? 0})`
+        : t
+    case "datetime2":
+    case "datetimeoffset":
+    case "time":
+      return `${t}(${row.DATETIME_PRECISION ?? 7})`
   }
+  return t
+}
+
+/** The factory that prints exactly the type of the column, or the type itself. */
+function mssqlColumnType(row: MssqlColumnType): ReadType {
+  const type = fullType(row)
+  if (row.is_identity && type === "int") return { dataType: "serial" }
+  if (row.is_identity && type === "bigint") return { dataType: "bigserial" }
+  if (Object.hasOwn(MSSQL_FACTORIES, type)) return { dataType: MSSQL_FACTORIES[type]! }
+  const sized = /^(nvarchar|nchar|numeric|datetime2)\((\d+(?:,\d+)?)\)$/.exec(type)
+  if (sized !== null) {
+    return {
+      dataType: sized[1] === "nchar" ? "char" : sized[1]!,
+      typeArgs: sized[2]!.split(",").map(Number),
+    }
+  }
+  return ownType(row.DATA_TYPE.toLowerCase(), type)
 }

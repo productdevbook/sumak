@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { generateDDL } from "../../src/ddl.ts"
+import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
@@ -208,6 +209,37 @@ describe("generateDDL — auto CREATE TABLE from schema", () => {
     expect(generateDDL(db).map((q) => q.sql)).toEqual([
       'CREATE TABLE "users" ("id" serial PRIMARY KEY NOT NULL, "a" integer, "b" integer, "total" integer GENERATED ALWAYS AS (a + b) STORED, "created" timestamp DEFAULT CURRENT_TIMESTAMP)',
     ])
+  })
+
+  it.each([
+    [
+      mysqlDialect(),
+      "CREATE TABLE `t` (`a` integer, `b` integer GENERATED ALWAYS AS (a * 2) STORED NOT NULL, `c` integer GENERATED ALWAYS AS (a * 3))",
+    ],
+    [
+      mssqlDialect(),
+      "CREATE TABLE [t] ([a] integer, [b] AS (a * 2) PERSISTED NOT NULL, [c] AS (a * 3))",
+    ],
+    [
+      sqliteDialect(),
+      'CREATE TABLE "t" ("a" integer, "b" integer NOT NULL GENERATED ALWAYS AS (a * 2) STORED, "c" integer GENERATED ALWAYS AS (a * 3))',
+    ],
+  ])("prints a generated column as the database reads it", (dialect, expected) => {
+    const db = sumak({
+      dialect: dialect as ReturnType<typeof mysqlDialect>,
+      schema: defineSchema({
+        tables: {
+          t: {
+            a: integer(),
+            b: integer()
+              .notNull()
+              .generatedAlwaysAs(sql`a * 2`, { stored: true }),
+            c: integer().generatedAlwaysAs(sql`a * 3`, { stored: false }),
+          },
+        },
+      }),
+    })
+    expect(generateDDL(db).map((q) => q.sql)).toEqual([expected])
   })
 
   it("ifNotExists applies to the table and to its indexes", () => {

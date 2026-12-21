@@ -1,9 +1,11 @@
 import type { Driver } from "../driver/types.ts"
 import { InvalidArgumentError, UnsupportedDialectFeatureError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
+import { filterIntrospected } from "./filter.ts"
 import { generateSchemaCode } from "./generate.ts"
 import { introspectMssql } from "./mssql.ts"
 import { introspectMysql } from "./mysql.ts"
+import { matchingNamespaces } from "./pg-namespaces.ts"
 import { introspectPg } from "./pg.ts"
 import { introspectSqlite } from "./sqlite.ts"
 import type { IntrospectedSchema } from "./types.ts"
@@ -20,6 +22,11 @@ import type { IntrospectedSchema } from "./types.ts"
  *
  * const schema = await introspect(pgDriver(new Pool()), "pg", { schema: "public" })
  * const code = generateSchemaCode(schema) // ready-to-write .ts source
+ *
+ * // without another service's tables, except one
+ * await introspect(pgDriver(new Pool()), "pg", {
+ *   exclude: ["other_svc_*", "!other_svc_shared"],
+ * })
  * ```
  */
 export async function introspect(
@@ -30,15 +37,39 @@ export async function introspect(
     database?: string
     /** PostgreSQL: the roles to read, and their grants on the introspected tables. */
     roles?: readonly string[]
+    /**
+     * The tables and views to read, as patterns on their `defineSchema` keys (`name`, or
+     * `namespace.name` outside the first namespace). `*` is any run of characters, a leading
+     * `!` takes back an earlier match, and the last match wins. Default: all of them.
+     */
+    include?: readonly string[]
+    /** The tables and views to leave out, applied after `include`. */
+    exclude?: readonly string[]
+    /** PostgreSQL: patterns that select the namespaces to read besides `schema`. */
+    schemas?: readonly string[]
   } = {},
 ): Promise<IntrospectedSchema> {
+  return filterIntrospected(await read(driver, dialect, options), options)
+}
+
+async function read(
+  driver: Driver,
+  dialect: SQLDialect,
+  options: NonNullable<Parameters<typeof introspect>[2]>,
+): Promise<IntrospectedSchema> {
+  if (dialect !== "pg" && options.schemas !== undefined) {
+    throw new UnsupportedDialectFeatureError(dialect, "selecting several schemas")
+  }
   if (dialect !== "pg" && (options.roles?.length ?? 0) > 0) {
     throw new UnsupportedDialectFeatureError(dialect, "introspecting roles")
   }
   switch (dialect) {
     case "pg":
       return introspectPg(driver, {
-        schema: options.schema,
+        schema:
+          options.schemas === undefined
+            ? options.schema
+            : await selectedNamespaces(driver, options.schema, options.schemas),
         ...(options.roles === undefined ? {} : { roles: options.roles }),
       })
     case "mysql":
@@ -48,6 +79,15 @@ export async function introspect(
     case "mssql":
       return introspectMssql(driver, { schema: single(options.schema) })
   }
+}
+
+async function selectedNamespaces(
+  driver: Driver,
+  schema: string | readonly string[] | undefined,
+  patterns: readonly string[],
+): Promise<string[]> {
+  const first = typeof schema === "object" ? schema : [schema ?? "public"]
+  return [...new Set([...first, ...(await matchingNamespaces(driver, patterns))])]
 }
 
 function single(schema: string | readonly string[] | undefined): string | undefined {

@@ -25,6 +25,27 @@ export interface GenerateOptions {
    * emits the database names. Default: `"auto"`.
    */
   readonly casing?: "auto" | "snake_case" | "none";
+  /**
+   * The TypeScript type of a `json` or `jsonb` column: the key is `table.column` in database
+   * names (`namespace.table.column` outside the first namespace), the value `Type from module`.
+   * The column is written `jsonb<Type>()` and the module gets one `import type` line.
+   *
+   * ```ts
+   * import { generateSchemaCode } from "sumak/introspect"
+   * import type { IntrospectedSchema } from "sumak/introspect"
+   *
+   * declare const live: IntrospectedSchema
+   * generateSchemaCode(live, {
+   *   types: { "users.preferences": "UserPreferences from ./types" },
+   * })
+   * ```
+   */
+  readonly types?: Readonly<Record<string, string>>;
+  /**
+   * Called once for each thing the output does not declare as the database has it: a `// TODO:`
+   * comment, a `customType`, or an object left out.
+   */
+  readonly onWarning?: (message: string) => void;
 }
 ````
 
@@ -67,7 +88,18 @@ export interface IntrospectedColumn {
   readonly oneOf?: readonly string[];
   readonly isPrimaryKey: boolean;
   readonly isUnique: boolean;
+  /** PostgreSQL: the unique constraint is `NULLS NOT DISTINCT`. */
+  readonly uniqueNullsNotDistinct?: boolean;
   readonly defaultExpression?: string;
+  /** The default as SQL text a DEFAULT clause accepts. The generator uses it for a default that is not a literal it knows. */
+  readonly defaultSql?: string;
+  /** The expression of a generated column, and whether the database stores its value. */
+  readonly generated?: {
+    readonly expression: string;
+    readonly stored: boolean;
+  };
+  /** PostgreSQL: the text of `COMMENT ON COLUMN`. */
+  readonly comment?: string;
   /** An identity column; `startWith` and `incrementBy` are set only when they are not 1. */
   readonly identity?: {
     readonly kind: "always" | "byDefault";
@@ -159,7 +191,11 @@ export interface IntrospectedTable {
  *    serial / bigserial defaults are implied by the factory.
  *  - Composite primary keys and CHECK constraints: the table is emitted as
  *    `defineTable(name, columns, { constraints })` with `primaryKey` and
- *    `checks` (raw SQL expressions as the catalog reports them).
+ *    `checks` (raw SQL expressions as the catalog reports them), `uniques` and `foreignKeys`
+ *    (composite ones, and those whose name is not the one their column gives them). Indexes
+ *    are written in `indexes`.
+ *  - A generated column is `.generatedAlwaysAs(sql\`…\`)`, a column comment `.comment(…)` with
+ *    the same text as a JSDoc block above the column.
  *
  *  - When the schema carries enums, views, functions, triggers, row level
  *    security or policies, the output is a `defineSchema({ tables, enums })` module
@@ -174,7 +210,9 @@ export interface IntrospectedTable {
  * Not supported:
  *  - A DEFAULT that is not one of the forms above is left out and a
  *    `// TODO: DEFAULT <expr>` comment follows the column.
- *  - Composite UNIQUE and composite foreign keys are not emitted.
+ *  - An index the schema cannot declare is left out with a `// TODO:` comment.
+ *
+ * Throws {@link InvalidConfigError} when an entry of `types` names no JSON column or does not parse.
  */
 export declare function generateSchemaCode(input: IntrospectedSchema, opts?: GenerateOptions): string;
 ````
@@ -197,6 +235,11 @@ export declare function generateSchemaCode(input: IntrospectedSchema, opts?: Gen
  *
  * const schema = await introspect(pgDriver(new Pool()), "pg", { schema: "public" })
  * const code = generateSchemaCode(schema) // ready-to-write .ts source
+ *
+ * // without another service's tables, except one
+ * await introspect(pgDriver(new Pool()), "pg", {
+ *   exclude: ["other_svc_*", "!other_svc_shared"],
+ * })
  * ```
  */
 export declare function introspect(driver: Driver, dialect: SQLDialect, options?: {
@@ -204,6 +247,16 @@ export declare function introspect(driver: Driver, dialect: SQLDialect, options?
   database?: string;
   /** PostgreSQL: the roles to read, and their grants on the introspected tables. */
   roles?: readonly string[];
+  /**
+   * The tables and views to read, as patterns on their `defineSchema` keys (`name`, or
+   * `namespace.name` outside the first namespace). `*` is any run of characters, a leading
+   * `!` takes back an earlier match, and the last match wins. Default: all of them.
+   */
+  include?: readonly string[];
+  /** The tables and views to leave out, applied after `include`. */
+  exclude?: readonly string[];
+  /** PostgreSQL: patterns that select the namespaces to read besides `schema`. */
+  schemas?: readonly string[];
 }): Promise<IntrospectedSchema>;
 ````
 
@@ -246,12 +299,9 @@ export declare function introspectMysql(driver: Driver, options?: {
  * into sumak's {@link IntrospectedSchema} shape.
  *
  * Reads:
- * - `information_schema.tables`: list user tables in the target schema.
- * - `information_schema.columns`: name, type, nullable, default.
- * - `information_schema.table_constraints` + `key_column_usage`:
- *   primary keys and unique constraints.
- * - `information_schema.referential_constraints` +
- *   `key_column_usage`: foreign keys with ON DELETE / ON UPDATE.
+ * - `information_schema.columns`, `pg_attribute`: name, type, nullable, default, generation
+ *   expression, comment.
+ * - `pg_constraint`: primary keys, unique constraints and foreign keys with their actions, checks.
  * - `pg_type` / `pg_enum`, `pg_class`, `pg_proc`, `pg_trigger`, `pg_policies`: enums,
  *   views, functions, triggers, row level security and policies, skipping
  *   objects that belong to an extension.

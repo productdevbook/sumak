@@ -124,7 +124,9 @@ describe("readLiveSchema — postgres", () => {
       .asSelect(probe.selectFrom("lsr_items").select("id").build())
       .build()
     const live = await read(defineSchema({ tables, views: { lsr_mv: mv } }))
-    expect(live.warnings.join("\n")).toContain("materialized views")
+    expect(live.warnings).toEqual([
+      'materialized view "lsr_mv" not compared; pass --recreate-views to recreate it',
+    ])
     expect(live.removals).toEqual(["materialized view lsr_hand_mv"])
   })
 

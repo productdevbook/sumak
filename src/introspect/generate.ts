@@ -1,3 +1,4 @@
+import { InvalidConfigError } from "../errors.ts"
 import { camel, roundTrips, snake as snakeOf } from "../schema/name-map.ts"
 import { resolveRole, TABLE_PRIVILEGES } from "../schema/role.ts"
 import { resolveSequence } from "../schema/sequence.ts"
@@ -34,6 +35,27 @@ export interface GenerateOptions {
    * emits the database names. Default: `"auto"`.
    */
   readonly casing?: "auto" | "snake_case" | "none"
+  /**
+   * The TypeScript type of a `json` or `jsonb` column: the key is `table.column` in database
+   * names (`namespace.table.column` outside the first namespace), the value `Type from module`.
+   * The column is written `jsonb<Type>()` and the module gets one `import type` line.
+   *
+   * ```ts
+   * import { generateSchemaCode } from "sumak/introspect"
+   * import type { IntrospectedSchema } from "sumak/introspect"
+   *
+   * declare const live: IntrospectedSchema
+   * generateSchemaCode(live, {
+   *   types: { "users.preferences": "UserPreferences from ./types" },
+   * })
+   * ```
+   */
+  readonly types?: Readonly<Record<string, string>>
+  /**
+   * Called once for each thing the output does not declare as the database has it: a `// TODO:`
+   * comment, a `customType`, or an object left out.
+   */
+  readonly onWarning?: (message: string) => void
 }
 
 type Keys = ReadonlyMap<string, ReadonlyMap<string, string>>
@@ -84,7 +106,11 @@ function keyOf(names: Naming, table: string, column: string): string {
  *    serial / bigserial defaults are implied by the factory.
  *  - Composite primary keys and CHECK constraints: the table is emitted as
  *    `defineTable(name, columns, { constraints })` with `primaryKey` and
- *    `checks` (raw SQL expressions as the catalog reports them).
+ *    `checks` (raw SQL expressions as the catalog reports them), `uniques` and `foreignKeys`
+ *    (composite ones, and those whose name is not the one their column gives them). Indexes
+ *    are written in `indexes`.
+ *  - A generated column is `.generatedAlwaysAs(sql\`…\`)`, a column comment `.comment(…)` with
+ *    the same text as a JSDoc block above the column.
  *
  *  - When the schema carries enums, views, functions, triggers, row level
  *    security or policies, the output is a `defineSchema({ tables, enums })` module
@@ -99,13 +125,16 @@ function keyOf(names: Naming, table: string, column: string): string {
  * Not supported:
  *  - A DEFAULT that is not one of the forms above is left out and a
  *    `// TODO: DEFAULT <expr>` comment follows the column.
- *  - Composite UNIQUE and composite foreign keys are not emitted.
+ *  - An index the schema cannot declare is left out with a `// TODO:` comment.
+ *
+ * Throws {@link InvalidConfigError} when an entry of `types` names no JSON column or does not parse.
  */
 export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOptions = {}): string {
   const schema = qualifyTables(liftOneOf(input))
   const indent = " ".repeat(opts.indent ?? 0)
   const includeImport = opts.includeImport ?? true
   const names = naming(schema, opts.casing ?? "auto")
+  const jsonTypes = resolveTypes(schema, opts.types ?? {})
   const namespaces = schema.schemas ?? []
   const sequences = schema.sequences ?? []
   const roles = schema.roles ?? []
@@ -125,7 +154,8 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
   const varName = opts.varName ?? (hasObjects ? "schema" : "tables")
 
   const usedFactories = new Set<string>()
-  const usage: Usage = { sql: false, ddl: new Set(), customs: new Map() }
+  const warn = opts.onWarning ?? (() => {})
+  const usage: Usage = { sql: false, ddl: new Set(), customs: new Map(), jsonTypes, warn }
   const enumConsts = enumConstNames(schema.enums ?? [])
 
   if (!hasObjects) {
@@ -151,7 +181,7 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
   if (sequences.length > 0) {
     usedFactories.add("sequence")
     body.push(`${indent}  sequences: {`)
-    for (const sq of sequences) body.push(...renderSequence(sq, indent + "    "))
+    for (const sq of sequences) body.push(...renderSequence(sq, indent + "    ", usage))
     body.push(`${indent}  },`)
   }
   if (roles.length > 0) {
@@ -181,6 +211,10 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
     body.push(`${indent}  enums: [${enums.map((e) => enumConsts.get(e.name)!).join(", ")}],`)
   }
   const chain: string[] = []
+  const leftOut = (what: string): void => {
+    chain.push(`${indent}  // TODO: ${what}`)
+    warn(what)
+  }
   const functions = schema.functions ?? []
   const functionKeys = functionKeyNames(functions)
   if (functions.length > 0) {
@@ -204,8 +238,8 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
   }
   for (const v of allViews) {
     if (v.schema !== undefined) {
-      chain.push(
-        `${indent}  // TODO: view ${str(v.name)} left out: a view in the namespace ${str(v.schema)} cannot be declared in defineSchema`,
+      leftOut(
+        `view ${str(v.name)} left out: a view in the namespace ${str(v.schema)} cannot be declared in defineSchema`,
       )
     }
   }
@@ -221,8 +255,8 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
   }
   for (const t of triggers) {
     if (!tableNames.has(tableOf(t))) {
-      chain.push(
-        `${indent}  // TODO: trigger ${str(t.name)} on ${str(tableOf(t))} left out: it is not a table of this schema`,
+      leftOut(
+        `trigger ${str(t.name)} on ${str(tableOf(t))} left out: it is not a table of this schema`,
       )
     }
   }
@@ -245,14 +279,12 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
   }
   for (const p of policies) {
     if (!rlsTables.has(tableOf(p))) {
-      chain.push(
-        `${indent}  // TODO: policy ${str(p.name)} on ${str(tableOf(p))} left out: row level security is not enabled on the table`,
+      leftOut(
+        `policy ${str(p.name)} on ${str(tableOf(p))} left out: row level security is not enabled on the table`,
       )
     } else if (namesUnlisted(p).length > 0) {
-      chain.push(
-        `${indent}  // TODO: policy ${str(p.name)} on ${str(tableOf(p))} left out: it is to ${namesUnlisted(
-          p,
-        )
+      leftOut(
+        `policy ${str(p.name)} on ${str(tableOf(p))} left out: it is to ${namesUnlisted(p)
           .map((r) => str(r))
           .join(
             ", ",
@@ -373,7 +405,7 @@ function renderGrant(g: IntrospectedGrant): string {
   return `grant(${privileges}, ${str(key)}).to(${str(g.role)})`
 }
 
-function renderSequence(sq: IntrospectedSequence, indent: string): string[] {
+function renderSequence(sq: IntrospectedSequence, indent: string, usage: Usage): string[] {
   const key = sq.schema === undefined ? sq.name : `${sq.schema}.${sq.name}`
   const defaults = resolveSequence({ increment: Number(sq.increment), as: sq.dataType })
   const fields: string[] = []
@@ -390,6 +422,7 @@ function renderSequence(sq: IntrospectedSequence, indent: string): string[] {
   numeric("maxValue", sq.maxValue, defaults.max)
   numeric("cache", sq.cache, 1n)
   if (sq.cycle) fields.push("cycle: true")
+  for (const t of todo) usage.warn(`sequence ${str(key)}: ${t}`)
   const note = todo.length > 0 ? ` // TODO: ${todo.join("; ")}` : ""
   return [
     `${indent}${identifier(key)}: sequence(${fields.length === 0 ? "" : `{ ${fields.join(", ")} }`}),${note}`,
@@ -400,6 +433,48 @@ interface Usage {
   sql: boolean
   ddl: Set<string>
   customs: Map<string, string>
+  jsonTypes: ReadonlyMap<string, JsonType>
+  warn: (message: string) => void
+}
+
+interface JsonType {
+  readonly name: string
+  readonly from: string
+}
+
+function resolveTypes(
+  schema: IntrospectedSchema,
+  types: Readonly<Record<string, string>>,
+): Map<string, JsonType> {
+  const columns = new Map<string, IntrospectedColumn>(
+    schema.tables.flatMap((t) => t.columns.map((c) => [`${t.name}.${c.name}`, c] as const)),
+  )
+  const out = new Map<string, JsonType>()
+  const modules = new Map<string, string>()
+  for (const [key, value] of Object.entries(types)) {
+    const refuse = (why: string): never => {
+      throw new InvalidConfigError(`types: ${str(key)} ${why}`, "types")
+    }
+    const column = columns.get(key)
+    if (column === undefined) return refuse("names no introspected column; the key is table.column")
+    if (column.customType !== undefined || !/^jsonb?$/.test(column.dataType)) {
+      return refuse(
+        `is a ${column.customType ?? column.dataType} column; only json and jsonb take a type`,
+      )
+    }
+    const m = typeof value === "string" ? /^([A-Za-z_$][\w$]*) from (\S+)$/.exec(value) : null
+    if (m === null) return refuse(`has the value ${str(value)}; write it as "Type from module"`)
+    const [, name, from] = m as unknown as [string, string, string]
+    const other = modules.get(name)
+    if (other !== undefined && other !== from) {
+      return refuse(
+        `imports ${name} from ${str(from)}, and another entry imports it from ${str(other)}`,
+      )
+    }
+    modules.set(name, from)
+    out.set(key, { name, from })
+  }
+  return out
 }
 
 const PG_FACTORIES: ReadonlySet<string> = new Set([
@@ -470,10 +545,39 @@ function customName(usage: Usage, type: string, dialect: Dialect): string {
   return name
 }
 
+/** The types whose values the drivers read as a `Date`. */
+const DATE_CUSTOMS: Readonly<Record<Dialect, RegExp>> = {
+  pg: /^timestamp\b/i,
+  mysql: /^(?:datetime|timestamp)\b/i,
+  sqlite: /^$/,
+  mssql: /^(?:datetime|datetime2|datetimeoffset|smalldatetime|time)\b/i,
+}
+/** `timestamp` is the old name of `rowversion` on SQL Server. */
+const BINARY_CUSTOMS: Readonly<Partial<Record<Dialect, RegExp>>> = {
+  mysql: /^(?:(?:tiny|medium)?blob|(?:var)?binary)\b/i,
+  mssql: /^(?:(?:var)?binary|image|timestamp|rowversion)\b/i,
+}
+
+function customData(type: string, dialect: Dialect): string {
+  if (DATE_CUSTOMS[dialect].test(type)) return "Date"
+  if (BINARY_CUSTOMS[dialect]?.test(type)) return "Uint8Array"
+  if (dialect === "mysql" && /^bigint\b/i.test(type)) return "bigint"
+  if (dialect === "mssql" && /^(?:decimal|smallmoney)\b/i.test(type)) return "number"
+  if (/^(?:tiny|small|medium)?int(?:eger)?\b|^(?:smallserial|float|double|real)\b/i.test(type)) {
+    return "number"
+  }
+  return "string"
+}
+
 function customTypeLines(usage: Usage, indent: string, dialect: Dialect): string[] {
   return [...usage.customs].map(([type, name]) => {
-    const data = dialect === "mysql" && /^(?:datetime|timestamp)/.test(type) ? "Date" : "string"
-    return `${indent}const ${name} = customType<{ data: ${data} }>({ dataType: { ${dialect}: ${str(type)} } })`
+    const data = customData(type, dialect)
+    // mysql2 returns a number, or a string past 2^53.
+    const codec =
+      data === "bigint"
+        ? `, codec: { name: ${str(type)}, encode: (v) => v, decode: (v) => BigInt(v as string | number) }`
+        : ""
+    return `${indent}const ${name} = customType<{ data: ${data} }>({ dataType: { ${dialect}: ${str(type)} }${codec} })`
   })
 }
 
@@ -498,8 +602,27 @@ function renderImports(factories: ReadonlySet<string>, usage: Usage): string {
       .map(([entry, names]) => `import { ${names.join(", ")} } from "${entry}"\n`)
       .join("") +
     (ddl.length > 0 ? `import { ${ddl.join(", ")} } from "sumak/ddl"\n` : "") +
+    renderTypeImports(usage.jsonTypes) +
     "\n"
   )
+}
+
+function renderTypeImports(types: ReadonlyMap<string, JsonType>): string {
+  const modules = new Map<string, Set<string>>()
+  for (const t of types.values())
+    modules.set(t.from, (modules.get(t.from) ?? new Set()).add(t.name))
+  return [...modules.keys()]
+    .sort()
+    .map(
+      (from) => `import type { ${[...modules.get(from)!].sort().join(", ")} } from ${str(from)}\n`,
+    )
+    .join("")
+}
+
+function commentLines(comment: string, indent: string): string[] {
+  const lines = comment.replaceAll("*/", "*\\/").split(/\r\n|\r|\n/)
+  if (lines.length === 1) return [`${indent}/** ${lines[0]} */`]
+  return [`${indent}/**`, ...lines.map((l) => `${indent} * ${l}`.trimEnd()), `${indent} */`]
 }
 
 function renderTables(
@@ -519,7 +642,13 @@ function renderTables(
         : undefined
     const checks = t.constraints?.checks ?? []
     const wrapped =
-      compositePk !== undefined || checks.length > 0 || t.strict === true || t.withoutRowid === true
+      compositePk !== undefined ||
+      checks.length > 0 ||
+      (t.constraints?.uniques?.length ?? 0) > 0 ||
+      (t.constraints?.foreignKeys?.length ?? 0) > 0 ||
+      (t.indexes?.length ?? 0) > 0 ||
+      t.strict === true ||
+      t.withoutRowid === true
     if (wrapped) {
       usedFactories.add("defineTable")
       lines.push(`${indent}  ${identifier(t.name)}: defineTable(${str(t.name)}, {`)
@@ -535,15 +664,17 @@ function renderTables(
         usage,
         enumConsts,
         names,
-        t.name,
+        t,
       )
+      if (c.comment !== undefined) lines.push(...commentLines(c.comment, `${indent}    `))
+      if (todo !== undefined) usage.warn(`column ${str(`${t.name}.${c.name}`)}: ${todo}`)
       if (factory !== undefined) usedFactories.add(factory)
       lines.push(
         `${indent}    ${identifier(keyOf(names, t.name, c.name))}: ${code},${todo ? ` // TODO: ${todo}` : ""}`,
       )
     }
     if (wrapped) {
-      lines.push(...renderTableOptions(t, compositePk, indent, names))
+      lines.push(...renderTableOptions(t, compositePk, indent, names, usage))
       lines.push(`${indent}  }),`)
     } else {
       lines.push(`${indent}  },`)
@@ -696,20 +827,37 @@ function renderTableOptions(
   compositePk: { readonly name?: string; readonly columns: readonly string[] } | undefined,
   indent: string,
   names: Naming,
+  usage: Usage,
 ): string[] {
+  const list = (table: string, columns: readonly string[]): string =>
+    `[${columns.map((c) => str(keyOf(names, table, c))).join(", ")}]`
   const lines = [`${indent}  }, {`]
   if (t.strict) lines.push(`${indent}    strict: true,`)
   if (t.withoutRowid) lines.push(`${indent}    withoutRowid: true,`)
   const checks = t.constraints?.checks ?? []
-  if (!compositePk && checks.length === 0) return lines
+  const uniques = t.constraints?.uniques ?? []
+  const foreignKeys = t.constraints?.foreignKeys ?? []
+  const indexes = renderIndexes(t, `${indent}    `, names, usage)
+  if (!compositePk && checks.length + uniques.length + foreignKeys.length === 0) {
+    return [...lines, ...indexes]
+  }
   lines.push(`${indent}    constraints: {`)
   if (compositePk) {
-    const cols = `[${compositePk.columns.map((c) => str(keyOf(names, t.name, c))).join(", ")}]`
+    const cols = list(t.name, compositePk.columns)
     lines.push(
       compositePk.name
         ? `${indent}      primaryKey: { name: ${str(compositePk.name)}, columns: ${cols} },`
         : `${indent}      primaryKey: ${cols},`,
     )
+  }
+  if (uniques.length > 0) {
+    lines.push(`${indent}      uniques: [`)
+    for (const u of uniques) {
+      const name = u.name ? `name: ${str(u.name)}, ` : ""
+      const nulls = u.nullsNotDistinct ? ", nullsNotDistinct: true" : ""
+      lines.push(`${indent}        { ${name}columns: ${list(t.name, u.columns)}${nulls} },`)
+    }
+    lines.push(`${indent}      ],`)
   }
   if (checks.length > 0) {
     lines.push(`${indent}      checks: [`)
@@ -719,7 +867,67 @@ function renderTableOptions(
     }
     lines.push(`${indent}      ],`)
   }
+  if (foreignKeys.length > 0) {
+    lines.push(`${indent}      foreignKeys: [`)
+    for (const f of foreignKeys) {
+      lines.push(`${indent}        {`)
+      if (f.name) lines.push(`${indent}          name: ${str(f.name)},`)
+      lines.push(`${indent}          columns: ${list(t.name, f.columns)},`)
+      lines.push(
+        `${indent}          references: { table: ${str(f.references.table)}, columns: ${list(f.references.table, f.references.columns)} },`,
+      )
+      if (isAction(f.onDelete)) lines.push(`${indent}          onDelete: ${str(f.onDelete)},`)
+      if (isAction(f.onUpdate)) lines.push(`${indent}          onUpdate: ${str(f.onUpdate)},`)
+      lines.push(`${indent}        },`)
+    }
+    lines.push(`${indent}      ],`)
+  }
   lines.push(`${indent}    },`)
+  return [...lines, ...indexes]
+}
+
+const isAction = (action: string | undefined): action is string =>
+  action !== undefined && action !== "" && action !== "NO ACTION"
+
+function renderIndexes(
+  t: IntrospectedTable,
+  indent: string,
+  names: Naming,
+  usage: Usage,
+): string[] {
+  if (t.indexes === undefined || t.indexes.length === 0) return []
+  const key = (column: string): string => str(keyOf(names, t.name, column))
+  const lines = [`${indent}indexes: [`]
+  for (const i of t.indexes) {
+    if (i.undeclarable !== undefined) {
+      const what = `index ${str(i.name)} on ${str(t.name)} left out: ${i.undeclarable.replace(/\s+/g, " ")}`
+      lines.push(`${indent}  // TODO: ${what}`)
+      usage.warn(what)
+      continue
+    }
+    const columns = i.columns.map((c) => {
+      if (typeof c === "string") return key(c)
+      const fields = [
+        ...(c.column === undefined ? [] : [`column: ${key(c.column)}`]),
+        ...(c.expression === undefined ? [] : [`expression: ${sqlTemplate(c.expression, usage)}`]),
+        ...(["direction", "nulls", "opclass", "collate"] as const).flatMap((k) =>
+          c[k] === undefined ? [] : [`${k}: ${str(c[k])}`],
+        ),
+        ...(c.prefix === undefined ? [] : [`prefix: ${c.prefix}`]),
+      ]
+      return `{ ${fields.join(", ")} }`
+    })
+    lines.push(`${indent}  {`)
+    lines.push(`${indent}    name: ${str(i.name)},`)
+    lines.push(`${indent}    columns: [${columns.join(", ")}],`)
+    if (i.include) lines.push(`${indent}    include: [${i.include.map(key).join(", ")}],`)
+    if (i.unique) lines.push(`${indent}    unique: true,`)
+    if (i.using) lines.push(`${indent}    using: ${str(i.using)},`)
+    if (i.with) lines.push(`${indent}    with: ${str(i.with)},`)
+    if (i.where) lines.push(`${indent}    where: ${str(i.where)},`)
+    lines.push(`${indent}  },`)
+  }
+  lines.push(`${indent}],`)
   return lines
 }
 
@@ -730,12 +938,21 @@ function renderColumn(
   usage: Usage,
   enumConsts: ReadonlyMap<string, string>,
   names: Naming,
-  table: string,
+  owner: IntrospectedTable,
 ): { code: string; factory?: string; todo?: string } {
+  const table = owner.name
+  const ownsKey = (keys: readonly { readonly columns: readonly string[] }[] | undefined): boolean =>
+    keys?.some((k) => k.columns.length === 1 && k.columns[0] === c.name) ?? false
   const enumConst = c.enumName === undefined ? undefined : enumConsts.get(c.enumName)
   const knownType = /^[A-Za-z_][A-Za-z0-9_]*$/.test(c.dataType)
   const dataType = knownType ? c.dataType : "text"
   const custom = c.customType === undefined ? undefined : customName(usage, c.customType, dialect)
+  if (c.customType !== undefined) {
+    usage.warn(
+      `column ${str(`${table}.${c.name}`)} has the type ${c.customType}, which no column factory prints; it is a customType`,
+    )
+  }
+  const jsonType = usage.jsonTypes.get(`${table}.${c.name}`)
   const factory = enumConst === undefined && custom === undefined ? dataType : undefined
   const isPrimaryKey = c.isPrimaryKey && !inCompositePk
   const args = c.typeArgs === undefined ? "" : c.typeArgs.join(", ")
@@ -743,7 +960,7 @@ function renderColumn(
   const parts: string[] = [
     enumConst !== undefined
       ? `${enumConst}.column()`
-      : `${custom ?? dataType}(${args === "" ? options : args})`,
+      : `${custom ?? dataType}${jsonType === undefined ? "" : `<${jsonType.name}>`}(${args === "" ? options : args})`,
   ]
   if (c.identity !== undefined) parts.push(identityCall(c.identity))
   if (c.oneOf !== undefined) parts.push(`.oneOf(${str(c.oneOf)})`)
@@ -753,13 +970,19 @@ function renderColumn(
     parts.push(c.arrayDims === 1 ? ".array()" : `.array(${c.arrayDims})`)
   }
   if (isPrimaryKey) parts.push(".primaryKey()")
-  if (c.isUnique && !isPrimaryKey) parts.push(".unique()")
+  if (c.isUnique && !isPrimaryKey && !ownsKey(owner.constraints?.uniques)) {
+    parts.push(c.uniqueNullsNotDistinct ? ".unique({ nullsNotDistinct: true })" : ".unique()")
+  }
   if (needsNotNull && c.arrayDims === undefined) {
     parts.push(".notNull()")
   }
   let todo: string | undefined =
     knownType || custom !== undefined ? undefined : `TYPE ${c.dataType.replace(/\s+/g, " ")}`
-  const def = renderDefault(c, dialect)
+  if (c.generated !== undefined) {
+    const stored = c.generated.stored ? "{ stored: true }" : "{ stored: false }"
+    parts.push(`.generatedAlwaysAs(${sqlTemplate(c.generated.expression, usage)}, ${stored})`)
+  }
+  const def = c.generated === undefined ? renderDefault(c, dialect) : { kind: "none" as const }
   if (def.kind === "code") {
     parts.push(def.code)
     if (def.usesSql) usage.sql = true
@@ -769,12 +992,12 @@ function renderColumn(
   if (names.snake && snakeOf(keyOf(names, table, c.name)) !== c.name) {
     parts.push(`.name(${str(c.name)})`)
   }
-  if (c.references) {
+  if (c.comment !== undefined) parts.push(`.comment(${str(c.comment)})`)
+  if (c.references && !ownsKey(owner.constraints?.foreignKeys)) {
     const target = keyOf(names, c.references.table, c.references.column)
     parts.push(`.references(${str(c.references.table)}, ${str(target)})`)
-    if (c.references.onDelete && c.references.onDelete !== "NO ACTION") {
-      parts.push(`.onDelete(${str(c.references.onDelete)})`)
-    }
+    if (isAction(c.references.onDelete)) parts.push(`.onDelete(${str(c.references.onDelete)})`)
+    if (isAction(c.references.onUpdate)) parts.push(`.onUpdate(${str(c.references.onUpdate)})`)
   }
   const out: { code: string; factory?: string; todo?: string } = { code: parts.join("") }
   if (factory !== undefined) out.factory = factory
@@ -805,6 +1028,11 @@ const NUMERIC_TYPES = new Set([
   "real",
   "doublePrecision",
   "numeric",
+  "decimal",
+  "tinyint",
+  "mediumint",
+  "year",
+  "money",
 ])
 const TEXTUAL_TYPES = new Set([
   "text",
@@ -835,8 +1063,16 @@ const PG_CAST =
 function renderDefault(c: IntrospectedColumn, dialect: Dialect): DefaultRender {
   const raw = c.defaultExpression
   if (raw === undefined || raw === null) return { kind: "none" }
-  if (c.dataType === "serial" || c.dataType === "bigserial") return { kind: "none" }
-  const unknown: DefaultRender = { kind: "unknown", raw }
+  if (/^(?:big|small)?serial$/.test(c.dataType)) return { kind: "none" }
+  const asSql = (sqlText: string): DefaultRender => ({
+    kind: "code",
+    code: `.defaultTo(sql\`${templateText(sqlText)}\`)`,
+    usesSql: true,
+  })
+  const unknown: DefaultRender =
+    c.defaultSql === undefined ? { kind: "unknown", raw } : asSql(c.defaultSql)
+
+  if (dialect === "mysql" && c.defaultSql?.startsWith("(")) return unknown
 
   let text = raw.trim()
   if (dialect === "mssql" || dialect === "sqlite") text = unwrapParens(text)
@@ -844,12 +1080,18 @@ function renderDefault(c: IntrospectedColumn, dialect: Dialect): DefaultRender {
 
   if (SQL_DEFAULTS[dialect].test(text)) {
     if (dialect === "mysql" && !TEMPORAL_TYPES.has(c.dataType)) return unknown
-    return { kind: "code", code: `.defaultTo(sql\`${templateText(text)}\`)`, usesSql: true }
+    return asSql(text)
   }
 
   const literal = parseLiteral(text, c, dialect)
   if (literal === undefined) return unknown
   if (literal === null && !c.nullable) return unknown
+  // A string literal is printed with N on SQL Server, whose catalog keeps the one it was given.
+  if (dialect === "mssql" && c.defaultSql !== undefined && text.startsWith("'")) return unknown
+  if (c.customType !== undefined && literal !== null && c.defaultSql !== undefined) {
+    if (customData(c.customType, dialect) !== (literal.startsWith('"') ? "string" : "number"))
+      return unknown
+  }
   return {
     kind: "code",
     code: `.defaultTo(${literal === null ? "null" : literal})`,

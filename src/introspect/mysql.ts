@@ -1,8 +1,12 @@
 import type { Driver } from "../driver/types.ts"
+import { quoteStringLiteral } from "../utils/security.ts"
+import { buildConstraints } from "./keys.ts"
+import type { KeyedForeignKey } from "./keys.ts"
+import { ownType } from "./own-type.ts"
 import type {
   IntrospectedColumn,
-  IntrospectedConstraints,
   IntrospectedIndex,
+  IntrospectedIndexColumn,
   IntrospectedSchema,
   IntrospectedTable,
 } from "./types.ts"
@@ -50,7 +54,7 @@ export async function introspectMysql(
     await driver.query(
       `SELECT
        table_name, column_name, is_nullable, data_type, column_type,
-       column_default, column_key, extra
+       column_default, column_key, extra, generation_expression
      FROM information_schema.columns
      WHERE 1=1 ${dbClause}
      ORDER BY table_name, ordinal_position`,
@@ -65,7 +69,11 @@ export async function introspectMysql(
     column_default: string | null
     column_key: "" | "PRI" | "UNI" | "MUL"
     extra: string
+    generation_expression?: string | null
   }[]
+  const mariadb = await isMariadb(driver)
+  const catalogText = (text: string): string => (mariadb ? text : unescaped(text))
+  const warnings: string[] = []
 
   const fks = lowerKeys(
     await driver.query(
@@ -82,6 +90,7 @@ export async function introspectMysql(
      JOIN information_schema.referential_constraints rc
        ON rc.constraint_name   = kcu.constraint_name
       AND rc.constraint_schema = kcu.constraint_schema
+      AND rc.table_name        = kcu.table_name
      WHERE kcu.referenced_table_name IS NOT NULL ${dbClause.replace(/table_schema/g, "kcu.table_schema")}
      ORDER BY kcu.table_name, kcu.constraint_name, kcu.ordinal_position`,
       params,
@@ -96,28 +105,7 @@ export async function introspectMysql(
     on_delete: string
     on_update: string
   }[]
-  const fkMap = new Map<string, (typeof fks)[number]>()
-  for (const r of fks) {
-    // Column-level FK lookup only makes sense for single-column FKs; if
-    // the same column participates in multiple FKs, the first wins.
-    const key = `${r.from_table}.${r.from_column}`
-    if (!fkMap.has(key)) fkMap.set(key, r)
-  }
-  // Group FK columns by constraint for composite-FK reconstruction.
-  const fkGroups = new Map<
-    string,
-    Map<
-      string,
-      {
-        name: string
-        columns: string[]
-        to_table: string
-        to_columns: string[]
-        on_delete: string
-        on_update: string
-      }
-    >
-  >()
+  const fkGroups = new Map<string, Map<string, KeyedForeignKey>>()
   for (const r of fks) {
     if (!fkGroups.has(r.from_table)) fkGroups.set(r.from_table, new Map())
     const byName = fkGroups.get(r.from_table)!
@@ -126,15 +114,14 @@ export async function introspectMysql(
       g = {
         name: r.constraint_name,
         columns: [],
-        to_table: r.to_table,
-        to_columns: [],
-        on_delete: r.on_delete,
-        on_update: r.on_update,
+        references: { table: r.to_table, columns: [] },
+        onDelete: r.on_delete,
+        onUpdate: r.on_update,
       }
       byName.set(r.constraint_name, g)
     }
     g.columns.push(r.from_column)
-    g.to_columns.push(r.to_column)
+    g.references.columns.push(r.to_column)
   }
 
   // Primary-key and UNIQUE constraints — group columns by constraint
@@ -161,8 +148,6 @@ export async function introspectMysql(
     ordinal_position: number
   }[]
   const pkByTable = new Map<string, { name: string; columns: string[] }>()
-  const uqCompositeByTable = new Map<string, Array<{ name: string; columns: string[] }>>()
-  const uqSingleColumn = new Set<string>()
   const uqGroups = new Map<string, Map<string, string[]>>()
   const pkGroups = new Map<string, string[]>()
   for (const r of keyRows) {
@@ -177,53 +162,52 @@ export async function introspectMysql(
       byName.get(r.constraint_name)!.push(r.column_name)
     }
   }
-  for (const [table, groups] of uqGroups) {
-    for (const [name, cols] of groups) {
-      if (cols.length === 1) {
-        uqSingleColumn.add(`${table}.${cols[0]!}`)
-      } else {
-        if (!uqCompositeByTable.has(table)) uqCompositeByTable.set(table, [])
-        uqCompositeByTable.get(table)!.push({ name, columns: cols })
-      }
-    }
-  }
-
   // CHECK constraints landed in 8.0.16 via
   // information_schema.check_constraints. On older versions this SELECT
   // will fail — we swallow the error so the rest of introspection still
   // succeeds, and simply report no CHECKs.
   const checksByTable = new Map<string, Array<{ name: string; expression: string }>>()
+  const jsonColumns = new Set<string>()
   try {
     const checkRows = lowerKeys(
       await driver.query(
-        `SELECT cc.constraint_name, cc.check_clause, tc.table_name
+        `SELECT cc.constraint_name, cc.check_clause, tc.table_name${mariadb ? ", cc.level" : ""}
          FROM information_schema.check_constraints cc
          JOIN information_schema.table_constraints tc
            ON tc.constraint_name   = cc.constraint_name
-          AND tc.constraint_schema = cc.constraint_schema
+          AND tc.constraint_schema = cc.constraint_schema${mariadb ? " AND tc.table_name = cc.table_name" : ""}
          WHERE tc.constraint_type = 'CHECK'
            ${dbClause.replace(/table_schema/g, "tc.table_schema")}
          ORDER BY tc.table_name, cc.constraint_name`,
         params,
       ),
-    ) as { constraint_name: string; check_clause: string; table_name: string }[]
+    ) as { constraint_name: string; check_clause: string; table_name: string; level?: string }[]
     for (const r of checkRows) {
+      if (r.level === "Column") {
+        if (isJsonCheck(r.check_clause)) jsonColumns.add(`${r.table_name}.${r.constraint_name}`)
+        else {
+          warnings.push(
+            `check on column "${r.table_name}.${r.constraint_name}" is left out: MariaDB keeps a column-level CHECK inside its column, where a migration does not compare it`,
+          )
+        }
+        continue
+      }
       if (!checksByTable.has(r.table_name)) checksByTable.set(r.table_name, [])
-      checksByTable
-        .get(r.table_name)!
-        .push({ name: r.constraint_name, expression: stripOuterParens(r.check_clause) })
+      checksByTable.get(r.table_name)!.push({
+        name: r.constraint_name,
+        expression: stripOuterParens(catalogText(r.check_clause)),
+      })
     }
   } catch {
     // check_constraints view missing (MySQL < 8.0.16 / older MariaDB).
   }
 
-  // Indexes — skip PRIMARY and UNIQUE-constraint-backed indexes; those
-  // round-trip via `constraints`. Group rows by (table, index_name) and
-  // order columns by `seq_in_index` so composite indexes come out right.
+  // A UNIQUE constraint is its index. One that a UNIQUE constraint can say (whole columns,
+  // ascending) round-trips through `constraints`; every other index is listed. The index MySQL
+  // makes for a foreign key has the key's name and is left out.
   const indexRows = lowerKeys(
     await driver.query(
-      `SELECT s.table_name, s.index_name, s.column_name, s.seq_in_index,
-            s.non_unique, s.index_type
+      `SELECT s.*
        FROM information_schema.statistics s
        WHERE s.index_name <> 'PRIMARY'
          ${dbClause.replace(/table_schema/g, "s.table_schema")}
@@ -233,56 +217,99 @@ export async function introspectMysql(
   ) as {
     table_name: string
     index_name: string
-    column_name: string
+    column_name: string | null
     seq_in_index: number
     non_unique: 0 | 1
     index_type: string
+    collation?: string | null
+    sub_part?: number | string | null
+    expression?: string | null
   }[]
-  // Build a set of UNIQUE-constraint index names (those we want to skip)
-  // — in MySQL the UNIQUE constraint and its backing index share a name.
-  const uqIndexNames = new Set<string>()
-  for (const [table, groups] of uqGroups) {
-    for (const name of groups.keys()) uqIndexNames.add(`${table}.${name}`)
+  const indexParts = new Map<string, typeof indexRows>()
+  for (const r of indexRows) {
+    const key = `${r.table_name}\0${r.index_name}`
+    indexParts.set(key, [...(indexParts.get(key) ?? []), r])
   }
   const indexesByTable = new Map<string, IntrospectedIndex[]>()
-  const indexGroups = new Map<string, Map<string, IntrospectedIndex & { columns: string[] }>>()
-  for (const r of indexRows) {
-    if (uqIndexNames.has(`${r.table_name}.${r.index_name}`)) continue
-    if (!indexGroups.has(r.table_name)) indexGroups.set(r.table_name, new Map())
-    const byName = indexGroups.get(r.table_name)!
-    let g = byName.get(r.index_name)
-    if (!g) {
-      g = { name: r.index_name, columns: [], unique: r.non_unique === 0 }
-      if (r.index_type && r.index_type.toUpperCase() !== "BTREE") {
-        ;(g as { using?: string }).using = r.index_type.toLowerCase()
+  for (const parts of indexParts.values()) {
+    const { table_name: table, index_name: name, non_unique, index_type } = parts[0]!
+    const columns = parts.map((r): string | IntrospectedIndexColumn => {
+      const options = {
+        ...(r.collation === "D" ? { direction: "desc" as const } : {}),
+        ...(r.sub_part === null || r.sub_part === undefined ? {} : { prefix: Number(r.sub_part) }),
       }
-      byName.set(r.index_name, g)
-    }
-    g.columns.push(r.column_name)
-  }
-  for (const [table, groups] of indexGroups) {
-    const list: IntrospectedIndex[] = [...groups.values()]
-    if (list.length > 0) indexesByTable.set(table, list)
+      if (r.expression !== null && r.expression !== undefined && !r.column_name) {
+        return { expression: stripOuterParens(catalogText(r.expression)), ...options }
+      }
+      return Object.keys(options).length === 0
+        ? r.column_name!
+        : { column: r.column_name!, ...options }
+    })
+    const plain = columns.every((c) => typeof c === "string")
+    const constraint = uqGroups.get(table)
+    if (constraint?.has(name) && plain) continue
+    constraint?.delete(name)
+    const fk = fkGroups.get(table)?.get(name)
+    if (fk !== undefined && plain && fk.columns.join() === columns.join()) continue
+    const method = (index_type ?? "BTREE").toUpperCase()
+    if (!indexesByTable.has(table)) indexesByTable.set(table, [])
+    indexesByTable.get(table)!.push({
+      name,
+      columns,
+      unique: Number(non_unique) === 0,
+      ...(method === "BTREE" ? {} : { using: method.toLowerCase() }),
+      ...(method === "BTREE" || method === "HASH"
+        ? {}
+        : { undeclarable: `it is a ${method} index` }),
+    })
   }
 
   const byTable = new Map<string, IntrospectedColumn[]>()
   for (const row of columns) {
-    const isSerial = row.extra.includes("auto_increment")
-    const pkKey = `${row.table_name}.${row.column_name}`
-    const fk = fkMap.get(pkKey)
+    const extra = row.extra ?? ""
+    const isSerial = /auto_increment/i.test(extra)
+    const key = `${row.table_name}.${row.column_name}`
+    const alone = (columns: readonly string[]): boolean =>
+      columns.length === 1 && columns[0] === row.column_name
+    const fk = [...(fkGroups.get(row.table_name)?.values() ?? [])].find((f) => alone(f.columns))
+    if (isSerial && /\bunsigned\b/i.test(row.column_type)) {
+      warnings.push(
+        `column "${key}" is ${row.column_type} AUTO_INCREMENT and is written as ${/^bigint/i.test(row.column_type) ? "bigserial() (a signed bigint)" : "serial() (a signed int)"}`,
+      )
+    }
+    if (/\bon update\b/i.test(extra)) {
+      warnings.push(`column "${key}": ON UPDATE CURRENT_TIMESTAMP is left out`)
+    }
+    const generated = row.generation_expression
+    const listed = indexesByTable
+      .get(row.table_name)
+      ?.some(
+        (i) => i.unique && i.columns.length === 1 && columnOf(i.columns[0]!) === row.column_name,
+      )
     const col: IntrospectedColumn = {
       name: row.column_name,
-      ...mysqlColumnType(row.data_type, isSerial, row.column_type),
+      ...(jsonColumns.has(key)
+        ? { dataType: "json" }
+        : mysqlColumnType(row.data_type, isSerial, row.column_type)),
       nullable: row.is_nullable === "YES",
       isPrimaryKey: row.column_key === "PRI",
-      isUnique: row.column_key === "UNI" || uqSingleColumn.has(pkKey),
-      defaultExpression: row.column_default ?? undefined,
+      isUnique:
+        (row.column_key === "UNI" && !listed) ||
+        [...(uqGroups.get(row.table_name)?.values() ?? [])].some(alone),
+      ...(generated
+        ? {
+            generated: {
+              expression: stripOuterParens(catalogText(generated)),
+              stored: /\b(?:stored|persistent)\b/i.test(extra),
+            },
+          }
+        : defaultOf(row.column_default, extra, mariadb)),
       references: fk
         ? {
-            table: fk.to_table,
-            column: fk.to_column,
-            onDelete: fk.on_delete,
-            onUpdate: fk.on_update,
+            table: fk.references.table,
+            column: fk.references.columns[0]!,
+            onDelete: fk.onDelete,
+            onUpdate: fk.onUpdate,
           }
         : undefined,
     }
@@ -294,100 +321,74 @@ export async function introspectMysql(
     const name = t.table_name
     const constraints = buildConstraints(
       name,
-      pkByTable,
-      uqCompositeByTable,
-      checksByTable,
-      fkGroups,
+      pkByTable.get(name),
+      uqGroups.get(name),
+      checksByTable.get(name),
+      fkGroups.get(name),
     )
     const indexes = indexesByTable.get(name)
     const entry: IntrospectedTable = {
       name,
       columns: byTable.get(name) ?? [],
     }
-    if (constraints) (entry as { constraints?: IntrospectedConstraints }).constraints = constraints
+    if (constraints) Object.assign(entry, { constraints })
     if (indexes && indexes.length > 0) {
       ;(entry as { indexes?: readonly IntrospectedIndex[] }).indexes = indexes
     }
     return entry
   })
-  return { dialect: "mysql", tables: out }
+  return { dialect: "mysql", tables: out, ...(warnings.length > 0 ? { warnings } : {}) }
 }
+
+const columnOf = (c: string | IntrospectedIndexColumn): string | undefined =>
+  typeof c === "string" ? c : c.column
+
+async function isMariadb(driver: Driver): Promise<boolean> {
+  const [row] = await driver.query("SELECT VERSION() AS version", [])
+  return /mariadb/i.test(String((row as { version?: unknown } | undefined)?.version ?? ""))
+}
+
+/** MySQL 8 stores an expression in its catalog with every quote and backslash escaped once. */
+function unescaped(text: string): string {
+  return text.replace(/\\(.)/gs, "$1")
+}
+
+function isJsonCheck(clause: string): boolean {
+  return /^\(*json_valid\(`(?:[^`]|``)*`\)\)*$/i.test(clause.trim())
+}
+
+const NOW = /^(?:now|current_timestamp|localtimestamp)(?:\(\d?\))?$/i
 
 /**
- * Compose the per-table `IntrospectedConstraints` value from the
- * catalog lookups. Single-column PRIMARY/UNIQUE already flow through
- * the per-column `isPrimaryKey` / `isUnique` flags; this function only
- * fills composite PK, composite/named UNIQUE, CHECK, and composite FK.
+ * MySQL reports a literal bare and marks an expression with DEFAULT_GENERATED in `extra`; MariaDB
+ * quotes a string literal and writes `NULL` for a column without a default.
  */
-function buildConstraints(
-  table: string,
-  pk: Map<string, { name: string; columns: string[] }>,
-  uqComposite: Map<string, Array<{ name: string; columns: string[] }>>,
-  checks: Map<string, Array<{ name: string; expression: string }>>,
-  fks: Map<
-    string,
-    Map<
-      string,
-      {
-        name: string
-        columns: string[]
-        to_table: string
-        to_columns: string[]
-        on_delete: string
-        on_update: string
-      }
-    >
-  >,
-): IntrospectedConstraints | undefined {
-  const pkEntry = pk.get(table)
-  const uqs = uqComposite.get(table)
-  const cks = checks.get(table)
-  const fkByName = fks.get(table)
-
-  type FkEntry = {
-    name?: string
-    columns: readonly string[]
-    references: { table: string; columns: readonly string[] }
-    onDelete?: string
-    onUpdate?: string
+function defaultOf(
+  raw: string | null | undefined,
+  extra: string,
+  mariadb: boolean,
+): Pick<IntrospectedColumn, "defaultExpression" | "defaultSql"> {
+  if (raw === null || raw === undefined) return {}
+  const literal = (
+    value: string,
+  ): Pick<IntrospectedColumn, "defaultExpression" | "defaultSql"> => ({
+    defaultExpression: value,
+    defaultSql: /^-?\d+(?:\.\d+)?$/.test(value) ? value : quoteStringLiteral(value, "mysql"),
+  })
+  const expression = (text: string): ReturnType<typeof literal> => {
+    if (NOW.test(text)) return { defaultExpression: text, defaultSql: text }
+    const body = `(${stripOuterParens(text)})`
+    return { defaultExpression: body, defaultSql: body }
   }
-  const compositeFks: FkEntry[] = []
-  if (fkByName) {
-    for (const fk of fkByName.values()) {
-      if (fk.columns.length === 1) continue
-      compositeFks.push({
-        name: fk.name,
-        columns: [...fk.columns],
-        references: { table: fk.to_table, columns: [...fk.to_columns] },
-        onDelete: fk.on_delete,
-        onUpdate: fk.on_update,
-      })
-    }
+  if (!mariadb) {
+    if (/DEFAULT_GENERATED/i.test(extra)) return expression(unescaped(raw))
+    return NOW.test(raw) ? { defaultExpression: raw, defaultSql: raw } : literal(raw)
   }
-
-  const hasAnything =
-    pkEntry !== undefined ||
-    (uqs && uqs.length > 0) ||
-    (cks && cks.length > 0) ||
-    compositeFks.length > 0
-  if (!hasAnything) return undefined
-
-  const out: Writable<IntrospectedConstraints> = {}
-  if (pkEntry) {
-    out.primaryKey =
-      pkEntry.columns.length === 1
-        ? { columns: [...pkEntry.columns] }
-        : { name: pkEntry.name, columns: [...pkEntry.columns] }
-  }
-  if (uqs && uqs.length > 0)
-    out.uniques = uqs.map((u) => ({ name: u.name, columns: [...u.columns] }))
-  if (cks && cks.length > 0)
-    out.checks = cks.map((c) => ({ name: c.name, expression: c.expression }))
-  if (compositeFks.length > 0) out.foreignKeys = compositeFks
-  return out
+  if (raw === "NULL") return {}
+  const quoted = /^'((?:[^'\\]|''|\\.)*)'$/s.exec(raw)
+  if (quoted !== null) return literal(unescaped(quoted[1]!.replaceAll("''", "'")))
+  return /^-?\d+(?:\.\d+)?$/.test(raw) ? literal(raw) : expression(raw)
 }
-
-type Writable<T> = { -readonly [K in keyof T]: T[K] }
 
 /**
  * MySQL's `check_clause` is already the body expression — but some
@@ -428,81 +429,42 @@ export function parseEnumValues(columnType: string): string[] | undefined {
   return at === body.length && values.length > 0 ? values : undefined
 }
 
+const MYSQL_FACTORIES: Readonly<Record<string, string>> = {
+  smallint: "smallint",
+  int: "integer",
+  integer: "integer",
+  bigint: "bigint",
+  double: "doublePrecision",
+  "decimal(10,0)": "numeric",
+  text: "text",
+  date: "date",
+  time: "time",
+  json: "json",
+  longblob: "bytea",
+  "datetime(6)": "timestamp",
+}
+
+/** The factory that prints exactly `column_type`, or the type itself. */
 function mysqlColumnType(dataType: string, isSerial: boolean, columnType = ""): MysqlColumnType {
   const t = dataType.toLowerCase()
-  const full = columnType.toLowerCase()
-  const unsigned = /\bunsigned\b/.test(full)
-  if (t === "tinyint" && full.startsWith("tinyint(1)")) return { dataType: "boolean" }
-  if (!isSerial && (t === "tinyint" || t === "mediumint")) {
-    return { dataType: t, ...(unsigned ? { unsigned: true } : {}) }
+  const full = (columnType === "" ? t : columnType.toLowerCase()).replace(
+    /^((?:small|medium|big)?int(?:eger)?|tinyint(?!\(1\))|year)\(\d+\)/,
+    "$1",
+  )
+  if (full === "tinyint(1)") return { dataType: "boolean" }
+  if (isSerial && /^int(?:eger)?\b/.test(full)) return { dataType: "serial" }
+  if (isSerial && t === "bigint") return { dataType: "bigserial" }
+  if (/^(?:tinyint|mediumint)(?: unsigned)?$/.test(full)) {
+    return { dataType: t, ...(full.endsWith("unsigned") ? { unsigned: true } : {}) }
   }
-  if (t === "year") return { dataType: "year" }
-  if (t === "decimal" || t === "numeric") {
-    const args = /\((\d+)\s*,\s*(\d+)\)/.exec(full)
-    if (args) return { dataType: "decimal", typeArgs: [Number(args[1]), Number(args[2])] }
-  }
+  if (full === "year") return { dataType: "year" }
   if (t === "enum") {
     const oneOf = parseEnumValues(columnType)
     if (oneOf !== undefined) return { dataType: "text", oneOf }
   }
-  if (t === "datetime" || t === "timestamp") {
-    const digits = Number(/\((\d)\)/.exec(full)?.[1] ?? 0)
-    if (t === "datetime" && digits === 6) return { dataType: "timestamp" }
-    return { dataType: "timestamp", customType: digits === 0 ? t : `${t}(${digits})` }
-  }
-  return { dataType: mapMysqlType(dataType, isSerial, columnType) }
-}
-
-function mapMysqlType(dataType: string, isSerial: boolean, columnType = ""): string {
-  const t = dataType.toLowerCase()
-  if (t === "tinyint" && columnType.toLowerCase().startsWith("tinyint(1)")) return "boolean"
-  if (isSerial) {
-    if (t === "int" || t === "integer") return "serial"
-    if (t === "bigint") return "bigserial"
-  }
-  switch (t) {
-    case "smallint":
-      return "smallint"
-    case "int":
-    case "integer":
-      return "integer"
-    case "bigint":
-      return "bigint"
-    case "float":
-      return "real"
-    case "double":
-      return "doublePrecision"
-    case "decimal":
-    case "numeric":
-      return "numeric"
-    case "tinyint":
-      return "integer"
-    case "varchar":
-      return "varchar"
-    case "char":
-      return "char"
-    case "text":
-    case "longtext":
-    case "mediumtext":
-    case "tinytext":
-      return "text"
-    case "datetime":
-    case "timestamp":
-      return "timestamp"
-    case "date":
-      return "date"
-    case "time":
-      return "time"
-    case "json":
-      return "json"
-    case "blob":
-    case "longblob":
-    case "mediumblob":
-    case "tinyblob":
-    case "binary":
-    case "varbinary":
-      return "bytea"
-    default:
-      return t
-  }
+  const factory = Object.hasOwn(MYSQL_FACTORIES, full) ? MYSQL_FACTORIES[full] : undefined
+  if (factory !== undefined) return { dataType: factory }
+  const sized = /^(varchar|char|decimal)\((\d+(?:,\d+)?)\)$/.exec(full)
+  if (sized !== null) return { dataType: sized[1]!, typeArgs: sized[2]!.split(",").map(Number) }
+  return ownType(t === "datetime" ? "timestamp" : t, full)
 }

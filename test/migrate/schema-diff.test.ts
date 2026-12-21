@@ -8,6 +8,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { DestructiveMigrationError, diffSchemas } from "../../src/migrate/diff.ts"
 import { planMigration } from "../../src/migrate/runner.ts"
 import { EnumMigrationError } from "../../src/migrate/schema-objects.ts"
+import { sql } from "../../src/query/sql.ts"
 import { ColumnBuilder, integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { namedEnum } from "../../src/schema/named-enum.ts"
@@ -211,6 +212,31 @@ describe("views", () => {
     )
     expect(out[0]).toContain('CREATE TABLE "users"')
     expect(out[1]).toMatch(/^CREATE VIEW "active_users" AS SELECT/)
+  })
+
+  it("orders views by the ones they read, not by an alias that names another view", () => {
+    const raw = (name: string, text: string) =>
+      createView(name)
+        .asSelect(
+          probe
+            .selectFrom("users")
+            .select({ x: sql`${sql.unsafe(text)}` })
+            .build(),
+        )
+        .build()
+    const names = (views: Record<string, ReturnType<typeof topUsers>>) =>
+      diffSchemas({}, defineSchema({ tables: { users: tables.users }, views }))
+        .filter((n) => n.type === "create_view")
+        .map((n) => n.name)
+    expect(
+      names({ top_users: topUsers(), active_users: raw("active_users", "count(*) AS top_users") }),
+    ).toEqual(["active_users", "top_users"])
+    expect(
+      names({
+        a_first: raw("a_first", "(SELECT max(id) FROM z_last)"),
+        z_last: raw("z_last", "1"),
+      }),
+    ).toEqual(["z_last", "a_first"])
   })
 
   it("drops a removed view before dropping tables, without the destructive gate", () => {
