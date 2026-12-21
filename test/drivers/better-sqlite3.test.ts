@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest"
 
+import { AbortError } from "../../src/driver/types.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
-import { usersDb } from "../driver/recording-driver.ts"
+import { QueryTimeoutError, UnsupportedDriverFeatureError } from "../../src/errors.ts"
+import { tick, usersDb } from "../driver/recording-driver.ts"
 
 // better-sqlite3 is synchronous; the adapter wraps that into the Driver
 // Promise interface. We mock just the slice of the Database class we
@@ -11,6 +13,7 @@ import { usersDb } from "../driver/recording-driver.ts"
 function mockDb(opts: {
   rowsByPrefix?: Record<string, Record<string, unknown>[]>
   runByPrefix?: Record<string, { changes: number; lastInsertRowid: number }>
+  failOn?: RegExp
 }) {
   const log: { sql: string; method: "all" | "run" | "exec"; params: unknown[] }[] = []
 
@@ -27,6 +30,7 @@ function mockDb(opts: {
         },
         run(...params: unknown[]) {
           log.push({ sql, method: "run", params })
+          if (opts.failOn?.test(sql)) throw new Error(`mock fail: ${sql}`)
           for (const [prefix, r] of Object.entries(opts.runByPrefix ?? {})) {
             if (sql.startsWith(prefix)) return r
           }
@@ -94,6 +98,65 @@ describe("betterSqlite3Driver", () => {
       "BEGIN IMMEDIATE",
       "ROLLBACK",
     ])
+  })
+
+  it("transaction — a failed ROLLBACK keeps the thrown error", async () => {
+    const db = mockDb({ failOn: /^ROLLBACK/ })
+    const thrown = new Error("boom")
+    await expect(
+      usersDb("sqlite", betterSqlite3Driver(db)).transaction(async () => {
+        throw thrown
+      }),
+    ).rejects.toBe(thrown)
+    expect(thrown).toMatchObject({ rollbackError: { cause: { message: "mock fail: ROLLBACK" } } })
+  })
+
+  it("a signal takes effect between statements and between rows", async () => {
+    const db = mockDb({ rowsByPrefix: { SELECT: [{ id: 1 }, { id: 2 }, { id: 3 }] } })
+    const users = usersDb("sqlite", betterSqlite3Driver(db))
+    const query = users.selectFrom("users").select("id")
+    const sent = () => db.log.slice(1).map((e) => e.sql)
+
+    await expect(query.many({ signal: AbortSignal.abort() })).rejects.toBeInstanceOf(AbortError)
+    expect(sent()).toEqual([])
+
+    const reading = new AbortController()
+    const seen: number[] = []
+    const read = async () => {
+      for await (const row of query.stream({ signal: reading.signal })) {
+        seen.push(row.id)
+        reading.abort()
+      }
+    }
+    await expect(read()).rejects.toBeInstanceOf(AbortError)
+    expect(seen).toEqual([1])
+
+    const open = new AbortController()
+    const run = users.transaction(
+      async (trx) => {
+        await trx.selectFrom("users").select("id").many()
+        open.abort()
+        await trx.selectFrom("users").select("id").many()
+      },
+      { signal: open.signal },
+    )
+    await expect(run).rejects.toBeInstanceOf(AbortError)
+    await tick()
+    const select = 'SELECT "id" FROM "users"'
+    expect(sent()).toEqual([select, "BEGIN IMMEDIATE", select, "ROLLBACK"])
+  })
+
+  it("timeoutMs is refused on a statement and rolls a transaction back", async () => {
+    const db = mockDb({})
+    const users = usersDb("sqlite", betterSqlite3Driver(db))
+    await expect(
+      users.selectFrom("users").select("id").many({ timeoutMs: 20 }),
+    ).rejects.toBeInstanceOf(UnsupportedDriverFeatureError)
+    await expect(
+      users.transaction(() => new Promise(() => {}), { timeoutMs: 20 }),
+    ).rejects.toBeInstanceOf(QueryTimeoutError)
+    await tick()
+    expect(db.log.slice(1).map((e) => e.sql)).toEqual(["BEGIN IMMEDIATE", "ROLLBACK"])
   })
 
   it("stream — delegates to prepare().iterate() and yields row by row", async () => {
