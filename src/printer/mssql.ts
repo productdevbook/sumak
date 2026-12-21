@@ -1182,7 +1182,10 @@ export class MssqlPrinter extends BasePrinter {
         if (node.distinct) {
           throw new UnsupportedDialectFeatureError("mssql", "STRING_AGG(DISTINCT …)")
         }
-        let result = `STRING_AGG(${node.args.map((a) => this.printExpression(a)).join(", ")})`
+        const args = node.args.map((a, i) =>
+          i === 1 ? this.#printSeparator(a) : this.printExpression(a),
+        )
+        let result = `STRING_AGG(${args.join(", ")})`
         if (node.orderBy && node.orderBy.length > 0) {
           result += ` WITHIN GROUP (ORDER BY ${node.orderBy.map((o) => this.printOrderBy(o)).join(", ")})`
         }
@@ -1203,6 +1206,13 @@ export class MssqlPrinter extends BasePrinter {
         return node.args.length === 0 ? this.withAlias(node, "CURRENT_TIMESTAMP") : undefined
     }
     return undefined
+  }
+
+  /** SQL Server refuses an N'…' separator for a varchar argument, and takes '…' for both types. */
+  #printSeparator(node: ExpressionNode): string {
+    const plain =
+      node.type === "literal" && typeof node.value === "string" && /^[\x20-\x7e]*$/.test(node.value)
+    return plain ? this.printExpression(node).replace(/^N/, "") : this.printExpression(node)
   }
 
   /**

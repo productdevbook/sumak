@@ -13,7 +13,10 @@ import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
 const schema = defineSchema({
-  tables: { t: { id: integer().notNull(), score: integer(), orgId: integer().name("org_id") } },
+  tables: {
+    t: { id: integer().notNull(), score: integer(), orgId: integer().name("org_id") },
+    plain: { id: integer().notNull() },
+  },
 })
 const dbs = {
   pg: sumak({ dialect: pgDialect(), schema }),
@@ -105,7 +108,7 @@ describe("limit() with ties", () => {
       )
       expect(() =>
         compile(engine, (db) =>
-          db.selectFrom("t").selectAll().orderBy("score").limit(1, { withTies: true }),
+          db.selectFrom("plain").selectAll().orderBy("id").limit(1, { withTies: true }),
         ),
       ).toThrow(/list the columns/)
       expect(() =>
@@ -153,6 +156,14 @@ describe("limit() with ties", () => {
       sql: 'SELECT "id" FROM (SELECT "id", RANK() OVER (ORDER BY "score" DESC) AS "sumak_rank" FROM "t" WHERE ("org_id" = ?)) AS "sumak_d" WHERE ("sumak_rank" <= 10) ORDER BY "sumak_rank" ASC',
       params: [7],
     })
+  })
+
+  it("runs selectAll() of a table with a renamed column, which is printed as a list", () => {
+    const query = (db: any) =>
+      db.selectFrom("t").selectAll().orderBy("score").limit(1, { withTies: true })
+    expect(compile("sqlite", query).sql).toBe(
+      'SELECT "id", "score", "orgId" FROM (SELECT "t"."id", "t"."score", "t"."org_id" AS "orgId", RANK() OVER (ORDER BY "t"."score" ASC) AS "sumak_rank" FROM "t") AS "sumak_d" WHERE ("sumak_rank" <= 1) ORDER BY "sumak_rank" ASC',
+    )
   })
 
   it("selects a renamed column by its alias", () => {

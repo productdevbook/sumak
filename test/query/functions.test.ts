@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { column } from "../../src/query/expression.ts"
 import * as f from "../../src/query/functions.ts"
-import { expectSql } from "./functions-fixture.ts"
+import { expectSql, roots } from "./functions-fixture.ts"
 
 const tags = column<string[] | null>("tags")
 
@@ -264,7 +264,7 @@ describe("SQL functions per dialect", () => {
         (q) => q.selectFrom("events").select(({ events: e }) => ({ x: f.stringAgg(e.name, ", ") })),
         {
           pg: ['SELECT STRING_AGG("name", \', \') AS "x" FROM "events"'],
-          mssql: ["SELECT STRING_AGG([name], N', ') AS [x] FROM [events]"],
+          mssql: ["SELECT STRING_AGG([name], ', ') AS [x] FROM [events]"],
         },
       )
     })
@@ -278,7 +278,7 @@ describe("SQL functions per dialect", () => {
         {
           pg: ['SELECT STRING_AGG("name", \', \' ORDER BY "name" DESC) AS "x" FROM "events"'],
           mssql: [
-            "SELECT STRING_AGG([name], N', ') WITHIN GROUP (ORDER BY [name] DESC) AS [x] FROM [events]",
+            "SELECT STRING_AGG([name], ', ') WITHIN GROUP (ORDER BY [name] DESC) AS [x] FROM [events]",
           ],
         },
       )
@@ -1451,6 +1451,16 @@ describe("SQL functions per dialect", () => {
   })
 
   describe("other", () => {
+    it("stringAgg on SQL Server keeps N for a separator that needs it", () => {
+      const sqlOf = (separator: string) =>
+        roots.mssql
+          .selectFrom("events")
+          .select(({ events: e }) => ({ x: f.stringAgg(e.name, separator) }))
+          .toSQL().sql
+      expect(sqlOf("';'")).toBe("SELECT STRING_AGG([name], ''';''') AS [x] FROM [events]")
+      expect(sqlOf("→")).toBe("SELECT STRING_AGG([name], N'→') AS [x] FROM [events]")
+    })
+
     it("tuple", () => {
       expectSql(
         (q) => q.selectFrom("events").select(({ events: e }) => ({ x: f.tuple(e.id, e.name) })),

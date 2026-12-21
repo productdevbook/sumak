@@ -2451,7 +2451,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: ["héllo wörld,abc,abc"],
     },
     mssql: {
-      sql: "SELECT STRING_AGG([s], N',') WITHIN GROUP (ORDER BY [id] ASC) AS [v] FROM [fn_rows]",
+      sql: "SELECT STRING_AGG([s], ',') WITHIN GROUP (ORDER BY [id] ASC) AS [v] FROM [fn_rows]",
       params: [],
       value: ["héllo wörld,abc,abc"],
     },
@@ -2473,7 +2473,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: ["abc,abc,héllo wörld"],
     },
     mssql: {
-      sql: "SELECT STRING_AGG([s], N',') WITHIN GROUP (ORDER BY [id] DESC) AS [v] FROM [fn_rows]",
+      sql: "SELECT STRING_AGG([s], ',') WITHIN GROUP (ORDER BY [id] DESC) AS [v] FROM [fn_rows]",
       params: [],
       value: ["abc,abc,héllo wörld"],
     },

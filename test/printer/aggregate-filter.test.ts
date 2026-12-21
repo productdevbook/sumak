@@ -72,7 +72,7 @@ describe("aggregate FILTER", () => {
     expect(on((t) => stddev(t.x))).toBe(`SELECT STDEV(${x}) AS [v] FROM [t]`)
     expect(on((t) => variance(t.x))).toBe(`SELECT VAR(${x}) AS [v] FROM [t]`)
     expect(on((t) => stringAgg(t.s, ",").orderBy(t.id))).toBe(
-      "SELECT STRING_AGG(CASE WHEN ([g] = @p0) THEN [s] END, N',') WITHIN GROUP (ORDER BY [id] ASC) AS [v] FROM [t]",
+      "SELECT STRING_AGG(CASE WHEN ([g] = @p0) THEN [s] END, ',') WITHIN GROUP (ORDER BY [id] ASC) AS [v] FROM [t]",
     )
     expect(
       one("mysql", (t) =>
