@@ -84,7 +84,11 @@ describe("sumak() checks the driver", () => {
   const shipped: Record<SQLDialect, [string, () => Driver, string]> = {
     pg: ["pgDriver", () => pgDriver({ query }), "pg"],
     mysql: ["mysql2Driver", () => mysql2Driver({ query }), "mysql2"],
-    sqlite: ["betterSqlite3Driver", () => betterSqlite3Driver({} as never), "better-sqlite3"],
+    sqlite: [
+      "betterSqlite3Driver",
+      () => betterSqlite3Driver({ exec() {} } as never),
+      "better-sqlite3",
+    ],
     mssql: ["mssqlDriver", () => mssqlDriver({} as never), "mssql"],
   }
   const names = Object.keys(shipped) as SQLDialect[]

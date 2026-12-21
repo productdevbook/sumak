@@ -118,7 +118,7 @@ jobs:
       - name: 📦 Install dependencies
         run: bun install --frozen-lockfile
       - name: 🔌 Install the database drivers
-        run: bun add --no-save mysql2 mssql pg
+        run: bun add --no-save mysql2 mssql pg pg-cursor pg-copy-streams
       - name: ⏳ Wait for MySQL and SQL Server
         run: node .github/scripts/wait-for-databases.mjs
       - name: 🔖 Server versions
@@ -186,6 +186,13 @@ jobs:
           test/integration/dockerized/deadlock.test.ts
           test/integration/dockerized/transaction-settings-live.test.ts
           test/integration/dockerized/db-error.test.ts
+      - name: 🧪 Streams, copies and prepared statements
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/copy.test.ts
+          test/integration/dockerized/init.test.ts
+          test/integration/dockerized/stream.test.ts
+          test/integration/dockerized/pg-named.test.ts
       - name: 🧪 Statement and name limits on MySQL
         env:
           LIVE_LIMITS_PORT: "3307"
@@ -331,6 +338,14 @@ jobs:
           test/integration/dockerized/deadlock.test.ts
           test/integration/dockerized/transaction-settings-live.test.ts
           test/integration/dockerized/db-error.test.ts
+      - name: 🧪 Streams and copies on MariaDB ${{ matrix.mariadb }}
+        env:
+          LIVE_ENGINES: mariadb
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/copy.test.ts
+          test/integration/dockerized/init.test.ts
+          test/integration/dockerized/stream.test.ts
       - name: 🧪 Statement and name limits on MariaDB ${{ matrix.mariadb }}
         env:
           LIVE_LIMITS_PORT: "3308"
@@ -398,10 +413,12 @@ jobs:
           bunx vitest run
           test/integration/app-defaults-sqlite.test.ts
           test/integration/codec-roundtrip.test.ts
+          test/integration/copy-into.test.ts
           test/integration/debug-sql-sqlite.test.ts
           test/integration/from-sources-sqlite.test.ts
           test/integration/function-live.test.ts
           test/integration/insert-id-sqlite.test.ts
+          test/integration/insert-many.test.ts
           test/integration/introspect-corpus-sqlite.test.ts
           test/integration/introspect-sqlite.test.ts
           test/integration/json-key-sqlite.test.ts
@@ -422,6 +439,7 @@ jobs:
           test/drivers/better-sqlite3-codec.test.ts
           test/drivers/better-sqlite3-hints.test.ts
           test/drivers/better-sqlite3-names.test.ts
+          test/drivers/better-sqlite3-setup.test.ts
           test/query/aggregate-decode.test.ts
 
   pack:

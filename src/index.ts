@@ -267,9 +267,12 @@ export type {
   QueryStartEvent,
   Row,
   RunOptions,
+  StreamOptions,
 } from "./driver/types.ts"
 export { AbortError, isAbortError, withSignal } from "./driver/types.ts"
 export type { OneOptions } from "./driver/execute.ts"
+export type { CopyResult } from "./query/copy-into.ts"
+export type { InsertManyOptions } from "./query/insert-many.ts"
 export type { LogEvent, LogOption } from "./driver/log.ts"
 export type { ErrorOptions } from "./driver/wrap-error.ts"
 export type { ParamFormat, SafeError } from "./driver/redact.ts"

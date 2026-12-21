@@ -1,3 +1,4 @@
+import type { ASTNode } from "../ast/nodes.ts"
 import type { Dialect } from "../dialect/types.ts"
 import type { SumakExecutor } from "../driver/execute.ts"
 import type { CompileFn } from "../plugin/late-bound.ts"
@@ -17,6 +18,10 @@ export interface QueryContext {
   readonly schema?: AnySchema
   /** Whether a plugin hides the value of the output or column with this key. */
   readonly masks?: (column: string) => boolean
+  /** The statement as it is printed: after hooks, rules and plugins. */
+  readonly lower?: (node: ASTNode) => ASTNode
+  /** The most values one statement may bind. */
+  readonly maxParameters?: number
   /** Resolves the soft-delete column of a table, or throws when the plugin is not configured for it. */
   readonly softDelete?: (table: string) => SoftDeleteConfig
 }

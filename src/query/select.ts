@@ -24,7 +24,14 @@ import type { CompiledQueryFn, PlaceholderMarker } from "../builder/compiled.ts"
 import { ExplainBuilder } from "../builder/explain.ts"
 import { compiledFor } from "../builder/runners.ts"
 import type { Supports } from "../dialect/features.ts"
-import type { OneOptions, RowTransformer, RunOptions, SumakExecutor } from "../driver/execute.ts"
+import { assertStreams } from "../driver/capabilities.ts"
+import type {
+  OneOptions,
+  RowTransformer,
+  RunOptions,
+  StreamOptions,
+  SumakExecutor,
+} from "../driver/execute.ts"
 import {
   bounded,
   resultTransformer,
@@ -55,6 +62,8 @@ import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, JoinType, SetOperator, SQLDialect } from "../types.ts"
 import { checkFrame } from "../utils/integer.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
+import { BATCH, batchEntry } from "./batch-item.ts"
+import type { BatchEntry } from "./batch-item.ts"
 import type { QueryContext } from "./context.ts"
 import { countOf, countRows, runCount } from "./count-query.ts"
 import { withCte, withSearchAndCycle } from "./cte.ts"
@@ -2034,25 +2043,37 @@ export class SelectBuilder<
   }
 
   /**
-   * Runs the query and yields rows one at a time. The driver must support streaming.
+   * Runs the query and yields rows one at a time, holding at most about `batchSize` (default 100)
+   * of them. The driver must be able to stream, or the first read throws
+   * `UnsupportedDriverFeatureError`. A `break` stops the query.
+   *
+   * While a stream is open its connection may be able to run nothing else: inside a transaction
+   * another statement then throws `InvalidQueryError`, and on a driver with a single connection
+   * another statement of the same instance waits for the stream, so do not await one in the loop.
    *
    * @example
    * ```ts
-   * for await (const row of db.selectFrom("users").select("id", "name").stream()) {
+   * for await (const row of db.selectFrom("users").select("id", "name").stream({ batchSize: 500 })) {
    *   console.log(row.name)
    * }
    * // SELECT "id", "name" FROM "users"
    * ```
    */
-  stream(options?: RunOptions): AsyncIterable<O> {
+  stream(options?: StreamOptions): AsyncIterable<O> {
     const exec = this.#executor()
     exec.assertStreamable?.()
     return this.#rows(exec, options)
   }
 
-  async *#rows(exec: SumakExecutor, options?: RunOptions): AsyncIterable<O> {
+  [BATCH](): BatchEntry<O[]> {
+    const { reversed, rowSchema } = this.#state
+    return batchEntry(this.#ctx, this.build(), { reversed, rowSchema })
+  }
+
+  async *#rows(exec: SumakExecutor, options?: StreamOptions): AsyncIterable<O> {
     const ast = this.build()
     if (this.#state.reversed) {
+      assertStreams(exec.driver())
       for (const [i, row] of (await this.#fetch(options)).entries())
         yield (await validatedRow(this.#state.rowSchema, row, i)) as O
       return

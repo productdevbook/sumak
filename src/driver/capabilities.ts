@@ -54,13 +54,24 @@ function refuse(driver: Driver, feature: string, what: string, hint = ""): never
 }
 
 export function assertInteractive(driver: Driver, isolation: IsolationLevel | undefined): void {
-  const { transactions, isolation: levels } = driver.capabilities
+  const { transactions } = driver.capabilities
   if (transactions !== "interactive") {
     const hint = transactions === "batch" ? "; use db.batch()" : ""
     refuse(driver, "transactions", "transactions are", hint)
   }
-  if (isolation !== undefined && !levels.includes(isolation)) {
+  assertIsolation(driver, isolation)
+}
+
+export function assertIsolation(driver: Driver, isolation: IsolationLevel | undefined): void {
+  if (isolation !== undefined && !driver.capabilities.isolation.includes(isolation)) {
     refuse(driver, "isolation", `isolation level "${isolation}" is`)
+  }
+}
+
+/** Throws when `driver` has no way to run several statements as one. */
+export function assertBatches(driver: Driver): void {
+  if (!driver.batch && driver.capabilities.transactions !== "interactive") {
+    refuse(driver, "batch", "batches are")
   }
 }
 

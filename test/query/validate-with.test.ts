@@ -229,8 +229,39 @@ describe("validateWith()", () => {
       expect(await q.many()).toEqual([{ id: 1, age: "20y" }])
       expect(await q.one()).toEqual({ id: 1, age: "20y" })
       expect(await q.first()).toEqual({ id: 1, age: "20y" })
+      const streamed: unknown[] = []
+      for await (const row of q.stream()) streamed.push(row)
+      expect(streamed).toEqual([{ id: 1, age: "20y" }])
     }
     expectTypeOf(await queries[0]!.one()).toEqualTypeOf<{ id: number; age: string }>()
+  })
+
+  it("db.batch() resolves to what the schemas made of the rows", async () => {
+    const { db, seen } = open([ROWS[1]!, ROWS[0]!])
+    const people = db.selectFrom("users").select("id", "age")
+    const results = await db.batch([
+      people.validateWith(Person),
+      db.update("users").set({ age: 1 }).allRows().returning("id", "age").validateWith(Person),
+      people.cursor(({ users }) => users.id, { before: 4, limit: 3 }).validateWith(Person),
+    ])
+    const [one, two] = [
+      { id: 1, age: "20y" },
+      { id: 2, age: "30y" },
+    ]
+    expect(results).toEqual([
+      [two, one],
+      [two, one],
+      [one, two],
+    ])
+    expectTypeOf(results[0]).toEqualTypeOf<{ id: number; age: string }[]>()
+    expect(seen.at(-1)).toBe("COMMIT")
+  })
+
+  it("a row that is refused rolls db.batch() back", async () => {
+    const { db, seen } = open([{ id: 1, age: null }])
+    const people = db.selectFrom("users").select("id", "age").validateWith(Person)
+    expect((await failure(db.batch([people]))).rowIndex).toBe(0)
+    expect(seen.at(-1)).toBe("ROLLBACK")
   })
 
   it("a write without returning() is a type error", () => {

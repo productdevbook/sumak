@@ -13,6 +13,11 @@ import type {
 } from "../driver/types.ts"
 import { abortError, withSignal } from "../driver/types.ts"
 import { parseJsonText } from "../utils/json-text.ts"
+import { once as oncePer } from "./init.ts"
+import { lend } from "./lend.ts"
+import { readRows } from "./mysql2-stream.ts"
+import type { CoreConnection } from "./mysql2-stream.ts"
+import { ready } from "./ready.ts"
 
 /**
  * Narrow slice of `mysql2`'s promise pool surface. The real package
@@ -24,6 +29,8 @@ import { parseJsonText } from "../utils/json-text.ts"
 export interface Mysql2Queryable {
   /** Closes the pool or the connection; `db.close()` calls it. */
   end?(): Promise<void>
+  /** The callback-style connection a `mysql2/promise` one wraps; `.stream()` reads through it. */
+  readonly connection?: unknown
   /** The server's id of this connection; what `KILL QUERY` names. */
   readonly threadId?: number | null
   query(
@@ -73,9 +80,25 @@ export interface Mysql2DriverOptions {
    * ```
    */
   readonly cancelConnection?: () => Mysql2CancelConnection | Promise<Mysql2CancelConnection>
+  /**
+   * Runs once on each connection, before its first statement, for settings of the session. A
+   * connection it fails on is not used. Every statement then checks a connection out of the pool.
+   *
+   * ```ts
+   * import { createPool } from "mysql2/promise"
+   * import { mysql2Driver } from "sumak/drivers/mysql2"
+   *
+   * const driver = mysql2Driver(createPool({ uri: process.env.DATABASE_URL }), {
+   *   init: (connection) => connection.query("SET SESSION max_execution_time = 30000"),
+   * })
+   * ```
+   */
+  init?(connection: Mysql2Queryable): unknown
 }
 
 export interface Mysql2Pool extends Mysql2Queryable {
+  /** The callback-style pool a `mysql2/promise` one wraps; its connections can stream. */
+  readonly pool?: unknown
   getConnection(): Promise<Mysql2Connection>
 }
 
@@ -90,19 +113,27 @@ export interface Mysql2Connection extends Mysql2Queryable {
 
 const MYSQL_TYPE_JSON = 245
 
-function parseJsonExcept(rows: Row[], fields: unknown, text: readonly string[]): Row[] {
-  if (!Array.isArray(fields)) return rows
-  const parsed = (fields as { name: string; columnType?: number; extendedFormat?: string }[])
+function jsonColumns(fields: unknown, text: readonly string[]): string[] {
+  if (!Array.isArray(fields)) return []
+  return (fields as { name: string; columnType?: number; extendedFormat?: string }[])
     .filter((f) => f.extendedFormat === "json" || f.columnType === MYSQL_TYPE_JSON)
     .map((f) => f.name)
     .filter((name) => !text.includes(name))
-  for (const row of rows) {
-    for (const name of parsed) {
-      const value = row[name]
-      if (typeof value === "string") row[name] = parseJsonText(value)
-    }
+}
+
+function parseJson(row: Row, columns: readonly string[]): Row {
+  for (const name of columns) {
+    const value = row[name]
+    if (typeof value === "string") row[name] = parseJsonText(value)
   }
-  return rows
+  return row
+}
+
+interface Lent {
+  readonly conn: Mysql2Connection
+  readonly on: Lease
+  /** Gives the connection back; true when it was destroyed instead. */
+  readonly close: () => Promise<boolean>
 }
 
 /**
@@ -129,6 +160,15 @@ export function mysql2Driver(
   options: Mysql2DriverOptions = {},
 ): Driver {
   const { cancelConnection } = options
+  const pooled = "getConnection" in pool && typeof pool.getConnection === "function"
+  const core = pooled ? (pool as Mysql2Pool).pool : pool.connection
+  const streams = typeof core === "object" && core !== null
+  // The promise pool wraps the same connection anew each time it lends it.
+  const setUp = oncePer(options.init?.bind(options), (client: Mysql2Queryable) =>
+    typeof client.connection === "object" && client.connection !== null
+      ? client.connection
+      : client,
+  )
   const says = {
     name: "mysql2Driver",
     capabilities: {
@@ -136,7 +176,7 @@ export function mysql2Driver(
       transactions: "interactive",
       savepoints: true,
       isolation: ["READ UNCOMMITTED", "READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"],
-      stream: false,
+      stream: streams ? "exclusive" : false,
       cancel: cancelConnection ? "server" : "local",
       namedStatements: false,
       settings: true,
@@ -161,12 +201,8 @@ export function mysql2Driver(
     start: () => Promise<T>,
   ): Promise<T> => {
     const signal = opts?.signal
-    if (signal?.aborted) throw abortError(signal)
-    const cancelling = on?.cancelling()
-    if (cancelling) {
-      await withSignal(signal, cancelling)
-      if (signal?.aborted) throw abortError(signal)
-    }
+    await setUp?.(client)
+    await ready(signal, on)
     const sent = start()
     on?.track(sent, sql)
     const id = client.threadId
@@ -177,6 +213,18 @@ export function mysql2Driver(
     })
   }
 
+  const readOptions = (
+    sql: string,
+    params: readonly unknown[],
+    opts: DriverCallOptions | undefined,
+  ): Mysql2QueryOptions => ({
+    sql,
+    values: [...params],
+    timezone: "Z",
+    supportBigNumbers: true,
+    ...(opts?.hints?.jsonText === undefined ? {} : { jsonStrings: true }),
+  })
+
   const runQuery = async (
     client: Mysql2Queryable,
     sql: string,
@@ -186,16 +234,45 @@ export function mysql2Driver(
   ): Promise<Row[]> => {
     const text = opts?.hints?.jsonText
     const [rows, fields] = await send(client, sql, opts, on, () =>
-      client.query({
-        sql,
-        values: [...params],
-        timezone: "Z",
-        supportBigNumbers: true,
-        ...(text === undefined ? {} : { jsonStrings: true }),
-      }),
+      client.query(readOptions(sql, params, opts)),
     )
     if (!Array.isArray(rows)) return []
-    return text === undefined ? (rows as Row[]) : parseJsonExcept(rows as Row[], fields, text)
+    if (text !== undefined) {
+      const columns = jsonColumns(fields, text)
+      for (const row of rows as Row[]) parseJson(row, columns)
+    }
+    return rows as Row[]
+  }
+
+  const rows = async function* (
+    client: Mysql2Queryable,
+    sql: string,
+    params: readonly unknown[],
+    opts: DriverCallOptions | undefined,
+    on: Lease,
+    own: boolean,
+  ): AsyncGenerator<Row> {
+    const signal = opts?.signal
+    await setUp?.(client)
+    await ready(signal, on)
+    const text = opts?.hints?.jsonText
+    const id = client.threadId
+    const kill = cancelConnection !== undefined && Number.isSafeInteger(id)
+    yield* readRows({
+      core: client.connection as CoreConnection<Mysql2QueryOptions>,
+      query: readOptions(sql, params, opts),
+      sql,
+      batchSize: opts?.batchSize ?? 100,
+      signal,
+      on,
+      read: (fields) => {
+        if (text === undefined) return (row) => row
+        const columns = jsonColumns(fields, text)
+        return (row) => parseJson(row, columns)
+      },
+      stop: kill ? (sent) => on.cancel(sent, (live) => stop(id!, live)) : undefined,
+      own,
+    })
   }
 
   const runExecute = async (
@@ -213,9 +290,15 @@ export function mysql2Driver(
     return insertId === undefined ? { affected } : { affected, insertId }
   }
 
-  const bind = (client: Mysql2Queryable, on?: Lease): Driver => ({
+  const bind = (client: Mysql2Queryable, on: Lease): Driver => ({
     ...says,
     connection: "single",
+    ...(streams
+      ? {
+          stream: (sql: string, params: readonly unknown[], opts?: DriverCallOptions) =>
+            rows(client, sql, params, opts, on, false),
+        }
+      : {}),
     async query(sql, params, opts) {
       return runQuery(client, sql, params, opts, on)
     },
@@ -227,24 +310,42 @@ export function mysql2Driver(
   const closing: Pick<Driver, "close"> =
     typeof pool.end === "function" ? { close: () => pool.end!() } : {}
 
-  if (!("getConnection" in pool) || typeof pool.getConnection !== "function") {
-    return { ...bind(pool, lease()), ...closing }
-  }
+  if (!pooled) return { ...bind(pool, lease()), ...closing }
   const source = pool as Mysql2Pool
+
+  const open = async (signal: AbortSignal | undefined): Promise<Lent> => {
+    if (signal?.aborted) throw abortError(signal)
+    const conn = await source.getConnection()
+    const on = lease(signal)
+    const close = async (): Promise<boolean> => {
+      const destroy = await on.finish()
+      if (destroy) conn.destroy()
+      else conn.release()
+      return destroy
+    }
+    try {
+      await setUp?.(conn)
+    } catch (error) {
+      on.discard()
+      await close()
+      throw error
+    }
+    if (signal?.aborted) {
+      await close()
+      throw abortError(signal)
+    }
+    return { conn, on, close }
+  }
 
   const checkout = async <T>(
     signal: AbortSignal | undefined,
     use: (conn: Mysql2Connection, on: Lease) => Promise<T>,
   ): Promise<T> => {
-    if (signal?.aborted) throw abortError(signal)
-    const conn = await source.getConnection()
-    const on = lease(signal)
+    const { conn, on, close } = await open(signal)
     try {
-      if (signal?.aborted) throw abortError(signal)
       return await use(conn, on)
     } finally {
-      if (await on.finish()) conn.destroy()
-      else conn.release()
+      await close()
     }
   }
 
@@ -253,7 +354,7 @@ export function mysql2Driver(
     signal: AbortSignal | undefined,
     use: (client: Mysql2Queryable, on?: Lease) => Promise<T>,
   ): Promise<T> =>
-    signal && cancelConnection ? withSignal(signal, checkout(signal, use)) : use(source)
+    setUp || (signal && cancelConnection) ? withSignal(signal, checkout(signal, use)) : use(source)
 
   return {
     ...says,
@@ -265,6 +366,24 @@ export function mysql2Driver(
     async execute(sql, params, opts) {
       return once(opts?.signal, (client, on) => runExecute(client, sql, params, opts, on))
     },
+    ...(streams
+      ? {
+          async *stream(sql: string, params: readonly unknown[], opts?: DriverCallOptions) {
+            const signal = opts?.signal
+            const { conn, on, close } = await lend(signal, open(signal))
+            const socket = (conn.connection as CoreConnection<unknown> | undefined)?.stream
+            try {
+              yield* rows(conn, sql, params, opts, on, true)
+            } finally {
+              // destroy() only ends the connection: the server would send every row left first.
+              const closing = close().then((gone) => {
+                if (gone) socket?.destroy?.()
+              })
+              if (!signal?.aborted) await closing
+            }
+          },
+        }
+      : {}),
     async transaction<T>(
       fn: (tx: Driver) => Promise<T>,
       options: DriverTransactionOptions = {},

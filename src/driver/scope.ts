@@ -1,4 +1,4 @@
-import { TransactionClosedError, ConnectionClosedError } from "../errors.ts"
+import { TransactionClosedError, ConnectionClosedError, InvalidQueryError } from "../errors.ts"
 import type { QueryTimeoutError } from "../errors.ts"
 import { ScopeCallbacks } from "./callbacks.ts"
 import { assertOpen } from "./close.ts"
@@ -194,6 +194,8 @@ export class Scope {
   readonly #limit: Limit | undefined
   readonly #turn = new FifoLock()
   readonly #cursors = new Set<AsyncIterator<Row>>()
+  /** Counts the open streams of the connection, which nested scopes share. */
+  readonly #streams: { open: number }
   #ended: { error: unknown } | undefined
   #closed = false
   #abortedFlag = false
@@ -209,6 +211,7 @@ export class Scope {
     this.tx = init.tx ?? parent?.tx
     this.#context = init.context
     this.#limit = limit
+    this.#streams = parent ? parent.#streams : { open: 0 }
     const signal = limit?.signal
     let own: Promise<void> | undefined
     if (signal) {
@@ -230,6 +233,13 @@ export class Scope {
     const streams: Pick<Driver, "stream"> = driver.stream
       ? { stream: (sql, params, options) => this.#stream(sql, params, options) }
       : {}
+    const { copy } = driver
+    const loads: Pick<Driver, "copy"> = copy
+      ? {
+          copy: (sql, chunks, options) =>
+            this.#send(sql, [], options, (o) => copy.call(driver, sql, chunks, o)),
+        }
+      : {}
     this.facade = {
       ...says,
       query: (sql, params, options) =>
@@ -237,6 +247,7 @@ export class Scope {
       execute: (sql, params, options) =>
         this.#send(sql, params, options, (o) => driver.execute(sql, params, o)),
       ...streams,
+      ...loads,
     }
     this.direct = {
       ...says,
@@ -292,9 +303,22 @@ export class Scope {
     if (this.parent) this.parent.#checkLimits()
   }
 
+  /** Refuses a statement the connection could not run before the stream open on it ends. */
+  #assertNotStreaming(): void {
+    if (this.#streams.open === 0 || this.root.capabilities.stream !== "exclusive") return
+    throw new InvalidQueryError(
+      "a stream is open on this connection; finish or break out of it first",
+    )
+  }
+
+  #forget(cursor: AsyncIterator<Row>): void {
+    if (this.#cursors.delete(cursor)) this.#streams.open--
+  }
+
   /** Run `fn` holding this scope's statement queue, as a savepoint or a nested scope does. */
   async hold<T>(fn: () => Promise<T>): Promise<T> {
     this.check()
+    this.#assertNotStreaming()
     const release = await this.#turn.acquire()
     try {
       this.check()
@@ -316,6 +340,7 @@ export class Scope {
       } catch {
         // The scope ends whether or not its cursor closes cleanly.
       }
+      this.#forget(cursor)
     }
     this.#limit?.check()
     const live = !this.isAborted()
@@ -367,6 +392,7 @@ export class Scope {
     call: (options: DriverCallOptions | undefined) => Promise<T>,
   ): Promise<T> {
     this.check()
+    this.#assertNotStreaming()
     const merged = this.#options(options)
     const signals = { own: options?.signal, sent: merged.options?.signal }
     try {
@@ -424,10 +450,12 @@ export class Scope {
     options: DriverCallOptions | undefined,
   ): AsyncIterable<Row> {
     this.check()
+    this.#assertNotStreaming()
     const merged = this.#options(options)
     const signals = { own: options?.signal, sent: merged.options?.signal }
     const cursor = this.driver.stream!(sql, params, merged.options)[Symbol.asyncIterator]()
     this.#cursors.add(cursor)
+    this.#streams.open++
     let done = false
     try {
       while (true) {
@@ -439,9 +467,12 @@ export class Scope {
         yield next.value
       }
     } finally {
-      this.#cursors.delete(cursor)
       merged.dispose()
-      if (!done) await cursor.return?.()
+      try {
+        if (!done) await cursor.return?.()
+      } finally {
+        this.#forget(cursor)
+      }
     }
   }
 }
