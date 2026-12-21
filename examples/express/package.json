@@ -4,14 +4,23 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --watch --env-file=.env src/server.ts",
+    "dev": "node --watch --env-file-if-exists=.env src/server.ts",
     "migrate": "sumak migrate push",
-    "migrate:plan": "sumak migrate plan"
+    "migrate:plan": "sumak migrate plan",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "express": "^5.2.1",
     "pg": "^8.20.0",
+    "pg-cursor": "^2.19.0",
     "sumak": "^0.7.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
+    "@types/pg-cursor": "^2.7.2",
+    "typescript": "^5.9.3"
   },
   "engines": {
     "node": ">=24"

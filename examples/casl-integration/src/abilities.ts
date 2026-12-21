@@ -1,5 +1,8 @@
 import { AbilityBuilder, createMongoAbility } from "@casl/ability"
 import type { MongoAbility } from "@casl/ability"
+import type { InferSelectModel } from "sumak"
+
+import type { schema } from "./schema.ts"
 
 // Shape of the current-user context your auth middleware hands in.
 // Keep it lean — anything you reference here (id, roles, tenant) must
@@ -14,7 +17,13 @@ export interface CurrentUser {
 // `caslAuthz({ actions: { ... } })` option if you use non-default
 // verbs.
 type Actions = "read" | "update" | "delete" | "create"
-type Subjects = "Post" | "User"
+
+// CASL types the conditions of a rule from the row type tagged with the
+// subject's name; with the names alone it accepts no condition.
+type Tables = typeof schema.tables
+type Post = InferSelectModel<Tables["posts"]> & { readonly __typename: "Post" }
+type User = InferSelectModel<Tables["users"]> & { readonly __typename: "User" }
+type Subjects = "Post" | "User" | Post | User
 export type AppAbility = MongoAbility<[Actions, Subjects]>
 
 /**

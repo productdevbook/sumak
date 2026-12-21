@@ -1,8 +1,9 @@
 import { defineAbilityFor } from "./abilities.ts"
+import type { CurrentUser } from "./abilities.ts"
 import { makeDb } from "./db.ts"
 
 // Pretend these come from your auth middleware.
-const currentUser = { id: 42, roles: ["author"] as const }
+const currentUser: CurrentUser = { id: 42, roles: ["author"] }
 
 async function main() {
   const ability = defineAbilityFor(currentUser)

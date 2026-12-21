@@ -1,6 +1,7 @@
 import { defineSchema, integer, serial, sql, text, timestamp } from "sumak"
 
 export const schema = defineSchema({
+  casing: "snake_case",
   tables: {
     products: {
       id: serial().primaryKey(),

@@ -19,6 +19,7 @@ bun run test           # lint, typecheck and every vitest file
 bun run build          # dist/, with source and declaration maps
 bun run api            # after a build: rewrites api/*.api.md; commit the result
 bun run test:jsdoc     # after a build: type-checks the samples in JSDoc
+bun run test:docs      # after a build: type-checks the snippets of README and MIGRATION and compares their SQL
 bun run types:budget   # after a build: instantiations against bench/types/baseline.json
 bun run size           # after a build: bundle size against bench/size.json
 ```
@@ -31,6 +32,21 @@ To try the package as a user gets it:
 npm pack
 bun run smoke node sumak-*.tgz
 ```
+
+## Snippets in the documentation
+
+`bun run test:docs` reads every TypeScript fence of `README.md`, `MIGRATION.md` and `docs/`. The word after the backticks says what happens to it:
+
+- `ts` is type-checked. When a comment below a statement is SQL, the block runs too, and the SQL and `// params: [...]` must be what sumak prints. A statement that ends in `.toSQL()` needs such a comment.
+- `ts norun` is type-checked only, `ts old` is skipped.
+
+A comment that starts with a database, as in `// MySQL: SELECT ...`, is compared with the same statement on that database; below a schema it is compared with the DDL.
+
+What a reader does not need to see goes in an HTML comment above the fence. The code starts on the next line and ends at a line `-->`:
+
+- `<!-- docs:setup` is put in front of the next fence only.
+- `<!-- docs:prelude name` gives its values to every fence below it, on top of the preludes before it. `<!-- docs:prelude name -->` with no code makes the next fence the prelude, and `<!-- docs:use name -->` goes back to an earlier one.
+- `<!-- docs:file path` writes a file the next fence imports.
 
 ## Rules
 

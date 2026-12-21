@@ -14,7 +14,7 @@ sumak's initialisation is pure TypeScript with no runtime code generation, so th
 If you're running on provisioned concurrency and want to be extra sure the first request doesn't trip any lazy-initialisation, add a warmup line at module scope:
 
 ```ts
-db.selectFrom("events").select("id").limit(1).compile() // primes AST paths
+db.selectFrom("events").select("id").limit(1).toSQL() // primes AST paths
 ```
 
 ## Deploying

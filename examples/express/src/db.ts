@@ -1,4 +1,5 @@
 import { Pool } from "pg"
+import Cursor from "pg-cursor"
 import { sumak } from "sumak"
 import { pgDriver } from "sumak/drivers/pg"
 import { pgDialect } from "sumak/pg"
@@ -15,7 +16,7 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL })
 
 export const db = sumak({
   dialect: pgDialect(),
-  driver: pgDriver(pool),
+  driver: pgDriver(pool, { cursor: Cursor }),
   schema,
   onQuery: (ev) => {
     if (ev.phase === "error") {

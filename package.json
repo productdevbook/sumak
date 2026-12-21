@@ -115,6 +115,7 @@
     "size": "node scripts/size.ts",
     "smoke": "node scripts/smoke/run.mjs",
     "types:budget": "node bench/types/check.ts",
+    "test:docs": "node scripts/docs-check.ts",
     "test:jsdoc": "node scripts/jsdoc-check.ts",
     "test": "bun run lint && bun run typecheck && vitest run",
     "typecheck": "tsc --noEmit && tsc -p test/types/clients",

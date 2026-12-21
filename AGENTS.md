@@ -139,7 +139,7 @@ What the directories hold:
 - `src/ns/tx.ts`: `tx`, the TCL node factories (public).
 - `src/utils/`: `bind.ts` (the parameter rule: plain values, `sql.json`, `sql.array`), `limits.ts` (parameter, row and name limits, checked at compile), `like.ts` (`escapeLike`), `integer.ts`, `json-path.ts`, `identifier.ts`.
 - `test/` mirrors `src/`. `test/helpers/nodes.ts` holds hand-built select/insert/update/delete nodes for printer and plugin tests; `test/docs/readme-exports.test.ts` checks that every README import and called name is exported or declared; `test/integration/` runs PGlite round trips (`mysql.test.ts` is gated on `MYSQL_URL`), and `test/integration/dockerized/` runs against live servers in CI; `test/parity/`, `test/fuzz/` and `test/security/` hold the cross-dialect cases, the fast-check AST fuzzer and the injection audit.
-- `scripts/`: `api-report.ts` (the API report in `api/`), `error-table.ts`, `jsdoc-check.ts` (type-checks every `ts` fence in the JSDoc of `src/`), `agents-tree.ts` (this file's tree), `size.ts` (gzipped bundle per dialect against `bench/size.json`), `smoke/` (what a project that installs the tarball does, one cell per runtime). `bench/types/` measures type instantiations against `bench/types/baseline.json`.
+- `scripts/`: `api-report.ts` (the API report in `api/`), `error-table.ts`, `jsdoc-check.ts` (type-checks every `ts` fence in the JSDoc of `src/`), `docs-check.ts` and `docs-snippets.ts` (type-check every `ts` fence of README, MIGRATION and `docs/`, and compare its SQL comments with what sumak prints; hidden set-up is in `<!-- docs:... -->` comments, see CONTRIBUTING.md), `agents-tree.ts` (this file's tree), `size.ts` (gzipped bundle per dialect against `bench/size.json`), `smoke/` (what a project that installs the tarball does, one cell per runtime), `examples/` (copies an example out of the repository, installs the tarball, type-checks it and asks its server for one page). `bench/types/` measures type instantiations against `bench/types/baseline.json`.
 
 ## Public API
 
@@ -309,6 +309,7 @@ bun run test           # lint && typecheck && vitest run
 bun run typecheck      # tsc --noEmit
 bun run api            # rewrite api/*.api.md from dist/*.d.mts (after bun run build); api:check fails on a diff
 bun run test:jsdoc     # type-check every ts fence in src JSDoc against dist/ (after bun run build)
+bun run test:docs      # type-check the snippets of README and MIGRATION and compare their SQL (after bun run build)
 bun run types:budget   # instantiations on 10 / 50 / 100 tables, fails above +15 % (after bun run build); --update rewrites it
 bun run size           # gzipped size per dialect, fails above +5 % (after bun run build); --update rewrites it
 bun run smoke <cell> <tgz>   # install a packed tarball in an empty project and use it
@@ -339,7 +340,7 @@ bun run release        # test && build && bumpp (tag push triggers npm publish i
 
 - **Framework:** vitest, in four projects (see `vitest.config.ts`): `unit` (shared module graph), `isolated` (files that touch globals, `process`, `vi` or node I/O, plus `bench/`), `pglite` (files that boot PGlite, max 4 workers) and `pglite-isolated` (PGlite files that also touch globals; runs last)
 - **Where checks run:** in the PR's CI workflow, not on the dev server. Agents run only `bun run lint`
-- **CI:** `ci.yml` is also the release gate: `release.yml` calls it on the tagged commit and publishes the tarball its `pack` job made. `pack` runs publint, attw and `test/package/` on that tarball; `smoke` and `workerd` install it on Node 22.12 / 24 / 26, Bun, Deno, workerd and TypeScript 5.9 / 7; `zizmor` audits the workflows. Actions are pinned by commit SHA
+- **CI:** `ci.yml` is also the release gate: `release.yml` calls it on the tagged commit and publishes the tarball its `pack` job made. `pack` runs publint, attw and `test/package/` on that tarball; `smoke` and `workerd` install it on Node 22.12 / 24 / 26, Bun, Deno, workerd and TypeScript 5.9 / 7; `examples` type-checks and runs every directory of `examples/` from it next to PostgreSQL; `links` runs lychee over README, MIGRATION and the examples; `zizmor` audits the workflows. Actions are pinned by commit SHA
 - **CI servers:** `live-servers` runs MySQL 8.4 / 9.7, SQL Server 2019 / 2022 / 2025 and PostgreSQL 16 with pgvector; `live-postgres` runs PostgreSQL 15 to 19; `live-mariadb` runs MariaDB 10.11, 11.4, 11.8 and 12.3; `live-sqlite` runs SQLite 3.45.0 (built into better-sqlite3) and the bundled one. Each cell names its version in `LIVE_<ENGINE>_VERSION`; a suite takes its dialect from `test/helpers/live-server.ts`, so it is built for the server it runs on
 - **Project agents:** `.claude/agents/` holds `core-engineer` (src, test, bench) and `docs-engineer` (README, AGENTS.md, examples)
 - **Location:** `test/` directory (mirrors `src/` structure)

@@ -5,7 +5,7 @@
 export default defineNuxtConfig({
   compatibilityDate: "2025-07-01",
   runtimeConfig: {
-    // Server-only: DATABASE_URL is read from env at runtime.
+    // Server-only: NUXT_DATABASE_URL overrides this at runtime.
     databaseUrl: "",
   },
 })
