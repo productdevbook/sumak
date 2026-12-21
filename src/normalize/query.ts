@@ -55,6 +55,7 @@ export function normalizeQuery(node: ASTNode, opts?: NormalizeOptions): ASTNode 
     case "is_json":
     case "case":
     case "cast":
+    case "collate":
     case "exists":
     case "star":
     case "json_access":

@@ -971,7 +971,7 @@ describe("SQL functions per dialect", () => {
       expectSql(
         (q) => q.selectFrom("events").select(({ events: e }) => ({ x: f.round(e.score, 2) })),
         {
-          pg: ['SELECT ROUND("score", 2) AS "x" FROM "events"'],
+          pg: ['SELECT ROUND("score"::numeric, 2)::float8 AS "x" FROM "events"'],
           mysql: ["SELECT ROUND(`score`, 2) AS `x` FROM `events`"],
           sqlite: ['SELECT ROUND("score", 2) AS "x" FROM "events"'],
           mssql: ["SELECT ROUND([score], 2) AS [x] FROM [events]"],

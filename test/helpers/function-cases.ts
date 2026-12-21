@@ -1,5 +1,5 @@
 import type { FeatureKey } from "../../src/dialect/features.ts"
-import { column } from "../../src/query/expression.ts"
+import { and, column } from "../../src/query/expression.ts"
 import type { Expression } from "../../src/query/expression.ts"
 import * as f from "../../src/query/functions.ts"
 import { sql } from "../../src/query/sql.ts"
@@ -76,6 +76,16 @@ export const FN_CASES: readonly FnCase[] = [
   scalar("replace", () => f.replace(s, v("l"), v("L"))),
   scalar("position", () => f.position(v("w"), s)),
   scalar("position/missing", () => f.position(v("z"), s)),
+  scalar("lpad", () => f.lpad(v("ab"), 5, v("xy")), { feature: "PAD_FNS" }),
+  scalar("lpad/cut", () => f.lpad(s, 3, "*"), { feature: "PAD_FNS" }),
+  scalar("rpad", () => f.rpad(s, 13, "*"), { feature: "PAD_FNS" }),
+  scalar("left", () => f.left(s, 3)),
+  scalar("left/zero", () => f.left(s, 0)),
+  scalar("right", () => f.right(s, 3)),
+  scalar("right/zero", () => f.right(s, 0)),
+  scalar("right/longer", () => f.right(v("abc"), 9)),
+  scalar("repeat", () => f.repeat(v("ab"), 3), { feature: "REPEAT_FN" }),
+  scalar("concatWs", () => f.concatWs("-", v("a"), column<string | null>("nul"), "b")),
   scalar("overlay", () => f.overlay(s, v("***"), 2, 3), { feature: "OVERLAY_FN" }),
   scalar("reverse", () => f.reverse(s), { feature: "REVERSE_FN" }),
   scalar("regexpReplace", () => f.regexpReplace(s, "[aeiou]", "_"), {
@@ -87,6 +97,13 @@ export const FN_CASES: readonly FnCase[] = [
   scalar("abs", () => f.abs(n)),
   scalar("round", () => f.round(x)),
   scalar("round/precision", () => f.round(n, 1)),
+  scalar("round/float", () => f.round(x.add(v(0.123)), 1)),
+  scalar("trunc", () => f.trunc(x.mul(v(-1)))),
+  scalar("trunc/digits", () => f.trunc(x.add(v(0.128)), 1)),
+  scalar("atan2", () => f.atan2(v(1), v(1))),
+  predicate("random", () => and(f.random().gte(v(0)), f.random().lt(v(1))), {
+    feature: "RANDOM_FN",
+  }),
   scalar("ceil", () => f.ceil(x)),
   scalar("floor", () => f.floor(x)),
   scalar("greatest", () => f.greatest(n, v(3), v(-9)), { feature: "GREATEST_LEAST_FNS" }),
@@ -136,6 +153,13 @@ export const FN_CASES: readonly FnCase[] = [
   scalar("dateTrunc/week", () => f.dateTrunc("week", d), { feature: "DATE_TRUNC_FN", ...stamp }),
   scalar("dateTrunc/decade", () => f.dateTrunc("decade", d), stamp),
   scalar("age", () => f.age(d, d), { feature: "AGE_FN" }),
+  scalar("dateDiff/day", () => f.dateDiff("day", d, "2025-01-01 00:00:00")),
+  scalar("dateDiff/month", () => f.dateDiff("month", d, "2025-01-01 00:00:00")),
+  scalar("dateDiff/month-back", () => f.dateDiff("month", "2025-01-01 00:00:00", d)),
+  scalar("dateDiff/year", () => f.dateDiff("year", "2025-01-01 00:00:00", d)),
+  scalar("dateDiff/boundary", () =>
+    f.dateDiff("month", new Date("2024-02-29T23:59:59.000Z"), new Date("2024-03-01T00:00:00.000Z")),
+  ),
   scalar("dateAdd", () => f.dateAdd(d, 2, "day"), stamp),
   scalar("dateSub", () => f.dateSub(d, 2, "month"), stamp),
   scalar("jsonValue", () => f.jsonValue(j, "$.name"), { feature: "JSON_VALUE_FN" }),
@@ -157,6 +181,32 @@ export const FN_CASES: readonly FnCase[] = [
   }),
   scalar("jsonCol.textPath", () => j.textPath("a.b"), {
     feature: "JSON_PATH_ARROW",
+  }),
+  predicate("jsonContains", () => f.jsonContains(j, { a: { b: 1 } }), {
+    feature: "JSON_CONTAINS_FN",
+  }),
+  predicate("jsonContains/expression", () => f.jsonContains(j, j), { feature: "JSON_CONTAINS_FN" }),
+  predicate(
+    "jsonContainedBy",
+    () => f.jsonContainedBy(j, { a: { b: 1, c: 2 }, tags: [2, 1], name: "x" }),
+    {
+      feature: "JSONB_OPERATORS",
+    },
+  ),
+  predicate("jsonHasKey", () => f.jsonHasKey(j, "name"), { feature: "JSONB_OPERATORS" }),
+  predicate("jsonHasAnyKey", () => f.jsonHasAnyKey(j, ["zz", "name"]), {
+    feature: "JSONB_OPERATORS",
+  }),
+  predicate("jsonHasAllKeys", () => f.jsonHasAllKeys(j, ["zz", "name"]), {
+    feature: "JSONB_OPERATORS",
+  }),
+  scalar("jsonConcat", () => f.jsonConcat(j, { name: "y", z: null }), {
+    feature: "JSONB_OPERATORS",
+  }),
+  scalar("jsonDeletePath", () => f.jsonDeletePath(j, ["tags", 0]), { feature: "JSONB_OPERATORS" }),
+  scalar("jsonSet", () => f.jsonSet(j, ["a", "b"], null), { feature: "JSONB_OPERATORS" }),
+  scalar("jsonSet/create", () => f.jsonSet(j, ["a", "c"], [1], { create: false }), {
+    feature: "JSONB_OPERATORS",
   }),
   predicate("textSearch", () => f.textSearch([s], v("hello")), {
     table: "fn_docs",
@@ -240,6 +290,15 @@ export const FN_CASES: readonly FnCase[] = [
   windowed("nthValue", () => f.nthValue(n, 2).over({ orderBy: [column("id").asc()] }), {
     feature: "NTH_VALUE_FN",
   }),
+  windowed(
+    "lag/ignoreNulls",
+    () =>
+      f
+        .lag(f.nullif(n, v(4)))
+        .ignoreNulls()
+        .over({ orderBy: [column("id").asc()] }),
+    { feature: "WINDOW_NULL_TREATMENT" },
+  ),
   scalar("sqlFn/CURRENT_DATE", () => f.sqlFn("CURRENT_DATE"), { kind: "opaque" }),
   scalar("sqlFn/CURRENT_USER", () => f.sqlFn("CURRENT_USER"), {
     feature: "USER_FNS",

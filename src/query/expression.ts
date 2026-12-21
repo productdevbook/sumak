@@ -130,6 +130,14 @@ function frozen<N extends object>(node: N): N {
   return Object.freeze(node)
 }
 
+const NULL_TREATMENT_FUNCTIONS: ReadonlySet<string> = new Set([
+  "LAG",
+  "LEAD",
+  "FIRST_VALUE",
+  "LAST_VALUE",
+  "NTH_VALUE",
+])
+
 export class Expression<T> implements ExpressionLike<T> {
   declare readonly __type: T
   readonly node: ExpressionNode
@@ -273,6 +281,23 @@ export class Expression<T> implements ExpressionLike<T> {
     return new Expression<R>(frozen(rawCast(this.node, dataType)))
   }
 
+  /**
+   * Compares and sorts by a collation of the database. The name is an identifier, never user input:
+   * one with other characters throws a `SecurityError`.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("name").orderBy(({ users }) => users.name.collate("C").asc())
+   * // PostgreSQL: SELECT "name" FROM "users" ORDER BY "name" COLLATE "C" ASC
+   *
+   * db.selectFrom("users").select("id").where(({ users }) => users.name.collate("utf8mb4_bin").eq("Ann"))
+   * // MySQL: SELECT `id` FROM `users` WHERE (`name` COLLATE utf8mb4_bin = ?)
+   * ```
+   */
+  collate(this: Expression<string | null>, collation: string): Expression<T> {
+    return new Expression<T>(frozen({ type: "collate", expr: this.node, collation }))
+  }
+
   add(this: Expression<number | null>, other: NonNullOperand<number>): Expression<NumberResult<T>> {
     return new Expression(binary("+", this.node, operandNode(other, "add")))
   }
@@ -366,6 +391,32 @@ export class Expression<T> implements ExpressionLike<T> {
   withinGroup(...terms: (OrderTerm<unknown> | ExpressionLike<unknown>)[]): Expression<T> {
     const fn = this.#aggregate("withinGroup")
     return new Expression(frozen({ ...fn, withinGroup: terms.map(orderNode) }))
+  }
+
+  /**
+   * Skips NULL rows in `lag`, `lead`, `firstValue`, `lastValue` and `nthValue`; call it before
+   * `.over()`. PostgreSQL 19 and SQL Server 2022 have it, any other database throws.
+   *
+   * @example
+   * ```ts
+   * import { sumak } from "sumak"
+   * import { lastValue, mssqlDialect } from "sumak/mssql"
+   *
+   * sumak({ dialect: mssqlDialect({ version: 2022 }), schema })
+   *   .selectFrom("users")
+   *   .select(({ users }) => ({ bio: lastValue(users.bio).ignoreNulls().over({ orderBy: [users.id.asc()] }) }))
+   *   .toSQL()
+   * // SELECT LAST_VALUE([bio]) IGNORE NULLS OVER (ORDER BY [id] ASC) AS [bio] FROM [users]
+   * ```
+   */
+  ignoreNulls(): Expression<T> {
+    const fn = this.#aggregate("ignoreNulls")
+    if (!NULL_TREATMENT_FUNCTIONS.has(fn.name.toUpperCase())) {
+      throw new InvalidExpressionError(
+        `.ignoreNulls() applies to lag(), lead(), firstValue(), lastValue() and nthValue(); this is ${fn.name}().`,
+      )
+    }
+    return new Expression(frozen({ ...fn, ignoreNulls: true }))
   }
 
   over(spec: WindowSpec | string): Expression<T> {

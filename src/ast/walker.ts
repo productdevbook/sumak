@@ -75,6 +75,7 @@ export class ASTWalker {
       case "is_json":
       case "case":
       case "cast":
+      case "collate":
       case "exists":
       case "star":
       case "json_access":
@@ -469,7 +470,8 @@ export class ASTWalker {
         if (operand === expr.operand && whens === expr.whens && else_ === expr.else_) return expr
         return { ...expr, operand, whens, else_ }
       }
-      case "cast": {
+      case "cast":
+      case "collate": {
         const e = this.visitExpression(expr.expr)
         return e === expr.expr ? expr : { ...expr, expr: e }
       }

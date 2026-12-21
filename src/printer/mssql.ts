@@ -11,6 +11,7 @@ import type {
   FrameSpec,
   FullTextSearchNode,
   FunctionCallNode,
+  FunctionHelper,
   GroupingExprNode,
   InNode,
   InsertNode,
@@ -987,7 +988,32 @@ export class MssqlPrinter extends BasePrinter {
     return upper === "INSERTED" || upper === "DELETED"
   }
 
+  protected override printHelper(
+    node: FunctionCallNode,
+    helper: FunctionHelper,
+  ): string | undefined {
+    switch (helper) {
+      case "left":
+      case "right":
+        return this.printNamed(node, helper.toUpperCase())
+      case "repeat":
+        return this.printNamed(node, "REPLICATE")
+      case "trunc":
+        return this.printNamed(node, "ROUND", [...node.args, { type: "literal", value: 1 }])
+      case "atan2":
+        return this.printNamed(node, "ATN2")
+      case "dateDiffDay":
+      case "dateDiffMonth":
+      case "dateDiffYear": {
+        const unit = helper.slice("dateDiff".length).toLowerCase()
+        return `DATEDIFF(${unit}, ${node.args.map((arg) => this.printExpression(arg)).join(", ")})`
+      }
+    }
+    return undefined
+  }
+
   protected override printFullTextSearch(node: FullTextSearchNode): string {
+    if (node.mode === "web") assertFeature(this.info, "FTS_WEB_QUERY")
     const cols = node.columns.map((c) => this.printExpression(c)).join(", ")
     const query = this.printExpression(node.query)
     const fn = node.mode === "natural" ? "FREETEXT" : "CONTAINS"

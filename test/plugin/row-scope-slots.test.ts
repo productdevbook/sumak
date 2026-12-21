@@ -530,6 +530,19 @@ const exprCases: Record<ExpressionNode["type"], ExprCase[] | typeof leaf> = {
     (s) => fnCall({ filter: s }),
     (s) => fnCall({ orderBy: orderBy(s) }),
     (s) => fnCall({ withinGroup: orderBy(s) }),
+    (s) => fnCall({ helper: "jsonContains" }, [c("id"), s]),
+    (s) => fnCall({ helper: "jsonSet" }, [c("id"), lit(1), s, lit(1)]),
+    (s) => fnCall({ helper: "concatWs" }, [lit(1), s, c("id")]),
+    (s) => fnCall({ helper: "dateDiffMonth" }, [s, c("id")]),
+    (s) => fnCall({ helper: "l2Distance" }, [c("id"), s]),
+    (s) =>
+      fnCall({ helper: "textRank" }, [{ type: "full_text_search", columns: [c("id")], query: s }]),
+    (s) =>
+      fnCall({ helper: "tsHeadline" }, [
+        s,
+        { type: "full_text_search", columns: [c("id")], query: lit(1) },
+        lit(1),
+      ]),
   ],
   subquery: [(s) => s],
   between: [
@@ -551,6 +564,7 @@ const exprCases: Record<ExpressionNode["type"], ExprCase[] | typeof leaf> = {
     (s) => ({ type: "case", whens: [], else_: s }),
   ],
   cast: [(s) => ({ type: "cast", expr: s, dataType: "TEXT" })],
+  collate: [(s) => ({ type: "collate", expr: s, collation: "C" })],
   exists: [(s) => ({ type: "exists", query: s.query, negated: false })],
   json_access: [(s) => ({ type: "json_access", expr: s, path: "a", operator: "->" })],
   array_expr: [(s) => ({ type: "array_expr", elements: [s] })],

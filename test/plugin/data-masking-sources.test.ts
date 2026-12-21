@@ -15,11 +15,14 @@ import {
   coalesce,
   concat,
   count,
+  highlight,
   jsonAgg,
   jsonBuildObject,
   lower,
   max,
   min,
+  textRank,
+  textSearch,
 } from "../../src/sqlite.ts"
 import { sumak } from "../../src/sumak.ts"
 
@@ -215,6 +218,27 @@ describe("dataMasking by source column", () => {
     expect(failure.columns).toEqual(["email"])
     expect(failure.message).toContain('output "o"')
     expect(failure.message).toContain('"email"')
+  })
+
+  it("masks a collated column, and throws for highlight(), which can return any column", async () => {
+    const collated = await one({ o: EMAIL })
+      .selectFrom("users")
+      .select(({ users }) => ({ o: users.email.collate("NOCASE") }))
+      .many()
+    expect(collated).toEqual([{ o: MASKED }])
+    const error = await one({ o: EMAIL })
+      .selectFrom("users")
+      .select(({ users }) => ({
+        o: highlight(textSearch([users.name], "a"), { column: 1, start: "<", stop: ">" }),
+      }))
+      .many()
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(RawResultNotScopedError)
+    const ranked = await one({ o: 1.5 })
+      .selectFrom("users")
+      .select(({ users }) => ({ o: textRank(textSearch([users.email], "a")) }))
+      .many()
+    expect(ranked).toEqual([{ o: 1.5 }])
   })
 
   it("throws for raw text that writes the column in another case", async () => {

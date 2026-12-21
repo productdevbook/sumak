@@ -448,6 +448,22 @@ export function arrayCodec(element: Codec | undefined, dims: number): Codec<unkn
   }
 }
 
+/** A pgvector value with no column behind it, as an operand of a distance. @internal */
+export const vectorOperandCodec: Codec<readonly number[]> = {
+  name: "vector",
+  encode(value) {
+    if (
+      !Array.isArray(value) ||
+      value.length === 0 ||
+      !value.every((n) => typeof n === "number" && Number.isFinite(n))
+    ) {
+      throw refuse("takes an array of finite numbers, at least one")
+    }
+    return `[${value.join(",")}]`
+  },
+  decode: (value) => value as readonly number[],
+}
+
 /** A pgvector value: `[1,2,3]` on the wire, `number[]` in the application. @internal */
 export function vectorCodec(size: number): Codec<number[]> {
   const takes = `takes an array of ${size} finite numbers`

@@ -318,7 +318,8 @@ function recurse(
         const inner = transform(expr.expr)
         return inner === expr.expr ? expr : { ...expr, expr: inner }
       }
-    case "cast": {
+    case "cast":
+    case "collate": {
       const inner = transform(expr.expr)
       return inner === expr.expr ? expr : { ...expr, expr: inner }
     }

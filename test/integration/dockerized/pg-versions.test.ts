@@ -202,6 +202,23 @@ const PROBES: Record<string, Probe> = {
   EXPLAIN_XML: explain("(FORMAT XML)"),
   CAST_AS_JSON: select("CAST('{}' AS json)"),
   JSON_RETURNING_CLAUSE: select("JSON_VALUE('{\"a\": 1}'::jsonb, '$.a' RETURNING int)"),
+  WINDOW_NULL_TREATMENT: one(`SELECT lag(n) IGNORE NULLS OVER (ORDER BY id) FROM ${items}`),
+  FTS_WEB_QUERY: select("websearch_to_tsquery('english', 'a -b')"),
+  FTS_RANK: select("ts_rank(to_tsvector('english', 'a b'), to_tsquery('a'))"),
+  FTS_HIGHLIGHT: select("ts_headline('a b', to_tsquery('a'), 'StartSel=\"<\", StopSel=\">\"')"),
+  JSON_CONTAINS_FN: one(`SELECT doc @> '{"a": 1}' FROM ${items}`),
+  JSONB_OPERATORS: one(
+    `SELECT doc <@ '{}', doc ? 'a', doc ?| '{a}', doc ?& '{a}', doc || '{}', doc #- '{a}', jsonb_set(doc, '{a}', '1') FROM ${items}`,
+  ),
+  VECTOR_DISTANCE: {
+    statements: [
+      "CREATE EXTENSION vector",
+      "SELECT v <-> v, v <=> v, v <#> v, v <+> v FROM (SELECT '[1,2]'::vector AS v) t",
+    ],
+  },
+  PAD_FNS: select("lpad('a', 3, 'x'), rpad('a', 3, 'x')"),
+  REPEAT_FN: select("repeat('a', 3)"),
+  RANDOM_FN: select("random()"),
   WITH_BEFORE_UPDATE_DELETE: one(
     `WITH x AS (SELECT 1 AS id) UPDATE ${items} SET n = 1 FROM x WHERE ${items}.id = x.id`,
   ),
@@ -220,14 +237,21 @@ let serverMajor = 0
 beforeAll(async () => {
   if (!enabled) return
   const pg = (await import("pg" as string)) as { Pool: new (cfg: unknown) => any }
-  pool = new pg.Pool({
-    host: "127.0.0.1",
-    port: Number(env?.LIVE_PG_PORT ?? 5433),
-    user: "postgres",
-    password: "sumak",
-    database: "postgres",
-    max: 1,
-  })
+  const connect = (database: string) =>
+    new pg.Pool({
+      host: "127.0.0.1",
+      port: Number(env?.LIVE_PG_PORT ?? 5433),
+      user: "postgres",
+      password: "sumak",
+      database,
+      max: 1,
+    })
+  // Two sessions that create the same extension in one database at the same time collide.
+  const admin = connect("postgres")
+  await admin.query("DROP DATABASE IF EXISTS sumak_versions WITH (FORCE)")
+  await admin.query("CREATE DATABASE sumak_versions")
+  await admin.end()
+  pool = connect("sumak_versions")
   const version = await pool.query("SHOW server_version_num")
   serverMajor = Math.floor(Number(version.rows[0].server_version_num) / 10000)
   for (const statement of [

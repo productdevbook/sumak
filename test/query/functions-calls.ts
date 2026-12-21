@@ -8,7 +8,9 @@ import type { SUPPORT } from "./functions-support.ts"
 const tags = column<string[]>("tags")
 const tagsN = column<string[] | null>("tags")
 
-type Call = (e: any) => Expression<any>
+const embedding = column<number[] | null>("embedding")
+
+type Call = (e: any, dialect: SQLDialect) => Expression<any>
 
 export const CALLS: Record<keyof typeof SUPPORT, Call> = {
   coalesce: (e) => f.coalesce(e.label, "none"),
@@ -62,6 +64,12 @@ export const CALLS: Record<keyof typeof SUPPORT, Call> = {
   length: (e) => f.length(e.name),
   replace: (e) => f.replace(e.name, "a", "b"),
   position: (e) => f.position("a", e.name),
+  lpad: (e) => f.lpad(e.name, 5, "*"),
+  rpad: (e) => f.rpad(e.name, 5, "*"),
+  left: (e) => f.left(e.name, 2),
+  right: (e) => f.right(e.name, 2),
+  repeat: (e) => f.repeat(e.name, 2),
+  concatWs: (e) => f.concatWs("-", e.name, e.label),
   overlay: (e) => f.overlay(e.name, "x", 2, 1),
   reverse: (e) => f.reverse(e.name),
   regexpReplace: (e) => f.regexpReplace(e.name, "a+", "b"),
@@ -70,6 +78,7 @@ export const CALLS: Record<keyof typeof SUPPORT, Call> = {
   regexpSubstr: (e) => f.regexpSubstr(e.name, "[a-z]+"),
   abs: (e) => f.abs(e.points),
   round: (e) => f.round(e.points, 2),
+  trunc: (e) => f.trunc(e.points),
   ceil: (e) => f.ceil(e.points),
   floor: (e) => f.floor(e.points),
   power: (e) => f.power(e.points, 2),
@@ -84,6 +93,8 @@ export const CALLS: Record<keyof typeof SUPPORT, Call> = {
   sin: (e) => f.sin(e.points),
   cos: (e) => f.cos(e.points),
   tan: (e) => f.tan(e.points),
+  atan2: (e) => f.atan2(e.points, 1),
+  random: () => f.random(),
   now: () => f.now(),
   currentTimestamp: () => f.currentTimestamp(),
   extract: (e) => f.extract("year", e.at),
@@ -91,6 +102,7 @@ export const CALLS: Record<keyof typeof SUPPORT, Call> = {
   age: (e) => f.age(e.at),
   dateAdd: (e) => f.dateAdd(e.at, 3, "day"),
   dateSub: (e) => f.dateSub(e.at, 3, "day"),
+  dateDiff: (e) => f.dateDiff("day", e.at, f.now()),
   nextval: () => f.nextval("events_id_seq"),
   currval: () => f.currval("events_id_seq"),
   setval: () => f.setval("events_id_seq", 10, true),
@@ -99,6 +111,18 @@ export const CALLS: Record<keyof typeof SUPPORT, Call> = {
   jsonExists: (e) => f.jsonExists(e.doc, "$.name"),
   toJson: (e) => f.toJson(e.name),
   jsonBuildObject: (e) => f.jsonBuildObject({ id: e.id, name: e.name }),
+  jsonContains: (e) => f.jsonContains(e.doc, { a: 1 }),
+  jsonContainedBy: (e) => f.jsonContainedBy(e.doc, { a: 1 }),
+  jsonHasKey: (e) => f.jsonHasKey(e.doc, "a"),
+  jsonHasAnyKey: (e) => f.jsonHasAnyKey(e.doc, ["a"]),
+  jsonHasAllKeys: (e) => f.jsonHasAllKeys(e.doc, ["a"]),
+  jsonConcat: (e) => f.jsonConcat(e.doc, { a: 1 }),
+  jsonDeletePath: (e) => f.jsonDeletePath(e.doc, ["a"]),
+  jsonSet: (e) => f.jsonSet(e.doc, ["a"], 1),
+  l2Distance: () => f.l2Distance(embedding, [1, 2]),
+  cosineDistance: () => f.cosineDistance(embedding, [1, 2]),
+  negativeInnerProduct: () => f.negativeInnerProduct(embedding, [1, 2]),
+  l1Distance: () => f.l1Distance(embedding, [1, 2]),
   array: () => f.array([1, 2, 3]),
   arrayContains: () => f.arrayContains(tags, tags),
   arrayContainedBy: () => f.arrayContainedBy(tags, tags),
@@ -121,6 +145,11 @@ export const CALLS: Record<keyof typeof SUPPORT, Call> = {
   grouping: (e) => f.grouping(e.id),
   tuple: (e) => f.tuple(e.id, e.name).eq(f.tuple(e.points, e.label) as any),
   textSearch: (e) => f.textSearch([e.name, e.label], "sql"),
+  textRank: (e) => f.textRank(f.textSearch([e.name], "sql")),
+  highlight: (e, dialect) =>
+    dialect === "sqlite"
+      ? f.highlight(f.textSearch([e.name], "sql"), { column: 0, start: "[", stop: "]" })
+      : f.highlight(e.name, f.textSearch([e.name], "sql"), { start: "[", stop: "]" }),
   sqlFn: (e) => f.sqlFn("abs", e.points),
   unsafeSqlFn: (e) => f.unsafeSqlFn("abs", e.points),
   mergeAction: () => f.mergeAction(),
@@ -135,10 +164,10 @@ export function compiles(name: keyof typeof CALLS, dialect: SQLDialect): boolean
     if (GROUP_BY_ONLY.includes(name)) {
       events
         .select("id")
-        .groupBy(({ events: e }) => CALLS[name](e))
+        .groupBy(({ events: e }) => CALLS[name](e, dialect))
         .toSQL()
     } else {
-      events.select(({ events: e }) => ({ x: CALLS[name](e) })).toSQL()
+      events.select(({ events: e }) => ({ x: CALLS[name](e, dialect) })).toSQL()
     }
     return true
   } catch (error) {
