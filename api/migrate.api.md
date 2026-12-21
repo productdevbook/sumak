@@ -333,7 +333,8 @@ export interface MigrationOptions extends DiffOptions {
   /**
    * How long to wait for the `"advisory"` lock, in milliseconds; then the run throws
    * {@link MigrationLockTimeoutError} and nothing was applied. 0 does not wait. MySQL waits whole
-   * seconds, rounded up. Default: 30000. Throws with `lock: false` and with a lock of your own,
+   * seconds, rounded up. Default: 30000; a SQLite driver with its own `transaction()` keeps its
+   * own wait unless this is set. Throws with `lock: false` and with a lock of your own,
    * which have no wait it could limit.
    *
    * ```ts

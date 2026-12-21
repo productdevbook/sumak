@@ -125,6 +125,22 @@ describe("applyMigration — advisory lock", () => {
     },
   )
 
+  it("PG: ddlLockTimeoutMs does not outlive a migration inside the caller's transaction", async () => {
+    await pg.exec("SET lock_timeout = '7s'")
+    const db = sumak({
+      dialect: pgDialect(),
+      driver: pgliteDriver(pg),
+      schema: defineSchema({ tables: {} }),
+    })
+    const after = await db.transaction(async (trx) => {
+      const tables = { ml_nested: { id: serial().primaryKey() } }
+      await applyMigration(trx, {}, tables, { ddlLockTimeoutMs: 1500 })
+      return trx.driverOrNull()!.query("SELECT current_setting('lock_timeout') AS value", [])
+    })
+    expect(after).toEqual([{ value: "7s" }])
+    await pg.exec("RESET lock_timeout")
+  })
+
   it("PG: a lock of your own is held on the connection that migrates", async () => {
     const inner = pgliteDriver(pg)
     const held = async (conn: Driver) =>

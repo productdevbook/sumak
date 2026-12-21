@@ -10,7 +10,12 @@ import type { Driver } from "../../src/driver/types.ts"
 import { InvalidConfigError, SumakError } from "../../src/errors.ts"
 import { MigrationLockTimeoutError } from "../../src/migrate/lock.ts"
 import type { MigrationLock } from "../../src/migrate/lock.ts"
-import { applyMigration, MigrationStepError, runPlan } from "../../src/migrate/runner.ts"
+import {
+  applyMigration,
+  MigrationStepError,
+  runPlan,
+  withMigrationLock,
+} from "../../src/migrate/runner.ts"
 import type { MigrationOptions } from "../../src/migrate/runner.ts"
 import { integer } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -166,16 +171,7 @@ describe("the migration lock is held on the connection that migrates", () => {
   it("sqlite: the transaction is the lock, so transaction: false needs lock: false", async () => {
     expect(await migrate("sqlite")).toEqual({
       connections: [1],
-      sql: [
-        "PRAGMA busy_timeout",
-        "PRAGMA busy_timeout = 30000",
-        "BEGIN IMMEDIATE",
-        "PRAGMA busy_timeout = 7",
-        "CREATE TABLE",
-        "CREATE TABLE",
-        "COMMIT",
-        "PRAGMA busy_timeout = 7",
-      ],
+      sql: ["BEGIN", "CREATE TABLE", "CREATE TABLE", "COMMIT"],
     })
     for (const options of [{ transaction: false }, { transaction: false, lock: true }]) {
       await expect(migrate("sqlite", options)).rejects.toThrow("Pass --no-lock / lock: false")
@@ -307,6 +303,38 @@ describe("lockTimeoutMs", () => {
     ])
   })
 
+  it("sqlite waits 30 s by default where sumak sends BEGIN itself", async () => {
+    const { driver, log } = twoConnectionPool()
+    const db = sumak({
+      dialect: sqliteDialect(),
+      driver: { connection: "single", query: driver.query, execute: driver.execute },
+      schema: defineSchema({ tables: {} }),
+    })
+    await applyMigration(db, {}, { ml_a: { id: integer() } })
+    expect(log.map((l) => l.sql.split(" (")[0])).toEqual([
+      "PRAGMA busy_timeout",
+      "PRAGMA busy_timeout = 30000",
+      "BEGIN IMMEDIATE",
+      "PRAGMA busy_timeout = 7",
+      'CREATE TABLE "ml_a"',
+      "COMMIT",
+      "PRAGMA busy_timeout = 7",
+    ])
+  })
+
+  it("sqlite under withMigrationLock still begins through the driver's own transaction()", async () => {
+    const { driver, log } = twoConnectionPool()
+    const db = sumak({
+      dialect: sqliteDialect(),
+      driver,
+      schema: defineSchema({ tables: {} }),
+    })
+    await withMigrationLock(db, (on, left) =>
+      applyMigration(on, {}, { ml_a: { id: integer() } }, left),
+    )
+    expect(log.map((l) => l.sql.split(" (")[0])).toEqual(["BEGIN", 'CREATE TABLE "ml_a"', "COMMIT"])
+  })
+
   it("sqlite leaves a driver that cannot pin its own busy timeout, unless one is asked for", async () => {
     const { driver, log } = twoConnectionPool()
     const { pin: _pin, ...unpinnable } = driver
@@ -329,9 +357,11 @@ describe("ddlLockTimeoutMs", () => {
     expect((await migrate("pg", { ddlLockTimeoutMs: 5000 })).sql).toEqual([
       "BEGIN",
       PG_XACT_LOCK,
+      "SELECT current_setting('lock_timeout') AS value",
       "SET LOCAL lock_timeout = '5000ms'",
       "CREATE TABLE",
       "CREATE TABLE",
+      "SET LOCAL lock_timeout = '7'",
       "COMMIT",
     ])
   })

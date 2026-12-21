@@ -88,7 +88,8 @@ export interface MigrationOptions extends DiffOptions {
   /**
    * How long to wait for the `"advisory"` lock, in milliseconds; then the run throws
    * {@link MigrationLockTimeoutError} and nothing was applied. 0 does not wait. MySQL waits whole
-   * seconds, rounded up. Default: 30000. Throws with `lock: false` and with a lock of your own,
+   * seconds, rounded up. Default: 30000; a SQLite driver with its own `transaction()` keeps its
+   * own wait unless this is set. Throws with `lock: false` and with a lock of your own,
    * which have no wait it could limit.
    *
    * ```ts
@@ -341,15 +342,20 @@ async function runSteps(
   if (opts.transaction ?? db.transactionalDdl()) {
     const inTransaction = async (tx: MigrationDb): Promise<ApplyResult> => {
       if (locked) await takeLock(tx, "transaction", lockTimeoutMs)
-      if (dialect === "pg" && ddlLockTimeoutMs !== undefined) {
+      const limited = dialect === "pg" && ddlLockTimeoutMs !== undefined
+      const before = limited ? await readLockWait(tx) : undefined
+      if (limited) {
         await send(tx, `SET LOCAL lock_timeout = '${lockWaitValue(dialect, ddlLockTimeoutMs)}'`)
       }
       if (searchPath) await tx.executeCompiledNoRows(searchPath)
-      return executeSteps(tx, plan, { transactional: true })
+      const result = await executeSteps(tx, plan, { transactional: true })
+      // In a caller's transaction this one is a savepoint, and SET LOCAL outlives its release.
+      if (before !== undefined) await send(tx, `SET LOCAL lock_timeout = '${before}'`)
+      return result
     }
-    // A driver that can only begin a transaction keeps its own busy timeout unless one is asked for.
+    // A driver with its own transaction() keeps its own busy timeout unless one is asked for.
     const waits = opts.lockTimeoutMs !== undefined || ddlLockTimeoutMs !== undefined
-    if (dialect === "sqlite" && (waits || (locked && canPin(db)))) {
+    if (dialect === "sqlite" && (waits || (locked && sendsBegin(db)))) {
       const limits = { lockTimeoutMs: locked ? lockTimeoutMs : undefined, ddlLockTimeoutMs }
       return pinned(db, (conn) => sqliteTransaction(conn, limits, inTransaction))
     }
@@ -457,6 +463,11 @@ function canPin(db: MigrationDb): boolean {
   return !driver || driver.pin !== undefined || driver.connection === "single"
 }
 
+/** Whether sumak sends BEGIN to the driver itself, so a pinned connection begins the same way. */
+function sendsBegin(db: MigrationDb): boolean {
+  return canPin(db) && db.driverOrNull()?.transaction === undefined
+}
+
 async function pinned<T>(db: MigrationDb, fn: (conn: MigrationDb) => Promise<T>): Promise<T> {
   if (!canPin(db)) {
     throw new ConnectionNotSupportedError(
@@ -514,7 +525,7 @@ export async function withMigrationLock<Db extends MigrationDb, T>(
   if (lock === false) return fn(db, { lock })
   const timeoutMs = opts.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS
   if (!hasAdvisoryLock(db.dialectName())) {
-    if (opts.lockTimeoutMs === undefined && !canPin(db)) return fn(db, opts)
+    if (opts.lockTimeoutMs === undefined && !sendsBegin(db)) return fn(db, opts)
     return pinned(db, (conn) => sqliteSession(conn, timeoutMs, () => fn(conn as Db, opts)))
   }
   return pinned(db, (conn) => sessionLock(conn, timeoutMs, () => run(conn)))
