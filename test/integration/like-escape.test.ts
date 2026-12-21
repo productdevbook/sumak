@@ -2,11 +2,11 @@ import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { escapeLike } from "../../src/index.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { liveSqliteDialect } from "../helpers/live-server.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
 const schema = defineSchema({
@@ -64,7 +64,7 @@ describe("like with an escape on a real engine", () => {
   })
 
   it.each(cases)("better-sqlite3, escape %j, text %j", (escape, text, expected) => {
-    const q = query(sumak({ dialect: sqliteDialect(), schema }), text, escape)
+    const q = query(sumak({ dialect: liveSqliteDialect(), schema }), text, escape)
     const rows = lite.prepare(q.sql).all(...q.params) as { fullName: string }[]
     expect(rows.map((r) => r.fullName)).toEqual(expected)
   })

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest"
 
-import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { BetterSqlite3Database } from "../../src/drivers/better-sqlite3.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
@@ -8,6 +7,7 @@ import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import { sumak } from "../../src/sumak.ts"
+import { liveSqliteDialect } from "../helpers/live-server.ts"
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const Database = (await import("better-sqlite3" as any)).default as new (
@@ -26,7 +26,7 @@ describe("comments on sqlite", () => {
         ),
       }
       const db = sumak({
-        dialect: sqliteDialect(),
+        dialect: liveSqliteDialect(),
         driver: betterSqlite3Driver(sqlite),
         schema: defineSchema({ tables: {} }),
       })

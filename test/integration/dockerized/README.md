@@ -38,7 +38,7 @@ Both bind to `127.0.0.1` explicitly, not `0.0.0.0`, so shared dev machines don't
 
 ## CI
 
-The `live-servers` job in `.github/workflows/ci.yml` starts MySQL 8.4 and SQL Server 2022 as service containers on ports 3307 and 1434, installs `mysql2` and `mssql` without saving them, and runs the suites below. The passwords are the throwaway values from `docker-compose.yml`.
+The `live-servers`, `live-postgres` and `live-mariadb` jobs in `.github/workflows/ci.yml` start one server of each supported version as a service container. Each cell sets `LIVE_<ENGINE>_VERSION`: `test/integration/server-version.test.ts` checks the server against it first, and the suites build their dialect from it through `test/helpers/live-server.ts`. Without the variable a suite uses the minimum version. The passwords are the throwaway values from `docker-compose.yml`.
 
 ## What's covered
 

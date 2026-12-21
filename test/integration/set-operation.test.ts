@@ -2,11 +2,11 @@ import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { BetterSqlite3Database } from "../../src/drivers/better-sqlite3.ts"
 import { integer } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { liveSqliteDialect } from "../helpers/live-server.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -67,7 +67,7 @@ function pgDb() {
 }
 
 function liteDb() {
-  return sumak({ dialect: sqliteDialect(), schema })
+  return sumak({ dialect: liveSqliteDialect(), schema })
 }
 
 describe("set operation grouping on a live engine", () => {

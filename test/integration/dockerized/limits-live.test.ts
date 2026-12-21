@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { mysqlDialect } from "../../../src/dialect/mysql.ts"
 import { mysql2Driver } from "../../../src/drivers/mysql2.ts"
 import { IdentifierTooLongError, ParameterLimitError } from "../../../src/errors.ts"
 import { integer, serial } from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { sumak } from "../../../src/sumak.ts"
+import { liveMariadbDialect, liveMysqlDialect } from "../../helpers/live-server.ts"
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
 const port = Number(env?.LIVE_LIMITS_PORT ?? 0)
@@ -41,7 +41,7 @@ beforeAll(async () => {
     allowPublicKeyRetrieval: true,
   })
   db = sumak({
-    dialect: mysqlDialect(flavor === "mariadb" ? { flavor: "mariadb", version: "10.11" } : {}),
+    dialect: flavor === "mariadb" ? liveMariadbDialect() : liveMysqlDialect(),
     driver: mysql2Driver(pool),
     schema,
   })
@@ -82,7 +82,7 @@ describe.runIf(enabled)(`limits on a live ${flavor} server`, () => {
     const too = "t".repeat(65)
     await expect(pool.query(`CREATE TABLE \`${too}\` (id int)`)).rejects.toThrow()
     const sized = sumak({
-      dialect: mysqlDialect(flavor === "mariadb" ? { flavor: "mariadb", version: "10.11" } : {}),
+      dialect: flavor === "mariadb" ? liveMariadbDialect() : liveMysqlDialect(),
       schema: defineSchema({ tables: { [too]: { id: serial().primaryKey() } } }),
     })
     expect(() =>

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { Dialect } from "../../src/dialect/types.ts"
 import type { Driver } from "../../src/driver/types.ts"
 import type { BetterSqlite3Database } from "../../src/drivers/better-sqlite3.ts"
@@ -33,6 +32,7 @@ import {
 } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { liveSqliteDialect } from "../helpers/live-server.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -107,7 +107,7 @@ afterEach(() => {
 })
 
 const make = async (name: "pg" | "sqlite") => {
-  const dialect: Dialect = name === "pg" ? pgDialect() : sqliteDialect()
+  const dialect: Dialect = name === "pg" ? pgDialect() : liveSqliteDialect()
   const driver: Driver =
     name === "pg" ? pgliteDriver(await sharedPglite()) : betterSqlite3Driver(sqlite!)
   const db = sumak({ dialect: dialect as never, driver, schema: defineSchema({ tables }) }) as any

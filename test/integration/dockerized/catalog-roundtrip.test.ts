@@ -1,7 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { mssqlDialect } from "../../../src/dialect/mssql.ts"
-import { mysqlDialect } from "../../../src/dialect/mysql.ts"
 import type { Driver } from "../../../src/driver/types.ts"
 import { mssqlDriver } from "../../../src/drivers/mssql.ts"
 import { mysql2Driver } from "../../../src/drivers/mysql2.ts"
@@ -12,6 +10,7 @@ import { integer, text } from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { defineTable } from "../../../src/schema/table.ts"
 import { sumak } from "../../../src/sumak.ts"
+import { liveMssqlDialect, liveMysqlDialect } from "../../helpers/live-server.ts"
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
 const enabled = env?.INTEGRATION_DB === "1"
@@ -92,8 +91,8 @@ afterAll(async () => {
 
 describe.skipIf(!enabled)("a table in another database", () => {
   it.each([
-    ["mysql", () => ({ dialect: mysqlDialect(), driver: mysql })],
-    ["mssql", () => ({ dialect: mssqlDialect(), driver: mssql })],
+    ["mysql", () => ({ dialect: liveMysqlDialect(), driver: mysql })],
+    ["mssql", () => ({ dialect: liveMssqlDialect(), driver: mssql })],
   ] as const)("%s: is queried and written there and never migrated", async (_name, open) => {
     const db = sumak({ ...open(), schema })
     await applyMigration(db, {}, schema)

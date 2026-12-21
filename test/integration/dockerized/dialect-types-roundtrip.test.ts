@@ -1,7 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { mssqlDialect } from "../../../src/dialect/mssql.ts"
-import { mysqlDialect } from "../../../src/dialect/mysql.ts"
 import type { Driver } from "../../../src/driver/types.ts"
 import { mssqlDriver } from "../../../src/drivers/mssql.ts"
 import { mysql2Driver } from "../../../src/drivers/mysql2.ts"
@@ -12,6 +10,7 @@ import { decimal, mediumint, tinyint, year } from "../../../src/mysql.ts"
 import { integer, serial, text, timestamp } from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { sumak } from "../../../src/sumak.ts"
+import { liveMssqlDialect, liveMysqlDialect } from "../../helpers/live-server.ts"
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
 const enabled = env?.INTEGRATION_DB === "1"
@@ -84,7 +83,7 @@ const mysqlSchema = (statuses: [string, ...string[]]) =>
 describe.skipIf(!enabled)("MySQL types against a real server", () => {
   const first = mysqlSchema(["draft", "it's", "50%", "a\\b"])
   const dbOf = (schema: ReturnType<typeof mysqlSchema>) =>
-    sumak({ dialect: mysqlDialect(), schema, driver: mysqlDriverInstance })
+    sumak({ dialect: liveMysqlDialect(), schema, driver: mysqlDriverInstance })
 
   it("creates the table and round trips the edge values", async () => {
     await mysqlPool.query("DROP TABLE IF EXISTS dt_things")
@@ -138,7 +137,7 @@ describe.skipIf(!enabled)("MySQL types against a real server", () => {
       await conn.query("SET time_zone = '+05:00'")
       await conn.query("DELETE FROM dt_things")
       const db = sumak({
-        dialect: mysqlDialect(),
+        dialect: liveMysqlDialect(),
         schema: first,
         driver: mysql2Driver(conn as never),
       })
@@ -214,7 +213,7 @@ describe.skipIf(!enabled)("MySQL types against a real server", () => {
     const schema = defineSchema({
       tables: { dt_legacy: { id: integer().primaryKey(), made_at: timestamp() } },
     })
-    const db = sumak({ dialect: mysqlDialect(), schema, driver: mysqlDriverInstance })
+    const db = sumak({ dialect: liveMysqlDialect(), schema, driver: mysqlDriverInstance })
     const live = await readLiveSchema(db, schema)
     const plan = planMigration(db, live.before, schema)
     expect(plan.steps.map((s) => s.sql)).toEqual([
@@ -242,7 +241,7 @@ const mssqlSchema = (statuses: [string, ...string[]]) =>
 describe.skipIf(!enabled)("SQL Server types against a real server", () => {
   const first = mssqlSchema(["draft", "it's", "50%", "a\\b"])
   const dbOf = (schema: ReturnType<typeof mssqlSchema>) =>
-    sumak({ dialect: mssqlDialect(), schema, driver: mssqlDriverInstance })
+    sumak({ dialect: liveMssqlDialect(), schema, driver: mssqlDriverInstance })
 
   it("creates the table and round trips unicode, datetime2(3) and money", async () => {
     await mssqlPool.request().query("DROP TABLE IF EXISTS dt_things")

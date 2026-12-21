@@ -1,7 +1,6 @@
 import { AbilityBuilder, createMongoAbility } from "@casl/ability"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
-import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import type { Mysql2Pool } from "../../src/drivers/mysql2.ts"
 import { count } from "../../src/mysql.ts"
 import { caslAuthz, multiTenant } from "../../src/plugin/factories.ts"
@@ -10,6 +9,7 @@ import { sql } from "../../src/query/sql.ts"
 import { boolean, integer, jsonb, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { liveMysqlDialect } from "../helpers/live-server.ts"
 
 /**
  * Opt-in MySQL roundtrip suite. Mirrors a subset of the PGlite test
@@ -32,7 +32,7 @@ const MYSQL_URL = (globalThis as { process?: { env?: Record<string, string | und
 const enabled = !!MYSQL_URL
 
 const db = sumak({
-  dialect: mysqlDialect(),
+  dialect: liveMysqlDialect(),
   schema: defineSchema({
     tables: {
       users: {
@@ -301,14 +301,14 @@ describe.skipIf(!enabled)("MySQL integration — row-scoped upserts", () => {
     },
   }
   const tenant = sumak({
-    dialect: mysqlDialect(),
+    dialect: liveMysqlDialect(),
     schema: defineSchema({ tables }),
     plugins: [multiTenant({ tables: ["members"], tenantId: () => 7 })],
   })
   const rules = new AbilityBuilder(createMongoAbility)
   for (const action of ["read", "update"]) rules.can(action, "Member", { tenant_id: 7 })
   const authz = sumak({
-    dialect: mysqlDialect(),
+    dialect: liveMysqlDialect(),
     schema: defineSchema({ tables }),
     plugins: [caslAuthz({ ability: rules.build(), subjects: { members: "Member" } })],
   })

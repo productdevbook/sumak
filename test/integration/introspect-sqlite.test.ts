@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { BetterSqlite3Database } from "../../src/drivers/better-sqlite3.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
+import { liveSqliteDialect } from "../helpers/live-server.ts"
 
 // better-sqlite3 ships without types; import it dynamically so TS
 // doesn't need a declaration file. The native class fits
@@ -48,7 +48,11 @@ describe("introspectSqlite — recovers table-level constraints and indexes", ()
         { constraints: { primaryKey: ["orderId", "sku"] } },
       ),
     }
-    const s = sumak({ dialect: sqliteDialect(), driver, schema: defineSchema({ tables: schema }) })
+    const s = sumak({
+      dialect: liveSqliteDialect(),
+      driver,
+      schema: defineSchema({ tables: schema }),
+    })
     await applyMigration(s, {}, schema)
 
     const introspected = await introspectSqlite(driver)
@@ -69,7 +73,11 @@ describe("introspectSqlite — recovers table-level constraints and indexes", ()
         },
       ),
     }
-    const s = sumak({ dialect: sqliteDialect(), driver, schema: defineSchema({ tables: schema }) })
+    const s = sumak({
+      dialect: liveSqliteDialect(),
+      driver,
+      schema: defineSchema({ tables: schema }),
+    })
     await applyMigration(s, {}, schema)
 
     const introspected = await introspectSqlite(driver)
@@ -86,7 +94,11 @@ describe("introspectSqlite — recovers table-level constraints and indexes", ()
         { constraints: { checks: [{ name: "ck_ix_price_pos", expression: "price > 0" }] } },
       ),
     }
-    const s = sumak({ dialect: sqliteDialect(), driver, schema: defineSchema({ tables: schema }) })
+    const s = sumak({
+      dialect: liveSqliteDialect(),
+      driver,
+      schema: defineSchema({ tables: schema }),
+    })
     await applyMigration(s, {}, schema)
 
     const introspected = await introspectSqlite(driver)
@@ -111,7 +123,11 @@ describe("introspectSqlite — recovers table-level constraints and indexes", ()
         },
       ),
     }
-    const s = sumak({ dialect: sqliteDialect(), driver, schema: defineSchema({ tables: schema }) })
+    const s = sumak({
+      dialect: liveSqliteDialect(),
+      driver,
+      schema: defineSchema({ tables: schema }),
+    })
     await applyMigration(s, {}, schema)
 
     const introspected = await introspectSqlite(driver)
@@ -130,7 +146,11 @@ describe("introspectSqlite — recovers table-level constraints and indexes", ()
         email: text().notNull().unique(),
       }),
     }
-    const s = sumak({ dialect: sqliteDialect(), driver, schema: defineSchema({ tables: schema }) })
+    const s = sumak({
+      dialect: liveSqliteDialect(),
+      driver,
+      schema: defineSchema({ tables: schema }),
+    })
     await applyMigration(s, {}, schema)
 
     const introspected = await introspectSqlite(driver)

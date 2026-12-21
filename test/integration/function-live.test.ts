@@ -2,7 +2,6 @@ import type { PGlite } from "@electric-sql/pglite"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import {
@@ -13,13 +12,17 @@ import {
   normalizeRows,
 } from "../helpers/function-cases.ts"
 import { FN_EXPECTED } from "../helpers/function-expected.ts"
+import { liveSqliteDialect } from "../helpers/live-server.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
 const pgDb = sumak({
   dialect: pgDialect({ version: 19 }),
   schema: defineSchema({ tables: FN_TABLES }),
 })
-const sqliteDb = sumak({ dialect: sqliteDialect(), schema: defineSchema({ tables: FN_TABLES }) })
+const sqliteDb = sumak({
+  dialect: liveSqliteDialect(),
+  schema: defineSchema({ tables: FN_TABLES }),
+})
 
 interface SqliteHandle {
   exec(sql: string): void
