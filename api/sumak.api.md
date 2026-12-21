@@ -1660,11 +1660,39 @@ export declare class Expression<T> implements ExpressionLike<T> {
   gte(value: NonNullOperand<T>): Expression<boolean>;
   lt(value: NonNullOperand<T>): Expression<boolean>;
   lte(value: NonNullOperand<T>): Expression<boolean>;
+  /**
+   * `LIKE`. `insensitive` ignores case on every database but SQLite, whose `LIKE` already ignores
+   * ASCII case: `ILIKE` on PostgreSQL, `LOWER(a) LIKE LOWER(b)` on MySQL, MariaDB and SQL Server,
+   * where an index on the column may then not be used.
+   *
+   * @example
+   * ```ts
+   * mysqlDb.selectFrom("users")
+   *   .select("id")
+   *   .where(({ users }) => users.name.like("a%", { insensitive: true }))
+   *   .toSQL()
+   * // SELECT `id` FROM `users` WHERE (LOWER(`name`) LIKE LOWER(?))
+   * // params: ["a%"]
+   * ```
+   */
   like(this: Expression<string | null>, pattern: string, opts?: {
     negate?: boolean;
     insensitive?: boolean;
     escape?: string;
   }): Expression<boolean>;
+  /**
+   * `IN` a list of values or a one-column query. For a `tuple()` the list holds one array per row.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .where(({ users }) => users.age.in([30, 40]))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" WHERE ("age" IN ($1, $2))
+   * // params: [30, 40]
+   * ```
+   */
   in(values: readonly (T | null)[] | RowSource<Record<string, T>>, opts?: {
     negate?: boolean;
   }): Expression<boolean>;
@@ -1692,11 +1720,16 @@ export declare class Expression<T> implements ExpressionLike<T> {
   and(this: Expression<boolean | null>, other: ExpressionLike<boolean | null>): Expression<boolean>;
   or(this: Expression<boolean | null>, other: ExpressionLike<boolean | null>): Expression<boolean>;
   not(this: Expression<boolean | null>): Expression<boolean>;
+  /**
+   * The JSON at a key, or at an index when the key is digits. SQL Server reads it with `OPENJSON`,
+   * as a subquery, so there it cannot stand in GROUP BY, in an aggregate or in `returning()`.
+   */
   at<K extends string>(key: K): Expression<JsonKey<T, K>>;
+  /** The same as {@link at}, as text: a string without its quotes, NULL for JSON null. */
   text<K extends string>(key: K): Expression<string | null>;
-  /** PostgreSQL `#>`: the JSON at a dotted path, `"a.b"` becomes `'{a,b}'`. */
+  /** The JSON at a dotted path: `#>` on PostgreSQL, `OPENJSON` on SQL Server. */
   atPath(path: string): Expression<unknown>;
-  /** PostgreSQL `#>>`: the text at a dotted path. */
+  /** The text at a dotted path: `#>>` on PostgreSQL, `OPENJSON` on SQL Server. */
   textPath(path: string): Expression<string | null>;
   asc(): OrderTerm<T>;
   desc(): OrderTerm<T>;
@@ -1831,11 +1864,27 @@ export declare const FEATURES: {
   };
   readonly ILIKE: {
     readonly label: "ILIKE";
-    readonly dialects: readonly ["pg"];
+    readonly dialects: readonly ["pg", "mysql", "mssql"];
     readonly since: {
       readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly mssql: "2019";
     };
-    readonly hint: "Use LIKE on `lower(a)` and a lower-case pattern.";
+    readonly hint: "Use like(), which already ignores ASCII case.";
+  };
+  /** Native on PG, MariaDB and MSSQL (`TOP (n) WITH TIES`); MySQL and SQLite rank a derived table. */
+  readonly FETCH_WITH_TIES: {
+    readonly label: "FETCH FIRST … WITH TIES";
+    readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.45";
+      readonly mssql: "2019";
+    };
+    readonly hint: "Keep the rows whose RANK() is within the limit.";
   };
   readonly LATERAL_JOIN: {
     readonly label: "LATERAL JOIN";
@@ -2047,10 +2096,13 @@ export declare const FEATURES: {
   };
   readonly FILTER_WHERE: {
     readonly label: "aggregate FILTER (WHERE …)";
-    readonly dialects: readonly ["pg", "sqlite"];
+    readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
     readonly since: {
       readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
       readonly sqlite: "3.30";
+      readonly mssql: "2019";
     };
     readonly hint: "Use `SUM(CASE WHEN … THEN x END)`.";
   };
@@ -2359,20 +2411,22 @@ export declare const FEATURES: {
   };
   readonly JSON_ARROW: {
     readonly label: "-> / ->> JSON operators";
-    readonly dialects: readonly ["pg", "mysql", "sqlite"];
+    readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
     readonly since: {
       readonly pg: "15";
       readonly mysql: "8.4";
       readonly mariadb: "13.1";
       readonly sqlite: "3.38";
+      readonly mssql: "2019";
     };
     readonly hint: "Use `jsonValue()` or the JSON function of the dialect.";
   };
   readonly JSON_PATH_ARROW: {
     readonly label: "#> / #>> JSON path operators";
-    readonly dialects: readonly ["pg"];
+    readonly dialects: readonly ["pg", "mssql"];
     readonly since: {
       readonly pg: "15";
+      readonly mssql: "2019";
     };
     readonly hint: "Chain `->` one key at a time.";
   };
@@ -2387,7 +2441,7 @@ export declare const FEATURES: {
   /**
    * `expr IS [NOT] JSON` — SQL:2016 predicate. PG 16+ has it natively; MySQL
    * prints `JSON_VALID(expr)`, SQLite `json_valid(expr)`, MSSQL
-   * `ISJSON(expr) = 1`.
+   * `ISJSON(expr, VALUE) = 1`.
    */
   readonly IS_JSON_PREDICATE: {
     readonly label: "IS JSON predicate";
@@ -5974,15 +6028,22 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
   orderBy<C extends ColumnName<S> | (keyof O & string)>(column: C & Unambiguous<S, O, C>, direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): SelectBuilder<S, O, D, Dia>;
   orderBy(by: (tables: Tables<S>) => Ordering | Ordering[], direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): SelectBuilder<S, O, D, Dia>;
   /**
-   * Returns at most `n` rows. `n` is a non-negative integer.
+   * Returns at most `n` rows. `n` is a non-negative integer. `withTies` also keeps the rows that
+   * sort equal to the last one, so it needs `orderBy()`; MySQL and SQLite rank a derived table for
+   * it, which takes no `offset()`, `distinct()` or set operation.
    *
    * @example
    * ```ts
    * db.selectFrom("users").select("id").limit(10).toSQL()
    * // SELECT "id" FROM "users" LIMIT 10
+   *
+   * db.selectFrom("users").select("id").orderBy("age", "DESC").limit(10, { withTies: true }).toSQL()
+   * // SELECT "id" FROM "users" ORDER BY "age" DESC FETCH FIRST 10 ROWS WITH TIES
    * ```
    */
-  limit(n: number): SelectBuilder<S, O, D, Dia>;
+  limit(n: number, options?: {
+    withTies?: boolean;
+  }): SelectBuilder<S, O, D, Dia>;
   /**
    * Skips the first `n` rows. `n` is a non-negative integer.
    *
@@ -6560,6 +6621,8 @@ export interface SelectNode {
   having?: ExpressionNode;
   orderBy: OrderByNode[];
   limit?: ExpressionNode;
+  /** `FETCH FIRST n ROWS WITH TIES`: the rows tied with the last one of `limit` are kept. */
+  withTies?: boolean;
   offset?: ExpressionNode;
   ctes: CTENode[];
   setOp?: SetOperation;
