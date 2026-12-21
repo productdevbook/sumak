@@ -105,20 +105,21 @@ describe("DeleteBuilder", () => {
 })
 
 describe("execute methods: signal accepted on each", () => {
-  it("many / one / first / exec all take an optional { signal }", () => {
+  it("many / one / first / exec all take an optional { signal, label }", () => {
     expectTypeOf(db.selectFrom("users").many)
       .parameter(0)
-      .toEqualTypeOf<{ signal?: AbortSignal } | undefined>()
+      .toEqualTypeOf<{ signal?: AbortSignal; label?: string } | undefined>()
     expectTypeOf(db.selectFrom("users").one).parameter(0).toEqualTypeOf<
       | {
           signal?: AbortSignal
+          label?: string
           error?: (found: { rowCount: number; sql: string }) => unknown
         }
       | undefined
     >()
     expectTypeOf(db.selectFrom("users").first)
       .parameter(0)
-      .toEqualTypeOf<{ signal?: AbortSignal } | undefined>()
+      .toEqualTypeOf<{ signal?: AbortSignal; label?: string } | undefined>()
     expectTypeOf(
       db
         .update("users")
@@ -126,6 +127,6 @@ describe("execute methods: signal accepted on each", () => {
         .where(({ users }) => users.id.eq(1)).exec,
     )
       .parameter(0)
-      .toEqualTypeOf<{ signal?: AbortSignal } | undefined>()
+      .toEqualTypeOf<{ signal?: AbortSignal; label?: string } | undefined>()
   })
 })

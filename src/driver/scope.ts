@@ -114,6 +114,13 @@ const NEVER = new Promise<void>(() => {})
 
 export type ScopeKind = "transaction" | "savepoint" | "pin"
 
+/** The transaction a scope belongs to, as query events name it. */
+export interface TxRun {
+  /** The id of its BEGIN event. */
+  readonly id: number
+  readonly attempt: number
+}
+
 /**
  * One transaction, savepoint or pinned connection. Statements through its `facade` run one at a
  * time in call order on `driver`, the connection the scope is bound to; once the scope ends or
@@ -124,6 +131,7 @@ export class Scope {
   readonly depth: number
   readonly driver: Driver
   readonly parent: Scope | undefined
+  readonly tx: TxRun | undefined
   readonly facade: Driver
   /** Settles when this scope's signal or an enclosing scope's signal fires. */
   readonly aborted: Promise<void>
@@ -141,11 +149,13 @@ export class Scope {
     driver: Driver,
     parent?: Scope,
     signal?: AbortSignal,
+    tx?: TxRun,
   ) {
     this.kind = kind
     this.depth = depth
     this.driver = driver
     this.parent = parent
+    this.tx = tx ?? parent?.tx
     this.#signal = signal
     let own: Promise<void> | undefined
     if (signal) {

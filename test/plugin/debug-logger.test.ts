@@ -11,6 +11,7 @@ import { audit } from "../../src/plugin/factories.ts"
 import { serial, text, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { EVENT_BASE } from "../driver/event-base.ts"
 
 // A lightweight in-memory Driver for tests that need to drive
 // `onQuery` events without pulling a real database in. Each method
@@ -55,7 +56,7 @@ describe("debugLogger — compile-phase logging", () => {
     expect(entry?.phase).toBe("compile")
     expect(entry?.sql).toMatch(/SELECT.*"id".*"name".*FROM "users"/)
     expect(entry?.sql).toMatch(/"id" = \$1/)
-    expect(entry?.params).toEqual([7])
+    expect(entry?.params).toEqual(["<number>"])
   })
 
   it("INSERT / UPDATE / DELETE all emit a compile entry", () => {
@@ -129,13 +130,15 @@ describe("debugLogger — slowQueryMs", () => {
     const listener = plugin.asOnQueryListener()
     // Fast — suppressed.
     listener({
+      ...EVENT_BASE,
       phase: "start",
       kind: "query",
       sql: "SELECT 1",
       params: [],
       id: 1,
-    } as QueryEvent)
+    })
     listener({
+      ...EVENT_BASE,
       phase: "end",
       kind: "query",
       sql: "SELECT 1",
@@ -143,16 +146,18 @@ describe("debugLogger — slowQueryMs", () => {
       id: 1,
       durationMs: 4,
       rowCount: 1,
-    } as QueryEvent)
+    })
     // Slow — emitted with `slow: true`.
     listener({
+      ...EVENT_BASE,
       phase: "start",
       kind: "query",
       sql: "SELECT pg_sleep(1)",
       params: [],
       id: 2,
-    } as QueryEvent)
+    })
     listener({
+      ...EVENT_BASE,
       phase: "end",
       kind: "query",
       sql: "SELECT pg_sleep(1)",
@@ -160,7 +165,7 @@ describe("debugLogger — slowQueryMs", () => {
       id: 2,
       durationMs: 1024,
       rowCount: 1,
-    } as QueryEvent)
+    })
     const phases = entries.map((e) => e.phase)
     expect(phases).toEqual(["exec-start", "exec-start", "exec-end"])
     const slowEnd = entries.find((e) => e.phase === "exec-end")
@@ -177,6 +182,7 @@ describe("debugLogger — slowQueryMs", () => {
     })
     const listener = plugin.asOnQueryListener()
     listener({
+      ...EVENT_BASE,
       phase: "error",
       kind: "query",
       sql: "SELECT 1",
@@ -184,10 +190,10 @@ describe("debugLogger — slowQueryMs", () => {
       id: 1,
       durationMs: 0.1,
       error: new Error("boom"),
-    } as QueryEvent)
+    })
     expect(entries).toHaveLength(1)
     expect(entries[0]?.phase).toBe("exec-error")
-    expect(entries[0]?.error).toBeInstanceOf(Error)
+    expect(entries[0]?.error).toEqual({ name: "Error" })
   })
 
   it("without slowQueryMs every `end` is emitted", () => {
@@ -198,6 +204,7 @@ describe("debugLogger — slowQueryMs", () => {
     })
     const listener = plugin.asOnQueryListener()
     listener({
+      ...EVENT_BASE,
       phase: "end",
       kind: "query",
       sql: "SELECT 1",
@@ -205,7 +212,7 @@ describe("debugLogger — slowQueryMs", () => {
       id: 1,
       durationMs: 0.5,
       rowCount: 1,
-    } as QueryEvent)
+    })
     expect(entries[0]?.phase).toBe("exec-end")
     expect(entries[0]?.slow).toBeUndefined()
     expect(entries[0]?.rowCount).toBe(1)
@@ -285,7 +292,7 @@ describe("debugLogger — exec phase via driver path", () => {
     const phases = entries.map((e) => e.phase)
     expect(phases).toContain("exec-error")
     const errEntry = entries.find((e) => e.phase === "exec-error")
-    expect(errEntry?.error).toBeInstanceOf(Error)
+    expect(errEntry?.error).toEqual({ name: "Error" })
     expect(errEntry?.durationMs).toBeGreaterThanOrEqual(0)
   })
 
@@ -355,7 +362,7 @@ describe("debugLogger — plays nicely with other plugins", () => {
     expect(params).toEqual(["Z"])
     expect(entries).toHaveLength(1)
     expect(entries[0]?.sql).toBe(sql)
-    expect(entries[0]?.params).toEqual(params)
+    expect(entries[0]?.params).toEqual(["<string>"])
   })
 
   it("transaction-scoped queries are observed without double-firing setup", async () => {

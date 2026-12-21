@@ -60,7 +60,8 @@ src/cli/commands/
 src/dialect/
   capabilities.ts features.ts make.ts mssql.ts mysql.ts pg.ts sqlite.ts types.ts version.ts
 src/driver/
-  execute.ts insert-id.ts lease.ts result-plan.ts result-sources.ts scope.ts transaction.ts types.ts
+  execute.ts insert-id.ts lease.ts listeners.ts log.ts redact.ts result-plan.ts result-sources.ts
+  scope.ts statement.ts transaction.ts types.ts
 src/drivers/
   better-sqlite3.ts mssql.ts mysql2.ts pg.ts
 src/introspect/
@@ -115,7 +116,7 @@ What the directories hold:
 - `src/printer/`: `BasePrinter`, the per-dialect printers, the DDL printer, the TCL printer.
 - `src/plugin/`: plugin factories (`softDelete`, `audit`, `multiTenant`, `caslAuthz`, ...), `PluginManager`, hooks, `validate-targets.ts`, `row-scope.ts` (the shared filter for every table position), `all-rows.ts` (the WHERE check), `late-bound.ts` (per-call tenant id and ability for compiled queries), `table-key.ts` (a plugin names a table by its schema key, `"billing.invoices"` included).
 - `src/casl/`: `ucast-to-ast.ts` and `caslToSumakWhere`.
-- `src/driver/`: the Driver interface, `execute.ts`, `transaction.ts` (BEGIN, savepoint, pin), `scope.ts` (one transaction, savepoint or pinned connection; a FIFO lock for single-connection drivers), `lease.ts` (a pooled connection: destroyed after a failed COMMIT/ROLLBACK or an abort mid-statement).
+- `src/driver/`: the Driver interface, `execute.ts`, `transaction.ts` (BEGIN, savepoint, pin), `scope.ts` (one transaction, savepoint or pinned connection; a FIFO lock for single-connection drivers), `statement.ts` (what an event says about its statement), `redact.ts` (how parameters and errors print), `lease.ts` (a pooled connection: destroyed after a failed COMMIT/ROLLBACK or an abort mid-statement).
 - `src/drivers/`: the pg, mysql2, better-sqlite3 and mssql adapters (`sumak/drivers/*`).
 - `src/migrate/`: diff, runner, schema objects, routines, policies, live readers per dialect.
 - `src/introspect/`: catalog readers per dialect, `generateSchemaCode`.
@@ -130,7 +131,7 @@ What the directories hold:
 
 The public API is the new core in `src/query`. Internals (AST factories, printer classes, DDL builder classes, normalize and optimize internals, plugin classes) are not exported. The breaking changes from 0.2.x are in [MIGRATION.md](./MIGRATION.md).
 
-- `sumak({ dialect, schema, driver?, plugins?, hooks?, onQuery?, normalize?, optimize?, maxParameters? })` (`optimize: { rules }`) returns `Sumak<S, D>`. `tables` is gone: the schema is `defineSchema({ tables, casing?, enums?, schemas?, sequences?, roles?, grants? })` with the chained `.views()`, `.functions()`, `.triggers()`, `.rls()` and `.policies()`.
+- `sumak({ dialect, schema, driver?, plugins?, hooks?, onQuery?, onQueryError?, log?, sqlComments?, normalize?, optimize?, maxParameters? })` (`optimize: { rules }`) returns `Sumak<S, D>`. `tables` is gone: the schema is `defineSchema({ tables, casing?, enums?, schemas?, sequences?, roles?, grants? })` with the chained `.views()`, `.functions()`, `.triggers()`, `.rls()` and `.policies()`.
 - The dialect is in the type. `Dialect<D>` and `Supports<D, F>` gate statements (RETURNING, ON CONFLICT, MERGE, UPDATE ... FROM, ...) at compile time; functions a database lacks are not exported from its entry. A dialect carries the server version it targets (the oldest supported release when none is given); a feature newer than it throws `UnsupportedDialectFeatureError` at compile, and a literal version also narrows the types. Anything else that is unsupported throws the same error at compile. A statement over the database's parameter or row limit throws `ParameterLimitError`, a name over its limit `IdentifierTooLongError`.
 - Every callback gets the scope, a map of alias to row: `.where(({ users }) => users.id.eq(1))`. The null-extended side of an outer join is nullable; the output row holds only what was selected.
 - One `Expression<T>` class carries the operators as methods. `and`, `or`, `not`, `exists`, `notExists`, `scalar`, `val`, `column`, `expr`, `sql` and `placeholder` are exported from `sumak`.
@@ -248,6 +249,15 @@ db.hook("result:transform", (rows) => {
 ```
 
 Order in `compile()`: `<verb>:before`, `query:before`, rewrite rules, plugins, normalize, all-rows check, printer, `query:after`. A before-hook never sees plugin predicates and cannot remove them.
+
+### Query events
+
+Every statement run through an instance gives `onQuery` a start and an end or error event. `operation`, `table`, `tables`, `label`, `crossTenantReason` and `sensitiveParams` come from the final AST (`src/driver/statement.ts`, a non-enumerable property of the compiled query), never from the SQL text; `txId`, `depth` and `attempt` come from the scope. `{ ...query }` loses them.
+
+- `.label(name)` and the run option `label` (it wins) name a statement; `sqlComments: true` sends `/* label=... */` before it. A label outside `[A-Za-z0-9 _.:/-]{1,128}` throws. `toSQL()` never changes. A statement name is a hash of the text sent.
+- `onQuery` gets raw values. `log`, `debugLogger` and `sumak/otel` print types only, unless `params` says otherwise, and never the message of a driver error (`src/driver/redact.ts`).
+- `.sensitive()` on a column hides its parameters everywhere. With one such column in the schema, a parameter not tied to a column that is not sensitive is hidden too (the marking pass is in `src/query/param-codecs.ts`).
+- What a listener throws or rejects with goes to `onQueryError`, else once per listener to `console.error` (`src/driver/listeners.ts`).
 
 ### Schema as code
 

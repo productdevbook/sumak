@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { runStream } from "../../src/driver/execute.ts"
+import type { RunContext } from "../../src/driver/execute.ts"
 import type { Driver, QueryEvent } from "../../src/driver/types.ts"
 
 // runStream is the execute-layer helper that wraps Driver.stream (or
@@ -33,6 +34,15 @@ function driverWithoutStream(rows: Record<string, unknown>[]): Driver {
 }
 
 const query = { sql: "SELECT 1", params: [] as readonly unknown[] }
+const listening = (emit: (event: QueryEvent) => void): RunContext => ({
+  emit,
+  engine: "pg",
+  sqlComments: false,
+  hidesParams: false,
+  txId: undefined,
+  depth: 0,
+  attempt: 1,
+})
 const identity = <T>(rows: T[]): T[] => rows
 
 describe("runStream — native path", () => {
@@ -48,8 +58,12 @@ describe("runStream — native path", () => {
   it("listener: start + end with rowCount = rows yielded", async () => {
     const events: QueryEvent[] = []
     const rows = [{ a: 1 }, { a: 2 }]
-    for await (const _row of runStream(driverWithStream(rows), query, identity, undefined, (e) =>
-      events.push(e),
+    for await (const _row of runStream(
+      driverWithStream(rows),
+      query,
+      identity,
+      undefined,
+      listening((e) => events.push(e)),
     )) {
       // consume
       void _row
@@ -66,8 +80,12 @@ describe("runStream — native path", () => {
     const events: QueryEvent[] = []
     const rows = [{ a: 1 }, { a: 2 }, { a: 3 }, { a: 4 }]
     let count = 0
-    for await (const _row of runStream(driverWithStream(rows), query, identity, undefined, (e) =>
-      events.push(e),
+    for await (const _row of runStream(
+      driverWithStream(rows),
+      query,
+      identity,
+      undefined,
+      listening((e) => events.push(e)),
     )) {
       count++
       if (count === 2) break
@@ -97,7 +115,7 @@ describe("runStream — fallback path (driver has no stream())", () => {
       query,
       identity,
       undefined,
-      (e) => events.push(e),
+      listening((e) => events.push(e)),
     )) {
       void _row
     }
@@ -119,8 +137,12 @@ describe("runStream — error propagation", () => {
       },
     }
     await expect(async () => {
-      for await (const _row of runStream(driver, query, identity, undefined, (e) =>
-        events.push(e),
+      for await (const _row of runStream(
+        driver,
+        query,
+        identity,
+        undefined,
+        listening((e) => events.push(e)),
       )) {
         void _row
       }

@@ -21,10 +21,9 @@ import type { CompiledQueryFn } from "../builder/compiled.ts"
 import { ExplainBuilder } from "../builder/explain.ts"
 import { compiledFor } from "../builder/runners.ts"
 import type { Supports } from "../dialect/features.ts"
-import type { OneOptions, SumakExecutor } from "../driver/execute.ts"
+import type { OneOptions, RunOptions, SumakExecutor } from "../driver/execute.ts"
 import {
   bounded,
-  listenerFor,
   resultTransformer,
   runFirst,
   runOne,
@@ -32,6 +31,7 @@ import {
   runStream,
   MissingDriverError,
 } from "../driver/execute.ts"
+import { assertLabel } from "../driver/statement.ts"
 import {
   EmptyQueryError,
   ConflictingClausesError,
@@ -189,6 +189,8 @@ interface State {
   readonly windows: Chain<NamedWindow> | undefined
   readonly flags: number
   readonly softDeleteMode: SoftDeleteMode | undefined
+  readonly crossTenantReason: string | undefined
+  readonly label: string | undefined
   /** A `before` page runs in reverse order; its rows are turned back to the order of an `after` page. */
   readonly reversed: boolean
 }
@@ -378,7 +380,8 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
 
   /**
    * Opts this query out of the `multiTenant({ strict: true })` check that stops a listed and
-   * an unlisted table meeting in one SELECT. Listed tables stay filtered. Give the reason.
+   * an unlisted table meeting in one SELECT. Listed tables stay filtered. Give the reason; query
+   * events carry it as `crossTenantReason`.
    *
    * @example
    * ```ts
@@ -393,8 +396,27 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // params: [1]
    * ```
    */
-  crossTenant(_opts: { reason: string }): SelectBuilder<S, O, D, Dia> {
-    return this.#next({ flags: this.#state.flags | QueryFlags.CrossTenantOptOut })
+  crossTenant(opts: { reason: string }): SelectBuilder<S, O, D, Dia> {
+    return this.#next({
+      flags: this.#state.flags | QueryFlags.CrossTenantOptOut,
+      crossTenantReason: opts.reason,
+    })
+  }
+
+  /**
+   * Names the statement in query events, logs and spans. `toSQL()` does not change; with
+   * `sumak({ sqlComments: true })` the text sent starts with `/* label=... *\/`. The run option
+   * `label` wins over it. Only the outermost
+   * statement's label counts. Use fixed names written in the code, never a value from a request.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").label("users.ids").toSQL()
+   * // SELECT "id" FROM "users"
+   * ```
+   */
+  label(name: string): SelectBuilder<S, O, D, Dia> {
+    return this.#next({ label: assertLabel(name) })
   }
 
   /**
@@ -1371,6 +1393,8 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     if (st.windows) node.windows = toArray(st.windows)
     if (st.flags !== 0) node.flags = st.flags
     if (st.softDeleteMode) node.softDeleteMode = st.softDeleteMode
+    if (st.crossTenantReason !== undefined) node.crossTenantReason = st.crossTenantReason
+    if (st.label !== undefined) node.label = st.label
     let compound: SelectNode = node
     for (const next of toArray(st.setOps)) compound = attachSetOp(compound, next)
     if (compound.setOp) node.setOp = compound.setOp
@@ -1403,7 +1427,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "id", "name" FROM "users"
    * ```
    */
-  async many(options?: { signal?: AbortSignal }): Promise<O[]> {
+  async many(options?: RunOptions): Promise<O[]> {
     const exec = this.#executor()
     const ast = this.build()
     const rows = await runQuery(
@@ -1411,7 +1435,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
       this.#ctx.compile(ast),
       resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
       options,
-      listenerFor(exec),
+      exec.runContext?.(),
     )
     return (this.#state.reversed ? rows.toReversed() : rows) as unknown as O[]
   }
@@ -1438,7 +1462,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
       this.#ctx.compile(ast),
       resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
       options,
-      listenerFor(exec),
+      exec.runContext?.(),
     )
     return row as unknown as O
   }
@@ -1452,7 +1476,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "id", "name" FROM "users" ORDER BY "id" ASC
    * ```
    */
-  async first(options?: { signal?: AbortSignal }): Promise<O | null> {
+  async first(options?: RunOptions): Promise<O | null> {
     if (this.#state.reversed) return ((await this.many(options)).at(0) ?? null) as O | null
     const exec = this.#executor()
     const ast = bounded(this.build(), 1)
@@ -1461,7 +1485,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
       this.#ctx.compile(ast),
       resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
       options,
-      listenerFor(exec),
+      exec.runContext?.(),
     )
     return row as unknown as O | null
   }
@@ -1477,13 +1501,13 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // SELECT "id", "name" FROM "users"
    * ```
    */
-  stream(options?: { signal?: AbortSignal }): AsyncIterable<O> {
+  stream(options?: RunOptions): AsyncIterable<O> {
     const exec = this.#executor()
     exec.assertStreamable?.()
     return this.#rows(exec, options)
   }
 
-  async *#rows(exec: SumakExecutor, options?: { signal?: AbortSignal }): AsyncIterable<O> {
+  async *#rows(exec: SumakExecutor, options?: RunOptions): AsyncIterable<O> {
     const ast = this.build()
     if (this.#state.reversed) {
       for (const row of (await this.many(options)) as O[]) yield row
@@ -1494,7 +1518,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
       this.#ctx.compile(ast),
       resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
       options,
-      listenerFor(exec),
+      exec.runContext?.(),
     )) {
       yield row as unknown as O
     }
@@ -1657,6 +1681,8 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
       windows: undefined,
       flags: 0,
       softDeleteMode: undefined,
+      crossTenantReason: undefined,
+      label: undefined,
       reversed: false,
     })
   }

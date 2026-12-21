@@ -91,7 +91,11 @@ declare module "better-sqlite3" {
   }
 }
 declare module "@opentelemetry/api" {
-  export const trace: { getTracer(name: string): any }
+  export const context: { active(): unknown }
+  export const trace: {
+    getTracer(name: string): any
+    setSpan(context: unknown, span: unknown): unknown
+  }
 }
 `
 

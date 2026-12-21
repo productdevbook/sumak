@@ -44,14 +44,19 @@ export interface ResultContext {
  *
  * Listeners passed to `addOnQuery` are chained alongside the listener
  * configured via `sumak({ onQuery })`; sumak invokes each listener
- * exactly once per query event and swallows their thrown errors (so an
- * observability bug can't take down a query).
+ * exactly once per query event. What a listener throws or rejects with goes
+ * to `onQueryError` or the console and never reaches the query.
  */
 export interface SumakPluginSetupContext {
   /** Register a lifecycle hook. Returns an unregister function. */
   hook<K extends HookName>(name: K, handler: SumakHooks[K]): () => void
   /** Append an extra `onQuery` listener. Fires after the user-provided one. */
   addOnQuery(listener: OnQueryListener): void
+  /**
+   * Runs `call` for `listener` outside a query event, such as from a `query:after` hook: what it
+   * throws or rejects with is reported as an error of that listener.
+   */
+  observe(listener: OnQueryListener, call: () => unknown): void
 }
 
 /** The views the schema defines, which a row-scoping plugin must know to refuse the ones that bypass it. */

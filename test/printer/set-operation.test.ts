@@ -224,6 +224,18 @@ describe("a set-operation operand with its own WITH", () => {
       'The WITH name "x" is defined with different queries by operand 1 and operand 2',
     )
   })
+
+  it("takes two bodies that differ only in a label or a cross-tenant reason as one", () => {
+    const operand = (name: string, reason: string) =>
+      roots.pg
+        .with("x", roots.pg.selectFrom("users").select("id").label(name).crossTenant({ reason }))
+        .selectFrom("x")
+        .select("id")
+    const sql =
+      'WITH "x" AS (SELECT "id" FROM "users") SELECT "id" FROM "x" UNION SELECT "id" FROM "x"'
+    expect(operand("a", "r").union(operand("b", "r")).toSQL().sql).toBe(sql)
+    expect(operand("a", "r").union(operand("a", "s")).toSQL().sql).toBe(sql)
+  })
 })
 
 describe("INTERSECT ALL and EXCEPT ALL", () => {

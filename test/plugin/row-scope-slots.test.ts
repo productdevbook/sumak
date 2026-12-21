@@ -74,6 +74,8 @@ const kinds = {
     windows: "nested",
     flags: "none",
     softDeleteMode: "none",
+    crossTenantReason: "none",
+    label: "none",
   } satisfies Record<keyof SelectNode, Kind>,
   insert: {
     type: "none",
@@ -89,6 +91,7 @@ const kinds = {
     defaultValues: "none",
     overriding: "none",
     flags: "none",
+    label: "none",
   } satisfies Record<keyof InsertNode, Kind>,
   update: {
     type: "none",
@@ -104,6 +107,7 @@ const kinds = {
     flags: "none",
     softDeleteMode: "none",
     allRows: "none",
+    label: "none",
   } satisfies Record<keyof UpdateNode, Kind>,
   delete: {
     type: "none",
@@ -117,6 +121,7 @@ const kinds = {
     limit: "nested",
     flags: "none",
     allRows: "none",
+    label: "none",
   } satisfies Record<keyof DeleteNode, Kind>,
   merge: {
     type: "none",
@@ -128,6 +133,7 @@ const kinds = {
     returning: "nested",
     ctes: "nested",
     flags: "none",
+    label: "none",
   } satisfies Record<keyof MergeNode, Kind>,
 }
 

@@ -1,4 +1,10 @@
+import { isPlaceholder } from "../builder/compiled.ts"
+import { formatParams, numberedParams, safeError, safeErrorText } from "../driver/redact.ts"
+import type { ParamFormat, SafeError } from "../driver/redact.ts"
+import { positions, statementInfoOf } from "../driver/statement.ts"
 import type { OnQueryListener, QueryEvent } from "../driver/types.ts"
+import type { CompiledQuery } from "../types.ts"
+import { LateValue } from "./late-bound.ts"
 import type { SumakPlugin, SumakPluginSetupContext } from "./types.ts"
 
 /**
@@ -18,13 +24,19 @@ export type DebugLogPhase = "compile" | "exec-start" | "exec-end" | "exec-error"
 export interface DebugLogEntry {
   readonly phase: DebugLogPhase
   readonly sql: string
-  readonly params: readonly unknown[]
+  /** Each parameter as text, by {@link DebugLoggerConfig.params}; never the raw value. */
+  readonly params: readonly string[]
+  /** The name given to `.label()` or the run option `label`. */
+  readonly label?: string
   /** Wall-clock duration of the driver call. Populated on `exec-end` / `exec-error`. */
   readonly durationMs?: number
   /** Row count returned by `driver.query` (or affected rows from `execute`). Populated on `exec-end`. */
   readonly rowCount?: number
-  /** Thrown value from the driver. Populated on `exec-error`. */
-  readonly error?: unknown
+  /**
+   * What failed, without the values a database quotes in its messages. Populated on `exec-error`;
+   * the thrown error itself is on the `onQuery` event.
+   */
+  readonly error?: SafeError
   /**
    * `true` when `slowQueryMs` is configured and the `exec-end` event
    * exceeded the threshold. Lets a sink colour or route slow queries
@@ -39,10 +51,17 @@ export interface DebugLogEntry {
 export interface DebugLoggerConfig {
   /**
    * Destination for log entries. Defaults to a human-readable
-   * `console.log` formatter that prints `[PHASE] sql -- params: [...]`,
-   * with optional ANSI colour on the phase tag.
+   * `console.log` formatter that prints `[PHASE] sql -- $1=<string>`,
+   * with optional ANSI colour on the phase tag. What it throws or rejects
+   * with goes to `onQueryError`.
    */
-  sink?: (entry: DebugLogEntry) => void
+  sink?: (entry: DebugLogEntry) => unknown
+  /**
+   * How parameters are printed. `"redact"` prints types (`$1=<string>`), `"show"` prints values
+   * and the message of a failed statement, and a function prints what it returns. A parameter of a
+   * `.sensitive()` column prints `<redacted>` under all three. Default: `"redact"`
+   */
+  params?: ParamFormat
   /**
    * Returning `false` skips the entry. Use this to filter out noisy
    * health-check queries (`SELECT 1`, `BEGIN`, …) before they reach the
@@ -98,12 +117,27 @@ function paintPhase(phase: DebugLogPhase, useColor: boolean, slow: boolean): str
   return `${ANSI[colorKey]}[${tag.toUpperCase()}]${ANSI.reset}`
 }
 
+function printedParams(
+  params: readonly unknown[],
+  sensitive: readonly number[],
+  format: ParamFormat,
+): string[] {
+  const unbound = new Set(
+    positions(params.length).filter(
+      (i) => isPlaceholder(params[i]) || params[i] instanceof LateValue,
+    ),
+  )
+  return formatParams(params, [...sensitive, ...unbound], format).map((text, i) =>
+    unbound.has(i) ? "<placeholder>" : text,
+  )
+}
+
 function defaultSink(useColor: boolean): (entry: DebugLogEntry) => void {
   return (entry) => {
     const tag = paintPhase(entry.phase, useColor, entry.slow === true)
     const parts: string[] = [tag, entry.sql]
     if (entry.params.length > 0) {
-      parts.push(`-- params: ${JSON.stringify(entry.params)}`)
+      parts.push(`-- ${numberedParams(entry.params)}`)
     }
     if (entry.durationMs !== undefined) {
       parts.push(`(${entry.durationMs.toFixed(2)}ms)`)
@@ -112,8 +146,7 @@ function defaultSink(useColor: boolean): (entry: DebugLogEntry) => void {
       parts.push(`rows=${entry.rowCount}`)
     }
     if (entry.error !== undefined) {
-      const msg = entry.error instanceof Error ? entry.error.message : String(entry.error)
-      parts.push(`error=${msg}`)
+      parts.push(`error=${safeErrorText(entry.error)}`)
     }
     console.log(parts.join(" "))
   }
@@ -158,31 +191,36 @@ function defaultSink(useColor: boolean): (entry: DebugLogEntry) => void {
  */
 export class DebugLoggerPlugin implements SumakPlugin {
   readonly name = "debug-logger"
-  private readonly sink: (entry: DebugLogEntry) => void
+  private readonly sink: (entry: DebugLogEntry) => unknown
   private readonly filter?: (entry: DebugLogEntry) => boolean
   private readonly slowQueryMs?: number
+  private readonly params: ParamFormat
 
   constructor(config: DebugLoggerConfig = {}) {
     const useColor = config.color ?? detectTty()
     this.sink = config.sink ?? defaultSink(useColor)
     this.filter = config.filter
     this.slowQueryMs = config.slowQueryMs
+    this.params = config.params ?? "redact"
   }
 
-  /**
-   * Push an entry through the optional filter, then the sink. Sink
-   * throws are swallowed to match the observability contract — a
-   * logger bug must never take down a query, whether we're feeding the
-   * sink from the `query:after` hook (which propagates) or the
-   * `onQuery` listener (which already silences throws).
-   */
-  private emit(entry: DebugLogEntry): void {
-    try {
-      if (this.filter && !this.filter(entry)) return
-      this.sink(entry)
-    } catch {
-      // Same swallow policy as driver/execute.ts emit().
-    }
+  /** The result goes back to the caller: a rejected promise of an async sink is reported there. */
+  private emit(entry: DebugLogEntry): unknown {
+    return this.filter && !this.filter(entry) ? undefined : this.sink(entry)
+  }
+
+  private compiled(query: CompiledQuery): unknown {
+    const info = statementInfoOf(query)
+    return this.emit({
+      phase: "compile",
+      sql: query.sql,
+      params: printedParams(
+        query.params,
+        info?.sensitiveParams(query.params.length) ?? [],
+        this.params,
+      ),
+      ...(info?.label === undefined ? {} : { label: info.label }),
+    })
   }
 
   /**
@@ -192,56 +230,54 @@ export class DebugLoggerPlugin implements SumakPlugin {
    * Sumak + driver.
    */
   asOnQueryListener(): OnQueryListener {
-    return (event: QueryEvent) => {
+    return (event: QueryEvent): unknown => {
+      const slow =
+        event.phase === "end" &&
+        this.slowQueryMs !== undefined &&
+        event.durationMs >= this.slowQueryMs
+      if (event.phase === "end" && this.slowQueryMs !== undefined && !slow) return undefined
+      const entry = {
+        sql: event.sql,
+        params: printedParams(event.params, event.sensitiveParams, this.params),
+        ...(event.label === undefined ? {} : { label: event.label }),
+      }
       switch (event.phase) {
-        case "start": {
-          this.emit({ phase: "exec-start", sql: event.sql, params: event.params })
-          return
-        }
+        case "start":
+          return this.emit({ phase: "exec-start", ...entry })
         case "end": {
-          const slow = this.slowQueryMs !== undefined && event.durationMs >= this.slowQueryMs
-          if (this.slowQueryMs !== undefined && !slow) return
           const rowCount = event.rowCount ?? event.affected
-          this.emit({
+          return this.emit({
             phase: "exec-end",
-            sql: event.sql,
-            params: event.params,
+            ...entry,
             durationMs: event.durationMs,
             ...(rowCount === undefined ? {} : { rowCount }),
             ...(slow ? { slow: true } : {}),
           })
-          return
         }
-        case "error": {
-          this.emit({
+        case "error":
+          return this.emit({
             phase: "exec-error",
-            sql: event.sql,
-            params: event.params,
+            ...entry,
             durationMs: event.durationMs,
-            error: event.error,
+            error: safeError(event.error, this.params === "show"),
           })
-          return
-        }
       }
     }
   }
 
   setup(api: SumakPluginSetupContext): void {
+    const listener = this.asOnQueryListener()
     // Compile phase: fires every time sumak prints an AST to SQL, even
     // when no driver is configured.
     api.hook("query:after", (ctx) => {
-      this.emit({
-        phase: "compile",
-        sql: ctx.query.sql,
-        params: ctx.query.params,
-      })
+      api.observe(listener, () => this.compiled(ctx.query))
       // Returning undefined leaves the compiled query unchanged — the
       // plugin is observer-only.
       return undefined
     })
     // Execute phase: chain alongside the user-provided onQuery
     // listener instead of replacing it.
-    api.addOnQuery(this.asOnQueryListener())
+    api.addOnQuery(listener)
   }
 }
 

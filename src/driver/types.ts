@@ -1,3 +1,4 @@
+import type { Engine } from "../dialect/types.ts"
 import { SumakError } from "../errors.ts"
 import type { CompiledQuery, ParamType } from "../types.ts"
 
@@ -278,12 +279,62 @@ export type { CompiledQuery }
  */
 export type QueryEventKind = "query" | "execute" | "transaction"
 
+/**
+ * What a statement does, read from its AST and never from its SQL text. A set operation is
+ * `SELECT`, an upsert `INSERT`, and `db.softDelete()` / `db.restore()` are `UPDATE`.
+ *
+ * ```ts
+ * import type { QueryEvent, QueryOperation } from "sumak"
+ *
+ * const writes: QueryOperation[] = ["INSERT", "UPDATE", "DELETE", "MERGE"]
+ * const isWrite = (event: QueryEvent) =>
+ *   event.operation !== undefined && writes.includes(event.operation)
+ * ```
+ */
+export type QueryOperation =
+  | "SELECT"
+  | "INSERT"
+  | "UPDATE"
+  | "DELETE"
+  | "MERGE"
+  | "EXPLAIN"
+  | "BEGIN"
+  | "COMMIT"
+  | "ROLLBACK"
+  | "SAVEPOINT"
+  | "RELEASE"
+
 export interface QueryEventBase {
   readonly kind: QueryEventKind
+  /** The text handed to the driver, the label comment included. */
   readonly sql: string
+  /** The raw values. A listener that writes them somewhere must hide `sensitiveParams`. */
   readonly params: readonly unknown[]
   /**
-   * Optional correlation id set to a monotonic integer per
+   * The positions in `params` a log must hide. Empty when no column of the schema is
+   * `.sensitive()`; otherwise every position that is not tied to a column that is not sensitive.
+   */
+  readonly sensitiveParams: readonly number[]
+  /** `"mariadb"` for the MariaDB flavor, else the dialect name. */
+  readonly engine: Engine
+  /** `undefined` for a raw statement and for a `{ sql, params }` the caller built. */
+  readonly operation?: QueryOperation
+  /** The table written, or the FROM table of a SELECT. */
+  readonly table?: string
+  /** Every table the statement names, as sent (`schema.name` when qualified), `table` first. */
+  readonly tables: readonly string[]
+  /** The `id` of the enclosing transaction's BEGIN event; `undefined` outside a transaction. */
+  readonly txId?: number
+  /** 0 outside a transaction, 1 in one, and one more in each savepoint. */
+  readonly depth: number
+  /** Which run of its transaction this is, from 1. */
+  readonly attempt: number
+  /** The run option `label`, else the name given to `.label()`. */
+  readonly label?: string
+  /** The reason given to `.crossTenant()`. */
+  readonly crossTenantReason?: string
+  /**
+   * Correlation id set to a monotonic integer per
    * `onQuery({ phase: "start" })`. The matching `end` / `error` event
    * carries the same id so observers can build spans without racing
    * on (sql, params) identity. Transactions use a single id across
@@ -326,7 +377,24 @@ export type QueryEvent = QueryStartEvent | QueryEndEvent | QueryErrorEvent
  * sumak never awaits it — so a slow observer doesn't become part of
  * the critical path. Observers that need async work (network export,
  * disk logging) should buffer in the handler and flush on their own
- * schedule. Thrown errors from the listener are swallowed so an
- * observability bug never takes down a query.
+ * schedule. What the listener throws, or a promise it returns rejects with,
+ * never reaches the query: it goes to `onQueryError`, or once per listener to
+ * `console.error`.
  */
 export type OnQueryListener = (event: QueryEvent) => void
+
+/**
+ * The `onQueryError` option of `sumak()`: receives every error of an `onQuery` listener, a `log`
+ * function, or a `debugLogger` sink or filter. `event` is `undefined` for the entry
+ * `debugLogger` writes when a statement is compiled.
+ *
+ * ```ts
+ * import { sumak } from "sumak"
+ * import type { OnQueryErrorHandler } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * const onQueryError: OnQueryErrorHandler = (error, event) => console.error(event?.id, error)
+ * sumak({ dialect: pgDialect(), schema, onQueryError })
+ * ```
+ */
+export type OnQueryErrorHandler = (error: unknown, event: QueryEvent | undefined) => void

@@ -1,5 +1,6 @@
 import type {
   ASTNode,
+  BinaryOpNode,
   CTENode,
   ColumnRefNode,
   DeleteNode,
@@ -8,14 +9,15 @@ import type {
   MergeNode,
   ParamNode,
   SelectNode,
+  TableRefNode,
   UpdateNode,
 } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
 import { jsonCodec } from "../schema/codec.ts"
-import type { ColumnBuilder } from "../schema/column.ts"
+import type { ColumnBuilder, ColumnDef } from "../schema/column.ts"
 import { paramTypeOf } from "../schema/param-type.ts"
 import type { SQLDialect } from "../types.ts"
-import { cteNames, resolveColumn, scopeOf, statementRefs } from "./scope-resolve.ts"
+import { cteNames, findTable, resolveColumn, scopeOf, statementRefs } from "./scope-resolve.ts"
 import type { Scope as ScopeOf } from "./scope-resolve.ts"
 
 type Columns = Readonly<Record<string, ColumnBuilder<any, any, any>>>
@@ -26,16 +28,52 @@ export type CodecTables = Readonly<Record<string, { readonly columns: Columns }>
 type Scope = ScopeOf<CodecTables[string], undefined>
 
 const COMPARISONS: ReadonlySet<string> = new Set(["=", "!=", "<>", ">", ">=", "<", "<="])
+const MATCHES: ReadonlySet<string> = new Set([
+  "LIKE",
+  "NOT LIKE",
+  "ILIKE",
+  "NOT ILIKE",
+  "IS DISTINCT FROM",
+  "IS NOT DISTINCT FROM",
+])
+
+type Assignment = { column: string; value: ExpressionNode }
+
+/** True when a column of the schema is `.sensitive()`. */
+export function hasSensitiveColumn(tables: CodecTables): boolean {
+  return Object.values(tables).some((table) =>
+    Object.values(table.columns).some((column) => column._def.sensitive === true),
+  )
+}
 
 class Annotate extends ASTWalker {
   readonly #tables: CodecTables
   readonly #typed: boolean
+  readonly #marks: boolean
   readonly #scopes: Scope[] = []
 
-  constructor(tables: CodecTables, dialect: SQLDialect | undefined) {
+  constructor(tables: CodecTables, dialect: SQLDialect | undefined, marks: boolean) {
     super()
     this.#tables = tables
     this.#typed = dialect === "mssql"
+    this.#marks = marks
+  }
+
+  #markedBy(def: ColumnDef | undefined, value: ExpressionNode): ExpressionNode {
+    if (!this.#marks || value.type !== "param" || value.visible) return value
+    return def === undefined || def.sensitive ? value : Object.freeze({ ...value, visible: true })
+  }
+
+  /** Marks a value written to `column` of `table`. */
+  #written(value: ExpressionNode, table: TableRefNode, column: string): ExpressionNode {
+    const columns = findTable(this.#tables, table)?.table.columns
+    const def =
+      columns !== undefined && Object.hasOwn(columns, column) ? columns[column]!._def : undefined
+    return this.#markedBy(def, value)
+  }
+
+  #assigned(set: Assignment[], table: TableRefNode): Assignment[] {
+    return set.map((s) => ({ ...s, value: this.#written(s.value, table, s.column) }))
   }
 
   #scopeOf(node: ASTNode): Scope {
@@ -58,10 +96,11 @@ class Annotate extends ASTWalker {
   override visitUpdate(node: UpdateNode): UpdateNode {
     return this.#within(this.#scopeOf(node), () => {
       const visited = super.visitUpdate(node)
-      if (!this.#typed) return visited
+      if (!this.#typed && !this.#marks) return visited
       let changed = false
       const set = visited.set.map((s) => {
-        const value = this.#annotated(s.value, { column: s.column })
+        const typed = this.#typed ? this.#annotated(s.value, { column: s.column }) : s.value
+        const value = this.#written(typed, visited.table, s.column)
         if (value === s.value) return s
         changed = true
         return { ...s, value }
@@ -76,13 +115,15 @@ class Annotate extends ASTWalker {
 
   override visitInsert(node: InsertNode): InsertNode {
     return this.#within(this.#scopeOf(node), () => {
-      const visited = super.visitInsert(node)
-      if (!this.#typed) return visited
+      const visited = this.#upsert(super.visitInsert(node))
+      if (!this.#typed && !this.#marks) return visited
       let changed = false
       const values = visited.values.map((row) =>
         row.map((value, i) => {
           const column = visited.columns[i]
-          const next = column === undefined ? value : this.#annotated(value, { column })
+          if (column === undefined) return value
+          const typed = this.#typed ? this.#annotated(value, { column }) : value
+          const next = this.#written(typed, visited.table, column)
           if (next !== value) changed = true
           return next
         }),
@@ -91,31 +132,68 @@ class Annotate extends ASTWalker {
     })
   }
 
+  #upsert(node: InsertNode): InsertNode {
+    if (!this.#marks) return node
+    const { onConflict, onDuplicateKeyUpdate, table } = node
+    if (onDuplicateKeyUpdate !== undefined) {
+      return { ...node, onDuplicateKeyUpdate: this.#assigned(onDuplicateKeyUpdate, table) }
+    }
+    if (onConflict === undefined || onConflict.action === "nothing") return node
+    const action = { set: this.#assigned(onConflict.action.set, table) }
+    return { ...node, onConflict: { ...onConflict, action } }
+  }
+
   override visitMerge(node: MergeNode): MergeNode {
     const scope = this.#scopeOf(node)
     if (node.source.type === "table_ref") {
       const source = scope.sources.get(node.source.alias ?? node.source.name)
       if (source !== undefined) scope.sources.set(node.sourceAlias, source)
     }
-    return this.#within(scope, () => super.visitMerge(node))
+    return this.#within(scope, () => {
+      const visited = super.visitMerge(node)
+      if (!this.#marks) return visited
+      const whens = visited.whens.map((when) => {
+        if (when.type === "not_matched") {
+          const values = when.values.map((value, i) =>
+            this.#written(value, visited.target, when.columns[i]!),
+          )
+          return { ...when, values }
+        }
+        return when.set === undefined
+          ? when
+          : { ...when, set: this.#assigned(when.set, visited.target) }
+      })
+      return { ...visited, whens }
+    })
   }
 
-  #columnOf(
+  #found(
     ref: Pick<ColumnRefNode, "column" | "table">,
-  ): { codec: ParamNode["codec"]; dataType: string; label: string } | undefined {
+  ): { def: ColumnDef; label: string } | undefined {
     const found = resolveColumn(this.#scopes, ref.table, ref.column, (s, c) =>
       s.kind === "table" ? Object.hasOwn(s.table.columns, c) : false,
     )
     if (found.kind !== "source" || found.source.kind !== "table") return undefined
     const { name, table } = found.source
     if (!Object.hasOwn(table.columns, ref.column)) return undefined
-    const def = table.columns[ref.column]!._def
+    return { def: table.columns[ref.column]!._def, label: `${name}.${ref.column}` }
+  }
+
+  #columnOf(
+    ref: Pick<ColumnRefNode, "column" | "table">,
+  ): { codec: ParamNode["codec"]; dataType: string; label: string } | undefined {
+    const found = this.#found(ref)
+    if (found === undefined) return undefined
+    const { def, label } = found
     if (def.codec === undefined && !this.#typed) return undefined
-    return {
-      codec: def.codec,
-      dataType: def.dialectTypes?.mssql ?? def.dataType,
-      label: `${name}.${ref.column}`,
-    }
+    return { codec: def.codec, dataType: def.dialectTypes?.mssql ?? def.dataType, label }
+  }
+
+  /** `operand` with what the column it is compared with says about it. */
+  #tied(operand: ExpressionNode, against: ExpressionNode): ExpressionNode {
+    const typed = this.#annotated(operand, against)
+    if (!this.#marks || typed.type !== "param" || against.type !== "column_ref") return typed
+    return this.#markedBy(this.#found(against)?.def, typed)
   }
 
   #annotated(
@@ -138,19 +216,26 @@ class Annotate extends ASTWalker {
     })
   }
 
+  /** The pattern of a LIKE and the operand of IS DISTINCT FROM: marked, not encoded. */
+  #matched(node: BinaryOpNode): BinaryOpNode {
+    if (!this.#marks || !MATCHES.has(node.op) || node.left.type !== "column_ref") return node
+    const right = this.#markedBy(this.#found(node.left)?.def, node.right)
+    return right === node.right ? node : Object.freeze({ ...node, right })
+  }
+
   override visitExpression(expr: ExpressionNode): ExpressionNode {
     const visited = super.visitExpression(expr)
     switch (visited.type) {
       case "binary_op": {
-        if (!COMPARISONS.has(visited.op)) return visited
-        const right = this.#annotated(visited.right, visited.left)
-        const left = this.#annotated(visited.left, visited.right)
+        if (!COMPARISONS.has(visited.op)) return this.#matched(visited)
+        const right = this.#tied(visited.right, visited.left)
+        const left = this.#tied(visited.left, visited.right)
         if (right === visited.right && left === visited.left) return visited
         return Object.freeze({ ...visited, left, right })
       }
       case "between": {
-        const low = this.#annotated(visited.low, visited.expr)
-        const high = this.#annotated(visited.high, visited.expr)
+        const low = this.#tied(visited.low, visited.expr)
+        const high = this.#tied(visited.high, visited.expr)
         if (low === visited.low && high === visited.high) return visited
         return Object.freeze({ ...visited, low, high })
       }
@@ -158,7 +243,7 @@ class Annotate extends ASTWalker {
         if (!Array.isArray(visited.values)) return visited
         let changed = false
         const values = (visited.values as ExpressionNode[]).map((v) => {
-          const next = this.#annotated(v, visited.expr)
+          const next = this.#tied(v, visited.expr)
           if (next !== v) changed = true
           return next
         })
@@ -172,12 +257,14 @@ class Annotate extends ASTWalker {
 
 /**
  * Gives every parameter that is compared with, or written to, a known column the codec of that
- * column, and on SQL Server the type of it.
+ * column, and on SQL Server the type of it. With `marks`, a parameter tied to a column that is not
+ * sensitive is marked `visible`.
  */
 export function annotateParams<N extends ASTNode>(
   node: N,
   tables: CodecTables,
   dialect?: SQLDialect,
+  marks = false,
 ): N {
-  return new Annotate(tables, dialect).visitNode(node) as N
+  return new Annotate(tables, dialect, marks).visitNode(node) as N
 }

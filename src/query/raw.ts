@@ -4,11 +4,11 @@ import {
   runFirst,
   runOne,
   runQuery,
-  listenerFor,
   resultTransformer,
   MissingDriverError,
 } from "../driver/execute.ts"
-import type { SumakExecutor, OneOptions } from "../driver/execute.ts"
+import type { OneOptions, RunOptions, SumakExecutor } from "../driver/execute.ts"
+import { assertLabel } from "../driver/statement.ts"
 import type { ExecuteResult } from "../driver/types.ts"
 import type { CompiledQuery } from "../types.ts"
 import type { QueryContext } from "./context.ts"
@@ -27,18 +27,35 @@ export class RawStatement<R extends Readonly<Record<string, unknown>>> {
     return this.#node
   }
 
+  /**
+   * Names the statement in query events, logs and spans, and with `sumak({ sqlComments: true })`
+   * in a comment before the text sent. The run option `label` wins over it.
+   *
+   * @example
+   * ```ts
+   * db.raw`SELECT 1 AS "one"`.label("health.check").toSQL()
+   * // SELECT 1 AS "one"
+   * ```
+   */
+  label(name: string): RawStatement<R> {
+    return new RawStatement<R>(
+      this.#ctx,
+      Object.freeze({ ...this.#node, label: assertLabel(name) }),
+    )
+  }
+
   toSQL(): CompiledQuery {
     return this.#ctx.compile(this.#node)
   }
 
-  async many(options?: { signal?: AbortSignal }): Promise<R[]> {
+  async many(options?: RunOptions): Promise<R[]> {
     const exec = this.#executor()
     return (await runQuery(
       exec.driver(),
       this.toSQL(),
       resultTransformer(exec, { raw: true }),
       options,
-      listenerFor(exec),
+      exec.runContext?.(),
     )) as unknown as R[]
   }
 
@@ -49,24 +66,24 @@ export class RawStatement<R extends Readonly<Record<string, unknown>>> {
       this.toSQL(),
       resultTransformer(exec, { raw: true }),
       options,
-      listenerFor(exec),
+      exec.runContext?.(),
     )) as unknown as R
   }
 
-  async first(options?: { signal?: AbortSignal }): Promise<R | null> {
+  async first(options?: RunOptions): Promise<R | null> {
     const exec = this.#executor()
     return (await runFirst(
       exec.driver(),
       this.toSQL(),
       resultTransformer(exec, { raw: true }),
       options,
-      listenerFor(exec),
+      exec.runContext?.(),
     )) as unknown as R | null
   }
 
-  async exec(options?: { signal?: AbortSignal }): Promise<ExecuteResult> {
+  async exec(options?: RunOptions): Promise<ExecuteResult> {
     const exec = this.#executor()
-    return runExecute(exec.driver(), this.toSQL(), options, listenerFor(exec))
+    return runExecute(exec.driver(), this.toSQL(), options, exec.runContext?.())
   }
 
   #executor(): SumakExecutor {

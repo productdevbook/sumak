@@ -12,6 +12,8 @@ export interface PrinterOptions {
 /** @experimental */
 export interface Printer {
   print(node: import("../ast/nodes.ts").ASTNode): CompiledQuery
+  /** @internal The positions of the last printed statement whose value a log may show. */
+  readonly visibleParams?: ReadonlySet<number>
   /**
    * Convert one value into the form the driver accepts.
    *

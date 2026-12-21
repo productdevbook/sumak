@@ -1,17 +1,26 @@
 import type { ASTNode, SelectNode } from "../ast/nodes.ts"
+import type { Engine } from "../dialect/types.ts"
 import { SumakError } from "../errors.ts"
 import type { ResultContext } from "../plugin/types.ts"
 import type { CompiledQuery } from "../types.ts"
 import { applyResultPlan } from "./result-plan.ts"
 import type { ResultPlan } from "./result-plan.ts"
 import type { OutputSources } from "./result-sources.ts"
+import {
+  assertLabel,
+  positions,
+  statementInfoOf,
+  statementNameOf,
+  withLabelComment,
+} from "./statement.ts"
 import { AbortError } from "./types.ts"
 import type {
   Driver,
   DriverCallOptions,
   ExecuteResult,
-  OnQueryListener,
   QueryEvent,
+  QueryEventBase,
+  QueryEventKind,
   Row,
 } from "./types.ts"
 
@@ -24,10 +33,8 @@ import type {
  * query produced the rows. Builders derive the context from the AST
  * they just compiled and pass it through.
  *
- * `onQuery` is the configured observability listener, or `undefined`
- * if none was registered. Builders call into this via the `runQuery`
- * / `runExecute` helpers below, which emit start / end / error
- * events around the driver call.
+ * `runContext` is what the `runQuery` / `runExecute` helpers below
+ * need to emit start / end / error events around the driver call.
  */
 export interface SumakExecutor {
   driver(): Driver
@@ -39,7 +46,20 @@ export interface SumakExecutor {
   outputSources?(node: ASTNode): OutputSources | undefined
   /** Throws when a result plugin cannot run on rows one at a time. */
   assertStreamable?(): void
-  onQuery?(): OnQueryListener | undefined
+  runContext?(): RunContext
+}
+
+/** What an instance adds to the statements it runs: their events and the label comment. */
+export interface RunContext {
+  /** Calls every listener; never throws. `undefined` when there is none. */
+  readonly emit: ((event: QueryEvent) => void) | undefined
+  readonly engine: Engine
+  readonly sqlComments: boolean
+  /** The schema has a sensitive column, so a parameter nothing is known about is hidden. */
+  readonly hidesParams: boolean
+  readonly txId: number | undefined
+  readonly depth: number
+  readonly attempt: number
 }
 
 export type { ASTNode }
@@ -100,8 +120,24 @@ export function bounded(ast: ASTNode, n: number): ASTNode {
   }) as ASTNode
 }
 
-export interface OneOptions {
+/**
+ * What every method that runs a statement takes: `.many()`, `.one()`, `.first()`, `.exec()`,
+ * `.stream()` and the methods of a compiled query.
+ *
+ * ```ts
+ * import type { RunOptions } from "sumak"
+ *
+ * const options: RunOptions = { label: "users.list", signal: AbortSignal.timeout(1000) }
+ * await db.selectFrom("users").select("id").many(options)
+ * ```
+ */
+export interface RunOptions {
   signal?: AbortSignal
+  /** Names this run in query events; wins over the `.label()` of the statement. */
+  label?: string
+}
+
+export interface OneOptions extends RunOptions {
   /** Returns what `.one()` throws instead of {@link NotFoundError} / {@link TooManyRowsError}. */
   error?: (found: { rowCount: number; sql: string }) => unknown
 }
@@ -146,74 +182,101 @@ export function allocQueryEventId(): number {
   return nextEventId++
 }
 
-/**
- * Emit an event to the optional listener, swallowing any error it
- * throws so an observability bug can never take down the caller.
- * Listener is called synchronously — if they need async work they
- * should buffer and flush on their own schedule.
- */
-function emit(listener: OnQueryListener | undefined, event: QueryEvent): void {
-  if (!listener) return
-  try {
-    listener(event)
-  } catch {
-    // Silenced on purpose — see docstring on OnQueryListener.
-  }
-}
-
 /** Current time in ms with as much precision as the runtime offers. */
-function now(): number {
+export function now(): number {
   return typeof performance !== "undefined" && typeof performance.now === "function"
     ? performance.now()
     : Date.now()
 }
 
+interface Sent {
+  readonly sql: string
+  readonly label: string | undefined
+  readonly call: DriverCallOptions | undefined
+}
+
+/** The text and the options that reach the driver. */
+function sent(
+  query: CompiledQuery,
+  options: (DriverCallOptions & RunOptions) | undefined,
+  context: RunContext | undefined,
+  hints?: DriverCallOptions["hints"],
+): Sent {
+  let call: DriverCallOptions | undefined = options
+  let label = statementInfoOf(query)?.label
+  if (options !== undefined && "label" in options) {
+    const { label: own, ...rest } = options
+    call = rest
+    label = own ?? label
+  }
+  if (label !== undefined) assertLabel(label)
+  let sql = query.sql
+  if (label !== undefined && context?.sqlComments) {
+    sql = withLabelComment(sql, label)
+    // A prepared statement's name stands for one text, and the comment is part of it.
+    if (call?.statementName !== undefined) call = { ...call, statementName: statementNameOf(sql) }
+  }
+  return { sql, label, call: callOptions(query, call, hints) }
+}
+
+function sensitiveParams(query: CompiledQuery, context: RunContext): readonly number[] {
+  const count = query.params.length
+  const known = statementInfoOf(query)?.sensitiveParams(count)
+  return known ?? (context.hidesParams ? positions(count) : [])
+}
+
+function eventBase(
+  kind: QueryEventKind,
+  query: CompiledQuery,
+  statement: Sent,
+  context: RunContext,
+): QueryEventBase {
+  const facts = statementInfoOf(query)?.facts
+  return {
+    kind,
+    sql: statement.sql,
+    params: query.params,
+    sensitiveParams: sensitiveParams(query, context),
+    engine: context.engine,
+    operation: facts?.operation,
+    table: facts?.table,
+    tables: facts?.tables ?? [],
+    txId: context.txId,
+    depth: context.depth,
+    attempt: context.attempt,
+    label: statement.label,
+    crossTenantReason: facts?.crossTenantReason,
+    id: allocQueryEventId(),
+  }
+}
+
 /**
- * Wrap a driver call in start / end / error events for the
- * observability listener. Kept internal because the variance (row
- * count vs affected, kind discriminator) is only needed by the helper
- * functions below — external plugins use the hooks system instead.
+ * Wrap a driver call in start / end / error events. Kept internal because the variance (row count
+ * vs affected) is only needed by the helper functions below; external plugins use the hooks
+ * system instead.
  */
 async function withEvents<T>(
-  listener: OnQueryListener | undefined,
-  kind: "query" | "execute" | "transaction",
-  sql: string,
-  params: readonly unknown[],
+  kind: QueryEventKind,
+  query: CompiledQuery,
+  statement: Sent,
+  context: RunContext | undefined,
   run: () => Promise<T>,
-  endExtras?: (result: T) => { rowCount?: number; affected?: number },
-  txPhase?: "begin" | "commit" | "rollback",
-  id?: number,
+  endExtras: (result: T) => { rowCount?: number; affected?: number },
 ): Promise<T> {
-  const eventId = id ?? allocQueryEventId()
+  const emit = context?.emit
+  if (context === undefined || emit === undefined) return run()
+  const base = eventBase(kind, query, statement, context)
   const start = now()
-  emit(listener, { phase: "start", kind, sql, params, id: eventId, txPhase })
+  emit({ ...base, phase: "start" })
+  let result: T
   try {
-    const result = await run()
-    const extras = endExtras ? endExtras(result) : {}
-    emit(listener, {
-      phase: "end",
-      kind,
-      sql,
-      params,
-      id: eventId,
-      durationMs: now() - start,
-      txPhase,
-      ...extras,
-    })
-    return result
+    result = await run()
   } catch (error) {
-    emit(listener, {
-      phase: "error",
-      kind,
-      sql,
-      params,
-      id: eventId,
-      durationMs: now() - start,
-      txPhase,
-      error,
-    })
+    emit({ ...base, phase: "error", durationMs: now() - start, error })
     throw error
   }
+  emit({ ...base, phase: "end", durationMs: now() - start, ...endExtras(result) })
+  return result
 }
 
 function callOptions(
@@ -238,16 +301,16 @@ export async function runQuery(
   driver: Driver,
   query: CompiledQuery,
   transform: RowTransformer,
-  options?: DriverCallOptions,
-  listener?: OnQueryListener,
+  options?: DriverCallOptions & RunOptions,
+  context?: RunContext,
 ): Promise<Row[]> {
-  const call = callOptions(query, options, transform.hints)
+  const statement = sent(query, options, context, transform.hints)
   const rows = await withEvents(
-    listener,
     "query",
-    query.sql,
-    query.params,
-    () => driver.query(query.sql, query.params, call),
+    query,
+    statement,
+    context,
+    () => driver.query(statement.sql, query.params, statement.call),
     (r) => ({ rowCount: r.length }),
   )
   return transform(rows)
@@ -271,31 +334,22 @@ export function resultTransformer(exec: SumakExecutor, given?: ResultContext): R
 }
 
 /**
- * Pull the listener off an executor, hiding the optional-method
- * boilerplate. Builders thread this into `runQuery` / `runExecute` so
- * the observability events carry through when a listener is set and
- * stay zero-cost when one isn't.
- */
-export function listenerFor(exec: SumakExecutor): OnQueryListener | undefined {
-  return exec.onQuery?.()
-}
-
-/**
  * Run a compiled query that is not expected to return rows (INSERT /
  * UPDATE / DELETE without RETURNING, DDL, TCL).
  */
 export async function runExecute(
   driver: Driver,
   query: CompiledQuery,
-  options?: DriverCallOptions,
-  listener?: OnQueryListener,
+  options?: DriverCallOptions & RunOptions,
+  context?: RunContext,
 ): Promise<ExecuteResult> {
+  const statement = sent(query, options, context)
   return withEvents(
-    listener,
     "execute",
-    query.sql,
-    query.params,
-    () => driver.execute(query.sql, query.params, callOptions(query, options)),
+    query,
+    statement,
+    context,
+    () => driver.execute(statement.sql, query.params, statement.call),
     (r) => ({ affected: r.affected }),
   )
 }
@@ -308,15 +362,15 @@ export async function runOne(
   driver: Driver,
   query: CompiledQuery,
   transform: RowTransformer,
-  options?: DriverCallOptions & Pick<OneOptions, "error">,
-  listener?: OnQueryListener,
+  options?: DriverCallOptions & OneOptions,
+  context?: RunContext,
 ): Promise<Row> {
-  let call: DriverCallOptions | undefined = options
+  let call: (DriverCallOptions & RunOptions) | undefined = options
   let error: OneOptions["error"]
   if (options !== undefined && "error" in options) {
     ;({ error, ...call } = options)
   }
-  const rows = await runQuery(driver, query, transform, call, listener)
+  const rows = await runQuery(driver, query, transform, call, context)
   if (rows.length === 1) return rows[0]!
   if (error !== undefined) throw error({ rowCount: rows.length, sql: query.sql })
   throw rows.length === 0
@@ -331,10 +385,10 @@ export async function runFirst(
   driver: Driver,
   query: CompiledQuery,
   transform: RowTransformer,
-  options?: DriverCallOptions,
-  listener?: OnQueryListener,
+  options?: DriverCallOptions & RunOptions,
+  context?: RunContext,
 ): Promise<Row | null> {
-  const rows = await runQuery(driver, query, transform, options, listener)
+  const rows = await runQuery(driver, query, transform, options, context)
   return rows[0] ?? null
 }
 
@@ -355,19 +409,15 @@ export async function* runStream(
   driver: Driver,
   query: CompiledQuery,
   transform: RowTransformer,
-  options?: DriverCallOptions,
-  listener?: OnQueryListener,
+  options?: DriverCallOptions & RunOptions,
+  context?: RunContext,
 ): AsyncIterable<Row> {
-  const id = allocQueryEventId()
-  const start = perfNow()
-  const call = callOptions(query, options, transform.hints)
-  emit(listener, {
-    phase: "start",
-    kind: "query",
-    sql: query.sql,
-    params: query.params,
-    id,
-  })
+  const statement = sent(query, options, context, transform.hints)
+  const { sql, call } = statement
+  const emit = context?.emit
+  const base = emit && eventBase("query", query, statement, context!)
+  const start = now()
+  if (base) emit({ ...base, phase: "start" })
 
   let yielded = 0
   let errored = false
@@ -377,7 +427,7 @@ export async function* runStream(
       // pass rows through the row transform one by one so a
       // subjectType / masking plugin sees every row regardless of
       // whether it was buffered or streamed.
-      for await (const row of driver.stream(query.sql, query.params, call)) {
+      for await (const row of driver.stream(sql, query.params, call)) {
         const [transformed] = transform([row])
         yielded++
         if (transformed) yield transformed
@@ -387,7 +437,7 @@ export async function* runStream(
       // Not a true stream; documented on `.stream()` so callers
       // know to pair sumak with a streaming-capable driver when
       // memory matters.
-      const rows = await driver.query(query.sql, query.params, call)
+      const rows = await driver.query(sql, query.params, call)
       const transformed = transform(rows)
       for (const row of transformed) {
         if (options?.signal?.aborted)
@@ -398,72 +448,15 @@ export async function* runStream(
     }
   } catch (error) {
     errored = true
-    emit(listener, {
-      phase: "error",
-      kind: "query",
-      sql: query.sql,
-      params: query.params,
-      id,
-      durationMs: perfNow() - start,
-      error,
-    })
+    if (base) emit({ ...base, phase: "error", durationMs: now() - start, error })
     throw error
   } finally {
     // The finally fires for both natural completion and for early
     // `break` from the consumer — in both cases we want an `end`
     // event so observers see the actual rowCount. An explicit
     // `throw` in the try takes the errored path and skips this.
-    if (!errored) {
-      emit(listener, {
-        phase: "end",
-        kind: "query",
-        sql: query.sql,
-        params: query.params,
-        id,
-        durationMs: perfNow() - start,
-        rowCount: yielded,
-      })
+    if (!errored && base) {
+      emit({ ...base, phase: "end", durationMs: now() - start, rowCount: yielded })
     }
-  }
-}
-
-function perfNow(): number {
-  return typeof performance !== "undefined" && typeof performance.now === "function"
-    ? performance.now()
-    : Date.now()
-}
-
-/**
- * Run a function around BEGIN / COMMIT / ROLLBACK events. The
- * transaction runner (see transaction.ts) hands this helper a `beginFn`
- * that actually emits the BEGIN statement, the body, and finally a
- * commit / rollback function — the events are emitted around it here
- * so every driver implementation shares the same observability hooks.
- */
-export async function withTransactionEvents<T>(
-  listener: OnQueryListener | undefined,
-  beginSql: string,
-  body: () => Promise<T>,
-  onCommit: (id: number) => void,
-  onRollback: (id: number) => void,
-): Promise<T> {
-  const id = allocQueryEventId()
-  await withEvents(
-    listener,
-    "transaction",
-    beginSql,
-    [],
-    () => Promise.resolve(),
-    () => ({}),
-    "begin",
-    id,
-  )
-  try {
-    const result = await body()
-    onCommit(id)
-    return result
-  } catch (err) {
-    onRollback(id)
-    throw err
   }
 }

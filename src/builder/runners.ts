@@ -1,8 +1,7 @@
 import type { ASTNode } from "../ast/nodes.ts"
-import type { SumakExecutor } from "../driver/execute.ts"
+import type { RunOptions, SumakExecutor } from "../driver/execute.ts"
 import {
   bounded,
-  listenerFor,
   resultTransformer,
   runExecute,
   runFirst,
@@ -63,7 +62,7 @@ export function runnersFor<P extends Record<string, unknown>, Row>(
     // Carried on every call so the driver can keep the statement prepared. The
     // SQL text behind this name is fixed, so there is nothing to invalidate; a
     // query compiled per call has no name because its text can change.
-    const withName = <T extends { signal?: AbortSignal }>(options?: T) => ({
+    const withName = <T extends RunOptions>(options?: T) => ({
       ...options,
       statementName,
     })
@@ -74,7 +73,7 @@ export function runnersFor<P extends Record<string, unknown>, Row>(
           bind(params),
           resultTransformer(executor, ctx),
           withName(options),
-          listenerFor(executor),
+          executor.runContext?.(),
         )) as unknown as Row[],
       one: async (params, options) => {
         const by = rowsOf(2, bind, statementName)
@@ -83,7 +82,7 @@ export function runnersFor<P extends Record<string, unknown>, Row>(
           by.bind(params),
           resultTransformer(executor, ctx),
           { ...options, statementName: by.statementName },
-          listenerFor(executor),
+          executor.runContext?.(),
         )) as unknown as Row
       },
       first: async (params, options) => {
@@ -93,7 +92,7 @@ export function runnersFor<P extends Record<string, unknown>, Row>(
           by.bind(params),
           resultTransformer(executor, ctx),
           { ...options, statementName: by.statementName },
-          listenerFor(executor),
+          executor.runContext?.(),
         )) as unknown as Row | null
       },
       run: async (params, options) =>
@@ -102,7 +101,7 @@ export function runnersFor<P extends Record<string, unknown>, Row>(
             executor.driver(),
             bind(params),
             withName(options),
-            listenerFor(executor),
+            executor.runContext?.(),
           )
         ).affected,
     }

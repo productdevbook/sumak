@@ -7,10 +7,13 @@ import {
 } from "../errors.ts"
 import { TclPrinter } from "../printer/tcl.ts"
 import type { SQLDialect } from "../types.ts"
-import { allocQueryEventId, runExecute } from "./execute.ts"
+import { allocQueryEventId, now, runExecute } from "./execute.ts"
+import type { RunContext } from "./execute.ts"
 import { Scope, runScoped, untilSettled, withDriverLock } from "./scope.ts"
+import type { TxRun } from "./scope.ts"
+import { StatementInfo, assertLabel, describeStatement } from "./statement.ts"
 import { AbortError } from "./types.ts"
-import type { Driver, OnQueryListener, QueryEvent, TransactionOptions } from "./types.ts"
+import type { Driver, QueryEventBase, TransactionOptions } from "./types.ts"
 
 export type { TransactionOptions } from "./types.ts"
 
@@ -101,61 +104,61 @@ export async function runInTransaction<T>(
     pin: undefined,
     dialect,
     options: {},
-    listener: undefined,
+    context: undefined,
     fn: (scope) => fn(scope.facade),
   })
 }
 
 /**
  * Wrap a transaction in begin / commit / rollback observability events with one id. Statements
- * inside it keep their own events.
+ * inside it keep their own events, and carry that id as `txId`.
  */
-export async function runWithTxEvents<T>(
-  listener: OnQueryListener | undefined,
-  run: () => Promise<T>,
+async function runWithTxEvents<T>(
+  context: RunContext | undefined,
+  label: string | undefined,
+  run: (tx: TxRun) => Promise<T>,
 ): Promise<T> {
-  const id = allocQueryEventId()
-  const emit = (event: QueryEvent): void => {
-    if (!listener) return
-    try {
-      listener(event)
-    } catch {
-      // Observability must never take down a query.
-    }
+  const tx: TxRun = { id: allocQueryEventId(), attempt: 1 }
+  const emit = context?.emit
+  if (context === undefined || emit === undefined) return run(tx)
+  const base: Omit<QueryEventBase, "sql" | "operation"> = {
+    kind: "transaction",
+    params: [],
+    sensitiveParams: [],
+    engine: context.engine,
+    tables: [],
+    txId: tx.id,
+    depth: context.depth + 1,
+    attempt: tx.attempt,
+    label,
+    id: tx.id,
   }
   const start = now()
-  emit({ phase: "start", kind: "transaction", sql: "BEGIN", params: [], id, txPhase: "begin" })
+  emit({ ...base, phase: "start", sql: "BEGIN", operation: "BEGIN", txPhase: "begin" })
+  let result: T
   try {
-    const result = await run()
+    result = await run(tx)
+  } catch (error) {
     emit({
-      phase: "end",
-      kind: "transaction",
-      sql: "COMMIT",
-      params: [],
-      id,
-      durationMs: now() - start,
-      txPhase: "commit",
-    })
-    return result
-  } catch (err) {
-    emit({
+      ...base,
       phase: "error",
-      kind: "transaction",
       sql: "ROLLBACK",
-      params: [],
-      id,
-      durationMs: now() - start,
+      operation: "ROLLBACK",
       txPhase: "rollback",
-      error: err,
+      durationMs: now() - start,
+      error,
     })
-    throw err
+    throw error
   }
-}
-
-function now(): number {
-  return typeof performance !== "undefined" && typeof performance.now === "function"
-    ? performance.now()
-    : Date.now()
+  emit({
+    ...base,
+    phase: "end",
+    sql: "COMMIT",
+    operation: "COMMIT",
+    txPhase: "commit",
+    durationMs: now() - start,
+  })
+  return result
 }
 
 /**
@@ -168,6 +171,7 @@ async function beginCommit<T>(
   options: TransactionOptions,
   signal: AbortSignal | undefined,
   parent: Scope | undefined,
+  tx: TxRun,
   fn: (scope: Scope) => Promise<T>,
   settled: () => void,
 ): Promise<T> {
@@ -198,7 +202,7 @@ async function beginCommit<T>(
     await reset()
     throw new AbortError()
   }
-  const scope = new Scope("transaction", (parent?.depth ?? 0) + 1, driver, parent, signal)
+  const scope = new Scope("transaction", (parent?.depth ?? 0) + 1, driver, parent, signal, tx)
   let value: T
   try {
     value = await runScoped(scope, () => fn(scope), settled)
@@ -230,8 +234,8 @@ export async function runTransaction<T>(args: {
   driver: Driver
   pin: Scope | undefined
   dialect: SQLDialect
-  options: TransactionOptions & { readonly signal?: AbortSignal }
-  listener: OnQueryListener | undefined
+  options: TransactionOptions & { readonly signal?: AbortSignal; readonly label?: string }
+  context: RunContext | undefined
   fn: (scope: Scope) => Promise<T>
 }): Promise<T> {
   const { driver, pin, dialect, fn } = args
@@ -239,32 +243,36 @@ export async function runTransaction<T>(args: {
   const options = pickTransactionOptions(args.options)
   if (signal?.aborted) throw new AbortError()
   assertTransactionOptions(dialect, options)
+  const { label } = args.options
+  if (label !== undefined) assertLabel(label)
 
-  let inner: (settled: () => void) => Promise<T>
+  let inner: (settled: () => void, tx: TxRun) => Promise<T>
   if (pin) {
     pin.check()
-    inner = (settled) =>
-      pin.hold(() => beginCommit(pin.driver, dialect, options, signal, pin, fn, settled))
+    inner = (settled, tx) =>
+      pin.hold(() => beginCommit(pin.driver, dialect, options, signal, pin, tx, fn, settled))
   } else if (driver.transaction) {
-    inner = (settled) =>
+    inner = (settled, tx) =>
       withDriverLock(driver, signal, () =>
         driver.transaction!(
-          async (tx) => {
-            const scope = new Scope("transaction", 1, tx, undefined, signal)
+          async (conn) => {
+            const scope = new Scope("transaction", 1, conn, undefined, signal, tx)
             return runScoped(scope, () => fn(scope), settled)
           },
           signal ? { ...options, signal } : options,
         ),
       )
   } else if (driver.connection === "single") {
-    inner = (settled) =>
+    inner = (settled, tx) =>
       withDriverLock(driver, signal, () =>
-        beginCommit(driver, dialect, options, signal, undefined, fn, settled),
+        beginCommit(driver, dialect, options, signal, undefined, tx, fn, settled),
       )
   } else {
     throw new TransactionNotSupportedError()
   }
-  return runWithTxEvents(args.listener, () => untilSettled(signal, inner))
+  return runWithTxEvents(args.context, label, (tx) =>
+    untilSettled(signal, (settled) => inner(settled, tx)),
+  )
 }
 
 /** `trx.transaction(fn)` inside a transaction: a savepoint on the transaction's connection. */
@@ -272,7 +280,7 @@ export async function runSavepoint<T>(
   parent: Scope,
   dialect: SQLDialect,
   options: object,
-  listener: OnQueryListener | undefined,
+  context: RunContext,
   fn: (scope: Scope) => Promise<T>,
 ): Promise<T> {
   parent.check()
@@ -282,7 +290,12 @@ export async function runSavepoint<T>(
   const name = `sumak_sp_${parent.depth}`
   const printer = new TclPrinter(dialect)
   const send = (node: TclNode): Promise<unknown> =>
-    runExecute(parent.driver, printer.print(node), undefined, listener)
+    runExecute(
+      parent.driver,
+      describeStatement(printer.print(node), new StatementInfo(node)),
+      undefined,
+      context,
+    )
   return parent.hold(async () => {
     await send({ type: "tcl_savepoint", name })
     const child = new Scope("savepoint", parent.depth + 1, parent.driver, parent)

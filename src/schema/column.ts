@@ -141,6 +141,8 @@ export interface ColumnDef {
   readonly arrayDims?: number
   /** Set by `.oneOf()` and, for a `namedEnum` column, by `defineSchema`: the values a text column may hold. */
   readonly oneOf?: readonly string[]
+  /** Set by `.sensitive()`: no log or span of sumak prints a value bound against the column. */
+  readonly sensitive?: boolean
 }
 
 export class ColumnBuilder<
@@ -409,6 +411,23 @@ export class ColumnBuilder<
   $onUpdate(fn: () => Exclude<U, undefined>): ColumnBuilder<S, I, U, D, R, A> {
     if (typeof fn !== "function") throw new InvalidSchemaError("$onUpdate: takes a function")
     return new ColumnBuilder(this._def.dataType, { ...this._def, onUpdateFn: fn })
+  }
+
+  /**
+   * Hides the values of this column in everything sumak writes: `log`, `debugLogger` and
+   * OpenTelemetry spans print `<redacted>`, also with `params: "show"`. With one sensitive column
+   * in the schema, a value that is not tied to a column that is not sensitive is hidden too: one in
+   * raw SQL, in a function call or in `limit()`. SQL, DDL and types do not change, and `onQuery`
+   * still gets the raw values, with their positions in `event.sensitiveParams`.
+   *
+   * ```ts
+   * import { text } from "sumak"
+   *
+   * text().notNull().sensitive()
+   * ```
+   */
+  sensitive(): ColumnBuilder<S, I, U, D, R, A> {
+    return new ColumnBuilder(this._def.dataType, { ...this._def, sensitive: true })
   }
 
   primaryKey(): ColumnBuilder<

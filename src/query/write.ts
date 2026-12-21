@@ -18,7 +18,6 @@ import type { CompiledQueryFn } from "../builder/compiled.ts"
 import { ExplainBuilder } from "../builder/explain.ts"
 import { compiledFor } from "../builder/runners.ts"
 import {
-  listenerFor,
   resultTransformer,
   runExecute,
   runFirst,
@@ -26,7 +25,7 @@ import {
   runQuery,
   MissingDriverError,
 } from "../driver/execute.ts"
-import type { SumakExecutor, OneOptions } from "../driver/execute.ts"
+import type { OneOptions, RunOptions, SumakExecutor } from "../driver/execute.ts"
 import type { ExecuteResult } from "../driver/types.ts"
 import {
   EmptyQueryError,
@@ -471,12 +470,12 @@ export class Runner<O> {
     return ast
   }
 
-  async exec(options?: { signal?: AbortSignal }): Promise<ExecuteResult> {
+  async exec(options?: RunOptions): Promise<ExecuteResult> {
     const exec = this.#executor()
-    return runExecute(exec.driver(), this.toSQL(), options, listenerFor(exec))
+    return runExecute(exec.driver(), this.toSQL(), options, exec.runContext?.())
   }
 
-  async many(options?: { signal?: AbortSignal }): Promise<O[]> {
+  async many(options?: RunOptions): Promise<O[]> {
     const exec = this.#executor()
     const ast = this.#rowsAst()
     const rows = await runQuery(
@@ -484,7 +483,7 @@ export class Runner<O> {
       this.#ctx.compile(ast),
       resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
       options,
-      listenerFor(exec),
+      exec.runContext?.(),
     )
     return rows as unknown as O[]
   }
@@ -497,12 +496,12 @@ export class Runner<O> {
       this.#ctx.compile(ast),
       resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
       options,
-      listenerFor(exec),
+      exec.runContext?.(),
     )
     return row as unknown as O
   }
 
-  async first(options?: { signal?: AbortSignal }): Promise<O | null> {
+  async first(options?: RunOptions): Promise<O | null> {
     const exec = this.#executor()
     const ast = this.#rowsAst()
     const row = await runFirst(
@@ -510,7 +509,7 @@ export class Runner<O> {
       this.#ctx.compile(ast),
       resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
       options,
-      listenerFor(exec),
+      exec.runContext?.(),
     )
     return row as unknown as O | null
   }

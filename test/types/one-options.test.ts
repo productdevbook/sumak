@@ -18,7 +18,9 @@ describe(".one() options", () => {
   it("takes signal and error on a select", () => {
     expectTypeOf(db.selectFrom("users").one)
       .parameter(0)
-      .toEqualTypeOf<{ signal?: AbortSignal; error?: (found: Found) => unknown } | undefined>()
+      .toEqualTypeOf<
+        { signal?: AbortSignal; label?: string; error?: (found: Found) => unknown } | undefined
+      >()
   })
 
   it("takes error on a write with returning, and on compiled queries", () => {
@@ -29,16 +31,20 @@ describe(".one() options", () => {
       .returning("id")
     expectTypeOf(update.one)
       .parameter(0)
-      .toEqualTypeOf<{ signal?: AbortSignal; error?: (found: Found) => unknown } | undefined>()
+      .toEqualTypeOf<
+        { signal?: AbortSignal; label?: string; error?: (found: Found) => unknown } | undefined
+      >()
     const compiled = db.selectFrom("users").select("id").toCompiled<{}>()
     expectTypeOf(compiled.one)
       .parameter(1)
-      .toEqualTypeOf<{ signal?: AbortSignal; error?: (found: Found) => unknown } | undefined>()
+      .toEqualTypeOf<
+        { signal?: AbortSignal; label?: string; error?: (found: Found) => unknown } | undefined
+      >()
   })
 
   it("is not on first()", () => {
     expectTypeOf(db.selectFrom("users").first)
       .parameter(0)
-      .toEqualTypeOf<{ signal?: AbortSignal } | undefined>()
+      .toEqualTypeOf<{ signal?: AbortSignal; label?: string } | undefined>()
   })
 })

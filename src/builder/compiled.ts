@@ -1,13 +1,12 @@
 import type { ASTNode } from "../ast/nodes.ts"
-import type { OneOptions } from "../driver/execute.ts"
+import type { OneOptions, RunOptions } from "../driver/execute.ts"
 import { MissingDriverError } from "../driver/execute.ts"
+import { describeStatement, statementInfoOf, statementNameOf } from "../driver/statement.ts"
 import { LateValue } from "../plugin/late-bound.ts"
 import type { Binding, CompileFn } from "../plugin/late-bound.ts"
 import type { Printer } from "../printer/types.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { CompiledQuery } from "../types.ts"
-
-let statementCounter = 0
 
 /**
  * A placeholder marker in the AST.
@@ -81,8 +80,9 @@ export interface CompiledQueryFn<P extends Record<string, unknown>, Row = unknow
   /** The original AST node (for further optimization). */
   readonly node: ASTNode
   /**
-   * The name this query is prepared under on the server, when the driver keeps
-   * prepared statements. Stable for the life of the process.
+   * The name this query is prepared under on the server, when the driver keeps prepared
+   * statements: a hash of `sql`, so the same text has the same name in every process. With
+   * `sqlComments` a labelled query is sent under the name of its commented text.
    */
   readonly statementName: string
   /**
@@ -91,13 +91,13 @@ export interface CompiledQueryFn<P extends Record<string, unknown>, Row = unknow
    * Present only when the builder was constructed from a `sumak()` instance
    * with a driver — `compileQuery()` on a bare AST has nothing to run against.
    */
-  many(params: P, options?: { signal?: AbortSignal }): Promise<Row[]>
+  many(params: P, options?: RunOptions): Promise<Row[]>
   /** Run the query and return the one row, or throw if that is not what came back. */
   one(params: P, options?: OneOptions): Promise<Row>
   /** Run the query and return the first row, or null. */
-  first(params: P, options?: { signal?: AbortSignal }): Promise<Row | null>
+  first(params: P, options?: RunOptions): Promise<Row | null>
   /** Run the query for its effect and return the number of rows it touched. */
-  run(params: P, options?: { signal?: AbortSignal }): Promise<number>
+  run(params: P, options?: RunOptions): Promise<number>
 }
 
 interface SlotCodec {
@@ -155,12 +155,15 @@ export function compileQuery<P extends Record<string, unknown>, Row = unknown>(
     const { slots, baseParams } = slotsOf(compiled.params)
     const fill = bind<P>(compiled.sql, slots, baseParams, coerce)
     const { paramTypes } = compiled
-    if (paramTypes === undefined) return { sql: compiled.sql, fill }
+    const info = statementInfoOf(compiled)
+    if (paramTypes === undefined && info === undefined) return { sql: compiled.sql, fill }
     return {
       sql: compiled.sql,
       fill: (params) => {
         const { sql, params: filled } = fill(params)
-        return { sql, params: filled, paramTypes }
+        const query =
+          paramTypes === undefined ? { sql, params: filled } : { sql, params: filled, paramTypes }
+        return describeStatement(query, info)
       },
     }
   }
@@ -181,9 +184,9 @@ export function compileQuery<P extends Record<string, unknown>, Row = unknown>(
   >
 
   // A compiled query's SQL text never changes, which is exactly the condition
-  // a server-side prepared statement needs. The name is per process and per
-  // compiled query; drivers that cannot keep prepared statements ignore it.
-  const statementName = `sumak_${(statementCounter++).toString(36)}`
+  // a server-side prepared statement needs. Drivers that cannot keep prepared
+  // statements ignore the name.
+  const statementName = once && statementNameOf(once.sql)
 
   Object.defineProperty(
     fn,
@@ -191,7 +194,11 @@ export function compileQuery<P extends Record<string, unknown>, Row = unknown>(
     once ? { value: once.sql, writable: false } : { get: () => now().sql },
   )
   Object.defineProperty(fn, "node", { value: node, writable: false })
-  Object.defineProperty(fn, "statementName", { value: statementName, writable: false })
+  Object.defineProperty(
+    fn,
+    "statementName",
+    once ? { value: statementName, writable: false } : { get: () => statementNameOf(now().sql) },
+  )
 
   // Execution is attached rather than built in, because `compileQuery` is also
   // callable on a bare AST with no instance behind it. Without a driver the
@@ -201,7 +208,7 @@ export function compileQuery<P extends Record<string, unknown>, Row = unknown>(
   const missing = () => Promise.reject(new MissingDriverError())
   const run = runners?.(
     (params) => (fn as unknown as (p: P) => CompiledQuery)(params),
-    once ? statementName : undefined,
+    statementName,
   )
   Object.defineProperty(fn, "many", { value: run?.many ?? missing })
   Object.defineProperty(fn, "one", { value: run?.one ?? missing })
@@ -218,10 +225,10 @@ export function compileQuery<P extends Record<string, unknown>, Row = unknown>(
  * way to know one.
  */
 export interface CompiledRunners<P extends Record<string, unknown>, Row> {
-  many(params: P, options?: { signal?: AbortSignal }): Promise<Row[]>
+  many(params: P, options?: RunOptions): Promise<Row[]>
   one(params: P, options?: OneOptions): Promise<Row>
-  first(params: P, options?: { signal?: AbortSignal }): Promise<Row | null>
-  run(params: P, options?: { signal?: AbortSignal }): Promise<number>
+  first(params: P, options?: RunOptions): Promise<Row | null>
+  run(params: P, options?: RunOptions): Promise<number>
 }
 
 /**

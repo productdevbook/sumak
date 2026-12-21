@@ -40,6 +40,19 @@ function stripOperation(op: SetOperation): SetOperation {
   return op.left ? { ...op, query, left: stripOperation(op.left) } : { ...op, query }
 }
 
+const STATEMENTS: ReadonlySet<unknown> = new Set(["select", "insert", "update", "delete", "merge"])
+
+/** What a CTE prints, as text: a label or a cross-tenant reason inside it is not part of it. */
+function definitionOf(cte: CTENode): string {
+  return JSON.stringify(
+    [cte.query, cte.recursive],
+    function (this: { readonly type?: unknown }, key: string, value: unknown): unknown {
+      const told = key === "label" || key === "crossTenantReason"
+      return told && STATEMENTS.has(this.type) ? undefined : value
+    },
+  )
+}
+
 /**
  * The WITH list a compound query prints once, in front of everything: its own CTEs followed by
  * those of every operand. A name defined twice must define the same query.
@@ -60,11 +73,7 @@ export function collectSetOperationCtes(node: SelectNode): CTENode[] {
       if (!seen) {
         found.set(cte.name, { cte, operand: at })
         ordered.push(cte)
-      } else if (
-        seen.cte !== cte &&
-        JSON.stringify([seen.cte.query, seen.cte.recursive]) !==
-          JSON.stringify([cte.query, cte.recursive])
-      ) {
+      } else if (seen.cte !== cte && definitionOf(seen.cte) !== definitionOf(cte)) {
         throw new ConflictingClausesError(
           `The WITH name "${cte.name}" is defined with different queries by operand ${seen.operand} and operand ${at} of a set operation; rename one of them.`,
         )
