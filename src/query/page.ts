@@ -159,18 +159,20 @@ export function totalQuery(query: SelectNode): SelectNode {
     const { windows: _windows, ...counted } = node
     return deepFreeze({ ...counted, columns })
   }
-  // SQL Server takes no WITH inside a derived table.
+  // SQL Server takes no WITH inside a derived table, and OPTION only at the end of the statement.
+  const { options, ...inner } = node
   return deepFreeze({
     type: "select",
     distinct: false,
     columns,
-    from: { type: "subquery", query: withoutCtes(node), alias: "sumak_t" },
+    from: { type: "subquery", query: withoutCtes(inner), alias: "sumak_t" },
     joins: [],
     groupBy: [],
     orderBy: [],
     ctes: collectSetOperationCtes(node),
     ...(node.flags === undefined ? {} : { flags: node.flags }),
     ...(node.label === undefined ? {} : { label: node.label }),
+    ...(options === undefined ? {} : { options }),
   })
 }
 

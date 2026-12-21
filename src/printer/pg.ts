@@ -13,13 +13,16 @@ import type {
   RawNode,
   SelectNode,
   SetOperation,
+  TableFunctionNode,
   UpdateNode,
 } from "../ast/nodes.ts"
 import type { Dialect } from "../dialect/types.ts"
 import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
 import { encodeParam } from "../schema/codec.ts"
+import { arrayElementOf } from "../utils/array-element.ts"
 import { Bound } from "../utils/bind.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
+import { isInt32 } from "../utils/integer.ts"
 import { validateDataType } from "../utils/security.ts"
 import { BasePrinter } from "./base.ts"
 import { LIMITED_ROWS, conjunction, isLimited, limitedKey, movedJoins } from "./dml-sources.ts"
@@ -354,6 +357,42 @@ export class PgPrinter extends BasePrinter {
         ? { ...conflict, action: { set: exactSet(conflict.action.set) } }
         : conflict
     return super.printInsert({ ...node, source, values, onConflict })
+  }
+
+  protected override printTableFunction(source: TableFunctionNode): string {
+    const { args, columns } = source
+    const [first] = args as [ExpressionNode, ...ExpressionNode[]]
+    switch (source.fn) {
+      case "generate_series": {
+        const type = args.every((a) => a.type !== "param" || isInt32(a.value)) ? "int4" : "int8"
+        const bounds = args.map((a) => {
+          const printed = this.printExpression(a)
+          return a.type === "param" ? `CAST(${printed} AS ${type})` : printed
+        })
+        return `generate_series(${bounds.join(", ")}) ${this.sourceAlias(source, columns)}`
+      }
+      case "unnest": {
+        const typed = first.type !== "param" || first.castType !== undefined
+        const element = typed ? undefined : arrayElementOf(first.value)
+        const printed = this.printExpression(first)
+        const array = element === undefined ? printed : `CAST(${printed} AS ${element.pgType}[])`
+        const ordinality = source.ordinality === true ? " WITH ORDINALITY" : ""
+        return `unnest(${array})${ordinality} ${this.sourceAlias(source, columns)}`
+      }
+      case "json_elements": {
+        const fn = source.element === "json" ? "jsonb_array_elements" : "jsonb_array_elements_text"
+        return `${fn}(${this.#jsonb(first)}) ${this.sourceAlias(source, columns)}`
+      }
+      case "json_entries":
+        return `jsonb_each(${this.#jsonb(first)}) ${this.sourceAlias(source, columns)}`
+      case "string_split":
+        return `string_to_table(${args.map((a) => this.printExpression(a)).join(", ")}) ${this.sourceAlias(source, columns)}`
+    }
+  }
+
+  /** The `jsonb` functions take no `json` column. */
+  #jsonb(node: ExpressionNode): string {
+    return `CAST(${this.printExpression(node)} AS jsonb)`
   }
 
   protected override printUpdate(node: UpdateNode): string {

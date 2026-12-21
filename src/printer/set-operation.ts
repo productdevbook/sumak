@@ -59,7 +59,7 @@ const STATEMENTS: ReadonlySet<unknown> = new Set(["select", "insert", "update", 
 /** What a CTE prints, as text: a label or a cross-tenant reason inside it is not part of it. */
 function definitionOf(cte: CTENode): string {
   return JSON.stringify(
-    [cte.query, cte.recursive],
+    [cte.query, cte.recursive, cte.materialized, cte.columns, cte.search, cte.cycle],
     function (this: { readonly type?: unknown }, key: string, value: unknown): unknown {
       const told = key === "label" || key === "crossTenantReason"
       return told && STATEMENTS.has(this.type) ? undefined : value

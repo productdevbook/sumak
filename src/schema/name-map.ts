@@ -84,6 +84,10 @@ function selectOutputs(select: SelectNode, tables: Readonly<Record<string, Table
     if (item.type === "star") {
       const sources = [from, ...select.joins.map((j) => j.table)]
       for (const source of sources) {
+        if (source?.type === "table_function") {
+          if (item.table === undefined || item.table === source.alias) out.push(...source.columns)
+          continue
+        }
         if (source?.type !== "table_ref") continue
         if (item.table !== undefined && (source.alias ?? source.name) !== item.table) continue
         const names = Object.hasOwn(tables, source.name) ? tables[source.name] : undefined

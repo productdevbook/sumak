@@ -4,6 +4,7 @@ import { column } from "../../src/query/expression.ts"
 import type { Expression } from "../../src/query/expression.ts"
 import * as f from "../../src/query/functions.ts"
 import type { RowOf } from "../../src/query/select.ts"
+import type { UnnestExpression } from "../../src/query/table-functions.ts"
 import { roots } from "./functions-fixture.ts"
 
 const str = column<string>("s")
@@ -93,7 +94,8 @@ describe("null-aware result types", () => {
     expectTypeOf(f.arrayAppend(tags, "x")).toEqualTypeOf<Expression<string[]>>()
     expectTypeOf(f.arrayAppend(tagsN, "x")).toEqualTypeOf<Expression<string[] | null>>()
     expectTypeOf(f.arrayLength(tags)).toEqualTypeOf<Expression<number | null>>()
-    expectTypeOf(f.unnest(tags)).toEqualTypeOf<Expression<string>>()
+    expectTypeOf(f.unnest(tags)).toEqualTypeOf<UnnestExpression<string>>()
+    expectTypeOf(f.unnest(tags)).toExtend<Expression<string>>()
     expectTypeOf(f.jsonBuildObject({ a: str, b: 1 })).toEqualTypeOf<
       Expression<{ a: string; b: number }>
     >()

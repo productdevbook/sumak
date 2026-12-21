@@ -547,7 +547,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     let plan = this.#plans.get(node)
     if (plan === undefined) {
       plan = buildResultPlan(node, this.#core.schema.normalized, this.#core.dialect.name, {
-        cutsAggregates: this.#core.dialect.engine === "mariadb",
+        mariadb: this.#core.dialect.engine === "mariadb",
       })
       this.#plans.set(node, plan)
     }
@@ -637,14 +637,14 @@ function compileWith(
   if (core.normalize !== false) ast = normalizeQuery(ast, core.normalize)
 
   assertFiltersRows(ast, core.dialect.name)
-  ast = annotateParams(
+  const annotated = annotateParams(
     ast,
     core.schema.normalized,
     core.dialect.name,
     core.hidesParams,
     core.inList,
   )
-  ast = mapNames(ast, nameMapOf(core.schema))
+  ast = mapNames(annotated.node, nameMapOf(core.schema), annotated.functions)
   ast = withCatalogs(ast, core.schema.normalized)
 
   const printer = core.dialect.createPrinter()

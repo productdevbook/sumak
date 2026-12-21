@@ -103,7 +103,15 @@ export type { MergeBuilder, MergeTarget } from "./query/merge.ts"
 export type { RawStatement } from "./query/raw.ts"
 export type { CursorPage, CursorPageOptions, OffsetPage, OffsetPageOptions } from "./query/page.ts"
 export type { InferRow } from "./query/row-types.ts"
-export type { DerivedTable, QueryRoot, SelectBuilder } from "./query/select.ts"
+export type {
+  DerivedTable,
+  FromOptions,
+  QueryRoot,
+  SelectBuilder,
+  TableSampleOptions,
+} from "./query/select.ts"
+export type { RecursiveOptions, WithOptions } from "./query/cte.ts"
+export type { MssqlQueryHint, MssqlTableHint, QueryOptions, TableHints } from "./ast/hints.ts"
 export type { SoftDeleteBuilder } from "./query/soft-delete.ts"
 export type { GraphTable } from "./query/sources.ts"
 export type { UpdateBuilder } from "./query/update.ts"

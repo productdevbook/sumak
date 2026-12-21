@@ -7,6 +7,12 @@ export function nonNegativeInteger(value: unknown, method: string): number {
   throw new InvalidArgumentError(`${method} needs a non-negative integer, got ${shown}`)
 }
 
+export function isInt32(value: unknown): value is number {
+  return (
+    Number.isInteger(value) && (value as number) >= -2147483648 && (value as number) <= 2147483647
+  )
+}
+
 export function checkFrame(frame: FrameSpec | undefined): void {
   if (frame === undefined) return
   for (const bound of [frame.start, frame.end]) {

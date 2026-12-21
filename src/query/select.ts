@@ -1,4 +1,6 @@
 import type { GraphTableNode } from "../ast/graph-nodes.ts"
+import { checkQueryOptions, checkTableHints, checkTableSample } from "../ast/hints.ts"
+import type { QueryOptions, TableHints } from "../ast/hints.ts"
 import type {
   CTENode,
   ExplainNode,
@@ -11,6 +13,7 @@ import type {
   SetOperation,
   SoftDeleteMode,
   SubqueryNode,
+  TableFunctionNode,
   TableRefNode,
   TemporalClause,
   ValuesClauseNode,
@@ -52,6 +55,9 @@ import { checkFrame } from "../utils/integer.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { QueryContext } from "./context.ts"
 import { countOf, countRows, runCount } from "./count-query.ts"
+import { withCte, withSearchAndCycle } from "./cte.ts"
+import type { RecursiveOptions, RecursiveRow, WithOptions } from "./cte.ts"
+import { DerivedTable } from "./derived-table.ts"
 import type { ExpressionLike, RowSource, WindowSpec } from "./expression.ts"
 import {
   Aliased,
@@ -66,7 +72,7 @@ import {
   withAlias,
 } from "./expression.ts"
 import { deepFreeze } from "./freeze.ts"
-import type { Gate } from "./gate.ts"
+import type { Gate, Needs } from "./gate.ts"
 import type { ScopeRef, ScopeSource, VisibleCte } from "./known-columns.ts"
 import { assertColumnNames, scopeSources } from "./known-columns.ts"
 import { outputName } from "./map-names.ts"
@@ -100,7 +106,29 @@ import { tableProxies, unqualify } from "./scope.ts"
 import type { Equalities } from "./where-eq.ts"
 import { equalities } from "./where-eq.ts"
 
+export { DerivedTable } from "./derived-table.ts"
+
 type NoColumns = Record<never, never>
+
+/** What `selectFrom()` takes for its table. */
+export interface FromOptions {
+  /** Index and lock hints, per database. A dialect prints its own and ignores the others. */
+  readonly hints?: TableHints
+}
+
+/** A sample of a table's rows: `percent` is 0 to 100, `seed` repeats the same sample. */
+export interface TableSampleOptions<Dia extends SQLDialect = SQLDialect> {
+  /** `"bernoulli"` picks rows (PostgreSQL), `"system"` picks pages. */
+  readonly method: [Dia] extends ["mssql"] ? "system" : "bernoulli" | "system"
+  readonly percent: number
+  readonly seed?: number
+}
+
+/**
+ * Goes on the table argument, next to its type parameter. Anywhere else the gate makes
+ * `QueryRoot<"sqlite">` not assignable to `QueryRoot<SQLDialect>`.
+ */
+type Sampled<Dia extends SQLDialect> = Needs<Dia, "TABLESAMPLE", "TABLESAMPLE">
 
 /** The alias a table is known by in a query: `audit.logs` is `logs`. */
 export type TableAlias<T extends string> = T extends `${string}.${infer N}` ? N : T
@@ -180,20 +208,6 @@ type StepMatch<R, R2> = [R2] extends [R]
     : Problem<"recursive step: it must select the same columns as the seed">
   : Problem<"recursive step: it must select the same columns as the seed">
 
-export class DerivedTable<A extends string, R> {
-  declare readonly __row: R
-  readonly alias: A
-  readonly node: SubqueryNode | ValuesClauseNode
-
-  constructor(alias: A, source: SelectNode | ValuesClauseNode) {
-    this.alias = alias
-    this.node =
-      source.type === "select"
-        ? Object.freeze({ type: "subquery", query: source, alias })
-        : Object.freeze(source)
-  }
-}
-
 /** A FROM-only source: GRAPH_TABLE(...) cannot be joined. */
 export class GraphSource<A extends string, R> {
   declare readonly __row: R
@@ -223,7 +237,13 @@ function toArray<T>(chain: Chain<T> | undefined): T[] {
 
 interface State {
   readonly rowSchema?: StandardSchemaV1 | undefined
-  readonly from: TableRefNode | SubqueryNode | ValuesClauseNode | GraphTableNode | undefined
+  readonly from:
+    | TableRefNode
+    | SubqueryNode
+    | ValuesClauseNode
+    | TableFunctionNode
+    | GraphTableNode
+    | undefined
   readonly aliases: Chain<string> | undefined
   readonly sourceCount: number
   readonly distinct: boolean
@@ -247,6 +267,7 @@ interface State {
   readonly softDeleteMode: SoftDeleteMode | undefined
   readonly crossTenantReason: string | undefined
   readonly label: string | undefined
+  readonly options: QueryOptions | undefined
   /** A `before` page runs in reverse order; its rows are turned back to the order of an `after` page. */
   readonly reversed: boolean
   readonly keyset?: Keyset | undefined
@@ -894,9 +915,9 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   with<N extends string, R>(
     name: N,
     query: RowSource<R>,
-    options?: { recursive?: boolean },
+    options?: WithOptions<R>,
   ): SelectBuilder<S, O, D & { [K in N]: R }, Dia> {
-    const cte: CTENode = { name, query: query.build(), recursive: options?.recursive === true }
+    const cte = withCte(name, query.build(), options)
     return this.#next({ ctes: push(this.#state.ctes, cte) })
   }
 
@@ -1030,7 +1051,34 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   }
 
   #setOp(op: SetOperator, query: RowSource<unknown>): SelectBuilder<S, O, D, Dia> {
-    return this.#next({ setOps: push(this.#state.setOps, { op, query: query.build() }) })
+    const operand = query.build()
+    if (operand.options !== undefined) {
+      throw new InvalidQueryError(
+        `option() belongs to the whole statement: call it after .${op.toLowerCase()}(), not on the query passed to it`,
+      )
+    }
+    return this.#next({ setOps: push(this.#state.setOps, { op, query: operand }) })
+  }
+
+  /**
+   * Adds hints for the whole statement. SQL Server prints them as `OPTION (…)` at the end; the
+   * other dialects ignore them. Each call adds hints. In a set operation, call it last.
+   *
+   * @example
+   * ```ts
+   * mssqlDb.selectFrom("users")
+   *   .select("id")
+   *   .option({ mssql: ["RECOMPILE", { maxdop: 1 }] })
+   *   .toSQL()
+   * // SQL Server: SELECT [id] FROM [users] OPTION (RECOMPILE, MAXDOP 1)
+   * ```
+   */
+  option(options: QueryOptions): SelectBuilder<S, O, D, Dia> {
+    const mssql = [
+      ...(this.#state.options?.mssql ?? []),
+      ...(checkQueryOptions(options).mssql ?? []),
+    ]
+    return mssql.length === 0 ? this : this.#next({ options: Object.freeze({ mssql }) })
   }
 
   /**
@@ -1190,8 +1238,9 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
 
   /**
    * Adds a `INNER JOIN LATERAL` of a query that may read the tables to its left. The
-   * callback returns a query named with `.as()`. Without `on` the condition is `TRUE`. SQL
-   * Server prints `CROSS APPLY`, which has no condition: put it in the WHERE of the query.
+   * callback returns a query or a table function named with `.as()`. Without `on` the condition
+   * is `TRUE`. SQL Server prints `CROSS APPLY`, which has no condition: put it in the WHERE of
+   * the query. A condition on a table function filters its rows.
    *
    * @example
    * ```ts
@@ -1217,8 +1266,9 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
 
   /**
    * Adds a `LEFT JOIN LATERAL` of a query that may read the tables to its left. The callback
-   * returns a query named with `.as()`. Without `on` the condition is `TRUE`. SQL Server
-   * prints `OUTER APPLY`, which has no condition: put it in the WHERE of the query.
+   * returns a query or a table function named with `.as()`. Without `on` the condition is
+   * `TRUE`. SQL Server prints `OUTER APPLY`, which has no condition: put it in the WHERE of the
+   * query. A condition on a table function filters its rows.
    *
    * @example
    * ```ts
@@ -1249,7 +1299,8 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
 
   /**
    * Adds a `CROSS JOIN LATERAL` of a query that may read the tables to its left. The
-   * callback returns a query named with `.as()`. SQL Server prints `CROSS APPLY`.
+   * callback returns a query or a table function named with `.as()`. SQL Server prints
+   * `CROSS APPLY`.
    *
    * @example
    * ```ts
@@ -1275,14 +1326,14 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     if (this.#state.from === undefined) {
       throw new InvalidQueryError("a join needs a table before it: this query has no FROM")
     }
-    let table: TableRefNode | SubqueryNode | ValuesClauseNode
+    let table: JoinNode["table"]
     let alias: string
     let on: unknown
     if (typeof first === "function") {
       const source = first(this.#tables()())
       if (!(source instanceof DerivedTable)) {
         throw new InvalidArgumentError(
-          "A lateral join callback must return a query named with .as().",
+          "A lateral join callback must return a query or a table function named with .as().",
         )
       }
       table = source.node
@@ -1437,14 +1488,23 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * // params: [1, 10]
    * ```
    */
-  withRecursive<N extends string, R, R2>(
+  withRecursive<
+    N extends string,
+    R,
+    R2,
+    Ord extends string = never,
+    Cycle extends string = never,
+    Path extends string = never,
+  >(
     name: N,
     seed: RowSource<R>,
     step: (root: QueryRoot<D & { [K in N]: R }, Dia>) => RowSource<R2> & StepMatch<R, R2>,
-    options?: { distinct?: boolean },
-  ): SelectBuilder<S, O, D & { [K in N]: R }, Dia> {
+    options?: RecursiveOptions<NoInfer<R>, Ord, Cycle, Path>,
+  ): SelectBuilder<S, O, D & { [K in N]: RecursiveRow<R, Ord, Cycle, Path> }, Dia> {
     const cte = recursiveCte(this.#ctx, this.#ctes(), name, seed, step, options)
-    return this.#next<S, O, D & { [K in N]: R }>({ ctes: push(this.#state.ctes, cte) })
+    return this.#next<S, O, D & { [K in N]: RecursiveRow<R, Ord, Cycle, Path> }>({
+      ctes: push(this.#state.ctes, cte),
+    })
   }
 
   /**
@@ -1616,6 +1676,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     if (st.softDeleteMode) node.softDeleteMode = st.softDeleteMode
     if (st.crossTenantReason !== undefined) node.crossTenantReason = st.crossTenantReason
     if (st.label !== undefined) node.label = st.label
+    if (st.options) node.options = st.options
     let compound: SelectNode = node
     for (const next of toArray(st.setOps)) compound = attachSetOp(compound, next)
     if (compound.setOp) node.setOp = compound.setOp
@@ -2102,7 +2163,7 @@ function recursiveCte<N extends string, R, R2, D, Dia extends SQLDialect>(
   name: N,
   seed: RowSource<R>,
   step: (root: QueryRoot<D & { [K in N]: R }, Dia>) => RowSource<R2> & StepMatch<R, R2>,
-  options: { distinct?: boolean } | undefined,
+  options: RecursiveOptions<R> | undefined,
 ): CTENode {
   const first = seed.build()
   const visible = [...outer, { name, query: first }]
@@ -2111,7 +2172,7 @@ function recursiveCte<N extends string, R, R2, D, Dia extends SQLDialect>(
     op: options?.distinct === true ? "UNION" : "UNION ALL",
     query: inner.build(),
   })
-  return { name, query: deepFreeze(query), recursive: true }
+  return withSearchAndCycle({ name, query: deepFreeze(query), recursive: true }, options)
 }
 
 export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
@@ -2139,6 +2200,11 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
    *
    * db.selectFrom("users", "u").select("id").toSQL()
    * // SELECT "id" FROM "users" AS "u"
+   *
+   * mysqlDb.selectFrom("users", { hints: { mysql: { useIndex: ["users_name"] } } })
+   *   .select("id")
+   *   .toSQL()
+   * // MySQL: SELECT `id` FROM `users` USE INDEX (`users_name`)
    * ```
    */
   selectFrom<T extends keyof D & string>(
@@ -2148,18 +2214,30 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
     table: T,
     alias: A,
   ): SelectBuilder<{ [K in A]: SelectRow<D, T> }, NoColumns, D, Dia>
+  selectFrom<T extends keyof D & string>(
+    table: T,
+    options: FromOptions,
+  ): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T> }, NoColumns, D, Dia>
+  selectFrom<T extends keyof D & string, A extends string>(
+    table: T,
+    alias: A,
+    options: FromOptions,
+  ): SelectBuilder<{ [K in A]: SelectRow<D, T> }, NoColumns, D, Dia>
   selectFrom<A extends string, R>(
     source: DerivedTable<A, R> | GraphSource<A, R>,
   ): SelectBuilder<{ [K in A]: R }, NoColumns, D, Dia>
   selectFrom(
     table: string | DerivedTable<string, unknown> | GraphSource<string, unknown>,
-    alias?: string,
+    second?: string | FromOptions,
+    third?: FromOptions,
   ): unknown {
+    const alias = typeof second === "string" ? second : undefined
+    const hints = (typeof second === "object" ? second : third)?.hints
     let from: NonNullable<State["from"]>
     let name: string
     if (typeof table === "string") {
       const ref = parseTableRef(table, alias)
-      from = Object.freeze(ref)
+      from = Object.freeze(hints === undefined ? ref : { ...ref, hints: checkTableHints(hints) })
       name = ref.alias ?? ref.name
     } else if (table instanceof DerivedTable || table instanceof GraphSource) {
       from = table.node
@@ -2195,6 +2273,36 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
     )
   }
 
+  /**
+   * Starts a SELECT from a random sample of a table's rows. PostgreSQL and SQL Server; SQL Server
+   * samples pages (`method: "system"`) and takes a seed from 1. Conditions, also the ones a plugin
+   * adds, filter the sample.
+   *
+   * @example
+   * ```ts
+   * db.tableSample("users", { method: "bernoulli", percent: 1, seed: 42 }).select("id").toSQL()
+   * // SELECT "id" FROM "users" TABLESAMPLE BERNOULLI (1) REPEATABLE (42)
+   * ```
+   */
+  tableSample<T extends keyof D & string>(
+    table: T & Sampled<Dia>,
+    sample: TableSampleOptions<Dia>,
+  ): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T> }, NoColumns, D, Dia>
+  tableSample<T extends keyof D & string, A extends string>(
+    table: T & Sampled<Dia>,
+    sample: TableSampleOptions<Dia>,
+    alias: A,
+  ): SelectBuilder<{ [K in A]: SelectRow<D, T> }, NoColumns, D, Dia>
+  tableSample(table: string, sample: unknown, alias?: string): unknown {
+    const ref = parseTableRef(table, alias)
+    const from = Object.freeze({ ...ref, sample: checkTableSample(sample) })
+    return this.#start({
+      from,
+      aliases: { head: ref.alias ?? ref.name, tail: undefined },
+      sourceCount: 1,
+    })
+  }
+
   #start(
     source: Pick<State, "from" | "aliases" | "sourceCount">,
   ): SelectBuilder<NoColumns, NoColumns, D, Dia> {
@@ -2220,6 +2328,7 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
       softDeleteMode: undefined,
       crossTenantReason: undefined,
       label: undefined,
+      options: undefined,
       reversed: false,
     })
   }
@@ -2267,7 +2376,8 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
 
   /**
    * Starts a query that has a recursive common table expression: the seed, then a step that
-   * reads the CTE.
+   * reads the CTE. On PostgreSQL `search` adds a column to order the rows by, and `cycle` stops at
+   * a row that was seen before.
    *
    * @example
    * ```ts
@@ -2285,18 +2395,31 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
    * // params: [1, 10]
    * ```
    */
-  withRecursive<N extends string, R, R2>(
+  withRecursive<
+    N extends string,
+    R,
+    R2,
+    Ord extends string = never,
+    Cycle extends string = never,
+    Path extends string = never,
+  >(
     name: N,
     seed: RowSource<R>,
     step: (root: QueryRoot<D & { [K in N]: R }, Dia>) => RowSource<R2> & StepMatch<R, R2>,
-    options?: { distinct?: boolean },
-  ): QueryRoot<D & { [K in N]: R }, Dia> {
+    options?: RecursiveOptions<NoInfer<R>, Ord, Cycle, Path>,
+  ): QueryRoot<D & { [K in N]: RecursiveRow<R, Ord, Cycle, Path> }, Dia> {
     const cte = recursiveCte(this.#ctx, this.#visible(), name, seed, step, options)
-    return new QueryRoot<D & { [K in N]: R }, Dia>(this.#ctx, push(this.#ctes, cte), this.#outer)
+    return new QueryRoot<D & { [K in N]: RecursiveRow<R, Ord, Cycle, Path> }, Dia>(
+      this.#ctx,
+      push(this.#ctes, cte),
+      this.#outer,
+    )
   }
 
   /**
    * Starts a query that has a common table expression. The query reads it by name.
+   * `materialized` says whether it is computed on its own (PostgreSQL and SQLite), `columns`
+   * prints its column list.
    *
    * @example
    * ```ts
@@ -2305,14 +2428,20 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
    *   .select("userId")
    *   .toSQL()
    * // WITH "authors" AS (SELECT "userId" FROM "posts") SELECT "userId" FROM "authors"
+   *
+   * db.with("ids", db.selectFrom("users").select("id"), { materialized: true, columns: ["id"] })
+   *   .selectFrom("ids")
+   *   .select("id")
+   *   .toSQL()
+   * // WITH "ids" ("id") AS MATERIALIZED (SELECT "id" FROM "users") SELECT "id" FROM "ids"
    * ```
    */
   with<N extends string, R>(
     name: N,
     query: RowSource<R>,
-    options?: { recursive?: boolean },
+    options?: WithOptions<R>,
   ): QueryRoot<D & { [K in N]: R }, Dia> {
-    const cte: CTENode = { name, query: query.build(), recursive: options?.recursive === true }
+    const cte = withCte(name, query.build(), options)
     return new QueryRoot<D & { [K in N]: R }, Dia>(this.#ctx, push(this.#ctes, cte), this.#outer)
   }
 }

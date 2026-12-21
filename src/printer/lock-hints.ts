@@ -12,7 +12,7 @@ import { InvalidQueryError, UnsupportedDialectFeatureError } from "../errors.ts"
 import { AGGREGATE_FUNCTIONS } from "./function-tables.ts"
 
 export interface LockHints {
-  readonly sql: string
+  readonly hints: readonly string[]
   readonly tables: ReadonlySet<TableRefNode>
 }
 
@@ -78,7 +78,7 @@ export function lockHints(
     if (named && !named.delete(name)) continue
     if (source.type !== "table_ref" || (source.schema === undefined && ctes.has(source.name))) {
       return refuse(
-        `on "${name}", which is not a table of the database but a subquery, a CTE or VALUES (name the tables to lock in \`of\`)`,
+        `on "${name}", which is not a table of the database but a subquery, a CTE, VALUES or a table function (name the tables to lock in \`of\`)`,
       )
     }
     if (nullable.has(source)) {
@@ -96,7 +96,7 @@ export function lockHints(
   const hints = [lock.mode === "UPDATE" ? "UPDLOCK" : "REPEATABLEREAD", "ROWLOCK"]
   if (lock.skipLocked) hints.push("READPAST")
   if (lock.noWait) hints.push("NOWAIT")
-  return { sql: `WITH (${hints.join(", ")})`, tables }
+  return { hints, tables }
 }
 
 function nullableSources(node: SelectNode): ReadonlySet<object> {

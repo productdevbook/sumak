@@ -1,10 +1,12 @@
+import type { JsonElementType } from "../ast/nodes.ts"
 import type { SQLDialect } from "../types.ts"
 import { quoteIdentifier } from "./identifier.ts"
+import { jsonElementSql } from "./json-element.ts"
 
 const NUL = String.fromCodePoint(0)
 
 export const RAW_SENTINEL_RE = new RegExp(
-  `${NUL}SUMAK_(?:PARAM_(\\d+)|IDENT:([^${NUL}]*)|LIT:([^${NUL}]*)|EXPR_(\\d+)|NAME:([^${NUL}]*))${NUL}`,
+  `${NUL}SUMAK_(?:PARAM_(\\d+)|IDENT:([^${NUL}]*)|LIT:([^${NUL}]*)|EXPR_(\\d+)|NAME:([^${NUL}]*)|ELEMENT:([^${NUL}]*))${NUL}`,
   "g",
 )
 
@@ -27,6 +29,11 @@ export function nameSentinel(parts: readonly string[]): string {
 /** Placeholder the printer replaces with the dialect's quoting of a (qualified) identifier. */
 export function identSentinel(parts: readonly string[]): string {
   return `\u0000SUMAK_IDENT:${encodeURIComponent(JSON.stringify(parts))}\u0000`
+}
+
+/** Placeholder for the value column of a JSON table function, converted as `jsonElementSql` says. */
+export function elementSentinel(parts: readonly string[], element: JsonElementType): string {
+  return `\u0000SUMAK_ELEMENT:${encodeURIComponent(JSON.stringify([element, ...parts]))}\u0000`
 }
 
 /** Placeholder the printer replaces with the dialect's spelling of a literal. */
@@ -73,15 +80,30 @@ export function resolveRawSentinels(
   print: SentinelPrinter,
 ): string {
   if (sql.indexOf(RAW_SENTINEL_START) === -1) return sql
+  const quoted = (parts: readonly string[]): string =>
+    parts.map((part) => quoteIdentifier(part, dialect)).join(".")
   return sql.replace(
     RAW_SENTINEL_RE,
-    (_m, param?: string, ident?: string, lit?: string, expr?: string, name?: string) => {
+    (
+      _m,
+      param?: string,
+      ident?: string,
+      lit?: string,
+      expr?: string,
+      name?: string,
+      element?: string,
+    ) => {
       if (param !== undefined) return print.param(Number(param))
       if (expr !== undefined) return print.expr(Number(expr))
       if (lit !== undefined) return print.literal(decodeLiteralSentinel(lit))
-      return decodeIdentSentinel((ident ?? name)!)
-        .map((part) => quoteIdentifier(part, dialect))
-        .join(".")
+      if (element !== undefined) {
+        const [type, ...parts] = decodeIdentSentinel(element) as [JsonElementType, ...string[]]
+        const value = quoted(parts)
+        return (
+          jsonElementSql(dialect, type, value, quoted([...parts.slice(0, -1), "type"])) ?? value
+        )
+      }
+      return quoted(decodeIdentSentinel((ident ?? name)!))
     },
   )
 }

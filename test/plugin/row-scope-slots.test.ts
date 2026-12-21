@@ -19,6 +19,7 @@ import type {
   MergeNode,
   SelectNode,
   SubqueryNode,
+  TableFunctionNode,
   TableRefNode,
   UpdateNode,
 } from "../../src/ast/nodes.ts"
@@ -77,6 +78,7 @@ const kinds = {
     softDeleteMode: "none",
     crossTenantReason: "none",
     label: "none",
+    options: "none",
   } satisfies Record<keyof SelectNode, Kind>,
   insert: {
     type: "none",
@@ -203,6 +205,14 @@ const sel = (from: SelectNode["from"], extra: Partial<SelectNode> = {}): SelectN
 })
 const inner = (): SelectNode => sel(t("orders"), { columns: [c("id")] })
 const sub = (alias?: string): SubqueryNode => ({ type: "subquery", query: inner(), alias })
+const elements = (json: ExpressionNode): TableFunctionNode => ({
+  type: "table_function",
+  fn: "json_elements",
+  args: [json],
+  alias: "e",
+  columns: ["value"],
+  element: "integer",
+})
 const innerJoin = (table: JoinNode["table"], on: ExpressionNode = lit(1)): JoinNode => ({
   type: "join",
   joinType: "INNER",
@@ -259,6 +269,7 @@ const slotCases: Record<string, SlotCase[]> = {
     { node: () => sel(t("orders")) },
     { node: () => sel(t("orders"), { joins: [{ ...innerJoin(t("plans")), joinType: "RIGHT" }] }) },
     { node: () => sel({ ...sub("x") }) },
+    { node: () => sel(elements(sub())) },
   ],
   "select.joins": [
     { node: () => sel(t("plans"), { joins: [innerJoin(t("orders"))] }) },
@@ -273,6 +284,7 @@ const slotCases: Record<string, SlotCase[]> = {
     {
       node: () => sel(t("plans"), { joins: [{ ...innerJoin(sub("x")), lateral: true }] }),
     },
+    { node: () => sel(t("plans"), { joins: [{ ...innerJoin(elements(sub())), lateral: true }] }) },
   ],
   "select.where": [{ node: () => sel(t("plans"), { where: exists() }) }],
   "select.groupBy": [{ node: () => sel(t("plans"), { groupBy: [sub()] }) }],

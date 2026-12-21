@@ -118,6 +118,7 @@ export function countOf(query: SelectNode, sources: readonly ScopeSource[]): Sel
   const inner: SelectNode = { ...query, ctes: [] }
   delete inner.lock
   delete inner.label
+  delete inner.options
   // The databases without DISTINCT ON number the rows by this ordering.
   if (!hasDistinctOn(inner) && !cutsRows(inner)) inner.orderBy = []
   if (replaceable(inner)) inner.columns = [ONE]
@@ -133,6 +134,7 @@ export function countOf(query: SelectNode, sources: readonly ScopeSource[]): Sel
     ctes: query.ctes,
   }
   if (query.label !== undefined) node.label = query.label
+  if (query.options !== undefined) node.options = query.options
   return deepFreeze(node)
 }
 

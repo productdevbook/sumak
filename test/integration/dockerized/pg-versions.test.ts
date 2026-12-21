@@ -219,6 +219,15 @@ const PROBES: Record<string, Probe> = {
   PAD_FNS: select("lpad('a', 3, 'x'), rpad('a', 3, 'x')"),
   REPEAT_FN: select("repeat('a', 3)"),
   RANDOM_FN: select("random()"),
+  TABLESAMPLE: one(`SELECT id FROM ${items} TABLESAMPLE BERNOULLI (50) REPEATABLE (42)`),
+  CTE_MATERIALIZED: one("WITH x (id) AS MATERIALIZED (SELECT 1) SELECT id FROM x"),
+  RECURSIVE_SEARCH_CYCLE: one(
+    "WITH RECURSIVE t (n) AS (SELECT 1 UNION ALL SELECT n FROM t) SEARCH DEPTH FIRST BY n SET ord CYCLE n SET is_cycle USING path SELECT n FROM t ORDER BY ord",
+  ),
+  GENERATE_SERIES_FN: one("SELECT n FROM generate_series(1, 3) AS d (n)"),
+  JSON_ELEMENTS_FN: one("SELECT v FROM jsonb_array_elements_text('[1]'::jsonb) AS e (v)"),
+  JSON_ENTRIES_FN: one("SELECT k, v FROM jsonb_each('{\"a\": 1}'::jsonb) AS e (k, v)"),
+  STRING_SPLIT_FN: one("SELECT v FROM string_to_table('a,b', ',') AS s (v)"),
   WITH_BEFORE_UPDATE_DELETE: one(
     `WITH x AS (SELECT 1 AS id) UPDATE ${items} SET n = 1 FROM x WHERE ${items}.id = x.id`,
   ),

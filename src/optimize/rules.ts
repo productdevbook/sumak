@@ -31,6 +31,7 @@ export const subqueryFlattening: RewriteRule = {
       !inner.setOp &&
       inner.ctes.length === 0 &&
       !inner.distinct &&
+      !inner.options &&
       isSelectStar(inner)
     )
   },

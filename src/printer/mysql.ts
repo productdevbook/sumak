@@ -1,3 +1,4 @@
+import type { MysqlHints, TableHints } from "../ast/hints.ts"
 import { createSelectNode } from "../ast/nodes.ts"
 import type {
   ArrayExprNode,
@@ -22,6 +23,7 @@ import type {
   SelectNode,
   SetOperation,
   SubqueryNode,
+  TableFunctionNode,
   UpdateNode,
   ValuesClauseNode,
   WindowFunctionNode,
@@ -73,6 +75,13 @@ function operandsSelectingPacket(op: SetOperation): SetOperation {
   const query = selectingPacket(op.query)
   return op.left ? { ...op, query, left: operandsSelectingPacket(op.left) } : { ...op, query }
 }
+
+const JSON_TABLE_TYPES = {
+  integer: "INT",
+  number: "DOUBLE",
+  text: "LONGTEXT",
+  json: "JSON",
+} as const
 
 /** @internal */
 export class MysqlPrinter extends BasePrinter {
@@ -644,11 +653,32 @@ export class MysqlPrinter extends BasePrinter {
     return super.printDelete(node)
   }
 
+  protected override printTableFunction(source: TableFunctionNode): string {
+    if (source.fn !== "json_elements") return super.printTableFunction(source)
+    const type = JSON_TABLE_TYPES[source.element ?? "json"]
+    return `JSON_TABLE(${this.printExpression(source.args[0]!)}, '$[*]' COLUMNS (value ${type} PATH '$')) ${this.sourceAlias(source)}`
+  }
+
+  protected override printTableHints(hints: TableHints): string {
+    const clause = (keyword: string, names: MysqlHints["useIndex"]): string[] =>
+      names === undefined
+        ? []
+        : [`${keyword} INDEX (${names.map((n) => quoteIdentifier(n, this.dialect)).join(", ")})`]
+    return [
+      ...clause("USE", hints.mysql?.useIndex),
+      ...clause("FORCE", hints.mysql?.forceIndex),
+      ...clause("IGNORE", hints.mysql?.ignoreIndex),
+    ].join(" ")
+  }
+
   /**
    * MySQL has no `FULL OUTER JOIN` — it requires `UNION` of LEFT + RIGHT
    * joins. Refuse rather than emit invalid SQL.
    */
   protected override printJoin(node: JoinNode): string {
+    if (node.lateral && node.table.type === "table_function") {
+      return super.printJoin({ ...node, lateral: false })
+    }
     if (node.lateral) assertFeature(this.info, "LATERAL_JOIN")
     if (node.joinType === "FULL") {
       throw new UnsupportedDialectFeatureError(

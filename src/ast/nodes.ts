@@ -1,4 +1,5 @@
 import type { JoinType, OrderDirection, SetOperator } from "../types.ts"
+import type { QueryOptions, TableHints, TableSample } from "./hints.ts"
 
 /** @experimental */
 export type ASTNode =
@@ -58,6 +59,11 @@ export interface ColumnRefNode {
   table?: string
   column: string
   alias?: string
+  /**
+   * Set right before the printer on a reference to the value of a JSON table function: the engines
+   * return it in different types, so the printer converts it.
+   */
+  element?: JsonElementType
 }
 
 export interface LiteralNode {
@@ -335,6 +341,21 @@ export interface ValuesClauseNode {
   columnAliases: string[]
 }
 
+export type JsonElementType = "integer" | "number" | "text" | "json"
+
+/** A set-returning function in FROM or a join. `alias` and `columns` name the table it makes. */
+export interface TableFunctionNode {
+  type: "table_function"
+  fn: "generate_series" | "unnest" | "json_elements" | "json_entries" | "string_split"
+  args: ExpressionNode[]
+  alias: string
+  columns: string[]
+  /** The type `json_elements` reads each element as. */
+  element?: JsonElementType
+  /** `WITH ORDINALITY`: the last column is the position. */
+  ordinality?: boolean
+}
+
 /**
  * `GROUPING SETS ((a, b), (a), ())` / `CUBE(a, b)` / `ROLLUP(a, b)` —
  * multi-dimensional grouping extensions to GROUP BY. Stored as a
@@ -426,10 +447,12 @@ export interface TableRefNode {
   /** The database of a table in another database: SQL Server and MySQL only. */
   catalog?: string
   temporal?: TemporalClause
+  sample?: TableSample
+  hints?: TableHints
 }
 
 /** A source of a joined or multi-table statement. */
-export type SourceNode = TableRefNode | SubqueryNode | ValuesClauseNode
+export type SourceNode = TableRefNode | SubqueryNode | ValuesClauseNode | TableFunctionNode
 
 export interface JoinNode {
   type: "join"
@@ -552,6 +575,26 @@ export interface CTENode {
   name: string
   query: SelectNode
   recursive: boolean
+  /** `AS MATERIALIZED` when true, `AS NOT MATERIALIZED` when false. */
+  materialized?: boolean
+  /** The column list after the name. */
+  columns?: string[]
+  search?: CteSearch
+  cycle?: CteCycle
+}
+
+/** `SEARCH DEPTH FIRST BY … SET …` */
+export interface CteSearch {
+  by: string[]
+  order: "depth" | "breadth"
+  set: string
+}
+
+/** `CYCLE … SET … USING …` */
+export interface CteCycle {
+  columns: string[]
+  set: string
+  using: string
 }
 
 export interface WindowNode {
@@ -645,7 +688,12 @@ export interface SelectNode {
   distinct: boolean
   distinctOn?: ExpressionNode[]
   columns: ExpressionNode[]
-  from?: TableRefNode | SubqueryNode | ValuesClauseNode | import("./graph-nodes.ts").GraphTableNode
+  from?:
+    | TableRefNode
+    | SubqueryNode
+    | ValuesClauseNode
+    | TableFunctionNode
+    | import("./graph-nodes.ts").GraphTableNode
   joins: JoinNode[]
   where?: ExpressionNode
   groupBy: ExpressionNode[]
@@ -674,6 +722,8 @@ export interface SelectNode {
   crossTenantReason?: string
   /** The name given to `.label()`; carried on query events and never printed by the printer. */
   label?: string
+  /** Hints for the whole statement. */
+  options?: QueryOptions
 }
 
 export type InsertMode =

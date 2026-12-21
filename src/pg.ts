@@ -1,6 +1,7 @@
 export { pgDialect } from "./dialect/pg.ts"
 export type { PgOptions } from "./dialect/pg.ts"
 export * from "./query/functions-pg.ts"
+export { generateSeries, jsonElements, jsonEntries, stringSplit } from "./query/table-functions.ts"
 export {
   cidr,
   citext,

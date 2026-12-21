@@ -39,11 +39,11 @@ The tree below is generated from `git ls-files src`: `bun run agents:tree` rewri
 
 ```
 src/
-  ddl.ts errors.ts index.ts introspect.ts migrate.ts mssql.ts mysql.ts otel.ts pg.ts security.ts
-  sqlite.ts sumak.ts types.ts validate.ts
+  ddl.ts errors.ts index.ts index.ts index.ts introspect.ts migrate.ts mssql.ts mysql.ts otel.ts
+  pg.ts security.ts sqlite.ts sumak.ts types.ts validate.ts
 src/ast/
-  ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts injected.ts mssql-action.ts nodes.ts
-  parameterless.ts role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
+  ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts hints.ts injected.ts mssql-action.ts
+  nodes.ts parameterless.ts role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
 src/builder/
   compiled.ts explain.ts graph-table.ts runners.ts
 src/builder/ddl/
@@ -88,19 +88,20 @@ src/printer/
   mssql.ts mysql.ts openjson.ts order-nulls.ts pg.ts ranked-select.ts repeatable.ts row-count.ts
   row-values.ts search.ts set-operation.ts sqlite.ts tcl.ts types.ts
 src/query/
-  catalog-refs.ts context.ts count-query.ts delete.ts expression.ts freeze.ts functions-mssql.ts
-  functions-mysql.ts functions-pg.ts functions-portable.ts functions-sqlite.ts functions.ts gate.ts
-  insert.ts known-columns.ts map-names.ts merge.ts page.ts param-codecs.ts raw.ts row-count.ts
-  row-types.ts schema-root.ts scope-resolve.ts scope.ts select.ts soft-delete.ts sources.ts sql.ts
-  unnest.ts update.ts where-eq.ts write-root.ts write.ts
+  catalog-refs.ts context.ts count-query.ts cte.ts delete.ts derived-table.ts expression.ts
+  freeze.ts functions-mssql.ts functions-mysql.ts functions-pg.ts functions-portable.ts
+  functions-sqlite.ts functions.ts gate.ts insert.ts known-columns.ts map-names.ts merge.ts page.ts
+  param-codecs.ts raw.ts row-count.ts row-types.ts schema-root.ts scope-resolve.ts scope.ts
+  select.ts select.ts select.ts soft-delete.ts sources.ts sql.ts table-functions.ts unnest.ts
+  update.ts where-eq.ts write-root.ts write.ts
 src/schema/
   array-type.ts catalog.ts codec.ts column.ts define-schema.ts dialect-types.ts index.ts name-map.ts
   named-enum.ts object-keys.ts param-type.ts pg-types.ts role.ts row-check.ts schema-types.ts
   sequence.ts standard-schema.ts table-checks.ts table-key.ts table.ts typed-ddl.ts types.ts
 src/utils/
-  bind.ts constraint-name.ts edit-distance.ts identifier.ts integer.ts json-aggregate.ts
-  json-path.ts json-text.ts like.ts limits.ts nested-statement.ts param.ts raw-sentinel.ts
-  security.ts suggest.ts table-ref.ts utf8.ts
+  array-element.ts bind.ts constraint-name.ts edit-distance.ts identifier.ts integer.ts
+  json-aggregate.ts json-element.ts json-path.ts json-text.ts like.ts limits.ts nested-statement.ts
+  param.ts raw-sentinel.ts security.ts suggest.ts table-ref.ts utf8.ts
 ```
 
 <!-- tree:end -->
