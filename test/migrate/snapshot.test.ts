@@ -296,6 +296,18 @@ describe("a snapshot as before", () => {
     expect(steps).toContain(`ALTER COLUMN "note" SET DEFAULT 'b'`)
   })
 
+  it("keeps the name of a column check, and sees that an older snapshot has none", () => {
+    const checked = (name?: string) =>
+      table({ n: integer().check("n > 0", name === undefined ? {} : { name }) })
+    const [stored] = serializeSchema(checked("ck_n"), pgDialect()).tables.t!.columns
+    expect(stored).toMatchObject({ check: "n > 0", checkName: "ck_n" })
+    expect(plan(checked("ck_n"), checked("ck_n"))).toEqual([])
+    expect(plan(checked(), checked("ck_n"), pgDialect(), { allowDestructive: true })).toEqual([
+      'ALTER TABLE "t" DROP CONSTRAINT "t_n_check"',
+      'ALTER TABLE "t" ADD CONSTRAINT "ck_n" CHECK (n > 0)',
+    ])
+  })
+
   it("sees a change of a check and of an index predicate", () => {
     const make = (n: number) =>
       defineSchema({

@@ -94,6 +94,47 @@ describe("ADD COLUMN with column-level constraints", () => {
   })
 })
 
+describe("a column CHECK with a name of its own", () => {
+  const before = { t: { id: integer() } }
+  const after = { t: { id: integer(), age: integer().check("age >= 0", { name: "ck_age" }) } }
+
+  it.each<[Name, string, string]>([
+    [
+      "pg",
+      'CREATE TABLE "t" ("id" integer, "age" integer CONSTRAINT "ck_age" CHECK (age >= 0))',
+      'ALTER TABLE "t" ADD COLUMN "age" integer CONSTRAINT "ck_age" CHECK (age >= 0)',
+    ],
+    [
+      "sqlite",
+      'CREATE TABLE "t" ("id" integer, "age" integer CONSTRAINT "ck_age" CHECK (age >= 0))',
+      'ALTER TABLE "t" ADD COLUMN "age" integer CONSTRAINT "ck_age" CHECK (age >= 0)',
+    ],
+    [
+      "mysql",
+      "CREATE TABLE `t` (`id` integer, `age` integer CONSTRAINT `ck_age` CHECK (age >= 0))",
+      "ALTER TABLE `t` ADD COLUMN `age` integer CONSTRAINT `ck_age` CHECK (age >= 0)",
+    ],
+    [
+      "mssql",
+      "CREATE TABLE [t] ([id] integer, [age] integer CONSTRAINT [ck_age] CHECK (age >= 0))",
+      "ALTER TABLE [t] ADD [age] integer CONSTRAINT [ck_age] CHECK (age >= 0)",
+    ],
+  ])("%s prints it", (name, create, add) => {
+    expect(ddl(name, {}, after)).toEqual([create])
+    expect(ddl(name, before, after)).toEqual([add])
+  })
+
+  it("mariadb prints it at table level", () => {
+    const db = sumak({
+      dialect: mysqlDialect({ flavor: "mariadb" }),
+      schema: defineSchema({ tables: after }),
+    })
+    expect(diffSchemas({}, after).map((node) => compileDDL(db, node).sql)).toEqual([
+      "CREATE TABLE `t` (`id` integer, `age` integer, CONSTRAINT `ck_age` CHECK (age >= 0))",
+    ])
+  })
+})
+
 describe("columnConstraintName", () => {
   it("is the name PostgreSQL gives the inline form", () => {
     expect(columnConstraintName("posts", "authorId", "foreign_key")).toBe("posts_authorId_fkey")

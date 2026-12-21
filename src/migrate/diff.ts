@@ -1692,6 +1692,7 @@ function columnDefinitionFromDef(name: string, def: ColumnDef): ColumnDefinition
       sql: def.check.sql,
       params: def.check.params ? [...def.check.params] : [],
     }
+    if (def.check.name !== undefined) node.checkName = def.check.name
   }
   // Default value: prefer the expression form when both are set (the
   // builder writes one OR the other, so "both set" doesn't actually
@@ -1866,6 +1867,7 @@ function diffConstraints(
       (a) =>
         !liveNodes.has(a) &&
         (derivedNodes.has(d) || derivedNodes.has(a)) &&
+        (d.name === a.name || !(namedByColumn.has(d) || namedByColumn.has(a))) &&
         signConstraintBody(a, true) === signConstraintBody(d, true),
     )
     if (at === -1) continue
@@ -1876,6 +1878,9 @@ function diffConstraints(
 }
 
 const derivedNodes = new WeakSet<object>()
+
+/** The CHECKs a column gives a name of its own: another name is another constraint. */
+const namedByColumn = new WeakSet<object>()
 
 const oneOfNodes = new WeakSet<object>()
 
@@ -1891,7 +1896,8 @@ function listedValues(
 
 /**
  * The constraints a column's own `.unique()`, `.check()` and `.references()` stand for, named
- * after the table and column. A table-level constraint with the same body is the same key.
+ * after the table and column unless `.check()` was given a name. A table-level constraint with the
+ * same body is the same key.
  */
 export function derivedConstraints(
   tableKey: string,
@@ -1927,15 +1933,20 @@ export function derivedConstraints(
       push(node)
     }
     if (def.check) {
-      push({
+      const node: TableConstraintNode = {
         type: "check_constraint",
-        name: columnConstraintName(table, column, "check"),
+        name: def.check.name ?? columnConstraintName(table, column, "check"),
         expression: def.check.node ?? {
           type: "raw",
           sql: def.check.sql,
           params: def.check.params ? [...def.check.params] : [],
         },
-      })
+      }
+      if (def.check.name === undefined) push(node)
+      else {
+        namedByColumn.add(node)
+        out.push(node)
+      }
     }
     if (def.references) {
       push({

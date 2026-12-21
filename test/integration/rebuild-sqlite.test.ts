@@ -243,6 +243,47 @@ describe("NOT NULL and CHECK", () => {
   })
 })
 
+describe("a column CHECK with a name of its own", () => {
+  const table = (expression?: string, name?: string) => ({
+    t: {
+      id: integer().primaryKey(),
+      a:
+        expression === undefined
+          ? text()
+          : text().check(expression, name === undefined ? {} : { name }),
+    },
+  })
+  const stored = async () =>
+    String((await query("SELECT sql FROM sqlite_master WHERE name = 't'"))[0]!.sql)
+
+  it.each([
+    ["missing", table()],
+    ["without a name", table("length(a) < 5")],
+    ["under another name", table("length(a) < 5", "ck_old")],
+    ["with another expression", table("length(a) < 9", "ck_a")],
+  ])("is brought to a table that has it %s, once", async (_case, before) => {
+    const after = table("length(a) < 5", "ck_a")
+    await push(before)
+    raw.exec("INSERT INTO t VALUES (1, 'x')")
+    await push(after, { allowDestructive: true })
+    expect(await stored()).toContain('CONSTRAINT "ck_a" CHECK (length(a) < 5)')
+    expect((await stored()).match(/CHECK/g)).toHaveLength(1)
+    expect(await query("SELECT * FROM t")).toEqual([{ id: 1, a: "x" }])
+    expect(await statements(after)).toEqual([])
+  })
+
+  it("comes with a column that is added, beside one that stays", async () => {
+    const named = table("length(a) < 5", "ck_a").t
+    await push({ t: named })
+    const after = { t: { ...named, b: integer().check("b > 0", { name: "ck_b" }) } }
+    expect(await statements(after)).toEqual([
+      'ALTER TABLE "t" ADD COLUMN "b" integer CONSTRAINT "ck_b" CHECK (b > 0)',
+    ])
+    await push(after)
+    expect(await statements(after)).toEqual([])
+  })
+})
+
 describe("what a rebuild leaves alone", () => {
   const children = `
     CREATE TABLE parent (id integer PRIMARY KEY AUTOINCREMENT NOT NULL, v text);

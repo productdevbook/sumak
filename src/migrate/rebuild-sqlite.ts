@@ -183,9 +183,10 @@ function needsRebuild(input: RebuildInput, diff: TableDiff): boolean {
   const namedChecks = new Set(
     beforeKeys.flatMap((k) => (k.type === "check_constraint" && k.name ? [k.name] : [])),
   )
-  // CREATE TABLE prints a column's own CHECK without a name, so DROP CONSTRAINT cannot find it.
+  // CREATE TABLE prints a column's CHECK that has no name of its own without one, so DROP
+  // CONSTRAINT cannot find it.
   for (const [column, builder] of Object.entries(before.columns)) {
-    if (builder._def.check === undefined) continue
+    if (builder._def.check === undefined || builder._def.check.name !== undefined) continue
     for (const k of derivedConstraints(name, { [column]: builder }, [column], "sqlite")) {
       if (k.type === "check_constraint") namedChecks.delete(k.name!)
     }

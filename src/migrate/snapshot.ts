@@ -58,6 +58,7 @@ interface SnapshotColumn {
   }
   readonly generated?: { readonly sql: string; readonly stored?: boolean }
   readonly check?: string
+  readonly checkName?: string
   readonly references?: {
     readonly table: string
     readonly column: string
@@ -574,6 +575,7 @@ function serializeColumn(
         ? undefined
         : { sql: print(def.generated.expression), stored: def.generated.stored },
     check: def.check === undefined ? undefined : print(checkNode(def.check)),
+    checkName: def.check?.name,
     references: def.references,
     comment: def.comment,
     enum: def.enumName,
@@ -773,7 +775,15 @@ function reviveColumn(
             ...(c.generated.stored === undefined ? {} : { stored: c.generated.stored }),
           },
         }),
-    ...(c.check === undefined ? {} : { check: { sql: c.check, node: expression(c.check) } }),
+    ...(c.check === undefined
+      ? {}
+      : {
+          check: {
+            ...(c.checkName === undefined ? {} : { name: c.checkName }),
+            sql: c.check,
+            node: expression(c.check),
+          },
+        }),
     ...(c.references === undefined ? {} : { references: { ...c.references } }),
     ...(c.comment === undefined ? {} : { comment: c.comment }),
     ...(c.enum === undefined ? {} : { enumName: c.enum }),

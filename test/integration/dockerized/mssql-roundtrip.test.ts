@@ -205,6 +205,27 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
     expect(planMigration(db, again.before, schema).steps).toEqual([])
   })
 
+  it("keeps the name a column gives its check", async () => {
+    const schema = defineSchema({
+      tables: {
+        ...keysBase,
+        it_mssql_keys_posts: {
+          ...keysBase.it_mssql_keys_posts,
+          age: integer().check("age >= 0", { name: "it_mssql_ck_age" }),
+        },
+      },
+    })
+    const db = sumak({ dialect: liveMssqlDialect(), driver, schema })
+    await applyMigration(db, {}, schema, { transaction: false })
+    await expect(
+      driver.execute("INSERT INTO it_mssql_keys_posts (age) VALUES (-1)", []),
+    ).rejects.toThrow(/it_mssql_ck_age/)
+    const live = await readLiveSchema(db, schema)
+    expect(live.warnings).toEqual([])
+    expect(live.removals).toEqual([])
+    expect(planMigration(db, live.before, schema).steps).toEqual([])
+  })
+
   it("drops them again when the schema no longer declares them", async () => {
     const db = sumak({
       dialect: liveMssqlDialect(),

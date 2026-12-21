@@ -19,6 +19,7 @@ import {
   foreignKeyDef,
   uncomparedView,
   viewNode,
+  withoutCheckNames,
   withoutForeignKeys,
 } from "./live-sql.ts"
 import { nameConstraints } from "./live-tables.ts"
@@ -308,7 +309,10 @@ export async function readLiveMysql(
     entriesByTable.set(name, entries)
     sources.set(name, t)
     if (liveNames.includes(name)) {
-      scratchSources.set(name, withoutForeignKeys(t, scratch))
+      scratchSources.set(
+        name,
+        withoutForeignKeys({ ...t, columns: withoutCheckNames(t.columns) }, scratch),
+      )
     }
   }
 
