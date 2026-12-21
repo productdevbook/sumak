@@ -1740,8 +1740,9 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       ],
     },
     mssql: {
-      unsupported:
-        "JSON path operators (->, ->>, #>, #>>) — use JSON_VALUE(expr, '$.path') for scalars or JSON_QUERY(expr, '$.path') for objects/arrays via sql`…`",
+      sql: "SELECT (SELECT CASE [type] WHEN 0 THEN N'null' WHEN 1 THEN N'\"' + STRING_ESCAPE([value], 'json') + N'\"' ELSE [value] END FROM OPENJSON(CASE WHEN ISJSON([j]) = 1 THEN [j] END) WHERE [key] = N'a') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      params: [1],
+      value: [{ b: 1 }],
     },
   },
   "jsonRef/->>": {
@@ -1761,8 +1762,9 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: ["x"],
     },
     mssql: {
-      unsupported:
-        "JSON path operators (->, ->>, #>, #>>) — use JSON_VALUE(expr, '$.path') for scalars or JSON_QUERY(expr, '$.path') for objects/arrays via sql`…`",
+      sql: "SELECT (SELECT [value] FROM OPENJSON(CASE WHEN ISJSON([j]) = 1 THEN [j] END) WHERE [key] = N'name') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      params: [1],
+      value: ["x"],
     },
   },
   "jsonRef/#>": {
@@ -1780,8 +1782,9 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
         "#> JSON path operator — use json_extract(expr, '$.a.b') or chained '->' on SQLite",
     },
     mssql: {
-      unsupported:
-        "JSON path operators (->, ->>, #>, #>>) — use JSON_VALUE(expr, '$.path') for scalars or JSON_QUERY(expr, '$.path') for objects/arrays via sql`…`",
+      sql: "SELECT (SELECT CASE [type] WHEN 0 THEN N'null' WHEN 1 THEN N'\"' + STRING_ESCAPE([value], 'json') + N'\"' ELSE [value] END FROM OPENJSON(CASE WHEN ISJSON([j]) = 1 THEN [j] END, N'$.\"a\"') WHERE [key] = N'b') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      params: [1],
+      value: [1],
     },
   },
   "jsonRef/#>>": {
@@ -1799,8 +1802,9 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
         "#>> JSON path operator — use json_extract(expr, '$.a.b') or chained '->' on SQLite",
     },
     mssql: {
-      unsupported:
-        "JSON path operators (->, ->>, #>, #>>) — use JSON_VALUE(expr, '$.path') for scalars or JSON_QUERY(expr, '$.path') for objects/arrays via sql`…`",
+      sql: "SELECT (SELECT [value] FROM OPENJSON(CASE WHEN ISJSON([j]) = 1 THEN [j] END, N'$.\"a\"') WHERE [key] = N'b') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      params: [1],
+      value: [1],
     },
   },
   jsonBuildObject: {
@@ -1878,8 +1882,9 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
         "#> JSON path operator — use json_extract(expr, '$.a.b') or chained '->' on SQLite",
     },
     mssql: {
-      unsupported:
-        "JSON path operators (->, ->>, #>, #>>) — use JSON_VALUE(expr, '$.path') for scalars or JSON_QUERY(expr, '$.path') for objects/arrays via sql`…`",
+      sql: "SELECT (SELECT CASE [type] WHEN 0 THEN N'null' WHEN 1 THEN N'\"' + STRING_ESCAPE([value], 'json') + N'\"' ELSE [value] END FROM OPENJSON(CASE WHEN ISJSON([j]) = 1 THEN [j] END, N'$.\"a\"') WHERE [key] = N'b') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      params: [1],
+      value: [1],
     },
   },
   "jsonCol.textPath": {
@@ -1897,8 +1902,9 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
         "#>> JSON path operator — use json_extract(expr, '$.a.b') or chained '->' on SQLite",
     },
     mssql: {
-      unsupported:
-        "JSON path operators (->, ->>, #>, #>>) — use JSON_VALUE(expr, '$.path') for scalars or JSON_QUERY(expr, '$.path') for objects/arrays via sql`…`",
+      sql: "SELECT (SELECT [value] FROM OPENJSON(CASE WHEN ISJSON([j]) = 1 THEN [j] END, N'$.\"a\"') WHERE [key] = N'b') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
+      params: [1],
+      value: [1],
     },
   },
   textSearch: {
@@ -2515,8 +2521,9 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: [2],
     },
     mysql: {
-      unsupported:
-        "FILTER (WHERE ...) aggregate clause (rewrite as COUNT(CASE WHEN ... THEN 1 END) or SUM(CASE ...))",
+      sql: "SELECT COUNT(CASE WHEN `b` THEN 1 END) AS `v` FROM `fn_rows`",
+      params: [],
+      value: [2],
     },
     sqlite: {
       sql: 'SELECT COUNT(*) FILTER (WHERE "b") AS "v" FROM "fn_rows"',
@@ -2524,8 +2531,9 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: [2],
     },
     mssql: {
-      unsupported:
-        "FILTER (WHERE ...) aggregate clause (rewrite as COUNT(CASE WHEN ... THEN 1 END) or SUM(CASE ...))",
+      sql: "SELECT COUNT(CASE WHEN ([b] = 1) THEN 1 END) AS [v] FROM [fn_rows]",
+      params: [],
+      value: [2],
     },
   },
   percentileCont: {

@@ -182,6 +182,7 @@ interface State {
   readonly having: ExpressionNode | undefined
   readonly orderBy: Chain<OrderByNode> | undefined
   readonly limit: ExpressionNode | undefined
+  readonly withTies: boolean
   readonly offset: ExpressionNode | undefined
   readonly ctes: Chain<CTENode> | undefined
   readonly setOps: Chain<{ op: SetOperator; query: SelectNode }> | undefined
@@ -601,16 +602,24 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   }
 
   /**
-   * Returns at most `n` rows. `n` is a non-negative integer.
+   * Returns at most `n` rows. `n` is a non-negative integer. `withTies` also keeps the rows that
+   * sort equal to the last one, so it needs `orderBy()`; MySQL and SQLite rank a derived table for
+   * it, which takes no `offset()`, `distinct()` or set operation.
    *
    * @example
    * ```ts
    * db.selectFrom("users").select("id").limit(10).toSQL()
    * // SELECT "id" FROM "users" LIMIT 10
+   *
+   * db.selectFrom("users").select("id").orderBy("age", "DESC").limit(10, { withTies: true }).toSQL()
+   * // SELECT "id" FROM "users" ORDER BY "age" DESC FETCH FIRST 10 ROWS WITH TIES
    * ```
    */
-  limit(n: number): SelectBuilder<S, O, D, Dia> {
-    return this.#next({ limit: Object.freeze(literal(nonNegativeInteger(n, ".limit()"))) })
+  limit(n: number, options?: { withTies?: boolean }): SelectBuilder<S, O, D, Dia> {
+    return this.#next({
+      limit: Object.freeze(literal(nonNegativeInteger(n, ".limit()"))),
+      withTies: options?.withTies === true,
+    })
   }
 
   /**
@@ -1285,7 +1294,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * ```
    */
   clearLimit(): SelectBuilder<S, O, D, Dia> {
-    return this.#next({ limit: undefined })
+    return this.#next({ limit: undefined, withTies: false })
   }
 
   /**
@@ -1405,6 +1414,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     if (st.where) node.where = st.where
     if (st.having) node.having = st.having
     if (st.limit) node.limit = st.limit
+    if (st.withTies) node.withTies = true
     if (st.offset) node.offset = st.offset
     if (st.lock) node.lock = st.lock
     if (st.windows) node.windows = toArray(st.windows)
@@ -1691,6 +1701,7 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
       having: undefined,
       orderBy: undefined,
       limit: undefined,
+      withTies: false,
       offset: undefined,
       ctes: this.#ctes,
       setOps: undefined,

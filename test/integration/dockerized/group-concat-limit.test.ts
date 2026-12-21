@@ -1,10 +1,10 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, expect, it } from "vitest"
 
 import { stringAgg } from "../../../src/mysql.ts"
 import { scalar } from "../../../src/query/expression.ts"
 import { integer, text } from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
-import { liveEngines, openLive } from "../emulation.ts"
+import { describeLive, openLive } from "../emulation.ts"
 import type { Live } from "../emulation.ts"
 
 const schema = defineSchema({
@@ -12,7 +12,7 @@ const schema = defineSchema({
 })
 const long = ["a", "b", "c"].map((c) => c.repeat(900))
 
-describe.each(liveEngines("mysql"))("STRING_AGG over 1024 bytes on %s", (engine) => {
+describeLive("STRING_AGG over 1024 bytes", ["mysql"], (engine) => {
   let live: Live
   const joined = () =>
     live.db

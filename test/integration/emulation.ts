@@ -1,6 +1,10 @@
+import { describe, expect } from "vitest"
+
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
 import { mssqlDriver } from "../../src/drivers/mssql.ts"
 import { mysql2Driver } from "../../src/drivers/mysql2.ts"
 import { sumak } from "../../src/sumak.ts"
@@ -22,10 +26,28 @@ export interface Live {
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
 
 /** `LIVE_ENGINES` lists the servers that run; nothing is live unless `INTEGRATION_DB` is 1. */
-export function liveEngines(...wanted: LiveEngine[]): LiveEngine[] {
-  if (env?.INTEGRATION_DB !== "1") return []
-  const running = (env.LIVE_ENGINES ?? "mysql,mssql").split(",")
-  return wanted.filter((engine) => running.includes(engine))
+const running = env?.INTEGRATION_DB === "1" ? (env.LIVE_ENGINES ?? "mysql,mssql").split(",") : []
+
+/** One suite per engine; the ones whose server does not run are reported as skipped. */
+export function describeLive(
+  name: string,
+  engines: readonly LiveEngine[],
+  suite: (engine: LiveEngine) => void,
+): void {
+  for (const engine of engines) {
+    describe.skipIf(!running.includes(engine))(`${name} on ${engine}`, () => suite(engine))
+  }
+}
+
+/** The engine returns the rows PostgreSQL returns, in the same order. */
+export async function expectSameRows(
+  engine: Live,
+  pg: Live,
+  query: (db: any) => { many(): Promise<unknown[]> },
+): Promise<void> {
+  const [got, want] = [await query(engine.db).many(), await query(pg.db).many()]
+  expect(want.length).toBeGreaterThan(0)
+  expect(got).toEqual(want)
 }
 
 export async function openPglite(schema: any): Promise<Live> {
@@ -36,6 +58,20 @@ export async function openPglite(schema: any): Promise<Live> {
       for (const statement of statements) await pg.exec(statement)
     },
     close: async () => {},
+  }
+}
+
+export async function openSqlite(schema: any): Promise<Live> {
+  const Database = ((await import("better-sqlite3" as string)) as any).default
+  const lite = new Database(":memory:")
+  return {
+    db: sumak({ dialect: sqliteDialect(), driver: betterSqlite3Driver(lite), schema }),
+    exec: async (...statements) => {
+      for (const statement of statements) lite.exec(statement)
+    },
+    close: async () => {
+      lite.close()
+    },
   }
 }
 

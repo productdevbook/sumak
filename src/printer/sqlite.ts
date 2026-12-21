@@ -28,6 +28,7 @@ import {
   isLimited,
   movedJoins,
 } from "./dml-sources.ts"
+import { rankedSelect } from "./ranked-select.ts"
 import { hasDistinctOn } from "./set-operation.ts"
 
 /** @internal */
@@ -43,6 +44,9 @@ export class SqlitePrinter extends BasePrinter {
   protected override printSelect(node: SelectNode): string {
     if (hasDistinctOn(node)) {
       return this.printSelect(distinctOnAsRowNumber(node, this.engine))
+    }
+    if (node.withTies) {
+      return this.printSelect(rankedSelect(node, "sqlite"))
     }
     if (node.lock) {
       assertFeature(this.info, "FOR_UPDATE")
@@ -313,10 +317,7 @@ export class SqlitePrinter extends BasePrinter {
       return `(${this.printExpression(node.left)} IS NOT ${this.printExpression(node.right)})`
     }
     if (node.op === "ILIKE" || node.op === "NOT ILIKE") {
-      throw new UnsupportedDialectFeatureError(
-        "sqlite",
-        `${node.op} (SQLite's LIKE is case-insensitive by default for ASCII — use plain LIKE)`,
-      )
+      assertFeature(this.info, "ILIKE")
     }
     return super.printBinaryOp(node)
   }

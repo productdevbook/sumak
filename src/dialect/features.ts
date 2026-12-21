@@ -93,9 +93,16 @@ export const FEATURES = {
   },
   ILIKE: {
     label: "ILIKE",
-    dialects: ["pg"],
-    since: { pg: "15" },
-    hint: "Use LIKE on `lower(a)` and a lower-case pattern.",
+    dialects: ["pg", "mysql", "mssql"],
+    since: { pg: "15", mysql: "8.4", mariadb: "10.11", mssql: "2019" },
+    hint: "Use like(), which already ignores ASCII case.",
+  },
+  /** Native on PG, MariaDB and MSSQL (`TOP (n) WITH TIES`); MySQL and SQLite rank a derived table. */
+  FETCH_WITH_TIES: {
+    label: "FETCH FIRST … WITH TIES",
+    dialects: ["pg", "mysql", "sqlite", "mssql"],
+    since: { pg: "15", mysql: "8.4", mariadb: "10.11", sqlite: "3.45", mssql: "2019" },
+    hint: "Keep the rows whose RANK() is within the limit.",
   },
   LATERAL_JOIN: {
     label: "LATERAL JOIN",
@@ -244,8 +251,8 @@ export const FEATURES = {
   // ── Aggregates ────────────────────────────────────────────────────
   FILTER_WHERE: {
     label: "aggregate FILTER (WHERE …)",
-    dialects: ["pg", "sqlite"],
-    since: { pg: "15", sqlite: "3.30" },
+    dialects: ["pg", "mysql", "sqlite", "mssql"],
+    since: { pg: "15", mysql: "8.4", mariadb: "10.11", sqlite: "3.30", mssql: "2019" },
     hint: "Use `SUM(CASE WHEN … THEN x END)`.",
   },
   /**
@@ -479,14 +486,14 @@ export const FEATURES = {
   },
   JSON_ARROW: {
     label: "-> / ->> JSON operators",
-    dialects: ["pg", "mysql", "sqlite"],
-    since: { pg: "15", mysql: "8.4", mariadb: "13.1", sqlite: "3.38" },
+    dialects: ["pg", "mysql", "sqlite", "mssql"],
+    since: { pg: "15", mysql: "8.4", mariadb: "13.1", sqlite: "3.38", mssql: "2019" },
     hint: "Use `jsonValue()` or the JSON function of the dialect.",
   },
   JSON_PATH_ARROW: {
     label: "#> / #>> JSON path operators",
-    dialects: ["pg"],
-    since: { pg: "15" },
+    dialects: ["pg", "mssql"],
+    since: { pg: "15", mssql: "2019" },
     hint: "Chain `->` one key at a time.",
   },
   JSONB: { label: "JSONB", dialects: ["pg"], since: { pg: "15" }, hint: "Use a `json` column." },

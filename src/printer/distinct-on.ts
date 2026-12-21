@@ -66,6 +66,7 @@ export function distinctOnAsRowNumber(
     ctes: [],
     orderBy: [],
     limit: undefined,
+    withTies: undefined,
     offset: undefined,
     columns: [
       ...node.columns,
@@ -96,6 +97,7 @@ export function distinctOnAsRowNumber(
     },
     orderBy: terms.map((t, i) => ({ ...t, expr: { type: "column_ref", column: `sumak_o${i}` } })),
     limit: node.limit,
+    withTies: node.withTies,
     offset: node.offset,
   }
 }

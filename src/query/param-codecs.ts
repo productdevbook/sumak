@@ -221,6 +221,15 @@ class Annotate extends ASTWalker {
     operand: ExpressionNode,
     against: Pick<ColumnRefNode, "column" | "table"> | ExpressionNode,
   ): ExpressionNode {
+    if (operand.type === "tuple" && "type" in against && against.type === "tuple") {
+      const elements = operand.elements.map((element, i) => {
+        const other = against.elements[i]
+        return other === undefined ? element : this.#annotated(element, other)
+      })
+      return elements.every((element, i) => element === operand.elements[i])
+        ? operand
+        : Object.freeze({ ...operand, elements })
+    }
     if (operand.type !== "param" || operand.value === null) return operand
     if (operand.codec !== undefined && !this.#typed) return operand
     if ("type" in against && against.type !== "column_ref") return operand

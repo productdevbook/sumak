@@ -1,4 +1,5 @@
 import type { ExpressionNode } from "../ast/nodes.ts"
+import { InvalidExpressionError } from "../errors.ts"
 
 const DETERMINISTIC_FUNCTIONS: ReadonlySet<string> = new Set([
   "COUNT",
@@ -6,6 +7,13 @@ const DETERMINISTIC_FUNCTIONS: ReadonlySet<string> = new Set([
   "AVG",
   "MIN",
   "MAX",
+  "STDDEV",
+  "STDDEV_POP",
+  "STDDEV_SAMP",
+  "VARIANCE",
+  "VAR_POP",
+  "VAR_SAMP",
+  "GROUPING",
   "UPPER",
   "LOWER",
   "CONCAT",
@@ -48,25 +56,24 @@ const DETERMINISTIC_FUNCTIONS: ReadonlySet<string> = new Set([
   "JSON_EXISTS",
 ])
 
-/**
- * True when evaluating the expression twice in one row gives the same value, so a printer may write
- * it more than once. Raw SQL, subqueries, window functions and functions that are not known to be
- * deterministic are not repeatable.
- *
- * @internal
- */
+function optional(node: ExpressionNode | undefined): boolean {
+  return node === undefined || isRepeatable(node)
+}
+
+/** Whether `node` gives the same value each time it is written into one statement. @internal */
 export function isRepeatable(node: ExpressionNode): boolean {
   switch (node.type) {
     case "column_ref":
-    case "literal":
     case "param":
+    case "literal":
+    case "star":
       return true
-    case "aliased_expr":
     case "cast":
     case "is_null":
     case "is_json":
     case "json_access":
     case "date_interval":
+    case "aliased_expr":
       return isRepeatable(node.expr)
     case "unary_op":
       return isRepeatable(node.operand)
@@ -76,21 +83,32 @@ export function isRepeatable(node: ExpressionNode): boolean {
       return isRepeatable(node.expr) && isRepeatable(node.low) && isRepeatable(node.high)
     case "in":
       return (
-        Array.isArray(node.values) && isRepeatable(node.expr) && node.values.every(isRepeatable)
+        isRepeatable(node.expr) && Array.isArray(node.values) && node.values.every(isRepeatable)
       )
     case "case":
       return (
-        (node.operand === undefined || isRepeatable(node.operand)) &&
-        node.whens.every((w) => isRepeatable(w.condition) && isRepeatable(w.result)) &&
-        (node.else_ === undefined || isRepeatable(node.else_))
+        optional(node.operand) &&
+        optional(node.else_) &&
+        node.whens.every((w) => isRepeatable(w.condition) && isRepeatable(w.result))
       )
+    case "tuple":
+      return node.elements.every(isRepeatable)
     case "function_call":
       return (
         DETERMINISTIC_FUNCTIONS.has(node.name.toUpperCase()) &&
-        node.args.every((arg) => arg.type === "star" || isRepeatable(arg)) &&
-        (node.filter === undefined || isRepeatable(node.filter))
+        node.args.every(isRepeatable) &&
+        optional(node.filter)
       )
     default:
       return false
   }
+}
+
+/** Throws when an emulation has to write `node` more than once and its value may differ. @internal */
+export function assertRepeatable(node: ExpressionNode, what: string): void {
+  if (isRepeatable(node)) return
+  const kind = node.type === "function_call" ? `${node.name}()` : node.type
+  throw new InvalidExpressionError(
+    `${what} is written more than once on this database, so it has to be a column, a value or a deterministic expression of them; got ${kind}. Compute it in a subquery or a CTE and use its column.`,
+  )
 }

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { integer, text } from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
-import { liveEngines, openLive } from "../emulation.ts"
+import { describeLive, openLive } from "../emulation.ts"
 import type { Live } from "../emulation.ts"
 
 const schema = defineSchema({ tables: { ij_rows: { id: integer().notNull(), v: text() } } })
@@ -10,9 +10,8 @@ const schema = defineSchema({ tables: { ij_rows: { id: integer().notNull(), v: t
 const VALID = ["1", '"a"', "null", "true", " -1.5e3 ", '{"a":"~"}', "[1,2]"]
 const INVALID = ["", "a", "TRUE", "01", "1,2", '1,"b":2', "1],[2", '"', '"a', "[1,]", "1}"]
 
-describe.each(liveEngines("mssql").flatMap(() => [2019, 2022]))(
-  "IS JSON on mssql %s",
-  (version) => {
+describeLive("IS JSON", ["mssql"], () => {
+  describe.each([2019, 2022])("printed for %s", (version) => {
     let live: Live
 
     beforeAll(async () => {
@@ -39,5 +38,5 @@ describe.each(liveEngines("mssql").flatMap(() => [2019, 2022]))(
       await expect(values(false)).resolves.toEqual(VALID)
       await expect(values(true)).resolves.toEqual(INVALID)
     })
-  },
-)
+  })
+})

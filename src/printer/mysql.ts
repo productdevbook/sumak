@@ -14,6 +14,7 @@ import type {
   InsertNode,
   IsJsonNode,
   JoinNode,
+  NamedWindow,
   OrderByNode,
   QuantifiedExprNode,
   SelectNode,
@@ -21,6 +22,7 @@ import type {
   SubqueryNode,
   UpdateNode,
   ValuesClauseNode,
+  WindowFunctionNode,
 } from "../ast/nodes.ts"
 import { assertFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
@@ -31,10 +33,21 @@ import { quoteAlias, quoteIdentifier, quoteTableRef } from "../utils/identifier.
 import { GUARD_PREFIX, hasJsonAggregate, PACKET_COLUMN } from "../utils/json-aggregate.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
 import { inNestedStatement } from "../utils/nested-statement.ts"
+import { withFilterAsCase } from "./aggregate-filter.ts"
 import { BasePrinter } from "./base.ts"
 import { distinctOnAsRowNumber } from "./distinct-on.ts"
 import { sourceJoins } from "./dml-sources.ts"
 import { ExcludedRefs } from "./excluded.ts"
+import { lowerBothSides } from "./like-insensitive.ts"
+import {
+  assertFrameKeys,
+  assertNamedFrameKeys,
+  needsNullKey,
+  ordinalNullKey,
+  withResolvedNullKeys,
+} from "./order-nulls.ts"
+import { rankedSelect } from "./ranked-select.ts"
+import { assertRepeatable } from "./repeatable.ts"
 import { hasDistinctOn } from "./set-operation.ts"
 
 const PACKET: ExpressionNode = Object.freeze({
@@ -316,10 +329,12 @@ export class MysqlPrinter extends BasePrinter {
     return super.printGrouping(node)
   }
 
-  protected override printSelect(node: SelectNode): string {
-    if (hasDistinctOn(node)) {
-      return this.printSelect(distinctOnAsRowNumber(node, this.engine))
+  protected override printSelect(select: SelectNode): string {
+    if (hasDistinctOn(select)) {
+      return this.printSelect(distinctOnAsRowNumber(select, this.engine))
     }
+    if (select.withTies && !this.mariadb) return this.printSelect(rankedSelect(select, "mysql"))
+    const node = this.withNullKeys(select)
     // MySQL 8.0 supports `FOR UPDATE` and `FOR SHARE` only. PG's finer-
     // grained lock modes (`NO KEY UPDATE`, `KEY SHARE`) are unknown to
     // MySQL — the base printer would emit `FOR NO KEY UPDATE` verbatim
@@ -338,6 +353,26 @@ export class MysqlPrinter extends BasePrinter {
       })
     }
     return super.printSelect(node)
+  }
+
+  /**
+   * MySQL accepts a key that is not an output of SELECT DISTINCT only when it is one of its
+   * expressions as a whole, and `x IS NULL` is not.
+   */
+  private withNullKeys(node: SelectNode): SelectNode {
+    const resolved = withResolvedNullKeys(node)
+    if (
+      node.distinct &&
+      !node.setOp &&
+      !this.mariadb &&
+      resolved.orderBy.some((key) => needsNullKey(key) && key.expr.type !== "column_ref")
+    ) {
+      throw new UnsupportedDialectFeatureError(
+        "mysql",
+        "NULLS FIRST/LAST on an expression in a SELECT DISTINCT (order an outer query instead)",
+      )
+    }
+    return resolved
   }
 
   /**
@@ -562,9 +597,8 @@ export class MysqlPrinter extends BasePrinter {
 
   /**
    * MySQL has no `IS DISTINCT FROM` / `ILIKE` operators. Rewrite the
-   * null-safe comparisons to `<=>` (or `NOT (a <=> b)`); reject `ILIKE`
-   * — MySQL's default collations are typically case-insensitive so
-   * plain `LIKE` is usually what the caller wanted.
+   * null-safe comparisons to `<=>` (or `NOT (a <=> b)`) and `ILIKE` to
+   * `LIKE` on both sides lower-cased, which holds on any collation.
    */
   protected override printBinaryOp(node: BinaryOpNode): string {
     if (node.op === "IS NOT DISTINCT FROM") {
@@ -574,41 +608,41 @@ export class MysqlPrinter extends BasePrinter {
       return `(NOT (${this.printExpression(node.left)} <=> ${this.printExpression(node.right)}))`
     }
     if (node.op === "ILIKE" || node.op === "NOT ILIKE") {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
-        `${node.op} (MySQL's default collations are case-insensitive — use LIKE; for case-sensitive, use LIKE BINARY)`,
-      )
+      return super.printBinaryOp(lowerBothSides(node, this.engine))
     }
     return super.printBinaryOp(node)
   }
 
-  /** MySQL does not support `NULLS FIRST / LAST` in ORDER BY. */
+  /** MySQL has no `NULLS FIRST / LAST`: the position it does not use by itself is a key in front. */
   protected override printOrderBy(node: OrderByNode): string {
-    if (node.nulls) {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
-        "NULLS FIRST/LAST in ORDER BY (use ISNULL(col) as a secondary sort key)",
-      )
-    }
-    return super.printOrderBy(node)
+    if (!needsNullKey(node)) return super.printOrderBy({ ...node, nulls: undefined })
+    if (node.expr.type === "literal") throw ordinalNullKey(this.engine)
+    assertRepeatable(node.expr, "A sort key with NULLS FIRST/LAST")
+    const isNull = `${this.printExpression(node.expr)} IS NULL${node.direction === "DESC" ? " DESC" : ""}`
+    return `${isNull}, ${this.printExpression(node.expr)} ${node.direction}`
+  }
+
+  protected override printWindowFunction(node: WindowFunctionNode): string {
+    assertFrameKeys(node.orderBy, node.frame, this.engine)
+    return super.printWindowFunction(node)
+  }
+
+  protected override printNamedWindows(windows: NamedWindow[]): string {
+    assertNamedFrameKeys(windows, this.engine)
+    return super.printNamedWindows(windows)
   }
 
   /**
-   * MySQL has no `<aggregate> FILTER (WHERE ...)` (a rewrite to
-   * `CASE WHEN` changes `COUNT` semantics, so it refuses). Functions that
-   * exist under another name or shape print that form; the ones with no
-   * exact equivalent are refused by `FUNCTION_FEATURES` before this runs.
+   * MySQL has no `<aggregate> FILTER (WHERE ...)`: the condition becomes a
+   * `CASE` in the argument. Functions that exist under another name or shape
+   * print that form; the ones with no exact equivalent are refused by
+   * `FUNCTION_FEATURES` before this runs.
    */
   protected override printDialectFunction(
     node: FunctionCallNode,
     upper: string,
   ): string | undefined {
-    if (node.filter) {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
-        "FILTER (WHERE ...) aggregate clause (rewrite as COUNT(CASE WHEN ... THEN 1 END) or SUM(CASE ...))",
-      )
-    }
+    if (node.filter) return this.printFunctionCall(withFilterAsCase(node, this.engine))
     if (node.extractField !== undefined) return this.printMysqlExtract(node)
     switch (upper) {
       // MySQL's LENGTH counts bytes; CHAR_LENGTH counts characters like PG and SQLite.

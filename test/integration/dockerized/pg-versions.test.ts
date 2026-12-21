@@ -32,6 +32,7 @@ const PROBES: Record<string, Probe> = {
   BETWEEN_SYMMETRIC: select("1 WHERE 5 BETWEEN SYMMETRIC 10 AND 1"),
   IS_DISTINCT_FROM: select("1 IS DISTINCT FROM 2"),
   ILIKE: select("'a' ILIKE 'A'"),
+  FETCH_WITH_TIES: one(`SELECT id FROM ${items} ORDER BY n FETCH FIRST 1 ROWS WITH TIES`),
   LATERAL_JOIN: one(`SELECT * FROM ${items} i, LATERAL (SELECT 1 AS x WHERE i.id > 0) l`),
   FULL_OUTER_JOIN: one(`SELECT * FROM ${items} a FULL OUTER JOIN pgv_other b ON a.id = b.item_id`),
   ON_CONFLICT: one(`INSERT INTO ${items} (id) VALUES (1) ON CONFLICT (id) DO NOTHING`),

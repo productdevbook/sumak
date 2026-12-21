@@ -310,9 +310,12 @@ describe("SQL functions per dialect", () => {
             .select(({ events: e }) => ({ x: f.count().filter(e.active.eq(true)) })),
         {
           pg: ['SELECT COUNT(*) FILTER (WHERE ("active" = $1)) AS "x" FROM "events"', [true]],
-          mysql: { throws: "FILTER (WHERE ...) aggregate clause (rewrite as COUNT(CASE W" },
+          mysql: ["SELECT COUNT(CASE WHEN (`active` = ?) THEN 1 END) AS `x` FROM `events`", [true]],
           sqlite: ['SELECT COUNT(*) FILTER (WHERE ("active" = ?)) AS "x" FROM "events"', [1]],
-          mssql: { throws: "FILTER (WHERE ...) aggregate clause (rewrite as COUNT(CASE W" },
+          mssql: [
+            "SELECT COUNT(CASE WHEN ([active] = @p0) THEN 1 END) AS [x] FROM [events]",
+            [true],
+          ],
         },
       )
     })
@@ -1455,7 +1458,7 @@ describe("SQL functions per dialect", () => {
           pg: ['SELECT ("id", "name") AS "x" FROM "events"'],
           mysql: ["SELECT (`id`, `name`) AS `x` FROM `events`"],
           sqlite: ['SELECT ("id", "name") AS "x" FROM "events"'],
-          mssql: ["SELECT ([id], [name]) AS [x] FROM [events]"],
+          mssql: { throws: "a tuple outside a comparison" },
         },
       )
     })

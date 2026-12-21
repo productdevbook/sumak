@@ -91,6 +91,16 @@ function autoParam(value: unknown): ExpressionNode {
   return Object.freeze(rawParam(0, value))
 }
 
+function rowNode(value: unknown): ExpressionNode {
+  if (!Array.isArray(value)) {
+    throw new InvalidArgumentError(
+      `.in() of a tuple takes one array per row, such as [[1, "a"], [2, "b"]]; got ${typeof value}.`,
+    )
+  }
+  const elements = value.map((v) => (isBrandedExpression(v) ? v.node : autoParam(v)))
+  return Object.freeze({ type: "tuple", elements })
+}
+
 function binary(op: string, left: ExpressionNode, right: ExpressionNode): ExpressionNode {
   return Object.freeze({ type: "binary_op", op, left, right }) as ExpressionNode
 }
@@ -152,6 +162,21 @@ export class Expression<T> implements ExpressionLike<T> {
     return boolean(binary("<=", this.node, operandNode(value, "lte")))
   }
 
+  /**
+   * `LIKE`. `insensitive` ignores case on every database but SQLite, whose `LIKE` already ignores
+   * ASCII case: `ILIKE` on PostgreSQL, `LOWER(a) LIKE LOWER(b)` on MySQL, MariaDB and SQL Server,
+   * where an index on the column may then not be used.
+   *
+   * @example
+   * ```ts
+   * mysqlDb.selectFrom("users")
+   *   .select("id")
+   *   .where(({ users }) => users.name.like("a%", { insensitive: true }))
+   *   .toSQL()
+   * // SELECT `id` FROM `users` WHERE (LOWER(`name`) LIKE LOWER(?))
+   * // params: ["a%"]
+   * ```
+   */
   like(
     this: Expression<string | null>,
     pattern: string,
@@ -166,6 +191,19 @@ export class Expression<T> implements ExpressionLike<T> {
     return boolean(Object.freeze({ ...node, escape: opts.escape }) as ExpressionNode)
   }
 
+  /**
+   * `IN` a list of values or a one-column query. For a `tuple()` the list holds one array per row.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .where(({ users }) => users.age.in([30, 40]))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" WHERE ("age" IN ($1, $2))
+   * // params: [30, 40]
+   * ```
+   */
   in(
     values: readonly (T | null)[] | RowSource<Record<string, T>>,
     opts?: { negate?: boolean },
@@ -179,7 +217,7 @@ export class Expression<T> implements ExpressionLike<T> {
     const params: ExpressionNode[] = []
     for (const v of values as readonly unknown[]) {
       if (v === null) hasNull = true
-      else params.push(autoParam(v))
+      else params.push(this.node.type === "tuple" ? rowNode(v) : autoParam(v))
     }
     const inNode: ExpressionNode = frozen({ type: "in", expr: this.node, values: params, negated })
     if (!hasNull) return boolean(inNode)
@@ -276,24 +314,29 @@ export class Expression<T> implements ExpressionLike<T> {
     return boolean(frozen(rawNot(this.node)))
   }
 
+  /**
+   * The JSON at a key, or at an index when the key is digits. SQL Server reads it with `OPENJSON`,
+   * as a subquery, so there it cannot stand in GROUP BY, in an aggregate or in `returning()`.
+   */
   at<K extends string>(key: K): Expression<JsonKey<T, K>> {
     return new Expression(
       frozen({ type: "json_access", expr: this.node, path: key, operator: "->" }),
     )
   }
 
+  /** The same as {@link at}, as text: a string without its quotes, NULL for JSON null. */
   text<K extends string>(key: K): Expression<string | null> {
     return new Expression(
       frozen({ type: "json_access", expr: this.node, path: key, operator: "->>" }),
     )
   }
 
-  /** PostgreSQL `#>`: the JSON at a dotted path, `"a.b"` becomes `'{a,b}'`. */
+  /** The JSON at a dotted path: `#>` on PostgreSQL, `OPENJSON` on SQL Server. */
   atPath(path: string): Expression<unknown> {
     return new Expression(frozen({ type: "json_access", expr: this.node, path, operator: "#>" }))
   }
 
-  /** PostgreSQL `#>>`: the text at a dotted path. */
+  /** The text at a dotted path: `#>>` on PostgreSQL, `OPENJSON` on SQL Server. */
   textPath(path: string): Expression<string | null> {
     return new Expression(frozen({ type: "json_access", expr: this.node, path, operator: "#>>" }))
   }

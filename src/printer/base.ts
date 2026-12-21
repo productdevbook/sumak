@@ -77,6 +77,7 @@ import {
   STANDARD_FUNCTIONS,
   WINDOW_ONLY_FUNCTIONS,
 } from "./function-tables.ts"
+import { assertTies } from "./ranked-select.ts"
 import {
   collectSetOperationCtes,
   hasDistinctOn,
@@ -166,6 +167,20 @@ export class BasePrinter implements Printer {
     }
   }
 
+  protected printPaging(node: SelectNode): string[] {
+    assertTies(node)
+    const parts: string[] = []
+    if (node.withTies) {
+      assertFeature(this.info, "FETCH_WITH_TIES")
+      if (node.offset) parts.push(`OFFSET ${this.printExpression(node.offset)} ROWS`)
+      const fetch = node.offset ? "FETCH NEXT" : "FETCH FIRST"
+      return [...parts, `${fetch} ${this.printExpression(node.limit!)} ROWS WITH TIES`]
+    }
+    if (node.limit) parts.push("LIMIT", this.printExpression(node.limit))
+    if (node.offset) parts.push("OFFSET", this.printExpression(node.offset))
+    return parts
+  }
+
   protected statementVerb(verb: string): string {
     return verb
   }
@@ -239,23 +254,13 @@ export class BasePrinter implements Printer {
       if (node.orderBy.length > 0) {
         parts.push("ORDER BY", node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
       }
-      if (node.limit) {
-        parts.push("LIMIT", this.printExpression(node.limit))
-      }
-      if (node.offset) {
-        parts.push("OFFSET", this.printExpression(node.offset))
-      }
+      parts.push(...this.printPaging(node))
     } else {
       parts.push(this.printSetOperations(parts.splice(bodyStart).join(" "), node))
       if (node.orderBy.length > 0) {
         parts.push("ORDER BY", node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
       }
-      if (node.limit) {
-        parts.push("LIMIT", this.printExpression(node.limit))
-      }
-      if (node.offset) {
-        parts.push("OFFSET", this.printExpression(node.offset))
-      }
+      parts.push(...this.printPaging(node))
     }
 
     if (node.lock) {
@@ -1435,7 +1440,7 @@ export class BasePrinter implements Printer {
  * (single quote, comma, brace) so `atPath` can't become an injection
  * vector for attacker-controlled path strings.
  */
-function pgJsonPathSegments(path: string): string[] {
+export function pgJsonPathSegments(path: string): string[] {
   const parts = path.split(".")
   for (const p of parts) {
     // Reject anything that could break the array-literal context:
