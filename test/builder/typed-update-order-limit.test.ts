@@ -41,21 +41,21 @@ describe("TypedUpdateBuilder orderBy / limit", () => {
     expect(q.sql).toBe('UPDATE "users" SET "active" = ? ORDER BY "id" ASC LIMIT 1')
   })
 
-  it("pg throws UnsupportedDialectFeatureError", () => {
+  it("pg selects the rows in a CTE and needs a limit", () => {
     const db = sumak({ dialect: pgDialect(), schema })
     const qb = db.update("users").set({ active: false }).allRows()
-    // @ts-expect-error UPDATE ... LIMIT is not available on pg
-    expect(() => qb.limit(1).toSQL()).toThrow(UnsupportedDialectFeatureError)
-    // @ts-expect-error UPDATE ... ORDER BY is not available on pg
+    expect(qb.limit(1).toSQL().sql).toBe(
+      'WITH "sumak_rows" AS MATERIALIZED (SELECT "id" FROM "users" LIMIT 1 FOR UPDATE) UPDATE "users" SET "active" = $1 WHERE ("id") IN (SELECT "id" FROM "sumak_rows")',
+    )
     expect(() => qb.orderBy("id").toSQL()).toThrow(UnsupportedDialectFeatureError)
   })
 
-  it("mssql throws UnsupportedDialectFeatureError", () => {
+  it("mssql selects the rows in a CTE and needs a limit", () => {
     const db = sumak({ dialect: mssqlDialect(), schema })
     const qb = db.update("users").set({ active: false }).allRows()
-    // @ts-expect-error UPDATE ... LIMIT is not available on mssql
-    expect(() => qb.limit(1).toSQL()).toThrow(UnsupportedDialectFeatureError)
-    // @ts-expect-error UPDATE ... ORDER BY is not available on mssql
+    expect(qb.limit(1).toSQL().sql).toBe(
+      "WITH [sumak_rows] AS (SELECT TOP (1) * FROM [users]) UPDATE [sumak_rows] SET [active] = @p0",
+    )
     expect(() => qb.orderBy("id").toSQL()).toThrow(UnsupportedDialectFeatureError)
   })
 

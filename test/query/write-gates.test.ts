@@ -37,9 +37,7 @@ it("upsert compiles where the dialect has a form of it", () => {
     pg.w.insertInto("users").values(ann).onConflict(["id"]).doNothing()
     sqlite.w.insertInto("users").values(ann).onConflict(["id"]).doNothing()
     mysql.w.insertInto("users").values(ann).onConflict(["id"]).doNothing()
-    // @ts-expect-error ON CONFLICT is not available on mssql: use MERGE
     mssql.w.insertInto("users").values(ann).onConflict(["id"])
-    // @ts-expect-error ON CONFLICT is not available on mssql: use MERGE
     mssql.w.insertInto("users").values(ann).onConflict()
   })
   expect(true).toBe(true)
@@ -92,36 +90,31 @@ it("DEFAULT VALUES compiles on every dialect", () => {
   expect(true).toBe(true)
 })
 
-it("DELETE ORDER BY / LIMIT is MySQL and SQLite only", () => {
+it("DELETE ORDER BY / LIMIT compiles on every dialect", () => {
   typeOnly(() => {
     mysql.w.deleteFrom("users").orderBy("age").limit(1)
     sqlite.w.deleteFrom("users").orderBy("age", "DESC").limit(1)
-    // @ts-expect-error DELETE ... LIMIT is not available on pg
     pg.w.deleteFrom("users").limit(1)
-    // @ts-expect-error DELETE ... ORDER BY is not available on mssql
     mssql.w.deleteFrom("users").orderBy("age")
   })
   expect(true).toBe(true)
 })
 
-it("UPDATE ORDER BY / LIMIT is MySQL and SQLite only", () => {
+it("UPDATE ORDER BY / LIMIT compiles on every dialect", () => {
   typeOnly(() => {
     mysql.w.update("users").set({ name: "x" }).allRows().orderBy("age").limit(1)
     sqlite.w.update("users").set({ name: "x" }).allRows().orderBy("age").limit(1)
-    // @ts-expect-error UPDATE ... LIMIT is not available on pg
     pg.w.update("users").set({ name: "x" }).allRows().limit(1)
-    // @ts-expect-error UPDATE ... ORDER BY is not available on mssql
     mssql.w.update("users").set({ name: "x" }).allRows().orderBy("age")
   })
   expect(true).toBe(true)
 })
 
-it("UPDATE ... FROM exists everywhere but MySQL, joins need FROM except on MySQL", () => {
+it("UPDATE ... FROM exists everywhere, joins need FROM except on MySQL", () => {
   typeOnly(() => {
     pg.w.update("users").from("posts", "p")
     sqlite.w.update("users").from("posts", "p")
     mssql.w.update("users").from("posts", "p")
-    // @ts-expect-error UPDATE ... FROM is not available on mysql
     mysql.w.update("users").from("posts", "p")
 
     mysql.w.update("users").innerJoin("posts", "p", ({ p, users }) => p.user_id.eq(users.id))
@@ -137,20 +130,20 @@ it("UPDATE ... FROM exists everywhere but MySQL, joins need FROM except on MySQL
   expect(true).toBe(true)
 })
 
-it("DELETE ... USING is PostgreSQL only, DELETE ... JOIN is MySQL and SQL Server", () => {
+it("DELETE ... USING and inner joins compile everywhere, LEFT JOIN on MySQL and SQL Server", () => {
   typeOnly(() => {
     pg.w.deleteFrom("users").using("posts", "p")
-    // @ts-expect-error DELETE ... USING is not available on mysql
     mysql.w.deleteFrom("users").using("posts", "p")
-    // @ts-expect-error DELETE ... USING is not available on sqlite
     sqlite.w.deleteFrom("users").using("posts", "p")
 
     mysql.w.deleteFrom("users").innerJoin("posts", "p", ({ p, users }) => p.user_id.eq(users.id))
     mssql.w.deleteFrom("users").leftJoin("posts", "p", ({ p, users }) => p.user_id.eq(users.id))
-    // @ts-expect-error DELETE ... JOIN is not available on pg
     pg.w.deleteFrom("users").innerJoin("posts", "p", ({ p, users }) => p.user_id.eq(users.id))
-    // @ts-expect-error DELETE ... JOIN is not available on sqlite
     sqlite.w.deleteFrom("users").innerJoin("posts", "p", ({ p, users }) => p.user_id.eq(users.id))
+    // @ts-expect-error DELETE ... LEFT JOIN is not available on pg
+    pg.w.deleteFrom("users").leftJoin("posts", "p", ({ p, users }) => p.user_id.eq(users.id))
+    // @ts-expect-error DELETE ... LEFT JOIN is not available on sqlite
+    sqlite.w.deleteFrom("users").leftJoin("posts", "p", ({ p, users }) => p.user_id.eq(users.id))
   })
   expect(true).toBe(true)
 })

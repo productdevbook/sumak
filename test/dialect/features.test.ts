@@ -196,7 +196,7 @@ describe("dialect feature matrix", () => {
     it("returns the configured list", () => {
       expect([...dialectsForFeature("BETWEEN_SYMMETRIC")]).toEqual(["pg"])
       const onConflict = [...dialectsForFeature("ON_CONFLICT")].sort()
-      expect(onConflict).toEqual(["pg", "sqlite"])
+      expect(onConflict).toEqual(["mssql", "pg", "sqlite"])
     })
   })
 

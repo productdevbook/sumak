@@ -293,6 +293,15 @@ class Mapper extends ASTWalker {
               onConflict: {
                 ...node.onConflict,
                 columns: node.onConflict.columns.map(toDb),
+                ...(node.onConflict.keys === undefined
+                  ? {}
+                  : {
+                      keys: node.onConflict.keys.map((k) => ({
+                        ...k,
+                        columns: k.columns.map(toDb),
+                        identity: k.identity.map(toDb),
+                      })),
+                    }),
                 action:
                   node.onConflict.action === "nothing"
                     ? node.onConflict.action
@@ -320,12 +329,22 @@ class Mapper extends ASTWalker {
     })
   }
 
+  #primaryKey(
+    node: UpdateNode | DeleteNode,
+    target: TableNames | undefined,
+  ): { primaryKey?: string[] } {
+    return node.primaryKey === undefined
+      ? {}
+      : { primaryKey: node.primaryKey.map((c) => target?.toDb.get(c) ?? c) }
+  }
+
   override visitUpdate(node: UpdateNode): UpdateNode {
     return this.#statement(node, statementRefs(node), (scope) => {
       const target = this.#target(scope, node.table)
       const base: UpdateNode = {
         ...node,
         set: node.set.map((s) => ({ ...s, column: target?.toDb.get(s.column) ?? s.column })),
+        ...this.#primaryKey(node, target),
         returning: [...this.#returning(node, scope)],
       }
       return this.#finish(base, scope, (n) => super.visitUpdate(n))
@@ -334,7 +353,11 @@ class Mapper extends ASTWalker {
 
   override visitDelete(node: DeleteNode): DeleteNode {
     return this.#statement(node, statementRefs(node), (scope) => {
-      const base: DeleteNode = { ...node, returning: [...this.#returning(node, scope)] }
+      const base: DeleteNode = {
+        ...node,
+        ...this.#primaryKey(node, this.#target(scope, node.table)),
+        returning: [...this.#returning(node, scope)],
+      }
       return this.#finish(base, scope, (n) => super.visitDelete(n))
     })
   }

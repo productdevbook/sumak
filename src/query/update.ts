@@ -6,6 +6,7 @@ import type {
   SoftDeleteMode,
   TableRefNode,
   UpdateNode,
+  SourceNode,
 } from "../ast/nodes.ts"
 import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { CompiledQueryFn } from "../builder/compiled.ts"
@@ -25,7 +26,7 @@ import { OrderTerm, assertOrderColumn, orderNode } from "./expression.ts"
 import type { AnyOf, Gate, In, Needs } from "./gate.ts"
 import type { Merge, NullRow, Tables, TypeOfColumn, UniqueName } from "./scope.ts"
 import { tableProxies } from "./scope.ts"
-import type { TableAlias } from "./select.ts"
+import type { DerivedTable, TableAlias } from "./select.ts"
 import type {
   AliasedFields,
   Base,
@@ -50,6 +51,10 @@ import {
   onUpdateAssignments,
   predicateOf,
   starNode,
+  furtherSource,
+  primaryKeyOf,
+  qualifyReturning,
+  sourceOf,
   unqualifyStatement,
   writeTarget,
 } from "./write.ts"
@@ -70,7 +75,7 @@ export interface UpdateState {
   readonly aliases: readonly string[]
   readonly set: readonly { column: string; value: ExpressionNode }[]
   readonly where: ExpressionNode | undefined
-  readonly from: TableRefNode | undefined
+  readonly from: SourceNode | undefined
   readonly joins: readonly JoinNode[]
   readonly orderBy: readonly OrderByNode[]
   readonly limit: ExpressionNode | undefined
@@ -205,8 +210,9 @@ export class UpdateBuilder<
   }
 
   /**
-   * Adds a table to read in `SET` and `WHERE`: `UPDATE ... FROM`. Not on MySQL, which joins
-   * instead.
+   * Adds a source to read in `SET` and `WHERE`: a table, `db.values()` or a query named with
+   * `.as()`. Call it again for another source. PostgreSQL, SQLite and SQL Server print `UPDATE ...
+   * FROM`, MySQL and MariaDB a `CROSS JOIN`; the join condition goes in `where()`.
    *
    * @example
    * ```ts
@@ -218,35 +224,34 @@ export class UpdateBuilder<
    * // UPDATE "users" SET "active" = $1 FROM "posts" WHERE ("posts"."userId" =
    * //   "users"."id")
    * // params: [false]
+   *
+   * db.update("users")
+   *   .from(db.values("v", [{ id: 1, name: "Ada" }], { cast: { id: "integer" } }))
+   *   .set(({ v }) => ({ name: v.name }))
+   *   .where(({ users, v }) => v.id.eq(users.id))
+   *   .toSQL()
+   * // UPDATE "users" SET "name" = "v"."name" FROM (VALUES (CAST($1 AS integer), $2)) AS
+   * //   "v" ("id", "name") WHERE ("v"."id" = "users"."id")
+   * // params: [1, "Ada"]
    * ```
    */
   from<N extends keyof DB & string>(
-    this: Gate<Dia, In<Dia, "pg" | "sqlite" | "mssql">, "UPDATE ... FROM">,
     table: N,
   ): UpdateBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O, true>
   from<N extends keyof DB & string, A extends string>(
-    this: Gate<Dia, In<Dia, "pg" | "sqlite" | "mssql">, "UPDATE ... FROM">,
     table: N,
     alias: Exclude<A, keyof S>,
   ): UpdateBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O, true>
-  from(this: unknown, table: string, alias?: string): unknown {
-    const self = this as UpdateBuilder<DB, T, S, Dia, O, HasFrom>
-    if (self.#state.from) {
-      throw new ConflictingClausesError(
-        "UPDATE ... FROM takes one table: join the others with .innerJoin().",
-      )
-    }
-    const ref = parseTableRef(table, alias)
-    const name = ref.alias ?? ref.name
-    if (self.#state.aliases.includes(name)) {
-      throw new ConflictingClausesError(
-        `"${name}" is already in this statement: give the FROM table another name.`,
-      )
-    }
-    return self.#next({
-      from: Object.freeze(ref),
-      aliases: [...self.#state.aliases, name],
-    })
+  from<A extends string, R>(
+    source: DerivedTable<Exclude<A, keyof S>, R>,
+  ): UpdateBuilder<DB, T, Joined<S, A, R>, Dia, O, true>
+  from(table: unknown, alias?: string): unknown {
+    const st = this.#state
+    const { node, name } = sourceOf(table, alias, st.aliases, "from")
+    const aliases = [...st.aliases, name]
+    return st.from === undefined
+      ? this.#next({ from: node, aliases })
+      : this.#next({ joins: [...st.joins, furtherSource(node)], aliases })
   }
 
   /**
@@ -326,7 +331,8 @@ export class UpdateBuilder<
   }
 
   /**
-   * Orders the rows an update with a `limit()` reaches. MySQL and SQLite only.
+   * Orders the rows an update with a `limit()` reaches. PostgreSQL needs a
+   * primary key in the schema; there and on SQL Server a `limit()` must follow.
    *
    * @example
    * ```ts
@@ -376,7 +382,8 @@ export class UpdateBuilder<
   }
 
   /**
-   * Limits how many rows the update changes. MySQL and SQLite only.
+   * Limits how many rows the update changes. PostgreSQL needs a
+   * primary key in the schema; there and on SQL Server a `limit()` must follow.
    *
    * @example
    * ```ts
@@ -571,7 +578,13 @@ export class UpdateBuilder<
         `UPDATE ... JOIN on ${this.#ctx.dialect.name} needs .from(table) first.`,
       )
     }
+    if ((st.orderBy.length > 0 || st.limit) && (st.joins.length > 0 || st.from)) {
+      throw new ConflictingClausesError(
+        "UPDATE ... ORDER BY / LIMIT cannot be combined with joins or FROM.",
+      )
+    }
     const target = writeTarget(this.#ctx, st.table)
+    const sources = [...(st.from ? [st.from] : []), ...st.joins.map((j) => j.table)]
     let node: UpdateNode = {
       type: "update",
       table: st.table,
@@ -582,7 +595,7 @@ export class UpdateBuilder<
           st.set.map((s) => s.column),
         ),
       ],
-      returning: [...st.returning],
+      returning: qualifyReturning(this.#ctx, st.table, st.returning, sources),
       joins: [...st.joins],
       ctes: [...st.ctes],
     }
@@ -591,7 +604,10 @@ export class UpdateBuilder<
     if (st.label !== undefined) node.label = st.label
     if (st.from) node.from = st.from
     if (st.orderBy.length > 0) node.orderBy = [...st.orderBy]
-    if (st.limit) node.limit = st.limit
+    if (st.limit) {
+      node.limit = st.limit
+      if (target) node.primaryKey = primaryKeyOf(target)
+    }
     if (st.softDeleteMode) node.softDeleteMode = st.softDeleteMode
     if (st.aliases.length === 1) node = unqualifyStatement(node, st.alias)
     const built = deepFreeze(node)

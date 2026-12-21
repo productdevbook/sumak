@@ -6,7 +6,7 @@ import type {
   TableRefNode,
 } from "../ast/nodes.ts"
 import type { CodecTables } from "../query/param-codecs.ts"
-import { resolveColumn, scopeOf } from "../query/scope-resolve.ts"
+import { resolveColumn, scopeOf, statementRefs } from "../query/scope-resolve.ts"
 import type { Scope as ScopeOf } from "../query/scope-resolve.ts"
 import { RAW_SENTINEL_RE, decodeIdentSentinel } from "../utils/raw-sentinel.ts"
 
@@ -316,7 +316,7 @@ export function buildOutputSources(node: ASTNode, tables: CodecTables): OutputSo
     case "merge": {
       if (node.returning.length === 0) return undefined
       const ctes = analyzer.ctesOf(node, new Map())
-      const scope = analyzer.scopeOf([node.type === "merge" ? node.target : node.table], ctes)
+      const scope = analyzer.scopeOf(statementRefs(node), ctes)
       entries = analyzer.list(node.returning, scope).entries
       break
     }

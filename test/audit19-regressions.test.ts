@@ -4,7 +4,6 @@ import { col, eq, lit } from "../src/ast/expression.ts"
 import type { DeleteNode, JoinNode } from "../src/ast/nodes.ts"
 import { createDeleteNode, createInsertNode, tableRef } from "../src/ast/nodes.ts"
 import { pgDialect } from "../src/dialect/pg.ts"
-import { UnsupportedDialectFeatureError } from "../src/errors.ts"
 import { OptimisticLockPlugin } from "../src/plugin/optimistic-lock.ts"
 import { MysqlPrinter } from "../src/printer/mysql.ts"
 import { PgPrinter } from "../src/printer/pg.ts"
@@ -111,9 +110,11 @@ describe("Audit #19 regressions", () => {
       expect(r.sql).toMatch(/^DELETE `orders` FROM `orders` INNER JOIN/)
     })
 
-    it("DELETE ... USING is rejected on MySQL", () => {
+    it("DELETE ... USING is a CROSS JOIN on MySQL", () => {
       const node = deleteOrders({ using: tableRef("users") })
-      expect(() => new MysqlPrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
+      expect(new MysqlPrinter().print(node).sql).toBe(
+        "DELETE `orders` FROM `orders` CROSS JOIN `users`",
+      )
     })
 
     it("aliased target: DELETE o FROM orders AS o INNER JOIN …", () => {
@@ -123,11 +124,15 @@ describe("Audit #19 regressions", () => {
       expect(r.sql).toMatch(/^DELETE `o` FROM `orders` AS `o` INNER JOIN/)
     })
 
-    it("SQLite multi-table DELETE (USING or JOIN) is rejected", () => {
+    it("SQLite multi-table DELETE (USING or JOIN) is an EXISTS", () => {
       const node1 = deleteOrders({ using: tableRef("users") })
-      expect(() => new SqlitePrinter().print(node1)).toThrow(UnsupportedDialectFeatureError)
+      expect(new SqlitePrinter().print(node1).sql).toBe(
+        'DELETE FROM "orders" WHERE EXISTS (SELECT 1 FROM "users")',
+      )
       const node2 = deleteOrders({ joins: [joinUsers("orders")] })
-      expect(() => new SqlitePrinter().print(node2)).toThrow(UnsupportedDialectFeatureError)
+      expect(new SqlitePrinter().print(node2).sql).toBe(
+        'DELETE FROM "orders" WHERE EXISTS (SELECT 1 FROM "users" WHERE ("users"."id" = "orders"."user_id"))',
+      )
     })
   })
 })

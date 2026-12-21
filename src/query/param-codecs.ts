@@ -51,6 +51,8 @@ class Annotate extends ASTWalker {
   readonly #typed: boolean
   readonly #marks: boolean
   readonly #scopes: Scope[] = []
+  /** The target of the INSERT being visited: `excluded` has its columns. */
+  #inserted: string | undefined
 
   constructor(tables: CodecTables, dialect: SQLDialect | undefined, marks: boolean) {
     super()
@@ -94,12 +96,13 @@ class Annotate extends ASTWalker {
   }
 
   override visitUpdate(node: UpdateNode): UpdateNode {
+    const table = node.table.alias ?? node.table.name
     return this.#within(this.#scopeOf(node), () => {
       const visited = super.visitUpdate(node)
       if (!this.#typed && !this.#marks) return visited
       let changed = false
       const set = visited.set.map((s) => {
-        const typed = this.#typed ? this.#annotated(s.value, { column: s.column }) : s.value
+        const typed = this.#typed ? this.#annotated(s.value, { table, column: s.column }) : s.value
         const value = this.#written(typed, visited.table, s.column)
         if (value === s.value) return s
         changed = true
@@ -114,15 +117,31 @@ class Annotate extends ASTWalker {
   }
 
   override visitInsert(node: InsertNode): InsertNode {
+    const table = node.table.alias ?? node.table.name
     return this.#within(this.#scopeOf(node), () => {
-      const visited = this.#upsert(super.visitInsert(node))
+      const outer = this.#inserted
+      this.#inserted = table
+      let visited: InsertNode
+      try {
+        visited = this.#upsert(super.visitInsert(node))
+      } finally {
+        this.#inserted = outer
+      }
       if (!this.#typed && !this.#marks) return visited
       let changed = false
+      const conflict = visited.onConflict
+      if (this.#typed && conflict !== undefined && conflict.action !== "nothing") {
+        const set = conflict.action.set.map((s) => ({
+          ...s,
+          value: this.#annotated(s.value, { table, column: s.column }),
+        }))
+        visited = Object.freeze({ ...visited, onConflict: { ...conflict, action: { set } } })
+      }
       const values = visited.values.map((row) =>
         row.map((value, i) => {
           const column = visited.columns[i]
           if (column === undefined) return value
-          const typed = this.#typed ? this.#annotated(value, { column }) : value
+          const typed = this.#typed ? this.#annotated(value, { table, column }) : value
           const next = this.#written(typed, visited.table, column)
           if (next !== value) changed = true
           return next
@@ -170,13 +189,15 @@ class Annotate extends ASTWalker {
   #found(
     ref: Pick<ColumnRefNode, "column" | "table">,
   ): { def: ColumnDef; label: string } | undefined {
-    const found = resolveColumn(this.#scopes, ref.table, ref.column, (s, c) =>
+    const table = ref.table === "excluded" ? (this.#inserted ?? ref.table) : ref.table
+    const found = resolveColumn(this.#scopes, table, ref.column, (s, c) =>
       s.kind === "table" ? Object.hasOwn(s.table.columns, c) : false,
     )
     if (found.kind !== "source" || found.source.kind !== "table") return undefined
-    const { name, table } = found.source
-    if (!Object.hasOwn(table.columns, ref.column)) return undefined
-    return { def: table.columns[ref.column]!._def, label: `${name}.${ref.column}` }
+    const { name } = found.source
+    const { columns } = found.source.table
+    if (!Object.hasOwn(columns, ref.column)) return undefined
+    return { def: columns[ref.column]!._def, label: `${name}.${ref.column}` }
   }
 
   #columnOf(

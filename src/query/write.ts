@@ -1,6 +1,7 @@
 import { param as rawParam } from "../ast/expression.ts"
 import type {
   ASTNode,
+  ConflictKey,
   DeleteNode,
   ExplainNode,
   ExpressionNode,
@@ -9,6 +10,7 @@ import type {
   MergeNode,
   OrderByNode,
   SelectNode,
+  SourceNode,
   TableRefNode,
   UpdateNode,
 } from "../ast/nodes.ts"
@@ -41,6 +43,7 @@ import { deriveResultContext } from "../plugin/result-context.ts"
 import { schemaTableKeys } from "../plugin/table-key.ts"
 import type { ColumnBuilder } from "../schema/column.ts"
 import type { Problem } from "../schema/schema-types.ts"
+import type { IndexDef, TableConstraints } from "../schema/table.ts"
 import type { ColumnType, InsertType, SelectType, UpdateType } from "../schema/types.ts"
 import type { CompiledQuery } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
@@ -49,6 +52,7 @@ import type { ExpressionLike } from "./expression.ts"
 import { Aliased, OrderTerm, isExpressionValue, orderNode, withAlias } from "./expression.ts"
 import { deepFreeze } from "./freeze.ts"
 import type { Tables } from "./scope.ts"
+import { DerivedTable } from "./select.ts"
 
 export type { SoftDeleteConfig } from "./context.ts"
 
@@ -172,6 +176,8 @@ export function and(
 export interface WriteTarget {
   readonly table: string
   readonly columns: Readonly<Record<string, ColumnBuilder<any, any, any>>>
+  readonly constraints?: TableConstraints
+  readonly indexes?: readonly IndexDef[]
 }
 
 export function writeTarget(ctx: QueryContext, ref: TableRefNode): WriteTarget | undefined {
@@ -179,7 +185,115 @@ export function writeTarget(ctx: QueryContext, ref: TableRefNode): WriteTarget |
   if (!tables) return undefined
   const key = ref.schema ? `${ref.schema}.${ref.name}` : ref.name
   const found = Object.hasOwn(tables, key) ? tables[key] : undefined
-  return found ? { table: ref.name, columns: found.columns } : undefined
+  return found
+    ? {
+        table: ref.name,
+        columns: found.columns,
+        constraints: found.constraints,
+        indexes: found.indexes,
+      }
+    : undefined
+}
+
+/** The primary key columns of the schema, empty when the table has none. */
+export function primaryKeyOf(target: WriteTarget): string[] {
+  const own = Object.entries(target.columns).flatMap(([c, b]) => (b._def.isPrimaryKey ? [c] : []))
+  if (own.length > 0) return own
+  const key = target.constraints?.primaryKey
+  return key === undefined ? [] : [...("columns" in key ? key.columns : key)]
+}
+
+/** Every unique key the schema declares, and what keeps a MERGE from matching on it. */
+export function conflictKeysOf(target: WriteTarget): ConflictKey[] {
+  const primary = primaryKeyOf(target)
+  const key = (columns: readonly string[], problem?: ConflictKey["problem"]): ConflictKey => {
+    const defs = columns.map((c) => columnOf(target, c)?._def)
+    const nullable = columns.some((c, i) => !primary.includes(c) && defs[i]?.isNotNull !== true)
+    const found = problem ?? (nullable ? "nullable" : undefined)
+    return {
+      columns: [...columns],
+      identity: columns.filter(
+        (_, i) =>
+          defs[i]?.identity !== undefined || /^(?:big)?serial$/.test(defs[i]?.dataType ?? ""),
+      ),
+      ...(found === undefined ? {} : { problem: found }),
+    }
+  }
+  const keys = primary.length > 0 ? [key(primary)] : []
+  for (const [column, builder] of Object.entries(target.columns)) {
+    if (builder._def.isUnique) keys.push(key([column]))
+  }
+  for (const unique of target.constraints?.uniques ?? []) {
+    keys.push(key("columns" in unique ? unique.columns : unique))
+  }
+  for (const index of target.indexes ?? []) {
+    if (!index.unique) continue
+    const columns = index.columns.map((c) => (typeof c === "string" ? c : c.column))
+    if (columns.some((c) => c === undefined)) keys.push({ ...key([]), problem: "expression" })
+    else keys.push(key(columns as string[], index.where === undefined ? undefined : "filtered"))
+  }
+  return keys
+}
+
+/** What `from()` and `using()` take: a table name with an optional alias, or a named query. */
+export function sourceOf(
+  table: unknown,
+  alias: string | undefined,
+  aliases: readonly string[],
+  method: "from" | "using",
+): { node: SourceNode; name: string } {
+  let node: SourceNode
+  let name: string
+  if (table instanceof DerivedTable) {
+    node = table.node
+    name = table.alias
+  } else if (typeof table === "string") {
+    const ref = Object.freeze(parseTableRef(table, alias))
+    node = ref
+    name = ref.alias ?? ref.name
+  } else {
+    throw new InvalidArgumentError(
+      `.${method}() takes a table name, db.values() or a query named with .as().`,
+    )
+  }
+  if (aliases.includes(name)) {
+    throw new ConflictingClausesError(
+      `"${name}" is already in this statement: give the ${method.toUpperCase()} table another name.`,
+    )
+  }
+  return { node, name }
+}
+
+/** A source after the first one; the statement holds it with its joins, so their order is kept. */
+export function furtherSource(table: SourceNode): JoinNode {
+  return Object.freeze({ type: "join", joinType: "CROSS", table })
+}
+
+function outputNames(ctx: QueryContext, source: SourceNode): readonly string[] {
+  if (source.type === "values_clause") return source.columnAliases
+  if (source.type === "table_ref") return Object.keys(writeTarget(ctx, source)?.columns ?? {})
+  return source.query.columns.flatMap((c) =>
+    "alias" in c && c.alias !== undefined ? [c.alias] : c.type === "column_ref" ? [c.column] : [],
+  )
+}
+
+/** Names the table of a bare `returning("column")` that a source has too, or has alone. */
+export function qualifyReturning(
+  ctx: QueryContext,
+  table: TableRefNode,
+  returning: readonly ExpressionNode[],
+  sources: readonly SourceNode[],
+): ExpressionNode[] {
+  const target = writeTarget(ctx, table)
+  if (target === undefined) return [...returning]
+  return returning.map((node) => {
+    if (node.type !== "column_ref" || node.table !== undefined) return node
+    const source = sources.find((s) => outputNames(ctx, s).includes(node.column))
+    if (source === undefined) return node
+    const owner = columnOf(target, node.column) === undefined ? source : table
+    const name = owner.type === "table_ref" ? (owner.alias ?? owner.name) : owner.alias
+    return Object.freeze({ ...node, table: name })
+  })
 }
 
 function columnOf(target: WriteTarget, column: string): ColumnBuilder<any, any, any> | undefined {

@@ -17,6 +17,7 @@ import type {
   JsonAccessNode,
   LiteralNode,
   MergeNode,
+  OnConflictNode,
   OrderByNode,
   QuantifiedExprNode,
   SelectNode,
@@ -26,16 +27,23 @@ import type {
 } from "../ast/nodes.ts"
 import { assertFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
-import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
+import {
+  InvalidExpressionError,
+  InvalidNodeError,
+  InvalidQueryError,
+  UnsupportedDialectFeatureError,
+} from "../errors.ts"
 import { outputName } from "../query/map-names.ts"
 import type { CompiledQuery } from "../types.ts"
 import { quoteAlias, quoteIdentifier } from "../utils/identifier.ts"
 import { assertValuesRows } from "../utils/limits.ts"
 import { BasePrinter } from "./base.ts"
 import { distinctOnAsRowNumber } from "./distinct-on.ts"
+import { LIMITED_ROWS, isLimited, sourceJoins, throughRows } from "./dml-sources.ts"
+import { ExcludedRefs } from "./excluded.ts"
 import { lockHints } from "./lock-hints.ts"
 import type { LockHints } from "./lock-hints.ts"
-import { collectSetOperationCtes, cutsRows, hasDistinctOn } from "./set-operation.ts"
+import { collectSetOperationCtes, cutsRows, hasDistinctOn, withoutCtes } from "./set-operation.ts"
 
 const DATETRUNC_UNITS: Readonly<Record<string, string>> = {
   year: "year",
@@ -102,6 +110,67 @@ function isCondition(node: ExpressionNode): boolean {
     default:
       return false
   }
+}
+
+/** The unique keys a MERGE matches on: the conflict target, or every key of the table. */
+function mergeKeys(
+  conflict: OnConflictNode,
+  inserted: readonly string[],
+  many: boolean,
+): readonly (readonly string[])[] {
+  if (conflict.keys === undefined) {
+    throw new InvalidNodeError(
+      "An upsert on SQL Server needs the table's unique keys in `onConflict.keys`.",
+    )
+  }
+  const refuse = (feature: string): never => {
+    throw new UnsupportedDialectFeatureError("mssql", feature)
+  }
+  const nameList = (columns: readonly string[]): string => columns.join(", ")
+  if (conflict.columns.length > 0) {
+    const wanted = new Set(conflict.columns)
+    const same = conflict.keys.filter(
+      (k) => k.columns.length === wanted.size && k.columns.every((c) => wanted.has(c)),
+    )
+    const key = same.find((k) => k.problem === undefined)
+    const target = `onConflict([${nameList(conflict.columns)}])`
+    if (key === undefined) {
+      return refuse(
+        same.some((k) => k.problem === "nullable")
+          ? `${target} on a nullable key (SQL Server treats two NULLs as a conflict; make the columns NOT NULL)`
+          : `${target} on columns that are not a primary key, a unique constraint or an unfiltered unique index of the schema`,
+      )
+    }
+    const missing = key.columns.filter((c) => !inserted.includes(c))
+    if (missing.length > 0) {
+      return refuse(
+        `${target} without a value for ${nameList(missing)} (the MERGE matches on the inserted values)`,
+      )
+    }
+    return [key.columns]
+  }
+  const found = new Map<string, readonly string[]>()
+  for (const { columns, identity, problem } of conflict.keys) {
+    const missing = columns.filter((c) => !inserted.includes(c))
+    if (missing.some((c) => identity.includes(c))) continue
+    if (problem !== undefined) {
+      return refuse(
+        `onConflict() with no columns on a table with a ${problem === "expression" ? "unique index over an expression" : `${problem} unique key (${nameList(columns)})`} (name the conflict columns)`,
+      )
+    }
+    if (missing.length > 0) {
+      return refuse(
+        `onConflict() with no columns and no value for the key column ${nameList(missing)} (give it a value, or name the conflict columns)`,
+      )
+    }
+    found.set([...columns].sort().join("\u0000"), columns)
+  }
+  if (found.size > 1 && many) {
+    return refuse(
+      "onConflict() with no columns for several rows on a table with several unique keys (insert the rows one at a time, or name the conflict columns)",
+    )
+  }
+  return [...found.values()]
 }
 
 /** @internal */
@@ -477,12 +546,6 @@ export class MssqlPrinter extends BasePrinter {
     if (node.onDuplicateKeyUpdate && node.onDuplicateKeyUpdate.length > 0) {
       assertFeature(this.info, "ON_DUPLICATE_KEY_UPDATE")
     }
-    if (node.onConflict) {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
-        "ON CONFLICT (use MERGE for upsert in MSSQL)",
-      )
-    }
     if (node.insertMode && node.insertMode !== "INSERT") {
       throw new UnsupportedDialectFeatureError(
         "mssql",
@@ -496,6 +559,7 @@ export class MssqlPrinter extends BasePrinter {
       // into the other would surprise callers.
       assertFeature(this.info, "INSERT_OVERRIDING")
     }
+    if (node.onConflict) return this.#printUpsert(node, node.onConflict)
 
     const parts: string[] = []
 
@@ -533,24 +597,27 @@ export class MssqlPrinter extends BasePrinter {
   }
 
   protected override printUpdate(node: UpdateNode): string {
-    // SQL Server does not support UPDATE ... ORDER BY / LIMIT directly;
-    // silently dropping either (as the base printer's inherited behavior
-    // would) emits a much more permissive statement than the caller
-    // wrote — an UPDATE intended to bound rows modifies the entire
-    // matched set. Reject explicitly with a CTE/TOP-shaped hint.
-    if (node.limit || (node.orderBy && node.orderBy.length > 0)) {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
-        "UPDATE with LIMIT/ORDER BY — use a CTE: WITH cte AS (SELECT TOP N ... ORDER BY ...) UPDATE cte SET ...",
+    if (isLimited(node, node.from, "mssql")) return this.#printLimited(node)
+    const sources = sourceJoins(node.from, node.joins).map((j) => j.table)
+    // With an alias, or with the target among the sources, T-SQL finds the target in FROM.
+    const inFrom =
+      node.table.alias !== undefined ||
+      sources.some(
+        (s) => s.type === "table_ref" && s.name.toLowerCase() === node.table.name.toLowerCase(),
       )
-    }
     const parts: string[] = []
 
     if (node.ctes.length > 0) {
       parts.push(this.printCTEs(node.ctes))
     }
 
-    parts.push("UPDATE", this.printTableRef(node.table), "SET")
+    parts.push(
+      "UPDATE",
+      node.table.alias === undefined
+        ? this.printTableRef(node.table)
+        : quoteIdentifier(node.table.alias, this.dialect),
+      "SET",
+    )
 
     const sets = node.set.map(
       (s) => `${quoteIdentifier(s.column, this.dialect)} = ${this.printExpression(s.value)}`,
@@ -563,12 +630,12 @@ export class MssqlPrinter extends BasePrinter {
     }
 
     // MSSQL `UPDATE t SET ... FROM t INNER JOIN ... WHERE`: FROM precedes JOINs.
-    if (node.from) {
-      parts.push("FROM", this.printTableRef(node.from))
-    }
-
-    for (const join of node.joins) {
-      parts.push(this.printJoin(join))
+    if (inFrom) {
+      parts.push("FROM", this.printSourceList(node.table, sourceJoins(node.from, node.joins)))
+    } else if (node.from) {
+      parts.push("FROM", this.printSourceList(node.from, node.joins))
+    } else {
+      for (const join of node.joins) parts.push(this.printJoin(join))
     }
 
     if (node.where) {
@@ -579,21 +646,8 @@ export class MssqlPrinter extends BasePrinter {
   }
 
   protected override printDelete(node: DeleteNode): string {
-    if (node.limit || (node.orderBy && node.orderBy.length > 0)) {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
-        "DELETE with LIMIT/ORDER BY — use a CTE: WITH cte AS (SELECT TOP N ... ORDER BY ...) DELETE FROM cte",
-      )
-    }
-    if (node.using) {
-      // MSSQL has no `DELETE FROM t USING other`; multi-table form is
-      // `DELETE t FROM t JOIN other …`. Point the caller at innerJoin
-      // rather than silently emitting PG-flavoured invalid SQL.
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
-        "DELETE ... USING (use .innerJoin(other, on) — SQL Server multi-table form is `DELETE t FROM t JOIN other`)",
-      )
-    }
+    if (isLimited(node, node.using, "mssql")) return this.#printLimited(node)
+    const joins = sourceJoins(node.using, node.joins)
     const parts: string[] = []
 
     if (node.ctes.length > 0) {
@@ -603,7 +657,7 @@ export class MssqlPrinter extends BasePrinter {
     // MSSQL multi-table DELETE: `DELETE <target> FROM <target> <joins>`.
     // The target alias (or bare name) precedes FROM; the base printer's
     // `DELETE FROM t INNER JOIN …` form is a MSSQL parse error.
-    if (node.joins.length > 0) {
+    if (joins.length > 0) {
       const tableName = node.table.alias ?? node.table.name
       parts.push("DELETE", quoteIdentifier(tableName, this.dialect))
       // MSSQL: OUTPUT sits between target and FROM on delete-with-join.
@@ -611,7 +665,7 @@ export class MssqlPrinter extends BasePrinter {
         parts.push("OUTPUT", this._outputCols(node.returning, "DELETED", node.table))
       }
       parts.push("FROM", this.printTableRef(node.table))
-      for (const join of node.joins) parts.push(this.printJoin(join))
+      for (const join of joins) parts.push(this.printJoin(join))
       if (node.where) parts.push("WHERE", this.printPredicate(node.where))
       return parts.join(" ")
     }
@@ -628,6 +682,158 @@ export class MssqlPrinter extends BasePrinter {
     }
 
     return parts.join(" ")
+  }
+
+  /** `UPDATE` and `DELETE` have no ORDER BY; a CTE with TOP is updatable. */
+  #printLimited(node: UpdateNode | DeleteNode): string {
+    const own = node.ctes.length > 0 ? `${this.printCTEs(node.ctes)},` : "WITH"
+    const name = quoteIdentifier(LIMITED_ROWS, this.dialect)
+    const rows = [
+      `SELECT TOP (${this.printExpression(node.limit!)}) * FROM ${this.printTableRef(node.table)}`,
+    ]
+    if (node.where) rows.push("WHERE", this.printPredicate(node.where))
+    if (node.orderBy && node.orderBy.length > 0) {
+      rows.push("ORDER BY", node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
+    }
+    const parts = [`${own} ${name} AS (${rows.join(" ")})`]
+    if (node.type === "update") {
+      const sets = node.set.map(
+        (s) =>
+          `${quoteIdentifier(s.column, this.dialect)} = ${this.printExpression(throughRows(s.value, node.table))}`,
+      )
+      parts.push("UPDATE", name, "SET", sets.join(", "))
+    } else {
+      parts.push("DELETE FROM", name)
+    }
+    if (node.returning.length > 0) {
+      const returning = node.returning.map((r) => throughRows(r, node.table))
+      const prefix = node.type === "update" ? "INSERTED" : "DELETED"
+      parts.push("OUTPUT", this._outputCols(returning, prefix, node.table))
+    }
+    return parts.join(" ")
+  }
+
+  /**
+   * An upsert is a MERGE of the rows into the target. HOLDLOCK keeps another session from
+   * inserting the key between the match and the insert. With `doNothing()` the first row of each
+   * key is kept, because a MERGE does not see the rows it has inserted.
+   */
+  #printUpsert(node: InsertNode, conflict: OnConflictNode): string {
+    if (conflict.constraint !== undefined) assertFeature(this.info, "ON_CONFLICT_CONSTRAINT")
+    if (node.defaultValues) {
+      throw new UnsupportedDialectFeatureError(
+        "mssql",
+        "defaultValues() with onConflict() (a MERGE has no row to match; give the values)",
+      )
+    }
+    if (node.columns.length === 0) {
+      throw new InvalidNodeError("An upsert on SQL Server needs the list of insert columns.")
+    }
+    const rows = node.source ? undefined : node.values.length
+    const keys = mergeKeys(conflict, node.columns, rows !== 1)
+    if (keys.length === 0) return this.printInsert({ ...node, onConflict: undefined })
+
+    const target = node.table.alias ?? node.table.name
+    let alias = "src"
+    while ([node.table.name, target].some((n) => n.toLowerCase() === alias)) alias += "_"
+    const at = (table: string, column: string): string =>
+      `${quoteIdentifier(table, this.dialect)}.${quoteIdentifier(column, this.dialect)}`
+    const list = node.columns.map((c) => quoteIdentifier(c, this.dialect)).join(", ")
+
+    const source = node.source
+    const ctes = [
+      ...node.ctes,
+      ...(source === undefined ? [] : source.setOp ? collectSetOperationCtes(source) : source.ctes),
+    ]
+    this.#ctes = new Set([...this.#ctes, ...ctes.map((c) => c.name)])
+    const parts: string[] = []
+    if (ctes.length > 0) parts.push(this.printCTEs(ctes))
+    parts.push(
+      "MERGE INTO",
+      this.printTableRef({ ...node.table, alias: undefined }),
+      "WITH (HOLDLOCK)",
+    )
+    if (node.table.alias !== undefined) parts.push("AS", quoteAlias(node.table.alias, this.dialect))
+    parts.push(
+      "USING",
+      this.#upsertRows(node, conflict.action === "nothing" && rows !== 1 ? keys[0] : undefined),
+      `AS ${quoteAlias(alias, this.dialect)} (${list})`,
+    )
+
+    const matches = keys.map((key) => {
+      const terms = key.map((c) => `${at(target, c)} = ${at(alias, c)}`).join(" AND ")
+      return key.length > 1 && keys.length > 1 ? `(${terms})` : terms
+    })
+    parts.push(`ON (${matches.join(" OR ")})`)
+
+    if (conflict.action !== "nothing") {
+      const excluded = new ExcludedRefs((ref) => {
+        if (!node.columns.includes(ref.column)) {
+          throw new InvalidQueryError(
+            `excluded.${ref.column} is not in the insert: on SQL Server only an inserted column can be read.`,
+          )
+        }
+        return Object.freeze({ ...ref, table: alias })
+      }, target)
+      parts.push("WHEN MATCHED")
+      if (conflict.where) {
+        parts.push("AND", this.printPredicate(excluded.visitExpression(conflict.where)))
+      }
+      const sets = conflict.action.set.map(
+        (s) =>
+          `${quoteIdentifier(s.column, this.dialect)} = ${this.printExpression(excluded.visitExpression(s.value))}`,
+      )
+      parts.push("THEN UPDATE SET", sets.join(", "))
+    }
+    const values = node.columns.map((c) => at(alias, c)).join(", ")
+    parts.push(`WHEN NOT MATCHED THEN INSERT (${list}) VALUES (${values})`)
+    if (node.returning.length > 0) {
+      parts.push("OUTPUT", this._mergeOutputCols(node.returning, node.table))
+    }
+    return `${parts.join(" ")};`
+  }
+
+  #upsertRows(node: InsertNode, firstOf: readonly string[] | undefined): string {
+    const quote = (name: string): string => quoteIdentifier(name, this.dialect)
+    const columns = node.columns.map(quote)
+    let rows: string
+    let order = "(SELECT NULL)"
+    if (node.source) {
+      const { orderBy } = node.source
+      if (firstOf !== undefined && orderBy.length > 0) {
+        throw new UnsupportedDialectFeatureError(
+          "mssql",
+          "fromSelect() with ORDER BY and doNothing() (the order of the rows is lost in a MERGE, so the first row of a key is not known; remove orderBy())",
+        )
+      }
+      const select = withoutCtes(node.source)
+      const ordered = cutsRows(select) || hasDistinctOn(select)
+      rows = `(${this.printSelect(ordered ? select : { ...select, orderBy: [] })})`
+      if (firstOf === undefined) return rows
+    } else {
+      const cells = node.values.map((row) =>
+        row.map((v) => {
+          if (v.type === "raw" && v.sql === "DEFAULT") {
+            throw new UnsupportedDialectFeatureError(
+              "mssql",
+              "a value left to its DEFAULT with onConflict() (a MERGE source has no DEFAULT; give every row the same columns)",
+            )
+          }
+          return this.printExpression(v)
+        }),
+      )
+      const numbered = firstOf === undefined ? cells : cells.map((row, i) => [String(i), ...row])
+      rows = `(VALUES ${numbered.map((row) => `(${row.join(", ")})`).join(", ")})`
+      if (firstOf === undefined) return rows
+      columns.unshift(quote("sumak_i"))
+      order = quote("sumak_i")
+    }
+    const inserted = node.columns.map(quote).join(", ")
+    const key = firstOf.map(quote).join(", ")
+    return (
+      `(SELECT ${inserted} FROM (SELECT ${inserted}, ROW_NUMBER() OVER (PARTITION BY ${key} ORDER BY ${order}) AS [sumak_rn] ` +
+      `FROM ${rows} AS [sumak_v] (${columns.join(", ")})) AS [sumak_d] WHERE [sumak_rn] = 1)`
+    )
   }
 
   /**

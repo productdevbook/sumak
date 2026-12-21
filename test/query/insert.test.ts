@@ -487,7 +487,10 @@ describe("INSERT SQL on every dialect", () => {
           'INSERT INTO "users" ("name", "age", "tenant_id") VALUES (?, ?, ?) ON CONFLICT ("id") DO NOTHING',
           ["Ann", 30, 1],
         ],
-        mssql: { throws: "ON CONFLICT (use MERGE for upsert in MSSQL) is not supported in mssql" },
+        mssql: {
+          throws:
+            "onConflict([id]) without a value for id (the MERGE matches on the inserted values) is not supported in mssql",
+        },
       },
     )
   })
@@ -513,7 +516,10 @@ describe("INSERT SQL on every dialect", () => {
           'INSERT INTO "users" ("name", "age", "tenant_id") VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
           ["Ann", 30, 1],
         ],
-        mssql: { throws: "ON CONFLICT (use MERGE for upsert in MSSQL) is not supported in mssql" },
+        mssql: [
+          "INSERT INTO [users] ([name], [age], [tenant_id]) VALUES (@p0, @p1, @p2)",
+          ["Ann", 30, 1],
+        ],
       },
     )
   })
@@ -539,7 +545,10 @@ describe("INSERT SQL on every dialect", () => {
           'INSERT INTO "users" ("name", "age", "tenant_id") VALUES (?, ?, ?) ON CONFLICT ("id") DO UPDATE SET "name" = "excluded"."name", "age" = ("users"."age" + ?)',
           ["Ann", 30, 1, 1],
         ],
-        mssql: { throws: "ON CONFLICT (use MERGE for upsert in MSSQL) is not supported in mssql" },
+        mssql: {
+          throws:
+            "onConflict([id]) without a value for id (the MERGE matches on the inserted values) is not supported in mssql",
+        },
       },
     )
   })
@@ -565,7 +574,10 @@ describe("INSERT SQL on every dialect", () => {
           'INSERT INTO "users" ("name", "age", "tenant_id") VALUES (?, ?, ?) ON CONFLICT ("id") DO UPDATE SET "role" = ?',
           ["Ann", 30, 1, "admin"],
         ],
-        mssql: { throws: "ON CONFLICT (use MERGE for upsert in MSSQL) is not supported in mssql" },
+        mssql: {
+          throws:
+            "onConflict([id]) without a value for id (the MERGE matches on the inserted values) is not supported in mssql",
+        },
       },
     )
   })
@@ -594,7 +606,10 @@ describe("INSERT SQL on every dialect", () => {
           'INSERT INTO "users" ("name", "age", "tenant_id") VALUES (?, ?, ?) ON CONFLICT ("id") DO UPDATE SET "name" = "excluded"."name" WHERE ("users"."age" < "excluded"."age")',
           ["Ann", 30, 1],
         ],
-        mssql: { throws: "ON CONFLICT (use MERGE for upsert in MSSQL) is not supported in mssql" },
+        mssql: {
+          throws:
+            "onConflict([id]) without a value for id (the MERGE matches on the inserted values) is not supported in mssql",
+        },
       },
     )
   })
@@ -793,7 +808,10 @@ describe("INSERT SQL on every dialect", () => {
           'INSERT INTO "users" ("name", "age", "tenant_id") SELECT "name", "age", ? AS "tenant_id" FROM "staging" WHERE true ON CONFLICT ("id") DO NOTHING',
           [7],
         ],
-        mssql: { throws: "ON CONFLICT (use MERGE for upsert in MSSQL) is not supported in mssql" },
+        mssql: {
+          throws:
+            "onConflict([id]) without a value for id (the MERGE matches on the inserted values) is not supported in mssql",
+        },
       },
     )
   })
@@ -826,7 +844,10 @@ describe("INSERT SQL on every dialect", () => {
           'INSERT INTO "users" ("name", "age", "tenant_id") SELECT "name", "age", ? AS "tenant_id" FROM "staging" WHERE ("age" > ?) ON CONFLICT ("id") DO NOTHING',
           [7, 18],
         ],
-        mssql: { throws: "ON CONFLICT (use MERGE for upsert in MSSQL) is not supported in mssql" },
+        mssql: {
+          throws:
+            "onConflict([id]) without a value for id (the MERGE matches on the inserted values) is not supported in mssql",
+        },
       },
     )
   })

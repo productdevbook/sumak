@@ -1,8 +1,10 @@
-import type { DeleteNode, InsertNode, UpdateNode } from "../ast/nodes.ts"
-import { assertFeature } from "../dialect/features.ts"
+import { createSelectNode } from "../ast/nodes.ts"
+import type { DeleteNode, InsertNode, RawNode, UpdateNode } from "../ast/nodes.ts"
 import type { Dialect } from "../dialect/types.ts"
 import { UnsupportedDialectFeatureError } from "../errors.ts"
+import { quoteIdentifier } from "../utils/identifier.ts"
 import { BasePrinter } from "./base.ts"
+import { LIMITED_ROWS, conjunction, isLimited, limitedKey, movedJoins } from "./dml-sources.ts"
 
 /** @internal */
 export class PgPrinter extends BasePrinter {
@@ -23,28 +25,48 @@ export class PgPrinter extends BasePrinter {
   }
 
   protected override printUpdate(node: UpdateNode): string {
-    if (node.limit || (node.orderBy && node.orderBy.length > 0)) {
-      assertFeature(this.info, "UPDATE_ORDER_LIMIT")
+    if (!isLimited(node, node.from, "pg")) return super.printUpdate(node)
+    const { ctes, where } = this.printLimitedRows(node)
+    return `${ctes} ${super.printUpdate({ ...node, ctes: [], orderBy: undefined, limit: undefined, where })}`
+  }
+
+  /** PostgreSQL has no `DELETE … JOIN`: a joined table goes to USING and its ON to the predicate. */
+  protected override printDelete(node: DeleteNode): string {
+    if (isLimited(node, node.using, "pg")) {
+      const { ctes, where } = this.printLimitedRows(node)
+      return `${ctes} ${super.printDelete({ ...node, ctes: [], orderBy: undefined, limit: undefined, where })}`
     }
-    return super.printUpdate(node)
+    if (node.joins.length === 0) return super.printDelete(node)
+    const { first, rest, on } = movedJoins(node, "pg")
+    return super.printDelete({
+      ...node,
+      using: first,
+      joins: rest,
+      where: conjunction(on, node.where),
+    })
   }
 
   /**
-   * PostgreSQL has no `DELETE … JOIN` — the multi-table form uses
-   * `USING`:
-   *   `DELETE FROM t USING other WHERE t.id = other.x AND …`
-   * The base printer naively emits `JOIN` clauses (as in SELECT), which
-   * PG rejects at parse. MySQL and MSSQL got their rewrites in prior
-   * audits; PG was left silently broken. Reject with a pointer at
-   * `.using(...)`.
+   * The rows of a limited UPDATE or DELETE. The lock makes two sessions take different rows, and
+   * MATERIALIZED makes the LIMIT run once.
    */
-  protected override printDelete(node: DeleteNode): string {
-    if (node.joins.length > 0) {
-      throw new UnsupportedDialectFeatureError(
-        "pg",
-        "DELETE … JOIN (PG has no JOIN on DELETE — use `.using(other)` and move the ON predicate into WHERE)",
-      )
+  private printLimitedRows(node: UpdateNode | DeleteNode): { ctes: string; where: RawNode } {
+    const key = limitedKey(node, "pg")
+    const own = node.ctes.length > 0 ? `${this.printCTEs(node.ctes)},` : "WITH"
+    const rows = this.printSelect({
+      ...createSelectNode(),
+      columns: key.map((column) => ({ type: "column_ref", column })),
+      from: node.table,
+      where: node.where,
+      orderBy: [...(node.orderBy ?? [])],
+      limit: node.limit,
+      lock: { mode: "UPDATE" },
+    })
+    const columns = key.map((c) => quoteIdentifier(c, this.dialect)).join(", ")
+    const name = quoteIdentifier(LIMITED_ROWS, this.dialect)
+    return {
+      ctes: `${own} ${name} AS MATERIALIZED (${rows})`,
+      where: { type: "raw", sql: `(${columns}) IN (SELECT ${columns} FROM ${name})`, params: [] },
     }
-    return super.printDelete(node)
   }
 }

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest"
 
 import { col, eq } from "../src/ast/expression.ts"
-import { UnsupportedDialectFeatureError } from "../src/errors.ts"
 import { DDLPrinter } from "../src/printer/ddl.ts"
 import { PgPrinter } from "../src/printer/pg.ts"
 import { deleteNode } from "./helpers/nodes.ts"
@@ -91,8 +90,8 @@ describe("Audit #22 regressions", () => {
     })
   })
 
-  describe("PG DELETE with JOIN is rejected (pointer at .using)", () => {
-    it("rejects innerJoin on DELETE for pg dialect", () => {
+  describe("PG DELETE with JOIN moves the join to USING", () => {
+    it("prints innerJoin on DELETE for pg dialect", () => {
       const node = {
         ...deleteNode("orders"),
         joins: [
@@ -104,7 +103,9 @@ describe("Audit #22 regressions", () => {
           },
         ],
       }
-      expect(() => new PgPrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
+      expect(new PgPrinter().print(node).sql).toBe(
+        'DELETE FROM "orders" USING "customers" WHERE ("orders"."customer_id" = "customers"."id")',
+      )
     })
 
     it("DELETE ... USING still works on pg", () => {

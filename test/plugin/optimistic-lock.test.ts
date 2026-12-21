@@ -126,4 +126,18 @@ describe("OptimisticLockPlugin", () => {
       .toSQL()
     expect(q2.params).toContain(7)
   })
+
+  it("names the target next to a source that has the column too", () => {
+    const rows = db.values("v", [{ id: 1, name: "Bob", version: 9 }])
+    const q = db
+      .update("users")
+      .from(rows)
+      .set(({ v }) => ({ name: v.name }))
+      .where(({ users, v }) => users.id.eq(v.id))
+      .toSQL()
+    expect(q.sql).toBe(
+      'UPDATE "users" SET "name" = "v"."name", "version" = ("users"."version" + 1) FROM (VALUES ($1, $2, $3)) AS "v" ("id", "name", "version") WHERE (("users"."id" = "v"."id") AND ("users"."version" = $4))',
+    )
+    expect(q.params).toEqual([1, "Bob", 9, 3])
+  })
 })

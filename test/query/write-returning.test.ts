@@ -17,9 +17,10 @@ describe("RETURNING / OUTPUT over several tables", () => {
           'UPDATE "users" SET "name" = "p"."title" FROM "posts" AS "p" WHERE ("p"."user_id" = "users"."id") RETURNING "users"."id" AS "id", "p"."title" AS "title"',
         ],
         mysql: { throws: "RETURNING on UPDATE is not supported in mysql" },
-        sqlite: [
-          'UPDATE "users" SET "name" = "p"."title" FROM "posts" AS "p" WHERE ("p"."user_id" = "users"."id") RETURNING "users"."id" AS "id", "p"."title" AS "title"',
-        ],
+        sqlite: {
+          throws:
+            'RETURNING a column of "p" (SQLite returns columns of the changed table only) is not supported in sqlite',
+        },
         mssql: [
           "UPDATE [users] SET [name] = [p].[title] OUTPUT INSERTED.[id] AS [id], [p].[title] AS [title] FROM [posts] AS [p] WHERE ([p].[user_id] = [users].[id])",
         ],
@@ -42,10 +43,10 @@ describe("RETURNING / OUTPUT over several tables", () => {
           ["x", 1],
         ],
         mysql: { throws: "RETURNING on UPDATE is not supported in mysql" },
-        sqlite: [
-          'UPDATE "users" SET "name" = ? FROM "posts" AS "p" WHERE ("p"."user_id" = "users"."id") RETURNING ("users"."age" + ?) AS "next", "p"."title" AS "title"',
-          ["x", 1],
-        ],
+        sqlite: {
+          throws:
+            'RETURNING a column of "p" (SQLite returns columns of the changed table only) is not supported in sqlite',
+        },
         mssql: [
           "UPDATE [users] SET [name] = @p0 OUTPUT (INSERTED.[age] + @p1) AS [next], [p].[title] AS [title] FROM [posts] AS [p] WHERE ([p].[user_id] = [users].[id])",
           ["x", 1],
@@ -142,9 +143,12 @@ describe("RETURNING / OUTPUT over several tables", () => {
         ],
         mysql: { throws: "RETURNING on DELETE is not supported in mysql" },
         sqlite: {
-          throws: "multi-table DELETE (SQLite has no USING / JOIN on DELETE — rewrite as ",
+          throws:
+            'RETURNING a column of "p" (SQLite returns columns of the changed table only) is not supported in sqlite',
         },
-        mssql: { throws: "DELETE ... USING (use .innerJoin(other, on) — SQL Server multi-table f" },
+        mssql: [
+          "DELETE [users] OUTPUT DELETED.[id] AS [id], [p].[title] AS [title] FROM [users] CROSS JOIN [posts] AS [p] WHERE ([p].[user_id] = [users].[id])",
+        ],
       },
     )
   })
@@ -158,10 +162,14 @@ describe("RETURNING / OUTPUT over several tables", () => {
           .where(({ p }) => p.views.gt(1))
           .returning(({ users, p }) => ({ id: users.id, title: p.title })),
       {
-        pg: { throws: "DELETE … JOIN (PG has no JOIN on DELETE — use `.using(other)` and move" },
+        pg: [
+          'DELETE FROM "users" USING "posts" AS "p" WHERE (("p"."user_id" = "users"."id") AND ("p"."views" > $1)) RETURNING "users"."id" AS "id", "p"."title" AS "title"',
+          [1],
+        ],
         mysql: { throws: "RETURNING on DELETE is not supported in mysql" },
         sqlite: {
-          throws: "multi-table DELETE (SQLite has no USING / JOIN on DELETE — rewrite as ",
+          throws:
+            'RETURNING a column of "p" (SQLite returns columns of the changed table only) is not supported in sqlite',
         },
         mssql: [
           "DELETE [users] OUTPUT DELETED.[id] AS [id], [p].[title] AS [title] FROM [users] INNER JOIN [posts] AS [p] ON ([p].[user_id] = [users].[id]) WHERE ([p].[views] > @p0)",
@@ -298,10 +306,16 @@ describe("RETURNING / OUTPUT over several tables", () => {
           .orderBy("age", "DESC")
           .limit(3),
       {
-        pg: { throws: "DELETE ... ORDER BY / LIMIT is not supported in pg" },
+        pg: [
+          'WITH "sumak_rows" AS MATERIALIZED (SELECT "id" FROM "users" WHERE ("id" > $1) ORDER BY "age" DESC LIMIT 3 FOR UPDATE) DELETE FROM "users" WHERE ("id") IN (SELECT "id" FROM "sumak_rows")',
+          [1],
+        ],
         mysql: ["DELETE FROM `users` WHERE (`id` > ?) ORDER BY `age` DESC LIMIT 3", [1]],
         sqlite: ['DELETE FROM "users" WHERE ("id" > ?) ORDER BY "age" DESC LIMIT 3', [1]],
-        mssql: { throws: "DELETE ... ORDER BY / LIMIT is not supported in mssql" },
+        mssql: [
+          "WITH [sumak_rows] AS (SELECT TOP (3) * FROM [users] WHERE ([id] > @p0) ORDER BY [age] DESC) DELETE FROM [sumak_rows]",
+          [1],
+        ],
       },
     )
   })
@@ -315,10 +329,14 @@ describe("RETURNING / OUTPUT over several tables", () => {
           .orderBy(({ users }) => users.age.desc())
           .limit(3),
       {
-        pg: { throws: "DELETE ... ORDER BY / LIMIT is not supported in pg" },
+        pg: [
+          'WITH "sumak_rows" AS MATERIALIZED (SELECT "id" FROM "users" ORDER BY "age" DESC LIMIT 3 FOR UPDATE) DELETE FROM "users" WHERE ("id") IN (SELECT "id" FROM "sumak_rows")',
+        ],
         mysql: ["DELETE FROM `users` ORDER BY `age` DESC LIMIT 3"],
         sqlite: ['DELETE FROM "users" ORDER BY "age" DESC LIMIT 3'],
-        mssql: { throws: "DELETE ... ORDER BY / LIMIT is not supported in mssql" },
+        mssql: [
+          "WITH [sumak_rows] AS (SELECT TOP (3) * FROM [users] ORDER BY [age] DESC) DELETE FROM [sumak_rows]",
+        ],
       },
     )
   })
@@ -332,10 +350,10 @@ describe("RETURNING / OUTPUT over several tables", () => {
           .allRows()
           .limit(3),
       {
-        pg: { throws: "DELETE ... ORDER BY / LIMIT is not supported in pg" },
+        pg: { throws: "DELETE ... ORDER BY / LIMIT cannot be combined with joins or USING." },
         mysql: { throws: "DELETE ... ORDER BY / LIMIT cannot be combined with joins or USING." },
         sqlite: { throws: "DELETE ... ORDER BY / LIMIT cannot be combined with joins or USING." },
-        mssql: { throws: "DELETE ... ORDER BY / LIMIT is not supported in mssql" },
+        mssql: { throws: "DELETE ... ORDER BY / LIMIT cannot be combined with joins or USING." },
       },
     )
   })

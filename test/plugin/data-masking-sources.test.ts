@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { ExpressionNode } from "../../src/ast/nodes.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { buildOutputSources } from "../../src/driver/result-sources.ts"
 import type { Driver, Row } from "../../src/driver/types.ts"
@@ -113,6 +114,42 @@ describe("dataMasking by source column", () => {
       .returning(({ users }) => ({ contact: users.email }))
       .many()
     expect(inserted).toEqual([{ contact: MASKED }])
+  })
+
+  it("masks a column that a write returns from a renamed source", async () => {
+    const driver: Driver = {
+      async query() {
+        return [{ shown: EMAIL }]
+      },
+      async execute() {
+        return { affected: 0 }
+      },
+    }
+    const db = sumak({
+      dialect: pgDialect(),
+      driver,
+      schema,
+      plugins: [dataMasking({ rules: [{ column: "email", mask: "email" }] })],
+    })
+    const source = db
+      .selectFrom("users")
+      .select(({ users }) => ({ who: users.name, contact: users.email }))
+      .as("u")
+    const updated = await db
+      .update("posts")
+      .from(source)
+      .set({ title: "t" })
+      .where(({ posts, u }) => posts.author.eq(u.who))
+      .returning(({ u }) => ({ shown: u.contact }))
+      .many()
+    expect(updated).toEqual([{ shown: MASKED }])
+    const deleted = await db
+      .deleteFrom("posts")
+      .using(source)
+      .where(({ posts, u }) => posts.author.eq(u.who))
+      .returning(({ u }) => ({ shown: u.contact }))
+      .many()
+    expect(deleted).toEqual([{ shown: MASKED }])
   })
 
   it("masks a configured output name even when its source is another column", async () => {

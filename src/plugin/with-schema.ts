@@ -101,7 +101,7 @@ class SchemaQualifier extends ASTWalker {
       return {
         ...visited,
         table: this.qualify(visited.table),
-        from: visited.from ? this.qualify(visited.from) : undefined,
+        from: this.qualifyOptional(visited.from),
         joins: this.qualifyJoins(visited.joins),
       }
     })
@@ -113,7 +113,7 @@ class SchemaQualifier extends ASTWalker {
       return {
         ...visited,
         table: this.qualify(visited.table),
-        using: visited.using ? this.qualify(visited.using) : undefined,
+        using: this.qualifyOptional(visited.using),
         joins: this.qualifyJoins(visited.joins),
       }
     })

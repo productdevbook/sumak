@@ -87,12 +87,14 @@ describe("MysqlPrinter", () => {
     expect(printer.print(node).sql).toContain("SET `u`.`name` = ?")
   })
 
-  it("UPDATE ... FROM is rejected on MySQL with a helpful error", () => {
+  it("UPDATE ... FROM is a CROSS JOIN on MySQL", () => {
     const node = {
       ...updateNode("users"),
       from: { type: "table_ref" as const, name: "orders" },
       set: [{ column: "name", value: param(0, "Bob") }],
     }
-    expect(() => printer.print(node)).toThrow(UnsupportedDialectFeatureError)
+    expect(printer.print(node).sql).toBe(
+      "UPDATE `users` CROSS JOIN `orders` SET `users`.`name` = ?",
+    )
   })
 })

@@ -30,6 +30,7 @@ import type {
   QuantifiedExprNode,
   RawNode,
   SelectNode,
+  SourceNode,
   StarNode,
   SubqueryNode,
   TableRefNode,
@@ -422,11 +423,9 @@ export class BasePrinter implements Printer {
     // MySQL's `UPDATE t JOIN ...` has no FROM. Emit FROM first when present,
     // then JOINs — the MySQL printer override handles its own form.
     if (node.from) {
-      parts.push("FROM", this.printTableRef(node.from))
-    }
-
-    for (const join of node.joins) {
-      parts.push(this.printJoin(join))
+      parts.push("FROM", this.printSourceList(node.from, node.joins))
+    } else {
+      for (const join of node.joins) parts.push(this.printJoin(join))
     }
 
     if (node.where) {
@@ -458,11 +457,9 @@ export class BasePrinter implements Printer {
     parts.push("DELETE FROM", this.printTableRef(node.table))
 
     if (node.using) {
-      parts.push("USING", this.printTableRef(node.using))
-    }
-
-    for (const join of node.joins) {
-      parts.push(this.printJoin(join))
+      parts.push("USING", this.printSourceList(node.using, node.joins))
+    } else {
+      for (const join of node.joins) parts.push(this.printJoin(join))
     }
 
     if (node.where) {
@@ -482,6 +479,19 @@ export class BasePrinter implements Printer {
     }
 
     return parts.join(" ")
+  }
+
+  protected printSource(source: SourceNode): string {
+    if (source.type === "subquery") return this.printSubquery(source)
+    if (source.type === "values_clause") return this.printValuesClause(source)
+    return this.printTableRef(source)
+  }
+
+  /** The sources of a write. A comma binds looser than JOIN, so with a real join each one is printed as a join. */
+  protected printSourceList(first: SourceNode, joins: readonly JoinNode[]): string {
+    return joins.every((j) => j.joinType === "CROSS")
+      ? [first, ...joins.map((j) => j.table)].map((s) => this.printSource(s)).join(", ")
+      : [this.printSource(first), ...joins.map((j) => this.printJoin(j))].join(" ")
   }
 
   /** An expression in a position that needs a truth value (WHERE, HAVING, ON, FILTER, CASE WHEN). */

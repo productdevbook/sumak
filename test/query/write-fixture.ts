@@ -92,6 +92,7 @@ export function makeWrite<D extends SQLDialect>(
   const db = makeDb(dialect, plugins, driver)
   const ctx: WriteContext = {
     dialect,
+    schema: wschema,
     compile: (node) => db.compile(node),
     executor: db,
     softDelete: softDeleteResolver(plugins),

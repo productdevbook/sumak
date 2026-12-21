@@ -23,7 +23,7 @@ describe("DELETE ... USING (PG)", () => {
       .where(({ orders, users }) => orders.user_id.eq(users.id))
       .build()
     expect(q.using).toBeDefined()
-    expect(q.using!.name).toBe("users")
+    expect(q.using).toMatchObject({ type: "table_ref", name: "users" })
   })
 
   it("DELETE USING in PG", () => {

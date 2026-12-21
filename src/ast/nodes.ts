@@ -373,10 +373,13 @@ export interface TableRefNode {
   temporal?: TemporalClause
 }
 
+/** A source of a joined or multi-table statement. */
+export type SourceNode = TableRefNode | SubqueryNode | ValuesClauseNode
+
 export interface JoinNode {
   type: "join"
   joinType: JoinType
-  table: TableRefNode | SubqueryNode | ValuesClauseNode
+  table: SourceNode
   on?: ExpressionNode
   lateral?: boolean
 }
@@ -656,11 +659,22 @@ export interface InsertNode {
   label?: string
 }
 
+/** A unique key of the target table. */
+export interface ConflictKey {
+  columns: string[]
+  /** The columns the database numbers when an insert leaves them out. */
+  identity: string[]
+  /** Why a MERGE cannot match on the key. */
+  problem?: "nullable" | "filtered" | "expression"
+}
+
 export interface OnConflictNode {
   columns: string[]
   constraint?: string
   action: "nothing" | { set: { column: string; value: ExpressionNode }[] }
   where?: ExpressionNode
+  /** Every unique key the schema declares; set for SQL Server, which prints a MERGE. */
+  keys?: ConflictKey[]
 }
 
 /** @experimental */
@@ -670,11 +684,14 @@ export interface UpdateNode {
   set: { column: string; value: ExpressionNode }[]
   where?: ExpressionNode
   returning: ExpressionNode[]
-  from?: TableRefNode
+  /** The first source; every further one is a `CROSS` entry of `joins`. */
+  from?: SourceNode
   joins: JoinNode[]
   ctes: CTENode[]
   orderBy?: OrderByNode[]
   limit?: ExpressionNode
+  /** The primary key of the schema, set with `limit`; empty when the table has none. */
+  primaryKey?: string[]
   /** @see QueryFlags */
   flags?: QueryFlags
   /** User-specified soft-delete filter mode. Unset = normal filter. */
@@ -692,10 +709,13 @@ export interface DeleteNode {
   where?: ExpressionNode
   returning: ExpressionNode[]
   ctes: CTENode[]
-  using?: TableRefNode
+  /** The first source; every further one is a `CROSS` entry of `joins`. */
+  using?: SourceNode
   joins: JoinNode[]
   orderBy?: OrderByNode[]
   limit?: ExpressionNode
+  /** The primary key of the schema, set with `limit`; empty when the table has none. */
+  primaryKey?: string[]
   /** @see QueryFlags */
   flags?: QueryFlags
   /** The statement may write every row: set by `.allRows()`, checked after the plugins have run. */
