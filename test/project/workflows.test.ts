@@ -174,6 +174,12 @@ describe("CI", () => {
     expect(named.filter((file) => !existsSync(file))).toEqual([])
   })
 
+  it("checks the documentation against the build", () => {
+    const script = commands(ci.jobs.build!)
+    expect(script).toContain("bun run test:docs")
+    expect(script.indexOf("bun run test:docs")).toBeGreaterThan(script.indexOf("bun run build"))
+  })
+
   it("gates the type and size budgets and audits the workflows", () => {
     expect(commands(ci.jobs.build!)).toEqual(
       expect.arrayContaining(["bun run types:budget", "bun run size"]),

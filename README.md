@@ -94,6 +94,8 @@ The package is ESM only. `require("sumak")` works too, because every supported N
 
 Describe the database with `defineSchema`, create an instance with `sumak`, and write queries. Every table, column and type comes from the schema; there is no code generation step.
 
+<!-- docs:prelude shop -->
+
 ```ts
 import { defineSchema, serial, text, integer, boolean, jsonb, sumak } from "sumak"
 import { pgDialect } from "sumak/pg"
@@ -123,6 +125,25 @@ const db = sumak({ dialect: pgDialect(), schema })
 ```
 
 Select. Every callback gets the tables by name, also when there is only one:
+
+<!-- docs:prelude instances
+import { sumak } from "sumak"
+import type { Driver } from "sumak"
+import { mssqlDialect } from "sumak/mssql"
+import { mysqlDialect } from "sumak/mysql"
+import { pgDialect } from "sumak/pg"
+import { sqliteDialect } from "sumak/sqlite"
+
+const mysqlDb = sumak({ dialect: mysqlDialect(), schema })
+const sqliteDb = sumak({ dialect: sqliteDialect(), schema })
+const mssqlDb = sumak({ dialect: mssqlDialect(), schema })
+const driver: Driver = {
+  connection: "single",
+  query: async () => [],
+  execute: async () => ({ affected: 0 }),
+}
+const live = sumak({ dialect: pgDialect(), schema, driver })
+-->
 
 ```ts
 db.selectFrom("users")
@@ -335,13 +356,14 @@ const schema = defineSchema({
   tables: {
     tickets: {
       id: integer().generatedAlwaysAsIdentity({ startWith: 1000 }).primaryKey(),
-      ref: bigint().generatedByDefaultAsIdentity(),
       title: text().notNull(),
     },
   },
 })
 // PostgreSQL: "id" integer GENERATED ALWAYS AS IDENTITY (START WITH 1000) PRIMARY KEY NOT NULL
 // SQL Server: [id] int IDENTITY(1000,1) PRIMARY KEY NOT NULL
+
+bigint().generatedByDefaultAsIdentity() // an insert may set the value; PostgreSQL only
 ```
 
 - `generatedAlwaysAsIdentity()`: the column is absent from insert and update rows, like `generatedAlwaysAs`; writing it throws `GeneratedColumnError`. `.overridingSystemValue()` before `.values()` lets an insert give it (PostgreSQL).
@@ -354,6 +376,15 @@ const schema = defineSchema({
 #### Application-side defaults
 
 `$defaultFn(fn)` makes the column optional on insert and binds `fn()` once per row that lacks it. `$onUpdate(fn)` appends `column = fn()` to every UPDATE, upsert update, MERGE update, `softDelete()` and `restore()` that does not set the column. The value goes through the column's codec like any other.
+
+<!-- docs:setup
+const crypto = { randomUUID: () => "018f4a2e-6c1b-7d3e-9f50-2a7b8c9d0e1f" }
+const Date = class extends globalThis.Date {
+  constructor() {
+    super("2026-01-31T09:30:00.000Z")
+  }
+}
+-->
 
 ```ts
 import { defineSchema, sumak, text, timestamp, uuid } from "sumak"
@@ -376,11 +407,14 @@ const db = sumak({ dialect: pgDialect(), schema })
 
 db.insertInto("notes").values({ body: "hi" }).toSQL()
 // INSERT INTO "notes" ("body", "id") VALUES ($1, $2)
+// params: ["hi","018f4a2e-6c1b-7d3e-9f50-2a7b8c9d0e1f"]
+
 db.update("notes")
   .set({ body: "yo" })
   .where(({ notes }) => notes.body.eq("hi"))
   .toSQL()
 // UPDATE "notes" SET "body" = $1, "updated_at" = $2 WHERE ("body" = $3)
+// params: ["yo","2026-01-31T09:30:00.000Z","hi"]
 ```
 
 - The function runs when the statement is built (`toSQL()`, `.many()`, `.exec()`, `.stream()`), once per row, never when the builder is made. A key in the row wins, `null` included; a key whose value is `undefined` counts as absent. A function that returns `undefined` throws `InvalidParameterError` naming the column; one that throws propagates.
@@ -509,6 +543,9 @@ newUser["~standard"].validate({ role: "root" }) // { issues }, one for "name" an
 ## SELECT
 
 ```ts
+import { val } from "sumak"
+import { upper } from "sumak/pg"
+
 // Columns by name
 db.selectFrom("users").select("id", "name").toSQL()
 // SELECT "id", "name" FROM "users"
@@ -598,6 +635,8 @@ db.selectFrom("users")
 ### GROUP BY, ORDER BY
 
 ```ts
+import { count, sum } from "sumak/pg"
+
 db.selectFrom("posts")
   .select(({ posts }) => ({ userId: posts.userId, n: count(), views: sum(posts.views) }))
   .groupBy("userId")
@@ -771,6 +810,7 @@ db.selectFrom("users")
   .where(({ users }) => users.name.like(`${escapeLike(term, "!")}%`, { escape: "!" }))
   .toSQL()
 // SELECT "id" FROM "users" WHERE ("name" LIKE $1 ESCAPE '!')
+// params: ["50!%%"]
 ```
 
 ### Range and lists
@@ -1534,6 +1574,10 @@ These are two statements, not one snapshot: use a transaction when the two must 
 
 `.cursor(keys, { limit }).page()` returns the rows with an opaque cursor for each end:
 
+<!-- docs:setup
+const secret = "a secret of at least 32 characters"
+-->
+
 ```ts norun
 const list = db
   .selectFrom("users")
@@ -1687,13 +1731,13 @@ Never run or log the debug text in an application: it holds the values.
 ```ts
 import { sql } from "sumak"
 
-const ordering = "created_at DESC" // constant text only
+const ordering = "lower(name)" // constant text only
 
 db.selectFrom("users")
   .select("id")
   .orderBy(() => sql.unsafe(ordering))
   .toSQL()
-// SELECT "id" FROM "users" ORDER BY created_at DESC ASC
+// SELECT "id" FROM "users" ORDER BY lower(name) ASC
 ```
 
 To find every place raw SQL enters a codebase, scan the AST in CI with `findRawNodes(node)` / `hasRawNodes(node)` (both take the node from `.build()`), or install `setUnsafeWarnHandler(handler)` in development to be told when `unsafeSqlFn` runs.
@@ -2172,7 +2216,9 @@ compileDDL(
 An index column is a key, or `{ column | expression, direction, nulls, opclass, collate, prefix }`; an index also takes `include` and `with` (`WITH (fillfactor = 70)`). In a schema the keys are TypeScript keys and print as database names:
 
 ```ts
-defineTable(
+import { defineSchema, defineTable, serial, sql, text, timestamp } from "sumak"
+
+const users = defineTable(
   "users",
   { id: serial().primaryKey(), email: text(), createdAt: timestamp(), name: text() },
   {
@@ -2189,6 +2235,7 @@ defineTable(
     ],
   },
 )
+const schema = defineSchema({ tables: { users } })
 // CREATE INDEX "users_lower_email" ON "users" ((lower(email)) "text_pattern_ops", "createdAt" DESC NULLS LAST) INCLUDE ("name") WITH (fillfactor = 70)
 ```
 
@@ -2318,6 +2365,7 @@ db.selectFrom("posts")
   })
   .toSQL()
 // SELECT ts_rank(to_tsvector("title"), websearch_to_tsquery($1)) AS "rank", ts_headline("title", websearch_to_tsquery($2), $3) AS "title" FROM "posts"
+// params: ["alice","alice","StartSel=\"<b>\", StopSel=\"</b>\""]
 ```
 
 On SQLite the call is `highlight(search, { column: 0, start, stop })`, with the index of the column in the FTS5 table, and that table is in FROM without an alias. `highlight` does not escape HTML in the text around the match.
@@ -2447,6 +2495,8 @@ one would send its statement down the pool and commit while the transaction
 around it rolls back. Bind it first:
 
 ```ts norun
+import { placeholder } from "sumak"
+
 const addUser = db
   .insertInto("users")
   .values({ name: placeholder("name"), email: placeholder("email") })
@@ -2624,6 +2674,8 @@ Plugin "soft-delete" names the table "user", which is not in the schema. Tables:
 Plugins run on the statement after the before-hooks and your rewrite rules, in the order you list them. Normalization, the check that every UPDATE and DELETE has a WHERE, and the printer come after them. A hook therefore never sees the predicate a plugin adds, and cannot take it off.
 
 The examples in this chapter use this schema; the plugin default column names (`deleted_at`, `tenant_id`, `created_at`, `updated_at`, `version`) are the ones it has.
+
+<!-- docs:prelude plugins -->
 
 ```ts
 import { boolean, defineSchema, integer, serial, text, timestamp } from "sumak"
@@ -2881,6 +2933,17 @@ db.selectFrom("users")
 
 It has `plugin`, `table` and `reason` fields and extends `SecurityError`.
 
+<!-- docs:setup
+import { multiTenant, sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const db = sumak({
+  dialect: pgDialect(),
+  schema,
+  plugins: [multiTenant({ tables: ["users", "posts"], tenantId: 7 })],
+})
+-->
+
 ```ts norun
 import { RowScopeError } from "sumak"
 
@@ -2926,6 +2989,10 @@ A view is a stored query, and the database runs it without the plugin. When a qu
 
 - **List the view in `tables`.** It must have the tenant column; it is then filtered like a table.
 - **Accept it with `unscopedViews`** when it holds data that is not tenant data, or you filter it yourself.
+
+<!-- docs:setup
+const currentTenantId = 7
+-->
 
 ```ts
 import { multiTenant, sumak } from "sumak"
@@ -3030,6 +3097,12 @@ List `dataMasking` before any plugin that renames outputs: when an output that h
 
 Stamp every row coming back from a mapped table with a stable subject-type string. Authorization libraries like CASL can then match rules against the row directly, without the caller having to wrap results in `as(row, "Message")`.
 
+<!-- docs:setup
+import { createMongoAbility } from "@casl/ability"
+
+const ability = createMongoAbility([{ action: "update", subject: "Post" }])
+-->
+
 ```ts norun
 import { sumak, subjectType } from "sumak"
 import { pgDialect } from "sumak/pg"
@@ -3057,6 +3130,8 @@ Customise the field name with `field: "_subject"`. The plugin never overwrites a
 ### caslAuthz (CASL rules → AST WHERE injection)
 
 Turn a CASL `Ability` into SQL. The plugin rewrites every `SELECT` / `UPDATE` / `DELETE` on a mapped table to `AND` in the CASL-derived predicate, wherever the table occurs (FROM, joins, `UPDATE … FROM`, `DELETE … USING`, upserts, MERGE), the same way `@casl/prisma`'s `accessibleBy` rewrites Prisma queries — but we inject straight into sumak's AST, so EXPLAIN, `onQuery`, rewrite rules, and normalized statement caches all see the filtered query.
+
+<!-- docs:prelude casl -->
 
 ```ts
 import { AbilityBuilder, createMongoAbility } from "@casl/ability"
@@ -3140,6 +3215,17 @@ caslAuthz({
 
 If you'd rather opt in per query, `caslToSumakWhere` converts the current `Ability` into an `Expression<boolean>` you can drop straight into `.where(...)`:
 
+<!-- docs:setup
+import { AbilityBuilder, createMongoAbility } from "@casl/ability"
+import { sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const { can, build } = new AbilityBuilder(createMongoAbility)
+can("read", "Post", { published: true })
+const ability = build()
+const db = sumak({ dialect: pgDialect(), schema })
+-->
+
 ```ts
 import { caslToSumakWhere } from "sumak"
 
@@ -3188,6 +3274,10 @@ db.insertInto("users")
 
 ### Combining plugins
 
+<!-- docs:setup
+const currentTenantId = 7
+-->
+
 ```ts norun
 import {
   audit,
@@ -3219,6 +3309,8 @@ const db = sumak({
 > Plugins are plain factory functions (`softDelete(...)`, `audit(...)`, …) — no `new` keyword, no class imports. The plugin classes are internal. `db.use(...plugins)` returns a new instance with more plugins and leaves the original untouched.
 
 ## Hooks
+
+<!-- docs:use instances -->
 
 ```ts norun
 // Query logging
@@ -3343,14 +3435,15 @@ db.compile(tx.setTransaction({ isolation: "READ COMMITTED" }))
 ```ts
 import { tx } from "sumak"
 
-// MySQL: START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY
 mysqlDb.compile(tx.begin({ consistentSnapshot: true, readOnly: true }))
+// START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY
 
-// SQLite: BEGIN IMMEDIATE (or DEFERRED / EXCLUSIVE)
+// or DEFERRED / EXCLUSIVE
 sqliteDb.compile(tx.begin({ locking: "IMMEDIATE" }))
+// BEGIN IMMEDIATE
 
-// SQL Server: SNAPSHOT isolation
 mssqlDb.compile(tx.setTransaction({ isolation: "SNAPSHOT" }))
+// SET TRANSACTION ISOLATION LEVEL SNAPSHOT
 ```
 
 ### Dialect differences
@@ -3537,6 +3630,7 @@ It is on selects, on writes with `returning()` and on `db.raw`, and runs after d
 
 ```ts norun
 import { sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
 
 const db = sumak({
   dialect: pgDialect(),
@@ -3613,6 +3707,7 @@ A function gets every event, redacted the same way. A warning for slow queries:
 
 ```ts norun
 import { sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
 
 const db = sumak({
   dialect: pgDialect(),
@@ -3661,11 +3756,13 @@ Every error sumak creates is a `SumakError` with a stable `code`; switch on the 
 ```ts
 import { SumakError } from "sumak"
 
-try {
-  await db.selectFrom("users").select("id").one()
-} catch (error) {
-  if (error instanceof SumakError && error.code === "SUMAK_ROW_NOT_FOUND") return null
-  throw error
+async function onlyUser() {
+  try {
+    return await db.selectFrom("users").select("id").one()
+  } catch (error) {
+    if (error instanceof SumakError && error.code === "SUMAK_ROW_NOT_FOUND") return null
+    throw error
+  }
 }
 ```
 
@@ -3767,6 +3864,8 @@ Driver errors (connection loss, constraint violations, etc.) surface unchanged s
 ## Migrations
 
 sumak ships a structural schema-diff engine: give it two schemas and it returns the DDL steps to go from one to the other. The migration functions are in `sumak/migrate`.
+
+<!-- docs:prelude migration -->
 
 ```ts
 import { integer, defineSchema, serial, text } from "sumak"
@@ -3960,7 +4059,8 @@ Roles belong to the whole database cluster, so `readLiveSchema` and the CLI read
 `defineTable(name, columns, { catalog })` declares a table that lives in another database of the same server. It is typed and queryable, and it is outside the migration: `diffSchemas`, `planMigration`, `readLiveSchema`, `generateDDL` and the CLI never create, alter, drop, read or compare it, and a foreign key that points at it throws `InvalidSchemaError`. A plain table and a table with a catalog may print the same schema-qualified name.
 
 ```ts
-import { defineSchema, defineTable, integer, serial } from "sumak"
+import { defineSchema, defineTable, integer, serial, sumak } from "sumak"
+import { mssqlDialect } from "sumak/mssql"
 
 const schema = defineSchema({
   tables: {
@@ -3972,7 +4072,10 @@ const schema = defineSchema({
     ),
   },
 })
-// SQL Server: SELECT [id] FROM [Billing].[dbo].[invoices]
+const mssqlDb = sumak({ dialect: mssqlDialect(), schema })
+
+mssqlDb.selectFrom("dbo.invoices").select("id").toSQL()
+// SELECT [id] FROM [Billing].[dbo].[invoices]
 ```
 
 SQL Server prints `[catalog].[schema].[table]`, the schema defaulting to `dbo`. MySQL prints a backtick-quoted `catalog.table`; there a database is the schema level, so a catalog together with a schema-qualified key throws `InvalidSchemaError` when `sumak()` is created. PostgreSQL and SQLite throw `UnsupportedDialectFeatureError` when a statement that names the table is printed. A plugin names the table by its key: `multiTenant({ tables: ["dbo.invoices"] })` for the key `"dbo.invoices"`. The namespace of such a key need not be in `schemas`.
@@ -3986,6 +4089,8 @@ A column-level `.references()` creates a real, named foreign key on every dialec
 ## Schema as code
 
 `defineSchema` holds everything the database has, not only tables, so one value describes it and the migration diff compares two of them ([#91](https://github.com/productdevbook/sumak/issues/91)). The objects are typed calls chained on the schema, so a view's rows and a function's arguments are known to `sumak`:
+
+<!-- docs:prelude catalog -->
 
 ```ts
 import { expr, defineSchema, integer, namedEnum, serial, sql, text } from "sumak"
@@ -4062,6 +4167,13 @@ shop
 ```
 
 From nothing to the schema, and later changes, are the same call:
+
+<!-- docs:setup
+import { sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const shopLive = sumak({ dialect: pgDialect(), schema: catalog, driver })
+-->
 
 ```ts norun
 import { applyMigration } from "sumak/migrate"
@@ -4206,6 +4318,12 @@ Not recovered: materialized views and view options, languages other than `sql` a
 
 A zero-dependency `sumak` command migrates a live database, generates migration SQL and introspects. Put a `sumak.config.ts` at the repo root:
 
+<!-- docs:file src/schema.ts
+import { defineSchema, serial } from "sumak"
+
+export const catalog = defineSchema({ tables: { members: { id: serial().primaryKey() } } })
+-->
+
 ```ts
 // sumak.config.ts
 import { Pool } from "pg"
@@ -4232,6 +4350,12 @@ sumak introspect --out src/schema.generated.ts   # add --force to overwrite the 
 ```
 
 `migrate` and `generate` read the live database and diff it against `schema()`, so `migrate plan` right after `migrate up` prints `-- no changes`. `migrate up` reads it inside the migration lock. This works on all four dialects. On MySQL the driver needs `transaction()`, because the read has to stay on one connection.
+
+<!-- docs:setup
+import { Pool } from "pg"
+import { defineConfig } from "sumak/cli"
+import { pgDriver } from "sumak/drivers/pg"
+-->
 
 ```ts norun
 export default defineConfig({
@@ -4279,6 +4403,13 @@ On SQLite `--no-transaction` also needs `--no-lock`, because its only lock is th
 `sumak introspect` writes a `defineSchema` module on PostgreSQL when the database has enums, views, functions, triggers, RLS or policies (see [Introspection](#introspection)).
 
 ### Reading the live schema from code
+
+<!-- docs:setup
+import { sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const shopLive = sumak({ dialect: pgDialect(), schema: catalog, driver })
+-->
 
 ```ts norun
 import { diffSchemas, readLiveSchema } from "sumak/migrate"

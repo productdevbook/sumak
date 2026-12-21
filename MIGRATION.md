@@ -61,6 +61,36 @@ Five guides, newest first: [0.6 to 0.7](#06-to-07), [0.5 to 0.6](#05-to-06), [0.
 
 **Before**
 
+<!-- docs:prelude guide
+import { boolean, createRule, defineSchema, integer, jsonb, serial, sumak, text } from "sumak"
+import { mysqlDialect } from "sumak/mysql"
+import { pgDialect } from "sumak/pg"
+
+const schema = defineSchema({
+  tables: {
+    users: {
+      id: serial().primaryKey(),
+      name: text().notNull(),
+      email: text().unique(),
+      age: integer(),
+      active: boolean().notNull().defaultTo(true),
+      meta: jsonb<{ plan: string }>(),
+    },
+    posts: {
+      id: serial().primaryKey(),
+      userId: integer().notNull(),
+      title: text().notNull(),
+      views: integer().notNull().defaultTo(0),
+      published: boolean().notNull().defaultTo(false),
+    },
+    logs: { id: serial().primaryKey(), message: text().notNull() },
+  },
+})
+const db = sumak({ dialect: pgDialect(), schema })
+const mysqlDb = sumak({ dialect: mysqlDialect(), schema })
+const myRule = createRule({ name: "my-rule", match: () => false, apply: (node) => node })
+-->
+
 ```ts old
 db.selectFrom("users").select("id").limit(10).toSQL()
 // { sql: 'SELECT "id" FROM "users" LIMIT 10', params: [] }
@@ -127,7 +157,10 @@ const db = sumak({ dialect: pgDialect(), schema })
 db.selectFrom("users")
   .select({ one: val(1) })
   .toSQL()
-// SELECT $1::int4 AS "one" FROM "users", and the row is { one: 1 }
+// SELECT $1::int4 AS "one" FROM "users"
+// params: [1]
+
+// The row is { one: 1 }
 ```
 
 - The casts are `int4`, `float8`, `boolean` and `timestamptz`. A string, null, a placeholder and the select list of an `INSERT ... SELECT` get none. Remove a `Number()` you put around such a value.
@@ -211,6 +244,16 @@ await applyMigration(db, before, after) // waits for as long as it takes
 ```
 
 **After**
+
+<!-- docs:setup
+import type { Driver } from "sumak"
+
+const driver: Driver = {
+  connection: "single",
+  query: async () => [],
+  execute: async () => ({ affected: 0 }),
+}
+-->
 
 ```ts
 import { defineSchema, serial, sumak, text } from "sumak"
@@ -624,6 +667,11 @@ try {
 
 **After**
 
+<!-- docs:setup
+const n = 10
+function badRequest(): void {}
+-->
+
 ```ts
 import { InvalidArgumentError } from "sumak"
 
@@ -653,6 +701,11 @@ try {
 ```
 
 **After**
+
+<!-- docs:setup
+const id = 1
+function notFound(): void {}
+-->
 
 ```ts
 import { NotFoundError } from "sumak"
@@ -686,6 +739,11 @@ const db = sumak({ dialect: pgDialect(), schema, optimise: { rules: [myRule] } }
 ```
 
 **After**
+
+<!-- docs:setup
+import { sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
+-->
 
 ```ts
 const db = sumak({ dialect: pgDialect(), schema, optimize: { rules: [myRule] } })
@@ -994,6 +1052,12 @@ const driver: Driver = {
 
 **After**
 
+<!-- docs:setup
+import { Client } from "pg"
+
+const client = new Client()
+-->
+
 ```ts
 import type { Driver } from "sumak"
 
@@ -1075,6 +1139,15 @@ diffSchemas(before, after)
 ```
 
 **After**
+
+<!-- docs:setup
+import { defineSchema, serial, text } from "sumak"
+
+const before = defineSchema({ tables: { users: { id: serial().primaryKey() } } })
+const after = defineSchema({
+  tables: { users: { id: serial().primaryKey(), nickname: text().notNull() } },
+})
+-->
 
 ```ts
 import { sql } from "sumak"
@@ -1248,8 +1321,8 @@ db.selectFrom("users")
   }))
   .where(({ users }) => users.age.add(1).gt(18))
   .toSQL()
-// SELECT ("age" + $1) AS "next", (SELECT "id" AS "n" FROM "posts" LIMIT 1) AS "posts" FROM "users" WHERE (("age" + $2) > $3)
-// params: [1,1,18]
+// SELECT ("age" + $1) AS "next", (SELECT "id" AS "n" FROM "posts" LIMIT $2) AS "posts" FROM "users" WHERE (("age" + $3) > $4)
+// params: [1,1,1,18]
 ```
 
 #### Window functions, aggregates and the old namespaces
@@ -1504,6 +1577,12 @@ export default defineConfig({
 ```
 
 **After**
+
+<!-- docs:file src/schema.ts
+import { defineSchema, serial } from "sumak"
+
+export const catalog = defineSchema({ tables: { members: { id: serial().primaryKey() } } })
+-->
 
 ```ts
 // sumak.config.ts
