@@ -44,10 +44,13 @@ describe("cursor() SQL", () => {
           .select("id")
           .cursor(({ events }) => events.id, { before: 5, limit: 3 }),
       {
-        pg: ['SELECT "id" FROM "events" WHERE ("id" < $1) ORDER BY "id" DESC LIMIT 3', [5]],
-        mysql: ["SELECT `id` FROM `events` WHERE (`id` < ?) ORDER BY `id` DESC LIMIT 3", [5]],
-        sqlite: ['SELECT "id" FROM "events" WHERE ("id" < ?) ORDER BY "id" DESC LIMIT 3', [5]],
-        mssql: ["SELECT TOP 3 [id] FROM [events] WHERE ([id] < @p0) ORDER BY [id] DESC", [5]],
+        pg: ['SELECT "id" FROM "events" WHERE ("id" < $1) ORDER BY "id" DESC LIMIT $2', [5, 3]],
+        mysql: ["SELECT `id` FROM `events` WHERE (`id` < ?) ORDER BY `id` DESC LIMIT ?", [5, 3]],
+        sqlite: ['SELECT "id" FROM "events" WHERE ("id" < ?) ORDER BY "id" DESC LIMIT ?', [5, 3]],
+        mssql: [
+          "SELECT TOP (@p0) [id] FROM [events] WHERE ([id] < @p1) ORDER BY [id] DESC",
+          [3, 5],
+        ],
       },
     )
   })

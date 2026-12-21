@@ -471,20 +471,6 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    * ```
    */
   $onUpdate(fn: () => Exclude<U, undefined>): ColumnBuilder<S, I, U, D, R, A>;
-  /**
-   * Hides the values of this column in everything sumak writes: `log`, `debugLogger` and
-   * OpenTelemetry spans print `<redacted>`, also with `params: "show"`. With one sensitive column
-   * in the schema, a value that is not tied to a column that is not sensitive is hidden too: one in
-   * raw SQL, in a function call or in `limit()`. SQL, DDL and types do not change, and `onQuery`
-   * still gets the raw values, with their positions in `event.sensitiveParams`.
-   *
-   * ```ts
-   * import { text } from "sumak"
-   *
-   * text().notNull().sensitive()
-   * ```
-   */
-  sensitive(): ColumnBuilder<S, I, U, D, R, A>;
   primaryKey(): ColumnBuilder<Exclude<S, null>, [D] extends [true] ? Exclude<I, null> : Exclude<I, null | undefined>, Exclude<U, null>, D, R, A>;
   /**
    * Mark the column as `UNIQUE`. By default, PostgreSQL treats NULLs as
@@ -648,8 +634,6 @@ export interface ColumnDef {
   readonly arrayDims?: number;
   /** Set by `.oneOf()` and, for a `namedEnum` column, by `defineSchema`: the values a text column may hold. */
   readonly oneOf?: readonly string[];
-  /** Set by `.sensitive()`: no log or span of sumak prints a value bound against the column. */
-  readonly sensitive?: boolean;
 }
 ````
 
@@ -718,9 +702,8 @@ export interface CompiledQueryFn<P extends Record<string, unknown>, Row = unknow
   /** The original AST node (for further optimization). */
   readonly node: ASTNode;
   /**
-   * The name this query is prepared under on the server, when the driver keeps prepared
-   * statements: a hash of `sql`, so the same text has the same name in every process. With
-   * `sqlComments` a labelled query is sent under the name of its commented text.
+   * The name this query is prepared under on the server, when the driver keeps
+   * prepared statements. Stable for the life of the process.
    */
   readonly statementName: string;
   /**
@@ -729,13 +712,19 @@ export interface CompiledQueryFn<P extends Record<string, unknown>, Row = unknow
    * Present only when the builder was constructed from a `sumak()` instance
    * with a driver — `compileQuery()` on a bare AST has nothing to run against.
    */
-  many(params: P, options?: RunOptions): Promise<Row[]>;
+  many(params: P, options?: {
+    signal?: AbortSignal;
+  }): Promise<Row[]>;
   /** Run the query and return the one row, or throw if that is not what came back. */
   one(params: P, options?: OneOptions): Promise<Row>;
   /** Run the query and return the first row, or null. */
-  first(params: P, options?: RunOptions): Promise<Row | null>;
+  first(params: P, options?: {
+    signal?: AbortSignal;
+  }): Promise<Row | null>;
   /** Run the query for its effect and return the number of rows it touched. */
-  run(params: P, options?: RunOptions): Promise<number>;
+  run(params: P, options?: {
+    signal?: AbortSignal;
+  }): Promise<number>;
 }
 ````
 
@@ -815,19 +804,13 @@ export declare class CrossTenantJoinError extends SecurityError {
 export interface DebugLogEntry {
   readonly phase: DebugLogPhase;
   readonly sql: string;
-  /** Each parameter as text, by {@link DebugLoggerConfig.params}; never the raw value. */
-  readonly params: readonly string[];
-  /** The name given to `.label()` or the run option `label`. */
-  readonly label?: string;
+  readonly params: readonly unknown[];
   /** Wall-clock duration of the driver call. Populated on `exec-end` / `exec-error`. */
   readonly durationMs?: number;
   /** Row count returned by `driver.query` (or affected rows from `execute`). Populated on `exec-end`. */
   readonly rowCount?: number;
-  /**
-   * What failed, without the values a database quotes in its messages. Populated on `exec-error`;
-   * the thrown error itself is on the `onQuery` event.
-   */
-  readonly error?: SafeError;
+  /** Thrown value from the driver. Populated on `exec-error`. */
+  readonly error?: unknown;
   /**
    * `true` when `slowQueryMs` is configured and the `exec-end` event
    * exceeded the threshold. Lets a sink colour or route slow queries
@@ -867,17 +850,10 @@ export type DebugLogPhase = "compile" | "exec-start" | "exec-end" | "exec-error"
 export interface DebugLoggerConfig {
   /**
    * Destination for log entries. Defaults to a human-readable
-   * `console.log` formatter that prints `[PHASE] sql -- $1=<string>`,
-   * with optional ANSI colour on the phase tag. What it throws or rejects
-   * with goes to `onQueryError`.
+   * `console.log` formatter that prints `[PHASE] sql -- params: [...]`,
+   * with optional ANSI colour on the phase tag.
    */
-  sink?: (entry: DebugLogEntry) => unknown;
-  /**
-   * How parameters are printed. `"redact"` prints types (`$1=<string>`), `"show"` prints values
-   * and the message of a failed statement, and a function prints what it returns. A parameter of a
-   * `.sensitive()` column prints `<redacted>` under all three. Default: `"redact"`
-   */
-  params?: ParamFormat;
+  sink?: (entry: DebugLogEntry) => void;
   /**
    * Returning `false` skips the entry. Use this to filter out noisy
    * health-check queries (`SELECT 1`, `BEGIN`, …) before they reach the
@@ -974,9 +950,7 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    */
   allRows(): DeleteBuilder<DB, T, S, Dia, O>;
   /**
-   * Adds a source to read in `WHERE`: a table, `db.values()` or a query named with `.as()`. Call
-   * it again for another source. PostgreSQL prints `DELETE ... USING`, SQLite an `EXISTS`, MySQL,
-   * MariaDB and SQL Server a `CROSS JOIN`; the join condition goes in `where()`.
+   * Adds a table to read in `WHERE`: `DELETE ... USING` (PostgreSQL).
    *
    * @example
    * ```ts
@@ -985,21 +959,12 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    *   .where(({ users, posts }) => posts.userId.eq(users.id))
    *   .toSQL()
    * // DELETE FROM "users" USING "posts" WHERE ("posts"."userId" = "users"."id")
-   *
-   * sqliteDb.deleteFrom("users")
-   *   .using("posts")
-   *   .where(({ users, posts }) => posts.userId.eq(users.id))
-   *   .toSQL()
-   * // SQLite: DELETE FROM "users" WHERE EXISTS (SELECT 1 FROM "posts" WHERE
-   * //   ("posts"."userId" = "users"."id"))
    * ```
    */
-  using<N extends Exclude<keyof DB & string, keyof S>>(table: N): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O>;
-  using<N extends keyof DB & string, A extends string>(table: N, alias: Exclude<A, keyof S>): DeleteBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O>;
-  using<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>): DeleteBuilder<DB, T, Joined<S, A, R>, Dia, O>;
+  using<N extends Exclude<keyof DB & string, keyof S>>(this: Gate<Dia, In<Dia, "pg">, "DELETE ... USING">, table: N): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O>;
+  using<N extends keyof DB & string, A extends string>(this: Gate<Dia, In<Dia, "pg">, "DELETE ... USING">, table: N, alias: Exclude<A, keyof S>): DeleteBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O>;
   /**
-   * Joins a table into the delete. PostgreSQL prints it as `USING` and SQLite as an `EXISTS`,
-   * with the condition in `WHERE`, so name every column in it through the callback.
+   * Joins a table into the delete (MySQL), or into the `using()` table (PostgreSQL).
    *
    * @example
    * ```ts
@@ -1012,11 +977,10 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // params: [false]
    * ```
    */
-  innerJoin<N extends Exclude<keyof DB & string, keyof S>>(table: N, on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O>;
-  innerJoin<N extends keyof DB & string, A extends string>(table: N, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O>;
+  innerJoin<N extends Exclude<keyof DB & string, keyof S>>(this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">, table: N, on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O>;
+  innerJoin<N extends keyof DB & string, A extends string>(this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">, table: N, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O>;
   /**
-   * Left-joins a table into the delete: MySQL, MariaDB and SQL Server. The other databases have no
-   * outer join in a DELETE; use `where()` with `notExists()` there.
+   * Left-joins a table into the delete (MySQL), or into the `using()` table (PostgreSQL).
    *
    * @example
    * ```ts
@@ -1028,11 +992,10 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    * //   WHERE (`posts`.`id` IS NULL)
    * ```
    */
-  leftJoin<N extends Exclude<keyof DB & string, keyof S>>(this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... LEFT JOIN">, table: N, on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, NullRow<Row<DB, N>>>, Dia, O>;
-  leftJoin<N extends keyof DB & string, A extends string>(this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... LEFT JOIN">, table: N, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, A, NullRow<Row<DB, N>>>, Dia, O>;
+  leftJoin<N extends Exclude<keyof DB & string, keyof S>>(this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">, table: N, on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, TableAlias<N>, NullRow<Row<DB, N>>>, Dia, O>;
+  leftJoin<N extends keyof DB & string, A extends string>(this: Gate<Dia, In<Dia, "mysql" | "mssql">, "DELETE ... JOIN (use .using() on pg)">, table: N, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>): DeleteBuilder<DB, T, Joined<S, A, NullRow<Row<DB, N>>>, Dia, O>;
   /**
-   * Orders the rows a delete with a `limit()` reaches. PostgreSQL needs a
-   * primary key in the schema; there and on SQL Server a `limit()` must follow.
+   * Orders the rows a delete with a `limit()` reaches. MySQL and SQLite only.
    *
    * @example
    * ```ts
@@ -1041,15 +1004,14 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    *   .orderBy("age")
    *   .limit(10)
    *   .toSQL()
-   * // MySQL: DELETE FROM `users` WHERE (`active` = ?) ORDER BY `age` ASC LIMIT 10
-   * // params: [false]
+   * // MySQL: DELETE FROM `users` WHERE (`active` = ?) ORDER BY `age` ASC LIMIT ?
+   * // params: [false, 10]
    * ```
    */
   orderBy(this: Needs<Dia, "UPDATE_ORDER_LIMIT", "DELETE ... ORDER BY">, column: UniqueName<S>, direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): DeleteBuilder<DB, T, S, Dia, O>;
   orderBy(this: Needs<Dia, "UPDATE_ORDER_LIMIT", "DELETE ... ORDER BY">, by: (tables: Tables<S>) => Ordering | Ordering[], direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): DeleteBuilder<DB, T, S, Dia, O>;
   /**
-   * Limits how many rows the delete removes. PostgreSQL needs a
-   * primary key in the schema; there and on SQL Server a `limit()` must follow.
+   * Limits how many rows the delete removes. MySQL and SQLite only.
    *
    * @example
    * ```ts
@@ -1057,11 +1019,11 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    *   .where(({ users }) => users.active.eq(false))
    *   .limit(10)
    *   .toSQL()
-   * // MySQL: DELETE FROM `users` WHERE (`active` = ?) LIMIT 10
-   * // params: [false]
+   * // MySQL: DELETE FROM `users` WHERE (`active` = ?) LIMIT ?
+   * // params: [false, 10]
    * ```
    */
-  limit(this: Needs<Dia, "UPDATE_ORDER_LIMIT", "DELETE ... LIMIT">, n: number): DeleteBuilder<DB, T, S, Dia, O>;
+  limit(this: Needs<Dia, "UPDATE_ORDER_LIMIT", "DELETE ... LIMIT">, n: number | PlaceholderMarker): DeleteBuilder<DB, T, S, Dia, O>;
   /**
    * Returns the named columns of the deleted rows. It makes `many()`, `one()` and `first()`
    * available.
@@ -1135,19 +1097,6 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    */
   $if(condition: boolean, apply: (query: DeleteBuilder<DB, T, S, Dia, O>) => DeleteBuilder<DB, T, S, Dia, O>): DeleteBuilder<DB, T, S, Dia, O>;
   /**
-   * Names the statement in query events, logs and spans. `toSQL()` does not change; with
-   * `sumak({ sqlComments: true })` the text sent starts with `/* label=... *\/`. The run option
-   * `label` wins over it. Use fixed names written in the code, never a value from a request.
-   *
-   * @example
-   * ```ts
-   * db.deleteFrom("users").where(({ users }) => users.id.eq(1)).label("users.delete").toSQL()
-   * // DELETE FROM "users" WHERE ("id" = $1)
-   * // params: [1]
-   * ```
-   */
-  label(name: string): DeleteBuilder<DB, T, S, Dia, O>;
-  /**
    * Returns the frozen statement node. `db.compile(node)` prints it.
    *
    * @example
@@ -1160,8 +1109,7 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    */
   build(): DeleteNode;
   /**
-   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database. `pretty` puts
-   * each clause on a line of its own.
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
    *
    * @example
    * ```ts
@@ -1170,20 +1118,7 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // params: [1]
    * ```
    */
-  toSQL(options?: {
-    pretty?: boolean;
-  }): CompiledQuery;
-  /**
-   * The statement as text with every value written into it, for a log or a database console. Do
-   * not execute it: the run methods bind the values.
-   *
-   * @example
-   * ```ts
-   * db.deleteFrom("users").where(({ users }) => users.id.eq(1)).toDebugSQL()
-   * // DELETE FROM "users" WHERE ("id" = 1)
-   * ```
-   */
-  toDebugSQL(): string;
+  toSQL(): CompiledQuery;
   /**
    * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
    * `driver`; without one it throws `MissingDriverError`.
@@ -1197,7 +1132,9 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // params: [1]
    * ```
    */
-  exec(options?: RunOptions): Promise<ExecuteResult>;
+  exec(options?: {
+    signal?: AbortSignal;
+  }): Promise<ExecuteResult>;
   /**
    * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
    * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
@@ -1212,7 +1149,9 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // params: [1]
    * ```
    */
-  many(this: Returned<O>, options?: RunOptions): Promise<O[]>;
+  many(this: Returned<O>, options?: {
+    signal?: AbortSignal;
+  }): Promise<O[]>;
   /**
    * Runs the statement and returns the one row it must return: `NotFoundError` for none,
    * `TooManyRowsError` for more. Needs `.returning(...)` first.
@@ -1241,7 +1180,9 @@ export declare class DeleteBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // params: [1]
    * ```
    */
-  first(this: Returned<O>, options?: RunOptions): Promise<O | null>;
+  first(this: Returned<O>, options?: {
+    signal?: AbortSignal;
+  }): Promise<O | null>;
   /**
    * Returns an `EXPLAIN` of the statement.
    *
@@ -1286,19 +1227,14 @@ export interface DeleteNode {
   where?: ExpressionNode;
   returning: ExpressionNode[];
   ctes: CTENode[];
-  /** The first source; every further one is a `CROSS` entry of `joins`. */
-  using?: SourceNode;
+  using?: TableRefNode;
   joins: JoinNode[];
   orderBy?: OrderByNode[];
   limit?: ExpressionNode;
-  /** The primary key of the schema, set with `limit`; empty when the table has none. */
-  primaryKey?: string[];
   /** @see QueryFlags */
   flags?: QueryFlags;
   /** The statement may write every row: set by `.allRows()`, checked after the plugins have run. */
   allRows?: boolean;
-  /** The name given to `.label()`; carried on query events and never printed by the printer. */
-  label?: string;
 }
 ````
 
@@ -1491,8 +1427,6 @@ export interface DriverCallOptions {
   readonly hints?: {
     /** A column decodes to a `bigint`: read integers exactly. */
     readonly bigint?: boolean;
-    /** Output columns to return as the JSON text the server sent; other JSON columns stay parsed. */
-    readonly jsonText?: readonly string[];
   };
 }
 ````
@@ -1674,39 +1608,11 @@ export declare class Expression<T> implements ExpressionLike<T> {
   gte(value: NonNullOperand<T>): Expression<boolean>;
   lt(value: NonNullOperand<T>): Expression<boolean>;
   lte(value: NonNullOperand<T>): Expression<boolean>;
-  /**
-   * `LIKE`. `insensitive` ignores case on every database but SQLite, whose `LIKE` already ignores
-   * ASCII case: `ILIKE` on PostgreSQL, `LOWER(a) LIKE LOWER(b)` on MySQL, MariaDB and SQL Server,
-   * where an index on the column may then not be used.
-   *
-   * @example
-   * ```ts
-   * mysqlDb.selectFrom("users")
-   *   .select("id")
-   *   .where(({ users }) => users.name.like("a%", { insensitive: true }))
-   *   .toSQL()
-   * // SELECT `id` FROM `users` WHERE (LOWER(`name`) LIKE LOWER(?))
-   * // params: ["a%"]
-   * ```
-   */
   like(this: Expression<string | null>, pattern: string, opts?: {
     negate?: boolean;
     insensitive?: boolean;
     escape?: string;
   }): Expression<boolean>;
-  /**
-   * `IN` a list of values or a one-column query. For a `tuple()` the list holds one array per row.
-   *
-   * @example
-   * ```ts
-   * db.selectFrom("users")
-   *   .select("id")
-   *   .where(({ users }) => users.age.in([30, 40]))
-   *   .toSQL()
-   * // SELECT "id" FROM "users" WHERE ("age" IN ($1, $2))
-   * // params: [30, 40]
-   * ```
-   */
   in(values: readonly (T | null)[] | RowSource<Record<string, T>>, opts?: {
     negate?: boolean;
   }): Expression<boolean>;
@@ -1734,16 +1640,11 @@ export declare class Expression<T> implements ExpressionLike<T> {
   and(this: Expression<boolean | null>, other: ExpressionLike<boolean | null>): Expression<boolean>;
   or(this: Expression<boolean | null>, other: ExpressionLike<boolean | null>): Expression<boolean>;
   not(this: Expression<boolean | null>): Expression<boolean>;
-  /**
-   * The JSON at a key, or at an index when the key is digits. SQL Server reads it with `OPENJSON`,
-   * as a subquery, so there it cannot stand in GROUP BY, in an aggregate or in `returning()`.
-   */
   at<K extends string>(key: K): Expression<JsonKey<T, K>>;
-  /** The same as {@link at}, as text: a string without its quotes, NULL for JSON null. */
   text<K extends string>(key: K): Expression<string | null>;
-  /** The JSON at a dotted path: `#>` on PostgreSQL, `OPENJSON` on SQL Server. */
+  /** PostgreSQL `#>`: the JSON at a dotted path, `"a.b"` becomes `'{a,b}'`. */
   atPath(path: string): Expression<unknown>;
-  /** The text at a dotted path: `#>>` on PostgreSQL, `OPENJSON` on SQL Server. */
+  /** PostgreSQL `#>>`: the text at a dotted path. */
   textPath(path: string): Expression<string | null>;
   asc(): OrderTerm<T>;
   desc(): OrderTerm<T>;
@@ -1817,25 +1718,19 @@ export declare const FEATURES: {
   };
   readonly UPDATE_ORDER_LIMIT: {
     readonly label: "UPDATE with ORDER BY / LIMIT";
-    readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly dialects: readonly ["mysql", "sqlite"];
     readonly since: {
-      readonly pg: "15";
       readonly mysql: "8.4";
       readonly mariadb: "10.11";
       readonly sqlite: "3.45";
-      readonly mssql: "2019";
     };
     readonly hint: "Filter with `WHERE id IN (SELECT id … ORDER BY … LIMIT n)`.";
   };
   readonly DISTINCT_ON: {
     readonly label: "DISTINCT ON";
-    readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly dialects: readonly ["pg"];
     readonly since: {
       readonly pg: "15";
-      readonly mysql: "8.4";
-      readonly mariadb: "10.11";
-      readonly sqlite: "3.45";
-      readonly mssql: "2019";
     };
     readonly hint: "Use ROW_NUMBER() OVER (PARTITION BY …) in a subquery and keep row 1.";
   };
@@ -1878,35 +1773,18 @@ export declare const FEATURES: {
   };
   readonly ILIKE: {
     readonly label: "ILIKE";
-    readonly dialects: readonly ["pg", "mysql", "mssql"];
+    readonly dialects: readonly ["pg"];
     readonly since: {
       readonly pg: "15";
-      readonly mysql: "8.4";
-      readonly mariadb: "10.11";
-      readonly mssql: "2019";
     };
-    readonly hint: "Use like(), which already ignores ASCII case.";
-  };
-  /** Native on PG, MariaDB and MSSQL (`TOP (n) WITH TIES`); MySQL and SQLite rank a derived table. */
-  readonly FETCH_WITH_TIES: {
-    readonly label: "FETCH FIRST … WITH TIES";
-    readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
-    readonly since: {
-      readonly pg: "15";
-      readonly mysql: "8.4";
-      readonly mariadb: "10.11";
-      readonly sqlite: "3.45";
-      readonly mssql: "2019";
-    };
-    readonly hint: "Keep the rows whose RANK() is within the limit.";
+    readonly hint: "Use LIKE on `lower(a)` and a lower-case pattern.";
   };
   readonly LATERAL_JOIN: {
     readonly label: "LATERAL JOIN";
-    readonly dialects: readonly ["pg", "mysql", "mssql"];
+    readonly dialects: readonly ["pg", "mysql"];
     readonly since: {
       readonly pg: "15";
       readonly mysql: "8.4";
-      readonly mssql: "2019";
     };
     readonly hint: "Use a correlated subquery or a window function.";
   };
@@ -1922,13 +1800,12 @@ export declare const FEATURES: {
   };
   readonly ON_CONFLICT: {
     readonly label: "ON CONFLICT";
-    readonly dialects: readonly ["pg", "sqlite", "mssql"];
+    readonly dialects: readonly ["pg", "sqlite"];
     readonly since: {
       readonly pg: "15";
       readonly sqlite: "3.24";
-      readonly mssql: "2019";
     };
-    readonly hint: "Use ON DUPLICATE KEY UPDATE on MySQL and MariaDB.";
+    readonly hint: "Use ON DUPLICATE KEY UPDATE on MySQL and MariaDB, MERGE on SQL Server.";
   };
   readonly ON_CONFLICT_CONSTRAINT: {
     readonly label: "ON CONFLICT ON CONSTRAINT";
@@ -1945,7 +1822,7 @@ export declare const FEATURES: {
       readonly mysql: "8.4";
       readonly mariadb: "10.11";
     };
-    readonly hint: "Use ON CONFLICT on PostgreSQL, SQLite and SQL Server.";
+    readonly hint: "Use ON CONFLICT on PostgreSQL and SQLite, MERGE on SQL Server.";
   };
   readonly INSERT_OR_IGNORE: {
     readonly label: "INSERT OR IGNORE / OR REPLACE";
@@ -2001,12 +1878,11 @@ export declare const FEATURES: {
   };
   readonly FOR_UPDATE: {
     readonly label: "FOR UPDATE/SHARE";
-    readonly dialects: readonly ["pg", "mysql", "mssql"];
+    readonly dialects: readonly ["pg", "mysql"];
     readonly since: {
       readonly pg: "15";
       readonly mysql: "8.4";
       readonly mariadb: "10.11";
-      readonly mssql: "2019";
     };
     readonly hint: "Lock by writing inside a transaction.";
   };
@@ -2020,32 +1896,29 @@ export declare const FEATURES: {
   };
   readonly FOR_UPDATE_OF: {
     readonly label: "FOR UPDATE OF";
-    readonly dialects: readonly ["pg", "mssql"];
+    readonly dialects: readonly ["pg"];
     readonly since: {
       readonly pg: "15";
-      readonly mssql: "2019";
     };
     readonly hint: "Use plain FOR UPDATE.";
   };
   readonly SKIP_LOCKED: {
     readonly label: "SKIP LOCKED";
-    readonly dialects: readonly ["pg", "mysql", "mssql"];
+    readonly dialects: readonly ["pg", "mysql"];
     readonly since: {
       readonly pg: "15";
       readonly mysql: "8.4";
       readonly mariadb: "10.6";
-      readonly mssql: "2019";
     };
     readonly hint: "Remove the modifier; no portable form exists.";
   };
   readonly NOWAIT: {
     readonly label: "NOWAIT";
-    readonly dialects: readonly ["pg", "mysql", "mssql"];
+    readonly dialects: readonly ["pg", "mysql"];
     readonly since: {
       readonly pg: "15";
       readonly mysql: "8.4";
       readonly mariadb: "10.11";
-      readonly mssql: "2019";
     };
     readonly hint: "Remove the modifier; no portable form exists.";
   };
@@ -2110,13 +1983,10 @@ export declare const FEATURES: {
   };
   readonly FILTER_WHERE: {
     readonly label: "aggregate FILTER (WHERE …)";
-    readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly dialects: readonly ["pg", "sqlite"];
     readonly since: {
       readonly pg: "15";
-      readonly mysql: "8.4";
-      readonly mariadb: "10.11";
       readonly sqlite: "3.30";
-      readonly mssql: "2019";
     };
     readonly hint: "Use `SUM(CASE WHEN … THEN x END)`.";
   };
@@ -2425,22 +2295,20 @@ export declare const FEATURES: {
   };
   readonly JSON_ARROW: {
     readonly label: "-> / ->> JSON operators";
-    readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly dialects: readonly ["pg", "mysql", "sqlite"];
     readonly since: {
       readonly pg: "15";
       readonly mysql: "8.4";
       readonly mariadb: "13.1";
       readonly sqlite: "3.38";
-      readonly mssql: "2019";
     };
     readonly hint: "Use `jsonValue()` or the JSON function of the dialect.";
   };
   readonly JSON_PATH_ARROW: {
     readonly label: "#> / #>> JSON path operators";
-    readonly dialects: readonly ["pg", "mssql"];
+    readonly dialects: readonly ["pg"];
     readonly since: {
       readonly pg: "15";
-      readonly mssql: "2019";
     };
     readonly hint: "Chain `->` one key at a time.";
   };
@@ -2455,7 +2323,7 @@ export declare const FEATURES: {
   /**
    * `expr IS [NOT] JSON` — SQL:2016 predicate. PG 16+ has it natively; MySQL
    * prints `JSON_VALID(expr)`, SQLite `json_valid(expr)`, MSSQL
-   * `ISJSON(expr, VALUE) = 1`.
+   * `ISJSON(expr) = 1`.
    */
   readonly IS_JSON_PREDICATE: {
     readonly label: "IS JSON predicate";
@@ -2801,19 +2669,6 @@ export declare const FEATURES: {
       readonly pg: "15";
     };
     readonly hint: "Subtract the two timestamps.";
-  };
-  /** `GREATEST(a, b, …)` and `LEAST(a, b, …)`. SQLite prints its scalar `MAX` / `MIN`; SQL Server has them from 2022. */
-  readonly GREATEST_LEAST_FNS: {
-    readonly label: "GREATEST / LEAST";
-    readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
-    readonly since: {
-      readonly pg: "15";
-      readonly mysql: "8.4";
-      readonly mariadb: "10.11";
-      readonly sqlite: "3.45";
-      readonly mssql: "2022";
-    };
-    readonly hint: "Use a CASE expression.";
   };
   /**
    * `PI()` — the niladic constant function. PG / MySQL / MSSQL ship it
@@ -4012,10 +3867,8 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
   overridingUserValue(this: Gate<Dia, Supports<Dia, "INSERT_OVERRIDING">, "OVERRIDING USER VALUE">): InsertBuilder<DB, T, Dia, O>;
   /**
    * Starts an upsert for a unique violation. Name the columns (or `{ constraint }` on
-   * PostgreSQL), then finish with `.doNothing()` or `.doUpdate(...)`. Without columns
-   * `.doNothing()` skips a row that breaks any unique key, on every database. MySQL prints `ON
-   * DUPLICATE KEY UPDATE` and SQL Server a `MERGE`, which needs the key in the schema, with
-   * `NOT NULL` columns.
+   * PostgreSQL), then finish with `.doNothing()` or `.doUpdate(...)`. MySQL prints `ON
+   * DUPLICATE KEY UPDATE`.
    *
    * @example
    * ```ts
@@ -4026,14 +3879,6 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
    *   .toSQL()
    * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) ON CONFLICT ("email") DO
    * //   NOTHING
-   * // params: ["Ada", "ada@example.com"]
-   *
-   * db.insertInto("users")
-   *   .values({ name: "Ada", email: "ada@example.com" })
-   *   .onConflict()
-   *   .doNothing()
-   *   .toSQL()
-   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) ON CONFLICT DO NOTHING
    * // params: ["Ada", "ada@example.com"]
    * ```
    */
@@ -4120,22 +3965,6 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
    */
   $if(condition: boolean, apply: (query: InsertBuilder<DB, T, Dia, O>) => InsertBuilder<DB, T, Dia, O>): InsertBuilder<DB, T, Dia, O>;
   /**
-   * Names the statement in query events, logs and spans. `toSQL()` does not change; with
-   * `sumak({ sqlComments: true })` the text sent starts with `/* label=... *\/`. The run option
-   * `label` wins over it. Use fixed names written in the code, never a value from a request.
-   *
-   * @example
-   * ```ts
-   * db.insertInto("users")
-   *   .values({ name: "Ada", email: "ada@example.com" })
-   *   .label("users.create")
-   *   .toSQL()
-   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2)
-   * // params: ["Ada", "ada@example.com"]
-   * ```
-   */
-  label(name: string): InsertBuilder<DB, T, Dia, O>;
-  /**
    * Returns the frozen statement node. `db.compile(node)` prints it.
    *
    * @example
@@ -4150,8 +3979,7 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
    */
   build(): InsertNode;
   /**
-   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database. `pretty` puts
-   * each clause on a line of its own.
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
    *
    * @example
    * ```ts
@@ -4160,20 +3988,7 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
    * // params: ["Ada", "ada@example.com"]
    * ```
    */
-  toSQL(options?: {
-    pretty?: boolean;
-  }): CompiledQuery;
-  /**
-   * The statement as text with every value written into it, for a log or a database console. Do
-   * not execute it: the run methods bind the values.
-   *
-   * @example
-   * ```ts
-   * db.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).toDebugSQL()
-   * // INSERT INTO "users" ("name", "email") VALUES ('Ada', 'ada@example.com')
-   * ```
-   */
-  toDebugSQL(): string;
+  toSQL(): CompiledQuery;
   /**
    * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
    * `driver`; without one it throws `MissingDriverError`.
@@ -4191,7 +4006,9 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
    * // params: ["Ada", "ada@example.com"]
    * ```
    */
-  exec(options?: RunOptions): Promise<InsertResult<Dia>>;
+  exec(options?: {
+    signal?: AbortSignal;
+  }): Promise<InsertResult<Dia>>;
   /**
    * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
    * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
@@ -4206,7 +4023,9 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
    * // params: ["Ada", "ada@example.com"]
    * ```
    */
-  many(this: Returned<O>, options?: RunOptions): Promise<O[]>;
+  many(this: Returned<O>, options?: {
+    signal?: AbortSignal;
+  }): Promise<O[]>;
   /**
    * Runs the statement and returns the one row it must return: `NotFoundError` for none,
    * `TooManyRowsError` for more. Needs `.returning(...)` first.
@@ -4235,7 +4054,9 @@ export declare class InsertBuilder<DB, T extends keyof DB & string, Dia extends 
    * // params: ["Ada", "ada@example.com"]
    * ```
    */
-  first(this: Returned<O>, options?: RunOptions): Promise<O | null>;
+  first(this: Returned<O>, options?: {
+    signal?: AbortSignal;
+  }): Promise<O | null>;
   /**
    * Returns an `EXPLAIN` of the statement.
    *
@@ -4307,8 +4128,6 @@ export interface InsertNode {
   overriding?: "SYSTEM" | "USER";
   /** @see QueryFlags */
   flags?: QueryFlags;
-  /** The name given to `.label()`; carried on query events and never printed by the printer. */
-  label?: string;
 }
 ````
 
@@ -4457,53 +4276,6 @@ export declare class InvalidSchemaError extends SumakError {
 }
 ````
 
-## LogEvent
-
-- stability: stable
-- declared in: dist/driver/log.d.mts
-
-````ts
-/**
- * What a `log` function receives: a {@link QueryEvent} whose `params` are printed types and whose
- * `error` holds no value the database quoted.
- *
- * ```ts
- * import { sumak } from "sumak"
- * import type { LogEvent } from "sumak"
- * import { pgDialect } from "sumak/pg"
- *
- * const slow = (event: LogEvent) => {
- *   if (event.phase === "end" && event.durationMs > 200) console.warn("slow", event.sql)
- * }
- * sumak({ dialect: pgDialect(), schema, log: slow })
- * ```
- */
-export type LogEvent = Printed<QueryStartEvent> | Printed<QueryEndEvent> | (Printed<QueryErrorEvent> & {
-  readonly error: SafeError;
-});
-````
-
-## LogOption
-
-- stability: stable
-- declared in: dist/driver/log.d.mts
-
-````ts
-/**
- * The `log` option of `sumak()`: a switch, `"errors"`, or a function that gets every event.
- *
- * ```ts
- * import { sumak } from "sumak"
- * import type { LogOption } from "sumak"
- * import { pgDialect } from "sumak/pg"
- *
- * const log: LogOption = "errors"
- * sumak({ dialect: pgDialect(), schema, log })
- * ```
- */
-export type LogOption = boolean | "errors" | ((event: LogEvent) => unknown);
-````
-
 ## MergeBuilder
 
 - stability: stable
@@ -4636,22 +4408,6 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    */
   $if(condition: boolean, apply: (query: MergeBuilder<DB, T, TS, SS, Dia, O>) => MergeBuilder<DB, T, TS, SS, Dia, O>): MergeBuilder<DB, T, TS, SS, Dia, O>;
   /**
-   * Names the statement in query events, logs and spans. `toSQL()` does not change; with
-   * `sumak({ sqlComments: true })` the text sent starts with `/* label=... *\/`. The run option
-   * `label` wins over it. Use fixed names written in the code, never a value from a request.
-   *
-   * @example
-   * ```ts
-   * db.mergeInto("users")
-   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
-   *   .whenMatched()
-   *   .update({ active: true })
-   *   .label("users.activateAuthors")
-   *   .toSQL()
-   * ```
-   */
-  label(name: string): MergeBuilder<DB, T, TS, SS, Dia, O>;
-  /**
    * Returns the frozen statement node. `db.compile(node)` prints it.
    *
    * @example
@@ -4669,8 +4425,7 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    */
   build(): MergeNode;
   /**
-   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database. `pretty` puts
-   * each clause on a line of its own.
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
    *
    * @example
    * ```ts
@@ -4684,25 +4439,7 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    * // params: [true]
    * ```
    */
-  toSQL(options?: {
-    pretty?: boolean;
-  }): CompiledQuery;
-  /**
-   * The statement as text with every value written into it, for a log or a database console. Do
-   * not execute it: the run methods bind the values.
-   *
-   * @example
-   * ```ts
-   * db.mergeInto("users")
-   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
-   *   .whenMatched()
-   *   .update({ active: true })
-   *   .toDebugSQL()
-   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
-   * //   WHEN MATCHED THEN UPDATE SET "active" = TRUE
-   * ```
-   */
-  toDebugSQL(): string;
+  toSQL(): CompiledQuery;
   /**
    * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
    * `driver`; without one it throws `MissingDriverError`.
@@ -4719,7 +4456,9 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    * // params: [true]
    * ```
    */
-  exec(options?: RunOptions): Promise<ExecuteResult>;
+  exec(options?: {
+    signal?: AbortSignal;
+  }): Promise<ExecuteResult>;
   /**
    * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
    * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
@@ -4737,7 +4476,9 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    * // params: [true]
    * ```
    */
-  many(this: Returned<O>, options?: RunOptions): Promise<O[]>;
+  many(this: Returned<O>, options?: {
+    signal?: AbortSignal;
+  }): Promise<O[]>;
   /**
    * Runs the statement and returns the one row it must return: `NotFoundError` for none,
    * `TooManyRowsError` for more. Needs `.returning(...)` first.
@@ -4772,7 +4513,9 @@ export declare class MergeBuilder<DB, T extends keyof DB & string, TS, SS, Dia e
    * // params: [true]
    * ```
    */
-  first(this: Returned<O>, options?: RunOptions): Promise<O | null>;
+  first(this: Returned<O>, options?: {
+    signal?: AbortSignal;
+  }): Promise<O | null>;
   /**
    * Returns an `EXPLAIN` of the statement.
    *
@@ -4844,8 +4587,6 @@ export interface MergeNode {
   ctes: CTENode[];
   /** @see QueryFlags — used by soft-delete plugin for idempotency. */
   flags?: QueryFlags;
-  /** The name given to `.label()`; carried on query events and never printed by the printer. */
-  label?: string;
 }
 ````
 
@@ -5072,29 +4813,6 @@ export declare class NotFoundError extends UnexpectedRowCountError {
 export type Nullable<T> = { [K in keyof T]: T[K] | null; };
 ````
 
-## OnQueryErrorHandler
-
-- stability: stable
-- declared in: dist/driver/types.d.mts
-
-````ts
-/**
- * The `onQueryError` option of `sumak()`: receives every error of an `onQuery` listener, a `log`
- * function, or a `debugLogger` sink or filter. `event` is `undefined` for the entry
- * `debugLogger` writes when a statement is compiled.
- *
- * ```ts
- * import { sumak } from "sumak"
- * import type { OnQueryErrorHandler } from "sumak"
- * import { pgDialect } from "sumak/pg"
- *
- * const onQueryError: OnQueryErrorHandler = (error, event) => console.error(event?.id, error)
- * sumak({ dialect: pgDialect(), schema, onQueryError })
- * ```
- */
-export type OnQueryErrorHandler = (error: unknown, event: QueryEvent | undefined) => void;
-````
-
 ## OnQueryListener
 
 - stability: stable
@@ -5106,9 +4824,8 @@ export type OnQueryErrorHandler = (error: unknown, event: QueryEvent | undefined
  * sumak never awaits it — so a slow observer doesn't become part of
  * the critical path. Observers that need async work (network export,
  * disk logging) should buffer in the handler and flush on their own
- * schedule. What the listener throws, or a promise it returns rejects with,
- * never reaches the query: it goes to `onQueryError`, or once per listener to
- * `console.error`.
+ * schedule. Thrown errors from the listener are swallowed so an
+ * observability bug never takes down a query.
  */
 export type OnQueryListener = (event: QueryEvent) => void;
 ````
@@ -5119,7 +4836,8 @@ export type OnQueryListener = (event: QueryEvent) => void;
 - declared in: dist/driver/execute.d.mts
 
 ````ts
-export interface OneOptions extends RunOptions {
+export interface OneOptions {
+  signal?: AbortSignal;
   /** Returns what `.one()` throws instead of {@link NotFoundError} / {@link TooManyRowsError}. */
   error?: (found: {
     rowCount: number;
@@ -5157,28 +4875,6 @@ export declare class OrderTerm<T> {
   nullsFirst(): OrderTerm<T>;
   nullsLast(): OrderTerm<T>;
 }
-````
-
-## ParamFormat
-
-- stability: stable
-- declared in: dist/driver/redact.d.mts
-
-````ts
-/**
- * How sumak prints parameter values. `"redact"` prints the type of each value, `"show"` the value,
- * and a function what it returns; `index` is the position in `event.params`, from 0. A parameter of
- * a `.sensitive()` column prints `<redacted>` under all three.
- *
- * ```ts
- * import { debugLogger } from "sumak"
- * import type { ParamFormat } from "sumak"
- *
- * const lengths: ParamFormat = (value) => (typeof value === "string" ? value.length : "?")
- * debugLogger({ params: lengths })
- * ```
- */
-export type ParamFormat = "redact" | "show" | ((value: unknown, index: number) => unknown);
 ````
 
 ## ParamType
@@ -5286,7 +4982,7 @@ export type PrimaryKeyDef = readonly string[] | {
 ````ts
 /** @experimental */
 export interface Printer {
-  print(node: ASTNode, options?: PrintOptions): CompiledQuery;
+  print(node: ASTNode): CompiledQuery;
   /**
    * Convert one value into the form the driver accepts.
    *
@@ -5421,27 +5117,6 @@ export declare const QueryFlags: {
 export type QueryFlags = number;
 ````
 
-## QueryOperation
-
-- stability: stable
-- declared in: dist/driver/types.d.mts
-
-````ts
-/**
- * What a statement does, read from its AST and never from its SQL text. A set operation is
- * `SELECT`, an upsert `INSERT`, and `db.softDelete()` / `db.restore()` are `UPDATE`.
- *
- * ```ts
- * import type { QueryEvent, QueryOperation } from "sumak"
- *
- * const writes: QueryOperation[] = ["INSERT", "UPDATE", "DELETE", "MERGE"]
- * const isWrite = (event: QueryEvent) =>
- *   event.operation !== undefined && writes.includes(event.operation)
- * ```
- */
-export type QueryOperation = "SELECT" | "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "EXPLAIN" | "BEGIN" | "COMMIT" | "ROLLBACK" | "SAVEPOINT" | "RELEASE";
-````
-
 ## QueryRoot
 
 - stability: stable
@@ -5466,18 +5141,6 @@ export declare class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
   selectFrom<T extends keyof D & string>(table: T): SelectBuilder<{ [K in TableAlias<T>]: SelectRow<D, T>; }, NoColumns, D, Dia>;
   selectFrom<T extends keyof D & string, A extends string>(table: T, alias: A): SelectBuilder<{ [K in A]: SelectRow<D, T>; }, NoColumns, D, Dia>;
   selectFrom<A extends string, R>(source: DerivedTable<A, R> | GraphSource<A, R>): SelectBuilder<{ [K in A]: R; }, NoColumns, D, Dia>;
-  /**
-   * Starts a SELECT with no FROM: the values of its expressions, in one row. The callback gets no
-   * tables. PostgreSQL would read an untyped value as text, so a value there is cast.
-   *
-   * @example
-   * ```ts
-   * db.select(() => ({ now: sql<Date>`now()`, one: val(1) })).toSQL()
-   * // SELECT now() AS "now", $1::int4 AS "one"
-   * // params: [1]
-   * ```
-   */
-  select<R extends Record<string, ExpressionLike<unknown>>>(fields: () => R): SelectBuilder<NoColumns, WidenedFields<R>, D, Dia>;
   /**
    * Starts a query that has a recursive common table expression: the seed, then a step that
    * reads the CTE.
@@ -5585,45 +5248,17 @@ export declare class RawStatement<R extends Readonly<Record<string, unknown>>> {
   #private;
   constructor(ctx: QueryContext, node: ExpressionNode);
   build(): ExpressionNode;
-  /**
-   * Names the statement in query events, logs and spans, and with `sumak({ sqlComments: true })`
-   * in a comment before the text sent. The run option `label` wins over it.
-   *
-   * @example
-   * ```ts
-   * db.raw`SELECT 1 AS "one"`.label("health.check").toSQL()
-   * // SELECT 1 AS "one"
-   * ```
-   */
-  label(name: string): RawStatement<R>;
-  /**
-   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
-   *
-   * @example
-   * ```ts
-   * db.raw`SELECT name FROM users WHERE id = ${1}`.toSQL()
-   * // SELECT name FROM users WHERE id = $1
-   * // params: [1]
-   * ```
-   */
-  toSQL(options?: {
-    pretty?: boolean;
-  }): CompiledQuery;
-  /**
-   * The statement as text with every value written into it, for a log or a database console. Do
-   * not execute it: run the statement itself, which binds its values.
-   *
-   * @example
-   * ```ts
-   * db.raw`SELECT name FROM users WHERE name = ${"O'Brien"}`.toDebugSQL()
-   * // SELECT name FROM users WHERE name = 'O''Brien'
-   * ```
-   */
-  toDebugSQL(): string;
-  many(options?: RunOptions): Promise<R[]>;
+  toSQL(): CompiledQuery;
+  many(options?: {
+    signal?: AbortSignal;
+  }): Promise<R[]>;
   one(options?: OneOptions): Promise<R>;
-  first(options?: RunOptions): Promise<R | null>;
-  exec(options?: RunOptions): Promise<ExecuteResult>;
+  first(options?: {
+    signal?: AbortSignal;
+  }): Promise<R | null>;
+  exec(options?: {
+    signal?: AbortSignal;
+  }): Promise<ExecuteResult>;
 }
 ````
 
@@ -5809,30 +5444,6 @@ export interface RowSource<R> {
 }
 ````
 
-## RunOptions
-
-- stability: stable
-- declared in: dist/driver/execute.d.mts
-
-````ts
-/**
- * What every method that runs a statement takes: `.many()`, `.one()`, `.first()`, `.exec()`,
- * `.stream()` and the methods of a compiled query.
- *
- * ```ts
- * import type { RunOptions } from "sumak"
- *
- * const options: RunOptions = { label: "users.list", signal: AbortSignal.timeout(1000) }
- * await db.selectFrom("users").select("id").many(options)
- * ```
- */
-export interface RunOptions {
-  signal?: AbortSignal;
-  /** Names this run in query events; wins over the `.label()` of the statement. */
-  label?: string;
-}
-````
-
 ## SQLDialect
 
 - stability: stable
@@ -5840,38 +5451,6 @@ export interface RunOptions {
 
 ````ts
 export type SQLDialect = "pg" | "mysql" | "sqlite" | "mssql";
-````
-
-## SafeError
-
-- stability: stable
-- declared in: dist/driver/redact.d.mts
-
-````ts
-/**
- * An error without the values a database puts in its messages. For an error of sumak it has the
- * `code` and the message; for any other error only the `name`.
- *
- * ```ts
- * import { sumak } from "sumak"
- * import type { SafeError } from "sumak"
- * import { pgDialect } from "sumak/pg"
- *
- * const report = (error: SafeError) => console.warn(error.code ?? error.name)
- * sumak({
- *   dialect: pgDialect(),
- *   schema,
- *   log: (event) => {
- *     if (event.phase === "error") report(event.error)
- *   },
- * })
- * ```
- */
-export interface SafeError {
-  readonly name: string;
-  readonly code?: string;
-  readonly message?: string;
-}
 ````
 
 ## Schema
@@ -5973,8 +5552,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
   onlyDeleted(): SelectBuilder<S, O, D, Dia>;
   /**
    * Opts this query out of the `multiTenant({ strict: true })` check that stops a listed and
-   * an unlisted table meeting in one SELECT. Listed tables stay filtered. Give the reason; query
-   * events carry it as `crossTenantReason`.
+   * an unlisted table meeting in one SELECT. Listed tables stay filtered. Give the reason.
    *
    * @example
    * ```ts
@@ -5989,22 +5567,9 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // params: [1]
    * ```
    */
-  crossTenant(opts: {
+  crossTenant(_opts: {
     reason: string;
   }): SelectBuilder<S, O, D, Dia>;
-  /**
-   * Names the statement in query events, logs and spans. `toSQL()` does not change; with
-   * `sumak({ sqlComments: true })` the text sent starts with `/* label=... *\/`. The run option
-   * `label` wins over it. Only the outermost
-   * statement's label counts. Use fixed names written in the code, never a value from a request.
-   *
-   * @example
-   * ```ts
-   * db.selectFrom("users").select("id").label("users.ids").toSQL()
-   * // SELECT "id" FROM "users"
-   * ```
-   */
-  label(name: string): SelectBuilder<S, O, D, Dia>;
   /**
    * Removes duplicate rows: `SELECT DISTINCT`.
    *
@@ -6016,10 +5581,8 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    */
   distinct(): SelectBuilder<S, O, D, Dia>;
   /**
-   * Keeps the first row of each group of the named columns (`DISTINCT ON`). Order by the
-   * same columns first, then by what chooses the row. The other databases have no such
-   * clause: they get the same rows from `ROW_NUMBER()` in a derived table, which needs that
-   * `orderBy()` and named columns instead of `selectAll()`.
+   * Keeps the first row of each group of the named columns (`DISTINCT ON`, PostgreSQL).
+   * Order by the same columns to choose which row is first.
    *
    * @example
    * ```ts
@@ -6029,9 +5592,6 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    *   .orderBy("userId")
    *   .toSQL()
    * // SELECT DISTINCT ON ("userId") "userId", "title" FROM "posts" ORDER BY "userId" ASC
-   * // MySQL: SELECT `userId`, `title` FROM (SELECT `userId`, `title`, `userId` AS
-   * //   `sumak_o0`, ROW_NUMBER() OVER (PARTITION BY `userId`) AS `sumak_rn` FROM
-   * //   `posts`) AS `sumak_d` WHERE (`sumak_rn` = 1) ORDER BY `sumak_o0` ASC
    * ```
    */
   distinctOn<C extends ColumnName<S> | (keyof O & string)>(...names: (C & Unambiguous<S, O, C>)[]): SelectBuilder<S, O, D, Dia>;
@@ -6110,32 +5670,37 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
   orderBy<C extends ColumnName<S> | (keyof O & string)>(column: C & Unambiguous<S, O, C>, direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): SelectBuilder<S, O, D, Dia>;
   orderBy(by: (tables: Tables<S>) => Ordering | Ordering[], direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): SelectBuilder<S, O, D, Dia>;
   /**
-   * Returns at most `n` rows. `n` is a non-negative integer. `withTies` also keeps the rows that
-   * sort equal to the last one, so it needs `orderBy()`; MySQL and SQLite rank a derived table for
-   * it, which takes no `offset()`, `distinct()` or set operation.
+   * Returns at most `n` rows. `n` is a non-negative integer, sent as a parameter, or a
+   * `placeholder()` that a compiled query checks at every call.
    *
    * @example
    * ```ts
    * db.selectFrom("users").select("id").limit(10).toSQL()
-   * // SELECT "id" FROM "users" LIMIT 10
+   * // SELECT "id" FROM "users" LIMIT $1
+   * // params: [10]
    *
-   * db.selectFrom("users").select("id").orderBy("age", "DESC").limit(10, { withTies: true }).toSQL()
-   * // SELECT "id" FROM "users" ORDER BY "age" DESC FETCH FIRST 10 ROWS WITH TIES
+   * const page = db.selectFrom("users")
+   *   .select("id")
+   *   .limit(placeholder("pageSize"))
+   *   .toCompiled<{ pageSize: number }>()
+   * page({ pageSize: 20 })
+   * // SELECT "id" FROM "users" LIMIT $1
+   * // params: [20]
    * ```
    */
-  limit(n: number, options?: {
-    withTies?: boolean;
-  }): SelectBuilder<S, O, D, Dia>;
+  limit(n: number | PlaceholderMarker): SelectBuilder<S, O, D, Dia>;
   /**
-   * Skips the first `n` rows. `n` is a non-negative integer.
+   * Skips the first `n` rows. `n` is a non-negative integer, sent as a parameter, or a
+   * `placeholder()`. SQL Server needs an `orderBy()`, also for `offset(0)`.
    *
    * @example
    * ```ts
    * db.selectFrom("users").select("id").orderBy("id").limit(10).offset(20).toSQL()
-   * // SELECT "id" FROM "users" ORDER BY "id" ASC LIMIT 10 OFFSET 20
+   * // SELECT "id" FROM "users" ORDER BY "id" ASC LIMIT $1 OFFSET $2
+   * // params: [10, 20]
    * ```
    */
-  offset(n: number): SelectBuilder<S, O, D, Dia>;
+  offset(n: number | PlaceholderMarker): SelectBuilder<S, O, D, Dia>;
   /**
    * Reads a system-versioned (temporal) table as it was at a time. SQL Server only.
    *
@@ -6148,9 +5713,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
   forSystemTime(clause: TemporalClause): SelectBuilder<S, O, D, Dia>;
   /**
    * Locks the selected rows: `FOR UPDATE`, `FOR SHARE`, `FOR NO KEY UPDATE` or `FOR KEY
-   * SHARE`. `skipLocked` and `noWait` are exclusive. The lock lasts until the transaction
-   * ends. SQL Server takes `update` and `share` as table hints and locks every row the plan
-   * reads: index the columns you filter and order by.
+   * SHARE`. `skipLocked` and `noWait` are exclusive.
    *
    * @example
    * ```ts
@@ -6160,8 +5723,6 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    *   .lock({ mode: "update", skipLocked: true })
    *   .toSQL()
    * // SELECT "id" FROM "users" WHERE ("active" = $1) FOR UPDATE SKIP LOCKED
-   * // SQL Server: SELECT [id] FROM [users] WITH (UPDLOCK, ROWLOCK, READPAST) WHERE
-   * //   ([active] = @p0)
    * // params: [true]
    * ```
    */
@@ -6360,47 +5921,45 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
   crossJoin<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>): SelectBuilder<Joined<S, A, R>, O, D, Dia>;
   /**
    * Adds a `INNER JOIN LATERAL` of a query that may read the tables to its left. The
-   * callback returns a query named with `.as()`. Without `on` the condition is `TRUE`. SQL
-   * Server prints `CROSS APPLY`, which has no condition: put it in the WHERE of the query.
+   * callback returns a query named with `.as()`.
    *
    * @example
    * ```ts
    * db.selectFrom("users")
    *   .innerJoinLateral(({ users }) =>
    *     db.selectFrom("posts").select("title").where(({ posts }) => posts.userId.eq(users.id)).limit(1).as("latest"),
+   *     () => sql<boolean>`true`,
    *   )
    *   .select("name", "title")
    *   .toSQL()
    * // SELECT "name", "title" FROM "users" INNER JOIN LATERAL (SELECT "title" FROM
-   * //   "posts" WHERE ("userId" = "users"."id") LIMIT 1) AS "latest" ON TRUE
-   * // SQL Server: SELECT [name], [title] FROM [users] CROSS APPLY (SELECT TOP 1 [title]
-   * //   FROM [posts] WHERE ([userId] = [users].[id])) AS [latest]
+   * //   "posts" WHERE ("userId" = "users"."id") LIMIT $1) AS "latest" ON true
+   * // params: [1]
    * ```
    */
-  innerJoinLateral<A extends string, R>(source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>, on?: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, R>, O, D, Dia>;
+  innerJoinLateral<A extends string, R>(source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>, on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, R>, O, D, Dia>;
   /**
    * Adds a `LEFT JOIN LATERAL` of a query that may read the tables to its left. The callback
-   * returns a query named with `.as()`. Without `on` the condition is `TRUE`. SQL Server
-   * prints `OUTER APPLY`, which has no condition: put it in the WHERE of the query.
+   * returns a query named with `.as()`.
    *
    * @example
    * ```ts
    * db.selectFrom("users")
    *   .leftJoinLateral(({ users }) =>
    *     db.selectFrom("posts").select("title").where(({ posts }) => posts.userId.eq(users.id)).limit(1).as("latest"),
+   *     () => sql<boolean>`true`,
    *   )
    *   .select("name", "title")
    *   .toSQL()
    * // SELECT "name", "title" FROM "users" LEFT JOIN LATERAL (SELECT "title" FROM "posts"
-   * //   WHERE ("userId" = "users"."id") LIMIT 1) AS "latest" ON TRUE
-   * // SQL Server: SELECT [name], [title] FROM [users] OUTER APPLY (SELECT TOP 1 [title]
-   * //   FROM [posts] WHERE ([userId] = [users].[id])) AS [latest]
+   * //   WHERE ("userId" = "users"."id") LIMIT $1) AS "latest" ON true
+   * // params: [1]
    * ```
    */
-  leftJoinLateral<A extends string, R>(source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>, on?: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, NullRow<R>>, O, D, Dia>;
+  leftJoinLateral<A extends string, R>(source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>, on: (tables: Tables<Joined<S, A, R>>) => ExpressionLike<boolean | null>): SelectBuilder<Joined<S, A, NullRow<R>>, O, D, Dia>;
   /**
    * Adds a `CROSS JOIN LATERAL` of a query that may read the tables to its left. The
-   * callback returns a query named with `.as()`. SQL Server prints `CROSS APPLY`.
+   * callback returns a query named with `.as()`.
    *
    * @example
    * ```ts
@@ -6411,7 +5970,8 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    *   .select("name", "title")
    *   .toSQL()
    * // SELECT "name", "title" FROM "users" CROSS JOIN LATERAL (SELECT "title" FROM
-   * //   "posts" WHERE ("userId" = "users"."id") LIMIT 1) AS "latest"
+   * //   "posts" WHERE ("userId" = "users"."id") LIMIT $1) AS "latest"
+   * // params: [1]
    * ```
    */
   crossJoinLateral<A extends string, R>(source: (tables: Tables<S>) => DerivedTable<Exclude<A, keyof S>, R>): SelectBuilder<Joined<S, A, R>, O, D, Dia>;
@@ -6442,8 +6002,8 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    *   .select("id", "name")
    *   .cursor(({ users }) => users.id.asc(), { after: 10, limit: 20 })
    *   .toSQL()
-   * // SELECT "id", "name" FROM "users" WHERE ("id" > $1) ORDER BY "id" ASC LIMIT 20
-   * // params: [10]
+   * // SELECT "id", "name" FROM "users" WHERE ("id" > $1) ORDER BY "id" ASC LIMIT $2
+   * // params: [10, 20]
    * ```
    */
   cursor<const K extends Ordering | readonly Ordering[]>(by: (tables: Tables<S>) => K, page: {
@@ -6516,7 +6076,8 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * @example
    * ```ts
    * db.selectFrom("users").select("id").limit(10).offset(20).clearOffset().toSQL()
-   * // SELECT "id" FROM "users" LIMIT 10
+   * // SELECT "id" FROM "users" LIMIT $1
+   * // params: [10]
    * ```
    */
   clearOffset(): SelectBuilder<S, O, D, Dia>;
@@ -6594,36 +6155,16 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    */
   build(): SelectNode;
   /**
-   * Compiles the query to `{ sql, params }`. Nothing is sent to the database. `pretty` puts each
-   * clause on a line of its own and indents nested selects.
+   * Compiles the query to `{ sql, params }`. Nothing is sent to the database.
    *
    * @example
    * ```ts
    * db.selectFrom("users").select("id").where(({ users }) => users.age.gte(18)).toSQL()
    * // SELECT "id" FROM "users" WHERE ("age" >= $1)
    * // params: [18]
-   *
-   * db.selectFrom("users").select("id").where(({ users }) => users.age.gte(18)).toSQL({ pretty: true })
-   * // SELECT "id"
-   * // FROM "users"
-   * // WHERE ("age" >= $1)
-   * // params: [18]
    * ```
    */
-  toSQL(options?: {
-    pretty?: boolean;
-  }): CompiledQuery;
-  /**
-   * The query as text with every value written into it, for a log or a database console. Do not
-   * execute it: the run methods bind the values.
-   *
-   * @example
-   * ```ts
-   * db.selectFrom("users").select("id").where(({ users }) => users.name.eq("O'Brien")).toDebugSQL()
-   * // SELECT "id" FROM "users" WHERE ("name" = 'O''Brien')
-   * ```
-   */
-  toDebugSQL(): string;
+  toSQL(): CompiledQuery;
   /**
    * Runs the query and returns every row. Needs a `driver`; without one it throws
    * `MissingDriverError`.
@@ -6634,7 +6175,9 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id", "name" FROM "users"
    * ```
    */
-  many(options?: RunOptions): Promise<O[]>;
+  many(options?: {
+    signal?: AbortSignal;
+  }): Promise<O[]>;
   /**
    * Runs the query and returns the one row it must produce: `NotFoundError` for none,
    * `TooManyRowsError` for more. `error` replaces the thrown error.
@@ -6659,7 +6202,9 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id", "name" FROM "users" ORDER BY "id" ASC
    * ```
    */
-  first(options?: RunOptions): Promise<O | null>;
+  first(options?: {
+    signal?: AbortSignal;
+  }): Promise<O | null>;
   /**
    * Runs the query and yields rows one at a time. The driver must support streaming.
    *
@@ -6671,7 +6216,9 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect>
    * // SELECT "id", "name" FROM "users"
    * ```
    */
-  stream(options?: RunOptions): AsyncIterable<O>;
+  stream(options?: {
+    signal?: AbortSignal;
+  }): AsyncIterable<O>;
   /**
    * Returns an `EXPLAIN` of the query. `analyze` runs it and reports real timings.
    *
@@ -6723,8 +6270,6 @@ export interface SelectNode {
   having?: ExpressionNode;
   orderBy: OrderByNode[];
   limit?: ExpressionNode;
-  /** `FETCH FIRST n ROWS WITH TIES`: the rows tied with the last one of `limit` are kept. */
-  withTies?: boolean;
   offset?: ExpressionNode;
   ctes: CTENode[];
   setOp?: SetOperation;
@@ -6741,10 +6286,6 @@ export interface SelectNode {
   flags?: QueryFlags;
   /** User-specified soft-delete filter mode. Unset = normal filter. */
   softDeleteMode?: SoftDeleteMode;
-  /** The reason given to `.crossTenant()`. */
-  crossTenantReason?: string;
-  /** The name given to `.label()`; carried on query events and never printed by the printer. */
-  label?: string;
 }
 ````
 
@@ -6883,23 +6424,6 @@ export declare class SoftDeleteBuilder<DB, T extends keyof DB & string, Dia exte
    */
   returningAll(this: Gate<Dia, CanReturn<Dia>, "RETURNING">): SoftDeleteBuilder<DB, T, Dia, Merge<Base<O>, Row<DB, T>>>;
   /**
-   * Names the statement in query events, logs and spans. `toSQL()` does not change; with
-   * `sumak({ sqlComments: true })` the text sent starts with `/* label=... *\/`. The run option
-   * `label` wins over it. Use fixed names written in the code, never a value from a request.
-   *
-   * @example
-   * ```ts
-   * softDeleteDb.softDelete("users")
-   *   .where(({ users }) => users.id.eq(1))
-   *   .label("users.archive")
-   *   .toSQL()
-   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
-   * //   ("deletedAt" IS NULL))
-   * // params: [1]
-   * ```
-   */
-  label(name: string): SoftDeleteBuilder<DB, T, Dia, O>;
-  /**
    * Returns the frozen statement node. `db.compile(node)` prints it.
    *
    * @example
@@ -6915,8 +6439,7 @@ export declare class SoftDeleteBuilder<DB, T extends keyof DB & string, Dia exte
    */
   build(): UpdateNode;
   /**
-   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database. `pretty` puts
-   * each clause on a line of its own.
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
    *
    * @example
    * ```ts
@@ -6926,21 +6449,7 @@ export declare class SoftDeleteBuilder<DB, T extends keyof DB & string, Dia exte
    * // params: [1]
    * ```
    */
-  toSQL(options?: {
-    pretty?: boolean;
-  }): CompiledQuery;
-  /**
-   * The statement as text with every value written into it, for a log or a database console. Do
-   * not execute it: the run methods bind the values.
-   *
-   * @example
-   * ```ts
-   * softDeleteDb.softDelete("users").where(({ users }) => users.id.eq(1)).toDebugSQL()
-   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = 1) AND
-   * //   ("deletedAt" IS NULL))
-   * ```
-   */
-  toDebugSQL(): string;
+  toSQL(): CompiledQuery;
   /**
    * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
    * `driver`; without one it throws `MissingDriverError`.
@@ -6955,7 +6464,9 @@ export declare class SoftDeleteBuilder<DB, T extends keyof DB & string, Dia exte
    * // params: [1]
    * ```
    */
-  exec(options?: RunOptions): Promise<ExecuteResult>;
+  exec(options?: {
+    signal?: AbortSignal;
+  }): Promise<ExecuteResult>;
   /**
    * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
    * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
@@ -6971,7 +6482,9 @@ export declare class SoftDeleteBuilder<DB, T extends keyof DB & string, Dia exte
    * // params: [1]
    * ```
    */
-  many(this: Returned<O>, options?: RunOptions): Promise<O[]>;
+  many(this: Returned<O>, options?: {
+    signal?: AbortSignal;
+  }): Promise<O[]>;
   /**
    * Runs the statement and returns the one row it must return: `NotFoundError` for none,
    * `TooManyRowsError` for more. Needs `.returning(...)` first.
@@ -7002,7 +6515,9 @@ export declare class SoftDeleteBuilder<DB, T extends keyof DB & string, Dia exte
    * // params: [1]
    * ```
    */
-  first(this: Returned<O>, options?: RunOptions): Promise<O | null>;
+  first(this: Returned<O>, options?: {
+    signal?: AbortSignal;
+  }): Promise<O | null>;
   /**
    * Returns an `EXPLAIN` of the statement.
    *
@@ -7076,28 +6591,15 @@ export declare class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialec
   values: typeof values;
   /** `FROM GRAPH_TABLE(...)` (SQL:2023) or `cypher(...)` (Apache AGE) as a source. */
   graphTable(graph: string): GraphTable<Readonly<Record<string, unknown>>>;
-  /**
-   * A statement written as an `sql` template, parameterized and run through the same pipeline. A
-   * query, a condition or another template embeds as it does in `sql`.
-   *
-   * @example
-   * ```ts
-   * const adult = sql`age >= ${18}`
-   * db.raw`SELECT name FROM users WHERE ${adult} AND id = ${10n}`.toSQL()
-   * // SELECT name FROM users WHERE age >= $1 AND id = $2
-   * // params: [18, "10"]
-   * ```
-   */
-  raw<R extends Readonly<Record<string, unknown>> = Row>(strings: TemplateStringsArray, ...bound: Interpolated[]): RawStatement<R>;
+  /** A statement written as an `sql` template, parameterized and run through the same pipeline. */
+  raw<R extends Readonly<Record<string, unknown>> = Row>(strings: TemplateStringsArray, ...bound: (string | number | boolean | Date | null)[]): RawStatement<R>;
   /**
    * Run a block inside a database transaction; commits when it resolves, rolls back when it
    * throws. The callback gets the same typed object, bound to the transaction's connection; it
    * refuses every call once the block has ended. Called on that object, it opens a savepoint.
-   * `label` names the transaction's own events, not the statements in it.
    */
   transaction<T>(fn: (tx: Sumak<S, D>) => Promise<T>, options?: TransactionOptions & {
     readonly signal?: AbortSignal;
-    readonly label?: string;
   }): Promise<T>;
   /**
    * Run a block on one connection without a transaction; the callback gets the same typed object,
@@ -7124,7 +6626,6 @@ export declare class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialec
   driverOrNull(): Driver | undefined;
   dialectName(): D;
   transactionalDdl(): boolean;
-  /** Every listener in order (`onQuery`, the plugins', `log`) as one that never throws. */
   onQuery(): OnQueryListener | undefined;
   /** What decoding the rows of `node` needs; `undefined` when its rows pass through. */
   resultPlan(node: ASTNode): ResultPlan | undefined;
@@ -7161,27 +6662,10 @@ export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDial
    */
   driver?: Driver;
   /**
-   * Called synchronously around every driver call with a `QueryEvent`: its phase, SQL, raw
-   * parameters, operation, tables, transaction and label. Nothing it throws reaches the query.
-   * Default: none
+   * Called synchronously around every driver call with `{ phase: "start" | "end" | "error", sql,
+   * params, durationMs?, rowCount?, error? }`. Errors it throws are swallowed. Default: none
    */
   onQuery?: OnQueryListener;
-  /**
-   * Receives what an `onQuery` listener, a `log` function or a `debugLogger` sink throws or
-   * rejects with. Default: `console.error`, once per listener
-   */
-  onQueryError?: OnQueryErrorHandler;
-  /**
-   * `true` prints one line with `console.log` for each statement that ends or fails, `"errors"`
-   * one with `console.error` for each that fails, and a function receives every `LogEvent`.
-   * Parameter values are never printed, only their types. Default: `false`
-   */
-  log?: LogOption;
-  /**
-   * Starts the text of a labelled statement with `/* label=... *\/`, for `pg_stat_activity` and
-   * the server's logs. `toSQL()` does not change. Default: `false`
-   */
-  sqlComments?: boolean;
   /** Exact normalisation of the final statement (flatten AND/OR, drop TRUE conjuncts, int32 folding). Default: true */
   normalize?: boolean | NormalizeOptions;
   /** Rewrite rules to run on every statement before the plugins. Default: none, no rule runs */
@@ -7192,13 +6676,6 @@ export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDial
    * database's own limit (PostgreSQL 65535, MySQL and MariaDB 65535, SQLite 32766, SQL Server 2098)
    */
   maxParameters?: number;
-  /**
-   * How `in()` binds plain values on PostgreSQL. `"array"` binds the list as one array,
-   * `"id" = ANY($1::int4[])`, so the SQL text is the same for every length. It applies to a column
-   * of the schema; lists that hold expressions or placeholders, and the other databases, keep one
-   * parameter per value. Default: `"values"`
-   */
-  inList?: InList;
 }
 ````
 
@@ -7348,19 +6825,14 @@ export interface SumakPlugin {
  *
  * Listeners passed to `addOnQuery` are chained alongside the listener
  * configured via `sumak({ onQuery })`; sumak invokes each listener
- * exactly once per query event. What a listener throws or rejects with goes
- * to `onQueryError` or the console and never reaches the query.
+ * exactly once per query event and swallows their thrown errors (so an
+ * observability bug can't take down a query).
  */
 export interface SumakPluginSetupContext {
   /** Register a lifecycle hook. Returns an unregister function. */
   hook<K extends HookName>(name: K, handler: SumakHooks[K]): () => void;
   /** Append an extra `onQuery` listener. Fires after the user-provided one. */
   addOnQuery(listener: OnQueryListener): void;
-  /**
-   * Runs `call` for `listener` outside a query event, such as from a `query:after` hook: what it
-   * throws or rejects with is reported as an error of that listener.
-   */
-  observe(listener: OnQueryListener, call: () => unknown): void;
 }
 ````
 
@@ -7854,9 +7326,8 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    */
   onlyDeleted(): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
   /**
-   * Adds a source to read in `SET` and `WHERE`: a table, `db.values()` or a query named with
-   * `.as()`. Call it again for another source. PostgreSQL, SQLite and SQL Server print `UPDATE ...
-   * FROM`, MySQL and MariaDB a `CROSS JOIN`; the join condition goes in `where()`.
+   * Adds a table to read in `SET` and `WHERE`: `UPDATE ... FROM`. Not on MySQL, which joins
+   * instead.
    *
    * @example
    * ```ts
@@ -7868,20 +7339,10 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // UPDATE "users" SET "active" = $1 FROM "posts" WHERE ("posts"."userId" =
    * //   "users"."id")
    * // params: [false]
-   *
-   * db.update("users")
-   *   .from(db.values("v", [{ id: 1, name: "Ada" }], { cast: { id: "integer" } }))
-   *   .set(({ v }) => ({ name: v.name }))
-   *   .where(({ users, v }) => v.id.eq(users.id))
-   *   .toSQL()
-   * // UPDATE "users" SET "name" = "v"."name" FROM (VALUES (CAST($1 AS integer), $2)) AS
-   * //   "v" ("id", "name") WHERE ("v"."id" = "users"."id")
-   * // params: [1, "Ada"]
    * ```
    */
-  from<N extends keyof DB & string>(table: N): UpdateBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O, true>;
-  from<N extends keyof DB & string, A extends string>(table: N, alias: Exclude<A, keyof S>): UpdateBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O, true>;
-  from<A extends string, R>(source: DerivedTable<Exclude<A, keyof S>, R>): UpdateBuilder<DB, T, Joined<S, A, R>, Dia, O, true>;
+  from<N extends keyof DB & string>(this: Gate<Dia, In<Dia, "pg" | "sqlite" | "mssql">, "UPDATE ... FROM">, table: N): UpdateBuilder<DB, T, Joined<S, TableAlias<N>, Row<DB, N>>, Dia, O, true>;
+  from<N extends keyof DB & string, A extends string>(this: Gate<Dia, In<Dia, "pg" | "sqlite" | "mssql">, "UPDATE ... FROM">, table: N, alias: Exclude<A, keyof S>): UpdateBuilder<DB, T, Joined<S, A, Row<DB, N>>, Dia, O, true>;
   /**
    * Joins a table into the update. On MySQL it follows `update()`; on the other dialects
    * call `from()` first.
@@ -7919,8 +7380,7 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
   leftJoin<N extends Exclude<keyof DB & string, keyof S>>(this: JoinGate<Dia, HasFrom>, table: N, on: (tables: Tables<Joined<S, TableAlias<N>, Row<DB, N>>>) => ExpressionLike<boolean | null>): UpdateBuilder<DB, T, Joined<S, TableAlias<N>, NullRow<Row<DB, N>>>, Dia, O, HasFrom>;
   leftJoin<N extends keyof DB & string, A extends string>(this: JoinGate<Dia, HasFrom>, table: N, alias: Exclude<A, keyof S>, on: (tables: Tables<Joined<S, A, Row<DB, N>>>) => ExpressionLike<boolean | null>): UpdateBuilder<DB, T, Joined<S, A, NullRow<Row<DB, N>>>, Dia, O, HasFrom>;
   /**
-   * Orders the rows an update with a `limit()` reaches. PostgreSQL needs a
-   * primary key in the schema; there and on SQL Server a `limit()` must follow.
+   * Orders the rows an update with a `limit()` reaches. MySQL and SQLite only.
    *
    * @example
    * ```ts
@@ -7930,24 +7390,23 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    *   .orderBy("age")
    *   .limit(10)
    *   .toSQL()
-   * // MySQL: UPDATE `users` SET `active` = ? ORDER BY `age` ASC LIMIT 10
-   * // params: [false]
+   * // MySQL: UPDATE `users` SET `active` = ? ORDER BY `age` ASC LIMIT ?
+   * // params: [false, 10]
    * ```
    */
   orderBy(this: Needs<Dia, "UPDATE_ORDER_LIMIT", "UPDATE ... ORDER BY">, column: UniqueName<S>, direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
   orderBy(this: Needs<Dia, "UPDATE_ORDER_LIMIT", "UPDATE ... ORDER BY">, by: (tables: Tables<S>) => Ordering | Ordering[], direction?: "ASC" | "DESC", nulls?: "FIRST" | "LAST"): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
   /**
-   * Limits how many rows the update changes. PostgreSQL needs a
-   * primary key in the schema; there and on SQL Server a `limit()` must follow.
+   * Limits how many rows the update changes. MySQL and SQLite only.
    *
    * @example
    * ```ts
    * mysqlDb.update("users").set({ active: false }).allRows().limit(10).toSQL()
-   * // MySQL: UPDATE `users` SET `active` = ? LIMIT 10
-   * // params: [false]
+   * // MySQL: UPDATE `users` SET `active` = ? LIMIT ?
+   * // params: [false, 10]
    * ```
    */
-  limit(this: Needs<Dia, "UPDATE_ORDER_LIMIT", "UPDATE ... LIMIT">, n: number): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
+  limit(this: Needs<Dia, "UPDATE_ORDER_LIMIT", "UPDATE ... LIMIT">, n: number | PlaceholderMarker): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
   /**
    * Returns the named columns of the updated rows. It makes `many()`, `one()` and `first()`
    * available.
@@ -8031,23 +7490,6 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    */
   $if(condition: boolean, apply: (query: UpdateBuilder<DB, T, S, Dia, O, HasFrom>) => UpdateBuilder<DB, T, S, Dia, O, HasFrom>): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
   /**
-   * Names the statement in query events, logs and spans. `toSQL()` does not change; with
-   * `sumak({ sqlComments: true })` the text sent starts with `/* label=... *\/`. The run option
-   * `label` wins over it. Use fixed names written in the code, never a value from a request.
-   *
-   * @example
-   * ```ts
-   * db.update("users")
-   *   .set({ active: false })
-   *   .where(({ users }) => users.id.eq(1))
-   *   .label("users.deactivate")
-   *   .toSQL()
-   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
-   * // params: [false, 1]
-   * ```
-   */
-  label(name: string): UpdateBuilder<DB, T, S, Dia, O, HasFrom>;
-  /**
    * Returns the frozen statement node. `db.compile(node)` prints it.
    *
    * @example
@@ -8063,8 +7505,7 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    */
   build(): UpdateNode;
   /**
-   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database. `pretty` puts
-   * each clause on a line of its own.
+   * Compiles the statement to `{ sql, params }`. Nothing is sent to the database.
    *
    * @example
    * ```ts
@@ -8073,20 +7514,7 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // params: [false, 1]
    * ```
    */
-  toSQL(options?: {
-    pretty?: boolean;
-  }): CompiledQuery;
-  /**
-   * The statement as text with every value written into it, for a log or a database console. Do
-   * not execute it: the run methods bind the values.
-   *
-   * @example
-   * ```ts
-   * db.update("users").set({ active: false }).where(({ users }) => users.id.eq(1)).toDebugSQL()
-   * // UPDATE "users" SET "active" = FALSE WHERE ("id" = 1)
-   * ```
-   */
-  toDebugSQL(): string;
+  toSQL(): CompiledQuery;
   /**
    * Runs the statement and returns `{ affected }`, the number of rows it changed. Needs a
    * `driver`; without one it throws `MissingDriverError`.
@@ -8101,7 +7529,9 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // params: [false, 1]
    * ```
    */
-  exec(options?: RunOptions): Promise<ExecuteResult>;
+  exec(options?: {
+    signal?: AbortSignal;
+  }): Promise<ExecuteResult>;
   /**
    * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
    * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
@@ -8117,7 +7547,9 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // params: [false, 1]
    * ```
    */
-  many(this: Returned<O>, options?: RunOptions): Promise<O[]>;
+  many(this: Returned<O>, options?: {
+    signal?: AbortSignal;
+  }): Promise<O[]>;
   /**
    * Runs the statement and returns the one row it must return: `NotFoundError` for none,
    * `TooManyRowsError` for more. Needs `.returning(...)` first.
@@ -8148,7 +7580,9 @@ export declare class UpdateBuilder<DB, T extends keyof DB & string, S, Dia exten
    * // params: [false, 1]
    * ```
    */
-  first(this: Returned<O>, options?: RunOptions): Promise<O | null>;
+  first(this: Returned<O>, options?: {
+    signal?: AbortSignal;
+  }): Promise<O | null>;
   /**
    * Returns an `EXPLAIN` of the statement.
    *
@@ -8201,22 +7635,17 @@ export interface UpdateNode {
   }[];
   where?: ExpressionNode;
   returning: ExpressionNode[];
-  /** The first source; every further one is a `CROSS` entry of `joins`. */
-  from?: SourceNode;
+  from?: TableRefNode;
   joins: JoinNode[];
   ctes: CTENode[];
   orderBy?: OrderByNode[];
   limit?: ExpressionNode;
-  /** The primary key of the schema, set with `limit`; empty when the table has none. */
-  primaryKey?: string[];
   /** @see QueryFlags */
   flags?: QueryFlags;
   /** User-specified soft-delete filter mode. Unset = normal filter. */
   softDeleteMode?: SoftDeleteMode;
   /** The statement may write every row: set by `.allRows()`, checked after the plugins have run. */
   allRows?: boolean;
-  /** The name given to `.label()`; carried on query events and never printed by the printer. */
-  label?: string;
 }
 ````
 
@@ -9068,87 +8497,19 @@ export declare function softDelete(config: SoftDeletePluginConfig): SumakPlugin;
 
 ````ts
 /**
- * Raw SQL with every interpolated value bound as a parameter. An interpolated expression (a
- * column, a function call, a condition, a subquery, another `sql` template) is printed where it
- * stands, for the target dialect, and its parameters are numbered with the rest.
- *
- * @example
- * ```ts
- * db.selectFrom("users")
- *   .select(({ users }) => ({ label: sql<string>`lower(${users.name}) || ${"!"}` }))
- *   .where(({ users }) => sql<boolean>`${users.age.gte(18)} IS TRUE`)
- *   .toSQL()
- * // SELECT lower("users"."name") || $1 AS "label" FROM "users"
- * //   WHERE ("users"."age" >= $2) IS TRUE
- * // params: ["!", 18]
- * ```
+ * Raw SQL with every interpolated value bound as a parameter; an interpolated expression is
+ * embedded where it stands. Column references, `sql.ref`, `sql.table` and literals stay
+ * placeholders that the printer fills in, so they are quoted and spelled for the target dialect.
  */
 export declare function sql<T = unknown>(strings: TemplateStringsArray, ...values: Interpolated[]): Expression<T>;
 
 export declare namespace sql {
   function ref(name: string, table?: string): Expression<unknown>;
   function table(name: string, schema?: string): Expression<unknown>;
-  /**
-   * A name the database knows, of one to three parts, quoted for the dialect. It is printed as
-   * given: a schema key is not translated to its database name (`sql.ref` does that).
-   *
-   * @example
-   * ```ts
-   * db.raw`SELECT ${sql.id("users", "name")} FROM ${sql.id("public", "users")}`.toSQL()
-   * // SELECT "users"."name" FROM "public"."users"
-   * ```
-   */
-  function id(...names: [string, string?, string?]): Expression<unknown>;
-  /**
-   * Joins expressions with a separator, `, ` when none is given. It takes expressions only, never
-   * a string: a string would have to be SQL text.
-   *
-   * @example
-   * ```ts
-   * db.selectFrom("users")
-   *   .select("id")
-   *   .where(({ users }) =>
-   *     sql<boolean>`${sql.join([users.age.gte(18), users.active.eq(true)], sql` AND `)}`,
-   *   )
-   *   .toSQL()
-   * // SELECT "id" FROM "users" WHERE ("users"."age" >= $1) AND ("users"."active" = $2)
-   * // params: [18, true]
-   * ```
-   */
-  function join<T = unknown>(parts: readonly ExpressionLike<unknown>[], separator?: ExpressionLike<unknown>): Expression<T>;
-  /**
-   * A parenthesised list, one parameter per value, for `IN`. An empty list throws, because
-   * `IN ()` is not SQL.
-   *
-   * @example
-   * ```ts
-   * db.raw`SELECT name FROM users WHERE id IN ${sql.list([1, 2, 3])}`.toSQL()
-   * // SELECT name FROM users WHERE id IN ($1, $2, $3)
-   * // params: [1, 2, 3]
-   * ```
-   */
-  function list<T = unknown>(values: readonly Interpolated[]): Expression<T>;
-  /**
-   * A JSON value, bound as one parameter that holds its JSON text. PostgreSQL gets a `jsonb` cast.
-   *
-   * @example
-   * ```ts
-   * db.raw`SELECT ${sql.json({ a: 1 })} -> 'a'`.toSQL()
-   * // SELECT $1::jsonb -> 'a'
-   * ```
-   */
+  /** A JSON value, bound as one parameter holding its JSON text. */
   function json<T = unknown>(value: T): Expression<T>;
-  /**
-   * A PostgreSQL array, bound as one parameter. Give the element type where PostgreSQL cannot
-   * infer it. The other databases have no array type and throw.
-   *
-   * @example
-   * ```ts
-   * db.raw`SELECT name FROM users WHERE name = ANY(${sql.array(["Ada"], "text")})`.toSQL()
-   * // SELECT name FROM users WHERE name = ANY($1::text[])
-   * ```
-   */
-  function array<T>(values: readonly T[], type?: string): Expression<T[]>;
+  /** A PostgreSQL array value, bound as one parameter. */
+  function array<T>(values: readonly T[]): Expression<T[]>;
   /** Raw SQL text with no escaping: never pass user input. */
   function unsafe<T = unknown>(text: string): Expression<T>;
   function lit<T extends string | number | boolean | null>(value: T): Expression<T>;

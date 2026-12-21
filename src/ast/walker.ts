@@ -258,8 +258,22 @@ export class ASTWalker {
       newAction = set === action.set ? action : { set }
     }
     const where = onConflict.where ? this.visitExpression(onConflict.where) : onConflict.where
-    if (newAction === action && where === onConflict.where) return onConflict
-    return { ...onConflict, action: newAction, where }
+    const targetWhere = onConflict.targetWhere
+      ? this.visitExpression(onConflict.targetWhere)
+      : onConflict.targetWhere
+    if (
+      newAction === action &&
+      where === onConflict.where &&
+      targetWhere === onConflict.targetWhere
+    ) {
+      return onConflict
+    }
+    return {
+      ...onConflict,
+      action: newAction,
+      where,
+      ...(targetWhere === undefined ? {} : { targetWhere }),
+    }
   }
 
   visitUpdate(node: UpdateNode): UpdateNode {

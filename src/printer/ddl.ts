@@ -75,6 +75,7 @@ import {
 import { printRoleNode } from "./ddl-roles.ts"
 import { mapColumnType, oneOfExpression } from "./ddl-types.ts"
 import type { ColumnShape } from "./ddl-types.ts"
+import { withTextCounts } from "./row-count.ts"
 import { cutsRows, hasDistinctOn } from "./set-operation.ts"
 
 /**
@@ -1564,9 +1565,8 @@ export class DDLPrinter {
         "DDLPrinter has no SELECT printer for CREATE TABLE ... AS SELECT / CREATE VIEW AS",
       )
     }
-    const rendered = this.selectPrinter(
-      this.dialect === "mssql" ? withoutTopLevelOrder(node) : node,
-    )
+    const query = this.dialect === "mssql" ? withoutTopLevelOrder(node) : node
+    const rendered = withTextCounts(() => this.selectPrinter!(query))
     this.params.push(...rendered.params)
     return rendered.sql
   }
@@ -2821,7 +2821,7 @@ export class DDLPrinter {
         "DDLPrinter has no SELECT printer for a statement inside a function body",
       )
     }
-    const rendered = this.selectPrinter(node as SelectNode)
+    const rendered = withTextCounts(() => this.selectPrinter!(node as SelectNode))
     if (rendered.params.length > 0) {
       throw new InvalidDdlError(
         "A statement inside a plpgsql body cannot carry parameters — inside $$ … $$ a " +

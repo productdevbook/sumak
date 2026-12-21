@@ -178,8 +178,8 @@ describe("pgvector distances", () => {
       .limit(5)
       .toCompiled<{ v: number[] }>()
     expect(q({ v: [1, 2, 3] })).toEqual({
-      sql: 'SELECT "id" FROM "items" ORDER BY ("body_vector" <-> $1::vector) ASC LIMIT 5',
-      params: ["[1,2,3]"],
+      sql: 'SELECT "id" FROM "items" ORDER BY ("body_vector" <-> $1::vector) ASC LIMIT $2',
+      params: ["[1,2,3]", 5],
     })
   })
 })

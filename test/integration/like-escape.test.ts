@@ -49,6 +49,34 @@ const query = (db: any, text: string, escape: string) =>
     )
     .toSQL()
 
+describe("contains, startsWith and endsWith on a real engine", () => {
+  const cases: ["contains" | "startsWith" | "endsWith", string, string[]][] = [
+    ["contains", "%_", ["50%_off"]],
+    ["contains", "\\", ["a\\b"]],
+    ["contains", "[x]", ["[x]y"]],
+    ["startsWith", "50%", ["50%_off"]],
+    ["startsWith", "_", []],
+    ["endsWith", "off", ["50%_off", "50xyoff"]],
+    ["endsWith", "_off", ["50%_off"]],
+  ]
+  const match = (db: any, method: string, text: string) =>
+    db
+      .selectFrom("like_rows")
+      .select("fullName")
+      .where(({ like_rows }: any) => like_rows.fullName[method](text))
+      .orderBy("id")
+      .toSQL()
+
+  it.each(cases)("%s(%j)", async (method, text, expected) => {
+    const onPg = match(sumak({ dialect: pgDialect(), schema }), method, text)
+    const { rows } = await pg.query<{ fullName: string }>(onPg.sql, onPg.params)
+    expect(rows.map((r) => r.fullName)).toEqual(expected)
+    const onLite = match(sumak({ dialect: liveSqliteDialect(), schema }), method, text)
+    const lites = lite.prepare(onLite.sql).all(...onLite.params) as { fullName: string }[]
+    expect(lites.map((r) => r.fullName)).toEqual(expected)
+  })
+})
+
 describe("like with an escape on a real engine", () => {
   const cases: [string, string, string[]][] = [
     ["\\", "50%_", ["50%_off"]],

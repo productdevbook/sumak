@@ -283,6 +283,24 @@ describe("a sensitive column", () => {
     expect(events.at(-1)!.sensitiveParams).toEqual([1])
   })
 
+  it("shows a limit, and an array of an unnest insert when its column is not sensitive", async () => {
+    const { db, events } = setup()
+    await db.selectFrom("users").select("id").whereEq({ name: "n" }).limit(5).many()
+    expect(events.at(-1)).toMatchObject({ params: ["n", 5], sensitiveParams: [] })
+    const rows = [
+      { name: "a", email: "x" },
+      { name: "b", email: "y" },
+    ]
+    await db.insertInto("users").values(rows, { strategy: "unnest" }).exec()
+    expect(events.at(-1)).toMatchObject({
+      params: [
+        ["a", "b"],
+        ["x", "y"],
+      ],
+      sensitiveParams: [1],
+    })
+  })
+
   it("the predicate a plugin adds is marked like any other", async () => {
     const events: QueryEvent[] = []
     const db = sumak({

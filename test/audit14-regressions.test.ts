@@ -21,7 +21,7 @@ describe("Audit #14 regressions", () => {
         limit: { type: "literal", value: 10 },
       }
       expect(new MssqlPrinter().print(upd).sql).toBe(
-        "WITH [sumak_rows] AS (SELECT TOP (10) * FROM [t]) UPDATE [sumak_rows] SET [c] = 1",
+        "WITH [sumak_rows] AS (SELECT TOP (@p0) * FROM [t]) UPDATE [sumak_rows] SET [c] = 1",
       )
     })
 
@@ -85,14 +85,21 @@ describe("Audit #14 regressions", () => {
     })
   })
 
-  describe("MSSQL literal .offset(0) does not force ORDER BY", () => {
-    it(".offset(0) with no limit emits no OFFSET clause and no ORDER BY error", () => {
+  describe("MSSQL .offset() needs ORDER BY, also with 0", () => {
+    it(".offset(0) prints the statement every other page prints", () => {
       const db = sumak({
         dialect: mssqlDialect(),
         schema: defineSchema({ tables: { t: { id: serial().primaryKey(), name: text() } } }),
       })
-      const r = db.selectFrom("t").select("id").offset(0).toSQL()
-      expect(r.sql).toBe("SELECT [id] FROM [t]")
+      const page = (n: number) => db.selectFrom("t").select("id").orderBy("id").offset(n).toSQL()
+      expect(page(0)).toEqual({
+        sql: "SELECT [id] FROM [t] ORDER BY [id] ASC OFFSET @p0 ROWS",
+        params: [0],
+      })
+      expect(page(40).sql).toBe(page(0).sql)
+      expect(() => db.selectFrom("t").select("id").offset(0).toSQL()).toThrow(
+        "OFFSET/FETCH requires ORDER BY",
+      )
     })
 
     it(".offset(5) without orderBy still throws", () => {

@@ -122,6 +122,13 @@ const AGGREGATES: ReadonlySet<string> = new Set([
   "STRING_AGG",
 ])
 
+// SQL Server refuses `FETCH NEXT 0 ROWS`, and TOP binds to one operand of a set operation.
+const PAST_EVERY_ROW = "9223372036854775807"
+
+function isZero(node: ExpressionNode | undefined): boolean {
+  return node?.type === "literal" && node.value === 0
+}
+
 function isLogical(node: ExpressionNode): boolean {
   return (
     (node.type === "binary_op" && (node.op === "AND" || node.op === "OR")) ||
@@ -398,9 +405,11 @@ export class MssqlPrinter extends BasePrinter {
     // expected. For UNION with a limit, the outer query uses
     // `OFFSET 0 ROWS FETCH NEXT N ROWS ONLY` instead; when there's no
     // set-op we still prefer the shorter `TOP N` form.
-    if (node.limit && !node.offset && !node.setOp) {
-      const limit = this.printExpression(node.limit)
-      parts.push(node.withTies ? `TOP (${limit}) WITH TIES` : `TOP ${limit}`)
+    const noRows = isZero(node.limit)
+    if (node.limit && (!node.offset || noRows) && !node.setOp) {
+      parts.push(
+        `TOP (${this.printRowCount(node.limit, "limit")})${node.withTies ? " WITH TIES" : ""}`,
+      )
     }
 
     if (node.columns.length === 0) {
@@ -456,13 +465,8 @@ export class MssqlPrinter extends BasePrinter {
     // When a set-op is present we couldn't emit TOP (it would bind to the
     // left arm only), so any `.limit()` must land here as a FETCH clause
     // even without an explicit OFFSET.
-    // Treat literal-zero offset as "no pagination": `.offset(0)` as a
-    // no-op (for a stable pagination API across dialects) should not
-    // force an ORDER BY requirement when no LIMIT is present.
-    const isZeroOffset =
-      node.offset?.type === "literal" && (node.offset as { value: unknown }).value === 0
-    const needsOffsetFetch =
-      (node.offset && !(isZeroOffset && !node.limit)) || (node.limit && node.setOp)
+    // `.offset(0)` prints too, so page 1 and page 2 share one statement text.
+    const needsOffsetFetch = node.setOp ? node.limit || node.offset : node.offset && !noRows
     if (needsOffsetFetch) {
       if (node.orderBy.length === 0) {
         throw new UnsupportedDialectFeatureError(
@@ -470,10 +474,14 @@ export class MssqlPrinter extends BasePrinter {
           "OFFSET/FETCH requires ORDER BY on SQL Server — add .orderBy(...) before .offset()/.limit()",
         )
       }
-      const off = node.offset ?? { type: "literal" as const, value: 0 }
-      parts.push(this.line(`OFFSET ${this.printExpression(off)} ROWS`))
-      if (node.limit) {
-        parts.push(this.line(`FETCH NEXT ${this.printExpression(node.limit)} ROWS ONLY`))
+      if (noRows) {
+        parts.push(this.line(`OFFSET ${PAST_EVERY_ROW} ROWS`))
+      } else {
+        const offset = node.offset ? this.printRowCount(node.offset, "offset") : "0"
+        parts.push(this.line(`OFFSET ${offset} ROWS`))
+        if (node.limit) {
+          parts.push(this.line(`FETCH NEXT ${this.printRowCount(node.limit, "fetch")} ROWS ONLY`))
+        }
       }
     }
 
@@ -641,6 +649,7 @@ export class MssqlPrinter extends BasePrinter {
   }
 
   protected override printInsert(node: InsertNode): string {
+    if (node.unnest !== undefined) assertFeature(this.info, "PG_ARRAY_FNS")
     if (node.onDuplicateKeyUpdate && node.onDuplicateKeyUpdate.length > 0) {
       assertFeature(this.info, "ON_DUPLICATE_KEY_UPDATE")
     }
@@ -789,7 +798,7 @@ export class MssqlPrinter extends BasePrinter {
     const name = quoteIdentifier(LIMITED_ROWS, this.dialect)
     const rows = this.deeper(() => {
       const select = [
-        this.line(`SELECT TOP (${this.printExpression(node.limit!)}) *`),
+        this.line(`SELECT TOP (${this.printRowCount(node.limit!, "limit")}) *`),
         this.line(`FROM ${this.printTableRef(node.table)}`),
       ]
       if (node.where) select.push(this.line("WHERE"), this.printPredicate(node.where))
@@ -823,6 +832,9 @@ export class MssqlPrinter extends BasePrinter {
    */
   #printUpsert(node: InsertNode, conflict: OnConflictNode): string {
     if (conflict.constraint !== undefined) assertFeature(this.info, "ON_CONFLICT_CONSTRAINT")
+    if (conflict.targetWhere !== undefined) {
+      throw new UnsupportedDialectFeatureError("mssql", "onConflict(columns, { where })")
+    }
     if (node.defaultValues) {
       throw new UnsupportedDialectFeatureError(
         "mssql",

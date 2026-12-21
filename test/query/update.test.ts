@@ -369,20 +369,20 @@ describe("UPDATE SQL on every dialect", () => {
           .limit(10),
       {
         pg: [
-          'WITH "sumak_rows" AS MATERIALIZED (SELECT "id" FROM "users" WHERE ("age" > $1) ORDER BY "age" DESC LIMIT 10 FOR UPDATE) UPDATE "users" SET "active" = $2 WHERE ("id") IN (SELECT "id" FROM "sumak_rows")',
-          [18, false],
+          'WITH "sumak_rows" AS MATERIALIZED (SELECT "id" FROM "users" WHERE ("age" > $1) ORDER BY "age" DESC LIMIT $2 FOR UPDATE) UPDATE "users" SET "active" = $3 WHERE ("id") IN (SELECT "id" FROM "sumak_rows")',
+          [18, 10, false],
         ],
         mysql: [
-          "UPDATE `users` SET `active` = ? WHERE (`age` > ?) ORDER BY `age` DESC LIMIT 10",
-          [false, 18],
+          "UPDATE `users` SET `active` = ? WHERE (`age` > ?) ORDER BY `age` DESC LIMIT ?",
+          [false, 18, 10],
         ],
         sqlite: [
-          'UPDATE "users" SET "active" = ? WHERE ("age" > ?) ORDER BY "age" DESC LIMIT 10',
-          [0, 18],
+          'UPDATE "users" SET "active" = ? WHERE ("age" > ?) ORDER BY "age" DESC LIMIT ?',
+          [0, 18, 10],
         ],
         mssql: [
-          "WITH [sumak_rows] AS (SELECT TOP (10) * FROM [users] WHERE ([age] > @p0) ORDER BY [age] DESC) UPDATE [sumak_rows] SET [active] = @p1",
-          [18, false],
+          "WITH [sumak_rows] AS (SELECT TOP (@p0) * FROM [users] WHERE ([age] > @p1) ORDER BY [age] DESC) UPDATE [sumak_rows] SET [active] = @p2",
+          [10, 18, false],
         ],
       },
     )
@@ -399,20 +399,20 @@ describe("UPDATE SQL on every dialect", () => {
           .limit(10),
       {
         pg: [
-          'WITH "sumak_rows" AS MATERIALIZED (SELECT "id" FROM "users" WHERE ("age" > $1) ORDER BY "age" DESC LIMIT 10 FOR UPDATE) UPDATE "users" SET "active" = $2 WHERE ("id") IN (SELECT "id" FROM "sumak_rows")',
-          [18, false],
+          'WITH "sumak_rows" AS MATERIALIZED (SELECT "id" FROM "users" WHERE ("age" > $1) ORDER BY "age" DESC LIMIT $2 FOR UPDATE) UPDATE "users" SET "active" = $3 WHERE ("id") IN (SELECT "id" FROM "sumak_rows")',
+          [18, 10, false],
         ],
         mysql: [
-          "UPDATE `users` SET `active` = ? WHERE (`age` > ?) ORDER BY `age` DESC LIMIT 10",
-          [false, 18],
+          "UPDATE `users` SET `active` = ? WHERE (`age` > ?) ORDER BY `age` DESC LIMIT ?",
+          [false, 18, 10],
         ],
         sqlite: [
-          'UPDATE "users" SET "active" = ? WHERE ("age" > ?) ORDER BY "age" DESC LIMIT 10',
-          [0, 18],
+          'UPDATE "users" SET "active" = ? WHERE ("age" > ?) ORDER BY "age" DESC LIMIT ?',
+          [0, 18, 10],
         ],
         mssql: [
-          "WITH [sumak_rows] AS (SELECT TOP (10) * FROM [users] WHERE ([age] > @p0) ORDER BY [age] DESC) UPDATE [sumak_rows] SET [active] = @p1",
-          [18, false],
+          "WITH [sumak_rows] AS (SELECT TOP (@p0) * FROM [users] WHERE ([age] > @p1) ORDER BY [age] DESC) UPDATE [sumak_rows] SET [active] = @p2",
+          [10, 18, false],
         ],
       },
     )

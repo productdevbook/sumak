@@ -109,7 +109,7 @@ describe("NULLS FIRST / LAST", () => {
         .orderBy(({ t }: any) => t.x.asc().nullsLast())
         .limit(1),
     )
-    expect(update.sql).toBe("UPDATE `t` SET `s` = ? ORDER BY `x` IS NULL, `x` ASC LIMIT 1")
+    expect(update.sql).toBe("UPDATE `t` SET `s` = ? ORDER BY `x` IS NULL, `x` ASC LIMIT ?")
     const remove = compile("mysql", (db) =>
       db
         .deleteFrom("t")
@@ -117,7 +117,7 @@ describe("NULLS FIRST / LAST", () => {
         .orderBy(({ t }: any) => t.x.desc().nullsFirst())
         .limit(1),
     )
-    expect(remove.sql).toBe("DELETE FROM `t` ORDER BY `x` IS NULL DESC, `x` DESC LIMIT 1")
+    expect(remove.sql).toBe("DELETE FROM `t` ORDER BY `x` IS NULL DESC, `x` DESC LIMIT ?")
   })
 
   it("writes the parameters of the key twice, in printed order", () => {
@@ -129,12 +129,12 @@ describe("NULLS FIRST / LAST", () => {
         .orderBy(({ t }: any) => t.x.add(5).asc().nullsLast())
         .limit(3)
     expect(compile("mysql", query)).toMatchObject({
-      sql: "SELECT `id` FROM `t` WHERE (`id` > ?) ORDER BY (`x` + ?) IS NULL, (`x` + ?) ASC LIMIT 3",
-      params: [1, 5, 5],
+      sql: "SELECT `id` FROM `t` WHERE (`id` > ?) ORDER BY (`x` + ?) IS NULL, (`x` + ?) ASC LIMIT ?",
+      params: [1, 5, 5, 3],
     })
     expect(compile("mssql", query)).toMatchObject({
-      sql: "SELECT TOP 3 [id] FROM [t] WHERE ([id] > @p0) ORDER BY CASE WHEN ([x] + @p1) IS NULL THEN 1 ELSE 0 END, ([x] + @p2) ASC",
-      params: [1, 5, 5],
+      sql: "SELECT TOP (@p0) [id] FROM [t] WHERE ([id] > @p1) ORDER BY CASE WHEN ([x] + @p2) IS NULL THEN 1 ELSE 0 END, ([x] + @p3) ASC",
+      params: [3, 1, 5, 5],
     })
   })
 

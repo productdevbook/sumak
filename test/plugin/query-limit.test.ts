@@ -29,7 +29,8 @@ describe("QueryLimitPlugin", () => {
       }),
     })
     const q = db.selectFrom("users").select("id").toSQL()
-    expect(q.sql).toContain("LIMIT 1000")
+    expect(q.sql).toContain("LIMIT $1")
+    expect(q.params).toEqual([1000])
   })
 
   it("custom maxRows", () => {
@@ -43,7 +44,8 @@ describe("QueryLimitPlugin", () => {
       }),
     })
     const q = db.selectFrom("users").select("id").toSQL()
-    expect(q.sql).toContain("LIMIT 100")
+    expect(q.sql).toContain("LIMIT $1")
+    expect(q.params).toEqual([100])
   })
 
   it("does NOT override existing LIMIT", () => {
@@ -57,8 +59,8 @@ describe("QueryLimitPlugin", () => {
       }),
     })
     const q = db.selectFrom("users").select("id").limit(5).toSQL()
-    expect(q.sql).toContain("LIMIT 5")
-    expect(q.sql).not.toContain("LIMIT 1000")
+    expect(q.sql).toContain("LIMIT $1")
+    expect(q.params).toEqual([5])
   })
 
   it("does not affect INSERT", () => {
@@ -124,21 +126,21 @@ describe("queryLimit limits only the statement itself", () => {
         )
         .toSQL().sql,
     ).toBe(
-      'SELECT "id" AS "id", (SELECT COUNT(*) AS "n" FROM "posts") AS "posts" FROM "users" WHERE (("id" IN (SELECT "userId" FROM "posts")) AND (EXISTS (SELECT "id" FROM "posts" WHERE ("userId" = "users"."id")))) LIMIT 2',
+      'SELECT "id" AS "id", (SELECT COUNT(*) AS "n" FROM "posts") AS "posts" FROM "users" WHERE (("id" IN (SELECT "userId" FROM "posts")) AND (EXISTS (SELECT "id" FROM "posts" WHERE ("userId" = "users"."id")))) LIMIT $1',
     )
   })
 
   it("leaves a derived table, a CTE and the operands of a set operation whole", () => {
     const derived = db.selectFrom(postIds().as("t")).select("userId")
     expect(derived.toSQL().sql).toBe(
-      'SELECT "userId" FROM (SELECT "userId" FROM "posts") AS "t" LIMIT 2',
+      'SELECT "userId" FROM (SELECT "userId" FROM "posts") AS "t" LIMIT $1',
     )
     expect(db.selectFrom("users").with("c", postIds()).select("id").toSQL().sql).toBe(
-      'WITH "c" AS (SELECT "userId" FROM "posts") SELECT "id" FROM "users" LIMIT 2',
+      'WITH "c" AS (SELECT "userId" FROM "posts") SELECT "id" FROM "users" LIMIT $1',
     )
     expect(
       db.selectFrom("users").select("id").union(db.selectFrom("posts").select("id")).toSQL().sql,
-    ).toBe('SELECT "id" FROM "users" UNION SELECT "id" FROM "posts" LIMIT 2')
+    ).toBe('SELECT "id" FROM "users" UNION SELECT "id" FROM "posts" LIMIT $1')
   })
 
   it("leaves the subqueries and the source of a write whole", () => {
@@ -165,9 +167,9 @@ describe("queryLimit limits only the statement itself", () => {
       'CREATE VIEW "v" AS SELECT "id" FROM "users"',
     )
     expect(db.compile({ type: "explain", statement: select }).sql).toBe(
-      'EXPLAIN SELECT "id" FROM "users" LIMIT 2',
+      'EXPLAIN SELECT "id" FROM "users" LIMIT $1',
     )
-    expect(db.compile(select).sql).toBe('SELECT "id" FROM "users" LIMIT 2')
+    expect(db.compile(select).sql).toBe('SELECT "id" FROM "users" LIMIT $1')
   })
 
   it("prints the limit once on every dialect", () => {
@@ -180,13 +182,13 @@ describe("queryLimit limits only the statement itself", () => {
         .toSQL().sql
     }
     expect(sqlOf(mysqlDialect())).toBe(
-      "SELECT `id` FROM `users` WHERE (`id` IN (SELECT `userId` FROM `posts`)) LIMIT 2",
+      "SELECT `id` FROM `users` WHERE (`id` IN (SELECT `userId` FROM `posts`)) LIMIT ?",
     )
     expect(sqlOf(sqliteDialect())).toBe(
-      'SELECT "id" FROM "users" WHERE ("id" IN (SELECT "userId" FROM "posts")) LIMIT 2',
+      'SELECT "id" FROM "users" WHERE ("id" IN (SELECT "userId" FROM "posts")) LIMIT ?',
     )
     expect(sqlOf(mssqlDialect())).toBe(
-      "SELECT TOP 2 [id] FROM [users] WHERE ([id] IN (SELECT [userId] FROM [posts]))",
+      "SELECT TOP (@p0) [id] FROM [users] WHERE ([id] IN (SELECT [userId] FROM [posts]))",
     )
   })
 

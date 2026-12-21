@@ -289,10 +289,13 @@ describe("SELECT SQL on every dialect", () => {
 
   it("limit and offset", () => {
     expectSql((q) => q.selectFrom("users").select("id").orderBy("id").limit(10).offset(20), {
-      pg: ['SELECT "id" FROM "users" ORDER BY "id" ASC LIMIT 10 OFFSET 20'],
-      mysql: ["SELECT `id` FROM `users` ORDER BY `id` ASC LIMIT 10 OFFSET 20"],
-      sqlite: ['SELECT "id" FROM "users" ORDER BY "id" ASC LIMIT 10 OFFSET 20'],
-      mssql: ["SELECT [id] FROM [users] ORDER BY [id] ASC OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY"],
+      pg: ['SELECT "id" FROM "users" ORDER BY "id" ASC LIMIT $1 OFFSET $2', [10, 20]],
+      mysql: ["SELECT `id` FROM `users` ORDER BY `id` ASC LIMIT ? OFFSET ?", [10, 20]],
+      sqlite: ['SELECT "id" FROM "users" ORDER BY "id" ASC LIMIT ? OFFSET ?', [10, 20]],
+      mssql: [
+        "SELECT [id] FROM [users] ORDER BY [id] ASC OFFSET @p0 ROWS FETCH NEXT @p1 ROWS ONLY",
+        [20, 10],
+      ],
     })
   })
 
@@ -503,10 +506,12 @@ describe("SELECT SQL on every dialect", () => {
           .select(({ users, latest }) => ({ name: users.name, title: latest.title })),
       {
         pg: [
-          'SELECT "users"."name" AS "name", "latest"."title" AS "title" FROM "users" INNER JOIN LATERAL (SELECT "title" FROM "posts" WHERE ("userId" = "users"."id") LIMIT 1) AS "latest" ON ("latest"."title" IS NOT NULL)',
+          'SELECT "users"."name" AS "name", "latest"."title" AS "title" FROM "users" INNER JOIN LATERAL (SELECT "title" FROM "posts" WHERE ("userId" = "users"."id") LIMIT $1) AS "latest" ON ("latest"."title" IS NOT NULL)',
+          [1],
         ],
         mysql: [
-          "SELECT `users`.`name` AS `name`, `latest`.`title` AS `title` FROM `users` INNER JOIN LATERAL (SELECT `title` FROM `posts` WHERE (`userId` = `users`.`id`) LIMIT 1) AS `latest` ON (`latest`.`title` IS NOT NULL)",
+          "SELECT `users`.`name` AS `name`, `latest`.`title` AS `title` FROM `users` INNER JOIN LATERAL (SELECT `title` FROM `posts` WHERE (`userId` = `users`.`id`) LIMIT ?) AS `latest` ON (`latest`.`title` IS NOT NULL)",
+          [1],
         ],
         sqlite: { throws: "LATERAL JOIN is not supported in sqlite" },
         mssql: {
@@ -862,7 +867,7 @@ describe("immutability", () => {
     const base = q.selectFrom("users").select("id")
     const a = base.limit(1)
     const b = base.innerJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
-    expect(a.toSQL().sql).toBe('SELECT "id" FROM "users" LIMIT 1')
+    expect(a.toSQL().sql).toBe('SELECT "id" FROM "users" LIMIT $1')
     expect(b.toSQL().sql).toBe(
       'SELECT "id" FROM "users" INNER JOIN "posts" ON ("posts"."userId" = "users"."id")',
     )
@@ -998,7 +1003,7 @@ describe("odds and ends", () => {
   it("$call hands the builder to a function", () => {
     const paged = <B extends { limit(n: number): B }>(b: B) => b.limit(5)
     expect(q.selectFrom("users").select("id").$call(paged).toSQL().sql).toBe(
-      'SELECT "id" FROM "users" LIMIT 5',
+      'SELECT "id" FROM "users" LIMIT $1',
     )
   })
 

@@ -2,6 +2,7 @@ import { createSelectNode } from "../ast/nodes.ts"
 import type { ExpressionNode, SelectNode } from "../ast/nodes.ts"
 import { InvalidQueryError, UnsupportedDialectFeatureError } from "../errors.ts"
 import { outputOf, resolveOutputKey } from "./order-nulls.ts"
+import { rowCountParam } from "./row-count.ts"
 
 const DERIVED = "sumak_d"
 const RANK = "sumak_rank"
@@ -86,7 +87,12 @@ export function rankedSelect(node: SelectNode, dialect: string): SelectNode {
       },
       alias: DERIVED,
     },
-    where: { type: "binary_op", op: "<=", left: rankColumn, right: node.limit! },
+    where: {
+      type: "binary_op",
+      op: "<=",
+      left: rankColumn,
+      right: rowCountParam(node.limit!, "limit") ?? node.limit!,
+    },
     orderBy: [{ expr: rankColumn, direction: "ASC" }],
   }
 }

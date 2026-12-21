@@ -202,7 +202,7 @@ describe("Clean callback API", () => {
       expect(r.sql).toContain("WHERE")
       expect(r.sql).toContain("ORDER BY")
       expect(r.sql).toContain("LIMIT")
-      expect(r.params).toEqual([18, true])
+      expect(r.params).toEqual([18, true, 10])
     })
   })
 

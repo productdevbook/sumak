@@ -1,3 +1,4 @@
+import { closest } from "./utils/suggest.ts"
 import { utf8Length } from "./utils/utf8.ts"
 
 export type SumakErrorCode =
@@ -205,10 +206,20 @@ export class UnknownColumnError extends SumakError {
   readonly code = "SUMAK_QUERY_UNKNOWN_COLUMN"
   readonly table: string
   readonly column: string
-  constructor(args: { table: string; column: string }) {
-    super(`"${args.column}" is not a column of "${args.table}"`)
+  constructor(args: {
+    table: string | readonly string[]
+    column: string
+    known?: Iterable<string> | undefined
+  }) {
+    const tables = typeof args.table === "string" ? [args.table] : args.table
+    const near = closest(args.column, args.known ?? [])
+    super(
+      `"${args.column}" is not a column of ${tables.map((t) => `"${t}"`).join(" or ")}${
+        near === undefined ? "" : `. Did you mean "${near}"?`
+      }`,
+    )
     this.name = "UnknownColumnError"
-    this.table = args.table
+    this.table = tables.join(", ")
     this.column = args.column
   }
 }

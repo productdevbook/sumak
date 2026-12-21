@@ -85,20 +85,20 @@ describe("cursor", () => {
           }),
       {
         pg: [
-          'SELECT "id" FROM "events" WHERE (("points" < $1) OR (("points" = $2) AND ("id" > $3))) ORDER BY "points" DESC, "id" ASC LIMIT 20',
-          [10, 10, 5],
+          'SELECT "id" FROM "events" WHERE (("points" < $1) OR (("points" = $2) AND ("id" > $3))) ORDER BY "points" DESC, "id" ASC LIMIT $4',
+          [10, 10, 5, 20],
         ],
         mysql: [
-          "SELECT `id` FROM `events` WHERE ((`points` < ?) OR ((`points` = ?) AND (`id` > ?))) ORDER BY `points` DESC, `id` ASC LIMIT 20",
-          [10, 10, 5],
+          "SELECT `id` FROM `events` WHERE ((`points` < ?) OR ((`points` = ?) AND (`id` > ?))) ORDER BY `points` DESC, `id` ASC LIMIT ?",
+          [10, 10, 5, 20],
         ],
         sqlite: [
-          'SELECT "id" FROM "events" WHERE (("points" < ?) OR (("points" = ?) AND ("id" > ?))) ORDER BY "points" DESC, "id" ASC LIMIT 20',
-          [10, 10, 5],
+          'SELECT "id" FROM "events" WHERE (("points" < ?) OR (("points" = ?) AND ("id" > ?))) ORDER BY "points" DESC, "id" ASC LIMIT ?',
+          [10, 10, 5, 20],
         ],
         mssql: [
-          "SELECT TOP 20 [id] FROM [events] WHERE (([points] < @p0) OR (([points] = @p1) AND ([id] > @p2))) ORDER BY [points] DESC, [id] ASC",
-          [10, 10, 5],
+          "SELECT TOP (@p0) [id] FROM [events] WHERE (([points] < @p1) OR (([points] = @p2) AND ([id] > @p3))) ORDER BY [points] DESC, [id] ASC",
+          [20, 10, 10, 5],
         ],
       },
     )
@@ -112,10 +112,13 @@ describe("cursor", () => {
           .select("id")
           .cursor(({ events }) => events.id, { before: 5, limit: 20 }),
       {
-        pg: ['SELECT "id" FROM "events" WHERE ("id" < $1) ORDER BY "id" DESC LIMIT 20', [5]],
-        mysql: ["SELECT `id` FROM `events` WHERE (`id` < ?) ORDER BY `id` DESC LIMIT 20", [5]],
-        sqlite: ['SELECT "id" FROM "events" WHERE ("id" < ?) ORDER BY "id" DESC LIMIT 20', [5]],
-        mssql: ["SELECT TOP 20 [id] FROM [events] WHERE ([id] < @p0) ORDER BY [id] DESC", [5]],
+        pg: ['SELECT "id" FROM "events" WHERE ("id" < $1) ORDER BY "id" DESC LIMIT $2', [5, 20]],
+        mysql: ["SELECT `id` FROM `events` WHERE (`id` < ?) ORDER BY `id` DESC LIMIT ?", [5, 20]],
+        sqlite: ['SELECT "id" FROM "events" WHERE ("id" < ?) ORDER BY "id" DESC LIMIT ?', [5, 20]],
+        mssql: [
+          "SELECT TOP (@p0) [id] FROM [events] WHERE ([id] < @p1) ORDER BY [id] DESC",
+          [20, 5],
+        ],
       },
     )
   })
@@ -128,10 +131,10 @@ describe("cursor", () => {
           .select("id")
           .cursor(({ events }) => events.id, { limit: 20 }),
       {
-        pg: ['SELECT "id" FROM "events" ORDER BY "id" ASC LIMIT 20'],
-        mysql: ["SELECT `id` FROM `events` ORDER BY `id` ASC LIMIT 20"],
-        sqlite: ['SELECT "id" FROM "events" ORDER BY "id" ASC LIMIT 20'],
-        mssql: ["SELECT TOP 20 [id] FROM [events] ORDER BY [id] ASC"],
+        pg: ['SELECT "id" FROM "events" ORDER BY "id" ASC LIMIT $1', [20]],
+        mysql: ["SELECT `id` FROM `events` ORDER BY `id` ASC LIMIT ?", [20]],
+        sqlite: ['SELECT "id" FROM "events" ORDER BY "id" ASC LIMIT ?', [20]],
+        mssql: ["SELECT TOP (@p0) [id] FROM [events] ORDER BY [id] ASC", [20]],
       },
     )
   })
@@ -146,8 +149,8 @@ describe("cursor", () => {
           .cursor(({ events }) => events.id, { after: 7, limit: 5 }),
       {
         pg: [
-          'SELECT "id" FROM "events" WHERE (("active" = $1) AND ("id" > $2)) ORDER BY "id" ASC LIMIT 5',
-          [true, 7],
+          'SELECT "id" FROM "events" WHERE (("active" = $1) AND ("id" > $2)) ORDER BY "id" ASC LIMIT $3',
+          [true, 7, 5],
         ],
       },
     )

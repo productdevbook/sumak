@@ -36,7 +36,7 @@ const latest =
       .as("latest")
 
 const SUBQUERY =
-  "(SELECT TOP 1 [title] FROM [posts] WHERE ([userId] = [users].[id]) ORDER BY [id] DESC) AS [latest]"
+  "(SELECT TOP (@p0) [title] FROM [posts] WHERE ([userId] = [users].[id]) ORDER BY [id] DESC) AS [latest]"
 
 const over = (db: AnyDb, method: string, on?: unknown) =>
   db.selectFrom("users")[method](latest(db), on).select("name", "title").toSQL().sql
@@ -55,7 +55,7 @@ describe("lateral joins", () => {
     ["leftJoinLateral", "LEFT"],
   ])("%s without a condition is ON TRUE on PostgreSQL and MySQL", (method, join) => {
     expect(over(pg, method)).toBe(
-      `SELECT "name", "title" FROM "users" ${join} JOIN LATERAL (SELECT "title" FROM "posts" WHERE ("userId" = "users"."id") ORDER BY "id" DESC LIMIT 1) AS "latest" ON TRUE`,
+      `SELECT "name", "title" FROM "users" ${join} JOIN LATERAL (SELECT "title" FROM "posts" WHERE ("userId" = "users"."id") ORDER BY "id" DESC LIMIT $1) AS "latest" ON TRUE`,
     )
     expect(over(mysql, method)).toContain(` ${join} JOIN LATERAL (`)
     expect(over(mysql, method)).toMatch(/AS `latest` ON TRUE$/)

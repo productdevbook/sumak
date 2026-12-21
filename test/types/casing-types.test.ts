@@ -31,9 +31,9 @@ describe("casing and .name() leave the types on keys", () => {
 
   it("the database name is not a column", () => {
     // @ts-expect-error user_name is the database name, not the key
-    db.selectFrom("users").select("user_name")
+    expect(() => db.selectFrom("users").select("user_name")).toThrow("not a column")
     // @ts-expect-error nick is the database name, not the key
-    db.selectFrom("users").select("nick")
+    expect(() => db.selectFrom("users").select("nick")).toThrow("not a column")
   })
 
   it("an insert row takes keys", () => {
@@ -45,11 +45,13 @@ describe("casing and .name() leave the types on keys", () => {
   })
 
   it("the scope holds keys", () => {
-    db.selectFrom("users").where(({ users }) => {
-      expectTypeOf(users.createdAt).not.toBeAny()
-      // @ts-expect-error created_at is not a key
-      users.created_at
-      return users.orgId.eq(1)
-    })
+    expect(() =>
+      db.selectFrom("users").where(({ users }) => {
+        expectTypeOf(users.createdAt).not.toBeAny()
+        // @ts-expect-error created_at is not a key
+        users.created_at
+        return users.orgId.eq(1)
+      }),
+    ).toThrow("not a column")
   })
 })

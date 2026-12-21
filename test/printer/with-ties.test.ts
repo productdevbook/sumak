@@ -38,31 +38,31 @@ const top = (db: any) =>
 describe("limit() with ties", () => {
   it("prints the native form on pg, mariadb and mssql", () => {
     expect(compile("pg", top).sql).toBe(
-      'SELECT "id" FROM "t" ORDER BY "score" DESC FETCH FIRST 10 ROWS WITH TIES',
+      'SELECT "id" FROM "t" ORDER BY "score" DESC FETCH FIRST $1 ROWS WITH TIES',
     )
     expect(compile("mariadb", top).sql).toBe(
-      "SELECT `id` FROM `t` ORDER BY `score` DESC FETCH FIRST 10 ROWS WITH TIES",
+      "SELECT `id` FROM `t` ORDER BY `score` DESC FETCH FIRST ? ROWS WITH TIES",
     )
     expect(compile("mssql", top).sql).toBe(
-      "SELECT TOP (10) WITH TIES [id] FROM [t] ORDER BY [score] DESC",
+      "SELECT TOP (@p0) WITH TIES [id] FROM [t] ORDER BY [score] DESC",
     )
   })
 
   it("ranks a derived table on mysql and sqlite", () => {
     expect(compile("mysql", top).sql).toBe(
-      "SELECT `id` FROM (SELECT `id`, RANK() OVER (ORDER BY `score` DESC) AS `sumak_rank` FROM `t`) AS `sumak_d` WHERE (`sumak_rank` <= 10) ORDER BY `sumak_rank` ASC",
+      "SELECT `id` FROM (SELECT `id`, RANK() OVER (ORDER BY `score` DESC) AS `sumak_rank` FROM `t`) AS `sumak_d` WHERE (`sumak_rank` <= ?) ORDER BY `sumak_rank` ASC",
     )
     expect(compile("sqlite", top).sql).toBe(
-      'SELECT "id" FROM (SELECT "id", RANK() OVER (ORDER BY "score" DESC) AS "sumak_rank" FROM "t") AS "sumak_d" WHERE ("sumak_rank" <= 10) ORDER BY "sumak_rank" ASC',
+      'SELECT "id" FROM (SELECT "id", RANK() OVER (ORDER BY "score" DESC) AS "sumak_rank" FROM "t") AS "sumak_d" WHERE ("sumak_rank" <= ?) ORDER BY "sumak_rank" ASC',
     )
   })
 
   it("puts the offset in front on pg and mariadb and refuses it elsewhere", () => {
     const paged = (db: any) => top(db).offset(5)
     expect(compile("pg", paged).sql).toBe(
-      'SELECT "id" FROM "t" ORDER BY "score" DESC OFFSET 5 ROWS FETCH NEXT 10 ROWS WITH TIES',
+      'SELECT "id" FROM "t" ORDER BY "score" DESC OFFSET $1 ROWS FETCH NEXT $2 ROWS WITH TIES',
     )
-    expect(compile("mariadb", paged).sql).toMatch(/ OFFSET 5 ROWS FETCH NEXT 10 ROWS WITH TIES$/)
+    expect(compile("mariadb", paged).sql).toMatch(/ OFFSET \? ROWS FETCH NEXT \? ROWS WITH TIES$/)
     for (const engine of ["mssql", "mysql", "sqlite"] as const) {
       expect(() => compile(engine, paged)).toThrow(UnsupportedDialectFeatureError)
     }
@@ -86,8 +86,8 @@ describe("limit() with ties", () => {
         .orderBy("total", "DESC", "FIRST")
         .limit(4, { withTies: true })
     expect(compile("mysql", query)).toMatchObject({
-      sql: "WITH `c` AS (SELECT `id`, `score` FROM `t` WHERE (`id` > ?)) SELECT `id`, `total` FROM (SELECT `id` AS `id`, SUM(`score`) AS `total`, RANK() OVER (ORDER BY SUM(`score`) IS NULL DESC, SUM(`score`) DESC) AS `sumak_rank` FROM `c` WHERE (`id` > ?) GROUP BY `id` HAVING (SUM(`score`) > ?)) AS `sumak_d` WHERE (`sumak_rank` <= 4) ORDER BY `sumak_rank` ASC",
-      params: [1, 2, 3],
+      sql: "WITH `c` AS (SELECT `id`, `score` FROM `t` WHERE (`id` > ?)) SELECT `id`, `total` FROM (SELECT `id` AS `id`, SUM(`score`) AS `total`, RANK() OVER (ORDER BY SUM(`score`) IS NULL DESC, SUM(`score`) DESC) AS `sumak_rank` FROM `c` WHERE (`id` > ?) GROUP BY `id` HAVING (SUM(`score`) > ?)) AS `sumak_d` WHERE (`sumak_rank` <= ?) ORDER BY `sumak_rank` ASC",
+      params: [1, 2, 3, 4],
     })
   })
 
@@ -132,14 +132,14 @@ describe("limit() with ties", () => {
         expect(() => compile(engine, query)).toThrow(/a column position/)
       }
       expect(compile("pg", query).sql).toBe(
-        'SELECT "id" FROM "t" ORDER BY 1 ASC FETCH FIRST 1 ROWS WITH TIES',
+        'SELECT "id" FROM "t" ORDER BY 1 ASC FETCH FIRST $1 ROWS WITH TIES',
       )
     }
   })
 
   it("is dropped by a later limit() and by clearLimit()", () => {
     expect(compile("pg", (db) => top(db).limit(3)).sql).toBe(
-      'SELECT "id" FROM "t" ORDER BY "score" DESC LIMIT 3',
+      'SELECT "id" FROM "t" ORDER BY "score" DESC LIMIT $1',
     )
     expect(compile("pg", (db) => top(db).clearLimit()).sql).toBe(
       'SELECT "id" FROM "t" ORDER BY "score" DESC',
@@ -153,8 +153,8 @@ describe("limit() with ties", () => {
       plugins: [multiTenant({ tables: ["t"], column: "orgId", tenantId: () => 7 } as any)],
     })
     expect(top(db).toSQL()).toMatchObject({
-      sql: 'SELECT "id" FROM (SELECT "id", RANK() OVER (ORDER BY "score" DESC) AS "sumak_rank" FROM "t" WHERE ("org_id" = ?)) AS "sumak_d" WHERE ("sumak_rank" <= 10) ORDER BY "sumak_rank" ASC',
-      params: [7],
+      sql: 'SELECT "id" FROM (SELECT "id", RANK() OVER (ORDER BY "score" DESC) AS "sumak_rank" FROM "t" WHERE ("org_id" = ?)) AS "sumak_d" WHERE ("sumak_rank" <= ?) ORDER BY "sumak_rank" ASC',
+      params: [7, 10],
     })
   })
 
@@ -162,7 +162,7 @@ describe("limit() with ties", () => {
     const query = (db: any) =>
       db.selectFrom("t").selectAll().orderBy("score").limit(1, { withTies: true })
     expect(compile("sqlite", query).sql).toBe(
-      'SELECT "id", "score", "orgId" FROM (SELECT "t"."id", "t"."score", "t"."org_id" AS "orgId", RANK() OVER (ORDER BY "t"."score" ASC) AS "sumak_rank" FROM "t") AS "sumak_d" WHERE ("sumak_rank" <= 1) ORDER BY "sumak_rank" ASC',
+      'SELECT "id", "score", "orgId" FROM (SELECT "t"."id", "t"."score", "t"."org_id" AS "orgId", RANK() OVER (ORDER BY "t"."score" ASC) AS "sumak_rank" FROM "t") AS "sumak_d" WHERE ("sumak_rank" <= ?) ORDER BY "sumak_rank" ASC',
     )
   })
 
@@ -170,7 +170,7 @@ describe("limit() with ties", () => {
     const query = (db: any) =>
       db.selectFrom("t").select("orgId").orderBy("score").limit(2, { withTies: true })
     expect(compile("sqlite", query).sql).toBe(
-      'SELECT "orgId" FROM (SELECT "org_id" AS "orgId", RANK() OVER (ORDER BY "score" ASC) AS "sumak_rank" FROM "t") AS "sumak_d" WHERE ("sumak_rank" <= 2) ORDER BY "sumak_rank" ASC',
+      'SELECT "orgId" FROM (SELECT "org_id" AS "orgId", RANK() OVER (ORDER BY "score" ASC) AS "sumak_rank" FROM "t") AS "sumak_d" WHERE ("sumak_rank" <= ?) ORDER BY "sumak_rank" ASC',
     )
   })
 })

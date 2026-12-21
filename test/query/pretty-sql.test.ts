@@ -40,14 +40,14 @@ describe("toSQL({ pretty: true })", () => {
         'SELECT "a"."id" AS "id", (',
         '  SELECT "id"',
         '  FROM "posts"',
-        "  LIMIT 1",
+        "  LIMIT $2",
         ') AS "n"',
         'FROM "a"',
         'INNER JOIN "posts" ON ("posts"."userId" = "a"."id")',
-        'WHERE ("a"."name" = $2)',
+        'WHERE ("a"."name" = $3)',
         'ORDER BY "title" ASC',
-        "LIMIT 10",
-        "OFFSET 5",
+        "LIMIT $4",
+        "OFFSET $5",
       ),
     )
   })
@@ -199,20 +199,20 @@ describe("toSQL({ pretty: true })", () => {
         '  FROM "users"',
         '  WHERE ("age" > $1)',
         '  ORDER BY "age" ASC',
-        "  LIMIT 2",
+        "  LIMIT $2",
         "  FOR UPDATE",
         ")",
         'DELETE FROM "users"',
         'WHERE ("id") IN (SELECT "id" FROM "sumak_rows")',
       ),
-      params: [1],
+      params: [1, 2],
     })
     expect(first(mssql as never).toSQL({ pretty: true }).sql).toBe(
       lines(
         "WITH [sumak_rows] AS (",
-        "  SELECT TOP (2) *",
+        "  SELECT TOP (@p0) *",
         "  FROM [users]",
-        "  WHERE ([age] > @p0)",
+        "  WHERE ([age] > @p1)",
         "  ORDER BY [age] ASC",
         ")",
         "DELETE FROM [sumak_rows]",
@@ -258,10 +258,10 @@ describe("toSQL({ pretty: true })", () => {
         .limit(2, { withTies: true })
         .toSQL({ pretty: true }).sql
     expect(top(pg)).toBe(
-      lines('SELECT "id"', 'FROM "users"', 'ORDER BY "age" DESC', "FETCH FIRST 2 ROWS WITH TIES"),
+      lines('SELECT "id"', 'FROM "users"', 'ORDER BY "age" DESC', "FETCH FIRST $1 ROWS WITH TIES"),
     )
     expect(top(mssql as never)).toBe(
-      lines("SELECT TOP (2) WITH TIES [id]", "FROM [users]", "ORDER BY [age] DESC"),
+      lines("SELECT TOP (@p0) WITH TIES [id]", "FROM [users]", "ORDER BY [age] DESC"),
     )
     expect(top(mysql as never)).toBe(
       lines(
@@ -270,7 +270,7 @@ describe("toSQL({ pretty: true })", () => {
         "  SELECT `id`, RANK() OVER (ORDER BY `age` DESC) AS `sumak_rank`",
         "  FROM `users`",
         ") AS `sumak_d`",
-        "WHERE (`sumak_rank` <= 2)",
+        "WHERE (`sumak_rank` <= ?)",
         "ORDER BY `sumak_rank` ASC",
       ),
     )

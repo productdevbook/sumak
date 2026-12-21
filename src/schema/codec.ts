@@ -1,6 +1,7 @@
-import { InvalidParameterError, ResultDecodeError } from "../errors.ts"
+import { InvalidArgumentError, InvalidParameterError, ResultDecodeError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
 import { Bound } from "../utils/bind.ts"
+import { nonNegativeInteger } from "../utils/integer.ts"
 
 /** The wire value: what a driver may be handed for one parameter. */
 export type Wire = null | boolean | number | bigint | string | Date | Uint8Array
@@ -267,6 +268,35 @@ export const numericNumberCodec: Codec<string | number> = {
   passes: { encode: ALL },
 }
 
+/**
+ * What a LIMIT or OFFSET parameter must be. Unlike a column's codec it also sees `null`: PostgreSQL
+ * and MySQL read some wrong values as "no limit". @internal
+ */
+export class RowCountCodec implements Codec<number> {
+  readonly name = "row count"
+  readonly #method: string
+  readonly #positive: boolean
+
+  constructor(method: string, positive = false) {
+    this.#method = method
+    this.#positive = positive
+  }
+
+  encode(value: number): number {
+    const count = nonNegativeInteger(value, this.#method)
+    if (count === 0 && this.#positive) {
+      throw new InvalidArgumentError(
+        `${this.#method} needs a positive integer in FETCH NEXT on SQL Server, got 0`,
+      )
+    }
+    return count
+  }
+
+  decode(value: unknown): number {
+    return value as number
+  }
+}
+
 /** Tags of computed columns: what an aggregate or a JSON function returns. @internal */
 export const countCodec: Codec<number> = {
   name: "count",
@@ -334,6 +364,7 @@ export function encodeParam(
   position: number,
   column: string | undefined,
 ): unknown {
+  if (codec instanceof RowCountCodec) return codec.encode(value as number)
   if (value === null || value === undefined) return value
   if (codec === undefined) return encodeByValue(value, dialect)
   if (codec.passes?.encode?.includes(dialect)) return value

@@ -22,6 +22,7 @@ import { paramTypeOf } from "../schema/param-type.ts"
 import type { SQLDialect } from "../types.ts"
 import { cteNames, findTable, resolveColumn, scopeOf, statementRefs } from "./scope-resolve.ts"
 import type { Scope as ScopeOf } from "./scope-resolve.ts"
+import { unnestTypes } from "./unnest.ts"
 
 type Columns = Readonly<Record<string, ColumnBuilder<any, any, any>>>
 
@@ -134,9 +135,17 @@ class Annotate extends ASTWalker {
     return this.#within(this.#scopeOf(node), () => super.visitDelete(node))
   }
 
+  #unnested(node: InsertNode, scope: Scope): InsertNode {
+    if (node.unnest === undefined || !this.#pg) return node
+    const target = scope.sources.get(node.table.alias ?? node.table.name)
+    const columns = target?.kind === "table" ? target.table?.columns : undefined
+    return Object.freeze({ ...node, unnest: { types: unnestTypes(node, columns) } })
+  }
+
   override visitInsert(node: InsertNode): InsertNode {
     const table = node.table.alias ?? node.table.name
-    return this.#within(this.#scopeOf(node), () => {
+    const scope = this.#scopeOf(node)
+    return this.#within(scope, () => {
       const outer = this.#inserted
       this.#inserted = table
       let visited: InsertNode
@@ -145,7 +154,7 @@ class Annotate extends ASTWalker {
       } finally {
         this.#inserted = outer
       }
-      if (!this.#typed && !this.#marks) return visited
+      if (!this.#typed && !this.#marks) return this.#unnested(visited, scope)
       let changed = false
       const conflict = visited.onConflict
       if (this.#typed && conflict !== undefined && conflict.action !== "nothing") {
@@ -165,7 +174,7 @@ class Annotate extends ASTWalker {
           return next
         }),
       )
-      return changed ? Object.freeze({ ...visited, values }) : visited
+      return this.#unnested(changed ? Object.freeze({ ...visited, values }) : visited, scope)
     })
   }
 

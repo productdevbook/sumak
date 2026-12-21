@@ -50,6 +50,7 @@ import type {
   MergeWhenNotMatched,
   MergeWhenNotMatchedBySource,
 } from "../ast/nodes.ts"
+import { assertConstantTarget } from "../ast/parameterless.ts"
 import { isPlaceholder } from "../builder/compiled.ts"
 import { assertFeature } from "../dialect/features.ts"
 import type { DialectLike } from "../dialect/types.ts"
@@ -66,7 +67,7 @@ import { LateValue } from "../plugin/late-bound.ts"
 import { encodeParam } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { CompiledQuery, ParamType, SetOperator, SQLDialect } from "../types.ts"
-import { bindParam } from "../utils/bind.ts"
+import { Bound, bindParam } from "../utils/bind.ts"
 import { quoteAlias, quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { assertValuesRows } from "../utils/limits.ts"
 import { formatParam } from "../utils/param.ts"
@@ -87,6 +88,8 @@ import {
   WINDOW_ONLY_FUNCTIONS,
 } from "./function-tables.ts"
 import { assertTies } from "./ranked-select.ts"
+import { rowCountParam } from "./row-count.ts"
+import type { RowCountKind } from "./row-count.ts"
 import {
   collectSetOperationCtes,
   hasDistinctOn,
@@ -225,13 +228,14 @@ export class BasePrinter implements Printer {
     const parts: string[] = []
     if (node.withTies) {
       assertFeature(this.info, "FETCH_WITH_TIES")
-      if (node.offset) parts.push(this.line(`OFFSET ${this.printExpression(node.offset)} ROWS`))
+      if (node.offset)
+        parts.push(this.line(`OFFSET ${this.printRowCount(node.offset, "offset")} ROWS`))
       const fetch = node.offset ? "FETCH NEXT" : "FETCH FIRST"
-      parts.push(this.line(`${fetch} ${this.printExpression(node.limit!)} ROWS WITH TIES`))
+      parts.push(this.line(`${fetch} ${this.printRowCount(node.limit!, "limit")} ROWS WITH TIES`))
       return parts
     }
-    if (node.limit) parts.push(this.line("LIMIT"), this.printExpression(node.limit))
-    if (node.offset) parts.push(this.line("OFFSET"), this.printExpression(node.offset))
+    if (node.limit) parts.push(this.line("LIMIT"), this.printRowCount(node.limit, "limit"))
+    if (node.offset) parts.push(this.line("OFFSET"), this.printRowCount(node.offset, "offset"))
     return parts
   }
 
@@ -387,7 +391,56 @@ export class BasePrinter implements Printer {
     return items.map((g) => this.printExpression(g)).join(", ")
   }
 
+  /**
+   * The rows as one array per column, so the text does not depend on how many there are. The
+   * columns that hold one expression follow the arrays in the select list.
+   */
+  protected printUnnest(node: InsertNode): { columns: string[]; select: string } {
+    const types = node.unnest?.types
+    if (types === undefined) {
+      throw new InvalidNodeError("An unnest insert needs the column types of a schema.")
+    }
+    const arrays: string[] = []
+    const columns: string[] = []
+    const constants: { column: string; sql: string }[] = []
+    node.columns.forEach((column, i) => {
+      const type = types[i]
+      if (type === undefined) {
+        constants.push({ column, sql: this.printExpression(node.values[0]![i]!) })
+        return
+      }
+      validateDataType(type)
+      const cells = node.values.map((row) => row[i] as ParamNode)
+      const position = this.params.length + 1
+      const read = (): Bound =>
+        new Bound(
+          "array",
+          cells.map(({ value, codec, column: label }) =>
+            this.coerceParam(
+              value instanceof LateValue ? value.read() : value,
+              position,
+              codec,
+              label,
+            ),
+          ),
+        )
+      const late = cells.some((cell) => cell.value instanceof LateValue)
+      const slot = this.bindSlot(late ? new LateValue(read) : read())
+      if (!this.inline && cells.every((cell) => cell.visible)) {
+        this.visibleParams.add(this.params.length - 1)
+      }
+      arrays.push(`${slot}::${type}[]`)
+      columns.push(column)
+    })
+    const list = ["*", ...constants.map((c) => c.sql)].join(", ")
+    return {
+      columns: [...columns, ...constants.map((c) => c.column)],
+      select: `SELECT ${list} FROM unnest(${arrays.join(", ")})`,
+    }
+  }
+
   protected printInsert(node: InsertNode): string {
+    if (node.unnest !== undefined) assertFeature(this.info, "PG_ARRAY_FNS")
     if (node.onDuplicateKeyUpdate && node.onDuplicateKeyUpdate.length > 0) {
       assertFeature(this.info, "ON_DUPLICATE_KEY_UPDATE")
     }
@@ -403,8 +456,10 @@ export class BasePrinter implements Printer {
       this.printTableRef(node.table),
     )
 
-    if (node.columns.length > 0) {
-      parts.push(`(${node.columns.map((c) => quoteIdentifier(c, this.dialect)).join(", ")})`)
+    const unnested = node.unnest === undefined ? undefined : this.printUnnest(node)
+    const columns = unnested?.columns ?? node.columns
+    if (columns.length > 0) {
+      parts.push(`(${columns.map((c) => quoteIdentifier(c, this.dialect)).join(", ")})`)
     }
 
     // SQL:2003 `OVERRIDING { SYSTEM | USER } VALUE` sits between the
@@ -417,6 +472,8 @@ export class BasePrinter implements Printer {
 
     if (node.defaultValues) {
       parts.push(this.line("DEFAULT VALUES"))
+    } else if (unnested) {
+      parts.push(this.line(unnested.select))
     } else if (node.source) {
       parts.push(this.line(this.printSelect(node.source)))
     } else {
@@ -462,6 +519,10 @@ export class BasePrinter implements Printer {
       parts.push(`ON CONSTRAINT ${quoteIdentifier(node.constraint, this.dialect)}`)
     } else if (node.columns.length > 0) {
       parts.push(`(${node.columns.map((c) => quoteIdentifier(c, this.dialect)).join(", ")})`)
+      if (node.targetWhere) {
+        assertConstantTarget(node.targetWhere)
+        parts.push("WHERE", this.printPredicate(node.targetWhere))
+      }
     }
 
     if (node.action === "nothing") {
@@ -517,7 +578,7 @@ export class BasePrinter implements Printer {
     }
 
     if (node.limit) {
-      parts.push(this.line("LIMIT"), this.printExpression(node.limit))
+      parts.push(this.line("LIMIT"), this.printRowCount(node.limit, "limit"))
     }
 
     if (node.returning.length > 0) {
@@ -551,7 +612,7 @@ export class BasePrinter implements Printer {
     }
 
     if (node.limit) {
-      parts.push(this.line("LIMIT"), this.printExpression(node.limit))
+      parts.push(this.line("LIMIT"), this.printRowCount(node.limit, "limit"))
     }
 
     if (node.returning.length > 0) {
@@ -964,6 +1025,11 @@ export class BasePrinter implements Printer {
       result += " IGNORE NULLS"
     }
     return this.withAlias(node, result)
+  }
+
+  protected printRowCount(node: ExpressionNode, kind: RowCountKind): string {
+    const param = rowCountParam(node, kind)
+    return param === undefined ? this.printExpression(node) : this.printParam(param)
   }
 
   protected printParam(node: ParamNode): string {

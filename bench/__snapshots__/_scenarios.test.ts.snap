@@ -1786,8 +1786,10 @@ exports[`bench scenarios produce equivalent SQL > select-order-desc-limit > snap
     "sql": "select * from "posts" order by "published" desc limit $1",
   },
   "sumak": {
-    "params": [],
-    "sql": "SELECT * FROM "posts" ORDER BY "published" DESC LIMIT 20",
+    "params": [
+      20,
+    ],
+    "sql": "SELECT * FROM "posts" ORDER BY "published" DESC LIMIT $1",
   },
 }
 `;
@@ -1809,8 +1811,11 @@ exports[`bench scenarios produce equivalent SQL > select-order-limit > snapshot 
     "sql": "select * from "users" order by "name" asc limit $1 offset $2",
   },
   "sumak": {
-    "params": [],
-    "sql": "SELECT * FROM "users" ORDER BY "name" ASC LIMIT 10 OFFSET 20",
+    "params": [
+      10,
+      20,
+    ],
+    "sql": "SELECT * FROM "users" ORDER BY "name" ASC LIMIT $1 OFFSET $2",
   },
 }
 `;

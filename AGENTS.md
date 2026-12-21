@@ -43,7 +43,7 @@ src/
   sqlite.ts sumak.ts types.ts
 src/ast/
   ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts injected.ts mssql-action.ts nodes.ts
-  role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
+  parameterless.ts role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
 src/builder/
   compiled.ts explain.ts graph-table.ts runners.ts
 src/builder/ddl/
@@ -84,13 +84,14 @@ src/plugin/
 src/printer/
   aggregate-filter.ts base.ts cast-types.ts ddl-roles.ts ddl-types.ts ddl.ts debug-literal.ts
   distinct-on.ts dml-sources.ts excluded.ts function-tables.ts like-insensitive.ts lock-hints.ts
-  mssql.ts mysql.ts openjson.ts order-nulls.ts pg.ts ranked-select.ts repeatable.ts row-values.ts
-  search.ts set-operation.ts sqlite.ts tcl.ts types.ts
+  mssql.ts mysql.ts openjson.ts order-nulls.ts pg.ts ranked-select.ts repeatable.ts row-count.ts
+  row-values.ts search.ts set-operation.ts sqlite.ts tcl.ts types.ts
 src/query/
-  catalog-refs.ts context.ts delete.ts expression.ts freeze.ts functions-mssql.ts functions-mysql.ts
-  functions-pg.ts functions-portable.ts functions-sqlite.ts functions.ts gate.ts insert.ts
-  map-names.ts merge.ts param-codecs.ts raw.ts schema-root.ts scope-resolve.ts scope.ts select.ts
-  soft-delete.ts sources.ts sql.ts update.ts write-root.ts write.ts
+  catalog-refs.ts context.ts count-query.ts delete.ts expression.ts freeze.ts functions-mssql.ts
+  functions-mysql.ts functions-pg.ts functions-portable.ts functions-sqlite.ts functions.ts gate.ts
+  insert.ts known-columns.ts map-names.ts merge.ts param-codecs.ts raw.ts row-count.ts
+  schema-root.ts scope-resolve.ts scope.ts select.ts soft-delete.ts sources.ts sql.ts unnest.ts
+  update.ts where-eq.ts write-root.ts write.ts
 src/schema/
   array-type.ts catalog.ts codec.ts column.ts define-schema.ts dialect-types.ts index.ts name-map.ts
   named-enum.ts object-keys.ts param-type.ts pg-types.ts role.ts schema-types.ts sequence.ts
@@ -98,7 +99,7 @@ src/schema/
 src/utils/
   bind.ts constraint-name.ts edit-distance.ts identifier.ts integer.ts json-aggregate.ts
   json-path.ts json-text.ts like.ts limits.ts nested-statement.ts param.ts raw-sentinel.ts
-  security.ts table-ref.ts utf8.ts
+  security.ts suggest.ts table-ref.ts utf8.ts
 ```
 
 <!-- tree:end -->
@@ -140,7 +141,11 @@ The public API is the new core in `src/query`. Internals (AST factories, printer
 - Columns are nullable unless `.notNull()` or `.primaryKey()`. `serial()` is not a primary key. `.defaultTo` makes a column optional on insert; `generatedAlwaysAs` removes it from insert and update.
 - A column has a TypeScript key and a database name: `defineSchema({ casing: "snake_case" })` or `.name("…")`; the `camelCase` plugin is gone. The AST, plugins, hooks and rows use keys; `mapNames` (`src/query/map-names.ts`) writes database names right before the printer, and DDL, diff and migrations work on a lowered schema of database names. Raw SQL text is never mapped.
 - UPDATE and DELETE (and `softDelete()` / `restore()`) need `.where()` or `.allRows()`. The check runs after the plugins: a WHERE that filters nothing counts as none, and predicates a plugin added do not count.
-- A parameter is null, a boolean, a finite number, a bigint, a string, a valid `Date` or a `Uint8Array`. JSON is `sql.json()` or a json column, PostgreSQL arrays are `sql.array()`; anything else throws. `limit()`, `offset()` and frame offsets take non-negative safe integers.
+- A parameter is null, a boolean, a finite number, a bigint, a string, a valid `Date` or a `Uint8Array`. JSON is `sql.json()` or a json column, PostgreSQL arrays are `sql.array()`; anything else throws. `limit()` and `offset()` take a non-negative safe integer or a `placeholder()` and are bound as parameters (`src/printer/row-count.ts`; the text of a view or a function body keeps the number); frame offsets stay in the text.
+- Reading a column a table does not have throws `UnknownColumnError` when the query is built, with the closest name (`src/query/known-columns.ts`, `src/utils/suggest.ts`). A source whose columns are not known (raw SQL) is not checked.
+- `contains()`, `startsWith()` and `endsWith()` match user text literally; `like()` leaves the wildcards active. `whereEq({ column: value })` is an AND of equalities, `null` is `IS NULL` (`src/query/where-eq.ts`).
+- `db.count(table, where?)` and `count()` on a select return a number, `toCountSQL()` the statement (`src/query/count-query.ts`). The plugins run inside the counted query.
+- `onConflict([...], { where })` names a partial unique index; the predicate takes no parameters (`src/ast/parameterless.ts`). `values(rows, { strategy: "unnest" })` sends one array per column on PostgreSQL (`src/query/unnest.ts`).
 - `.toSQL()` is the one way to SQL. `.many()`, `.one()`, `.first()`, `.exec()`, `.stream()` run it. `.toCompiled<P>()` and `db.prepared()` are the fast path.
 - Plugins are factory functions: `softDelete`, `audit`, `multiTenant`, `queryLimit`, `optimisticLock`, `dataMasking`, `subjectType`, `caslAuthz`, `withSchema`, `defaults`, `validators`, `normalizeStrings`, `debugLogger`. A plugin option names a table by its schema key (`"billing.invoices"` for a namespaced table); one that names a table the schema does not have, or a default column (`deleted_at`, `tenant_id`, ...) a listed table lacks, throws at `sumak()` and `db.use()` (`validate-targets.ts`).
 - Other exports: `tx` (TCL nodes), `createRule`, `TransactionClosedError`, `ConnectionClosedError`, `caslToSumakWhere`, the error classes, `findRawNodes` / `hasRawNodes` / `setUnsafeWarnHandler`, the Driver types, `AbortError`, `withSignal`, `MissingDriverError`, `UnexpectedRowCountError`, `FEATURES` / `supportsFeature` / `assertFeature` / `dialectsForFeature`, `customType`, `sequence`, `role`, `grant`, `escapeLike`, `ParameterLimitError`, `IdentifierTooLongError`, the types `Dialect`, `DialectVersion`, `Engine` and `Capabilities`, and the `Infer*Model` types.
@@ -325,4 +330,4 @@ bun run release        # test && build && bumpp (tag push triggers npm publish i
 - **No code without tests** — PR must include tests for all new/changed code
 - Run all: `bun run test`
 - Run single: `bunx vitest run test/<path>.test.ts`
-- **Current:** 500 test files (`find test -name "*.test.ts"`); test count not re-measured, CI reports it
+- **Current:** 580 test files (`find test -name "*.test.ts"`); test count not re-measured, CI reports it

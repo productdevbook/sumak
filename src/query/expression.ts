@@ -18,7 +18,7 @@ import { brandExpression, isExpression as isBrandedExpression } from "../ast/typ
 import type { PlaceholderMarker } from "../builder/compiled.ts"
 import { InvalidExpressionError, InvalidArgumentError } from "../errors.ts"
 import { checkFrame } from "../utils/integer.ts"
-import { assertLikeEscape } from "../utils/like.ts"
+import { assertLikeEscape, escapeLike } from "../utils/like.ts"
 
 /** Anything that carries an AST node and a phantom value type: this class, and the branded `Expression<T>` of ast/typed-expression. */
 export interface ExpressionLike<T> {
@@ -122,6 +122,26 @@ function operandNode(value: unknown, method: string): ExpressionNode {
   return autoParam(value)
 }
 
+const LIKE_ESCAPE = "\\"
+
+function escapedText(text: unknown, method: string): string {
+  if (typeof text === "string") return escapeLike(text, LIKE_ESCAPE)
+  throw new InvalidArgumentError(
+    `.${method}() takes a string; got ${text === null ? "null" : typeof text}.`,
+  )
+}
+
+function likeOf(
+  left: ExpressionNode,
+  pattern: ExpressionNode,
+  opts: { negate?: boolean; insensitive?: boolean } | undefined,
+  escape: string | undefined,
+): Expression<boolean> {
+  const like = opts?.insensitive === true ? "ILIKE" : "LIKE"
+  const node = binary(opts?.negate === true ? `NOT ${like}` : like, left, pattern)
+  return boolean(escape === undefined ? node : frozen({ ...node, escape } as ExpressionNode))
+}
+
 function isNullParam(node: ExpressionNode): boolean {
   return node.type === "param" && node.value === null
 }
@@ -171,12 +191,23 @@ export class Expression<T> implements ExpressionLike<T> {
   }
 
   /**
-   * `LIKE`. `insensitive` ignores case on every database but SQLite, whose `LIKE` already ignores
-   * ASCII case: `ILIKE` on PostgreSQL, `LOWER(a) LIKE LOWER(b)` on MySQL, MariaDB and SQL Server,
-   * where an index on the column may then not be used.
+   * Compares with a LIKE pattern: `%` is any text and `_` any character. The pattern is a
+   * string, bound as it is, or an expression such as another column. User input given here can
+   * bring its own wildcards: use `contains()`, `startsWith()` or `endsWith()` for it.
+   *
+   * `insensitive` ignores case on every database but SQLite, whose `LIKE` already ignores ASCII
+   * case: `ILIKE` on PostgreSQL, `LOWER(a) LIKE LOWER(b)` on MySQL, MariaDB and SQL Server, where
+   * an index on the column may then not be used.
    *
    * @example
    * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .where(({ users }) => users.email.like("%@example.com"))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" WHERE ("email" LIKE $1)
+   * // params: ["%@example.com"]
+   *
    * mysqlDb.selectFrom("users")
    *   .select("id")
    *   .where(({ users }) => users.name.like("a%", { insensitive: true }))
@@ -187,16 +218,77 @@ export class Expression<T> implements ExpressionLike<T> {
    */
   like(
     this: Expression<string | null>,
-    pattern: string,
+    pattern: string | ExpressionLike<string | null>,
     opts?: { negate?: boolean; insensitive?: boolean; escape?: string },
   ): Expression<boolean> {
-    const negate = opts?.negate === true
-    const insensitive = opts?.insensitive === true
-    const op = negate ? (insensitive ? "NOT ILIKE" : "NOT LIKE") : insensitive ? "ILIKE" : "LIKE"
-    const node = binary(op, this.node, autoParam(pattern))
-    if (opts?.escape === undefined) return boolean(node)
-    assertLikeEscape(opts.escape)
-    return boolean(Object.freeze({ ...node, escape: opts.escape }) as ExpressionNode)
+    if (opts?.escape !== undefined) assertLikeEscape(opts.escape)
+    const right = isBrandedExpression(pattern) ? pattern.node : autoParam(pattern)
+    return likeOf(this.node, right, opts, opts?.escape)
+  }
+
+  /**
+   * Whether the text holds `text`. The `%`, `_` and `[` in it are escaped, so they match
+   * themselves. `insensitive` ignores case as in `like()`.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .where(({ users }) => users.name.contains("50%"))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" WHERE ("name" LIKE $1 ESCAPE '\')
+   * // params: ["%50\\%%"]
+   * ```
+   */
+  contains(
+    this: Expression<string | null>,
+    text: string,
+    opts?: { insensitive?: boolean; negate?: boolean },
+  ): Expression<boolean> {
+    return likeOf(this.node, autoParam(`%${escapedText(text, "contains")}%`), opts, LIKE_ESCAPE)
+  }
+
+  /**
+   * Whether the text begins with `text`, matched literally as in `contains()`. The pattern
+   * has no leading wildcard, so an index on the column can serve it.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .where(({ users }) => users.name.startsWith("Ada"))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" WHERE ("name" LIKE $1 ESCAPE '\')
+   * // params: ["Ada%"]
+   * ```
+   */
+  startsWith(
+    this: Expression<string | null>,
+    text: string,
+    opts?: { insensitive?: boolean; negate?: boolean },
+  ): Expression<boolean> {
+    return likeOf(this.node, autoParam(`${escapedText(text, "startsWith")}%`), opts, LIKE_ESCAPE)
+  }
+
+  /**
+   * Whether the text ends with `text`, matched literally as in `contains()`.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users")
+   *   .select("id")
+   *   .where(({ users }) => users.email.endsWith("@example.com", { insensitive: true }))
+   *   .toSQL()
+   * // SELECT "id" FROM "users" WHERE ("email" ILIKE $1 ESCAPE '\')
+   * // params: ["%@example.com"]
+   * ```
+   */
+  endsWith(
+    this: Expression<string | null>,
+    text: string,
+    opts?: { insensitive?: boolean; negate?: boolean },
+  ): Expression<boolean> {
+    return likeOf(this.node, autoParam(`%${escapedText(text, "endsWith")}`), opts, LIKE_ESCAPE)
   }
 
   /**

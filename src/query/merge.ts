@@ -22,6 +22,8 @@ import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { Aliased, ExpressionLike, RowSource } from "./expression.ts"
 import type { Needs } from "./gate.ts"
+import type { ScopeSource } from "./known-columns.ts"
+import { writeSources } from "./known-columns.ts"
 import type { Merge, Tables, TypeOfColumn, UniqueName } from "./scope.ts"
 import { tableProxies } from "./scope.ts"
 import type { TableAlias } from "./select.ts"
@@ -182,7 +184,15 @@ export class MergeTarget<DB, T extends keyof DB & string, Dia extends SQLDialect
     const onNode = predicateOf(
       on,
       ".using",
-      () => tableProxies([targetAlias, sourceAlias]),
+      () =>
+        tableProxies(
+          writeSources(
+            this.#table,
+            [{ ...source, alias: sourceAlias }],
+            this.#ctx.schema,
+            this.#ctes,
+          ),
+        ),
       unwrapPredicate,
     )
     return new MergeBuilder(this.#ctx, {
@@ -230,16 +240,16 @@ export class MergeBuilder<
     return this.#next({ whens: [...this.#state.whens, when] })
   }
 
-  #tables(only?: "target" | "source"): () => unknown {
+  #sources(only?: "target" | "source"): ScopeSource[] {
     const st = this.#state
-    return () =>
-      tableProxies(
-        only === "target"
-          ? [st.targetAlias]
-          : only === "source"
-            ? [st.sourceAlias]
-            : [st.targetAlias, st.sourceAlias],
-      )
+    const read = { ...st.source, alias: st.sourceAlias }
+    const [target, source] = writeSources(st.target, [read], this.#ctx.schema, st.ctes)
+    if (only === undefined) return [target!, source!]
+    return [only === "target" ? target! : source!]
+  }
+
+  #tables(only?: "target" | "source"): () => unknown {
+    return () => tableProxies(this.#sources(only))
   }
 
   #condition(
@@ -361,7 +371,7 @@ export class MergeBuilder<
   ): MergeBuilder<DB, T, TS, SS, Dia, Merge<Base<O>, AliasedFields<A>>>
   returning(this: unknown, ...args: unknown[]): unknown {
     const self = this as MergeBuilder<DB, T, TS, SS, Dia, O>
-    const nodes = fieldNodes(args, "returning", self.#tables())
+    const nodes = fieldNodes(args, "returning", () => self.#sources())
     return self.#next({ returning: [...self.#state.returning, ...nodes] })
   }
 

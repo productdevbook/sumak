@@ -133,6 +133,9 @@ jobs:
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/mysql-roundtrip.test.ts
           test/integration/dockerized/mssql-roundtrip.test.ts
+          test/integration/dockerized/mssql-paging.test.ts
+          test/integration/dockerized/mssql-filters.test.ts
+          test/integration/dockerized/mysql-filters.test.ts
           test/integration/dockerized/types-roundtrip.test.ts
           test/integration/dockerized/dialect-types-roundtrip.test.ts
           test/integration/dockerized/catalog-roundtrip.test.ts
@@ -277,6 +280,7 @@ jobs:
           test/integration/emulation-ties.test.ts
           test/integration/dockerized/debug-sql-live.test.ts
           test/integration/dockerized/mysql-expressions.test.ts
+          test/integration/dockerized/mysql-filters.test.ts
       - name: 🧪 Query events, labels and redaction on MariaDB ${{ matrix.mariadb }}
         env:
           LIVE_OBSERVABILITY: mariadb

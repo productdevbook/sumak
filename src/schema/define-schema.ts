@@ -227,7 +227,8 @@ interface State {
   readonly fnKeys: Readonly<Record<string, CreateFunctionNode>>
 }
 
-const detachedContext: QueryContext = {
+const detachedContext = (schema: AnySchema): QueryContext => ({
+  schema,
   get dialect(): never {
     throw new InvalidSchemaError(
       "a view is a query to define, not to run: call .build(), not .toSQL() or .many()",
@@ -238,7 +239,7 @@ const detachedContext: QueryContext = {
       "a view is a query to define, not to run: call .build(), not .toSQL() or .many()",
     )
   },
-}
+})
 
 /** A view is DDL: a value in it is written into the statement, because DDL carries no parameters. */
 class InlineValues extends ASTWalker {
@@ -633,7 +634,10 @@ class SchemaImpl {
   }
 
   #root(): SchemaRoot<any, any> {
-    return new SchemaRoot<any, any>(detachedContext, keyedFunctions.get(this))
+    return new SchemaRoot<any, any>(
+      detachedContext(this as unknown as AnySchema),
+      keyedFunctions.get(this),
+    )
   }
 
   views(define: (context: ViewContext<any, any>) => Record<string, ViewEntry>): SchemaImpl {

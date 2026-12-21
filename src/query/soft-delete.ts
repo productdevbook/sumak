@@ -11,8 +11,11 @@ import type { ExecuteResult } from "../driver/types.ts"
 import { InvalidConfigError } from "../errors.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
+import { parseTableRef } from "../utils/table-ref.ts"
 import type { Aliased, ExpressionLike } from "./expression.ts"
 import type { AnyOf, Gate, In } from "./gate.ts"
+import type { ScopeSource } from "./known-columns.ts"
+import { writeSources } from "./known-columns.ts"
 import type { Merge, Tables, TypeOfColumn, UniqueName } from "./scope.ts"
 import { tableProxies } from "./scope.ts"
 import type { TableAlias } from "./select.ts"
@@ -99,8 +102,12 @@ export class SoftDeleteBuilder<
     })
   }
 
+  #sources(): ScopeSource[] {
+    return writeSources(parseTableRef(this.#state.table), [], this.#ctx.schema, [])
+  }
+
   #tables(): () => unknown {
-    return () => tableProxies([this.#state.table.split(".").pop()!])
+    return () => tableProxies(this.#sources())
   }
 
   /**
@@ -165,7 +172,7 @@ export class SoftDeleteBuilder<
   ): SoftDeleteBuilder<DB, T, Dia, Merge<Base<O>, AliasedFields<A>>>
   returning(this: unknown, ...args: unknown[]): unknown {
     const self = this as SoftDeleteBuilder<DB, T, Dia, O>
-    const nodes = fieldNodes(args, "returning", self.#tables())
+    const nodes = fieldNodes(args, "returning", () => self.#sources())
     return self.#next({ returning: [...self.#state.returning, ...nodes] })
   }
 
