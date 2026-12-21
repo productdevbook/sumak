@@ -9,7 +9,7 @@ import {
   InvalidExpressionError,
   UnsupportedDialectFeatureError,
 } from "../../src/errors.ts"
-import { tuple } from "../../src/pg.ts"
+import { count, cube, rollup, tuple } from "../../src/pg.ts"
 import { val } from "../../src/query/expression.ts"
 import { sql } from "../../src/query/sql.ts"
 import { bigint, integer, text } from "../../src/schema/column.ts"
@@ -111,6 +111,23 @@ describe("tuple comparisons", () => {
     const single = where("mssql", (t) => t.n.eq(1n)) as any
     expect(q.params[0]).toEqual(single.params[0])
     expect(q.paramTypes?.[0]).toEqual(single.paramTypes?.[0])
+  })
+
+  it("stays a composite item of ROLLUP and CUBE on mssql", () => {
+    const grouped = (item: (t: any) => any) =>
+      compile("mssql", (db) =>
+        db
+          .selectFrom("t")
+          .select({ n: count() })
+          .groupBy(({ t }: any) => item(t)),
+      ).sql
+    expect(grouped((t) => rollup(pair(t), t.c))).toBe(
+      "SELECT COUNT(*) AS [n] FROM [t] GROUP BY ROLLUP (([a], [b]), [c])",
+    )
+    expect(grouped((t) => cube(pair(t), t.c))).toBe(
+      "SELECT COUNT(*) AS [n] FROM [t] GROUP BY CUBE (([a], [b]), [c])",
+    )
+    expect(() => grouped((t) => pair(t))).toThrow(/outside a comparison/)
   })
 
   it("refuses what cannot be written out", () => {

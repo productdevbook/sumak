@@ -83,14 +83,15 @@ export class MysqlPrinter extends BasePrinter {
 
   /**
    * Both servers cut `GROUP_CONCAT` at `group_concat_max_len` and only warn. On MySQL, where it is
-   * 1024 bytes by default, a hint lifts it for the whole statement, subqueries and CTEs included.
+   * 1024 bytes by default, a hint lifts it for the whole statement, subqueries and CTEs included. The
+   * SELECT of a view gets none: there MySQL ignores the hint.
    */
   override print(node: ASTNode): CompiledQuery {
     if (this.mariadb) return this.printGuarded(node)
     this.#concatenates = false
     this.#hintPending = false
     const query = super.print(node)
-    if (!this.#concatenates) return query
+    if (!this.#concatenates || inNestedStatement()) return query
     this.#hintPending = true
     return super.print(node)
   }

@@ -20,6 +20,7 @@ describeLive("JSON access", ["mssql"], (engine) => {
       '{"o":[{"a":1},[2,3]],"q\\"k":1,"b\\\\s":2,"it\'s":3}',
       '[7,[8,9],{"a":"in array"}]',
       '{"0":"member"}',
+      '\n [{"a":"after a blank"}]',
       '"scalar"',
       "5",
       "null",

@@ -7,6 +7,7 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { InvalidQueryError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { sum } from "../../src/pg.ts"
 import { multiTenant } from "../../src/plugin/factories.ts"
+import { sql } from "../../src/query/sql.ts"
 import { integer } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
@@ -114,6 +115,23 @@ describe("limit() with ties", () => {
     expect(() => compile("mssql", (db) => top(db).union(db.selectFrom("t").select("id")))).toThrow(
       /WITH TIES with a set operation/,
     )
+  })
+
+  it("throws for a column position, which RANK() would take for a constant", () => {
+    for (const position of [sql.lit(1), sql`1`]) {
+      const query = (db: any) =>
+        db
+          .selectFrom("t")
+          .select("id")
+          .orderBy(() => position)
+          .limit(1, { withTies: true })
+      for (const engine of ["mysql", "sqlite"] as const) {
+        expect(() => compile(engine, query)).toThrow(/a column position/)
+      }
+      expect(compile("pg", query).sql).toBe(
+        'SELECT "id" FROM "t" ORDER BY 1 ASC FETCH FIRST 1 ROWS WITH TIES',
+      )
+    }
   })
 
   it("is dropped by a later limit() and by clearLimit()", () => {

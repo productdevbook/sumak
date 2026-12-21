@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
-import { count, max } from "../../src/mssql.ts"
+import { count, jsonBuildObject, max } from "../../src/mssql.ts"
 import { expr, scalar } from "../../src/query/expression.ts"
 import { integer, json } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -89,6 +89,21 @@ describe("JSON access on SQL Server", () => {
         .returning(({ t }: any) => ({ v: t.d.text("a") }))
         .toSQL(),
     ).toThrow(/OUTPUT/)
+  })
+
+  it("refuses JSON inside jsonBuildObject(), which would write it as a string", () => {
+    const db2022 = sumak({
+      dialect: mssqlDialect({ version: 2022 }),
+      schema: defineSchema({ tables: { t: { d: json<any>() } } }),
+    }) as any
+    const build = (value: (d: any) => any) =>
+      db2022
+        .selectFrom("t")
+        .select(({ t }: any) => ({ v: jsonBuildObject({ a: value(t.d) }) }))
+        .toSQL().sql
+    expect(() => build((d) => d.at("o"))).toThrow(/as a string/)
+    expect(() => build((d) => d.atPath("o.p"))).toThrow(/as a string/)
+    expect(build((d) => d.text("s"))).toContain(": (SELECT [value] FROM OPENJSON(")
   })
 
   it("allows it in WHERE and ORDER BY of a grouped query's subquery", () => {

@@ -11,6 +11,7 @@ import type {
   FrameSpec,
   FullTextSearchNode,
   FunctionCallNode,
+  GroupingExprNode,
   InNode,
   InsertNode,
   IsJsonNode,
@@ -214,6 +215,7 @@ export class MssqlPrinter extends BasePrinter {
   #output: { prefix: string; target: string } | undefined
   #position: "predicate" | "value" = "value"
   #noSubquery: string | undefined
+  #groupingItem = false
 
   #ctes: ReadonlySet<string> = new Set()
   #locks: LockHints | undefined
@@ -546,6 +548,17 @@ export class MssqlPrinter extends BasePrinter {
 
   protected override printGroupBy(items: readonly ExpressionNode[]): string {
     return this.#withoutSubquery("GROUP BY", () => super.printGroupBy(items))
+  }
+
+  /** `ROLLUP ((a, b), c)`: the one place where SQL Server takes a list of columns as an item. */
+  protected override printGrouping(node: GroupingExprNode): string {
+    const outer = this.#groupingItem
+    this.#groupingItem = true
+    try {
+      return super.printGrouping(node)
+    } finally {
+      this.#groupingItem = outer
+    }
   }
 
   protected override printFunctionCall(node: FunctionCallNode): string {
@@ -1014,7 +1027,8 @@ export class MssqlPrinter extends BasePrinter {
   }
 
   /** SQL Server has no row values: a tuple stands only in a comparison, which is written out. */
-  protected override printTuple(_node: TupleNode): string {
+  protected override printTuple(node: TupleNode): string {
+    if (this.#groupingItem) return super.printTuple(node)
     throw new UnsupportedDialectFeatureError(
       "mssql",
       "a tuple outside a comparison (=, <>, <, <=, >, >=, IN) with another tuple",
@@ -1151,6 +1165,15 @@ export class MssqlPrinter extends BasePrinter {
           const value = node.args[i + 1]
           if (!key || !value)
             throw new InvalidExpressionError("JSON_BUILD_OBJECT requires key/value pairs")
+          if (
+            value.type === "json_access" &&
+            (value.operator === "->" || value.operator === "#>")
+          ) {
+            throw new UnsupportedDialectFeatureError(
+              "mssql",
+              "JSON from .at() or .atPath() in JSON_BUILD_OBJECT (JSON_OBJECT would write it as a string; use .text() for a scalar, or select the value on its own)",
+            )
+          }
           pairs.push(`${this.printExpression(key)}: ${this.printExpression(value)}`)
         }
         return this.withAlias(node, `JSON_OBJECT(${pairs.join(", ")})`)

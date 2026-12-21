@@ -6,6 +6,10 @@ import { outputOf, resolveOutputKey } from "./order-nulls.ts"
 const DERIVED = "sumak_d"
 const RANK = "sumak_rank"
 
+function isPosition(key: ExpressionNode): boolean {
+  return key.type === "literal" || (key.type === "raw" && /^\s*\d+\s*$/.test(key.sql))
+}
+
 /** What `WITH TIES` needs on every database. @internal */
 export function assertTies(node: SelectNode): void {
   if (!node.withTies) return
@@ -36,6 +40,11 @@ export function rankedSelect(node: SelectNode, dialect: string): SelectNode {
   if (node.distinct) refuse("DISTINCT")
   if (node.distinctOn) refuse("DISTINCT ON")
   if (node.setOp) refuse("a set operation")
+  if (node.orderBy.some((key) => isPosition(key.expr))) {
+    refuse(
+      "a column position as the sort key (inside RANK() a number is a value; sort by the column)",
+    )
+  }
 
   const names = new Set<string>()
   const columns = node.columns.map((column): ExpressionNode => {

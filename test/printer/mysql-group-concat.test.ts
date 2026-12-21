@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { compileDDL, ddl } from "../../src/ddl.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { avg, stringAgg } from "../../src/mysql.ts"
 import { scalar } from "../../src/query/expression.ts"
@@ -63,6 +64,13 @@ describe("MySQL does not cut STRING_AGG at group_concat_max_len", () => {
         .where(({ teams }) => teams.members.in(names()))
         .toSQL().sql,
     ).toMatch(/^DELETE \/\*\+ SET_VAR\(group_concat_max_len=4294967295\) \*\/ FROM `teams` WHERE /)
+  })
+
+  it("leaves the SELECT of a view alone, where the hint does nothing", () => {
+    const view = ddl(db).createView("v").asSelect(names().build()).build()
+    expect(compileDDL(db, view).sql).toBe(
+      "CREATE VIEW `v` AS SELECT GROUP_CONCAT(`name` SEPARATOR ',') AS `members` FROM `users`",
+    )
   })
 
   it("keeps the parameters once", () => {
