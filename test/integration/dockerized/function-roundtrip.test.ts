@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { mssqlDialect } from "../../../src/dialect/mssql.ts"
-import { mysqlDialect } from "../../../src/dialect/mysql.ts"
+import { UnsupportedDialectFeatureError } from "../../../src/errors.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { sumak } from "../../../src/sumak.ts"
 import {
@@ -12,14 +12,15 @@ import {
   normalizeRows,
 } from "../../helpers/function-cases.ts"
 import { FN_EXPECTED } from "../../helpers/function-expected.ts"
+import { liveMssqlDialect, liveMysqlDialect, liveVersions } from "../../helpers/live-server.ts"
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
 const enabled = env?.INTEGRATION_DB === "1"
 const DATABASE = "sumak_live_functions"
 
-const mysqlDb = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: FN_TABLES }) })
+const mysqlDb = sumak({ dialect: liveMysqlDialect(), schema: defineSchema({ tables: FN_TABLES }) })
 const mssqlDb = sumak({
-  dialect: mssqlDialect({ version: 2022 }),
+  dialect: liveVersions.mssql === undefined ? mssqlDialect({ version: 2022 }) : liveMssqlDialect(),
   schema: defineSchema({ tables: FN_TABLES }),
 })
 
@@ -86,6 +87,10 @@ describe.skipIf(!enabled)("function SQL runs on SQL Server", () => {
     async (id, c) => {
       const expected = FN_EXPECTED[id]!.mssql
       if ("unsupported" in expected) return
+      if (c.feature !== undefined && !mssqlDb.dialect.supports(c.feature)) {
+        expect(() => compileCase(mssqlDb, c)).toThrow(UnsupportedDialectFeatureError)
+        return
+      }
       const { sql, params } = compileCase(mssqlDb, c)
       const request = mssqlPool.request()
       params.forEach((p, i) => request.input(`p${i}`, p))

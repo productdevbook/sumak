@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { BetterSqlite3Database } from "../../src/drivers/better-sqlite3.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
 import { integer, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { liveSqliteDialect } from "../helpers/live-server.ts"
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const Database = (await import("better-sqlite3" as any)).default as new (
@@ -16,7 +16,7 @@ const schema = defineSchema({
   tables: { txs_users: { id: integer().primaryKey(), name: text().notNull() } },
 })
 const open = (raw: BetterSqlite3Database) =>
-  sumak({ dialect: sqliteDialect(), driver: betterSqlite3Driver(raw), schema })
+  sumak({ dialect: liveSqliteDialect(), driver: betterSqlite3Driver(raw), schema })
 
 let raw: BetterSqlite3Database & { close(): void }
 let db: ReturnType<typeof open>

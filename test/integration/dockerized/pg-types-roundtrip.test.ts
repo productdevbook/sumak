@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { generateDDL } from "../../../src/builder/ddl/db.ts"
-import { pgDialect } from "../../../src/dialect/pg.ts"
 import type { Driver } from "../../../src/driver/types.ts"
 import { pgDriver } from "../../../src/drivers/pg.ts"
 import { diffSchemas } from "../../../src/migrate/diff.ts"
@@ -20,6 +19,7 @@ import {
   vector,
 } from "../../../src/schema/pg-types.ts"
 import { sumak } from "../../../src/sumak.ts"
+import { livePgDialect } from "../../helpers/live-server.ts"
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
 const enabled = env?.INTEGRATION_DB === "1"
@@ -66,7 +66,7 @@ beforeAll(async () => {
   await pool.query("DROP TABLE IF EXISTS pgt_rows")
   await pool.query("CREATE EXTENSION IF NOT EXISTS vector")
   await pool.query("CREATE EXTENSION IF NOT EXISTS citext")
-  for (const q of generateDDL(sumak({ dialect: pgDialect(), schema }))) await pool.query(q.sql)
+  for (const q of generateDDL(sumak({ dialect: livePgDialect(), schema }))) await pool.query(q.sql)
 })
 
 afterAll(async () => {
@@ -75,7 +75,7 @@ afterAll(async () => {
   await pool.end()
 })
 
-const db = () => sumak({ dialect: pgDialect(), driver, schema })
+const db = () => sumak({ dialect: livePgDialect(), driver, schema })
 
 describe.skipIf(!enabled)("PostgreSQL types on node-postgres and pgvector", () => {
   it("each type decodes to its documented JavaScript type", async () => {

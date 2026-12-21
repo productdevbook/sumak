@@ -16,8 +16,8 @@ const only = (...dialects: SQLDialect[]): Needs => ({ only: dialects })
 export const SUPPORT: Record<Exclude<FunctionName, "case_" | "caseOn">, Needs> = {
   coalesce: "all",
   nullif: "all",
-  greatest: "all",
-  least: "all",
+  greatest: needs("GREATEST_LEAST_FNS"),
+  least: needs("GREATEST_LEAST_FNS"),
   count: "all",
   sum: "all",
   avg: "all",

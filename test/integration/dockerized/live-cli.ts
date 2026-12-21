@@ -5,14 +5,13 @@ import { generateCommand } from "../../../src/cli/commands/generate.ts"
 import { migrateCommand } from "../../../src/cli/commands/migrate.ts"
 import type { CliConfig } from "../../../src/cli/config.ts"
 import { CliError } from "../../../src/cli/errors.ts"
-import { mssqlDialect } from "../../../src/dialect/mssql.ts"
-import { mysqlDialect } from "../../../src/dialect/mysql.ts"
 import type { Driver } from "../../../src/driver/types.ts"
 import { sql } from "../../../src/query/sql.ts"
 import { ColumnBuilder, integer, varchar } from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { defineTable } from "../../../src/schema/table.ts"
 import { sumak } from "../../../src/sumak.ts"
+import { liveMssqlDialect, liveMysqlDialect } from "../../helpers/live-server.ts"
 
 export interface Connection {
   driver: Driver
@@ -95,7 +94,7 @@ const tablesFor = (v: Variant, dialect: "mysql" | "mssql") => ({
 export function buildSchema(dialect: "mysql" | "mssql", v: Variant = {}) {
   const tables = tablesFor(v, dialect)
   const probe = sumak({
-    dialect: dialect === "mysql" ? mysqlDialect() : mssqlDialect(),
+    dialect: dialect === "mysql" ? liveMysqlDialect() : liveMssqlDialect(),
     schema: defineSchema({ tables }),
   })
   const view = createView("lcs_big_orders")

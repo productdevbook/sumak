@@ -2,7 +2,6 @@ import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { BetterSqlite3Database } from "../../src/drivers/better-sqlite3.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
@@ -10,6 +9,7 @@ import { sql } from "../../src/query/sql.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { liveSqliteDialect } from "../helpers/live-server.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -60,7 +60,7 @@ describe("backfill — populated tables", () => {
       const before = { t: { id: serial().primaryKey() } }
       const after = { t: { id: serial().primaryKey(), b: text().notNull() } }
       const db = sumak({
-        dialect: sqliteDialect(),
+        dialect: liveSqliteDialect(),
         driver: betterSqlite3Driver(sqlite),
         schema: defineSchema({ tables: {} }),
       })

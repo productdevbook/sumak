@@ -1,6 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
-import { mssqlDialect } from "../../../src/dialect/mssql.ts"
 import type { Driver } from "../../../src/driver/types.ts"
 import { introspectMssql } from "../../../src/introspect/mssql.ts"
 import { readLiveSchema } from "../../../src/migrate/live.ts"
@@ -17,6 +16,7 @@ import {
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { defineTable } from "../../../src/schema/table.ts"
 import { sumak } from "../../../src/sumak.ts"
+import { liveMssqlDialect, livePorts } from "../../helpers/live-server.ts"
 
 // Real-MSSQL roundtrip. Skipped unless INTEGRATION_DB=1 is set.
 // Start with:
@@ -46,7 +46,7 @@ beforeAll(async () => {
   }
   pool = new mssql.ConnectionPool({
     server: "127.0.0.1",
-    port: 1434,
+    port: livePorts.mssql,
     user: "SA",
     password: "SumakTest1!",
     database: "master",
@@ -104,7 +104,7 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
         {},
       ),
     }
-    const db = sumak({ dialect: mssqlDialect(), driver, schema: defineSchema({ tables }) })
+    const db = sumak({ dialect: liveMssqlDialect(), driver, schema: defineSchema({ tables }) })
 
     // Clean slate. MSSQL's FK drop-order is finicky; explicit order
     // + IF EXISTS guard keeps reruns idempotent.
@@ -170,7 +170,11 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
   }
 
   it("adds unique, references and check to existing columns, enforces them, and plans no changes", async () => {
-    const db = sumak({ dialect: mssqlDialect(), driver, schema: defineSchema({ tables: keys }) })
+    const db = sumak({
+      dialect: liveMssqlDialect(),
+      driver,
+      schema: defineSchema({ tables: keys }),
+    })
     await applyMigration(db, {}, keysBase, { transaction: false })
     await driver.execute("INSERT INTO it_mssql_keys_users (email) VALUES ('a@x.io')", [])
 
@@ -203,7 +207,7 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
 
   it("drops them again when the schema no longer declares them", async () => {
     const db = sumak({
-      dialect: mssqlDialect(),
+      dialect: liveMssqlDialect(),
       driver,
       schema: defineSchema({ tables: keysBase }),
     })
@@ -227,7 +231,7 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
       },
     }
     const db = sumak({
-      dialect: mssqlDialect(),
+      dialect: liveMssqlDialect(),
       driver,
       schema: defineSchema({ tables: withColumn }),
     })
@@ -247,7 +251,11 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
       "CREATE TABLE it_mssql_keys_posts (id int IDENTITY(1,1) PRIMARY KEY NOT NULL, authorId int REFERENCES it_mssql_keys_users(id), age int CHECK (age >= 0))",
       [],
     )
-    const db = sumak({ dialect: mssqlDialect(), driver, schema: defineSchema({ tables: keys }) })
+    const db = sumak({
+      dialect: liveMssqlDialect(),
+      driver,
+      schema: defineSchema({ tables: keys }),
+    })
     const schema = defineSchema({ tables: keys })
     const live = await readLiveSchema(db, schema)
     expect(live.warnings).toEqual([])
@@ -284,7 +292,7 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
         {},
       ),
     }
-    const db = sumak({ dialect: mssqlDialect(), driver, schema: defineSchema({ tables }) })
+    const db = sumak({ dialect: liveMssqlDialect(), driver, schema: defineSchema({ tables }) })
     await applyMigration(db, {}, tables, { transaction: false })
 
     const at = new Date("2024-03-10T12:34:56.129Z")
@@ -314,7 +322,7 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
     const schema = defineSchema({ tables: { it_mssql_limit: { id: integer().primaryKey() } } })
     const run = (count: number, maxParameters?: number) => {
       const db = sumak({
-        dialect: mssqlDialect(),
+        dialect: liveMssqlDialect(),
         driver,
         schema,
         ...(maxParameters === undefined ? {} : { maxParameters }),
@@ -329,7 +337,7 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
     }
     await driver.execute("DROP TABLE IF EXISTS it_mssql_limit", [])
     await driver.execute("CREATE TABLE it_mssql_limit (id int PRIMARY KEY)", [])
-    const { maxParameters } = mssqlDialect().capabilities
+    const { maxParameters } = liveMssqlDialect().capabilities
     expect(await run(maxParameters)).toEqual([])
     await expect(run(maxParameters + 1, maxParameters + 1)).rejects.toThrow(/too many parameters/)
     await driver.execute("DROP TABLE it_mssql_limit", [])

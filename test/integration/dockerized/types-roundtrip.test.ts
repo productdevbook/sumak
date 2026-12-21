@@ -2,8 +2,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { tableRef } from "../../../src/ast/nodes.ts"
 import { compileDDL } from "../../../src/builder/ddl/db.ts"
-import { mssqlDialect } from "../../../src/dialect/mssql.ts"
-import { mysqlDialect } from "../../../src/dialect/mysql.ts"
 import type { Driver } from "../../../src/driver/types.ts"
 import { mssqlDriver } from "../../../src/drivers/mssql.ts"
 import { mysql2Driver } from "../../../src/drivers/mysql2.ts"
@@ -13,6 +11,7 @@ import { applyMigration, planMigration } from "../../../src/migrate/runner.ts"
 import { bigint, integer, interval, json, text, varchar } from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { sumak } from "../../../src/sumak.ts"
+import { liveMssqlDialect, liveMysqlDialect } from "../../helpers/live-server.ts"
 import { expectedRow, runAllTypes } from "./all-types.ts"
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
@@ -69,7 +68,7 @@ afterAll(async () => {
 
 describe.skipIf(!enabled)("every column factory on a real server", () => {
   it("mysql: creates, inserts, reads back and plans no changes", async () => {
-    const out = await runAllTypes(mysqlDialect(), mysqlDriverInstance, async () => {
+    const out = await runAllTypes(liveMysqlDialect(), mysqlDriverInstance, async () => {
       await mysqlPool.query("SET FOREIGN_KEY_CHECKS = 0")
       await mysqlPool.query(`DROP TABLE IF EXISTS ${TABLES.join(", ")}`)
       await mysqlPool.query("SET FOREIGN_KEY_CHECKS = 1")
@@ -83,7 +82,7 @@ describe.skipIf(!enabled)("every column factory on a real server", () => {
   })
 
   it("mssql: creates, inserts, reads back and plans no changes", async () => {
-    const out = await runAllTypes(mssqlDialect(), mssqlDriverInstance, async () => {
+    const out = await runAllTypes(liveMssqlDialect(), mssqlDriverInstance, async () => {
       for (const table of TABLES) {
         await mssqlPool
           .request()
@@ -99,8 +98,8 @@ describe.skipIf(!enabled)("every column factory on a real server", () => {
   })
 
   it.each([
-    ["mysql", mysqlDialect, () => mysqlDriverInstance],
-    ["mssql", mssqlDialect, () => mssqlDriverInstance],
+    ["mysql", liveMysqlDialect, () => mysqlDriverInstance],
+    ["mssql", liveMssqlDialect, () => mssqlDriverInstance],
   ] as const)(
     "%s: refuses a unique text column and an interval column before running SQL",
     async (_name, dialect, driver) => {
@@ -123,8 +122,8 @@ describe.skipIf(!enabled)("every column factory on a real server", () => {
   )
 
   it.each([
-    ["mysql", mysqlDialect, () => mysqlDriverInstance],
-    ["mssql", mssqlDialect, () => mssqlDriverInstance],
+    ["mysql", liveMysqlDialect, () => mysqlDriverInstance],
+    ["mssql", liveMssqlDialect, () => mssqlDriverInstance],
   ] as const)(
     "%s: applies text, JSON and bigint defaults, and several changes of one table",
     async (_name, dialect, driver) => {

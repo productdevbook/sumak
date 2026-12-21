@@ -7,5 +7,9 @@ export default defineConfig({
   format: "esm",
   fixedExtension: true,
   dts: true,
-  outputOptions: { comments: { legal: true, annotation: true, jsdoc: false } },
+  sourcemap: true,
+  outputOptions: {
+    sourcemapExcludeSources: true,
+    comments: { legal: true, annotation: true, jsdoc: false },
+  },
 })

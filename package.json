@@ -29,11 +29,12 @@
   },
   "funding": "https://github.com/sponsors/productdevbook",
   "bin": {
-    "sumak": "./bin/sumak.mjs"
+    "sumak": "bin/sumak.mjs"
   },
   "files": [
     "dist",
-    "bin"
+    "bin",
+    "src"
   ],
   "type": "module",
   "sideEffects": false,
@@ -107,6 +108,9 @@
     "lint": "oxlint . && oxfmt --check .",
     "lint:fix": "oxlint . --fix && oxfmt .",
     "fmt": "oxfmt .",
+    "size": "node scripts/size.ts",
+    "smoke": "node scripts/smoke/run.mjs",
+    "types:budget": "node bench/types/check.ts",
     "test:jsdoc": "node scripts/jsdoc-check.ts",
     "test": "bun run lint && bun run typecheck && vitest run",
     "typecheck": "tsc --noEmit && tsc -p test/types/clients",
@@ -114,6 +118,7 @@
     "prepack": "bun run build"
   },
   "devDependencies": {
+    "@arethetypeswrong/cli": "0.18.6",
     "@casl/ability": "^7.1.4",
     "@electric-sql/pglite": "^0.6.3",
     "@opentelemetry/api": "~1.9.0",
@@ -126,15 +131,22 @@
     "better-sqlite3": "^13.2.0",
     "bumpp": "^12.3.0",
     "drizzle-orm": "1.0.0-rc.6",
+    "esbuild": "0.28.2",
     "fast-check": "^4.11.0",
     "kysely": "^0.29.9",
+    "miniflare": "5.20261217.1",
     "mitata": "^1.0.34",
     "mysql2": "^3.27.0",
     "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
+    "publint": "0.3.25",
     "tsdown": "^0.23.10",
     "typescript": "^7.1.2",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "yaml": "2.9.1"
+  },
+  "engines": {
+    "node": ">=22.12"
   },
   "packageManager": "bun@1.5.0",
   "trustedDependencies": [

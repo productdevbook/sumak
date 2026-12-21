@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
 import { InvalidSchemaError } from "../../src/errors.ts"
 import { readLiveSchema } from "../../src/migrate/live.ts"
@@ -14,6 +13,7 @@ import { sql } from "../../src/query/sql.ts"
 import { bigint, integer, json, jsonb, text, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { liveSqliteDialect } from "../helpers/live-server.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 
 const make = (columns: Record<string, any>) =>
@@ -27,7 +27,7 @@ const engines = [
   [
     "sqlite",
     async () => ({
-      dialect: sqliteDialect(),
+      dialect: liveSqliteDialect(),
       driver: betterSqlite3Driver(new Database(":memory:") as never),
     }),
   ],

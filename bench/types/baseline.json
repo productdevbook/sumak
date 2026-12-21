@@ -1,0 +1,18 @@
+{
+  "machine": "AMD Ryzen 5 3600 6-Core Processor",
+  "typescript": "7.1.2",
+  "fixtures": {
+    "10": {
+      "instantiations": 41908,
+      "checkTimeSeconds": 0.086
+    },
+    "50": {
+      "instantiations": 50891,
+      "checkTimeSeconds": 0.144
+    },
+    "100": {
+      "instantiations": 58951,
+      "checkTimeSeconds": 0.107
+    }
+  }
+}

@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs"
+import { resolve } from "node:path"
 
 import { defineConfig } from "vitest/config"
 
@@ -27,7 +28,12 @@ for (const file of testFiles) {
   else unit.push(file)
 }
 
+const sqliteAlias: Record<string, string> = process.env.SUMAK_SQLITE_BINDING
+  ? { "better-sqlite3": resolve("test/helpers/better-sqlite3-binding.ts") }
+  : {}
+
 export default defineConfig({
+  resolve: { alias: sqliteAlias },
   test: {
     testTimeout: 15000,
     projects: [

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { BetterSqlite3Database } from "../../src/drivers/better-sqlite3.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
 import { introspectSqlite } from "../../src/introspect/sqlite.ts"
@@ -30,6 +29,7 @@ import {
 } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { liveSqliteDialect } from "../helpers/live-server.ts"
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const Database = (await import("better-sqlite3" as any)).default as new (
@@ -50,7 +50,7 @@ describe("sqlite column types", () => {
   it("inserts without an id into a serial primary key", async () => {
     const tables = { sct_users: { id: serial().primaryKey(), name: text().notNull() } }
     const db = sumak({
-      dialect: sqliteDialect(),
+      dialect: liveSqliteDialect(),
       driver: betterSqlite3Driver(raw),
       schema: defineSchema({ tables }),
     })
@@ -68,7 +68,7 @@ describe("sqlite column types", () => {
   it("inserts without an id into a bigserial primary key", async () => {
     const tables = { sct_big: { id: bigserial().primaryKey(), name: text().notNull() } }
     const db = sumak({
-      dialect: sqliteDialect(),
+      dialect: liveSqliteDialect(),
       driver: betterSqlite3Driver(raw),
       schema: defineSchema({ tables }),
     })
@@ -102,7 +102,7 @@ describe("sqlite column types", () => {
       },
     }
     const driver = betterSqlite3Driver(raw)
-    const db = sumak({ dialect: sqliteDialect(), driver, schema: defineSchema({ tables }) })
+    const db = sumak({ dialect: liveSqliteDialect(), driver, schema: defineSchema({ tables }) })
     await applyMigration(db, {}, tables)
 
     const buffer = (globalThis as unknown as { Buffer: { from(a: number[]): unknown } }).Buffer
@@ -161,7 +161,7 @@ describe("sqlite column types", () => {
   it("introspects a rowid alias as serial", async () => {
     const tables = { sct_intro: { id: serial().primaryKey(), name: text() } }
     const driver = betterSqlite3Driver(raw)
-    const db = sumak({ dialect: sqliteDialect(), driver, schema: defineSchema({ tables }) })
+    const db = sumak({ dialect: liveSqliteDialect(), driver, schema: defineSchema({ tables }) })
     await applyMigration(db, {}, tables)
     const schema = await introspectSqlite(driver)
     const id = schema.tables
@@ -174,7 +174,7 @@ describe("sqlite column types", () => {
     raw.exec('CREATE TABLE "sct_legacy" ("id" serial PRIMARY KEY NOT NULL, "name" text)')
     const tables = { sct_legacy: { id: serial().primaryKey(), name: text() } }
     const db = sumak({
-      dialect: sqliteDialect(),
+      dialect: liveSqliteDialect(),
       driver: betterSqlite3Driver(raw),
       schema: defineSchema({ tables }),
     })

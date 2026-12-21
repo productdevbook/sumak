@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { BetterSqlite3Database } from "../../src/drivers/better-sqlite3.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
 import { InvalidMigrationPlanError } from "../../src/errors.ts"
@@ -15,6 +14,7 @@ import { namedEnum } from "../../src/schema/named-enum.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import { blob } from "../../src/sqlite.ts"
 import { sumak } from "../../src/sumak.ts"
+import { liveSqliteDialect } from "../helpers/live-server.ts"
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const Database = (await import("better-sqlite3" as any)).default as new (
@@ -31,6 +31,11 @@ beforeEach(() => {
 afterEach(() => {
   raw.close()
 })
+
+const sqliteMinor = () => {
+  const [row] = raw.prepare("SELECT sqlite_version() AS v").all() as { v: string }[]
+  return Number(row!.v.split(".")[1])
+}
 
 const mood = namedEnum("mood", ["calm", "it's"])
 
@@ -62,7 +67,7 @@ const make = (values: [string, ...string[]], strict = true) =>
 
 const setup = async (values: [string, ...string[]]) => {
   const schema = make(values)
-  const db = sumak({ dialect: sqliteDialect(), schema, driver: betterSqlite3Driver(raw) })
+  const db = sumak({ dialect: liveSqliteDialect(), schema, driver: betterSqlite3Driver(raw) })
   await applyMigration(db, {}, schema)
   return db
 }
@@ -128,6 +133,10 @@ describe("STRICT and WITHOUT ROWID tables on SQLite", () => {
       "ALTER TABLE \"items\" ADD CONSTRAINT \"items_status_text_check\" CHECK ((\"status_text\" IN ('draft', 'it''s', '50%')))",
     ])
     expect(plan.hasDestructiveSteps).toBe(false)
+    if (sqliteMinor() < 53) {
+      await expect(applyMigration(db, live.before, next)).rejects.toThrow("from 3.53.0")
+      return
+    }
     await applyMigration(db, live.before, next)
     raw.exec("insert into items(id, status_text) values (1, '50%')")
     const again = await readLiveSchema(db, next)
@@ -153,7 +162,7 @@ describe("STRICT and WITHOUT ROWID tables on SQLite", () => {
 
   it("a schema that uses none of it is unchanged on a plain table", async () => {
     const schema = defineSchema({ tables: { plain: { id: serial().primaryKey(), n: text() } } })
-    const db = sumak({ dialect: sqliteDialect(), schema, driver: betterSqlite3Driver(raw) })
+    const db = sumak({ dialect: liveSqliteDialect(), schema, driver: betterSqlite3Driver(raw) })
     await applyMigration(db, {}, schema)
     const live = await readLiveSchema(db, schema)
     expect(planMigration(db, live.before, schema).steps).toEqual([])

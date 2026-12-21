@@ -758,6 +758,13 @@ export const FEATURES = {
   },
 
   // ── Math ──────────────────────────────────────────────────────────
+  /** `GREATEST(a, b, …)` and `LEAST(a, b, …)`. SQLite prints its scalar `MAX` / `MIN`; SQL Server has them from 2022. */
+  GREATEST_LEAST_FNS: {
+    label: "GREATEST / LEAST",
+    dialects: ["pg", "mysql", "sqlite", "mssql"],
+    since: { pg: "15", mysql: "8.4", mariadb: "10.11", sqlite: "3.45", mssql: "2022" },
+    hint: "Use a CASE expression.",
+  },
   /**
    * `PI()` — the niladic constant function. PG / MySQL / MSSQL ship it
    * natively; SQLite has it in the math functions (3.35+, compiled in
