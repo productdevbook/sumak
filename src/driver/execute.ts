@@ -261,7 +261,12 @@ export function resultTransformer(exec: SumakExecutor, given?: ResultContext): R
   if (plan === undefined) return (rows: Row[]) => exec.transformResult(rows, ctx)
   const transform: RowTransformer = (rows: Row[]) =>
     exec.transformResult(applyResultPlan(plan, rows), ctx)
-  if (plan.bigint) transform.hints = { bigint: true }
+  if (plan.bigint || plan.aggregates !== undefined) {
+    transform.hints = {
+      ...(plan.bigint ? { bigint: true } : {}),
+      ...(plan.aggregates === undefined ? {} : { jsonText: plan.aggregates }),
+    }
+  }
   return transform
 }
 

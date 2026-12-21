@@ -11,6 +11,7 @@ import type {
   Row,
 } from "../driver/types.ts"
 import { AbortError, withSignal } from "../driver/types.ts"
+import { parseJsonText } from "../utils/json-text.ts"
 
 /**
  * Narrow slice of `mysql2`'s promise pool surface. The real package
@@ -32,6 +33,7 @@ export interface Mysql2QueryOptions {
   values?: unknown[]
   timezone?: string
   supportBigNumbers?: boolean
+  jsonStrings?: boolean
 }
 
 /**
@@ -55,6 +57,23 @@ export interface Mysql2Pool extends Mysql2Queryable {
 export interface Mysql2Connection extends Mysql2Queryable {
   release(): void
   destroy(): void
+}
+
+const MYSQL_TYPE_JSON = 245
+
+function parseJsonExcept(rows: Row[], fields: unknown, text: readonly string[]): Row[] {
+  if (!Array.isArray(fields)) return rows
+  const parsed = (fields as { name: string; columnType?: number; extendedFormat?: string }[])
+    .filter((f) => f.extendedFormat === "json" || f.columnType === MYSQL_TYPE_JSON)
+    .map((f) => f.name)
+    .filter((name) => !text.includes(name))
+  for (const row of rows) {
+    for (const name of parsed) {
+      const value = row[name]
+      if (typeof value === "string") row[name] = parseJsonText(value)
+    }
+  }
+  return rows
 }
 
 /**
@@ -84,16 +103,18 @@ export function mysql2Driver(pool: Mysql2Pool | Mysql2Queryable): Driver {
     opts: DriverCallOptions | undefined,
     on?: Lease,
   ): Promise<Row[]> => {
+    const text = opts?.hints?.jsonText
     const sent = client.query({
       sql,
       values: [...params],
       timezone: "Z",
       supportBigNumbers: true,
+      ...(text === undefined ? {} : { jsonStrings: true }),
     })
     on?.track(sent, sql)
-    const task = sent.then(([rows]) => {
+    const task = sent.then(([rows, fields]) => {
       if (!Array.isArray(rows)) return [] as Row[]
-      return rows as Row[]
+      return text === undefined ? (rows as Row[]) : parseJsonExcept(rows as Row[], fields, text)
     })
     return withSignal(opts?.signal, task)
   }

@@ -201,7 +201,7 @@ export function operationOf(event: QueryEvent): string | undefined {
   if (event.kind === "transaction") {
     return event.txPhase ? event.txPhase.toUpperCase() : undefined
   }
-  const m = /^\s*([A-Z]+)/i.exec(event.sql)
+  const m = /^\s*(?:SET STATEMENT [^]*? FOR )?([A-Z]+)/i.exec(event.sql)
   if (!m) return undefined
   const op = m[1]!.toUpperCase()
   // Filter down to statements we've actually seen in the wild; avoid

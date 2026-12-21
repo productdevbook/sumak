@@ -449,10 +449,12 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   resultPlan(node: ASTNode): ResultPlan | undefined {
     let plan = this.#plans.get(node)
     if (plan === undefined) {
-      plan = buildResultPlan(node, this.#core.schema.normalized, this.#core.dialect.name)
+      plan = buildResultPlan(node, this.#core.schema.normalized, this.#core.dialect.name, {
+        cutsAggregates: this.#core.dialect.engine === "mariadb",
+      })
       this.#plans.set(node, plan)
     }
-    return plan.columns.length === 0 ? undefined : plan
+    return plan.columns.length === 0 && plan.aggregates === undefined ? undefined : plan
   }
 
   /** Which columns each output of `node` reads; `undefined` unless a plugin needs it. */

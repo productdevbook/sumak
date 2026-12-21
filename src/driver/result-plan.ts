@@ -6,6 +6,9 @@ import type { Scope as ScopeOf } from "../query/scope-resolve.ts"
 import { countCodec, jsonResultCodec, measureCodec } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { SQLDialect } from "../types.ts"
+import { hasJsonAggregate, PACKET_COLUMN } from "../utils/json-aggregate.ts"
+import { parseJsonText } from "../utils/json-text.ts"
+import { utf8Length } from "../utils/utf8.ts"
 import type { Row } from "./types.ts"
 
 /** The columns of a result whose values need decoding, keyed by the output name. */
@@ -16,12 +19,19 @@ export interface ResultPlan {
   }[]
   /** A column decodes to a `bigint`: a driver that can read integers exactly should. */
   readonly bigint: boolean
+  /**
+   * The outputs that hold a JSON aggregate the server may have cut (MariaDB). The rows carry
+   * `sumak_packet`, the size it cuts at.
+   */
+  readonly aggregates?: readonly string[]
 }
 
 interface Out {
   readonly codec: Codec
   readonly table: string | undefined
   readonly column: string
+  /** The value is, or is made from, a JSON aggregate. */
+  readonly aggregate?: boolean
 }
 
 type Tables = CodecTables[string]
@@ -140,7 +150,8 @@ class Planner {
           return { codec: measureCodec, table: undefined, column: key }
         }
         if (JSON_FUNCTIONS.has(name)) {
-          return { codec: jsonResultCodec, table: undefined, column: key }
+          const aggregate = hasJsonAggregate(expr)
+          return { codec: jsonResultCodec, table: undefined, column: key, aggregate }
         }
         if (KEEPS_ARGUMENT.has(name) && expr.args[0] !== undefined) {
           return this.tagOf(expr.args[0], place, key)
@@ -217,6 +228,7 @@ export function buildResultPlan(
   node: ASTNode,
   tables: CodecTables,
   dialect: SQLDialect,
+  options?: { readonly cutsAggregates: boolean },
 ): ResultPlan {
   const planner = new Planner(tables)
   let outputs: Map<string, Out>
@@ -245,17 +257,49 @@ export function buildResultPlan(
   }
   const columns: { key: string; decode: (value: unknown) => unknown }[] = []
   let bigint = false
+  const aggregates =
+    options?.cutsAggregates === true && hasJsonAggregate(node)
+      ? [...outputs].filter(([, tag]) => tag.aggregate === true).map(([key]) => key)
+      : undefined
   for (const [key, tag] of outputs) {
     if (tag.codec.name.startsWith("bigint")) bigint = true
     const decode = decoderOf(tag, dialect)
     if (decode !== undefined) columns.push({ key, decode })
   }
+  if (aggregates !== undefined) return { columns, bigint, aggregates }
   return columns.length === 0 && !bigint ? EMPTY : { columns, bigint }
+}
+
+function takeAggregates(row: Row, aggregates: readonly string[]): void {
+  const packet = Number(row[PACKET_COLUMN])
+  delete row[PACKET_COLUMN]
+  for (const key of aggregates) {
+    const value = row[key]
+    if (typeof value !== "string") continue
+    if (value.length * 3 >= packet - 8 && utf8Length(value) >= packet - 8) {
+      throw new ResultDecodeError({
+        codec: "json",
+        reason: `the JSON aggregate reached max_allowed_packet (${packet} bytes), where MariaDB cuts it; aggregate fewer rows or raise max_allowed_packet`,
+        column: key,
+      })
+    }
+    try {
+      row[key] = parseJsonText(value)
+    } catch (error) {
+      throw new ResultDecodeError({
+        codec: "json",
+        reason: "the text is not valid JSON",
+        column: key,
+        cause: error,
+      })
+    }
+  }
 }
 
 /** Decodes the rows in place and returns them. @internal */
 export function applyResultPlan(plan: ResultPlan, rows: Row[]): Row[] {
-  const columns = plan.columns
+  const { columns, aggregates } = plan
+  if (aggregates !== undefined) for (const row of rows) takeAggregates(row, aggregates)
   if (columns.length === 0) return rows
   for (const row of rows) {
     for (const column of columns) {

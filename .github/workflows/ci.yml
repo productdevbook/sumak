@@ -186,6 +186,7 @@ jobs:
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/mariadb.test.ts
+          test/integration/dockerized/mariadb-json-aggregate.test.ts
           test/integration/dockerized/mysql-upsert.test.ts
       - name: 🧪 Statement and name limits on MariaDB ${{ matrix.mariadb }}
         env:
