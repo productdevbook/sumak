@@ -21,7 +21,7 @@ describe("jsonPathLiteral", () => {
   })
 
   it("escapes a quote and a backslash inside the key, then the SQL literal", () => {
-    expect(jsonPathLiteral('q"x', "sqlite")).toBe(`'$."q\\"x"'`)
+    expect(jsonPathLiteral('q"x', "sqlite")).toBe(`'$."q\\u0022x"'`)
     expect(jsonPathLiteral("a\\b", "sqlite")).toBe(`'$."a\\\\b"'`)
     expect(jsonPathLiteral('q"x', "mysql")).toBe(`'$."q\\\\"x"'`)
     expect(jsonPathLiteral("it's", "sqlite")).toBe(`'$."it''s"'`)
