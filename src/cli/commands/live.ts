@@ -1,5 +1,7 @@
 import { isDestructive } from "../../migrate/diff.ts"
 import type { SchemaLike } from "../../migrate/diff.ts"
+import { isBlocking } from "../../migrate/lint.ts"
+import type { Finding } from "../../migrate/lint.ts"
 import { planOrReason } from "../../migrate/live-differences.ts"
 import { readLiveSchema } from "../../migrate/live.ts"
 import type { LiveSchema } from "../../migrate/live.ts"
@@ -7,6 +9,7 @@ import type { MigrationOptions, MigrationPlan } from "../../migrate/runner.ts"
 import type { Sumak } from "../../sumak.ts"
 import type { CliConfig } from "../config.ts"
 import { CliError } from "../errors.ts"
+import type { Flags } from "./run-options.ts"
 
 /** Read the live database for `migrate push` and `plan`. */
 export async function readLive(
@@ -40,10 +43,29 @@ export function printWarnings(live: LiveSchema): void {
   for (const w of live.warnings) process.stderr.write(`warning: ${w}\n`)
 }
 
-export function printSteps({ nodes, steps }: MigrationPlan): void {
+export function printFindings(findings: readonly Finding[]): void {
+  for (const f of findings) {
+    process.stderr.write(`${f.severity}: ${f.code}: ${f.message}. Safer: ${f.safe}\n`)
+  }
+}
+
+/** Whether `--fail-on warning` is given and a finding is a warning. */
+export const failsOnWarning = (flags: Flags, findings: readonly Finding[]): boolean =>
+  flags["fail-on"] !== undefined && findings.some((f) => f.severity === "warning")
+
+export function requireFailOn({ "fail-on": level }: Flags): void {
+  if (level === undefined || level === "warning") return
+  throw new CliError("SUMAK_CLI_USAGE", `--fail-on takes warning, got "${String(level)}"`)
+}
+
+export function printSteps(
+  { nodes, steps }: MigrationPlan,
+  findings: readonly Finding[] = [],
+): void {
+  const blocking = new Set(findings.filter((f) => isBlocking(f, nodes[f.step])).map((f) => f.step))
   for (const [i, step] of steps.entries()) {
     const node = nodes[i]!
-    process.stdout.write(`-- ${node.type}\n`)
+    process.stdout.write(`-- ${node.type}${blocking.has(i) ? " [blocking]" : ""}\n`)
     if (isDestructive(node)) process.stdout.write("-- destructive\n")
     process.stdout.write(`${step.sql};\n\n`)
   }
@@ -63,11 +85,12 @@ export function removalList(live: LiveSchema): string {
 
 /** The plan options that come from the config. */
 export function planOptions(config: CliConfig): MigrationOptions {
+  const { enumRebuild, safe, concurrentIndexes } = config.migrate ?? {}
   return {
     allowDestructive: true,
-    ...(config.migrate?.enumRebuild === undefined
-      ? {}
-      : { enumRebuild: config.migrate.enumRebuild }),
+    ...(enumRebuild === undefined ? {} : { enumRebuild }),
+    ...(safe === undefined ? {} : { safe }),
+    ...(concurrentIndexes === undefined ? {} : { concurrentIndexes }),
   }
 }
 

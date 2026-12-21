@@ -11,6 +11,7 @@ import {
 import { mapColumnType } from "../printer/ddl-types.ts"
 import type { CompiledQuery } from "../types.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
+import { assertDataFits } from "./data-checks.ts"
 import type { MigrationDb } from "./db.ts"
 import type { DiffOptions, SchemaLike } from "./diff.ts"
 import { diffSchemas, isDestructive, normalizeSchema, splitSchema } from "./diff.ts"
@@ -49,9 +50,10 @@ export interface MigrationPlan {
   readonly steps: readonly CompiledQuery[]
   /**
    * The {@link StepMode} of each step, same order. `ALTER TYPE … ADD VALUE` is `own`, because
-   * PostgreSQL refuses a new value until the transaction that added it has committed, and a
-   * `CONCURRENTLY` statement is `none`. On MySQL and MariaDB, which commit every DDL statement,
-   * all steps are `none`. {@link runPlan} commits each group before it starts the next.
+   * PostgreSQL refuses a new value until the transaction that added it has committed, and so is
+   * `VALIDATE CONSTRAINT`, which reads the whole table. A `CONCURRENTLY` statement is `none`. On
+   * MySQL and MariaDB, which commit every DDL statement, all steps are `none`. {@link runPlan}
+   * commits each group before it starts the next.
    */
   readonly modes: readonly StepMode[]
   /** True iff a step is destructive by {@link isDestructive}: a drop, a truncate or a narrowed column type. */
@@ -167,7 +169,7 @@ export function planMigration(
   const hasDestructiveSteps = nodes.some(isDestructive)
   const modes = nodes.map((n): StepMode => {
     if (!db.transactionalDdl() || isConcurrent(n)) return "none"
-    return n.type === "alter_type_add_value" ? "own" : "shared"
+    return n.type === "alter_type_add_value" || isValidation(n) ? "own" : "shared"
   })
   return Object.freeze({ nodes, steps, modes, hasDestructiveSteps })
 }
@@ -284,7 +286,9 @@ export function assertRunOptions(
 /**
  * Execute an already-computed plan. Exposed separately so callers that
  * want to confirm a destructive plan with the user before running can
- * do so between `planMigration` and `runPlan`.
+ * do so between `planMigration` and `runPlan`. Before the first statement it reads whether the
+ * rows allow the plan, and throws {@link MigrationWouldFailError} when a column that becomes NOT
+ * NULL has a NULL or a new unique key has duplicates.
  */
 export async function runPlan(
   db: MigrationDb,
@@ -305,6 +309,7 @@ export async function runPlan(
     )
   }
   if (db.dialectName() === "sqlite") await assertSqliteConstraintSteps(db, plan.nodes)
+  await assertDataFits(db, plan.nodes, opts.searchPath)
   const { lock } = opts
   if (isCustom(lock)) {
     return pinned(db, (conn) => customLock(conn, lock, () => runSteps(conn, plan, opts, false)))
@@ -436,7 +441,6 @@ export async function outsideTransaction<T>(
   })
 }
 
-/** @internal */
 export interface StepGroup {
   readonly mode: StepMode
   readonly steps: readonly CompiledQuery[]
@@ -668,6 +672,10 @@ async function executeSteps(
   return { applied: steps.length, statements }
 }
 
+function isValidation(node: DDLNode): boolean {
+  return node.type === "alter_table" && node.actions.some((a) => a.kind === "validate_constraint")
+}
+
 /** PostgreSQL cancels a `CONCURRENTLY` build that waits longer than `lock_timeout` and leaves an invalid index. */
 function isConcurrent(node: DDLNode | undefined): boolean {
   return node !== undefined && "concurrently" in node && node.concurrently === true
@@ -688,7 +696,7 @@ export class MigrationStepError extends SumakError {
   readonly applied: string[]
   readonly transactional: boolean
   /** The migration file whose statement failed; absent when a plan ran. */
-  readonly file?: string
+  declare readonly file?: string
 
   constructor(args: {
     index: number

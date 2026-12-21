@@ -58,12 +58,11 @@ export function lease(signal?: AbortSignal): Lease {
           await stop(live)
         } catch {
           // The caller has its rejection already; the statement then ends by itself.
-        } finally {
-          cancels--
-          pending.delete(task)
         }
+        cancels--
       })()
       pending.add(task)
+      void task.then(() => pending.delete(task))
     },
     cancelling: () => (cancels > 0 ? settled() : undefined),
     settled,

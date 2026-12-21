@@ -45,6 +45,7 @@ export interface CopyHost {
 }
 
 type RowObject = Readonly<Record<string, unknown>>
+type Source = Iterator<unknown> | AsyncIterator<unknown>
 
 /** Rows sent as one piece of a COPY. */
 const COPY_ROWS = 100
@@ -56,7 +57,7 @@ const read = new WeakSet<object>()
 
 /** The rows of the caller, pulled when they are asked for; each has the columns of the first. */
 class RowReader {
-  readonly #source: Iterator<unknown> | AsyncIterator<unknown>
+  readonly #source: Source
   readonly #signal: AbortSignal | undefined
   readonly #ahead: RowObject[] = []
   #columns: readonly string[] | undefined
@@ -67,7 +68,10 @@ class RowReader {
   done = false
 
   constructor(rows: unknown, signal: AbortSignal | undefined, attempt: number) {
-    const from = rows as Partial<AsyncIterable<unknown> & Iterable<unknown>> | null | undefined
+    const from = rows as
+      | { [Symbol.asyncIterator]?: () => Source; [Symbol.iterator]?: () => Source }
+      | null
+      | undefined
     const open = from?.[Symbol.asyncIterator] ?? from?.[Symbol.iterator]
     if (typeof open !== "function" || typeof rows === "string") {
       throw new InvalidArgumentError(

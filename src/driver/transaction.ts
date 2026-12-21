@@ -408,10 +408,10 @@ export async function runTransaction<T>(args: {
   const retry = retryPolicy(args.options.retry)
   const root = pin ? pin.root : driver
   assertTransactionOptions(dialect, options)
+  pin?.check()
   assertInteractive(root, options.isolation)
   if (options.settings !== undefined) assertSettings(root)
-  if (pin) pin.check()
-  else if (!driver.transaction && driver.connection !== "single") {
+  if (!pin && !driver.transaction && driver.connection !== "single") {
     throw new TransactionNotSupportedError()
   }
 

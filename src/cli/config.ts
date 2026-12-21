@@ -138,6 +138,19 @@ export interface CliConfig {
     readonly schemas?: readonly string[]
     /** Drops and creates again each view that cannot be compared. The flag is `--recreate-views`. */
     readonly recreateViews?: boolean
+    /**
+     * PostgreSQL: add constraints `NOT VALID` and validate them in a step of their own, so a table
+     * is not locked while its rows are checked. `migrate generate`, `push` and `plan` read it;
+     * `generate` writes a file for each group of steps that commits alone. See `safe` of
+     * `diffSchemas`.
+     */
+    readonly safe?: boolean
+    /**
+     * PostgreSQL: create and drop the indexes of existing tables with `CONCURRENTLY`.
+     * `migrate generate`, `push` and `plan` read it; `generate` writes these statements to a file
+     * with `-- sumak:transaction none`. See `concurrentIndexes` of `diffSchemas`.
+     */
+    readonly concurrentIndexes?: boolean
   }
   /** What `introspect` reads and how it writes it, as in `introspect()` and `generateSchemaCode()`. */
   readonly introspect?: {

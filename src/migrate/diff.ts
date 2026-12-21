@@ -55,6 +55,7 @@ import { columnConstraintName, oldEnumName } from "../utils/constraint-name.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import { quoteStringLiteral } from "../utils/security.ts"
 import { lowerSchema } from "./lower.ts"
+import { onlineTable } from "./online.ts"
 import { rebuildSqliteTable } from "./rebuild-sqlite.ts"
 import { assertNamespacesSupported, diffNamespaces, diffSequences } from "./schema-namespaces.ts"
 import type { SequencesMap } from "./schema-namespaces.ts"
@@ -212,6 +213,40 @@ export interface DiffOptions {
   enumRebuild?: boolean
 
   /**
+   * PostgreSQL: change the tables that exist without a long lock. A FOREIGN KEY or CHECK is added
+   * `NOT VALID` and checked by `VALIDATE CONSTRAINT` at the end of the plan, in a transaction of
+   * its own. SET NOT NULL is proven by such a CHECK first, which is dropped again. A foreign key
+   * on a partitioned table stays plain, and so does everything on the other dialects. Default: false.
+   *
+   * ```ts
+   * import { planMigration } from "sumak/migrate"
+   *
+   * const plan = planMigration(db, before, after, { safe: true })
+   * plan.steps.map((s) => s.sql)
+   * // ALTER TABLE "users" ADD CONSTRAINT "users_email_not_null" CHECK (("email" IS NOT NULL)) NOT VALID
+   * // ALTER TABLE "users" VALIDATE CONSTRAINT "users_email_not_null"
+   * // ALTER TABLE "users" ALTER COLUMN "email" SET NOT NULL
+   * // ALTER TABLE "users" DROP CONSTRAINT "users_email_not_null"
+   * ```
+   */
+  safe?: boolean
+
+  /**
+   * PostgreSQL: create and drop every index of a table that exists with `CONCURRENTLY`, outside a
+   * transaction, so writes to the table go on. An index can ask for it alone with
+   * `concurrently: true`. Plain are the indexes of a table the plan creates or drops and those of a
+   * partitioned table, where PostgreSQL refuses it. The other dialects ignore it. Default: false.
+   *
+   * ```ts
+   * import { applyMigration } from "sumak/migrate"
+   *
+   * await applyMigration(db, before, after, { concurrentIndexes: true })
+   * // CREATE INDEX CONCURRENTLY "users_email_idx" ON "users" ("email")
+   * ```
+   */
+  concurrentIndexes?: boolean
+
+  /**
    * Whether the SQLite the steps will run on alters NOT NULL and CHECK in place (3.53);
    * `planMigration` sets it from the version of the dialect. Without it the table is rebuilt.
    * @internal
@@ -240,6 +275,7 @@ export interface DiffOptions {
  *      virtue of depth-first creation below).
  *   5. ADD columns to surviving tables.
  *   6. ALTER column attrs (NOT NULL, default, type) on surviving cols.
+ *   7. VALIDATE CONSTRAINT and the SET NOT NULL it proves, with `safe`.
  *
  * FKs between new tables are resolved via topological ordering — a
  * table that references another new table comes after it.
@@ -431,6 +467,8 @@ export function diffSchemas(
   for (const [key, entry] of Object.entries(opts.backfill ?? {})) {
     backfills[key] = "node" in entry ? entry.node : entry
   }
+  const validate: DDLNode[] = []
+  const settle: DDLNode[] = []
   for (const t of shared) {
     const altered = diffTable(
       t,
@@ -442,20 +480,27 @@ export function diffSchemas(
       opts.dialect,
       backfills,
     )
-    const tableDiff =
-      opts.dialect === "sqlite"
-        ? rebuildSqliteTable({
-            name: t,
-            before: beforeAfterRename[t]!,
-            after: afterNorm[t]!,
-            diff: altered,
-            typeMigrations,
-            backfills,
-            tableRenames,
-            keepRemoved: ignoreRemovals,
-            alterConstraints: opts.alterConstraints === true,
-          })
-        : altered
+    const sides = { name: t, before: beforeAfterRename[t]!, after: afterNorm[t]!, diff: altered }
+    let tableDiff = altered
+    if (opts.dialect === "sqlite") {
+      tableDiff = rebuildSqliteTable({
+        ...sides,
+        typeMigrations,
+        backfills,
+        tableRenames,
+        keepRemoved: ignoreRemovals,
+        alterConstraints: opts.alterConstraints === true,
+      })
+    } else if (opts.dialect === undefined || opts.dialect === "pg") {
+      const online = onlineTable({
+        ...sides,
+        safe: opts.safe === true,
+        concurrentIndexes: opts.concurrentIndexes === true,
+      })
+      tableDiff = online.diff
+      validate.push(...online.validate)
+      settle.push(...online.settle)
+    }
     trailing.push(...tableDiff.trailing)
     dropKeys.push(...tableDiff.dropKeys)
     dropColumns.push(...tableDiff.dropColumns)
@@ -491,12 +536,13 @@ export function diffSchemas(
     ...viewDiff.dropFirst,
     ...routineDiff.dropFunctions,
   ]
-  const last = roleDiff.drop
+  const checked = [...validate, ...settle]
+  const last = [...roleDiff.drop, ...checked]
   if ([...destructive, ...additive, ...last].some(isDestructive)) {
     if (opts.allowDestructive === true) {
       // OK, merge.
     } else if (opts.allowDestructive === "ignore") {
-      return [...enumDiff.addValues, ...dropFirst, ...additive]
+      return [...enumDiff.addValues, ...dropFirst, ...additive, ...checked]
     } else {
       throw new DestructiveMigrationError(
         describeDestructive([...destructive, ...additive, ...last].filter(isDestructive)),
@@ -785,10 +831,16 @@ function diffTable(
     kind: "drop_constraint",
     name: c.name!,
   }))
-  const columnActions: AlterTableAction[] = removed.map((c): AlterTableAction => ({
-    kind: "drop_column",
-    column: c,
-  }))
+  const columnActions: AlterTableAction[] = removed.map((c): AlterTableAction => {
+    const renameCandidates = added.filter((a) =>
+      sameType(before.columns[c]!._def, after.columns[a]!._def, dialect ?? "pg"),
+    )
+    return {
+      kind: "drop_column",
+      column: c,
+      ...(renameCandidates.length === 0 ? {} : { renameCandidates }),
+    }
+  })
 
   const additiveActions: AlterTableAction[] = [...renameActions]
   const keepNarrowing = (a: AlterTableAction): boolean =>
@@ -1403,6 +1455,9 @@ function alterActionsForColumn(
         (dialect === "sqlite" && typeMigration === undefined && rewritesText(before, after))
           ? { narrowing: true }
           : {}),
+        ...((dialect ?? "pg") === "pg" && typeMigration === undefined && widensType(before, after)
+          ? { widening: true }
+          : {}),
       },
       definition,
     })
@@ -1465,6 +1520,54 @@ function parseType(type: string): { base: string; args: number[] } {
     .map((s) => Number(s.trim()))
     .filter((n) => Number.isFinite(n))
   return { base: m[1]!.toLowerCase(), args }
+}
+
+const TYPE_ALIASES: Record<string, string> = {
+  ...SERIAL_BASE,
+  "character varying": "varchar",
+  character: "char",
+  bool: "boolean",
+  "tinyint(1)": "boolean",
+  decimal: "numeric",
+  float4: "real",
+  float8: "double precision",
+  "timestamp without time zone": "timestamp",
+  "timestamp with time zone": "timestamptz",
+  "time without time zone": "time",
+}
+
+function printedType(def: ColumnDef, dialect: SQLDialect): string {
+  try {
+    return mapColumnType(dialect, def.dataType, def.dialectTypes, shapeOf(def)).type
+  } catch {
+    // A live column of a type this dialect does not print, such as an "interval" on SQLite.
+    return def.dialectTypes?.[dialect] ?? def.dataType
+  }
+}
+
+function comparableType(def: ColumnDef, dialect: SQLDialect): string {
+  const own = printedType(def, dialect)
+  const { base, args } = parseType(own)
+  const name = TYPE_ALIASES[own.toLowerCase()] ?? TYPE_ALIASES[base] ?? base
+  return own.includes("(") ? `${name}(${args.join(",")})` : name
+}
+
+/** Whether a column could be the other one under a new name. */
+function sameType(before: ColumnDef, after: ColumnDef, dialect: SQLDialect): boolean {
+  return comparableType(before, dialect) === comparableType(after, dialect)
+}
+
+/** The type changes PostgreSQL makes without rewriting the table: a varchar that takes more. */
+function widensType(before: ColumnDef, after: ColumnDef): boolean {
+  const lengthOf = (def: ColumnDef): number | undefined => {
+    const type = comparableType(def, "pg")
+    if (type === "text" || type === "varchar") return Infinity
+    const length = /^varchar\((\d+)\)$/.exec(type)?.[1]
+    return length === undefined ? undefined : Number(length)
+  }
+  const from = lengthOf(before)
+  const to = lengthOf(after)
+  return from !== undefined && to !== undefined && to >= from
 }
 
 /** SQLite stores the text '007' as the number 7 once its column has a numeric affinity. */

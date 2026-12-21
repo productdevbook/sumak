@@ -10,7 +10,7 @@ import { mockDriver } from "../helpers/driver.ts"
  * an actual MySQL. Each test wires up just the rowsets it needs for
  * the feature under test.
  */
-function mockDriver(byMatch: Array<{ matches: (sql: string) => boolean; rows: unknown[] }>): {
+function answering(byMatch: Array<{ matches: (sql: string) => boolean; rows: unknown[] }>): {
   driver: Driver
   queries: string[]
 } {
@@ -32,7 +32,7 @@ function mockDriver(byMatch: Array<{ matches: (sql: string) => boolean; rows: un
 
 describe("introspectMysql — constraints + indexes", () => {
   it("reconstructs a composite PK from table_constraints + key_column_usage", async () => {
-    const { driver } = mockDriver([
+    const { driver } = answering([
       {
         matches: (s) => /FROM information_schema\.tables/i.test(s),
         rows: [{ table_name: "order_items" }],
@@ -103,7 +103,7 @@ describe("introspectMysql — constraints + indexes", () => {
   })
 
   it("reads a named composite UNIQUE", async () => {
-    const { driver } = mockDriver([
+    const { driver } = answering([
       {
         matches: (s) => /FROM information_schema\.tables/i.test(s),
         rows: [{ table_name: "members" }],
@@ -168,7 +168,7 @@ describe("introspectMysql — constraints + indexes", () => {
   })
 
   it("reads CHECK with body and strips outer parens", async () => {
-    const { driver } = mockDriver([
+    const { driver } = answering([
       {
         matches: (s) => /FROM information_schema\.tables/i.test(s),
         rows: [{ table_name: "products" }],
@@ -215,7 +215,7 @@ describe("introspectMysql — constraints + indexes", () => {
   })
 
   it("reads a named index (non-unique) and skips UNIQUE-constraint-backed ones", async () => {
-    const { driver } = mockDriver([
+    const { driver } = answering([
       {
         matches: (s) => /FROM information_schema\.tables/i.test(s),
         rows: [{ table_name: "posts" }],
@@ -295,7 +295,7 @@ describe("introspectMysql — constraints + indexes", () => {
   })
 
   it("groups a composite FK under constraints.foreignKeys", async () => {
-    const { driver } = mockDriver([
+    const { driver } = answering([
       {
         matches: (s) => /FROM information_schema\.tables/i.test(s),
         rows: [{ table_name: "line_items" }],
@@ -414,7 +414,7 @@ describe("introspectMysql — column types", () => {
   })
 
   it("reads tinyint(1) as boolean and other tinyint as tinyint", async () => {
-    const { driver } = mockDriver([
+    const { driver } = answering([
       { matches: (s) => /FROM information_schema\.tables/i.test(s), rows: [{ table_name: "t" }] },
       {
         matches: (s) => /FROM information_schema\.columns/i.test(s),
@@ -429,7 +429,7 @@ describe("introspectMysql — column types", () => {
   })
 
   it("reads a bigint auto_increment as bigserial", async () => {
-    const { driver } = mockDriver([
+    const { driver } = answering([
       { matches: (s) => /FROM information_schema\.tables/i.test(s), rows: [{ table_name: "t" }] },
       {
         matches: (s) => /FROM information_schema\.columns/i.test(s),
@@ -441,7 +441,7 @@ describe("introspectMysql — column types", () => {
   })
 
   it("accepts the upper-case column labels MySQL 8 returns for information_schema", async () => {
-    const { driver } = mockDriver([
+    const { driver } = answering([
       { matches: (s) => /FROM information_schema\.tables/i.test(s), rows: [{ TABLE_NAME: "t" }] },
       {
         matches: (s) => /FROM information_schema\.columns/i.test(s),

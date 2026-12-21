@@ -1,4 +1,5 @@
 import type { ExpressionNode, InsertNode } from "../ast/nodes.ts"
+import { InternalError } from "../errors.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import type { Printer } from "./types.ts"
 
@@ -59,7 +60,7 @@ export function printCopyRows(node: InsertNode, printer: Printer): string {
   for (const row of node.values) {
     const fields = row.map((cell, i) => {
       if (cell.type === "literal") return copyField(cell.value)
-      if (cell.type !== "param") throw new TypeError("a COPY row holds values only")
+      if (cell.type !== "param") throw new InternalError("a COPY row holds an expression")
       return copyField(printer.coerceParam(cell.value, i + 1, cell.codec, cell.column))
     })
     out += `${fields.join("\t")}\n`

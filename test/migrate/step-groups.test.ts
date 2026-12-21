@@ -126,7 +126,7 @@ describe("MigrationStepError.applied", () => {
 
 describe("a mysql plan", () => {
   it("is one group of none steps under GET_LOCK", async () => {
-    const { driver, log } = recordingPool()
+    const { driver, log } = recordingPool(undefined, "mysql")
     const db = sumak({ dialect: mysqlDialect(), driver, schema: defineSchema({ tables: {} }) })
     const nodes = [ddl(db).dropTable("a").build(), ddl(db).dropTable("b").build()]
     const steps = nodes.map((n) => compileDDL(db, n))

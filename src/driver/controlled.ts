@@ -87,6 +87,7 @@ export class TransactionControl {
 
   async savepoint(name: string, context: RunContext): Promise<void> {
     assertSavepointName(name)
+    this.#scope.check()
     assertSavepoints(this.#scope.root)
     await this.#scope.hold(async () => {
       await sendTcl(this.#scope, this.#dialect, context, { type: "tcl_savepoint", name })

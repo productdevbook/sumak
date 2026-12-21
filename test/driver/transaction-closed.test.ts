@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest"
 
-import { TransactionClosedError } from "../../src/errors.ts"
+import type { Driver } from "../../src/driver/types.ts"
+import { ConnectionClosedError, TransactionClosedError } from "../../src/errors.ts"
+import { mockCapabilities } from "../helpers/driver.ts"
+import { rejection } from "../helpers/errors.ts"
 import { recordingDriver, tick, usersDb } from "./recording-driver.ts"
 
 const MESSAGE = "this transaction has ended; use the instance passed to the callback only inside it"
@@ -35,6 +38,33 @@ describe("a transaction's instance after the transaction ended", () => {
       expect(t.selectFrom("users").select("id").toSQL().sql).toBe('SELECT "id" FROM "users"')
     },
   )
+
+  it("says so also for what the driver does not support", async () => {
+    const bare = (over: Parameters<typeof mockCapabilities>[1]): Driver => ({
+      ...recordingDriver("single"),
+      name: "mock",
+      capabilities: mockCapabilities("pg", { cancel: "none", ...over }),
+    })
+    const trx = await usersDb("pg", bare({ savepoints: false })).startTransaction()
+    await trx.commit()
+    const users = trx.selectFrom("users").select("id")
+    for (const call of [
+      () => users.many({ timeoutMs: 5 }),
+      () => trx.batch([users], { timeoutMs: 5 }),
+      () => trx.savepoint("a"),
+      () => trx.transaction(async () => {}),
+    ]) {
+      expect(await rejection(call())).toBeInstanceOf(TransactionClosedError)
+    }
+
+    let pinned!: ReturnType<typeof usersDb>
+    await usersDb("pg", bare({ transactions: "none" })).connection(async (conn) => {
+      pinned = conn
+    })
+    expect(await rejection(pinned.transaction(async () => {}))).toBeInstanceOf(
+      ConnectionClosedError,
+    )
+  })
 
   it("closes a savepoint's instance while the outer transaction is open", async () => {
     const db = usersDb("pg", recordingDriver("single"))

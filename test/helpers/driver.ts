@@ -30,7 +30,7 @@ export function mockDriver<T extends Omit<Driver, "capabilities">>(
   dialect: SQLDialect,
   driver: T,
   over: Partial<DriverCapabilities> = {},
-): T & Pick<Driver, "capabilities"> {
+): NoInfer<T> & Pick<Driver, "capabilities"> {
   return Object.defineProperty(driver, "capabilities", {
     enumerable: true,
     configurable: true,

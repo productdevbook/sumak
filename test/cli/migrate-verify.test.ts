@@ -99,6 +99,22 @@ describe("sumak migrate verify on SQLite", () => {
     expect(() => db.exec("INSERT INTO posts (id) VALUES (2)")).toThrow()
   })
 
+  it("counts the rows a generated rebuild would fail on", async () => {
+    const before = posts({ title: text() })
+    await h.generate(live(before), "add_posts")
+    await h.run(live(before), "up")
+    db.exec("INSERT INTO posts VALUES (1, NULL), (2, 'b')")
+    await h.generate(live(posts()), "title_required")
+    expect(await h.run(live(posts()), "verify")).toBe(1)
+    expect(h.stderr).toBe(
+      "error: 20261218143001_title_required.sql: cannot make posts.title NOT NULL: 1 row has a NULL in it. Nothing was changed; fill it first.\n",
+    )
+    expect(db.prepare("SELECT * FROM posts ORDER BY id").all()).toEqual([
+      { id: 1, title: null },
+      { id: 2, title: "b" },
+    ])
+  })
+
   it("finds a broken key of a plain file that is rehearsed beside a rebuild", async () => {
     db.exec("PRAGMA foreign_keys = ON")
     await h.generate(live(posts()), "add_posts")

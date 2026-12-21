@@ -387,10 +387,11 @@ describe("a rebuild that would break something", () => {
   })
 
   it("rolls back and names the step when the copy fails", async () => {
-    raw.exec("INSERT INTO t VALUES (2, NULL, 'b')")
+    raw.exec("INSERT INTO t VALUES (2, 'long', 'b')")
     const error = await push(
-      { t: { id: integer().primaryKey(), a: text().notNull(), b: text() } },
+      { t: { id: integer().primaryKey(), a: text().check("length(a) < 2"), b: text() } },
       { allowDestructive: true },
+      "3.45.0",
     ).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(MigrationStepError)
     expect((error as MigrationStepError).applied).toEqual([])
@@ -634,7 +635,7 @@ describe("a rebuild of a table with a foreign key the plan does not know", () =>
   const id = integer().primaryKey()
   const free = integer()
   const tied = integer().references("p", "id")
-  const t = (p_id: unknown, title: unknown = text()) => ({ id, p_id, q_id: integer(), title })
+  const t = (p_id: any, title: any = text()) => ({ id, p_id, q_id: integer(), title })
   const required = text().notNull()
   const keys = async () => (await query("PRAGMA foreign_key_list(t)")).map((r) => r.from).sort()
   const create = (p_id: string, q_id = "integer") =>

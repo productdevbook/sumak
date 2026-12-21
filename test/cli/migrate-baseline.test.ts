@@ -86,7 +86,7 @@ describe("sumak migrate baseline", () => {
     populate(db)
     db.exec("CREATE TABLE hand (id integer)")
     expect(await rejection(h.run(live(posts()), "baseline"))).toBeInstanceOf(CliError)
-    expect(h.stdout).toContain('DROP TABLE "hand"')
+    expect(h.stdout).toContain('DROP TABLE IF EXISTS "hand";')
     expect(h.files()).toEqual([])
   })
 

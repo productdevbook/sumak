@@ -1,13 +1,15 @@
 import { oneOfExpression } from "../printer/ddl-types.ts"
 import { ColumnBuilder } from "../schema/column.ts"
 import type { ColumnDef } from "../schema/column.ts"
+import { splitTableKey } from "../schema/table-key.ts"
 import { normalizeKeyDef, normalizeUniqueDef } from "../schema/table.ts"
 import type { IndexDef, NormalizedTable, TableConstraints } from "../schema/table.ts"
 import type { SQLDialect } from "../types.ts"
-import { columnConstraintName } from "../utils/constraint-name.ts"
+import { columnConstraintName, notNullCheckName } from "../utils/constraint-name.ts"
 import { markLive } from "./diff.ts"
 import { liveBuilder, mergedColumn, same } from "./live-shared.ts"
 import type { LiveColumn, Outcome } from "./live-shared.ts"
+import { markInvalidIndex, notePgTable } from "./online.ts"
 
 export interface LiveConstraint {
   name: string
@@ -16,6 +18,8 @@ export interface LiveConstraint {
   columns: string[]
   refTable?: string
   refColumns: string[]
+  /** PostgreSQL: the rows that exist are not checked yet. `def` is without `NOT VALID`. */
+  notValid?: boolean
 }
 
 export interface LiveIndex {
@@ -25,6 +29,8 @@ export interface LiveIndex {
   tail: string
   predicate?: string
   columns: string[]
+  /** PostgreSQL: a concurrent build that failed left it. */
+  invalid?: boolean
 }
 
 export interface LiveTable {
@@ -32,6 +38,7 @@ export interface LiveTable {
   columns: LiveColumn[]
   constraints: LiveConstraint[]
   indexes: LiveIndex[]
+  partitioned?: boolean
 }
 
 export interface Entry {
@@ -230,9 +237,23 @@ export function mergeTable(
       )
     }
   }
+  const unvalidated: string[] = []
+  const notNullChecks = new Set<string>()
   for (const l of live.constraints) {
-    if (used.has(l)) continue
-    if (columnLevel.some((sc) => sc.kind === l.kind && sc.def === l.def)) continue
+    if (used.has(l) || columnLevel.some((sc) => sc.kind === l.kind && sc.def === l.def)) {
+      if (l.notValid) unvalidated.push(l.name)
+      continue
+    }
+    const proof = dialect === "pg" ? provenColumn(name, l) : undefined
+    // A valid one on a column that stays nullable can be the user's own, so dropping it is asked for.
+    if (
+      proof !== undefined &&
+      Object.hasOwn(user.columns, proof) &&
+      (l.notValid || user.columns[proof]!._def.isNotNull)
+    ) {
+      notNullChecks.add(proof)
+      continue
+    }
     addLiveConstraint(constraints, l)
     const at = pending.findIndex((e) => {
       if (e.userNamed) return e.name === l.name
@@ -254,6 +275,11 @@ export function mergeTable(
     const li = live.indexes.find((i) => i.name === idx.name)
     if (!li) continue
     const si = scratch?.indexes.find((i) => i.name === idx.name)
+    if (li.invalid) {
+      indexes.push(markInvalidIndex(liveIndexDef(li)))
+      out.warnings.push(`index "${li.name}" is INVALID`)
+      continue
+    }
     indexes.push(si && si.tail === li.tail && si.unique === li.unique ? idx : liveIndexDef(li))
   }
   for (const li of live.indexes) {
@@ -262,7 +288,7 @@ export function mergeTable(
     out.removals.push(`index ${li.name}`)
   }
 
-  return {
+  const table: NormalizedTable = {
     columns,
     ...(Object.keys(constraints).length > 0
       ? { constraints: constraints as TableConstraints }
@@ -270,6 +296,23 @@ export function mergeTable(
     indexes,
     ...(user.comment === undefined ? {} : { comment: user.comment }),
   }
+  if (dialect === "pg") {
+    notePgTable(table, {
+      partitioned: live.partitioned === true,
+      constraintNames: live.constraints.map((c) => c.name),
+      unvalidated,
+      notNullChecks,
+    })
+  }
+  return table
+}
+
+/** The column a CHECK proves NOT NULL, when it is the one a `safe` plan adds and drops again. */
+function provenColumn(table: string, c: LiveConstraint): string | undefined {
+  const column = c.columns[0]
+  if (c.kind !== "c" || c.columns.length !== 1 || column === undefined) return undefined
+  if (c.name !== notNullCheckName(splitTableKey(table).name, column)) return undefined
+  return /^CHECK \(\(\S.* IS NOT NULL\)\)$/i.test(c.def) ? column : undefined
 }
 
 const SCRATCH_PREFIX = "__sumak_t_"

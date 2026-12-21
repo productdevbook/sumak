@@ -158,8 +158,10 @@ for (const target of targets) {
       const dialect = engine.dialect()
       const stored = (schema: ReturnType<typeof make>): SchemaSnapshot =>
         JSON.parse(stableJson(serializeSchema(schema, dialect)))
-      const sqlOf = (before: SchemaSnapshot | object, after: ReturnType<typeof make>) =>
-        planMigration(instance(), before, after).steps.map((s) => s.sql)
+      const sqlOf = (
+        before: SchemaSnapshot | Record<string, never>,
+        after: ReturnType<typeof make>,
+      ) => planMigration(instance(), before, after).steps.map((s) => s.sql)
 
       const first = file(A, ...sqlOf({}, make(20)))
       const second = file(B, ...sqlOf(stored(make(20)), make(40)))

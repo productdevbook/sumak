@@ -59,6 +59,20 @@ export class CreateIndexBuilder {
     return new CreateIndexBuilder({ ...this.node, ifNotExists: true })
   }
 
+  /**
+   * PostgreSQL `CREATE INDEX CONCURRENTLY`: writes to the table go on during the build. It cannot
+   * run in a transaction, nor be combined with `ifNotExists()`. The other dialects ignore it.
+   *
+   * ```ts
+   * import { ddl } from "sumak/ddl"
+   *
+   * ddl(db).createIndex("users_email_idx").on("users").column("email").concurrently().build()
+   * ```
+   */
+  concurrently(): CreateIndexBuilder {
+    return new CreateIndexBuilder({ ...this.node, concurrently: true })
+  }
+
   using(method: string): CreateIndexBuilder {
     return new CreateIndexBuilder({ ...this.node, using: method })
   }

@@ -120,6 +120,8 @@ export interface Rehearsal {
   readonly failure?: { readonly file: string; readonly error: unknown }
 }
 
+export type FileCheck = (tx: MigrationDb, file: ParsedFile) => Promise<void>
+
 /** Ends the transaction of a rehearsal that found nothing wrong. */
 class RolledBack extends Error {}
 
@@ -131,8 +133,11 @@ export function fileMigrator(
   up(): Promise<NamedStatus[]>
   status(): Promise<NamedStatus[]>
   check(): Promise<NamedStatus[]>
-  /** Run the pending files in one transaction and roll it back. */
-  rehearse(): Promise<Rehearsal>
+  /**
+   * Run the pending files in one transaction and roll it back. `check` runs in it before each file,
+   * and before the first one that is not rehearsed; what it throws is the failure of that file.
+   */
+  rehearse(check?: FileCheck): Promise<Rehearsal>
   /** Record `file` as the first one applied, without running it; false when it is recorded. */
   record(file: ParsedFile): Promise<boolean>
 } {
@@ -168,12 +173,13 @@ export function fileMigrator(
       const errors = sum === undefined ? [] : await sumErrors(files, sum)
       return withSumErrors(named(await states(files)), errors)
     },
-    rehearse: async () => {
+    rehearse: async (check) => {
       const todo = await unapplied()
       return rehearseFiles(
         db,
         todo.filter((s) => s.converges !== true).map((s) => s.file),
         options,
+        check,
       )
     },
     record: async (file) => {
@@ -354,6 +360,7 @@ async function rehearseFiles(
   db: MigrationDb,
   files: readonly ParsedFile[],
   options: MigratorOptions,
+  check?: FileCheck,
 ): Promise<Rehearsal> {
   const names = files.map((f) => f.name)
   const dialect = db.dialectName()
@@ -361,7 +368,10 @@ async function rehearseFiles(
     (f) => runsWithoutTransaction(f) || f.statements.some((s) => endsTransaction(s.sql, dialect)),
   )
   const run = stop === -1 ? files : files.slice(0, stop)
-  if (run.length === 0) return { rehearsed: [], notRehearsed: names }
+  const next = files[run.length]
+  if (run.length === 0 && (next === undefined || check === undefined)) {
+    return { rehearsed: [], notRehearsed: names }
+  }
   const rebuilds = dialect === "sqlite" && run.some((f) => f.headers.includes(REBUILD))
   let at = -1
   try {
@@ -371,7 +381,13 @@ async function rehearseFiles(
           const rows = await readHistory(tx)
           for (const [i, file] of run.entries()) {
             at = i
-            if (rows.get(file.id)?.complete !== true) await rehearseFile(tx, file, enforced)
+            if (rows.get(file.id)?.complete === true) continue
+            await check?.(tx, file)
+            await rehearseFile(tx, file, enforced)
+          }
+          if (next !== undefined) {
+            at = run.length
+            await check?.(tx, next)
           }
           throw new RolledBack()
         }),
@@ -381,7 +397,7 @@ async function rehearseFiles(
     if (at === -1) throw error
     if (!(error instanceof RolledBack)) {
       const done = { rehearsed: names.slice(0, at), notRehearsed: names.slice(at) }
-      if (waitsForCommit(error, run, at)) return done
+      if (waitsForCommit(error, files, at)) return done
       return { ...done, failure: { file: names[at]!, error } }
     }
   }

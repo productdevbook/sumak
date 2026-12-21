@@ -147,7 +147,7 @@ function setup(config: { dialect?: Dialect; schema?: typeof schema; params?: Par
   const db = sumak({
     dialect: (config.dialect ?? pgDialect()) as ReturnType<typeof pgDialect>,
     schema: config.schema ?? schema,
-    driver: recordingDriver("single"),
+    driver: recordingDriver("single", undefined, config.dialect?.name),
     onQuery: (event) => events.push(event),
     plugins: [
       debugLogger({

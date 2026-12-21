@@ -1,6 +1,7 @@
 import { TransactionClosedError, ConnectionClosedError, InvalidQueryError } from "../errors.ts"
 import type { QueryTimeoutError } from "../errors.ts"
 import { ScopeCallbacks } from "./callbacks.ts"
+import { checkFirst } from "./capabilities.ts"
 import { assertOpen } from "./close.ts"
 import type { RunContext } from "./execute.ts"
 import type { Limit } from "./limit.ts"
@@ -249,6 +250,7 @@ export class Scope {
       ...streams,
       ...loads,
     }
+    checkFirst(this.facade, () => this.check())
     this.direct = {
       ...says,
       query: (sql, params) => this.#guard(sql, params, {}, () => driver.query(sql, params)),

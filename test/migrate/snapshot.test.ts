@@ -261,7 +261,7 @@ describe("serializeSchema", () => {
         "users"
       ],
       "materialized": false,
-      "sql": "SELECT \\"full_name\\" FROM \\"users\\" WHERE (\\"users\\".\\"id\\" > 3)"
+      "sql": "SELECT \\"full_name\\" AS \\"full_name\\" FROM \\"users\\" WHERE (\\"id\\" > 3)"
     }
   }
 }
@@ -341,7 +341,7 @@ describe("a snapshot as before", () => {
     expect(plan(make(18), make(21))).toEqual([
       'DROP VIEW IF EXISTS "adult_ids"',
       'DROP VIEW IF EXISTS "adults"',
-      'CREATE VIEW "adults" AS SELECT "id" FROM "users" WHERE ("users"."age" >= 21)',
+      'CREATE VIEW "adults" AS SELECT "id" FROM "users" WHERE ("age" >= 21)',
       'CREATE VIEW "adult_ids" AS SELECT "id" FROM "adults"',
     ])
   })
@@ -360,7 +360,7 @@ describe("a snapshot as before", () => {
     expect(plan(make(18), make(21))).toEqual([
       'DROP VIEW IF EXISTS "adult_ids"',
       'DROP VIEW IF EXISTS "adults"',
-      'CREATE VIEW "adults" AS SELECT "id" FROM "users" WHERE ("users"."age" >= 21)',
+      'CREATE VIEW "adults" AS SELECT "id" FROM "users" WHERE ("age" >= 21)',
       'CREATE VIEW "adult_ids" AS SELECT id FROM adults',
     ])
   })
@@ -370,6 +370,7 @@ describe("a snapshot as before", () => {
       defineSchema({
         tables: { t: { owner: text() } },
         functions: [me(returns)],
+        rls: { t: "enable" },
         policies: [
           createPolicy("own")
             .on("t")

@@ -26,7 +26,7 @@ describe("schemaOfSnapshot", () => {
     expect(isSchema(revived)).toBe(true)
     const sqlOf = (to: AnySchema) => planMigration(db, {}, to).steps.map((s) => s.sql)
     expect(sqlOf(revived)).toEqual(sqlOf(schema))
-    expect(planMigration(db, revived, schema).steps).toEqual([])
+    expect(planMigration(db, stored(schema), revived).steps).toEqual([])
   })
 
   it("manages the kinds it has and those the schema of today declares", () => {

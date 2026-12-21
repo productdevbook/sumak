@@ -11,7 +11,8 @@ import { engines } from "./file-engines.ts"
 import type { Pool } from "./file-engines.ts"
 
 /** `LIVE_MIGRATION_OPS=mysql:3307,mssql:1434,pg:5433`: the engines to run on and their ports. */
-const targets = (process.env.LIVE_MIGRATION_OPS ?? "").split(",").filter((t) => t !== "")
+const { env } = process as unknown as { env: Record<string, string | undefined> }
+const targets = (env.LIVE_MIGRATION_OPS ?? "").split(",").filter((t) => t !== "")
 const DATABASE = "sumak_ops"
 const SHADOW = "sumak_ops_shadow"
 
@@ -131,6 +132,24 @@ if (targets.length > 0) {
         )
         expect(history).toEqual([])
       })
+
+      it.runIf(engine.dialect().transactionalDdl)(
+        "verify counts the rows a generated file fails on",
+        async () => {
+          await h.generate(live(make()), "first")
+          await run(make(), "up")
+          await driver.execute("INSERT INTO mo_posts (id, title, n) VALUES (1, 'a', NULL)", [])
+          const required = make({ n: integer().notNull() })
+          await h.generate(live(required), "next")
+          expect(await run(required, "verify")).toBe(1)
+          expect(h.stderr).toContain(
+            `error: ${B}_next.sql: cannot make mo_posts.n NOT NULL: 1 row has a NULL in it.`,
+          )
+          await driver.execute("UPDATE mo_posts SET n = 1", [])
+          expect(await run(required, "verify")).toBe(0)
+          expect(h.stdout).toBe("1 rehearsed\n")
+        },
+      )
 
       it.runIf(engine.dialect().transactionalDdl)(
         "verify stops at a file that would commit",
