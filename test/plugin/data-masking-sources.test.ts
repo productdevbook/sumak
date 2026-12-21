@@ -25,6 +25,7 @@ import {
   textSearch,
 } from "../../src/sqlite.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const schema = defineSchema({
   tables: {
@@ -37,7 +38,7 @@ const EMAIL = "alice@example.com"
 const MASKED = "al***@example.com"
 
 function make(rows: Row[], raw?: "throw" | "byName") {
-  const driver: Driver = {
+  const driver: Driver = mockDriver("sqlite", {
     async query() {
       return rows.map((r) => ({ ...r }))
     },
@@ -47,7 +48,7 @@ function make(rows: Row[], raw?: "throw" | "byName") {
     async *stream() {
       for (const r of rows) yield { ...r }
     },
-  }
+  })
   return sumak({
     dialect: sqliteDialect(),
     driver,
@@ -120,14 +121,14 @@ describe("dataMasking by source column", () => {
   })
 
   it("masks a column that a write returns from a renamed source", async () => {
-    const driver: Driver = {
+    const driver: Driver = mockDriver("pg", {
       async query() {
         return [{ shown: EMAIL }]
       },
       async execute() {
         return { affected: 0 }
       },
-    }
+    })
     const db = sumak({
       dialect: pgDialect(),
       driver,
@@ -251,11 +252,11 @@ describe("dataMasking by source column", () => {
   })
 
   it("throws when a plugin before it renamed the output", async () => {
-    const driver: Driver = {
+    const driver: Driver = mockDriver("sqlite", {
       connection: "single",
       query: async () => [{ contact_info: EMAIL }],
       execute: async () => ({ affected: 0 }),
-    }
+    })
     const masking = dataMasking({ rules: [{ column: "email", mask: "email" }] })
     const read = (plugins: SumakPlugin[]) =>
       sumak({ dialect: sqliteDialect(), driver, schema, plugins })
@@ -365,11 +366,11 @@ describe("dataMasking with database names that differ", () => {
   const over = (rows: Row[], raw?: "throw" | "byName") =>
     sumak({
       dialect: sqliteDialect(),
-      driver: {
+      driver: mockDriver("sqlite", {
         connection: "single",
         query: async () => rows.map((r) => ({ ...r })),
         execute: async () => ({ affected: 0 }),
-      },
+      }),
       schema: renamed,
       plugins: [
         dataMasking({

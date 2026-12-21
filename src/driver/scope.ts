@@ -1,6 +1,11 @@
 import { TransactionClosedError, ConnectionClosedError } from "../errors.ts"
-import { AbortError, isAbortError } from "./types.ts"
+import type { QueryTimeoutError } from "../errors.ts"
+import type { RunContext } from "./execute.ts"
+import type { Limit } from "./limit.ts"
+import { endsTransaction } from "./native-error.ts"
+import { AbortError, abortError } from "./types.ts"
 import type { Driver, DriverCallOptions, Row } from "./types.ts"
+import { wrapDriverError } from "./wrap-error.ts"
 
 /** A first-in, first-out async mutex; a waiter whose signal fires leaves the queue. */
 export class FifoLock {
@@ -8,7 +13,7 @@ export class FifoLock {
   readonly #waiters: (() => void)[] = []
 
   acquire(signal?: AbortSignal): Promise<() => void> {
-    if (signal?.aborted) return Promise.reject(new AbortError())
+    if (signal?.aborted) return Promise.reject(abortError(signal))
     if (!this.#held) {
       this.#held = true
       return Promise.resolve(this.#releaser())
@@ -21,7 +26,7 @@ export class FifoLock {
       const onAbort = (): void => {
         const i = this.#waiters.indexOf(grant)
         if (i >= 0) this.#waiters.splice(i, 1)
-        reject(new AbortError())
+        reject(abortError(signal!))
       }
       signal?.addEventListener("abort", onAbort, { once: true })
       this.#waiters.push(grant)
@@ -67,6 +72,18 @@ export async function withDriverLock<T>(
   }
 }
 
+/** What a driver says about itself, for the object that stands in for it on one connection. */
+function declared(
+  driver: Driver,
+): Pick<Driver, "connection" | "capabilities" | "name" | "errorInfo"> {
+  return {
+    connection: "single",
+    capabilities: driver.capabilities,
+    ...(driver.name === undefined ? {} : { name: driver.name }),
+    ...(driver.errorInfo ? { errorInfo: driver.errorInfo.bind(driver) } : {}),
+  }
+}
+
 const gated = new WeakMap<Driver, Driver>()
 
 /**
@@ -87,8 +104,15 @@ export function gatedDriver(driver: Driver): Driver {
     }
   }
   const stream = driver.stream?.bind(driver)
+  const batch = driver.batch?.bind(driver)
+  const copy = driver.copy?.bind(driver)
+  const whole: Pick<Driver, "batch" | "copy"> = {}
+  if (batch) whole.batch = (list, options) => held(options?.signal, () => batch(list, options))
+  if (copy) {
+    whole.copy = (sql, chunks, options) => held(options?.signal, () => copy(sql, chunks, options))
+  }
   const g: Driver = {
-    connection: "single",
+    ...declared(driver),
     query: (sql, params, options) =>
       held(options?.signal, () => driver.query(sql, params, options)),
     execute: (sql, params, options) =>
@@ -105,6 +129,7 @@ export function gatedDriver(driver: Driver): Driver {
           },
         }
       : {}),
+    ...whole,
   }
   gated.set(driver, g)
   return g
@@ -121,6 +146,26 @@ export interface TxRun {
   readonly attempt: number
 }
 
+interface CallSignals {
+  /** The statement's own signal. */
+  readonly own?: AbortSignal | undefined
+  /** What the driver was given: the statement's, the scope's and the enclosing scopes' as one. */
+  readonly sent?: AbortSignal | undefined
+}
+
+interface ScopeInit {
+  readonly kind: ScopeKind
+  readonly depth: number
+  /** The connection the scope is bound to. */
+  readonly driver: Driver
+  /** The driver the connection came from; it declares what the connection can do. */
+  readonly root: Driver
+  readonly context: RunContext | undefined
+  readonly parent?: Scope | undefined
+  readonly limit?: Limit | undefined
+  readonly tx?: TxRun
+}
+
 /**
  * One transaction, savepoint or pinned connection. Statements through its `facade` run one at a
  * time in call order on `driver`, the connection the scope is bound to; once the scope ends or
@@ -130,33 +175,35 @@ export class Scope {
   readonly kind: ScopeKind
   readonly depth: number
   readonly driver: Driver
+  readonly root: Driver
   readonly parent: Scope | undefined
   readonly tx: TxRun | undefined
   readonly facade: Driver
+  /** The connection for sumak's own savepoint statements, sent while the queue is held. */
+  readonly direct: Driver
   /** Settles when this scope's signal or an enclosing scope's signal fires. */
   readonly aborted: Promise<void>
   failed: { error: unknown } | undefined
-  readonly #signal: AbortSignal | undefined
+  readonly #context: RunContext | undefined
+  readonly #limit: Limit | undefined
   readonly #turn = new FifoLock()
   readonly #cursors = new Set<AsyncIterator<Row>>()
+  #ended: { error: unknown } | undefined
   #closed = false
   #abortedFlag = false
   #detach: (() => void) | undefined
 
-  constructor(
-    kind: ScopeKind,
-    depth: number,
-    driver: Driver,
-    parent?: Scope,
-    signal?: AbortSignal,
-    tx?: TxRun,
-  ) {
+  constructor(init: ScopeInit) {
+    const { kind, depth, driver, root, parent, limit } = init
     this.kind = kind
     this.depth = depth
     this.driver = driver
+    this.root = root
     this.parent = parent
-    this.tx = tx ?? parent?.tx
-    this.#signal = signal
+    this.tx = init.tx ?? parent?.tx
+    this.#context = init.context
+    this.#limit = limit
+    const signal = limit?.signal
     let own: Promise<void> | undefined
     if (signal) {
       own = new Promise<void>((resolve) => {
@@ -173,11 +220,22 @@ export class Scope {
     }
     this.aborted =
       own && parent ? Promise.race([own, parent.aborted]) : (own ?? parent?.aborted ?? NEVER)
+    const says = declared(root)
+    const streams: Pick<Driver, "stream"> = driver.stream
+      ? { stream: (sql, params, options) => this.#stream(sql, params, options) }
+      : {}
     this.facade = {
-      connection: "single",
-      query: (sql, params, options) => this.#send(options, (o) => driver.query(sql, params, o)),
-      execute: (sql, params, options) => this.#send(options, (o) => driver.execute(sql, params, o)),
-      stream: (sql, params, options) => this.#stream(sql, params, options),
+      ...says,
+      query: (sql, params, options) =>
+        this.#send(sql, params, options, (o) => driver.query(sql, params, o)),
+      execute: (sql, params, options) =>
+        this.#send(sql, params, options, (o) => driver.execute(sql, params, o)),
+      ...streams,
+    }
+    this.direct = {
+      ...says,
+      query: (sql, params) => this.#guard(sql, params, {}, () => driver.query(sql, params)),
+      execute: (sql, params) => this.#guard(sql, params, {}, () => driver.execute(sql, params)),
     }
   }
 
@@ -185,12 +243,24 @@ export class Scope {
     return this.#abortedFlag || (this.parent?.isAborted() ?? false)
   }
 
+  /** Why the scope was aborted: the caller's signal, or the time limit of the transaction. */
+  abortError(): AbortError | QueryTimeoutError {
+    const signal = this.#chainSignals().find((s) => s.aborted)
+    return signal ? abortError(signal) : new AbortError()
+  }
+
+  /** The failure after which the server may have ended the transaction this scope is in. */
+  get ended(): { error: unknown } | undefined {
+    return this.kind === "transaction" ? this.#ended : this.parent?.ended
+  }
+
   /** Throws when the scope can no longer reach its connection. */
   check(): void {
-    if (this.isAborted()) throw new AbortError()
+    if (this.isAborted()) throw this.abortError()
     if (this.#closed) {
       throw this.kind === "pin" ? new ConnectionClosedError() : new TransactionClosedError()
     }
+    if (this.ended) throw this.ended.error
   }
 
   close(): void {
@@ -203,6 +273,16 @@ export class Scope {
   markFailed(error: unknown): void {
     if (this.kind === "transaction") this.failed ??= { error }
     else this.parent?.markFailed(error)
+  }
+
+  #markEnded(error: unknown): void {
+    if (this.kind === "transaction") this.#ended ??= { error }
+    else if (this.parent) this.parent.#markEnded(error)
+  }
+
+  readonly #checkLimits = (): void => {
+    this.#limit?.check()
+    if (this.parent) this.parent.#checkLimits()
   }
 
   /** Run `fn` holding this scope's statement queue, as a savepoint or a nested scope does. */
@@ -230,6 +310,7 @@ export class Scope {
         // The scope ends whether or not its cursor closes cleanly.
       }
     }
+    this.#limit?.check()
     const live = !this.isAborted()
     if (live) settled?.()
     this.close()
@@ -239,7 +320,8 @@ export class Scope {
 
   #chainSignals(): AbortSignal[] {
     const inherited = this.parent ? this.parent.#chainSignals() : []
-    return this.#signal ? [this.#signal, ...inherited] : inherited
+    const own = this.#limit?.signal
+    return own ? [own, ...inherited] : inherited
   }
 
   #signals(own: AbortSignal | undefined): AbortSignal[] {
@@ -258,9 +340,9 @@ export class Scope {
     if (signals.length === 1)
       return { options: { ...options, signal: signals[0]! }, dispose: () => {} }
     const controller = new AbortController()
-    const fire = (): void => controller.abort()
+    const fire = (): void => controller.abort(signals.find((s) => s.aborted)?.reason)
     for (const s of signals) {
-      if (s.aborted) controller.abort()
+      if (s.aborted) fire()
       else s.addEventListener("abort", fire, { once: true })
     }
     return {
@@ -272,29 +354,58 @@ export class Scope {
   }
 
   async #send<T>(
+    sql: string,
+    params: readonly unknown[],
     options: DriverCallOptions | undefined,
     call: (options: DriverCallOptions | undefined) => Promise<T>,
   ): Promise<T> {
     this.check()
     const merged = this.#options(options)
+    const signals = { own: options?.signal, sent: merged.options?.signal }
     try {
-      return await this.#inTurn(options?.signal, () => call(merged.options))
+      return await this.#inTurn(sql, params, signals, () => call(merged.options))
     } finally {
       merged.dispose()
     }
   }
 
-  async #inTurn<T>(own: AbortSignal | undefined, call: () => Promise<T>): Promise<T> {
-    const release = await this.#turn.acquire(own)
+  async #inTurn<T>(
+    sql: string,
+    params: readonly unknown[],
+    signals: CallSignals,
+    call: () => Promise<T>,
+  ): Promise<T> {
+    const release = await this.#turn.acquire(signals.own)
     try {
       this.check()
-      return await call()
-    } catch (err) {
-      // A statement given up on after it was sent may or may not have run.
-      if (this.kind !== "pin" && own?.aborted && isAbortError(err)) this.failed ??= { error: err }
-      throw err
+      return await this.#guard(sql, params, signals, call)
     } finally {
       release()
+    }
+  }
+
+  /** Makes a call on the connection and records what its failure means for the transaction. */
+  async #guard<T>(
+    sql: string,
+    params: readonly unknown[],
+    signals: CallSignals,
+    call: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await call()
+    } catch (cause) {
+      const error = wrapDriverError(cause, {
+        driver: this.root,
+        context: this.#context,
+        sql,
+        params,
+        signal: signals.sent,
+        check: this.#checkLimits,
+      })
+      // A statement given up on after it was sent may or may not have run.
+      if (this.kind !== "pin" && signals.own?.aborted) this.failed ??= { error }
+      if (endsTransaction(this.root, cause)) this.#markEnded(error)
+      throw error
     }
   }
 
@@ -305,21 +416,15 @@ export class Scope {
     params: readonly unknown[],
     options: DriverCallOptions | undefined,
   ): AsyncIterable<Row> {
-    if (!this.driver.stream) {
-      for (const row of await this.facade.query(sql, params, options)) {
-        this.check()
-        yield row
-      }
-      return
-    }
     this.check()
     const merged = this.#options(options)
-    const cursor = this.driver.stream(sql, params, merged.options)[Symbol.asyncIterator]()
+    const signals = { own: options?.signal, sent: merged.options?.signal }
+    const cursor = this.driver.stream!(sql, params, merged.options)[Symbol.asyncIterator]()
     this.#cursors.add(cursor)
     let done = false
     try {
       while (true) {
-        const next = await this.#inTurn(options?.signal, () => cursor.next())
+        const next = await this.#inTurn(sql, params, signals, () => cursor.next())
         if (next.done) {
           done = true
           return
@@ -338,7 +443,7 @@ export class Scope {
  * Run a scope's callback and close the scope. When an enclosing signal fires, rejects with
  * `AbortError` once the statements in flight have settled; otherwise waits for the statements the
  * callback did not await, calls `settled`, and settles as the callback did, or with the failure
- * marked on the scope.
+ * marked on the scope. A failure that ended the transaction wins over what the callback did with it.
  */
 export async function runScoped<T>(
   scope: Scope,
@@ -353,7 +458,8 @@ export async function runScoped<T>(
     scope.aborted.then(() => undefined),
   ])
   const live = await scope.end(settled)
-  if (!live || !outcome) throw new AbortError()
+  if (!live || !outcome) throw scope.abortError()
+  if (scope.ended) throw scope.ended.error
   if ("error" in outcome) throw outcome.error
   if (scope.failed) throw scope.failed.error
   return outcome.value
@@ -369,7 +475,7 @@ export function untilSettled<T>(
 ): Promise<T> {
   if (!signal) return run(() => {})
   return new Promise<T>((resolve, reject) => {
-    const onAbort = (): void => reject(new AbortError())
+    const onAbort = (): void => reject(abortError(signal))
     const settled = (): void => signal.removeEventListener("abort", onAbort)
     signal.addEventListener("abort", onAbort, { once: true })
     run(settled).then(resolve, reject).finally(settled)

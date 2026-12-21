@@ -60,8 +60,9 @@ src/cli/commands/
 src/dialect/
   capabilities.ts features.ts make.ts mssql.ts mysql.ts pg.ts sqlite.ts types.ts version.ts
 src/driver/
-  execute.ts insert-id.ts lease.ts listeners.ts log.ts redact.ts result-plan.ts result-sources.ts
-  row-validation.ts scope.ts statement.ts transaction.ts types.ts
+  capabilities.ts execute.ts insert-id.ts lease.ts limit.ts listeners.ts log.ts native-error.ts
+  redact.ts result-plan.ts result-sources.ts row-validation.ts scope.ts statement.ts transaction.ts
+  types.ts wrap-error.ts
 src/drivers/
   better-sqlite3.ts mssql.ts mysql2.ts pg.ts
 src/introspect/
@@ -123,7 +124,7 @@ What the directories hold:
 - `src/printer/`: `BasePrinter`, the per-dialect printers, the DDL printer, the TCL printer.
 - `src/plugin/`: plugin factories (`softDelete`, `audit`, `multiTenant`, `caslAuthz`, ...), `PluginManager`, hooks, `validate-targets.ts`, `row-scope.ts` (the shared filter for every table position), `all-rows.ts` (the WHERE check), `late-bound.ts` (per-call tenant id and ability for compiled queries), `table-key.ts` (a plugin names a table by its schema key, `"billing.invoices"` included).
 - `src/casl/`: `ucast-to-ast.ts` and `caslToSumakWhere`.
-- `src/driver/`: the Driver interface, `execute.ts`, `transaction.ts` (BEGIN, savepoint, pin), `scope.ts` (one transaction, savepoint or pinned connection; a FIFO lock for single-connection drivers), `statement.ts` (what an event says about its statement), `redact.ts` (how parameters and errors print), `lease.ts` (a pooled connection: destroyed after a failed COMMIT/ROLLBACK or an abort mid-statement).
+- `src/driver/`: the Driver interface, `execute.ts`, `transaction.ts` (BEGIN, savepoint, pin), `scope.ts` (one transaction, savepoint or pinned connection; a FIFO lock for single-connection drivers), `capabilities.ts` (checks a driver at `sumak()` and refuses what it cannot do), `limit.ts` (the clock of `timeoutMs`), `native-error.ts` (kind, code and names of a client's error, per dialect), `wrap-error.ts` (`DbError`, timeouts and the caller's stack), `statement.ts` (what an event says about its statement), `redact.ts` (how parameters and errors print), `lease.ts` (one connection: its statements in flight, their cancels, and whether a pooled one is destroyed).
 - `src/drivers/`: the pg, mysql2, better-sqlite3 and mssql adapters (`sumak/drivers/*`).
 - `src/migrate/`: diff, runner, schema objects, routines, policies, live readers per dialect.
 - `src/introspect/`: catalog readers per dialect, `generateSchemaCode`.
@@ -222,6 +223,11 @@ await db.connection(async (conn) => {
 ```
 
 A driver is `connection: "single"` or implements `transaction()` (a pool also `pin()`); a pooled driver without `transaction()` is refused. Options reach the driver or the call throws. Inside the callback use its instance: on a single-connection driver the outer `db` waits for the transaction to end.
+
+- `Driver.capabilities` is required and checked at `sumak()`: the dialect, transactions, savepoints, isolation levels, stream, cancel. What it does not have throws `UnsupportedDriverFeatureError` before anything is sent; `.stream()` never buffers.
+- `RunOptions` (`signal`, `timeoutMs`, `label`) is what every method that runs a statement takes. `defaults.timeoutMs` limits each statement, never a transaction or a migration. sumak runs the clock and gives the driver a signal; past it the call rejects with `QueryTimeoutError`.
+- A driver's error becomes a `DbError` (`kind`, `sql`, names, `cause`) in one place, `src/driver/wrap-error.ts`; its message never holds a value. `SumakError`s and what a transaction callback throws pass unchanged.
+- After a `deadlock`, a `serialization` failure or MySQL's 1205 the transaction is over: no further statement, ROLLBACK, and `db.transaction()` rejects with that error even if the callback caught it.
 
 ### Plugins
 

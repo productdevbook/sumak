@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { MissingDriverError } from "../../src/driver/execute.ts"
 import type { Driver } from "../../src/driver/types.ts"
+import { DbError } from "../../src/errors.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { integer, serial, text } from "../../src/schema/index.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 // Records every call and can optionally fail on demand.
 function recordingDriver(
@@ -19,7 +21,7 @@ function recordingDriver(
     sql: string
     params: readonly unknown[]
   }[] = []
-  return {
+  return mockDriver("pg", {
     calls,
     connection: "single",
     async query(sql, params) {
@@ -32,7 +34,7 @@ function recordingDriver(
       if (failOn?.(sql)) throw new Error(`mock fail: ${sql}`)
       return { affected: 1 }
     },
-  }
+  })
 }
 
 const TABLES = {
@@ -98,8 +100,12 @@ describe("db.transaction (manual BEGIN/COMMIT path)", () => {
     const error = await run.catch((e: unknown) => e)
     if (statement === "ROLLBACK") {
       expect(error).toBe(boom)
-      expect(boom).toHaveProperty("rollbackError.message", "mock fail: ROLLBACK")
-    } else expect((error as Error).message).toBe("mock fail: COMMIT")
+      expect(boom).toHaveProperty("rollbackError.sql", "ROLLBACK")
+      expect(boom).toHaveProperty("rollbackError.cause.message", "mock fail: ROLLBACK")
+    } else {
+      expect(error).toBeInstanceOf(DbError)
+      expect(error).toMatchObject({ sql: "COMMIT", cause: { message: "mock fail: COMMIT" } })
+    }
   })
 
   it.each(["x", undefined, Object.freeze(new Error("frozen"))])(
@@ -141,7 +147,7 @@ describe("db.transaction (driver-provided path)", () => {
   it("delegates to driver.transaction when the driver implements it", async () => {
     const innerDriver = recordingDriver([{ id: 7 }])
     let transactionCalls = 0
-    const outer: Driver = {
+    const outer: Driver = mockDriver("pg", {
       async query() {
         return []
       },
@@ -152,7 +158,7 @@ describe("db.transaction (driver-provided path)", () => {
         transactionCalls++
         return fn(innerDriver)
       },
-    }
+    })
     const db = sumak({
       dialect: pgDialect(),
       driver: outer,

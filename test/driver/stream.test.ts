@@ -3,13 +3,13 @@ import { describe, expect, it } from "vitest"
 import { runStream } from "../../src/driver/execute.ts"
 import type { RunContext } from "../../src/driver/execute.ts"
 import type { Driver, QueryEvent } from "../../src/driver/types.ts"
+import { UnsupportedDriverFeatureError } from "../../src/errors.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
-// runStream is the execute-layer helper that wraps Driver.stream (or
-// falls back to Driver.query + yield) and emits start/end/error
-// events. These unit tests exercise all three branches.
+// runStream is the execute-layer helper that wraps Driver.stream and emits start/end/error events.
 
 function driverWithStream(rows: Record<string, unknown>[]): Driver {
-  return {
+  return mockDriver("pg", {
     async query() {
       throw new Error("should not be called when stream() is provided")
     },
@@ -19,18 +19,18 @@ function driverWithStream(rows: Record<string, unknown>[]): Driver {
     async *stream() {
       for (const r of rows) yield r
     },
-  }
+  })
 }
 
 function driverWithoutStream(rows: Record<string, unknown>[]): Driver {
-  return {
+  return mockDriver("pg", {
     async query() {
       return rows
     },
     async execute() {
       return { affected: rows.length }
     },
-  }
+  })
 }
 
 const query = { sql: "SELECT 1", params: [] as readonly unknown[] }
@@ -45,7 +45,7 @@ const listening = (emit: (event: QueryEvent) => void): RunContext => ({
 })
 const identity = <T>(rows: T[]): T[] => rows
 
-describe("runStream — native path", () => {
+describe("runStream", () => {
   it("yields each row from Driver.stream in order", async () => {
     const rows = [{ id: 1 }, { id: 2 }, { id: 3 }]
     const seen: Record<string, unknown>[] = []
@@ -98,44 +98,40 @@ describe("runStream — native path", () => {
   })
 })
 
-describe("runStream — fallback path (driver has no stream())", () => {
-  it("buffers via query() and yields one at a time", async () => {
-    const rows = [{ id: 10 }, { id: 20 }]
-    const seen: Record<string, unknown>[] = []
-    for await (const row of runStream(driverWithoutStream(rows), query, identity)) {
-      seen.push(row)
-    }
-    expect(seen).toEqual(rows)
-  })
-
-  it("listener: end.rowCount matches what came out of query()", async () => {
+describe("runStream — a driver without stream()", () => {
+  it("is refused at the first read; nothing is sent and no event fires", async () => {
     const events: QueryEvent[] = []
-    for await (const _row of runStream(
-      driverWithoutStream([{ a: 1 }, { a: 2 }, { a: 3 }]),
+    const rows = runStream(
+      driverWithoutStream([{ id: 10 }]),
       query,
       identity,
       undefined,
       listening((e) => events.push(e)),
-    )) {
-      void _row
-    }
-    const end = events.find((e) => e.phase === "end")
-    expect(end).toBeDefined()
-    if (end?.phase === "end") expect(end.rowCount).toBe(3)
+    )[Symbol.asyncIterator]()
+    const error = await rows.next().catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(UnsupportedDriverFeatureError)
+    expect(error).toMatchObject({
+      message: "streaming is not supported by this driver",
+      feature: "stream",
+    })
+    expect(events).toEqual([])
   })
 })
 
 describe("runStream — error propagation", () => {
-  it("error event fires when the driver throws, original error rethrown", async () => {
+  it("error event fires when the driver rejects, with the driver's error as cause", async () => {
     const events: QueryEvent[] = []
-    const driver: Driver = {
+    const driver: Driver = mockDriver("pg", {
       async query() {
-        throw new Error("db down")
+        return []
       },
       async execute() {
         return { affected: 0 }
       },
-    }
+      stream: () => ({
+        [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(new Error("db down")) }),
+      }),
+    })
     await expect(async () => {
       for await (const _row of runStream(
         driver,
@@ -146,7 +142,7 @@ describe("runStream — error propagation", () => {
       )) {
         void _row
       }
-    }).rejects.toThrow("db down")
+    }).rejects.toMatchObject({ name: "DbError", cause: { message: "db down" } })
     expect(events.map((e) => e.phase)).toEqual(["start", "error"])
   })
 })

@@ -339,7 +339,10 @@ describe.skipIf(!enabled)("mssql — real server roundtrip", () => {
     await driver.execute("CREATE TABLE it_mssql_limit (id int PRIMARY KEY)", [])
     const { maxParameters } = liveMssqlDialect().capabilities
     expect(await run(maxParameters)).toEqual([])
-    await expect(run(maxParameters + 1, maxParameters + 1)).rejects.toThrow(/too many parameters/)
+    await expect(run(maxParameters + 1, maxParameters + 1)).rejects.toMatchObject({
+      name: "DbError",
+      cause: { message: expect.stringMatching(/too many parameters/) },
+    })
     await driver.execute("DROP TABLE it_mssql_limit", [])
   })
 })

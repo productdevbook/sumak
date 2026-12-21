@@ -7,6 +7,7 @@ import type { Driver } from "../../src/driver/types.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { integer, serial, text } from "../../src/schema/index.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 class HttpError extends Error {
   constructor(readonly status: number) {
@@ -21,7 +22,7 @@ const schema = defineSchema({
 })
 
 function driverOf(rows: Record<string, unknown>[], fail?: Error): Driver {
-  return {
+  return mockDriver("pg", {
     async query() {
       if (fail) throw fail
       return rows
@@ -29,7 +30,7 @@ function driverOf(rows: Record<string, unknown>[], fail?: Error): Driver {
     async execute() {
       return { affected: rows.length }
     },
-  }
+  })
 }
 
 const open = (rows: Record<string, unknown>[], fail?: Error) =>
@@ -90,7 +91,9 @@ describe(".one({ error })", () => {
   it("is not called when the statement itself fails", async () => {
     const boom = new Error("connection reset")
     const error = vi.fn(() => new HttpError(404))
-    await expect(open([], boom).selectFrom("users").select("id").one({ error })).rejects.toBe(boom)
+    await expect(
+      open([], boom).selectFrom("users").select("id").one({ error }),
+    ).rejects.toMatchObject({ name: "DbError", cause: boom })
     expect(error).not.toHaveBeenCalled()
   })
 
@@ -122,7 +125,7 @@ describe(".one({ error })", () => {
 
   it("does not forward the callback to the driver", async () => {
     const seen: unknown[] = []
-    const driver: Driver = {
+    const driver: Driver = mockDriver("pg", {
       async query(_sql, _params, options) {
         seen.push(options)
         return [{ id: 1 }]
@@ -130,7 +133,7 @@ describe(".one({ error })", () => {
       async execute() {
         return { affected: 0 }
       },
-    }
+    })
     const signal = new AbortController().signal
     await sumak({ dialect: pgDialect(), driver, schema })
       .selectFrom("users")

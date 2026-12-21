@@ -1,6 +1,6 @@
 import { runQuery } from "../driver/execute.ts"
 import type { Driver } from "../driver/types.ts"
-import { SumakError } from "../errors.ts"
+import { DbError, SumakError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
 import type { MigrationDb } from "./db.ts"
 
@@ -8,6 +8,8 @@ const LOCK_KEY = "sumak-migrate"
 export const DEFAULT_LOCK_TIMEOUT_MS = 30_000
 // The mssql package gives up on a request after 15 s, so a longer wait is several requests.
 const MSSQL_WAIT_MS = 10_000
+/** `defaults.timeoutMs` is for queries; DDL and waiting for the lock can take far longer. */
+export const NO_LIMIT = { timeoutMs: 0 }
 
 /**
  * A lock of your own for {@link MigrationOptions.lock}: `acquire` runs once before the migration
@@ -93,7 +95,7 @@ export async function releaseLock(conn: MigrationDb): Promise<void> {
     mssql: `BEGIN EXEC sp_releaseapplock @Resource = '${LOCK_KEY}', @LockOwner = 'Session' END`,
     sqlite: undefined,
   }[conn.dialectName()]
-  if (sql !== undefined) await conn.executeCompiledNoRows({ sql, params: [] })
+  if (sql !== undefined) await conn.executeCompiledNoRows({ sql, params: [] }, NO_LIMIT)
 }
 
 // A session that waits inside pg_advisory_lock holds a snapshot, and a CREATE INDEX CONCURRENTLY of
@@ -197,7 +199,8 @@ export async function sqliteSession<T>(
 }
 
 function isSqliteBusy(error: unknown): boolean {
-  const { code, message } = error as { code?: unknown; message?: unknown }
+  const native = error instanceof DbError ? error.cause : error
+  const { code, message } = native as { code?: unknown; message?: unknown }
   return String(code).startsWith("SQLITE_BUSY") || String(message).includes("database is locked")
 }
 
@@ -240,7 +243,7 @@ export async function setLockWait(conn: MigrationDb, value: string | undefined):
   const sql = LOCK_WAIT[dialect].set(value)
   // The PRAGMA returns the new value, and better-sqlite3 refuses to execute what returns rows.
   if (dialect === "sqlite") await readValue(conn, sql)
-  else await conn.executeCompiledNoRows({ sql, params: [] })
+  else await conn.executeCompiledNoRows({ sql, params: [] }, NO_LIMIT)
 }
 
 export function lockWaitValue(dialect: SQLDialect, ms: number): string {
@@ -249,6 +252,6 @@ export function lockWaitValue(dialect: SQLDialect, ms: number): string {
 
 async function readValue(conn: MigrationDb, sql: string): Promise<unknown> {
   const driver = conn.driverOrNull()!
-  const rows = await runQuery(driver, { sql, params: [] }, (r) => r, undefined, conn.runContext?.())
+  const rows = await runQuery(driver, { sql, params: [] }, (r) => r, NO_LIMIT, conn.runContext?.())
   return rows[0] === undefined ? undefined : Object.values(rows[0])[0]
 }

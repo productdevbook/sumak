@@ -12,6 +12,7 @@ import { softDelete } from "../../src/plugin/factories.ts"
 import { integer, serial, text, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const schema = defineSchema({
   tables: {
@@ -32,7 +33,7 @@ interface Call {
 function setup(config: { sqlComments?: boolean; dialect?: Dialect } = {}) {
   const calls: Call[] = []
   const events: QueryEvent[] = []
-  const driver: Driver = {
+  const driver: Driver = mockDriver((config.dialect ?? pgDialect()).name, {
     connection: "single",
     async query(sql, _params, options) {
       calls.push({ sql, options })
@@ -42,7 +43,7 @@ function setup(config: { sqlComments?: boolean; dialect?: Dialect } = {}) {
       calls.push({ sql, options })
       return { affected: 1 }
     },
-  }
+  })
   const db = sumak({
     dialect: (config.dialect ?? pgDialect()) as ReturnType<typeof pgDialect>,
     schema,
@@ -106,10 +107,11 @@ describe(".label()", () => {
     ])
   })
 
-  it("the run option never reaches the driver", async () => {
+  it("the driver receives the label of the run", async () => {
     const { db: other, calls } = setup()
     await other.selectFrom("users").select("id").many({ label: "x" })
-    expect(calls[0]!.options).not.toHaveProperty("label")
+    await other.selectFrom("users").select("id").label("y").many()
+    expect(calls.map((call) => call.options?.label)).toEqual(["x", "y"])
   })
 
   it("the label of a subquery or a CTE is ignored", async () => {
@@ -192,10 +194,10 @@ describe("sqlComments", () => {
       dialect: pgDialect(),
       schema,
       sqlComments: true,
-      driver: {
+      driver: mockDriver("pg", {
         query: async (sql) => (calls.push(sql), []),
         execute: async () => ({ affected: 0 }),
-      },
+      }),
     })
     await db.raw`SELECT 1`.label("r").many()
     expect(calls).toEqual(["/* label=r */ SELECT 1"])
@@ -216,7 +218,10 @@ describe("sqlComments", () => {
       dialect: pgDialect(),
       schema,
       sqlComments: true,
-      driver: { query: async () => [], execute: async () => ({ affected: 0 }) },
+      driver: mockDriver("pg", {
+        query: async () => [],
+        execute: async () => ({ affected: 0 }),
+      }),
     })
     await expect(db.raw`SELECT 1`.label("r").one()).rejects.toMatchObject({ sql: "SELECT 1" })
   })

@@ -71,6 +71,10 @@ describe("runCli — migrate plan", () => {
 
       const mockDriver = {
         connection: "single",
+        capabilities: {
+          dialect: "pg", transactions: "interactive", savepoints: true, isolation: [],
+          stream: false, cancel: "local", namedStatements: false, settings: false, copy: false,
+        },
         async query() { return [] },
         async execute() { return { affected: 0 } },
       }
@@ -100,6 +104,10 @@ describe("runCli — migrate plan", () => {
         dialect: "pg",
         driver: () => ({
           connection: "single",
+        capabilities: {
+          dialect: "pg", transactions: "interactive", savepoints: true, isolation: [],
+          stream: false, cancel: "local", namedStatements: false, settings: false, copy: false,
+        },
           async query(){return []},
           async execute(){return {affected:0}},
         }),

@@ -5,12 +5,13 @@ import { ResultDecodeError } from "../../src/errors.ts"
 import { jsonArrayFrom, jsonObjectFrom, scalar } from "../../src/index.ts"
 import { jsonAgg, jsonElements, unnest } from "../../src/pg.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 import { engines, schema } from "../query/json-from-cases.ts"
 import type { EngineName } from "../query/json-from-cases.ts"
 
 const setup = (engine: EngineName, rows: Row[]) => {
   const hints: unknown[] = []
-  const driver: Driver = {
+  const driver: Driver = mockDriver(engines[engine].name, {
     async query(_sql, _params, options) {
       hints.push(options?.hints)
       return rows
@@ -18,7 +19,7 @@ const setup = (engine: EngineName, rows: Row[]) => {
     async execute() {
       return { affected: 0 }
     },
-  }
+  })
   const db = sumak({ dialect: engines[engine] as (typeof engines)["pg"], schema, driver })
   const files = db.selectFrom("files").select("id", "raw", "meta")
   return {

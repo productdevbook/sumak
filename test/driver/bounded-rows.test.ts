@@ -4,12 +4,13 @@ import { placeholder } from "../../src/builder/compiled.ts"
 import { TooManyRowsError } from "../../src/driver/execute.ts"
 import type { Driver } from "../../src/driver/types.ts"
 import type { SQLDialect } from "../../src/types.ts"
+import { mockDriver } from "../helpers/driver.ts"
 import { usersDb } from "./recording-driver.ts"
 
 function driverOf(rows: Record<string, unknown>[] = []) {
   const sent: string[] = []
   const params: (readonly unknown[])[] = []
-  const driver: Driver = {
+  const driver: Driver = mockDriver("pg", {
     async query(sql, bound) {
       sent.push(sql)
       params.push(bound)
@@ -19,7 +20,7 @@ function driverOf(rows: Record<string, unknown>[] = []) {
       sent.push(sql)
       return { affected: 1 }
     },
-  }
+  })
   return { driver, sent, params }
 }
 

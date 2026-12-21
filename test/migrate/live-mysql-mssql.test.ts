@@ -7,6 +7,7 @@ import { readLiveSchema } from "../../src/migrate/live.ts"
 import { ColumnBuilder } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const tables = { t: { id: new ColumnBuilder("int", { isPrimaryKey: true, isNotNull: true }) } }
 
@@ -43,13 +44,13 @@ function mysqlMock(opts: Options) {
     if (sql.startsWith("SHOW CREATE TABLE")) return [{ "Create Table": "CREATE TABLE x (id int)" }]
     return []
   }
-  const driver: Driver = {
+  const driver: Driver = mockDriver("mysql", {
     query: (sql) => handle(sql),
     execute: async (sql) => {
       await handle(sql)
       return { affected: 0 }
     },
-  }
+  })
   if (opts.transaction !== false) driver.transaction = (fn) => fn(driver)
   return { driver, log }
 }
@@ -84,7 +85,7 @@ function mssqlMock(opts: Options) {
     }
     return []
   }
-  const driver: Driver = {
+  const driver: Driver = mockDriver("mssql", {
     query: (sql) => handle(sql),
     execute: async (sql) => {
       await handle(sql)
@@ -101,7 +102,7 @@ function mssqlMock(opts: Options) {
         throw err
       }
     },
-  }
+  })
   return { driver, log }
 }
 
@@ -150,7 +151,7 @@ describe("readLiveSchema on MySQL", () => {
 
   it("needs a driver with transaction() once there is something to compare", async () => {
     const { run } = read({ liveTables: ["t"], transaction: false })
-    await expect(run()).rejects.toThrow(/transaction\(\)/)
+    await expect(run()).rejects.toThrow("transactions are not supported by this driver")
   })
 })
 

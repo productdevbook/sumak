@@ -1,5 +1,5 @@
 import type { Engine } from "../dialect/types.ts"
-import { SumakError } from "../errors.ts"
+import { DbError, SumakError } from "../errors.ts"
 
 /**
  * How sumak prints parameter values. `"redact"` prints the type of each value, `"show"` the value,
@@ -142,6 +142,9 @@ const CODE = /^\w{1,64}$/
  * number, a SQLite result code name. `undefined` when the error carries none.
  */
 export function nativeCodeOf(engine: Engine, error: unknown): string | undefined {
+  if (error instanceof DbError) {
+    return error.nativeCode === undefined ? undefined : String(error.nativeCode)
+  }
   if (error instanceof SumakError || error === null || typeof error !== "object") return undefined
   const { errno, number, code } = error as { errno?: unknown; number?: unknown; code?: unknown }
   const own = engine === "mysql" || engine === "mariadb" ? errno : engine === "mssql" && number

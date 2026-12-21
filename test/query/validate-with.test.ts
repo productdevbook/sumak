@@ -11,6 +11,7 @@ import { integer, serial, text, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import type { StandardSchemaV1 } from "../../src/schema/standard-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const schema = defineSchema({
   tables: {
@@ -32,7 +33,7 @@ const ROWS: Row[] = [
 
 function open(rows: Row[] = ROWS, plugins: Parameters<typeof sumak>[0]["plugins"] = []) {
   const seen: string[] = []
-  const driver: Driver = {
+  const driver: Driver = mockDriver("pg", {
     connection: "single",
     query: async (sql) => {
       seen.push(sql)
@@ -46,7 +47,7 @@ function open(rows: Row[] = ROWS, plugins: Parameters<typeof sumak>[0]["plugins"
       seen.push(sql)
       for (const row of rows) yield { ...row }
     },
-  }
+  })
   return { db: sumak({ dialect: pgDialect({ version: 17 }), schema, driver, plugins }), seen }
 }
 

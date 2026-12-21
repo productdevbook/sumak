@@ -9,7 +9,7 @@ import type {
   ExecuteResult,
   Row,
 } from "../driver/types.ts"
-import { AbortError, withSignal } from "../driver/types.ts"
+import { abortError, withSignal } from "../driver/types.ts"
 import { TransactionRolledBackError } from "../errors.ts"
 
 /**
@@ -27,8 +27,10 @@ export interface PgQueryable {
   /** Present on a `pg.Pool`; a client built from `options` has the same parsers. */
   Client?: new (config?: unknown) => {
     getTypeParser(oid: number, format?: string): (value: string) => unknown
-  }
+  } & Partial<PgCancelClient>
   options?: unknown
+  /** The server process of a connected client; what a cancel request names. */
+  readonly processID?: number | null
   /**
    * `node-postgres` accepts either the text and values, or a config object.
    * The config form is how a statement gets a name, which is what makes the
@@ -38,6 +40,37 @@ export interface PgQueryable {
     sql: string | PgStatement,
     values?: readonly unknown[],
   ): Promise<{ rows: Record<string, unknown>[]; rowCount: number | null; command?: string }>
+}
+
+/** An unconnected `pg.Client` that sends one cancel request and is closed. */
+export interface PgCancelClient {
+  connect(): Promise<unknown>
+  query(sql: string, values: readonly unknown[]): Promise<unknown>
+  end(): Promise<unknown>
+  on?(event: "error", listener: (error: Error) => void): unknown
+}
+
+/**
+ * How a statement is stopped on the server when its signal fires or its time is up.
+ *
+ * ```ts
+ * import { Client } from "pg"
+ * import { pgDriver } from "sumak/drivers/pg"
+ *
+ * const config = { connectionString: process.env.DATABASE_URL }
+ * const client = new Client(config)
+ * await client.connect()
+ * const driver = pgDriver(client, { cancelClient: () => new Client(config) })
+ * ```
+ */
+export interface PgDriverOptions {
+  /**
+   * `"local"` stops waiting and lets the statement run on. Needed behind PgBouncer, where the
+   * process id a client knows is not the one that runs its statements.
+   */
+  readonly cancel?: "local"
+  /** Makes the client that sends `pg_cancel_backend`. Default for a pool: one with its options. */
+  readonly cancelClient?: () => PgCancelClient
 }
 
 /** A named statement, in the shape `node-postgres` expects. */
@@ -92,6 +125,22 @@ export interface PgPool extends PgQueryable {
  */
 export interface PgClient extends PgQueryable {
   release(err?: Error | boolean): void
+  on?(event: "error", listener: (error: Error) => void): unknown
+  removeListener?(event: "error", listener: (error: Error) => void): unknown
+}
+
+const ignore = (): void => {}
+
+/** The way to a second connection, which PostgreSQL needs to stop a statement on the first. */
+function cancelClientOf(
+  pool: PgQueryable,
+  options: PgDriverOptions,
+): (() => PgCancelClient) | undefined {
+  if (options.cancel === "local") return undefined
+  if (options.cancelClient) return options.cancelClient
+  const { Client } = pool
+  if (typeof Client !== "function" || pool.options === undefined) return undefined
+  return () => new Client(pool.options) as unknown as PgCancelClient
 }
 
 /**
@@ -108,6 +157,10 @@ function assertCommitted(result: { command?: string }): void {
  * sumak's {@link Driver} contract. A pool gets `transaction()` and `pin()`; a single client
  * (`pg.Client`, or anything without `connect()`) is declared `connection: "single"`.
  *
+ * A signal or a time limit stops the statement on the server with `pg_cancel_backend`, sent
+ * over a short-lived connection that does not count towards the pool's `max`; the pooled
+ * connection is destroyed. A single client needs `cancelClient` for that.
+ *
  * ```ts
  * import { Pool } from "pg"
  * import { sumak } from "sumak"
@@ -118,7 +171,35 @@ function assertCommitted(result: { command?: string }): void {
  * const db = sumak({ dialect: pgDialect(), driver: pgDriver(pool), schema })
  * ```
  */
-export function pgDriver(pool: PgPool | PgQueryable): Driver {
+export function pgDriver(pool: PgPool | PgQueryable, options: PgDriverOptions = {}): Driver {
+  const cancelClient = cancelClientOf(pool, options)
+  const says = {
+    name: "pgDriver",
+    capabilities: {
+      dialect: "pg",
+      transactions: "interactive",
+      savepoints: true,
+      isolation: ["READ UNCOMMITTED", "READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"],
+      stream: false,
+      cancel: cancelClient ? "server" : "local",
+      namedStatements: true,
+      settings: false,
+      copy: false,
+    },
+  } satisfies Pick<Driver, "name" | "capabilities">
+
+  const stop = async (pid: number, live: () => boolean): Promise<void> => {
+    const other = cancelClient!()
+    // An 'error' event without a listener ends the process.
+    other.on?.("error", ignore)
+    try {
+      await other.connect()
+      if (live()) await other.query("SELECT pg_cancel_backend($1)", [pid])
+    } finally {
+      await other.end()
+    }
+  }
+
   const run = async (
     client: PgQueryable,
     sql: string,
@@ -126,8 +207,13 @@ export function pgDriver(pool: PgPool | PgQueryable): Driver {
     opts: DriverCallOptions | undefined,
     on?: Lease,
   ): Promise<{ rows: Row[]; rowCount: number }> => {
-    // node-postgres has no per-request cancellation on its public API, so the query is raced
-    // against the signal; the connection finishes the statement in the background.
+    const signal = opts?.signal
+    if (signal?.aborted) throw abortError(signal)
+    const cancelling = on?.cancelling()
+    if (cancelling) {
+      await withSignal(signal, cancelling)
+      if (signal?.aborted) throw abortError(signal)
+    }
     const types = textTypes(client)
     const sent =
       opts?.statementName === undefined && types === undefined
@@ -143,10 +229,15 @@ export function pgDriver(pool: PgPool | PgQueryable): Driver {
       if (sql === "COMMIT") assertCommitted(r)
       return { rows: r.rows, rowCount: r.rowCount ?? 0 }
     })
-    return withSignal(opts?.signal, inflight)
+    const pid = client.processID
+    return withSignal(signal, inflight, () => {
+      if (on && cancelClient && typeof pid === "number") on.cancel(sent, (live) => stop(pid, live))
+    })
   }
 
   const bind = (client: PgQueryable, on?: Lease): Driver => ({
+    ...says,
+    connection: "single",
     async query(sql, params, opts) {
       const { rows } = await run(client, sql, params, opts, on)
       return rows
@@ -157,10 +248,8 @@ export function pgDriver(pool: PgPool | PgQueryable): Driver {
     },
   })
 
-  const base = bind(pool)
-
   if (!("connect" in pool) || typeof pool.connect !== "function" || "processID" in pool) {
-    return { ...base, connection: "single" }
+    return bind(pool, lease())
   }
   const source = pool as PgPool
 
@@ -168,21 +257,41 @@ export function pgDriver(pool: PgPool | PgQueryable): Driver {
     signal: AbortSignal | undefined,
     use: (client: PgClient, on: Lease) => Promise<T>,
   ): Promise<T> => {
-    if (signal?.aborted) throw new AbortError()
+    if (signal?.aborted) throw abortError(signal)
     const client = await source.connect()
     const on = lease(signal)
+    client.on?.("error", on.discard)
     try {
-      if (signal?.aborted) throw new AbortError()
+      if (signal?.aborted) throw abortError(signal)
       return await use(client, on)
     } finally {
-      if (await on.finish()) client.release(true)
+      const destroy = await on.finish()
+      client.removeListener?.("error", on.discard)
+      if (destroy) client.release(true)
       else client.release()
     }
   }
 
+  // A statement that may be cancelled needs a connection of its own, whose process id is known.
+  const once = <T>(
+    signal: AbortSignal | undefined,
+    use: (client: PgQueryable, on?: Lease) => Promise<T>,
+  ): Promise<T> =>
+    signal && cancelClient ? withSignal(signal, checkout(signal, use)) : use(source)
+
   return {
-    ...base,
+    ...says,
     connection: "pooled",
+    async query(sql, params, opts) {
+      const { rows } = await once(opts?.signal, (client, on) => run(client, sql, params, opts, on))
+      return rows
+    },
+    async execute(sql, params, opts) {
+      const { rowCount } = await once(opts?.signal, (client, on) =>
+        run(client, sql, params, opts, on),
+      )
+      return { affected: rowCount }
+    },
     async transaction<T>(
       fn: (tx: Driver) => Promise<T>,
       options: DriverTransactionOptions = {},
@@ -200,7 +309,7 @@ export function pgDriver(pool: PgPool | PgQueryable): Driver {
         for (const sql of begin) await send(sql)
         if (options.signal?.aborted) {
           await send("ROLLBACK")
-          throw new AbortError()
+          throw abortError(options.signal)
         }
         let result: T
         try {

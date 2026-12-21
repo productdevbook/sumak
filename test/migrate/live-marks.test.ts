@@ -10,6 +10,7 @@ import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import type { CheckDef, IndexDef } from "../../src/schema/table.ts"
 import { sumak } from "../../src/sumak.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const withCheck = (c: CheckDef) => ({
   lm_t: defineTable("lm_t", { id: integer() }, { constraints: { checks: [c] } }),
@@ -60,7 +61,7 @@ describe("runPlan searchPath", () => {
     const sql: string[] = []
     return {
       sql,
-      driver: {
+      driver: mockDriver("pg", {
         connection: "single",
         async query(s) {
           sql.push(s)
@@ -70,7 +71,7 @@ describe("runPlan searchPath", () => {
           sql.push(s)
           return { affected: 0 }
         },
-      },
+      }),
     }
   }
 
@@ -112,7 +113,7 @@ describe("runPlan searchPath", () => {
 describe("withMigrationLock", () => {
   it("holds the lock around the callback and releases it afterwards", async () => {
     const sql: string[] = []
-    const driver: Driver = {
+    const driver: Driver = mockDriver("pg", {
       connection: "single",
       async query(s) {
         sql.push(s)
@@ -122,7 +123,7 @@ describe("withMigrationLock", () => {
         sql.push(s)
         return { affected: 0 }
       },
-    }
+    })
     const db = sumak({ dialect: pgDialect(), driver, schema: defineSchema({ tables: {} }) })
     await withMigrationLock(db, async () => {
       sql.push("work")

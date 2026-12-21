@@ -30,6 +30,7 @@ import { defineSchema } from "../../src/schema/define-schema.ts"
 import { count, max, rowNumber, upper } from "../../src/sqlite.ts"
 import { sumak } from "../../src/sumak.ts"
 import { selectSchema } from "../../src/validate.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const schema = defineSchema({
   tables: {
@@ -47,14 +48,14 @@ type Statement = [sql: string, params: readonly unknown[]]
 
 function recording(dialect: Parameters<typeof sumak>[0]["dialect"]) {
   const seen: Statement[] = []
-  const driver: Driver = {
+  const driver: Driver = mockDriver(dialect.name, {
     connection: "single",
     query: async (text, params) => {
       seen.push([text, params])
       return text.includes("sumak_total") ? [{ sumak_total: "45" }] : [{ id: 1 }]
     },
     execute: async () => ({ affected: 0 }),
-  }
+  })
   return { db: sumak({ dialect, schema, driver }), seen }
 }
 

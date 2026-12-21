@@ -1,6 +1,6 @@
 import { insertIdOf, isInsertStatement } from "../driver/insert-id.ts"
 import type { Driver, DriverCallOptions, ExecuteResult, Row } from "../driver/types.ts"
-import { AbortError } from "../driver/types.ts"
+import { abortError } from "../driver/types.ts"
 
 /**
  * Minimal surface of `better-sqlite3`'s Database class that sumak uses.
@@ -61,7 +61,7 @@ export function betterSqlite3Driver(db: BetterSqlite3Database): Driver {
   // already aborted at call time (once we're inside `.all()` / `.run()`,
   // the JS main thread is blocked until the native call returns).
   const checkSignal = (opts?: DriverCallOptions): void => {
-    if (opts?.signal?.aborted) throw new AbortError()
+    if (opts?.signal?.aborted) throw abortError(opts.signal)
   }
 
   const runQuery = (
@@ -95,7 +95,19 @@ export function betterSqlite3Driver(db: BetterSqlite3Database): Driver {
   }
 
   return {
+    name: "betterSqlite3Driver",
     connection: "single",
+    capabilities: {
+      dialect: "sqlite",
+      transactions: "interactive",
+      savepoints: true,
+      isolation: [],
+      stream: "exclusive",
+      cancel: "none",
+      namedStatements: false,
+      settings: false,
+      copy: false,
+    },
     async query(sql, params, options) {
       checkSignal(options)
       return runQuery(sql, params, options?.hints)
@@ -115,7 +127,7 @@ export function betterSqlite3Driver(db: BetterSqlite3Database): Driver {
       // closes the statement.
       const stmt = db.prepare(sql)
       for (const row of stmt.iterate(...params)) {
-        if (options?.signal?.aborted) throw new AbortError()
+        checkSignal(options)
         yield row as Row
       }
     },

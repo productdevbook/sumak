@@ -1,9 +1,10 @@
 import type { CreateTableNode, DDLNode, RebuildCopyNode } from "../ast/ddl-nodes.ts"
 import type { Driver } from "../driver/types.ts"
-import { InvalidMigrationPlanError } from "../errors.ts"
+import { DbError, InvalidMigrationPlanError } from "../errors.ts"
 import type { CompiledQuery } from "../types.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import type { MigrationDb } from "./db.ts"
+import { NO_LIMIT } from "./lock.ts"
 import { REBUILD_PREFIX } from "./rebuild-sqlite.ts"
 import { isAutoincrement, tableParts, undeclarableClauses } from "./sqlite-text.ts"
 
@@ -23,7 +24,7 @@ async function readFlag(driver: Driver, pragma: string): Promise<boolean> {
 }
 
 const send = (db: MigrationDb, sql: string): Promise<unknown> =>
-  db.executeCompiledNoRows({ sql, params: [] })
+  db.executeCompiledNoRows({ sql, params: [] }, NO_LIMIT)
 
 /**
  * Run `fn` with `foreign_keys` off and put it and `legacy_alter_table` back after it. SQLite
@@ -226,8 +227,9 @@ async function assertSchemaParses(tx: MigrationDb): Promise<void> {
   try {
     await send(tx, `ALTER TABLE ${first} RENAME TO ${second}`)
   } catch (cause) {
+    const client = cause instanceof DbError ? cause.cause : cause
     throw new InvalidMigrationPlanError(
-      `the rebuild was rolled back, a view or trigger no longer works: ${cause instanceof Error ? cause.message : String(cause)}`,
+      `the rebuild was rolled back, a view or trigger no longer works: ${client instanceof Error ? client.message : String(client)}`,
       { cause },
     )
   }

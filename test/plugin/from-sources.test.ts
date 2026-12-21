@@ -18,6 +18,7 @@ import {
 import { mssqlDialect } from "../../src/mssql.ts"
 import { generateSeries, jsonElements, pgDialect } from "../../src/pg.ts"
 import type { SumakPlugin } from "../../src/plugin/types.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const schema = defineSchema({
   tables: {
@@ -146,14 +147,14 @@ describe("withSchema()", () => {
 
 describe("dataMasking()", () => {
   const make = (rows: Row[], column: string) => {
-    const driver: Driver = {
+    const driver: Driver = mockDriver("pg", {
       async query() {
         return rows.map((r) => ({ ...r }))
       },
       async execute() {
         return { affected: 0 }
       },
-    }
+    })
     return sumak({
       dialect: pgDialect(),
       driver,

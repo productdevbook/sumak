@@ -10,7 +10,7 @@ import type {
   ExecuteResult,
   Row,
 } from "../driver/types.ts"
-import { AbortError, withSignal } from "../driver/types.ts"
+import { abortError, withSignal } from "../driver/types.ts"
 import { parseJsonText } from "../utils/json-text.ts"
 
 /**
@@ -21,6 +21,8 @@ import { parseJsonText } from "../utils/json-text.ts"
  * import and lets tests hand in a mock with the same three methods.
  */
 export interface Mysql2Queryable {
+  /** The server's id of this connection; what `KILL QUERY` names. */
+  readonly threadId?: number | null
   query(
     sql: string | Mysql2QueryOptions,
     values?: unknown[],
@@ -44,6 +46,30 @@ export interface Mysql2QueryOptions {
 export interface Mysql2OkPacket {
   affectedRows: number
   insertId?: number | bigint | string
+}
+
+/** A connection of its own that sends one `KILL QUERY` and is closed. */
+export interface Mysql2CancelConnection {
+  query(sql: string): Promise<unknown>
+  end(): Promise<unknown>
+}
+
+export interface Mysql2DriverOptions {
+  /**
+   * Opens a connection outside the pool. With it, a signal or a time limit stops the statement on
+   * the server with `KILL QUERY`; without it the call rejects and the statement runs on.
+   *
+   * ```ts
+   * import { createConnection, createPool } from "mysql2/promise"
+   * import { mysql2Driver } from "sumak/drivers/mysql2"
+   *
+   * const config = { uri: process.env.DATABASE_URL }
+   * const driver = mysql2Driver(createPool(config), {
+   *   cancelConnection: () => createConnection(config),
+   * })
+   * ```
+   */
+  readonly cancelConnection?: () => Mysql2CancelConnection | Promise<Mysql2CancelConnection>
 }
 
 export interface Mysql2Pool extends Mysql2Queryable {
@@ -95,7 +121,59 @@ function parseJsonExcept(rows: Row[], fields: unknown, text: readonly string[]):
  * Transactions are begun as text (`SET TRANSACTION …`, `START TRANSACTION …`) on the checked-out
  * connection, because `beginTransaction()` takes no options.
  */
-export function mysql2Driver(pool: Mysql2Pool | Mysql2Queryable): Driver {
+export function mysql2Driver(
+  pool: Mysql2Pool | Mysql2Queryable,
+  options: Mysql2DriverOptions = {},
+): Driver {
+  const { cancelConnection } = options
+  const says = {
+    name: "mysql2Driver",
+    capabilities: {
+      dialect: "mysql",
+      transactions: "interactive",
+      savepoints: true,
+      isolation: ["READ UNCOMMITTED", "READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"],
+      stream: false,
+      cancel: cancelConnection ? "server" : "local",
+      namedStatements: false,
+      settings: false,
+      copy: false,
+    },
+  } satisfies Pick<Driver, "name" | "capabilities">
+
+  const stop = async (threadId: number, live: () => boolean): Promise<void> => {
+    const other = await cancelConnection!()
+    try {
+      if (live()) await other.query(`KILL QUERY ${threadId}`)
+    } finally {
+      await other.end()
+    }
+  }
+
+  const send = async <T>(
+    client: Mysql2Queryable,
+    sql: string,
+    opts: DriverCallOptions | undefined,
+    on: Lease | undefined,
+    start: () => Promise<T>,
+  ): Promise<T> => {
+    const signal = opts?.signal
+    if (signal?.aborted) throw abortError(signal)
+    const cancelling = on?.cancelling()
+    if (cancelling) {
+      await withSignal(signal, cancelling)
+      if (signal?.aborted) throw abortError(signal)
+    }
+    const sent = start()
+    on?.track(sent, sql)
+    const id = client.threadId
+    return withSignal(signal, sent, () => {
+      if (on && cancelConnection && Number.isSafeInteger(id)) {
+        on.cancel(sent, (live) => stop(id!, live))
+      }
+    })
+  }
+
   const runQuery = async (
     client: Mysql2Queryable,
     sql: string,
@@ -104,19 +182,17 @@ export function mysql2Driver(pool: Mysql2Pool | Mysql2Queryable): Driver {
     on?: Lease,
   ): Promise<Row[]> => {
     const text = opts?.hints?.jsonText
-    const sent = client.query({
-      sql,
-      values: [...params],
-      timezone: "Z",
-      supportBigNumbers: true,
-      ...(text === undefined ? {} : { jsonStrings: true }),
-    })
-    on?.track(sent, sql)
-    const task = sent.then(([rows, fields]) => {
-      if (!Array.isArray(rows)) return [] as Row[]
-      return text === undefined ? (rows as Row[]) : parseJsonExcept(rows as Row[], fields, text)
-    })
-    return withSignal(opts?.signal, task)
+    const [rows, fields] = await send(client, sql, opts, on, () =>
+      client.query({
+        sql,
+        values: [...params],
+        timezone: "Z",
+        supportBigNumbers: true,
+        ...(text === undefined ? {} : { jsonStrings: true }),
+      }),
+    )
+    if (!Array.isArray(rows)) return []
+    return text === undefined ? (rows as Row[]) : parseJsonExcept(rows as Row[], fields, text)
   }
 
   const runExecute = async (
@@ -126,21 +202,17 @@ export function mysql2Driver(pool: Mysql2Pool | Mysql2Queryable): Driver {
     opts: DriverCallOptions | undefined,
     on?: Lease,
   ): Promise<ExecuteResult> => {
-    const sent = client.query(sql, [...params])
-    on?.track(sent, sql)
-    const task = sent.then(([result]) => {
-      if (Array.isArray(result)) return { affected: result.length } satisfies ExecuteResult
-      const ok = result as Mysql2OkPacket
-      const affected = ok.affectedRows ?? 0
-      const insertId = affected > 0 && isInsertStatement(sql) ? insertIdOf(ok.insertId) : undefined
-      return (
-        insertId === undefined ? { affected } : { affected, insertId }
-      ) satisfies ExecuteResult
-    })
-    return withSignal(opts?.signal, task)
+    const [result] = await send(client, sql, opts, on, () => client.query(sql, [...params]))
+    if (Array.isArray(result)) return { affected: result.length }
+    const affected = result.affectedRows ?? 0
+    const insertId =
+      affected > 0 && isInsertStatement(sql) ? insertIdOf(result.insertId) : undefined
+    return insertId === undefined ? { affected } : { affected, insertId }
   }
 
   const bind = (client: Mysql2Queryable, on?: Lease): Driver => ({
+    ...says,
+    connection: "single",
     async query(sql, params, opts) {
       return runQuery(client, sql, params, opts, on)
     },
@@ -149,10 +221,8 @@ export function mysql2Driver(pool: Mysql2Pool | Mysql2Queryable): Driver {
     },
   })
 
-  const base = bind(pool)
-
   if (!("getConnection" in pool) || typeof pool.getConnection !== "function") {
-    return { ...base, connection: "single" }
+    return bind(pool, lease())
   }
   const source = pool as Mysql2Pool
 
@@ -160,11 +230,11 @@ export function mysql2Driver(pool: Mysql2Pool | Mysql2Queryable): Driver {
     signal: AbortSignal | undefined,
     use: (conn: Mysql2Connection, on: Lease) => Promise<T>,
   ): Promise<T> => {
-    if (signal?.aborted) throw new AbortError()
+    if (signal?.aborted) throw abortError(signal)
     const conn = await source.getConnection()
     const on = lease(signal)
     try {
-      if (signal?.aborted) throw new AbortError()
+      if (signal?.aborted) throw abortError(signal)
       return await use(conn, on)
     } finally {
       if (await on.finish()) conn.destroy()
@@ -172,9 +242,22 @@ export function mysql2Driver(pool: Mysql2Pool | Mysql2Queryable): Driver {
     }
   }
 
+  // A statement that may be cancelled needs a connection of its own, whose thread id is known.
+  const once = <T>(
+    signal: AbortSignal | undefined,
+    use: (client: Mysql2Queryable, on?: Lease) => Promise<T>,
+  ): Promise<T> =>
+    signal && cancelConnection ? withSignal(signal, checkout(signal, use)) : use(source)
+
   return {
-    ...base,
+    ...says,
     connection: "pooled",
+    async query(sql, params, opts) {
+      return once(opts?.signal, (client, on) => runQuery(client, sql, params, opts, on))
+    },
+    async execute(sql, params, opts) {
+      return once(opts?.signal, (client, on) => runExecute(client, sql, params, opts, on))
+    },
     async transaction<T>(
       fn: (tx: Driver) => Promise<T>,
       options: DriverTransactionOptions = {},
@@ -192,7 +275,7 @@ export function mysql2Driver(pool: Mysql2Pool | Mysql2Queryable): Driver {
         for (const sql of begin) await send(sql)
         if (options.signal?.aborted) {
           await send("ROLLBACK")
-          throw new AbortError()
+          throw abortError(options.signal)
         }
         let result: T
         try {

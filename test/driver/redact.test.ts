@@ -11,7 +11,7 @@ import { formatParams, nativeCodeOf, safeError, safeErrorText } from "../../src/
 import type { ParamFormat } from "../../src/driver/redact.ts"
 import type { QueryEvent } from "../../src/driver/types.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
-import { InvalidArgumentError, ValidationError } from "../../src/errors.ts"
+import { DbError, InvalidArgumentError, ValidationError } from "../../src/errors.ts"
 import type { DebugLogEntry } from "../../src/plugin/debug-logger.ts"
 import { debugLogger, multiTenant } from "../../src/plugin/factories.ts"
 import { bigint, integer, serial, text } from "../../src/schema/column.ts"
@@ -118,6 +118,11 @@ describe("the safe form of an error", () => {
     expect(nativeCodeOf("pg", { code: "a value with spaces" })).toBeUndefined()
     expect(nativeCodeOf("pg", new InvalidArgumentError("x"))).toBeUndefined()
     expect(nativeCodeOf("pg", null)).toBeUndefined()
+    const dbError = { dialect: "mysql", sql: "x", cause: new Error("x") } as const
+    expect(
+      nativeCodeOf("mysql", new DbError({ ...dbError, kind: "unique", nativeCode: 1062 })),
+    ).toBe("1062")
+    expect(nativeCodeOf("mysql", new DbError({ ...dbError, kind: "unknown" }))).toBeUndefined()
   })
 })
 
@@ -343,9 +348,13 @@ describe("a duplicate key on SQLite", () => {
         log: true,
         plugins: [debugLogger({ color: false })],
       })
-      await expect(db.insertInto("users").values({ name: "dup-secret" }).exec()).rejects.toThrow(
-        "dup-secret taken",
-      )
+      await expect(
+        db.insertInto("users").values({ name: "dup-secret" }).exec(),
+      ).rejects.toMatchObject({
+        name: "DbError",
+        kind: "check",
+        cause: { message: "dup-secret taken" },
+      })
     } finally {
       for (const spy of spies) spy.mockRestore()
       raw.close()

@@ -3,8 +3,10 @@ import type { TclNode } from "./ast/tcl-nodes.ts"
 import type { CompiledQueryFn } from "./builder/compiled.ts"
 import { compiledFor } from "./builder/runners.ts"
 import type { Dialect } from "./dialect/types.ts"
+import { assertDriver, assertTimeouts } from "./driver/capabilities.ts"
 import { MissingDriverError, runExecute, runQuery } from "./driver/execute.ts"
 import type { RunContext, SumakExecutor } from "./driver/execute.ts"
+import { isTimeout } from "./driver/limit.ts"
 import { ListenerGuard } from "./driver/listeners.ts"
 import { logListener } from "./driver/log.ts"
 import type { LogOption } from "./driver/log.ts"
@@ -23,8 +25,10 @@ import type {
   OnQueryErrorHandler,
   OnQueryListener,
   Row,
+  RunOptions,
   TransactionOptions,
 } from "./driver/types.ts"
+import type { ErrorOptions } from "./driver/wrap-error.ts"
 import { InvalidArgumentError, InvalidConfigError } from "./errors.ts"
 import { normalizeQuery } from "./normalize/query.ts"
 import type { NormalizeOptions } from "./normalize/types.ts"
@@ -68,7 +72,7 @@ import type { WriteRoot } from "./query/write-root.ts"
 import { assertCatalogDialect } from "./schema/catalog.ts"
 import { functionKeys, isSchema } from "./schema/define-schema.ts"
 import type { AnySchema } from "./schema/define-schema.ts"
-import { nameMapOf } from "./schema/name-map.ts"
+import { columnKeysOf, nameMapOf } from "./schema/name-map.ts"
 import type { ReadableDb, TableNames, WritableDb } from "./schema/schema-types.ts"
 import type { SelectRow } from "./schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "./types.ts"
@@ -119,7 +123,8 @@ export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDial
   /**
    * The most values one statement may bind; a longer one throws `ParameterLimitError` when it is
    * compiled. Set it lower for a pooler or proxy that limits less than the database. Default: the
-   * database's own limit (PostgreSQL 65535, MySQL and MariaDB 65535, SQLite 32766, SQL Server 2098)
+   * database's own limit (PostgreSQL 65535, MySQL and MariaDB 65535, SQLite 32766, SQL Server 2098),
+   * or the driver's when that is lower
    */
   maxParameters?: number
   /**
@@ -129,6 +134,16 @@ export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDial
    * parameter per value. Default: `"values"`
    */
   inList?: InList
+  /**
+   * What a statement gets when its own run options do not say. `timeoutMs` limits each statement,
+   * not a transaction; migrations do not read it. Default: no limit
+   */
+  defaults?: Pick<RunOptions, "timeoutMs">
+  /**
+   * What a failed statement's `DbError` carries: `params` (default false), the caller's stack
+   * (`callSite`, default true), or no `DbError` at all (`wrapDriverErrors: false`).
+   */
+  errors?: ErrorOptions
 }
 
 const CONFIG_KEYS: Record<keyof SumakConfig<AnySchema>, true> = {
@@ -145,6 +160,8 @@ const CONFIG_KEYS: Record<keyof SumakConfig<AnySchema>, true> = {
   optimize: true,
   maxParameters: true,
   inList: true,
+  defaults: true,
+  errors: true,
 }
 
 const REMOVED_KEYS: Readonly<Record<string, string>> = {
@@ -211,6 +228,9 @@ interface Core {
   readonly guard: ListenerGuard
   readonly sqlComments: boolean
   readonly hidesParams: boolean
+  readonly timeoutMs: number
+  readonly errors: ErrorOptions | undefined
+  readonly columnKeys: RunContext["columnKeys"]
   combinedOnQuery?: OnQueryListener
 }
 
@@ -246,6 +266,17 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
       "inList",
     )
   }
+  const timeoutMs = config.defaults?.timeoutMs ?? 0
+  if (!isTimeout(timeoutMs)) {
+    throw new InvalidConfigError(
+      `defaults.timeoutMs must be an integer from 0 to 2147483647, got ${String(timeoutMs)}.`,
+      "defaults.timeoutMs",
+    )
+  }
+  if (config.driver) {
+    assertDriver(config.driver, config.dialect.name)
+    if (timeoutMs > 0) assertTimeouts(config.driver)
+  }
   if (!isSchema(config.schema)) {
     throw new InvalidConfigError(
       "sumak() needs a schema: sumak({ dialect, schema: defineSchema({ tables }) }).",
@@ -266,7 +297,10 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
           ? config.normalize
           : {},
     optimize: config.optimize,
-    maxParameters: config.maxParameters ?? config.dialect.capabilities.maxParameters,
+    maxParameters: Math.min(
+      config.maxParameters ?? config.dialect.capabilities.maxParameters,
+      config.driver?.capabilities.maxParameters ?? Infinity,
+    ),
     inList: config.inList ?? "values",
     onQuery: config.onQuery,
     pluginOnQuery: [],
@@ -274,6 +308,9 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
     guard: new ListenerGuard(config.onQueryError),
     sqlComments: config.sqlComments === true,
     hidesParams: hasSensitiveColumn(config.schema.normalized),
+    timeoutMs,
+    errors: config.errors,
+    columnKeys: (table, columns) => columnKeysOf(nameMapOf(config.schema), table, columns),
   }
   for (const [name, handler] of Object.entries(config.hooks ?? {})) {
     if (handler) core.hooks.hook(name as HookName, handler as never)
@@ -416,11 +453,21 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
    * Run a block inside a database transaction; commits when it resolves, rolls back when it
    * throws. The callback gets the same typed object, bound to the transaction's connection; it
    * refuses every call once the block has ended. Called on that object, it opens a savepoint.
-   * `label` names the transaction's own events, not the statements in it.
+   * `label` names the transaction's own events, not the statements in it. `timeoutMs` limits the
+   * whole transaction, from this call: past it nothing is committed.
+   *
+   * ```ts
+   * await db.transaction(
+   *   async (trx) => {
+   *     await trx.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).exec()
+   *   },
+   *   { isolation: "SERIALIZABLE", timeoutMs: 5000 },
+   * )
+   * ```
    */
   async transaction<T>(
     fn: (tx: Sumak<S, D>) => Promise<T>,
-    options: TransactionOptions & { readonly signal?: AbortSignal; readonly label?: string } = {},
+    options: TransactionOptions & RunOptions = {},
   ): Promise<T> {
     const scope = this.#scope
     const scoped = (s: Scope): Promise<T> => fn(new Sumak<S, D>(this.#core, this.#driver, s))
@@ -452,7 +499,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
       return fn(this)
     }
     if (!this.#driver) throw new MissingDriverError()
-    return runPinned(this.#driver, options.signal, (s) =>
+    return runPinned(this.#driver, options.signal, this.runContext(), (s) =>
       fn(new Sumak<S, D>(this.#core, this.#driver, s)),
     )
   }
@@ -547,6 +594,9 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
       txId: scope?.tx?.id,
       depth: scope?.depth ?? 0,
       attempt: scope?.tx?.attempt ?? 1,
+      timeoutMs: core.timeoutMs,
+      errors: core.errors,
+      columnKeys: core.columnKeys,
     }
   }
 
@@ -603,18 +653,18 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   }
 
   /** Run a compiled query through the driver and the result pipeline. */
-  async executeCompiled(query: CompiledQuery): Promise<Row[]> {
+  async executeCompiled(query: CompiledQuery, options?: RunOptions): Promise<Row[]> {
     const guarded = query.sql.startsWith(GUARD_PREFIX)
     const transform = (rows: Row[]): Row[] => {
       if (guarded) for (const row of rows) delete row[PACKET_COLUMN]
       return this.transformResult(rows)
     }
-    return runQuery(this.driver(), query, transform, undefined, this.runContext())
+    return runQuery(this.driver(), query, transform, options, this.runContext())
   }
 
   /** Run a compiled statement that returns no rows. */
-  async executeCompiledNoRows(query: CompiledQuery): Promise<ExecuteResult> {
-    return runExecute(this.driver(), query, undefined, this.runContext())
+  async executeCompiledNoRows(query: CompiledQuery, options?: RunOptions): Promise<ExecuteResult> {
+    return runExecute(this.driver(), query, options, this.runContext())
   }
 }
 
