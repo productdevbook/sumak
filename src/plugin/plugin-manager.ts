@@ -158,6 +158,10 @@ export class PluginManager extends ASTWalker {
     return this.plugins.some((p) => p.needsOutputSources === true && p.transformResult)
   }
 
+  masks(column: string): boolean {
+    return this.plugins.some((p) => p.masks?.(column) === true)
+  }
+
   /** Throws when a plugin with `transformResult` has not declared `perRow: true`. */
   assertStreamable(): void {
     for (const plugin of this.plugins) {

@@ -28,6 +28,7 @@ import {
   MissingDriverError,
 } from "../driver/execute.ts"
 import type { OneOptions, RunOptions, SumakExecutor } from "../driver/execute.ts"
+import { validatedRow, validatedRows } from "../driver/row-validation.ts"
 import type { ExecuteResult } from "../driver/types.ts"
 import {
   EmptyQueryError,
@@ -43,6 +44,7 @@ import { deriveResultContext } from "../plugin/result-context.ts"
 import { schemaTableKeys } from "../plugin/table-key.ts"
 import type { ColumnBuilder } from "../schema/column.ts"
 import type { Problem } from "../schema/schema-types.ts"
+import type { StandardSchemaV1 } from "../schema/standard-schema.ts"
 import type { IndexDef, TableConstraints } from "../schema/table.ts"
 import type { ColumnType, InsertType, SelectType, UpdateType } from "../schema/types.ts"
 import type { CompiledQuery } from "../types.ts"
@@ -570,10 +572,12 @@ export function joinOf(
 export class Runner<O> {
   readonly #ctx: QueryContext
   readonly #build: () => ASTNode
+  readonly #rowSchema: StandardSchemaV1 | undefined
 
-  constructor(ctx: QueryContext, build: () => ASTNode) {
+  constructor(ctx: QueryContext, build: () => ASTNode, rowSchema?: StandardSchemaV1) {
     this.#ctx = ctx
     this.#build = build
+    this.#rowSchema = rowSchema
   }
 
   toSQL(options?: { pretty?: boolean }): CompiledQuery {
@@ -616,7 +620,7 @@ export class Runner<O> {
       options,
       exec.runContext?.(),
     )
-    return rows as unknown as O[]
+    return (await validatedRows(this.#rowSchema, rows)) as unknown as O[]
   }
 
   async one(options?: OneOptions): Promise<O> {
@@ -629,7 +633,7 @@ export class Runner<O> {
       options,
       exec.runContext?.(),
     )
-    return row as unknown as O
+    return (await validatedRow(this.#rowSchema, row, 0)) as unknown as O
   }
 
   async first(options?: RunOptions): Promise<O | null> {
@@ -642,7 +646,7 @@ export class Runner<O> {
       options,
       exec.runContext?.(),
     )
-    return row as unknown as O | null
+    return (row && (await validatedRow(this.#rowSchema, row, 0))) as unknown as O | null
   }
 
   explain(options?: {
@@ -670,6 +674,7 @@ export class Runner<O> {
       this.#ctx.dialect.createPrinter(),
       this.#ctx.compile,
       this.#ctx.executor,
+      this.#rowSchema,
     )
   }
 }

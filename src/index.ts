@@ -101,6 +101,8 @@ export type { DeleteBuilder } from "./query/delete.ts"
 export type { InsertBuilder } from "./query/insert.ts"
 export type { MergeBuilder, MergeTarget } from "./query/merge.ts"
 export type { RawStatement } from "./query/raw.ts"
+export type { CursorPage, CursorPageOptions, OffsetPage, OffsetPageOptions } from "./query/page.ts"
+export type { InferRow } from "./query/row-types.ts"
 export type { DerivedTable, QueryRoot, SelectBuilder } from "./query/select.ts"
 export type { SoftDeleteBuilder } from "./query/soft-delete.ts"
 export type { GraphTable } from "./query/sources.ts"
@@ -153,6 +155,13 @@ export type { AbilityLike } from "./casl/where.ts"
 export { ucastToExpressionNode } from "./casl/ucast-to-ast.ts"
 export type { UcastCondition } from "./casl/ucast-to-ast.ts"
 
+export type {
+  StandardSchemaIssue,
+  StandardSchemaOutput,
+  StandardSchemaResult,
+  StandardSchemaV1,
+} from "./schema/standard-schema.ts"
+
 // ─── Pipeline ──────────────────────────────────────────────────────────────
 export { createRule } from "./optimize/index.ts"
 export type { OptimizeOptions, RewriteRule } from "./optimize/index.ts"
@@ -188,6 +197,7 @@ export {
   InternalError,
   InvalidArgumentError,
   InvalidConfigError,
+  InvalidCursorError,
   InvalidDdlError,
   InvalidExpressionError,
   InvalidNodeError,
@@ -201,6 +211,7 @@ export {
   ParameterLimitError,
   RawResultNotScopedError,
   ResultDecodeError,
+  ResultValidationError,
   RowScopeError,
   SecurityError,
   SumakError,

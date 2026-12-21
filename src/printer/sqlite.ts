@@ -1,6 +1,7 @@
 import type {
   ArrayExprNode,
   BinaryOpNode,
+  CastNode,
   DateIntervalNode,
   DeleteNode,
   ExpressionNode,
@@ -76,6 +77,11 @@ export class SqlitePrinter extends BasePrinter {
     return super.printReturning(
       returning.map((r) => (r.type === "star" ? { type: "star" as const } : r)),
     )
+  }
+
+  /** A page key is compared as it is stored: a cast to text would drop digits of a REAL. */
+  protected override printCast(node: CastNode): string {
+    return node.exact === "text" ? this.printExpression(node.expr) : super.printCast(node)
   }
 
   /**

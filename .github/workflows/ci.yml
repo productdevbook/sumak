@@ -187,6 +187,13 @@ jobs:
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/column-change-mysql.test.ts
           test/integration/dockerized/column-change-mssql.test.ts
+      - name: 🧪 Pages on MySQL and SQL Server
+        env:
+          LIVE_PAGE_MYSQL_PORT: "3307"
+          LIVE_PAGE_MSSQL_PORT: "1434"
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/page-live.test.ts
 
   live-postgres:
     runs-on: ubuntu-latest
@@ -314,6 +321,13 @@ jobs:
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/column-change-mysql.test.ts
+      - name: 🧪 Pages on MariaDB ${{ matrix.mariadb }}
+        env:
+          LIVE_PAGE_MYSQL_PORT: "3308"
+          LIVE_PAGE_FLAVOR: mariadb
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/page-live.test.ts
 
   live-sqlite:
     name: live-sqlite (${{ matrix.sqlite }})

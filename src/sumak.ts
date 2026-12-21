@@ -1,8 +1,7 @@
 import type { ASTNode, ExpressionNode } from "./ast/nodes.ts"
 import type { TclNode } from "./ast/tcl-nodes.ts"
 import type { CompiledQueryFn } from "./builder/compiled.ts"
-import { compileQuery } from "./builder/compiled.ts"
-import { runnersFor } from "./builder/runners.ts"
+import { compiledFor } from "./builder/runners.ts"
 import type { Dialect } from "./dialect/types.ts"
 import { MissingDriverError, runExecute, runQuery } from "./driver/execute.ts"
 import type { RunContext, SumakExecutor } from "./driver/execute.ts"
@@ -13,6 +12,7 @@ import { buildResultPlan } from "./driver/result-plan.ts"
 import type { ResultPlan } from "./driver/result-plan.ts"
 import { buildOutputSources } from "./driver/result-sources.ts"
 import type { OutputSources } from "./driver/result-sources.ts"
+import { rowSchemaOf } from "./driver/row-validation.ts"
 import { gatedDriver } from "./driver/scope.ts"
 import type { Scope } from "./driver/scope.ts"
 import { StatementInfo, describeStatement } from "./driver/statement.ts"
@@ -64,8 +64,9 @@ import type { UpdateBuilder } from "./query/update.ts"
 import { writeRoot } from "./query/write-root.ts"
 import type { WriteRoot } from "./query/write-root.ts"
 import { assertCatalogDialect } from "./schema/catalog.ts"
-import { functionKeys, isSchema, nameMapOf } from "./schema/define-schema.ts"
+import { functionKeys, isSchema } from "./schema/define-schema.ts"
 import type { AnySchema } from "./schema/define-schema.ts"
+import { nameMapOf } from "./schema/name-map.ts"
 import type { ReadableDb, TableNames, WritableDb } from "./schema/schema-types.ts"
 import type { SelectRow } from "./schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "./types.ts"
@@ -325,6 +326,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
       dialect: core.dialect,
       compile: (node, binding, options) => compileWith(core, node, binding, options),
       schema: core.schema,
+      masks: (column) => core.manager.masks(column),
       softDelete: (table) => resolveSoftDelete(core, table),
     }
     super(ctx, functionKeys(core.schema))
@@ -477,13 +479,13 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   prepared<P extends Record<string, unknown>, R>(
     query: CompiledQueryFn<P, R>,
   ): CompiledQueryFn<P, R> {
-    return compileQuery<P, R>(
+    return compiledFor<P, R>(
       query.node,
+      "db.prepared()",
       this.#core.dialect.createPrinter(),
       (node, binding) => compileWith(this.#core, node, binding),
-      runnersFor<P, R>(this, query.node, this.#core.dialect.createPrinter(), (node, binding) =>
-        compileWith(this.#core, node, binding),
-      ),
+      this,
+      rowSchemaOf(query),
     )
   }
 

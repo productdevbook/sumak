@@ -112,6 +112,10 @@ export class DataMaskingPlugin implements SumakPlugin {
     return new DataMaskingPlugin(this.config, schema)
   }
 
+  masks(column: string): boolean {
+    return this.rules.has(column)
+  }
+
   private hiddenIn(source: OutputSource): string[] {
     return source.columns.filter(
       (column) =>

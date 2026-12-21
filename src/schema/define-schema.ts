@@ -15,8 +15,8 @@ import { SchemaRoot } from "../query/schema-root.ts"
 import { checkCatalogs } from "./catalog.ts"
 import { assertWriteDefaults } from "./column.ts"
 import type { ColumnBuilder } from "./column.ts"
-import { NO_NAMES, buildNameMap } from "./name-map.ts"
-import type { Casing, NameMap } from "./name-map.ts"
+import { buildNameMap, keepNameMap, nameMapOf } from "./name-map.ts"
+import type { Casing } from "./name-map.ts"
 import type { NamedEnum } from "./named-enum.ts"
 import { functionKey, policyKey, triggerKey } from "./object-keys.ts"
 import { isGrantDef, isRoleDef } from "./role.ts"
@@ -207,16 +207,6 @@ const INPUT_KEYS: ReadonlySet<string> = new Set([
   "rls",
   "policies",
 ])
-
-const nameMaps = new WeakMap<object, NameMap>()
-
-/** What each column key of a schema prints; the schema value of a `sumak()` instance carries it. */
-export function nameMapOf(schema: AnySchema): NameMap {
-  const known = nameMaps.get(schema)
-  if (known !== undefined) return known
-  if (schema.normalized === undefined) return NO_NAMES
-  return buildNameMap(schema.normalized, "none", schema.objects.views)
-}
 
 interface State {
   readonly casing: Casing
@@ -617,14 +607,14 @@ class SchemaImpl {
       policies: Object.freeze(state.objects.policies),
     })
     declaredKinds.set(this, state.kinds)
-    nameMaps.set(this, buildNameMap(state.normalized, state.casing, state.objects.views))
+    keepNameMap(this, buildNameMap(state.normalized, state.casing, state.objects.views))
     keyedFunctions.set(this, Object.freeze(state.fnKeys))
     Object.freeze(this)
   }
 
   #state(): State {
     return {
-      casing: nameMaps.get(this)!.casing,
+      casing: nameMapOf(this).casing,
       tables: this.tables,
       normalized: this.normalized,
       objects: this.objects,

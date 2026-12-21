@@ -2,6 +2,7 @@ import type { CreateViewNode } from "../ast/ddl-nodes.ts"
 import type { ASTNode } from "../ast/nodes.ts"
 import type { OutputSources } from "../driver/result-sources.ts"
 import type { OnQueryListener } from "../driver/types.ts"
+import type { ColumnDef } from "../schema/column.ts"
 import type { HookName, SumakHooks } from "./hooks.ts"
 
 /**
@@ -68,6 +69,8 @@ export interface PluginSchema {
   keyOf(table: string, databaseName: string): string | undefined
   /** The names the database gives the columns with this key, over every table. */
   databaseNames(column: string): readonly string[]
+  /** The columns of a table by key; `undefined` when the schema has no such table. */
+  columnsOf(table: string): Readonly<Record<string, ColumnDef>> | undefined
 }
 
 /** The tables and columns a plugin's options name, so `sumak()` can reject names the schema does not have. */
@@ -101,6 +104,12 @@ export interface SumakPlugin {
 
   /** `true` when `transformResult` needs `ctx.outputSources`, the columns each output reads. */
   readonly needsOutputSources?: boolean
+
+  /**
+   * Whether `transformResult` hides the value of the output or column with this key. `.page()` refuses
+   * such a column as a key, because a cursor holds the value the database has.
+   */
+  masks?(column: string): boolean
 
   /** Names this plugin's options refer to; a name missing from the schema makes `sumak()` throw. */
   readonly targets?: PluginTargets

@@ -1212,6 +1212,8 @@ export class BasePrinter implements Printer {
   }
 
   protected printCast(node: CastNode): string {
+    if (node.exact === "text") return `CAST(${this.printExpression(node.expr)} AS text)`
+    if (node.exact === "value") return this.printExpression(node.expr)
     validateDataType(node.dataType)
     if (isJsonType(node.dataType)) assertFeature(this.info, "CAST_AS_JSON")
     return `CAST(${this.printExpression(node.expr)} AS ${castTypeFor(this.dialect, node.dataType)})`

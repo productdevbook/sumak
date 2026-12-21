@@ -1,6 +1,7 @@
 import type { CreateViewNode } from "../ast/ddl-nodes.ts"
 import type { ExpressionNode, SelectNode } from "../ast/nodes.ts"
 import { InvalidSchemaError } from "../errors.ts"
+import type { AnySchema } from "./define-schema.ts"
 import type { NormalizedTable } from "./table.ts"
 
 export type Casing = "snake_case" | "none"
@@ -138,4 +139,18 @@ export function buildNameMap(
   }
   const differs = Object.values(tables).some((t) => t.differs)
   return Object.freeze({ casing, tables: Object.freeze(tables), differs })
+}
+
+const nameMaps = new WeakMap<object, NameMap>()
+
+export function keepNameMap(schema: object, names: NameMap): void {
+  nameMaps.set(schema, names)
+}
+
+/** What each column key of a schema prints; the schema value of a `sumak()` instance carries it. */
+export function nameMapOf(schema: Pick<AnySchema, "normalized" | "objects">): NameMap {
+  const known = nameMaps.get(schema)
+  if (known !== undefined) return known
+  if (schema.normalized === undefined) return NO_NAMES
+  return buildNameMap(schema.normalized, "none", schema.objects.views)
 }

@@ -9,6 +9,7 @@ import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { CompiledQueryFn } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
 import type { OneOptions, RunOptions } from "../driver/execute.ts"
+import { assertStandardSchema } from "../driver/row-validation.ts"
 import { assertLabel } from "../driver/statement.ts"
 import type { ExecuteResult } from "../driver/types.ts"
 import {
@@ -17,6 +18,7 @@ import {
   InvalidQueryError,
   InvalidArgumentError,
 } from "../errors.ts"
+import type { StandardSchemaOutput, StandardSchemaV1 } from "../schema/standard-schema.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
@@ -24,6 +26,7 @@ import type { Aliased, ExpressionLike, RowSource } from "./expression.ts"
 import type { Needs } from "./gate.ts"
 import type { ScopeSource } from "./known-columns.ts"
 import { writeSources } from "./known-columns.ts"
+import type { Narrowed, Narrowing, NotNullRow } from "./row-types.ts"
 import type { Merge, Tables, TypeOfColumn, UniqueName } from "./scope.ts"
 import { tableProxies } from "./scope.ts"
 import type { TableAlias } from "./select.ts"
@@ -60,6 +63,7 @@ type Row<DB, T extends keyof DB & string> = SelectRow<DB, T>
 type When = MergeNode["whens"][number]
 
 export interface MergeState {
+  readonly rowSchema?: StandardSchemaV1 | undefined
   readonly target: TableRefNode
   readonly targetAlias: string
   readonly source: TableRefNode | SubqueryNode
@@ -581,6 +585,104 @@ export class MergeBuilder<
   }
 
   /**
+   * Checks every row against a Standard Schema (zod, valibot, arktype, `sumak/validate`) before it
+   * is returned, and returns what the schema makes of it. A row the schema refuses throws
+   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()` and
+   * compiled queries, not `.exec()`: the write has already happened when a row is refused. A second
+   * call replaces the first schema.
+   *
+   * @example
+   * ```ts
+   * import { z } from "zod"
+   *
+   * const rows = await db17.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .delete()
+   *   .returning("name", "age")
+   *   .validateWith(z.object({ name: z.string(), age: z.number().nullable() }))
+   *   .many()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN DELETE RETURNING "name", "age"
+   * ```
+   */
+  validateWith<V extends StandardSchemaV1>(
+    this: Returned<O>,
+    schema: V,
+  ): MergeBuilder<DB, T, TS, SS, Dia, StandardSchemaOutput<V>>
+  validateWith(this: unknown, schema: StandardSchemaV1): unknown {
+    assertStandardSchema(schema)
+    return (this as MergeBuilder<DB, T, TS, SS, Dia, O>).#next({ rowSchema: schema })
+  }
+
+  /**
+   * Gives the named columns of the row a narrower type. Types only: the statement is the same and
+   * nothing is checked at run time, so a wrong type here is a wrong row there. A type that does not
+   * fit the current one is a type error.
+   *
+   * @example
+   * ```ts
+   * db17.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .delete()
+   *   .returning("name", "age")
+   *   .$narrowType<{ age: 18 | 21 }>()
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN DELETE RETURNING "name", "age"
+   * ```
+   */
+  $narrowType<N extends Narrowing<O, N>>(
+    this: Returned<O>,
+  ): MergeBuilder<DB, T, TS, SS, Dia, Narrowed<O, N>>
+  $narrowType(this: unknown): unknown {
+    return this
+  }
+
+  /**
+   * Takes `null` out of the named columns. Types only: nothing is checked at run time.
+   *
+   * @example
+   * ```ts
+   * db17.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .delete()
+   *   .returning("name", "age")
+   *   .$notNull<"age">()
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN DELETE RETURNING "name", "age"
+   * ```
+   */
+  $notNull<K extends keyof O>(this: Returned<O>): MergeBuilder<DB, T, TS, SS, Dia, NotNullRow<O, K>>
+  $notNull(this: unknown): unknown {
+    return this
+  }
+
+  /**
+   * Replaces the row type. Types only: nothing is checked at run time, and any type is accepted.
+   *
+   * @example
+   * ```ts
+   * db17.mergeInto("users")
+   *   .using("posts", ({ users, posts }) => posts.userId.eq(users.id))
+   *   .whenMatched()
+   *   .delete()
+   *   .returning("name", "age")
+   *   .$castTo<{ name: string; age: number }>()
+   *   .toSQL()
+   * // MERGE INTO "users" USING "posts" AS "posts" ON ("posts"."userId" = "users"."id")
+   * //   WHEN MATCHED THEN DELETE RETURNING "name", "age"
+   * ```
+   */
+  $castTo<R>(this: Returned<O>): MergeBuilder<DB, T, TS, SS, Dia, R>
+  $castTo(this: unknown): unknown {
+    return this
+  }
+
+  /**
    * Runs the statement and returns every row it returns. Needs `.returning(...)` first:
    * without it the call is a type error, and a JavaScript caller gets `NoReturningError`.
    *
@@ -690,7 +792,7 @@ export class MergeBuilder<
   }
 
   #runner(): Runner<O> {
-    return new Runner<O>(this.#ctx, () => this.build())
+    return new Runner<O>(this.#ctx, () => this.build(), this.#state.rowSchema)
   }
 }
 

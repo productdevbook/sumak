@@ -139,6 +139,8 @@ export interface ColumnDef {
   readonly name?: string
   /** Set by `.array()`: the declared dimensions, which PostgreSQL stores but does not enforce. */
   readonly arrayDims?: number
+  /** Set by `.array()` on a `.notNull()` column: no element is `null`. */
+  readonly elementNotNull?: boolean
   /** Set by `.oneOf()` and, for a `namedEnum` column, by `defineSchema`: the values a text column may hold. */
   readonly oneOf?: readonly string[]
   /** Set by `.sensitive()`: no log or span of sumak prints a value bound against the column. */
@@ -246,6 +248,7 @@ export class ColumnBuilder<
       ...this._def,
       dataType: `${dataType}${suffix}`,
       arrayDims: dims,
+      ...(this._def.isNotNull ? { elementNotNull: true } : {}),
       codec: arrayCodec(codec, dims),
       ...(dialectTypes === undefined
         ? {}

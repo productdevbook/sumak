@@ -26,6 +26,7 @@ const {
   InternalError,
   InvalidArgumentError,
   InvalidConfigError,
+  InvalidCursorError,
   InvalidDdlError,
   InvalidExpressionError,
   InvalidNodeError,
@@ -41,6 +42,7 @@ const {
   ParameterLimitError,
   RawResultNotScopedError,
   ResultDecodeError,
+  ResultValidationError,
   RowScopeError,
   TooManyRowsError,
   TransactionClosedError,
@@ -149,6 +151,12 @@ export const ERROR_SAMPLES: readonly ErrorSample[] = [
     entry: "sumak",
     make: () => new InvalidConfigError("x"),
     when: "`sumak()`, a plugin, `db.use()` or a migration option is wrong.",
+  },
+  {
+    name: "InvalidCursorError",
+    entry: "sumak",
+    make: () => new InvalidCursorError("x"),
+    when: "`.page()` got a cursor that is damaged, of another ordering, or signed with another secret.",
   },
   {
     name: "InvalidDdlError",
@@ -279,6 +287,12 @@ export const ERROR_SAMPLES: readonly ErrorSample[] = [
     entry: "sumak",
     make: () => new ResultDecodeError({ codec: "json", reason: "x" }),
     when: "A value a driver returned cannot become the type its column declares.",
+  },
+  {
+    name: "ResultValidationError",
+    entry: "sumak",
+    make: () => new ResultValidationError({ rowIndex: 0, issues: [{ message: "x" }] }),
+    when: "A row does not match the schema of `.validateWith()`.",
   },
   {
     name: "RowScopeError",

@@ -15,6 +15,8 @@ export interface QueryContext {
   readonly compile: CompileFn
   readonly executor?: SumakExecutor
   readonly schema?: AnySchema
+  /** Whether a plugin hides the value of the output or column with this key. */
+  readonly masks?: (column: string) => boolean
   /** Resolves the soft-delete column of a table, or throws when the plugin is not configured for it. */
   readonly softDelete?: (table: string) => SoftDeleteConfig
 }

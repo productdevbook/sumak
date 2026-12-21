@@ -4,6 +4,7 @@ import type {
   ASTNode,
   BinaryOpNode,
   CTENode,
+  CastNode,
   DateIntervalNode,
   DeleteNode,
   ExpressionNode,
@@ -80,6 +81,22 @@ export class MysqlPrinter extends BasePrinter {
 
   constructor(dialect?: Dialect) {
     super("mysql", dialect)
+  }
+
+  /**
+   * A bare string next to a DECIMAL column would be compared as a double. DATETIME and TIME
+   * need their precision spelled out or CAST rounds to the second.
+   */
+  protected override printCast(node: CastNode): string {
+    if (node.exact === undefined) return super.printCast(node)
+    const expr = this.printExpression(node.expr)
+    if (node.exact === "text") return `CAST(${expr} AS CHAR)`
+    const type = node.dataType.toLowerCase()
+    if (/^(?:datetime|timestamp)/.test(type)) return `CAST(${expr} AS DATETIME(6))`
+    if (type.startsWith("time")) return `CAST(${expr} AS TIME(6))`
+    const digits = /^(?:numeric|decimal)\s*(\([\d\s,]+\))?/.exec(type)
+    if (digits) return `CAST(${expr} AS DECIMAL${digits[1] ?? ""})`
+    return `CAST(${expr} AS DATE)`
   }
 
   private get mariadb(): boolean {
