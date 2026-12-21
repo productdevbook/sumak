@@ -188,7 +188,9 @@ describe("AbortError and QueryTimeoutError", () => {
         connection: "single",
         query: (_sql, _params, options) =>
           new Promise<never>((_resolve, reject) => {
-            options?.signal?.addEventListener("abort", () => reject(cause))
+            const signal = options!.signal!
+            if (signal.aborted) reject(cause)
+            else signal.addEventListener("abort", () => reject(cause))
           }),
         execute: async () => ({ affected: 0 }),
       }),

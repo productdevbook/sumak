@@ -46,6 +46,6 @@ describe("column CHECK constraint — pglite roundtrip", () => {
 
     await expect(
       db.insertInto("ck_products").values({ name: "broken", price: -1 }).exec(),
-    ).rejects.toMatchObject({ kind: "check", constraint: "ck_price_non_negative" })
+    ).rejects.toMatchObject({ kind: "check", constraint: "ck_products_price_check" })
   })
 })

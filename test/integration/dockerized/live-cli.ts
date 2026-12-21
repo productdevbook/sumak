@@ -187,7 +187,7 @@ export function describeLiveCli(target: LiveTarget): void {
     ): Promise<string> => {
       stdout = ""
       stderr = ""
-      const defaults = sub === "push" ? { lock: false } : {}
+      const defaults: Record<string, boolean> = sub === "push" ? { lock: false } : {}
       await migrateCommand(cfg, { flags: { ...defaults, ...flags }, positional: [sub] })
       return stdout
     }

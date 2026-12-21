@@ -35,13 +35,14 @@ export function usersDb(
 export function recordingDriver(
   connection?: "single" | "pooled",
   failOn?: (sql: string) => boolean,
+  dialect: SQLDialect = "pg",
 ): Driver & { sql: string[] } {
   const sql: string[] = []
   const record = (text: string): void => {
     sql.push(text)
     if (failOn?.(text)) throw new Error(`mock fail: ${text}`)
   }
-  return mockDriver("pg", {
+  return mockDriver(dialect, {
     sql,
     ...(connection ? { connection } : {}),
     async query(text) {

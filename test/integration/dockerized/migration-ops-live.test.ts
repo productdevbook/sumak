@@ -11,7 +11,8 @@ import { engines } from "./file-engines.ts"
 import type { Pool } from "./file-engines.ts"
 
 /** `LIVE_MIGRATION_OPS=mysql:3307,mssql:1434,pg:5433`: the engines to run on and their ports. */
-const targets = (process.env.LIVE_MIGRATION_OPS ?? "").split(",").filter((t) => t !== "")
+const { env } = process as unknown as { env: Record<string, string | undefined> }
+const targets = (env.LIVE_MIGRATION_OPS ?? "").split(",").filter((t) => t !== "")
 const DATABASE = "sumak_ops"
 const SHADOW = "sumak_ops_shadow"
 

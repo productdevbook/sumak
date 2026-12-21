@@ -86,7 +86,9 @@ describe("OnQueryListener + QueryEvent discriminated union", () => {
       if (event.kind === "transaction") {
         // `txPhase` is only meaningful on transaction events, but
         // its field is on the shared base — it's optional elsewhere.
-        expectTypeOf(event.txPhase).toEqualTypeOf<"begin" | "commit" | "rollback" | undefined>()
+        expectTypeOf(event.txPhase).toEqualTypeOf<
+          "begin" | "commit" | "rollback" | "after-commit" | "after-rollback" | undefined
+        >()
       }
     }
     void handler

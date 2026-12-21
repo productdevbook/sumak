@@ -51,13 +51,14 @@ describe("db.startTransaction()", () => {
     await add(trx)
     await trx.rollback()
     expect(verbs(sent)).toEqual(["BEGIN", "INSERT", "ROLLBACK"])
-    for (const late of [() => add(trx), () => trx.commit(), () => trx.rollback()]) {
-      expect(await rejection(late())).toBeInstanceOf(TransactionClosedError)
-    }
     expect(events.at(-1)).toMatchObject({
       txPhase: "rollback",
       error: { code: "SUMAK_TX_ROLLED_BACK" },
     })
+    for (const late of [() => add(trx), () => trx.commit(), () => trx.rollback()]) {
+      expect(await rejection(late())).toBeInstanceOf(TransactionClosedError)
+    }
+    expect(verbs(sent)).toEqual(["BEGIN", "INSERT", "ROLLBACK"])
   })
 
   it("rolls back at the end of an await using block that did neither", async () => {

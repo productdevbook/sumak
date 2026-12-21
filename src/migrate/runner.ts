@@ -697,7 +697,7 @@ export class MigrationStepError extends SumakError {
   readonly applied: string[]
   readonly transactional: boolean
   /** The migration file whose statement failed; absent when a plan ran. */
-  readonly file?: string
+  declare readonly file?: string
 
   constructor(args: {
     index: number

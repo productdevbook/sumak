@@ -45,7 +45,15 @@ export function assertDriver(driver: Driver, dialect: SQLDialect): void {
   }
 }
 
+const checks = new WeakMap<Driver, () => void>()
+
+/** Runs `check` before `driver` is said to lack a feature: a closed connection lacks them all. */
+export function checkFirst(driver: Driver, check: () => void): void {
+  checks.set(driver, check)
+}
+
 function refuse(driver: Driver, feature: string, what: string, hint = ""): never {
+  checks.get(driver)?.()
   throw new UnsupportedDriverFeatureError({
     driver: driver.name,
     feature,

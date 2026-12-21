@@ -151,7 +151,9 @@ describe("readLiveSchema on MySQL", () => {
 
   it("needs a driver with transaction() once there is something to compare", async () => {
     const { run } = read({ liveTables: ["t"], transaction: false })
-    await expect(run()).rejects.toThrow("transactions are not supported by this driver")
+    await expect(run()).rejects.toThrow(
+      /^readLiveSchema on mysql needs a driver with `transaction\(\)`/,
+    )
   })
 })
 

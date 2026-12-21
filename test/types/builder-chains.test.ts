@@ -105,13 +105,14 @@ describe("DeleteBuilder", () => {
 })
 
 describe("execute methods: signal accepted on each", () => {
-  it("many / one / first / exec all take an optional { signal, label }", () => {
+  it("many / one / first / exec all take an optional { signal, timeoutMs, label }", () => {
     expectTypeOf(db.selectFrom("users").many)
       .parameter(0)
-      .toEqualTypeOf<{ signal?: AbortSignal; label?: string } | undefined>()
+      .toEqualTypeOf<{ signal?: AbortSignal; timeoutMs?: number; label?: string } | undefined>()
     expectTypeOf(db.selectFrom("users").one).parameter(0).toEqualTypeOf<
       | {
           signal?: AbortSignal
+          timeoutMs?: number
           label?: string
           error?: (found: { rowCount: number; sql: string }) => unknown
         }
@@ -119,7 +120,7 @@ describe("execute methods: signal accepted on each", () => {
     >()
     expectTypeOf(db.selectFrom("users").first)
       .parameter(0)
-      .toEqualTypeOf<{ signal?: AbortSignal; label?: string } | undefined>()
+      .toEqualTypeOf<{ signal?: AbortSignal; timeoutMs?: number; label?: string } | undefined>()
     expectTypeOf(
       db
         .update("users")
@@ -127,6 +128,6 @@ describe("execute methods: signal accepted on each", () => {
         .where(({ users }) => users.id.eq(1)).exec,
     )
       .parameter(0)
-      .toEqualTypeOf<{ signal?: AbortSignal; label?: string } | undefined>()
+      .toEqualTypeOf<{ signal?: AbortSignal; timeoutMs?: number; label?: string } | undefined>()
   })
 })

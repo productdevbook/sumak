@@ -1,7 +1,6 @@
 import { AbilityBuilder, createMongoAbility } from "@casl/ability"
 import { describe, expect, it } from "vitest"
 
-import { ForbiddenByCaslError } from "../../src/casl/where.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
@@ -115,7 +114,7 @@ describe("db.insertMany()", () => {
   })
 
   it("takes the parameters of the driver into account", async () => {
-    const driver = mockDriver(
+    const driver: Driver = mockDriver(
       "pg",
       { connection: "single", query: async () => [], execute: async () => ({ affected: 1 }) },
       { maxParameters: 4 },
@@ -263,15 +262,15 @@ describe("db.insertMany() and the plugins that scope rows", () => {
     expect(sent).toEqual([])
   })
 
-  it("needs the ability to create", async () => {
-    const { can, build } = new AbilityBuilder(createMongoAbility)
-    can("read", "users")
+  it("is not checked by caslAuthz, which checks no INSERT", async () => {
+    const { cannot, build } = new AbilityBuilder(createMongoAbility)
+    cannot("create", "users")
+    const plain = setup("pg")
     const { db, sent } = setup("pg", {
       plugins: [caslAuthz({ ability: build(), subjects: { users: "users" } })],
     })
-    await expect(db.insertMany("users", people(3)).exec()).rejects.toBeInstanceOf(
-      ForbiddenByCaslError,
-    )
-    expect(sent).toEqual([])
+    expect(await db.insertMany("users", people(3)).exec()).toEqual({ affected: 3 })
+    await plain.db.insertMany("users", people(3)).exec()
+    expect(sent).toEqual(plain.sent)
   })
 })

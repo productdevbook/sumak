@@ -43,6 +43,10 @@ function setup(config: { sqlComments?: boolean; dialect?: Dialect } = {}) {
       calls.push({ sql, options })
       return { affected: 1 }
     },
+    async *stream(sql, _params, options) {
+      calls.push({ sql, options })
+      yield { id: 1 }
+    },
   })
   const db = sumak({
     dialect: (config.dialect ?? pgDialect()) as ReturnType<typeof pgDialect>,

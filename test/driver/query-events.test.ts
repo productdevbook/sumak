@@ -5,7 +5,7 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { Dialect } from "../../src/dialect/types.ts"
-import type { QueryEvent } from "../../src/driver/types.ts"
+import type { QueryEvent, Row } from "../../src/driver/types.ts"
 import { tx } from "../../src/ns/tx.ts"
 import { multiTenant, softDelete } from "../../src/plugin/factories.ts"
 import { integer, serial, text, timestamp } from "../../src/schema/column.ts"
@@ -28,10 +28,25 @@ const schema = defineSchema({
 })
 
 function watched<D extends Dialect = ReturnType<typeof pgDialect>>(
-  config: { dialect?: D; plugins?: ReturnType<typeof softDelete>[]; fail?: RegExp } = {},
+  config: {
+    dialect?: D
+    plugins?: ReturnType<typeof softDelete>[]
+    fail?: RegExp
+    rows?: Row[]
+  } = {},
 ) {
   const events: QueryEvent[] = []
-  const driver = recordingDriver("single", (sql) => config.fail?.test(sql) ?? false)
+  const { rows } = config
+  const driver = recordingDriver(
+    "single",
+    (sql) => config.fail?.test(sql) ?? false,
+    config.dialect?.name,
+  )
+  if (rows !== undefined) {
+    driver.stream = async function* () {
+      yield* rows
+    }
+  }
   const db = sumak({
     dialect: (config.dialect ?? pgDialect()) as ReturnType<typeof pgDialect>,
     schema,
@@ -228,7 +243,7 @@ describe("what an event says about its statement", () => {
   })
 
   it("a stream", async () => {
-    const { db, events } = watched()
+    const { db, events } = watched({ rows: [{ id: 1 }] })
     for await (const _ of db.selectFrom("users").select("id").stream()) void _
     expect(events.map((e) => [e.phase, e.operation, e.table])).toEqual([
       ["start", "SELECT", "users"],

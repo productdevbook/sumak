@@ -81,10 +81,10 @@ describe("db.withContext() and the plugins", () => {
       const own = mine.prepared(compiled)
       const seen: unknown[] = []
       for (let i = 0; i < 3; i++) {
-        seen.push((await mine.selectFrom("users").select("id").one()).id)
+        seen.push((await mine.selectFrom("users").select("id").many())[0]!.id)
         seen.push((await own.many({ name: "a" }))[0]!.id)
         await mine.transaction(async (trx) => {
-          seen.push((await trx.selectFrom("orders").select("id").one()).id)
+          seen.push((await trx.selectFrom("orders").select("id").many())[0]!.id)
         })
       }
       return new Set(seen)
