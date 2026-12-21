@@ -249,6 +249,6 @@ export function lockWaitValue(dialect: SQLDialect, ms: number): string {
 
 async function readValue(conn: MigrationDb, sql: string): Promise<unknown> {
   const driver = conn.driverOrNull()!
-  const rows = await runQuery(driver, { sql, params: [] }, (r) => r, undefined, conn.onQuery?.())
+  const rows = await runQuery(driver, { sql, params: [] }, (r) => r, undefined, conn.runContext?.())
   return rows[0] === undefined ? undefined : Object.values(rows[0])[0]
 }
