@@ -4,7 +4,7 @@ import { resolve } from "node:path"
 import { planMigration } from "../../migrate/runner.ts"
 import { quoteIdentifier } from "../../utils/identifier.ts"
 import type { CliConfig } from "../config.ts"
-import { resolveSchema } from "../schema-source.ts"
+import { migrationDriver, resolveSchema } from "../schema-source.ts"
 import { printWarnings, readLive, requireDestructive } from "./live.ts"
 
 /**
@@ -26,7 +26,7 @@ export async function generateCommand(
     readonly positional: readonly string[]
   },
 ): Promise<void> {
-  const driver = await config.driver()
+  const driver = await migrationDriver(config)
   const { db, desired } = await resolveSchema(config, driver)
   const live = await readLive(config, db, desired)
   printWarnings(live)

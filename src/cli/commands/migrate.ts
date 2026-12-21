@@ -5,9 +5,10 @@ import {
   runPlan,
   withMigrationLock,
 } from "../../migrate/runner.ts"
+import type { MigrationOptions } from "../../migrate/runner.ts"
 import type { CliConfig } from "../config.ts"
 import { CliError } from "../errors.ts"
-import { resolveSchema } from "../schema-source.ts"
+import { migrationDriver, resolveSchema } from "../schema-source.ts"
 import { printWarnings, readLive, removalList, requireDestructive } from "./live.ts"
 
 /**
@@ -27,7 +28,7 @@ import { printWarnings, readLive, removalList, requireDestructive } from "./live
  * Flags:
  *   --allow-destructive   permit dropping live objects the schema does not contain
  *   --no-transaction      disable the BEGIN/COMMIT wrapper (on sqlite only with --no-lock)
- *   --no-lock             skip the advisory lock
+ *   --no-lock             skip the migration lock, also one the config sets
  */
 export async function migrateCommand(
   config: CliConfig,
@@ -44,13 +45,14 @@ export async function migrateCommand(
     )
   }
 
-  const driver = await config.driver()
+  const driver = await migrationDriver(config)
   const { db, desired } = await resolveSchema(config, driver)
 
   const allowDestructive = args.flags["allow-destructive"] === true
   const transaction =
     typeof args.flags.transaction === "boolean" ? args.flags.transaction : undefined
-  const useLock = args.flags.lock !== false
+  const locking = lockOptions(config, args.flags.lock)
+  const { ddlLockTimeoutMs } = config.migrate ?? {}
   const searchPath = config.dialect === "pg" ? config.namespace : undefined
 
   if (sub === "plan") {
@@ -76,25 +78,37 @@ export async function migrateCommand(
     return
   }
 
-  assertRunOptions(db, { transaction, lock: useLock })
+  assertRunOptions(db, { transaction, ddlLockTimeoutMs, ...locking })
 
-  const apply = async (on: typeof db): Promise<void> => {
-    const live = await readLive(config, on, desired)
-    printWarnings(live)
-    requireDestructive(live, allowDestructive)
-    const plan = planMigration(on, live.before, desired, { allowDestructive: true })
-    const result = await runPlan(on, plan, {
-      ...(transaction === undefined ? {} : { transaction }),
-      lock: false,
-      searchPath,
-    })
-    if (result.applied === 0) {
-      process.stderr.write("✓ schema already up to date\n")
-      return
-    }
-    process.stderr.write(`✓ applied ${result.applied} step(s)\n`)
-  }
+  await withMigrationLock(
+    db,
+    async (on, left) => {
+      const live = await readLive(config, on, desired)
+      printWarnings(live)
+      requireDestructive(live, allowDestructive)
+      const plan = planMigration(on, live.before, desired, { allowDestructive: true })
+      const result = await runPlan(on, plan, {
+        ...(transaction === undefined ? {} : { transaction }),
+        ...left,
+        ddlLockTimeoutMs,
+        searchPath,
+      })
+      if (result.applied === 0) {
+        process.stderr.write("✓ schema already up to date\n")
+        return
+      }
+      process.stderr.write(`✓ applied ${result.applied} step(s)\n`)
+    },
+    locking,
+  )
+}
 
-  if (useLock) await withMigrationLock(db, apply)
-  else await apply(db)
+/** The flag wins over the config: `--no-lock` takes none, `--lock` turns `lock: false` back on. */
+function lockOptions(
+  config: CliConfig,
+  flag: string | boolean | undefined,
+): Pick<MigrationOptions, "lock" | "lockTimeoutMs"> {
+  if (flag === false) return { lock: false }
+  const { lock = "advisory", lockTimeoutMs } = config.migrate ?? {}
+  return { lock: flag === true && lock === false ? "advisory" : lock, lockTimeoutMs }
 }

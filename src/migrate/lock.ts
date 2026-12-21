@@ -1,11 +1,34 @@
 import { runQuery } from "../driver/execute.ts"
+import type { Driver } from "../driver/types.ts"
 import { SumakError } from "../errors.ts"
+import type { SQLDialect } from "../types.ts"
 import type { MigrationDb } from "./db.ts"
 
 const LOCK_KEY = "sumak-migrate"
-const LOCK_TIMEOUT_MS = 30_000
+export const DEFAULT_LOCK_TIMEOUT_MS = 30_000
 // The mssql package gives up on a request after 15 s, so a longer wait is several requests.
 const MSSQL_WAIT_MS = 10_000
+
+/**
+ * A lock of your own for {@link MigrationOptions.lock}: `acquire` runs once before the migration
+ * and `release` once after it, also when the migration failed. `conn` is the connection the
+ * migration runs on. When `acquire` rejects, nothing runs and `release` is not called.
+ *
+ * ```ts
+ * import { applyMigration } from "sumak/migrate"
+ * import type { MigrationLock } from "sumak/migrate"
+ *
+ * const lock: MigrationLock = {
+ *   acquire: (conn) => conn.query("SELECT pg_advisory_lock($1)", [42]),
+ *   release: (conn) => conn.query("SELECT pg_advisory_unlock($1)", [42]),
+ * }
+ * await applyMigration(db, before, after, { lock })
+ * ```
+ */
+export interface MigrationLock {
+  acquire(conn: Driver): Promise<unknown> | void
+  release(conn: Driver): Promise<unknown> | void
+}
 
 /** Who gives the migration lock back: the end of the transaction, or an explicit release. */
 export type LockOwner = "transaction" | "session"
@@ -46,18 +69,19 @@ export function hasAdvisoryLock(dialect: string): boolean {
   return dialect !== "sqlite"
 }
 
-/** Take the migration lock on `conn`; a no-op on SQLite. */
-export async function takeLock(conn: MigrationDb, owner: LockOwner): Promise<void> {
+/** Take the migration lock on `conn` or throw; a no-op on SQLite. */
+export async function takeLock(
+  conn: MigrationDb,
+  owner: LockOwner,
+  timeoutMs: number,
+): Promise<void> {
   switch (conn.dialectName()) {
-    case "pg": {
-      const fn = owner === "transaction" ? "pg_advisory_xact_lock" : "pg_advisory_lock"
-      await conn.executeCompiledNoRows({ sql: `SELECT ${fn}(hashtext('${LOCK_KEY}'))`, params: [] })
-      return
-    }
+    case "pg":
+      return takePgLock(conn, owner, timeoutMs)
     case "mysql":
-      return takeMysqlLock(conn, LOCK_TIMEOUT_MS)
+      return takeMysqlLock(conn, timeoutMs)
     case "mssql":
-      return takeMssqlLock(conn, owner, LOCK_TIMEOUT_MS)
+      return takeMssqlLock(conn, owner, timeoutMs)
   }
 }
 
@@ -70,6 +94,26 @@ export async function releaseLock(conn: MigrationDb): Promise<void> {
     sqlite: undefined,
   }[conn.dialectName()]
   if (sql !== undefined) await conn.executeCompiledNoRows({ sql, params: [] })
+}
+
+// A session that waits inside pg_advisory_lock holds a snapshot, and a CREATE INDEX CONCURRENTLY of
+// the session that has the lock waits for that snapshot: a deadlock. Asking again does not.
+async function takePgLock(conn: MigrationDb, owner: LockOwner, timeoutMs: number): Promise<void> {
+  const fn = owner === "transaction" ? "pg_try_advisory_xact_lock" : "pg_try_advisory_lock"
+  const deadline = Date.now() + timeoutMs
+  for (let delay = 100; ; delay = Math.min(delay * 2, 1000)) {
+    const locked = await readValue(conn, `SELECT ${fn}(hashtext('${LOCK_KEY}')) AS locked`)
+    if (locked === true) return
+    const left = deadline - Date.now()
+    if (locked !== false || left <= 0) {
+      throw new MigrationLockTimeoutError({
+        key: LOCK_KEY,
+        timeoutMs,
+        cause: locked === false ? undefined : new Error(`${fn} returned ${locked}`),
+      })
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, Math.min(delay, left)))
+  }
 }
 
 async function takeMysqlLock(conn: MigrationDb, timeoutMs: number): Promise<void> {
@@ -102,6 +146,105 @@ async function takeMssqlLock(
       cause: code === -1 ? undefined : new Error(`sp_getapplock returned ${code}`),
     })
   }
+}
+
+/**
+ * SQLite's lock is the write transaction itself: run `fn` in one, waiting `lockTimeoutMs` for it.
+ * Without `lockTimeoutMs` a busy database is the driver's error, not a lock timeout.
+ */
+export async function sqliteTransaction<T>(
+  conn: MigrationDb,
+  waits: { lockTimeoutMs: number | undefined; ddlLockTimeoutMs: number | undefined },
+  fn: (tx: MigrationDb) => Promise<T>,
+): Promise<T> {
+  const { lockTimeoutMs, ddlLockTimeoutMs } = waits
+  const before = await readLockWait(conn)
+  let begun = false
+  await setLockWait(conn, String(lockTimeoutMs ?? ddlLockTimeoutMs))
+  try {
+    return await conn.transaction(async (tx) => {
+      begun = true
+      await setLockWait(tx, ddlLockTimeoutMs === undefined ? before : String(ddlLockTimeoutMs))
+      return fn(tx)
+    })
+  } catch (cause) {
+    if (begun || lockTimeoutMs === undefined || !isSqliteBusy(cause)) throw cause
+    throw new MigrationLockTimeoutError({ key: LOCK_KEY, timeoutMs: lockTimeoutMs, cause })
+  } finally {
+    await setLockWait(conn, before).catch(() => {})
+  }
+}
+
+/**
+ * Read and migrate on one SQLite connection that waits `timeoutMs` for the other writer: reading
+ * the live schema needs the write transaction too, before the migration begins its own.
+ */
+export async function sqliteSession<T>(
+  conn: MigrationDb,
+  timeoutMs: number,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const before = await readLockWait(conn)
+  await setLockWait(conn, String(timeoutMs))
+  try {
+    return await fn()
+  } catch (cause) {
+    if (!isSqliteBusy(cause)) throw cause
+    throw new MigrationLockTimeoutError({ key: LOCK_KEY, timeoutMs, cause })
+  } finally {
+    await setLockWait(conn, before).catch(() => {})
+  }
+}
+
+function isSqliteBusy(error: unknown): boolean {
+  const { code, message } = error as { code?: unknown; message?: unknown }
+  return String(code).startsWith("SQLITE_BUSY") || String(message).includes("database is locked")
+}
+
+const LOCK_WAIT: Record<
+  SQLDialect,
+  { read: string; set: (value: string) => string; value: (ms: number) => string }
+> = {
+  pg: {
+    read: "SELECT current_setting('lock_timeout') AS value",
+    set: (value) => `SET lock_timeout = '${value}'`,
+    value: (ms) => `${ms}ms`,
+  },
+  mysql: {
+    read: "SELECT @@SESSION.lock_wait_timeout AS value",
+    set: (value) => `SET SESSION lock_wait_timeout = ${value}`,
+    value: (ms) => String(Math.ceil(ms / 1000)),
+  },
+  mssql: {
+    read: "SELECT @@LOCK_TIMEOUT AS value",
+    set: (value) => `SET LOCK_TIMEOUT ${value}`,
+    value: String,
+  },
+  sqlite: {
+    read: "PRAGMA busy_timeout",
+    set: (value) => `PRAGMA busy_timeout = ${value}`,
+    value: String,
+  },
+}
+
+/** How long a statement of this session waits for a table lock, as the database writes it. */
+export async function readLockWait(conn: MigrationDb): Promise<string | undefined> {
+  const value = await readValue(conn, LOCK_WAIT[conn.dialectName()].read)
+  return value === undefined || value === null ? undefined : String(value)
+}
+
+/** Set what {@link readLockWait} reads. A wait that could not be read is left as it is. */
+export async function setLockWait(conn: MigrationDb, value: string | undefined): Promise<void> {
+  if (value === undefined) return
+  const dialect = conn.dialectName()
+  const sql = LOCK_WAIT[dialect].set(value)
+  // The PRAGMA returns the new value, and better-sqlite3 refuses to execute what returns rows.
+  if (dialect === "sqlite") await readValue(conn, sql)
+  else await conn.executeCompiledNoRows({ sql, params: [] })
+}
+
+export function lockWaitValue(dialect: SQLDialect, ms: number): string {
+  return LOCK_WAIT[dialect].value(ms)
 }
 
 async function readValue(conn: MigrationDb, sql: string): Promise<unknown> {

@@ -111,9 +111,9 @@ jobs:
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/observability-live.test.ts
-      - name: 🧪 Migration lock on MySQL and SQL Server
+      - name: 🧪 Migration lock on MySQL, SQL Server and PostgreSQL
         env:
-          LIVE_LOCKS: mysql:3307,mssql:1434
+          LIVE_LOCKS: mysql:3307,mssql:1434,pg:5433
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/migration-lock-live.test.ts

@@ -44,7 +44,7 @@ The `live-servers` job in `.github/workflows/ci.yml` starts MySQL 8.4 and SQL Se
 
 `cli-live-mysql.test.ts` and `cli-live-mssql.test.ts` drive `sumak migrate` and `sumak generate` against a database that already has tables (shared scenarios in `live-cli.ts`). They create their own database `sumak_live_cli`. `LIVE_MYSQL_PORT` and `LIVE_MSSQL_PORT` override the ports.
 
-`migration-lock-live.test.ts` runs two migrations at once and checks that their steps never mix. `LIVE_LOCKS=mysql:3307,mssql:1434` names the engines and their ports; without it the file is skipped. It creates its own database `sumak_locks`.
+`migration-lock-live.test.ts` runs two migrations at once and checks that their steps never mix, and that a held migration lock and a held table lock end in their own timeout. `LIVE_LOCKS=mysql:3307,mssql:1434,pg:5433` names the engines and their ports; without it the file is skipped. It creates its own database `sumak_locks`.
 
 `types-roundtrip.test.ts` creates a table with every column factory, inserts, reads back and plans to no changes.
 

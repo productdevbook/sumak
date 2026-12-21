@@ -85,7 +85,7 @@ Options:
   --allow-destructive   permit dropping live objects the schema does not contain
   --no-transaction      disable the BEGIN/COMMIT wrapper around migrate up
                         (on sqlite only together with --no-lock)
-  --no-lock             skip the advisory lock during migrate up
+  --no-lock             skip the migration lock during migrate up
   --help                print this help
 
 Examples:
