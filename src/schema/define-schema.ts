@@ -12,6 +12,7 @@ import type { RlsMap, RlsMode } from "../migrate/schema-policies.ts"
 import type { QueryContext } from "../query/context.ts"
 import type { ExpressionLike, RowSource } from "../query/expression.ts"
 import { SchemaRoot } from "../query/schema-root.ts"
+import type { SQLDialect } from "../types.ts"
 import { checkCatalogs } from "./catalog.ts"
 import { assertWriteDefaults } from "./column.ts"
 import type { ColumnBuilder } from "./column.ts"
@@ -19,6 +20,8 @@ import { buildNameMap, keepNameMap, nameMapOf } from "./name-map.ts"
 import type { Casing } from "./name-map.ts"
 import type { NamedEnum } from "./named-enum.ts"
 import { functionKey, policyKey, triggerKey } from "./object-keys.ts"
+import { checkedRelations, keepRelations, relationHelpers, relationsOf } from "./relations.ts"
+import type { CheckRelations, RelationHelpers, RelationsConfig } from "./relations.ts"
 import { isGrantDef, isRoleDef } from "./role.ts"
 import type { GrantDef, RoleDef } from "./role.ts"
 import type { TablesConfig } from "./schema-types.ts"
@@ -35,8 +38,30 @@ import type { TypedPolicy, TypedTrigger } from "./typed-ddl.ts"
 export interface SchemaInput<
   T extends TablesConfig = TablesConfig,
   R extends Readonly<Record<string, RoleDef>> | undefined = undefined,
+  Rel extends RelationsConfig = {},
 > {
   tables: T & CheckReferences<T>
+  /**
+   * How the tables relate, for the relation form of `.with()`: the outer key is the source table,
+   * the inner key the name of the relation. Metadata of the queries only: it creates no foreign
+   * key and a migration does not see it.
+   *
+   * ```ts
+   * import { defineSchema, integer, serial } from "sumak"
+   *
+   * defineSchema({
+   *   tables: {
+   *     users: { id: serial().primaryKey() },
+   *     posts: { id: serial().primaryKey(), userId: integer().notNull() },
+   *   },
+   *   relations: ({ one, many }) => ({
+   *     users: { posts: many("posts", { from: "id", to: "userId" }) },
+   *     posts: { author: one("users", { from: "userId", to: "id" }) },
+   *   }),
+   * })
+   * ```
+   */
+  relations?: (helpers: RelationHelpers<T>) => Rel & CheckRelations<T, Rel>
   /**
    * How a column key is spelled in the database: `"snake_case"` prints `createdAt` as
    * `created_at`; `.name()` on a column wins. Default: `"none"`, the key is the name.
@@ -88,7 +113,7 @@ type Readable<T extends TablesConfig, V> = DbOf<T> & V
 
 export interface ViewContext<D, F> {
   /** Select from the tables and the views defined so far; a defined function is `db.fn.name(...)`. */
-  readonly db: SchemaRoot<D, F>
+  readonly db: SchemaRoot<D, F, SQLDialect, never>
   /** Marks a view as materialized (PostgreSQL). `withData: false` creates it empty. */
   materialized<R>(query: RowSource<R>, options?: { withData?: boolean }): MaterializedView<R>
   /** A view written as `sql\`...\``, for a definition read from a database. Its rows are `R`; the text cannot say. */
@@ -96,7 +121,7 @@ export interface ViewContext<D, F> {
 }
 
 export interface FunctionContext<D, F> {
-  readonly db: SchemaRoot<D, F>
+  readonly db: SchemaRoot<D, F, SQLDialect, never>
 }
 
 export interface TriggerContext<DB, FnKeys extends string> {
@@ -107,7 +132,7 @@ export interface PolicyContext<DB, R = undefined> {
   createPolicy(name: string): TypedPolicy<DB, R>
 }
 
-export interface Schema<T extends TablesConfig = any, V = any, F = any, R = any> {
+export interface Schema<T extends TablesConfig = any, V = any, F = any, R = any, Rel = any> {
   readonly __brand: "sumak.schema"
   readonly tables: T
   /** The tables lowered to the form migrate, introspect and `sumak()` read. Computed once, by `defineSchema`. */
@@ -117,6 +142,7 @@ export interface Schema<T extends TablesConfig = any, V = any, F = any, R = any>
   readonly __db: DbOf<T>
   readonly __views: V
   readonly __fns: F
+  readonly __relations: Rel
 
   /**
    * Views, written as queries on the tables and the views before them. A view's row type is the
@@ -124,25 +150,25 @@ export interface Schema<T extends TablesConfig = any, V = any, F = any, R = any>
    */
   views<NV extends Record<string, ViewEntry>>(
     define: (context: ViewContext<Readable<T, V>, F>) => NV,
-  ): Schema<T, V & ViewRows<NV>, F, R>
+  ): Schema<T, V & ViewRows<NV>, F, R, Rel>
 
   /** Functions, keyed by the name they are called by: `db.fn.<key>(args)`. */
   functions<NF extends Record<string, TypedFunction<any, any>>>(
     define: (context: FunctionContext<Readable<T, V>, F>) => NF,
-  ): Schema<T, V, F & NF, R>
+  ): Schema<T, V, F & NF, R, Rel>
 
   triggers(
     define: (context: TriggerContext<DbOf<T>, keyof F & string>) => readonly CreateTriggerNode[],
-  ): Schema<T, V, F, R>
+  ): Schema<T, V, F, R, Rel>
 
-  rls(modes: Partial<Record<keyof T & string, RlsMode>>): Schema<T, V, F, R>
+  rls(modes: Partial<Record<keyof T & string, RlsMode>>): Schema<T, V, F, R, Rel>
 
   policies(
     define: (context: PolicyContext<DbOf<T>, R>) => readonly CreatePolicyNode[],
-  ): Schema<T, V, F, R>
+  ): Schema<T, V, F, R, Rel>
 }
 
-export type AnySchema = Schema<any, any, any, any>
+export type AnySchema = Schema<any, any, any, any, any>
 
 export type SchemaKind =
   | "schemas"
@@ -206,6 +232,7 @@ const INPUT_KEYS: ReadonlySet<string> = new Set([
   "triggers",
   "rls",
   "policies",
+  "relations",
 ])
 
 interface State {
@@ -215,6 +242,7 @@ interface State {
   readonly objects: SchemaObjects
   readonly kinds: ReadonlySet<SchemaKind>
   readonly fnKeys: Readonly<Record<string, CreateFunctionNode>>
+  readonly relations: RelationsConfig
 }
 
 const detachedContext = (schema: AnySchema): QueryContext => ({
@@ -609,6 +637,7 @@ class SchemaImpl {
     declaredKinds.set(this, state.kinds)
     keepNameMap(this, buildNameMap(state.normalized, state.casing, state.objects.views))
     keyedFunctions.set(this, Object.freeze(state.fnKeys))
+    keepRelations(this, state.relations)
     Object.freeze(this)
   }
 
@@ -620,11 +649,12 @@ class SchemaImpl {
       objects: this.objects,
       kinds: declaredKinds.get(this)!,
       fnKeys: keyedFunctions.get(this)!,
+      relations: relationsOf(this),
     }
   }
 
-  #root(): SchemaRoot<any, any> {
-    return new SchemaRoot<any, any>(
+  #root(): SchemaRoot<any, any, SQLDialect, never> {
+    return new SchemaRoot<any, any, SQLDialect, never>(
       detachedContext(this as unknown as AnySchema),
       keyedFunctions.get(this),
     )
@@ -689,6 +719,7 @@ class SchemaImpl {
 /**
  * The one typed description of a database. Tables and enums go in the object; views, functions,
  * triggers, row level security and policies are chained on, each typed by what came before it.
+ * `relations` names how the tables relate, for `.with()`.
  *
  * A single object literal cannot say the same: a view that reads an earlier view needs that view's
  * row type before it is written, and one literal gives every property the same moment.
@@ -696,7 +727,8 @@ class SchemaImpl {
 export function defineSchema<
   T extends TablesConfig,
   R extends Readonly<Record<string, RoleDef>> | undefined = undefined,
->(input: SchemaInput<T, R>): Schema<T, {}, {}, R> {
+  Rel extends RelationsConfig = {},
+>(input: SchemaInput<T, R, Rel>): Schema<T, {}, {}, R, Rel> {
   for (const key of Object.keys(input)) {
     if (!INPUT_KEYS.has(key)) {
       throw new InvalidSchemaError(
@@ -753,6 +785,10 @@ export function defineSchema<
     },
     kinds: new Set(SCHEMA_KINDS.filter((k) => input[k] !== undefined)),
     fnKeys: {},
+    relations:
+      input.relations === undefined
+        ? Object.freeze({})
+        : checkedRelations(input.relations(relationHelpers), normalized),
   }
   for (const [name, node] of Object.entries(input.views ?? {})) {
     if (node.type !== "create_view" || (!node.asSelect && !node.asRaw)) {
@@ -775,7 +811,7 @@ export function defineSchema<
     state = withRls(state, table, mode, "tables")
   }
   for (const node of input.policies ?? []) state = withPolicy(state, node)
-  return new SchemaImpl(state) as unknown as Schema<T, {}, {}, R>
+  return new SchemaImpl(state) as unknown as Schema<T, {}, {}, R, Rel>
 }
 
 export function isSchema(value: unknown): value is AnySchema {

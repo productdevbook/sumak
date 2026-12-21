@@ -53,6 +53,7 @@ export type ExpressionNode =
   | QuantifiedExprNode
   | GroupingExprNode
   | DateIntervalNode
+  | JsonFromNode
 
 export interface ColumnRefNode {
   type: "column_ref"
@@ -303,6 +304,38 @@ export interface ExistsNode {
   type: "exists"
   query: SelectNode
   negated: boolean
+}
+
+/**
+ * How a column goes into a JSON object so that the value read back equals the value a flat select
+ * returns: JSON has no 64-bit integer, decimal or binary type, so those travel as text.
+ */
+export type JsonShape =
+  | "plain"
+  | "int64"
+  | "numeric"
+  | "money"
+  | "float"
+  | "binary"
+  | "json"
+  | "nested"
+  | "time"
+  | "text"
+  | "textArray"
+
+/** One property of the objects a `json_from` makes. */
+export interface JsonOutput {
+  readonly name: string
+  readonly shape: JsonShape
+}
+
+/** The rows of a query as one JSON value: an array of objects, or one object or NULL. */
+export interface JsonFromNode {
+  type: "json_from"
+  kind: "array" | "object"
+  query: SelectNode
+  /** One per select-list item of `query`, filled in when the statement is compiled. */
+  outputs?: readonly JsonOutput[]
 }
 
 export interface StarNode {

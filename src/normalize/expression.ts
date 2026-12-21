@@ -401,6 +401,7 @@ function recurse(
     case "subquery":
     case "exists":
     case "star":
+    case "json_from":
       return expr
     default:
       return assertNever(expr, "normalize.recurse")

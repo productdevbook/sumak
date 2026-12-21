@@ -9,8 +9,10 @@ import type {
   UpdateNode,
 } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
+import type { NestedPlan } from "../driver/result-plan.ts"
+import type { OutputSources } from "../driver/result-sources.ts"
 import { InvalidConfigError } from "../errors.ts"
-import type { SumakPlugin } from "./types.ts"
+import type { ResultContext, SumakPlugin } from "./types.ts"
 
 function markPredicates(before: ASTNode, after: ASTNode, plugin: string): ASTNode {
   if (
@@ -141,10 +143,7 @@ export class PluginManager extends ASTWalker {
    * tables / column maps see them; plugins written against the older
    * single-arg signature simply ignore the extra argument.
    */
-  transformResult(
-    rows: Record<string, unknown>[],
-    ctx?: import("./types.ts").ResultContext,
-  ): Record<string, unknown>[] {
+  transformResult(rows: Record<string, unknown>[], ctx?: ResultContext): Record<string, unknown>[] {
     let result = rows
     for (const plugin of this.plugins) {
       if (plugin.transformResult) {
@@ -152,6 +151,37 @@ export class PluginManager extends ASTWalker {
       }
     }
     return result
+  }
+
+  /** The result plugins that run on one row at a time, on rows nested in a column of another row. */
+  transformNested(
+    rows: Record<string, unknown>[],
+    nested: readonly NestedPlan[],
+    sources: OutputSources | undefined,
+    contextOf: (plan: NestedPlan, sources: OutputSources | undefined) => ResultContext,
+  ): void {
+    const plugins = this.plugins.filter((p) => p.transformResult && p.perRow === true)
+    if (plugins.length === 0) return
+    const run = (
+      parents: Record<string, unknown>[],
+      plans: readonly NestedPlan[],
+      outer: OutputSources | undefined,
+    ): void => {
+      for (const plan of plans) {
+        const { key, kind, nested: inner } = plan
+        const own = outer?.outputs[key]?.nested
+        const ctx = contextOf(plan, own)
+        for (const parent of parents) {
+          const value = parent[key]
+          if (value === null || value === undefined) continue
+          let children = (kind === "array" ? value : [value]) as Record<string, unknown>[]
+          run(children, inner, own)
+          for (const plugin of plugins) children = plugin.transformResult!(children, ctx)
+          parent[key] = kind === "array" ? children : (children[0] ?? null)
+        }
+      }
+    }
+    run(rows, nested, sources)
   }
 
   needsOutputSources(): boolean {

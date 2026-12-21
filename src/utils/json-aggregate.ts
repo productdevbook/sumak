@@ -21,11 +21,12 @@ function calls(value: unknown, matches: (name: string) => boolean): boolean {
   if (typeof value !== "object" || value === null) return false
   const node = value as { readonly type?: unknown; readonly name?: unknown }
   if (node.type === "param") return false
+  if (node.type === "json_from") return true
   if (node.type === "function_call" && matches(String(node.name))) return true
   return Object.values(value).some((item) => calls(item, matches))
 }
 
-/** Whether a JSON aggregate is called anywhere under `value`. @internal */
+/** Whether a JSON aggregate, or a `json_from`, stands anywhere under `value`. @internal */
 export function hasJsonAggregate(value: unknown): boolean {
   return calls(value, isJsonAggregateName)
 }

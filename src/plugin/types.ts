@@ -98,7 +98,9 @@ export interface SumakPlugin {
 
   /**
    * `true` when `transformResult` changes each row on its own, so it may be called with one row.
-   * A plugin with `transformResult` and without it makes `stream()` throw.
+   * A plugin with `transformResult` and without it makes `stream()` throw. Such a plugin also runs
+   * on the rows a `jsonArrayFrom()`, `jsonObjectFrom()` or relation nests in a column, with the
+   * context of the nested query.
    */
   readonly perRow?: boolean
 

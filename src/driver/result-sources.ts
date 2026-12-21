@@ -17,6 +17,8 @@ export interface OutputSource {
   readonly columns: readonly string[]
   /** The output is the value of its one column, or the value of a call that returns one of its arguments. */
   readonly exact: boolean
+  /** The output holds the rows of a query as JSON: what each property of a row reads. */
+  readonly nested?: OutputSources
 }
 
 export interface OutputSources {
@@ -28,6 +30,8 @@ export interface OutputSources {
 interface Info {
   readonly refs: ReadonlySet<string>
   readonly exact: boolean
+  /** The outputs of a `json_from`; lost as soon as anything is computed from its value. */
+  readonly nested?: readonly Entry[]
 }
 
 interface Entry {
@@ -42,7 +46,10 @@ interface Listed {
 
 type Ctes = ReadonlyMap<string, ReadonlyMap<string, Info>>
 
-type Scope = ScopeOf<CodecTables[string], ReadonlyMap<string, Info>> & { readonly ctes: Ctes }
+type Scope = ScopeOf<CodecTables[string], ReadonlyMap<string, Info>> & {
+  readonly ctes: Ctes
+  readonly outer: readonly Scope[]
+}
 
 const NONE: Info = { refs: new Set(), exact: false }
 
@@ -110,6 +117,15 @@ function merge(infos: readonly Info[], keepsValue: boolean): Info {
   return { refs, exact: exact && refs.size === 1 }
 }
 
+/** One output of a set operation: it stays nested rows when every operand has them, or no value. */
+function united(infos: readonly Info[]): Info {
+  const nested = infos.flatMap((info) => info.nested ?? [])
+  const merged = merge(infos, true)
+  return nested.length > 0 && infos.every((i) => i.nested !== undefined || i.refs.size === 0)
+    ? { ...merged, exact: false, nested }
+    : merged
+}
+
 function rawInfo(sql: string, embedded: readonly Info[]): Info {
   const refs = new Set<string>()
   const text = sql.replace(
@@ -155,7 +171,7 @@ class Analyzer {
     this.#tables = tables
   }
 
-  scopeOf(refs: readonly (object | undefined)[], ctes: Ctes): Scope {
+  scopeOf(refs: readonly (object | undefined)[], ctes: Ctes, outer: readonly Scope[] = []): Scope {
     const base = scopeOf(
       refs as readonly (TableRefNode | SelectNode["from"] | undefined)[],
       this.#tables,
@@ -164,13 +180,13 @@ class Analyzer {
       undefined,
       (source, left) => {
         const info = merge(
-          source.args.map((arg) => this.info(arg, { ...left, ctes })),
+          source.args.map((arg) => this.info(arg, { ...left, ctes, outer })),
           false,
         )
         return new Map(source.columns.map((name) => [name, info]))
       },
     )
-    return { sources: base.sources, opaque: base.opaque, ctes }
+    return { sources: base.sources, opaque: base.opaque, ctes, outer }
   }
 
   ctesOf(node: { ctes: SelectNode["ctes"] }, outer: Ctes): Ctes {
@@ -202,15 +218,15 @@ class Analyzer {
     return out
   }
 
-  select(node: SelectNode, outer: Ctes): Listed {
+  select(node: SelectNode, outer: Ctes, around: readonly Scope[] = []): Listed {
     const ctes = this.ctesOf(node, outer)
-    const scope = this.scopeOf([node.from, ...node.joins.map((j) => j.table)], ctes)
+    const scope = this.scopeOf([node.from, ...node.joins.map((j) => j.table)], ctes, around)
     const head = this.list(node.columns, scope)
     if (node.setOp === undefined) return head
     const branches: Listed[] = []
     const collect = (op: SetOperation | undefined): void => {
       if (op === undefined) return
-      branches.push(this.select(op.query, ctes))
+      branches.push(this.select(op.query, ctes, around))
       collect(op.left)
     }
     collect(node.setOp)
@@ -221,10 +237,7 @@ class Analyzer {
         positional: true,
         entries: head.entries.map((entry, i) => ({
           key: entry.key,
-          info: merge(
-            all.map((b) => b.entries[i]!.info),
-            true,
-          ),
+          info: united(all.map((b) => b.entries[i]!.info)),
         })),
       }
     }
@@ -271,12 +284,20 @@ class Analyzer {
         return this.info(expr.expr, scope)
       case "cast":
       case "collate":
-        return this.info(expr.expr, scope)
+        return merge([this.info(expr.expr, scope)], true)
       case "raw":
         return rawInfo(
           expr.sql,
           (expr.exprs ?? []).map((e) => this.info(e, scope)),
         )
+      case "json_from": {
+        const { entries } = this.select(expr.query, scope.ctes, [...scope.outer, scope])
+        const read = merge(
+          entries.map((e) => e.info),
+          false,
+        )
+        return { ...read, nested: entries }
+      }
       case "subquery":
         return this.nested(expr.query, scope)
       case "window_function":
@@ -340,7 +361,8 @@ class Analyzer {
   }
 
   nested(query: SelectNode, scope: Scope): Info {
-    const entries = this.select(query, scope.ctes).entries
+    const entries = this.select(query, scope.ctes, [...scope.outer, scope]).entries
+    if (entries.length === 1 && entries[0]!.info.nested !== undefined) return entries[0]!.info
     return merge(
       entries.map((e) => e.info),
       entries.length === 1,
@@ -348,7 +370,7 @@ class Analyzer {
   }
 
   resolve(table: string | undefined, name: string, scope: Scope): Info {
-    const found = resolveColumn([scope], table, name, (s, c) =>
+    const found = resolveColumn([...scope.outer, scope], table, name, (s, c) =>
       s.kind === "table" ? Object.hasOwn(s.table.columns, c) : s.outputs.has(c),
     )
     const source = found.kind === "source" ? found.source : undefined
@@ -382,7 +404,12 @@ export function buildOutputSources(node: ASTNode, tables: CodecTables): OutputSo
     default:
       return undefined
   }
+  return sourcesOf(entries)
+}
+
+function sourcesOf(entries: readonly Entry[]): OutputSources {
   const outputs: Record<string, OutputSource> = {}
+  const rows = new Map<string, Entry[]>()
   const unnamed = new Set<string>()
   for (const { key, info } of entries) {
     if (key === undefined) {
@@ -390,12 +417,15 @@ export function buildOutputSources(node: ASTNode, tables: CodecTables): OutputSo
       continue
     }
     const previous = Object.hasOwn(outputs, key) ? outputs[key] : undefined
-    const columns =
-      previous === undefined ? [...info.refs] : [...new Set([...previous.columns, ...info.refs])]
+    if (info.nested !== undefined) rows.set(key, [...(rows.get(key) ?? []), ...info.nested])
+    const refs = info.nested === undefined ? [...info.refs] : []
+    const columns = previous === undefined ? refs : [...new Set([...previous.columns, ...refs])]
+    const nested = rows.get(key)
     Object.defineProperty(outputs, key, {
       value: {
         columns,
         exact: (previous === undefined || previous.exact) && info.exact && columns.length === 1,
+        ...(nested === undefined ? {} : { nested: sourcesOf(nested) }),
       },
       enumerable: true,
       writable: true,

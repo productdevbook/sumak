@@ -21,6 +21,8 @@ import type {
   IsJsonNode,
   JoinNode,
   JsonAccessNode,
+  JsonFromNode,
+  JsonShape,
   LiteralNode,
   MergeNode,
   OnConflictNode,
@@ -53,6 +55,7 @@ import { BasePrinter } from "./base.ts"
 import { distinctOnAsRowNumber } from "./distinct-on.ts"
 import { LIMITED_ROWS, isLimited, sourceJoins, throughRows } from "./dml-sources.ts"
 import { ExcludedRefs } from "./excluded.ts"
+import { qualifiedKeys, withoutName } from "./json-from.ts"
 import { lowerBothSides } from "./like-insensitive.ts"
 import { lockHints } from "./lock-hints.ts"
 import type { LockHints } from "./lock-hints.ts"
@@ -365,6 +368,50 @@ export class MssqlPrinter extends BasePrinter {
     } finally {
       this.#output = outer
     }
+  }
+
+  protected override printJsonValue(shape: JsonShape, sql: string): string {
+    switch (shape) {
+      case "int64":
+        return `CONVERT(nvarchar(20), ${sql})`
+      case "numeric":
+        return `CONVERT(nvarchar(50), ${sql})`
+      case "money":
+        return `CONVERT(nvarchar(50), ${sql}, 2)`
+      case "float":
+        return `CONVERT(nvarchar(40), CAST(${sql} AS float), 3)`
+      case "binary":
+        return `CONVERT(varchar(max), ${sql}, 2)`
+      case "text":
+        return `CONVERT(nvarchar(max), ${sql})`
+      default:
+        return sql
+    }
+  }
+
+  protected override printJsonFrom(node: JsonFromNode): string {
+    const rows = this.deeper(() => {
+      const columns = this.jsonOutputs(node).map(({ name, shape }, i): ExpressionNode => {
+        const value = this.printExpression(withoutName(node.query.columns[i]!))
+        return {
+          type: "raw",
+          sql: `${this.printJsonValue(shape, value)} AS ${quoteAlias(name, this.dialect)}`,
+          params: [],
+        }
+      })
+      const orderBy = qualifiedKeys(node.query)
+      const form =
+        node.kind === "array"
+          ? "FOR JSON PATH, INCLUDE_NULL_VALUES"
+          : "FOR JSON PATH, INCLUDE_NULL_VALUES, WITHOUT_ARRAY_WRAPPER"
+      return this.joinClauses([
+        this.printSelect({ ...node.query, columns, orderBy }),
+        this.line(form),
+      ])
+    })
+    return node.kind === "array"
+      ? `JSON_QUERY(coalesce(${this.wrap(rows)}, N'[]'))`
+      : `JSON_QUERY(${this.wrap(rows)})`
   }
 
   protected override printSetOperand(query: SelectNode): string {

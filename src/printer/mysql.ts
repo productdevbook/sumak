@@ -18,6 +18,8 @@ import type {
   IsJsonNode,
   JoinNode,
   NamedWindow,
+  JsonFromNode,
+  JsonShape,
   OrderByNode,
   QuantifiedExprNode,
   SelectNode,
@@ -28,6 +30,7 @@ import type {
   ValuesClauseNode,
   WindowFunctionNode,
 } from "../ast/nodes.ts"
+import { ASTWalker } from "../ast/walker.ts"
 import { assertFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
 import { versionAtLeast } from "../dialect/version.ts"
@@ -37,11 +40,14 @@ import { quoteAlias, quoteIdentifier, quoteTableRef } from "../utils/identifier.
 import { GUARD_PREFIX, hasCutAggregate, PACKET_COLUMN } from "../utils/json-aggregate.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
 import { inNestedStatement } from "../utils/nested-statement.ts"
+import { quoteStringLiteral } from "../utils/security.ts"
 import { withFilterAsCase } from "./aggregate-filter.ts"
 import { BasePrinter } from "./base.ts"
 import { distinctOnAsRowNumber } from "./distinct-on.ts"
 import { sourceJoins } from "./dml-sources.ts"
 import { ExcludedRefs } from "./excluded.ts"
+import { AGGREGATE_FUNCTIONS } from "./function-tables.ts"
+import { ORDINAL, orderKeys, withoutName } from "./json-from.ts"
 import { lowerBothSides } from "./like-insensitive.ts"
 import {
   assertFrameKeys,
@@ -82,6 +88,33 @@ const JSON_TABLE_TYPES = {
   text: "LONGTEXT",
   json: "JSON",
 } as const
+
+/** Finds an aggregate or a window function of one SELECT, not of the queries nested in it. */
+class AggregateFinder extends ASTWalker {
+  found = false
+
+  override visitSelect(node: SelectNode): SelectNode {
+    return node
+  }
+
+  override visitExpression(expr: ExpressionNode): ExpressionNode {
+    if (
+      expr.type === "window_function" ||
+      (expr.type === "function_call" && AGGREGATE_FUNCTIONS.has(expr.name.toUpperCase()))
+    ) {
+      this.found = true
+    }
+    return super.visitExpression(expr)
+  }
+}
+
+function aggregates(query: SelectNode): boolean {
+  const finder = new AggregateFinder()
+  for (const expr of [...query.columns, ...query.orderBy.map((o) => o.expr)]) {
+    finder.visitExpression(expr)
+  }
+  return finder.found
+}
 
 /** @internal */
 export class MysqlPrinter extends BasePrinter {
@@ -178,6 +211,76 @@ export class MysqlPrinter extends BasePrinter {
     } finally {
       this.#hintPending = pending
     }
+  }
+
+  protected override printJsonValue(shape: JsonShape, sql: string): string {
+    switch (shape) {
+      case "float":
+        return this.mariadb ? sql : `CAST(${sql} AS CHAR)`
+      case "int64":
+      case "numeric":
+      case "time":
+      case "text":
+        return `CAST(${sql} AS CHAR)`
+      case "binary":
+        return `HEX(${sql})`
+      default:
+        return sql
+    }
+  }
+
+  protected override printJsonFrom(node: JsonFromNode): string {
+    if (this.mariadb) return this.#printFlatJson(node)
+    const pairs = this.jsonOutputs(node).map(
+      ({ name, shape }) =>
+        `${quoteStringLiteral(name, "mysql")}, ${this.printJsonValue(shape, this.jsonColumn(name))}`,
+    )
+    const object = `JSON_OBJECT(${pairs.join(", ")})`
+    if (node.kind === "object") return `(SELECT ${object} FROM ${this.printJsonRows(node, false)})`
+    if (node.query.orderBy.length === 0) {
+      return `(SELECT coalesce(JSON_ARRAYAGG(${object}), JSON_ARRAY()) FROM ${this.printJsonRows(node, false)})`
+    }
+    return `coalesce((SELECT JSON_ARRAYAGG(${object}) OVER (ORDER BY ${this.jsonColumn(ORDINAL)} ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM ${this.printJsonRows(node, true)} LIMIT 1), JSON_ARRAY())`
+  }
+
+  /**
+   * A derived table on MariaDB cannot read the outer row, so the rows are aggregated in the query
+   * itself, and its ORDER BY and LIMIT move into the call.
+   */
+  #printFlatJson(node: JsonFromNode): string {
+    const { query } = node
+    if (query.withTies) {
+      throw new UnsupportedDialectFeatureError(
+        "mariadb",
+        "WITH TIES in a query inside jsonArrayFrom() or jsonObjectFrom()",
+      )
+    }
+    if (query.groupBy.length > 0 || query.having || query.ctes.length > 0 || aggregates(query)) {
+      throw new UnsupportedDialectFeatureError(
+        "mariadb",
+        "GROUP BY, HAVING, an aggregate, a window function or a CTE in a query inside jsonArrayFrom() or jsonObjectFrom()",
+      )
+    }
+    const pairs = this.jsonOutputs(node).map(({ name, shape }, i) => {
+      const value = this.printExpression(withoutName(query.columns[i]!))
+      return `${quoteStringLiteral(name, "mysql")}, ${this.printJsonValue(shape, value)}`
+    })
+    let call = `JSON_OBJECT(${pairs.join(", ")})`
+    if (query.orderBy.length > 0) {
+      call += ` ORDER BY ${orderKeys(query)
+        .map((o) => this.printOrderBy(o))
+        .join(", ")}`
+    }
+    if (query.limit) call += ` LIMIT ${this.printRowCount(query.limit, "limit")}`
+    else if (query.offset) call += " LIMIT 18446744073709551615"
+    if (query.offset) call += ` OFFSET ${this.printRowCount(query.offset, "offset")}`
+    return this.nested({
+      ...query,
+      columns: [{ type: "raw", sql: `coalesce(JSON_ARRAYAGG(${call}), JSON_ARRAY())`, params: [] }],
+      orderBy: [],
+      limit: undefined,
+      offset: undefined,
+    })
   }
 
   private atLeast(since: string): boolean {

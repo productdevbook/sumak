@@ -4,7 +4,7 @@ import { SumakError } from "../errors.ts"
 import type { ResultContext } from "../plugin/types.ts"
 import type { CompiledQuery } from "../types.ts"
 import { applyResultPlan } from "./result-plan.ts"
-import type { ResultPlan } from "./result-plan.ts"
+import type { NestedPlan, ResultPlan } from "./result-plan.ts"
 import type { OutputSources } from "./result-sources.ts"
 import {
   assertLabel,
@@ -42,6 +42,12 @@ export interface SumakExecutor {
   transformResult(rows: Row[], ctx?: ResultContext): Row[]
   /** What decoding the rows of `node` needs; `undefined` when its rows pass through. */
   resultPlan?(node: ASTNode): ResultPlan | undefined
+  /** Runs the per-row result plugins on the rows inside the nested columns, in place. */
+  transformNested?(
+    rows: Row[],
+    nested: readonly NestedPlan[],
+    sources: OutputSources | undefined,
+  ): void
   /** Which columns each output of `node` reads; `undefined` unless a plugin needs it. */
   outputSources?(node: ASTNode): OutputSources | undefined
   /** Throws when a result plugin cannot run on rows one at a time. */
@@ -322,8 +328,11 @@ export function resultTransformer(exec: SumakExecutor, given?: ResultContext): R
   const ctx = sources === undefined ? given : { ...given, outputSources: sources }
   const plan = ctx?.node === undefined ? undefined : exec.resultPlan?.(ctx.node)
   if (plan === undefined) return (rows: Row[]) => exec.transformResult(rows, ctx)
-  const transform: RowTransformer = (rows: Row[]) =>
-    exec.transformResult(applyResultPlan(plan, rows), ctx)
+  const transform: RowTransformer = (rows: Row[]) => {
+    const decoded = applyResultPlan(plan, rows)
+    if (plan.nested.length > 0) exec.transformNested?.(decoded, plan.nested, sources)
+    return exec.transformResult(decoded, ctx)
+  }
   if (plan.bigint || plan.aggregates !== undefined) {
     transform.hints = {
       ...(plan.bigint ? { bigint: true } : {}),

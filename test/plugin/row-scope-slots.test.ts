@@ -610,22 +610,31 @@ const exprCases: Record<ExpressionNode["type"], ExprCase[] | typeof leaf> = {
   quantified: [(s) => ({ type: "quantified", quantifier: "ANY", operand: s })],
   grouping: [(s) => ({ type: "grouping", kind: "rollup", sets: [[s]] })],
   date_interval: [(s) => ({ type: "date_interval", expr: s, amount: 1, unit: "day" })],
+  json_from: [
+    (s) => ({ type: "json_from", kind: "array", query: s.query }),
+    (s) => ({ type: "json_from", kind: "object", query: s.query }),
+  ],
 }
+
+const holding = (expr: ExpressionNode) =>
+  expr.type === "json_from"
+    ? sel(t("plans"), { columns: [{ type: "aliased_expr", expr, alias: "a" }] })
+    : sel(t("plans"), { where: expr })
 
 describe("every expression node reaches a nested SELECT", () => {
   for (const [type, cases] of Object.entries(exprCases)) {
     if (cases === leaf) continue
     cases.forEach((build, i) => {
       it(`${type} #${i + 1}: multiTenant`, () => {
-        const q = mtDb().compile(sel(t("plans"), { where: build(sub()) }))
+        const q = mtDb().compile(holding(build(sub())))
         expect(q.sql).toMatch(/FROM "orders" WHERE \("tenant_id" = \$\d+\)/)
       })
       it(`${type} #${i + 1}: caslAuthz`, () => {
-        const q = caslDb().compile(sel(t("plans"), { where: build(sub()) }))
+        const q = caslDb().compile(holding(build(sub())))
         expect(q.sql).toMatch(/FROM "orders" WHERE \("authorId" = \$\d+\)/)
       })
       it(`${type} #${i + 1}: softDelete`, () => {
-        const q = sdDb().compile(sel(t("plans"), { where: build(sub()) }))
+        const q = sdDb().compile(holding(build(sub())))
         expect(q.sql).toContain('FROM "orders" WHERE ("deleted_at" IS NULL)')
       })
     })
