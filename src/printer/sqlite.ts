@@ -1,3 +1,4 @@
+import type { TableHints } from "../ast/hints.ts"
 import type {
   ArrayExprNode,
   BinaryOpNode,
@@ -14,6 +15,7 @@ import type {
   LiteralNode,
   QuantifiedExprNode,
   SelectNode,
+  TableFunctionNode,
   UpdateNode,
   ValuesClauseNode,
 } from "../ast/nodes.ts"
@@ -85,11 +87,15 @@ export class SqlitePrinter extends BasePrinter {
   }
 
   /**
-   * SQLite does not support `LATERAL`. Reject instead of silently emitting
+   * SQLite does not support `LATERAL`; a table function sees the tables to its
+   * left without it. Reject a subquery instead of silently emitting
    * `INNER JOIN LATERAL (...)` which the driver would then reject at
    * execution time with a confusing generic error.
    */
   protected override printJoin(node: JoinNode): string {
+    if (node.lateral && node.table.type === "table_function") {
+      return super.printJoin({ ...node, lateral: false })
+    }
     if (node.lateral) {
       assertFeature(this.info, "LATERAL_JOIN")
     }
@@ -103,6 +109,20 @@ export class SqlitePrinter extends BasePrinter {
     )
     const rows = node.rows.map((r) => `(${r.map((e) => this.printExpression(e)).join(", ")})`)
     return `(SELECT ${columns.join(", ")} FROM (VALUES ${rows.join(", ")})) AS ${quoteAlias(node.alias, this.dialect)}`
+  }
+
+  protected override printTableFunction(source: TableFunctionNode): string {
+    if (source.fn !== "json_elements" && source.fn !== "json_entries") {
+      return super.printTableFunction(source)
+    }
+    return `json_each(${this.printExpression(source.args[0]!)}) ${this.sourceAlias(source)}`
+  }
+
+  protected override printTableHints(hints: TableHints): string {
+    if (hints.sqlite === undefined) return ""
+    return hints.sqlite.indexedBy === undefined
+      ? "NOT INDEXED"
+      : `INDEXED BY ${quoteIdentifier(hints.sqlite.indexedBy, this.dialect)}`
   }
 
   protected override printInsert(node: InsertNode): string {

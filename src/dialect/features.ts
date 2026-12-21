@@ -110,6 +110,55 @@ export const FEATURES = {
     since: { pg: "15", mysql: "8.4", mssql: "2019" },
     hint: "Use a correlated subquery or a window function.",
   },
+  /** `TABLESAMPLE`. SQL Server has `SYSTEM` only, with `(n PERCENT)`; a sample there is of pages. */
+  TABLESAMPLE: {
+    label: "TABLESAMPLE",
+    dialects: ["pg", "mssql"],
+    since: { pg: "15", mssql: "2019" },
+    hint: "Order by a random value and limit, or filter on a hash of the key.",
+  },
+  /** `AS [NOT] MATERIALIZED` on a CTE. */
+  CTE_MATERIALIZED: {
+    label: "MATERIALIZED on a CTE",
+    dialects: ["pg", "sqlite"],
+    since: { pg: "15", sqlite: "3.35" },
+    hint: "Remove the materialized option.",
+  },
+  /** `SEARCH … SET` and `CYCLE … SET … USING` on a recursive CTE. */
+  RECURSIVE_SEARCH_CYCLE: {
+    label: "SEARCH / CYCLE on a recursive CTE",
+    dialects: ["pg"],
+    since: { pg: "15" },
+    hint: "Carry the path of the row in a column of the recursive query.",
+  },
+  /** `generate_series(start, stop, step)` in FROM; SQL Server 2022 has `GENERATE_SERIES`. */
+  GENERATE_SERIES_FN: {
+    label: "generateSeries()",
+    dialects: ["pg", "mssql"],
+    since: { pg: "15", mssql: "2022" },
+    hint: "Count the rows with withRecursive().",
+  },
+  /** The elements of a JSON array as rows: `jsonb_array_elements`, `JSON_TABLE`, `json_each`, `OPENJSON`. */
+  JSON_ELEMENTS_FN: {
+    label: "jsonElements()",
+    dialects: ["pg", "mysql", "sqlite", "mssql"],
+    since: { pg: "15", mysql: "8.4", mariadb: "10.11", sqlite: "3.45", mssql: "2019" },
+    hint: "Read the array in the application.",
+  },
+  /** The members of a JSON object as rows: `jsonb_each`, `json_each`, `OPENJSON`. */
+  JSON_ENTRIES_FN: {
+    label: "jsonEntries()",
+    dialects: ["pg", "sqlite", "mssql"],
+    since: { pg: "15", sqlite: "3.45", mssql: "2019" },
+    hint: "Read the object in the application, or store a list of key and value and use jsonElements().",
+  },
+  /** The parts of a string as rows: `string_to_table`, `STRING_SPLIT`. */
+  STRING_SPLIT_FN: {
+    label: "stringSplit()",
+    dialects: ["pg", "mssql"],
+    since: { pg: "15", mssql: "2019" },
+    hint: "Split the text in the application and pass the parts to jsonElements().",
+  },
   FULL_OUTER_JOIN: {
     label: "FULL OUTER JOIN",
     dialects: ["pg", "mssql", "sqlite"],

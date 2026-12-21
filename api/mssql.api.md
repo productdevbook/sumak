@@ -375,6 +375,28 @@ export declare function firstValue<A extends Arg<unknown>>(x: A): Expression<Of<
 export declare function floor<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>>;
 ````
 
+## generateSeries
+
+- stability: stable
+- declared in: dist/query/table-functions.d.mts
+
+````ts
+/**
+ * The whole numbers from `start` to `stop`, both included. No row when `start` is after `stop`,
+ * unless `step` is negative. PostgreSQL, and SQL Server 2022 as a source.
+ *
+ * @example
+ * ```ts
+ * import { generateSeries } from "sumak/pg"
+ *
+ * db.selectFrom(generateSeries(1, 10).as("d", ["n"])).select("n").toSQL()
+ * // SELECT "n" FROM generate_series(CAST($1 AS int4), CAST($2 AS int4)) AS "d"("n")
+ * // params: [1, 10]
+ * ```
+ */
+export declare function generateSeries(start: NumberArg, stop: NumberArg, step?: NumberArg): SetExpression<number>;
+````
+
 ## greatest
 
 - stability: stable
@@ -412,6 +434,59 @@ export declare function groupingSets(sets: ReadonlyArray<ReadonlyArray<GroupingI
 ````ts
 /** JSON_BUILD_OBJECT / JSON_OBJECT with the keys of the object. */
 export declare function jsonBuildObject<R extends Readonly<Record<string, Arg<unknown>>>>(fields: R): Expression<{ [K in keyof R]: Of<R[K]>; }>;
+````
+
+## jsonElements
+
+- stability: stable
+- declared in: dist/query/table-functions.d.mts
+
+````ts
+/**
+ * The elements of a JSON array as rows with one column, `value`. `type` says what the elements are;
+ * `"json"` returns each one parsed. An `"integer"` is a 32-bit integer. Correlate it with a table to
+ * its left in a lateral join.
+ *
+ * @example
+ * ```ts
+ * import { jsonElements } from "sumak/pg"
+ *
+ * db.selectFrom(jsonElements([3, 5], { type: "integer" }).as("e")).select("value").toSQL()
+ * // SELECT CAST("value" AS int4) AS "value" FROM jsonb_array_elements_text(CAST($1 AS
+ * //   jsonb)) AS "e"("value")
+ * // params: ["[3,5]"]
+ * ```
+ */
+export declare function jsonElements<X extends JsonArg, T extends JsonElementType>(json: X, options: {
+  readonly type: T;
+}): TableFunction<{
+  value: JsonElement<JsonValueOf<X>, T>;
+}>;
+````
+
+## jsonEntries
+
+- stability: stable
+- declared in: dist/query/table-functions.d.mts
+
+````ts
+/**
+ * The members of a JSON object as rows with two columns, `key` and `value`; the value comes back
+ * parsed. PostgreSQL, SQLite and SQL Server.
+ *
+ * @example
+ * ```ts
+ * import { jsonEntries } from "sumak/pg"
+ *
+ * db.selectFrom(jsonEntries({ a: 1 }).as("e")).select("key", "value").toSQL()
+ * // SELECT "key", "value" FROM jsonb_each(CAST($1 AS jsonb)) AS "e"("key", "value")
+ * // params: ['{"a":1}']
+ * ```
+ */
+export declare function jsonEntries<X extends ExpressionLike<unknown> | Readonly<Record<string, unknown>>>(json: X): TableFunction<{
+  key: string;
+  value: EntryOf<JsonValueOf<X>>;
+}>;
 ````
 
 ## jsonExists
@@ -877,6 +952,31 @@ export declare function stddevSamp(x: Arg<Num>): Expression<number | null>;
 ````ts
 /** Concatenates the group's strings. Order them with .orderBy(). */
 export declare function stringAgg(x: Arg<Str>, delimiter: string): Expression<string | null>;
+````
+
+## stringSplit
+
+- stability: stable
+- declared in: dist/query/table-functions.d.mts
+
+````ts
+/**
+ * The parts of a text between separators as rows with one column, `value`. PostgreSQL and SQL
+ * Server; SQL Server takes a separator of one character and does not keep the order. An empty text
+ * is no row on PostgreSQL and one empty row on SQL Server.
+ *
+ * @example
+ * ```ts
+ * import { stringSplit } from "sumak/pg"
+ *
+ * db.selectFrom(stringSplit("a,b", ",").as("s")).select("value").toSQL()
+ * // SELECT "value" FROM string_to_table($1, $2) AS "s"("value")
+ * // params: ["a,b", ","]
+ * ```
+ */
+export declare function stringSplit(text: string | ExpressionLike<string | null>, separator: string): TableFunction<{
+  value: string;
+}>;
 ````
 
 ## substring

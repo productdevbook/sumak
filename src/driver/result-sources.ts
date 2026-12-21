@@ -161,6 +161,14 @@ class Analyzer {
       this.#tables,
       ctes,
       (query) => this.named(query, ctes),
+      undefined,
+      (source, left) => {
+        const info = merge(
+          source.args.map((arg) => this.info(arg, { ...left, ctes })),
+          false,
+        )
+        return new Map(source.columns.map((name) => [name, info]))
+      },
     )
     return { sources: base.sources, opaque: base.opaque, ctes }
   }
@@ -168,7 +176,21 @@ class Analyzer {
   ctesOf(node: { ctes: SelectNode["ctes"] }, outer: Ctes): Ctes {
     if (node.ctes.length === 0) return outer
     const ctes = new Map(outer)
-    for (const cte of node.ctes) ctes.set(cte.name, this.named(cte.query, ctes))
+    for (const cte of node.ctes) {
+      const named = this.named(cte.query, ctes)
+      const read = (columns: readonly string[]): Info =>
+        merge(
+          columns.map((name) => named.get(name) ?? column(name)),
+          false,
+        )
+      if (cte.search !== undefined) named.set(cte.search.set, read(cte.search.by))
+      if (cte.cycle !== undefined) {
+        const { columns, set, using } = cte.cycle
+        named.set(set, NONE)
+        named.set(using, read(columns))
+      }
+      ctes.set(cte.name, named)
+    }
     return ctes
   }
 

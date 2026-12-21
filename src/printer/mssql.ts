@@ -1,3 +1,5 @@
+import { checkQueryOptions, checkTableHints } from "../ast/hints.ts"
+import type { MssqlQueryHint, TableHints, TableSample } from "../ast/hints.ts"
 import { MSSQL_ACTION_FUNCTION_NAME } from "../ast/mssql-action.ts"
 import type {
   ASTNode,
@@ -25,6 +27,7 @@ import type {
   OrderByNode,
   QuantifiedExprNode,
   SelectNode,
+  TableFunctionNode,
   TableRefNode,
   TupleNode,
   UpdateNode,
@@ -33,6 +36,7 @@ import type {
 import { assertFeature, supportsFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
 import {
+  InvalidArgumentError,
   InvalidExpressionError,
   InvalidNodeError,
   InvalidQueryError,
@@ -41,6 +45,7 @@ import {
 import { outputName } from "../query/map-names.ts"
 import type { CompiledQuery } from "../types.ts"
 import { quoteAlias, quoteIdentifier } from "../utils/identifier.ts"
+import { isInt32 } from "../utils/integer.ts"
 import { assertValuesRows } from "../utils/limits.ts"
 import { validateDataType } from "../utils/security.ts"
 import { withFilterAsCase } from "./aggregate-filter.ts"
@@ -156,6 +161,13 @@ function isCondition(node: ExpressionNode): boolean {
   }
 }
 
+const OPENJSON_TYPES = { integer: "int", number: "float", text: "nvarchar(max)" } as const
+
+function queryHint(hint: MssqlQueryHint): string {
+  if (typeof hint === "string") return hint
+  return "maxdop" in hint ? `MAXDOP ${hint.maxdop}` : `MAXRECURSION ${hint.maxrecursion}`
+}
+
 /** The unique keys a MERGE matches on: the conflict target, or every key of the table. */
 function mergeKeys(
   conflict: OnConflictNode,
@@ -261,6 +273,11 @@ export class MssqlPrinter extends BasePrinter {
     this.#locks = undefined
     this.#outermost = false
     try {
+      if (node.options?.mssql !== undefined && !outermost) {
+        throw new InvalidQueryError(
+          "option() belongs to the whole statement: SQL Server takes OPTION (…) once, at its end. Call it on the outer query.",
+        )
+      }
       return this.#printSelectBody(
         hasDistinctOn(node) ? this.#distinctOnAsRowNumber(node, outermost) : node,
       )
@@ -369,6 +386,7 @@ export class MssqlPrinter extends BasePrinter {
   #printSelectBody(select: SelectNode): string {
     const node = withResolvedNullKeys(select)
     const parts: string[] = []
+    const hints = node.options === undefined ? undefined : checkQueryOptions(node.options).mssql
 
     assertTies(node)
     if (node.withTies && (node.offset || node.setOp)) {
@@ -430,18 +448,7 @@ export class MssqlPrinter extends BasePrinter {
       parts.push(node.columns.map((c) => this.printOutput(c)).join(", "))
     }
 
-    if (node.from) {
-      parts.push(this.line("FROM"))
-      if (node.from.type === "subquery") {
-        parts.push(this.printSubquery(node.from))
-      } else if (node.from.type === "graph_table") {
-        parts.push(this.printGraphTable(node.from))
-      } else if (node.from.type === "values_clause") {
-        parts.push(this.printValuesClause(node.from))
-      } else {
-        parts.push(this.printTableRef(node.from))
-      }
-    }
+    if (node.from) parts.push(this.line("FROM"), this.printSource(node.from))
 
     for (const join of node.joins) {
       parts.push(this.line(this.printJoin(join)))
@@ -497,12 +504,16 @@ export class MssqlPrinter extends BasePrinter {
       }
     }
 
+    if (hints !== undefined) parts.push(this.line(`OPTION (${hints.map(queryHint).join(", ")})`))
+
     return this.joinClauses(parts)
   }
 
   protected override printTableRef(ref: TableRefNode): string {
-    const table = super.printTableRef(ref)
-    return this.#locks?.tables.has(ref) ? `${table} ${this.#locks.sql}` : table
+    if (!this.#locks?.tables.has(ref)) return super.printTableRef(ref)
+    const own = ref.hints === undefined ? [] : this.#tableHints(checkTableHints(ref.hints))
+    const table = super.printTableRef({ ...ref, hints: undefined })
+    return `${table} WITH (${[...new Set([...this.#locks.hints, ...own])].join(", ")})`
   }
 
   /**
@@ -511,10 +522,77 @@ export class MssqlPrinter extends BasePrinter {
    * and non-recursive CTEs. Emitting `WITH RECURSIVE` is a syntax error.
    */
   protected override printCTEs(ctes: CTENode[]): string {
-    const cteParts = ctes.map(
-      (c) => `${quoteIdentifier(c.name, this.dialect)} AS ${this.nested(c.query)}`,
-    )
-    return `WITH ${cteParts.join(", ")}`
+    return `WITH ${ctes.map((c) => this.printCTE(c)).join(", ")}`
+  }
+
+  protected override printTableSample(sample: TableSample): string {
+    if (sample.method === "bernoulli") {
+      throw new UnsupportedDialectFeatureError(
+        "mssql",
+        'TABLESAMPLE BERNOULLI (SQL Server samples pages; use method: "system")',
+      )
+    }
+    if (sample.seed !== undefined && sample.seed < 1) {
+      throw new InvalidArgumentError("tableSample() seed must be 1 or more on SQL Server")
+    }
+    const seed = sample.seed === undefined ? "" : ` REPEATABLE (${sample.seed})`
+    return `TABLESAMPLE (${sample.percent} PERCENT)${seed}`
+  }
+
+  #tableHints(hints: TableHints): string[] {
+    const index = hints.mssql?.index?.map((n) => quoteIdentifier(n, this.dialect)).join(", ")
+    return [...(hints.mssql?.table ?? []), ...(index === undefined ? [] : [`INDEX(${index})`])]
+  }
+
+  protected override printTableHints(hints: TableHints): string {
+    const list = this.#tableHints(hints)
+    return list.length === 0 ? "" : `WITH (${list.join(", ")})`
+  }
+
+  protected override printTableFunction(source: TableFunctionNode): string {
+    const [first] = source.args as [ExpressionNode, ...ExpressionNode[]]
+    switch (source.fn) {
+      case "generate_series": {
+        const column = quoteIdentifier(source.columns[0]!, this.dialect)
+        return `(SELECT value AS ${column} FROM GENERATE_SERIES(${this.#seriesBounds(source.args)})) ${this.sourceAlias(source)}`
+      }
+      case "json_elements": {
+        const type = source.element === "json" ? undefined : OPENJSON_TYPES[source.element!]
+        const shape = type === undefined ? "" : ` WITH (value ${type} '$')`
+        return `OPENJSON(${this.printExpression(first)})${shape} ${this.sourceAlias(source)}`
+      }
+      case "json_entries":
+        return `OPENJSON(${this.printExpression(first)}) ${this.sourceAlias(source)}`
+      case "string_split": {
+        const separator = source.args[1]!
+        if (separator.type !== "param" || String(separator.value).length !== 1) {
+          throw new InvalidArgumentError(
+            "stringSplit() takes a separator of one character on SQL Server",
+          )
+        }
+        return `STRING_SPLIT(${this.printExpression(first)}, ${this.printExpression(separator)}) ${this.sourceAlias(source)}`
+      }
+      case "unnest":
+        return super.printTableFunction(source)
+    }
+  }
+
+  /**
+   * SQL Server counts down when start is after stop and no step is given; PostgreSQL returns no
+   * row. The step is written out unless the bounds are known to go up. All bounds have one type, so
+   * a column is cast too when a bound needs 64 bits.
+   */
+  #seriesBounds(args: readonly ExpressionNode[]): string {
+    const values = args.map((a) => (a.type === "param" ? a.value : undefined))
+    const wide = values.some((v) => typeof v === "number" && !isInt32(v))
+    const bounds = args.map((a) => {
+      const printed = this.printExpression(a)
+      return wide ? `CAST(${printed} AS bigint)` : printed
+    })
+    const [start, stop] = values
+    const up = typeof start === "number" && typeof stop === "number" && start <= stop
+    if (args.length === 2 && !up) bounds.push(wide ? "CAST(1 AS bigint)" : "1")
+    return bounds.join(", ")
   }
 
   /**
@@ -604,29 +682,37 @@ export class MssqlPrinter extends BasePrinter {
     )
   }
 
-  /** `LATERAL` is `CROSS APPLY` (inner, cross) or `OUTER APPLY` (left), which take no ON condition. */
+  /**
+   * `LATERAL` is `CROSS APPLY` (inner, cross) or `OUTER APPLY` (left), which take no ON condition: a
+   * condition on a table function filters it inside the APPLY.
+   */
   protected override printJoin(node: JoinNode): string {
     if (!node.lateral) return super.printJoin(node)
     if (node.joinType === "RIGHT" || node.joinType === "FULL") {
       throw new UnsupportedDialectFeatureError("mssql", `${node.joinType} JOIN LATERAL`)
     }
+    const apply = node.joinType === "LEFT" ? "OUTER APPLY" : "CROSS APPLY"
+    const { table } = node
     if (node.on && !isTrue(node.on)) {
+      if (table.type === "table_function") {
+        const source = this.printSource(table)
+        return `${apply} (SELECT * FROM ${source} WHERE ${this.printPredicate(node.on)}) ${this.sourceAlias(table)}`
+      }
       throw new UnsupportedDialectFeatureError(
         "mssql",
         "a condition on a lateral join (move the join condition into the lateral subquery's WHERE)",
       )
     }
-    const apply = node.joinType === "LEFT" ? "OUTER APPLY" : "CROSS APPLY"
-    const { table } = node
-    if (table.type === "values_clause") return `${apply} ${this.printValuesClause(table)}`
-    if (table.type === "table_ref") return `${apply} ${this.printTableRef(table)}`
-    if (table.query.columns.some((c) => c.type !== "star" && outputName(c) === undefined)) {
+    if (
+      table.type === "subquery" &&
+      table.query.columns.some((c) => c.type !== "star" && outputName(c) === undefined)
+    ) {
       throw new UnsupportedDialectFeatureError(
         "mssql",
         "a lateral subquery with a column that has no name (give it an alias)",
       )
     }
-    return `${apply} ${this.printSubquery(table)}`
+    return `${apply} ${this.printSource(table)}`
   }
 
   /**
@@ -1178,6 +1264,11 @@ export class MssqlPrinter extends BasePrinter {
         return this.printCallBody({ ...node, name: "LEN" })
       case "CEIL":
         return this.printCallBody({ ...node, name: "CEILING" })
+      case "GENERATE_SERIES":
+        throw new UnsupportedDialectFeatureError(
+          "mssql",
+          "generateSeries() as a value (name its column with .as(alias, [column]) and select from it)",
+        )
       case "NOW":
         return this.withAlias(node, "CURRENT_TIMESTAMP")
       case "SUBSTRING":

@@ -14,6 +14,7 @@ import type {
   SelectNode,
   SourceNode,
   SubqueryNode,
+  TableFunctionNode,
   TableRefNode,
   UpdateNode,
 } from "./nodes.ts"
@@ -183,7 +184,13 @@ export class ASTWalker {
       )
       return rows === source.rows ? source : { ...source, rows }
     }
+    if (source.type === "table_function") return this.visitTableFunction(source)
     return this.visitTemporal(source)
+  }
+
+  protected visitTableFunction(source: TableFunctionNode): TableFunctionNode {
+    const args = mapPreserve(source.args, (a) => this.visitExpression(a))
+    return args === source.args ? source : { ...source, args }
   }
 
   /**

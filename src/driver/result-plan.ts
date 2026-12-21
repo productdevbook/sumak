@@ -1,11 +1,24 @@
-import type { ASTNode, ExpressionNode, SelectNode, TableRefNode } from "../ast/nodes.ts"
+import type {
+  ASTNode,
+  ExpressionNode,
+  SelectNode,
+  TableFunctionNode,
+  TableRefNode,
+} from "../ast/nodes.ts"
 import { ResultDecodeError } from "../errors.ts"
 import type { CodecTables } from "../query/param-codecs.ts"
 import { resolveColumn, scopeOf, statementRefs } from "../query/scope-resolve.ts"
 import type { Scope as ScopeOf } from "../query/scope-resolve.ts"
-import { countCodec, jsonResultCodec, measureCodec } from "../schema/codec.ts"
+import {
+  bigintCodec,
+  countCodec,
+  elementCodecOf,
+  jsonResultCodec,
+  measureCodec,
+} from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { SQLDialect } from "../types.ts"
+import { arrayElementOf } from "../utils/array-element.ts"
 import {
   hasCutAggregate,
   hasJsonAggregate,
@@ -80,13 +93,31 @@ function withAggregateOf(out: Out | undefined, operand: Out): Out {
   return { ...(out ?? operand), aggregate: out?.aggregate ?? operand.aggregate }
 }
 
+/** MariaDB sends the JSON of `JSON_TABLE` as text the driver does not parse. */
+const jsonTextCodec: Codec<unknown> = {
+  name: "json",
+  encode: jsonResultCodec.encode,
+  decode(value) {
+    if (typeof value !== "string") return value
+    try {
+      return parseJsonText(value)
+    } catch (error) {
+      throw new ResultDecodeError({
+        codec: "json",
+        reason: "the text is not valid JSON",
+        cause: error,
+      })
+    }
+  },
+}
+
 class Planner {
   readonly #tables: CodecTables
-  readonly #cutsAggregates: boolean
+  readonly #mariadb: boolean
 
-  constructor(tables: CodecTables, cutsAggregates: boolean) {
+  constructor(tables: CodecTables, mariadb: boolean) {
     this.#tables = tables
-    this.#cutsAggregates = cutsAggregates
+    this.#mariadb = mariadb
   }
 
   scopeOf(
@@ -94,7 +125,48 @@ class Planner {
     ctes: Ctes,
     nested: (query: SelectNode) => ReadonlyMap<string, Out>,
   ): Scope {
-    return scopeOf(refs, this.#tables, ctes, nested)
+    return scopeOf(refs, this.#tables, ctes, nested, undefined, (source, left) =>
+      this.functionOutputs(source, left),
+    )
+  }
+
+  functionOutputs(source: TableFunctionNode, left: Scope): Map<string, Out> {
+    const out = new Map<string, Out>()
+    const tag = (column: string, codec: Codec): void => {
+      out.set(column, { codec, table: undefined, column })
+    }
+    const [first] = source.columns as [string, ...string[]]
+    switch (source.fn) {
+      case "generate_series":
+        tag(first, measureCodec)
+        break
+      case "json_elements":
+        if (source.element === "json") {
+          tag(first, this.#mariadb ? jsonTextCodec : jsonResultCodec)
+        } else if (source.element !== "text") tag(first, measureCodec)
+        break
+      case "json_entries":
+        tag("value", jsonResultCodec)
+        break
+      case "unnest": {
+        const codec = this.elementCodec(source.args[0]!, left)
+        if (codec !== undefined) tag(first, codec)
+        if (source.ordinality === true) tag(source.columns[1]!, countCodec)
+        break
+      }
+      case "string_split":
+        break
+    }
+    return out
+  }
+
+  elementCodec(array: ExpressionNode, left: Scope): Codec | undefined {
+    if (array.type === "param") {
+      const kind = arrayElementOf(array.value)?.kind
+      return kind === "number" ? measureCodec : kind === "bigint" ? bigintCodec : undefined
+    }
+    const column = this.tagOf(array, { scopes: [left], ctes: new Map() }, "")
+    return column === undefined ? undefined : elementCodecOf(column.codec)
   }
 
   ctesOf(node: { ctes: SelectNode["ctes"] }): Map<string, ReadonlyMap<string, Out>> {
@@ -117,7 +189,7 @@ class Planner {
   /** The other operands of a set operation: one may hold a cut aggregate where the first has none. */
   operandsToCheck(node: SelectNode): SelectNode[] {
     const operands: SelectNode[] = []
-    if (!this.#cutsAggregates) return operands
+    if (!this.#mariadb) return operands
     for (let op = node.setOp; op !== undefined; op = op.left) operands.push(op.query)
     return operands
   }
@@ -192,7 +264,7 @@ class Planner {
       case "function_call": {
         const name = expr.name.toUpperCase()
         if (name === "COUNT") return { codec: countCodec, table: undefined, column: key }
-        if (name === "SUM" || name === "AVG") {
+        if (name === "SUM" || name === "AVG" || name === "GENERATE_SERIES") {
           return { codec: measureCodec, table: undefined, column: key }
         }
         if (
@@ -202,7 +274,7 @@ class Planner {
           const aggregate = hasJsonAggregate(expr) ? "json" : undefined
           return { codec: jsonResultCodec, table: undefined, column: key, aggregate }
         }
-        if (this.#cutsAggregates && isTextAggregateName(name)) {
+        if (this.#mariadb && isTextAggregateName(name)) {
           return { codec: textCodec, table: undefined, column: key, aggregate: "text" }
         }
         if (KEEPS_ARGUMENT.has(name) && expr.args[0] !== undefined) {
@@ -280,9 +352,9 @@ export function buildResultPlan(
   node: ASTNode,
   tables: CodecTables,
   dialect: SQLDialect,
-  options?: { readonly cutsAggregates: boolean },
+  options?: { readonly mariadb: boolean },
 ): ResultPlan {
-  const planner = new Planner(tables, options?.cutsAggregates === true)
+  const planner = new Planner(tables, options?.mariadb === true)
   let outputs: Map<string, Out>
   switch (node.type) {
     case "select":
@@ -313,11 +385,13 @@ export function buildResultPlan(
   }
   const columns: { key: string; decode: (value: unknown) => unknown }[] = []
   let bigint = false
-  const guarded = options?.cutsAggregates === true && hasCutAggregate(node)
+  const guarded = options?.mariadb === true && hasCutAggregate(node)
   const cut = (kind: Out["aggregate"]): string[] =>
     [...outputs].filter(([, tag]) => tag.aggregate === kind).map(([key]) => key)
   for (const [key, tag] of outputs) {
     if (tag.codec.name.startsWith("bigint")) bigint = true
+    // takeAggregates() has parsed this one; a JSON string would be parsed twice.
+    if (tag.aggregate === "json" && tag.codec === jsonTextCodec) continue
     const decode = decoderOf(tag, dialect)
     if (decode !== undefined) columns.push({ key, decode })
   }

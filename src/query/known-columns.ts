@@ -1,8 +1,8 @@
 import type { CreateViewNode } from "../ast/ddl-nodes.ts"
-import type { JoinNode, SelectNode } from "../ast/nodes.ts"
+import type { CTENode, JoinNode, SelectNode } from "../ast/nodes.ts"
 import { UnknownColumnError } from "../errors.ts"
 import type { AnySchema } from "../schema/define-schema.ts"
-import { outputName } from "./map-names.ts"
+import { addedColumns, outputName } from "./map-names.ts"
 import { findTable } from "./scope-resolve.ts"
 
 /** The column names a source is known to have. */
@@ -18,7 +18,7 @@ export interface ScopeSource {
 }
 
 /** A CTE a statement can read. One without a query is the CTE that is still being written. */
-export interface VisibleCte {
+export interface VisibleCte extends Pick<CTENode, "search" | "cycle"> {
   readonly name: string
   readonly query?: SelectNode
   readonly recursive?: boolean
@@ -39,11 +39,15 @@ function cteColumns(
   const cte = ctes[index]!
   if (cte.query === undefined) return undefined
   const before = ctes.slice(0, index)
-  return outputColumns(
+  const columns = outputColumns(
     cte.query,
     schema,
     cte.recursive === true ? [...before, { name: cte.name }] : before,
   )
+  const added = addedColumns(cte)
+  return columns === undefined || added.length === 0
+    ? columns
+    : ofSet(new Set([...columns.names(), ...added]))
 }
 
 function viewColumns(view: CreateViewNode, schema: AnySchema): KnownColumns | undefined {
@@ -57,6 +61,7 @@ function columnsOfRef(
   ctes: readonly VisibleCte[],
 ): KnownColumns | undefined {
   if (ref.type === "values_clause") return ofSet(new Set(ref.columnAliases))
+  if (ref.type === "table_function") return ofSet(new Set(ref.columns))
   if (ref.type === "subquery") {
     return ref.columnAliases?.length
       ? ofSet(new Set(ref.columnAliases))

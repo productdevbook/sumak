@@ -4,6 +4,7 @@ import type {
   JoinNode,
   SelectNode,
   SubqueryNode,
+  TableFunctionNode,
   TableRefNode,
   ValuesClauseNode,
 } from "../ast/nodes.ts"
@@ -19,7 +20,7 @@ export type Source<T, D> =
       readonly name: string
       readonly table: T
     }
-  | { readonly kind: "derived"; readonly outputs: D }
+  | { readonly kind: "derived"; readonly outputs: D; readonly fn?: TableFunctionNode }
 
 export interface Scope<T, D> {
   readonly sources: Map<string, Source<T, D>>
@@ -52,7 +53,8 @@ export function findTable<T>(
 /**
  * The scope a list of table sources makes. A name in `ctes` is a derived source; its value is the
  * outputs the caller computed, or `undefined` when it does not model them, which makes the scope
- * opaque. A subquery in FROM is derived through `derive`, or opaque without it.
+ * opaque. A subquery in FROM is derived through `derive`, or opaque without it; a table function
+ * through `fn`, which gets the sources to its left.
  */
 export function scopeOf<T, D>(
   refs: readonly Ref[],
@@ -60,6 +62,7 @@ export function scopeOf<T, D>(
   ctes: ReadonlyMap<string, D | undefined>,
   derive?: (query: SelectNode) => D,
   values?: (clause: ValuesClauseNode) => D,
+  fn?: (source: TableFunctionNode, left: Scope<T, D>) => D,
 ): Scope<T, D> {
   const scope: Scope<T, D> = { sources: new Map(), opaque: false }
   for (const ref of refs) {
@@ -71,6 +74,10 @@ export function scopeOf<T, D>(
     }
     if (ref.type === "values_clause" && values !== undefined) {
       scope.sources.set(ref.alias, { kind: "derived", outputs: values(ref) })
+      continue
+    }
+    if (ref.type === "table_function" && fn !== undefined) {
+      scope.sources.set(ref.alias, { kind: "derived", outputs: fn(ref, scope), fn: ref })
       continue
     }
     if (ref.type !== "table_ref") {

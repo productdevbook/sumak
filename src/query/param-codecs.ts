@@ -9,6 +9,7 @@ import type {
   MergeNode,
   ParamNode,
   SelectNode,
+  TableFunctionNode,
   TableRefNode,
   UpdateNode,
 } from "../ast/nodes.ts"
@@ -62,6 +63,7 @@ class Annotate extends ASTWalker {
   readonly #scopes: Scope[] = []
   /** The target of the INSERT being visited: `excluded` has its columns. */
   #inserted: string | undefined
+  functions = false
 
   constructor(
     tables: CodecTables,
@@ -129,6 +131,11 @@ class Annotate extends ASTWalker {
       })
       return changed || stored !== visited.set ? Object.freeze({ ...visited, set }) : visited
     })
+  }
+
+  protected override visitTableFunction(source: TableFunctionNode): TableFunctionNode {
+    this.functions = true
+    return super.visitTableFunction(source)
   }
 
   override visitDelete(node: DeleteNode): DeleteNode {
@@ -391,7 +398,7 @@ class Annotate extends ASTWalker {
  * Gives every parameter that is compared with, or written to, a known column the codec of that
  * column, and on SQL Server the type of it. With `marks`, a parameter tied to a column that is not
  * sensitive is marked `visible`. With `inList: "array"` a list of values gets the array type of its
- * column on PostgreSQL.
+ * column on PostgreSQL. `functions` says whether it met a table function.
  */
 export function annotateParams<N extends ASTNode>(
   node: N,
@@ -399,6 +406,8 @@ export function annotateParams<N extends ASTNode>(
   dialect?: SQLDialect,
   marks = false,
   inList: InList = "values",
-): N {
-  return new Annotate(tables, dialect, marks, inList).visitNode(node) as N
+): { readonly node: N; readonly functions: boolean } {
+  const annotate = new Annotate(tables, dialect, marks, inList)
+  const annotated = annotate.visitNode(node) as N
+  return { node: annotated, functions: annotate.functions }
 }

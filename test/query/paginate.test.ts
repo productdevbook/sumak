@@ -97,6 +97,20 @@ describe("paginate() statements", () => {
     ])
   })
 
+  it("keeps option() at the end of the statement that counts a distinct query", async () => {
+    const { db, seen } = recording(mssqlDialect())
+    await db
+      .selectFrom("users")
+      .select("team")
+      .distinct()
+      .orderBy("team")
+      .option({ mssql: ["RECOMPILE"] })
+      .paginate({ page: 1, pageSize: 5 })
+    expect(seen[1]![0]).toBe(
+      "SELECT COUNT(*) AS [sumak_total] FROM (SELECT DISTINCT [team] FROM [users]) AS [sumak_t] OPTION (RECOMPILE)",
+    )
+  })
+
   it("counts a distinct query as a subquery, on every dialect, with its CTEs in front", async () => {
     const wrapped = async (dialect: Parameters<typeof sumak>[0]["dialect"]) => {
       const { db, seen } = recording(dialect)

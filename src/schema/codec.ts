@@ -448,10 +448,12 @@ function mapNested(
   })
 }
 
+const elementCodecs = new WeakMap<object, Codec>()
+
 /** An array column of `dims` dimensions: the element codec runs on every element, a NULL stays NULL. @internal */
 export function arrayCodec(element: Codec | undefined, dims: number): Codec<unknown[]> {
   const name = `${element?.name ?? "value"}[]`
-  return {
+  const codec: Codec<unknown[]> = {
     name,
     encode(value, dialect) {
       if (!isList(value)) throw refuse("takes an array")
@@ -477,6 +479,13 @@ export function arrayCodec(element: Codec | undefined, dims: number): Codec<unkn
       return mapNested(list as unknown[], 1, dims, leaf, element !== undefined)
     },
   }
+  if (element !== undefined) elementCodecs.set(codec, element)
+  return codec
+}
+
+/** The codec of one element of an array column. @internal */
+export function elementCodecOf(codec: Codec): Codec | undefined {
+  return elementCodecs.get(codec)
 }
 
 /** A pgvector value with no column behind it, as an operand of a distance. @internal */

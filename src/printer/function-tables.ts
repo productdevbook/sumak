@@ -1,4 +1,4 @@
-import type { FunctionHelper } from "../ast/nodes.ts"
+import type { FunctionHelper, TableFunctionNode } from "../ast/nodes.ts"
 import type { FeatureKey } from "../dialect/features.ts"
 
 /**
@@ -235,6 +235,15 @@ export const STANDARD_FUNCTIONS: ReadonlySet<string> = new Set([
   "ARRAY_TO_STRING",
   "UNNEST",
 ])
+
+/** The feature of each function that makes a table. @internal */
+export const TABLE_FUNCTION_FEATURES: Readonly<Record<TableFunctionNode["fn"], FeatureKey>> = {
+  generate_series: "GENERATE_SERIES_FN",
+  unnest: "PG_ARRAY_FNS",
+  json_elements: "JSON_ELEMENTS_FN",
+  json_entries: "JSON_ENTRIES_FN",
+  string_split: "STRING_SPLIT_FN",
+}
 
 /**
  * The same for the calls a sumak function builds with a `helper`; one without an entry prints on

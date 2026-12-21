@@ -258,7 +258,7 @@ export function sourceOf(
     name = ref.alias ?? ref.name
   } else {
     throw new InvalidArgumentError(
-      `.${method}() takes a table name, db.values() or a query named with .as().`,
+      `.${method}() takes a table name, db.values(), or a query or a table function named with .as().`,
     )
   }
   if (aliases.includes(name)) {
@@ -276,6 +276,7 @@ export function furtherSource(table: SourceNode): JoinNode {
 
 function outputNames(ctx: QueryContext, source: SourceNode): readonly string[] {
   if (source.type === "values_clause") return source.columnAliases
+  if (source.type === "table_function") return source.columns
   if (source.type === "table_ref") return Object.keys(writeTarget(ctx, source)?.columns ?? {})
   return source.query.columns.flatMap((c) =>
     "alias" in c && c.alias !== undefined ? [c.alias] : c.type === "column_ref" ? [c.column] : [],

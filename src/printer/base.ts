@@ -1,3 +1,5 @@
+import { checkTableHints, checkTableSample } from "../ast/hints.ts"
+import type { TableHints, TableSample } from "../ast/hints.ts"
 import type {
   AliasedExprNode,
   ArrayExprNode,
@@ -35,6 +37,7 @@ import type {
   SourceNode,
   StarNode,
   SubqueryNode,
+  TableFunctionNode,
   TableRefNode,
   TupleNode,
   UnaryOpNode,
@@ -52,7 +55,7 @@ import type {
 } from "../ast/nodes.ts"
 import { assertConstantTarget } from "../ast/parameterless.ts"
 import { isPlaceholder } from "../builder/compiled.ts"
-import { assertFeature } from "../dialect/features.ts"
+import { assertFeature, unsupportedFeature } from "../dialect/features.ts"
 import type { DialectLike } from "../dialect/types.ts"
 import type { Engine } from "../dialect/version.ts"
 import {
@@ -69,6 +72,7 @@ import type { Codec } from "../schema/codec.ts"
 import type { CompiledQuery, ParamType, SetOperator, SQLDialect } from "../types.ts"
 import { Bound, bindParam } from "../utils/bind.ts"
 import { quoteAlias, quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
+import { jsonElementSql } from "../utils/json-element.ts"
 import { assertValuesRows } from "../utils/limits.ts"
 import { formatParam } from "../utils/param.ts"
 import { hasParamSentinel, resolveRawSentinels } from "../utils/raw-sentinel.ts"
@@ -85,6 +89,7 @@ import {
   HELPER_FEATURES,
   NILADIC_FUNCTIONS,
   STANDARD_FUNCTIONS,
+  TABLE_FUNCTION_FEATURES,
   WINDOW_ONLY_FUNCTIONS,
 } from "./function-tables.ts"
 import { assertTies } from "./ranked-select.ts"
@@ -267,18 +272,7 @@ export class BasePrinter implements Printer {
       parts.push(node.columns.map((c) => this.printOutput(c)).join(", "))
     }
 
-    if (node.from) {
-      parts.push(this.line("FROM"))
-      if (node.from.type === "subquery") {
-        parts.push(this.printSubquery(node.from))
-      } else if (node.from.type === "graph_table") {
-        parts.push(this.printGraphTable(node.from))
-      } else if (node.from.type === "values_clause") {
-        parts.push(this.printValuesClause(node.from))
-      } else {
-        parts.push(this.printTableRef(node.from))
-      }
-    }
+    if (node.from) parts.push(this.line("FROM"), this.printSource(node.from))
 
     for (const join of node.joins) {
       parts.push(this.line(this.printJoin(join)))
@@ -622,15 +616,19 @@ export class BasePrinter implements Printer {
     return this.joinClauses(parts)
   }
 
-  /** An output of a select list or RETURNING. */
+  /**
+   * An output of a select list or RETURNING. A converted value has no name of its own, so it gets
+   * the name of its column.
+   */
   protected printOutput(node: ExpressionNode): string {
-    return this.printExpression(node)
-  }
-
-  protected printSource(source: SourceNode): string {
-    if (source.type === "subquery") return this.printSubquery(source)
-    if (source.type === "values_clause") return this.printValuesClause(source)
-    return this.printTableRef(source)
+    const named =
+      node.type === "column_ref" &&
+      node.element !== undefined &&
+      node.alias === undefined &&
+      jsonElementSql(this.dialect, node.element, "", "") !== undefined
+        ? { ...node, alias: node.column }
+        : node
+    return this.printExpression(named)
   }
 
   /** The sources of a write. A comma binds looser than JOIN, so with a real join each one is printed as a join. */
@@ -783,14 +781,21 @@ export class BasePrinter implements Printer {
   }
 
   protected printColumnRef(node: ColumnRefNode): string {
-    let result = node.table
-      ? `${quoteAlias(node.table, this.dialect)}.${quoteIdentifier(node.column, this.dialect)}`
-      : quoteIdentifier(node.column, this.dialect)
+    let result = this.#columnName(node, node.column)
+    if (node.element !== undefined) {
+      result =
+        jsonElementSql(this.dialect, node.element, result, this.#columnName(node, "type")) ?? result
+    }
 
     if (node.alias) {
       result += ` AS ${quoteAlias(node.alias, this.dialect)}`
     }
     return result
+  }
+
+  #columnName(node: ColumnRefNode, column: string): string {
+    const name = quoteIdentifier(column, this.dialect)
+    return node.table ? `${quoteAlias(node.table, this.dialect)}.${name}` : name
   }
 
   protected printLiteral(node: LiteralNode): string {
@@ -874,6 +879,7 @@ export class BasePrinter implements Printer {
     }
     const gate = FUNCTION_FEATURES[upper]
     if (gate !== undefined) assertFeature(this.info, gate)
+    if (upper === "GENERATE_SERIES") assertFeature(this.info, "GENERATE_SERIES_FN")
     if ((upper === "LTRIM" || upper === "RTRIM") && node.args.length > 1) {
       assertFeature(this.info, "TRIM_CHARS_ARG")
     }
@@ -1242,7 +1248,49 @@ export class BasePrinter implements Printer {
     if (ref.alias) {
       result += ` AS ${quoteAlias(ref.alias, this.dialect)}`
     }
-    return result
+    if (ref.sample) {
+      assertFeature(this.info, "TABLESAMPLE")
+      result += ` ${this.printTableSample(checkTableSample(ref.sample))}`
+    }
+    const hints = ref.hints ? this.printTableHints(checkTableHints(ref.hints)) : ""
+    return hints === "" ? result : `${result} ${hints}`
+  }
+
+  protected printTableSample(sample: TableSample): string {
+    const seed = sample.seed === undefined ? "" : ` REPEATABLE (${sample.seed})`
+    return `TABLESAMPLE ${sample.method.toUpperCase()} (${sample.percent})${seed}`
+  }
+
+  /** The hints this dialect has, or an empty string. */
+  protected printTableHints(_hints: TableHints): string {
+    return ""
+  }
+
+  protected printSource(source: NonNullable<SelectNode["from"]>): string {
+    switch (source.type) {
+      case "subquery":
+        return this.printSubquery(source)
+      case "graph_table":
+        return this.printGraphTable(source)
+      case "values_clause":
+        return this.printValuesClause(source)
+      case "table_function":
+        assertFeature(this.info, TABLE_FUNCTION_FEATURES[source.fn])
+        return this.printTableFunction(source)
+      case "table_ref":
+        return this.printTableRef(source)
+    }
+  }
+
+  protected printTableFunction(source: TableFunctionNode): string {
+    throw unsupportedFeature(this.info, TABLE_FUNCTION_FEATURES[source.fn])
+  }
+
+  /** `AS "alias"("column", …)` */
+  protected sourceAlias(source: TableFunctionNode, columns: readonly string[] = []): string {
+    const list = columns.map((c) => quoteIdentifier(c, this.dialect)).join(", ")
+    const alias = `AS ${quoteAlias(source.alias, this.dialect)}`
+    return list === "" ? alias : `${alias}(${list})`
   }
 
   /**
@@ -1326,13 +1374,7 @@ export class BasePrinter implements Printer {
     const lateral = node.lateral ? " LATERAL" : ""
     parts.push(`${node.joinType} JOIN${lateral}`)
 
-    if (node.table.type === "subquery") {
-      parts.push(this.printSubquery(node.table))
-    } else if (node.table.type === "values_clause") {
-      parts.push(this.printValuesClause(node.table))
-    } else {
-      parts.push(this.printTableRef(node.table))
-    }
+    parts.push(this.printSource(node.table))
 
     if (node.on) {
       parts.push("ON", this.printPredicate(node.on))
@@ -1371,10 +1413,33 @@ export class BasePrinter implements Printer {
   protected printCTEs(ctes: CTENode[]): string {
     const hasRecursive = ctes.some((c) => c.recursive)
     const prefix = hasRecursive ? "WITH RECURSIVE" : "WITH"
-    const cteParts = ctes.map(
-      (c) => `${quoteIdentifier(c.name, this.dialect)} AS ${this.nested(c.query)}`,
-    )
-    return `${prefix} ${cteParts.join(", ")}`
+    return `${prefix} ${ctes.map((c) => this.printCTE(c)).join(", ")}`
+  }
+
+  protected printCTE(cte: CTENode): string {
+    const name = (c: string): string => quoteIdentifier(c, this.dialect)
+    const names = (list: readonly string[]): string => list.map(name).join(", ")
+    let sql = name(cte.name)
+    if (cte.columns !== undefined && cte.columns.length > 0) sql += ` (${names(cte.columns)})`
+    sql += " AS "
+    if (cte.materialized !== undefined) {
+      assertFeature(this.info, "CTE_MATERIALIZED")
+      sql += cte.materialized ? "MATERIALIZED " : "NOT MATERIALIZED "
+    }
+    if (cte.search !== undefined || cte.cycle !== undefined) {
+      assertFeature(this.info, "RECURSIVE_SEARCH_CYCLE")
+    }
+    sql += this.nested(cte.query)
+    if (cte.search !== undefined) {
+      const { by, order, set } = cte.search
+      const first = order === "depth" ? "DEPTH" : "BREADTH"
+      sql += ` SEARCH ${first} FIRST BY ${names(by)} SET ${name(set)}`
+    }
+    if (cte.cycle !== undefined) {
+      const { columns, set, using } = cte.cycle
+      sql += ` CYCLE ${names(columns)} SET ${name(set)} USING ${name(using)}`
+    }
+    return sql
   }
 
   protected printJsonAccess(node: JsonAccessNode): string {

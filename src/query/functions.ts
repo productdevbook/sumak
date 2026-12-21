@@ -10,6 +10,7 @@ import { Bound } from "../utils/bind.ts"
 import { nonNegativeInteger } from "../utils/integer.ts"
 import { Expression, expressionNode, isExpressionValue, scalar } from "./expression.ts"
 import type { ExpressionLike, RowSource, SingleColumn } from "./expression.ts"
+import { UnnestExpression } from "./table-functions.ts"
 
 type Widen<A> = A extends string
   ? string
@@ -1191,9 +1192,21 @@ export function arrayToString<A extends ArrayArg>(
   )
 }
 
-/** A set-returning function: use it in a select list or a lateral source. */
-export function unnest<A extends ArrayArg>(arr: A): Expression<Element<Of<A>>> {
-  return wrap(nodes.unnest(node(arr)))
+/**
+ * The elements of an array, one per row: a value in a select list, or with `.as(alias, [column])` a
+ * table for FROM and the joins.
+ *
+ * @example
+ * ```ts
+ * import { unnest } from "sumak/pg"
+ *
+ * db.selectFrom(unnest([1, 2]).as("t", ["v"])).select("v").toSQL()
+ * // SELECT "v" FROM unnest(CAST($1 AS int4[])) AS "t"("v")
+ * // params: [[1, 2]]
+ * ```
+ */
+export function unnest<A extends ArrayArg>(arr: A): UnnestExpression<Element<Of<A>>> {
+  return new UnnestExpression(node(arr))
 }
 
 /**

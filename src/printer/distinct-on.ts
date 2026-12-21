@@ -69,6 +69,7 @@ export function distinctOnAsRowNumber(
     limit: undefined,
     withTies: undefined,
     offset: undefined,
+    options: undefined,
     columns: [
       ...node.columns,
       ...terms.map((t, i): ExpressionNode => ({
@@ -100,6 +101,7 @@ export function distinctOnAsRowNumber(
     limit: node.limit,
     withTies: node.withTies,
     offset: node.offset,
+    options: node.options,
   }
 }
 

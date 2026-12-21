@@ -169,6 +169,11 @@ export class MergeTarget<DB, T extends keyof DB & string, Dia extends SQLDialect
           "MERGE ... USING (VALUES ...) is not supported: use a table or a derived SELECT.",
         )
       }
+      if (first.node.type === "table_function") {
+        throw new InvalidQueryError(
+          "MERGE ... USING a table function is not supported: select from it and name that query.",
+        )
+      }
       source = first.node
       sourceAlias = first.alias
       on = second
