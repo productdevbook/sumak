@@ -1,5 +1,7 @@
 import { TransactionClosedError, ConnectionClosedError } from "../errors.ts"
 import type { QueryTimeoutError } from "../errors.ts"
+import { ScopeCallbacks } from "./callbacks.ts"
+import { assertOpen } from "./close.ts"
 import type { RunContext } from "./execute.ts"
 import type { Limit } from "./limit.ts"
 import { endsTransaction } from "./native-error.ts"
@@ -66,6 +68,7 @@ export async function withDriverLock<T>(
   if (driver.connection !== "single") return task()
   const release = await lockFor(driver).acquire(signal)
   try {
+    assertOpen(driver)
     return await task()
   } finally {
     release()
@@ -98,6 +101,7 @@ export function gatedDriver(driver: Driver): Driver {
   const held = async <T>(signal: AbortSignal | undefined, task: () => Promise<T>): Promise<T> => {
     const release = await lock.acquire(signal)
     try {
+      assertOpen(driver)
       return await task()
     } finally {
       release()
@@ -122,6 +126,7 @@ export function gatedDriver(driver: Driver): Driver {
           async *stream(sql: string, params: readonly unknown[], options?: DriverCallOptions) {
             const release = await lock.acquire(options?.signal)
             try {
+              assertOpen(driver)
               yield* stream(sql, params, options)
             } finally {
               release()
@@ -178,6 +183,7 @@ export class Scope {
   readonly root: Driver
   readonly parent: Scope | undefined
   readonly tx: TxRun | undefined
+  readonly callbacks = new ScopeCallbacks()
   readonly facade: Driver
   /** The connection for sumak's own savepoint statements, sent while the queue is held. */
   readonly direct: Driver
@@ -260,6 +266,7 @@ export class Scope {
     if (this.#closed) {
       throw this.kind === "pin" ? new ConnectionClosedError() : new TransactionClosedError()
     }
+    assertOpen(this.root)
     if (this.ended) throw this.ended.error
   }
 

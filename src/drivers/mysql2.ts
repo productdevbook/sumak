@@ -1,6 +1,7 @@
 import { insertIdOf, isInsertStatement } from "../driver/insert-id.ts"
 import { lease } from "../driver/lease.ts"
 import type { Lease } from "../driver/lease.ts"
+import { setStatements, unsetStatements } from "../driver/settings.ts"
 import { attachRollbackError, beginStatements } from "../driver/transaction.ts"
 import type {
   Driver,
@@ -21,6 +22,8 @@ import { parseJsonText } from "../utils/json-text.ts"
  * import and lets tests hand in a mock with the same three methods.
  */
 export interface Mysql2Queryable {
+  /** Closes the pool or the connection; `db.close()` calls it. */
+  end?(): Promise<void>
   /** The server's id of this connection; what `KILL QUERY` names. */
   readonly threadId?: number | null
   query(
@@ -136,7 +139,7 @@ export function mysql2Driver(
       stream: false,
       cancel: cancelConnection ? "server" : "local",
       namedStatements: false,
-      settings: false,
+      settings: true,
       copy: false,
     },
   } satisfies Pick<Driver, "name" | "capabilities">
@@ -221,8 +224,11 @@ export function mysql2Driver(
     },
   })
 
+  const closing: Pick<Driver, "close"> =
+    typeof pool.end === "function" ? { close: () => pool.end!() } : {}
+
   if (!("getConnection" in pool) || typeof pool.getConnection !== "function") {
-    return bind(pool, lease())
+    return { ...bind(pool, lease()), ...closing }
   }
   const source = pool as Mysql2Pool
 
@@ -251,6 +257,7 @@ export function mysql2Driver(
 
   return {
     ...says,
+    ...closing,
     connection: "pooled",
     async query(sql, params, opts) {
       return once(opts?.signal, (client, on) => runQuery(client, sql, params, opts, on))
@@ -263,13 +270,23 @@ export function mysql2Driver(
       options: DriverTransactionOptions = {},
     ): Promise<T> {
       const begin = beginStatements("mysql", options)
+      const settings = setStatements("mysql", options.settings)
       return checkout(options.signal, async (conn, on) => {
-        const send = async (sql: string): Promise<void> => {
+        const send = async (sql: string, params: readonly unknown[] = []): Promise<void> => {
           try {
-            await conn.query(sql, [])
+            await conn.query(sql, [...params])
           } catch (err) {
             on.discard()
             throw err
+          }
+        }
+        // A user variable lives as long as the session, so the next user of the connection would
+        // read it.
+        const unset = async (): Promise<void> => {
+          try {
+            for (const { sql } of unsetStatements("mysql", options.settings)) await send(sql)
+          } catch {
+            // The connection is destroyed.
           }
         }
         for (const sql of begin) await send(sql)
@@ -279,6 +296,7 @@ export function mysql2Driver(
         }
         let result: T
         try {
+          for (const { sql, params } of settings) await send(sql, params)
           result = await fn(bind(conn, on))
         } catch (err) {
           await on.settled()
@@ -287,10 +305,12 @@ export function mysql2Driver(
           } catch (rollbackError) {
             attachRollbackError(err, rollbackError)
           }
+          await unset()
           throw err
         }
         await on.settled()
         await send("COMMIT")
+        await unset()
         return result
       })
     },

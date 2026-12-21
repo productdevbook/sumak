@@ -1,5 +1,6 @@
 import { lease } from "../driver/lease.ts"
 import type { Lease } from "../driver/lease.ts"
+import { setStatements } from "../driver/settings.ts"
 import { attachRollbackError, beginStatements } from "../driver/transaction.ts"
 import type {
   Driver,
@@ -29,6 +30,8 @@ export interface PgQueryable {
     getTypeParser(oid: number, format?: string): (value: string) => unknown
   } & Partial<PgCancelClient>
   options?: unknown
+  /** Closes the pool or the client; `db.close()` calls it. */
+  end?(): Promise<void>
   /** The server process of a connected client; what a cancel request names. */
   readonly processID?: number | null
   /**
@@ -183,7 +186,7 @@ export function pgDriver(pool: PgPool | PgQueryable, options: PgDriverOptions = 
       stream: false,
       cancel: cancelClient ? "server" : "local",
       namedStatements: true,
-      settings: false,
+      settings: true,
       copy: false,
     },
   } satisfies Pick<Driver, "name" | "capabilities">
@@ -248,8 +251,11 @@ export function pgDriver(pool: PgPool | PgQueryable, options: PgDriverOptions = 
     },
   })
 
+  const closing: Pick<Driver, "close"> =
+    typeof pool.end === "function" ? { close: () => pool.end!() } : {}
+
   if (!("connect" in pool) || typeof pool.connect !== "function" || "processID" in pool) {
-    return bind(pool, lease())
+    return { ...bind(pool, lease()), ...closing }
   }
   const source = pool as PgPool
 
@@ -281,6 +287,7 @@ export function pgDriver(pool: PgPool | PgQueryable, options: PgDriverOptions = 
 
   return {
     ...says,
+    ...closing,
     connection: "pooled",
     async query(sql, params, opts) {
       const { rows } = await once(opts?.signal, (client, on) => run(client, sql, params, opts, on))
@@ -297,10 +304,11 @@ export function pgDriver(pool: PgPool | PgQueryable, options: PgDriverOptions = 
       options: DriverTransactionOptions = {},
     ): Promise<T> {
       const begin = beginStatements("pg", options)
+      const settings = setStatements("pg", options.settings)
       return checkout(options.signal, async (client, on) => {
-        const send = async (sql: string) => {
+        const send = async (sql: string, params: readonly unknown[] = []) => {
           try {
-            return await client.query(sql, [])
+            return await client.query(sql, params)
           } catch (err) {
             on.discard()
             throw err
@@ -313,6 +321,7 @@ export function pgDriver(pool: PgPool | PgQueryable, options: PgDriverOptions = 
         }
         let result: T
         try {
+          for (const { sql, params } of settings) await send(sql, params)
           result = await fn(bind(client, on))
         } catch (err) {
           await on.settled()

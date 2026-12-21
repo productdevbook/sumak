@@ -184,6 +184,7 @@ jobs:
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/cancel.test.ts
           test/integration/dockerized/deadlock.test.ts
+          test/integration/dockerized/transaction-settings-live.test.ts
           test/integration/dockerized/db-error.test.ts
       - name: 🧪 Statement and name limits on MySQL
         env:
@@ -328,6 +329,7 @@ jobs:
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/cancel.test.ts
           test/integration/dockerized/deadlock.test.ts
+          test/integration/dockerized/transaction-settings-live.test.ts
           test/integration/dockerized/db-error.test.ts
       - name: 🧪 Statement and name limits on MariaDB ${{ matrix.mariadb }}
         env:

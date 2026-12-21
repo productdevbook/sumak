@@ -1,5 +1,6 @@
 import { param } from "../ast/expression.ts"
 import type { ASTNode, ExpressionNode, InsertNode } from "../ast/nodes.ts"
+import { currentBinding, currentContext } from "./late-bound.ts"
 import { tableKey } from "./table-key.ts"
 import type { TableKeys } from "./table-key.ts"
 import type { SumakPlugin } from "./types.ts"
@@ -8,7 +9,9 @@ import type { SumakPlugin } from "./types.ts"
  * A thunk that produces a column's default value at INSERT time. The
  * thunk is called once per row that's missing the column, so it can
  * close over per-request state (current user, request id, generated
- * uuid, …) and return a fresh value for each invocation.
+ * uuid, …) and return a fresh value for each invocation. It receives what
+ * `db.withContext()` was given. A compiled INSERT that lacks the column
+ * compiles again at every call, so its thunk runs for each.
  *
  * Return `null` to signal "no default applies, fall through to whatever
  * DB-side default the column has". This is distinct from the thunk
@@ -16,7 +19,7 @@ import type { SumakPlugin } from "./types.ts"
  * supported escape for that case (callers who actually want `NULL`
  * should pass it in `values({...})` themselves).
  */
-export type DefaultThunk<T = unknown> = () => T | null
+export type DefaultThunk<T = unknown> = (context: any) => T | null
 
 /** Per-table column→thunk map. Keys are column names. */
 export type TableDefaults = Readonly<Record<string, DefaultThunk>>
@@ -154,6 +157,9 @@ function defaultsFor(config: DefaultsConfig, known: TableKeys | undefined): Suma
       if (!node.columns.includes(column)) missing.push({ column, thunk })
     }
     if (missing.length === 0) return node
+    const binding = currentBinding()
+    if (binding) binding.perCall = true
+    const context = currentContext()
 
     // Compute per-row thunk results up-front. For a multi-row batch
     // the thunk fires N times per missing column. We keep a parallel
@@ -166,7 +172,7 @@ function defaultsFor(config: DefaultsConfig, known: TableKeys | undefined): Suma
       const { thunk } = missing[mi]!
       let anyNonNull = false
       for (let ri = 0; ri < node.values.length; ri++) {
-        const v = thunk()
+        const v = thunk(context)
         resolved[ri]!.push(v)
         if (v !== null) anyNonNull = true
       }

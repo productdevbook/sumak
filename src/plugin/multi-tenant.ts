@@ -17,7 +17,7 @@ import { mapPreserve } from "../ast/walker.ts"
 import { isPlaceholder } from "../builder/compiled.ts"
 import { CrossTenantJoinError, RowScopeError, InvalidConfigError } from "../errors.ts"
 import { defaultKey } from "./bind.ts"
-import { currentBinding, LateValue } from "./late-bound.ts"
+import { currentBinding, currentContext, LateValue } from "./late-bound.ts"
 import {
   deriveTable,
   keepsItself,
@@ -35,7 +35,11 @@ import type { PluginSchema, PluginTargets, PluginViews, SumakPlugin } from "./ty
 export interface MultiTenantConfig {
   tables: string[]
   column?: string
-  tenantId: unknown | (() => unknown)
+  /**
+   * The current tenant's id, or a function that returns it. The function gets what
+   * `db.withContext()` was given.
+   */
+  tenantId: {} | null | undefined | ((context: any) => unknown)
   /**
    * Strict mode (default: false). When true, a SELECT that combines a
    * tenant-aware table with a table outside the `tables` allow-list
@@ -87,7 +91,8 @@ function sameTenant(a: unknown, b: unknown): boolean {
  *
  * `tenantId` accepts a value OR a function that returns the value per-query.
  * Use a function for per-request tenant resolution (JWT, session, etc.); a compiled query reads it
- * at every call. An id of `undefined` or `null` throws {@link RowScopeError}.
+ * at every call. It receives the context of the instance (`db.withContext()`). An id of `undefined`
+ * or `null` throws {@link RowScopeError}.
  *
  * ```ts
  * import { multiTenant, sumak } from "sumak"
@@ -108,7 +113,7 @@ export class MultiTenantPlugin implements SumakPlugin {
   readonly name = "multi-tenant"
   private tables: ReadonlySet<string>
   private column: string
-  private readonly readTenantId: () => unknown
+  private readonly readTenantId: (context: unknown) => unknown
   private readonly perRequest: boolean
   private strict: boolean
   readonly targets: PluginTargets
@@ -149,7 +154,9 @@ export class MultiTenantPlugin implements SumakPlugin {
     }
     this.column = config.column ?? "tenant_id"
     this.perRequest = typeof config.tenantId === "function"
-    this.readTenantId = this.perRequest ? (config.tenantId as () => unknown) : () => config.tenantId
+    this.readTenantId = this.perRequest
+      ? (config.tenantId as (context: unknown) => unknown)
+      : () => config.tenantId
     this.strict = config.strict ?? false
   }
 
@@ -215,17 +222,18 @@ export class MultiTenantPlugin implements SumakPlugin {
     return eq(ref, param(0, tenantId))
   }
 
-  private readId(table: string): unknown {
-    const id = this.readTenantId()
+  private readId(table: string, context: unknown): unknown {
+    const id = this.readTenantId(context)
     if (id === undefined || id === null) this.refuse(table, `tenantId() returned ${id}`)
     return id
   }
 
   /** The id to bind for `table`: read now, or per call when a compiled query reuses the statement. */
   private tenantId(table: string): unknown {
+    const context = currentContext()
     return this.perRequest && currentBinding()
-      ? new LateValue(() => this.readId(table))
-      : this.readId(table)
+      ? new LateValue(() => this.readId(table, context))
+      : this.readId(table, context)
   }
 
   /**

@@ -90,6 +90,51 @@ describe("db.transaction() on better-sqlite3", () => {
     expect(await names()).toEqual(["kept"])
   })
 
+  it("db.close() closes the database", async () => {
+    await add(db, 1, "a")
+    await db.close()
+    expect(() => raw.exec("SELECT 1")).toThrow(/not open/)
+    await expect(names()).rejects.toThrow("closed by db.close()")
+  })
+
+  it("afterCommit() sees the committed rows, afterRollback() the undone ones gone", async () => {
+    const seen: string[][] = []
+    const look = async () => void seen.push(await names())
+    await db.transaction(async (trx) => {
+      trx.afterCommit(look)
+      await add(trx, 1, "kept")
+      await trx
+        .transaction(async (sp) => {
+          sp.afterCommit(look)
+          throw new Error("inner")
+        })
+        .catch(() => {})
+    })
+    await db
+      .transaction(async (trx) => {
+        trx.afterRollback(look)
+        await add(trx, 2, "lost")
+        throw new Error("no")
+      })
+      .catch(() => {})
+    expect(seen).toEqual([["kept"], ["kept"]])
+  })
+
+  it("a controlled transaction keeps what it committed and loses what it did not", async () => {
+    const kept = await db.startTransaction()
+    await add(kept, 1, "kept")
+    await kept.savepoint("one")
+    await add(kept, 2, "undone")
+    await kept.rollbackTo("one")
+    await kept.release("one")
+    await kept.commit()
+    {
+      await using open = await db.startTransaction()
+      await add(open, 3, "open")
+    }
+    expect(await names()).toEqual(["kept"])
+  })
+
   it("commits after a stream the callback left open", async () => {
     await db.transaction(async (trx) => {
       await add(trx, 1, "a")

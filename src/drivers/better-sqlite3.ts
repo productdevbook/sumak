@@ -11,6 +11,8 @@ import { abortError } from "../driver/types.ts"
 export interface BetterSqlite3Database {
   prepare(sql: string): BetterSqlite3Statement
   exec(sql: string): void
+  /** Closes the database; `db.close()` calls it. */
+  close?(): unknown
 }
 
 export interface BetterSqlite3Statement {
@@ -95,6 +97,13 @@ export function betterSqlite3Driver(db: BetterSqlite3Database): Driver {
   }
 
   return {
+    ...(typeof db.close === "function"
+      ? {
+          close: async () => {
+            db.close!()
+          },
+        }
+      : {}),
     name: "betterSqlite3Driver",
     connection: "single",
     capabilities: {
