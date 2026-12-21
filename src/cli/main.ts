@@ -6,10 +6,11 @@ import {
   MigrationFileError,
   MigrationHistoryError,
 } from "../migrate/file-errors.ts"
+import { MigrationStepError } from "../migrate/runner.ts"
 import { parseArgs } from "./args.ts"
 import { introspectCommand } from "./commands/introspect.ts"
 import { migrateCommand } from "./commands/migrate.ts"
-import { CliError } from "./errors.ts"
+import { CliError, errorText } from "./errors.ts"
 import { loadConfig } from "./load-config.ts"
 
 /**
@@ -64,7 +65,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     }
   } catch (err) {
     if (EXPECTED.some((type) => err instanceof type)) {
-      process.stderr.write(`error: ${(err as Error).message}\n`)
+      process.stderr.write(`error: ${errorText(err)}\n`)
       return 1
     }
     throw err
@@ -77,6 +78,7 @@ const EXPECTED = [
   MigrationChecksumError,
   MigrationFileError,
   MigrationHistoryError,
+  MigrationStepError,
 ]
 
 function printHelp(): void {

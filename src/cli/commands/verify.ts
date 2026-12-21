@@ -2,7 +2,7 @@ import { userTables } from "../../migrate/history.ts"
 import { fileMigrator } from "../../migrate/migrator.ts"
 import { MigrationStepError, planMigration } from "../../migrate/runner.ts"
 import type { CliConfig } from "../config.ts"
-import { CliError } from "../errors.ts"
+import { CliError, errorText } from "../errors.ts"
 import { checkedFiles, migrationsDir, readMigrationFiles } from "../migration-files.ts"
 import { migrationDriver, resolveSchema } from "../schema-source.ts"
 import { planOptions, printDifference, printWarnings, readLiveToCompare } from "./live.ts"
@@ -87,8 +87,6 @@ async function verifyShadow(
 }
 
 function printFailure(error: unknown, file?: string): void {
-  const text = (e: unknown): string => (e instanceof Error ? e.message : String(e))
-  if (error instanceof MigrationStepError) {
-    process.stderr.write(`error: ${error.message}\n  ${text(error.cause)}\n`)
-  } else process.stderr.write(`error: ${file}: ${text(error)}\n`)
+  const where = error instanceof MigrationStepError ? "" : `${file}: `
+  process.stderr.write(`error: ${where}${errorText(error)}\n`)
 }
