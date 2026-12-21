@@ -18,7 +18,8 @@ export interface QueryLimitConfig {
  * const db = sumak({ dialect: pgDialect(), schema, plugins: [queryLimit({ maxRows: 500 })] })
  *
  * db.selectFrom("users").select("id").toSQL()
- * // SELECT "id" FROM "users" LIMIT 500
+ * // SELECT "id" FROM "users" LIMIT $1
+ * // params: [500]
  * ```
  *
  * @internal

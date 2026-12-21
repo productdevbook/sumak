@@ -25,7 +25,8 @@ describe("cursor()", () => {
       .select("id", "name")
       .cursor(({ users }) => users.id, { limit: 21 })
       .toSQL()
-    expect(q.sql).toContain("LIMIT 21")
+    expect(q.sql).toContain("LIMIT $1")
+    expect(q.params).toEqual([21])
     expect(q.sql).not.toContain(">")
     expect(q.sql).not.toContain("<")
   })
@@ -39,8 +40,8 @@ describe("cursor()", () => {
     expect(q.sql).toContain(">")
     expect(q.sql).toContain("ORDER BY")
     expect(q.sql).toContain("ASC")
-    expect(q.sql).toContain("LIMIT 11")
-    expect(q.params).toContain(42)
+    expect(q.sql).toContain("LIMIT $2")
+    expect(q.params).toEqual([42, 11])
   })
 
   it("backward pagination — before cursor", () => {
@@ -51,8 +52,8 @@ describe("cursor()", () => {
       .toSQL()
     expect(q.sql).toContain("<")
     expect(q.sql).toContain("DESC")
-    expect(q.sql).toContain("LIMIT 11")
-    expect(q.params).toContain(100)
+    expect(q.sql).toContain("LIMIT $2")
+    expect(q.params).toEqual([100, 11])
   })
 
   it("preserves existing WHERE", () => {
@@ -73,6 +74,7 @@ describe("cursor()", () => {
       .select("id")
       .cursor(({ users }) => users.id, { limit: 51 })
       .toSQL()
-    expect(q.sql).toContain("LIMIT 51")
+    expect(q.sql).toContain("LIMIT $1")
+    expect(q.params).toEqual([51])
   })
 })

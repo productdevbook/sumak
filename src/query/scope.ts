@@ -1,9 +1,10 @@
 import type { ColumnRefNode, ExpressionNode, SelectNode } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
-import { UnknownAliasError } from "../errors.ts"
+import { UnknownAliasError, UnknownColumnError } from "../errors.ts"
 import type { Problem } from "../schema/schema-types.ts"
 import { column } from "./expression.ts"
 import type { Expression } from "./expression.ts"
+import type { ScopeSource } from "./known-columns.ts"
 
 /** The tables a query can see: alias -> the row that alias contributes. */
 export type Scope = { readonly [alias: string]: { readonly [column: string]: unknown } }
@@ -79,32 +80,45 @@ type UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) exten
 /** The row `selectAll()` returns: every column of every table in scope. */
 export type AllColumns<S> = Merge<UnionToIntersection<S[keyof S]>, {}>
 
-export function tableProxies(aliases: readonly string[]): unknown {
+export function tableProxies(sources: readonly ScopeSource[]): unknown {
+  const find = (alias: string | symbol) =>
+    typeof alias === "string" ? sources.find((s) => s.alias === alias) : undefined
   return new Proxy(Object.create(null) as object, {
     get(_target, alias) {
       if (typeof alias === "symbol") return undefined
-      if (!aliases.includes(alias)) {
-        throw new UnknownAliasError({ alias, inScope: aliases })
+      const source = find(alias)
+      if (source === undefined) {
+        throw new UnknownAliasError({ alias, inScope: sources.map((s) => s.alias) })
       }
-      return columnsOf(alias)
+      return columnsOf(source)
     },
-    has: (_target, alias) => typeof alias === "string" && aliases.includes(alias),
-    ownKeys: () => [...aliases],
-    getOwnPropertyDescriptor: (_target, alias) =>
-      typeof alias === "string" && aliases.includes(alias)
-        ? { enumerable: true, configurable: true, value: columnsOf(alias) }
-        : undefined,
+    has: (_target, alias) => find(alias) !== undefined,
+    ownKeys: () => sources.map((s) => s.alias),
+    getOwnPropertyDescriptor: (_target, alias) => {
+      const source = find(alias)
+      return source === undefined
+        ? undefined
+        : { enumerable: true, configurable: true, value: columnsOf(source) }
+    },
   })
 }
 
-function columnsOf(alias: string): object {
+/** Names that `await`, `JSON.stringify()` and log tools read from any object. */
+const PROBED: ReadonlySet<string> = new Set(["then", "toJSON", "$$typeof"])
+
+function columnsOf(source: ScopeSource): object {
   const cache = new Map<string, Expression<unknown>>()
   return new Proxy(Object.create(null) as object, {
     get(_target, name) {
       if (typeof name === "symbol") return undefined
       let expr = cache.get(name)
       if (expr === undefined) {
-        expr = column(name, alias)
+        const known = source.columns
+        if (known !== undefined && !known.has(name)) {
+          if (PROBED.has(name)) return undefined
+          throw new UnknownColumnError({ table: source.alias, column: name, known: known.names() })
+        }
+        expr = column(name, source.alias)
         cache.set(name, expr)
       }
       return expr

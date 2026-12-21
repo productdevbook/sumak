@@ -9,7 +9,7 @@ import type {
   SourceNode,
 } from "../ast/nodes.ts"
 import { unwrapPredicate } from "../ast/typed-expression.ts"
-import type { CompiledQueryFn } from "../builder/compiled.ts"
+import type { CompiledQueryFn, PlaceholderMarker } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
 import type { OneOptions, RunOptions } from "../driver/execute.ts"
@@ -19,14 +19,18 @@ import { EmptyQueryError, ConflictingClausesError, InvalidQueryError } from "../
 import type { Problem } from "../schema/schema-types.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
-import { nonNegativeInteger } from "../utils/integer.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { Aliased, ExpressionLike, RowSource } from "./expression.ts"
 import { OrderTerm, assertOrderColumn, orderNode } from "./expression.ts"
 import type { AnyOf, Gate, In, Needs } from "./gate.ts"
+import type { ScopeRef, ScopeSource } from "./known-columns.ts"
+import { assertColumnNames, writeSources } from "./known-columns.ts"
+import { rowCountNode } from "./row-count.ts"
 import type { Merge, NullRow, Tables, TypeOfColumn, UniqueName } from "./scope.ts"
 import { tableProxies } from "./scope.ts"
 import type { DerivedTable, TableAlias } from "./select.ts"
+import type { Equalities } from "./where-eq.ts"
+import { equalities } from "./where-eq.ts"
 import type {
   AliasedFields,
   Base,
@@ -110,9 +114,14 @@ export class UpdateBuilder<
     return new UpdateBuilder<DB, T, S2, Dia, O2, F2>(this.#ctx, { ...this.#state, ...patch })
   }
 
-  #tables(extra?: string): () => unknown {
-    return () =>
-      tableProxies(extra === undefined ? this.#state.aliases : [...this.#state.aliases, extra])
+  #sources(extra?: ScopeRef): ScopeSource[] {
+    const { table, from, joins, ctes } = this.#state
+    const read = [from, ...joins.map((j) => j.table), extra]
+    return writeSources(table, read, this.#ctx.schema, ctes)
+  }
+
+  #tables(extra?: ScopeRef): () => unknown {
+    return () => tableProxies(this.#sources(extra))
   }
 
   /**
@@ -155,6 +164,24 @@ export class UpdateBuilder<
   where(predicate: Predicate<S>): UpdateBuilder<DB, T, S, Dia, O, HasFrom> {
     const node = predicateOf(predicate, ".where", this.#tables(), unwrapPredicate)
     return this.#next({ where: and(this.#state.where, "AND", node) })
+  }
+
+  /**
+   * Adds an equality for every key of the object; `null` means `IS NULL`. The keys are columns
+   * of the updated table. A key that is `undefined` throws.
+   *
+   * The keys choose the columns, so write them yourself: an object from a request would let the
+   * caller choose what to filter by.
+   *
+   * @example
+   * ```ts
+   * db.update("users").set({ active: false }).whereEq({ id: 1 }).toSQL()
+   * // UPDATE "users" SET "active" = $1 WHERE ("id" = $2)
+   * // params: [false, 1]
+   * ```
+   */
+  whereEq(values: Equalities<Row<DB, T>>): UpdateBuilder<DB, T, S, Dia, O, HasFrom> {
+    return this.where(equalities(values, this.#sources()[0]!))
   }
 
   /**
@@ -342,8 +369,8 @@ export class UpdateBuilder<
    *   .orderBy("age")
    *   .limit(10)
    *   .toSQL()
-   * // MySQL: UPDATE `users` SET `active` = ? ORDER BY `age` ASC LIMIT 10
-   * // params: [false]
+   * // MySQL: UPDATE `users` SET `active` = ? ORDER BY `age` ASC LIMIT ?
+   * // params: [false, 10]
    * ```
    */
   orderBy(
@@ -365,7 +392,10 @@ export class UpdateBuilder<
     nulls?: "FIRST" | "LAST",
   ): unknown {
     const self = this as UpdateBuilder<DB, T, S, Dia, O, HasFrom>
-    if (typeof by === "string") assertOrderColumn(by)
+    if (typeof by === "string") {
+      assertOrderColumn(by)
+      assertColumnNames([by], self.#sources())
+    }
     const terms =
       typeof by === "function"
         ? orderingsOf((by as (t: unknown) => unknown)(self.#tables()()), direction, nulls)
@@ -388,17 +418,17 @@ export class UpdateBuilder<
    * @example
    * ```ts
    * mysqlDb.update("users").set({ active: false }).allRows().limit(10).toSQL()
-   * // MySQL: UPDATE `users` SET `active` = ? LIMIT 10
-   * // params: [false]
+   * // MySQL: UPDATE `users` SET `active` = ? LIMIT ?
+   * // params: [false, 10]
    * ```
    */
   limit(
     this: Needs<Dia, "UPDATE_ORDER_LIMIT", "UPDATE ... LIMIT">,
-    n: number,
+    n: number | PlaceholderMarker,
   ): UpdateBuilder<DB, T, S, Dia, O, HasFrom>
-  limit(this: unknown, n: number): unknown {
+  limit(this: unknown, n: number | PlaceholderMarker): unknown {
     return (this as UpdateBuilder<DB, T, S, Dia, O, HasFrom>).#next({
-      limit: Object.freeze({ type: "literal", value: nonNegativeInteger(n, ".limit()") }),
+      limit: rowCountNode(n, ".limit()"),
     })
   }
 
@@ -435,7 +465,7 @@ export class UpdateBuilder<
   ): UpdateBuilder<DB, T, S, Dia, Merge<Base<O>, AliasedFields<A>>, HasFrom>
   returning(this: unknown, ...args: unknown[]): unknown {
     const self = this as UpdateBuilder<DB, T, S, Dia, O, HasFrom>
-    const nodes = fieldNodes(args, "returning", self.#tables())
+    const nodes = fieldNodes(args, "returning", () => self.#sources())
     return self.#next({ returning: [...self.#state.returning, ...nodes] })
   }
 

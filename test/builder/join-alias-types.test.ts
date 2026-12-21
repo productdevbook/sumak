@@ -50,10 +50,12 @@ describe("innerJoin / leftJoin with an alias type the alias with the joined tabl
   })
 
   it("a column that only the left table has is rejected on the alias", () => {
-    db.selectFrom("users").innerJoin("posts", "p", ({ p, users }) => {
-      // @ts-expect-error posts has no `name` column
-      void p.name
-      return users.id.eq(users.id)
-    })
+    expect(() =>
+      db.selectFrom("users").innerJoin("posts", "p", ({ p, users }) => {
+        // @ts-expect-error posts has no `name` column
+        void p.name
+        return users.id.eq(users.id)
+      }),
+    ).toThrow('"name" is not a column of "p"')
   })
 })

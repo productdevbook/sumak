@@ -74,11 +74,11 @@ describe("parity: core DML", () => {
     )
   })
 
-  it("LIMIT / OFFSET with literal numbers inlines per dialect", () => {
+  it("LIMIT / OFFSET are parameters on every dialect", () => {
     assertParity((db) => db.selectFrom("users").selectAll().limit(10).offset(20), schema, {
-      pg: `SELECT * FROM "users" LIMIT 10 OFFSET 20`,
-      mysql: "SELECT * FROM `users` LIMIT 10 OFFSET 20",
-      sqlite: `SELECT * FROM "users" LIMIT 10 OFFSET 20`,
+      pg: { sql: `SELECT * FROM "users" LIMIT $1 OFFSET $2`, params: [10, 20] },
+      mysql: { sql: "SELECT * FROM `users` LIMIT ? OFFSET ?", params: [10, 20] },
+      sqlite: { sql: `SELECT * FROM "users" LIMIT ? OFFSET ?`, params: [10, 20] },
       // MSSQL has its own OFFSET … FETCH syntax — asserted separately.
       mssql: undefined,
     })

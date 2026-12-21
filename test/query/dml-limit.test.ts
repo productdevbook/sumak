@@ -41,9 +41,9 @@ describe("UPDATE and DELETE with a limit on PostgreSQL", () => {
       .returning("job_id")
       .toSQL()
     expect(q.sql).toBe(
-      'WITH "sumak_rows" AS MATERIALIZED (SELECT "job_id" FROM "jobs" WHERE ("state" = $1) ORDER BY "pri" ASC LIMIT 2 FOR UPDATE) DELETE FROM "jobs" WHERE ("job_id") IN (SELECT "job_id" FROM "sumak_rows") RETURNING "job_id"',
+      'WITH "sumak_rows" AS MATERIALIZED (SELECT "job_id" FROM "jobs" WHERE ("state" = $1) ORDER BY "pri" ASC LIMIT $2 FOR UPDATE) DELETE FROM "jobs" WHERE ("job_id") IN (SELECT "job_id" FROM "sumak_rows") RETURNING "job_id"',
     )
-    expect(q.params).toEqual(["done"])
+    expect(q.params).toEqual(["done", 2])
   })
 
   it("keeps the statement's CTE in front and numbers the parameters in order", () => {
@@ -62,15 +62,15 @@ describe("UPDATE and DELETE with a limit on PostgreSQL", () => {
       .limit(1)
       .toSQL()
     expect(q.sql).toBe(
-      'WITH "ready" AS (SELECT "n" FROM "bare" WHERE ("n" > $1)), "sumak_rows" AS MATERIALIZED (SELECT "job_id" FROM "jobs" WHERE ("state" = $2) ORDER BY "pri" ASC LIMIT 1 FOR UPDATE) UPDATE "jobs" SET "state" = $3, "pri" = ("pri" + $4) WHERE ("job_id") IN (SELECT "job_id" FROM "sumak_rows")',
+      'WITH "ready" AS (SELECT "n" FROM "bare" WHERE ("n" > $1)), "sumak_rows" AS MATERIALIZED (SELECT "job_id" FROM "jobs" WHERE ("state" = $2) ORDER BY "pri" ASC LIMIT $3 FOR UPDATE) UPDATE "jobs" SET "state" = $4, "pri" = ("pri" + $5) WHERE ("job_id") IN (SELECT "job_id" FROM "sumak_rows")',
     )
-    expect(q.params).toEqual([3, "new", "run", 1])
+    expect(q.params).toEqual([3, "new", 1, "run", 1])
   })
 
   it("matches a composite primary key", () => {
     const q = pg.update("parts").set({ n: 1 }).allRows().orderBy("n").limit(3).toSQL()
     expect(q.sql).toBe(
-      'WITH "sumak_rows" AS MATERIALIZED (SELECT "a", "b" FROM "parts" ORDER BY "n" ASC LIMIT 3 FOR UPDATE) UPDATE "parts" SET "n" = $1 WHERE ("a", "b") IN (SELECT "a", "b" FROM "sumak_rows")',
+      'WITH "sumak_rows" AS MATERIALIZED (SELECT "a", "b" FROM "parts" ORDER BY "n" ASC LIMIT $1 FOR UPDATE) UPDATE "parts" SET "n" = $2 WHERE ("a", "b") IN (SELECT "a", "b" FROM "sumak_rows")',
     )
   })
 
@@ -81,9 +81,9 @@ describe("UPDATE and DELETE with a limit on PostgreSQL", () => {
       .limit(2)
       .toSQL()
     expect(q.sql).toBe(
-      'WITH "sumak_rows" AS MATERIALIZED (SELECT "job_id" FROM "jobs" WHERE (("state" = $1) AND ("org_id" = $2)) LIMIT 2 FOR UPDATE) DELETE FROM "jobs" WHERE ("job_id") IN (SELECT "job_id" FROM "sumak_rows")',
+      'WITH "sumak_rows" AS MATERIALIZED (SELECT "job_id" FROM "jobs" WHERE (("state" = $1) AND ("org_id" = $2)) LIMIT $3 FOR UPDATE) DELETE FROM "jobs" WHERE ("job_id") IN (SELECT "job_id" FROM "sumak_rows")',
     )
-    expect(q.params).toEqual(["done", 7])
+    expect(q.params).toEqual(["done", 7, 2])
   })
 
   it("needs a primary key, a limit and no CTE of the same name", () => {
@@ -113,13 +113,13 @@ describe("UPDATE and DELETE with a limit on SQL Server", () => {
       .returning("job_id", "state")
       .toSQL()
     expect(q.sql).toBe(
-      "WITH [sumak_rows] AS (SELECT TOP (2) * FROM [jobs] WHERE ([state] = @p0) ORDER BY [pri] DESC) UPDATE [sumak_rows] SET [state] = @p1, [pri] = ([pri] + @p2) OUTPUT INSERTED.[job_id], INSERTED.[state]",
+      "WITH [sumak_rows] AS (SELECT TOP (@p0) * FROM [jobs] WHERE ([state] = @p1) ORDER BY [pri] DESC) UPDATE [sumak_rows] SET [state] = @p2, [pri] = ([pri] + @p3) OUTPUT INSERTED.[job_id], INSERTED.[state]",
     )
-    expect(q.params).toEqual(["new", "run", 1])
+    expect(q.params).toEqual([2, "new", "run", 1])
     expect(
       mssql.deleteFrom("jobs").allRows().orderBy("pri").limit(2).returning("job_id").toSQL().sql,
     ).toBe(
-      "WITH [sumak_rows] AS (SELECT TOP (2) * FROM [jobs] ORDER BY [pri] ASC) DELETE FROM [sumak_rows] OUTPUT DELETED.[job_id]",
+      "WITH [sumak_rows] AS (SELECT TOP (@p0) * FROM [jobs] ORDER BY [pri] ASC) DELETE FROM [sumak_rows] OUTPUT DELETED.[job_id]",
     )
   })
 
@@ -144,7 +144,7 @@ describe("UPDATE and DELETE with a limit on SQL Server", () => {
   it("scopes the limited rows to the tenant and needs a limit", () => {
     const db = sumak({ dialect: mssqlDialect(), schema, plugins: [tenant()] })
     expect(db.deleteFrom("jobs").allRows().limit(2).toSQL().sql).toBe(
-      "WITH [sumak_rows] AS (SELECT TOP (2) * FROM [jobs] WHERE ([org_id] = @p0)) DELETE FROM [sumak_rows]",
+      "WITH [sumak_rows] AS (SELECT TOP (@p0) * FROM [jobs] WHERE ([org_id] = @p1)) DELETE FROM [sumak_rows]",
     )
     expect(() => mssql.deleteFrom("jobs").allRows().orderBy("pri").toSQL()).toThrow(
       UnsupportedDialectFeatureError,

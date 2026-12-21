@@ -331,6 +331,27 @@ describe("the rest of the block, executed", () => {
     expect(result.rows.map((r) => r.all_prices).sort()).toEqual([1, 2])
   })
 
+  it("keeps the number of a limit in the text of the body", async () => {
+    await pg.exec("DELETE FROM products")
+    await pg.exec("INSERT INTO products (name, price) VALUES ('x', 1), ('y', 2), ('z', 3)")
+
+    const fn = createFunction("second_price")
+      .returns("SETOF integer")
+      .orReplace()
+      .plpgsql((b) => {
+        b.returnQuery(
+          db.selectFrom("products").select("price").orderBy("price").limit(1).offset(1).build(),
+        )
+      })
+
+    const { sql, params } = compileDDL(db, fn.buildNode())
+    expect(sql).toContain("LIMIT 1 OFFSET 1")
+    expect(params).toEqual([])
+    await pg.exec(sql)
+    const result = await pg.query<{ second_price: number }>("SELECT * FROM second_price()")
+    expect(result.rows).toEqual([{ second_price: 2 }])
+  })
+
   it("opens a nested block with its own declarations", async () => {
     const fn = createFunction("nested_scope")
       .returns("integer")

@@ -57,19 +57,31 @@ describe.each(Object.entries(roots))("forSystemTime() on %s", (_, root) => {
 describe("limit and offset that are allowed", () => {
   it("0 is a limit and an offset", () => {
     expectSql((r) => r.selectFrom("events").select("id").orderBy("id").limit(0).offset(0), {
-      pg: ['SELECT "id" FROM "events" ORDER BY "id" ASC LIMIT 0 OFFSET 0'],
-      mysql: ["SELECT `id` FROM `events` ORDER BY `id` ASC LIMIT 0 OFFSET 0"],
-      sqlite: ['SELECT "id" FROM "events" ORDER BY "id" ASC LIMIT 0 OFFSET 0'],
-      mssql: ["SELECT [id] FROM [events] ORDER BY [id] ASC OFFSET 0 ROWS FETCH NEXT 0 ROWS ONLY"],
+      pg: ['SELECT "id" FROM "events" ORDER BY "id" ASC LIMIT $1 OFFSET $2', [0, 0]],
+      mysql: ["SELECT `id` FROM `events` ORDER BY `id` ASC LIMIT ? OFFSET ?", [0, 0]],
+      sqlite: ['SELECT "id" FROM "events" ORDER BY "id" ASC LIMIT ? OFFSET ?', [0, 0]],
+      mssql: ["SELECT TOP (@p0) [id] FROM [events] ORDER BY [id] ASC", [0]],
     })
   })
 
-  it("an ordinary limit prints as before", () => {
+  it("SQL Server gets no FETCH NEXT 0, which it refuses", () => {
+    const events = () => roots.mssql.selectFrom("events").select("id")
+    expect(events().orderBy("id").limit(0).offset(5).toSQL().sql).toBe(
+      "SELECT TOP (@p0) [id] FROM [events] ORDER BY [id] ASC",
+    )
+    const union = events().union(events()).orderBy("id")
+    expect(union.limit(0).toSQL().sql).toBe(
+      "SELECT [id] FROM [events] UNION SELECT [id] FROM [events] ORDER BY [id] ASC OFFSET 9223372036854775807 ROWS",
+    )
+    expect(union.limit(0).offset(5).toSQL().sql).toBe(union.limit(0).toSQL().sql)
+  })
+
+  it("an ordinary limit is a parameter", () => {
     expectSql((r) => r.selectFrom("events").select("id").limit(5), {
-      pg: ['SELECT "id" FROM "events" LIMIT 5'],
-      mysql: ["SELECT `id` FROM `events` LIMIT 5"],
-      sqlite: ['SELECT "id" FROM "events" LIMIT 5'],
-      mssql: ["SELECT TOP 5 [id] FROM [events]"],
+      pg: ['SELECT "id" FROM "events" LIMIT $1', [5]],
+      mysql: ["SELECT `id` FROM `events` LIMIT ?", [5]],
+      sqlite: ['SELECT "id" FROM "events" LIMIT ?', [5]],
+      mssql: ["SELECT TOP (@p0) [id] FROM [events]", [5]],
     })
   })
 })
@@ -92,12 +104,14 @@ describe("UPDATE and DELETE limit", () => {
   })
 
   it("a limit of 3 still prints", () => {
-    expect(writeRoots.mysql.update("users").set({ name: "x" }).allRows().limit(3).toSQL().sql).toBe(
-      "UPDATE `users` SET `name` = ? LIMIT 3",
-    )
-    expect(writeRoots.mysql.deleteFrom("users").allRows().limit(3).toSQL().sql).toBe(
-      "DELETE FROM `users` LIMIT 3",
-    )
+    expect(writeRoots.mysql.update("users").set({ name: "x" }).allRows().limit(3).toSQL()).toEqual({
+      sql: "UPDATE `users` SET `name` = ? LIMIT ?",
+      params: ["x", 3],
+    })
+    expect(writeRoots.mysql.deleteFrom("users").allRows().limit(3).toSQL()).toEqual({
+      sql: "DELETE FROM `users` LIMIT ?",
+      params: [3],
+    })
   })
 })
 

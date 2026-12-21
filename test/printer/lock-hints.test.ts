@@ -37,9 +37,9 @@ describe("row locks as table hints on SQL Server", () => {
       .lock({ mode: "update", skipLocked: true })
       .toSQL()
     expect(q.sql).toBe(
-      "SELECT TOP 1 [id] FROM [job] WITH (UPDLOCK, ROWLOCK, READPAST) WHERE ([state] = @p0) ORDER BY [id] ASC",
+      "SELECT TOP (@p0) [id] FROM [job] WITH (UPDLOCK, ROWLOCK, READPAST) WHERE ([state] = @p1) ORDER BY [id] ASC",
     )
-    expect(q.params).toEqual(["ready"])
+    expect(q.params).toEqual([1, "ready"])
   })
 
   it.each([
@@ -83,7 +83,7 @@ describe("row locks as table hints on SQL Server", () => {
   it("locks inside a CTE or a subquery that asks for it", () => {
     const next = jobs().orderBy("id").limit(2).lock(update)
     expect(db.with("next", next).selectFrom("next").select("id").toSQL().sql).toBe(
-      "WITH [next] AS (SELECT TOP 2 [id] FROM [job] WITH (UPDLOCK, ROWLOCK) ORDER BY [id] ASC) SELECT [id] FROM [next]",
+      "WITH [next] AS (SELECT TOP (@p0) [id] FROM [job] WITH (UPDLOCK, ROWLOCK) ORDER BY [id] ASC) SELECT [id] FROM [next]",
     )
   })
 

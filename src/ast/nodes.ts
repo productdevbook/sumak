@@ -693,6 +693,12 @@ export interface InsertNode {
   source?: SelectNode
   defaultValues?: boolean
   /**
+   * Set to send `values` as one array per column: `SELECT * FROM unnest($1::int4[], …)`.
+   * PostgreSQL only. `types` holds the element type of each column, filled in from the schema when
+   * the statement is compiled; a column without one holds the same expression in every row.
+   */
+  unnest?: { readonly types?: readonly (string | undefined)[] }
+  /**
    * SQL:2003 `OVERRIDING { SYSTEM | USER } VALUE` clause. Sits between
    * the column list and `VALUES` / `SELECT`. `"SYSTEM"` lets an INSERT
    * provide a value for a column declared `GENERATED ALWAYS AS IDENTITY`
@@ -723,6 +729,8 @@ export interface ConflictKey {
 export interface OnConflictNode {
   columns: string[]
   constraint?: string
+  /** The predicate of a partial unique index, printed after the columns. `where` is the one of DO UPDATE. */
+  targetWhere?: ExpressionNode
   action: "nothing" | { set: { column: string; value: ExpressionNode }[] }
   where?: ExpressionNode
   /** Every unique key the schema declares; set for SQL Server, which prints a MERGE. */

@@ -7,6 +7,7 @@ import type {
   SelectNode,
   TableRefNode,
 } from "../ast/nodes.ts"
+import { assertConstantTarget } from "../ast/parameterless.ts"
 import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { CompiledQueryFn } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
@@ -27,7 +28,9 @@ import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { Aliased, ExpressionLike, RowSource } from "./expression.ts"
-import type { AnyOf, Gate, In } from "./gate.ts"
+import type { AnyOf, Gate, In, Needs } from "./gate.ts"
+import type { ScopeSource } from "./known-columns.ts"
+import { assertColumnNames, writeSources } from "./known-columns.ts"
 import type { Merge, Tables, TypeOfColumn, UniqueName } from "./scope.ts"
 import { tableProxies } from "./scope.ts"
 import type { TableAlias } from "./select.ts"
@@ -82,9 +85,17 @@ type CanUpsert<D extends SQLDialect> = AnyOf<
   Supports<D, "ON_DUPLICATE_KEY_UPDATE">
 >
 
+/** The refused form extends the allowed one, so a builder of one dialect stays assignable to `SQLDialect`. */
+type UnnestOptions<D extends SQLDialect> = { readonly strategy: "unnest" } & Needs<
+  D,
+  "PG_ARRAY_FNS",
+  `values(rows, { strategy: "unnest" })`
+>
+
 type Target =
   | {
       readonly columns: readonly string[]
+      readonly where?: ExpressionNode
       readonly constraint?: undefined
     }
   | { readonly constraint: string; readonly columns?: undefined }
@@ -108,6 +119,7 @@ export interface InsertState {
   readonly rows: readonly (readonly (readonly [string, ExpressionNode])[])[]
   readonly source: { readonly columns: readonly string[]; readonly query: SelectNode } | undefined
   readonly defaultValues: boolean
+  readonly unnest: boolean
   readonly returning: readonly ExpressionNode[]
   readonly conflict: Conflict | undefined
   readonly insertMode: InsertMode | undefined
@@ -170,8 +182,24 @@ export class InsertBuilder<
     return new InsertBuilder<DB, T, Dia, O2>(this.#ctx, { ...this.#state, ...patch })
   }
 
-  #tables(): () => unknown {
-    return () => tableProxies([this.#state.alias])
+  #sources(): ScopeSource[] {
+    return writeSources(this.#state.table, [], this.#ctx.schema, [])
+  }
+
+  #targetWhere(where: unknown): { where?: ExpressionNode } {
+    if (where === undefined) return {}
+    const dialect = this.#ctx.dialect.name
+    if (dialect !== "pg" && dialect !== "sqlite") {
+      throw new UnsupportedDialectFeatureError(dialect, "onConflict(columns, { where })")
+    }
+    const node = predicateOf(
+      where,
+      ".onConflict where",
+      () => tableProxies(this.#sources()),
+      unwrapPredicate,
+    )
+    assertConstantTarget(node)
+    return { where: stripAlias(node, this.#state.alias) }
   }
 
   #assertSource(kind: string): void {
@@ -203,9 +231,37 @@ export class InsertBuilder<
    * // INSERT INTO "users" ("name", "email") VALUES ($1, $2), ($3, $4)
    * // params: ["Ada", "ada@example.com", "Bob", "bob@example.com"]
    * ```
+   *
+   * `{ strategy: "unnest" }` sends one array per column (PostgreSQL), so the statement text is the
+   * same for 1 and for 10,000 rows and the parameter limit does not grow with them. Every row
+   * sets the same columns, with plain values, and no column is itself an array.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users")
+   *   .values(
+   *     [{ name: "Ada", email: "ada@example.com" }, { name: "Bob", email: "bob@example.com" }],
+   *     { strategy: "unnest" },
+   *   )
+   *   .toSQL()
+   * // INSERT INTO "users" ("name", "email") SELECT * FROM unnest($1::text[], $2::text[])
+   * // params: [["Ada", "Bob"], ["ada@example.com", "bob@example.com"]]
+   * ```
    */
-  values(rows: InsertRow<DB[T]> | readonly InsertRow<DB[T]>[]): InsertBuilder<DB, T, Dia, O> {
+  values(
+    rows: InsertRow<DB[T]> | readonly InsertRow<DB[T]>[],
+    options?: UnnestOptions<Dia>,
+  ): InsertBuilder<DB, T, Dia, O> {
     this.#assertSource("values()")
+    const strategy = (options as unknown as { strategy?: unknown } | undefined)?.strategy
+    if (strategy !== undefined) {
+      if (strategy !== "unnest") {
+        throw new InvalidArgumentError(
+          `values(): strategy takes "unnest", got ${String(strategy)}.`,
+        )
+      }
+      assertFeature(this.#ctx.dialect.name, "PG_ARRAY_FNS")
+    }
     const list: readonly unknown[] = Array.isArray(rows) ? rows : [rows]
     if (list.length === 0) {
       throw new EmptyQueryError(
@@ -225,7 +281,10 @@ export class InsertBuilder<
       }
       return entries
     })
-    return this.#next({ rows: [...this.#state.rows, ...added] })
+    return this.#next({
+      rows: [...this.#state.rows, ...added],
+      unnest: strategy === "unnest" || this.#state.unnest,
+    })
   }
 
   /**
@@ -379,6 +438,21 @@ export class InsertBuilder<
    * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) ON CONFLICT DO NOTHING
    * // params: ["Ada", "ada@example.com"]
    * ```
+   *
+   * `where` names a partial unique index by its predicate (PostgreSQL and SQLite). It takes no
+   * parameters: write constants with `sql.lit()`.
+   *
+   * @example
+   * ```ts
+   * db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .onConflict(["email"], { where: ({ users }) => users.age.isNull() })
+   *   .doUpdate(({ excluded }) => ({ name: excluded.name }))
+   *   .toSQL()
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) ON CONFLICT ("email") WHERE
+   * //   ("age" IS NULL) DO UPDATE SET "name" = "excluded"."name"
+   * // params: ["Ada", "ada@example.com"]
+   * ```
    */
   onConflict(
     this: Gate<Dia, Supports<Dia, "ON_CONFLICT_CONSTRAINT">, "ON CONFLICT ON CONSTRAINT">,
@@ -386,21 +460,34 @@ export class InsertBuilder<
   ): ConflictBuilder<DB, T, Dia, O, true>
   onConflict(this: Gate<Dia, CanUpsert<Dia>, "ON CONFLICT">): ConflictBuilder<DB, T, Dia, O, false>
   onConflict(
+    this: Gate<Dia, In<Dia, "pg" | "sqlite">, "onConflict(columns, { where })">,
+    target: readonly [keyof DB[T] & string, ...(keyof DB[T] & string)[]],
+    options: { readonly where: Predicate<Scope<DB, T>> },
+  ): ConflictBuilder<DB, T, Dia, O, true>
+  onConflict(
     this: Gate<Dia, CanUpsert<Dia>, "ON CONFLICT">,
     target: readonly [keyof DB[T] & string, ...(keyof DB[T] & string)[]],
   ): ConflictBuilder<DB, T, Dia, O, true>
-  onConflict(this: unknown, target?: readonly string[] | { constraint: string }): unknown {
+  onConflict(
+    this: unknown,
+    target?: readonly string[] | { constraint: string },
+    options?: { readonly where?: unknown },
+  ): unknown {
     const self = this as InsertBuilder<DB, T, Dia, O>
     let resolved: Target | undefined
     if (target === undefined) {
       resolved = undefined
     } else if (Array.isArray(target)) {
-      resolved = { columns: target as readonly string[] }
+      assertColumnNames(target, self.#sources())
+      resolved = { columns: target as readonly string[], ...self.#targetWhere(options?.where) }
     } else {
       resolved = { constraint: (target as { constraint: string }).constraint }
     }
+    if (options?.where !== undefined && resolved?.columns === undefined) {
+      throw new InvalidArgumentError("onConflict() takes a where only with conflict columns.")
+    }
     return new ConflictBuilder<DB, T, Dia, O, boolean>(
-      self.#state.alias,
+      self.#sources()[0]!,
       resolved,
       (conflict) => self.#next({ conflict }),
       writeTarget(self.#ctx, self.#state.table),
@@ -439,7 +526,7 @@ export class InsertBuilder<
   ): InsertBuilder<DB, T, Dia, Merge<Base<O>, AliasedFields<A>>>
   returning(this: unknown, ...args: unknown[]): unknown {
     const self = this as InsertBuilder<DB, T, Dia, O>
-    const nodes = fieldNodes(args, "returning", self.#tables())
+    const nodes = fieldNodes(args, "returning", () => self.#sources())
     return self.#next({ returning: [...self.#state.returning, ...nodes] })
   }
 
@@ -615,6 +702,7 @@ export class InsertBuilder<
     }
     if (source) node.source = source
     if (st.defaultValues) node.defaultValues = true
+    if (st.unnest) node.unnest = {}
     if (st.insertMode) node.insertMode = st.insertMode
     if (st.overriding) node.overriding = st.overriding
     if (st.label !== undefined) node.label = st.label
@@ -651,6 +739,7 @@ export class InsertBuilder<
       }
       if (target?.constraint) out.constraint = target.constraint
       if (this.#ctx.dialect.name === "mssql" && written) out.keys = conflictKeysOf(written)
+      if (target?.columns && target.where) out.targetWhere = target.where
       if (action.kind === "update" && action.where) out.where = action.where
       node.onConflict = out
       return
@@ -842,19 +931,19 @@ export class ConflictBuilder<
   O,
   HasTarget extends boolean,
 > {
-  readonly #alias: string
+  readonly #row: ScopeSource
   readonly #target: Target | undefined
   readonly #done: (conflict: Conflict) => unknown
   readonly #write: WriteTarget | undefined
 
   /** @internal */
   constructor(
-    alias: string,
+    row: ScopeSource,
     target: Target | undefined,
     done: (conflict: Conflict) => unknown,
     write?: WriteTarget,
   ) {
-    this.#alias = alias
+    this.#row = row
     this.#target = target
     this.#done = done
     this.#write = write
@@ -914,7 +1003,8 @@ export class ConflictBuilder<
         ".doUpdate() needs a conflict target: pass the columns to onConflict([...]). Without one only .doNothing() is valid.",
       )
     }
-    const tables = () => tableProxies([self.#alias, "excluded"])
+    const tables = () =>
+      tableProxies([self.#row, { alias: "excluded", columns: self.#row.columns }])
     const assigned = assignments(set, tables, "doUpdate", self.#write)
     const condition =
       where === undefined
@@ -938,6 +1028,7 @@ export function insertInto<DB, T extends keyof DB & string, Dia extends SQLDiale
     rows: [],
     source: undefined,
     defaultValues: false,
+    unnest: false,
     returning: [],
     conflict: undefined,
     insertMode: undefined,

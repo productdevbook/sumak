@@ -17,7 +17,7 @@ import type {
 } from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
 import { unwrapPredicate } from "../ast/typed-expression.ts"
-import type { CompiledQueryFn } from "../builder/compiled.ts"
+import type { CompiledQueryFn, PlaceholderMarker } from "../builder/compiled.ts"
 import { ExplainBuilder } from "../builder/explain.ts"
 import { compiledFor } from "../builder/runners.ts"
 import type { Supports } from "../dialect/features.ts"
@@ -43,9 +43,10 @@ import { schemaTableKeys } from "../plugin/table-key.ts"
 import type { Problem } from "../schema/schema-types.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, JoinType, SetOperator, SQLDialect } from "../types.ts"
-import { checkFrame, nonNegativeInteger } from "../utils/integer.ts"
+import { checkFrame } from "../utils/integer.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { QueryContext } from "./context.ts"
+import { countOf, countRows, runCount } from "./count-query.ts"
 import type { ExpressionLike, RowSource, WindowSpec } from "./expression.ts"
 import {
   Aliased,
@@ -61,19 +62,25 @@ import {
 } from "./expression.ts"
 import { deepFreeze } from "./freeze.ts"
 import type { Gate } from "./gate.ts"
+import type { ScopeRef, ScopeSource, VisibleCte } from "./known-columns.ts"
+import { assertColumnNames, scopeSources } from "./known-columns.ts"
+import { outputName } from "./map-names.ts"
+import { rowCountNode } from "./row-count.ts"
 import type {
   AllColumns,
   AmbiguousName,
+  IsUnion,
   Merge,
   NullRow,
   NullScope,
   Tables,
   TypeOfColumn,
   ColumnName,
-  IsUnion,
   Unambiguous,
 } from "./scope.ts"
 import { tableProxies, unqualify } from "./scope.ts"
+import type { Equalities } from "./where-eq.ts"
+import { equalities } from "./where-eq.ts"
 
 type NoColumns = Record<never, never>
 
@@ -207,6 +214,8 @@ interface State {
   readonly withTies: boolean
   readonly offset: ExpressionNode | undefined
   readonly ctes: Chain<CTENode> | undefined
+  /** The CTEs of the statement this query is a part of: a recursive step reads them by name. */
+  readonly outerCtes: readonly VisibleCte[]
   readonly setOps: Chain<{ op: SetOperator; query: SelectNode }> | undefined
   readonly lock: LockClause | undefined
   readonly windows: Chain<NamedWindow> | undefined
@@ -226,10 +235,6 @@ function attachSetOp(query: SelectNode, next: { op: SetOperator; query: SelectNo
 }
 
 const TRUE: ExpressionNode = Object.freeze({ type: "literal", value: true })
-
-function literal(value: number): ExpressionNode {
-  return { type: "literal", value }
-}
 
 function nameNode(name: string): ExpressionNode {
   return { type: "column_ref", column: name, table: undefined }
@@ -281,12 +286,28 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     return new SelectBuilder<S2, O2, D2, Dia>(this.#ctx, { ...this.#state, ...patch })
   }
 
-  #tables(extra?: string): () => unknown {
-    return () => {
-      const aliases = toArray(this.#state.aliases)
-      if (extra !== undefined) aliases.push(extra)
-      return tableProxies(aliases)
-    }
+  #ctes(): VisibleCte[] {
+    return [...this.#state.outerCtes, ...toArray(this.#state.ctes)]
+  }
+
+  #sources(extra?: ScopeRef): ScopeSource[] {
+    const { from, joins } = this.#state
+    const refs = [from, ...toArray(joins).map((j) => j.table), extra]
+    return scopeSources(refs, this.#ctx.schema, this.#ctes())
+  }
+
+  #tables(extra?: ScopeRef): () => unknown {
+    return () => tableProxies(this.#sources(extra))
+  }
+
+  /** The nodes of names a clause takes, which may also be the aliases of the select list. */
+  #named(names: unknown[]): ExpressionNode[] {
+    assertColumnNames(
+      names,
+      this.#sources(),
+      () => new Set(toArray(this.#state.columns).flatMap((c) => outputName(c) ?? [])),
+    )
+    return names.map((n) => Object.freeze(nameNode(n as string)))
   }
 
   /**
@@ -324,6 +345,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
       const fields = first(this.#tables()())
       this.#addFields(fields, added)
     } else if (typeof first === "string") {
+      assertColumnNames(args, this.#sources())
       for (const name of args) added.push(Object.freeze(nameNode(name as string)))
     } else if (first instanceof Aliased) {
       for (const item of args as Aliased<unknown, string>[]) {
@@ -489,7 +511,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     const nodes =
       typeof args[0] === "function"
         ? expressionsOf((args[0] as (t: unknown) => unknown)(this.#tables()()), "distinctOn")
-        : args.map((n) => Object.freeze(nameNode(n as string)))
+        : this.#named(args)
     return this.#next({ distinct: true, distinctOn: nodes })
   }
 
@@ -511,6 +533,31 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
         ? Object.freeze({ type: "binary_op", op: "AND", left: current, right: node })
         : node,
     })
+  }
+
+  /**
+   * Adds an equality for every key of the object; `null` means `IS NULL`. The keys are columns
+   * of the `selectFrom()` table, so call it before a join. A key that is `undefined` throws.
+   *
+   * The keys choose the columns, so write them yourself: an object from a request would let the
+   * caller choose what to filter by.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id").whereEq({ active: true, age: null }).toSQL()
+   * // SELECT "id" FROM "users" WHERE (("active" = $1) AND ("age" IS NULL))
+   * // params: [true]
+   * ```
+   */
+  whereEq(
+    this: IsUnion<keyof S> extends true
+      ? Problem<"whereEq() reads the selectFrom() table: call it before the joins, or use where()">
+      : unknown,
+    values: Equalities<S[keyof S]>,
+  ): SelectBuilder<S, O, D, Dia>
+  whereEq(this: unknown, values: unknown): unknown {
+    const self = this as SelectBuilder<S, O, D, Dia>
+    return self.where(equalities(values, self.#sources()[0]!))
   }
 
   /**
@@ -584,7 +631,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     const nodes =
       typeof args[0] === "function"
         ? expressionsOf((args[0] as (t: unknown) => unknown)(this.#tables()()), "groupBy")
-        : args.map((n) => Object.freeze(nameNode(n as string)))
+        : this.#named(args)
     let groupBy = this.#state.groupBy
     for (const node of nodes) groupBy = push(groupBy, node)
     return this.#next({ groupBy })
@@ -620,44 +667,60 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     const terms =
       typeof by === "function"
         ? orderingsOf(by(this.#tables()()), direction, nulls)
-        : [orderNode(new OrderTerm(nameNode(by as string), direction, nulls))]
+        : this.#named([by]).map((n) => orderNode(new OrderTerm(n, direction, nulls)))
     let orderBy = this.#state.orderBy
     for (const term of terms) orderBy = push(orderBy, term)
     return this.#next({ orderBy })
   }
 
   /**
-   * Returns at most `n` rows. `n` is a non-negative integer. `withTies` also keeps the rows that
-   * sort equal to the last one, so it needs `orderBy()`; MySQL and SQLite rank a derived table for
-   * it, which takes no `offset()`, `distinct()` or set operation.
+   * Returns at most `n` rows. `n` is a non-negative integer, sent as a parameter, or a
+   * `placeholder()` that a compiled query checks at every call. `withTies` also keeps the rows
+   * that sort equal to the last one, so it needs `orderBy()`; MySQL and SQLite rank a derived
+   * table for it, which takes no `offset()`, `distinct()` or set operation.
    *
    * @example
    * ```ts
    * db.selectFrom("users").select("id").limit(10).toSQL()
-   * // SELECT "id" FROM "users" LIMIT 10
+   * // SELECT "id" FROM "users" LIMIT $1
+   * // params: [10]
+   *
+   * const page = db.selectFrom("users")
+   *   .select("id")
+   *   .limit(placeholder("pageSize"))
+   *   .toCompiled<{ pageSize: number }>()
+   * page({ pageSize: 20 })
+   * // SELECT "id" FROM "users" LIMIT $1
+   * // params: [20]
    *
    * db.selectFrom("users").select("id").orderBy("age", "DESC").limit(10, { withTies: true }).toSQL()
-   * // SELECT "id" FROM "users" ORDER BY "age" DESC FETCH FIRST 10 ROWS WITH TIES
+   * // SELECT "id" FROM "users" ORDER BY "age" DESC FETCH FIRST $1 ROWS WITH TIES
+   * // params: [10]
    * ```
    */
-  limit(n: number, options?: { withTies?: boolean }): SelectBuilder<S, O, D, Dia> {
+  limit(
+    n: number | PlaceholderMarker,
+    options?: { withTies?: boolean },
+  ): SelectBuilder<S, O, D, Dia> {
     return this.#next({
-      limit: Object.freeze(literal(nonNegativeInteger(n, ".limit()"))),
+      limit: rowCountNode(n, ".limit()"),
       withTies: options?.withTies === true,
     })
   }
 
   /**
-   * Skips the first `n` rows. `n` is a non-negative integer.
+   * Skips the first `n` rows. `n` is a non-negative integer, sent as a parameter, or a
+   * `placeholder()`. SQL Server needs an `orderBy()`, also for `offset(0)`.
    *
    * @example
    * ```ts
    * db.selectFrom("users").select("id").orderBy("id").limit(10).offset(20).toSQL()
-   * // SELECT "id" FROM "users" ORDER BY "id" ASC LIMIT 10 OFFSET 20
+   * // SELECT "id" FROM "users" ORDER BY "id" ASC LIMIT $1 OFFSET $2
+   * // params: [10, 20]
    * ```
    */
-  offset(n: number): SelectBuilder<S, O, D, Dia> {
-    return this.#next({ offset: Object.freeze(literal(nonNegativeInteger(n, ".offset()"))) })
+  offset(n: number | PlaceholderMarker): SelectBuilder<S, O, D, Dia> {
+    return this.#next({ offset: rowCountNode(n, ".offset()") })
   }
 
   /**
@@ -1048,8 +1111,9 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    *   .select("name", "title")
    *   .toSQL()
    * // SELECT "name", "title" FROM "users" INNER JOIN LATERAL (SELECT "title" FROM
-   * //   "posts" WHERE ("userId" = "users"."id") LIMIT 1) AS "latest" ON TRUE
-   * // SQL Server: SELECT [name], [title] FROM [users] CROSS APPLY (SELECT TOP 1 [title]
+   * //   "posts" WHERE ("userId" = "users"."id") LIMIT $1) AS "latest" ON TRUE
+   * // params: [1]
+   * // SQL Server: SELECT [name], [title] FROM [users] CROSS APPLY (SELECT TOP (@p0) [title]
    * //   FROM [posts] WHERE ([userId] = [users].[id])) AS [latest]
    * ```
    */
@@ -1074,8 +1138,9 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    *   .select("name", "title")
    *   .toSQL()
    * // SELECT "name", "title" FROM "users" LEFT JOIN LATERAL (SELECT "title" FROM "posts"
-   * //   WHERE ("userId" = "users"."id") LIMIT 1) AS "latest" ON TRUE
-   * // SQL Server: SELECT [name], [title] FROM [users] OUTER APPLY (SELECT TOP 1 [title]
+   * //   WHERE ("userId" = "users"."id") LIMIT $1) AS "latest" ON TRUE
+   * // params: [1]
+   * // SQL Server: SELECT [name], [title] FROM [users] OUTER APPLY (SELECT TOP (@p0) [title]
    * //   FROM [posts] WHERE ([userId] = [users].[id])) AS [latest]
    * ```
    */
@@ -1104,7 +1169,8 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    *   .select("name", "title")
    *   .toSQL()
    * // SELECT "name", "title" FROM "users" CROSS JOIN LATERAL (SELECT "title" FROM
-   * //   "posts" WHERE ("userId" = "users"."id") LIMIT 1) AS "latest"
+   * //   "posts" WHERE ("userId" = "users"."id") LIMIT $1) AS "latest"
+   * // params: [1]
    * ```
    */
   crossJoinLateral<A extends string, R>(
@@ -1152,7 +1218,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
         ? undefined
         : lateral && on === undefined
           ? TRUE
-          : predicateNode(on, `.${type.toLowerCase()}Join`, this.#tables(alias))
+          : predicateNode(on, `.${type.toLowerCase()}Join`, this.#tables(table))
     const join: JoinNode = Object.freeze({
       type: "join",
       joinType: type,
@@ -1200,8 +1266,8 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    *   .select("id", "name")
    *   .cursor(({ users }) => users.id.asc(), { after: 10, limit: 20 })
    *   .toSQL()
-   * // SELECT "id", "name" FROM "users" WHERE ("id" > $1) ORDER BY "id" ASC LIMIT 20
-   * // params: [10]
+   * // SELECT "id", "name" FROM "users" WHERE ("id" > $1) ORDER BY "id" ASC LIMIT $2
+   * // params: [10, 20]
    * ```
    */
   cursor<const K extends Ordering | readonly Ordering[]>(
@@ -1278,7 +1344,7 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
     step: (root: QueryRoot<D & { [K in N]: R }, Dia>) => RowSource<R2> & StepMatch<R, R2>,
     options?: { distinct?: boolean },
   ): SelectBuilder<S, O, D & { [K in N]: R }, Dia> {
-    const cte = recursiveCte(this.#ctx, name, seed, step, options)
+    const cte = recursiveCte(this.#ctx, this.#ctes(), name, seed, step, options)
     return this.#next<S, O, D & { [K in N]: R }>({ ctes: push(this.#state.ctes, cte) })
   }
 
@@ -1331,7 +1397,8 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
    * @example
    * ```ts
    * db.selectFrom("users").select("id").limit(10).offset(20).clearOffset().toSQL()
-   * // SELECT "id" FROM "users" LIMIT 10
+   * // SELECT "id" FROM "users" LIMIT $1
+   * // params: [10]
    * ```
    */
   clearOffset(): SelectBuilder<S, O, D, Dia> {
@@ -1567,6 +1634,36 @@ export class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect> impleme
   }
 
   /**
+   * Runs a query that counts the rows this one returns, and returns the number. A limit and an
+   * offset count too: remove them for the total of a page, with `clearLimit()` and
+   * `clearOffset()`. An ordering that changes nothing is left out.
+   *
+   * @example
+   * ```ts
+   * const total = await db.selectFrom("users").select("name").distinct().count()
+   * // SELECT COUNT(*) AS "count" FROM (SELECT DISTINCT "name" FROM "users") AS "sumak_count"
+   * ```
+   */
+  async count(options?: RunOptions): Promise<number> {
+    return runCount(this.#ctx, countOf(this.build(), this.#sources()), options)
+  }
+
+  /**
+   * Returns the SQL that `count()` runs. It needs no driver.
+   *
+   * @example
+   * ```ts
+   * db.selectFrom("users").select("id", "name").whereEq({ active: true }).toCountSQL()
+   * // SELECT COUNT(*) AS "count" FROM (SELECT 1 AS "sumak_one" FROM "users" WHERE
+   * //   ("active" = $1)) AS "sumak_count"
+   * // params: [true]
+   * ```
+   */
+  toCountSQL(): CompiledQuery {
+    return this.#ctx.compile(countOf(this.build(), this.#sources()))
+  }
+
+  /**
    * Runs the query and yields rows one at a time. The driver must support streaming.
    *
    * @example
@@ -1677,13 +1774,16 @@ function cursorCompare(
 
 function recursiveCte<N extends string, R, R2, D, Dia extends SQLDialect>(
   ctx: QueryContext,
+  outer: readonly VisibleCte[],
   name: N,
   seed: RowSource<R>,
   step: (root: QueryRoot<D & { [K in N]: R }, Dia>) => RowSource<R2> & StepMatch<R, R2>,
   options: { distinct?: boolean } | undefined,
 ): CTENode {
-  const inner = step(new QueryRoot<D & { [K in N]: R }, Dia>(ctx))
-  const query = attachSetOp(seed.build(), {
+  const first = seed.build()
+  const visible = [...outer, { name, query: first }]
+  const inner = step(new QueryRoot<D & { [K in N]: R }, Dia>(ctx, undefined, visible))
+  const query = attachSetOp(first, {
     op: options?.distinct === true ? "UNION" : "UNION ALL",
     query: inner.build(),
   })
@@ -1693,10 +1793,16 @@ function recursiveCte<N extends string, R, R2, D, Dia extends SQLDialect>(
 export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
   readonly #ctx: QueryContext
   readonly #ctes: Chain<CTENode> | undefined
+  readonly #outer: readonly VisibleCte[]
 
-  constructor(ctx: QueryContext, ctes?: Chain<CTENode>) {
+  constructor(ctx: QueryContext, ctes?: Chain<CTENode>, outer: readonly VisibleCte[] = []) {
     this.#ctx = ctx
     this.#ctes = ctes
+    this.#outer = outer
+  }
+
+  #visible(): VisibleCte[] {
+    return [...this.#outer, ...toArray(this.#ctes)]
   }
 
   /**
@@ -1782,6 +1888,7 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
       withTies: false,
       offset: undefined,
       ctes: this.#ctes,
+      outerCtes: this.#outer,
       setOps: undefined,
       lock: undefined,
       windows: undefined,
@@ -1791,6 +1898,47 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
       label: undefined,
       reversed: false,
     })
+  }
+
+  #countRows(table: string, where: unknown): SelectNode {
+    const rows = this.selectFrom(table as keyof D & string)
+    return countRows((where === undefined ? rows : rows.where(where as never)).build())
+  }
+
+  /**
+   * Counts the rows of a table, all of them or the ones a condition keeps. Plugins apply:
+   * `softDelete` leaves deleted rows out.
+   *
+   * @example
+   * ```ts
+   * const active = await db.count("users", ({ users }) => users.active.eq(true))
+   * // SELECT COUNT(*) AS "count" FROM "users" WHERE ("active" = $1)
+   * // params: [true]
+   * ```
+   */
+  async count<T extends keyof D & string>(
+    table: T,
+    where?: Predicate<{ [K in TableAlias<T>]: SelectRow<D, T> }>,
+    options?: RunOptions,
+  ): Promise<number> {
+    return runCount(this.#ctx, this.#countRows(table, where), options)
+  }
+
+  /**
+   * Returns the SQL that `count()` runs for a table. It needs no driver.
+   *
+   * @example
+   * ```ts
+   * db.toCountSQL("users", ({ users }) => users.age.gte(18))
+   * // SELECT COUNT(*) AS "count" FROM "users" WHERE ("age" >= $1)
+   * // params: [18]
+   * ```
+   */
+  toCountSQL<T extends keyof D & string>(
+    table: T,
+    where?: Predicate<{ [K in TableAlias<T>]: SelectRow<D, T> }>,
+  ): CompiledQuery {
+    return this.#ctx.compile(this.#countRows(table, where))
   }
 
   /**
@@ -1819,8 +1967,8 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
     step: (root: QueryRoot<D & { [K in N]: R }, Dia>) => RowSource<R2> & StepMatch<R, R2>,
     options?: { distinct?: boolean },
   ): QueryRoot<D & { [K in N]: R }, Dia> {
-    const cte = recursiveCte(this.#ctx, name, seed, step, options)
-    return new QueryRoot<D & { [K in N]: R }, Dia>(this.#ctx, push(this.#ctes, cte))
+    const cte = recursiveCte(this.#ctx, this.#visible(), name, seed, step, options)
+    return new QueryRoot<D & { [K in N]: R }, Dia>(this.#ctx, push(this.#ctes, cte), this.#outer)
   }
 
   /**
@@ -1841,7 +1989,7 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect> {
     options?: { recursive?: boolean },
   ): QueryRoot<D & { [K in N]: R }, Dia> {
     const cte: CTENode = { name, query: query.build(), recursive: options?.recursive === true }
-    return new QueryRoot<D & { [K in N]: R }, Dia>(this.#ctx, push(this.#ctes, cte))
+    return new QueryRoot<D & { [K in N]: R }, Dia>(this.#ctx, push(this.#ctes, cte), this.#outer)
   }
 }
 

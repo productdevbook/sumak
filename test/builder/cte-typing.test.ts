@@ -64,10 +64,15 @@ describe("a CTE is a table you can join", () => {
   it("names an unknown CTE column as an error", () => {
     const recent = db.selectFrom("posts").select("id", "authorId")
 
-    db.with("recent_posts", recent)
-      .selectFrom("users")
-      // @ts-expect-error published is not in the CTE's projection
-      .innerJoin("recent_posts", ({ users, recent_posts }) => users.id.eq(recent_posts.published))
+    expect(() =>
+      db
+        .with("recent_posts", recent)
+        .selectFrom("users")
+        .innerJoin("recent_posts", ({ users, recent_posts }) =>
+          // @ts-expect-error published is not in the CTE's projection
+          users.id.eq(recent_posts.published),
+        ),
+    ).toThrow('"published" is not a column of "recent_posts"')
   })
 
   it("emits the CTE ahead of the query", async () => {

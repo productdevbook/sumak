@@ -11,8 +11,8 @@ import { scenarios } from "./src/scenarios.ts"
  * the competitors).
  *
  * Param count is intentionally NOT pinned across libraries: sumak
- * inlines LIMIT/OFFSET as integer literals while kysely parameterizes
- * them, and drizzle sometimes inlines values the others parameterize.
+ * sends LIMIT/OFFSET as parameters like kysely, and drizzle sometimes
+ * inlines values the others parameterize.
  * Snapshotting full SQL + params catches divergence without a brittle
  * structural assertion.
  *
@@ -33,8 +33,7 @@ describe("bench scenarios produce equivalent SQL", () => {
       // WHERE-bearing scenarios need to carry their WHERE through — the
       // original silent-no-op bug surfaced as zero params on sumak when
       // every competitor had the predicate parameterized. We only check
-      // sumak ≥ 1 param against kysely ≥ 1 param, so LIMIT-only inlining
-      // doesn't false-positive.
+      // sumak ≥ 1 param against kysely ≥ 1 param.
       if (sc.name.includes("where") || sc.name === "update-where" || sc.name === "delete-where") {
         it("the WHERE-bearing scenario actually emits parameters", () => {
           const s = sc.sumak()

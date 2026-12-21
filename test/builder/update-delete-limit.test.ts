@@ -79,7 +79,7 @@ describe("PG UPDATE with ORDER BY/LIMIT", () => {
     expect(
       db.update("users").set({ name: "Bob" }).allRows().orderBy("id").limit(1).toSQL().sql,
     ).toBe(
-      'WITH "sumak_rows" AS MATERIALIZED (SELECT "id" FROM "users" ORDER BY "id" ASC LIMIT 1 FOR UPDATE) UPDATE "users" SET "name" = $1 WHERE ("id") IN (SELECT "id" FROM "sumak_rows")',
+      'WITH "sumak_rows" AS MATERIALIZED (SELECT "id" FROM "users" ORDER BY "id" ASC LIMIT $1 FOR UPDATE) UPDATE "users" SET "name" = $2 WHERE ("id") IN (SELECT "id" FROM "sumak_rows")',
     )
   })
 })

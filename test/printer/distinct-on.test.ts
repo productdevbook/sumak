@@ -90,18 +90,18 @@ describe("DISTINCT ON as ROW_NUMBER() in a derived table", () => {
   it("keeps the ties of a limit, which count the kept rows", () => {
     const from =
       'FROM (SELECT "id", "name", "dept" AS "sumak_o0", ROW_NUMBER() OVER (PARTITION BY "dept") AS "sumak_rn" FROM "emp") AS "sumak_d" WHERE ("sumak_rn" = 1)'
-    const ranked = `SELECT "id", "name" FROM (SELECT "id", "name", RANK() OVER (ORDER BY "sumak_o0" ASC) AS "sumak_rank" ${from}) AS "sumak_d" WHERE ("sumak_rank" <= 2) ORDER BY "sumak_rank" ASC`
+    const ranked = `SELECT "id", "name" FROM (SELECT "id", "name", RANK() OVER (ORDER BY "sumak_o0" ASC) AS "sumak_rank" ${from}) AS "sumak_d" WHERE ("sumak_rank" <= ?) ORDER BY "sumak_rank" ASC`
     expectSql((db) => top(db).limit(2, { withTies: true }), {
       sqlite: ranked,
       mysql: ranked.replaceAll('"', "`"),
       mariadb:
-        `SELECT "id", "name" ${from} ORDER BY "sumak_o0" ASC FETCH FIRST 2 ROWS WITH TIES`.replaceAll(
+        `SELECT "id", "name" ${from} ORDER BY "sumak_o0" ASC FETCH FIRST ? ROWS WITH TIES`.replaceAll(
           '"',
           "`",
         ),
     })
     expect(top(dbs.mssql).limit(2, { withTies: true }).toSQL().sql).toMatch(
-      /^SELECT TOP \(2\) WITH TIES \[id\], .+ ORDER BY \[sumak_o0\] ASC$/,
+      /^SELECT TOP \(@p0\) WITH TIES \[id\], .+ ORDER BY \[sumak_o0\] ASC$/,
     )
   })
 
@@ -127,14 +127,14 @@ describe("DISTINCT ON as ROW_NUMBER() in a derived table", () => {
         .offset(10)
     const lite = build(dbs.sqlite).toSQL()
     expect(lite.sql).toBe(
-      'SELECT "next" FROM (SELECT ("score" + ?) AS "next", "dept" AS "sumak_o0", ("score" + ?) AS "sumak_o1", ROW_NUMBER() OVER (PARTITION BY "dept" ORDER BY ("score" + ?) ASC NULLS LAST) AS "sumak_rn" FROM "emp" WHERE ("name" != ?)) AS "sumak_d" WHERE ("sumak_rn" = 1) ORDER BY "sumak_o0" ASC, "sumak_o1" ASC LIMIT 5 OFFSET 10',
+      'SELECT "next" FROM (SELECT ("score" + ?) AS "next", "dept" AS "sumak_o0", ("score" + ?) AS "sumak_o1", ROW_NUMBER() OVER (PARTITION BY "dept" ORDER BY ("score" + ?) ASC NULLS LAST) AS "sumak_rn" FROM "emp" WHERE ("name" != ?)) AS "sumak_d" WHERE ("sumak_rn" = 1) ORDER BY "sumak_o0" ASC, "sumak_o1" ASC LIMIT ? OFFSET ?',
     )
-    expect(lite.params).toEqual([1, 2, 2, "x"])
+    expect(lite.params).toEqual([1, 2, 2, "x", 5, 10])
     const server = build(dbs.mssql).toSQL()
     expect(server.sql).toContain(
-      "ORDER BY [sumak_o0] ASC, [sumak_o1] ASC OFFSET 10 ROWS FETCH NEXT 5 ROWS ONLY",
+      "ORDER BY [sumak_o0] ASC, [sumak_o1] ASC OFFSET @p5 ROWS FETCH NEXT @p6 ROWS ONLY",
     )
-    expect(server.params).toEqual([1, 2, 2, 2, "x"])
+    expect(server.params).toEqual([1, 2, 2, 2, "x", 10, 5])
   })
 
   it("reads an output name as the output, and keeps GROUP BY and HAVING inside", () => {
@@ -188,13 +188,13 @@ describe("DISTINCT ON as ROW_NUMBER() in a derived table", () => {
       "SELECT [id] FROM (SELECT [id], [name] FROM (SELECT [id], [name], [dept] AS [sumak_o0], ROW_NUMBER() OVER (PARTITION BY [dept] ORDER BY (SELECT NULL) ASC) AS [sumak_rn] FROM [emp]) AS [sumak_d] WHERE ([sumak_rn] = 1)) AS [t]",
     )
     expect(db.selectFrom(top(db).limit(3).as("t")).select("id").toSQL().sql).toContain(
-      "(SELECT TOP 3 [id], [name] FROM (",
+      "(SELECT TOP (@p0) [id], [name] FROM (",
     )
     expect(db.selectFrom(top(db).limit(3).as("t")).select("id").toSQL().sql).toContain(
       "ORDER BY [sumak_o0] ASC) AS [t]",
     )
-    expect(db.selectFrom(top(db).offset(0).as("t")).select("id").toSQL().sql).toBe(
-      db.selectFrom(top(db).as("t")).select("id").toSQL().sql,
+    expect(db.selectFrom(top(db).offset(0).as("t")).select("id").toSQL().sql).toContain(
+      "ORDER BY [sumak_o0] ASC OFFSET @p0 ROWS) AS [t]",
     )
     const copy = db
       .selectFrom("emp")
@@ -223,7 +223,7 @@ describe("DISTINCT ON as ROW_NUMBER() in a derived table", () => {
       /^CREATE VIEW \[v\] AS WITH \[e\] AS \(.+\) SELECT \[id\] FROM \(/,
     )
     expect(view(withCte)).not.toContain("ORDER BY [sumak_o0]")
-    expect(view(top(db).limit(3))).toMatch(/AS SELECT TOP 3 .+ ORDER BY \[sumak_o0\] ASC$/)
+    expect(view(top(db).limit(3))).toMatch(/AS SELECT TOP \(3\) .+ ORDER BY \[sumak_o0\] ASC$/)
   })
 
   it("qualifies a key that MariaDB would read as an output alias", () => {

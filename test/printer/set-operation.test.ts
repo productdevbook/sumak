@@ -137,14 +137,22 @@ describe("set operations keep the grouping the builder wrote", () => {
 
   it("prints a paginated operand as a derived table on SQLite", () => {
     expectSql((q) => users(q).union(posts(q).orderBy("id").limit(1)), {
-      pg: ['SELECT "id" FROM "users" UNION (SELECT "id" FROM "posts" ORDER BY "id" ASC LIMIT 1)'],
+      pg: [
+        'SELECT "id" FROM "users" UNION (SELECT "id" FROM "posts" ORDER BY "id" ASC LIMIT $1)',
+        [1],
+      ],
       mysql: [
-        "SELECT `id` FROM `users` UNION (SELECT `id` FROM `posts` ORDER BY `id` ASC LIMIT 1)",
+        "SELECT `id` FROM `users` UNION (SELECT `id` FROM `posts` ORDER BY `id` ASC LIMIT ?)",
+        [1],
       ],
       sqlite: [
-        'SELECT "id" FROM "users" UNION SELECT * FROM (SELECT "id" FROM "posts" ORDER BY "id" ASC LIMIT 1)',
+        'SELECT "id" FROM "users" UNION SELECT * FROM (SELECT "id" FROM "posts" ORDER BY "id" ASC LIMIT ?)',
+        [1],
       ],
-      mssql: ["SELECT [id] FROM [users] UNION (SELECT TOP 1 [id] FROM [posts] ORDER BY [id] ASC)"],
+      mssql: [
+        "SELECT [id] FROM [users] UNION (SELECT TOP (@p0) [id] FROM [posts] ORDER BY [id] ASC)",
+        [1],
+      ],
     })
   })
 

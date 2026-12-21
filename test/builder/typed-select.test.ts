@@ -76,8 +76,8 @@ describe("SelectBuilder", () => {
   it("builds SELECT with LIMIT and OFFSET", () => {
     const q = db.selectFrom("users").limit(10).offset(20)
     const result = q.toSQL()
-    expect(result.sql).toContain("LIMIT 10")
-    expect(result.sql).toContain("OFFSET 20")
+    expect(result.sql).toContain("LIMIT $1 OFFSET $2")
+    expect(result.params).toEqual([10, 20])
   })
 
   it("builds SELECT with GROUP BY and HAVING", () => {

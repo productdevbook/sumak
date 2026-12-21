@@ -51,7 +51,10 @@ import type { QueryContext } from "./context.ts"
 import type { ExpressionLike } from "./expression.ts"
 import { Aliased, OrderTerm, isExpressionValue, orderNode, withAlias } from "./expression.ts"
 import { deepFreeze } from "./freeze.ts"
+import type { ScopeRef, ScopeSource } from "./known-columns.ts"
+import { assertColumnNames } from "./known-columns.ts"
 import type { Tables } from "./scope.ts"
+import { tableProxies } from "./scope.ts"
 import { DerivedTable } from "./select.ts"
 
 export type { SoftDeleteConfig } from "./context.ts"
@@ -328,7 +331,11 @@ export function checkWritable(
   if (target === undefined) return
   const def = columnOf(target, column)
   if (def === undefined) {
-    throw new UnknownColumnError({ table: target.table, column })
+    throw new UnknownColumnError({
+      table: target.table,
+      column,
+      known: Object.keys(target.columns),
+    })
   }
   if (def._def.isGenerated || (def._def.identity?.kind === "always" && !identityOk)) {
     throw new GeneratedColumnError({ table: target.table, column })
@@ -453,13 +460,14 @@ export function mergeAssignments(
 export function fieldNodes(
   args: unknown[],
   method: string,
-  tables: () => unknown,
+  sources: () => readonly ScopeSource[],
 ): ExpressionNode[] {
   if (args.length === 0)
     throw new EmptyQueryError(`.${method}() requires at least one column or expression.`)
   const first = args[0]
   const out: ExpressionNode[] = []
   if (typeof first === "string") {
+    assertColumnNames(args, sources())
     for (const name of args) out.push(nameNode(name as string))
     return out
   }
@@ -468,7 +476,10 @@ export function fieldNodes(
       out.push(withAlias(item.node, item.alias))
     return out
   }
-  const fields = typeof first === "function" ? (first as (t: unknown) => unknown)(tables()) : first
+  const fields =
+    typeof first === "function"
+      ? (first as (t: unknown) => unknown)(tableProxies(sources()))
+      : first
   if (typeof fields !== "object" || fields === null) {
     throw new InvalidArgumentError(
       `.${method}() callback must return an object of aliased expressions.`,
@@ -535,7 +546,7 @@ export function joinOf(
   type: "INNER" | "LEFT",
   args: unknown[],
   aliases: readonly string[],
-  tablesFor: (extra: string) => () => unknown,
+  tablesFor: (extra: ScopeRef) => () => unknown,
   unwrap: (value: unknown, method: string) => ExpressionNode,
 ): { join: JoinNode; alias: string } {
   const [table, second, third] = args
@@ -548,7 +559,7 @@ export function joinOf(
       `"${alias}" is already in this statement. Join the same table twice under another name: .${type.toLowerCase()}Join("table", "other", ...).`,
     )
   }
-  const onNode = predicateOf(on, `.${type.toLowerCase()}Join`, tablesFor(alias), unwrap)
+  const onNode = predicateOf(on, `.${type.toLowerCase()}Join`, tablesFor(ref), unwrap)
   return {
     join: Object.freeze({ type: "join", joinType: type, table: Object.freeze(ref), on: onNode }),
     alias,

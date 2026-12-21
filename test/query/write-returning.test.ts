@@ -307,14 +307,14 @@ describe("RETURNING / OUTPUT over several tables", () => {
           .limit(3),
       {
         pg: [
-          'WITH "sumak_rows" AS MATERIALIZED (SELECT "id" FROM "users" WHERE ("id" > $1) ORDER BY "age" DESC LIMIT 3 FOR UPDATE) DELETE FROM "users" WHERE ("id") IN (SELECT "id" FROM "sumak_rows")',
-          [1],
+          'WITH "sumak_rows" AS MATERIALIZED (SELECT "id" FROM "users" WHERE ("id" > $1) ORDER BY "age" DESC LIMIT $2 FOR UPDATE) DELETE FROM "users" WHERE ("id") IN (SELECT "id" FROM "sumak_rows")',
+          [1, 3],
         ],
-        mysql: ["DELETE FROM `users` WHERE (`id` > ?) ORDER BY `age` DESC LIMIT 3", [1]],
-        sqlite: ['DELETE FROM "users" WHERE ("id" > ?) ORDER BY "age" DESC LIMIT 3', [1]],
+        mysql: ["DELETE FROM `users` WHERE (`id` > ?) ORDER BY `age` DESC LIMIT ?", [1, 3]],
+        sqlite: ['DELETE FROM "users" WHERE ("id" > ?) ORDER BY "age" DESC LIMIT ?', [1, 3]],
         mssql: [
-          "WITH [sumak_rows] AS (SELECT TOP (3) * FROM [users] WHERE ([id] > @p0) ORDER BY [age] DESC) DELETE FROM [sumak_rows]",
-          [1],
+          "WITH [sumak_rows] AS (SELECT TOP (@p0) * FROM [users] WHERE ([id] > @p1) ORDER BY [age] DESC) DELETE FROM [sumak_rows]",
+          [3, 1],
         ],
       },
     )
@@ -330,12 +330,14 @@ describe("RETURNING / OUTPUT over several tables", () => {
           .limit(3),
       {
         pg: [
-          'WITH "sumak_rows" AS MATERIALIZED (SELECT "id" FROM "users" ORDER BY "age" DESC LIMIT 3 FOR UPDATE) DELETE FROM "users" WHERE ("id") IN (SELECT "id" FROM "sumak_rows")',
+          'WITH "sumak_rows" AS MATERIALIZED (SELECT "id" FROM "users" ORDER BY "age" DESC LIMIT $1 FOR UPDATE) DELETE FROM "users" WHERE ("id") IN (SELECT "id" FROM "sumak_rows")',
+          [3],
         ],
-        mysql: ["DELETE FROM `users` ORDER BY `age` DESC LIMIT 3"],
-        sqlite: ['DELETE FROM "users" ORDER BY "age" DESC LIMIT 3'],
+        mysql: ["DELETE FROM `users` ORDER BY `age` DESC LIMIT ?", [3]],
+        sqlite: ['DELETE FROM "users" ORDER BY "age" DESC LIMIT ?', [3]],
         mssql: [
-          "WITH [sumak_rows] AS (SELECT TOP (3) * FROM [users] ORDER BY [age] DESC) DELETE FROM [sumak_rows]",
+          "WITH [sumak_rows] AS (SELECT TOP (@p0) * FROM [users] ORDER BY [age] DESC) DELETE FROM [sumak_rows]",
+          [3],
         ],
       },
     )

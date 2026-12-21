@@ -141,8 +141,9 @@ describe("Audit #16 regressions", () => {
       const r = new PgPrinter().print(q)
       // Inner must be wrapped in parens; outer ORDER BY / LIMIT at end.
       expect(r.sql).toMatch(
-        /UNION \(SELECT .* ORDER BY "id" ASC LIMIT 5\) ORDER BY "id" DESC LIMIT 10/,
+        /UNION \(SELECT .* ORDER BY "id" ASC LIMIT \$1\) ORDER BY "id" DESC LIMIT \$2/,
       )
+      expect(r.params).toEqual([5, 10])
     })
 
     it("inner SELECT without pagination stays unwrapped", () => {

@@ -182,9 +182,10 @@ describe("7-layer pipeline integration", () => {
         optimize: { rules: [subqueryFlattening, limitFive] },
       })
       const sub = db2.selectFrom("users").selectAll()
-      expect(db2.selectFrom(sub.as("u")).selectAll().toSQL().sql).toBe(
-        'SELECT * FROM "users" AS "u" LIMIT 5',
-      )
+      expect(db2.selectFrom(sub.as("u")).selectAll().toSQL()).toEqual({
+        sql: 'SELECT * FROM "users" AS "u" LIMIT $1',
+        params: [5],
+      })
     })
   })
 

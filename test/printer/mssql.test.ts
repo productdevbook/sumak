@@ -54,7 +54,10 @@ describe("MssqlPrinter", () => {
         from: { type: "table_ref", name: "users" },
         limit: lit(10),
       }
-      expect(printer().print(node).sql).toBe("SELECT TOP 10 * FROM [users]")
+      expect(printer().print(node)).toEqual({
+        sql: "SELECT TOP (@p0) * FROM [users]",
+        params: [10],
+      })
     })
 
     it("uses OFFSET/FETCH for LIMIT with OFFSET", () => {
@@ -68,8 +71,9 @@ describe("MssqlPrinter", () => {
       }
       const r = printer().print(node)
       expect(r.sql).toBe(
-        "SELECT * FROM [users] ORDER BY [id] ASC OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY",
+        "SELECT * FROM [users] ORDER BY [id] ASC OFFSET @p0 ROWS FETCH NEXT @p1 ROWS ONLY",
       )
+      expect(r.params).toEqual([20, 10])
     })
 
     it("uses OFFSET without FETCH when no LIMIT", () => {
@@ -81,7 +85,8 @@ describe("MssqlPrinter", () => {
         offset: lit(5),
       }
       const r = printer().print(node)
-      expect(r.sql).toBe("SELECT * FROM [users] ORDER BY [id] ASC OFFSET 5 ROWS")
+      expect(r.sql).toBe("SELECT * FROM [users] ORDER BY [id] ASC OFFSET @p0 ROWS")
+      expect(r.params).toEqual([5])
     })
 
     it("prints FOR UPDATE as table hints", () => {

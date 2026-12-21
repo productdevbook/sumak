@@ -93,6 +93,7 @@ const kinds = {
     overriding: "none",
     flags: "none",
     label: "none",
+    unnest: "none",
   } satisfies Record<keyof InsertNode, Kind>,
   update: {
     type: "none",
