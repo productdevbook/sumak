@@ -563,6 +563,7 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    * integer().check("age >= 0", { name: "ck_age" }) // raw SQL and an optional name
    * ```
    *
+   * Without a name the constraint is `<table>_<column>_check`; SQLite leaves it unnamed.
    * The constraint is emitted inline in `CREATE TABLE` and materialized
    * as an `ADD CONSTRAINT ... CHECK (...)` when diffed into an existing
    * schema. Expression-form values are preserved as AST nodes so they
