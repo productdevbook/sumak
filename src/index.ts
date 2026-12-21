@@ -4,7 +4,7 @@
 
 // ─── Core ──────────────────────────────────────────────────────────────────
 export { sumak, Sumak } from "./sumak.ts"
-export type { SumakConfig } from "./sumak.ts"
+export type { ControlledTransaction, SumakConfig, Transaction } from "./sumak.ts"
 export type { Capabilities, Dialect, DialectVersion, Engine } from "./dialect/types.ts"
 export type { CompiledQuery, ParamType, SQLDialect } from "./types.ts"
 export { assertFeature, dialectsForFeature, FEATURES, supportsFeature } from "./dialect/features.ts"
@@ -123,6 +123,8 @@ export type { ReadableDb, WritableDb } from "./schema/schema-types.ts"
 // ─── Transactions ──────────────────────────────────────────────────────────
 export { tx } from "./ns/tx.ts"
 export type { BeginOptions, CommitOptions, SetTransactionOptions } from "./ns/tx.ts"
+export type { RetryOptions } from "./driver/retry.ts"
+export type { TransactionSettings } from "./driver/settings.ts"
 export type { TransactionOptions } from "./driver/transaction.ts"
 
 // ─── Plugins and hooks ─────────────────────────────────────────────────────
@@ -229,6 +231,7 @@ export {
   SecurityError,
   SumakError,
   TransactionClosedError,
+  TransactionCloseError,
   TransactionNotSupportedError,
   TransactionRolledBackError,
   UnknownAliasError,

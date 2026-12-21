@@ -1,6 +1,7 @@
 import type { Engine } from "../dialect/types.ts"
 import { QueryTimeoutError, SumakError } from "../errors.ts"
 import type { CompiledQuery, ParamType, SQLDialect } from "../types.ts"
+import type { TransactionSettings } from "./settings.ts"
 
 /**
  * A single row returned from the database. Shape depends on the query's
@@ -102,9 +103,27 @@ export interface TransactionOptions {
   readonly deferrable?: boolean
   readonly consistentSnapshot?: boolean
   readonly locking?: "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE"
+  /**
+   * Session settings for this transaction only, sent as parameters right after BEGIN. PostgreSQL
+   * reads one with `current_setting(name, true)`, MySQL with `@name`, SQL Server with
+   * `SESSION_CONTEXT(N'name')`; they are gone after COMMIT or ROLLBACK. A name is two lower-case
+   * words with a dot. On PostgreSQL a value that was set once reads `''` afterwards, so a policy
+   * compares with `nullif(current_setting('app.tenant_id', true), '')`. Not on SQLite.
+   *
+   * ```ts
+   * const mine = await db.transaction((trx) => trx.selectFrom("posts").select("title").many(), {
+   *   settings: { "app.tenant_id": 7 },
+   * })
+   * ```
+   */
+  readonly settings?: TransactionSettings
 }
 
-/** What sumak passes to {@link Driver.transaction}. sumak runs the clock of `timeoutMs`. */
+/**
+ * What sumak passes to {@link Driver.transaction}. sumak runs the clock of `timeoutMs`. `settings`
+ * is only given to a driver with `capabilities.settings`: it sets them after BEGIN and, where they
+ * outlive the transaction, unsets them before it releases the connection, or destroys it.
+ */
 export interface DriverTransactionOptions extends TransactionOptions, RunOptions {}
 
 export interface DriverPinOptions {
@@ -311,9 +330,8 @@ export interface Driver {
   errorInfo?(error: unknown): DriverErrorInfo
 
   /**
-   * Optional: closes the driver's underlying connection / pool. sumak
-   * never calls this — it's here so `Driver` can describe the full
-   * lifecycle for user code that owns the driver.
+   * Optional: closes the client the driver was given. `db.close()` calls it once, whatever the
+   * number of instances built on the driver.
    */
   close?(): Promise<void>
 }
@@ -475,6 +493,8 @@ export interface QueryEventBase {
   readonly label?: string
   /** The reason given to `.crossTenant()`. */
   readonly crossTenantReason?: string
+  /** What `db.withContext()` was given, the same object. */
+  readonly context?: unknown
   /**
    * Correlation id set to a monotonic integer per
    * `onQuery({ phase: "start" })`. The matching `end` / `error` event
@@ -489,8 +509,12 @@ export interface QueryEventBase {
    * event: `"begin"` on the BEGIN dispatch, `"commit"` on success,
    * `"rollback"` on a thrown error or abort. Statements run inside
    * the transaction remain `kind: "query" | "execute"`.
+   *
+   * `"after-commit"` and `"after-rollback"` tag the `error` event of a `trx.afterCommit()` or
+   * `trx.afterRollback()` callback that threw. It has an `id` of its own, no `start` event and an
+   * empty `sql`; `txId` names the transaction.
    */
-  readonly txPhase?: "begin" | "commit" | "rollback"
+  readonly txPhase?: "begin" | "commit" | "rollback" | "after-commit" | "after-rollback"
 }
 
 export interface QueryStartEvent extends QueryEventBase {

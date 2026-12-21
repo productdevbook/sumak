@@ -12,6 +12,8 @@ export interface HookContext<T extends ASTNode = ASTNode> {
   table?: string
   /** Compiled query (only in after hooks) */
   query?: CompiledQuery
+  /** What `db.withContext()` was given. */
+  context?: unknown
 }
 
 /**

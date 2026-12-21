@@ -241,6 +241,8 @@ export class DbError extends SumakError {
   readonly table?: string
   /** The columns, as the keys of the schema where the table is in it. */
   readonly columns?: readonly string[]
+  /** How often the transaction ran, when `retry` had no attempt left. */
+  readonly attempts?: number
   /** @internal sumak creates it. */
   constructor(args: {
     kind: DbErrorKind
@@ -292,11 +294,22 @@ export class TransactionClosedError extends SumakError {
 
 export class ConnectionClosedError extends SumakError {
   readonly code = "SUMAK_CONNECTION_CLOSED"
+  constructor(
+    message = "this connection has been released; use the instance passed to db.connection() only inside its callback",
+  ) {
+    super(message)
+    this.name = "ConnectionClosedError"
+  }
+}
+
+/** `close()` was called on the instance of a transaction or of `db.connection()`. */
+export class TransactionCloseError extends SumakError {
+  readonly code = "SUMAK_TX_CLOSE"
   constructor() {
     super(
-      "this connection has been released; use the instance passed to db.connection() only inside its callback",
+      "a transaction-scoped instance cannot close the driver; close the instance sumak() returned",
     )
-    this.name = "ConnectionClosedError"
+    this.name = "TransactionCloseError"
   }
 }
 
@@ -312,10 +325,10 @@ export class NestedTransactionOptionsError extends SumakError {
 
 export class TransactionRolledBackError extends SumakError {
   readonly code = "SUMAK_TX_ROLLED_BACK"
-  constructor() {
-    super(
-      "COMMIT was rolled back by the server because an earlier statement in this transaction failed",
-    )
+  constructor(
+    message = "COMMIT was rolled back by the server because an earlier statement in this transaction failed",
+  ) {
+    super(message)
     this.name = "TransactionRolledBackError"
   }
 }

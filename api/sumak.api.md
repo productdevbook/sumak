@@ -87,6 +87,41 @@ export declare class AllRowsError extends SumakError {
 }
 ````
 
+## BatchOptions
+
+- stability: stable
+- declared in: dist/driver/types.d.mts
+
+````ts
+/** What sumak passes to {@link Driver.batch}. */
+export interface BatchOptions extends RunOptions, Pick<TransactionOptions, "isolation" | "readOnly" | "deferrable"> {}
+````
+
+## BatchResult
+
+- stability: stable
+- declared in: dist/driver/types.d.mts
+
+````ts
+/** The rows of a statement with `returnsRows`, an {@link ExecuteResult} of any other. */
+export type BatchResult = Row[] | ExecuteResult;
+````
+
+## BatchStatement
+
+- stability: stable
+- declared in: dist/driver/types.d.mts
+
+````ts
+/** One statement of {@link Driver.batch}. */
+export interface BatchStatement {
+  readonly sql: string;
+  readonly params: readonly unknown[];
+  /** Whether the result of this statement is its rows rather than an {@link ExecuteResult}. */
+  readonly returnsRows: boolean;
+}
+````
+
 ## BeginOptions
 
 - stability: stable
@@ -245,11 +280,14 @@ export interface CaslAuthzConfig<DB = Record<string, unknown>> {
    * abilityCtx.run(buildAbility({ id: 1 }), () => db.selectFrom("posts").select("id").toSQL())
    * ```
    *
+   * The factory also receives what `db.withContext()` was given, which needs no
+   * `AsyncLocalStorage`: `ability: (ctx) => ctx.ability`.
+   *
    * Anything with a `rulesFor(action, subject)` method satisfies
    * {@link AbilityLike} — `PureAbility`, `MongoAbility`, `Ability`,
    * `@casl/prisma`, `@casl/mongoose`, etc. all work.
    */
-  readonly ability: AbilityLike | (() => AbilityLike);
+  readonly ability: AbilityLike | ((context: any) => AbilityLike);
   /**
    * Table-name → CASL-subject-string map. Only tables listed here are
    * authz-filtered; everything else passes through untouched.
@@ -764,7 +802,7 @@ export declare class ConflictingClausesError extends SumakError {
 ````ts
 export declare class ConnectionClosedError extends SumakError {
   readonly code = "SUMAK_CONNECTION_CLOSED";
-  constructor();
+  constructor(message?: string);
 }
 ````
 
@@ -777,6 +815,57 @@ export declare class ConnectionClosedError extends SumakError {
 export declare class ConnectionNotSupportedError extends SumakError {
   readonly code = "SUMAK_CONNECTION_UNSUPPORTED";
   constructor(message?: string);
+}
+````
+
+## ControlledTransaction
+
+- stability: stable
+- declared in: dist/sumak.d.mts
+
+````ts
+/**
+ * What `db.startTransaction()` resolves: a {@link Transaction} that ends when you say so.
+ *
+ * ```ts
+ * import type { ControlledTransaction } from "sumak"
+ *
+ * async function addAll(trx: ControlledTransaction<typeof schema, "pg">, titles: string[]) {
+ *   for (const title of titles) {
+ *     await trx.savepoint("post")
+ *     try {
+ *       await trx.insertInto("posts").values({ userId: 1, title }).exec()
+ *     } catch {
+ *       await trx.rollbackTo("post")
+ *     }
+ *   }
+ *   await trx.commit()
+ * }
+ * ```
+ */
+export declare class ControlledTransaction<S extends AnySchema, D extends SQLDialect = SQLDialect> extends Transaction<S, D> {
+  #private;
+  /**
+   * Commits; resolves after COMMIT and the `afterCommit()` callbacks. Rejects, with the transaction
+   * rolled back, for everything `db.transaction()` rejects for. The object is closed either way.
+   */
+  commit(): Promise<void>;
+  /** Rolls back; resolves after ROLLBACK and the `afterRollback()` callbacks. */
+  rollback(): Promise<void>;
+  /**
+   * Opens a savepoint. The name is letters, digits and underscores, does not start with a digit
+   * and does not start with `sumak_sp_`.
+   */
+  savepoint(name: string): Promise<void>;
+  /**
+   * Undoes what was done since `savepoint(name)`, which stays open. `afterCommit()` callbacks
+   * registered since then are dropped and the `afterRollback()` ones run.
+   */
+  rollbackTo(name: string): Promise<void>;
+  /** Forgets a savepoint and keeps its work. Sends nothing on SQL Server, which has no RELEASE. */
+  release(name: string): Promise<void>;
+  /** Rolls back unless `commit()` or `rollback()` was called. */
+  [Symbol.asyncDispose](): Promise<void>;
 }
 ````
 
@@ -951,7 +1040,9 @@ export interface DebugLoggerConfig {
  * A thunk that produces a column's default value at INSERT time. The
  * thunk is called once per row that's missing the column, so it can
  * close over per-request state (current user, request id, generated
- * uuid, …) and return a fresh value for each invocation.
+ * uuid, …) and return a fresh value for each invocation. It receives what
+ * `db.withContext()` was given. A compiled INSERT that lacks the column
+ * compiles again at every call, so its thunk runs for each.
  *
  * Return `null` to signal "no default applies, fall through to whatever
  * DB-side default the column has". This is distinct from the thunk
@@ -959,7 +1050,7 @@ export interface DebugLoggerConfig {
  * supported escape for that case (callers who actually want `NULL`
  * should pass it in `values({...})` themselves).
  */
-export type DefaultThunk<T = unknown> = () => T | null;
+export type DefaultThunk<T = unknown> = (context: any) => T | null;
 ````
 
 ## DefaultsConfig
@@ -1480,7 +1571,46 @@ export interface DialectVersion {
 - declared in: dist/driver/types.d.mts
 
 ````ts
+/**
+ * The contract between sumak and a database client. sumak never imports a client: an adapter of
+ * `sumak/drivers/*` or your own object provides this interface.
+ *
+ * ```ts
+ * import type { Driver } from "sumak"
+ *
+ * type Query = (sql: string, params: unknown[]) => Promise<Record<string, unknown>[]>
+ *
+ * export function myDriver(query: Query): Driver {
+ *   return {
+ *     name: "myDriver",
+ *     connection: "single",
+ *     capabilities: {
+ *       dialect: "pg",
+ *       transactions: "interactive",
+ *       savepoints: true,
+ *       isolation: ["READ COMMITTED", "SERIALIZABLE"],
+ *       stream: false,
+ *       cancel: "none",
+ *       namedStatements: false,
+ *       settings: false,
+ *       copy: false,
+ *     },
+ *     query: (sql, params) => query(sql, [...params]),
+ *     async execute(sql, params) {
+ *       return { affected: (await query(sql, [...params])).length }
+ *     },
+ *   }
+ * }
+ * ```
+ *
+ * A driver rejects with the client's own error, unchanged; sumak turns it into a `DbError` whose
+ * `cause` is that error.
+ */
 export interface Driver {
+  /** What the driver can do; `sumak()` checks it against the dialect and the methods below. */
+  readonly capabilities: DriverCapabilities;
+  /** The factory's name, used in messages: `"pgDriver"`. */
+  readonly name?: string;
   /**
    * `"single"`: one connection serves every call, so sumak may send BEGIN / COMMIT itself and
    * serialises callers. Default `"pooled"`: calls may land on different connections, and
@@ -1512,24 +1642,26 @@ export interface Driver {
    */
   pin?<T>(fn: (conn: Driver) => Promise<T>, options: DriverPinOptions): Promise<T>;
   /**
-   * Optional: row-by-row streaming. When present, sumak's
-   * `.stream()` builder method delegates to this — the driver is
-   * responsible for pulling rows from the server in batches (pg's
-   * `pg-query-stream`, mysql2's `.stream()`, tedious's row events,
-   * better-sqlite3's `iterate()`). When absent, `.stream()` falls
-   * back to `query()` + a synthetic AsyncIterable that yields the
-   * full row set — correct, but loses the memory benefit.
-   *
-   * Cleanup on early `break`: the iterator's `.return()` is called
-   * by the `for await … of` protocol; drivers should release their
-   * server-side cursor at that point. Aborting via `options.signal`
-   * should also terminate the stream (same cleanup path).
+   * Optional: row-by-row streaming for `.stream()`, declared by `capabilities.stream`. The
+   * driver pulls rows from the server in batches. A `break` in the consumer calls the iterator's
+   * `return()`, which frees the cursor; `options.signal` ends the iteration the same way.
    */
   stream?(sql: string, params: readonly unknown[], options?: DriverCallOptions): AsyncIterable<Row>;
   /**
-   * Optional: closes the driver's underlying connection / pool. sumak
-   * never calls this — it's here so `Driver` can describe the full
-   * lifecycle for user code that owns the driver.
+   * Optional: runs every statement or none, and returns one result per statement in order.
+   * Needed by `capabilities.transactions: "batch"`.
+   */
+  batch?(statements: readonly BatchStatement[], options?: BatchOptions): Promise<readonly BatchResult[]>;
+  /**
+   * Optional: sends `chunks` as the data of a `COPY … FROM STDIN` and resolves the number of
+   * rows. Needed by `capabilities.copy`.
+   */
+  copy?(sql: string, chunks: AsyncIterable<string>, options?: DriverCallOptions): Promise<number>;
+  /** Optional: reads the client's error, when its fields are not where sumak looks for them. */
+  errorInfo?(error: unknown): DriverErrorInfo;
+  /**
+   * Optional: closes the client the driver was given. `db.close()` calls it once, whatever the
+   * number of instances built on the driver.
    */
   close?(): Promise<void>;
 }
@@ -1541,52 +1673,13 @@ export interface Driver {
 - declared in: dist/driver/types.d.mts
 
 ````ts
-/**
- * Driver interface — the single contract between sumak and an
- * underlying database client (pg, mysql2, better-sqlite3, tedious, …).
- *
- * sumak never imports a driver; user code provides this interface. The
- * sumak repository may ship thin convenience adapters, but they remain
- * optional — implementing `Driver` directly is 5–15 lines of glue.
- *
- * ```ts
- * // A minimal node-postgres adapter (sumak has no dependency on pg).
- * import { Pool } from "pg"
- * import type { Driver } from "sumak"
- *
- * export function pgDriver(pool: Pool): Driver {
- *   return {
- *     async query(sql, params) {
- *       const r = await pool.query(sql, [...params])
- *       return r.rows
- *     },
- *     async execute(sql, params) {
- *       const r = await pool.query(sql, [...params])
- *       return { affected: r.rowCount ?? 0 }
- *     },
- *   }
- * }
- * ```
- *
- * **Error model.** Drivers are expected to throw on SQL / connection
- * errors. sumak does not wrap driver errors — they surface unchanged to
- * the caller so tooling like retry wrappers and connection-pool
- * instrumentation keeps working.
- */
-/**
- * Per-call options shared by {@link Driver.query} and
- * {@link Driver.execute}. Kept open so follow-ups (per-query timeout,
- * prepared-statement hints) can land additively without renaming.
- */
-export interface DriverCallOptions {
+/** What sumak passes to {@link Driver.query}, {@link Driver.execute} and {@link Driver.stream}. */
+export interface DriverCallOptions extends RunOptions {
   /**
-   * Abort signal. When the signal fires mid-flight the driver should
-   * attempt to cancel the in-progress statement — the exact mechanism
-   * depends on the wire protocol (PG has a Cancel message; mysql2 has
-   * `connection.destroy()` as the last resort; better-sqlite3 is
-   * synchronous so the signal is checked pre-call only). Drivers that
-   * can't truly cancel should still reject with `AbortError` when the
-   * signal is already aborted at call time.
+   * Fires when the caller gave up or the time limit passed; sumak runs the clock, so a driver
+   * needs no timer of its own. A driver rejects before it touches the client when the signal is
+   * already aborted, and does what its `capabilities.cancel` says when it fires later.
+   * `withSignal()` does the rejecting.
    */
   readonly signal?: AbortSignal;
   /**
@@ -1617,6 +1710,95 @@ export interface DriverCallOptions {
 }
 ````
 
+## DriverCapabilities
+
+- stability: stable
+- declared in: dist/driver/types.d.mts
+
+````ts
+/**
+ * What a driver can do. sumak refuses what it cannot, with `UnsupportedDriverFeatureError` and
+ * before anything is sent, so a driver never has to ignore an option.
+ *
+ * ```ts
+ * import type { DriverCapabilities } from "sumak"
+ *
+ * const capabilities: DriverCapabilities = {
+ *   dialect: "pg",
+ *   transactions: "interactive",
+ *   savepoints: true,
+ *   isolation: ["READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"],
+ *   stream: false,
+ *   cancel: "local",
+ *   namedStatements: false,
+ *   settings: false,
+ *   copy: false,
+ * }
+ * ```
+ */
+export interface DriverCapabilities {
+  /** The dialect whose SQL this driver sends; `sumak()` compares it with its `dialect`. */
+  readonly dialect: SQLDialect;
+  /**
+   * `"interactive"`: `db.transaction()` works, through {@link Driver.transaction} or, on a
+   * `connection: "single"` driver, through BEGIN and COMMIT. `"batch"`: only
+   * {@link Driver.batch} is atomic. `"none"`: neither.
+   */
+  readonly transactions: "interactive" | "batch" | "none";
+  /** Whether SAVEPOINT works inside a transaction. */
+  readonly savepoints: boolean;
+  /** The isolation levels a transaction can ask for. */
+  readonly isolation: readonly IsolationLevel[];
+  /**
+   * `"interleaved"`: other statements may run on the connection while a stream is open.
+   * `"exclusive"`: they may not. `false`: no {@link Driver.stream}.
+   */
+  readonly stream: false | "interleaved" | "exclusive";
+  /**
+   * What a signal does to a statement that was sent. `"server"`: the driver stops it on the
+   * database. `"local"`: the call rejects and the statement may still run and commit. `"none"`:
+   * the call cannot reject while the statement runs, so `timeoutMs` on a statement is refused.
+   */
+  readonly cancel: "server" | "local" | "none";
+  /** Whether `statementName` keeps a prepared statement on the server. */
+  readonly namedStatements: boolean;
+  /** Whether the driver can set session settings for one transaction. */
+  readonly settings: boolean;
+  /** Whether {@link Driver.copy} is there. */
+  readonly copy: boolean;
+  /** The most parameters one statement may bind, when the client allows fewer than the database. */
+  readonly maxParameters?: number;
+}
+````
+
+## DriverErrorInfo
+
+- stability: stable
+- declared in: dist/driver/types.d.mts
+
+````ts
+/**
+ * What a driver read from its client's error. A field it leaves out is read from the error the
+ * way node-postgres, mysql2, mssql and better-sqlite3 lay it out.
+ *
+ * ```ts
+ * import type { DriverErrorInfo } from "sumak"
+ *
+ * const errorInfo = (error: unknown): DriverErrorInfo => {
+ *   const e = error as { sqlState?: string; constraintName?: string }
+ *   return { nativeCode: e.sqlState, constraint: e.constraintName }
+ * }
+ * ```
+ */
+export interface DriverErrorInfo {
+  /** A SQLSTATE, a MySQL or SQL Server error number, or a SQLite result code name. */
+  readonly nativeCode?: string | number | undefined;
+  readonly constraint?: string | undefined;
+  readonly table?: string | undefined;
+  readonly column?: string | undefined;
+}
+````
+
 ## DriverPinOptions
 
 - stability: stable
@@ -1634,9 +1816,12 @@ export interface DriverPinOptions {
 - declared in: dist/driver/types.d.mts
 
 ````ts
-export interface DriverTransactionOptions extends TransactionOptions {
-  readonly signal?: AbortSignal;
-}
+/**
+ * What sumak passes to {@link Driver.transaction}. sumak runs the clock of `timeoutMs`. `settings`
+ * is only given to a driver with `capabilities.settings`: it sets them after BEGIN and, where they
+ * outlive the transaction, unsets them before it releases the connection, or destroys it.
+ */
+export interface DriverTransactionOptions extends TransactionOptions, RunOptions {}
 ````
 
 ## EmptyQueryError
@@ -1661,6 +1846,23 @@ export declare class EmptyQueryError extends SumakError {
 
 ````ts
 export type Engine = "pg" | "mysql" | "mariadb" | "sqlite" | "mssql";
+````
+
+## ErrorOptions
+
+- stability: stable
+- declared in: dist/driver/wrap-error.d.mts
+
+````ts
+/** `sumak({ errors })`: what a failed statement's `DbError` carries. */
+export interface ErrorOptions {
+  /** Puts the bound values on `DbError.params`. They can hold secrets. Default: false */
+  readonly params?: boolean;
+  /** `false` rejects with the client's own error instead of a `DbError`. Default: true */
+  readonly wrapDriverErrors?: boolean;
+  /** Adds the caller's stack to a `DbError`; costs about 3 µs per call. Default: true */
+  readonly callSite?: boolean;
+}
 ````
 
 ## ExcludeDef
@@ -4121,6 +4323,8 @@ export interface HookContext<T extends ASTNode = ASTNode> {
   table?: string;
   /** Compiled query (only in after hooks) */
   query?: CompiledQuery;
+  /** What `db.withContext()` was given. */
+  context?: unknown;
 }
 ````
 
@@ -4999,6 +5203,16 @@ export declare class InvalidSchemaError extends SumakError {
     readonly cause?: unknown;
   });
 }
+````
+
+## IsolationLevel
+
+- stability: stable
+- declared in: dist/driver/types.d.mts
+
+````ts
+/** An isolation level of a transaction. */
+export type IsolationLevel = NonNullable<TransactionOptions["isolation"]>;
 ````
 
 ## LogEvent
@@ -6277,6 +6491,41 @@ export interface QueryStartEvent extends QueryEventBase {
 }
 ````
 
+## QueryTimeoutError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/**
+ * A statement outlived its `timeoutMs` (or `defaults.timeoutMs`), or a transaction its own. A
+ * limit the database set itself is a `DbError` of kind `"timeout"`.
+ *
+ * ```ts
+ * import { QueryTimeoutError } from "sumak"
+ *
+ * try {
+ *   await db.selectFrom("users").select("id").many({ timeoutMs: 200, label: "ids" })
+ * } catch (error) {
+ *   if (!(error instanceof QueryTimeoutError)) throw error
+ *   console.log(error.message) // statement timed out after 200 ms (label "ids")
+ * }
+ * ```
+ */
+export declare class QueryTimeoutError extends SumakError {
+  readonly code = "SUMAK_RUN_TIMEOUT";
+  readonly timeoutMs: number;
+  readonly scope: "statement" | "transaction";
+  readonly label?: string;
+  constructor(args: {
+    timeoutMs: number;
+    scope: "statement" | "transaction";
+    label?: string | undefined;
+    cause?: unknown;
+  });
+}
+````
+
 ## RawOccurrence
 
 - stability: stable
@@ -6473,6 +6722,8 @@ export interface ResultContext {
   raw?: boolean;
   /** The schema columns each output reads; present when a plugin sets `needsOutputSources`. */
   outputSources?: OutputSources;
+  /** What `db.withContext()` was given. */
+  context?: unknown;
 }
 ````
 
@@ -6638,23 +6889,37 @@ export interface RowSource<R> {
 ## RunOptions
 
 - stability: stable
-- declared in: dist/driver/execute.d.mts
+- declared in: dist/driver/types.d.mts
 
 ````ts
 /**
- * What every method that runs a statement takes: `.many()`, `.one()`, `.first()`, `.exec()`,
- * `.stream()` and the methods of a compiled query.
+ * What every call that reaches the driver takes: `.many()`, `.one()`, `.first()`, `.exec()`,
+ * `.stream()`, the same methods of a compiled query, `db.executeCompiled()` and
+ * `db.transaction()`.
  *
  * ```ts
+ * import { sumak } from "sumak"
  * import type { RunOptions } from "sumak"
+ * import { pgDriver } from "sumak/drivers/pg"
+ * import { pgDialect } from "sumak/pg"
+ * import { Pool } from "pg"
  *
- * const options: RunOptions = { label: "users.list", signal: AbortSignal.timeout(1000) }
- * await db.selectFrom("users").select("id").many(options)
+ * const db = sumak({ dialect: pgDialect(), driver: pgDriver(new Pool()), schema })
+ * const options: RunOptions = { timeoutMs: 2000, label: "list users" }
+ * const users = await db.selectFrom("users").select("id", "name").many(options)
  * ```
  */
 export interface RunOptions {
+  /** Aborts the call: it rejects with `AbortError`. */
   signal?: AbortSignal;
-  /** Names this run in query events; wins over the `.label()` of the statement. */
+  /**
+   * Milliseconds the call may take, waiting for a connection included; then it rejects with
+   * `QueryTimeoutError`. 0 turns `defaults.timeoutMs` off. An integer from 0 to 2147483647.
+   */
+  timeoutMs?: number;
+  /**
+   * Names this run in query events and timeout errors; wins over the `.label()` of the statement.
+   */
   label?: string;
 }
 ````
@@ -8299,14 +8564,42 @@ export declare class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialec
   raw<R extends Readonly<Record<string, unknown>> = Row>(strings: TemplateStringsArray, ...bound: Interpolated[]): RawStatement<R>;
   /**
    * Run a block inside a database transaction; commits when it resolves, rolls back when it
-   * throws. The callback gets the same typed object, bound to the transaction's connection; it
-   * refuses every call once the block has ended. Called on that object, it opens a savepoint.
-   * `label` names the transaction's own events, not the statements in it.
+   * throws. The callback gets the same typed object, bound to the transaction's connection and with
+   * `afterCommit()` and `afterRollback()`; it refuses every call once the block has ended. Called on
+   * that object, it opens a savepoint.
+   * `label` names the transaction's own events, not the statements in it. `timeoutMs` limits the
+   * whole transaction, from this call: past it nothing is committed.
+   *
+   * ```ts
+   * await db.transaction(
+   *   async (trx) => {
+   *     await trx.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).exec()
+   *   },
+   *   { isolation: "SERIALIZABLE", timeoutMs: 5000 },
+   * )
+   * ```
+   *
+   * `retry` runs the callback again after a deadlock or a serialization failure, each time in a new
+   * transaction; `signal` and `timeoutMs` cover all runs and the waits between them.
    */
-  transaction<T>(fn: (tx: Sumak<S, D>) => Promise<T>, options?: TransactionOptions & {
-    readonly signal?: AbortSignal;
-    readonly label?: string;
+  transaction<T>(fn: (tx: Transaction<S, D>) => Promise<T>, options?: TransactionOptions & RunOptions & {
+    readonly retry?: RetryOptions;
   }): Promise<T>;
+  /**
+   * Begin a transaction and hand it over as an object, for code that cannot be one callback. The
+   * object is the typed database on the transaction's connection with `commit()`, `rollback()` and
+   * named savepoints. `await using` rolls back at the end of the block unless one of the two was
+   * called; without it, call one of them, or the connection is never given back. Takes the options
+   * of `transaction()` except `retry`. Inside a transaction, use `trx.transaction()` or
+   * `trx.savepoint()`.
+   *
+   * ```ts
+   * await using trx = await db.startTransaction({ isolation: "SERIALIZABLE" })
+   * await trx.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).exec()
+   * await trx.commit()
+   * ```
+   */
+  startTransaction(options?: TransactionOptions & RunOptions): Promise<ControlledTransaction<S, D>>;
   /**
    * Run a block on one connection without a transaction; the callback gets the same typed object,
    * bound to that connection until the block settles. Inside a transaction it is the transaction's
@@ -8315,10 +8608,42 @@ export declare class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialec
   connection<T>(fn: (conn: Sumak<S, D>) => Promise<T>, options?: {
     readonly signal?: AbortSignal;
   }): Promise<T>;
+  /**
+   * Closes the driver, and with it the pool or connection it was given, once. From then on every
+   * instance built on that driver rejects with `ConnectionClosedError`. sumak does not wait for
+   * calls in flight; the client does what its own `end()` or `close()` does. On the instance of a
+   * transaction or of `db.connection()` it rejects with `TransactionCloseError`.
+   *
+   * ```ts
+   * await db.close()
+   * ```
+   */
+  close(): Promise<void>;
+  /** `await using db = sumak(...)` calls `close()` at the end of the block. */
+  [Symbol.asyncDispose](): Promise<void>;
   /** A new instance with more plugins; this one is unchanged. */
   use(...plugins: SumakPlugin[]): Sumak<S, D>;
   /** A new instance whose unqualified table names are prefixed with `schema`; `"audit.logs"` is left alone. */
   withSchema(schema: string): Sumak<S, D>;
+  /**
+   * A new instance on the same driver that carries `context`, such as the current request's user.
+   * Plugin functions get it (`tenantId`, `ability`, `userId`, `defaults`), and so do hooks and
+   * events, as `context`. Its transactions and what `use()` and `withSchema()` make of it keep it.
+   * Hooks are shared with this instance. Making one costs no connection, so make one per request.
+   *
+   * ```ts
+   * import { multiTenant, sumak } from "sumak"
+   * import { pgDialect } from "sumak/pg"
+   *
+   * const app = sumak({
+   *   dialect: pgDialect(),
+   *   schema,
+   *   plugins: [multiTenant({ tables: ["users"], tenantId: (ctx) => ctx.tenantId })],
+   * })
+   * app.withContext({ tenantId: 7 }).selectFrom("users").select("id").toSQL().params // [7]
+   * ```
+   */
+  withContext(context: unknown): Sumak<S, D>;
   /** Register a hook handler. Returns the function that removes it. */
   hook<K extends HookName>(name: K, handler: SumakHooks[K]): () => void;
   /**
@@ -8344,9 +8669,9 @@ export declare class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialec
   /** Rows through the plugins' and hooks' `transformResult`. */
   transformResult(rows: Row[], ctx?: ResultContext): Row[];
   /** Run a compiled query through the driver and the result pipeline. */
-  executeCompiled(query: CompiledQuery): Promise<Row[]>;
+  executeCompiled(query: CompiledQuery, options?: RunOptions): Promise<Row[]>;
   /** Run a compiled statement that returns no rows. */
-  executeCompiledNoRows(query: CompiledQuery): Promise<ExecuteResult>;
+  executeCompiledNoRows(query: CompiledQuery, options?: RunOptions): Promise<ExecuteResult>;
 }
 ````
 
@@ -8399,7 +8724,8 @@ export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDial
   /**
    * The most values one statement may bind; a longer one throws `ParameterLimitError` when it is
    * compiled. Set it lower for a pooler or proxy that limits less than the database. Default: the
-   * database's own limit (PostgreSQL 65535, MySQL and MariaDB 65535, SQLite 32766, SQL Server 2098)
+   * database's own limit (PostgreSQL 65535, MySQL and MariaDB 65535, SQLite 32766, SQL Server 2098),
+   * or the driver's when that is lower
    */
   maxParameters?: number;
   /**
@@ -8523,13 +8849,16 @@ export interface SumakPlugin {
   forTables?(tables: ReadonlySet<string>): SumakPlugin;
   /** Called with the schema's views when the plugin joins a `Sumak`; returns the plugin to use. */
   forViews?(views: PluginViews): SumakPlugin;
-  /** Transform AST before compilation. Return a new node (never mutate). */
-  transformNode?(node: ASTNode): ASTNode;
+  /**
+   * Transform AST before compilation. Return a new node (never mutate). `context` is what
+   * `db.withContext()` was given; a compiled query calls this once, when it is compiled.
+   */
+  transformNode?(node: ASTNode, context?: unknown): ASTNode;
   /**
    * Transform the whole statement once, after every plugin's `transformNode` has run on it and on
    * the statements nested in it. For a rewrite that needs to see the enclosing statements.
    */
-  transformTree?(node: ASTNode): ASTNode;
+  transformTree?(node: ASTNode, context?: unknown): ASTNode;
   /**
    * Transform result rows after execution. The second parameter carries
    * AST context (source table, per-column table map). It's optional on
@@ -8749,6 +9078,82 @@ export declare class TooManyRowsError extends UnexpectedRowCountError {
 }
 ````
 
+## Transaction
+
+- stability: stable
+- declared in: dist/sumak.d.mts
+
+````ts
+/**
+ * What the callback of `db.transaction()` receives: the typed database on the transaction's
+ * connection. It refuses every call once its block has ended.
+ *
+ * ```ts
+ * import type { Transaction } from "sumak"
+ *
+ * declare function sendWelcome(email: string): Promise<void>
+ *
+ * async function signUp(trx: Transaction<typeof schema, "pg">, name: string, email: string) {
+ *   await trx.insertInto("users").values({ name, email }).exec()
+ *   trx.afterCommit(() => sendWelcome(email))
+ * }
+ * ```
+ */
+export declare class Transaction<S extends AnySchema, D extends SQLDialect = SQLDialect> extends Sumak<S, D> {
+  #private;
+  /**
+   * Runs `fn` once the outermost transaction has committed and its connection is free again. The
+   * callbacks run one at a time in the order they were registered, and `db.transaction()` resolves
+   * after the last one. A savepoint that rolls back drops its own. What `fn` throws changes nothing:
+   * it is an `error` event with `txPhase: "after-commit"`, or `console.error` without a listener.
+   *
+   * ```ts
+   * declare function enqueue(job: string, id: number): Promise<void>
+   *
+   * await db.transaction(async (trx) => {
+   *   const user = await trx
+   *     .insertInto("users")
+   *     .values({ name: "Ada", email: "ada@example.com" })
+   *     .returning("id")
+   *     .one()
+   *   trx.afterCommit(() => enqueue("welcome", user.id))
+   * })
+   * ```
+   */
+  afterCommit(fn: () => unknown): void;
+  /**
+   * Runs `fn` once the transaction, or the savepoint this object belongs to, has rolled back.
+   * Neither list runs when the connection was lost during COMMIT, because the outcome is unknown.
+   *
+   * ```ts
+   * declare function removeUpload(key: string): Promise<void>
+   *
+   * await db.transaction(async (trx) => {
+   *   trx.afterRollback(() => removeUpload("avatars/1.webp"))
+   *   await trx.update("users").set({ bio: "new" }).where(({ users }) => users.id.eq(1)).exec()
+   * })
+   * ```
+   */
+  afterRollback(fn: () => unknown): void;
+  use(...plugins: SumakPlugin[]): Transaction<S, D>;
+  withSchema(schema: string): Transaction<S, D>;
+  withContext(context: unknown): Transaction<S, D>;
+}
+````
+
+## TransactionCloseError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/** `close()` was called on the instance of a transaction or of `db.connection()`. */
+export declare class TransactionCloseError extends SumakError {
+  readonly code = "SUMAK_TX_CLOSE";
+  constructor();
+}
+````
+
 ## TransactionClosedError
 
 - stability: stable
@@ -8785,6 +9190,20 @@ export interface TransactionOptions {
   readonly deferrable?: boolean;
   readonly consistentSnapshot?: boolean;
   readonly locking?: "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE";
+  /**
+   * Session settings for this transaction only, sent as parameters right after BEGIN. PostgreSQL
+   * reads one with `current_setting(name, true)`, MySQL with `@name`, SQL Server with
+   * `SESSION_CONTEXT(N'name')`; they are gone after COMMIT or ROLLBACK. A name is two lower-case
+   * words with a dot. On PostgreSQL a value that was set once reads `''` afterwards, so a policy
+   * compares with `nullif(current_setting('app.tenant_id', true), '')`. Not on SQLite.
+   *
+   * ```ts
+   * const mine = await db.transaction((trx) => trx.selectFrom("posts").select("title").many(), {
+   *   settings: { "app.tenant_id": 7 },
+   * })
+   * ```
+   */
+  readonly settings?: TransactionSettings;
 }
 ````
 
@@ -8796,8 +9215,27 @@ export interface TransactionOptions {
 ````ts
 export declare class TransactionRolledBackError extends SumakError {
   readonly code = "SUMAK_TX_ROLLED_BACK";
-  constructor();
+  constructor(message?: string);
 }
+````
+
+## TransactionSettings
+
+- stability: stable
+- declared in: dist/driver/settings.d.mts
+
+````ts
+/**
+ * Values the database keeps for one transaction, by name: what a row-level security policy reads.
+ *
+ * ```ts
+ * import type { TransactionSettings } from "sumak"
+ *
+ * const settings: TransactionSettings = { "app.tenant_id": 7, "app.admin": false }
+ * await db.transaction((trx) => trx.selectFrom("users").select("id").many(), { settings })
+ * ```
+ */
+export type TransactionSettings = Readonly<Record<string, string | number | boolean | bigint>>;
 ````
 
 ## UcastCondition
@@ -9022,6 +9460,39 @@ export declare class UnsupportedDialectFeatureError extends SumakError {
     readonly message?: string;
     readonly alternatives?: readonly string[];
     readonly since?: string;
+  });
+}
+````
+
+## UnsupportedDriverFeatureError
+
+- stability: stable
+- declared in: dist/errors.d.mts
+
+````ts
+/**
+ * The driver cannot do what was asked: a transaction on an HTTP driver, a statement timeout on a
+ * synchronous one. Nothing was sent.
+ *
+ * ```ts
+ * import { UnsupportedDriverFeatureError } from "sumak"
+ *
+ * try {
+ *   await db.selectFrom("users").select("id").many({ timeoutMs: 100 })
+ * } catch (error) {
+ *   if (error instanceof UnsupportedDriverFeatureError) console.log(error.driver, error.feature)
+ * }
+ * ```
+ */
+export declare class UnsupportedDriverFeatureError extends SumakError {
+  readonly code = "SUMAK_DRIVER_UNSUPPORTED";
+  /** The driver's `name`; `undefined` when it gave none. */
+  readonly driver: string | undefined;
+  readonly feature: string;
+  constructor(args: {
+    driver: string | undefined;
+    feature: string;
+    message: string;
   });
 }
 ````
@@ -10822,7 +11293,8 @@ export declare function withSchema(schema: string): SumakPlugin;
 ````ts
 /**
  * Wrap a driver's in-flight Promise so it rejects with
- * {@link AbortError} the moment the caller's signal fires. If the
+ * {@link AbortError} (or `QueryTimeoutError`, when sumak's time limit fired it) the moment the
+ * signal fires. If the
  * signal is already aborted at call time, throws synchronously-ish
  * (after one microtask). Drivers with native cancellation layers
  * (mysql2's `conn.destroy()`, mssql's `request.cancel()`) should

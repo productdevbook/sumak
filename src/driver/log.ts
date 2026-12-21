@@ -56,7 +56,7 @@ function printed(event: QueryEvent): LogEvent {
 
 function line(event: QueryEndEvent | QueryErrorEvent): string {
   const params = formatParams(event.params, event.sensitiveParams, "redact")
-  const parts = [event.sql]
+  const parts = [event.sql || `${event.txPhase} callback`]
   if (params.length > 0) parts.push(`-- ${numberedParams(params)}`)
   parts.push(`(${event.durationMs.toFixed(2)}ms)`)
   if (event.phase === "error") parts.push(`error=${safeErrorText(safeError(event.error))}`)

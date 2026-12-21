@@ -9,6 +9,7 @@ import type {
   UpdateNode,
 } from "../ast/nodes.ts"
 import { defaultKey } from "./bind.ts"
+import { currentBinding, currentContext } from "./late-bound.ts"
 import { tableKey } from "./table-key.ts"
 import type { TableKeys } from "./table-key.ts"
 import type { PluginSchema, PluginTargets, SumakPlugin } from "./types.ts"
@@ -24,10 +25,10 @@ export interface AuditTimestampConfig {
    * those columns get left out (rather than inserted as NULL, which
    * would collide with a NOT NULL constraint on day-one schemas).
    *
-   * Typically a closure over per-request context:
-   * `() => request.user?.id`.
+   * It receives what `db.withContext()` was given: `(ctx) => ctx.user?.id`. A compiled INSERT,
+   * UPDATE or MERGE of a listed table asks at every call, and compiles again for it.
    */
-  userId?: () => unknown
+  userId?: (context: any) => unknown
   /**
    * Column name for the user who inserted the row. Ignored unless
    * `userId` is also set. Default: `"created_by"`.
@@ -69,7 +70,7 @@ export class AuditTimestampPlugin implements SumakPlugin {
   private tables: ReadonlySet<string>
   private createdAt: string
   private updatedAt: string
-  private getUserId: (() => unknown) | undefined
+  private getUserId: ((context: unknown) => unknown) | undefined
   private createdBy: string
   private updatedBy: string
   private readonly config: AuditTimestampConfig
@@ -122,7 +123,9 @@ export class AuditTimestampPlugin implements SumakPlugin {
    */
   private userIdExpr(): ExpressionNode | undefined {
     if (!this.getUserId) return undefined
-    const id = this.getUserId()
+    const binding = currentBinding()
+    if (binding) binding.perCall = true
+    const id = this.getUserId(currentContext())
     if (id === undefined) return undefined
     return param(0, id)
   }
