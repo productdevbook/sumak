@@ -3,6 +3,7 @@ import type {
   ArrayExprNode,
   ASTNode,
   BinaryOpNode,
+  CTENode,
   DateIntervalNode,
   DeleteNode,
   ExpressionNode,
@@ -13,6 +14,7 @@ import type {
   InsertNode,
   IsJsonNode,
   JoinNode,
+  NamedWindow,
   OrderByNode,
   QuantifiedExprNode,
   SelectNode,
@@ -20,6 +22,7 @@ import type {
   SubqueryNode,
   UpdateNode,
   ValuesClauseNode,
+  WindowFunctionNode,
 } from "../ast/nodes.ts"
 import { assertFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
@@ -27,13 +30,24 @@ import { versionAtLeast } from "../dialect/version.ts"
 import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
 import type { CompiledQuery } from "../types.ts"
 import { quoteAlias, quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
-import { GUARD_PREFIX, hasJsonAggregate, PACKET_COLUMN } from "../utils/json-aggregate.ts"
+import { GUARD_PREFIX, hasCutAggregate, PACKET_COLUMN } from "../utils/json-aggregate.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
 import { inNestedStatement } from "../utils/nested-statement.ts"
+import { withFilterAsCase } from "./aggregate-filter.ts"
 import { BasePrinter } from "./base.ts"
 import { distinctOnAsRowNumber } from "./distinct-on.ts"
 import { sourceJoins } from "./dml-sources.ts"
 import { ExcludedRefs } from "./excluded.ts"
+import { lowerBothSides } from "./like-insensitive.ts"
+import {
+  assertFrameKeys,
+  assertNamedFrameKeys,
+  needsNullKey,
+  ordinalNullKey,
+  withResolvedNullKeys,
+} from "./order-nulls.ts"
+import { rankedSelect } from "./ranked-select.ts"
+import { assertRepeatable } from "./repeatable.ts"
 import { hasDistinctOn } from "./set-operation.ts"
 
 const PACKET: ExpressionNode = Object.freeze({
@@ -56,6 +70,9 @@ function operandsSelectingPacket(op: SetOperation): SetOperation {
 
 /** @internal */
 export class MysqlPrinter extends BasePrinter {
+  #concatenates = false
+  #hintPending = false
+
   constructor(dialect?: Dialect) {
     super("mysql", dialect)
   }
@@ -65,27 +82,42 @@ export class MysqlPrinter extends BasePrinter {
   }
 
   /**
-   * MariaDB cuts a JSON aggregate at `group_concat_max_len`, and at `max_allowed_packet` whatever
-   * that is set to, and only warns. The statement lifts the first limit and returns the second,
-   * so the rows can be checked against it.
+   * Both servers cut `GROUP_CONCAT` at `group_concat_max_len` and only warn. On MySQL, where it is
+   * 1024 bytes by default, a hint lifts it for the whole statement, subqueries and CTEs included. The
+   * SELECT of a view gets none: there MySQL ignores the hint.
    */
   override print(node: ASTNode): CompiledQuery {
-    if (!this.mariadb || inNestedStatement()) return super.print(node)
+    if (this.mariadb) return this.printGuarded(node)
+    this.#concatenates = false
+    this.#hintPending = false
+    const query = super.print(node)
+    if (!this.#concatenates || inNestedStatement()) return query
+    this.#hintPending = true
+    return super.print(node)
+  }
+
+  /**
+   * MariaDB cuts `GROUP_CONCAT` and a JSON aggregate at `max_allowed_packet` too, whatever
+   * `group_concat_max_len` is set to. The statement lifts the first limit and returns the second,
+   * so the rows can be checked against it.
+   */
+  private printGuarded(node: ASTNode): CompiledQuery {
+    if (inNestedStatement()) return super.print(node)
     let guarded: ASTNode
     switch (node.type) {
       case "select":
-        if (!hasJsonAggregate(node)) return super.print(node)
+        if (!hasCutAggregate(node)) return super.print(node)
         guarded = selectingPacket(node)
         break
       case "insert":
       case "update":
       case "delete":
-        if (!hasJsonAggregate(node)) return super.print(node)
+        if (!hasCutAggregate(node)) return super.print(node)
         guarded =
           node.returning.length > 0 ? { ...node, returning: [...node.returning, PACKET] } : node
         break
       case "explain":
-        if (!hasJsonAggregate(node)) return super.print(node)
+        if (!hasCutAggregate(node)) return super.print(node)
         guarded = node
         break
       default:
@@ -93,6 +125,23 @@ export class MysqlPrinter extends BasePrinter {
     }
     const query = super.print(guarded)
     return { ...query, sql: GUARD_PREFIX + query.sql }
+  }
+
+  protected override statementVerb(verb: string): string {
+    if (!this.#hintPending) return verb
+    this.#hintPending = false
+    return `${verb} /*+ SET_VAR(group_concat_max_len=4294967295) */`
+  }
+
+  /** The hint counts only on the statement's own verb, which is printed after the CTEs. */
+  protected override printCTEs(ctes: CTENode[]): string {
+    const pending = this.#hintPending
+    this.#hintPending = false
+    try {
+      return super.printCTEs(ctes)
+    } finally {
+      this.#hintPending = pending
+    }
   }
 
   private atLeast(since: string): boolean {
@@ -281,10 +330,12 @@ export class MysqlPrinter extends BasePrinter {
     return super.printGrouping(node)
   }
 
-  protected override printSelect(node: SelectNode): string {
-    if (hasDistinctOn(node)) {
-      return this.printSelect(distinctOnAsRowNumber(node, this.engine))
+  protected override printSelect(select: SelectNode): string {
+    if (hasDistinctOn(select)) {
+      return this.printSelect(distinctOnAsRowNumber(select, this.engine))
     }
+    if (select.withTies && !this.mariadb) return this.printSelect(rankedSelect(select, "mysql"))
+    const node = this.withNullKeys(select)
     // MySQL 8.0 supports `FOR UPDATE` and `FOR SHARE` only. PG's finer-
     // grained lock modes (`NO KEY UPDATE`, `KEY SHARE`) are unknown to
     // MySQL — the base printer would emit `FOR NO KEY UPDATE` verbatim
@@ -303,6 +354,26 @@ export class MysqlPrinter extends BasePrinter {
       })
     }
     return super.printSelect(node)
+  }
+
+  /**
+   * MySQL accepts a key that is not an output of SELECT DISTINCT only when it is one of its
+   * expressions as a whole, and `x IS NULL` is not.
+   */
+  private withNullKeys(node: SelectNode): SelectNode {
+    const resolved = withResolvedNullKeys(node)
+    if (
+      node.distinct &&
+      !node.setOp &&
+      !this.mariadb &&
+      resolved.orderBy.some((key) => needsNullKey(key) && key.expr.type !== "column_ref")
+    ) {
+      throw new UnsupportedDialectFeatureError(
+        "mysql",
+        "NULLS FIRST/LAST on an expression in a SELECT DISTINCT (order an outer query instead)",
+      )
+    }
+    return resolved
   }
 
   /**
@@ -331,7 +402,7 @@ export class MysqlPrinter extends BasePrinter {
     const parts: string[] = []
     if (node.ctes.length > 0) parts.push(this.printCTEs(node.ctes))
 
-    parts.push("UPDATE", this.printTableRef(node.table))
+    parts.push(this.statementVerb("UPDATE"), this.printTableRef(node.table))
     for (const join of joins) parts.push(this.printJoin(join))
 
     const target = node.table.alias
@@ -501,7 +572,7 @@ export class MysqlPrinter extends BasePrinter {
       const parts: string[] = []
       if (node.ctes.length > 0) parts.push(this.printCTEs(node.ctes))
       const tableName = node.table.alias ?? node.table.name
-      parts.push("DELETE", quoteIdentifier(tableName, this.dialect))
+      parts.push(this.statementVerb("DELETE"), quoteIdentifier(tableName, this.dialect))
       parts.push("FROM", this.printTableRef(node.table))
       for (const join of joins) parts.push(this.printJoin(join))
       if (node.where) parts.push("WHERE", this.printExpression(node.where))
@@ -527,9 +598,8 @@ export class MysqlPrinter extends BasePrinter {
 
   /**
    * MySQL has no `IS DISTINCT FROM` / `ILIKE` operators. Rewrite the
-   * null-safe comparisons to `<=>` (or `NOT (a <=> b)`); reject `ILIKE`
-   * — MySQL's default collations are typically case-insensitive so
-   * plain `LIKE` is usually what the caller wanted.
+   * null-safe comparisons to `<=>` (or `NOT (a <=> b)`) and `ILIKE` to
+   * `LIKE` on both sides lower-cased, which holds on any collation.
    */
   protected override printBinaryOp(node: BinaryOpNode): string {
     if (node.op === "IS NOT DISTINCT FROM") {
@@ -539,41 +609,41 @@ export class MysqlPrinter extends BasePrinter {
       return `(NOT (${this.printExpression(node.left)} <=> ${this.printExpression(node.right)}))`
     }
     if (node.op === "ILIKE" || node.op === "NOT ILIKE") {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
-        `${node.op} (MySQL's default collations are case-insensitive — use LIKE; for case-sensitive, use LIKE BINARY)`,
-      )
+      return super.printBinaryOp(lowerBothSides(node, this.engine))
     }
     return super.printBinaryOp(node)
   }
 
-  /** MySQL does not support `NULLS FIRST / LAST` in ORDER BY. */
+  /** MySQL has no `NULLS FIRST / LAST`: the position it does not use by itself is a key in front. */
   protected override printOrderBy(node: OrderByNode): string {
-    if (node.nulls) {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
-        "NULLS FIRST/LAST in ORDER BY (use ISNULL(col) as a secondary sort key)",
-      )
-    }
-    return super.printOrderBy(node)
+    if (!needsNullKey(node)) return super.printOrderBy({ ...node, nulls: undefined })
+    if (node.expr.type === "literal") throw ordinalNullKey(this.engine)
+    assertRepeatable(node.expr, "A sort key with NULLS FIRST/LAST")
+    const isNull = `${this.printExpression(node.expr)} IS NULL${node.direction === "DESC" ? " DESC" : ""}`
+    return `${isNull}, ${this.printExpression(node.expr)} ${node.direction}`
+  }
+
+  protected override printWindowFunction(node: WindowFunctionNode): string {
+    assertFrameKeys(node.orderBy, node.frame, this.engine)
+    return super.printWindowFunction(node)
+  }
+
+  protected override printNamedWindows(windows: NamedWindow[]): string {
+    assertNamedFrameKeys(windows, this.engine)
+    return super.printNamedWindows(windows)
   }
 
   /**
-   * MySQL has no `<aggregate> FILTER (WHERE ...)` (a rewrite to
-   * `CASE WHEN` changes `COUNT` semantics, so it refuses). Functions that
-   * exist under another name or shape print that form; the ones with no
-   * exact equivalent are refused by `FUNCTION_FEATURES` before this runs.
+   * MySQL has no `<aggregate> FILTER (WHERE ...)`: the condition becomes a
+   * `CASE` in the argument. Functions that exist under another name or shape
+   * print that form; the ones with no exact equivalent are refused by
+   * `FUNCTION_FEATURES` before this runs.
    */
   protected override printDialectFunction(
     node: FunctionCallNode,
     upper: string,
   ): string | undefined {
-    if (node.filter) {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
-        "FILTER (WHERE ...) aggregate clause (rewrite as COUNT(CASE WHEN ... THEN 1 END) or SUM(CASE ...))",
-      )
-    }
+    if (node.filter) return this.printFunctionCall(withFilterAsCase(node, this.engine))
     if (node.extractField !== undefined) return this.printMysqlExtract(node)
     switch (upper) {
       // MySQL's LENGTH counts bytes; CHAR_LENGTH counts characters like PG and SQLite.
@@ -605,6 +675,9 @@ export class MysqlPrinter extends BasePrinter {
       }
       case "STRING_AGG":
         return this.printGroupConcat(node)
+      case "GROUP_CONCAT":
+        this.#concatenates = true
+        return undefined
       case "SESSION_USER":
       case "SYSTEM_USER":
         return node.args.length === 0 ? this.withAlias(node, `${upper}()`) : undefined
@@ -613,6 +686,7 @@ export class MysqlPrinter extends BasePrinter {
   }
 
   private printGroupConcat(node: FunctionCallNode): string {
+    this.#concatenates = true
     const [expr, separator] = node.args
     if (!expr || !separator || node.args.length !== 2) {
       throw new InvalidExpressionError(

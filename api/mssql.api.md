@@ -814,7 +814,11 @@ export declare function trim<A extends Arg<Str>>(s: A): Expression<Maybe<A, stri
 - declared in: dist/query/functions.d.mts
 
 ````ts
-/** (a, b, ...) */
+/**
+ * `(a, b, ...)`, to compare several values at once with `eq`, `neq`, `gt`, `gte`, `lt`, `lte` and
+ * `in`. SQL Server has no row values: there the comparison is written out column by column, and a
+ * tuple anywhere else, or against a query, throws.
+ */
 export declare function tuple<const A extends readonly Arg<unknown>[]>(...items: A): Expression<{ [I in keyof A]: Of<A[I]>; }>;
 ````
 

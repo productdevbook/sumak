@@ -142,7 +142,7 @@ describe("Audit #7 regressions", () => {
       expect(() => printer.print(node)).toThrow(UnsupportedDialectFeatureError)
     })
 
-    it("NULLS FIRST / LAST in ORDER BY throws", () => {
+    it("NULLS LAST in ORDER BY becomes a key in front", () => {
       const printer = new MysqlPrinter()
       const node: SelectNode = {
         ...createSelectNode(),
@@ -150,7 +150,7 @@ describe("Audit #7 regressions", () => {
         columns: [{ type: "star" }],
         orderBy: [{ expr: col("name"), direction: "ASC", nulls: "LAST" } satisfies OrderByNode],
       }
-      expect(() => printer.print(node)).toThrow(UnsupportedDialectFeatureError)
+      expect(printer.print(node).sql).toBe("SELECT * FROM `t` ORDER BY `name` IS NULL, `name` ASC")
     })
   })
 
@@ -174,7 +174,7 @@ describe("Audit #7 regressions", () => {
       expect(r.sql).toContain("OFFSET")
     })
 
-    it("NULLS FIRST / LAST throws on MSSQL too", () => {
+    it("NULLS LAST becomes a CASE key on MSSQL", () => {
       const printer = new MssqlPrinter()
       const node: SelectNode = {
         ...createSelectNode(),
@@ -182,12 +182,14 @@ describe("Audit #7 regressions", () => {
         columns: [{ type: "star" }],
         orderBy: [{ expr: col("name"), direction: "ASC", nulls: "LAST" }],
       }
-      expect(() => printer.print(node)).toThrow(UnsupportedDialectFeatureError)
+      expect(printer.print(node).sql).toBe(
+        "SELECT * FROM [t] ORDER BY CASE WHEN [name] IS NULL THEN 1 ELSE 0 END, [name] ASC",
+      )
     })
   })
 
-  describe("FILTER (WHERE …) aggregate guard on MySQL & MSSQL", () => {
-    it("MySQL FILTER throws UnsupportedDialectFeatureError", () => {
+  describe("FILTER (WHERE …) aggregate on MySQL & MSSQL", () => {
+    it("MySQL FILTER becomes a CASE in the argument", () => {
       const db = sumak({
         dialect: mysqlDialect(),
         schema: defineSchema({
@@ -196,15 +198,15 @@ describe("Audit #7 regressions", () => {
           },
         }),
       })
-      expect(() =>
+      expect(
         db
           .selectFrom("users")
           .select({ adults: count().filter(column<number>("age").gt(18)) })
-          .toSQL(),
-      ).toThrow(UnsupportedDialectFeatureError)
+          .toSQL().sql,
+      ).toBe("SELECT COUNT(CASE WHEN (`age` > ?) THEN 1 END) AS `adults` FROM `users`")
     })
 
-    it("MSSQL FILTER throws UnsupportedDialectFeatureError", () => {
+    it("MSSQL FILTER becomes a CASE in the argument", () => {
       const db = sumak({
         dialect: mssqlDialect(),
         schema: defineSchema({
@@ -213,12 +215,12 @@ describe("Audit #7 regressions", () => {
           },
         }),
       })
-      expect(() =>
+      expect(
         db
           .selectFrom("users")
           .select({ adults: count().filter(column<number>("age").gt(18)) })
-          .toSQL(),
-      ).toThrow(UnsupportedDialectFeatureError)
+          .toSQL().sql,
+      ).toBe("SELECT COUNT(CASE WHEN ([age] > @p0) THEN 1 END) AS [adults] FROM [users]")
     })
 
     it("PG FILTER still works (PG supports it natively)", () => {

@@ -597,6 +597,8 @@ export interface SelectNode {
   having?: ExpressionNode
   orderBy: OrderByNode[]
   limit?: ExpressionNode
+  /** `FETCH FIRST n ROWS WITH TIES`: the rows tied with the last one of `limit` are kept. */
+  withTies?: boolean
   offset?: ExpressionNode
   ctes: CTENode[]
   setOp?: SetOperation

@@ -11,6 +11,8 @@ import type {
   FrameSpec,
   FullTextSearchNode,
   FunctionCallNode,
+  GroupingExprNode,
+  InNode,
   InsertNode,
   IsJsonNode,
   JoinNode,
@@ -22,10 +24,11 @@ import type {
   QuantifiedExprNode,
   SelectNode,
   TableRefNode,
+  TupleNode,
   UpdateNode,
   WindowFunctionNode,
 } from "../ast/nodes.ts"
-import { assertFeature } from "../dialect/features.ts"
+import { assertFeature, supportsFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
 import {
   InvalidExpressionError,
@@ -37,12 +40,25 @@ import { outputName } from "../query/map-names.ts"
 import type { CompiledQuery } from "../types.ts"
 import { quoteAlias, quoteIdentifier } from "../utils/identifier.ts"
 import { assertValuesRows } from "../utils/limits.ts"
+import { withFilterAsCase } from "./aggregate-filter.ts"
 import { BasePrinter } from "./base.ts"
 import { distinctOnAsRowNumber } from "./distinct-on.ts"
 import { LIMITED_ROWS, isLimited, sourceJoins, throughRows } from "./dml-sources.ts"
 import { ExcludedRefs } from "./excluded.ts"
+import { lowerBothSides } from "./like-insensitive.ts"
 import { lockHints } from "./lock-hints.ts"
 import type { LockHints } from "./lock-hints.ts"
+import { openJsonAccess } from "./openjson.ts"
+import {
+  assertFrameKeys,
+  needsNullKey,
+  ordinalNullKey,
+  withResolvedNullKeys,
+} from "./order-nulls.ts"
+import { assertTies } from "./ranked-select.ts"
+import { assertRepeatable } from "./repeatable.ts"
+import { rowPairs } from "./row-values.ts"
+import type { RowPair } from "./row-values.ts"
 import { collectSetOperationCtes, cutsRows, hasDistinctOn, withoutCtes } from "./set-operation.ts"
 
 const DATETRUNC_UNITS: Readonly<Record<string, string>> = {
@@ -86,6 +102,23 @@ function isTrue(node: ExpressionNode): boolean {
   if (node.type === "literal") return node.value === true
   return node.type === "raw" && node.sql.trim().toLowerCase() === "true"
 }
+
+const ORDER_OPS: ReadonlySet<string> = new Set(["<", "<=", ">", ">="])
+
+const AGGREGATES: ReadonlySet<string> = new Set([
+  "COUNT",
+  "SUM",
+  "AVG",
+  "MIN",
+  "MAX",
+  "STDDEV",
+  "STDDEV_POP",
+  "STDDEV_SAMP",
+  "VARIANCE",
+  "VAR_POP",
+  "VAR_SAMP",
+  "STRING_AGG",
+])
 
 function isLogical(node: ExpressionNode): boolean {
   return (
@@ -181,6 +214,8 @@ export class MssqlPrinter extends BasePrinter {
 
   #output: { prefix: string; target: string } | undefined
   #position: "predicate" | "value" = "value"
+  #noSubquery: string | undefined
+  #groupingItem = false
 
   #ctes: ReadonlySet<string> = new Set()
   #locks: LockHints | undefined
@@ -198,7 +233,9 @@ export class MssqlPrinter extends BasePrinter {
     const ctes = this.#ctes
     const locks = this.#locks
     const outermost = this.#outermost
+    const noSubquery = this.#noSubquery
     this.#output = undefined
+    this.#noSubquery = undefined
     this.#position = "value"
     this.#locks = undefined
     this.#outermost = false
@@ -212,6 +249,7 @@ export class MssqlPrinter extends BasePrinter {
       this.#ctes = ctes
       this.#locks = locks
       this.#outermost = outermost
+      this.#noSubquery = noSubquery
     }
   }
 
@@ -305,8 +343,23 @@ export class MssqlPrinter extends BasePrinter {
     return super.printSetOperand(query)
   }
 
-  #printSelectBody(node: SelectNode): string {
+  #printSelectBody(select: SelectNode): string {
+    const node = withResolvedNullKeys(select)
     const parts: string[] = []
+
+    assertTies(node)
+    if (node.withTies && (node.offset || node.setOp)) {
+      throw new UnsupportedDialectFeatureError(
+        "mssql",
+        `WITH TIES with ${node.offset ? "an OFFSET" : "a set operation"} (SQL Server has it only in SELECT TOP (n))`,
+      )
+    }
+    if ((node.distinct || node.setOp) && node.orderBy.some(needsNullKey)) {
+      throw new UnsupportedDialectFeatureError(
+        "mssql",
+        `NULLS FIRST/LAST in a ${node.distinct ? "SELECT DISTINCT" : "set operation"} (SQL Server sorts it by its output columns only; order an outer query instead)`,
+      )
+    }
 
     const ctes = node.setOp ? collectSetOperationCtes(node) : node.ctes
     if (ctes.length > 0) {
@@ -341,7 +394,8 @@ export class MssqlPrinter extends BasePrinter {
     // `OFFSET 0 ROWS FETCH NEXT N ROWS ONLY` instead; when there's no
     // set-op we still prefer the shorter `TOP N` form.
     if (node.limit && !node.offset && !node.setOp) {
-      parts.push(`TOP ${this.printExpression(node.limit)}`)
+      const limit = this.printExpression(node.limit)
+      parts.push(node.withTies ? `TOP (${limit}) WITH TIES` : `TOP ${limit}`)
     }
 
     if (node.columns.length === 0) {
@@ -372,7 +426,7 @@ export class MssqlPrinter extends BasePrinter {
     }
 
     if (node.groupBy.length > 0) {
-      parts.push("GROUP BY", node.groupBy.map((g) => this.printExpression(g)).join(", "))
+      parts.push("GROUP BY", this.printGroupBy(node.groupBy))
     }
 
     if (node.having) {
@@ -463,18 +517,54 @@ export class MssqlPrinter extends BasePrinter {
   }
 
   /**
-   * SQL Server has no `->` / `->>` / `#>` / `#>>` operators — it uses
-   * `JSON_VALUE(expr, '$.path')` for scalar extraction and
-   * `JSON_QUERY(expr, '$.path')` for JSON-typed extraction. The base
-   * printer would otherwise emit PG operators verbatim; the driver
-   * rejects the statement at parse. Rather than silently translate
-   * (the two forms differ on array-vs-scalar semantics), reject with
-   * a message pointing at the right MSSQL function.
+   * SQL Server has no `->` / `->>` / `#>` / `#>>`: a chain of them is one
+   * scalar subquery over `OPENJSON`. SQL Server allows no subquery in
+   * `GROUP BY`, in an aggregate or in `OUTPUT`.
    */
-  protected override printJsonAccess(_node: JsonAccessNode): string {
-    throw new UnsupportedDialectFeatureError(
-      "mssql",
-      "JSON path operators (->, ->>, #>, #>>) — use JSON_VALUE(expr, '$.path') for scalars or JSON_QUERY(expr, '$.path') for objects/arrays via sql`…`",
+  protected override printJsonAccess(node: JsonAccessNode): string {
+    assertFeature(this.info, "JSON_ARROW")
+    const place = this.#output ? "OUTPUT" : this.#noSubquery
+    if (place !== undefined) {
+      throw new UnsupportedDialectFeatureError(
+        "mssql",
+        `JSON access in ${place} (it is printed as a subquery, which SQL Server does not allow there; read the value in a derived table first)`,
+      )
+    }
+    return this.withAlias(
+      node,
+      openJsonAccess(node, (e) => this.printExpression(e)),
+    )
+  }
+
+  #withoutSubquery<T>(place: string | undefined, print: () => T): T {
+    const outer = this.#noSubquery
+    this.#noSubquery = place ?? outer
+    try {
+      return print()
+    } finally {
+      this.#noSubquery = outer
+    }
+  }
+
+  protected override printGroupBy(items: readonly ExpressionNode[]): string {
+    return this.#withoutSubquery("GROUP BY", () => super.printGroupBy(items))
+  }
+
+  /** `ROLLUP ((a, b), c)`: the one place where SQL Server takes a list of columns as an item. */
+  protected override printGrouping(node: GroupingExprNode): string {
+    const outer = this.#groupingItem
+    this.#groupingItem = true
+    try {
+      return super.printGrouping(node)
+    } finally {
+      this.#groupingItem = outer
+    }
+  }
+
+  protected override printFunctionCall(node: FunctionCallNode): string {
+    const aggregate = !this.insideOver && AGGREGATES.has(node.name.toUpperCase())
+    return this.#withoutSubquery(aggregate ? `${node.name}()` : undefined, () =>
+      super.printFunctionCall(node),
     )
   }
 
@@ -526,6 +616,7 @@ export class MssqlPrinter extends BasePrinter {
         "named WINDOW reference (`OVER <name>` — SQL Server requires the spec inline on each OVER(...))",
       )
     }
+    assertFrameKeys(node.orderBy, node.frame, "mssql")
     return super.printWindowFunction(node)
   }
 
@@ -897,25 +988,27 @@ export class MssqlPrinter extends BasePrinter {
   }
 
   /**
-   * MSSQL has no standard `NULLS FIRST / LAST` — SQL Server 2022 added
-   * a variant but widely-deployed versions don't support it. Refuse
-   * rather than emit invalid SQL; callers can use a CASE expression
-   * or `ISNULL(col, ...)` as a secondary sort key instead.
+   * SQL Server has no `NULLS FIRST / LAST`: the position it does not use
+   * by itself is a `CASE` key in front.
    */
   protected override printOrderBy(node: OrderByNode): string {
-    if (node.nulls) {
+    if (!needsNullKey(node)) return super.printOrderBy({ ...node, nulls: undefined })
+    if (node.expr.type === "literal") throw ordinalNullKey("mssql")
+    if (isCondition(node.expr)) {
       throw new UnsupportedDialectFeatureError(
         "mssql",
-        "NULLS FIRST/LAST in ORDER BY (use a CASE expression as a secondary sort key)",
+        "NULLS FIRST/LAST on a condition (SQL Server has no boolean value, so an unknown one sorts as false)",
       )
     }
-    return super.printOrderBy(node)
+    assertRepeatable(node.expr, "A sort key with NULLS FIRST/LAST")
+    const isNull = `CASE WHEN ${this.printExpression(node.expr)} IS NULL THEN 1 ELSE 0 END${node.direction === "DESC" ? " DESC" : ""}`
+    return `${isNull}, ${this.printExpression(node.expr)} ${node.direction}`
   }
 
   /**
-   * MSSQL has no `IS [NOT] DISTINCT FROM` pre-2022 and no `ILIKE`.
-   * Refuse; callers can rewrite via `CASE WHEN ... IS NULL THEN ...`
-   * or `COLLATE` clauses respectively.
+   * MSSQL has no `IS [NOT] DISTINCT FROM` pre-2022; callers can rewrite it
+   * via `CASE WHEN ... IS NULL THEN ...`. `ILIKE` becomes `LIKE` on both
+   * sides lower-cased, and a comparison of tuples becomes one of their elements.
    */
   protected override printBinaryOp(node: BinaryOpNode): string {
     if (node.op === "IS DISTINCT FROM" || node.op === "IS NOT DISTINCT FROM") {
@@ -925,20 +1018,74 @@ export class MssqlPrinter extends BasePrinter {
       )
     }
     if (node.op === "ILIKE" || node.op === "NOT ILIKE") {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
-        `${node.op} (use LIKE with a case-insensitive COLLATE clause)`,
-      )
+      return super.printBinaryOp(lowerBothSides(node, "mssql"))
+    }
+    if (node.left.type === "tuple" || node.right.type === "tuple") {
+      return this.#printRowComparison(node.op, rowPairs(node.left, node.right))
     }
     return super.printBinaryOp(node)
   }
 
+  /** SQL Server has no row values: a tuple stands only in a comparison, which is written out. */
+  protected override printTuple(node: TupleNode): string {
+    if (this.#groupingItem) return super.printTuple(node)
+    throw new UnsupportedDialectFeatureError(
+      "mssql",
+      "a tuple outside a comparison (=, <>, <, <=, >, >=, IN) with another tuple",
+    )
+  }
+
+  protected override printIn(node: InNode): string {
+    if (node.expr.type !== "tuple") return super.printIn(node)
+    if (!Array.isArray(node.values)) {
+      throw new UnsupportedDialectFeatureError(
+        "mssql",
+        "a tuple IN a subquery (use EXISTS with a correlated condition)",
+      )
+    }
+    const { expr, values } = node
+    if (values.length === 0) return super.printIn(node)
+    if (values.length > 1) {
+      for (const element of expr.elements) assertRepeatable(element, "A tuple element before IN")
+    }
+    const any = values.map((v) => this.#printRowComparison("=", rowPairs(expr, v))).join(" OR ")
+    const matches = values.length > 1 ? `(${any})` : any
+    return node.negated ? `(NOT ${matches})` : matches
+  }
+
+  #printRowComparison(op: string, pairs: readonly RowPair[]): string {
+    for (const element of pairs.flat()) {
+      if (isCondition(element)) {
+        throw new UnsupportedDialectFeatureError(
+          "mssql",
+          "a condition as a tuple element (SQL Server has no boolean value)",
+        )
+      }
+    }
+    const compare = ([left, right]: RowPair, by: string): string =>
+      `${this.printExpression(left)} ${by} ${this.printExpression(right)}`
+    if (op === "=") return `(${pairs.map((p) => compare(p, "=")).join(" AND ")})`
+    if (op === "<>" || op === "!=") return `(${pairs.map((p) => compare(p, "<>")).join(" OR ")})`
+    if (!ORDER_OPS.has(op)) {
+      throw new UnsupportedDialectFeatureError("mssql", `${op} on tuples`)
+    }
+    const strict = op.charAt(0)
+    const from = (i: number): string => {
+      const pair = pairs[i]!
+      if (i === pairs.length - 1) return compare(pair, op)
+      for (const element of pair) assertRepeatable(element, "A tuple element before the last")
+      const first = compare(pair, strict)
+      const tie = compare(pair, "=")
+      const rest = from(i + 1)
+      return `(${first} OR (${tie} AND ${rest}))`
+    }
+    return pairs.length === 1 ? `(${from(0)})` : from(0)
+  }
+
   /**
-   * SQL Server does not support `<agg> FILTER (WHERE ...)`. Rewriting to
-   * `COUNT(CASE WHEN ... END)` changes NULL-handling subtly (COUNT skips
-   * nulls; the CASE produces nulls), so we refuse and point the caller
-   * at an explicit rewrite. Functions T-SQL spells differently print its
-   * form; the ones with no exact equivalent are refused by
+   * SQL Server does not support `<agg> FILTER (WHERE ...)`: the condition
+   * becomes a `CASE` in the argument. Functions T-SQL spells differently
+   * print its form; the ones with no exact equivalent are refused by
    * `FUNCTION_FEATURES` before this runs.
    */
   protected override printDialectFunction(
@@ -954,12 +1101,7 @@ export class MssqlPrinter extends BasePrinter {
     if (node.isPositionCall) {
       return this.printCallBody({ ...node, name: "CHARINDEX", isPositionCall: false })
     }
-    if (node.filter) {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
-        "FILTER (WHERE ...) aggregate clause (rewrite as COUNT(CASE WHEN ... THEN 1 END) or SUM(CASE ...))",
-      )
-    }
+    if (node.filter) return this.printFunctionCall(withFilterAsCase(node, "mssql"))
     // SQL Server's `JSON_VALUE` always returns nvarchar(4000); it has
     // no `RETURNING <type>` clause and the parser rejects it.
     if (node.returningType !== undefined) {
@@ -1023,6 +1165,15 @@ export class MssqlPrinter extends BasePrinter {
           const value = node.args[i + 1]
           if (!key || !value)
             throw new InvalidExpressionError("JSON_BUILD_OBJECT requires key/value pairs")
+          if (
+            value.type === "json_access" &&
+            (value.operator === "->" || value.operator === "#>")
+          ) {
+            throw new UnsupportedDialectFeatureError(
+              "mssql",
+              "JSON from .at() or .atPath() in JSON_BUILD_OBJECT (JSON_OBJECT would write it as a string; use .text() for a scalar, or select the value on its own)",
+            )
+          }
           pairs.push(`${this.printExpression(key)}: ${this.printExpression(value)}`)
         }
         return this.withAlias(node, `JSON_OBJECT(${pairs.join(", ")})`)
@@ -1031,7 +1182,10 @@ export class MssqlPrinter extends BasePrinter {
         if (node.distinct) {
           throw new UnsupportedDialectFeatureError("mssql", "STRING_AGG(DISTINCT …)")
         }
-        let result = `STRING_AGG(${node.args.map((a) => this.printExpression(a)).join(", ")})`
+        const args = node.args.map((a, i) =>
+          i === 1 ? this.#printSeparator(a) : this.printExpression(a),
+        )
+        let result = `STRING_AGG(${args.join(", ")})`
         if (node.orderBy && node.orderBy.length > 0) {
           result += ` WITHIN GROUP (ORDER BY ${node.orderBy.map((o) => this.printOrderBy(o)).join(", ")})`
         }
@@ -1052,6 +1206,13 @@ export class MssqlPrinter extends BasePrinter {
         return node.args.length === 0 ? this.withAlias(node, "CURRENT_TIMESTAMP") : undefined
     }
     return undefined
+  }
+
+  /** SQL Server refuses an N'…' separator for a varchar argument, and takes '…' for both types. */
+  #printSeparator(node: ExpressionNode): string {
+    const plain =
+      node.type === "literal" && typeof node.value === "string" && /^[\x20-\x7e]*$/.test(node.value)
+    return plain ? this.printExpression(node).replace(/^N/, "") : this.printExpression(node)
   }
 
   /**
@@ -1103,11 +1264,18 @@ export class MssqlPrinter extends BasePrinter {
     return this.withAlias(node, `DATETRUNC(${unit}, ${this.printExpression(ts)})`)
   }
 
+  /**
+   * `ISJSON(x)` is 0 for a string, a number, a boolean and `null`. SQL Server 2022 takes a kind;
+   * before it, `x` is one JSON value exactly when it stands both as an array element and as a member.
+   */
   protected override printIsJson(node: IsJsonNode): string {
-    const kind =
-      node.kind === undefined || node.kind === "value" ? "" : `, ${node.kind.toUpperCase()}`
-    if (kind !== "") assertFeature(this.info, "IS_JSON_KIND")
-    return `(ISJSON(${this.printExpression(node.expr)}${kind}) = ${node.negated ? 0 : 1})`
+    const kind = node.kind ?? "value"
+    if (kind !== "value") assertFeature(this.info, "IS_JSON_KIND")
+    const tested = this.printExpression(node.expr)
+    const call = supportsFeature(this.info, "IS_JSON_KIND")
+      ? `ISJSON(${tested}, ${kind.toUpperCase()})`
+      : `ISJSON(REPLACE(CAST(N'[[~],{"k":~}]' AS nvarchar(max)), N'~', ${tested}))`
+    return `(${call} = ${node.negated ? 0 : 1})`
   }
 
   /** MSSQL has no `ARRAY[...]` literal syntax. */

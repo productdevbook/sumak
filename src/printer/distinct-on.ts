@@ -49,6 +49,7 @@ export function distinctOnAsRowNumber(
   for (const { expr } of terms) {
     if (isPosition(expr)) refuse("ordered by a column position (order by the column)")
     if (losesNull(expr)) refuse("with a condition as a key (use a CASE expression)")
+    if (expr.type === "tuple") refuse("with a tuple as a key (list its columns)")
     if (!isRepeatable(expr)) {
       refuse(
         "with a key that is raw SQL, a subquery, a window function or a function that may change between calls (select it in a query named with .as(), then use its column)",
@@ -66,6 +67,7 @@ export function distinctOnAsRowNumber(
     ctes: [],
     orderBy: [],
     limit: undefined,
+    withTies: undefined,
     offset: undefined,
     columns: [
       ...node.columns,
@@ -96,6 +98,7 @@ export function distinctOnAsRowNumber(
     },
     orderBy: terms.map((t, i) => ({ ...t, expr: { type: "column_ref", column: `sumak_o${i}` } })),
     limit: node.limit,
+    withTies: node.withTies,
     offset: node.offset,
   }
 }

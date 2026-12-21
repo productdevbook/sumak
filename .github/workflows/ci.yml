@@ -140,6 +140,14 @@ jobs:
           test/integration/dockerized/emulation-dml-limit.test.ts
           test/integration/dockerized/emulation-insert-ignore.test.ts
           test/integration/dockerized/emulation-recursive.test.ts
+          test/integration/dockerized/group-concat-limit.test.ts
+          test/integration/dockerized/is-json-scalar.test.ts
+          test/integration/dockerized/emulation-nulls.test.ts
+          test/integration/dockerized/emulation-filter.test.ts
+          test/integration/dockerized/emulation-like-ci.test.ts
+          test/integration/dockerized/emulation-row-values.test.ts
+          test/integration/dockerized/emulation-json.test.ts
+          test/integration/emulation-ties.test.ts
       - name: 🧪 Query events, labels and redaction
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
@@ -217,6 +225,7 @@ jobs:
       WAIT_FOR: mariadb
       LIVE_MARIADB_VERSION: ${{ matrix.mariadb }}
       SUMAK_UPSERT_PORT: "3308"
+      LIVE_ENGINES: mariadb
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -242,11 +251,16 @@ jobs:
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/mariadb.test.ts
           test/integration/dockerized/mariadb-json-aggregate.test.ts
+          test/integration/dockerized/group-concat-limit.test.ts
           test/integration/dockerized/mysql-upsert.test.ts
           test/integration/dockerized/emulation-distinct-on.test.ts
           test/integration/dockerized/emulation-dml-sources.test.ts
           test/integration/dockerized/emulation-insert-ignore.test.ts
           test/integration/dockerized/emulation-recursive.test.ts
+          test/integration/dockerized/emulation-nulls.test.ts
+          test/integration/dockerized/emulation-filter.test.ts
+          test/integration/dockerized/emulation-like-ci.test.ts
+          test/integration/emulation-ties.test.ts
       - name: 🧪 Query events, labels and redaction on MariaDB ${{ matrix.mariadb }}
         env:
           LIVE_OBSERVABILITY: mariadb

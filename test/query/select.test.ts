@@ -263,15 +263,9 @@ describe("SELECT SQL on every dialect", () => {
   it("order by an output alias", () => {
     expectSql((q) => q.selectFrom("users").select({ n: count() }).orderBy("n", "DESC", "LAST"), {
       pg: ['SELECT COUNT(*) AS "n" FROM "users" ORDER BY "n" DESC NULLS LAST'],
-      mysql: {
-        throws:
-          "NULLS FIRST/LAST in ORDER BY (use ISNULL(col) as a secondary sort key) is not supported in mysql",
-      },
+      mysql: ["SELECT COUNT(*) AS `n` FROM `users` ORDER BY `n` DESC"],
       sqlite: ['SELECT COUNT(*) AS "n" FROM "users" ORDER BY "n" DESC NULLS LAST'],
-      mssql: {
-        throws:
-          "NULLS FIRST/LAST in ORDER BY (use a CASE expression as a secondary sort key) is not supported in mssql",
-      },
+      mssql: ["SELECT COUNT(*) AS [n] FROM [users] ORDER BY [n] DESC"],
     })
   })
 
@@ -705,10 +699,10 @@ describe("SELECT SQL on every dialect", () => {
           'SELECT (("age" + ?) * ?) AS "next", CAST("id" AS text) AS "text", "email"->>\'$."name"\' AS "name" FROM "users" WHERE (("age" - ?) > "id")',
           [1, 2, 1],
         ],
-        mssql: {
-          throws:
-            "JSON path operators (->, ->>, #>, #>>) — use JSON_VALUE(expr, '$.path') for scalars or JSON_QUERY(expr, '$.path') for objects/arrays via sql`…` is not supported in mssql",
-        },
+        mssql: [
+          "SELECT (([age] + @p0) * @p1) AS [next], CAST([id] AS nvarchar(max)) AS [text], (SELECT [value] FROM OPENJSON(CASE WHEN ISJSON([email]) = 1 THEN [email] END) WHERE [key] = N'name') AS [name] FROM [users] WHERE (([age] - @p2) > [id])",
+          [1, 2, 1],
+        ],
       },
     )
   })
@@ -785,15 +779,9 @@ describe("SELECT SQL on every dialect", () => {
   it("filter on an aggregate", () => {
     expectSql((q) => q.selectFrom("users").select({ n: count().filter(and(val(true))) }), {
       pg: ['SELECT COUNT(*) FILTER (WHERE $1) AS "n" FROM "users"', [true]],
-      mysql: {
-        throws:
-          "FILTER (WHERE ...) aggregate clause (rewrite as COUNT(CASE WHEN ... THEN 1 END) or SUM(CASE ...)) is not supported in mysql",
-      },
+      mysql: ["SELECT COUNT(CASE WHEN ? THEN 1 END) AS `n` FROM `users`", [true]],
       sqlite: ['SELECT COUNT(*) FILTER (WHERE ?) AS "n" FROM "users"', [1]],
-      mssql: {
-        throws:
-          "FILTER (WHERE ...) aggregate clause (rewrite as COUNT(CASE WHEN ... THEN 1 END) or SUM(CASE ...)) is not supported in mssql",
-      },
+      mssql: ["SELECT COUNT(CASE WHEN @p0 THEN 1 END) AS [n] FROM [users]", [true]],
     })
   })
 })

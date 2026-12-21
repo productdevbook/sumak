@@ -67,6 +67,7 @@ const kinds = {
     having: "nested",
     orderBy: "nested",
     limit: "nested",
+    withTies: "none",
     offset: "nested",
     ctes: "nested",
     setOp: "nested",

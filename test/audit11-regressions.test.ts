@@ -118,21 +118,21 @@ describe("Audit #11 regressions", () => {
     })
   })
 
-  describe("ILIKE dialect guards", () => {
-    it("MySQL: ILIKE throws (LIKE is case-insensitive by default)", () => {
+  describe("ILIKE per dialect", () => {
+    it("MySQL: ILIKE is LIKE on both sides lower-cased", () => {
       const db = sumak({
         dialect: mysqlDialect(),
         schema: defineSchema({
           tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
         }),
       })
-      expect(() =>
+      expect(
         db
           .selectFrom("users")
           .where(({ users }) => users.name.like("%alice%", { insensitive: true }))
           .select("id")
-          .toSQL(),
-      ).toThrow(UnsupportedDialectFeatureError)
+          .toSQL().sql,
+      ).toBe("SELECT `id` FROM `users` WHERE (LOWER(`name`) LIKE LOWER(?))")
     })
 
     it("SQLite: ILIKE throws (LIKE is ASCII case-insensitive by default)", () => {
@@ -151,20 +151,20 @@ describe("Audit #11 regressions", () => {
       ).toThrow(UnsupportedDialectFeatureError)
     })
 
-    it("MSSQL: ILIKE throws (suggests COLLATE)", () => {
+    it("MSSQL: ILIKE is LIKE on both sides lower-cased", () => {
       const db = sumak({
         dialect: mssqlDialect(),
         schema: defineSchema({
           tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
         }),
       })
-      expect(() =>
+      expect(
         db
           .selectFrom("users")
           .where(({ users }) => users.name.like("%alice%", { insensitive: true }))
           .select("id")
-          .toSQL(),
-      ).toThrow(UnsupportedDialectFeatureError)
+          .toSQL().sql,
+      ).toBe("SELECT [id] FROM [users] WHERE (LOWER([name]) LIKE LOWER(@p0))")
     })
 
     it("PG: ILIKE works natively", () => {

@@ -103,16 +103,24 @@ describe("IS JSON predicate — MySQL", () => {
 describe("IS JSON predicate — MSSQL", () => {
   const db = sumak({ dialect: mssqlDialect({ version: 2022 }), schema })
 
-  it("emits ISJSON(x) = 1 on MSSQL", () => {
+  it("emits ISJSON(x, VALUE) = 1 on MSSQL 2022", () => {
     const q = db.selectFrom("events").where(({ events }) => events.payload.isJson())
-    expect(q.toSQL().sql).toContain("(ISJSON([payload]) = 1)")
+    expect(q.toSQL().sql).toContain("(ISJSON([payload], VALUE) = 1)")
   })
 
   it("negates with = 0", () => {
     const q = db
       .selectFrom("events")
       .where(({ events }) => events.payload.isJson({ kind: "value", negate: true }))
-    expect(q.toSQL().sql).toContain("(ISJSON([payload]) = 0)")
+    expect(q.toSQL().sql).toContain("(ISJSON([payload], VALUE) = 0)")
+  })
+
+  it("tests the value inside an array and an object before 2022, which has no VALUE", () => {
+    const old = sumak({ dialect: mssqlDialect({ version: 2019 }), schema })
+    const q = old.selectFrom("events").where(({ events }) => events.payload.isJson())
+    expect(q.toSQL().sql).toContain(
+      "(ISJSON(REPLACE(CAST(N'[[~],{\"k\":~}]' AS nvarchar(max)), N'~', [payload])) = 1)",
+    )
   })
 
   it("passes the kind as the second argument", () => {

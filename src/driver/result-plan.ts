@@ -6,7 +6,12 @@ import type { Scope as ScopeOf } from "../query/scope-resolve.ts"
 import { countCodec, jsonResultCodec, measureCodec } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { SQLDialect } from "../types.ts"
-import { hasJsonAggregate, PACKET_COLUMN } from "../utils/json-aggregate.ts"
+import {
+  hasCutAggregate,
+  hasJsonAggregate,
+  isTextAggregateName,
+  PACKET_COLUMN,
+} from "../utils/json-aggregate.ts"
 import { parseJsonText } from "../utils/json-text.ts"
 import { utf8Length } from "../utils/utf8.ts"
 import type { Row } from "./types.ts"
@@ -24,14 +29,16 @@ export interface ResultPlan {
    * `sumak_packet`, the size it cuts at.
    */
   readonly aggregates?: readonly string[]
+  /** The same for a text aggregate, whose value is not parsed. Set only next to `aggregates`. */
+  readonly texts?: readonly string[]
 }
 
 interface Out {
   readonly codec: Codec
   readonly table: string | undefined
   readonly column: string
-  /** The value is, or is made from, a JSON aggregate. */
-  readonly aggregate?: boolean
+  /** The value is, or is made from, an aggregate of this kind that the server may cut. */
+  readonly aggregate?: "json" | "text"
 }
 
 type Tables = CodecTables[string]
@@ -58,6 +65,18 @@ const JSON_FUNCTIONS: ReadonlySet<string> = new Set([
 ])
 
 const KEEPS_ARGUMENT: ReadonlySet<string> = new Set(["MIN", "MAX", "COALESCE", "NULLIF"])
+
+const textCodec: Codec<unknown> = {
+  name: "text",
+  encode: (value) => value as string,
+  decode: (value) => value,
+  passes: { decode: ["pg", "mysql", "sqlite", "mssql"] },
+}
+
+/** The output of a set operation, when another operand holds an aggregate that may be cut. */
+function withAggregateOf(out: Out | undefined, operand: Out): Out {
+  return { ...(out ?? operand), aggregate: out?.aggregate ?? operand.aggregate }
+}
 
 class Planner {
   readonly #tables: CodecTables
@@ -87,7 +106,7 @@ class Planner {
     const out = this.outputs(node.columns, place)
     for (const query of this.operandsToCheck(node)) {
       for (const [key, tag] of this.select(query, place.ctes)) {
-        if (tag.aggregate === true) out.set(key, { ...(out.get(key) ?? tag), aggregate: true })
+        if (tag.aggregate !== undefined) out.set(key, withAggregateOf(out.get(key), tag))
       }
     }
     return out
@@ -122,7 +141,7 @@ class Planner {
     } else out = this.tagOf(only, place, key)
     for (const operand of this.operandsToCheck(query)) {
       const tag = this.scalar(operand, { scopes: outer.scopes, ctes: place.ctes }, key)
-      if (tag?.aggregate === true) out = { ...(out ?? tag), aggregate: true }
+      if (tag?.aggregate !== undefined) out = withAggregateOf(out, tag)
     }
     return out
   }
@@ -174,8 +193,11 @@ class Planner {
           return { codec: measureCodec, table: undefined, column: key }
         }
         if (JSON_FUNCTIONS.has(name)) {
-          const aggregate = hasJsonAggregate(expr)
+          const aggregate = hasJsonAggregate(expr) ? "json" : undefined
           return { codec: jsonResultCodec, table: undefined, column: key, aggregate }
+        }
+        if (this.#cutsAggregates && isTextAggregateName(name)) {
+          return { codec: textCodec, table: undefined, column: key, aggregate: "text" }
         }
         if (KEEPS_ARGUMENT.has(name) && expr.args[0] !== undefined) {
           return this.tagOf(expr.args[0], place, key)
@@ -285,32 +307,43 @@ export function buildResultPlan(
   }
   const columns: { key: string; decode: (value: unknown) => unknown }[] = []
   let bigint = false
-  const aggregates =
-    options?.cutsAggregates === true && hasJsonAggregate(node)
-      ? [...outputs].filter(([, tag]) => tag.aggregate === true).map(([key]) => key)
-      : undefined
+  const guarded = options?.cutsAggregates === true && hasCutAggregate(node)
+  const cut = (kind: Out["aggregate"]): string[] =>
+    [...outputs].filter(([, tag]) => tag.aggregate === kind).map(([key]) => key)
   for (const [key, tag] of outputs) {
     if (tag.codec.name.startsWith("bigint")) bigint = true
     const decode = decoderOf(tag, dialect)
     if (decode !== undefined) columns.push({ key, decode })
   }
-  if (aggregates !== undefined) return { columns, bigint, aggregates }
+  if (guarded) return { columns, bigint, aggregates: cut("json"), texts: cut("text") }
   return columns.length === 0 && !bigint ? EMPTY : { columns, bigint }
 }
 
-function takeAggregates(row: Row, aggregates: readonly string[]): void {
+function assertWhole(value: string, packet: number, kind: "json" | "text", key: string): void {
+  if (value.length * 3 >= packet - 8 && utf8Length(value) >= packet - 8) {
+    throw new ResultDecodeError({
+      codec: kind,
+      reason: `the ${kind === "json" ? "JSON" : "STRING_AGG"} aggregate reached max_allowed_packet (${packet} bytes), where MariaDB cuts it; aggregate fewer rows or raise max_allowed_packet`,
+      column: key,
+    })
+  }
+}
+
+function takeAggregates(
+  row: Row,
+  aggregates: readonly string[],
+  texts: readonly string[] = [],
+): void {
   const packet = Number(row[PACKET_COLUMN])
   delete row[PACKET_COLUMN]
+  for (const key of texts) {
+    const value = row[key]
+    if (typeof value === "string") assertWhole(value, packet, "text", key)
+  }
   for (const key of aggregates) {
     const value = row[key]
     if (typeof value !== "string") continue
-    if (value.length * 3 >= packet - 8 && utf8Length(value) >= packet - 8) {
-      throw new ResultDecodeError({
-        codec: "json",
-        reason: `the JSON aggregate reached max_allowed_packet (${packet} bytes), where MariaDB cuts it; aggregate fewer rows or raise max_allowed_packet`,
-        column: key,
-      })
-    }
+    assertWhole(value, packet, "json", key)
     try {
       row[key] = parseJsonText(value)
     } catch (error) {
@@ -326,8 +359,8 @@ function takeAggregates(row: Row, aggregates: readonly string[]): void {
 
 /** Decodes the rows in place and returns them. @internal */
 export function applyResultPlan(plan: ResultPlan, rows: Row[]): Row[] {
-  const { columns, aggregates } = plan
-  if (aggregates !== undefined) for (const row of rows) takeAggregates(row, aggregates)
+  const { columns, aggregates, texts } = plan
+  if (aggregates !== undefined) for (const row of rows) takeAggregates(row, aggregates, texts)
   if (columns.length === 0) return rows
   for (const row of rows) {
     for (const column of columns) {

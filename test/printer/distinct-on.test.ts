@@ -5,7 +5,7 @@ import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
-import { count, max } from "../../src/query/functions.ts"
+import { count, max, tuple } from "../../src/query/functions.ts"
 import { sql } from "../../src/query/sql.ts"
 import { boolean, integer, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -78,6 +78,30 @@ describe("DISTINCT ON as ROW_NUMBER() in a derived table", () => {
   it("follows an explicit NULLS position in the window", () => {
     expect(dbs.sqlite && top(dbs.sqlite).orderBy("score", "DESC", "LAST").toSQL().sql).toContain(
       'OVER (PARTITION BY "dept" ORDER BY "score" DESC) AS "sumak_rn"',
+    )
+  })
+
+  it("places NULL outside too when the order says where", () => {
+    expect(top(dbs.mysql).orderBy("score", "DESC", "FIRST").toSQL().sql).toMatch(
+      /ORDER BY `sumak_o0` ASC, `sumak_o1` IS NULL DESC, `sumak_o1` DESC$/,
+    )
+  })
+
+  it("keeps the ties of a limit, which count the kept rows", () => {
+    const from =
+      'FROM (SELECT "id", "name", "dept" AS "sumak_o0", ROW_NUMBER() OVER (PARTITION BY "dept") AS "sumak_rn" FROM "emp") AS "sumak_d" WHERE ("sumak_rn" = 1)'
+    const ranked = `SELECT "id", "name" FROM (SELECT "id", "name", RANK() OVER (ORDER BY "sumak_o0" ASC) AS "sumak_rank" ${from}) AS "sumak_d" WHERE ("sumak_rank" <= 2) ORDER BY "sumak_rank" ASC`
+    expectSql((db) => top(db).limit(2, { withTies: true }), {
+      sqlite: ranked,
+      mysql: ranked.replaceAll('"', "`"),
+      mariadb:
+        `SELECT "id", "name" ${from} ORDER BY "sumak_o0" ASC FETCH FIRST 2 ROWS WITH TIES`.replaceAll(
+          '"',
+          "`",
+        ),
+    })
+    expect(top(dbs.mssql).limit(2, { withTies: true }).toSQL().sql).toMatch(
+      /^SELECT TOP \(2\) WITH TIES \[id\], .+ ORDER BY \[sumak_o0\] ASC$/,
     )
   })
 
@@ -226,6 +250,18 @@ describe("DISTINCT ON as ROW_NUMBER() in a derived table", () => {
 })
 
 describe("DISTINCT ON that has no equal form is refused", () => {
+  it("with a tuple as a key", () => {
+    expectRefused(
+      (db) =>
+        db
+          .selectFrom("emp")
+          .select("id")
+          .distinctOn(({ emp }: AnyDb) => [tuple(emp.dept, emp.name)])
+          .orderBy(({ emp }: AnyDb) => tuple(emp.dept, emp.name).asc()),
+      "with a tuple as a key",
+    )
+  })
+
   const order = "without an orderBy() that starts with the distinctOn() keys"
 
   it("without an order, or with one that does not start with every key", () => {

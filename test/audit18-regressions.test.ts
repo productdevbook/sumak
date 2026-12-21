@@ -15,15 +15,17 @@ const selectOf = (expr: SelectNode["columns"][0]): SelectNode => ({
 })
 
 describe("Audit #18 regressions", () => {
-  describe("MSSQL rejects all JSON path operators (no ->, ->>, #>, #>>)", () => {
-    it("JsonAccess throws UnsupportedDialectFeatureError", () => {
+  describe("MSSQL has no JSON path operators (->, ->>, #>, #>>)", () => {
+    it("JsonAccess is read with OPENJSON", () => {
       const node = selectOf({
         type: "json_access",
         expr: { type: "column_ref", column: "data" },
         operator: "->>",
         path: "name",
       } as JsonAccessNode)
-      expect(() => new MssqlPrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
+      expect(new MssqlPrinter().print(node).sql).toBe(
+        "SELECT (SELECT [value] FROM OPENJSON(CASE WHEN ISJSON([data]) = 1 THEN [data] END) WHERE [key] = N'name') FROM [t]",
+      )
     })
   })
 
