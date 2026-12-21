@@ -2705,6 +2705,19 @@ export declare const FEATURES: {
     };
     readonly hint: "Subtract the two timestamps.";
   };
+  /** `GREATEST(a, b, …)` and `LEAST(a, b, …)`. SQLite prints its scalar `MAX` / `MIN`; SQL Server has them from 2022. */
+  readonly GREATEST_LEAST_FNS: {
+    readonly label: "GREATEST / LEAST";
+    readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
+    readonly since: {
+      readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.45";
+      readonly mssql: "2022";
+    };
+    readonly hint: "Use a CASE expression.";
+  };
   /**
    * `PI()` — the niladic constant function. PG / MySQL / MSSQL ship it
    * natively; SQLite has it in the math functions (3.35+, compiled in
