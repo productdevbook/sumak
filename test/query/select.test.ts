@@ -699,10 +699,10 @@ describe("SELECT SQL on every dialect", () => {
           'SELECT (("age" + ?) * ?) AS "next", CAST("id" AS text) AS "text", "email"->>\'$."name"\' AS "name" FROM "users" WHERE (("age" - ?) > "id")',
           [1, 2, 1],
         ],
-        mssql: {
-          throws:
-            "JSON path operators (->, ->>, #>, #>>) — use JSON_VALUE(expr, '$.path') for scalars or JSON_QUERY(expr, '$.path') for objects/arrays via sql`…` is not supported in mssql",
-        },
+        mssql: [
+          "SELECT (([age] + @p0) * @p1) AS [next], CAST([id] AS nvarchar(max)) AS [text], (SELECT [value] FROM OPENJSON(CASE WHEN ISJSON([email]) = 1 THEN [email] END) WHERE [key] = N'name') AS [name] FROM [users] WHERE (([age] - @p2) > [id])",
+          [1, 2, 1],
+        ],
       },
     )
   })
