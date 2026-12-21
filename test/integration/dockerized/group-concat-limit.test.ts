@@ -12,7 +12,7 @@ const schema = defineSchema({
 })
 const long = ["a", "b", "c"].map((c) => c.repeat(900))
 
-describeLive("STRING_AGG over 1024 bytes", ["mysql"], (engine) => {
+describeLive("STRING_AGG over 1024 bytes", ["mysql", "mariadb"], (engine) => {
   let live: Live
   const joined = () =>
     live.db
@@ -22,6 +22,7 @@ describeLive("STRING_AGG over 1024 bytes", ["mysql"], (engine) => {
   beforeAll(async () => {
     live = await openLive(engine, "sumak_group_concat", schema)
     await live.exec(
+      "SET SESSION group_concat_max_len = 1024",
       "CREATE TABLE gc_rows (id int NOT NULL, body longtext)",
       "CREATE TABLE gc_out (body longtext)",
       `INSERT INTO gc_rows VALUES ${long.map((v, i) => `(${i}, '${v}')`).join(", ")}`,

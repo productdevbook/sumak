@@ -251,6 +251,7 @@ jobs:
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/mariadb.test.ts
           test/integration/dockerized/mariadb-json-aggregate.test.ts
+          test/integration/dockerized/group-concat-limit.test.ts
           test/integration/dockerized/mysql-upsert.test.ts
           test/integration/dockerized/emulation-distinct-on.test.ts
           test/integration/dockerized/emulation-dml-sources.test.ts

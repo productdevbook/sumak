@@ -30,7 +30,7 @@ import { versionAtLeast } from "../dialect/version.ts"
 import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
 import type { CompiledQuery } from "../types.ts"
 import { quoteAlias, quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
-import { GUARD_PREFIX, hasJsonAggregate, PACKET_COLUMN } from "../utils/json-aggregate.ts"
+import { GUARD_PREFIX, hasCutAggregate, PACKET_COLUMN } from "../utils/json-aggregate.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
 import { inNestedStatement } from "../utils/nested-statement.ts"
 import { withFilterAsCase } from "./aggregate-filter.ts"
@@ -96,7 +96,7 @@ export class MysqlPrinter extends BasePrinter {
   }
 
   /**
-   * MariaDB cuts a JSON aggregate at `max_allowed_packet` too, whatever
+   * MariaDB cuts `GROUP_CONCAT` and a JSON aggregate at `max_allowed_packet` too, whatever
    * `group_concat_max_len` is set to. The statement lifts the first limit and returns the second,
    * so the rows can be checked against it.
    */
@@ -105,18 +105,18 @@ export class MysqlPrinter extends BasePrinter {
     let guarded: ASTNode
     switch (node.type) {
       case "select":
-        if (!hasJsonAggregate(node)) return super.print(node)
+        if (!hasCutAggregate(node)) return super.print(node)
         guarded = selectingPacket(node)
         break
       case "insert":
       case "update":
       case "delete":
-        if (!hasJsonAggregate(node)) return super.print(node)
+        if (!hasCutAggregate(node)) return super.print(node)
         guarded =
           node.returning.length > 0 ? { ...node, returning: [...node.returning, PACKET] } : node
         break
       case "explain":
-        if (!hasJsonAggregate(node)) return super.print(node)
+        if (!hasCutAggregate(node)) return super.print(node)
         guarded = node
         break
       default:
