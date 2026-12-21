@@ -30,10 +30,10 @@ const dbs = {
 
 describe("normalisation keeps predicates that differ only in values", () => {
   it.each([
-    ["pg", 'SELECT "id" FROM "users" WHERE (age > $1 AND age > $2)'],
-    ["mysql", "SELECT `id` FROM `users` WHERE (age > ? AND age > ?)"],
-    ["sqlite", 'SELECT "id" FROM "users" WHERE (age > ? AND age > ?)'],
-    ["mssql", "SELECT [id] FROM [users] WHERE (age > @p0 AND age > @p1)"],
+    ["pg", 'SELECT "id" FROM "users" WHERE ((age > $1) AND (age > $2))'],
+    ["mysql", "SELECT `id` FROM `users` WHERE ((age > ?) AND (age > ?))"],
+    ["sqlite", 'SELECT "id" FROM "users" WHERE ((age > ?) AND (age > ?))'],
+    ["mssql", "SELECT [id] FROM [users] WHERE ((age > @p0) AND (age > @p1))"],
   ] as const)("SELECT with two sql fragments on %s", (dialect, expected) => {
     const q = dbs[dialect]
       .selectFrom("users")
@@ -45,10 +45,10 @@ describe("normalisation keeps predicates that differ only in values", () => {
   })
 
   it.each([
-    ["pg", 'UPDATE "users" SET "active" = $1 WHERE (age > $2 AND age > $3)'],
-    ["mysql", "UPDATE `users` SET `active` = ? WHERE (age > ? AND age > ?)"],
-    ["sqlite", 'UPDATE "users" SET "active" = ? WHERE (age > ? AND age > ?)'],
-    ["mssql", "UPDATE [users] SET [active] = @p0 WHERE (age > @p1 AND age > @p2)"],
+    ["pg", 'UPDATE "users" SET "active" = $1 WHERE ((age > $2) AND (age > $3))'],
+    ["mysql", "UPDATE `users` SET `active` = ? WHERE ((age > ?) AND (age > ?))"],
+    ["sqlite", 'UPDATE "users" SET "active" = ? WHERE ((age > ?) AND (age > ?))'],
+    ["mssql", "UPDATE [users] SET [active] = @p0 WHERE ((age > @p1) AND (age > @p2))"],
   ] as const)("UPDATE with two sql fragments on %s", (dialect, expected) => {
     const q = dbs[dialect]
       .update("users")
@@ -60,10 +60,10 @@ describe("normalisation keeps predicates that differ only in values", () => {
   })
 
   it.each([
-    ["pg", 'DELETE FROM "users" WHERE (age > $1 AND age > $2)'],
-    ["mysql", "DELETE FROM `users` WHERE (age > ? AND age > ?)"],
-    ["sqlite", 'DELETE FROM "users" WHERE (age > ? AND age > ?)'],
-    ["mssql", "DELETE FROM [users] WHERE (age > @p0 AND age > @p1)"],
+    ["pg", 'DELETE FROM "users" WHERE ((age > $1) AND (age > $2))'],
+    ["mysql", "DELETE FROM `users` WHERE ((age > ?) AND (age > ?))"],
+    ["sqlite", 'DELETE FROM "users" WHERE ((age > ?) AND (age > ?))'],
+    ["mssql", "DELETE FROM [users] WHERE ((age > @p0) AND (age > @p1))"],
   ] as const)("DELETE with two sql fragments on %s", (dialect, expected) => {
     const q = dbs[dialect]
       .deleteFrom("users")
