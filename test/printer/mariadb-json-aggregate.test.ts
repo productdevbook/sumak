@@ -176,6 +176,29 @@ describe("the rows of a guarded statement", () => {
     expect(rows).toEqual([{ name: long, out: [1] }])
   })
 
+  it("are checked when only a later operand of a set operation aggregates", async () => {
+    const cut = `["${"x".repeat(80)}"]`
+    const { db: maria, calls } = answering([{ meta: cut, sumak_packet: packet }])
+    const plain = maria.selectFrom("users").select("meta")
+    const agg = maria
+      .selectFrom("posts")
+      .select(({ posts }) => ({ meta: jsonAgg(posts.title) })) as never
+    for (const query of [
+      plain.unionAll(agg),
+      plain.unionAll(agg).unionAll(plain),
+      maria.selectFrom("users").select({ meta: scalar(plain.unionAll(agg).limit(1)) }),
+    ]) {
+      await expect(query.many()).rejects.toBeInstanceOf(ResultDecodeError)
+      expect(calls.at(-1)?.hints).toEqual({ jsonText: ["meta"] })
+    }
+  })
+
+  it("come back without the packet size from executeCompiled", async () => {
+    const { db: maria } = answering([{ ids: [1, 2], sumak_packet: packet }])
+    const query = maria.selectFrom("posts").select(({ posts }) => ({ ids: jsonAgg(posts.id) }))
+    expect(await maria.executeCompiled(query.toSQL())).toEqual([{ ids: [1, 2] }])
+  })
+
   it("are checked in a compiled query and a stream", async () => {
     const { db: maria } = answering([rowOf(packet)])
     const query = maria.selectFrom("posts").select(({ posts }) => ({ ids: jsonAgg(posts.title) }))

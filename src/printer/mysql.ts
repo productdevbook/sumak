@@ -29,7 +29,7 @@ import { versionAtLeast } from "../dialect/version.ts"
 import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
 import type { CompiledQuery } from "../types.ts"
 import { quoteAlias, quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
-import { hasJsonAggregate, PACKET_COLUMN } from "../utils/json-aggregate.ts"
+import { GUARD_PREFIX, hasJsonAggregate, PACKET_COLUMN } from "../utils/json-aggregate.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
 import { inNestedStatement } from "../utils/nested-statement.ts"
 import { BasePrinter } from "./base.ts"
@@ -125,7 +125,7 @@ export class MysqlPrinter extends BasePrinter {
         return super.print(node)
     }
     const query = super.print(guarded)
-    return { ...query, sql: `SET STATEMENT group_concat_max_len=4294967295 FOR ${query.sql}` }
+    return { ...query, sql: GUARD_PREFIX + query.sql }
   }
 
   private atLeast(since: string): boolean {

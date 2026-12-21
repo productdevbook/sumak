@@ -61,9 +61,11 @@ const KEEPS_ARGUMENT: ReadonlySet<string> = new Set(["MIN", "MAX", "COALESCE", "
 
 class Planner {
   readonly #tables: CodecTables
+  readonly #cutsAggregates: boolean
 
-  constructor(tables: CodecTables) {
+  constructor(tables: CodecTables, cutsAggregates: boolean) {
     this.#tables = tables
+    this.#cutsAggregates = cutsAggregates
   }
 
   scopeOf(
@@ -81,7 +83,22 @@ class Planner {
   }
 
   select(node: SelectNode, outer: Ctes = new Map()): Map<string, Out> {
-    return this.outputs(node.columns, this.placeOf(node, { scopes: [], ctes: outer }))
+    const place = this.placeOf(node, { scopes: [], ctes: outer })
+    const out = this.outputs(node.columns, place)
+    for (const query of this.operandsToCheck(node)) {
+      for (const [key, tag] of this.select(query, place.ctes)) {
+        if (tag.aggregate === true) out.set(key, { ...(out.get(key) ?? tag), aggregate: true })
+      }
+    }
+    return out
+  }
+
+  /** The other operands of a set operation: one may hold a cut aggregate where the first has none. */
+  operandsToCheck(node: SelectNode): SelectNode[] {
+    const operands: SelectNode[] = []
+    if (!this.#cutsAggregates) return operands
+    for (let op = node.setOp; op !== undefined; op = op.left) operands.push(op.query)
+    return operands
   }
 
   placeOf(node: SelectNode, outer: Place): Place {
@@ -98,9 +115,16 @@ class Planner {
     const [only, ...rest] = query.columns
     if (only === undefined || rest.length > 0) return undefined
     const place = this.placeOf(query, outer)
-    if (only.type !== "star") return this.tagOf(only, place, key)
-    const outputs = [...this.outputs(query.columns, place).values()]
-    return outputs.length === 1 ? outputs[0] : undefined
+    let out: Out | undefined
+    if (only.type === "star") {
+      const outputs = [...this.outputs(query.columns, place).values()]
+      out = outputs.length === 1 ? outputs[0] : undefined
+    } else out = this.tagOf(only, place, key)
+    for (const operand of this.operandsToCheck(query)) {
+      const tag = this.scalar(operand, { scopes: outer.scopes, ctes: place.ctes }, key)
+      if (tag?.aggregate === true) out = { ...(out ?? tag), aggregate: true }
+    }
+    return out
   }
 
   outputs(columns: readonly ExpressionNode[], place: Place): Map<string, Out> {
@@ -230,7 +254,7 @@ export function buildResultPlan(
   dialect: SQLDialect,
   options?: { readonly cutsAggregates: boolean },
 ): ResultPlan {
-  const planner = new Planner(tables)
+  const planner = new Planner(tables, options?.cutsAggregates === true)
   let outputs: Map<string, Out>
   switch (node.type) {
     case "select":

@@ -62,6 +62,7 @@ import type { ReadableDb, TableNames, WritableDb } from "./schema/schema-types.t
 import type { SelectRow } from "./schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "./types.ts"
 import { editDistance } from "./utils/edit-distance.ts"
+import { GUARD_PREFIX, PACKET_COLUMN } from "./utils/json-aggregate.ts"
 import { assertParameterCount } from "./utils/limits.ts"
 
 export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDialect> {
@@ -482,7 +483,12 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
 
   /** Run a compiled query through the driver and the result pipeline. */
   async executeCompiled(query: CompiledQuery): Promise<Row[]> {
-    return runQuery(this.driver(), query, (r) => this.transformResult(r), undefined, this.onQuery())
+    const guarded = query.sql.startsWith(GUARD_PREFIX)
+    const transform = (rows: Row[]): Row[] => {
+      if (guarded) for (const row of rows) delete row[PACKET_COLUMN]
+      return this.transformResult(rows)
+    }
+    return runQuery(this.driver(), query, transform, undefined, this.onQuery())
   }
 
   /** Run a compiled statement that returns no rows. */

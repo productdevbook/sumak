@@ -90,6 +90,14 @@ describe.skipIf(!enabled)("jsonAgg on MariaDB", () => {
         .where(({ mja_rows }) => mja_rows.n.eq(1))
         .many(),
     ).rejects.toBeInstanceOf(ResultDecodeError)
+    await expect(
+      db()
+        .selectFrom("mja_rows")
+        .select(({ mja_rows }) => ({ bodies: mja_rows.doc }))
+        .where(({ mja_rows }) => mja_rows.n.eq(1))
+        .unionAll(bodies(400) as never)
+        .many(),
+    ).rejects.toBeInstanceOf(ResultDecodeError)
   })
 
   it("groups, nests, unites and keeps the other JSON columns parsed", async () => {
