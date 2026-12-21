@@ -134,7 +134,9 @@ describe("Migration results — ApplyResult, MigrationPlan", () => {
     // inspect the plan before applying. Locking the field names prevents
     // a rename from slipping out.
     expectTypeOf<MigrationPlan["hasDestructiveSteps"]>().toEqualTypeOf<boolean>()
-    expectTypeOf<keyof MigrationPlan>().toEqualTypeOf<"nodes" | "steps" | "hasDestructiveSteps">()
+    expectTypeOf<keyof MigrationPlan>().toEqualTypeOf<
+      "nodes" | "steps" | "modes" | "hasDestructiveSteps"
+    >()
   })
 
   it("DestructiveMigrationError is an Error subclass", () => {

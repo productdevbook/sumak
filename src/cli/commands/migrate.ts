@@ -9,7 +9,14 @@ import type { MigrationOptions } from "../../migrate/runner.ts"
 import type { CliConfig } from "../config.ts"
 import { CliError } from "../errors.ts"
 import { migrationDriver, resolveSchema } from "../schema-source.ts"
-import { printWarnings, readLive, removalList, requireDestructive } from "./live.ts"
+import {
+  planOptions,
+  printWarnings,
+  readLive,
+  removalList,
+  requireDestructive,
+  requireLossyRebuild,
+} from "./live.ts"
 
 /**
  * `sumak migrate` — diff the live database against the TypeScript
@@ -58,7 +65,7 @@ export async function migrateCommand(
   if (sub === "plan") {
     const live = await readLive(config, db, desired)
     printWarnings(live)
-    const plan = planMigration(db, live.before, desired, { allowDestructive: true })
+    const plan = planMigration(db, live.before, desired, planOptions(config))
     if (plan.steps.length === 0) {
       process.stdout.write("-- no changes\n")
       return
@@ -86,7 +93,8 @@ export async function migrateCommand(
       const live = await readLive(config, on, desired)
       printWarnings(live)
       requireDestructive(live, allowDestructive)
-      const plan = planMigration(on, live.before, desired, { allowDestructive: true })
+      const plan = planMigration(on, live.before, desired, planOptions(config))
+      requireLossyRebuild(plan, allowDestructive)
       const result = await runPlan(on, plan, {
         ...(transaction === undefined ? {} : { transaction }),
         ...left,

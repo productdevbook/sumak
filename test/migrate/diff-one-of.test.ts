@@ -5,6 +5,7 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { InvalidMigrationPlanError } from "../../src/errors.ts"
+import { diffSchemas } from "../../src/migrate/diff.ts"
 import { planMigration } from "../../src/migrate/runner.ts"
 import { integer, text, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -42,7 +43,7 @@ describe("adding a value to oneOf", () => {
       "ALTER TABLE [orders] ADD CONSTRAINT [orders_order_status_check] CHECK (([order_status] IN (N'draft', N'paid', N'it''s 50%')))",
     ])
     expect(ms.hasDestructiveSteps).toBe(false)
-    const lite = plan(sqliteDialect(), before, after)
+    const lite = plan(sqliteDialect({ version: "3.53" }), before, after)
     expect(lite.steps.map((s) => s.sql)).toEqual([
       'ALTER TABLE "orders" DROP CONSTRAINT "orders_order_status_check"',
       "ALTER TABLE \"orders\" ADD CONSTRAINT \"orders_order_status_check\" CHECK ((\"order_status\" IN ('draft', 'paid', 'it''s 50%')))",
@@ -88,8 +89,23 @@ describe("SQLite table options", () => {
     [{}, { strict: true }],
     [{ withoutRowid: true }, {}],
     [{}, { withoutRowid: true }],
-  ])("a change from %j to %j throws", (from, to) => {
-    expect(() => plan(sqliteDialect(), mk(from), mk(to))).toThrow(InvalidMigrationPlanError)
+  ])("a change from %j to %j rebuilds the table", (from, to) => {
+    const steps = plan(sqliteDialect(), mk(from), mk(to))
+    expect(steps.nodes.map((n) => n.type)).toEqual([
+      "create_table",
+      "rebuild_copy",
+      "drop_table",
+      "alter_table",
+    ])
+    expect(steps.hasDestructiveSteps).toBe(false)
+    const rowid = "withoutRowid" in from || "withoutRowid" in to ? "" : "rowid, "
+    expect(steps.steps[1]!.sql).toBe(
+      `INSERT INTO "__sumak_new_kv" (${rowid}"k", "v") SELECT ${rowid}"k", "v" FROM "kv"`,
+    )
+  })
+
+  it("a change planned without a dialect throws", () => {
+    expect(() => diffSchemas(mk({}), mk({ strict: true }))).toThrow(InvalidMigrationPlanError)
   })
 
   it("the same options plan nothing", () => {

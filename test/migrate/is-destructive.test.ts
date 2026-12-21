@@ -56,6 +56,9 @@ const verdict: Record<DDLNode["type"], boolean> = {
   drop_role: true,
   grant: false,
   revoke: false,
+  rebuild_copy: false,
+  rebuild_sequence: false,
+  rebuild_object: false,
 }
 
 const table = { type: "table_ref", name: "t" }
@@ -106,6 +109,18 @@ describe("dropping the sequence of a serial that became an identity", () => {
   it("is not destructive", () => {
     expect(isDestructive({ type: "drop_sequence", name: "s", ownedByIdentity: true })).toBe(false)
     expect(isDestructive({ type: "drop_sequence", name: "s" })).toBe(true)
+  })
+})
+
+describe("the steps of a table rebuild", () => {
+  const ref = { type: "table_ref", name: "t" } as const
+
+  it("are destructive only when the copy leaves something out", () => {
+    const copy = { type: "rebuild_copy", from: ref, to: ref, rowid: true, columns: [] } as const
+    expect(isDestructive({ ...copy, columns: [] })).toBe(false)
+    expect(isDestructive({ ...copy, columns: [], destructive: true })).toBe(true)
+    expect(isDestructive({ type: "drop_table", table: ref, rebuild: true })).toBe(false)
+    expect(isDestructive({ type: "drop_index", name: "i", recreated: true })).toBe(false)
   })
 })
 

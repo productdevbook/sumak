@@ -119,6 +119,26 @@ export declare function anyOf<A extends ArrayArg>(arr: A): Expression<Element<Of
 export declare function anyOf<R>(query: RowSource<R>): Expression<SingleColumn<R>>;
 ````
 
+## atan2
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * The angle of the point (x, y) in radians, from -pi to pi. The first argument is y.
+ *
+ * @example
+ * ```ts
+ * import { atan2 } from "sumak/mssql"
+ *
+ * mssqlDb.selectFrom("users").select(({ users }) => ({ angle: atan2(users.age, 10) })).toSQL()
+ * // SELECT ATN2([age], @p0) AS [angle] FROM [users]
+ * ```
+ */
+export declare function atan2<A extends Arg<Num>, B extends Arg<Num>>(y: A, x: B): Expression<Maybe<A | B, number>>;
+````
+
 ## avg
 
 - stability: stable
@@ -179,6 +199,26 @@ export declare function coalesce<const A extends readonly [Arg<unknown>, ...Arg<
 export declare function concat<const A extends readonly [Arg<Str>, ...Arg<Str>[]]>(...args: A): Expression<Maybe<A[number], string>>;
 ````
 
+## concatWs
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * The values joined by `separator`. A NULL value is skipped, not printed as an empty string.
+ *
+ * @example
+ * ```ts
+ * import { concatWs } from "sumak/pg"
+ *
+ * db.selectFrom("users").select(({ users }) => ({ line: concatWs(", ", users.name, users.bio) })).toSQL()
+ * // SELECT concat_ws($1::text, "name", "bio") AS "line" FROM "users"
+ * ```
+ */
+export declare function concatWs(separator: Arg<string>, first: Arg<Str>, second: Arg<Str>, ...rest: Arg<Str>[]): Expression<string>;
+````
+
 ## cos
 
 - stability: stable
@@ -227,6 +267,30 @@ export declare function currentTimestamp(): Expression<Date>;
 
 ````ts
 export declare function dateAdd<A extends Arg<Time>>(x: A, amount: number, unit: DateIntervalUnit): Expression<Maybe<A, Date>>;
+````
+
+## dateDiff
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * How many calendar boundaries lie between `start` and `end`, as SQL Server counts them: from
+ * 31 December to 1 January is 1 day, 1 month and 1 year. It is negative when `end` is earlier.
+ * These are not completed units: MySQL's `TIMESTAMPDIFF` counts those.
+ *
+ * On PostgreSQL a `timestamptz` is read in the time zone of the session, and a plain `Date` in UTC.
+ *
+ * @example
+ * ```ts
+ * import { dateDiff, now } from "sumak/pg"
+ *
+ * db.selectFrom("users").select(({ users }) => ({ days: dateDiff("day", users.deletedAt, now()) })).toSQL()
+ * // SELECT (NOW()::date - "deletedAt"::date) AS "days" FROM "users"
+ * ```
+ */
+export declare function dateDiff<A extends Arg<Time>, B extends Arg<Time>>(unit: "day" | "month" | "year", start: A, end: B): Expression<Maybe<A | B, number>>;
 ````
 
 ## dateSub
@@ -421,6 +485,26 @@ export declare function lead<A extends Arg<unknown>, B extends Arg<unknown>>(x: 
 
 ````ts
 export declare function least<const A extends readonly [Arg<unknown>, Arg<unknown>, ...Arg<unknown>[]]>(...args: A): Expression<Maybe<A[number], Of<A[number]> & {}>>;
+````
+
+## left
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * The first `length` characters.
+ *
+ * @example
+ * ```ts
+ * import { left } from "sumak/pg"
+ *
+ * db.selectFrom("users").select(({ users }) => ({ initial: left(users.name, 1) })).toSQL()
+ * // SELECT left("name", 1) AS "initial" FROM "users"
+ * ```
+ */
+export declare function left<A extends Arg<Str>>(s: A, length: number): Expression<Maybe<A, string>>;
 ````
 
 ## length
@@ -627,6 +711,26 @@ export declare function radians<A extends Arg<Num>>(x: A): Expression<Maybe<A, n
 export declare function rank(): Expression<number>;
 ````
 
+## repeat
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * `s` repeated `times` times. SQLite has no function for it.
+ *
+ * @example
+ * ```ts
+ * import { repeat } from "sumak/mssql"
+ *
+ * mssqlDb.selectFrom("users").select({ line: repeat("-", 20) }).toSQL()
+ * // SELECT REPLICATE(@p0, 20) AS [line] FROM [users]
+ * ```
+ */
+export declare function repeat<A extends Arg<Str>>(s: A, times: number): Expression<Maybe<A, string>>;
+````
+
 ## replace
 
 - stability: stable
@@ -643,6 +747,26 @@ export declare function replace<A extends Arg<Str>>(s: A, needle: Arg<Str>, repl
 
 ````ts
 export declare function reverse<A extends Arg<Str>>(s: A): Expression<Maybe<A, string>>;
+````
+
+## right
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * The last `length` characters.
+ *
+ * @example
+ * ```ts
+ * import { right } from "sumak/sqlite"
+ *
+ * sqliteDb.selectFrom("users").select(({ users }) => ({ end: right(users.name, 2) })).toSQL()
+ * // SELECT substr("name", -2, 2) AS "end" FROM "users"
+ * ```
+ */
+export declare function right<A extends Arg<Str>>(s: A, length: number): Expression<Maybe<A, string>>;
 ````
 
 ## rollup
@@ -792,7 +916,20 @@ export declare function tan<A extends Arg<Num>>(x: A): Expression<Maybe<A, numbe
 - declared in: dist/query/functions.d.mts
 
 ````ts
-/** Full-text search over columns: the printer picks the dialect's syntax. */
+/**
+ * Full-text search over columns: the printer picks the dialect's syntax. The mode `"web"` reads the
+ * query as a search box does (words, `"a phrase"`, `or`, `-not`) and never fails on it; it is
+ * PostgreSQL only.
+ *
+ * @example
+ * ```ts
+ * import { textSearch } from "sumak/pg"
+ *
+ * db.selectFrom("articles").select("id").where(({ articles }) => textSearch([articles.body], 'fast "type safe" -slow', { mode: "web", language: "english" })).toSQL()
+ * // SELECT "id" FROM "articles"
+ * //   WHERE (to_tsvector('english', "body") @@ websearch_to_tsquery('english', $1))
+ * ```
+ */
 export declare function textSearch(columns: readonly ExpressionLike<unknown>[], query: Arg<string>, options?: {
   mode?: FullTextSearchMode;
   language?: string;
@@ -806,6 +943,27 @@ export declare function textSearch(columns: readonly ExpressionLike<unknown>[], 
 
 ````ts
 export declare function trim<A extends Arg<Str>>(s: A): Expression<Maybe<A, string>>;
+````
+
+## trunc
+
+- stability: stable
+- declared in: dist/query/functions.d.mts
+
+````ts
+/**
+ * Cuts `x` to `digits` decimal digits, toward zero. SQLite cuts to a whole number only: `digits`
+ * other than 0 throws there.
+ *
+ * @example
+ * ```ts
+ * import { trunc } from "sumak/pg"
+ *
+ * db.selectFrom("users").select(({ users }) => ({ decade: trunc(users.age, 1) })).toSQL()
+ * // SELECT trunc("age"::numeric, 1)::float8 AS "decade" FROM "users"
+ * ```
+ */
+export declare function trunc<A extends Arg<Num>>(x: A, digits?: number): Expression<Maybe<A, number>>;
 ````
 
 ## tuple

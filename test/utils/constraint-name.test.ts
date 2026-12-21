@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest"
 
-import { columnConstraintName } from "../../src/utils/constraint-name.ts"
+import {
+  columnConstraintName,
+  oldEnumName,
+  primaryKeyName,
+} from "../../src/utils/constraint-name.ts"
 
 const bytes = (text: string) => new TextEncoder().encode(text).length
 
@@ -57,5 +61,16 @@ describe("columnConstraintName", () => {
     expect(bytes(name)).toBeLessThanOrEqual(63)
     expect(name).not.toContain("\uFFFD")
     expect(name.slice(0, -9)).toBe("😀".repeat(13))
+  })
+})
+
+describe("primaryKeyName and oldEnumName", () => {
+  it("add their suffix and stay within 63 bytes", () => {
+    expect(primaryKeyName("users")).toBe("users_pkey")
+    expect(oldEnumName("mood")).toBe("mood__sumak_old")
+    for (const name of [primaryKeyName("a".repeat(63)), oldEnumName("a".repeat(63))]) {
+      expect(bytes(name)).toBeLessThanOrEqual(63)
+      expect(name).toMatch(/_[0-9a-f]{8}$/)
+    }
   })
 })

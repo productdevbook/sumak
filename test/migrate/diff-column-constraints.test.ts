@@ -63,9 +63,20 @@ describe("column-level constraints added to an existing column", () => {
     ])
   })
 
-  it("sqlite plans nothing, since it cannot add a constraint to an existing table", () => {
-    expect(plan("sqlite", base, constrained)).toEqual([])
-    expect(plan("sqlite", constrained, base)).toEqual([])
+  it("sqlite rebuilds each table, and once per table", () => {
+    expect(plan("sqlite", base, constrained)).toEqual([
+      'CREATE TABLE "__sumak_new_users" ("id" integer PRIMARY KEY NOT NULL, "email" varchar(50) UNIQUE)',
+      'INSERT INTO "__sumak_new_users" (rowid, "id", "email") SELECT rowid, "id", "email" FROM "users"',
+      'DROP TABLE "users"',
+      'ALTER TABLE "__sumak_new_users" RENAME TO "users"',
+      'CREATE TABLE "__sumak_new_posts" ("id" integer PRIMARY KEY NOT NULL, "authorId" integer REFERENCES "users"("id"), "age" integer CHECK (age >= 0))',
+      'INSERT INTO "__sumak_new_posts" (rowid, "id", "authorId", "age") SELECT rowid, "id", "authorId", "age" FROM "posts"',
+      'DROP TABLE "posts"',
+      'ALTER TABLE "__sumak_new_posts" RENAME TO "posts"',
+    ])
+    expect(plan("sqlite", constrained, base)).toContain(
+      'CREATE TABLE "__sumak_new_posts" ("id" integer PRIMARY KEY NOT NULL, "authorId" integer, "age" integer)',
+    )
   })
 
   it("diffSchemas returns the constraints as add_constraint actions named after table and column", () => {
@@ -267,7 +278,7 @@ describe("a MySQL database created by 0.2.x", () => {
     ])
   })
 
-  it("says which foreign key blocks the type change", () => {
+  it("takes a foreign key off and puts it back when both of its columns change", () => {
     const withKey = {
       users: live.users,
       posts: defineTable(
@@ -287,12 +298,17 @@ describe("a MySQL database created by 0.2.x", () => {
       ),
     }
     const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: desired }) })
-    expect(() => planMigration(db, withKey, desired)).toThrow(
-      /cannot change the type of "users"\."id" on mysql: foreign key "posts_author" on "posts" \(authorId\)/,
-    )
+    expect(
+      planMigration(db, withKey, desired, { allowDestructive: true }).steps.map((s) => s.sql),
+    ).toEqual([
+      "ALTER TABLE `posts` DROP FOREIGN KEY `posts_author`",
+      "ALTER TABLE `users` MODIFY COLUMN `id` int AUTO_INCREMENT NOT NULL",
+      "ALTER TABLE `posts` MODIFY COLUMN `authorId` integer",
+      "ALTER TABLE `posts` ADD CONSTRAINT `posts_author` FOREIGN KEY (`authorId`) REFERENCES `users` (`id`)",
+    ])
   })
 
-  it("does not block when the plan drops that foreign key first", () => {
+  it("does not put back a foreign key that the plan drops", () => {
     const withKey = {
       users: live.users,
       posts: {
@@ -301,7 +317,6 @@ describe("a MySQL database created by 0.2.x", () => {
       },
     }
     const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: desired }) })
-    expect(() => planMigration(db, withKey, desired)).toThrow(/posts_authorId_fkey/)
     const withoutKey = { ...desired, posts: { ...desired.posts, authorId: integer() } }
     expect(
       planMigration(db, withKey, withoutKey, { allowDestructive: true }).steps.map((s) => s.sql),

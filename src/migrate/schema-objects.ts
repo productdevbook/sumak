@@ -30,11 +30,17 @@ export type ViewsMap = Readonly<Record<string, CreateViewNode>>
 
 export interface EnumDiff {
   create: DDLNode[]
+  /** `ADD VALUE` steps: a value is usable only after the transaction that added it has committed. */
+  addValues: DDLNode[]
   drop: DDLNode[]
   removed: string[]
+  /** Enums that lose or reorder values and are built anew. */
+  rebuilt: { name: string; values: readonly string[] }[]
 }
 
-export function diffEnums(before: EnumsMap, after: EnumsMap): EnumDiff {
+export function diffEnums(before: EnumsMap, after: EnumsMap, rebuild = false): EnumDiff {
+  const rebuilt: EnumDiff["rebuilt"] = []
+  const addValues: DDLNode[] = []
   const create: DDLNode[] = []
   const drop: DDLNode[] = []
   const removed: string[] = []
@@ -48,14 +54,20 @@ export function diffEnums(before: EnumsMap, after: EnumsMap): EnumDiff {
       } satisfies CreateTypeEnumNode)
       continue
     }
-    create.push(...enumValueChanges(name, old, values))
+    if (rebuild && !keepsOrder(old, values)) rebuilt.push({ name, values })
+    else addValues.push(...enumValueChanges(name, old, values))
   }
   for (const name of Object.keys(before)) {
     if (after[name]) continue
     removed.push(name)
     drop.push({ type: "drop_type", names: [name], ifExists: true } satisfies DropTypeNode)
   }
-  return { create, drop, removed }
+  return { create, addValues, drop, removed, rebuilt }
+}
+
+function keepsOrder(before: readonly string[], after: readonly string[]): boolean {
+  const kept = after.filter((v) => before.includes(v))
+  return kept.length === before.length && kept.every((v, i) => v === before[i])
 }
 
 function enumValueChanges(
@@ -68,8 +80,8 @@ function enumValueChanges(
   if (gone.length > 0) {
     throw new EnumMigrationError(
       `enum "${name}": cannot remove value(s) ${gone.map((v) => `'${v}'`).join(", ")} — ` +
-        "PostgreSQL cannot drop an enum value without rebuilding the type " +
-        "(create a new enum, migrate the columns with a USING cast, drop the old one)",
+        "PostgreSQL cannot drop an enum value without rebuilding the type; " +
+        "pass enumRebuild: true to plan the rebuild",
     )
   }
   const beforeSet = new Set(before)
@@ -77,7 +89,7 @@ function enumValueChanges(
   if (surviving.some((v, i) => v !== before[i])) {
     throw new EnumMigrationError(
       `enum "${name}": cannot reorder existing values — PostgreSQL fixes enum sort order at ` +
-        "creation; rebuild the type to change it",
+        "creation; pass enumRebuild: true to rebuild the type",
     )
   }
   const out: AlterTypeAddValueNode[] = []

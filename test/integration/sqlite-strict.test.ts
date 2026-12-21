@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
+import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { BetterSqlite3Database } from "../../src/drivers/better-sqlite3.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
-import { InvalidMigrationPlanError } from "../../src/errors.ts"
 import { generateSchemaCode } from "../../src/introspect/generate.ts"
 import { introspectSqlite } from "../../src/introspect/sqlite.ts"
+import { DestructiveMigrationError } from "../../src/migrate/diff.ts"
 import { readLiveSchema } from "../../src/migrate/live.ts"
 import { applyMigration, planMigration } from "../../src/migrate/runner.ts"
 import { decimal } from "../../src/mysql.ts"
@@ -65,9 +66,9 @@ const make = (values: [string, ...string[]], strict = true) =>
     enums: [mood],
   })
 
-const setup = async (values: [string, ...string[]]) => {
+const setup = async (values: [string, ...string[]], dialect = liveSqliteDialect()) => {
   const schema = make(values)
-  const db = sumak({ dialect: liveSqliteDialect(), schema, driver: betterSqlite3Driver(raw) })
+  const db = sumak({ dialect, schema, driver: betterSqlite3Driver(raw) })
   await applyMigration(db, {}, schema)
   return db
 }
@@ -124,7 +125,7 @@ describe("STRICT and WITHOUT ROWID tables on SQLite", () => {
   })
 
   it("adding a value drops and adds the CHECK, and the new value is accepted", async () => {
-    const db = await setup(["draft", "it's"])
+    const db = await setup(["draft", "it's"], sqliteDialect({ version: "3.53" }))
     const next = make(["draft", "it's", "50%"])
     const live = await readLiveSchema(db, next)
     const plan = planMigration(db, live.before, next)
@@ -143,12 +144,19 @@ describe("STRICT and WITHOUT ROWID tables on SQLite", () => {
     expect(planMigration(db, again.before, next).steps).toEqual([])
   })
 
-  it("changing STRICT throws and plans nothing", async () => {
+  it("dropping STRICT is destructive, for text gets a numeric affinity, and keeps the rows", async () => {
     const db = await setup(["draft"])
-    const live = await readLiveSchema(db, make(["draft"], false))
-    expect(() => planMigration(db, live.before, make(["draft"], false))).toThrow(
-      InvalidMigrationPlanError,
-    )
+    raw.exec("insert into items(id, status_text) values (7, 'draft')")
+    const next = make(["draft"], false)
+    const live = await readLiveSchema(db, next)
+    await expect(applyMigration(db, live.before, next)).rejects.toThrow(DestructiveMigrationError)
+    await applyMigration(db, live.before, next, { allowDestructive: true })
+    expect(await betterSqlite3Driver(raw).query("select id, status_text from items", [])).toEqual([
+      { id: 7, status_text: "draft" },
+    ])
+    raw.exec("insert into items(id, status_text, is_ok) values (8, 'draft', 'loose')")
+    const again = await readLiveSchema(db, next)
+    expect(planMigration(db, again.before, next).steps).toEqual([])
   })
 
   it("reads the flags back and generates the schema code", async () => {

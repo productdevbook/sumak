@@ -28,7 +28,20 @@ export function columnConstraintName(
   column: string,
   kind: ColumnConstraintKind,
 ): string {
-  const name = `${table}_${column}_${SUFFIX[kind]}`
+  return fitted(`${table}_${column}_${SUFFIX[kind]}`)
+}
+
+/** The name a primary key without one gets when SQL Server has to create it again. */
+export function primaryKeyName(table: string): string {
+  return fitted(`${table}_pkey`)
+}
+
+/** The name the old type has while an enum is rebuilt. */
+export function oldEnumName(name: string): string {
+  return fitted(`${name}__sumak_old`)
+}
+
+function fitted(name: string): string {
   if (name.length * 3 <= MAX_LENGTH || utf8Length(name) <= MAX_LENGTH) return name
   return `${utf8Prefix(name, MAX_LENGTH - 9)}_${hash(name)}`
 }

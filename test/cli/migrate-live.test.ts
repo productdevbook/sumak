@@ -10,6 +10,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import type { Driver } from "../../src/driver/types.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
+import { namedEnum } from "../../src/schema/named-enum.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
@@ -263,6 +264,37 @@ describe("sumak migrate against a live PostgreSQL database", () => {
       expect((error as Error).message).toContain("column lcl_users.legacy")
       expect((error as Error).message).toContain("index hand_idx")
     })
+  })
+
+  it("rebuilds an enum only with migrate.enumRebuild and --allow-destructive", async () => {
+    const withMoods = (values: [string, ...string[]], extra: Partial<CliConfig> = {}) => {
+      const mood = namedEnum("lcl_mood", values)
+      return config(
+        () =>
+          defineSchema({
+            tables: { lcl_moods: { id: serial().primaryKey(), mood: mood.column() } },
+            enums: [mood],
+          }),
+        extra,
+      )
+    }
+    const rebuild = { migrate: { enumRebuild: true } }
+    await migrate(withMoods(["sad", "ok"]), "up")
+    await pg.exec("INSERT INTO lcl_moods (mood) VALUES ('ok')")
+
+    await expect(migrate(withMoods(["ok"]), "up", { "allow-destructive": true })).rejects.toThrow(
+      /enumRebuild/,
+    )
+    const refused = await migrate(withMoods(["ok"], rebuild), "up").catch((e: unknown) => e)
+    expect(refused).toBeInstanceOf(CliError)
+    expect((refused as Error).message).toContain("enum lcl_mood")
+    expect((refused as Error).message).toContain("--allow-destructive")
+
+    await migrate(withMoods(["ok"], rebuild), "up", { "allow-destructive": true })
+    expect(await migrate(withMoods(["ok"], rebuild), "plan")).toBe("-- no changes\n")
+    expect((await pg.query("SELECT mood::text AS mood FROM lcl_moods")).rows).toEqual([
+      { mood: "ok" },
+    ])
   })
 
   it("takes the advisory lock before reading the live schema and releases it after the last step", async () => {

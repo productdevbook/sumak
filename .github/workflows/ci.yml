@@ -180,6 +180,13 @@ jobs:
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/limits-live.test.ts
+      - name: 🧪 Column changes under keys on MySQL and SQL Server
+        env:
+          LIVE_COLUMNS_PORT: "3307"
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/column-change-mysql.test.ts
+          test/integration/dockerized/column-change-mssql.test.ts
 
   live-postgres:
     runs-on: ubuntu-latest
@@ -300,6 +307,13 @@ jobs:
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/limits-live.test.ts
+      - name: 🧪 Column changes under keys on MariaDB ${{ matrix.mariadb }}
+        env:
+          LIVE_COLUMNS_PORT: "3308"
+          LIVE_COLUMNS_FLAVOR: mariadb
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/column-change-mysql.test.ts
 
   live-sqlite:
     name: live-sqlite (${{ matrix.sqlite }})
@@ -357,6 +371,7 @@ jobs:
           test/integration/migrate-cli-transaction.test.ts
           test/integration/migrate-comments-sqlite.test.ts
           test/integration/migrate-single-statement.test.ts
+          test/integration/rebuild-sqlite.test.ts
           test/integration/set-operation.test.ts
           test/integration/sqlite-column-types.test.ts
           test/integration/sqlite-grouping-upsert.test.ts

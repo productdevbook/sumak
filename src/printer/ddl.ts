@@ -45,6 +45,9 @@ import type {
   ResetIdentityNode,
   TableConstraintNode,
   PlpgsqlStatement,
+  RebuildCopyNode,
+  RebuildObjectNode,
+  RebuildSequenceNode,
   StatementBlockNode,
   TruncateTableNode,
   UnlistenNode,
@@ -53,7 +56,7 @@ import type {
 import { isStatementBlock } from "../ast/ddl-nodes.ts"
 import { createSelectNode } from "../ast/nodes.ts"
 import type { ASTNode, ExpressionNode, SelectNode, TableRefNode } from "../ast/nodes.ts"
-import { assertFeature } from "../dialect/features.ts"
+import { assertFeature, supportsFeature } from "../dialect/features.ts"
 import type { DialectLike } from "../dialect/types.ts"
 import { UnsupportedDialectFeatureError, InternalError, InvalidDdlError } from "../errors.ts"
 import { outputName } from "../query/map-names.ts"
@@ -206,6 +209,10 @@ export class DDLPrinter {
         return this.printCommentOn(node)
       case "backfill_column":
         return `UPDATE ${quoteTableRef(node.table.name, this.dialect, node.table.schema)} SET ${quoteIdentifier(node.column, this.dialect)} = ${this.printExpr(node.value)}`
+      case "rebuild_copy":
+      case "rebuild_sequence":
+      case "rebuild_object":
+        return this.printRebuild(node)
       case "reset_identity":
         return this.printResetIdentity(node)
       case "create_sequence":
@@ -476,11 +483,10 @@ export class DDLPrinter {
         `ALTER TYPE "${node.name}" RENAME TO requires a non-empty target name — pass it to alterTypeRename(name, newName) or call .to(...) before compiling.`,
       )
     }
-    validateFunctionName(node.name)
     validateFunctionName(node.newName)
     return [
       "ALTER TYPE",
-      quoteIdentifier(node.name, this.dialect),
+      this.quoteTypeName(node.name),
       "RENAME TO",
       quoteIdentifier(node.newName, this.dialect),
     ].join(" ")
@@ -533,7 +539,7 @@ export class DDLPrinter {
     const defs: string[] = []
     const sqliteOptions = this.dialect === "sqlite"
     const ctx: ColumnContext = {
-      table: node.table.name,
+      table: node.rebuildOf ?? node.table.name,
       tableLevel: [],
       constraints: node.constraints,
       ...(sqliteOptions && node.strict ? { strict: true } : {}),
@@ -555,6 +561,27 @@ export class DDLPrinter {
       if (options.length > 0) parts[parts.length - 1] += ` ${options.join(", ")}`
     }
     return parts.join(" ")
+  }
+
+  private printRebuild(node: RebuildCopyNode | RebuildSequenceNode | RebuildObjectNode): string {
+    if (this.dialect !== "sqlite") {
+      throw new UnsupportedDialectFeatureError(
+        this.dialect,
+        "a table rebuild (only SQLite needs one; use ALTER TABLE)",
+      )
+    }
+    if (node.type === "rebuild_object") return node.sql
+    if (node.type === "rebuild_sequence") {
+      const to = quoteStringLiteral(node.to.name, "sqlite")
+      if (node.phase === "clear") return `DELETE FROM sqlite_sequence WHERE name = ${to}`
+      return `INSERT INTO sqlite_sequence (name, seq) SELECT ${to}, seq FROM sqlite_sequence WHERE name = ${quoteStringLiteral(node.from.name, "sqlite")}`
+    }
+    const names = node.columns.map((c) => quoteIdentifier(c.name, "sqlite"))
+    const values = node.columns.map((c, i) =>
+      c.value === undefined ? names[i]! : this.printExpr(c.value),
+    )
+    const rowid = node.rowid ? ["rowid"] : []
+    return `INSERT INTO ${quoteTableRef(node.to.name, "sqlite")} (${[...rowid, ...names].join(", ")}) SELECT ${[...rowid, ...values].join(", ")} FROM ${quoteTableRef(node.from.name, "sqlite")}`
   }
 
   private printResetIdentity(node: ResetIdentityNode): string {
@@ -1018,7 +1045,19 @@ export class DDLPrinter {
           clauses.push(`ADD ${this.printConstraint(action.constraint)}`)
           break
         case "drop_constraint":
-          clauses.push(`DROP CONSTRAINT ${quoteIdentifier(action.name, this.dialect)}`)
+          clauses.push(
+            `DROP ${action.foreignKey && this.dialect === "mysql" ? "FOREIGN KEY" : "CONSTRAINT"} ${quoteIdentifier(action.name, this.dialect)}`,
+          )
+          break
+        case "drop_primary_key":
+          if (this.dialect !== "mssql") {
+            throw new UnsupportedDialectFeatureError(
+              this.dialect,
+              "ALTER TABLE drop_primary_key without a name (drop the constraint by its name)",
+            )
+          }
+          verbatim.add(clauses.length)
+          clauses.push(this.printMssqlDropPrimaryKey(node.table))
           break
         case "set_rls": {
           // PG only — no other dialect has equivalent grammar for
@@ -1129,6 +1168,16 @@ export class DDLPrinter {
     )
   }
 
+  private printMssqlDropPrimaryKey(table: TableRefNode): string {
+    const literal = (s: string) => quoteStringLiteral(s, "mssql")
+    const target = quoteTableRef(table.name, "mssql", table.schema)
+    return (
+      `DECLARE @sumak_pk nvarchar(max) = (SELECT ${literal(`ALTER TABLE ${target} DROP CONSTRAINT `)} + QUOTENAME(name) ` +
+      `FROM sys.key_constraints WHERE parent_object_id = OBJECT_ID(${literal(target)}) AND type = 'PK'); ` +
+      "IF @sumak_pk IS NOT NULL EXEC sp_executesql @sumak_pk"
+    )
+  }
+
   /** MySQL takes a default of a TEXT, BLOB or JSON column only as an expression in parentheses. */
   private printDefault(value: ExpressionNode, dataType: string): string {
     const printed = this.printExpr(value)
@@ -1142,7 +1191,11 @@ export class DDLPrinter {
     set: AlterColumnSet,
     definition?: ColumnDefinitionNode,
   ): string {
-    assertFeature(this.info, "ALTER_COLUMN")
+    const sqliteNullability =
+      this.dialect === "sqlite" &&
+      (set.type === "set_not_null" || set.type === "drop_not_null") &&
+      supportsFeature(this.info, "ALTER_TABLE_CONSTRAINTS")
+    if (!sqliteNullability) assertFeature(this.info, "ALTER_COLUMN")
     const col = quoteIdentifier(column, this.dialect)
 
     if (
