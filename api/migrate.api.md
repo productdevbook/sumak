@@ -155,6 +155,12 @@ export interface DiffOptions {
    * ```
    */
   enumRebuild?: boolean;
+  /**
+   * The dialect the steps will print on, by name or as a value; `planMigration` sets it to that of
+   * `db`. Without it the diff plans the PostgreSQL form. A snapshot as `before` needs the value, the
+   * one it was made with: `{ dialect: pgDialect() }`.
+   */
+  dialect?: DialectLike;
 }
 ````
 
@@ -259,6 +265,31 @@ export interface LiveSchemaOptions {
 }
 ````
 
+## MigrationChecksumError
+
+- stability: stable
+- declared in: dist/migrate/file-errors.d.mts
+
+````ts
+/**
+ * A migration file is not the one that was applied, or not the one `sumak.sum` was written for.
+ *
+ * ```ts
+ * import { createMigrator, MigrationChecksumError } from "sumak/migrate"
+ *
+ * const migrator = createMigrator(db, { files: [] })
+ * for (const { id, error } of await migrator.check()) {
+ *   if (error instanceof MigrationChecksumError) console.error(id, error.file)
+ * }
+ * ```
+ */
+export declare class MigrationChecksumError extends SumakError {
+  readonly code = "SUMAK_MIGRATE_CHECKSUM";
+  readonly file: string;
+  constructor(file: string, reason: string);
+}
+````
+
 ## MigrationDb
 
 - stability: stable
@@ -278,6 +309,76 @@ export interface MigrationDb {
   connection<T>(fn: (conn: MigrationDb) => Promise<T>, opts?: {
     readonly signal?: AbortSignal;
   }): Promise<T>;
+}
+````
+
+## MigrationFile
+
+- stability: stable
+- declared in: dist/migrate/files.d.mts
+
+````ts
+/** A file of the `migrations` directory, as `readMigrationFiles()` of `sumak/cli` returns it. */
+export interface MigrationFile {
+  /** `20261218143000_add_posts.sql`, or `sumak.sum`. */
+  readonly name: string;
+  readonly sql: string;
+}
+````
+
+## MigrationFileError
+
+- stability: stable
+- declared in: dist/migrate/file-errors.d.mts
+
+````ts
+/**
+ * A migration file, `sumak.sum` or a snapshot cannot be read: a bad name, header or version.
+ *
+ * ```ts
+ * import { MigrationFileError, splitMigrationSql } from "sumak/migrate"
+ *
+ * try {
+ *   splitMigrationSql("-- sumak:transactions none\n")
+ * } catch (error) {
+ *   if (error instanceof MigrationFileError) console.error(error.message)
+ * }
+ * ```
+ */
+export declare class MigrationFileError extends SumakError {
+  readonly code = "SUMAK_MIGRATE_FILE";
+  /** The file; absent when the text had no name. */
+  readonly file?: string;
+  constructor(reason: string, file?: string, options?: {
+    readonly cause?: unknown;
+  });
+}
+````
+
+## MigrationHistoryError
+
+- stability: stable
+- declared in: dist/migrate/file-errors.d.mts
+
+````ts
+/**
+ * The files and the history do not fit together: an applied file is gone, a file is older than one
+ * that was applied, a file stopped half way, or two files follow the same one.
+ *
+ * ```ts
+ * import { createMigrator, MigrationHistoryError } from "sumak/migrate"
+ *
+ * try {
+ *   await createMigrator(db, { files: [] }).up()
+ * } catch (error) {
+ *   if (error instanceof MigrationHistoryError) console.error(error.message)
+ *   throw error
+ * }
+ * ```
+ */
+export declare class MigrationHistoryError extends SumakError {
+  readonly code = "SUMAK_MIGRATE_HISTORY";
+  constructor(message: string);
 }
 ````
 
@@ -429,8 +530,9 @@ export interface MigrationPlan {
   readonly steps: readonly CompiledQuery[];
   /**
    * The {@link StepMode} of each step, same order. `ALTER TYPE … ADD VALUE` is `own`, because
-   * PostgreSQL refuses a new value until the transaction that added it has committed. On MySQL
-   * and MariaDB, which commit every DDL statement, all steps are `none`.
+   * PostgreSQL refuses a new value until the transaction that added it has committed, and a
+   * `CONCURRENTLY` statement is `none`. On MySQL and MariaDB, which commit every DDL statement,
+   * all steps are `none`. {@link runPlan} commits each group before it starts the next.
    */
   readonly modes: readonly StepMode[];
   /** True iff a step is destructive by {@link isDestructive}: a drop, a truncate or a narrowed column type. */
@@ -471,6 +573,50 @@ export declare class MigrationRequiresDriverError extends SumakError {
 }
 ````
 
+## MigrationSql
+
+- stability: stable
+- declared in: dist/migrate/split-sql.d.mts
+
+````ts
+/** What {@link splitMigrationSql} finds in a migration file. */
+export interface MigrationSql {
+  /** The `-- sumak:…` lines before the first statement. */
+  readonly headers: string[];
+  /** One entry per driver call, without the `;` that ends it. */
+  readonly statements: {
+    readonly sql: string;
+    readonly destructive: boolean;
+  }[];
+}
+````
+
+## MigrationStatus
+
+- stability: stable
+- declared in: dist/migrate/migrator.d.mts
+
+````ts
+/** One migration, as the files and the database have it. */
+export interface MigrationStatus {
+  /** The 14 digits its file name begins with. */
+  readonly id: string;
+  /**
+   * - `applied`: recorded, and the file is the one that was applied.
+   * - `pending`: a file the database does not know.
+   * - `failed`: stopped at a statement outside a transaction; `up()` continues there.
+   * - `modified`: the file was edited after it was applied.
+   * - `missing`: recorded, and there is no such file.
+   *
+   * A file `sumak migrate squash` wrote is `applied` when the files it replaces are; the next
+   * `up()` puts it in their place in the history.
+   */
+  readonly status: "applied" | "pending" | "failed" | "modified" | "missing";
+  /** Why `up()` refuses it, or where it stopped. */
+  readonly error?: SumakError;
+}
+````
+
 ## MigrationStepError
 
 - stability: stable
@@ -478,10 +624,11 @@ export declare class MigrationRequiresDriverError extends SumakError {
 
 ````ts
 /**
- * Thrown by `applyMigration` / `runPlan` when a step fails. `cause` is the driver's error,
- * unchanged. `index` is the zero-based position in `plan.steps`. `applied` lists the statements that
- * stay applied: none when the run was wrapped in a transaction (it was rolled back), those of the
- * transactions committed before when the plan has several, every earlier statement without one.
+ * Thrown by `applyMigration` / `runPlan` when a step fails. `cause` is what the statement rejected
+ * with: a `DbError`, whose own `cause` is the client's error. `index` is the zero-based position in
+ * `plan.steps`, or in the statements of `file` when a migration file failed. `applied` lists the
+ * statements that stay applied: none when the run was wrapped in a transaction (it was rolled back),
+ * those of the groups committed before when the plan has several, every earlier statement without one.
  */
 export declare class MigrationStepError extends SumakError {
   readonly code = "SUMAK_MIGRATE_STEP_FAILED";
@@ -490,6 +637,8 @@ export declare class MigrationStepError extends SumakError {
   readonly sql: string;
   readonly applied: string[];
   readonly transactional: boolean;
+  /** The migration file whose statement failed; absent when a plan ran. */
+  readonly file?: string;
   constructor(args: {
     index: number;
     total: number;
@@ -498,7 +647,43 @@ export declare class MigrationStepError extends SumakError {
     transactional: boolean;
     dialect: string;
     cause: unknown;
+    file?: string;
   });
+}
+````
+
+## Migrator
+
+- stability: stable
+- declared in: dist/migrate/migrator.d.mts
+
+````ts
+/** What {@link createMigrator} returns. */
+export interface Migrator {
+  /** Apply the failed and pending files in id order; returns those this run applied. */
+  up(): Promise<MigrationStatus[]>;
+  /** Every migration of the files and the database, in id order. Writes nothing. */
+  status(): Promise<MigrationStatus[]>;
+  /** {@link status}, and the files are also checked against `sumak.sum`. A bad state does not throw. */
+  check(): Promise<MigrationStatus[]>;
+}
+````
+
+## MigratorOptions
+
+- stability: stable
+- declared in: dist/migrate/migrator.d.mts
+
+````ts
+/** Options of {@link createMigrator}. The lock and the timeouts are those of `applyMigration`. */
+export interface MigratorOptions extends Pick<MigrationOptions, "lock" | "lockTimeoutMs" | "ddlLockTimeoutMs" | "searchPath"> {
+  /**
+   * The `.sql` files, in any order. An entry named `sumak.sum` has the files checked against it.
+   * `readMigrationFiles()` of `sumak/cli` reads them from a directory; a bundler can inline them.
+   */
+  readonly files: readonly MigrationFile[];
+  /** Apply a file that is older than one the database already has. Default: false. */
+  readonly allowUnordered?: boolean;
 }
 ````
 
@@ -517,6 +702,32 @@ export declare class MigrationStepError extends SumakError {
  * source of truth.
  */
 export type SchemaDef = Record<string, Record<string, ColumnBuilder<any, any, any>> | TableDefinition<string, Record<string, ColumnBuilder<any, any, any>>> | NormalizedTable>;
+````
+
+## SchemaSnapshot
+
+- stability: stable
+- declared in: dist/migrate/snapshot.d.mts
+
+````ts
+/** A schema as plain JSON, made by {@link serializeSchema}; `diffSchemas` takes it as `before`. */
+export interface SchemaSnapshot {
+  readonly tables: Readonly<Record<string, SnapshotTable>>;
+  readonly enums: Readonly<Record<string, readonly string[]>>;
+  readonly schemas: readonly string[];
+  readonly sequences: Readonly<Record<string, SequenceOptions>>;
+  readonly views: Readonly<Record<string, SnapshotView>>;
+  readonly functions: readonly SnapshotFunction[];
+  readonly triggers: readonly SnapshotTrigger[];
+  readonly rls: Readonly<Record<string, RlsMode>>;
+  readonly policies: readonly SnapshotPolicy[];
+  readonly roles: Readonly<Record<string, RoleOptions>>;
+  readonly grants: readonly {
+    readonly privileges: readonly Privilege[];
+    readonly table: string;
+    readonly role: string;
+  }[];
+}
 ````
 
 ## StepMode
@@ -547,7 +758,36 @@ export type StepMode = "shared" | "own" | "none";
  * (e.g. MySQL auto-commits most DDL), pass `transaction: false` and
  * handle rollback at the application level.
  */
-export declare function applyMigration(db: MigrationDb, before: SchemaLike, after: SchemaLike, opts?: MigrationOptions): Promise<ApplyResult>;
+export declare function applyMigration(db: MigrationDb, before: SchemaLike | SchemaSnapshot, after: SchemaLike, opts?: MigrationOptions): Promise<ApplyResult>;
+````
+
+## createMigrator
+
+- stability: stable
+- declared in: dist/migrate/migrator.d.mts
+
+````ts
+/**
+ * Apply migration files from a program, with the lock and the history table of
+ * `sumak migrate up`. It uses no file system, so it also runs where there is none.
+ *
+ * ```ts
+ * import { createMigrator } from "sumak/migrate"
+ *
+ * const migrator = createMigrator(db, {
+ *   files: [
+ *     { name: "20261218143000_add_tags.sql", sql: "CREATE TABLE tags (id integer PRIMARY KEY)" },
+ *   ],
+ * })
+ * await migrator.up() // [{ id: "20261218143000", status: "applied" }]
+ * await migrator.up() // []
+ * ```
+ *
+ * A file and its row in `sumak_migrations` are committed together. On MySQL, and in a file with
+ * `-- sumak:transaction none`, each statement is recorded after it ran, and `up()` continues after
+ * the last one that did.
+ */
+export declare function createMigrator(db: MigrationDb, options: MigratorOptions): Migrator;
 ````
 
 ## diffSchemas
@@ -557,7 +797,8 @@ export declare function applyMigration(db: MigrationDb, before: SchemaLike, afte
 
 ````ts
 /**
- * Compute the DDL steps that bring `before` up to `after`.
+ * Compute the DDL steps that bring `before` up to `after`. `before` can also be a snapshot from
+ * `serializeSchema()`, whose stored SQL is compared with the SQL `after` prints.
  *
  * Ordering is chosen so the migration is safe to apply as a single
  * transaction on PG:
@@ -573,7 +814,7 @@ export declare function applyMigration(db: MigrationDb, before: SchemaLike, afte
  * FKs between new tables are resolved via topological ordering — a
  * table that references another new table comes after it.
  */
-export declare function diffSchemas(beforeInput: SchemaLike, afterInput: SchemaLike, opts?: DiffOptions): DDLNode[];
+export declare function diffSchemas(beforeInput: SchemaLike | SchemaSnapshot, afterInput: SchemaLike, options?: DiffOptions): DDLNode[];
 ````
 
 ## isDestructive
@@ -598,9 +839,10 @@ export declare function isDestructive(node: DDLNode): boolean;
 ````ts
 /**
  * Compute a migration plan: run the diff, compile every step to SQL,
- * return both so the caller can preview. No driver calls happen here.
+ * return both so the caller can preview. No driver calls happen here. `before` can be a snapshot
+ * from `serializeSchema()`.
  */
-export declare function planMigration(db: MigrationDb, before: SchemaLike, after: SchemaLike, opts?: MigrationOptions): MigrationPlan;
+export declare function planMigration(db: MigrationDb, before: SchemaLike | SchemaSnapshot, after: SchemaLike, opts?: MigrationOptions): MigrationPlan;
 ````
 
 ## readLiveSchema
@@ -638,5 +880,58 @@ export declare function readLiveSchema(db: MigrationDb, desired: SchemaLike, opt
  * do so between `planMigration` and `runPlan`.
  */
 export declare function runPlan(db: MigrationDb, plan: MigrationPlan, opts?: MigrationOptions): Promise<ApplyResult>;
+````
+
+## serializeSchema
+
+- stability: stable
+- declared in: dist/migrate/snapshot.d.mts
+
+````ts
+/**
+ * A schema as plain JSON: sorted keys, no functions, and every expression, view query and function
+ * body as the SQL that `dialect` prints. Column names are those of the database. Two equal schemas
+ * give the same text, so the result can be kept in a file and compared later: `diffSchemas` and
+ * `planMigration` take it as `before`.
+ *
+ * ```ts
+ * import { defineSchema, serial, text } from "sumak"
+ * import { diffSchemas, serializeSchema } from "sumak/migrate"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * const first = defineSchema({ tables: { tags: { id: serial().primaryKey() } } })
+ * const stored = JSON.stringify(serializeSchema(first, pgDialect()))
+ *
+ * const next = defineSchema({ tables: { tags: { id: serial().primaryKey(), label: text() } } })
+ * diffSchemas(JSON.parse(stored), next, { dialect: pgDialect() }) // one ALTER TABLE step
+ * ```
+ *
+ * A value bound with `sql\`…\`` in a check, a default or a policy throws: DDL has no parameters.
+ */
+export declare function serializeSchema(schema: AnySchema | SchemaDef, dialect: Dialect): SchemaSnapshot;
+````
+
+## splitMigrationSql
+
+- stability: stable
+- declared in: dist/migrate/split-sql.d.mts
+
+````ts
+/**
+ * Read a migration file: its headers and its statements. With a `-- sumak:statement` line in the
+ * text the statements are what lies between those lines, so a `;` in the body of a function or a
+ * trigger is safe. Without one the text is split at each `;` outside quotes, comments and
+ * PostgreSQL dollar quotes; a trigger or routine with `BEGIN … END` then needs the markers.
+ *
+ * ```ts
+ * import { splitMigrationSql } from "sumak/migrate"
+ *
+ * splitMigrationSql("CREATE TABLE a (n int);\nINSERT INTO a VALUES (1);")
+ * // { headers: [], statements: [{ sql: "CREATE TABLE a (n int)", destructive: false }, …] }
+ * ```
+ *
+ * A `-- sumak:` line it does not know throws {@link MigrationFileError}.
+ */
+export declare function splitMigrationSql(text: string): MigrationSql;
 ````
 
