@@ -11,7 +11,7 @@ import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { CompiledQueryFn, PlaceholderMarker } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
-import type { OneOptions, RunOptions } from "../driver/execute.ts"
+import type { OneOptions, RunOptions, StreamOptions } from "../driver/execute.ts"
 import { assertStandardSchema } from "../driver/row-validation.ts"
 import { assertLabel } from "../driver/statement.ts"
 import type { ExecuteResult } from "../driver/types.ts"
@@ -20,6 +20,8 @@ import type { StandardSchemaOutput, StandardSchemaV1 } from "../schema/standard-
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
+import { BATCH, batchEntry } from "./batch-item.ts"
+import type { BatchEntry, WriteOutcome } from "./batch-item.ts"
 import type { Aliased, ExpressionLike, RowSource } from "./expression.ts"
 import { OrderTerm, assertOrderColumn, orderNode } from "./expression.ts"
 import type { AnyOf, Gate, In, Needs } from "./gate.ts"
@@ -575,9 +577,9 @@ export class DeleteBuilder<
   /**
    * Checks every row against a Standard Schema (zod, valibot, arktype, `sumak/validate`) before it
    * is returned, and returns what the schema makes of it. A row the schema refuses throws
-   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()` and
-   * compiled queries, not `.exec()`: the write has already happened when a row is refused. A second
-   * call replaces the first schema.
+   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()`,
+   * `.stream()`, `db.batch()` and compiled queries, not `.exec()`: the write has already happened
+   * when a row is refused. A second call replaces the first schema.
    *
    * @example
    * ```ts
@@ -719,6 +721,27 @@ export class DeleteBuilder<
   }
 
   /**
+   * Runs the statement and yields the rows it returns one at a time. Needs `.returning(...)`
+   * first and a driver that can stream. Read the stream to its end: a `break` stops the statement,
+   * and outside a transaction what it had written may be undone or kept.
+   *
+   * @example
+   * ```ts
+   * const rows = db.deleteFrom("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .stream()
+   * for await (const row of rows) console.log(row)
+   * // DELETE FROM "users" WHERE ("id" = $1) RETURNING "id"
+   * // params: [1]
+   * ```
+   */
+  stream(this: Returned<O>, options?: StreamOptions): AsyncIterable<O>
+  stream(this: unknown, options?: StreamOptions): unknown {
+    return (this as DeleteBuilder<DB, T, S, Dia, O>).#runner().stream(options)
+  }
+
+  /**
    * Returns an `EXPLAIN` of the statement.
    *
    * @example
@@ -750,6 +773,10 @@ export class DeleteBuilder<
    */
   toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P, O> {
     return this.#runner().toCompiled<P>()
+  }
+
+  [BATCH](): BatchEntry<WriteOutcome<O, ExecuteResult>> {
+    return batchEntry(this.#ctx, this.build(), { rowSchema: this.#state.rowSchema })
   }
 
   #runner(): Runner<O> {

@@ -4,10 +4,11 @@ import {
   runFirst,
   runOne,
   runQuery,
+  runStream,
   resultTransformer,
   MissingDriverError,
 } from "../driver/execute.ts"
-import type { OneOptions, RunOptions, SumakExecutor } from "../driver/execute.ts"
+import type { OneOptions, RunOptions, StreamOptions, SumakExecutor } from "../driver/execute.ts"
 import { assertStandardSchema, validatedRow, validatedRows } from "../driver/row-validation.ts"
 import { assertLabel } from "../driver/statement.ts"
 import type { ExecuteResult } from "../driver/types.ts"
@@ -130,6 +131,35 @@ export class RawStatement<R> {
       exec.runContext?.(),
     )
     return (row && (await validatedRow(this.#rowSchema, row, 0))) as unknown as R | null
+  }
+
+  /**
+   * Runs the statement and yields its rows one at a time. The driver must be able to stream.
+   *
+   * @example
+   * ```ts
+   * const ids = db.raw<{ id: number }>`SELECT generate_series(1, 100000) AS "id"`
+   * for await (const { id } of ids.stream({ batchSize: 1000 })) console.log(id)
+   * // SELECT generate_series(1, 100000) AS "id"
+   * ```
+   */
+  stream(options?: StreamOptions): AsyncIterable<R> {
+    const exec = this.#executor()
+    exec.assertStreamable?.()
+    return this.#rows(exec, options)
+  }
+
+  async *#rows(exec: SumakExecutor, options?: StreamOptions): AsyncIterable<R> {
+    let index = 0
+    for await (const row of runStream(
+      exec.driver(),
+      this.toSQL(),
+      resultTransformer(exec, { raw: true }),
+      options,
+      exec.runContext?.(),
+    )) {
+      yield (await validatedRow(this.#rowSchema, row, index++)) as unknown as R
+    }
   }
 
   async exec(options?: RunOptions): Promise<ExecuteResult> {

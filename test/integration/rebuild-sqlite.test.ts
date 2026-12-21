@@ -30,7 +30,7 @@ afterEach(() => {
   raw.close()
 })
 
-const query = (text: string) => betterSqlite3Driver(raw).query(text, [])
+const query = async (text: string) => raw.prepare(text).all()
 const pragma = async (name: string): Promise<unknown> => (await query(`PRAGMA ${name}`))[0]![name]
 const objects = async (): Promise<string[]> =>
   (
@@ -299,8 +299,14 @@ describe("what a rebuild leaves alone", () => {
 
   it("puts both pragmas back as they were, whatever they were", async () => {
     raw.exec(children)
-    raw.exec("PRAGMA foreign_keys = OFF; PRAGMA legacy_alter_table = ON")
-    await push(next, { allowDestructive: true })
+    raw.exec("PRAGMA legacy_alter_table = ON")
+    const db = sumak({
+      dialect: sqliteDialect(),
+      schema: defineSchema({ tables: next }),
+      driver: betterSqlite3Driver(raw, { foreignKeys: false }),
+    })
+    const live = await readLiveSchema(db, next)
+    await applyMigration(db, live.before, next, { allowDestructive: true })
     expect(await pragma("foreign_keys")).toBe(0)
     expect(await pragma("legacy_alter_table")).toBe(1)
   })

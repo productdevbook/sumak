@@ -12,6 +12,7 @@ import type { EngineName } from "../query/json-from-cases.ts"
 const setup = (engine: EngineName, rows: Row[]) => {
   const hints: unknown[] = []
   const driver: Driver = mockDriver(engines[engine].name, {
+    connection: "single",
     async query(_sql, _params, options) {
       hints.push(options?.hints)
       return rows
@@ -40,6 +41,11 @@ describe("decoding nested rows", () => {
     expect(
       await setup("sqlite", [{ all: JSON.stringify([file()]), one: null }]).query.many(),
     ).toEqual([{ all: [decoded], one: null }])
+  })
+
+  it("decodes them in db.batch() as well", async () => {
+    const { db, query } = setup("pg", [{ all: [file()], one: null }])
+    expect(await db.batch([query])).toEqual([[{ all: [decoded], one: null }]])
   })
 
   it("reads the infinite floats SQLite and PostgreSQL print", async () => {

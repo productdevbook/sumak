@@ -32,18 +32,16 @@ export function withLabelComment(sql: string, label: string): string {
 
 /** The name a server keeps a statement under: the same text has the same name in every process. */
 export function statementNameOf(sql: string): string {
-  let h1 = 0xdeadbeef
-  let h2 = 0x41c6ce57
-  for (let i = 0; i < sql.length; i++) {
-    const unit = sql.charCodeAt(i)
-    h1 = Math.imul(h1 ^ unit, 2654435761)
-    h2 = Math.imul(h2 ^ unit, 1597334677)
+  // The low 48 bits of 64-bit FNV-1a, in two 24-bit halves so that no product leaves 2^53.
+  let high = 0x9ce484
+  let low = 0x222325
+  for (const byte of new TextEncoder().encode(sql)) {
+    low ^= byte
+    const product = low * 0x1b3
+    high = (high * 0x1b3 + Math.floor(product / 0x1000000) + ((low & 0xff) << 16)) % 0x1000000
+    low = product % 0x1000000
   }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
-  const high = (h2 >>> 0).toString(16).padStart(8, "0")
-  const low = (h1 >>> 0).toString(16).padStart(8, "0")
-  return `sumak_${(high + low).slice(-12)}`
+  return `sumak_${(high * 0x1000000 + low).toString(16).padStart(12, "0")}`
 }
 
 function nameOf(ref: TableRefNode): string {

@@ -13,7 +13,7 @@ import type { CompiledQueryFn } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
 import { assertFeature } from "../dialect/features.ts"
-import type { OneOptions, RunOptions } from "../driver/execute.ts"
+import type { OneOptions, RunOptions, StreamOptions } from "../driver/execute.ts"
 import { assertStandardSchema } from "../driver/row-validation.ts"
 import { assertLabel } from "../driver/statement.ts"
 import type { ExecuteResult } from "../driver/types.ts"
@@ -29,6 +29,8 @@ import type { StandardSchemaOutput, StandardSchemaV1 } from "../schema/standard-
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
+import { BATCH, batchEntry, plainInsert } from "./batch-item.ts"
+import type { BatchEntry, WriteOutcome } from "./batch-item.ts"
 import type { Aliased, ExpressionLike, RowSource } from "./expression.ts"
 import type { AnyOf, Gate, In, Needs } from "./gate.ts"
 import type { ScopeSource } from "./known-columns.ts"
@@ -71,17 +73,17 @@ import {
   writeTarget,
 } from "./write.ts"
 
-type Row<DB, T extends keyof DB & string> = SelectRow<DB, T>
+export type Row<DB, T extends keyof DB & string> = SelectRow<DB, T>
 
-type Scope<DB, T extends keyof DB & string> = { [K in TableAlias<T>]: Row<DB, T> }
+export type Scope<DB, T extends keyof DB & string> = { [K in TableAlias<T>]: Row<DB, T> }
 
 type ConflictScope<DB, T extends keyof DB & string> = Merge<Scope<DB, T>, { excluded: Row<DB, T> }>
 
-type InsertResult<D extends SQLDialect> = [D] extends ["pg" | "mssql"]
+export type InsertResult<D extends SQLDialect> = [D] extends ["pg" | "mssql"]
   ? Omit<ExecuteResult, "insertId">
   : ExecuteResult
 
-type CanReturn<D extends SQLDialect> = AnyOf<Supports<D, "RETURNING">, In<D, "mssql">>
+export type CanReturn<D extends SQLDialect> = AnyOf<Supports<D, "RETURNING">, In<D, "mssql">>
 
 type CanUpsert<D extends SQLDialect> = AnyOf<
   Supports<D, "ON_CONFLICT">,
@@ -822,20 +824,15 @@ export class InsertBuilder<
   async exec(options?: RunOptions): Promise<InsertResult<Dia>> {
     const result = await this.#runner().exec(options)
     if (result.insertId === undefined) return result as InsertResult<Dia>
-    const node = this.build()
-    const plain =
-      (node.insertMode === undefined || node.insertMode === "INSERT") &&
-      node.onConflict === undefined &&
-      node.onDuplicateKeyUpdate === undefined
-    return (plain ? result : { affected: result.affected }) as InsertResult<Dia>
+    return (plainInsert(this.build()) ? result : { affected: result.affected }) as InsertResult<Dia>
   }
 
   /**
    * Checks every row against a Standard Schema (zod, valibot, arktype, `sumak/validate`) before it
    * is returned, and returns what the schema makes of it. A row the schema refuses throws
-   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()` and
-   * compiled queries, not `.exec()`: the write has already happened when a row is refused. A second
-   * call replaces the first schema.
+   * `ResultValidationError`. It runs where rows are read: `.many()`, `.one()`, `.first()`,
+   * `.stream()`, `db.batch()` and compiled queries, not `.exec()`: the write has already happened
+   * when a row is refused. A second call replaces the first schema.
    *
    * @example
    * ```ts
@@ -977,6 +974,27 @@ export class InsertBuilder<
   }
 
   /**
+   * Runs the statement and yields the rows it returns one at a time. Needs `.returning(...)`
+   * first and a driver that can stream. Read the stream to its end: a `break` stops the statement,
+   * and outside a transaction what it had written may be undone or kept.
+   *
+   * @example
+   * ```ts
+   * const rows = db.insertInto("users")
+   *   .values({ name: "Ada", email: "ada@example.com" })
+   *   .returning("id")
+   *   .stream()
+   * for await (const row of rows) console.log(row)
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING "id"
+   * // params: ["Ada", "ada@example.com"]
+   * ```
+   */
+  stream(this: Returned<O>, options?: StreamOptions): AsyncIterable<O>
+  stream(this: unknown, options?: StreamOptions): unknown {
+    return (this as InsertBuilder<DB, T, Dia, O>).#runner().stream(options)
+  }
+
+  /**
    * Returns an `EXPLAIN` of the statement.
    *
    * @example
@@ -1011,6 +1029,10 @@ export class InsertBuilder<
    */
   toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P, O> {
     return this.#runner().toCompiled<P>()
+  }
+
+  [BATCH](): BatchEntry<WriteOutcome<O, InsertResult<Dia>>> {
+    return batchEntry(this.#ctx, this.build(), { rowSchema: this.#state.rowSchema })
   }
 
   #runner(): Runner<O> {

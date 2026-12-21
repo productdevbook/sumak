@@ -75,6 +75,16 @@ const shims = `declare module "pg" {
     }>
   }
 }
+declare module "pg-copy-streams" {
+  export function from(sql: string): import("sumak/drivers/pg").PgCopyStream
+}
+declare module "pg-cursor" {
+  export default class Cursor {
+    constructor(text: string, values?: any[], config?: any)
+    read(maxRows: number): Promise<any[]>
+    close(): Promise<void>
+  }
+}
 declare module "mssql" {
   const sql: {
     connect(connection: string): Promise<any>
@@ -196,6 +206,7 @@ const builderClasses = new Set([
   "SelectBuilder",
   "QueryRoot",
   "InsertBuilder",
+  "InsertManyBuilder",
   "ConflictBuilder",
   "UpdateBuilder",
   "DeleteBuilder",

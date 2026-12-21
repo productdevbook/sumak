@@ -25,9 +25,10 @@ import {
   runFirst,
   runOne,
   runQuery,
+  runStream,
   MissingDriverError,
 } from "../driver/execute.ts"
-import type { OneOptions, RunOptions, SumakExecutor } from "../driver/execute.ts"
+import type { OneOptions, RunOptions, StreamOptions, SumakExecutor } from "../driver/execute.ts"
 import { validatedRow, validatedRows } from "../driver/row-validation.ts"
 import type { ExecuteResult } from "../driver/types.ts"
 import {
@@ -648,6 +649,26 @@ export class Runner<O> {
       exec.runContext?.(),
     )
     return (row && (await validatedRow(this.#rowSchema, row, 0))) as unknown as O | null
+  }
+
+  stream(options?: StreamOptions): AsyncIterable<O> {
+    const exec = this.#executor()
+    exec.assertStreamable?.()
+    return this.#rows(exec, options)
+  }
+
+  async *#rows(exec: SumakExecutor, options?: StreamOptions): AsyncIterable<O> {
+    const ast = this.#rowsAst()
+    let index = 0
+    for await (const row of runStream(
+      exec.driver(),
+      this.#ctx.compile(ast),
+      resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
+      options,
+      exec.runContext?.(),
+    )) {
+      yield (await validatedRow(this.#rowSchema, row, index++)) as unknown as O
+    }
   }
 
   explain(options?: {

@@ -60,11 +60,12 @@ src/cli/commands/
 src/dialect/
   capabilities.ts features.ts make.ts mssql.ts mysql.ts pg.ts sqlite.ts types.ts version.ts
 src/driver/
-  callbacks.ts capabilities.ts close.ts controlled.ts execute.ts insert-id.ts lease.ts limit.ts
-  listeners.ts log.ts native-error.ts redact.ts result-plan.ts result-sources.ts retry.ts
+  batch.ts callbacks.ts capabilities.ts close.ts controlled.ts execute.ts insert-id.ts lease.ts
+  limit.ts listeners.ts log.ts native-error.ts redact.ts result-plan.ts result-sources.ts retry.ts
   row-validation.ts scope.ts settings.ts statement.ts transaction.ts types.ts wrap-error.ts
 src/drivers/
-  better-sqlite3.ts mssql.ts mysql2.ts pg.ts
+  better-sqlite3.ts init.ts lend.ts mssql-stream.ts mssql.ts mysql2-stream.ts mysql2.ts pg-copy.ts
+  pg-named.ts pg-stream.ts pg.ts ready.ts
 src/introspect/
   filter.ts generate.ts index.ts keys.ts mssql.ts mysql.ts own-type.ts pg-namespaces.ts
   pg-objects.ts pg-roles.ts pg.ts sqlite-sql.ts sqlite.ts types.ts
@@ -85,17 +86,19 @@ src/plugin/
   plugin-manager.ts query-limit.ts result-context.ts row-scope.ts soft-delete.ts subject-type.ts
   table-key.ts types.ts validate-targets.ts validators.ts with-schema.ts
 src/printer/
-  aggregate-filter.ts base.ts cast-types.ts ddl-roles.ts ddl-types.ts ddl.ts debug-literal.ts
-  distinct-on.ts dml-sources.ts excluded.ts function-tables.ts json-from.ts like-insensitive.ts
-  lock-hints.ts mssql.ts mysql.ts openjson.ts order-nulls.ts pg.ts ranked-select.ts repeatable.ts
-  row-count.ts row-values.ts search.ts set-operation.ts sqlite.ts tcl.ts types.ts
+  aggregate-filter.ts base.ts cast-types.ts copy.ts ddl-roles.ts ddl-types.ts ddl.ts
+  debug-literal.ts distinct-on.ts dml-sources.ts excluded.ts function-tables.ts json-from.ts
+  like-insensitive.ts lock-hints.ts mssql.ts mysql.ts openjson.ts order-nulls.ts pg.ts
+  ranked-select.ts repeatable.ts row-count.ts row-values.ts search.ts set-operation.ts sqlite.ts
+  tcl.ts types.ts
 src/query/
-  catalog-refs.ts context.ts count-query.ts cte.ts delete.ts derived-table.ts expression.ts
-  freeze.ts functions-mssql.ts functions-mysql.ts functions-pg.ts functions-portable.ts
-  functions-sqlite.ts functions.ts gate.ts insert.ts json-from.ts json-queries.ts json-shape.ts
-  known-columns.ts map-names.ts merge.ts output-tags.ts page.ts param-codecs.ts raw.ts row-count.ts
-  row-types.ts schema-root.ts scope-resolve.ts scope.ts select.ts soft-delete.ts sources.ts sql.ts
-  table-functions.ts unnest.ts update.ts where-eq.ts with-relations.ts write-root.ts write.ts
+  batch-item.ts catalog-refs.ts context.ts copy-into.ts count-query.ts cte.ts delete.ts
+  derived-table.ts expression.ts freeze.ts functions-mssql.ts functions-mysql.ts functions-pg.ts
+  functions-portable.ts functions-sqlite.ts functions.ts gate.ts insert-many.ts insert.ts
+  json-from.ts json-queries.ts json-shape.ts known-columns.ts map-names.ts merge.ts output-tags.ts
+  page.ts param-codecs.ts raw.ts row-count.ts row-types.ts schema-root.ts scope-resolve.ts scope.ts
+  select.ts soft-delete.ts sources.ts sql.ts table-functions.ts unnest.ts update.ts where-eq.ts
+  with-relations.ts write-root.ts write.ts
 src/schema/
   array-type.ts catalog.ts codec.ts column.ts define-schema.ts dialect-types.ts index.ts name-map.ts
   named-enum.ts object-keys.ts param-type.ts pg-types.ts relations.ts role.ts row-check.ts

@@ -56,6 +56,30 @@ export interface RunOptions {
   label?: string
 }
 
+/**
+ * What `.stream()` takes.
+ *
+ * ```ts
+ * import { sumak } from "sumak"
+ * import type { StreamOptions } from "sumak"
+ * import { pgDriver } from "sumak/drivers/pg"
+ * import { pgDialect } from "sumak/pg"
+ * import { Pool } from "pg"
+ * import Cursor from "pg-cursor"
+ *
+ * const driver = pgDriver(new Pool(), { cursor: Cursor })
+ * const db = sumak({ dialect: pgDialect(), driver, schema })
+ * const options: StreamOptions = { batchSize: 500 }
+ * for await (const user of db.selectFrom("users").select("id", "name").stream(options)) {
+ *   console.log(user.name)
+ * }
+ * ```
+ */
+export interface StreamOptions extends RunOptions {
+  /** Rows the driver holds at a time. A positive integer; default 100. */
+  batchSize?: number
+}
+
 /** What sumak passes to {@link Driver.query}, {@link Driver.execute} and {@link Driver.stream}. */
 export interface DriverCallOptions extends RunOptions {
   /**
@@ -78,6 +102,8 @@ export interface DriverCallOptions extends RunOptions {
    * Drivers that cannot do this ignore it, and the query runs as it always did.
    */
   readonly statementName?: string
+  /** For {@link Driver.stream}: how many rows to ask the server for, or to hold, at a time. */
+  readonly batchSize?: number
   /**
    * The database type of each parameter where the printer knows the column (SQL Server only),
    * parallel to the parameters; a driver that cannot use it ignores it.
@@ -206,6 +232,8 @@ export interface DriverErrorInfo {
   readonly constraint?: string | undefined
   readonly table?: string | undefined
   readonly column?: string | undefined
+  /** The position, from 0, of the statement of a {@link Driver.batch} that failed. */
+  readonly batchIndex?: number | undefined
 }
 
 /** One statement of {@link Driver.batch}. */
@@ -214,12 +242,16 @@ export interface BatchStatement {
   readonly params: readonly unknown[]
   /** Whether the result of this statement is its rows rather than an {@link ExecuteResult}. */
   readonly returnsRows: boolean
+  /** As in {@link DriverCallOptions}. */
+  readonly paramTypes?: DriverCallOptions["paramTypes"]
+  /** As in {@link DriverCallOptions}. */
+  readonly hints?: DriverCallOptions["hints"]
 }
 
 /** The rows of a statement with `returnsRows`, an {@link ExecuteResult} of any other. */
 export type BatchResult = Row[] | ExecuteResult
 
-/** What sumak passes to {@link Driver.batch}. */
+/** What `db.batch()` takes, and what sumak passes to {@link Driver.batch}. */
 export interface BatchOptions
   extends RunOptions, Pick<TransactionOptions, "isolation" | "readOnly" | "deferrable"> {}
 
@@ -308,6 +340,7 @@ export interface Driver {
    * Optional: row-by-row streaming for `.stream()`, declared by `capabilities.stream`. The
    * driver pulls rows from the server in batches. A `break` in the consumer calls the iterator's
    * `return()`, which frees the cursor; `options.signal` ends the iteration the same way.
+   * `options.batchSize` is always set.
    */
   stream?(sql: string, params: readonly unknown[], options?: DriverCallOptions): AsyncIterable<Row>
 

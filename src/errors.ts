@@ -243,6 +243,11 @@ export class DbError extends SumakError {
   readonly columns?: readonly string[]
   /** How often the transaction ran, when `retry` had no attempt left. */
   readonly attempts?: number
+  /**
+   * The position, from 0, of the statement that failed in a `db.batch()`, or of the INSERT in a
+   * `db.insertMany()` or `db.copyInto()`; absent when the driver does not say.
+   */
+  readonly batchIndex?: number
   /** @internal sumak creates it. */
   constructor(args: {
     kind: DbErrorKind
