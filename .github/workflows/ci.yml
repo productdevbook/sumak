@@ -225,6 +225,12 @@ jobs:
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/page-live.test.ts
+      - name: 🧪 Data checks before a migration on MySQL and SQL Server
+        env:
+          LIVE_DATA_CHECKS: mysql,mssql
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/data-checks-live.test.ts
 
   live-postgres:
     runs-on: ubuntu-latest
@@ -267,6 +273,7 @@ jobs:
           test/integration/dockerized/pg-versions.test.ts
           test/integration/dockerized/pg-types-roundtrip.test.ts
           test/integration/dockerized/pg-expressions.test.ts
+          test/integration/dockerized/safe-plans-pg.test.ts
 
   live-mariadb:
     runs-on: ubuntu-latest
@@ -391,6 +398,12 @@ jobs:
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/page-live.test.ts
+      - name: 🧪 Data checks before a migration on MariaDB ${{ matrix.mariadb }}
+        env:
+          LIVE_DATA_CHECKS: mariadb
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/data-checks-live.test.ts
 
   live-sqlite:
     name: live-sqlite (${{ matrix.sqlite }})
@@ -438,6 +451,7 @@ jobs:
           test/integration/app-defaults-sqlite.test.ts
           test/integration/codec-roundtrip.test.ts
           test/integration/copy-into.test.ts
+          test/integration/data-checks-sqlite.test.ts
           test/integration/debug-sql-sqlite.test.ts
           test/integration/from-sources-sqlite.test.ts
           test/integration/function-live.test.ts

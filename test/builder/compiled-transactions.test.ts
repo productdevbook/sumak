@@ -15,23 +15,23 @@ import { sumak } from "../../src/sumak.ts"
 // back. pglite cannot show this because it has one connection; a pool can.
 
 function recordingPool() {
-  const pool: string[] = []
-  const client: string[] = []
-  const checkedOut = {
-    query(sqlOrConfig: string | PgStatement) {
-      client.push(typeof sqlOrConfig === "string" ? sqlOrConfig : sqlOrConfig.text)
+  const connections: string[][] = []
+  const connect = () => {
+    const sent: string[] = []
+    connections.push(sent)
+    const query = (sqlOrConfig: string | PgStatement) => {
+      sent.push(typeof sqlOrConfig === "string" ? sqlOrConfig : sqlOrConfig.text)
       return Promise.resolve({ rows: [] as Record<string, unknown>[], rowCount: 1 })
-    },
-    release() {},
+    }
+    return { query, release() {} }
   }
   return {
-    pool,
-    client,
-    query(sqlOrConfig: string | PgStatement) {
-      pool.push(typeof sqlOrConfig === "string" ? sqlOrConfig : sqlOrConfig.text)
-      return Promise.resolve({ rows: [] as Record<string, unknown>[], rowCount: 1 })
-    },
-    connect: () => Promise.resolve(checkedOut),
+    query: (sqlOrConfig: string | PgStatement) => connect().query(sqlOrConfig),
+    connect: () => Promise.resolve(connect()),
+    /** What the connection of the transaction received. */
+    client: () => connections.find((sent) => sent[0] === "BEGIN")!,
+    /** What every other connection of the pool received. */
+    pool: () => connections.filter((sent) => sent[0] !== "BEGIN").flat(),
   }
 }
 
@@ -64,8 +64,8 @@ describe("a compiled query inside a transaction", () => {
       await add.run({ name: "escapes", age: 1 })
     })
 
-    expect(spy.client).toEqual(["BEGIN", "COMMIT"])
-    expect(spy.pool.some((sql) => sql.startsWith("INSERT"))).toBe(true)
+    expect(spy.client()).toEqual(["BEGIN", "COMMIT"])
+    expect(spy.pool().some((sql) => sql.startsWith("INSERT"))).toBe(true)
   })
 
   it("goes to the transaction's connection once bound to it", async () => {
@@ -77,10 +77,10 @@ describe("a compiled query inside a transaction", () => {
       await tx.prepared(add).run({ name: "inside", age: 1 })
     })
 
-    expect(spy.pool.some((sql) => sql.startsWith("INSERT"))).toBe(false)
-    expect(spy.client.filter((sql) => sql.startsWith("INSERT"))).toHaveLength(1)
-    expect(spy.client[0]).toBe("BEGIN")
-    expect(spy.client.at(-1)).toBe("COMMIT")
+    expect(spy.pool().some((sql) => sql.startsWith("INSERT"))).toBe(false)
+    expect(spy.client().filter((sql) => sql.startsWith("INSERT"))).toHaveLength(1)
+    expect(spy.client()[0]).toBe("BEGIN")
+    expect(spy.client().at(-1)).toBe("COMMIT")
   })
 
   it("rolls the bound write back with the transaction", async () => {
@@ -95,8 +95,8 @@ describe("a compiled query inside a transaction", () => {
       }),
     ).rejects.toThrow("no")
 
-    expect(spy.client.at(-1)).toBe("ROLLBACK")
-    expect(spy.pool.some((sql) => sql.startsWith("INSERT"))).toBe(false)
+    expect(spy.client().at(-1)).toBe("ROLLBACK")
+    expect(spy.pool().some((sql) => sql.startsWith("INSERT"))).toBe(false)
   })
 
   it("leaves the original compiled query alone", async () => {
@@ -109,6 +109,6 @@ describe("a compiled query inside a transaction", () => {
     })
     await add.run({ name: "outside", age: 2 })
 
-    expect(spy.pool.filter((sql) => sql.startsWith("INSERT"))).toHaveLength(1)
+    expect(spy.pool().filter((sql) => sql.startsWith("INSERT"))).toHaveLength(1)
   })
 })

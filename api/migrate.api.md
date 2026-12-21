@@ -156,6 +156,38 @@ export interface DiffOptions {
    */
   enumRebuild?: boolean;
   /**
+   * PostgreSQL: change the tables that exist without a long lock. A FOREIGN KEY or CHECK is added
+   * `NOT VALID` and checked by `VALIDATE CONSTRAINT` at the end of the plan, in a transaction of
+   * its own. SET NOT NULL is proven by such a CHECK first, which is dropped again. A foreign key
+   * on a partitioned table stays plain, and so does everything on the other dialects. Default: false.
+   *
+   * ```ts
+   * import { planMigration } from "sumak/migrate"
+   *
+   * const plan = planMigration(db, before, after, { safe: true })
+   * plan.steps.map((s) => s.sql)
+   * // ALTER TABLE "users" ADD CONSTRAINT "users_email_not_null" CHECK (("email" IS NOT NULL)) NOT VALID
+   * // ALTER TABLE "users" VALIDATE CONSTRAINT "users_email_not_null"
+   * // ALTER TABLE "users" ALTER COLUMN "email" SET NOT NULL
+   * // ALTER TABLE "users" DROP CONSTRAINT "users_email_not_null"
+   * ```
+   */
+  safe?: boolean;
+  /**
+   * PostgreSQL: create and drop every index of a table that exists with `CONCURRENTLY`, outside a
+   * transaction, so writes to the table go on. An index can ask for it alone with
+   * `concurrently: true`. Plain are the indexes of a table the plan creates or drops and those of a
+   * partitioned table, where PostgreSQL refuses it. The other dialects ignore it. Default: false.
+   *
+   * ```ts
+   * import { applyMigration } from "sumak/migrate"
+   *
+   * await applyMigration(db, before, after, { concurrentIndexes: true })
+   * // CREATE INDEX CONCURRENTLY "users_email_idx" ON "users" ("email")
+   * ```
+   */
+  concurrentIndexes?: boolean;
+  /**
    * The dialect the steps will print on, by name or as a value; `planMigration` sets it to that of
    * `db`. Without it the diff plans the PostgreSQL form. A snapshot as `before` needs the value, the
    * one it was made with: `{ dialect: pgDialect() }`.
@@ -174,6 +206,36 @@ export declare class EnumMigrationError extends SumakError {
   readonly code = "SUMAK_MIGRATE_ENUM";
   constructor(message: string);
 }
+````
+
+## Finding
+
+- stability: stable
+- declared in: dist/migrate/lint.d.mts
+
+````ts
+/** What {@link lintPlan} says about one step. */
+export interface Finding {
+  readonly code: FindingCode;
+  readonly severity: "warning" | "info";
+  /** Zero-based position in `plan.steps`. */
+  readonly step: number;
+  /** The table as a schema keys it: `"users"` or `"auth.users"`. */
+  readonly table: string;
+  readonly column?: string;
+  readonly message: string;
+  /** How to make the change without the risk. */
+  readonly safe: string;
+}
+````
+
+## FindingCode
+
+- stability: stable
+- declared in: dist/migrate/lint.d.mts
+
+````ts
+export type FindingCode = "set-not-null" | "narrow-type" | "table-rewrite" | "index-not-concurrent" | "fk-not-valid" | "check-not-valid" | "add-unique" | "rename-candidate" | "drop-index";
 ````
 
 ## InvalidMigrationPlanError
@@ -530,9 +592,10 @@ export interface MigrationPlan {
   readonly steps: readonly CompiledQuery[];
   /**
    * The {@link StepMode} of each step, same order. `ALTER TYPE … ADD VALUE` is `own`, because
-   * PostgreSQL refuses a new value until the transaction that added it has committed, and a
-   * `CONCURRENTLY` statement is `none`. On MySQL and MariaDB, which commit every DDL statement,
-   * all steps are `none`. {@link runPlan} commits each group before it starts the next.
+   * PostgreSQL refuses a new value until the transaction that added it has committed, and so is
+   * `VALIDATE CONSTRAINT`, which reads the whole table. A `CONCURRENTLY` statement is `none`. On
+   * MySQL and MariaDB, which commit every DDL statement, all steps are `none`. {@link runPlan}
+   * commits each group before it starts the next.
    */
   readonly modes: readonly StepMode[];
   /** True iff a step is destructive by {@link isDestructive}: a drop, a truncate or a narrowed column type. */
@@ -648,6 +711,43 @@ export declare class MigrationStepError extends SumakError {
     dialect: string;
     cause: unknown;
     file?: string;
+  });
+}
+````
+
+## MigrationWouldFailError
+
+- stability: stable
+- declared in: dist/migrate/data-checks.d.mts
+
+````ts
+/**
+ * Thrown by `runPlan` and `applyMigration` before the first statement, when the rows of the
+ * database do not allow a step of the plan: a column that becomes NOT NULL has a NULL, or a new
+ * unique key has duplicates. `count` is the number of rows with a NULL, or of keys that more than
+ * one row has. The message names the table and the columns, never a value.
+ *
+ * ```ts
+ * import { applyMigration, MigrationWouldFailError } from "sumak/migrate"
+ *
+ * try {
+ *   await applyMigration(db, before, after)
+ * } catch (err) {
+ *   if (err instanceof MigrationWouldFailError) console.error(err.table, err.columns, err.count)
+ * }
+ * ```
+ */
+export declare class MigrationWouldFailError extends SumakError {
+  readonly code = "SUMAK_MIGRATE_WOULD_FAIL";
+  readonly reason: "null" | "duplicate";
+  readonly table: string;
+  readonly columns: readonly string[];
+  readonly count: number;
+  constructor(args: {
+    reason: "null" | "duplicate";
+    table: string;
+    columns: readonly string[];
+    count: number;
   });
 }
 ````
@@ -810,6 +910,7 @@ export declare function createMigrator(db: MigrationDb, options: MigratorOptions
  *      virtue of depth-first creation below).
  *   5. ADD columns to surviving tables.
  *   6. ALTER column attrs (NOT NULL, default, type) on surviving cols.
+ *   7. VALIDATE CONSTRAINT and the SET NOT NULL it proves, with `safe`.
  *
  * FKs between new tables are resolved via topological ordering — a
  * table that references another new table comes after it.
@@ -829,6 +930,30 @@ export declare function diffSchemas(beforeInput: SchemaLike | SchemaSnapshot, af
  * `MigrationPlan.hasDestructiveSteps` and the CLI all read this one definition.
  */
 export declare function isDestructive(node: DDLNode): boolean;
+````
+
+## lintPlan
+
+- stability: stable
+- declared in: dist/migrate/lint.d.mts
+
+````ts
+/**
+ * The steps of a plan that make other sessions wait, can fail on the rows that exist, or can lose
+ * data. It reads the plan only, never the database. A table the plan creates has no findings.
+ *
+ * ```ts
+ * import { lintPlan, planMigration } from "sumak/migrate"
+ *
+ * const plan = planMigration(db, before, after)
+ * for (const f of lintPlan(plan, { dialect: db.dialect })) {
+ *   console.warn(`${f.code}: ${f.message}. Safer: ${f.safe}`)
+ * }
+ * ```
+ */
+export declare function lintPlan(plan: Pick<MigrationPlan, "nodes">, options: {
+  readonly dialect: DialectLike;
+}): Finding[];
 ````
 
 ## planMigration
@@ -877,7 +1002,9 @@ export declare function readLiveSchema(db: MigrationDb, desired: SchemaLike, opt
 /**
  * Execute an already-computed plan. Exposed separately so callers that
  * want to confirm a destructive plan with the user before running can
- * do so between `planMigration` and `runPlan`.
+ * do so between `planMigration` and `runPlan`. Before the first statement it reads whether the
+ * rows allow the plan, and throws {@link MigrationWouldFailError} when a column that becomes NOT
+ * NULL has a NULL or a new unique key has duplicates.
  */
 export declare function runPlan(db: MigrationDb, plan: MigrationPlan, opts?: MigrationOptions): Promise<ApplyResult>;
 ````

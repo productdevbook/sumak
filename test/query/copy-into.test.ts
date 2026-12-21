@@ -1,7 +1,6 @@
 import { AbilityBuilder, createMongoAbility } from "@casl/ability"
 import { describe, expect, it } from "vitest"
 
-import { ForbiddenByCaslError } from "../../src/casl/where.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import type { BatchStatement, Driver, QueryEvent } from "../../src/driver/types.ts"
@@ -300,14 +299,15 @@ describe.each(["copy", "insert"] as const)("db.copyInto() by %s", (how) => {
     expect(log).toEqual([])
   })
 
-  it("needs the ability to create", async () => {
-    const { can, build } = new AbilityBuilder(createMongoAbility)
-    can("read", "notes")
+  it("is not checked by caslAuthz, which checks no INSERT", async () => {
+    const { cannot, build } = new AbilityBuilder(createMongoAbility)
+    cannot("create", "notes")
+    const plain = setup(how)
     const { db, log } = setup(how, {
       plugins: [caslAuthz({ ability: build(), subjects: { notes: "notes" } })],
     })
-    await expect(db.copyInto("notes", notes(3))).rejects.toBeInstanceOf(ForbiddenByCaslError)
-    expect(log).toEqual([])
+    expect(await db.copyInto("notes", notes(3))).toEqual(await plain.db.copyInto("notes", notes(3)))
+    expect(log).toEqual(plain.log)
   })
 
   it("gives the plugins the context of the instance", async () => {

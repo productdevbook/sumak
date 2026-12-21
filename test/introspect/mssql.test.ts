@@ -4,7 +4,7 @@ import type { Driver } from "../../src/driver/types.ts"
 import { introspectMssql } from "../../src/introspect/mssql.ts"
 import { mockDriver } from "../helpers/driver.ts"
 
-function mockDriver(byMatch: Array<{ matches: (sql: string) => boolean; rows: unknown[] }>): {
+function answering(byMatch: Array<{ matches: (sql: string) => boolean; rows: unknown[] }>): {
   driver: Driver
 } {
   const driver: Driver = mockDriver("mssql", {
@@ -23,7 +23,7 @@ function mockDriver(byMatch: Array<{ matches: (sql: string) => boolean; rows: un
 
 describe("introspectMssql — constraints + indexes", () => {
   it("reconstructs a composite PK", async () => {
-    const { driver } = mockDriver([
+    const { driver } = answering([
       {
         matches: (s) => /FROM INFORMATION_SCHEMA\.TABLES/i.test(s),
         rows: [{ TABLE_NAME: "order_items" }],
@@ -81,7 +81,7 @@ describe("introspectMssql — constraints + indexes", () => {
   })
 
   it("reads CHECK with double-wrapped parens stripped", async () => {
-    const { driver } = mockDriver([
+    const { driver } = answering([
       {
         matches: (s) => /FROM INFORMATION_SCHEMA\.TABLES/i.test(s),
         rows: [{ TABLE_NAME: "products" }],
@@ -124,7 +124,7 @@ describe("introspectMssql — constraints + indexes", () => {
   })
 
   it("reads a named non-clustered index with a filter", async () => {
-    const { driver } = mockDriver([
+    const { driver } = answering([
       {
         matches: (s) => /FROM INFORMATION_SCHEMA\.TABLES/i.test(s),
         rows: [{ TABLE_NAME: "posts" }],
@@ -179,7 +179,7 @@ describe("introspectMssql — constraints + indexes", () => {
   })
 
   it("groups a composite FK under constraints.foreignKeys", async () => {
-    const { driver } = mockDriver([
+    const { driver } = answering([
       {
         matches: (s) => /FROM INFORMATION_SCHEMA\.TABLES/i.test(s),
         rows: [{ TABLE_NAME: "line_items" }],
@@ -261,7 +261,7 @@ describe("introspectMssql — column types", () => {
   })
 
   async function read(rows: unknown[]) {
-    const { driver } = mockDriver([
+    const { driver } = answering([
       { matches: (s) => /FROM INFORMATION_SCHEMA\.TABLES/i.test(s), rows: [{ TABLE_NAME: "t" }] },
       { matches: (s) => /FROM INFORMATION_SCHEMA\.COLUMNS/i.test(s), rows },
     ])

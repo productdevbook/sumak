@@ -39,6 +39,9 @@ function answering(rows: Row[], maria = true) {
       async execute() {
         return { affected: 0 }
       },
+      async *stream() {
+        for (const row of rows) yield { ...row }
+      },
     }),
   })
   return { db, calls }

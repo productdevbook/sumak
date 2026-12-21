@@ -79,7 +79,10 @@ const stepTypes = (plan: string): string[] =>
   plan
     .split("\n")
     .filter((l) => l.startsWith("-- ") && l !== "-- destructive")
-    .map((l) => l.slice(3))
+    .map((l) => l.slice(3).replace(" [blocking]", ""))
+
+const findingLine = /^(?:warning|info): ([a-z-]+): .*\n/gm
+const findingCodes = (): string[] => [...stderr.matchAll(findingLine)].map((m) => m[1]!)
 
 const scratchSchemas = async (): Promise<string[]> =>
   (
@@ -118,12 +121,22 @@ describe("sumak migrate against a live PostgreSQL database", () => {
     expect(stderr).toContain("schema already up to date")
   })
 
-  const changes: [string, Variant, string[]][] = [
+  const changes: [string, Variant, string[], string[]?][] = [
     ["an enum value", { enumValues: ["member", "admin", "owner"] }, ["alter_type_add_value"]],
     ["a column default", { scoreDefault: 5 }, ["alter_table"]],
-    ["a check constraint", { checkMin: 1 }, ["alter_table", "alter_table"]],
-    ["a foreign key action", { fkOnDelete: "SET NULL" }, ["alter_table", "alter_table"]],
-    ["an index", { indexUnique: true }, ["drop_index", "create_index"]],
+    ["a check constraint", { checkMin: 1 }, ["alter_table", "alter_table"], ["check-not-valid"]],
+    [
+      "a foreign key action",
+      { fkOnDelete: "SET NULL" },
+      ["alter_table", "alter_table"],
+      ["fk-not-valid"],
+    ],
+    [
+      "an index",
+      { indexUnique: true },
+      ["drop_index", "create_index"],
+      ["drop-index", "index-not-concurrent", "add-unique"],
+    ],
     ["a view", { viewMin: 9 }, ["drop_view", "create_view"]],
     ["a function body", { settingKey: "app.role" }, ["create_function"]],
     ["a plpgsql function body", { rejectBlank: true }, ["create_function"]],
@@ -134,13 +147,14 @@ describe("sumak migrate against a live PostgreSQL database", () => {
 
   it.each(changes)(
     "plans only %s, applies it, then reports no changes",
-    async (_, variant, steps) => {
+    async (_, variant, steps, codes = []) => {
       await migrate(forSchema(), "push")
 
       const next = forSchema(variant)
       const plan = await migrate(next, "plan")
       expect(stepTypes(plan)).toEqual(steps)
-      expect(stderr).toBe("")
+      expect(findingCodes()).toEqual(codes)
+      expect(stderr.replace(findingLine, "")).toBe("")
 
       await migrate(next, "push")
       expect(await migrate(next, "plan")).toBe("-- no changes\n")

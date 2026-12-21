@@ -58,6 +58,11 @@ export class DropIndexBuilder {
     return this.clone({ ifExists: true })
   }
 
+  /** PostgreSQL `DROP INDEX CONCURRENTLY`, outside a transaction. The other dialects ignore it. */
+  concurrently(): DropIndexBuilder {
+    return this.clone({ concurrently: true })
+  }
+
   cascade(): DropIndexBuilder {
     return this.clone({ cascade: true })
   }

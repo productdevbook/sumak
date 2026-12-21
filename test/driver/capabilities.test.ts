@@ -71,7 +71,7 @@ const configError = (make: () => unknown): InvalidConfigError => {
 describe("sumak() checks the driver", () => {
   it("refuses a driver that declares nothing", () => {
     const { capabilities: _, ...driver } = recording()
-    const error = configError(() => open(driver as Driver))
+    const error = configError(() => open(driver as unknown as Driver))
     expect(error.message).toBe(
       "this driver declares no capabilities; see the 0.8 section of MIGRATION.md",
     )

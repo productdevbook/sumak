@@ -36,6 +36,24 @@ export function primaryKeyName(table: string): string {
   return fitted(`${table}_pkey`)
 }
 
+/** The name a table-level CHECK or FOREIGN KEY without one gets when it is validated by name. */
+export function tableConstraintName(
+  table: string,
+  columns: readonly string[],
+  kind: Exclude<ColumnConstraintKind, "unique">,
+  taken: ReadonlySet<string>,
+): string {
+  const base = [table, ...columns, SUFFIX[kind]].join("_")
+  let name = fitted(base)
+  for (let i = 1; taken.has(name); i++) name = fitted(`${base}${i}`)
+  return name
+}
+
+/** The CHECK that proves a column has no NULL before SET NOT NULL, so the table is not scanned. */
+export function notNullCheckName(table: string, column: string): string {
+  return fitted(`${table}_${column}_not_null`)
+}
+
 /** The name the old type has while an enum is rebuilt. */
 export function oldEnumName(name: string): string {
   return fitted(`${name}__sumak_old`)

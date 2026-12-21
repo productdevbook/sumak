@@ -12,6 +12,7 @@ import { audit, multiTenant, softDelete, withSchema } from "../src/plugin/factor
 import { boolean, integer, serial, text, timestamp } from "../src/schema/column.ts"
 import { defineSchema } from "../src/schema/define-schema.ts"
 import { Sumak, sumak } from "../src/sumak.ts"
+import type { Transaction } from "../src/sumak.ts"
 import { mockDriver } from "./helpers/driver.ts"
 
 const schema = defineSchema({
@@ -301,7 +302,8 @@ describe("execution", () => {
     const { driver, log } = recordingDriver()
     const live = sumak({ dialect: pgDialect(), schema, driver })
     const row = await live.transaction(async (t) => {
-      expectTypeOf(t).toEqualTypeOf(live)
+      expectTypeOf(t).toEqualTypeOf<Transaction<typeof schema, "pg">>()
+      expectTypeOf(t).toExtend<typeof live>()
       const inserted = await t
         .insertInto("users")
         .values({ name: "x", email: "e" })

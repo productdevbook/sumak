@@ -24,6 +24,8 @@ const COMMAND_FLAGS: Readonly<Record<string, FlagSpec>> = {
     shadow: "boolean",
     through: "value",
     "drop-manual": "boolean",
+    json: "boolean",
+    "fail-on": "value",
   },
   introspect: { out: "value", print: "boolean", force: "boolean", casing: "value", roles: "value" },
 }

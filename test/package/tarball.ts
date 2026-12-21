@@ -49,7 +49,7 @@ export function unpackTarball(): Unpacked {
 }
 
 const IMPORT =
-  /(?:^|[\n;])\s*(?:import|export)\s(?:[^"';]*?\sfrom\s+)?["']([^"'\n]+)["']|\bimport\(\s*["']([^"'\n]+)["']\s*\)/g
+  /(?:^|[\n;])\s*(?:import|export)\s(?:(?:(?!\$\{)[^"';])*?\sfrom\s+)?["']([^"'\n]+)["']|\bimport\(\s*["']([^"'\n]+)["']\s*\)/g
 
 export function importSpecifiers(source: string): string[] {
   const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "")

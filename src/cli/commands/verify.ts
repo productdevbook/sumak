@@ -1,16 +1,29 @@
+import { assertDataFits } from "../../migrate/data-checks.ts"
+import { checksumOf } from "../../migrate/files.ts"
 import { userTables } from "../../migrate/history.ts"
+import { planOrReason } from "../../migrate/live-differences.ts"
 import { fileMigrator } from "../../migrate/migrator.ts"
-import { MigrationStepError, planMigration } from "../../migrate/runner.ts"
+import type { FileCheck } from "../../migrate/migrator.ts"
+import { MigrationStepError, planMigration, stepGroups } from "../../migrate/runner.ts"
+import { schemaOfSnapshot } from "../../migrate/snapshot.ts"
+import type { Sumak } from "../../sumak.ts"
 import type { CliConfig } from "../config.ts"
 import { CliError, errorText } from "../errors.ts"
-import { checkedFiles, migrationsDir, readMigrationFiles } from "../migration-files.ts"
+import {
+  checkedFiles,
+  migrationsDir,
+  readMigrationFiles,
+  readSnapshots,
+} from "../migration-files.ts"
 import { migrationDriver, resolveSchema } from "../schema-source.ts"
+import { fileText } from "./generate.ts"
 import { planOptions, printDifference, printWarnings, readLiveToCompare } from "./live.ts"
 import { lockOptions, searchPathOf } from "./run-options.ts"
 import type { Flags } from "./run-options.ts"
 
 /**
- * `sumak migrate verify`: run the pending files in one transaction and roll it back. With
+ * `sumak migrate verify`: run the pending files in one transaction and roll it back, and count the
+ * rows a file `migrate generate` wrote would fail on, also for one that is not rehearsed. With
  * `--shadow` every file is applied to an empty database of its own, which must then be the schema.
  */
 export async function verify(config: CliConfig, flags: Flags): Promise<number> {
@@ -30,7 +43,7 @@ export async function verify(config: CliConfig, flags: Flags): Promise<number> {
     searchPath: searchPathOf(config),
     ddlLockTimeoutMs: config.migrate?.ddlLockTimeoutMs,
     ...lockOptions(config),
-  }).rehearse()
+  }).rehearse(await dataCheck(config, db))
   for (const name of rehearsed) process.stderr.write(`✓ ${name}\n`)
   if (failure !== undefined) {
     printFailure(failure.error, failure.file)
@@ -41,6 +54,37 @@ export async function verify(config: CliConfig, flags: Flags): Promise<number> {
   }
   process.stdout.write(`${rehearsed.length} rehearsed\n`)
   return 0
+}
+
+/**
+ * What `assertDataFits` reads for the files of a `generate`, made from its two snapshots. A file
+ * with another text was edited, and may fill the rows itself; only running it can tell.
+ */
+async function dataCheck(config: CliConfig, db: Sumak<any, any>): Promise<FileCheck> {
+  const snapshots = await readSnapshots(migrationsDir(config), db.dialect.name)
+  const byId = new Map(snapshots.map((s) => [s.id, s]))
+  const checked = new Set<string>()
+  return async (tx, file) => {
+    const snapshot = snapshots.find((s) => Object.hasOwn(s.files, file.name))
+    if (snapshot === undefined || checked.has(snapshot.id)) return
+    checked.add(snapshot.id)
+    const before = snapshot.parent === null ? {} : byId.get(snapshot.parent)?.schema
+    if (before === undefined) return
+    const plan = planOrReason(() =>
+      planMigration(db, before, schemaOfSnapshot(snapshot.schema), planOptions(config)),
+    )
+    if (typeof plan === "string") return
+    const first = Object.keys(snapshot.files).sort().indexOf(file.name)
+    const groups = stepGroups(plan).slice(first)
+    const same =
+      groups[0] !== undefined && (await checksumOf(fileText(groups[0]))) === file.checksum
+    if (!same) return
+    await assertDataFits(
+      tx,
+      groups.flatMap((g) => g.nodes),
+      searchPathOf(config),
+    )
+  }
 }
 
 async function verifyShadow(

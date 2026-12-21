@@ -38,7 +38,8 @@ import { b } from "b"
 import type { c } from "c";export * from "d"
 // import "e"
 /** import { f } from "node:f" */
-const g = await import("g")`),
+const g = await import("g")
+const text = \`x; import \${name} from "\${entry}"\``),
     ).toEqual(["a", "b", "c", "d", "g"])
   })
 })

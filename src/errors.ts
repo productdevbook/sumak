@@ -102,7 +102,7 @@ export class UnsupportedDialectFeatureError extends SumakError {
   /** The engines that have the feature. */
   readonly alternatives: readonly string[]
   /** The first version that has the feature, when this version is older. */
-  readonly since?: string
+  declare readonly since?: string
   constructor(
     dialect: string,
     feature: string,
@@ -167,7 +167,7 @@ export class QueryTimeoutError extends SumakError {
   readonly code = "SUMAK_RUN_TIMEOUT"
   readonly timeoutMs: number
   readonly scope: "statement" | "transaction"
-  readonly label?: string
+  declare readonly label?: string
   constructor(args: {
     timeoutMs: number
     scope: "statement" | "transaction"
@@ -237,20 +237,20 @@ export class DbError extends SumakError {
   /** The statement with placeholders and no values. Empty when no statement was involved. */
   readonly sql: string
   /** The bound values, only with `sumak({ errors: { params: true } })`. */
-  readonly params?: readonly unknown[]
+  declare readonly params?: readonly unknown[]
   /** The client's own code: a SQLSTATE, a MySQL or SQL Server error number, a SQLite result code name. */
-  readonly nativeCode?: string | number
-  readonly constraint?: string
-  readonly table?: string
+  declare readonly nativeCode?: string | number
+  declare readonly constraint?: string
+  declare readonly table?: string
   /** The columns, as the keys of the schema where the table is in it. */
-  readonly columns?: readonly string[]
+  declare readonly columns?: readonly string[]
   /** How often the transaction ran, when `retry` had no attempt left. */
-  readonly attempts?: number
+  declare readonly attempts?: number
   /**
    * The position, from 0, of the statement that failed in a `db.batch()`, or of the INSERT in a
    * `db.insertMany()` or `db.copyInto()`; absent when the driver does not say.
    */
-  readonly batchIndex?: number
+  declare readonly batchIndex?: number
   /** @internal sumak creates it. */
   constructor(args: {
     kind: DbErrorKind
@@ -660,7 +660,7 @@ export class MissingCaslAstError extends SumakError {
 /** `sumak()`, a plugin, `db.use()` or a migration option is wrong. */
 export class InvalidConfigError extends SumakError {
   readonly code = "SUMAK_CONFIG_INVALID"
-  readonly option?: string
+  declare readonly option?: string
   constructor(message: string, option?: string) {
     super(message)
     this.name = "InvalidConfigError"

@@ -188,6 +188,21 @@ export interface IndexDef {
   /** PostgreSQL storage parameters, `WITH (fillfactor = 70)`. */
   readonly with?: Readonly<Record<string, string | number | boolean>>
   readonly where?: Expression<boolean> | string
+  /**
+   * PostgreSQL only: a migration builds and drops the index with `CONCURRENTLY`, so writes to the
+   * table go on. Other dialects ignore it, and so does an index created together with its table or
+   * one on a partitioned table. Setting it on an index that exists changes nothing. See
+   * `concurrentIndexes` of `planMigration` for every index.
+   *
+   * ```ts
+   * import { defineTable, serial, text } from "sumak"
+   *
+   * defineTable("users", { id: serial().primaryKey(), email: text() }, {
+   *   indexes: [{ name: "users_email_idx", columns: ["email"], concurrently: true }],
+   * })
+   * ```
+   */
+  readonly concurrently?: boolean
 }
 
 /**

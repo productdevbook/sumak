@@ -367,6 +367,17 @@ export declare class AlterTableBuilder {
   addForeignKeyConstraint(name: string | undefined, columns: string[], refTable: string, refColumns: string[], build?: (fk: ForeignKeyConstraintBuilder) => ForeignKeyConstraintBuilder): AlterTableBuilder;
   dropConstraint(name: string): AlterTableBuilder;
   /**
+   * PostgreSQL `VALIDATE CONSTRAINT`: checks the rows a `NOT VALID` constraint has not checked,
+   * while writes to the table go on.
+   *
+   * ```ts
+   * import { ddl } from "sumak/ddl"
+   *
+   * ddl(db).alterTable("posts").validateConstraint("posts_author_id_fkey").build()
+   * ```
+   */
+  validateConstraint(name: string): AlterTableBuilder;
+  /**
    * `ENABLE ROW LEVEL SECURITY` — PG only. Turns the per-row policy
    * machinery on for this table; without any policies, non-owner roles
    * see and write zero rows.
@@ -1763,6 +1774,17 @@ export declare class CreateIndexBuilder {
   with(params: Record<string, string | number | boolean>): CreateIndexBuilder;
   unique(): CreateIndexBuilder;
   ifNotExists(): CreateIndexBuilder;
+  /**
+   * PostgreSQL `CREATE INDEX CONCURRENTLY`: writes to the table go on during the build. It cannot
+   * run in a transaction, nor be combined with `ifNotExists()`. The other dialects ignore it.
+   *
+   * ```ts
+   * import { ddl } from "sumak/ddl"
+   *
+   * ddl(db).createIndex("users_email_idx").on("users").column("email").concurrently().build()
+   * ```
+   */
+  concurrently(): CreateIndexBuilder;
   using(method: string): CreateIndexBuilder;
   /**
    * Add a partial index predicate (`CREATE INDEX … WHERE <expr>`). The
@@ -2683,6 +2705,8 @@ export declare class DropIndexBuilder {
   private clone;
   on(table: string): DropIndexBuilder;
   ifExists(): DropIndexBuilder;
+  /** PostgreSQL `DROP INDEX CONCURRENTLY`, outside a transaction. The other dialects ignore it. */
+  concurrently(): DropIndexBuilder;
   cascade(): DropIndexBuilder;
   build(): DropIndexNode;
 }

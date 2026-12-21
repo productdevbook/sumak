@@ -112,7 +112,9 @@ const stepTypes = (plan: string): string[] =>
   plan
     .split("\n")
     .filter((l) => l.startsWith("-- ") && l !== "-- destructive")
-    .map((l) => l.slice(3))
+    .map((l) => l.slice(3).replace(" [blocking]", ""))
+
+const findingLine = /^(?:warning|info): ([a-z-]+): .*\n/gm
 
 export function describeLiveCli(target: LiveTarget): void {
   const { dialect } = target
@@ -185,7 +187,7 @@ export function describeLiveCli(target: LiveTarget): void {
     ): Promise<string> => {
       stdout = ""
       stderr = ""
-      const defaults = sub === "push" ? { lock: false } : {}
+      const defaults: Record<string, boolean> = sub === "push" ? { lock: false } : {}
       await migrateCommand(cfg, { flags: { ...defaults, ...flags }, positional: [sub] })
       return stdout
     }
@@ -222,27 +224,47 @@ export function describeLiveCli(target: LiveTarget): void {
     const quiet = (s: string): string =>
       s.replace(/^warning: view "lcs_big_orders" not compared.*\n/gm, "")
 
-    const changes: [string, Variant, string[], boolean][] = [
+    const rewrites = ["table-rewrite"]
+    const changes: [string, Variant, string[], boolean, string[]?][] = [
       ["a column default", { scoreDefault: 5 }, ["alter_table"], false],
-      ["a column type", { nameLength: 200 }, ["alter_table"], false],
+      ["a column type", { nameLength: 200 }, ["alter_table"], false, rewrites],
       ["a column nullability", { nameNullable: true }, ["alter_table"], false],
       ["a new column", { extraColumn: true }, ["alter_table"], false],
       ["a check constraint", { checkMin: 1 }, ["alter_table", "alter_table"], false],
-      ["a foreign key action", { fkOnDelete: "NO ACTION" }, ["alter_table", "alter_table"], false],
-      ["a unique constraint", { uniqueQty: true }, ["alter_table", "alter_table"], true],
-      ["an index", { indexUnique: true }, ["drop_index", "create_index"], false],
+      [
+        "a foreign key action",
+        { fkOnDelete: "NO ACTION" },
+        ["alter_table", "alter_table"],
+        false,
+        dialect === "mysql" ? rewrites : [],
+      ],
+      [
+        "a unique constraint",
+        { uniqueQty: true },
+        ["alter_table", "alter_table"],
+        true,
+        ["add-unique"],
+      ],
+      [
+        "an index",
+        { indexUnique: true },
+        ["drop_index", "create_index"],
+        false,
+        ["drop-index", "add-unique"],
+      ],
     ]
 
     it.each(changes)(
       "plans only %s, applies it, then reports no changes",
-      async (_, variant, steps, replacesUnnamed) => {
+      async (_, variant, steps, replacesUnnamed, codes = []) => {
         await migrate(config(), "push")
 
         const next = config(variant)
         const plan = await migrate(next, "plan")
         expect(stepTypes(plan)).toEqual(steps)
+        expect([...quiet(stderr).matchAll(findingLine)].map((m) => m[1])).toEqual(codes)
         if (replacesUnnamed) expect(quiet(stderr)).toContain("--allow-destructive")
-        else expect(quiet(stderr)).toBe("")
+        else expect(quiet(stderr).replace(findingLine, "")).toBe("")
 
         await migrate(next, "push", replacesUnnamed ? { "allow-destructive": true } : {})
         expect(await migrate(next, "plan")).toBe("-- no changes\n")

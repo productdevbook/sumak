@@ -166,6 +166,7 @@ function streamingDb(over: { stream?: "interleaved" | "exclusive" } = {}) {
   const driver = mockDriver(
     "pg",
     {
+      name: "mock",
       connection: "single",
       async query(sql) {
         log.push(sql)

@@ -60,6 +60,15 @@ export const tenantDb = sumak({
 `
 
 const shims = `declare module "pg" {
+  export class Client {
+    constructor(options?: { connectionString?: string })
+    connect(): Promise<void>
+    query(
+      sql: string,
+      values?: readonly unknown[],
+    ): Promise<{ rows: Record<string, unknown>[]; rowCount: number | null }>
+    end(): Promise<void>
+  }
   export class Pool {
     constructor(options?: { connectionString?: string })
     query(

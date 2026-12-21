@@ -86,6 +86,8 @@ export interface CheckConstraintNode {
   type: "check_constraint"
   name?: string
   expression: ExpressionNode
+  /** PostgreSQL `NOT VALID`: new rows are checked, the rows that exist are not. Other dialects ignore it. */
+  notValid?: boolean
 }
 
 export interface ForeignKeyConstraintNode {
@@ -100,6 +102,8 @@ export interface ForeignKeyConstraintNode {
     onDelete?: ForeignKeyAction
     onUpdate?: ForeignKeyAction
   }
+  /** PostgreSQL `NOT VALID`: new rows are checked, the rows that exist are not. Other dialects ignore it. */
+  notValid?: boolean
 }
 
 /**
@@ -178,7 +182,12 @@ export interface CreateTableNode {
 
 export type AlterTableAction =
   | { kind: "add_column"; column: ColumnDefinitionNode }
-  | { kind: "drop_column"; column: string }
+  | {
+      kind: "drop_column"
+      column: string
+      /** Set by the diff: the columns the same plan adds with the type of this one. Printers ignore it. */
+      renameCandidates?: string[]
+    }
   | { kind: "rename_column"; from: string; to: string }
   | { kind: "rename_table"; to: string }
   | {
@@ -203,6 +212,8 @@ export type AlterTableAction =
       /** The constraint is a foreign key; MySQL and MariaDB print `DROP FOREIGN KEY`. */
       foreignKey?: boolean
     }
+  /** PostgreSQL `VALIDATE CONSTRAINT`: checks the rows a `NOT VALID` constraint has not checked. */
+  | { kind: "validate_constraint"; name: string }
   /** Drops the primary key whatever its name is; SQL Server only. */
   | { kind: "drop_primary_key" }
   /**
@@ -223,7 +234,11 @@ export type AlterTableAction =
   | { kind: "set_rls"; mode: "enable" | "disable" | "force" | "no_force" }
 
 export type AlterColumnSet =
-  | { type: "set_not_null" }
+  | {
+      type: "set_not_null"
+      /** Set by the diff when a validated CHECK proves the column has no NULL, so PostgreSQL does not scan the table. */
+      proven?: boolean
+    }
   | { type: "drop_not_null" }
   | { type: "set_default"; value: ExpressionNode }
   | { type: "drop_default" }
@@ -263,6 +278,8 @@ export type AlterColumnSet =
        * values. Printers ignore it.
        */
       narrowing?: boolean
+      /** Set by the diff when PostgreSQL changes the type without rewriting the table. Printers ignore it. */
+      widening?: boolean
     }
 
 export interface AlterTableNode {
@@ -302,6 +319,8 @@ export interface CreateIndexNode {
   table: string
   /** The namespace of `table`; the index is created in it. */
   schema?: string
+  /** PostgreSQL `CONCURRENTLY`: writes go on during the build, which cannot run in a transaction. Other dialects ignore it. */
+  concurrently?: boolean
   columns: IndexColumnNode[]
   include?: string[]
   unique?: boolean
@@ -336,6 +355,8 @@ export interface DropIndexNode {
   schema?: string
   ifExists?: boolean
   cascade?: boolean
+  /** PostgreSQL `CONCURRENTLY`, as on {@link CreateIndexNode}. */
+  concurrently?: boolean
   /** The same plan creates the index again, so nothing is lost. */
   recreated?: boolean
 }
@@ -1856,6 +1877,8 @@ export interface RebuildCopyNode {
   droppedKeys?: { columns: string[]; table: string }[]
   /** Set when a column is left behind or a type narrows. */
   destructive?: boolean
+  /** The steps another database would take for the changes the rebuild makes. Printers ignore it. */
+  replaces?: readonly DDLNode[]
 }
 
 /**
