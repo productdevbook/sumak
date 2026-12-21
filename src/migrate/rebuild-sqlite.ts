@@ -383,5 +383,6 @@ function copyRows(input: RebuildInput, after: NormalizedTable, diff: TableDiff):
     columns,
     ...(left.length === 0 ? {} : { left }),
     ...(narrows || left.length > 0 ? { destructive: true } : {}),
+    replaces: [...(input.keepRemoved ? [] : diff.dropColumns), ...diff.additive, ...diff.trailing],
   }
 }

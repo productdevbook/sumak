@@ -387,10 +387,11 @@ describe("a rebuild that would break something", () => {
   })
 
   it("rolls back and names the step when the copy fails", async () => {
-    raw.exec("INSERT INTO t VALUES (2, NULL, 'b')")
+    raw.exec("INSERT INTO t VALUES (2, 'long', 'b')")
     const error = await push(
-      { t: { id: integer().primaryKey(), a: text().notNull(), b: text() } },
+      { t: { id: integer().primaryKey(), a: text().check("length(a) < 2"), b: text() } },
       { allowDestructive: true },
+      "3.45.0",
     ).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(MigrationStepError)
     expect((error as MigrationStepError).applied).toEqual([])

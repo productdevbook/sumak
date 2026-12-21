@@ -62,7 +62,7 @@ export async function checkedFiles(
   return parsed
 }
 
-async function readSnapshots(dir: string, dialect: SQLDialect): Promise<SnapshotFile[]> {
+export async function readSnapshots(dir: string, dialect: SQLDialect): Promise<SnapshotFile[]> {
   const names = (await namesIn(metaDir(dir))).filter((n) => n.endsWith(SNAPSHOT))
   return Promise.all(
     names.map(async (name) =>

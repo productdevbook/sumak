@@ -69,6 +69,7 @@ const {
   MigrationRenameError,
   MigrationRequiresDriverError,
   MigrationStepError,
+  MigrationWouldFailError,
   DestructiveMigrationError,
   EnumMigrationError,
 } = migrate
@@ -255,6 +256,13 @@ export const ERROR_SAMPLES: readonly ErrorSample[] = [
     entry: "sumak/migrate",
     make: () => new MigrationRequiresDriverError("applyMigration"),
     when: "`applyMigration`, `runPlan` or `readLiveSchema` without a driver.",
+  },
+  {
+    name: "MigrationWouldFailError",
+    entry: "sumak/migrate",
+    make: () =>
+      new MigrationWouldFailError({ reason: "null", table: "t", columns: ["c"], count: 1 }),
+    when: "A NULL in a column that becomes NOT NULL, or duplicates under a new unique key; nothing was applied.",
   },
   {
     name: "MigrationStepError",

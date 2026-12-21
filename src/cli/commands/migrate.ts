@@ -1,4 +1,9 @@
+import { assertDataFits } from "../../migrate/data-checks.ts"
+import { isDestructive } from "../../migrate/diff.ts"
 import { parseFiles } from "../../migrate/files.ts"
+import { lintPlan } from "../../migrate/lint.ts"
+import type { Finding } from "../../migrate/lint.ts"
+import type { LiveSchema } from "../../migrate/live.ts"
 import { readRows } from "../../migrate/migrator.ts"
 import type { NamedStatus } from "../../migrate/migrator.ts"
 import {
@@ -7,6 +12,7 @@ import {
   runPlan,
   withMigrationLock,
 } from "../../migrate/runner.ts"
+import type { MigrationPlan } from "../../migrate/runner.ts"
 import type { CliConfig } from "../config.ts"
 import { CliError } from "../errors.ts"
 import { checkedFiles, migrationsDir, readMigrationFiles, writeSum } from "../migration-files.ts"
@@ -15,12 +21,15 @@ import { baseline } from "./baseline.ts"
 import { check } from "./check.ts"
 import { generateMigration } from "./generate.ts"
 import {
+  failsOnWarning,
   planOptions,
+  printFindings,
   printSteps,
   printWarnings,
   readLive,
   removalList,
   requireDestructive,
+  requireFailOn,
   requireLossyRebuild,
 } from "./live.ts"
 import { lockOptions, migrator, searchPathOf } from "./run-options.ts"
@@ -36,7 +45,7 @@ interface Subcommand {
 
 const SUBCOMMANDS: Readonly<Record<string, Subcommand>> = {
   generate: {
-    flags: ["name", "allow-destructive"],
+    flags: ["name", "allow-destructive", "fail-on"],
     run: async (config, flags) => {
       await generateMigration(config, flags)
       return 0
@@ -50,7 +59,7 @@ const SUBCOMMANDS: Readonly<Record<string, Subcommand>> = {
   baseline: { flags: [], run: baseline },
   squash: { flags: ["through", "drop-manual"], run: squash },
   push: { flags: ["allow-destructive", "transaction", "lock", "recreate-views"], run: push },
-  plan: { flags: ["allow-destructive", "recreate-views"], run: plan },
+  plan: { flags: ["allow-destructive", "recreate-views", "json", "fail-on"], run: plan },
 }
 
 /**
@@ -81,6 +90,7 @@ export async function migrateCommand(
     const hint = takes.length === 0 ? "" : `; it is one of migrate ${takes.join(", ")}`
     throw new CliError("SUMAK_CLI_USAGE", `--${flag} is not a flag of migrate ${name}${hint}`)
   }
+  requireFailOn(args.flags)
   return command.run(config, args.flags)
 }
 
@@ -136,17 +146,27 @@ async function plan(config: CliConfig, flags: Flags): Promise<number> {
   const live = await readLive(config, db, desired, flags)
   printWarnings(live)
   const planned = planMigration(db, live.before, desired, planOptions(config))
-  if (planned.steps.length === 0) {
-    process.stdout.write("-- no changes\n")
-    return 0
-  }
-  printSteps(planned)
+  await assertDataFits(db, planned.nodes, searchPathOf(config))
+  const findings = lintPlan(planned, { dialect: db.dialect })
+  printFindings(findings)
+  if (flags.json === true) printJson(planned, live, findings)
+  else if (planned.steps.length === 0) process.stdout.write("-- no changes\n")
+  else printSteps(planned, findings)
   if (live.removals.length > 0) {
     process.stderr.write(
       `⚠ plan drops objects the schema does not contain; \`migrate push\` needs --allow-destructive:\n${removalList(live)}\n`,
     )
   }
-  return 0
+  return failsOnWarning(flags, findings) ? 1 : 0
+}
+
+function printJson(planned: MigrationPlan, live: LiveSchema, findings: readonly Finding[]): void {
+  const steps = planned.steps.map(({ sql }, i) => {
+    const node = planned.nodes[i]!
+    return { sql, kind: node.type, destructive: isDestructive(node) }
+  })
+  const { removals, warnings } = live
+  process.stdout.write(`${JSON.stringify({ steps, removals, warnings, findings })}\n`)
 }
 
 async function push(config: CliConfig, flags: Flags): Promise<number> {
@@ -171,6 +191,7 @@ async function push(config: CliConfig, flags: Flags): Promise<number> {
       requireDestructive(live, allowDestructive)
       const planned = planMigration(on, live.before, desired, planOptions(config))
       requireLossyRebuild(planned, allowDestructive)
+      printFindings(lintPlan(planned, { dialect: on.dialect }))
       const result = await runPlan(on, planned, {
         ...(transaction === undefined ? {} : { transaction }),
         ...left,

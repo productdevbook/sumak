@@ -133,6 +133,24 @@ if (targets.length > 0) {
       })
 
       it.runIf(engine.dialect().transactionalDdl)(
+        "verify counts the rows a generated file fails on",
+        async () => {
+          await h.generate(live(make()), "first")
+          await run(make(), "up")
+          await driver.execute("INSERT INTO mo_posts (id, title, n) VALUES (1, 'a', NULL)", [])
+          const required = make({ n: integer().notNull() })
+          await h.generate(live(required), "next")
+          expect(await run(required, "verify")).toBe(1)
+          expect(h.stderr).toContain(
+            `error: ${B}_next.sql: cannot make mo_posts.n NOT NULL: 1 row has a NULL in it.`,
+          )
+          await driver.execute("UPDATE mo_posts SET n = 1", [])
+          expect(await run(required, "verify")).toBe(0)
+          expect(h.stdout).toBe("1 rehearsed\n")
+        },
+      )
+
+      it.runIf(engine.dialect().transactionalDdl)(
         "verify stops at a file that would commit",
         async () => {
           await h.generate(live(make()), "first")

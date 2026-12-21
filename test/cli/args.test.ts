@@ -41,6 +41,13 @@ describe("parseArgs", () => {
     expect(r.flags.config).toBe("x")
   })
 
+  it("takes --json and --fail-on on migrate only", () => {
+    const { flags } = parseArgs(["migrate", "plan", "--json", "--fail-on", "warning"])
+    expect(flags).toEqual({ json: true, "fail-on": "warning" })
+    expect(() => parseArgs(["migrate", "plan", "--fail-on"])).toThrow("--fail-on needs a value")
+    expect(() => parseArgs(["introspect", "--json"])).toThrow(CliError)
+  })
+
   it("never lets a boolean flag consume the subcommand", () => {
     const r = parseArgs(["migrate", "--allow-destructive", "plan"])
     expect(r.command).toBe("migrate")

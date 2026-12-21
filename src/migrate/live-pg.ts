@@ -119,7 +119,7 @@ async function readState(
   const [tableRows, columnRows, constraintRows, indexRows, matviewRows, objects] =
     await Promise.all([
       driver.query(
-        `SELECT c.relname AS name FROM ${baseTables} WHERE ${ownTables} ORDER BY c.relname`,
+        `SELECT c.relname AS name, c.relkind = 'p' AS partitioned FROM ${baseTables} WHERE ${ownTables} ORDER BY c.relname`,
         [ns],
       ),
       driver.query(
@@ -156,7 +156,8 @@ async function readState(
         [ns],
       ),
       driver.query(
-        `SELECT t.relname AS tbl, i.relname AS name, ix.indisunique AS uniq, am.amname AS method,
+        `SELECT t.relname AS tbl, i.relname AS name, ix.indisunique AS uniq, NOT ix.indisvalid AS invalid,
+              am.amname AS method,
               pg_get_indexdef(i.oid) AS def, pg_get_expr(ix.indpred, ix.indrelid) AS pred,
               ARRAY(SELECT pg_get_indexdef(i.oid, k, true)
                       FROM generate_series(1, ix.indnkeyatts::int) k ORDER BY k) AS cols
@@ -185,8 +186,14 @@ async function readState(
     ])
 
   const tables = new Map<string, LiveTable>()
-  for (const r of tableRows as { name: string }[]) {
-    tables.set(qualify(ns, r.name), { name: r.name, columns: [], constraints: [], indexes: [] })
+  for (const r of tableRows as { name: string; partitioned: boolean }[]) {
+    tables.set(qualify(ns, r.name), {
+      name: r.name,
+      columns: [],
+      constraints: [],
+      indexes: [],
+      ...(r.partitioned ? { partitioned: true } : {}),
+    })
   }
   for (const r of columnRows as {
     tbl: string
@@ -215,10 +222,12 @@ async function readState(
     ref_ns: string | null
     ref_cols: string[]
   }[]) {
+    const def = r.def.replace(/ NOT VALID$/, "")
     tables.get(qualify(ns, r.tbl))?.constraints.push({
       name: r.name,
       kind: r.kind,
-      def: r.def,
+      def,
+      ...(def === r.def ? {} : { notValid: true }),
       columns: [...r.cols],
       ...(r.ref_table === null ? {} : { refTable: qualify(r.ref_ns ?? ns, r.ref_table) }),
       refColumns: [...r.ref_cols],
@@ -228,6 +237,7 @@ async function readState(
     tbl: string
     name: string
     uniq: boolean
+    invalid: boolean
     method: string
     def: string
     pred: string | null
@@ -240,6 +250,7 @@ async function readState(
       method: r.method,
       tail: at === -1 ? r.def : r.def.slice(at),
       ...(r.pred === null ? {} : { predicate: r.pred }),
+      ...(r.invalid ? { invalid: true } : {}),
       columns: [...r.cols],
     })
   }

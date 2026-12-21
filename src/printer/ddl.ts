@@ -910,12 +910,16 @@ export class DDLPrinter {
         return `${namePrefix}UNIQUE (${cols})`
       }
       case "check_constraint":
-        return `${namePrefix}CHECK (${this.printExpr(c.expression)})`
+        return `${namePrefix}CHECK (${this.printExpr(c.expression)})${this.notValid(c)}`
       case "fk_constraint":
-        return this.printForeignKeyConstraint(c, namePrefix)
+        return this.printForeignKeyConstraint(c, namePrefix) + this.notValid(c)
       case "exclude_constraint":
         return this.printExcludeConstraint(c, namePrefix)
     }
+  }
+
+  private notValid(c: { notValid?: boolean }): string {
+    return c.notValid && this.dialect === "pg" ? " NOT VALID" : ""
   }
 
   /**
@@ -1077,6 +1081,12 @@ export class DDLPrinter {
           clauses.push(
             `DROP ${action.foreignKey && this.dialect === "mysql" ? "FOREIGN KEY" : "CONSTRAINT"} ${quoteIdentifier(action.name, this.dialect)}`,
           )
+          break
+        case "validate_constraint":
+          if (this.dialect !== "pg") {
+            throw new UnsupportedDialectFeatureError(this.dialect, "VALIDATE CONSTRAINT")
+          }
+          clauses.push(`VALIDATE CONSTRAINT ${quoteIdentifier(action.name, "pg")}`)
           break
         case "drop_primary_key":
           if (this.dialect !== "mssql") {
@@ -1374,6 +1384,14 @@ export class DDLPrinter {
     const parts: string[] = ["CREATE"]
     if (node.unique) parts.push("UNIQUE")
     parts.push("INDEX")
+    if (node.concurrently && this.dialect === "pg") {
+      if (node.ifNotExists) {
+        throw new InvalidDdlError(
+          "CREATE INDEX: CONCURRENTLY and IF NOT EXISTS cannot be combined, because a build that failed leaves an INVALID index that IF NOT EXISTS would keep.",
+        )
+      }
+      parts.push("CONCURRENTLY")
+    }
     if (node.ifNotExists) parts.push("IF NOT EXISTS")
     parts.push(quoteIdentifier(node.name, this.dialect))
     parts.push("ON", quoteTableRef(node.table, this.dialect, node.schema))
@@ -1427,6 +1445,39 @@ export class DDLPrinter {
       parts.push("WHERE", this.printExpr(node.where))
     }
     return parts.join(" ")
+  }
+
+  /** Count the rows that have a NULL in `column`, which SET NOT NULL would refuse. */
+  printNullCount(table: TableRefNode, column: string): CompiledQuery {
+    return {
+      sql: `SELECT ${this.countAll()} AS n FROM ${quoteTableRef(table.name, this.dialect, table.schema)} WHERE ${quoteIdentifier(column, this.dialect)} IS NULL`,
+      params: [],
+    }
+  }
+
+  /** Count the keys that more than one row has, which a unique constraint or index would refuse. */
+  printDuplicateCount(
+    table: TableRefNode,
+    columns: readonly IndexColumnNode[],
+    opts: { readonly nullsEqual: boolean; readonly where?: ExpressionNode },
+  ): CompiledQuery {
+    this.params = []
+    const keys = columns.map(({ direction: _direction, nulls: _nulls, opclass: _opclass, ...c }) =>
+      c.prefix === undefined || c.column === undefined
+        ? this.printIndexColumn(c)
+        : `LEFT(${quoteIdentifier(c.column, this.dialect)}, ${c.prefix})`,
+    )
+    const conditions = opts.nullsEqual ? [] : keys.map((k) => `${k} IS NOT NULL`)
+    if (opts.where !== undefined) conditions.push(`(${this.printExpr(opts.where)})`)
+    const where = conditions.length === 0 ? "" : ` WHERE ${conditions.join(" AND ")}`
+    return {
+      sql: `SELECT ${this.countAll()} AS n FROM (SELECT 1 AS one FROM ${quoteTableRef(table.name, this.dialect, table.schema)}${where} GROUP BY ${keys.join(", ")} HAVING count(*) > 1) AS d`,
+      params: [...this.params],
+    }
+  }
+
+  private countAll(): string {
+    return this.dialect === "mssql" ? "COUNT_BIG(*)" : "count(*)"
   }
 
   private printIndexColumn(c: IndexColumnNode): string {
@@ -1488,6 +1539,12 @@ export class DDLPrinter {
 
   private printDropIndex(node: DropIndexNode): string {
     const parts: string[] = ["DROP INDEX"]
+    if (node.concurrently && this.dialect === "pg") {
+      if (node.cascade) {
+        throw new InvalidDdlError("DROP INDEX: PostgreSQL has no CASCADE with CONCURRENTLY.")
+      }
+      parts.push("CONCURRENTLY")
+    }
     if (node.ifExists && this.dialect !== "mysql") parts.push("IF EXISTS")
     parts.push(
       this.dialect === "pg" || this.dialect === "sqlite"

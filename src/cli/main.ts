@@ -1,6 +1,7 @@
 import { resolve } from "node:path"
 
 import { InvalidConfigError } from "../errors.ts"
+import { MigrationWouldFailError } from "../migrate/data-checks.ts"
 import {
   MigrationChecksumError,
   MigrationFileError,
@@ -79,6 +80,7 @@ const EXPECTED = [
   MigrationFileError,
   MigrationHistoryError,
   MigrationStepError,
+  MigrationWouldFailError,
 ]
 
 function printHelp(): void {
@@ -120,10 +122,13 @@ Options:
   --no-transaction      disable the BEGIN/COMMIT wrapper around migrate push
                         (on sqlite only together with --no-lock)
   --no-lock             skip the migration lock during migrate up and migrate push
+  --json                migrate plan: print the plan as one JSON document
+  --fail-on warning     migrate plan / generate: exit 1 when the plan has a warning
   --help                print this help
 
 Exit codes:
-  0 done, 1 error, 2 migrate check or migrate verify --shadow found a difference
+  0 done, 1 error or a warning with --fail-on warning,
+  2 migrate check or migrate verify --shadow found a difference
 
 Examples:
   sumak migrate generate --name add_posts

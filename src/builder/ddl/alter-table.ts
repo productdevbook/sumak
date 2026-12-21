@@ -107,6 +107,20 @@ export class AlterTableBuilder {
   }
 
   /**
+   * PostgreSQL `VALIDATE CONSTRAINT`: checks the rows a `NOT VALID` constraint has not checked,
+   * while writes to the table go on.
+   *
+   * ```ts
+   * import { ddl } from "sumak/ddl"
+   *
+   * ddl(db).alterTable("posts").validateConstraint("posts_author_id_fkey").build()
+   * ```
+   */
+  validateConstraint(name: string): AlterTableBuilder {
+    return this.withAction({ kind: "validate_constraint", name })
+  }
+
+  /**
    * `ENABLE ROW LEVEL SECURITY` — PG only. Turns the per-row policy
    * machinery on for this table; without any policies, non-owner roles
    * see and write zero rows.

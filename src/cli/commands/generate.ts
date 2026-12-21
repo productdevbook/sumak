@@ -4,6 +4,7 @@ import { resolve } from "node:path"
 import { InvalidMigrationPlanError } from "../../errors.ts"
 import { isDestructive } from "../../migrate/diff.ts"
 import { checksumOf } from "../../migrate/files.ts"
+import { lintPlan } from "../../migrate/lint.ts"
 import { isRebuild } from "../../migrate/run-rebuild.ts"
 import { planMigration, stepGroups } from "../../migrate/runner.ts"
 import type { MigrationPlan, StepGroup } from "../../migrate/runner.ts"
@@ -30,7 +31,7 @@ import {
   writeSum,
 } from "../migration-files.ts"
 import { resolveSchema } from "../schema-source.ts"
-import { planOptions } from "./live.ts"
+import { failsOnWarning, planOptions, printFindings } from "./live.ts"
 
 const NAME = /^[a-z0-9_]+$/
 
@@ -65,6 +66,14 @@ export async function generateMigration(
     throw new CliError(
       "SUMAK_CLI_REFUSED",
       `the migration has destructive statements; nothing was written. Pass --allow-destructive to write them:\n${list.map((s) => `  - ${s}`).join("\n")}`,
+    )
+  }
+  const findings = lintPlan(plan, { dialect: db.dialect })
+  printFindings(findings)
+  if (failsOnWarning(flags, findings)) {
+    throw new CliError(
+      "SUMAK_CLI_REFUSED",
+      "the migration has a warning, and --fail-on warning is given; nothing was written",
     )
   }
 
@@ -119,7 +128,7 @@ export function baselineText(plan: MigrationPlan, replaces: readonly string[] = 
   ])
 }
 
-function fileText(group: StepGroup, marks: readonly string[] = []): string {
+export function fileText(group: StepGroup, marks: readonly string[] = []): string {
   const headers = [
     ...marks,
     ...(group.mode === "none" ? [NO_TRANSACTION] : []),
