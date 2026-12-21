@@ -8,6 +8,7 @@ import {
   createSequenceNode,
   ownedByNode,
 } from "../../migrate/schema-namespaces.ts"
+import { diffEnums } from "../../migrate/schema-objects.ts"
 import { createRoleNode, diffGrants } from "../../migrate/schema-roles.ts"
 import { DDLPrinter } from "../../printer/ddl.ts"
 import { withoutCatalogTables } from "../../schema/catalog.ts"
@@ -34,9 +35,16 @@ export function compileDDL(db: DdlDb, node: DDLNode): CompiledQuery {
   return new DDLPrinter(db.dialectName(), (select) => db.compile(select), db.dialect).print(node)
 }
 
+/** PostgreSQL has no `CREATE TYPE IF NOT EXISTS`. */
+function unlessDuplicate(sql: string): string {
+  let tag = "$sumak$"
+  for (let i = 1; sql.includes(tag); i++) tag = `$sumak${i}$`
+  return `DO ${tag} BEGIN ${sql}; EXCEPTION WHEN duplicate_object THEN NULL; END ${tag}`
+}
+
 /**
- * CREATE SCHEMA, CREATE SEQUENCE, CREATE TABLE and CREATE INDEX statements for the schema of
- * `db`, in the order they can run.
+ * CREATE SCHEMA, CREATE SEQUENCE, CREATE TYPE (the schema's enums, PostgreSQL only), CREATE TABLE
+ * and CREATE INDEX statements for the schema of `db`, in the order they can run.
  */
 export function generateDDL(
   db: DdlDb & { readonly definition: AnySchema },
@@ -67,6 +75,12 @@ export function generateDDL(
   for (const [key, def] of Object.entries(lowered.sequences)) {
     const node = createSequenceNode(key, def)
     results.push(printer.print(ifNotExists ? { ...node, ifNotExists: true } : node))
+  }
+  if (db.dialectName() === "pg") {
+    for (const node of diffEnums({}, db.definition.objects.enums).create) {
+      const query = printer.print(node)
+      results.push(ifNotExists ? { ...query, sql: unlessDuplicate(query.sql) } : query)
+    }
   }
   for (const [tableName, table] of Object.entries(tables)) {
     const node = createTableFromSchema(tableName, table)
