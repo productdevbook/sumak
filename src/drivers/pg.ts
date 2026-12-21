@@ -11,7 +11,18 @@ import type {
   Row,
 } from "../driver/types.ts"
 import { abortError, withSignal } from "../driver/types.ts"
-import { TransactionRolledBackError } from "../errors.ts"
+import { InvalidConfigError, TransactionRolledBackError } from "../errors.ts"
+import { once as oncePer } from "./init.ts"
+import { lend } from "./lend.ts"
+import { writeCopy } from "./pg-copy.ts"
+import type { PgCopyFrom, PgCopyStream } from "./pg-copy.ts"
+import { NamedStatements } from "./pg-named.ts"
+import { readCursor } from "./pg-stream.ts"
+import type { PgCursor, PgCursorConstructor } from "./pg-stream.ts"
+import { ready } from "./ready.ts"
+
+export type { PgCopyFrom, PgCopyStream } from "./pg-copy.ts"
+export type { PgCursor, PgCursorConstructor } from "./pg-stream.ts"
 
 /**
  * Shape of the bits of `pg.Pool` / `pg.Client` / `pg.PoolClient` that
@@ -74,6 +85,60 @@ export interface PgDriverOptions {
   readonly cancel?: "local"
   /** Makes the client that sends `pg_cancel_backend`. Default for a pool: one with its options. */
   readonly cancelClient?: () => PgCancelClient
+  /**
+   * The default export of `pg-cursor`. With it `.stream()` reads through a server-side cursor,
+   * `batchSize` rows at a time; without it `.stream()` is refused.
+   *
+   * ```ts
+   * import Cursor from "pg-cursor"
+   * import { Pool } from "pg"
+   * import { pgDriver } from "sumak/drivers/pg"
+   *
+   * const driver = pgDriver(new Pool(), { cursor: Cursor })
+   * ```
+   */
+  readonly cursor?: PgCursorConstructor
+  /**
+   * `from` of `pg-copy-streams`. With it `db.copyInto()` sends its rows with `COPY`; without it
+   * they are inserted.
+   *
+   * ```ts
+   * import { Pool } from "pg"
+   * import { from } from "pg-copy-streams"
+   * import { pgDriver } from "sumak/drivers/pg"
+   *
+   * const driver = pgDriver(new Pool(), { copyFrom: from })
+   * ```
+   */
+  readonly copyFrom?: PgCopyFrom
+  /**
+   * A compiled query is kept on the server as a prepared statement, at most `max` (default 256)
+   * on each connection; the least recently used one is deallocated for a new one. `false` never
+   * names a statement, for a pooler that does not follow prepared statements.
+   *
+   * ```ts
+   * import { Pool } from "pg"
+   * import { pgDriver } from "sumak/drivers/pg"
+   *
+   * const few = pgDriver(new Pool(), { namedStatements: { max: 50 } })
+   * const none = pgDriver(new Pool(), { namedStatements: false })
+   * ```
+   */
+  readonly namedStatements?: { readonly max?: number } | false
+  /**
+   * Runs once on each connection, before its first statement, for settings of the session. A
+   * connection it fails on is not used. Every statement then checks a client out of the pool.
+   *
+   * ```ts
+   * import { Pool } from "pg"
+   * import { pgDriver } from "sumak/drivers/pg"
+   *
+   * const driver = pgDriver(new Pool(), {
+   *   init: (client) => client.query("SET statement_timeout = '30s'"),
+   * })
+   * ```
+   */
+  init?(client: PgQueryable): unknown
 }
 
 /** A named statement, in the shape `node-postgres` expects. */
@@ -132,6 +197,12 @@ export interface PgClient extends PgQueryable {
   removeListener?(event: "error", listener: (error: Error) => void): unknown
 }
 
+interface Lent {
+  readonly client: PgClient
+  readonly on: Lease
+  readonly close: () => Promise<void>
+}
+
 const ignore = (): void => {}
 
 /** The way to a second connection, which PostgreSQL needs to stop a statement on the first. */
@@ -144,6 +215,18 @@ function cancelClientOf(
   const { Client } = pool
   if (typeof Client !== "function" || pool.options === undefined) return undefined
   return () => new Client(pool.options) as unknown as PgCancelClient
+}
+
+function namesOf(options: PgDriverOptions): NamedStatements | undefined {
+  if (options.namedStatements === false) return undefined
+  const { max = 256 } = options.namedStatements ?? {}
+  if (!Number.isSafeInteger(max) || max < 1) {
+    throw new InvalidConfigError(
+      `namedStatements.max must be a positive integer, got ${String(max)}; use namedStatements: false to keep none`,
+      "namedStatements",
+    )
+  }
+  return new NamedStatements(max)
 }
 
 /**
@@ -176,6 +259,9 @@ function assertCommitted(result: { command?: string }): void {
  */
 export function pgDriver(pool: PgPool | PgQueryable, options: PgDriverOptions = {}): Driver {
   const cancelClient = cancelClientOf(pool, options)
+  const { cursor: Cursor, copyFrom } = options
+  const names = namesOf(options)
+  const setUp = oncePer(options.init?.bind(options), (client: PgQueryable) => client)
   const says = {
     name: "pgDriver",
     capabilities: {
@@ -183,11 +269,11 @@ export function pgDriver(pool: PgPool | PgQueryable, options: PgDriverOptions = 
       transactions: "interactive",
       savepoints: true,
       isolation: ["READ UNCOMMITTED", "READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"],
-      stream: false,
+      stream: Cursor ? "exclusive" : false,
       cancel: cancelClient ? "server" : "local",
-      namedStatements: true,
+      namedStatements: names !== undefined,
       settings: true,
-      copy: false,
+      copy: copyFrom !== undefined,
     },
   } satisfies Pick<Driver, "name" | "capabilities">
 
@@ -211,22 +297,23 @@ export function pgDriver(pool: PgPool | PgQueryable, options: PgDriverOptions = 
     on?: Lease,
   ): Promise<{ rows: Row[]; rowCount: number }> => {
     const signal = opts?.signal
-    if (signal?.aborted) throw abortError(signal)
-    const cancelling = on?.cancelling()
-    if (cancelling) {
-      await withSignal(signal, cancelling)
-      if (signal?.aborted) throw abortError(signal)
-    }
+    await setUp?.(client)
+    await ready(signal, on)
     const types = textTypes(client)
+    const name = names && opts?.statementName
+    const statement: PgStatement = {
+      ...(name === undefined ? {} : { name }),
+      text: sql,
+      values: params,
+      ...(types === undefined ? {} : { types }),
+    }
     const sent =
-      opts?.statementName === undefined && types === undefined
-        ? client.query(sql, params)
-        : client.query({
-            ...(opts?.statementName === undefined ? {} : { name: opts.statementName }),
-            text: sql,
-            values: params,
-            ...(types === undefined ? {} : { types }),
-          })
+      names && (name !== undefined || names.pending(client))
+        ? names.send(client, statement, signal)
+        : types === undefined
+          ? client.query(sql, params)
+          : client.query(statement)
+    names?.note(client, sql)
     on?.track(sent, sql)
     const inflight = sent.then((r) => {
       if (sql === "COMMIT") assertCommitted(r)
@@ -238,9 +325,71 @@ export function pgDriver(pool: PgPool | PgQueryable, options: PgDriverOptions = 
     })
   }
 
-  const bind = (client: PgQueryable, on?: Lease): Driver => ({
+  const rows = async function* (
+    Cursor: PgCursorConstructor,
+    client: PgQueryable,
+    sql: string,
+    params: readonly unknown[],
+    opts: DriverCallOptions | undefined,
+    on: Lease,
+  ): AsyncGenerator<Row> {
+    const signal = opts?.signal
+    await setUp?.(client)
+    await ready(signal, on)
+    const types = textTypes(client)
+    const cursor = new Cursor(sql, [...params], types === undefined ? undefined : { types })
+    ;(client as unknown as { query(cursor: PgCursor): unknown }).query(cursor)
+    const pid = client.processID
+    yield* readCursor({
+      cursor,
+      sql,
+      batchSize: opts?.batchSize ?? 100,
+      signal,
+      on,
+      stop: (sent) => {
+        if (cancelClient && typeof pid === "number") on.cancel(sent, (live) => stop(pid, live))
+      },
+    })
+  }
+
+  const load = async (
+    copyFrom: PgCopyFrom,
+    client: PgQueryable,
+    sql: string,
+    chunks: AsyncIterable<string>,
+    opts: DriverCallOptions | undefined,
+    on: Lease,
+  ): Promise<number> => {
+    const signal = opts?.signal
+    await setUp?.(client)
+    await ready(signal, on)
+    if (names?.pending(client)) await names.flush(client)
+    const stream = copyFrom(sql)
+    const { done, stop: giveUp } = writeCopy(stream, chunks)
+    ;(client as unknown as { query(stream: PgCopyStream): unknown }).query(stream)
+    on.track(done, sql)
+    const pid = client.processID
+    return withSignal(signal, done, () => {
+      giveUp(abortError(signal!))
+      if (cancelClient && typeof pid === "number") on.cancel(done, (live) => stop(pid, live))
+    })
+  }
+
+  const bind = (client: PgQueryable, on: Lease): Driver => ({
     ...says,
     connection: "single",
+    ...(Cursor
+      ? {
+          stream: (sql: string, params: readonly unknown[], opts?: DriverCallOptions) =>
+            rows(Cursor, client, sql, params, opts, on),
+        }
+      : {}),
+    ...(copyFrom
+      ? {
+          copy: (sql: string, chunks: AsyncIterable<string>, opts?: DriverCallOptions) =>
+            load(copyFrom, client, sql, chunks, opts, on),
+        }
+      : {}),
     async query(sql, params, opts) {
       const { rows } = await run(client, sql, params, opts, on)
       return rows
@@ -259,46 +408,89 @@ export function pgDriver(pool: PgPool | PgQueryable, options: PgDriverOptions = 
   }
   const source = pool as PgPool
 
-  const checkout = async <T>(
-    signal: AbortSignal | undefined,
-    use: (client: PgClient, on: Lease) => Promise<T>,
-  ): Promise<T> => {
+  const open = async (signal: AbortSignal | undefined): Promise<Lent> => {
     if (signal?.aborted) throw abortError(signal)
     const client = await source.connect()
     const on = lease(signal)
     client.on?.("error", on.discard)
-    try {
-      if (signal?.aborted) throw abortError(signal)
-      return await use(client, on)
-    } finally {
+    const close = async (): Promise<void> => {
       const destroy = await on.finish()
       client.removeListener?.("error", on.discard)
       if (destroy) client.release(true)
       else client.release()
     }
+    try {
+      await setUp?.(client)
+    } catch (error) {
+      on.discard()
+      await close()
+      throw error
+    }
+    if (signal?.aborted) {
+      await close()
+      throw abortError(signal)
+    }
+    return { client, on, close }
   }
 
-  // A statement that may be cancelled needs a connection of its own, whose process id is known.
-  const once = <T>(
+  const checkout = async <T>(
     signal: AbortSignal | undefined,
+    use: (client: PgClient, on: Lease) => Promise<T>,
+  ): Promise<T> => {
+    const { client, on, close } = await open(signal)
+    try {
+      return await use(client, on)
+    } finally {
+      await close()
+    }
+  }
+
+  // A statement that may be cancelled needs a connection of its own, whose process id is known, and
+  // so does a named one: what is prepared belongs to one connection.
+  const once = <T>(
+    opts: DriverCallOptions | undefined,
     use: (client: PgQueryable, on?: Lease) => Promise<T>,
-  ): Promise<T> =>
-    signal && cancelClient ? withSignal(signal, checkout(signal, use)) : use(source)
+  ): Promise<T> => {
+    const signal = opts?.signal
+    return setUp || (signal && cancelClient) || (names && opts?.statementName !== undefined)
+      ? withSignal(signal, checkout(signal, use))
+      : use(source)
+  }
 
   return {
     ...says,
     ...closing,
     connection: "pooled",
     async query(sql, params, opts) {
-      const { rows } = await once(opts?.signal, (client, on) => run(client, sql, params, opts, on))
+      const { rows } = await once(opts, (client, on) => run(client, sql, params, opts, on))
       return rows
     },
     async execute(sql, params, opts) {
-      const { rowCount } = await once(opts?.signal, (client, on) =>
-        run(client, sql, params, opts, on),
-      )
+      const { rowCount } = await once(opts, (client, on) => run(client, sql, params, opts, on))
       return { affected: rowCount }
     },
+    ...(Cursor
+      ? {
+          async *stream(sql: string, params: readonly unknown[], opts?: DriverCallOptions) {
+            const { client, on, close } = await lend(opts?.signal, open(opts?.signal))
+            try {
+              yield* rows(Cursor, client, sql, params, opts, on)
+            } finally {
+              const closing = close()
+              if (!opts?.signal?.aborted) await closing
+            }
+          },
+        }
+      : {}),
+    ...(copyFrom
+      ? {
+          copy: (sql: string, chunks: AsyncIterable<string>, opts?: DriverCallOptions) =>
+            withSignal(
+              opts?.signal,
+              checkout(opts?.signal, (client, on) => load(copyFrom, client, sql, chunks, opts, on)),
+            ),
+        }
+      : {}),
     async transaction<T>(
       fn: (tx: Driver) => Promise<T>,
       options: DriverTransactionOptions = {},
@@ -307,6 +499,7 @@ export function pgDriver(pool: PgPool | PgQueryable, options: PgDriverOptions = 
       const settings = setStatements("pg", options.settings)
       return checkout(options.signal, async (client, on) => {
         const send = async (sql: string, params: readonly unknown[] = []) => {
+          names?.note(client, sql)
           try {
             return await client.query(sql, params)
           } catch (err) {
@@ -314,6 +507,7 @@ export function pgDriver(pool: PgPool | PgQueryable, options: PgDriverOptions = 
             throw err
           }
         }
+        if (names?.pending(client)) await names.flush(client)
         for (const sql of begin) await send(sql)
         if (options.signal?.aborted) {
           await send("ROLLBACK")

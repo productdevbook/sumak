@@ -3,13 +3,20 @@ import type { TclNode } from "./ast/tcl-nodes.ts"
 import type { CompiledQueryFn } from "./builder/compiled.ts"
 import { compiledFor } from "./builder/runners.ts"
 import type { Dialect } from "./dialect/types.ts"
-import { assertDriver, assertTimeouts } from "./driver/capabilities.ts"
+import { runDriverBatch, runSequence } from "./driver/batch.ts"
+import type { StatementCall } from "./driver/batch.ts"
+import {
+  assertBatches,
+  assertDriver,
+  assertIsolation,
+  assertTimeouts,
+} from "./driver/capabilities.ts"
 import { assertOpen, closeDriver } from "./driver/close.ts"
 import { startControlled } from "./driver/controlled.ts"
 import type { TransactionControl } from "./driver/controlled.ts"
 import { MissingDriverError, runExecute, runQuery } from "./driver/execute.ts"
 import type { RunContext, SumakExecutor } from "./driver/execute.ts"
-import { isTimeout } from "./driver/limit.ts"
+import { assertTimeout, isTimeout, startLimit } from "./driver/limit.ts"
 import { ListenerGuard } from "./driver/listeners.ts"
 import { logListener } from "./driver/log.ts"
 import type { LogOption } from "./driver/log.ts"
@@ -22,8 +29,14 @@ import { rowSchemaOf } from "./driver/row-validation.ts"
 import { gatedDriver } from "./driver/scope.ts"
 import type { Scope } from "./driver/scope.ts"
 import { StatementInfo, describeStatement } from "./driver/statement.ts"
-import { runPinned, runSavepoint, runTransaction } from "./driver/transaction.ts"
+import {
+  assertTransactionOptions,
+  runPinned,
+  runSavepoint,
+  runTransaction,
+} from "./driver/transaction.ts"
 import type {
+  BatchOptions,
   Driver,
   ExecuteResult,
   OnQueryErrorHandler,
@@ -52,10 +65,16 @@ import { adoptPlugins } from "./plugin/validate-targets.ts"
 import { WithSchemaPlugin } from "./plugin/with-schema.ts"
 import { TclPrinter } from "./printer/tcl.ts"
 import type { PrintOptions } from "./printer/types.ts"
+import { batchCalls } from "./query/batch-item.ts"
+import type { BatchItem, BatchResults } from "./query/batch-item.ts"
 import { withCatalogs } from "./query/catalog-refs.ts"
 import type { QueryContext } from "./query/context.ts"
+import { copyInto } from "./query/copy-into.ts"
+import type { CopyResult } from "./query/copy-into.ts"
 import type { DeleteBuilder } from "./query/delete.ts"
 import type { Needs } from "./query/gate.ts"
+import { insertMany } from "./query/insert-many.ts"
+import type { InsertManyBuilder, InsertManyOptions } from "./query/insert-many.ts"
 import type { InsertBuilder } from "./query/insert.ts"
 import { mapNames } from "./query/map-names.ts"
 import type { MergeTarget } from "./query/merge.ts"
@@ -73,6 +92,7 @@ import type { UpdateBuilder } from "./query/update.ts"
 import type { SchemaRelations } from "./query/with-relations.ts"
 import { writeRoot } from "./query/write-root.ts"
 import type { WriteRoot } from "./query/write-root.ts"
+import type { InsertRow } from "./query/write.ts"
 import { assertCatalogDialect } from "./schema/catalog.ts"
 import { functionKeys, isSchema } from "./schema/define-schema.ts"
 import type { AnySchema } from "./schema/define-schema.ts"
@@ -376,6 +396,8 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     const ctx: { -readonly [K in keyof QueryContext]: QueryContext[K] } = {
       dialect: core.dialect,
       compile: (node, binding, options) => compileWith(core, node, binding, options),
+      lower: (node) => lower(core, node),
+      maxParameters: core.maxParameters,
       schema: core.schema,
       masks: (column) => core.manager.masks(column),
       softDelete: (table) => resolveSoftDelete(core, table),
@@ -526,6 +548,132 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
       context: this.runContext(),
     })
     return new ControlledTransaction<S, D>(this.#core, this.#driver, scope, control)
+  }
+
+  /**
+   * Runs several statements as one: all of them take effect or none does. Resolves their results
+   * in order, the rows of a select or of a write with `.returning(...)`, and `{ affected }` of any
+   * other write. Every statement is compiled before the first is sent.
+   *
+   * A driver that can send them together does; any other runs them one after the other in a
+   * transaction, or in a savepoint inside one. When one fails, `DbError.batchIndex` is its position.
+   *
+   * ```ts
+   * const [ids, renamed] = await db.batch([
+   *   db.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).returning("id"),
+   *   db.update("users").set({ name: "Bob" }).where(({ users }) => users.id.eq(1)),
+   * ])
+   * console.log(ids[0]?.id, renamed.affected)
+   * // INSERT INTO "users" ("name", "email") VALUES ($1, $2) RETURNING "id"
+   * // UPDATE "users" SET "name" = $1 WHERE ("id" = $2)
+   * ```
+   */
+  async batch<const T extends readonly BatchItem[]>(
+    items: T,
+    options: BatchOptions = {},
+  ): Promise<BatchResults<T>> {
+    if (items.length === 0) return [] as unknown as BatchResults<T>
+    assertBatches(this.driver())
+    return (await this.runAll(batchCalls(items), options)) as BatchResults<T>
+  }
+
+  /**
+   * Inserts any number of rows, split into as few statements as the database's limits allow. All
+   * rows are written or none: more than one statement runs in a transaction, or in a savepoint
+   * inside one. `rows: []` sends nothing.
+   *
+   * ```ts
+   * const people = Array.from({ length: 50_000 }, (_, i) => ({
+   *   name: `User ${i}`,
+   *   email: `user${i}@example.com`,
+   * }))
+   * const { affected } = await db.insertMany("users", people).exec()
+   * const ids = await db.insertMany("users", people, { chunkSize: 1000 }).returning("id").many()
+   * ```
+   */
+  insertMany<T extends TableNames<S>>(
+    table: T,
+    rows: readonly InsertRow<WritableDb<S>[T]>[],
+    options: InsertManyOptions = {},
+  ): InsertManyBuilder<WritableDb<S>, T, D> {
+    return insertMany<WritableDb<S>, T, D>(this.#ctx, table, rows, options)
+  }
+
+  /**
+   * Writes the rows of an iterable or an async iterable, reading it only as fast as the database
+   * takes them. The columns are those of the first row, and every row must have the same. All rows
+   * are written or none, also when the source throws, whose error comes back unchanged.
+   *
+   * `pgDriver(pool, { copyFrom })` sends them with `COPY … FROM STDIN`; any other driver inserts
+   * them chunk by chunk in one transaction, or in a savepoint inside one. The plugins see the rows
+   * as an INSERT, and a value that is an SQL expression is refused.
+   *
+   * In a transaction with `retry`, make the source inside the callback: a generator or a stream that
+   * an earlier run has read is refused.
+   *
+   * Do not read the source from the connection the rows are written to, such as the transaction
+   * itself or another query of a single-connection driver: each would wait for the other.
+   *
+   * ```ts
+   * async function* people() {
+   *   for (let i = 0; i < 100_000; i++) {
+   *     yield { name: `User ${i}`, email: `user${i}@example.com` }
+   *   }
+   * }
+   * const { rows, method } = await db.copyInto("users", people(), { timeoutMs: 60_000 })
+   * console.log(rows, method)
+   * // COPY "users" ("name", "email") FROM STDIN
+   * ```
+   */
+  async copyInto<T extends TableNames<S>>(
+    table: T,
+    rows: Iterable<InsertRow<WritableDb<S>[T]>> | AsyncIterable<InsertRow<WritableDb<S>[T]>>,
+    options: RunOptions = {},
+  ): Promise<CopyResult> {
+    const kind = this.#scope?.kind
+    return copyInto(this.#ctx, table, rows, options, {
+      driver: this.driver(),
+      context: this.runContext(),
+      nested: kind === "transaction" || kind === "savepoint",
+      transaction: (fn, own) => this.transaction((trx) => fn(trx.driver(), trx.runContext()), own),
+      runAll: (calls, own) => this.runAll(calls, own),
+    })
+  }
+
+  /** @internal Runs compiled statements as one unit, on the instance's connection if it has one. */
+  async runAll(calls: readonly StatementCall[], options: BatchOptions = {}): Promise<unknown[]> {
+    const scope = this.#scope
+    const driver = this.driver()
+    assertBatches(driver)
+    const { signal, timeoutMs, label, ...transaction } = options
+    // Driver.batch() has no way to take settings, and a policy that reads them must not miss them.
+    const settings = (transaction as TransactionOptions).settings
+    if (!scope && driver.batch && settings === undefined) {
+      assertTransactionOptions(this.#core.dialect.name, transaction)
+      assertIsolation(driver, transaction.isolation)
+      return runDriverBatch(
+        driver as Driver & Required<Pick<Driver, "batch">>,
+        calls,
+        options,
+        this.runContext(),
+      )
+    }
+    const run = (own: RunOptions, all: TransactionOptions & RunOptions): Promise<unknown[]> =>
+      this.transaction((trx) => runSequence(trx.driver(), calls, own, trx.runContext()), all)
+    const named = label === undefined ? {} : { label }
+    if (!scope || scope.kind === "pin") return run(named, options)
+    // A savepoint takes no options, so its statements share the clock and the signal.
+    assertTimeout(timeoutMs)
+    if (timeoutMs) assertTimeouts(driver)
+    const limit = startLimit({ signal, timeoutMs: timeoutMs ?? 0, label, scope: "transaction" })
+    try {
+      return await run(
+        { ...named, ...(limit.signal === undefined ? {} : { signal: limit.signal }) },
+        transaction,
+      )
+    } finally {
+      limit.dispose()
+    }
   }
 
   /**
@@ -944,6 +1092,27 @@ function resolveSoftDelete(core: Core, table: string) {
   return { column: cfg.column, flag: cfg.flag }
 }
 
+/** Everything before the printer: hooks, rules, plugins, normalisation and the schema's names. */
+function lower(core: Core, node: ASTNode, binding?: Binding): ASTNode {
+  let ast = runBeforeHooks(core, node)
+  if (core.optimize) ast = optimize(ast, core.optimize)
+  const scoped = ast
+  ast = withBinding(binding, () => core.manager.transformNode(scoped), core.context)
+  if (core.normalize !== false) ast = normalizeQuery(ast, core.normalize)
+
+  assertFiltersRows(ast, core.dialect.name)
+  const annotated = annotateParams(
+    ast,
+    core.schema.normalized,
+    core.dialect.name,
+    core.hidesParams,
+    core.inList,
+    core.dialect.engine === "mariadb",
+  )
+  ast = mapNames(annotated.node, nameMapOf(core.schema), annotated.functions)
+  return withCatalogs(ast, core.schema.normalized)
+}
+
 function compileWith(
   core: Core,
   node: ASTNode | TclNode,
@@ -960,24 +1129,7 @@ function compileWith(
     return describeStatement(new TclPrinter(core.dialect.name).print(tcl), new StatementInfo(tcl))
   }
 
-  let ast = runBeforeHooks(core, node as ASTNode)
-  if (core.optimize) ast = optimize(ast, core.optimize)
-  const scoped = ast
-  ast = withBinding(binding, () => core.manager.transformNode(scoped), core.context)
-  if (core.normalize !== false) ast = normalizeQuery(ast, core.normalize)
-
-  assertFiltersRows(ast, core.dialect.name)
-  const annotated = annotateParams(
-    ast,
-    core.schema.normalized,
-    core.dialect.name,
-    core.hidesParams,
-    core.inList,
-    core.dialect.engine === "mariadb",
-  )
-  ast = mapNames(annotated.node, nameMapOf(core.schema), annotated.functions)
-  ast = withCatalogs(ast, core.schema.normalized)
-
+  const ast = lower(core, node as ASTNode, binding)
   const printer = core.dialect.createPrinter()
   const printed = printer.print(ast, options)
   // Its text holds the values: a hook that logs statements must not see it.

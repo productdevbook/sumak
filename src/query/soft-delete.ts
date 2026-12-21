@@ -5,7 +5,7 @@ import { QueryFlags } from "../ast/nodes.ts"
 import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
-import type { OneOptions, RunOptions } from "../driver/execute.ts"
+import type { OneOptions, RunOptions, StreamOptions } from "../driver/execute.ts"
 import { assertStandardSchema } from "../driver/row-validation.ts"
 import { assertLabel } from "../driver/statement.ts"
 import type { ExecuteResult } from "../driver/types.ts"
@@ -14,6 +14,8 @@ import type { StandardSchemaOutput, StandardSchemaV1 } from "../schema/standard-
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
+import { BATCH, batchEntry } from "./batch-item.ts"
+import type { BatchEntry, WriteOutcome } from "./batch-item.ts"
 import type { Aliased, ExpressionLike } from "./expression.ts"
 import type { AnyOf, Gate, In } from "./gate.ts"
 import type { ScopeSource } from "./known-columns.ts"
@@ -474,6 +476,28 @@ export class SoftDeleteBuilder<
   }
 
   /**
+   * Runs the statement and yields the rows it returns one at a time. Needs `.returning(...)`
+   * first and a driver that can stream. Read the stream to its end: a `break` stops the statement,
+   * and outside a transaction what it had written may be undone or kept.
+   *
+   * @example
+   * ```ts
+   * const rows = softDeleteDb.softDelete("users")
+   *   .where(({ users }) => users.id.eq(1))
+   *   .returning("id")
+   *   .stream()
+   * for await (const row of rows) console.log(row)
+   * // UPDATE "users" SET "deletedAt" = CURRENT_TIMESTAMP WHERE (("id" = $1) AND
+   * //   ("deletedAt" IS NULL)) RETURNING "id"
+   * // params: [1]
+   * ```
+   */
+  stream(this: Returned<O>, options?: StreamOptions): AsyncIterable<O>
+  stream(this: unknown, options?: StreamOptions): unknown {
+    return (this as SoftDeleteBuilder<DB, T, Dia, O>).#runner().stream(options)
+  }
+
+  /**
    * Returns an `EXPLAIN` of the statement.
    *
    * @example
@@ -489,6 +513,10 @@ export class SoftDeleteBuilder<
     format?: "TEXT" | "JSON" | "YAML" | "XML"
   }): ExplainBuilder {
     return this.#runner().explain(options)
+  }
+
+  [BATCH](): BatchEntry<WriteOutcome<O, ExecuteResult>> {
+    return batchEntry(this.#ctx, this.build(), { rowSchema: this.#state.rowSchema })
   }
 
   #runner(): Runner<O> {

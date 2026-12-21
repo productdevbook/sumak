@@ -74,7 +74,12 @@ describe("betterSqlite3Driver", () => {
       return "yes"
     }, options)
     expect(result).toBe("yes")
-    expect(db.log.map((e) => e.sql)).toEqual([begin, 'SELECT "id" FROM "users"', "COMMIT"])
+    expect(db.log.map((e) => e.sql)).toEqual([
+      "PRAGMA foreign_keys = ON",
+      begin,
+      'SELECT "id" FROM "users"',
+      "COMMIT",
+    ])
   })
 
   it("transaction — ROLLBACK on throw", async () => {
@@ -84,7 +89,11 @@ describe("betterSqlite3Driver", () => {
         throw new Error("boom")
       }),
     ).rejects.toThrow("boom")
-    expect(db.log.map((e) => e.sql)).toEqual(["BEGIN IMMEDIATE", "ROLLBACK"])
+    expect(db.log.map((e) => e.sql)).toEqual([
+      "PRAGMA foreign_keys = ON",
+      "BEGIN IMMEDIATE",
+      "ROLLBACK",
+    ])
   })
 
   it("stream — delegates to prepare().iterate() and yields row by row", async () => {

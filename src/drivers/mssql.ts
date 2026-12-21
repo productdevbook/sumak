@@ -10,14 +10,16 @@ import {
 import type {
   Driver,
   DriverCallOptions,
-  DriverPinOptions,
   DriverTransactionOptions,
   ExecuteResult,
   Row,
   TransactionOptions,
 } from "../driver/types.ts"
 import { abortError, withSignal } from "../driver/types.ts"
+import { InvalidConfigError } from "../errors.ts"
 import type { ParamType } from "../types.ts"
+import { lend } from "./lend.ts"
+import { readRequest } from "./mssql-stream.ts"
 
 export interface MssqlResult {
   recordset?: Record<string, unknown>[]
@@ -54,6 +56,11 @@ export interface MssqlRequest {
    * server. The server acknowledges it on the same connection, so a pooled one can be used again.
    */
   cancel?(): void
+  /** Set for `.stream()`: rows then arrive as `row` events instead of in the result. */
+  stream?: boolean
+  on?(event: "row" | "error", listener: (value: any) => void): unknown
+  pause?(): unknown
+  resume?(): unknown
 }
 
 export interface MssqlTransaction {
@@ -98,6 +105,30 @@ export interface MssqlTypes {
 export interface MssqlDriverOptions {
   /** The `mssql` module; without it every parameter is bound untyped. */
   readonly types?: MssqlTypes
+  /**
+   * Runs once on each connection, before its first statement, for settings of the session; make the
+   * requests with the `request()` it is given. A connection it fails on is not used. Every
+   * statement then acquires a connection of the pool.
+   *
+   * ```ts
+   * import sql from "mssql"
+   * import { mssqlDriver } from "sumak/drivers/mssql"
+   *
+   * const pool = await sql.connect(process.env.DATABASE_URL!)
+   * const driver = mssqlDriver(pool, {
+   *   init: (connection) => connection.request().batch!("SET LOCK_TIMEOUT 5000"),
+   * })
+   * ```
+   */
+  init?(connection: Pick<MssqlPool, "request">): unknown
+}
+
+interface Lent {
+  readonly request: () => MssqlRequest
+  /** Stands in for the pool: what is made with it runs on the one acquired connection. */
+  readonly parent: unknown
+  readonly on: Lease
+  readonly close: () => Promise<void>
 }
 
 const INTEGER = /^-?\d+$/
@@ -268,7 +299,7 @@ export function mssqlDriver(pool: MssqlPool, options: MssqlDriverOptions = {}): 
         "SERIALIZABLE",
         "SNAPSHOT",
       ],
-      stream: false,
+      stream: "exclusive",
       cancel: "server",
       namedStatements: false,
       settings: typeof pool.acquire === "function" && typeof pool.release === "function",
@@ -284,6 +315,17 @@ export function mssqlDriver(pool: MssqlPool, options: MssqlDriverOptions = {}): 
     },
     async execute(sql, params, opts) {
       return runExecute(requestFactory, sql, params, opts, on)
+    },
+    async *stream(sql, params, opts) {
+      const signal = opts?.signal
+      if (signal?.aborted) throw abortError(signal)
+      yield* readRequest({
+        request: bindParams(requestFactory(), params, opts),
+        sql,
+        batchSize: opts?.batchSize ?? 100,
+        signal,
+        on,
+      })
     },
   })
 
@@ -343,14 +385,28 @@ export function mssqlDriver(pool: MssqlPool, options: MssqlDriverOptions = {}): 
     return result
   }
 
-  /** Runs `use` on one connection of the pool, for requests and transactions made on `parent`. */
-  const onConnection = async <T>(
-    signal: AbortSignal | undefined,
-    use: (parent: object, request: () => MssqlRequest, on: Lease) => Promise<T>,
-  ): Promise<T> => {
+  const { acquire, release } = pool
+  if (typeof acquire !== "function" || typeof release !== "function") {
+    if (options.init) {
+      throw new InvalidConfigError("init needs a pool with acquire() and release().", "init")
+    }
+    return {
+      ...base,
+      transaction: async (fn, options = {}) => {
+        assertTransactionOptions("mssql", options)
+        if (options.signal?.aborted) throw abortError(options.signal)
+        return runIn(pool.transaction(), fn, options, setStatements("mssql", options.settings))
+      },
+    }
+  }
+
+  const init = options.init?.bind(options)
+  const known = new WeakSet<object>()
+
+  const open = async (signal: AbortSignal | undefined): Promise<Lent> => {
     if (signal?.aborted) throw abortError(signal)
     const probe = pool.request()
-    const connection = await pool.acquire!(probe)
+    const connection = (await acquire.call(pool, probe)) as { hasError?: boolean }
     const on = lease(signal)
     // A request whose parent lends it the acquired connection: the package's Request asks its
     // parent for a connection and gives it back after each statement.
@@ -370,13 +426,39 @@ export function mssqlDriver(pool: MssqlPool, options: MssqlDriverOptions = {}): 
       },
     }
     const Request = probe.constructor as new (parent: unknown) => MssqlRequest
+    const request = (): MssqlRequest => new Request(parent)
+    const close = async (): Promise<void> => {
+      // The package's pool closes a connection marked this way when it is given back.
+      if (await on.finish()) connection.hasError = true
+      release.call(pool, connection)
+    }
     try {
       if (signal?.aborted) throw abortError(signal)
-      return await use(parent, () => new Request(parent), on)
+      if (init && !known.has(connection)) {
+        try {
+          await init({ request })
+        } catch (error) {
+          on.discard()
+          throw error
+        }
+        known.add(connection)
+      }
+    } catch (error) {
+      await close()
+      throw error
+    }
+    return { request, parent, on, close }
+  }
+
+  const checkout = async <T>(
+    signal: AbortSignal | undefined,
+    use: (lent: Lent) => Promise<T>,
+  ): Promise<T> => {
+    const lent = await open(signal)
+    try {
+      return await use(lent)
     } finally {
-      // The package's pool closes a connection marked this way when it is given back.
-      if (await on.finish()) (connection as { hasError?: boolean }).hasError = true
-      pool.release!(connection)
+      await lent.close()
     }
   }
 
@@ -387,10 +469,10 @@ export function mssqlDriver(pool: MssqlPool, options: MssqlDriverOptions = {}): 
     assertTransactionOptions("mssql", options)
     if (options.signal?.aborted) throw abortError(options.signal)
     const settings = setStatements("mssql", options.settings)
-    if (settings.length === 0) return runIn(pool.transaction(), fn, options, settings)
+    if (!init && settings.length === 0) return runIn(pool.transaction(), fn, options, settings)
     // COMMIT and ROLLBACK give the connection back to the parent of the transaction, and the
     // session keeps the settings: the pool gets it only once they are unset.
-    return onConnection(options.signal, async (parent, request, on) => {
+    return checkout(options.signal, async ({ parent, request, on }) => {
       const Transaction = pool.transaction().constructor as new (
         parent: unknown,
       ) => MssqlTransaction
@@ -408,12 +490,30 @@ export function mssqlDriver(pool: MssqlPool, options: MssqlDriverOptions = {}): 
     })
   }
 
-  if (typeof pool.acquire !== "function" || typeof pool.release !== "function") {
-    return { ...base, transaction }
+  const pin: Driver["pin"] = (fn, options) =>
+    checkout(options?.signal, ({ request, on }) => fn(bind(request, on)))
+
+  if (!init) return { ...base, transaction, pin }
+
+  const each = <T>(signal: AbortSignal | undefined, use: (lent: Lent) => Promise<T>): Promise<T> =>
+    withSignal(signal, checkout(signal, use))
+
+  return {
+    ...base,
+    query: (sql, params, opts) =>
+      each(opts?.signal, ({ request, on }) => runQuery(request, sql, params, opts, on)),
+    execute: (sql, params, opts) =>
+      each(opts?.signal, ({ request, on }) => runExecute(request, sql, params, opts, on)),
+    async *stream(sql, params, opts) {
+      const { request, on, close } = await lend(opts?.signal, open(opts?.signal))
+      try {
+        yield* bind(request, on).stream!(sql, params, opts)
+      } finally {
+        const closing = close()
+        if (!opts?.signal?.aborted) await closing
+      }
+    },
+    transaction,
+    pin,
   }
-
-  const pin = <T>(fn: (conn: Driver) => Promise<T>, options: DriverPinOptions = {}): Promise<T> =>
-    onConnection(options.signal, (_parent, request, on) => fn(bind(request, on)))
-
-  return { ...base, transaction, pin }
 }

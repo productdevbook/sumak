@@ -1,6 +1,8 @@
 import { insertIdOf, isInsertStatement } from "../driver/insert-id.ts"
-import type { Driver, DriverCallOptions, ExecuteResult, Row } from "../driver/types.ts"
+import type { Driver, DriverCallOptions, Row } from "../driver/types.ts"
 import { abortError } from "../driver/types.ts"
+import { InvalidConfigError } from "../errors.ts"
+import { once } from "./init.ts"
 
 /**
  * Minimal surface of `better-sqlite3`'s Database class that sumak uses.
@@ -16,6 +18,10 @@ export interface BetterSqlite3Database {
 }
 
 export interface BetterSqlite3Statement {
+  /** Whether the statement returns rows; `.all()` throws on one that does not. */
+  readonly reader?: boolean
+  /** Whether an iterator is reading the statement. */
+  readonly busy?: boolean
   all(...params: unknown[]): Record<string, unknown>[]
   /** Reads every integer of this statement as a `bigint`. */
   safeIntegers?(on?: boolean): BetterSqlite3Statement
@@ -34,6 +40,43 @@ export interface BetterSqlite3Statement {
 
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER)
 const MIN_SAFE = -MAX_SAFE
+
+const PRAGMA = /^\s*PRAGMA\b/i
+
+/** Under `safeIntegers` every integer is a bigint; one that a number holds becomes a number. */
+function smallAsNumber(row: Row): Row {
+  for (const key of Object.keys(row)) {
+    const value = row[key]
+    if (typeof value === "bigint" && value >= MIN_SAFE && value <= MAX_SAFE)
+      row[key] = Number(value)
+  }
+  return row
+}
+
+/**
+ * How the driver sets the database up.
+ *
+ * ```ts
+ * import Database from "better-sqlite3"
+ * import { betterSqlite3Driver } from "sumak/drivers/better-sqlite3"
+ *
+ * const driver = betterSqlite3Driver(new Database("app.db"), {
+ *   statementCache: 500,
+ *   init: (db) => db.exec("PRAGMA journal_mode = WAL"),
+ * })
+ * ```
+ */
+export interface BetterSqlite3DriverOptions {
+  /** Whether SQLite enforces foreign keys on this connection. Default: true */
+  readonly foreignKeys?: boolean
+  /**
+   * How many prepared statements are kept, by their SQL text; the least recently used one goes
+   * first. `0` keeps none. Default: 128
+   */
+  readonly statementCache?: number
+  /** Runs once, before the first statement. When it fails, that statement fails and the next retries. */
+  init?(db: BetterSqlite3Database): unknown
+}
 
 /**
  * Adapt a `better-sqlite3` Database to sumak's {@link Driver}.
@@ -58,42 +101,45 @@ const MIN_SAFE = -MAX_SAFE
  * synchronous and rejects an `await` inside the callback, so sumak sends `BEGIN IMMEDIATE` (or
  * `BEGIN <locking>`), COMMIT and ROLLBACK itself and serialises every caller of the database.
  */
-export function betterSqlite3Driver(db: BetterSqlite3Database): Driver {
-  // better-sqlite3 is synchronous; we can only honour a signal that's
-  // already aborted at call time (once we're inside `.all()` / `.run()`,
-  // the JS main thread is blocked until the native call returns).
-  const checkSignal = (opts?: DriverCallOptions): void => {
-    if (opts?.signal?.aborted) throw abortError(opts.signal)
+export function betterSqlite3Driver(
+  db: BetterSqlite3Database,
+  options: BetterSqlite3DriverOptions = {},
+): Driver {
+  const { foreignKeys = true, statementCache = 128 } = options
+  if (!Number.isSafeInteger(statementCache) || statementCache < 0) {
+    throw new InvalidConfigError(
+      `statementCache must be a non-negative integer, got ${String(statementCache)}.`,
+      "statementCache",
+    )
   }
+  const init = options.init?.bind(options)
+  const setUp = once(init, (connection: BetterSqlite3Database) => connection)
+  db.exec(`PRAGMA foreign_keys = ${foreignKeys ? "ON" : "OFF"}`)
 
-  const runQuery = (
-    sql: string,
-    params: readonly unknown[],
-    hints: DriverCallOptions["hints"],
-  ): Row[] => {
-    const stmt = db.prepare(sql)
-    if (hints?.bigint !== true || stmt.safeIntegers === undefined)
-      return stmt.all(...params) as Row[]
-    stmt.safeIntegers(true)
-    const rows = stmt.all(...params) as Row[]
-    for (const row of rows) {
-      for (const key of Object.keys(row)) {
-        const value = row[key]
-        if (typeof value === "bigint" && value >= MIN_SAFE && value <= MAX_SAFE)
-          row[key] = Number(value)
-      }
+  const kept = new Map<string, BetterSqlite3Statement>()
+  const prepare = (sql: string, exact: boolean): BetterSqlite3Statement => {
+    const key = `${exact ? "bigint" : "number"}:${sql}`
+    const known = kept.get(key)
+    // A statement a stream is reading cannot run a second time beside it.
+    if (known && known.busy !== true) {
+      kept.delete(key)
+      kept.set(key, known)
+      return known
     }
-    return rows
+    const stmt = db.prepare(sql)
+    if (exact) stmt.safeIntegers?.(true)
+    if (known || statementCache === 0 || PRAGMA.test(sql)) return stmt
+    if (kept.size >= statementCache) kept.delete(kept.keys().next().value!)
+    kept.set(key, stmt)
+    return stmt
   }
 
-  const runExecute = (sql: string, params: readonly unknown[]): ExecuteResult => {
-    const stmt = db.prepare(sql)
-    const insert = isInsertStatement(sql)
-    if (insert) stmt.safeIntegers?.(true)
-    const r = stmt.run(...params)
-    const affected = Number(r.changes)
-    const insertId = affected > 0 && insert ? insertIdOf(r.lastInsertRowid) : undefined
-    return insertId === undefined ? { affected } : { affected, insertId }
+  // better-sqlite3 is synchronous: a signal can only stop a statement that has not started.
+  const ready = async (opts?: DriverCallOptions): Promise<void> => {
+    if (opts?.signal?.aborted) throw abortError(opts.signal)
+    if (!setUp) return
+    await setUp(db)
+    if (opts?.signal?.aborted) throw abortError(opts.signal)
   }
 
   return {
@@ -118,26 +164,36 @@ export function betterSqlite3Driver(db: BetterSqlite3Database): Driver {
       copy: false,
     },
     async query(sql, params, options) {
-      checkSignal(options)
-      return runQuery(sql, params, options?.hints)
+      await ready(options)
+      const exact = options?.hints?.bigint === true
+      const stmt = prepare(sql, exact)
+      if (stmt.reader === false) {
+        stmt.run(...params)
+        return []
+      }
+      const rows = stmt.all(...params) as Row[]
+      if (exact) for (const row of rows) smallAsNumber(row)
+      return rows
     },
     async execute(sql, params, options) {
-      checkSignal(options)
-      return runExecute(sql, params)
+      await ready(options)
+      const insert = isInsertStatement(sql)
+      const r = prepare(sql, insert).run(...params)
+      const affected = Number(r.changes)
+      const insertId = affected > 0 && insert ? insertIdOf(r.lastInsertRowid) : undefined
+      return insertId === undefined ? { affected } : { affected, insertId }
     },
     async *stream(sql, params, options) {
-      checkSignal(options)
-      // better-sqlite3's .iterate() is sync-pull: each .next() runs
-      // a synchronous call into the native binding, so the event
-      // loop can still breathe between batches from the consumer's
-      // `await`s but we don't prefetch. Aborted signal mid-stream
-      // surfaces as the next yield throwing AbortError — callers
-      // drop out of the `for await` and the iterator's finally
-      // closes the statement.
-      const stmt = db.prepare(sql)
-      for (const row of stmt.iterate(...params)) {
-        checkSignal(options)
-        yield row as Row
+      await ready(options)
+      const exact = options?.hints?.bigint === true
+      const stmt = prepare(sql, exact)
+      if (stmt.reader === false) {
+        stmt.run(...params)
+        return
+      }
+      for (const row of stmt.iterate(...params) as Iterable<Row>) {
+        if (options?.signal?.aborted) throw abortError(options.signal)
+        yield exact ? smallAsNumber(row) : row
       }
     },
   }

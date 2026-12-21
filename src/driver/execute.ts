@@ -1,8 +1,9 @@
 import type { ASTNode, SelectNode } from "../ast/nodes.ts"
 import type { Engine } from "../dialect/types.ts"
-import { SumakError } from "../errors.ts"
+import { InvalidArgumentError, SumakError } from "../errors.ts"
 import type { ResultContext } from "../plugin/types.ts"
 import type { CompiledQuery } from "../types.ts"
+import type { StatementCall } from "./batch.ts"
 import { assertStreams, assertTimeouts } from "./capabilities.ts"
 import { assertTimeout, now, startLimit } from "./limit.ts"
 import type { Limit } from "./limit.ts"
@@ -17,6 +18,7 @@ import {
   withLabelComment,
 } from "./statement.ts"
 import type {
+  BatchOptions,
   Driver,
   DriverCallOptions,
   ExecuteResult,
@@ -25,6 +27,7 @@ import type {
   QueryEventKind,
   Row,
   RunOptions,
+  StreamOptions,
 } from "./types.ts"
 import { atCaller, callSite, wrapDriverError } from "./wrap-error.ts"
 import type { CallSite, ErrorOptions } from "./wrap-error.ts"
@@ -58,6 +61,8 @@ export interface SumakExecutor {
   /** Throws when a result plugin cannot run on rows one at a time. */
   assertStreamable?(): void
   runContext?(): RunContext
+  /** Runs every call or none, and returns their results in order. */
+  runAll?(calls: readonly StatementCall[], options?: BatchOptions): Promise<unknown[]>
 }
 
 /** What an instance adds to the statements it runs: their events and the label comment. */
@@ -80,7 +85,7 @@ export interface RunContext {
   readonly columnKeys?: (table: string, columns: readonly string[]) => readonly string[]
 }
 
-export type { ASTNode, RunOptions }
+export type { ASTNode, RunOptions, StreamOptions }
 
 /**
  * What `.one()` throws when the statement did not return exactly one row:
@@ -190,6 +195,18 @@ interface Sent {
   readonly limit: Limit
 }
 
+/** The text `query` is sent as and the label it runs under. */
+export function labelled(
+  query: CompiledQuery,
+  own: string | undefined,
+  context: RunContext | undefined,
+): Pick<Sent, "sql" | "label"> {
+  const label = own ?? statementInfoOf(query)?.label
+  if (label === undefined) return { sql: query.sql, label }
+  assertLabel(label)
+  return { sql: context?.sqlComments ? withLabelComment(query.sql, label) : query.sql, label }
+}
+
 /** The text and the options that reach the driver, with the clock of the call already running. */
 function sent(
   driver: Driver,
@@ -200,15 +217,12 @@ function sent(
 ): Sent {
   assertTimeout(options?.timeoutMs)
   if (options?.timeoutMs) assertTimeouts(driver)
-  const label = options?.label ?? statementInfoOf(query)?.label
-  if (label !== undefined) assertLabel(label)
+  const { sql, label } = labelled(query, options?.label, context)
   let call: DriverCallOptions | undefined = options
   if (label !== options?.label) call = { ...call, label }
-  let sql = query.sql
-  if (label !== undefined && context?.sqlComments) {
-    sql = withLabelComment(sql, label)
-    // A prepared statement's name stands for one text, and the comment is part of it.
-    if (call?.statementName !== undefined) call = { ...call, statementName: statementNameOf(sql) }
+  // A prepared statement's name stands for one text, and the comment is part of it.
+  if (sql !== query.sql && call?.statementName !== undefined) {
+    call = { ...call, statementName: statementNameOf(sql) }
   }
   const timeoutMs = options?.timeoutMs ?? context?.timeoutMs ?? 0
   const limit = startLimit({ signal: options?.signal, timeoutMs, label, scope: "statement" })
@@ -222,10 +236,10 @@ function sensitiveParams(query: CompiledQuery, context: RunContext): readonly nu
   return known ?? (context.hidesParams ? positions(count) : [])
 }
 
-function eventBase(
+export function eventBase(
   kind: QueryEventKind,
   query: CompiledQuery,
-  statement: Sent,
+  statement: Pick<Sent, "sql" | "label">,
   context: RunContext,
 ): QueryEventBase {
   const facts = statementInfoOf(query)?.facts
@@ -335,6 +349,28 @@ export async function runQuery(
   return transform(rows)
 }
 
+/** Sends `chunks` as the data of `query`, a `COPY … FROM STDIN`; resolves the number of rows. */
+export async function runCopy(
+  driver: Driver,
+  query: CompiledQuery,
+  chunks: AsyncIterable<string>,
+  options?: DriverCallOptions,
+  context?: RunContext,
+): Promise<number> {
+  const site = callSite(context, runCopy)
+  const statement = sent(driver, query, options, context)
+  return send(
+    "execute",
+    driver,
+    query,
+    statement,
+    context,
+    site,
+    () => driver.copy!(statement.sql, chunks, statement.call),
+    (affected) => ({ affected }),
+  )
+}
+
 /** Build a transform closure that forwards a ResultContext to the executor. */
 export function resultTransformer(exec: SumakExecutor, given?: ResultContext): RowTransformer {
   const sources = given?.node === undefined ? undefined : exec.outputSources?.(given.node)
@@ -435,7 +471,13 @@ export async function* runStream(
 ): AsyncIterable<Row> {
   const site = callSite(context, runStream)
   assertStreams(driver)
-  const statement = sent(driver, query, options, context, transform.hints)
+  const { batchSize = 100 } = options ?? {}
+  if (!Number.isSafeInteger(batchSize) || batchSize < 1) {
+    throw new InvalidArgumentError(
+      `batchSize must be a positive integer, got ${String(batchSize)}.`,
+    )
+  }
+  const statement = sent(driver, query, { ...options, batchSize }, context, transform.hints)
   const { sql, call, limit } = statement
   const emit = context?.emit
   const base = emit && eventBase("query", query, statement, context!)

@@ -150,7 +150,11 @@ describe("close() of the shipped drivers", () => {
     ["mysql2Driver(pool)", mysql2Driver, client("end", { query, getConnection: query })],
     ["mysql2Driver(connection)", mysql2Driver, client("end", { query })],
     ["mssqlDriver(pool)", mssqlDriver, client("close", { request: query, transaction: query })],
-    ["betterSqlite3Driver(db)", betterSqlite3Driver, client("close", { prepare: query })],
+    [
+      "betterSqlite3Driver(db)",
+      betterSqlite3Driver,
+      client("close", { prepare: query, exec: query }),
+    ],
   ] as const)("%s closes its client", async (_name, make, given) => {
     const driver: Driver = make(given.client)
     await driver.close!()
@@ -161,7 +165,7 @@ describe("close() of the shipped drivers", () => {
     expect(pgDriver({ query } as never).close).toBeUndefined()
     expect(mysql2Driver({ query } as never).close).toBeUndefined()
     expect(mssqlDriver({ request: query } as never).close).toBeUndefined()
-    expect(betterSqlite3Driver({ prepare: query } as never).close).toBeUndefined()
+    expect(betterSqlite3Driver({ prepare: query, exec: query } as never).close).toBeUndefined()
   })
 
   it("is not on the driver of a transaction or a pinned connection", async () => {
