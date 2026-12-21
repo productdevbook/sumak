@@ -107,6 +107,10 @@ jobs:
           test/integration/mysql.test.ts
           test/integration/dockerized/pg-versions.test.ts
           test/integration/dockerized/mysql-upsert.test.ts
+      - name: 🧪 Query events, labels and redaction
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/observability-live.test.ts
       - name: 🧪 Statement and name limits on MySQL
         env:
           LIVE_LIMITS_PORT: "3307"
@@ -188,6 +192,12 @@ jobs:
           test/integration/dockerized/mariadb.test.ts
           test/integration/dockerized/mariadb-json-aggregate.test.ts
           test/integration/dockerized/mysql-upsert.test.ts
+      - name: 🧪 Query events, labels and redaction on MariaDB ${{ matrix.mariadb }}
+        env:
+          LIVE_OBSERVABILITY: mariadb
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/observability-live.test.ts
       - name: 🧪 Statement and name limits on MariaDB ${{ matrix.mariadb }}
         env:
           LIVE_LIMITS_PORT: "3308"
