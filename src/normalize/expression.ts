@@ -256,8 +256,7 @@ function recurse(
   // child was rewritten. The fixpoint loop in `normalizeExpression`
   // (and any caller that compares results with `===`) relies on this
   // — without it, every sweep reallocates the entire subtree even
-  // when nothing changed, which is exactly what burned PR #102's
-  // perf regression.
+  // when nothing changed.
   switch (expr.type) {
     case "binary_op": {
       const left = transform(expr.left)

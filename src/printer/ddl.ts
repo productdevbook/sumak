@@ -671,11 +671,6 @@ export class DDLPrinter {
   }
 
   private printColumnDef(col: ColumnDefinitionNode, ctx?: ColumnContext): string {
-    // Dialect-specific auto-increment keyword. Previously this method
-    // only emitted on MySQL and silently dropped the flag on pg /
-    // sqlite / mssql, shipping a plain PK column that required explicit
-    // IDs at INSERT time. Each dialect has a different spelling; do
-    // the translation here so `.autoIncrement()` behaves consistently.
     const mapped = mapColumnType(this.dialect, col.dataType, col.dialectTypes, {
       ...shapeOf(col),
       ...(ctx?.strict ? { strict: true } : {}),
