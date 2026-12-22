@@ -1,4 +1,4 @@
-import type { CreateViewNode } from "../ast/ddl-nodes.ts"
+import type { CreateTriggerNode, CreateViewNode } from "../ast/ddl-nodes.ts"
 import { ColumnBuilder } from "../schema/column.ts"
 import type { ColumnDef } from "../schema/column.ts"
 import { normalizeKeyDef, normalizeUniqueDef } from "../schema/table.ts"
@@ -38,11 +38,12 @@ export function viewNode(name: string, definition: string, base?: CreateViewNode
 export function brandedSchema(
   tables: Record<string, NormalizedTable>,
   views: Record<string, CreateViewNode>,
+  triggers: readonly CreateTriggerNode[] = [],
 ): SchemaLike {
   return {
     __brand: "sumak.schema",
     tables,
-    objects: { enums: {}, views, functions: [], triggers: [], rls: {}, policies: [] },
+    objects: { enums: {}, views, functions: [], triggers, rls: {}, policies: [] },
   } as unknown as SchemaLike
 }
 

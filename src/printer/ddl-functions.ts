@@ -13,6 +13,7 @@ import { assertFeature } from "../dialect/features.ts"
 import { InternalError, InvalidDdlError } from "../errors.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import { quoteStringLiteral, validateDataType, validateFunctionName } from "../utils/security.ts"
+import { printBodyTrigger, printDropBodyTrigger } from "./ddl-triggers.ts"
 import type { DDLPrinter } from "./ddl.ts"
 import { withTextCounts } from "./row-count.ts"
 
@@ -299,26 +300,29 @@ export function printDropFunction(printer: DDLPrinter, node: DropFunctionNode): 
  * Emit `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER "name" <timing>
  * <event>[ OR <event> ...][ OF "col"[, ...]] ON "table"
  * [DEFERRABLE [INITIALLY DEFERRED]] FOR EACH ROW|STATEMENT
- * [WHEN (expr)] EXECUTE FUNCTION "fn"(args)`.
+ * [WHEN (expr)] EXECUTE FUNCTION "fn"(args)` on PostgreSQL; the other databases take the
+ * statements in its place.
  *
  * @internal
  */
 export function printCreateTrigger(printer: DDLPrinter, node: CreateTriggerNode): string {
   assertFeature(printer.info, "CREATE_TRIGGER")
-  validateFunctionName(node.name)
+  if (printer.dialect === "pg") validateFunctionName(node.name)
   if (!node.table) {
     throw new InvalidDdlError(
       `CREATE TRIGGER "${node.name}": .on(table) is required before compiling.`,
     )
   }
-  if (!node.functionName) {
-    throw new InvalidDdlError(
-      `CREATE TRIGGER "${node.name}": .executeFunction(name) is required before compiling.`,
-    )
-  }
-  validateFunctionName(node.functionName)
-  if (node.functionSchema !== undefined) {
-    validateFunctionName(node.functionSchema)
+  if (printer.dialect === "pg") {
+    if (!node.functionName) {
+      throw new InvalidDdlError(
+        `CREATE TRIGGER "${node.name}": .executeFunction(name) is required before compiling.`,
+      )
+    }
+    validateFunctionName(node.functionName)
+    if (node.functionSchema !== undefined) {
+      validateFunctionName(node.functionSchema)
+    }
   }
   if (!node.events || node.events.length === 0) {
     throw new InvalidDdlError(
@@ -346,6 +350,16 @@ export function printCreateTrigger(printer: DDLPrinter, node: CreateTriggerNode)
         `CREATE TRIGGER "${node.name}": event must be INSERT / UPDATE / DELETE / TRUNCATE, got ${JSON.stringify(e)}.`,
       )
     }
+  }
+  if (printer.dialect !== "pg") {
+    return printBodyTrigger(node, printer.dialect, printer.info, (part) => {
+      const bound = printer.params.length
+      const sql = printer.printExpr(part)
+      if (printer.params.length === bound) return sql
+      throw new InvalidDdlError(
+        `CREATE TRIGGER "${node.name}": it binds a value, and a trigger has no parameters; write the value into the SQL text, as sql.lit() does.`,
+      )
+    })
   }
   if (node.constraint?.deferrable) {
     // PG: `CONSTRAINT TRIGGER` must be AFTER + FOR EACH ROW.
@@ -403,6 +417,7 @@ export function printCreateTrigger(printer: DDLPrinter, node: CreateTriggerNode)
 /** @internal */
 export function printDropTrigger(printer: DDLPrinter, node: DropTriggerNode): string {
   assertFeature(printer.info, "CREATE_TRIGGER")
+  if (printer.dialect !== "pg") return printDropBodyTrigger(node, printer.dialect, printer.info)
   validateFunctionName(node.name)
   if (!node.table) {
     throw new InvalidDdlError(

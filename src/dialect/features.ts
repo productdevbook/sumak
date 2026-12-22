@@ -1339,17 +1339,15 @@ export const FEATURES = {
     hint: "Create the function with the tool of your database.",
   },
   /**
-   * `CREATE TRIGGER` as standalone DDL referencing a function by name
-   * (ADR 005, Phase 1). PostgreSQL only for the first cut — MySQL's
-   * trigger grammar embeds the body inline (no `EXECUTE FUNCTION` form
-   * and no `FOR EACH STATEMENT`); MSSQL uses a different surface
-   * altogether; SQLite has triggers but with a body-inline grammar
-   * unique to SQLite. Non-PG dialects throw via this gate.
+   * `CREATE TRIGGER`. PostgreSQL runs a function by name; the others hold
+   * the statements in the trigger, and each lacks some of the clauses
+   * (several events, `UPDATE OF`, `WHEN`, `BEFORE`), which the printer
+   * refuses one by one.
    */
   CREATE_TRIGGER: {
-    label: "CREATE TRIGGER (PG)",
-    dialects: ["pg"],
-    since: { pg: "15" },
+    label: "CREATE TRIGGER",
+    dialects: ["pg", "mysql", "sqlite", "mssql"],
+    since: { pg: "15", mysql: "8.4", mariadb: "10.11", sqlite: "3.45", mssql: "2019" },
     hint: "Create the trigger with the tool of your database.",
   },
   /**

@@ -37,7 +37,7 @@ import type {
 } from "../schema/table.ts"
 import { collationOn } from "../utils/collation.ts"
 import { asNestedStatement } from "../utils/nested-statement.ts"
-import { defaultNodeFromDef, normalizeSchema, splitSchema } from "./diff.ts"
+import { defaultNodeFromDef, normalizeSchema, splitSchema, withOwnTriggers } from "./diff.ts"
 import type { SchemaDef } from "./diff.ts"
 import { callNames, noteReferences, tableNames, viewDeps } from "./schema-objects.ts"
 import type { RlsMode } from "./schema-policies.ts"
@@ -133,9 +133,14 @@ type SnapshotFunction = Omit<CreateFunctionNode, "type" | "args" | "body" | "orR
   readonly calls?: readonly string[]
 }
 
-type SnapshotTrigger = Omit<CreateTriggerNode, "type" | "when" | "functionArgs" | "orReplace"> & {
+type SnapshotTrigger = Omit<
+  CreateTriggerNode,
+  "type" | "when" | "functionArgs" | "body" | "orReplace"
+> & {
   readonly when?: string
   readonly functionArgs?: readonly string[]
+  /** The statements for the dialect of the snapshot, by its name. */
+  readonly body?: Readonly<Record<string, readonly string[]>>
 }
 
 type SnapshotPolicy = Omit<CreatePolicyNode, "type" | "using" | "withCheck"> & {
@@ -192,7 +197,7 @@ export function isSchemaSnapshot(value: unknown): value is SchemaSnapshot {
  */
 export function serializeSchema(schema: AnySchema | SchemaDef, dialect: Dialect): SchemaSnapshot {
   const print = partPrinter(dialect)
-  const parts = splitSchema(schema)
+  const parts = withOwnTriggers(splitSchema(schema), dialect)
   const names = new Set([...Object.keys(parts.tables), ...Object.keys(parts.views)])
   const viewsOf = viewDeps(parts.views)
   const reads = (node: unknown, own: string): string[] =>
@@ -247,12 +252,13 @@ export function serializeSchema(schema: AnySchema | SchemaDef, dialect: Dialect)
       }
     }),
     triggers: parts.triggers.map((node) => {
-      const { type: _type, orReplace: _orReplace, when, functionArgs, ...rest } = node
+      const { type: _type, orReplace: _orReplace, when, functionArgs, body, ...rest } = node
       const where = `trigger "${node.name}"`
       return {
         ...rest,
         when: optional(when, where),
         functionArgs: functionArgs?.map((arg) => print(arg, where)),
+        body: mapBody(body, (statement) => print(statement, where)),
       }
     }),
     rls: parts.rls,
@@ -299,7 +305,10 @@ export function splitWithSnapshot(
     )
   }
   const shared = new SharedNodes(partPrinter(dialect as Dialect))
-  return { after: shareParts(after, shared), before: reviveSnapshot(before, shared) }
+  return {
+    after: shareParts(withOwnTriggers(after, dialect), shared),
+    before: reviveSnapshot(before, shared),
+  }
 }
 
 type Print = (part: ExpressionNode | CreateViewNode | CreateFunctionNode, where: string) => string
@@ -317,6 +326,16 @@ function partPrinter(dialect: Dialect): Print {
       `${where} binds a value, and DDL has no parameters; write the value into the SQL text`,
     )
   }
+}
+
+function mapBody<A, B>(
+  body: Readonly<Record<string, readonly A[] | undefined>> | undefined,
+  map: (statement: A) => B,
+): Record<string, B[]> | undefined {
+  if (body === undefined) return undefined
+  return Object.fromEntries(
+    Object.entries(body).map(([dialect, statements]) => [dialect, (statements ?? []).map(map)]),
+  )
 }
 
 const rawNode = (sql: string): ExpressionNode => ({ type: "raw", sql, params: [] })
@@ -411,6 +430,9 @@ function shareParts(parts: Parts, shared: SharedNodes): Parts {
         ...(node.functionArgs === undefined
           ? {}
           : { functionArgs: node.functionArgs.map((arg) => shared.expression(arg, where)) }),
+        ...(node.body === undefined
+          ? {}
+          : { body: mapBody(node.body, (statement) => shared.expression(statement, where)) }),
       }
     }),
     policies: parts.policies.map((node) => {
@@ -717,13 +739,14 @@ export function reviveSnapshot(snapshot: SchemaSnapshot, shared?: SharedNodes): 
           noteReferences<FunctionBodyNode>({ type: "raw_function_body", text: body }, { calls }),
       }
     }),
-    triggers: snapshot.triggers.map(({ when, functionArgs, ...rest }) => ({
+    triggers: snapshot.triggers.map(({ when, functionArgs, body, ...rest }) => ({
       ...rest,
       type: "create_trigger",
       ...(when === undefined ? {} : { when: expression(when) }),
       ...(functionArgs === undefined
         ? {}
         : { functionArgs: functionArgs.map((arg) => expression(arg)) }),
+      ...(body === undefined ? {} : { body: mapBody(body, (sql) => expression(sql)) }),
     })),
     rls: snapshot.rls,
     policies: snapshot.policies.map(({ using, withCheck, calls, ...rest }) => ({

@@ -181,9 +181,12 @@ export interface IntrospectedTrigger {
   readonly forEach: "ROW" | "STATEMENT"
   /** SQL text of the WHEN condition, without the outer parentheses. */
   readonly when?: string
+  /** Empty for a trigger with a `body`. */
   readonly functionName: string
   readonly functionSchema?: string
   readonly functionArgs?: readonly string[]
+  /** The statements of a trigger of MySQL, MariaDB, SQLite or SQL Server, without `BEGIN … END`. */
+  readonly body?: string
   readonly constraint?: { readonly initiallyDeferred: boolean }
 }
 

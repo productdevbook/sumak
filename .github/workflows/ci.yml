@@ -252,6 +252,10 @@ jobs:
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 120000
           test/integration/dockerized/sql-files-live.test.ts
+      - name: 🧪 Triggers on MySQL and SQL Server
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/triggers-live.test.ts
 
   live-postgres:
     runs-on: ubuntu-latest
@@ -391,6 +395,7 @@ jobs:
           test/integration/dockerized/mysql-filters.test.ts
           test/integration/dockerized/from-sources-mysql.test.ts
           test/integration/dockerized/introspect-corpus-mysql.test.ts
+          test/integration/dockerized/triggers-live.test.ts
           test/integration/dockerized/json-from-mariadb.test.ts
           test/integration/dockerized/computed-values.test.ts
           test/integration/dockerized/relation-filters.test.ts
@@ -560,6 +565,7 @@ jobs:
           test/integration/sqlite-grouping-upsert.test.ts
           test/integration/sqlite-strict.test.ts
           test/integration/transaction-sqlite.test.ts
+          test/integration/triggers-sqlite.test.ts
           test/drivers/better-sqlite3.test.ts
           test/drivers/conformance/better-sqlite3.test.ts
           test/drivers/better-sqlite3-codec.test.ts

@@ -7,6 +7,7 @@ import { quote as quoteInput } from "../utils/quote.ts"
 import { isDefaultName, ownType } from "./own-type.ts"
 import type { ReadType } from "./own-type.ts"
 import { generatedExpression, indexTerms, namedKeys } from "./sqlite-sql.ts"
+import { introspectTriggers } from "./triggers.ts"
 import type {
   IntrospectedColumn,
   IntrospectedConstraints,
@@ -250,9 +251,11 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
     out.push(entry)
   }
 
+  const triggers = await introspectTriggers(driver, "sqlite", undefined, warnings)
   return {
     dialect: "sqlite",
     tables: out,
+    ...(triggers.length > 0 ? { triggers } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
   }
 }

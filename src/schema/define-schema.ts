@@ -179,6 +179,10 @@ export interface Schema<T extends TablesConfig = any, V = any, F = any, R = any,
     define: (context: FunctionContext<Readable<T, V>, F>) => NF,
   ): Schema<T, V, F & NF, R, Rel>
 
+  /**
+   * Triggers on the tables: on PostgreSQL with `.executeFunction(key)`, on MySQL, MariaDB, SQLite
+   * and SQL Server with the statements of `.body({ … })`. One trigger can have both.
+   */
   triggers(
     define: (context: TriggerContext<DbOf<T>, keyof F & string>) => readonly CreateTriggerNode[],
   ): Schema<T, V, F, R, Rel>
@@ -606,9 +610,9 @@ function withFunction(state: State, node: CreateFunctionNode, key?: string): Sta
 }
 
 function withTrigger(state: State, node: CreateTriggerNode, onlyTables: boolean): State {
-  if (node.type !== "create_trigger" || !node.table || !node.functionName) {
+  if (node.type !== "create_trigger" || !node.table || (!node.functionName && !node.body)) {
     throw new InvalidSchemaError(
-      "defineSchema: triggers must be createTrigger(...).on(table).executeFunction(name).build() results",
+      "defineSchema: triggers must be createTrigger(...).on(table).executeFunction(name).build() results, or have .body({ ... }) in place of the function",
     )
   }
   if (onlyTables && !(joinTableKey(node.schema, node.table) in state.normalized)) {

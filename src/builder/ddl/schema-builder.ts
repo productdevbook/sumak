@@ -622,11 +622,12 @@ export class SchemaBuilder {
   }
 
   /**
-   * `CREATE TRIGGER` — PostgreSQL only (ADR 005 Phase 1). Full grammar
-   * surface: BEFORE / AFTER / INSTEAD OF, multi-event (`AFTER INSERT
+   * `CREATE TRIGGER`: BEFORE / AFTER / INSTEAD OF, multi-event (`AFTER INSERT
    * OR UPDATE OR DELETE`), `UPDATE OF (cols)`, FOR EACH ROW /
    * STATEMENT, optional `WHEN` predicate, `EXECUTE FUNCTION fn(args)`,
-   * and constraint-trigger DEFERRABLE / INITIALLY DEFERRED.
+   * and constraint-trigger DEFERRABLE / INITIALLY DEFERRED. MySQL, MariaDB,
+   * SQLite and SQL Server take the statements of `.body({ … })` in place of
+   * the function, and throw on a form they lack.
    *
    * ```ts
    * import { ddl } from "sumak/ddl"
@@ -640,15 +641,12 @@ export class SchemaBuilder {
    *   .executeFunction("log_user_change")
    *   .build()
    * ```
-   *
-   * PG only — refused on MySQL / SQLite / MSSQL via the
-   * `CREATE_TRIGGER` feature gate.
    */
   createTrigger(name: string): CreateTriggerBuilder {
     return new CreateTriggerBuilder(name)
   }
 
-  /** `DROP TRIGGER [IF EXISTS] <name> ON <table> [CASCADE]`. PG only. */
+  /** `DROP TRIGGER [IF EXISTS] <name>`, on PostgreSQL with `ON <table> [CASCADE]`. */
   dropTrigger(name: string): DropTriggerBuilder {
     return new DropTriggerBuilder(name)
   }

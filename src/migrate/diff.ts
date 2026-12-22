@@ -40,6 +40,7 @@ import type {
   TableConstraints,
   TableDefinition,
 } from "../schema/table.ts"
+import { triggerFor } from "../schema/trigger-body.ts"
 import type { SQLDialect } from "../types.ts"
 import { collationOn, sameCollation } from "../utils/collation.ts"
 import { oldEnumName } from "../utils/constraint-name.ts"
@@ -289,7 +290,10 @@ export function diffSchemas(
 ): DDLNode[] {
   const { before: given, after } = isSchemaSnapshot(beforeInput)
     ? splitWithSnapshot(beforeInput, splitSchema(afterInput), options.dialect)
-    : { before: splitSchema(beforeInput), after: splitSchema(afterInput) }
+    : {
+        before: withOwnTriggers(splitSchema(beforeInput), options.dialect),
+        after: withOwnTriggers(splitSchema(afterInput), options.dialect),
+      }
   const dialect = typeof options.dialect === "object" ? options.dialect.name : options.dialect
   const opts = { ...options, dialect }
   const beforeNorm = normalizeSchema(given.tables)
@@ -443,6 +447,13 @@ export function diffSchemas(
   }
   const validate: DDLNode[] = []
   const settle: DDLNode[] = []
+  const droppedTriggers = new Set(routineDiff.dropTriggers.map((n) => n.name.toLowerCase()))
+  const createdTriggers = new Set(routineDiff.createTriggers.map((n) => n.name))
+  const wantedTriggers = new Set(after.triggers.map((n) => n.name))
+  const keptTriggers = [
+    ...after.triggers.filter((n) => !createdTriggers.has(n.name)),
+    ...(ignoreRemovals ? before.triggers.filter((n) => !wantedTriggers.has(n.name)) : []),
+  ]
   for (const t of shared) {
     const was = renaming.backward.table(t)
     const altered = diffTable(
@@ -468,6 +479,8 @@ export function diffSchemas(
         tableRenames,
         keepRemoved: ignoreRemovals,
         alterConstraints: opts.alterConstraints === true,
+        droppedTriggers,
+        triggers: keptTriggers.filter((n) => n.table === t),
       })
     } else if (opts.dialect === undefined || opts.dialect === "pg") {
       const online = onlineTable({
@@ -1893,6 +1906,15 @@ export function splitSchema(input: SchemaLike | SchemaSnapshot): {
     rls: {},
     policies: [],
   }
+}
+
+/** The triggers as the dialect runs them: a body for another one is no part of the comparison. */
+export function withOwnTriggers<P extends { readonly triggers: readonly CreateTriggerNode[] }>(
+  parts: P,
+  dialect: DialectLike | undefined,
+): P {
+  if (dialect === undefined || parts.triggers.length === 0) return parts
+  return { ...parts, triggers: parts.triggers.map((node) => triggerFor(node, dialect)) }
 }
 
 function assertNoDanglingCalls(

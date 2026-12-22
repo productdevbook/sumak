@@ -231,6 +231,18 @@ export function lowerSchema(schema: AnySchema): Lowered {
             ...(t.when === undefined
               ? {}
               : { when: mapExpression(t.when, names, joinTableKey(t.schema, t.table)) }),
+            ...(t.body === undefined
+              ? {}
+              : {
+                  body: Object.fromEntries(
+                    Object.entries(t.body).map(([dialect, statements]) => [
+                      dialect,
+                      (statements ?? []).map((s) =>
+                        mapExpression(s, names, joinTableKey(t.schema, t.table)),
+                      ),
+                    ]),
+                  ),
+                }),
           }
         }),
         policies: schema.objects.policies.map((p: CreatePolicyNode) => ({

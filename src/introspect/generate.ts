@@ -129,7 +129,7 @@ function keyOf(names: Naming, table: string, column: string): string {
  *    security or policies, the output is a `defineSchema({ tables, enums })` module
  *    chained with `.functions()`, `.views()`, `.triggers()`, `.rls()` and `.policies()`.
  *    Enums become `namedEnum(...)` constants and their columns `<enum>.column()`.
- *    Views, function bodies, trigger WHEN and policy USING / WITH CHECK are the SQL
+ *    Views, function bodies, trigger bodies, trigger WHEN and policy USING / WITH CHECK are the SQL
  *    text the catalog reports, emitted as `fromSql(sql\`…\`)`, `sql\`…\`` or
  *    `.rawBody(…)` — plpgsql is never turned back into the typed builder, and a view
  *    read from the catalog has untyped rows. A materialized view is `materialized(fromSql(…))`
@@ -268,7 +268,9 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
   if (keptTriggers.length > 0) {
     chain.push(`${indent}  .triggers(({ createTrigger }) => [`)
     for (const t of keptTriggers)
-      chain.push(...renderTrigger(t, functions, functionKeys, indent + "    ", usage, names))
+      chain.push(
+        ...renderTrigger(t, functions, functionKeys, indent + "    ", usage, names, schema.dialect),
+      )
     chain.push(`${indent}  ])`)
   }
   for (const t of triggers) {
@@ -795,6 +797,7 @@ function renderTrigger(
   indent: string,
   usage: Usage,
   names: Naming,
+  dialect: Dialect,
 ): string[] {
   const table = joinTableKey(t.schema, t.table)
   const lines = [
@@ -810,6 +813,11 @@ function renderTrigger(
   }
   lines.push(`${indent}  .${t.forEach === "ROW" ? "forEachRow" : "forEachStatement"}()`)
   if (t.when !== undefined) lines.push(`${indent}  .when(${sqlTemplate(t.when, usage)})`)
+  if (t.body !== undefined) {
+    lines.push(`${indent}  .body({ ${dialect}: ${sqlTemplate(t.body, usage)} })`)
+    lines.push(`${indent}  .build(),`)
+    return lines
+  }
   const managed = functions.findIndex(
     (f) => f.name === t.functionName && f.schema === t.functionSchema,
   )

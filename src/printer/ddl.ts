@@ -170,7 +170,7 @@ const FILTER_OPERATORS: ReadonlySet<string> = new Set(["=", "<>", "!=", "<", "<=
 export class DDLPrinter {
   readonly dialect: SQLDialect
   readonly info: DialectLike
-  private params: unknown[] = []
+  params: unknown[] = []
   readonly selectPrinter?: SelectPrinter
 
   constructor(dialect: SQLDialect, selectPrinter?: SelectPrinter, info?: DialectLike) {

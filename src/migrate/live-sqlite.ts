@@ -8,6 +8,7 @@ import { introspectSqlite, sqliteTypeName } from "../introspect/sqlite.ts"
 import type { IntrospectedTable } from "../introspect/types.ts"
 import { ColumnBuilder } from "../schema/column.ts"
 import type { ColumnDef } from "../schema/column.ts"
+import { isSchema, managedKinds } from "../schema/define-schema.ts"
 import { withSqliteOptions } from "../schema/table.ts"
 import type { ForeignKeyDef, IndexDef, NormalizedTable, TableConstraints } from "../schema/table.ts"
 import { columnConstraintName } from "../utils/constraint-name.ts"
@@ -17,6 +18,8 @@ import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
 import type { DiffOptions, SchemaLike } from "./diff.ts"
 import { keptDeferral, liveBuilder, mergedColumn, raw, same } from "./live-shared.ts"
 import type { LiveColumn, Outcome } from "./live-shared.ts"
+import { brandedSchema } from "./live-sql.ts"
+import { readLiveTriggers } from "./live-triggers.ts"
 import type { LiveSchema } from "./live.ts"
 import { noteSqliteTable } from "./rebuild-sqlite.ts"
 import type { SqliteTableFacts } from "./rebuild-sqlite.ts"
@@ -665,7 +668,26 @@ export async function readLiveSqlite(
         const old = sideOf(await readState(tx), isScratch, strip)
         live = underNewNames(live, renaming.forward, old, scratch, strip)
       }
-      result = compose(desiredTables, live, scratch, strip, excluded, renaming)
+      const out: Outcome = { removals: [], warnings: [] }
+      const tables = compose(desiredTables, live, scratch, strip, excluded, renaming, out)
+      const before =
+        isSchema(desired) && managedKinds(desired).has("triggers")
+          ? brandedSchema(
+              tables,
+              {},
+              await readLiveTriggers({
+                db,
+                driver: tx,
+                dialect: "sqlite",
+                declared: spec.triggers,
+                tables: desiredTables,
+                excluded,
+                renaming,
+                out,
+              }),
+            )
+          : tables
+      result = { before, removals: out.removals, warnings: out.warnings }
       throw new RolledBack()
     })
   } catch (err) {
@@ -725,8 +747,8 @@ function compose(
   strip: (s: string) => string,
   excluded: (name: string) => boolean,
   renaming: Renaming,
-): LiveSchema {
-  const out: Outcome = { removals: [], warnings: [] }
+  out: Outcome,
+): Record<string, NormalizedTable> {
   const tables: Record<string, NormalizedTable> = {}
   for (const [name, l] of live.tables) {
     const user = desired[name]
@@ -845,9 +867,5 @@ function compose(
     const undeclared = uncompared.filter((f) => !declared.some((d) => sameTarget(d, f)))
     noteSqliteTable(tables[name], factsOf(l, live, undeclared))
   }
-  return {
-    before: restoreNames(tables, renaming),
-    removals: out.removals,
-    warnings: out.warnings,
-  }
+  return restoreNames(tables, renaming)
 }

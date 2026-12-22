@@ -16,8 +16,12 @@ export interface SchemaInfo {
 export function schemaInfo(schema: AnySchema, dialect: Dialect): SchemaInfo {
   const db = sumak({ dialect, schema })
   const names = nameMapOf(schema)
+  // Describing a query runs none, and MySQL may ask for a privilege to create a trigger.
+  const nodes = diffSchemas({}, schema, { dialect }).filter(
+    (node) => dialect.name === "pg" || node.type !== "create_trigger",
+  )
   return {
-    ddl: diffSchemas({}, schema, { dialect: dialect.name }).map((node) => compileDDL(db, node).sql),
+    ddl: nodes.map((node) => compileDDL(db, node).sql),
     tables: Object.fromEntries(
       Object.keys(schema.normalized).map((key) => [
         key,

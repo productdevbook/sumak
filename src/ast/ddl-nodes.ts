@@ -1908,9 +1908,12 @@ export interface CreateTriggerNode {
   updateOf?: string[]
   forEach: "ROW" | "STATEMENT"
   when?: ExpressionNode
+  /** Empty for a trigger that has only a `body`. */
   functionName: string
   functionSchema?: string
   functionArgs?: ExpressionNode[]
+  /** The statements for the databases whose triggers have no function. */
+  body?: { readonly [D in "mysql" | "mariadb" | "sqlite" | "mssql"]?: readonly ExpressionNode[] }
   orReplace?: boolean
   constraint?: { deferrable?: boolean; initiallyDeferred?: boolean }
 }
