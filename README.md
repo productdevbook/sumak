@@ -108,7 +108,7 @@ db.selectFrom("users")
 The pages are in [`docs/`](./docs/index.md).
 
 > [!NOTE]
-> Coming from sumak 0.8? In 0.9 the config of the CLI takes the `sumak()` instance of the app, and a script that applies statements which lose data passes `--yes`; the supported versions of the database clients are peer dependencies. See [MIGRATION.md](./MIGRATION.md#08-to-09); it also has the guides [from 0.7](./MIGRATION.md#07-to-08), [from 0.6](./MIGRATION.md#06-to-07), [from 0.5](./MIGRATION.md#05-to-06), [from 0.4](./MIGRATION.md#04-to-05), [from 0.3](./MIGRATION.md#03-to-04) and [from 0.2](./MIGRATION.md#02-to-03), with every breaking change before and after. From 0.3, `npx sumak-codemod 1.0 --dry-run` shows what [the codemod](./MIGRATION.md#from-03-with-the-codemod) rewrites for you.
+> Coming from sumak 0.8? In 0.9 the config of the CLI takes the `sumak()` instance of the app, and a script that applies statements which lose data passes `--yes`; the supported versions of the database clients are peer dependencies. See [MIGRATION.md](./MIGRATION.md#08-to-09); it also has the guides [from 0.7](./MIGRATION.md#07-to-08), [from 0.6](./MIGRATION.md#06-to-07), [from 0.5](./MIGRATION.md#05-to-06), [from 0.4](./MIGRATION.md#04-to-05), [from 0.3](./MIGRATION.md#03-to-04) and [from 0.2](./MIGRATION.md#02-to-03), with every breaking change before and after. For 0.3, 1.0 comes with [a codemod](./MIGRATION.md#from-03-with-the-codemod).
 
 **Start**
 

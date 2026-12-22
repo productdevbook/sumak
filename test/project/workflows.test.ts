@@ -168,7 +168,14 @@ describe("the release of the codemod", () => {
     expect(look).toBeLessThan(script.indexOf("npm publish"))
     expect(script).toContain('if [ -n "$found" ]')
     expect(script).toContain('elif ! grep -q E404 "$RUNNER_TEMP/view.log"')
-    expect(script.match(/\bexit [01]\b/g)).toEqual(["exit 0", "exit 1"])
+    expect(script.match(/\bexit [01]\b/g)).toEqual(["exit 0", "exit 1", "exit 0"])
+  })
+
+  it("skips with a notice while the package is not on npm and no token is set", () => {
+    const skip = script.slice(script.indexOf('elif [ -z "$NODE_AUTH_TOKEN" ] &&'))
+    expect(skip).toMatch(
+      /^elif .* &&\s+! npm view sumak-codemod name .* &&\s+grep -q E404 .*; then\s+echo "::notice::.*"\s+exit 0\s+fi\s+npm publish /,
+    )
   })
 })
 
