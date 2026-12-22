@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { col, eq, lit } from "../src/ast/expression.ts"
 import type { DeleteNode, JoinNode } from "../src/ast/nodes.ts"
-import { createDeleteNode, createInsertNode, tableRef } from "../src/ast/nodes.ts"
+import { tableRef } from "../src/ast/nodes.ts"
 import { pgDialect } from "../src/dialect/pg.ts"
 import { OptimisticLockPlugin } from "../src/plugin/optimistic-lock.ts"
 import { MysqlPrinter } from "../src/printer/mysql.ts"
@@ -11,6 +11,7 @@ import { SqlitePrinter } from "../src/printer/sqlite.ts"
 import { integer, serial } from "../src/schema/column.ts"
 import { defineSchema } from "../src/schema/define-schema.ts"
 import { sumak } from "../src/sumak.ts"
+import { createDeleteNode, createInsertNode } from "./helpers/nodes.ts"
 
 describe("Audit #19 regressions", () => {
   describe("INSERT column / value dimension check", () => {

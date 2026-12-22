@@ -1,5 +1,5 @@
 import { col, eq, fn, lit } from "../../src/ast/expression.ts"
-import { typedCol, typedEq } from "../../src/ast/typed-expression.ts"
+import { typedCol } from "../../src/ast/typed-expression.ts"
 import { createView } from "../../src/builder/ddl/create-view.ts"
 import { createFunction } from "../../src/builder/ddl/function.ts"
 import { triggerScope } from "../../src/builder/ddl/plpgsql.ts"
@@ -13,6 +13,7 @@ import { defineSchema } from "../../src/schema/define-schema.ts"
 import { namedEnum } from "../../src/schema/named-enum.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import { sumak } from "../../src/sumak.ts"
+import { typedEq } from "../helpers/typed-expression.ts"
 
 export interface Variant {
   enumValues?: [string, ...string[]]

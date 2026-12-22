@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { col, fn, lit, param, subquery } from "../../../src/ast/expression.ts"
-import { createInsertNode, createSelectNode } from "../../../src/ast/nodes.ts"
+import { createSelectNode } from "../../../src/ast/nodes.ts"
 import type { ExpressionNode, InsertNode, SelectNode } from "../../../src/ast/nodes.ts"
 import { mysqlDialect } from "../../../src/dialect/mysql.ts"
 import { audit, multiTenant } from "../../../src/plugin/factories.ts"
@@ -9,6 +9,7 @@ import { integer, serial, timestamp, varchar } from "../../../src/schema/column.
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { sumak } from "../../../src/sumak.ts"
 import { escapeLike } from "../../../src/utils/like.ts"
+import { createInsertNode } from "../../helpers/nodes.ts"
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
 const enabled = env?.INTEGRATION_DB === "1"

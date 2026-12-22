@@ -1,16 +1,7 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { beforeAll, describe, expect, it } from "vitest"
 
-import {
-  typedAdd,
-  typedCol,
-  typedGt,
-  typedGte,
-  typedLit,
-  typedLte,
-  typedMul,
-  typedSub,
-} from "../../src/ast/typed-expression.ts"
+import { typedCol } from "../../src/ast/typed-expression.ts"
 import { createFunction } from "../../src/builder/ddl/function.ts"
 import { triggerScope } from "../../src/builder/ddl/plpgsql.ts"
 import { createTrigger } from "../../src/builder/ddl/trigger.ts"
@@ -19,6 +10,15 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import {
+  typedAdd,
+  typedGt,
+  typedGte,
+  typedLit,
+  typedLte,
+  typedMul,
+  typedSub,
+} from "../helpers/typed-expression.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
 
 // Issue #91 asks for database infrastructure to live in the codebase as typed

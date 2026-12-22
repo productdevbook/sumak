@@ -2,7 +2,7 @@ import { AbilityBuilder, createMongoAbility } from "@casl/ability"
 import { describe, expect, it } from "vitest"
 
 import { col, param } from "../../src/ast/expression.ts"
-import { createInsertNode, createSelectNode } from "../../src/ast/nodes.ts"
+import { createSelectNode } from "../../src/ast/nodes.ts"
 import type { InsertNode, SelectNode } from "../../src/ast/nodes.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
@@ -17,6 +17,7 @@ import { integer, serial, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import type { SQLDialect } from "../../src/types.ts"
+import { createInsertNode } from "../helpers/nodes.ts"
 
 const table = () => ({
   id: serial().primaryKey(),

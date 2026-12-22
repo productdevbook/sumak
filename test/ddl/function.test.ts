@@ -1,7 +1,7 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { typedAdd, typedCol, typedLit, typedMul } from "../../src/ast/typed-expression.ts"
+import { typedCol } from "../../src/ast/typed-expression.ts"
 import { arg, createFunction, dropFunction, compileDDL, ddl } from "../../src/ddl.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
@@ -11,6 +11,7 @@ import { UnsupportedDialectFeatureError, InvalidArgumentError } from "../../src/
 import { integer } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { typedAdd, typedLit, typedMul } from "../helpers/typed-expression.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
 

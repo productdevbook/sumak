@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest"
 
 import { col, param } from "../../src/ast/expression.ts"
-import { createInsertNode, createSelectNode } from "../../src/ast/nodes.ts"
+import { createSelectNode } from "../../src/ast/nodes.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { multiTenant } from "../../src/plugin/factories.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { createInsertNode } from "../helpers/nodes.ts"
 
 const tables = {
   users: { id: serial().primaryKey(), userName: text().notNull(), orgId: integer() },

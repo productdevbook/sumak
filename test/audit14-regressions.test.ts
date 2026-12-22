@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest"
 
-import { createDeleteNode, createMergeNode, createUpdateNode } from "../src/ast/nodes.ts"
 import type { DeleteNode, MergeNode, SubqueryNode, UpdateNode } from "../src/ast/nodes.ts"
 import { mssqlDialect } from "../src/dialect/mssql.ts"
 import { UnsupportedDialectFeatureError } from "../src/errors.ts"
@@ -11,6 +10,7 @@ import { val } from "../src/query/expression.ts"
 import { serial, text } from "../src/schema/column.ts"
 import { defineSchema } from "../src/schema/define-schema.ts"
 import { sumak } from "../src/sumak.ts"
+import { createDeleteNode, createMergeNode, createUpdateNode } from "./helpers/nodes.ts"
 
 describe("Audit #14 regressions", () => {
   describe("MSSQL UPDATE/DELETE with LIMIT/ORDER BY", () => {

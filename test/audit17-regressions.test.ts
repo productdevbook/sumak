@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { MergeNode, SelectNode } from "../src/ast/nodes.ts"
-import { createMergeNode, createSelectNode } from "../src/ast/nodes.ts"
+import { createSelectNode } from "../src/ast/nodes.ts"
 import { UnsupportedDialectFeatureError } from "../src/errors.ts"
 import { MultiTenantPlugin } from "../src/plugin/multi-tenant.ts"
 import { PluginManager } from "../src/plugin/plugin-manager.ts"
@@ -9,6 +9,7 @@ import { DDLPrinter } from "../src/printer/ddl.ts"
 import { MysqlPrinter } from "../src/printer/mysql.ts"
 import { PgPrinter } from "../src/printer/pg.ts"
 import { SqlitePrinter } from "../src/printer/sqlite.ts"
+import { createMergeNode } from "./helpers/nodes.ts"
 
 describe("Audit #17 regressions", () => {
   describe("Plugin walker descends into WHERE/HAVING subqueries", () => {
@@ -57,7 +58,7 @@ describe("Audit #17 regressions", () => {
     })
 
     it("UPDATE ... WHERE EXISTS (SELECT FROM target) filters the inner SELECT", async () => {
-      const { createUpdateNode } = await import("../src/ast/nodes.ts")
+      const { createUpdateNode } = await import("./helpers/nodes.ts")
       const innerOrders: SelectNode = {
         ...createSelectNode(),
         from: { type: "table_ref", name: "orders" },
@@ -72,7 +73,7 @@ describe("Audit #17 regressions", () => {
     })
 
     it("DELETE ... WHERE id IN (SELECT FROM target) filters the inner SELECT", async () => {
-      const { createDeleteNode } = await import("../src/ast/nodes.ts")
+      const { createDeleteNode } = await import("./helpers/nodes.ts")
       const innerOrders: SelectNode = {
         ...createSelectNode(),
         from: { type: "table_ref", name: "orders" },

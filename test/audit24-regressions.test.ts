@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest"
 
 import type { InsertNode, JsonAccessNode, SelectNode } from "../src/ast/nodes.ts"
-import { createInsertNode, createSelectNode } from "../src/ast/nodes.ts"
+import { createSelectNode } from "../src/ast/nodes.ts"
 import { MssqlPrinter } from "../src/printer/mssql.ts"
 import { MysqlPrinter } from "../src/printer/mysql.ts"
 import { SqlitePrinter } from "../src/printer/sqlite.ts"
+import { createInsertNode } from "./helpers/nodes.ts"
 
 const selectJsonAccess = (op: "->" | "->>", path: string): SelectNode => ({
   ...createSelectNode(),

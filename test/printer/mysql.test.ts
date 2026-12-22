@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest"
 
 import { col, eq, param, star } from "../../src/ast/expression.ts"
-import { createInsertNode } from "../../src/ast/nodes.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { MysqlPrinter } from "../../src/printer/mysql.ts"
-import { insertNode, selectNode, updateNode } from "../helpers/nodes.ts"
+import { createInsertNode, insertNode, selectNode, updateNode } from "../helpers/nodes.ts"
 
 describe("MysqlPrinter", () => {
   const printer = new MysqlPrinter()

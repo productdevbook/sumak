@@ -3,14 +3,7 @@ import type { PGlite } from "@electric-sql/pglite"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { param } from "../../src/ast/expression.ts"
-import {
-  createDeleteNode,
-  createInsertNode,
-  createMergeNode,
-  createSelectNode,
-  createUpdateNode,
-  QueryFlags,
-} from "../../src/ast/nodes.ts"
+import { createSelectNode, QueryFlags } from "../../src/ast/nodes.ts"
 import type {
   ASTNode,
   ColumnRefNode,
@@ -31,6 +24,12 @@ import { multiTenant, softDelete } from "../../src/plugin/factories.ts"
 import { integer, serial, text, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import {
+  createDeleteNode,
+  createInsertNode,
+  createMergeNode,
+  createUpdateNode,
+} from "../helpers/nodes.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
 // Two tenants share every table. Each shape below runs as tenant 1 and must

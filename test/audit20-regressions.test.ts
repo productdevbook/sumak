@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest"
 
 import type { MergeNode, SelectNode } from "../src/ast/nodes.ts"
-import { createMergeNode, createSelectNode } from "../src/ast/nodes.ts"
+import { createSelectNode } from "../src/ast/nodes.ts"
 import { SecurityError } from "../src/errors.ts"
 import { normalizeExpression } from "../src/normalize/expression.ts"
 import { MultiTenantPlugin } from "../src/plugin/multi-tenant.ts"
 import { PluginManager } from "../src/plugin/plugin-manager.ts"
 import { DDLPrinter } from "../src/printer/ddl.ts"
 import { PgPrinter } from "../src/printer/pg.ts"
+import { createMergeNode } from "./helpers/nodes.ts"
 
 describe("Audit #20 regressions", () => {
   describe("Plugin walker descends into MERGE ON / WHEN clauses", () => {

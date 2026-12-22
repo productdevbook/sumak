@@ -7,14 +7,9 @@ import type {
   SelectNode,
   TableRefNode,
 } from "../../src/ast/nodes.ts"
-import {
-  createDeleteNode,
-  createInsertNode,
-  createSelectNode,
-  createUpdateNode,
-  tableRef,
-} from "../../src/ast/nodes.ts"
+import { createSelectNode, tableRef } from "../../src/ast/nodes.ts"
 import { ASTWalker } from "../../src/ast/walker.ts"
+import { createDeleteNode, createInsertNode, createUpdateNode } from "../helpers/nodes.ts"
 
 class IdentityWalker extends ASTWalker {}
 

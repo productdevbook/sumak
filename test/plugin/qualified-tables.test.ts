@@ -2,13 +2,7 @@ import { AbilityBuilder, createMongoAbility } from "@casl/ability"
 import { describe, expect, it } from "vitest"
 
 import { param } from "../../src/ast/expression.ts"
-import {
-  createDeleteNode,
-  createInsertNode,
-  createMergeNode,
-  createSelectNode,
-  createUpdateNode,
-} from "../../src/ast/nodes.ts"
+import { createSelectNode } from "../../src/ast/nodes.ts"
 import type {
   ASTNode,
   ColumnRefNode,
@@ -42,6 +36,12 @@ import { integer, serial, text, timestamptz } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { mockDriver } from "../helpers/driver.ts"
+import {
+  createDeleteNode,
+  createInsertNode,
+  createMergeNode,
+  createUpdateNode,
+} from "../helpers/nodes.ts"
 
 const columns = () => ({
   id: serial().primaryKey(),

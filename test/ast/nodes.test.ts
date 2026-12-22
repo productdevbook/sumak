@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import {
-  createDeleteNode,
-  createInsertNode,
-  createSelectNode,
-  createUpdateNode,
-} from "../../src/ast/nodes.ts"
+import { createSelectNode } from "../../src/ast/nodes.ts"
+import { createDeleteNode, createInsertNode, createUpdateNode } from "../helpers/nodes.ts"
 
 describe("AST Node Factories", () => {
   describe("createSelectNode", () => {

@@ -1,14 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { param } from "../../src/ast/expression.ts"
-import {
-  createDeleteNode,
-  createInsertNode,
-  createMergeNode,
-  createSelectNode,
-  createUpdateNode,
-  QueryFlags,
-} from "../../src/ast/nodes.ts"
+import { createSelectNode, QueryFlags } from "../../src/ast/nodes.ts"
 import type {
   ASTNode,
   ColumnRefNode,
@@ -32,6 +25,12 @@ import { PgPrinter } from "../../src/printer/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import {
+  createDeleteNode,
+  createInsertNode,
+  createMergeNode,
+  createUpdateNode,
+} from "../helpers/nodes.ts"
 
 const dialects = {
   pg: () => pgDialect(),

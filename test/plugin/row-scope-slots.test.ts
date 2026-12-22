@@ -2,13 +2,7 @@ import { AbilityBuilder, createMongoAbility } from "@casl/ability"
 import { describe, expect, it } from "vitest"
 
 import { param } from "../../src/ast/expression.ts"
-import {
-  createDeleteNode,
-  createInsertNode,
-  createMergeNode,
-  createSelectNode,
-  createUpdateNode,
-} from "../../src/ast/nodes.ts"
+import { createSelectNode } from "../../src/ast/nodes.ts"
 import type {
   ASTNode,
   ColumnRefNode,
@@ -31,6 +25,12 @@ import { multiTenant, softDelete } from "../../src/plugin/factories.ts"
 import { integer, serial, text, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import {
+  createDeleteNode,
+  createInsertNode,
+  createMergeNode,
+  createUpdateNode,
+} from "../helpers/nodes.ts"
 
 // Every slot of every statement node is classified here. Adding a field to a
 // statement node fails the type check until the field is classified, and a

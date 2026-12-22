@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { col, eq, param, star } from "../src/ast/expression.ts"
 import type { DeleteNode, FunctionCallNode, InsertNode, SelectNode } from "../src/ast/nodes.ts"
-import { createDeleteNode, createInsertNode, createSelectNode, tableRef } from "../src/ast/nodes.ts"
+import { createSelectNode, tableRef } from "../src/ast/nodes.ts"
 import { compileDDL, ddl } from "../src/ddl.ts"
 import { pgDialect } from "../src/dialect/pg.ts"
 import { UnsupportedDialectFeatureError } from "../src/errors.ts"
@@ -14,6 +14,7 @@ import { column } from "../src/query/expression.ts"
 import { serial, text } from "../src/schema/column.ts"
 import { defineSchema } from "../src/schema/define-schema.ts"
 import { sumak } from "../src/sumak.ts"
+import { createDeleteNode, createInsertNode } from "./helpers/nodes.ts"
 
 describe("Audit #5 regressions", () => {
   describe("MSSQL OUTPUT clause handles qualified star", () => {

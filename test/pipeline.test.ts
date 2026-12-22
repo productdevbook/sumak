@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { col, eq } from "../src/ast/expression.ts"
 import { createSelectNode, tableRef } from "../src/ast/nodes.ts"
 import type { SelectNode } from "../src/ast/nodes.ts"
-import { typedAnd, typedCol, typedEq, typedLit } from "../src/ast/typed-expression.ts"
+import { typedCol } from "../src/ast/typed-expression.ts"
 import { pgDialect } from "../src/dialect/pg.ts"
 import { createRule } from "../src/optimize/optimizer.ts"
 import { subqueryFlattening } from "../src/optimize/rules.ts"
@@ -11,6 +11,7 @@ import { sql } from "../src/query/sql.ts"
 import { integer, serial, text } from "../src/schema/column.ts"
 import { defineSchema } from "../src/schema/define-schema.ts"
 import { sumak } from "../src/sumak.ts"
+import { typedAnd, typedEq, typedLit } from "./helpers/typed-expression.ts"
 
 describe("7-layer pipeline integration", () => {
   const db = sumak({

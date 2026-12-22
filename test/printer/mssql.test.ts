@@ -2,13 +2,9 @@ import { describe, expect, it } from "vitest"
 
 import { col, eq, lit, param, star } from "../../src/ast/expression.ts"
 import type { DeleteNode, InsertNode, SelectNode, UpdateNode } from "../../src/ast/nodes.ts"
-import {
-  createDeleteNode,
-  createInsertNode,
-  createSelectNode,
-  createUpdateNode,
-} from "../../src/ast/nodes.ts"
+import { createSelectNode } from "../../src/ast/nodes.ts"
 import { MssqlPrinter } from "../../src/printer/mssql.ts"
+import { createDeleteNode, createInsertNode, createUpdateNode } from "../helpers/nodes.ts"
 
 function printer() {
   return new MssqlPrinter()

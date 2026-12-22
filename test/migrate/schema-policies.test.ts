@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest"
 
 import type { CreatePolicyNode, DDLNode } from "../../src/ast/ddl-nodes.ts"
 import { col, eq, fn, lit } from "../../src/ast/expression.ts"
-import { typedEq, typedLit } from "../../src/ast/typed-expression.ts"
 import { createView } from "../../src/builder/ddl/create-view.ts"
 import { arg, createFunction } from "../../src/builder/ddl/function.ts"
 import { createPolicy } from "../../src/builder/ddl/policy.ts"
@@ -15,6 +14,7 @@ import { planMigration } from "../../src/migrate/runner.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { typedEq, typedLit } from "../helpers/typed-expression.ts"
 
 const tables = { orders: { id: serial().primaryKey(), owner: text().notNull() } }
 const probe = sumak({ dialect: pgDialect(), schema: defineSchema({ tables }) })
