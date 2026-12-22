@@ -1,4 +1,4 @@
-export type FenceKind = "ts" | "ts norun"
+export type FenceKind = "ts" | "ts norun" | "ts quickstart"
 
 export interface Source {
   /** The line of the page that holds the first line of the code. */
@@ -24,6 +24,7 @@ export interface Prelude {
 
 export interface Page {
   readonly snippets: readonly Snippet[]
+  /** The preludes of the page by name, and those of the other pages as `page#name`. */
   readonly preludes: ReadonlyMap<string, Prelude>
   readonly problems: readonly string[]
 }
@@ -84,11 +85,31 @@ export function isSql(text: string): boolean {
 
 const oneSpace = (text: string): string => text.replace(/\s+/g, " ").trim()
 
+const pageName = (page: string): string => page.replace(/^.*\//, "").replace(/\.md$/, "")
+
+/** Reads pages that use each other's preludes: `<!-- docs:use getting-started#shop -->`. */
+export function readPages(texts: ReadonlyMap<string, string>): Map<string, Page> {
+  const shared = new Map<string, Prelude>()
+  for (const [page, text] of texts) {
+    const qualify = (name: string): string =>
+      name.includes("#") ? name : `${pageName(page)}#${name}`
+    for (const prelude of readPage(page, text).preludes.values()) {
+      const parent = prelude.parent === undefined ? undefined : qualify(prelude.parent)
+      shared.set(qualify(prelude.name), { ...prelude, parent })
+    }
+  }
+  return new Map([...texts].map(([page, text]) => [page, readPage(page, text, shared)]))
+}
+
 /** Reads the ts fences of a Markdown page and the hidden docs: comments between them. */
-export function readPage(page: string, text: string): Page {
+export function readPage(
+  page: string,
+  text: string,
+  shared: ReadonlyMap<string, Prelude> = new Map(),
+): Page {
   const lines = text.split("\n")
   const snippets: Snippet[] = []
-  const preludes = new Map<string, Prelude>()
+  const preludes = new Map(shared)
   const problems: string[] = []
   let current: string | undefined
   let setup: Source | undefined
@@ -133,7 +154,7 @@ export function readPage(page: string, text: string): Page {
     }
     if (line.includes("<!-- docs:")) problems.push(`${page}:${i + 1}: cannot read "${line}"`)
     const fence = /^(\s*)```(.*)$/.exec(line)
-    if ((setup || naming || files.length > 0) && !/^```ts( norun)?$/.test(line)) {
+    if ((setup || naming || files.length > 0) && !/^```ts( norun| quickstart)?$/.test(line)) {
       problems.push(`${page}:${i + 1}: a docs: comment above must be followed by a ts fence`)
       setup = undefined
       naming = undefined
@@ -148,7 +169,7 @@ export function readPage(page: string, text: string): Page {
       break
     }
     if (!/^(?:ts|typescript|tsx|js|javascript)\b/.test(info) || info === "ts old") continue
-    if ((info !== "ts" && info !== "ts norun") || fence[1] !== "") {
+    if ((info !== "ts" && info !== "ts norun" && info !== "ts quickstart") || fence[1] !== "") {
       problems.push(
         `${page}:${open + 1}: a TypeScript fence is "ts", "ts norun" or "ts old" and is not indented`,
       )
@@ -162,6 +183,15 @@ export function readPage(page: string, text: string): Page {
     files = []
   }
   return { snippets, preludes, problems }
+}
+
+/** The block a reader copies from README, and what its last comment says it prints. */
+export function quickstartOf(readme: string): { code: string; output: string } {
+  const found = readPage("README.md", readme).snippets.filter((s) => s.kind === "ts quickstart")
+  if (found.length !== 1) throw new Error(`README has ${found.length} \`ts quickstart\` blocks`)
+  const { code } = found[0]!
+  const comment = /(?:\n\/\/ .*)+$/.exec(code)?.[0] ?? ""
+  return { code: `${code}\n`, output: `${comment.replaceAll(/^\/\/ /gm, "").trimStart()}\n` }
 }
 
 const KEYWORD =

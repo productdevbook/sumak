@@ -1,0 +1,10 @@
+:root {
+  --vp-font-family-base: ui-sans-serif, system-ui, sans-serif;
+  --vp-c-brand-1: #be123c;
+  --vp-c-brand-2: #e11d48;
+  --vp-c-brand-3: #e11d48;
+}
+
+.dark {
+  --vp-c-brand-1: #fb7185;
+}

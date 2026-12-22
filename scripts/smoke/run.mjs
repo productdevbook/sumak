@@ -9,7 +9,7 @@ const here = import.meta.dirname
 const [cell, tarball] = process.argv.slice(2)
 if (!cell || !tarball) {
   console.error(
-    "usage: node scripts/smoke/run.mjs <node|bun|deno|workerd|typescript@x|cli-configs|cli-npm|cli-pnpm|cli-yarn|cli-bun|cli-deno> <tarball>",
+    "usage: node scripts/smoke/run.mjs <node|bun|deno|workerd|typescript@x|quickstart|cli-configs|cli-npm|cli-pnpm|cli-yarn|cli-bun|cli-deno> <tarball>",
   )
   process.exit(1)
 }
@@ -129,6 +129,20 @@ const cells = {
       "./preload.mjs",
       "main.mjs",
     ])
+  },
+  async quickstart() {
+    const { quickstartOf } = await import("../docs-snippets.ts")
+    const { code, output } = quickstartOf(readFileSync(join(here, "../../README.md"), "utf8"))
+    rmSync(join(project, "package.json"))
+    write("quickstart.ts", code)
+    npmInstall(packed, "better-sqlite3")
+    const { status, stdout, stderr } = spawnSync("node", ["quickstart.ts"], {
+      cwd: project,
+      encoding: "utf8",
+    })
+    console.log(stdout + stderr)
+    assert.equal(status, 0)
+    assert.equal(stdout, output)
   },
   "cli-configs"() {
     npmInstall(packed)

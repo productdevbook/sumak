@@ -3,8 +3,9 @@ import { resolve } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
+import { documentation } from "./pages.ts"
+
 const root = resolve(".")
-const readme = readFileSync(resolve(root, "README.md"), "utf8")
 const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")) as {
   exports: Record<string, { default: string }>
 }
@@ -12,7 +13,8 @@ const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")) as {
 function sourceFor(specifier: string): string {
   const key = specifier === "sumak" ? "." : "./" + specifier.slice("sumak/".length)
   const entry = pkg.exports[key]
-  if (!entry) throw new Error(`README imports "${specifier}" which package.json does not export`)
+  if (!entry)
+    throw new Error(`the documentation imports "${specifier}" which package.json does not export`)
   const base = entry.default.replace(/^\.\/dist\//, "src/").replace(/\.mjs$/, "")
   const file = resolve(root, base + ".ts")
   if (!readdirSync(resolve(file, "..")).includes(file.split("/").pop()!)) {
@@ -64,6 +66,7 @@ async function exportedNames(specifier: string): Promise<Set<string>> {
 }
 
 interface Block {
+  page: string
   line: number
   code: string
 }
@@ -71,9 +74,12 @@ interface Block {
 function tsBlocks(): Block[] {
   const blocks: Block[] = []
   const re = /^```ts[^\n]*\n([\s\S]*?)^```/gm
-  for (const m of readme.matchAll(re)) {
-    const line = readme.slice(0, m.index).split("\n").length + 1
-    blocks.push({ line, code: m[1]! })
+  for (const [page, text] of documentation()) {
+    if (page === "MIGRATION.md") continue
+    for (const m of text.matchAll(re)) {
+      const line = text.slice(0, m.index).split("\n").length + 1
+      blocks.push({ page, line, code: m[1]! })
+    }
   }
   return blocks
 }
@@ -182,11 +188,11 @@ function calledNames(block: Block): string[] {
 
 const userCode = new Set(["query", "execute", "getCurrentTenantId", "writeFileSync"])
 
-describe("README ts blocks", () => {
+describe("the ts blocks of README and docs/", () => {
   const blocks = tsBlocks()
 
   it("finds the ts blocks", () => {
-    expect(blocks.length).toBeGreaterThan(50)
+    expect(blocks.length).toBeGreaterThan(200)
   })
 
   it("every named import from a sumak entry is exported by that entry", async () => {
@@ -197,19 +203,19 @@ describe("README ts blocks", () => {
         try {
           names = await exportedNames(imp.specifier)
         } catch (error) {
-          problems.push(`README.md:${imp.line} ${(error as Error).message}`)
+          problems.push(`${block.page}:${imp.line} ${(error as Error).message}`)
           continue
         }
         for (const name of imp.names) {
           if (!names.has(name))
-            problems.push(`README.md:${imp.line} ${imp.specifier} has no export "${name}"`)
+            problems.push(`${block.page}:${imp.line} ${imp.specifier} has no export "${name}"`)
         }
       }
     }
     expect(problems).toEqual([])
   })
 
-  it("no block calls a helper that is neither exported nor declared anywhere in the README", async () => {
+  it("no block calls a helper that is neither exported nor declared anywhere in the documentation", async () => {
     const known = new Set([...keywords, ...globals, ...userCode])
     for (const key of Object.keys(pkg.exports)) {
       const specifier = key === "." ? "sumak" : "sumak/" + key.slice(2)
@@ -220,7 +226,9 @@ describe("README ts blocks", () => {
     for (const block of blocks) {
       for (const name of calledNames(block)) {
         if (!known.has(name))
-          problems.push(`README.md:${block.line} calls ${name}() which is not defined or exported`)
+          problems.push(
+            `${block.page}:${block.line} calls ${name}() which is not defined or exported`,
+          )
       }
     }
     expect(problems).toEqual([])
