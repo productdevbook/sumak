@@ -162,7 +162,59 @@ describe("normalizeExpression", () => {
     })
   })
 
+  describe("one walk", () => {
+    const TRUE = lit(true)
+    const a = eq(col("a"), lit(1))
+    const b = eq(col("b"), lit(2))
+    const c = eq(col("c"), lit(3))
+
+    it("flattens what dropping TRUE brings up into the chain around it", () => {
+      const expr = or(and(TRUE, or(a, b)), c)
+      expect(normalizeExpression(expr)).toEqual(or(or(a, b), c))
+    })
+
+    it("drops every TRUE of a chain and leaves the last condition alone", () => {
+      expect(normalizeExpression(and(TRUE, and(a, TRUE)))).toBe(a)
+      expect(normalizeExpression(and(TRUE, and(TRUE, TRUE)))).toEqual(TRUE)
+    })
+
+    it("folds inside a condition of a chain and keeps the other ones", () => {
+      const sum: BinaryOpNode = { type: "binary_op", op: "+", left: lit(1), right: lit(2) }
+      const out = normalizeExpression(and(a, eq(col("n"), sum))) as BinaryOpNode
+      expect(out).toEqual(and(a, eq(col("n"), lit(3))))
+      expect(out.left).toBe(a)
+    })
+
+    it("returns a chain that is in normal form itself, whatever its length", () => {
+      let chain: ExpressionNode = a
+      for (let i = 0; i < 20_000; i++) {
+        chain = { type: "binary_op", op: "AND", left: chain, right: b }
+      }
+      expect(normalizeExpression(chain)).toBe(chain)
+    })
+
+    it("keeps the mark of the plugin that added a rewritten condition", () => {
+      const marked = { ...or(a, or(b, c)), injectedBy: "multi-tenant" } as ExpressionNode
+      expect(normalizeExpression(marked)).toEqual({
+        ...or(or(a, b), c),
+        injectedBy: "multi-tenant",
+      })
+    })
+  })
+
   describe("options", () => {
+    it("without flattenLogical still drops TRUE and keeps the grouping", () => {
+      const [a, b, c] = ["a", "b", "c"].map((name) => eq(col(name), lit(1)))
+      const nested = and(a!, and(b!, c!))
+      expect(normalizeExpression(nested, { flattenLogical: false })).toBe(nested)
+      expect(normalizeExpression(and(nested, lit(true)), { flattenLogical: false })).toBe(nested)
+    })
+
+    it("without simplifyTautologies keeps TRUE", () => {
+      const expr = and(eq(col("a"), lit(1)), lit(true))
+      expect(normalizeExpression(expr, { simplifyTautologies: false })).toBe(expr)
+    })
+
     it("can disable specific normalizations", () => {
       const expr: BinaryOpNode = {
         type: "binary_op",

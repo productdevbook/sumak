@@ -247,7 +247,8 @@ interface Core {
   readonly plugins: readonly SumakPlugin[]
   readonly manager: PluginManager
   readonly hooks: Hookable
-  readonly normalize: NormalizeOptions | false
+  /** `undefined` for the defaults. */
+  readonly normalize: NormalizeOptions | false | undefined
   readonly optimize: OptimizeOptions | undefined
   readonly maxParameters: number
   readonly inList: InList
@@ -328,7 +329,7 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
         ? false
         : typeof config.normalize === "object"
           ? config.normalize
-          : {},
+          : undefined,
     optimize: config.optimize,
     maxParameters: Math.min(
       config.maxParameters ?? config.dialect.capabilities.maxParameters,
