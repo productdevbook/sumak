@@ -3,6 +3,8 @@ dist
 .docs-check
 .jsdoc-check
 .size-check
+.bench
+bench-results.json
 .types-bench
 *.tsbuildinfo
 .DS_Store

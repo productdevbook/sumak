@@ -1,37 +1,86 @@
-# sumak-bench
+# Benchmarks
 
-Compile-time microbenchmark harness: **sumak** vs **drizzle-orm** vs **kysely**.
+sumak against the installed **kysely** and **drizzle-orm**: what each needs to build and print a statement, to reuse a compiled one, to run one and decode its rows, and to start in a new process, and how large a minimal app is.
 
-The harness only measures how long it takes each library to turn a builder expression into `{ sql, params }` — the network round-trip is deliberately excluded so the numbers reflect the library's own overhead rather than whatever Postgres is doing. Query complexity is matched across libraries (same columns, predicates, joins) so the comparison is like-for-like.
+CI measures, in the workflow [`bench.yml`](../.github/workflows/bench.yml). It is no required check: it fails when a scenario throws, never on a number.
 
-Prisma is intentionally **not** included: Prisma is a code-gen + engine layer rather than a pure query builder, so a compile-time comparison would be a category error.
+- On a pull request, add the label `bench`. It runs then, and on every push while the label is there.
+- By hand: `gh workflow run bench.yml --ref <branch>`, with `-f base=<commit, branch or tag>` to compare with something else than the commit where the branch left `main`.
 
-## Run
+The report is in the summary of the run, and every single time is in its artifact `bench-results`.
+
+## Reading the report
+
+| column                                           | what it says                                                                                |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `sumak (base)`, `sumak (head)`                   | sumak before the change and with it, both built, on the same scenarios                      |
+| `kysely`, `drizzle`                              | the versions in `bun.lock`                                                                  |
+| `1,234 ±2 %`                                     | the median of the rounds, and half the distance between their quartiles                     |
+| `head / base`, `head / kysely`, `head / drizzle` | the time of the head divided by the other one: **below 1 the head is faster**               |
+| `≈ 1.01×`                                        | the difference is within noise: do not read anything into it                                |
+| `fastest`                                        | the fastest of the three libraries, and with `≈` those whose distance to it is within noise |
+
+A difference counts as noise when it is below 3 %, or when the 95 % interval of the median ratio includes 1. With about 60 scenarios, two or three still come out on the wrong side by chance: run it again before you act on one line.
+
+The runner is a shared virtual machine, so compare the columns of one report, not two reports.
+
+## How it measures
+
+[`measure.ts`](./measure.ts) works in rounds. In each round every library gets a new process, one after the other, and each round starts with another one. A process loads one library's side of the scenarios, warms all of them up, and only then times each: the compiled code of one library never helps or hurts another, and no scenario is timed while the library has seen only that one. The two sides of a ratio come from the same round, so a slow minute of the machine hits both.
+
+sumak runs from `dist/`, as it is published, like the other two. The last character of every SQL string is read, so a string that was put together with `+=` is joined within the time of the library that made it.
+
+It needs a build and no network:
 
 ```bash
-bun install
-bunx vitest bench --run bench/compile.bench.ts   # sumak vs kysely vs drizzle
-bunx vitest bench --run bench/prepared.bench.ts  # the two paths within sumak
+bun run build
+node bench/measure.ts                     # head, kysely and drizzle; prints the report
+node bench/measure.ts --base ../sumak-old # another checkout that is built, as the base
+```
+
+`--rounds` (15), `--warm` (20 ms) and `--slice` (8 ms, five for each scenario) set how long it takes, and `--minutes` (9) when it starts no more rounds. The report says how many rounds it made.
+
+## What it measures
+
+**Building and printing a statement**: 48 scenarios, in the [table below](#the-48-statements). Every call builds the query again.
+
+**A statement compiled once** (`prepared-*`): `.toCompiled()` of sumak, a compiled query of kysely, `.prepare()` of drizzle. A call only puts its values in.
+
+**A whole call that returns rows** (`run-*`, `run-prepared-*`): from the call to the decoded rows, with 1, 100 and 1,000 rows of six columns: `integer`, `text`, `bigint`, `boolean`, `timestamptz` and `jsonb`. Each library uses its own node-postgres adapter. Behind it is a pool that opens no socket and answers with the text PostgreSQL would send, read by node-postgres' own `Result` class.
+
+**Cold start** (`cold-*`): the import of a minimal app and its first query in a new process. Node.js and the database client are loaded before the clock starts. Once with the files of the package, once with the app bundled into one minified file.
+
+**Size**: that app for each dialect, bundled with esbuild and after gzip, without the database client. It has the adapter for the client in it; [`size.json`](./size.json), the budget `bun run size` checks, has not.
+
+### Where the three are not the same
+
+- drizzle lists the columns of a table where sumak and kysely print `*`.
+- kysely has no placeholders. The caller of its compiled query lists the values in their order, and nothing checks or encodes them, so that call costs it next to nothing. It hands a `Date` to the client as it is; sumak and drizzle turn it into text.
+- kysely decodes no result. All three return the same values here, but the `bigint` of kysely comes from a type parser given to the pool, which applies to every column of that type.
+- drizzle can generate the function that reads a row (`jit: true`). It is on for the prepared calls, where that happens once, and off for the others, where it would happen at every call.
+- Some functions have no builder in kysely or drizzle, and are written there with their raw template. That is less work than a typed builder. The report has a note at each of these scenarios.
+
+A scenario in which kysely or drizzle is used worse than its documentation says is a bug: please report it.
+
+[`_scenarios.test.ts`](./_scenarios.test.ts) runs in every CI build. It holds that the three send the same values, print the same clauses and return the same rows, and keeps the SQL of each statement as a snapshot. It exists because for months sumak ignored the arguments of `.where("col", "=", value)` here and was measured on statements without a `WHERE`.
+
+Prisma is not here: it generates a client and has an engine of its own, so there is no such step to compare.
+
+## The benchmarks of sumak alone
+
+```bash
+bunx vitest bench --run bench/compile.bench.ts   # the 48 statements, in one process
+bunx vitest bench --run bench/prepared.bench.ts  # .toSQL() against .toCompiled()
+bunx vitest bench --run bench/plugin.bench.ts    # what each plugin adds to a compile
 bunx vitest bench --run bench/run.bench.ts       # what a call adds: the caller's stack, the clock
 bunx vitest bench --run bench/decode.bench.ts    # what decoding a page of rows adds
 ```
 
-## Smoke test
+These run the sources through vitest and are for work on one part of sumak. `compile.bench.ts` has the three libraries in one process; for a comparison use `measure.ts`.
 
-Before changing or adding a scenario, run the smoke test:
+`PERF_GUARD=1 bunx vitest run bench/regression.test.ts` holds a loose floor for each statement, from [`baseline.json`](./baseline.json). CI does not set `PERF_GUARD`.
 
-```bash
-bunx vitest run bench/_scenarios.test.ts
-```
-
-It snapshots every scenario's compiled SQL across all three libraries and asserts that WHERE-bearing queries actually carry their parameters through. It exists because for >7 months the bench was running with a silent-no-op bug where sumak's typed builder accepted `.where("col", "=", val)` (kysely's three-arg form) at runtime, dropped the operator and value, and produced SQL **without a WHERE clause** — making every WHERE scenario unfairly favorable to sumak. The smoke test would have caught that the moment it landed.
-
-## Scenarios (48 total)
-
-Cross-library compile-throughput benchmarks. The smoke test in
-`bench/_scenarios.test.ts` asserts every scenario's SQL is structurally
-equivalent across sumak / kysely / drizzle so the bench compares like-for-
-like work.
+## The 48 statements
 
 | name                              | shape                                                                                            |
 | --------------------------------- | ------------------------------------------------------------------------------------------------ |
@@ -78,61 +127,13 @@ like work.
 | select-position                   | `SELECT POSITION('@' IN email) FROM users`                                                       |
 | select-array-length               | `SELECT array_length(body, 1) FROM posts`                                                        |
 | select-power                      | `SELECT POWER(published, 2) FROM posts`                                                          |
+| select-from-derived               | `SELECT * FROM (SELECT id, name FROM users WHERE id > 0) AS u`                                   |
+| insert-from-select                | `INSERT INTO users (…) SELECT … FROM users`                                                      |
+| select-coalesce                   | `SELECT id, COALESCE(name, 'unknown') FROM users`                                                |
+| select-group-multi-col            | `SELECT author_id, published, COUNT(*) FROM posts GROUP BY author_id, published`                 |
+| scalar-subquery-in-select         | `SELECT id, name, (SELECT COUNT(*) FROM posts) FROM users`                                       |
 
-The last seven (`select-window-rank` through `merge-not-matched-by-source-bench`)
-cover the SQL features added in PRs #142–151: SQL:2003 named WINDOW,
-SQL:2003 ordered-set aggregates (`PERCENTILE_CONT`), SQL:2016 `JSON_VALUE`
-and `IS JSON`, SQL:2023 `ANY_VALUE`, and the SQL:2008/2023 three-branch
-MERGE with `WHEN NOT MATCHED BY SOURCE`. Where competitors lack a first-
-class API for the feature (`PERCENTILE_CONT`, named `WINDOW`, `JSON_VALUE`,
-`IS JSON`, `ANY_VALUE`, MERGE) they fall back to raw SQL templates —
-sumak's typed builder is doing more work, but the AST it builds is more
-analyzable downstream (plugins, transformers, audit hooks). The bench
-keeps that tradeoff visible.
-
-The trailing seven (`select-regex-replace` through `select-power`) cover
-scalar / aggregate function builders shipped after the previous bench
-wave (PRs #155, #156, #162, #164, #165, #166): `REGEXP_REPLACE`,
-`EXTRACT`, `DATE_TRUNC`, `STDDEV`, `POSITION`-IN, PG `array_length`, and
-`POWER`. Each exercises a typed builder where sumak emits a dedicated
-AST node (extract-field, position-IN keyword form, inlined pattern /
-unit literals) and the competitors fall back to raw template literals.
-
-## The two paths — `bench/prepared.bench.ts`
-
-`compile.bench.ts` above times the whole pipeline, which is what `.toSQL()`
-runs on every call. That is the right measurement for a query whose shape
-genuinely varies per request, and the wrong one for the shape a request
-usually has, where the query was written once and only the values change.
-Nothing measured that until this file existed.
-
-| scenario                | `toSQL()` | `toCompiled()` |     |
-| ----------------------- | --------: | -------------: | --: |
-| `select-all`            |    1438ns |           51ns | 28× |
-| `select-where-eq`       |    3291ns |           58ns | 57× |
-| `select-where-deep-and` |   10614ns |          148ns | 72× |
-| `insert-values`         |    3356ns |           63ns | 53× |
-| `update-where`          |    3481ns |           59ns | 59× |
-
-Everything the pipeline does — plugin transforms, hooks, normalize, optimize,
-print — happens once, at definition. What is left is filling the parameter
-array.
-
-Two things the table does not show. A compiled query's SQL text is fixed, so
-`sumak/drivers/pg` sends it as a named prepared statement and the server keeps
-the plan: 243µs against 303µs for the same query, measured with `PREPARE` /
-`EXECUTE` against pglite. And end to end a single query costs ~330µs either
-way, because the compile this removes is ~1% of it — the split pays on a cold
-start, under CPU pressure, and through that plan reuse.
-
-## Plugin overhead microbench
-
-`bench/plugin.bench.ts` measures the per-compile cost of each built-in
-plugin against a baseline (no plugins). softDelete and multiTenant add
-the most (~2.4× over baseline) because they rewrite the SELECT AST;
-subjectType is nearly free because it only transforms result rows. See PR #112 for the full table.
-
-## Results (2026-08-21)
+## Results of 2026-08-21
 
 Compile throughput on a Linux x86-64 laptop, Node 24, vitest 4.1.11, against
 **kysely 0.29.5** and **drizzle-orm 1.0.0-rc.4**. Numbers drift across machines and move
@@ -212,61 +213,21 @@ against drizzle it is faster everywhere, by 2.20× to 14.65×.
 | `merge-not-matched-by-source-bench` | 1.05× |
 | `select-is-json`                    | 1.04× |
 
-Two groups. The WHERE-chain scenarios (`select-where-and`, `select-where-deep-and`,
-`select-where-in-*`, `delete-where`) lose to binary-tree traversal: the visitor and the
-printer walk a left-leaning `binary_op` chain where kysely walks a flat list. That is
-backlog item A2, a flat n-ary `logical_op` node. The scalar-function scenarios
-(`select-power` through `select-is-json`) lose because sumak builds a typed AST node where
-the competitors interpolate a raw template — sumak is doing strictly more work, and the
-result is analysable downstream. Both are trades, not regressions.
+These numbers are from before `measure.ts` and stay until there are new ones from CI. Read them with care:
 
-### What changed in this baseline
+- They came from one process that ran all three libraries, with sumak from its sources and not from `dist/`.
+- Some statements were not equal then, and are now: drizzle read more columns in `cte-single` and had no window at all in `select-named-window`, its `merge-not-matched-by-source-bench` was no valid SQL, and kysely's was a raw template although kysely has a builder for it. In `select-case-when`, `select-coalesce` and `select-power`, kysely or drizzle sent parameters where sumak printed literals.
 
-Re-measured after three fixes and two competitor majors.
+The two paths of sumak, measured the same way:
 
-`select("posts.id")` used to emit `SELECT "posts.id"` — one identifier naming a column no
-table has, which Postgres rejects. `join-2-tables`, `left-join-3-tables` and
-`cte-with-join` were therefore benchmarking sumak on SQL that could not run, against
-competitors emitting the real thing. Their snapshots recorded the broken output, and the
-benchmark sat outside `tsconfig.json`'s `include`, so nothing typechecked it. It is inside
-now.
+| scenario                | `toSQL()` | `toCompiled()` |     |
+| ----------------------- | --------: | -------------: | --: |
+| `select-all`            |    1438ns |           51ns | 28× |
+| `select-where-eq`       |    3291ns |           58ns | 57× |
+| `select-where-deep-and` |   10614ns |          148ns | 72× |
+| `insert-values`         |    3356ns |           63ns | 53× |
+| `update-where`          |    3481ns |           59ns | 59× |
 
-Parameters are no longer deduplicated by value, so a WHERE chain that happens to repeat a
-value keeps both predicates. That costs a little in `select-where-and` and
-`select-where-deep-and` and buys one SQL text per call site.
+## Why the database is not in it
 
-drizzle 1.0.0-rc.4 emits differently from 0.45 — every condition parenthesised, unions
-wrapped in a subquery — and is faster than the numbers this file used to carry.
-
-## Per-compile wall time
-
-The same numbers inverted to microseconds per compile, which is the form worth comparing
-against anything else on a trace.
-
-| scenario                |   sumak |   kysely |  drizzle |
-| ----------------------- | ------: | -------: | -------: |
-| `select-all`            |  1.5 µs |   1.5 µs |  21.7 µs |
-| `select-where-eq`       |  3.6 µs |   3.6 µs |  20.9 µs |
-| `join-2-tables`         |  5.3 µs |   7.4 µs |  34.3 µs |
-| `select-where-in-large` | 15.5 µs |   8.1 µs | 165.2 µs |
-| `insert-many-100`       | 90.0 µs | 123.8 µs | 909.1 µs |
-
-`insert-many-100` is the slowest sumak scenario at 90µs, and it is a hundred-row VALUES
-list — not a shape a request issues in a loop.
-
-For scale: a one-row `SELECT … WHERE id = $1` against pglite, in the same process with no
-network at all, costs ~328µs end to end. sumak's compile is ~1% of that, and on a real
-server behind a socket the share is smaller still. Compile cost is not where end-to-end
-latency lives; it is what shows up on a cold start, when a process compiles every query it
-will ever run before serving anything.
-
-Worth knowing what does move that 328µs: the same query as a `PREPARE`d statement runs in
-243µs. The 60µs a reusable server-side plan saves is twenty times the whole compile, and
-it is only reachable if one call site always emits one SQL text — which is why parameters
-are never deduplicated by value.
-
-## Why compile-time only?
-
-Query builders live or die on the hot path between the TypeScript call and the SQL string. A benchmark that also spins up a real database would measure Postgres plus the network, not the library. On a Lambda cold path or a serverless edge runtime, compile time is the dominant overhead and the right thing to optimise.
-
-The harness is not a substitute for end-to-end performance testing against a real database — it's a regression guard for sumak's compiler. Numbers drift between machines; treat only the **relative** ordering as signal.
+A whole query against PGlite in the same process took about 330 µs when it was measured, and the compile was about 1 % of that. Behind a socket the share is smaller still. These numbers show what a library adds to a query, not how fast an application is. That matters most on a cold start, when a process builds every query for the first time, and under CPU pressure.

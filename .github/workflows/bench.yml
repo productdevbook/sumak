@@ -1,0 +1,72 @@
+name: Benchmark
+
+concurrency:
+  # A label other than bench starts a run that measures nothing; it must not cancel one that does.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name != 'bench' && github.run_id || 'bench' }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: The commit, branch or tag to compare with. Default is where the branch left main.
+        type: string
+        required: false
+
+  pull_request:
+    branches:
+      - main
+      - next
+    types: [labeled, synchronize]
+
+jobs:
+  bench:
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || github.event.label.name == 'bench'
+      || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'bench'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: 🚀 Build the head
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+      - name: 🚀 Build the base
+        env:
+          BASE: ${{ inputs.base }}
+        run: |
+          if [ -z "$BASE" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            BASE="$(git merge-base origin/main HEAD)"
+          fi
+          # A pull request is checked out merged into its base, which is the first parent.
+          if [ -z "$BASE" ] || [ "$BASE" = "$(git rev-parse HEAD)" ]; then
+            BASE="HEAD^1"
+          fi
+          commit="$(git rev-parse --verify --end-of-options "$BASE^{commit}" || git rev-parse --verify --end-of-options "origin/$BASE^{commit}")"
+          git worktree add --detach "$RUNNER_TEMP/base" "$commit"
+          cd "$RUNNER_TEMP/base"
+          bun install --frozen-lockfile
+          bun run build
+      - name: ⏱️ Measure
+        run: node bench/measure.ts --base "$RUNNER_TEMP/base" --out bench-results.json --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: bench-results
+          path: bench-results.json
+          if-no-files-found: error

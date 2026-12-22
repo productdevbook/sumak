@@ -1,5 +1,12 @@
+import { readFileSync } from "node:fs"
+
 import { describe, expect, it } from "vitest"
 
+import { appSource, DIALECTS } from "./src/apps.ts"
+import { cases } from "./src/cases.ts"
+import type { Library } from "./src/cases.ts"
+import { PREPARED_ARGS, preparedScenarios } from "./src/prepared.ts"
+import { expectedRows, rowsScenarios } from "./src/rows.ts"
 import { scenarios } from "./src/scenarios.ts"
 
 /**
@@ -10,14 +17,25 @@ import { scenarios } from "./src/scenarios.ts"
  * val)` scenarios — the bench was measuring sumak doing less work than
  * the competitors).
  *
- * Param count is intentionally NOT pinned across libraries: sumak
- * sends LIMIT/OFFSET as parameters like kysely, and drizzle sometimes
- * inlines values the others parameterize.
- * Snapshotting full SQL + params catches divergence without a brittle
- * structural assertion.
+ * All three have to send the same values and to print the same clauses the same number of times:
+ * a library that is asked for less, or for more, is measured on another statement. The snapshot of
+ * the full SQL shows the rest, such as drizzle's column list where the others print `*`.
  *
  * Run with: bunx vitest run bench/_scenarios.test.ts
  */
+const LIBRARIES: readonly Library[] = ["sumak", "kysely", "drizzle"]
+
+const CLAUSES =
+  /\b(?:select|from|where|join|group by|having|union|with|returning|on conflict|limit|offset|exists|distinct|values|set|when|over|within group)\b/g
+
+const clauses = (sql: string) =>
+  Object.entries(Object.groupBy(sql.toLowerCase().match(CLAUSES) ?? [], (clause) => clause))
+    .map(([clause, found]) => `${clause} ${found!.length}`)
+    .toSorted()
+
+const sent = (params: readonly unknown[]) =>
+  params.map((value) => (value instanceof Date ? value.toISOString() : value))
+
 describe("bench scenarios produce equivalent SQL", () => {
   for (const sc of scenarios) {
     describe(sc.name, () => {
@@ -43,6 +61,14 @@ describe("bench scenarios produce equivalent SQL", () => {
         })
       }
 
+      it("all three send the same values and print the same clauses", () => {
+        const { sql, params } = sc.sumak()
+        for (const other of [sc.kysely(), sc.drizzle()]) {
+          expect(sent(other.params)).toEqual(sent(params))
+          expect(clauses(other.sql)).toEqual(clauses(sql))
+        }
+      })
+
       it("snapshot of generated SQL", () => {
         const s = sc.sumak()
         const k = sc.kysely()
@@ -51,4 +77,69 @@ describe("bench scenarios produce equivalent SQL", () => {
       })
     })
   }
+})
+
+describe("the statements compiled once", () => {
+  it.each(preparedScenarios)("$name: the values of the call are in each", (scenario) => {
+    const { sql, params } = scenario.sumak()(PREPARED_ARGS)
+    expect(params.length).toBeGreaterThan(0)
+    for (const make of [scenario.kysely, scenario.drizzle]) {
+      const other = make()(PREPARED_ARGS)
+      expect(sent(other.params)).toEqual(sent(params))
+      expect(clauses(other.sql)).toEqual(clauses(sql))
+    }
+  })
+
+  it.each(preparedScenarios)("$name: another call has other values", (scenario) => {
+    for (const make of [scenario.sumak, scenario.kysely, scenario.drizzle]) {
+      const call = make()
+      expect(call({ ...PREPARED_ARGS, id: 2 }).params).toContain(2)
+      expect(call({ ...PREPARED_ARGS, id: 3 }).params).toContain(3)
+    }
+  })
+})
+
+describe("the calls that return rows", () => {
+  it.each(rowsScenarios)("$name: every library returns the same values", async (scenario) => {
+    const expected = expectedRows(scenario.rows)
+    for (const library of LIBRARIES) {
+      const run = scenario[library]()
+      expect(await run(), library).toEqual(expected)
+      expect(await run(), `${library}, second call`).toEqual(expected)
+    }
+  })
+})
+
+describe("the list of cases", () => {
+  it("has every scenario once, for each library", () => {
+    const names = cases.map(({ name }) => name)
+    expect(new Set(names).size).toBe(names.length)
+    expect(names).toHaveLength(scenarios.length + preparedScenarios.length + rowsScenarios.length)
+    for (const { make } of cases) expect(Object.keys(make).toSorted()).toEqual(LIBRARIES.toSorted())
+  })
+
+  it("the notes name a scenario that is there, and every raw template has one", () => {
+    const noted = cases.filter(({ note }) => note !== undefined).map(({ name }) => name)
+    const source = readFileSync("bench/src/scenarios.ts", "utf8")
+    const raw = scenarios
+      .map(({ name }) => name)
+      .filter((name) => {
+        const from = source.indexOf(`name: "${name}"`)
+        const to = source.indexOf("\n    name: ", from + 1)
+        const body = source.slice(from, to === -1 ? undefined : to)
+        return /drizzleSql(?:<\w+>)?`(?!\$\{inner\}`)|kSql<\w+>`/.test(body)
+      })
+    expect(noted.toSorted()).toEqual(raw.toSorted())
+  })
+})
+
+describe("the minimal apps", () => {
+  it.each(DIALECTS)("%s: each library opens the client through its own adapter", (dialect) => {
+    for (const library of LIBRARIES) {
+      const source = appSource(library, dialect, "/sumak")
+      expect(source, library).toContain("export const first = (client) =>")
+      expect(source, library).toMatch(/\bclient\b[^]*\bclient\b/)
+    }
+    expect(appSource("sumak", dialect, "/sumak")).toContain(`"/sumak/dist/${dialect}.mjs"`)
+  })
 })

@@ -1,0 +1,106 @@
+import type { Library } from "./cases.ts"
+
+export type Dialect = "pg" | "mysql" | "sqlite" | "mssql"
+
+export const DIALECTS: readonly Dialect[] = ["pg", "mysql", "sqlite", "mssql"]
+
+/** The database clients, which are in no bundle and are loaded before a cold start is timed. */
+export const CLIENTS = ["pg", "mysql2", "better-sqlite3", "mssql", "tedious", "tarn"]
+
+const SUMAK: Record<Dialect, { factory: string; driver: string; file: string; client?: string }> = {
+  pg: { factory: "pgDialect", driver: "pgDriver", file: "pg" },
+  mysql: {
+    factory: "mysqlDialect",
+    driver: "mysql2Driver",
+    file: "mysql2",
+    client: "client.promise()",
+  },
+  sqlite: { factory: "sqliteDialect", driver: "betterSqlite3Driver", file: "better-sqlite3" },
+  mssql: { factory: "mssqlDialect", driver: "mssqlDriver", file: "mssql" },
+}
+
+const KYSELY: Record<Dialect, { name: string; config: string; imports?: string }> = {
+  pg: { name: "PostgresDialect", config: "{ pool: client }" },
+  mysql: { name: "MysqlDialect", config: "{ pool: client }" },
+  sqlite: { name: "SqliteDialect", config: "{ database: client }" },
+  mssql: {
+    name: "MssqlDialect",
+    imports: `import * as Tarn from "tarn"
+import * as Tedious from "tedious"
+`,
+    config: `{
+      tarn: { ...Tarn, options: { min: 0, max: 10 } },
+      tedious: {
+        ...Tedious,
+        connectionFactory: () => new Tedious.Connection({ server: "127.0.0.1" }),
+      },
+    }`,
+  },
+}
+
+const DRIZZLE: Record<Dialect, { driver: string; core: string; table: string; integer: string }> = {
+  pg: { driver: "node-postgres", core: "pg-core", table: "pgTable", integer: "integer" },
+  mysql: { driver: "mysql2", core: "mysql-core", table: "mysqlTable", integer: "int" },
+  sqlite: {
+    driver: "better-sqlite3",
+    core: "sqlite-core",
+    table: "sqliteTable",
+    integer: "integer",
+  },
+  mssql: { driver: "node-mssql", core: "mssql-core", table: "mssqlTable", integer: "int" },
+}
+
+/**
+ * The smallest program that can run one typed query on a database: the library, its dialect, its
+ * own adapter for the client, one table, one select. `first(client)` prints that select. sumak is
+ * imported from `<root>/dist`.
+ */
+export function appSource(library: Library, dialect: Dialect, root: string): string {
+  if (library === "sumak") {
+    const { factory, driver, file, client = "client" } = SUMAK[dialect]
+    const from = (path: string) => JSON.stringify(`${root}/dist/${path}.mjs`)
+    return `import { defineSchema, integer, sumak, text } from ${from("index")}
+import { ${factory} } from ${from(dialect)}
+import { ${driver} } from ${from(`drivers/${file}`)}
+
+const schema = defineSchema({
+  tables: { users: { id: integer().primaryKey(), name: text().notNull() } },
+})
+export const first = (client) => {
+  const db = sumak({ dialect: ${factory}(), driver: ${driver}(${client}), schema })
+  return db
+    .selectFrom("users")
+    .select("id", "name")
+    .where(({ users }) => users.id.eq(1))
+    .toSQL()
+}
+`
+  }
+  if (library === "kysely") {
+    const { name, config, imports = "" } = KYSELY[dialect]
+    return `import { Kysely, ${name} } from "kysely"
+${imports}
+export const first = (client) => {
+  const db = new Kysely({ dialect: new ${name}(${config}) })
+  const query = db.selectFrom("users").select(["id", "name"]).where("id", "=", 1).compile()
+  return { sql: query.sql, params: query.parameters }
+}
+`
+  }
+  const { driver, core, table, integer } = DRIZZLE[dialect]
+  return `import { eq } from "drizzle-orm"
+import { drizzle } from "drizzle-orm/${driver}"
+import { ${integer}, ${table}, text } from "drizzle-orm/${core}"
+
+const users = ${table}("users", {
+  id: ${integer}("id").primaryKey(),
+  name: text("name").notNull(),
+})
+export const first = (client) => {
+  const db = drizzle({ client })
+  const query = db.select({ id: users.id, name: users.name }).from(users).where(eq(users.id, 1))
+  const { sql, params } = query.toSQL()
+  return { sql, params }
+}
+`
+}
