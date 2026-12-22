@@ -48,3 +48,16 @@ export function parseTableRef(identifier: string, alias?: string): TableRefNode 
   }
   return { type: "table_ref", name, schema, alias }
 }
+
+/** A table is named in the code; a program that makes names up gets a reference for each call. */
+const MOST_REFS = 500
+const refs = /* @__PURE__ */ new Map<string, TableRefNode>()
+
+/** `parseTableRef`, frozen; a table without an alias has one reference for every statement. */
+export function tableRefOf(identifier: string, alias?: string): TableRefNode {
+  const known = alias === undefined ? refs.get(identifier) : undefined
+  if (known !== undefined) return known
+  const ref = Object.freeze(parseTableRef(identifier, alias))
+  if (alias === undefined && refs.size < MOST_REFS) refs.set(identifier, ref)
+  return ref
+}

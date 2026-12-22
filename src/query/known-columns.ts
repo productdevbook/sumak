@@ -34,6 +34,8 @@ class TableColumns implements KnownColumns {
   readonly #columns: Readonly<Record<string, unknown>>
   /** What a callback gets for this table, by its alias; `scope.ts` fills it. */
   readonly rows = new Map<string, object>()
+  /** What a callback gets in a statement that has no other source, by its alias. */
+  readonly tables = new Map<string, object>()
 
   constructor(columns: Readonly<Record<string, unknown>>) {
     this.#columns = columns
@@ -59,9 +61,11 @@ function sharedColumns(columns: Readonly<Record<string, unknown>>): TableColumns
   return found
 }
 
-/** The rows shared between statements, or `undefined` when `columns` are those of one statement. */
-export function sharedRows(columns: KnownColumns | undefined): Map<string, object> | undefined {
-  return columns instanceof TableColumns ? columns.rows : undefined
+/** What statements share of a table; `undefined` when `columns` are those of one statement. */
+export function sharedOf(
+  columns: KnownColumns | undefined,
+): Pick<TableColumns, "rows" | "tables"> | undefined {
+  return columns instanceof TableColumns ? columns : undefined
 }
 
 export type ScopeRef = NonNullable<SelectNode["from"]> | JoinNode["table"]

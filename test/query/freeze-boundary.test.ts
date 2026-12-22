@@ -123,6 +123,22 @@ describe.each(Object.entries(statements))("the nodes of a %s", (_name, make) => 
     expect(seen.map((node) => thawed(node)).filter((path) => path !== undefined)).toEqual([])
   })
 
+  it("hold frozen parameters for a hook that runs after the printer", () => {
+    const params: ASTNode[] = []
+    const collect = (value: unknown): void => {
+      if (typeof value !== "object" || value === null) return
+      if ((value as { type?: unknown }).type === "param") params.push(value as ASTNode)
+      else for (const child of Object.values(value)) collect(child)
+    }
+    const db = dbWith({})
+    const alone = make(db).toSQL()
+    db.hook("query:after", (ctx) => collect(ctx.node))
+    const compiled = make(db).toSQL()
+    expect(params.length).toBeGreaterThan(0)
+    expect(params.filter((param) => !Object.isFrozen(param))).toEqual([])
+    expect(compiled).toEqual(alone)
+  })
+
   it("are frozen when build() is called after toSQL()", () => {
     const query = make(dbWith({}))
     query.toSQL()

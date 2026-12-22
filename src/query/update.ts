@@ -21,7 +21,7 @@ import type { Problem } from "../problem.ts"
 import type { StandardSchemaOutput, StandardSchemaV1 } from "../schema/standard-schema.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
-import { parseTableRef } from "../utils/table-ref.ts"
+import { tableRefOf } from "../utils/table-ref.ts"
 import { BATCH, batchEntry } from "./batch-item.ts"
 import type { BatchEntry, WriteOutcome } from "./batch-item.ts"
 import { Draft } from "./draft.ts"
@@ -65,7 +65,6 @@ import {
   primaryKeyOf,
   qualifyReturning,
   sourceOf,
-  unqualifyStatement,
   writeTarget,
 } from "./write.ts"
 
@@ -670,8 +669,7 @@ export class UpdateBuilder<
       if (target) node.primaryKey = primaryKeyOf(target)
     }
     if (st.softDeleteMode) node.softDeleteMode = st.softDeleteMode
-    const draft =
-      st.aliases.length === 1 ? new Draft(node, st.alias, unqualifyStatement) : new Draft(node)
+    const draft = new Draft(node, st.aliases.length === 1 ? st.alias : undefined)
     if (!hasThunks(target, "onUpdateFn")) this.#built = draft
     return draft
   }
@@ -952,9 +950,9 @@ export function update<DB, T extends keyof DB & string, Dia extends SQLDialect>(
   ctx: WriteContext,
   table: T,
 ): UpdateBuilder<DB, T, { [K in TableAlias<T>]: Row<DB, T> }, Dia> {
-  const ref = parseTableRef(table)
+  const ref = tableRefOf(table)
   return new UpdateBuilder(ctx, {
-    table: Object.freeze(ref),
+    table: ref,
     alias: ref.name,
     aliases: [ref.name],
     set: [],

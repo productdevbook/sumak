@@ -116,6 +116,8 @@ const PROFILED = [
   "insert-many-100",
   "prepared-select-where-eq",
   "run-1",
+  "fresh-select-where-eq",
+  "fresh-update-where",
 ]
 /** What is between two marks of a marked app. */
 const PHASES = [

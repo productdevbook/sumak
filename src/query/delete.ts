@@ -19,7 +19,7 @@ import { ConflictingClausesError } from "../errors.ts"
 import type { StandardSchemaOutput, StandardSchemaV1 } from "../schema/standard-schema.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
-import { parseTableRef } from "../utils/table-ref.ts"
+import { tableRefOf } from "../utils/table-ref.ts"
 import { BATCH, batchEntry } from "./batch-item.ts"
 import type { BatchEntry, WriteOutcome } from "./batch-item.ts"
 import { Draft } from "./draft.ts"
@@ -59,7 +59,6 @@ import {
   qualifyReturning,
   sourceOf,
   writeTarget,
-  unqualifyStatement,
 } from "./write.ts"
 
 type Row<DB, T extends keyof DB & string> = SelectRow<DB, T>
@@ -548,8 +547,7 @@ export class DeleteBuilder<
         if (target) node.primaryKey = primaryKeyOf(target)
       }
     }
-    this.#built =
-      st.aliases.length === 1 ? new Draft(node, st.alias, unqualifyStatement) : new Draft(node)
+    this.#built = new Draft(node, st.aliases.length === 1 ? st.alias : undefined)
     return this.#built
   }
 
@@ -813,9 +811,9 @@ export function deleteFrom<DB, T extends keyof DB & string, Dia extends SQLDiale
   ctx: WriteContext,
   table: T,
 ): DeleteBuilder<DB, T, { [K in TableAlias<T>]: Row<DB, T> }, Dia> {
-  const ref = parseTableRef(table)
+  const ref = tableRefOf(table)
   return new DeleteBuilder(ctx, {
-    table: Object.freeze(ref),
+    table: ref,
     alias: ref.name,
     aliases: [ref.name],
     where: undefined,

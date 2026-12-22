@@ -27,6 +27,7 @@ import {
   timestamptz,
 } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
+import { exprSentinel, paramSentinel } from "../../src/utils/raw-sentinel.ts"
 import {
   createDeleteNode,
   createInsertNode,
@@ -193,6 +194,7 @@ const { expr, select } = fc.letrec<Tied>((tie) => {
       }),
       fc.record({
         type: fc.constant("case" as const),
+        operand: rarely(some),
         whens: fc.array(fc.record({ condition: some, result: some }), {
           minLength: 1,
           maxLength: 2,
@@ -216,9 +218,16 @@ const { expr, select } = fc.letrec<Tied>((tie) => {
           "MAX",
           "SUM",
           "LOWER",
+          "POWER",
         ),
         args: fc.array(some, { minLength: 1, maxLength: 3 }),
         distinct: rarely(fc.constant(true)),
+      }),
+      fc.record({
+        type: fc.constant("function_call" as const),
+        name: fc.constant("POSITION"),
+        args: fc.tuple(some, some),
+        isPositionCall: fc.constant(true),
       }),
       fc.record({
         type: fc.constant("exists" as const),
@@ -245,11 +254,22 @@ const { expr, select } = fc.letrec<Tied>((tie) => {
         amount: fc.constantFrom(1, -1, 2),
         unit: fc.constantFrom("day" as const, "month" as const),
       }),
+      fc.record({
+        type: fc.constant("raw" as const),
+        sql: fc.constantFrom("1 = 1", "TRUE", "DEFAULT"),
+        params: fc.constant([]),
+      }),
+      fc.record({
+        type: fc.constant("raw" as const),
+        sql: fc.constantFrom(`(${exprSentinel(0)}) IS TRUE`, `NOT ${exprSentinel(0)}`),
+        params: fc.constant([]),
+        exprs: fc.tuple(some),
+      }),
       // A part the key does not write: a statement that has one must be compiled as before.
       fc.record({
         type: fc.constant("raw" as const),
-        sql: fc.constantFrom("1 = 1", "TRUE"),
-        params: fc.constant([]),
+        sql: fc.constant(`${paramSentinel(0)} = 1`),
+        params: fc.tuple(fc.integer({ min: 0, max: 2 })),
       }),
       fc.record({
         type: fc.constant("json_access" as const),

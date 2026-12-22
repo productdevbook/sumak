@@ -30,7 +30,7 @@ import type { StandardSchemaOutput, StandardSchemaV1 } from "../schema/standard-
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { echo } from "../utils/quote.ts"
-import { parseTableRef } from "../utils/table-ref.ts"
+import { tableRefOf } from "../utils/table-ref.ts"
 import { BATCH, batchEntry, plainInsert } from "./batch-item.ts"
 import type { BatchEntry, WriteOutcome } from "./batch-item.ts"
 import { Draft } from "./draft.ts"
@@ -42,6 +42,7 @@ import type { Narrowed, Narrowing, NotNullRow } from "./row-types.ts"
 import type { Merge, Tables, TypeOfColumn, UniqueName } from "./scope.ts"
 import { tableProxies } from "./scope.ts"
 import type { TableAlias } from "./select.ts"
+import { unqualify } from "./unqualify.ts"
 import type {
   AliasedFields,
   Base,
@@ -73,7 +74,6 @@ import {
   predicateOf,
   rowReader,
   starNode,
-  stripAlias,
   writeTarget,
 } from "./write.ts"
 
@@ -194,7 +194,7 @@ export class InsertBuilder<
       unwrapPredicate,
     )
     assertConstantTarget(node)
-    return { where: stripAlias(node, this.#state.alias) }
+    return { where: unqualify(node, this.#state.alias) }
   }
 
   #assertSource(kind: string): void {
@@ -696,7 +696,7 @@ export class InsertBuilder<
       table: st.table,
       columns,
       values,
-      returning: st.returning.map((r) => stripAlias(r, st.alias)),
+      returning: st.returning.map((r) => unqualify(r, st.alias)),
       ctes: [...st.ctes],
     }
     if (source) node.source = source
@@ -1130,9 +1130,9 @@ export function insertInto<DB, T extends keyof DB & string, Dia extends SQLDiale
   ctx: WriteContext,
   table: T,
 ): InsertBuilder<DB, T, Dia> {
-  const ref = parseTableRef(table)
+  const ref = tableRefOf(table)
   return new InsertBuilder<DB, T, Dia>(ctx, {
-    table: Object.freeze(ref),
+    table: ref,
     alias: ref.name,
     rows: [],
     source: undefined,
