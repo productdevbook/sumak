@@ -60,13 +60,13 @@ Written by `scripts/changelog.ts` from the commits of each release. The code to 
 - schemas and sequences in defineSchema ([#267](https://github.com/productdevbook/sumak/pull/267)). Migrate: [0.5 to 0.6](MIGRATION.md#05-to-06)
 - index options: expressions, INCLUDE, opclass, NULLS, COLLATE, WITH and prefix length ([#266](https://github.com/productdevbook/sumak/pull/266)). Migrate: [0.5 to 0.6](MIGRATION.md#05-to-06)
 - a column has a TypeScript key and a database name ([#264](https://github.com/productdevbook/sumak/pull/264)). Migrate: [0.5 to 0.6](MIGRATION.md#05-to-06)
+- identity columns, $defaultFn and $onUpdate ([#269](https://github.com/productdevbook/sumak/pull/269)). Migrate: [0.5 to 0.6](MIGRATION.md#05-to-06)
 
 ### Features
 
 - MySQL upserts read the row alias, and like takes an escape ([#276](https://github.com/productdevbook/sumak/pull/276))
 - statements and names over the database limits fail at compile time ([#275](https://github.com/productdevbook/sumak/pull/275))
 - roles, grants and tables in another database ([#271](https://github.com/productdevbook/sumak/pull/271))
-- identity columns, $defaultFn and $onUpdate ([#269](https://github.com/productdevbook/sumak/pull/269))
 - customType and a TypeScript type per column ([#265](https://github.com/productdevbook/sumak/pull/265))
 
 ### Fixes
@@ -111,15 +111,12 @@ Written by `scripts/changelog.ts` from the commits of each release. The code to 
 
 - row scoping covers every position and rewrites keep every predicate ([#250](https://github.com/productdevbook/sumak/pull/250)). Migrate: [0.3 to 0.4](MIGRATION.md#03-to-04)
 - transactions honour their options, nest as savepoints and stay on one connection ([#249](https://github.com/productdevbook/sumak/pull/249)). Migrate: [0.3 to 0.4](MIGRATION.md#03-to-04)
-
-### Fixes
-
-- migration plans are ordered, compared and reported correctly ([#248](https://github.com/productdevbook/sumak/pull/248))
-- literals and T-SQL print the way each engine reads them ([#247](https://github.com/productdevbook/sumak/pull/247))
-- only plain values are bound as parameters ([#246](https://github.com/productdevbook/sumak/pull/246))
-- MySQL and SQLite print what their parsers accept ([#244](https://github.com/productdevbook/sumak/pull/244))
-- set operations keep the grouping the builder wrote ([#245](https://github.com/productdevbook/sumak/pull/245))
-- CLI flags never swallow the subcommand ([#243](https://github.com/productdevbook/sumak/pull/243))
+- migration plans are ordered, compared and reported correctly ([#248](https://github.com/productdevbook/sumak/pull/248)). Migrate: [0.3 to 0.4](MIGRATION.md#03-to-04)
+- literals and T-SQL print the way each engine reads them ([#247](https://github.com/productdevbook/sumak/pull/247)). Migrate: [0.3 to 0.4](MIGRATION.md#03-to-04)
+- only plain values are bound as parameters ([#246](https://github.com/productdevbook/sumak/pull/246)). Migrate: [0.3 to 0.4](MIGRATION.md#03-to-04)
+- MySQL and SQLite print what their parsers accept ([#244](https://github.com/productdevbook/sumak/pull/244)). Migrate: [0.3 to 0.4](MIGRATION.md#03-to-04)
+- set operations keep the grouping the builder wrote ([#245](https://github.com/productdevbook/sumak/pull/245)). Migrate: [0.3 to 0.4](MIGRATION.md#03-to-04)
+- CLI flags never swallow the subcommand ([#243](https://github.com/productdevbook/sumak/pull/243)). Migrate: [0.3 to 0.4](MIGRATION.md#03-to-04)
 
 ## 0.3.0 (2026-12-17)
 

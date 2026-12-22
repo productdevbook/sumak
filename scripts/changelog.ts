@@ -165,8 +165,11 @@ export function insertSection(changelog: string, section: string): string {
 const git = (...args: string[]): string =>
   execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 28 }).trimEnd()
 
-const lastTag = (ref: string): string =>
-  git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", ref)
+/** A final version starts at the last final one, so its section repeats what its prereleases held. */
+const lastTag = (ref: string, version = ""): string => {
+  const skipped = version.includes("-") ? [] : ["--exclude", "v*-*"]
+  return git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", ...skipped, ref)
+}
 
 function commitsIn(range: string): Commit[] {
   return git("log", "--no-merges", "--format=%H%x1f%s%x1f%b%x1e", range)
@@ -194,7 +197,7 @@ function main(): void {
 
   if (mode === undefined) {
     const { version } = JSON.parse(readFileSync("package.json", "utf8")) as { version: string }
-    const last = lastTag("HEAD")
+    const last = lastTag("HEAD", version)
     if (last === `v${version}`)
       stopOn([`${last} is released: raise the version in package.json first`])
     const commits = commitsIn(`${last}..HEAD`)
@@ -211,7 +214,7 @@ function main(): void {
     const tag = tags[0]!
     const section = sectionFor(read(), tag.slice(1))
     stopOn([
-      ...problemsOf(commitsIn(`${lastTag(`${tag}^`)}..${tag}`)),
+      ...problemsOf(commitsIn(`${lastTag(`${tag}^`, tag)}..${tag}`)),
       ...(section === undefined ? [`${FILE} has no section for ${tag}`] : []),
     ])
     const notes = section!.split("\n").slice(1).join("\n").trim()
@@ -222,7 +225,7 @@ function main(): void {
       const release = {
         version: tag.slice(1),
         date: git("log", "-1", "--format=%cs", tag),
-        commits: commitsIn(`${lastTag(`${tag}^`)}..${tag}`),
+        commits: commitsIn(`${lastTag(`${tag}^`, tag)}..${tag}`),
       }
       changelog = insertSection(changelog, renderSection(release, anchors, true))
     }

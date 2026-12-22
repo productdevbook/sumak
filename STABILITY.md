@@ -19,4 +19,4 @@ sumak follows [semantic versioning](https://semver.org) on the exports the API r
 | The text of generated SQL changes: white space, parentheses, alias quoting | not a breaking change                                          |
 | The minimum version of a runtime, TypeScript or a database goes up         | a major                                                        |
 
-The minimum versions are in the [requirements](./README.md#requirements). A pull request that changes the text of generated SQL has the label `sql-output`.
+The minimum versions are in the [requirements](./README.md#requirements). A pull request that changes the SQL snapshots under `bench/__snapshots__/` needs the label `sql-output`.

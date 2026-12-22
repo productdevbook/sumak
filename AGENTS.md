@@ -381,4 +381,4 @@ bun run release        # changelog --check && test && build && bumpp, which runs
 - **No code without tests** — PR must include tests for all new/changed code
 - Run all: `bun run test`
 - Run single: `bunx vitest run test/<path>.test.ts`
-- **Current:** 764 test files (`find test -name "*.test.ts"`); test count not re-measured, CI reports it
+- **Current:** 766 test files (`find test -name "*.test.ts"`); test count not re-measured, CI reports it

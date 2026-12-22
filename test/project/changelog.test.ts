@@ -174,6 +174,19 @@ describe("CHANGELOG.md", () => {
     ])
   })
 
+  it.each([
+    ["0.4.0", [243, 244, 245, 246, 247, 248]],
+    ["0.6.0", [269]],
+  ])("lists what %s broke in a commit without a !", (version, numbers) => {
+    const parts = sectionFor(changelog, version)!.split(/^(?=### )/m)
+    const breaking = parts.find((part) => part.startsWith("### Breaking"))!
+    const others = parts.filter((part) => part !== breaking).join("")
+    for (const number of numbers) {
+      expect(breaking).toContain(`[#${number}]`)
+      expect(others).not.toContain(`[#${number}]`)
+    }
+  })
+
   it("links a heading of MIGRATION.md from every breaking change", () => {
     const breaking = changelog
       .split(/^(?=##)/m)
@@ -257,6 +270,27 @@ describe("scripts/changelog.ts", () => {
     expect(changelog("--check").status).toBe(0)
     expect(changelog().status).toBe(0)
     expect(read(join(dir, "CHANGELOG.md"))).not.toContain("old")
+  })
+
+  it("repeats the changes of the prereleases in the final version", () => {
+    commit("feat!: one (#1)\n\nText.\n\nMigration: #limits")
+    version("0.2.0-rc.1")
+    expect(changelog().status).toBe(0)
+    release("0.2.0-rc.1")
+    commit("fix: two (#2)")
+    version("0.2.0-rc.2")
+    expect(changelog().status).toBe(0)
+    release("0.2.0-rc.2")
+    const candidate = changelog("--release", "v0.2.0-rc.2").stdout
+    expect(candidate).toContain("- two")
+    expect(candidate).not.toContain("- one")
+
+    version("0.2.0")
+    expect(changelog().status).toBe(0)
+    release("0.2.0")
+    const final = changelog("--release", "v0.2.0").stdout
+    expect(final).toContain("### Breaking\n\n- one")
+    expect(final).toContain("### Fixes\n\n- two")
   })
 
   it("stops on a breaking commit without a trailer and writes nothing", () => {
