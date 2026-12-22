@@ -2,7 +2,13 @@ import { expect } from "vitest"
 
 import type { Dialect } from "../../src/dialect/types.ts"
 import type { Driver } from "../../src/driver/types.ts"
-import { and, multiTenant, relations, softDelete } from "../../src/index.ts"
+import {
+  and,
+  multiTenant,
+  relations,
+  softDelete,
+  UnsupportedDialectFeatureError,
+} from "../../src/index.ts"
 import type { SumakPlugin } from "../../src/plugin/types.ts"
 import { integer, timestamp, varchar } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -224,5 +230,28 @@ export const RELATION_CASES: Readonly<Record<string, (target: RelationTarget) =>
       .where(({ rf_users: u }) => and(u.id.gte(3), ofUser.posts.notExists(u)))
       .exec()
     expect(await idsOf(db.selectFrom("rf_users").select("id").orderBy("id"))).toEqual([1, 2, 3])
+  },
+
+  "a write reads its own table, except on MySQL": async (target) => {
+    const db = connect(target)
+    const rename = db
+      .update("rf_users")
+      .set({ name: "boss" })
+      .where(({ rf_users: u }) => ofUser.reports.exists(u))
+    const remove = db
+      .deleteFrom("rf_users")
+      .where(({ rf_users: u }) =>
+        ofUser.manager.exists(u, ({ manager }) => manager.managerId.isNull()),
+      )
+    if (target.dialect.engine === "mysql") {
+      expect(() => rename.toSQL()).toThrow(UnsupportedDialectFeatureError)
+      expect(() => remove.toSQL()).toThrow(UnsupportedDialectFeatureError)
+      return
+    }
+    const users = db.selectFrom("rf_users").select("id").orderBy("id")
+    await rename.exec()
+    expect(await idsOf(users.where(({ rf_users: u }) => u.name.eq("boss")))).toEqual([1, 2])
+    await remove.exec()
+    expect(await idsOf(users)).toEqual([1, 4])
   },
 }

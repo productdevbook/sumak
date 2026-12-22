@@ -1,7 +1,12 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { InvalidArgumentError, UnknownColumnError } from "../../src/errors.ts"
+import {
+  InvalidArgumentError,
+  InvalidQueryError,
+  UnknownColumnError,
+  UnsupportedDialectFeatureError,
+} from "../../src/errors.ts"
 import { and, exists, or, relations } from "../../src/index.ts"
 import type { Expression } from "../../src/index.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
@@ -295,6 +300,117 @@ describe("the types of relations()", () => {
       // @ts-expect-error not a condition
       users.where(({ users: u }) => related.users.posts.exists(u, ({ posts }) => posts.title))
     })
+  })
+})
+
+describe("a name the statement gives to something else", () => {
+  const others = (on: typeof db) =>
+    on
+      .selectFrom("comments")
+      .select(({ comments }) => ({ id: comments.id, userId: comments.postId }))
+
+  it.each(engineNames)("refuses a CTE with the name of the related table on %s", (engine) => {
+    const on = dbFor(engine)
+    const read = on
+      .with("posts", others(on))
+      .selectFrom("users")
+      .select("id")
+      .where(({ users: u }) => related.users.posts.exists(u))
+    expect(() => read.toSQL()).toThrow(InvalidQueryError)
+    expect(() => read.toSQL()).toThrow(/a CTE of this statement has that name: rename the CTE/)
+    expect(() => read.toCompiled()).toThrow(InvalidQueryError)
+  })
+
+  it("refuses it at any depth", () => {
+    const nested = users.where(({ users: u }) =>
+      related.users.posts.exists(u, ({ posts }) => related.posts.comments.exists(posts)),
+    )
+    const read = db
+      .with("comments", db.selectFrom("posts").select("id"))
+      .selectFrom("users")
+      .select("id")
+      .where(({ users: u }) => u.id.in(nested))
+    expect(() => read.toSQL()).toThrow(/the relation "comments" reads the table "comments"/)
+  })
+
+  it("reads the table inside the CTE that has its name, where the database does", () => {
+    const read = (engine: EngineName) => {
+      const on = dbFor(engine)
+      const active = on
+        .selectFrom("users")
+        .select("id")
+        .where(({ users: u }) => related.users.posts.exists(u))
+      return on.with("posts", active).selectFrom("posts").select("id")
+    }
+    for (const engine of ["pg", "mysql", "mariadb"] as const) {
+      expect(read(engine).toSQL().sql).toContain("EXISTS (SELECT 1 FROM")
+    }
+    for (const engine of ["sqlite", "mssql"] as const) {
+      expect(() => read(engine).toSQL()).toThrow(InvalidQueryError)
+    }
+  })
+
+  it("refuses a joined table with the alias of the relation", () => {
+    const read = db
+      .selectFrom("users")
+      .innerJoin("posts", "posts_1", ({ users: u, posts_1 }) => posts_1.userId.eq(u.id))
+      .select(({ users: u }) => ({ id: u.id }))
+      .where(({ users: u, posts_1 }) =>
+        related.users.posts.exists(u, ({ posts }) => posts.id.gt(posts_1.id)),
+      )
+    expect(() => read.toSQL()).toThrow(InvalidQueryError)
+    expect(() => read.toSQL()).toThrow(/the alias "posts_1" .* use another alias/)
+  })
+
+  it("refuses a subquery in the callback with the alias of the relation", () => {
+    const read = users.where(({ users: u }) =>
+      related.users.posts.exists(u, ({ posts }) =>
+        exists(
+          db
+            .selectFrom("comments", "posts_1")
+            .select("id")
+            .where(({ posts_1 }) => posts_1.postId.eq(posts.id)),
+        ),
+      ),
+    )
+    expect(() => read.toSQL()).toThrow(/the alias "posts_1"/)
+  })
+
+  it("keeps the alias in a CTE or a derived table that cannot see the other one", () => {
+    const active = users.where(({ users: u }) => related.users.posts.exists(u))
+    const { sql } = db
+      .with("active", active)
+      .selectFrom("active")
+      .innerJoin("posts", "posts_1", ({ active: a, posts_1 }) => posts_1.userId.eq(a.id))
+      .select(({ posts_1 }) => ({ id: posts_1.id }))
+      .toSQL()
+    expect(sql).toContain('EXISTS (SELECT 1 FROM "posts" AS "posts_1"')
+    expect(sql).toContain('INNER JOIN "posts" AS "posts_1"')
+  })
+})
+
+describe("a write that reads its own table", () => {
+  const update = (engine: EngineName) =>
+    dbFor(engine)
+      .update("users")
+      .set({ name: "x" })
+      .where(({ users: u }) => related.users.reports.exists(u))
+  const remove = (engine: EngineName) =>
+    dbFor(engine)
+      .deleteFrom("users")
+      .where(({ users: u }) =>
+        related.users.posts.exists(u, ({ posts }) => related.posts.author.notExists(posts)),
+      )
+
+  it("is refused on MySQL, at any depth", () => {
+    expect(() => update("mysql").toSQL()).toThrow(UnsupportedDialectFeatureError)
+    expect(() => update("mysql").toSQL()).toThrow(/the relation "reports" in an UPDATE/)
+    expect(() => remove("mysql").toSQL()).toThrow(/the relation "author" in a DELETE/)
+  })
+
+  it.each(["pg", "mariadb", "sqlite", "mssql"] as const)("runs on %s", (engine) => {
+    expect(update(engine).toSQL().sql).toContain("EXISTS (SELECT 1 FROM")
+    expect(remove(engine).toSQL().sql).toContain("NOT EXISTS (SELECT 1 FROM")
   })
 })
 

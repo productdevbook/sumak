@@ -8,6 +8,7 @@ import {
   dataMasking,
   ForbiddenByCaslError,
   multiTenant,
+  or,
   relations,
   softDelete,
   sumak,
@@ -26,6 +27,7 @@ const schema = defineSchema({
     posts: {
       id: serial().primaryKey(),
       userId: integer().notNull(),
+      parentId: integer(),
       email: text(),
       tenant_id: integer(),
       deleted_at: timestamp(),
@@ -39,7 +41,10 @@ const schema = defineSchema({
   },
   relations: ({ many }) => ({
     users: { posts: many("posts", { from: "id", to: "userId" }) },
-    posts: { comments: many("comments", { from: "id", to: "postId" }) },
+    posts: {
+      comments: many("comments", { from: "id", to: "postId" }),
+      replies: many("posts", { from: "id", to: "parentId" }),
+    },
   }),
 })
 const related = relations(schema)
@@ -54,7 +59,12 @@ const dbWith = (plugins: SumakPlugin[], engine: EngineName = "pg", driver?: Driv
 
 type Db = ReturnType<typeof dbWith>
 
-const forms: Record<string, (db: Db) => { toSQL(): CompiledQuery }> = {
+interface Form {
+  toSQL(): CompiledQuery
+  toCompiled(): (params: Record<string, unknown>) => { readonly params: readonly unknown[] }
+}
+
+const forms: Record<string, (db: Db) => Form> = {
   "exists()": (db: Db) =>
     db
       .selectFrom("users")
@@ -86,6 +96,18 @@ const forms: Record<string, (db: Db) => { toSQL(): CompiledQuery }> = {
           .count(users, ({ posts }) => related.posts.comments.exists(posts))
           .desc(),
       ),
+  "exists() inside or()": (db: Db) =>
+    db
+      .selectFrom("users")
+      .select("id")
+      .where(({ users }) =>
+        or(
+          users.email.eq("x"),
+          related.users.posts.exists(users, ({ posts }) =>
+            or(posts.email.eq("x"), related.posts.comments.exists(posts)),
+          ),
+        ),
+      ),
   "an update": (db: Db) =>
     db
       .update("users")
@@ -112,6 +134,33 @@ describe("row scoping inside a relation filter", () => {
     const { sql, params } = query(dbWith([plugin], engine)).toSQL()
     expect(times(sql, /tenant_id.{1,3}= /g)).toBe(2)
     expect(params.filter((value) => value === 7)).toHaveLength(2)
+  })
+
+  it.each(cases)(
+    "a compiled $form reads the tenant at each call on $engine",
+    ({ engine, query }) => {
+      let tenant = 7
+      const plugin = multiTenant({ tables: ["posts", "comments"], tenantId: () => tenant })
+      const compiled = query(dbWith([plugin], engine)).toCompiled()
+      expect(compiled({}).params.filter((value) => value === 7)).toHaveLength(2)
+      tenant = 8
+      expect(compiled({}).params.filter((value) => value === 8)).toHaveLength(2)
+      expect(compiled({}).params).not.toContain(7)
+    },
+  )
+
+  it("filters both levels of a self relation, each by its own columns", () => {
+    const { sql } = dbWith([
+      multiTenant({ tables: ["posts"], tenantId: () => 7 }),
+      softDelete({ tables: ["posts"] }),
+    ])
+      .selectFrom("posts")
+      .select("id")
+      .where(({ posts }) => related.posts.replies.exists(posts))
+      .toSQL()
+    expect(sql).toBe(
+      'SELECT "id" FROM "posts" WHERE (((EXISTS (SELECT 1 FROM "posts" AS "replies_1" WHERE ((("replies_1"."parentId" = "posts"."id") AND ("tenant_id" = $1)) AND ("deleted_at" IS NULL)))) AND ("tenant_id" = $2)) AND ("deleted_at" IS NULL))',
+    )
   })
 
   it.each(Object.entries(forms))("multiTenant without a tenant id refuses %s", (_form, query) => {
