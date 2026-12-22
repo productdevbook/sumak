@@ -30,7 +30,7 @@ import { assertColumnNames, writeSources } from "./known-columns.ts"
 import { rowCountNode } from "./row-count.ts"
 import type { Narrowed, Narrowing, NotNullRow } from "./row-types.ts"
 import type { Merge, NullRow, Tables, TypeOfColumn, UniqueName } from "./scope.ts"
-import { tableProxies } from "./scope.ts"
+import { SharedScope, tableProxies } from "./scope.ts"
 import type { DerivedTable, TableAlias } from "./select.ts"
 import type { Equalities } from "./where-eq.ts"
 import { equalities } from "./where-eq.ts"
@@ -93,6 +93,7 @@ export class DeleteBuilder<
   readonly #ctx: WriteContext
   readonly #state: DeleteState
   #built: DeleteNode | undefined
+  #scope: SharedScope | undefined
 
   /** @internal use `WriteRoot.deleteFrom()` */
   constructor(ctx: WriteContext, state: DeleteState) {
@@ -101,17 +102,31 @@ export class DeleteBuilder<
   }
 
   #next<S2 = S, O2 = O>(patch: Partial<DeleteState>): DeleteBuilder<DB, T, S2, Dia, O2> {
-    return new DeleteBuilder<DB, T, S2, Dia, O2>(this.#ctx, { ...this.#state, ...patch })
+    const st = this.#state
+    const state = { ...st, ...patch }
+    const next = new DeleteBuilder<DB, T, S2, Dia, O2>(this.#ctx, state)
+    if (state.using === st.using && state.joins === st.joins && state.ctes === st.ctes) {
+      next.#scope = this.#shared()
+    }
+    return next
   }
 
-  #sources(extra?: ScopeRef): ScopeSource[] {
+  #shared(): SharedScope {
+    return (this.#scope ??= new SharedScope(() => this.#read()))
+  }
+
+  #sources(): readonly ScopeSource[] {
+    return this.#shared().sources
+  }
+
+  #read(extra?: ScopeRef): ScopeSource[] {
     const { table, using, joins, ctes } = this.#state
     const read = [using, ...joins.map((j) => j.table), extra]
     return writeSources(table, read, this.#ctx.schema, ctes)
   }
 
   #tables(extra?: ScopeRef): () => unknown {
-    return () => tableProxies(this.#sources(extra))
+    return () => (extra === undefined ? this.#shared().tables : tableProxies(this.#read(extra)))
   }
 
   /**

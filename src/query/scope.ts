@@ -106,6 +106,28 @@ export function tableProxies(sources: readonly ScopeSource[]): unknown {
   })
 }
 
+/**
+ * What the callbacks of a statement get, made on the first use. Builders hand it on for as long as
+ * the statement reads the same tables, so ten conditions share one.
+ */
+export class SharedScope {
+  readonly #load: () => readonly ScopeSource[]
+  #sources: readonly ScopeSource[] | undefined
+  #tables: unknown
+
+  constructor(load: () => readonly ScopeSource[]) {
+    this.#load = load
+  }
+
+  get sources(): readonly ScopeSource[] {
+    return (this.#sources ??= this.#load())
+  }
+
+  get tables(): unknown {
+    return (this.#tables ??= tableProxies(this.sources))
+  }
+}
+
 /** Names that `await`, `JSON.stringify()` and log tools read from any object. */
 const PROBED: ReadonlySet<string> = new Set(["then", "toJSON", "$$typeof"])
 

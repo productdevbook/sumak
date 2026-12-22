@@ -32,7 +32,7 @@ import { assertColumnNames, writeSources } from "./known-columns.ts"
 import { rowCountNode } from "./row-count.ts"
 import type { Narrowed, Narrowing, NotNullRow } from "./row-types.ts"
 import type { Merge, NullRow, Tables, TypeOfColumn, UniqueName } from "./scope.ts"
-import { tableProxies } from "./scope.ts"
+import { SharedScope, tableProxies } from "./scope.ts"
 import type { DerivedTable, TableAlias } from "./select.ts"
 import type { Equalities } from "./where-eq.ts"
 import { equalities } from "./where-eq.ts"
@@ -107,6 +107,7 @@ export class UpdateBuilder<
   readonly #ctx: WriteContext
   readonly #state: UpdateState
   #built: UpdateNode | undefined
+  #scope: SharedScope | undefined
 
   /** @internal use `WriteRoot.update()` */
   constructor(ctx: WriteContext, state: UpdateState) {
@@ -117,17 +118,31 @@ export class UpdateBuilder<
   #next<S2 = S, O2 = O, F2 extends boolean = HasFrom>(
     patch: Partial<UpdateState>,
   ): UpdateBuilder<DB, T, S2, Dia, O2, F2> {
-    return new UpdateBuilder<DB, T, S2, Dia, O2, F2>(this.#ctx, { ...this.#state, ...patch })
+    const st = this.#state
+    const state = { ...st, ...patch }
+    const next = new UpdateBuilder<DB, T, S2, Dia, O2, F2>(this.#ctx, state)
+    if (state.from === st.from && state.joins === st.joins && state.ctes === st.ctes) {
+      next.#scope = this.#shared()
+    }
+    return next
   }
 
-  #sources(extra?: ScopeRef): ScopeSource[] {
+  #shared(): SharedScope {
+    return (this.#scope ??= new SharedScope(() => this.#read()))
+  }
+
+  #sources(): readonly ScopeSource[] {
+    return this.#shared().sources
+  }
+
+  #read(extra?: ScopeRef): ScopeSource[] {
     const { table, from, joins, ctes } = this.#state
     const read = [from, ...joins.map((j) => j.table), extra]
     return writeSources(table, read, this.#ctx.schema, ctes)
   }
 
   #tables(extra?: ScopeRef): () => unknown {
-    return () => tableProxies(this.#sources(extra))
+    return () => (extra === undefined ? this.#shared().tables : tableProxies(this.#read(extra)))
   }
 
   /**

@@ -114,7 +114,7 @@ import type {
   ColumnName,
   Unambiguous,
 } from "./scope.ts"
-import { tableProxies, unqualify } from "./scope.ts"
+import { SharedScope, tableProxies, unqualify } from "./scope.ts"
 import type { Equalities } from "./where-eq.ts"
 import { equalities } from "./where-eq.ts"
 import { relationFields } from "./with-relations.ts"
@@ -397,6 +397,7 @@ export class SelectBuilder<
   readonly #ctx: QueryContext
   readonly #state: State
   #built: SelectNode | undefined
+  #scope: SharedScope | undefined
   /** What `.first()` and `.one()` send; the plan of their rows is cached by this node. */
   #limited: { 1?: ASTNode; 2?: ASTNode } | undefined
 
@@ -407,21 +408,40 @@ export class SelectBuilder<
   }
 
   #next<S2 = S, O2 = O, D2 = D>(patch: Partial<State>): SelectBuilder<S2, O2, D2, Dia, F> {
-    return new SelectBuilder<S2, O2, D2, Dia, F>(this.#ctx, { ...this.#state, ...patch })
+    const st = this.#state
+    const state: State = { ...st, ...patch }
+    const next = new SelectBuilder<S2, O2, D2, Dia, F>(this.#ctx, state)
+    if (
+      state.from === st.from &&
+      state.joins === st.joins &&
+      state.ctes === st.ctes &&
+      state.outerCtes === st.outerCtes
+    ) {
+      next.#scope = this.#shared()
+    }
+    return next
+  }
+
+  #shared(): SharedScope {
+    return (this.#scope ??= new SharedScope(() => this.#read()))
   }
 
   #ctes(): VisibleCte[] {
     return [...this.#state.outerCtes, ...toArray(this.#state.ctes)]
   }
 
-  #sources(extra?: ScopeRef): ScopeSource[] {
+  #sources(): readonly ScopeSource[] {
+    return this.#shared().sources
+  }
+
+  #read(extra?: ScopeRef): ScopeSource[] {
     const { from, joins } = this.#state
     const refs = [from, ...toArray(joins).map((j) => j.table), extra]
     return scopeSources(refs, this.#ctx.schema, this.#ctes())
   }
 
   #tables(extra?: ScopeRef): () => unknown {
-    return () => tableProxies(this.#sources(extra))
+    return () => (extra === undefined ? this.#shared().tables : tableProxies(this.#read(extra)))
   }
 
   /** The nodes of names a clause takes, which may also be the aliases of the select list. */
