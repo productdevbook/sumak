@@ -5,6 +5,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { importSpecifiers, unpackTarball } from "./tarball.ts"
 import type { Unpacked } from "./tarball.ts"
 
+/** These run beside a compiler, a bundler or a command line, never in an application's bundle. */
+const TOOLS = new Set(["./cli", "./sql/plugin", "./sql/register"])
+
 const RUNTIME_DRIVERS: Readonly<Record<string, readonly string[]>> = {}
 
 let pkg: Unpacked
@@ -50,9 +53,9 @@ describe("what the built entries import", () => {
     expect(outsideImports(entry.default).some((found) => found.includes("node:"))).toBe(true)
   })
 
-  it("no other entry reaches a node: or bare specifier", () => {
+  it("no other entry than a tool reaches a node: or bare specifier", () => {
     const offenders = Object.entries(pkg.manifest.exports)
-      .filter(([key]) => key !== "./cli")
+      .filter(([key]) => !TOOLS.has(key))
       .flatMap(([key, entry]) =>
         [...outsideImports(entry.default), ...outsideImports(entry.types)]
           .filter((found) => !RUNTIME_DRIVERS[key]?.includes(found.split(": ").pop()!))

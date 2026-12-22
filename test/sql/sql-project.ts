@@ -144,8 +144,34 @@ export class SqlProjectFixture {
     return spawn("node", [TSC, ...args], { cwd: this.root })
   }
 
-  remove(): void {
-    rmSync(this.root, { recursive: true, force: true })
+  /** Makes an installed package one of the project's own. */
+  link(name: string): void {
+    const path = join(this.root, "node_modules", name)
+    mkdirSync(dirname(path), { recursive: true })
+    symlinkSync(realpathSync(join("node_modules", name)), path)
+  }
+
+  run(
+    command: string,
+    args: readonly string[],
+    env: Readonly<Record<string, string>> = {},
+  ): { readonly status: number | null; readonly stdout: string; readonly stderr: string } {
+    const { status, stdout, stderr } = spawnSync(command, args, {
+      cwd: this.root,
+      encoding: "utf8",
+      env: { ...process.env, ...env },
+    })
+    return { status, stdout, stderr }
+  }
+
+  /** The `sumak` command. */
+  sumak(...args: string[]) {
+    return this.run("node", [resolve("bin/sumak.mjs"), ...args])
+  }
+
+  /** Deletes one file, or the whole project. */
+  remove(path = ""): void {
+    rmSync(join(this.root, path), { recursive: true, force: true })
   }
 }
 

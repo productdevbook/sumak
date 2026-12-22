@@ -139,6 +139,7 @@ describe("CI", () => {
       "deno 2.0.0",
       "deno latest",
       "typescript@5.9",
+      "typescript@7.0",
       "typescript@7",
     ])
   })

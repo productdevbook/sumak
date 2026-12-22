@@ -1,0 +1,1 @@
+import "sumak/sql/register"

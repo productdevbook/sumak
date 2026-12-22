@@ -1,10 +1,12 @@
 import { Worker } from "node:worker_threads"
 
+import type { MysqlFlavor } from "./engine.ts"
 import type { SchemaInfo } from "./schema-info.ts"
 
 export interface SchemaRequest {
   readonly file: string
   readonly dialect: string
+  readonly flavor: MysqlFlavor
 }
 
 /** `files` holds every module of the project that was read, also when loading failed. */
@@ -15,6 +17,8 @@ export type SchemaResponse =
       readonly name: string
       readonly info: SchemaInfo
       readonly files: readonly string[]
+      /** The TypeScript of the module, when the file itself is SQL. */
+      readonly code?: string
     }
   | { readonly ok: false; readonly message: string; readonly files: readonly string[] }
 
@@ -29,6 +33,8 @@ export function loadSchema(request: SchemaRequest): Promise<SchemaResponse> {
     // The schema may print: standard output belongs to the protocol.
     const worker = new Worker(new URL(WORKER, import.meta.url), {
       workerData: request,
+      // The process may have been started with a preload that has no business in here.
+      execArgv: [],
       stdout: true,
       stderr: true,
     })

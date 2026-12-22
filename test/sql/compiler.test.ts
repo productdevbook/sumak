@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { SCHEMA_SQL } from "./schema-sql.ts"
 import { BASE, ensureDist, eventually, LanguageServer, SqlProjectFixture } from "./sql-project.ts"
 
 // The describing database of these projects is the installed @electric-sql/pglite.
@@ -75,6 +76,71 @@ export const c = a.first().then((row) => row?.spnt)
       const { status, output } = project().tsc()
       expect(status).not.toBe(0)
       expect(output).toContain("TS18068")
+    },
+    TIMEOUT,
+  )
+})
+
+describe("a schema written in SQL", () => {
+  const DB = `import { sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+import schema from "./schema.sql"
+
+export const db = sumak({ dialect: pgDialect(), schema })
+`
+  const NAMES = {
+    "src/schema.sql": SCHEMA_SQL,
+    "src/db.ts": DB,
+    "src/schema.ts": "export {}\n",
+    "src/report.ts": "export {}\n",
+    "src/top-spenders.sql": "SELECT u.id, u.full_name, u.mood FROM users u WHERE u.id = :id\n",
+  }
+  const OPTIONS = { schema: "./src/schema.sql" }
+
+  it(
+    "has the types of the module sumak introspect writes, with no file written",
+    () => {
+      const fixture = project(
+        {
+          ...NAMES,
+          "src/use.ts": `import { db } from "./db.js"
+import people from "./top-spenders.sql"
+
+export const rows: Promise<
+  { id: number; full_name: string; mood: "calm" | "loud" | null }[]
+> = people(db, { id: 1 }).many()
+export const built: Promise<{ userId: number; total: number }[]> = db
+  .selectFrom("orders")
+  .select("userId", "total")
+  .many()
+`,
+          "src/wrong.ts": `import { db } from "./db.js"
+
+export const none = db.selectFrom("nothing")
+`,
+        },
+        OPTIONS,
+      )
+      const before = fixture.files()
+      const { output } = fixture.tsc("--runExternalCode")
+      const errors = output.split("\n").filter((line) => line.includes("error TS"))
+      expect(errors).toEqual([expect.stringMatching(/^src\/wrong\.ts\(3,/)])
+      expect(fixture.files()).toEqual(before)
+    },
+    TIMEOUT,
+  )
+
+  it(
+    "reports what PostgreSQL refuses on the option",
+    () => {
+      const { status, output } = project(
+        { ...NAMES, "src/schema.sql": "CREATE TABLE a (\n  id intger\n)" },
+        OPTIONS,
+      ).tsc("--runExternalCode")
+      expect(status).not.toBe(0)
+      expect(output).toMatch(/schema\.sql:2:6: type .*intger.* does not exist/)
+      expect(output).not.toContain("src/db.ts")
     },
     TIMEOUT,
   )

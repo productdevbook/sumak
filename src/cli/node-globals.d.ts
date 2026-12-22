@@ -8,6 +8,7 @@ declare const process: {
   readonly version: string
   readonly env: Readonly<Record<string, string | undefined>>
   readonly cwd: () => string
+  readonly pid: number
   readonly stdin: {
     readonly isTTY?: boolean
     on(event: string, listener: (chunk: Uint8Array) => void): unknown
@@ -59,7 +60,11 @@ declare module "node:fs" {
   export function readFileSync(path: string, encoding: string): string
   export function writeFileSync(path: string, data: string): void
   export function readdirSync(path: string): string[]
-  export function statSync(path: string): { isDirectory(): boolean }
+  export function statSync(path: string): { isDirectory(): boolean; readonly mtimeMs: number }
+  export function existsSync(path: string): boolean
+  export function mkdirSync(path: string, options?: { recursive?: boolean }): unknown
+  export function renameSync(from: string, to: string): void
+  export function rmSync(path: string): void
 }
 
 declare module "node:perf_hooks" {

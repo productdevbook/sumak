@@ -1,5 +1,7 @@
+import { resolve } from "node:path"
+
 import { InvalidArgumentError } from "../errors.ts"
-import { emitProblem, emitTypes, emitUntyped } from "./emit-types.ts"
+import { emitProblem, emitTypes, emitUntyped, emitUntypedSchema } from "./emit-types.ts"
 import type { VirtualModule } from "./emit-types.ts"
 import { SqlFileProblem } from "./problem.ts"
 import { openSqlProject } from "./project.ts"
@@ -28,6 +30,8 @@ const OPTION_PROBLEM = 1
 /** The answers to TypeScript, one after another: the describing database runs one statement at a time. */
 export class SqlMapper {
   readonly #projects = new Map<string, SqlProject | undefined>()
+  /** The schema of a project that could not be opened, when it is written in SQL. */
+  readonly #schemas = new Map<string, string>()
 
   async handle({ method, params }: MapperRequest): Promise<unknown> {
     switch (method) {
@@ -48,6 +52,9 @@ export class SqlMapper {
     const opened = await openSqlProject(params.configFileName, params.options ?? {})
     await this.#close(params.projectHandle)
     this.#projects.set(params.projectHandle, opened.project)
+    if (opened.sqlSchemaFile !== undefined) {
+      this.#schemas.set(params.projectHandle, opened.sqlSchemaFile)
+    }
     return {
       configIdentity: opened.identity,
       watchedFiles: opened.watchedFiles,
@@ -66,7 +73,12 @@ export class SqlMapper {
 
   async #virtual({ fileName, content, projectHandle }: TransformParams): Promise<VirtualModule> {
     const project = this.#projects.get(projectHandle)
-    if (project === undefined) return emitUntyped()
+    if (project === undefined) {
+      const schema = this.#schemas.get(projectHandle)
+      return schema === resolve(fileName) ? emitUntypedSchema() : emitUntyped()
+    }
+    const code = project.schemaCode(fileName)
+    if (code !== undefined) return { text: code, mappings: [] }
     try {
       return emitTypes(await project.describe(content), project.schemaImport(fileName))
     } catch (error) {
@@ -79,6 +91,7 @@ export class SqlMapper {
   async #close(projectHandle: string): Promise<null> {
     const project = this.#projects.get(projectHandle)
     this.#projects.delete(projectHandle)
+    this.#schemas.delete(projectHandle)
     await project?.close()
     return null
   }

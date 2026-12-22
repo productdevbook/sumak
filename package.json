@@ -37,7 +37,9 @@
     "src"
   ],
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/sql/register.mjs"
+  ],
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.mts",
   "exports": {
@@ -88,6 +90,14 @@
     "./sql": {
       "types": "./dist/sql.d.mts",
       "default": "./dist/sql.mjs"
+    },
+    "./sql/plugin": {
+      "types": "./dist/sql/plugin.d.mts",
+      "default": "./dist/sql/plugin.mjs"
+    },
+    "./sql/register": {
+      "types": "./dist/sql/register.d.mts",
+      "default": "./dist/sql/register.mjs"
     },
     "./cli": {
       "types": "./dist/cli/index.d.mts",

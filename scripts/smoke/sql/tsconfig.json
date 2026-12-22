@@ -1,0 +1,6 @@
+{
+  "compilerOptions": { "outDir": "dist" },
+  "contentMappers": [
+    { "package": "sumak", "extensions": [".sql"], "options": { "schema": "./schema.mjs" } }
+  ]
+}

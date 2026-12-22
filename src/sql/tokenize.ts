@@ -31,11 +31,18 @@ export interface LexRules {
   readonly arraySlices: boolean
   /** A placeholder written by hand, as a sticky pattern. */
   readonly placeholder: RegExp
+  /** Characters that quote an identifier after `AS` and a string anywhere else. */
+  readonly aliasQuotes?: readonly string[]
+  /** `a--1` is a subtraction: `--` opens a comment only before white space. */
+  readonly spacedDashes?: boolean
+  /** A comment whose text the server runs, as a sticky pattern. */
+  readonly executableComment?: RegExp
 }
 
 const WORD = /[A-Za-z_\u0080-\uFFFF][\w$\u0080-\uFFFF]*/y
 const NUMBER = /(?:\d[\w]*(?:\.\d*)?|\.\d+)(?:(?<=[eE])[+-]\d+)?/y
 const PARAM = /:([A-Za-z_]\w*)/y
+const SPACED_DASHES = /--(?=\s|$)/y
 const DOLLAR_TAG = /\$(?:[A-Za-z_\u0080-\uFFFF][\w\u0080-\uFFFF]*)?\$/y
 
 function matchAt(pattern: RegExp, text: string, at: number): RegExpExecArray | null {
@@ -77,6 +84,12 @@ function commentEnd(text: string, start: number, nested: boolean): number {
   throw unterminated("comment", start)
 }
 
+const lastCode = (tokens: readonly Token[]): Token | undefined =>
+  tokens.findLast((token) => token.kind !== "comment")
+
+export const isAs = (token: Token | undefined): boolean =>
+  token?.kind === "word" && token.value.toUpperCase() === "AS"
+
 /** The tokens of a SQL file, comments included. */
 export function tokenize(text: string, rules: LexRules): Token[] {
   const tokens: Token[] = []
@@ -111,23 +124,36 @@ export function tokenize(text: string, rules: LexRules): Token[] {
     if (char === "\u0000") {
       throw new SqlFileProblem("a NUL character is not allowed", { start: at, end: at + 1 })
     }
-    if (text.startsWith("--", at) || (rules.hashComments && char === "#")) {
+    const dashes =
+      rules.spacedDashes === true
+        ? matchAt(SPACED_DASHES, text, at) !== null
+        : text.startsWith("--", at)
+    if (dashes || (rules.hashComments && char === "#")) {
       const length = text.slice(at).search(/[\r\n]/)
       push("comment", length === -1 ? text.length : at + length)
       continue
     }
     if (text.startsWith("/*", at)) {
+      if (rules.executableComment !== undefined && matchAt(rules.executableComment, text, at)) {
+        throw new SqlFileProblem("the server runs the text of this comment; write it as SQL", {
+          start: at,
+          end: at + 2,
+        })
+      }
       push("comment", commentEnd(text, at, rules.nestedComments))
       continue
     }
-    if (rules.identifierQuotes.includes(char)) {
+    if (
+      rules.identifierQuotes.includes(char) ||
+      (rules.aliasQuotes?.includes(char) === true && isAs(lastCode(tokens)))
+    ) {
       const close = closing(char)
       const end = quotedEnd(text, at, false, "quoted identifier")
       push("quoted", end, text.slice(at + 1, end - 1).replaceAll(close + close, close))
       continue
     }
     if (rules.stringQuotes.includes(char)) {
-      const before = tokens.findLast((token) => token.kind !== "comment")
+      const before = lastCode(tokens)
       // A string after a line break goes on with the one before it, escapes included.
       const continues =
         escapeString !== undefined &&

@@ -15,6 +15,8 @@ export interface ReportedType {
   readonly array: boolean
   /** The labels of an enum. */
   readonly labels?: readonly string[]
+  /** What else a header line may call it: the database has no type of its own for these. */
+  readonly also?: readonly SqlTypeName[]
 }
 
 export interface ReportedColumn {
@@ -27,10 +29,14 @@ export interface ReportedColumn {
   readonly notNull: boolean
 }
 
-/** What the database says about one statement. */
-export interface EngineReport {
+/** The statement as it is sent, and the parameter each placeholder binds. */
+export interface StatementText {
   readonly sql: string
   readonly bind: readonly number[]
+}
+
+/** What the database says about one statement. */
+export interface EngineReport extends StatementText {
   readonly params: readonly ReportedType[]
   readonly columns: readonly ReportedColumn[]
   readonly tables: readonly string[]
@@ -56,7 +62,21 @@ export interface EngineOptions {
   readonly schema: SchemaInfo
   /** Imports a package of the project. */
   readonly load: (name: string) => Promise<unknown>
+  /** Which server the MySQL dialect is for. */
+  readonly flavor: MysqlFlavor
+  /** Where the server is, for a dialect that needs one. */
+  readonly url?: string
+  /** Names the schema: the same one has the same name on every machine. */
+  readonly id: string
 }
+
+export type MysqlFlavor = "mysql" | "mariadb"
+
+/** The database on a server that holds the schema. sumak drops no database without this prefix. */
+export const describeDatabase = (id: string): string => `sumak_describe_${id.slice(0, 16)}`
+
+/** The table that says the database holds the whole schema. */
+export const READY = "sumak_describe_ready"
 
 /** The database cannot be set up; `option` is the mapper option to report it on. */
 export class EngineSetupError extends InvalidConfigError {
@@ -72,6 +92,10 @@ export interface SqlDialectModule {
   readonly lex: LexRules
   /** What the database makes of an identifier written without quotes. */
   readonly fold: (name: string) => string
-  readonly dialect: () => Dialect
+  readonly dialect: (flavor: MysqlFlavor) => Dialect
+  /** The clause that gives a write result columns; `RETURNING` when left out. */
+  readonly returning?: "OUTPUT"
+  /** Set when describing needs a server: the statement as it is sent, which needs none. */
+  readonly server?: { readonly render: (file: ParsedFile) => StatementText }
   readonly open: (options: EngineOptions) => Promise<SqlEngine>
 }

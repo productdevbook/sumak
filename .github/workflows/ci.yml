@@ -238,6 +238,10 @@ jobs:
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/data-checks-live.test.ts
+      - name: 🧪 SQL files on MySQL and SQL Server
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 120000
+          test/integration/dockerized/sql-files-live.test.ts
 
   live-postgres:
     runs-on: ubuntu-latest
@@ -415,6 +419,17 @@ jobs:
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/data-checks-live.test.ts
+      - name: 🔧 Have MariaDB record its locks
+        env:
+          CONTAINER: ${{ job.services.mariadb.id }}
+        run: |
+          docker exec "$CONTAINER" sh -c "printf '[mysqld]\nperformance_schema=ON\nperformance-schema-instrument=wait/lock/metadata/sql/mdl=ON\n' > /etc/mysql/conf.d/sumak.cnf"
+          docker restart "$CONTAINER"
+          node .github/scripts/wait-for-databases.mjs
+      - name: 🧪 SQL files on MariaDB ${{ matrix.mariadb }}
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 120000
+          test/integration/dockerized/sql-files-live.test.ts
 
   live-sqlite:
     name: live-sqlite (${{ matrix.sqlite }})
@@ -653,6 +668,7 @@ jobs:
           - { cell: deno, version: "2.0.0" }
           - { cell: deno, version: latest }
           - { cell: typescript@5.9 }
+          - { cell: typescript@7.0 }
           - { cell: typescript@7 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

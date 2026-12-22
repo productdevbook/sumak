@@ -117,10 +117,8 @@ function writeColumnReferences(out: Writer, columns: readonly DescribedColumn[])
   }
 }
 
-/** The TypeScript a described SQL file stands for. */
-export function emitTypes(described: DescribedFile, schema: SchemaImport): VirtualModule {
-  const { file, params, columns, dialect } = described
-  const out = new Writer(file.text)
+function writeModule(out: Writer, described: DescribedFile, schema: SchemaImport): void {
+  const { params, columns, dialect } = described
   const uses = (kind: readonly DescribedType[]): boolean => kind.some(({ type }) => "table" in type)
   const names = [
     ...(uses(columns) ? ["SqlColumnValue"] : []),
@@ -150,6 +148,20 @@ export function emitTypes(described: DescribedFile, schema: SchemaImport): Virtu
   }
   out.add(`declare const query: SqlFile<Params, Row, ${JSON.stringify(dialect)}>\n`)
   out.add("export default query\n")
+}
+
+/** The declaration file of a described SQL file, for a TypeScript that asks no content mapper. */
+export function emitDeclarations(described: DescribedFile, schema: SchemaImport): string {
+  const out = new Writer(described.file.text)
+  writeModule(out, described, schema)
+  return out.text
+}
+
+/** The TypeScript a described SQL file stands for. */
+export function emitTypes(described: DescribedFile, schema: SchemaImport): VirtualModule {
+  const { params, columns } = described
+  const out = new Writer(described.file.text)
+  writeModule(out, described, schema)
   const repeated = params.filter((param) => param.occurrences.length > 1)
   if (repeated.length > 0) {
     out.add("declare const params: Params\n")
@@ -195,4 +207,9 @@ export function emitProblem(
 /** What a file is while its project has no schema to check it against. */
 export function emitUntyped(): VirtualModule {
   return { text: UNTYPED, mappings: [] }
+}
+
+/** What a schema written in SQL is while it cannot be read: its problem is on the option. */
+export function emitUntypedSchema(): VirtualModule {
+  return { text: "export declare const schema: any\nexport default schema\n", mappings: [] }
 }

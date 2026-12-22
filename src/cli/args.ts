@@ -64,9 +64,22 @@ const MIGRATE: Readonly<Record<string, FlagSpec>> = {
   },
 }
 
+const SQL: Readonly<Record<string, FlagSpec>> = {
+  check: { tsconfig: "value" },
+  types: { tsconfig: "value", check: "boolean" },
+  build: { tsconfig: "value" },
+}
+
+/** The commands with subcommands. */
+const GROUPS: Readonly<Record<string, Readonly<Record<string, FlagSpec>>>> = {
+  migrate: MIGRATE,
+  sql: SQL,
+}
+
 const ALL_COMMANDS: FlagSpec = Object.assign(
   {},
   ...Object.values(MIGRATE),
+  ...Object.values(SQL),
   ...Object.values(COMMANDS),
 )
 
@@ -114,9 +127,10 @@ function unknownFlag(token: Token, spec: FlagSpec): CliError {
 
 function foreignFlag(token: Token, spec: FlagSpec, command: string, sub?: string): CliError {
   if (lookup(ALL_COMMANDS, token) === undefined) return unknownFlag(token, spec)
-  const takes = Object.keys(MIGRATE).filter((c) => lookup(MIGRATE[c]!, token) !== undefined)
+  const group = GROUPS[command] ?? {}
+  const takes = Object.keys(group).filter((c) => lookup(group[c]!, token) !== undefined)
   const hint =
-    sub === undefined || takes.length === 0 ? "" : `; it is one of migrate ${takes.join(", ")}`
+    sub === undefined || takes.length === 0 ? "" : `; it is one of ${command} ${takes.join(", ")}`
   const where = sub === undefined ? command : `${command} ${sub}`
   return usage(`--${token.name} is not a flag of ${where}${hint}`)
 }
@@ -139,7 +153,7 @@ function nextWord(
 }
 
 /**
- * Argv parser driven by the flags each command and each subcommand of `migrate` declares. A boolean
+ * Argv parser driven by the flags each command and each subcommand declares. A boolean
  * flag never consumes the next token; a value flag always does and fails without one.
  * `--flag=true|false` is accepted for boolean flags and `--no-flag` turns one off. Whatever the
  * command does not take throws a `CliError`.
@@ -157,7 +171,8 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       "`sumak generate` is gone: `sumak migrate generate --name <name>` writes a migration file, `sumak migrate plan` prints the SQL.",
     )
   }
-  if (command !== "migrate") {
+  const group = Object.hasOwn(GROUPS, command) ? GROUPS[command] : undefined
+  if (group === undefined) {
     if (!Object.hasOwn(COMMANDS, command)) {
       throw usage(`Unknown command: ${command}. Run \`sumak help\` for usage.`)
     }
@@ -167,15 +182,15 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
 
   const subAt = nextWord(argv, at + 1, { ...GLOBAL_FLAGS, ...ALL_COMMANDS }, () => {})
   const sub = subAt === undefined ? undefined : argv[subAt]!
-  if (sub === undefined || !Object.hasOwn(MIGRATE, sub)) {
+  if (sub === undefined || !Object.hasOwn(group, sub)) {
     if (sub === undefined && argv.some((arg) => arg === "--help" || arg === "-h")) {
       return { command, positional: [], flags: { help: true } }
     }
     const given =
-      sub === undefined ? "migrate needs a subcommand" : `Unknown migrate subcommand: ${sub}`
-    throw usage(`${given}. Expected ${Object.keys(MIGRATE).join(", ")}.`)
+      sub === undefined ? `${command} needs a subcommand` : `Unknown ${command} subcommand: ${sub}`
+    throw usage(`${given}. Expected ${Object.keys(group).join(", ")}.`)
   }
-  const spec = { ...GLOBAL_FLAGS, ...MIGRATE[sub] }
+  const spec = { ...GLOBAL_FLAGS, ...group[sub] }
   return { command, positional: [sub], flags: readFlags(argv, spec, [at, subAt!], command, sub) }
 }
 
