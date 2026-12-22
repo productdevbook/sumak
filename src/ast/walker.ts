@@ -587,12 +587,12 @@ export class CteWalker<Ctes> extends ASTWalker {
  * @internal
  */
 export function mapPreserve<T>(arr: T[], fn: (t: T) => T): T[] {
-  let changed = false
-  const out: T[] = Array.from({ length: arr.length })
+  let out: T[] | undefined
   for (let i = 0; i < arr.length; i++) {
     const next = fn(arr[i])
-    if (next !== arr[i]) changed = true
+    if (next === arr[i]) continue
+    out ??= arr.slice()
     out[i] = next
   }
-  return changed ? out : arr
+  return out ?? arr
 }

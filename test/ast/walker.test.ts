@@ -8,7 +8,7 @@ import type {
   TableRefNode,
 } from "../../src/ast/nodes.ts"
 import { createSelectNode, tableRef } from "../../src/ast/nodes.ts"
-import { ASTWalker } from "../../src/ast/walker.ts"
+import { ASTWalker, mapPreserve } from "../../src/ast/walker.ts"
 import { createDeleteNode, createInsertNode, createUpdateNode } from "../helpers/nodes.ts"
 
 class IdentityWalker extends ASTWalker {}
@@ -29,6 +29,21 @@ class TableRenamingWalker extends ASTWalker {
     return base
   }
 }
+
+describe("mapPreserve", () => {
+  it("returns the same array when nothing changes, and a copy when one item does", () => {
+    const items = [1, 2, 3]
+    expect(mapPreserve(items, (n) => n)).toBe(items)
+    const seen: number[] = []
+    const next = mapPreserve(items, (n) => {
+      seen.push(n)
+      return n === 2 ? 20 : n
+    })
+    expect(next).toEqual([1, 20, 3])
+    expect(items).toEqual([1, 2, 3])
+    expect(seen).toEqual([1, 2, 3])
+  })
+})
 
 describe("ASTWalker", () => {
   describe("identity preservation", () => {
