@@ -59,7 +59,8 @@ src/cli/commands/
   baseline.ts check.ts consent.ts doctor.ts generate.ts init.ts introspect.ts live.ts migrate.ts
   plan-summary.ts renames.ts run-options.ts sql.ts squash.ts verify.ts
 src/dialect/
-  capabilities.ts features.ts make.ts mssql.ts mysql.ts pg.ts sqlite.ts types.ts version.ts
+  capabilities.ts feature-defs.ts feature-names.ts features.ts make.ts mssql.ts mysql.ts pg.ts
+  refused.ts sqlite.ts types.ts version.ts
 src/driver/
   batch.ts callbacks.ts capabilities.ts close.ts controlled.ts execute.ts insert-id.ts lease.ts
   limit.ts listen.ts listeners.ts log.ts native-error.ts redact.ts result-plan.ts result-sources.ts
@@ -89,13 +90,13 @@ src/optimize/
 src/plugin/
   all-rows.ts audit-timestamp.ts bind.ts casl.ts data-masking.ts debug-logger.ts defaults.ts
   factories.ts hooks.ts late-bound.ts multi-tenant.ts normalize-strings.ts optimistic-lock.ts
-  plugin-manager.ts query-limit.ts result-context.ts row-scope.ts soft-delete.ts subject-type.ts
-  table-key.ts types.ts validate-targets.ts validators.ts with-schema.ts
+  plugin-manager.ts query-limit.ts result-context.ts row-scope.ts soft-delete-tag.ts soft-delete.ts
+  subject-type.ts table-key.ts types.ts validate-targets.ts validators.ts with-schema.ts
 src/printer/
   aggregate-filter.ts base.ts cast-types.ts copy.ts ddl-fts5.ts ddl-functions.ts ddl-maintenance.ts
   ddl-policies.ts ddl-roles.ts ddl-sequences.ts ddl-triggers.ts ddl-types.ts ddl.ts debug-literal.ts
   distinct-on.ts dml-sources.ts excluded.ts function-tables.ts integers.ts json-from.ts
-  like-insensitive.ts lock-hints.ts mssql.ts mysql.ts openjson.ts order-nulls.ts pg.ts
+  like-insensitive.ts lock-hints.ts merging.ts mssql.ts mysql.ts openjson.ts order-nulls.ts pg.ts
   ranked-select.ts repeatable.ts row-count.ts row-values.ts search.ts set-operation.ts sqlite.ts
   tcl.ts types.ts
 src/query/

@@ -1,5 +1,3 @@
-import type { SQLDialect } from "../types.ts"
-
 interface ParsedType {
   readonly base: string
   readonly args: string
@@ -27,7 +25,7 @@ export function isJsonType(dataType: string): boolean {
 
 const withArgs = (name: string, args: string): string => (args ? `${name}(${args})` : name)
 
-function mysqlCastType(p: ParsedType): string | undefined {
+function toMysql(p: ParsedType): string | undefined {
   switch (p.base) {
     case "int":
     case "integer":
@@ -79,7 +77,7 @@ function mysqlCastType(p: ParsedType): string | undefined {
   return undefined
 }
 
-function mssqlCastType(p: ParsedType): string | undefined {
+function toMssql(p: ParsedType): string | undefined {
   switch (p.base) {
     case "bool":
     case "boolean":
@@ -115,18 +113,26 @@ function mssqlCastType(p: ParsedType): string | undefined {
   return undefined
 }
 
+function mapped(dataType: string, map: (parsed: ParsedType) => string | undefined): string {
+  const parsed = parseType(dataType)
+  return (parsed && !parsed.array ? map(parsed) : undefined) ?? dataType
+}
+
 /**
- * The type name a dialect's `CAST(… AS type)` accepts for a type written
- * the PostgreSQL way. MySQL has no `CAST AS integer / text / boolean /
- * timestamp`, and in T-SQL `timestamp` is `rowversion` and a bare
- * `varchar` is `varchar(30)`. Names with no mapping pass through.
+ * The type name MySQL's `CAST(… AS type)` accepts for a type written the PostgreSQL way: it has no
+ * `CAST AS integer / text / boolean / timestamp`. Names with no mapping pass through.
  *
  * @internal
  */
-export function castTypeFor(dialect: SQLDialect, dataType: string): string {
-  if (dialect !== "mysql" && dialect !== "mssql") return dataType
-  const parsed = parseType(dataType)
-  if (!parsed || parsed.array) return dataType
-  const mapped = dialect === "mysql" ? mysqlCastType(parsed) : mssqlCastType(parsed)
-  return mapped ?? dataType
+export function mysqlCastType(dataType: string): string {
+  return mapped(dataType, toMysql)
+}
+
+/**
+ * The same for SQL Server, where `timestamp` is `rowversion` and a bare `varchar` is `varchar(30)`.
+ *
+ * @internal
+ */
+export function mssqlCastType(dataType: string): string {
+  return mapped(dataType, toMssql)
 }

@@ -66,8 +66,8 @@ describe("the type-check fixtures", () => {
 })
 
 describe("bench/size.json", () => {
-  it("has one number for each dialect entry", () => {
+  it("has one number for each dialect, and one for an app that only builds SQL", () => {
     const sizes = JSON.parse(readFileSync("bench/size.json", "utf8")) as Record<string, number>
-    expect(Object.keys(sizes)).toEqual(["pg", "mysql", "sqlite", "mssql"])
+    expect(Object.keys(sizes)).toEqual(["pg", "mysql", "sqlite", "mssql", "pg sql only"])
   })
 })

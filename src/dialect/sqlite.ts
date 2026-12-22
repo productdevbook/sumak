@@ -1,5 +1,6 @@
 import { SqlitePrinter } from "../printer/sqlite.ts"
 import { makeDialect, rejectOptions } from "./make.ts"
+import { SQLITE_REFUSED } from "./refused.ts"
 import type { Dialect } from "./types.ts"
 
 export interface SqliteOptions {
@@ -33,5 +34,11 @@ export interface SqliteOptions {
  */
 export function sqliteDialect(options?: SqliteOptions): Dialect<"sqlite"> {
   rejectOptions("sqlite", options, ["version"])
-  return makeDialect<"sqlite">("sqlite", undefined, options?.version, (d) => new SqlitePrinter(d))
+  return makeDialect<"sqlite">(
+    "sqlite",
+    undefined,
+    options?.version,
+    SQLITE_REFUSED,
+    (d) => new SqlitePrinter(d),
+  )
 }

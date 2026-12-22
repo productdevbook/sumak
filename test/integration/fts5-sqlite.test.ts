@@ -349,13 +349,13 @@ describe("introspection of FTS5 tables", () => {
       CREATE TRIGGER by_hand_ai AFTER INSERT ON posts BEGIN
         INSERT INTO by_hand (rowid, title) VALUES (new.id, new.title);
       END;
-      CREATE VIRTUAL TABLE nothing USING fts5(x, content='');
+      CREATE VIRTUAL TABLE contentless USING fts5(x, content='');
     `)
     const read = await introspect(betterSqlite3Driver(raw), "sqlite")
     expect(read.tables.map((t) => t.name)).toEqual(["by_hand", "notes", "posts", "search"])
     expect(read.triggers?.map((t) => t.name)).toEqual(["by_hand_ai"])
     expect(read.warnings).toEqual([
-      'FTS5 table "nothing" is left out: it is contentless, so its columns return NULL',
+      'FTS5 table "contentless" is left out: it is contentless, so its columns return NULL',
     ])
     const code = generateSchemaCode(read)
     expect(code).toContain('import { fts5 } from "sumak/sqlite"')

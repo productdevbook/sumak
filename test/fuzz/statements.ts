@@ -104,7 +104,8 @@ const columnRef: fc.Arbitrary<ExpressionNode> = fc
 
 const defaultCell: ExpressionNode = { type: "raw", sql: "DEFAULT", params: [] }
 
-interface Tied {
+// Not an interface: fast-check ties only what extends Record<string, unknown>.
+type Tied = {
   expr: ExpressionNode
   select: SelectNode
 }
@@ -222,7 +223,7 @@ const { expr, select } = fc.letrec<Tied>((tie) => {
       .record({
         distinct: fc.boolean(),
         columns: fc.oneof(
-          fc.constant([{ type: "star" } as ExpressionNode]),
+          fc.constant<ExpressionNode[]>([{ type: "star" }]),
           fc.array(
             fc
               .record({ expr: some, alias: fc.constantFrom("a", "b", "1:a", 'q"') })

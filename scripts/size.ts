@@ -11,7 +11,10 @@ const root = resolve(".")
 const work = join(root, ".size-check")
 const file = join(root, "bench", "size.json")
 
-const entry = (dialect: string) => `import { defineSchema, integer, sumak, text } from "sumak"
+const app = (
+  dialect: string,
+  body: string,
+) => `import { defineSchema, integer, sumak, text } from "sumak"
 import { ${dialect}Dialect } from "sumak/${dialect}"
 
 const db = sumak({
@@ -20,11 +23,20 @@ const db = sumak({
     tables: { users: { id: integer().primaryKey(), name: text().notNull() } },
   }),
 })
-export const query = (id) =>
+${body}`
+
+const SELECT = `export const query = (id) =>
   db.selectFrom("users").select("id", "name").where(({ users }) => users.id.eq(id)).toSQL()
 `
+const WRITES = `export const add = (id, name) => db.insertInto("users").values({ id, name }).toSQL()
+export const rename = (id, name) =>
+  db.update("users").set({ name }).where(({ users }) => users.id.eq(id)).toSQL()
+export const remove = (id) => db.deleteFrom("users").where(({ users }) => users.id.eq(id)).toSQL()
+`
 
-async function bundle(path: string, platform: "neutral" | "browser"): Promise<Uint8Array> {
+const gzipped = (contents: Uint8Array): number => gzipSync(contents, { level: 9 }).length
+
+async function bundled(path: string, platform: "neutral" | "browser"): Promise<Uint8Array> {
   const result = await build({
     entryPoints: [path],
     bundle: true,
@@ -43,12 +55,16 @@ mkdirSync(work)
 try {
   for (const dialect of ["pg", "mysql", "sqlite", "mssql"]) {
     const path = join(work, `${dialect}.mjs`)
-    writeFileSync(path, entry(dialect))
-    const neutral = await bundle(path, "neutral")
-    await bundle(path, "browser")
-    sizes[dialect] = gzipSync(neutral, { level: 9 }).length
+    writeFileSync(path, app(dialect, SELECT))
+    const neutral = await bundled(path, "neutral")
+    await bundled(path, "browser")
+    sizes[dialect] = gzipped(neutral)
     console.log(`sumak/${dialect}: ${neutral.length} bytes minified, ${sizes[dialect]} gzipped`)
   }
+  const path = join(work, "sql-only.mjs")
+  writeFileSync(path, app("pg", SELECT + WRITES))
+  sizes["pg sql only"] = gzipped(await bundled(path, "neutral"))
+  console.log(`an app that only builds SQL (sumak/pg): ${sizes["pg sql only"]} gzipped`)
 } finally {
   rmSync(work, { recursive: true, force: true })
 }

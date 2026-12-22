@@ -31,7 +31,8 @@ import type {
   WindowFunctionNode,
 } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
-import { assertFeature, unsupportedForm, unsupportedFeature } from "../dialect/features.ts"
+import { unsupportedForm } from "../dialect/features.ts"
+import { MARIADB_REFUSED, MYSQL_REFUSED } from "../dialect/refused.ts"
 import type { Dialect } from "../dialect/types.ts"
 import { versionAtLeast } from "../dialect/version.ts"
 import { InvalidExpressionError } from "../errors.ts"
@@ -43,6 +44,7 @@ import { inNestedStatement } from "../utils/nested-statement.ts"
 import { quoteStringLiteral } from "../utils/security.ts"
 import { withFilterAsCase } from "./aggregate-filter.ts"
 import { BasePrinter } from "./base.ts"
+import { isJsonType, mysqlCastType } from "./cast-types.ts"
 import { distinctOnAsRowNumber } from "./distinct-on.ts"
 import { sourceJoins } from "./dml-sources.ts"
 import { ExcludedRefs } from "./excluded.ts"
@@ -122,7 +124,7 @@ export class MysqlPrinter extends BasePrinter {
   #hintPending = false
 
   constructor(dialect?: Dialect) {
-    super("mysql", dialect)
+    super("mysql", dialect, dialect?.engine === "mariadb" ? MARIADB_REFUSED : MYSQL_REFUSED)
   }
 
   /**
@@ -139,6 +141,11 @@ export class MysqlPrinter extends BasePrinter {
     const digits = /^(?:numeric|decimal)\s*(\([\d\s,]+\))?/.exec(type)
     if (digits) return `CAST(${expr} AS DECIMAL${digits[1] ?? ""})`
     return `CAST(${expr} AS DATE)`
+  }
+
+  protected override castType(dataType: string): string {
+    if (isJsonType(dataType)) this.requires("CAST_AS_JSON")
+    return mysqlCastType(dataType)
   }
 
   private get mariadb(): boolean {
@@ -316,23 +323,23 @@ export class MysqlPrinter extends BasePrinter {
 
   protected override printInsert(node: InsertNode): string {
     if (node.returning.length > 0) {
-      assertFeature(this.info, "RETURNING")
+      this.requires("RETURNING")
     }
     if (node.onConflict) {
-      throw unsupportedFeature(this.info, "ON_CONFLICT")
+      throw this.lacks("ON_CONFLICT")
     }
     if (node.insertMode && node.insertMode !== "INSERT") {
       // `INSERT OR IGNORE/REPLACE/…` is SQLite syntax. MySQL has
       // `INSERT IGNORE` / `REPLACE INTO` / `ON DUPLICATE KEY UPDATE`,
       // but the shapes are different enough that silent rewriting
       // would surprise callers. Refuse and point at the MySQL path.
-      throw unsupportedFeature(this.info, "INSERT_OR_IGNORE", node.insertMode)
+      throw this.lacks("INSERT_OR_IGNORE", node.insertMode)
     }
     if (node.overriding) {
       // MySQL has no `OVERRIDING` clause. AUTO_INCREMENT columns
       // accept user values directly, so this clause is also semantically
       // unnecessary — refuse with a hint rather than silently emit it.
-      assertFeature(this.info, "INSERT_OVERRIDING")
+      this.requires("INSERT_OVERRIDING")
     }
 
     if (node.ctes.length > 0 && !node.source) {
@@ -481,7 +488,7 @@ export class MysqlPrinter extends BasePrinter {
     // and the server would reject it at parse. Point the caller at
     // the supported forms.
     if (node.lock && node.lock.mode !== "UPDATE" && node.lock.mode !== "SHARE") {
-      throw unsupportedFeature(this.info, "FOR_NO_KEY_UPDATE", `FOR ${node.lock.mode}`)
+      throw this.lacks("FOR_NO_KEY_UPDATE", `FOR ${node.lock.mode}`)
     }
     if (node.offset && !node.limit) {
       return super.printSelect({
@@ -521,12 +528,12 @@ export class MysqlPrinter extends BasePrinter {
   protected override printUpdate(node: UpdateNode): string {
     const joins = sourceJoins(node.from, node.joins)
     if (node.returning.length > 0) {
-      assertFeature(this.info, "RETURNING_UPDATE")
+      this.requires("RETURNING_UPDATE")
       if (joins.length > 0) {
         throw unsupportedForm(this.info, "RETURNING on a multi-table UPDATE", ["pg", "sqlite"])
       }
     }
-    if (node.ctes.length > 0) assertFeature(this.info, "WITH_BEFORE_UPDATE_DELETE")
+    if (node.ctes.length > 0) this.requires("WITH_BEFORE_UPDATE_DELETE")
     if (joins.length === 0) return super.printUpdate(node)
 
     if ((node.orderBy && node.orderBy.length > 0) || node.limit) {
@@ -591,7 +598,7 @@ export class MysqlPrinter extends BasePrinter {
   }
 
   protected override printFullTextSearch(node: FullTextSearchNode): string {
-    if (node.mode === "web") assertFeature(this.info, "FTS_WEB_QUERY")
+    if (node.mode === "web") this.requires("FTS_WEB_QUERY")
     const cols = node.columns.map((c) => this.printExpression(c)).join(", ")
     const query = this.printExpression(node.query)
     let mode = ""
@@ -613,22 +620,17 @@ export class MysqlPrinter extends BasePrinter {
    */
   protected override printFrameSpec(frame: FrameSpec): string {
     if (frame.kind === "GROUPS") {
-      throw unsupportedFeature(this.info, "WINDOW_FRAME_GROUPS")
+      throw this.lacks("WINDOW_FRAME_GROUPS")
     }
     if (frame.exclude !== undefined) {
-      assertFeature(this.info, "FRAME_EXCLUDE")
+      this.requires("FRAME_EXCLUDE")
     }
     return super.printFrameSpec(frame)
   }
 
   /** MySQL has no `ARRAY[...]` literal syntax. Use `JSON_ARRAY()` or raw SQL. */
   protected override printArrayExpr(_node: ArrayExprNode): string {
-    throw unsupportedFeature(
-      this.info,
-      "ARRAY_LITERALS",
-      undefined,
-      "Use JSON_ARRAY(…), or a child table.",
-    )
+    throw this.lacks("ARRAY_LITERALS", undefined, "Use JSON_ARRAY(…), or a child table.")
   }
 
   /**
@@ -640,14 +642,9 @@ export class MysqlPrinter extends BasePrinter {
    */
   protected override printQuantified(node: QuantifiedExprNode): string {
     if (node.operand.type !== "subquery") {
-      assertFeature(this.info, "QUANTIFIED_ARRAY")
+      this.requires("QUANTIFIED_ARRAY")
     }
     return super.printQuantified(node)
-  }
-
-  /** MySQL does not implement ANSI `MERGE`; use INSERT ... ON DUPLICATE KEY UPDATE. */
-  protected override printMerge(_node: import("../ast/nodes.ts").MergeNode): string {
-    throw unsupportedFeature(this.info, "MERGE_STATEMENT")
   }
 
   /**
@@ -658,14 +655,14 @@ export class MysqlPrinter extends BasePrinter {
   protected override printExplain(node: import("../ast/nodes.ts").ExplainNode): string {
     const parts: string[] = ["EXPLAIN"]
     if (node.analyze) {
-      assertFeature(this.info, "EXPLAIN_ANALYZE")
+      this.requires("EXPLAIN_ANALYZE")
       parts.push("ANALYZE")
     }
-    if (node.format === "TREE") assertFeature(this.info, "EXPLAIN_TREE")
-    if (node.format === "JSON") assertFeature(this.info, "EXPLAIN_JSON")
+    if (node.format === "TREE") this.requires("EXPLAIN_TREE")
+    if (node.format === "JSON") this.requires("EXPLAIN_JSON")
     if (node.format) {
       if (node.format === "YAML" || node.format === "XML") {
-        throw unsupportedFeature(this.info, `EXPLAIN_${node.format}` as const)
+        throw this.lacks(`EXPLAIN_${node.format}` as const)
       }
       // MySQL 8.0.18–8.0.31 disallow FORMAT with ANALYZE entirely;
       // 8.0.32+ allows FORMAT=TREE with ANALYZE but still not JSON /
@@ -705,14 +702,13 @@ export class MysqlPrinter extends BasePrinter {
    */
   protected override printJsonAccess(node: import("../ast/nodes.ts").JsonAccessNode): string {
     if (node.operator === "#>" || node.operator === "#>>") {
-      throw unsupportedFeature(
-        this.info,
+      throw this.lacks(
         "JSON_PATH_ARROW",
         `${node.operator} JSON path operator`,
         "Use JSON_EXTRACT(expr, '$.a.b'), or chain `->` one key at a time.",
       )
     }
-    assertFeature(this.info, "JSON_ARROW")
+    this.requires("JSON_ARROW")
     const pathLiteral = jsonPathLiteral(node.path, "mysql")
     const result = `${this.printExpression(node.expr)}${node.operator}${pathLiteral}`
     return node.alias ? `${result} AS ${quoteAlias(node.alias, this.dialect)}` : result
@@ -722,12 +718,12 @@ export class MysqlPrinter extends BasePrinter {
   protected override printDelete(node: DeleteNode): string {
     const joins = sourceJoins(node.using, node.joins)
     if (node.returning.length > 0) {
-      assertFeature(this.info, "RETURNING_DELETE")
+      this.requires("RETURNING_DELETE")
       if (joins.length > 0) {
         throw unsupportedForm(this.info, "RETURNING on a multi-table DELETE", ["pg", "sqlite"])
       }
     }
-    if (node.ctes.length > 0) assertFeature(this.info, "WITH_BEFORE_UPDATE_DELETE")
+    if (node.ctes.length > 0) this.requires("WITH_BEFORE_UPDATE_DELETE")
     // MySQL multi-table DELETE: target alias/name precedes FROM.
     //   DELETE t FROM t INNER JOIN u ON ... WHERE ...
     // The base printer emits `DELETE FROM t INNER JOIN u ...` which
@@ -777,9 +773,9 @@ export class MysqlPrinter extends BasePrinter {
     if (node.lateral && node.table.type === "table_function") {
       return super.printJoin({ ...node, lateral: false })
     }
-    if (node.lateral) assertFeature(this.info, "LATERAL_JOIN")
+    if (node.lateral) this.requires("LATERAL_JOIN")
     if (node.joinType === "FULL") {
-      throw unsupportedFeature(this.info, "FULL_OUTER_JOIN")
+      throw this.lacks("FULL_OUTER_JOIN")
     }
     return super.printJoin(node)
   }
@@ -931,7 +927,7 @@ export class MysqlPrinter extends BasePrinter {
   }
 
   protected override printIsJson(node: IsJsonNode): string {
-    if (node.kind !== undefined && node.kind !== "value") assertFeature(this.info, "IS_JSON_KIND")
+    if (node.kind !== undefined && node.kind !== "value") this.requires("IS_JSON_KIND")
     const valid = `JSON_VALID(${this.printExpression(node.expr)})`
     return node.negated ? `(NOT ${valid})` : valid
   }

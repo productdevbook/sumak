@@ -987,12 +987,14 @@ jobs:
         run: bun run test
       - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
-          # npmjs.com and bundlephobia.com answer a script with 403 or 429, also for a page that exists.
+          # npmjs.com and bundlephobia.com answer a script with 403 or 429, also for a page that exists;
+          # shields.io makes its pictures from them and times out.
           args: >-
             --no-progress
             --include-fragments
             --max-retries 5
             --accept 200..=299,403,429
+            --exclude '^https://img\.shields\.io/'
             '*.md'
             'docs/*.md'
             'examples/**/*.md'
@@ -1012,6 +1014,7 @@ jobs:
             --accept 200..=299,403,429
             --root-dir ${{ github.workspace }}/site
             --exclude '^https://github\.com/productdevbook/sumak/blob/main/'
+            --exclude '^https://img\.shields\.io/'
             'site/**/*.html'
 
   zizmor:
