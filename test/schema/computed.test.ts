@@ -17,7 +17,7 @@ import {
 import { dataMasking, multiTenant, relations, softDelete, withComputed } from "../../src/index.ts"
 import type { Expression } from "../../src/index.ts"
 import { diffSchemas } from "../../src/migrate.ts"
-import { concat, upper } from "../../src/pg.ts"
+import { concat, rollup, upper } from "../../src/pg.ts"
 import { val } from "../../src/query/expression.ts"
 import { sql } from "../../src/query/sql.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
@@ -339,6 +339,55 @@ describe("a computed field that binds a value in GROUP BY", () => {
       `SELECT ${MS} AS [both], UPPER(${MS}) AS [loud] FROM [users] GROUP BY ${MS} HAVING (${MS} != @p1) ORDER BY ${MS} DESC`,
     )
     expect(mssql.params).toEqual([" ", "x"])
+    const mysql = query(on(mysqlDialect()))
+    expect(mysql.sql).toBe(
+      `SELECT ${MY} AS \`both\`, UPPER(MAX(${MY})) AS \`loud\` FROM \`users\` GROUP BY \`both\` HAVING (MAX(${MY}) != ?) ORDER BY 1 DESC`,
+    )
+    expect(mysql.params).toEqual([" ", " ", " ", "x"])
+  })
+
+  it("is read by HAVING on MySQL, also when it binds no value", () => {
+    const query = sumak({
+      dialect: mysqlDialect() as unknown as ReturnType<typeof pgDialect>,
+      schema: withComputed(base, { users: ({ users }) => ({ low: upper(users.nick) }) }),
+    })
+      .selectFrom("users")
+      .select("low")
+      .groupBy("low")
+      .having(({ users }) => users.low.neq("x"))
+    expect(query.toSQL().sql).toBe(
+      "SELECT UPPER(`nick`) AS `low` FROM `users` GROUP BY `low` HAVING (MAX(UPPER(`nick`)) != ?)",
+    )
+  })
+
+  it("is refused in a ROLLUP of MySQL when it is used again", () => {
+    const query = on(mysqlDialect())
+      .selectFrom("users")
+      .select(({ users }) => ({ loud: upper(users.both) }))
+      .groupBy(({ users }) => rollup(users.both))
+    expect(() => query.toSQL()).toThrow(/ROLLUP of an expression that binds a value.*\.as\(\)/)
+  })
+
+  it("orders DISTINCT rows when orderBy() comes before select()", () => {
+    const query = (dialect: Dialect) =>
+      on(dialect).selectFrom("users").orderBy("both").select("both").distinct().toSQL()
+    expect(query(pgDialect())).toMatchObject({
+      sql: `SELECT DISTINCT ${PG} AS "both" FROM "users" ORDER BY ${PG} ASC`,
+      params: [" "],
+    })
+    expect(query(mssqlDialect())).toMatchObject({
+      sql: `SELECT DISTINCT ${MS} AS [both] FROM [users] ORDER BY ${MS} ASC`,
+      params: [" "],
+    })
+    expect(query(mysqlDialect())).toMatchObject({
+      sql: `SELECT DISTINCT ${MY} AS \`both\` FROM \`users\` ORDER BY 1 ASC`,
+      params: [" "],
+    })
+    const first = on(pgDialect()).selectFrom("users").distinctOn("both").orderBy("both")
+    expect(first.select("both").toSQL()).toMatchObject({
+      sql: `SELECT DISTINCT ON (${PG}) ${PG} AS "both" FROM "users" ORDER BY ${PG} ASC`,
+      params: [" "],
+    })
   })
 
   it("binds the values of an sql template once too", () => {

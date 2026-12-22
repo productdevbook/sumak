@@ -5,9 +5,13 @@ import { ASTWalker } from "./walker.ts"
 
 class FindValues extends ASTWalker {
   found = false
+  shared = false
 
   override visitExpression(expr: ExpressionNode): ExpressionNode {
-    if (expr.type === "param" || (expr.type === "raw" && expr.params.length > 0)) this.found = true
+    if (expr.type === "param" || (expr.type === "raw" && expr.params.length > 0)) {
+      this.found = true
+      this.shared = expr.repeat !== undefined
+    }
     return this.found ? expr : super.visitExpression(expr)
   }
 }
@@ -17,6 +21,14 @@ export function bindsValue(expr: ExpressionNode): boolean {
   const values = new FindValues()
   values.visitExpression(expr)
   return values.found
+}
+
+/** Whether `shareGroupValues()` marked the values of the expression. */
+export function sharesValue(expr: ExpressionNode): boolean {
+  if (expr.type === "column_ref") return false
+  const values = new FindValues()
+  values.visitExpression(expr)
+  return values.shared
 }
 
 /** Gives each value a mark of its own, which every use of the marked expression then shares. */
@@ -60,59 +72,42 @@ class ShareValues extends ASTWalker {
   }
 }
 
-/**
- * The expressions of GROUP BY that bind a value; a name stands for the output it names. A value alone
- * is none: it equals every other use of the value, whose type may differ.
- */
-function keysOf(node: SelectNode): Key[] {
-  const keys: Key[] = []
-  for (const item of node.groupBy) {
-    for (const part of item.type === "grouping" ? item.sets.flat() : [item]) {
-      const output =
-        part.type === "column_ref" && part.table === undefined
-          ? node.columns.find((c) => c.type !== "column_ref" && outputName(c) === part.column)
-          : undefined
-      const expr = withoutAlias(output ?? part)
-      if (expr.type !== "param" && bindsValue(expr))
-        keys.push({ expr, marked: new MarkValues().visitExpression(expr) })
-    }
-  }
-  return keys
+function expressionOf(item: ExpressionNode, node: SelectNode): ExpressionNode {
+  const output =
+    item.type === "column_ref" && item.table === undefined
+      ? node.columns.find((c) => c.type !== "column_ref" && outputName(c) === item.column)
+      : undefined
+  return withoutAlias(output ?? item)
 }
 
 /**
- * Marks the values in the expressions of GROUP BY and in their copies in the select list, HAVING and
- * ORDER BY as one value each. PostgreSQL and SQL Server take `f(x, $1)` and `f(x, $2)` for two
+ * The expressions of GROUP BY that are more than a column; a name stands for the output it names. A
+ * value alone is none: it equals every other use of the value, whose type may differ.
+ */
+export function groupedExpressions(node: SelectNode): ExpressionNode[] {
+  return node.groupBy
+    .flatMap((item) => (item.type === "grouping" ? item.sets.flat() : [item]))
+    .map((item) => expressionOf(item, node))
+    .filter((e) => e.type !== "param" && e.type !== "literal" && e.type !== "column_ref")
+}
+
+/** The outputs and keys that DISTINCT and DISTINCT ON compare ORDER BY with. */
+function distinctExpressions(node: SelectNode): ExpressionNode[] {
+  if (!node.orderBy.some((o) => bindsValue(o.expr))) return []
+  const keys = (node.distinctOn ?? []).map((item) => expressionOf(item, node))
+  if (node.distinct) keys.push(...node.columns.map(withoutAlias))
+  return keys.filter((e) => e.type !== "param")
+}
+
+/**
+ * Marks the values in the expressions of GROUP BY and DISTINCT and in their copies in the rest of the
+ * statement as one value each. PostgreSQL and SQL Server take `f(x, $1)` and `f(x, $2)` for two
  * expressions, whatever is bound, and refuse a copy as a column that is not grouped.
  */
 export function shareGroupValues(node: SelectNode): SelectNode {
-  if (node.groupBy.length === 0) return node
-  const keys = keysOf(node)
+  if (node.groupBy.length === 0 && !node.distinct && node.distinctOn === undefined) return node
+  const keys = [...groupedExpressions(node), ...distinctExpressions(node)]
+    .filter(bindsValue)
+    .map((expr) => ({ expr, marked: new MarkValues().visitExpression(expr) }))
   return keys.length === 0 ? node : new ShareValues(keys).visitSelect(node)
-}
-
-/**
- * GROUP BY and ORDER BY with the place of an output instead of a copy of it that binds a value.
- * MySQL binds each copy apart and sees two expressions when the statement is prepared.
- */
-export function groupByPlace(node: SelectNode): SelectNode {
-  if (node.groupBy.length === 0 || keysOf(node).length === 0) return node
-  const starred = node.columns.findIndex((c) => c.type === "star")
-  const outputs = (starred < 0 ? node.columns : node.columns.slice(0, starred)).map(withoutAlias)
-  const placed = (expr: ExpressionNode): ExpressionNode => {
-    if (!bindsValue(expr)) return expr
-    const at = outputs.findIndex((output) => sameExpression(output, expr))
-    return at < 0 ? expr : { type: "literal", value: at + 1 }
-  }
-  return {
-    ...node,
-    groupBy: node.groupBy.map((item) =>
-      item.type === "grouping"
-        ? { ...item, sets: item.sets.map((s) => s.map(placed)) }
-        : placed(item),
-    ),
-    orderBy: node.setOp
-      ? node.orderBy
-      : node.orderBy.map((o) => (o.nulls === undefined ? { ...o, expr: placed(o.expr) } : o)),
-  }
 }

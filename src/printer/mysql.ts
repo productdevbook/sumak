@@ -1,4 +1,3 @@
-import { groupByPlace } from "../ast/group-values.ts"
 import type { MysqlHints, TableHints } from "../ast/hints.ts"
 import { createSelectNode } from "../ast/nodes.ts"
 import type {
@@ -52,6 +51,7 @@ import { ExcludedRefs } from "./excluded.ts"
 import { AGGREGATE_FUNCTIONS } from "./function-tables.ts"
 import { ORDINAL, orderKeys, withoutName } from "./json-from.ts"
 import { lowerBothSides } from "./like-insensitive.ts"
+import { withoutGroupCopies } from "./mysql-group.ts"
 import {
   assertFrameKeys,
   assertNamedFrameKeys,
@@ -482,7 +482,7 @@ export class MysqlPrinter extends BasePrinter {
       return this.printSelect(distinctOnAsRowNumber(select, this.engine))
     }
     if (select.withTies && !this.mariadb) return this.printSelect(rankedSelect(select, "mysql"))
-    const node = groupByPlace(this.withNullKeys(select))
+    const node = withoutGroupCopies(this.withNullKeys(select), this.engine)
     // MySQL 8.0 supports `FOR UPDATE` and `FOR SHARE` only. PG's finer-
     // grained lock modes (`NO KEY UPDATE`, `KEY SHARE`) are unknown to
     // MySQL — the base printer would emit `FOR NO KEY UPDATE` verbatim

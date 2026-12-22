@@ -181,6 +181,8 @@ export type Covered = All<
   ]
 >
 
+const INT64 = 2n ** 63n
+
 /**
  * What the text of a statement and the decoding of its rows may depend on in a bound value;
  * `undefined` for a value they may depend on in more ways.
@@ -196,7 +198,7 @@ function kindOf(value: unknown): string | undefined {
     case "boolean":
       return "?b"
     case "bigint":
-      return "?n"
+      return value >= -INT64 && value < INT64 ? "?n" : "?N"
     case "object":
       if (value === null) return "?0"
       if (value instanceof Date) return "?d"

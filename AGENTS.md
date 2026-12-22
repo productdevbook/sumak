@@ -95,10 +95,10 @@ src/plugin/
   plugin-manager.ts query-limit.ts result-context.ts row-scope.ts soft-delete-tag.ts soft-delete.ts
   subject-type.ts table-key.ts types.ts validate-targets.ts validators.ts with-schema.ts
 src/printer/
-  aggregate-filter.ts base.ts cast-types.ts copy-statement.ts copy.ts ddl-fts5.ts ddl-functions.ts
-  ddl-maintenance.ts ddl-partitions.ts ddl-policies.ts ddl-roles.ts ddl-sequences.ts ddl-triggers.ts
-  ddl-types.ts ddl.ts debug-literal.ts distinct-on.ts dml-sources.ts excluded.ts function-tables.ts
-  integers.ts json-from.ts like-insensitive.ts lock-hints.ts merging.ts mssql.ts mysql.ts
+  aggregate-filter.ts base.ts cast-types.ts copy.ts ddl-fts5.ts ddl-functions.ts ddl-maintenance.ts
+  ddl-partitions.ts ddl-policies.ts ddl-roles.ts ddl-sequences.ts ddl-triggers.ts ddl-types.ts
+  ddl.ts debug-literal.ts distinct-on.ts dml-sources.ts excluded.ts function-tables.ts integers.ts
+  json-from.ts like-insensitive.ts lock-hints.ts merging.ts mssql.ts mysql-group.ts mysql.ts
   openjson.ts order-nulls.ts pg-value-types.ts pg.ts ranked-select.ts repeatable.ts row-count.ts
   row-values.ts search.ts set-operation.ts sqlite.ts tcl.ts types.ts
 src/query/
