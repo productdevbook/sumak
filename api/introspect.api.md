@@ -178,6 +178,10 @@ export interface IntrospectedTable {
   readonly withoutRowid?: boolean;
   /** SQLite: the table is an FTS5 table; `columns` lacks its `rowid`. */
   readonly fts5?: Fts5Options;
+  /** PostgreSQL: the key of a partitioned table. */
+  readonly partitionBy?: PartitionBy;
+  /** Its partitions; one in another namespace than the table is `namespace.name`. */
+  readonly partitions?: Readonly<Record<string, PartitionDef>>;
 }
 ````
 
@@ -209,7 +213,7 @@ export interface IntrospectedTable {
  *    are written in `indexes`.
  *  - A SQLite FTS5 table is `fts5(name, columns, options)`; the triggers it creates itself are not
  *    listed.
- *
+ *  - The `partitionBy` and `partitions` of a PostgreSQL partitioned table.
  *  - A generated column is `.generatedAlwaysAs(sql\`…\`)`, a column comment `.comment(…)` with
  *    the same text as a JSDoc block above the column.
  *
@@ -319,6 +323,7 @@ export declare function introspectMysql(driver: Driver, options?: {
  * - `information_schema.columns`, `pg_attribute`: name, type, nullable, default, generation
  *   expression, comment.
  * - `pg_constraint`: primary keys, unique constraints and foreign keys with their actions, checks.
+ * - `pg_partitioned_table`, `pg_inherits`: the partition key and the partitions right below a table.
  * - `pg_type` / `pg_enum`, `pg_class`, `pg_proc`, `pg_trigger`, `pg_policies`: enums,
  *   views, functions, triggers, row level security and policies, skipping
  *   objects that belong to an extension.

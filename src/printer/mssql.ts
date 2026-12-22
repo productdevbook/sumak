@@ -698,6 +698,13 @@ export class MssqlPrinter extends MergingPrinter {
   }
 
   protected override printGroupBy(items: readonly ExpressionNode[]): string {
+    if (items.some((item) => item.type === "param")) {
+      throw unsupportedForm(
+        this.info,
+        "GROUP BY of a value that reads no column (leave it out of groupBy(): it is the same in every row)",
+        ["pg", "mysql", "sqlite"],
+      )
+    }
     return this.#withoutSubquery("GROUP BY", () => super.printGroupBy(items))
   }
 

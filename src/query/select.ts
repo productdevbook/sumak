@@ -1,4 +1,5 @@
 import type { GraphTableNode } from "../ast/graph-nodes.ts"
+import { shareGroupValues } from "../ast/group-values.ts"
 import { checkQueryOptions, checkTableHints, checkTableSample } from "../ast/hints.ts"
 import type { QueryOptions, TableHints } from "../ast/hints.ts"
 import type {
@@ -109,7 +110,6 @@ import type {
   Merge,
   NullRow,
   NullScope,
-  Stored,
   StoredScope,
   Tables,
   TypeOfColumn,
@@ -562,7 +562,7 @@ export class SelectBuilder<
   ): SelectBuilder<S, Merge<O, AllColumns<S>>, D, Dia, F>
   selectAll<A extends keyof S & string>(
     table: A,
-  ): SelectBuilder<S, Merge<O, Stored<S[A]>>, D, Dia, F>
+  ): SelectBuilder<S, Merge<O, AllColumns<Pick<S, A>>>, D, Dia, F>
   selectAll(this: unknown, table?: string): unknown {
     const self = this as SelectBuilder<S, O, D, Dia, F>
     if (self.#state.from === undefined) {
@@ -583,7 +583,7 @@ export class SelectBuilder<
    * // SELECT "id", "userId", "title" FROM "posts"
    * ```
    */
-  selectAllExcept<K extends ColumnName<StoredScope<S>>>(
+  selectAllExcept<K extends keyof AllColumns<S> & string>(
     this: BeforeJoins<S>,
     ...names: K[]
   ): SelectBuilder<S, Merge<O, Omit<AllColumns<S>, K>>, D, Dia, F>
@@ -1875,7 +1875,9 @@ export class SelectBuilder<
     let compound: SelectNode = node
     for (const next of toArray(st.setOps)) compound = attachSetOp(compound, next)
     if (compound.setOp) node.setOp = compound.setOp
-    const finished = st.sourceCount === 1 ? unqualify(node, toArray(st.aliases)[0]!) : node
+    const finished = shareGroupValues(
+      st.sourceCount === 1 ? unqualify(node, toArray(st.aliases)[0]!) : node,
+    )
     this.#built = finished
     return finished
   }

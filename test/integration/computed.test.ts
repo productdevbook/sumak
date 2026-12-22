@@ -10,6 +10,7 @@ import { sql } from "../../src/query/sql.ts"
 import { integer, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { COPY_CASES, GROUP_CASES, GROUP_TABLE } from "./computed-group-cases.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -34,9 +35,12 @@ describe.each([
 ] as const)("a computed field on %s", (_name, dialect, open) => {
   const connect = (driver: Driver) => sumak<typeof schema>({ dialect, schema, driver })
   let db: ReturnType<typeof connect>
+  let driver: Driver
 
   beforeAll(async () => {
-    db = connect(await open())
+    driver = await open()
+    db = connect(driver)
+    for (const statement of GROUP_TABLE) await driver.execute(statement, [])
     await db.raw`CREATE TABLE people (id integer PRIMARY KEY, first text NOT NULL, last text NOT NULL)`.exec()
     await db
       .insertInto("people")
@@ -47,6 +51,10 @@ describe.each([
       ])
       .exec()
   })
+
+  it.each(Object.entries({ ...GROUP_CASES, ...COPY_CASES }))("GROUP BY: %s", (_case, run) =>
+    run({ dialect, driver }),
+  )
 
   it("selects, filters, orders and groups", async () => {
     expect(

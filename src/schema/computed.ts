@@ -4,7 +4,7 @@ import type { ExpressionLike } from "../query/expression.ts"
 import { Expression, isExpressionValue } from "../query/expression.ts"
 import { scopeSources } from "../query/known-columns.ts"
 import { tableProxies } from "../query/scope.ts"
-import type { Cols } from "../query/scope.ts"
+import type { Tables } from "../query/scope.ts"
 import type { TableAlias } from "../query/select.ts"
 import { echo } from "../utils/quote.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
@@ -18,18 +18,16 @@ import type { Computed, SelectRow } from "./types.ts"
 
 /** What `withComputed()` takes: per table, a callback that returns the fields as expressions. */
 export type ComputedInput<T extends TablesConfig, C> = {
-  readonly [K in keyof T & string]?: (tables: {
-    readonly [A in TableAlias<K>]: Cols<SelectRow<DbOf<T> & C, K>>
-  }) => Readonly<Record<string, ExpressionLike<unknown>>>
-}
-
-type FieldsOf<R> = {
-  readonly [N in keyof R]: Computed<R[N] extends { readonly __type: infer V } ? V : never>
+  readonly [K in keyof T & string]?: (
+    tables: Tables<{ [A in TableAlias<K>]: SelectRow<DbOf<T> & C, K> }>,
+  ) => Readonly<Record<string, ExpressionLike<unknown>>>
 }
 
 /** The fields of a `withComputed()` call by table, each marked as computed. */
 export type ComputedOf<Def> = {
-  readonly [K in keyof Def]: Def[K] extends (...args: any) => infer R ? FieldsOf<R> : never
+  readonly [K in keyof Def]: Def[K] extends (...args: any) => infer R
+    ? { readonly [N in keyof R]: Computed<R[N] extends { readonly __type: infer V } ? V : never> }
+    : never
 }
 
 /**

@@ -144,6 +144,7 @@ export type Covered = All<
       | "visible"
       | "castType"
       | "affinity"
+      | "repeat"
     >,
     Reads<ColumnRefNode, "type" | "table" | "column" | "alias" | "element">,
     Reads<LiteralNode, "type" | "value">,
@@ -157,7 +158,7 @@ export type Covered = All<
     Reads<AliasedExprNode, "type" | "expr" | "alias">,
     Reads<CaseNode, "type" | "operand" | "whens" | "else_">,
     Reads<CastNode, "type" | "expr" | "dataType" | "exact">,
-    Reads<RawNode, "type" | "sql" | "params" | "label" | "exprs">,
+    Reads<RawNode, "type" | "sql" | "params" | "label" | "exprs" | "repeat">,
     Reads<
       FunctionCallNode,
       | "type"
@@ -392,7 +393,8 @@ class Writer {
       kind === undefined ||
       node.paramType !== undefined ||
       node.affinity !== undefined ||
-      node.visible !== undefined
+      node.visible !== undefined ||
+      node.repeat !== undefined
     ) {
       return this.#refuse()
     }

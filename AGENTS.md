@@ -42,8 +42,9 @@ src/
   ddl.ts errors.ts index.ts introspect.ts migrate.ts mssql.ts mysql.ts otel.ts pg.ts problem.ts
   replicas.ts security.ts sql.ts sqlite.ts sumak.ts testing.ts types.ts validate.ts
 src/ast/
-  ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts hints.ts injected.ts mssql-action.ts
-  nodes.ts output-name.ts parameterless.ts role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
+  ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts group-values.ts hints.ts injected.ts
+  mssql-action.ts nodes.ts output-name.ts parameterless.ts role-nodes.ts same-expression.ts
+  tcl-nodes.ts typed-expression.ts walker.ts
 src/builder/
   compiled.ts explain.ts graph-table.ts runners.ts
 src/builder/ddl/
@@ -97,8 +98,8 @@ src/printer/
   ddl-maintenance.ts ddl-partitions.ts ddl-policies.ts ddl-roles.ts ddl-sequences.ts ddl-triggers.ts
   ddl-types.ts ddl.ts debug-literal.ts distinct-on.ts dml-sources.ts excluded.ts function-tables.ts
   integers.ts json-from.ts like-insensitive.ts lock-hints.ts merging.ts mssql.ts mysql.ts
-  openjson.ts order-nulls.ts pg.ts ranked-select.ts repeatable.ts row-count.ts row-values.ts
-  search.ts set-operation.ts sqlite.ts tcl.ts types.ts
+  openjson.ts order-nulls.ts pg-value-types.ts pg.ts ranked-select.ts repeatable.ts row-count.ts
+  row-values.ts search.ts set-operation.ts sqlite.ts tcl.ts types.ts
 src/query/
   batch-item.ts catalog-refs.ts context.ts copy-into.ts copy-rows.ts count-query.ts cte.ts delete.ts
   derived-table.ts expression.ts freeze.ts function-results.ts functions-mssql.ts functions-mysql.ts

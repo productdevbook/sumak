@@ -1,5 +1,6 @@
 import { createSelectNode } from "../ast/nodes.ts"
 import type {
+  ArrayExprNode,
   CaseNode,
   CTENode,
   DeleteNode,
@@ -29,6 +30,7 @@ import { isInt32 } from "../utils/integer.ts"
 import { validateDataType } from "../utils/security.ts"
 import { LIMITED_ROWS, conjunction, isLimited, limitedKey, movedJoins } from "./dml-sources.ts"
 import { MergingPrinter } from "./merging.ts"
+import { VALUE_ARGS, typedTogether } from "./pg-value-types.ts"
 import { searchOf } from "./search.ts"
 import { setOperations } from "./set-operation.ts"
 
@@ -42,13 +44,6 @@ function outputType(node: ParamNode): string | undefined {
   if (value instanceof Date) return "timestamptz"
   if (typeof value !== "number") return undefined
   return Number.isInteger(value) && value >= -INT32 && value < INT32 ? "int4" : "float8"
-}
-
-/** CONCAT takes arguments of any type, so PostgreSQL cannot find the type of an untyped parameter. */
-function concatArg(arg: ExpressionNode): ExpressionNode {
-  if (arg.type !== "param" || arg.castType !== undefined) return arg
-  const castType = arg.value instanceof Uint8Array ? "bytea" : (outputType(arg) ?? "text")
-  return { ...arg, castType }
 }
 
 type ValueKind = "number" | "boolean" | "date" | "untyped" | "expression"
@@ -264,8 +259,13 @@ export class PgPrinter extends MergingPrinter {
       value: arrayParam(node.arrayType, values),
       castType: `${node.arrayType}[]`,
       visible: params.every((p) => p.visible === true),
+      ...(params[0]?.repeat && { repeat: params[0].repeat }),
     })
     return node.negated ? `(${expr} <> ALL(${list}))` : `(${expr} = ANY(${list}))`
+  }
+
+  protected override printArrayExpr(node: ArrayExprNode): string {
+    return super.printArrayExpr({ ...node, elements: typedTogether(node.elements) })
   }
 
   protected override printDialectFunction(
@@ -276,10 +276,8 @@ export class PgPrinter extends MergingPrinter {
       const args = exactAll(node.args)
       if (args !== node.args) return this.printCallBody({ ...node, args })
     }
-    if (upper === "CONCAT") {
-      const args = mapPreserve(node.args, concatArg)
-      if (args !== node.args) return this.printCallBody({ ...node, args })
-    }
+    const args = VALUE_ARGS.get(upper)?.(node.args) ?? node.args
+    if (args !== node.args) return this.printCallBody({ ...node, args })
     return super.printDialectFunction(node, upper)
   }
 

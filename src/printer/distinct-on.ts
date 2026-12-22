@@ -1,6 +1,7 @@
 import { createSelectNode } from "../ast/nodes.ts"
 import type { ExpressionNode, OrderByNode, SelectNode } from "../ast/nodes.ts"
 import { outputName, withoutAlias } from "../ast/output-name.ts"
+import { sameExpression } from "../ast/same-expression.ts"
 import { ASTWalker } from "../ast/walker.ts"
 import { unsupportedForm } from "../dialect/features.ts"
 import type { Engine } from "../dialect/version.ts"
@@ -195,26 +196,4 @@ function isPosition(expr: ExpressionNode): boolean {
 
 function unique(list: readonly ExpressionNode[]): ExpressionNode[] {
   return list.filter((expr, i) => list.findIndex((other) => sameExpression(other, expr)) === i)
-}
-
-function sameExpression(a: ExpressionNode, b: ExpressionNode): boolean {
-  if (a.type === "column_ref" && b.type === "column_ref") {
-    const sameTable = a.table === undefined || b.table === undefined || a.table === b.table
-    return a.column === b.column && sameTable
-  }
-  return sameValue(a, b)
-}
-
-function sameValue(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false
-  if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime()
-  if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false
-  const left = a as Record<string, unknown>
-  const right = b as Record<string, unknown>
-  const names = new Set([...Object.keys(left), ...Object.keys(right)])
-  if (left["type"] === "column_ref" && right["type"] === "column_ref") {
-    return sameExpression(a as ExpressionNode, b as ExpressionNode)
-  }
-  return [...names].every((name) => sameValue(left[name], right[name]))
 }

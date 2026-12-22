@@ -5,6 +5,7 @@ import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import type { Dialect } from "../../src/dialect/types.ts"
 import {
   InvalidQueryError,
   InvalidSchemaError,
@@ -17,6 +18,7 @@ import { dataMasking, multiTenant, relations, softDelete, withComputed } from ".
 import type { Expression } from "../../src/index.ts"
 import { diffSchemas } from "../../src/migrate.ts"
 import { concat, upper } from "../../src/pg.ts"
+import { val } from "../../src/query/expression.ts"
 import { sql } from "../../src/query/sql.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -274,6 +276,108 @@ describe("a computed field in the rest of a query", () => {
       .toSQL()
     expect(text).toContain('("posts_1"."price" + "posts_1"."tax") > $1')
     expect(params).toEqual([5])
+  })
+})
+
+describe("a computed field that binds a value in GROUP BY", () => {
+  const joined = withComputed(base, {
+    users: ({ users }) => ({ both: concat(users.firstName, " ", users.lastName) }),
+  })
+  const on = (dialect: Dialect) =>
+    sumak({ dialect: dialect as ReturnType<typeof pgDialect>, schema: joined })
+  const PG = 'CONCAT("first_name", $1::text, "last_name")'
+  const LITE = 'CONCAT("first_name", ?, "last_name")'
+  const MY = "CONCAT(`first_name`, ?, `last_name`)"
+  const MS = "CONCAT([first_name], @p0, [last_name])"
+
+  it.each([
+    ["pg", pgDialect(), `SELECT ${PG} AS "both" FROM "users" GROUP BY `, '"both"', PG, 1],
+    [
+      "sqlite",
+      sqliteDialect(),
+      `SELECT ${LITE} AS "both" FROM "users" GROUP BY `,
+      '"both"',
+      LITE,
+      2,
+    ],
+    [
+      "mysql",
+      mysqlDialect(),
+      `SELECT ${MY} AS \`both\` FROM \`users\` GROUP BY `,
+      "`both`",
+      "1",
+      1,
+    ],
+    ["mssql", mssqlDialect(), `SELECT ${MS} AS [both] FROM [users] GROUP BY `, MS, MS, 1],
+  ] as const)("%s, in either order", (_name, dialect, head, after, before, count) => {
+    const db = on(dialect)
+    const late = db.selectFrom("users").select("both").groupBy("both")
+    expect(late.toSQL().sql).toBe(head + after)
+    expect(late.toSQL().params).toEqual([" "])
+    const early = db.selectFrom("users").groupBy("both").select("both")
+    expect(early.toSQL().sql).toBe(head + before)
+    expect(early.toSQL().params).toEqual(Array.from({ length: count }, () => " "))
+  })
+
+  it("binds the value once for every copy on PostgreSQL and SQL Server", () => {
+    const query = (db: ReturnType<typeof on>) =>
+      db
+        .selectFrom("users")
+        .select("both")
+        .select(({ users }) => ({ loud: upper(users.both) }))
+        .groupBy("both")
+        .having(({ users }) => users.both.neq("x"))
+        .orderBy(({ users }) => users.both.desc())
+        .toSQL()
+    const pg = query(on(pgDialect()))
+    expect(pg.sql).toBe(
+      `SELECT ${PG} AS "both", UPPER(${PG}) AS "loud" FROM "users" GROUP BY "both" HAVING (${PG} != $2) ORDER BY ${PG} DESC`,
+    )
+    expect(pg.params).toEqual([" ", "x"])
+    const mssql = query(on(mssqlDialect()))
+    expect(mssql.sql).toBe(
+      `SELECT ${MS} AS [both], UPPER(${MS}) AS [loud] FROM [users] GROUP BY ${MS} HAVING (${MS} != @p1) ORDER BY ${MS} DESC`,
+    )
+    expect(mssql.params).toEqual([" ", "x"])
+  })
+
+  it("binds the values of an sql template once too", () => {
+    const templated = withComputed(base, {
+      users: ({ users }) => ({ swapped: sql<string>`replace(${users.firstName}, ${"a"}, ${"b"})` }),
+    })
+    const { sql: text, params } = sumak({ dialect: pgDialect(), schema: templated })
+      .selectFrom("users")
+      .groupBy("swapped")
+      .select("swapped")
+      .toSQL()
+    const call = '(replace("users"."first_name", $1, $2))'
+    expect(text).toBe(`SELECT ${call} AS "swapped" FROM "users" GROUP BY ${call}`)
+    expect(params).toEqual(["a", "b"])
+  })
+
+  it("keeps values that differ apart", () => {
+    const { sql: text, params } = on(pgDialect())
+      .selectFrom("users")
+      .select(({ users }) => ({ dashed: concat(users.firstName, "-", users.lastName) }))
+      .groupBy("both", "firstName", "lastName")
+      .toSQL()
+    expect(text).toContain('GROUP BY CONCAT("first_name", $2::text, "last_name")')
+    expect(params).toEqual(["-", " "])
+  })
+
+  it("is one parameter of a compiled query and of its debug text", () => {
+    const query = on(pgDialect()).selectFrom("users").groupBy("both").select("both")
+    expect(query.toCompiled()({}).params).toEqual([" "])
+    expect(query.toDebugSQL().match(/' '/g)).toHaveLength(2)
+  })
+
+  it("is refused on SQL Server when it reads no column", () => {
+    const fixed = withComputed(base, { users: () => ({ kind: val("person") }) })
+    const query = sumak({ dialect: mssqlDialect(), schema: fixed })
+      .selectFrom("users")
+      .select("kind")
+      .groupBy("kind")
+    expect(() => query.toSQL()).toThrow(/leave it out of groupBy\(\)/)
   })
 })
 

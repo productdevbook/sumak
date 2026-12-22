@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest"
 
 import { column, val } from "../../src/query/expression.ts"
+import type { Expression } from "../../src/query/expression.ts"
 import * as f from "../../src/query/functions.ts"
+import { sql } from "../../src/query/sql.ts"
 import { expectSql, roots } from "./functions-fixture.ts"
 
 const tags = column<string[] | null>("tags")
@@ -809,6 +811,43 @@ describe("SQL functions per dialect", () => {
       )
     })
 
+    it("the functions of any type tell PostgreSQL the type of each value", () => {
+      const sent = (x: Expression<unknown>) => roots.pg.selectFrom("events").select({ x }).toSQL()
+      const at = new Date("2026-01-02T03:04:05Z")
+      const table: [Expression<unknown>, string][] = [
+        [
+          f.jsonBuildObject({ a: "a", b: 1, c: 1.5, d: true, e: null, f: at, g: 7n, h: [1, 2] }),
+          "JSON_BUILD_OBJECT('a', $1::text, 'b', $2::int4, 'c', $3::float8, 'd', $4::boolean, 'e', $5::text, 'f', $6::timestamptz, 'g', $7::int8, 'h', $8::int4[])",
+        ],
+        [f.jsonBuildObject({ a: sql.json({ b: 1 }) }), "JSON_BUILD_OBJECT('a', $1::jsonb)"],
+        [f.toJson("a"), "TO_JSON($1::text)"],
+        [f.jsonAgg(1), "JSON_AGG($1::int4)"],
+        [f.arrayAgg("a"), "ARRAY_AGG($1::text)"],
+        [f.count(1), "COUNT($1::int4)"],
+        [f.sqlFn("jsonb_build_array", 1, "a"), "jsonb_build_array($1::int4, $2::text)"],
+        [f.sqlFn("format", "%s", 1), "format($1::text, $2::int4)"],
+      ]
+      for (const [x, text] of table) {
+        expect(sent(x).sql).toBe(`SELECT ${text} AS "x" FROM "events"`)
+      }
+    })
+
+    it("values alone take one type from each other on PostgreSQL, text aside", () => {
+      const sent = (x: Expression<unknown>) => roots.pg.selectFrom("events").select({ x }).toSQL()
+      const table: [Expression<unknown>, string][] = [
+        [f.greatest(9, 10), "GREATEST($1::int4, $2::int4)"],
+        [f.least(9, 1.5), "LEAST($1::float8, $2::float8)"],
+        [f.coalesce(null, true), "COALESCE($1::boolean, $2::boolean)"],
+        [f.nullif(1, 1), "NULLIF($1::int4, $2::int4)"],
+        [f.coalesce("a", "b"), "COALESCE($1, $2)"],
+        [f.array([1, 2]), "ARRAY[$1::int4, $2::int4]"],
+        [f.array(["a", "b"]), "ARRAY[$1, $2]"],
+      ]
+      for (const [x, text] of table) {
+        expect(sent(x).sql).toBe(`SELECT ${text} AS "x" FROM "events"`)
+      }
+    })
+
     it("substring", () => {
       expectSql(
         (q) => q.selectFrom("events").select(({ events: e }) => ({ x: f.substring(e.name, 2, 3) })),
@@ -1301,7 +1340,7 @@ describe("SQL functions per dialect", () => {
           })),
         {
           pg: [
-            'SELECT JSON_BUILD_OBJECT(\'id\', "id", \'name\', "name", \'one\', $1) AS "x" FROM "events"',
+            'SELECT JSON_BUILD_OBJECT(\'id\', "id", \'name\', "name", \'one\', $1::int4) AS "x" FROM "events"',
             [1],
           ],
         },
