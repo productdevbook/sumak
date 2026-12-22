@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
+import { transformSync } from "esbuild"
 import { describe, expect, it } from "vitest"
 
 const root = resolve(".")
@@ -31,6 +32,15 @@ function reachable(entry: string): string[] {
   return [...seen].map((f) => f.slice(root.length + 1))
 }
 
+/** Whether `file` runs an `import()`; one in a type or a comment does not count. */
+function importsLater(file: string): boolean {
+  const { code } = transformSync(readFileSync(file, "utf8"), {
+    loader: "ts",
+    minifyWhitespace: true,
+  })
+  return /\bimport\(/.test(code)
+}
+
 const heavy = (file: string): boolean =>
   /^src\/printer\/ddl(?:-(?:functions|maintenance|policies|sequences))?\.ts$/.test(file) ||
   file === "src/builder/ddl/schema-builder.ts" ||
@@ -56,6 +66,29 @@ describe("what importing sumak bundles", () => {
     const files = reachable("src/sql.ts")
     expect(files.filter((file) => file.startsWith("src/sql/")).sort()).toEqual(["src/sql/file.ts"])
     expect(files.filter((file) => heavy(file) && !file.startsWith("src/sql/"))).toEqual([])
+  })
+
+  // A bundler told to write one file refuses an application with an import() in it.
+  it.each([
+    "src/index.ts",
+    "src/pg.ts",
+    "src/mysql.ts",
+    "src/sqlite.ts",
+    "src/mssql.ts",
+    "src/schema.ts",
+  ])("%s reaches no module with an import()", (entry) => {
+    expect(reachable(entry).filter(importsLater)).toEqual([])
+  })
+
+  it("tells an import() from the type of one", () => {
+    expect(importsLater("src/cli/load-config.ts")).toBe(true)
+    expect(readFileSync("src/printer/types.ts", "utf8")).toContain("import(")
+    expect(importsLater("src/printer/types.ts")).toBe(false)
+  })
+
+  it("reaches the softDelete plugin through its factory only", () => {
+    expect(reachable("src/sumak.ts")).not.toContain("src/plugin/soft-delete.ts")
+    expect(reachable("src/plugin/factories.ts")).toContain("src/plugin/soft-delete.ts")
   })
 
   it("sumak/ddl is where the DDL printer comes in", () => {

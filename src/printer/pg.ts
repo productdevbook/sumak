@@ -17,16 +17,18 @@ import type {
   UpdateNode,
 } from "../ast/nodes.ts"
 import { mapPreserve } from "../ast/walker.ts"
-import { unsupportedFeature } from "../dialect/features.ts"
+import { PG_REFUSED } from "../dialect/refused.ts"
 import type { Dialect } from "../dialect/types.ts"
-import { InvalidExpressionError } from "../errors.ts"
+import { InvalidExpressionError, InvalidNodeError } from "../errors.ts"
+import { LateValue } from "../plugin/late-bound.ts"
 import { arrayParam, encodeParam } from "../schema/codec.ts"
 import { arrayElementOf } from "../utils/array-element.ts"
+import type { Bound } from "../utils/bind.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import { isInt32 } from "../utils/integer.ts"
 import { validateDataType } from "../utils/security.ts"
-import { BasePrinter } from "./base.ts"
 import { LIMITED_ROWS, conjunction, isLimited, limitedKey, movedJoins } from "./dml-sources.ts"
+import { MergingPrinter } from "./merging.ts"
 import { searchOf } from "./search.ts"
 import { setOperations } from "./set-operation.ts"
 
@@ -141,9 +143,9 @@ function exactOperation(op: SetOperation): SetOperation {
 const NO_NODES: ReadonlySet<ExpressionNode> = new Set()
 
 /** @internal */
-export class PgPrinter extends BasePrinter {
+export class PgPrinter extends MergingPrinter {
   constructor(dialect?: Dialect) {
-    super("pg", dialect)
+    super("pg", dialect, PG_REFUSED)
   }
 
   #source: SelectNode | undefined
@@ -270,6 +272,54 @@ export class PgPrinter extends BasePrinter {
     return super.printDialectFunction(node, upper)
   }
 
+  /**
+   * The rows as one array per column, so the text does not depend on how many there are. The
+   * columns that hold one expression follow the arrays in the select list.
+   */
+  protected override printUnnest(node: InsertNode): { columns: string[]; select: string } {
+    const types = node.unnest?.types
+    if (types === undefined) {
+      throw new InvalidNodeError("An unnest insert needs the column types of a schema.")
+    }
+    const arrays: string[] = []
+    const columns: string[] = []
+    const constants: { column: string; sql: string }[] = []
+    node.columns.forEach((column, i) => {
+      const type = types[i]
+      if (type === undefined) {
+        constants.push({ column, sql: this.printExpression(node.values[0]![i]!) })
+        return
+      }
+      validateDataType(type)
+      const cells = node.values.map((row) => row[i] as ParamNode)
+      const position = this.params.length + 1
+      const read = (): Bound | string =>
+        arrayParam(
+          type,
+          cells.map(({ value, codec, column: label }) =>
+            this.coerceParam(
+              value instanceof LateValue ? value.read() : value,
+              position,
+              codec,
+              label,
+            ),
+          ),
+        )
+      const late = cells.some((cell) => cell.value instanceof LateValue)
+      const slot = this.bindSlot(late ? new LateValue(read) : read())
+      if (!this.inline && cells.every((cell) => cell.visible)) {
+        this.markVisible()
+      }
+      arrays.push(`${slot}::${type}[]`)
+      columns.push(column)
+    })
+    const list = ["*", ...constants.map((c) => c.sql)].join(", ")
+    return {
+      columns: [...columns, ...constants.map((c) => c.column)],
+      select: `SELECT ${list} FROM unnest(${arrays.join(", ")})`,
+    }
+  }
+
   protected override printMerge(node: MergeNode): string {
     const whens = node.whens.map((when) => {
       if (when.type === "not_matched") return { ...when, values: exactAll(when.values) }
@@ -350,7 +400,7 @@ export class PgPrinter extends BasePrinter {
     if (node.insertMode && node.insertMode !== "INSERT") {
       // `INSERT OR IGNORE / REPLACE / ...` is SQLite-only. Point callers
       // at PG's native upsert path so they don't silently ship invalid SQL.
-      throw unsupportedFeature(this.info, "INSERT_OR_IGNORE", node.insertMode)
+      throw this.lacks("INSERT_OR_IGNORE", node.insertMode)
     }
     const source = node.source && exactSelect(node.source)
     this.#source = source

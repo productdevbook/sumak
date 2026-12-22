@@ -13,6 +13,8 @@ import type { NestedPlan } from "../driver/result-plan.ts"
 import type { OutputSources } from "../driver/result-sources.ts"
 import { InvalidConfigError } from "../errors.ts"
 import { currentContext } from "./late-bound.ts"
+import { isSoftDeleting } from "./soft-delete-tag.ts"
+import type { ResolvedSoftDeleteConfig } from "./soft-delete.ts"
 import type { ResultContext, SumakPlugin } from "./types.ts"
 
 function markPredicates(before: ASTNode, after: ASTNode, plugin: string): ASTNode {
@@ -210,14 +212,8 @@ export class PluginManager extends ASTWalker {
     }
   }
 
-  /**
-   * Find the first registered plugin that is an instance of the given class.
-   * Used by explicit builders like `db.softDelete()` to resolve plugin config.
-   */
-  getByInstance<T extends SumakPlugin>(ctor: new (...args: any[]) => T): T | undefined {
-    for (const p of this.plugins) {
-      if (p instanceof ctor) return p as T
-    }
-    return undefined
+  /** What `db.softDelete()` and `db.restore()` write; `undefined` without the plugin. */
+  softDeleteConfig(): ResolvedSoftDeleteConfig | undefined {
+    return this.plugins.find(isSoftDeleting)?.getConfig()
   }
 }

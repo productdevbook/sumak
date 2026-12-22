@@ -159,7 +159,8 @@ function rowOf(source: ScopeSource): object {
           if (PROBED.has(name)) return undefined
           throw new UnknownColumnError({ table: alias, column: name, known: known.names() })
         }
-        expr = Object.freeze(column(name, alias))
+        expr = column(name, alias)
+        Object.freeze(expr)
         cache.set(name, expr)
       }
       return expr

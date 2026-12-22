@@ -59,6 +59,8 @@ const verdict: Record<DDLNode["type"], boolean> = {
   rebuild_copy: false,
   rebuild_sequence: false,
   rebuild_object: false,
+  create_virtual_table: false,
+  fill_virtual_table: false,
 }
 
 const table = { type: "table_ref", name: "t" }
@@ -121,6 +123,19 @@ describe("the steps of a table rebuild", () => {
     expect(isDestructive({ ...copy, columns: [], destructive: true })).toBe(true)
     expect(isDestructive({ type: "drop_table", table: ref, rebuild: true })).toBe(false)
     expect(isDestructive({ type: "drop_index", name: "i", recreated: true })).toBe(false)
+  })
+})
+
+describe("filling an FTS5 table that is made again", () => {
+  const ref = { type: "table_ref", name: "t" } as const
+
+  it("is destructive only when it leaves the text of a column behind", () => {
+    expect(isDestructive({ type: "fill_virtual_table", table: ref, from: ref, left: [] })).toBe(
+      false,
+    )
+    expect(isDestructive({ type: "fill_virtual_table", table: ref, from: ref, left: ["a"] })).toBe(
+      true,
+    )
   })
 })
 

@@ -1,5 +1,12 @@
 import type { BeginNode, SetTransactionNode, TclNode } from "../ast/tcl-nodes.ts"
-import { unsupportedFeature, unsupportedForm } from "../dialect/features.ts"
+import {
+  TX_COMMIT_CHAIN,
+  TX_ISOLATION_INLINE,
+  TX_RELEASE_SAVEPOINT,
+  TX_ROLLBACK_CHAIN,
+  TX_SNAPSHOT_ISOLATION,
+} from "../dialect/feature-defs.ts"
+import { unsupportedDef, unsupportedForm } from "../dialect/features.ts"
 import type { DialectLike } from "../dialect/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
@@ -35,7 +42,7 @@ export class TclPrinter {
           // `AND CHAIN` is SQL:1999 — supported by PG and MySQL only.
           // SQLite / MSSQL reject it at parse time.
           if (this.dialect === "sqlite" || this.dialect === "mssql") {
-            throw unsupportedFeature(this.info, "TX_COMMIT_CHAIN")
+            throw unsupportedDef(this.info, TX_COMMIT_CHAIN)
           }
           return "COMMIT AND CHAIN"
         }
@@ -49,7 +56,7 @@ export class TclPrinter {
         }
         if (node.andChain) {
           if (this.dialect === "sqlite" || this.dialect === "mssql") {
-            throw unsupportedFeature(this.info, "TX_ROLLBACK_CHAIN")
+            throw unsupportedDef(this.info, TX_ROLLBACK_CHAIN)
           }
           return "ROLLBACK AND CHAIN"
         }
@@ -60,7 +67,7 @@ export class TclPrinter {
       }
       case "tcl_release_savepoint": {
         if (this.dialect === "mssql") {
-          throw unsupportedFeature(this.info, "TX_RELEASE_SAVEPOINT")
+          throw unsupportedDef(this.info, TX_RELEASE_SAVEPOINT)
         }
         return `RELEASE SAVEPOINT ${quoteIdentifier(node.name, this.dialect)}`
       }
@@ -85,9 +92,9 @@ export class TclPrinter {
 
     if (this.dialect === "mysql") {
       if (node.isolation) {
-        throw unsupportedFeature(
+        throw unsupportedDef(
           this.info,
-          "TX_ISOLATION_INLINE",
+          TX_ISOLATION_INLINE,
           "START TRANSACTION ISOLATION LEVEL",
           SET_FIRST,
         )
@@ -109,9 +116,9 @@ export class TclPrinter {
           ["pg"],
         )
       }
-      throw unsupportedFeature(
+      throw unsupportedDef(
         this.info,
-        "TX_ISOLATION_INLINE",
+        TX_ISOLATION_INLINE,
         "BEGIN TRANSACTION ISOLATION LEVEL",
         SET_FIRST,
       )
@@ -123,9 +130,9 @@ export class TclPrinter {
   private printSetTransaction(node: SetTransactionNode): string {
     // SNAPSHOT is SQL Server only. PG / MySQL / SQLite reject it.
     if (node.isolation === "SNAPSHOT" && this.dialect !== "mssql") {
-      throw unsupportedFeature(
+      throw unsupportedDef(
         this.info,
-        "TX_SNAPSHOT_ISOLATION",
+        TX_SNAPSHOT_ISOLATION,
         undefined,
         "Use READ COMMITTED, REPEATABLE READ or SERIALIZABLE.",
       )

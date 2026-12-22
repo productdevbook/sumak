@@ -2,7 +2,8 @@ import type { ASTNode, ExpressionNode } from "./ast/nodes.ts"
 import type { TclNode } from "./ast/tcl-nodes.ts"
 import type { CompiledQueryFn } from "./builder/compiled.ts"
 import { compiledFor } from "./builder/runners.ts"
-import { assertFeature } from "./dialect/features.ts"
+import { PUBSUB } from "./dialect/feature-defs.ts"
+import { assertDef } from "./dialect/features.ts"
 import type { Dialect } from "./dialect/types.ts"
 import { runDriverBatch, runSequence } from "./driver/batch.ts"
 import type { StatementCall } from "./driver/batch.ts"
@@ -61,7 +62,6 @@ import { withBinding } from "./plugin/late-bound.ts"
 import type { Binding } from "./plugin/late-bound.ts"
 import { PluginManager } from "./plugin/plugin-manager.ts"
 import { deriveResultContext } from "./plugin/result-context.ts"
-import { SoftDeletePlugin } from "./plugin/soft-delete.ts"
 import { schemaTableKeys, tableKey } from "./plugin/table-key.ts"
 import type { ResultContext, SumakPlugin } from "./plugin/types.ts"
 import { adoptPlugins } from "./plugin/validate-targets.ts"
@@ -752,7 +752,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     options: { readonly signal?: AbortSignal; readonly maxWaiting?: number } = {},
   ): Promise<ChannelListener> {
     const db = this as Sumak<S, D>
-    assertFeature(db.#core.given, "PUBSUB")
+    assertDef(db.#core.given, PUBSUB)
     if (db.#scope) {
       db.#scope.check()
       throw new InvalidArgumentError(
@@ -1169,14 +1169,13 @@ export class ControlledTransaction<
 const NO_SOURCES: OutputSources = Object.freeze({ outputs: Object.freeze({}), unnamed: [] })
 
 function resolveSoftDelete(core: Core, table: string) {
-  const plugin = core.manager.getByInstance(SoftDeletePlugin)
-  if (!plugin) {
+  const cfg = core.manager.softDeleteConfig()
+  if (!cfg) {
     throw new InvalidConfigError(
       `db.softDelete()/restore() requires the softDelete plugin to be registered.\n` +
         `  Add it in sumak({ plugins: [softDelete({ tables: ["${table}"] })] }).`,
     )
   }
-  const cfg = plugin.getConfig()
   if (!cfg.tables.has(table)) {
     throw new InvalidConfigError(
       `Table "${table}" is not configured for soft-delete.\n` +
@@ -1250,7 +1249,7 @@ function compileWith(
   options?: PrintOptions,
   bound?: BoundParams,
 ): CompiledQuery {
-  if (DDL_NODE_TYPES.has(node.type)) {
+  if (DDL_NODE_TYPE.test(node.type)) {
     throw new InvalidArgumentError(
       `db.compile() takes query and transaction nodes; compile a "${node.type}" node with compileDDL(db, node) from "sumak/ddl".`,
     )
@@ -1329,59 +1328,8 @@ function runBeforeHooks(core: Core, node: ASTNode): ASTNode {
   return ast
 }
 
-const DDL_NODE_TYPES = new Set<string>([
-  "create_table",
-  "alter_table",
-  "drop_table",
-  "create_index",
-  "drop_index",
-  "create_view",
-  "drop_view",
-  "refresh_materialized_view",
-  "truncate_table",
-  "create_schema",
-  "drop_schema",
-  "comment_on",
-  "backfill_column",
-  "rebuild_copy",
-  "rebuild_sequence",
-  "rebuild_object",
-  "create_virtual_table",
-  "fill_virtual_table",
-  "reset_identity",
-  "create_sequence",
-  "drop_sequence",
-  "alter_sequence",
-  "vacuum",
-  "analyze",
-  "reindex",
-  "create_policy",
-  "drop_policy",
-  "alter_policy",
-  "create_extension",
-  "drop_extension",
-  "create_type_enum",
-  "drop_type",
-  "create_domain",
-  "drop_domain",
-  "alter_type_add_value",
-  "alter_type_rename",
-  "alter_type_rename_value",
-  "lock_table",
-  "copy",
-  "listen",
-  "unlisten",
-  "notify",
-  "create_function",
-  "drop_function",
-  "create_trigger",
-  "drop_trigger",
-  "create_role",
-  "alter_role",
-  "drop_role",
-  "grant",
-  "revoke",
-])
+const DDL_NODE_TYPE =
+  /^(?:(?:create|alter|drop|rebuild|refresh|truncate|comment|backfill|fill|reset|lock)_|(?:vacuum|analyze|reindex|copy|listen|unlisten|notify|grant|revoke)$)/
 
 function extractTableName(node: ASTNode, schema: AnySchema): string | undefined {
   const keys = schemaTableKeys(schema)!

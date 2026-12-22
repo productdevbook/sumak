@@ -2555,6 +2555,12 @@ export type ExpressionNode = ColumnRefNode | LiteralNode | BinaryOpNode | UnaryO
 - declared in: dist/dialect/features.d.mts
 
 ````ts
+/**
+ * Central dialect-feature matrix: every feature of `feature-defs.ts` by name. Printers check
+ * support against the features their engine refuses (`refused.ts`), DDL builders and callers with
+ * {@link supportsFeature} or the {@link assertFeature} guard, so "does MariaDB 10.11 support
+ * RETURNING on UPDATE?" has exactly one answer.
+ */
 export declare const FEATURES: {
   readonly RETURNING: {
     readonly label: "RETURNING";
@@ -2658,7 +2664,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use like(), which already ignores ASCII case.";
   };
-  /** Native on PG, MariaDB and MSSQL (`TOP (n) WITH TIES`); MySQL and SQLite rank a derived table. */
   readonly FETCH_WITH_TIES: {
     readonly label: "FETCH FIRST … WITH TIES";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
@@ -2681,7 +2686,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use a correlated subquery or a window function.";
   };
-  /** `TABLESAMPLE`. SQL Server has `SYSTEM` only, with `(n PERCENT)`; a sample there is of pages. */
   readonly TABLESAMPLE: {
     readonly label: "TABLESAMPLE";
     readonly dialects: readonly ["pg", "mssql"];
@@ -2691,7 +2695,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Order by a random value and limit, or filter on a hash of the key.";
   };
-  /** `AS [NOT] MATERIALIZED` on a CTE. */
   readonly CTE_MATERIALIZED: {
     readonly label: "MATERIALIZED on a CTE";
     readonly dialects: readonly ["pg", "sqlite"];
@@ -2701,7 +2704,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Remove the materialized option.";
   };
-  /** `SEARCH … SET` and `CYCLE … SET … USING` on a recursive CTE. */
   readonly RECURSIVE_SEARCH_CYCLE: {
     readonly label: "SEARCH / CYCLE on a recursive CTE";
     readonly dialects: readonly ["pg"];
@@ -2710,7 +2712,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Carry the path of the row in a column of the recursive query.";
   };
-  /** `generate_series(start, stop, step)` in FROM; SQL Server 2022 has `GENERATE_SERIES`. */
   readonly GENERATE_SERIES_FN: {
     readonly label: "generateSeries()";
     readonly dialects: readonly ["pg", "mssql"];
@@ -2720,7 +2721,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Count the rows with withRecursive().";
   };
-  /** The elements of a JSON array as rows: `jsonb_array_elements`, `JSON_TABLE`, `json_each`, `OPENJSON`. */
   readonly JSON_ELEMENTS_FN: {
     readonly label: "jsonElements()";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
@@ -2733,7 +2733,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Read the array in the application.";
   };
-  /** The members of a JSON object as rows: `jsonb_each`, `json_each`, `OPENJSON`. */
   readonly JSON_ENTRIES_FN: {
     readonly label: "jsonEntries()";
     readonly dialects: readonly ["pg", "sqlite", "mssql"];
@@ -2744,7 +2743,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Read the object in the application, or store a list of key and value and use jsonElements().";
   };
-  /** The parts of a string as rows: `string_to_table`, `STRING_SPLIT`. */
   readonly STRING_SPLIT_FN: {
     readonly label: "stringSplit()";
     readonly dialects: readonly ["pg", "mssql"];
@@ -2799,15 +2797,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use `onConflict(...)`, then `.doNothing()` for IGNORE or `.doUpdate()` for REPLACE.";
   };
-  /**
-   * `OVERRIDING { SYSTEM | USER } VALUE` on INSERT — SQL:2003 clause
-   * that controls user-supplied values for identity columns. PG (10+)
-   * supports both forms natively. MSSQL has the separate `SET
-   * IDENTITY_INSERT` *statement* with similar effect for SYSTEM (no
-   * USER equivalent); MySQL and SQLite have no analogue at all (their
-   * auto-increment columns accept user values directly). Non-PG
-   * dialects throw when this clause is set.
-   */
   readonly INSERT_OVERRIDING: {
     readonly label: "OVERRIDING SYSTEM/USER VALUE";
     readonly dialects: readonly ["pg"];
@@ -2825,15 +2814,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use ON CONFLICT or ON DUPLICATE KEY UPDATE, or separate statements in one transaction.";
   };
-  /**
-   * `RETURNING` projection on MERGE — PG 17+ accepts the standard
-   * form (including the PG-only `merge_action()` projection). MSSQL
-   * has the equivalent `OUTPUT` clause; the MSSQL printer rewrites
-   * the `MergeNode.returning` slot as `OUTPUT $action, INSERTED.col,
-   * DELETED.col` at emit time (the `$action` token is exposed via the
-   * dedicated `mergeActionMssql()` helper — `mergeAction()` itself
-   * emits PG-specific `MERGE_ACTION()`). MySQL/SQLite have no MERGE.
-   */
   readonly MERGE_RETURNING: {
     readonly label: "RETURNING / OUTPUT on MERGE";
     readonly dialects: readonly ["pg", "mssql"];
@@ -2947,11 +2927,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use ROWS or RANGE.";
   };
-  /**
-   * `EXCLUDE { CURRENT ROW | GROUP | TIES | NO OTHERS }` frame-exclude
-   * clause (SQL:2011). PG and SQLite accept all four options; MySQL 8
-   * and MSSQL have no equivalent grammar.
-   */
   readonly FRAME_EXCLUDE: {
     readonly label: "EXCLUDE frame clause";
     readonly dialects: readonly ["pg", "sqlite"];
@@ -2973,13 +2948,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use `SUM(CASE WHEN … THEN x END)`.";
   };
-  /**
-   * `STRING_AGG(expr, sep [ORDER BY …])`. PG and SQLite (3.44+) have it
-   * natively; MySQL prints `GROUP_CONCAT(expr [ORDER BY …] SEPARATOR 'sep')`
-   * (the separator must be a literal; its `group_concat_max_len` still
-   * truncates long results); MSSQL prints `STRING_AGG(expr, sep) WITHIN GROUP
-   * (ORDER BY …)` and has no `DISTINCT`.
-   */
   readonly STRING_AGG: {
     readonly label: "STRING_AGG";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
@@ -3010,11 +2978,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use JSON_ARRAYAGG or STRING_AGG.";
   };
-  /**
-   * `JSON_AGG(expr)` — rows into a JSON array. PG has `JSON_AGG`; MySQL
-   * prints `JSON_ARRAYAGG`, SQLite `json_group_array`. MSSQL has no aggregate
-   * that builds a JSON array.
-   */
   readonly JSON_AGG_FN: {
     readonly label: "JSON_AGG";
     readonly dialects: readonly ["pg", "mysql", "sqlite"];
@@ -3026,11 +2989,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Aggregate the rows in the application.";
   };
-  /**
-   * `ANY_VALUE(expr)` — PG 16+ and MySQL 8. SQLite and MSSQL have no such
-   * function. MySQL's is not an aggregate itself: without a `GROUP BY` it
-   * returns one value per row.
-   */
   readonly ANY_VALUE_FN: {
     readonly label: "ANY_VALUE";
     readonly dialects: readonly ["pg", "mysql"];
@@ -3040,12 +2998,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use MIN() or MAX() on the column, or add it to GROUP BY.";
   };
-  /**
-   * SQL standard ordered-set aggregates — `PERCENTILE_CONT`,
-   * `PERCENTILE_DISC`, `MODE` etc. with the `WITHIN GROUP (ORDER BY
-   * …)` clause. PG only: MySQL has none, and MSSQL's `PERCENTILE_*` are
-   * window functions that need `OVER` and do not collapse rows.
-   */
   readonly ORDERED_SET_AGGREGATES: {
     readonly label: "ordered-set aggregates (WITHIN GROUP)";
     readonly dialects: readonly ["pg"];
@@ -3054,13 +3006,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Compute the value with a window function.";
   };
-  /**
-   * Univariate statistical aggregates under the **standard names**
-   * `STDDEV`, `STDDEV_POP`, `STDDEV_SAMP`. PG and MySQL have them; MSSQL
-   * prints `STDEV` / `STDEVP`. SQLite has no statistical aggregates.
-   * `STDDEV` is the sample deviation everywhere: MySQL's own `STDDEV` is
-   * the population one, so it prints `STDDEV_SAMP` there.
-   */
   readonly STDDEV_FN: {
     readonly label: "STDDEV / STDDEV_POP / STDDEV_SAMP";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
@@ -3072,10 +3017,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Compute it from SUM and COUNT in the query.";
   };
-  /**
-   * See {@link STDDEV_FN}. MSSQL prints `VAR` / `VARP`; MySQL's own
-   * `VARIANCE` is the population variance, so it prints `VAR_SAMP` there.
-   */
   readonly VARIANCE_FN: {
     readonly label: "VARIANCE / VAR_POP / VAR_SAMP";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
@@ -3087,15 +3028,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Compute it from SUM and COUNT in the query.";
   };
-  /**
-   * Bivariate linear-regression aggregates — `CORR`, `COVAR_POP`,
-   * `COVAR_SAMP`, `REGR_SLOPE`, `REGR_INTERCEPT`, `REGR_R2`. PG
-   * implements the full set under the standard names. **MSSQL has
-   * none of these as built-ins** — hand-rolling via `SUM` / `AVG`
-   * with the variance/covariance identities is the only path on
-   * T-SQL. MySQL and SQLite likewise lack them. The printer refuses
-   * on every non-PG dialect rather than emit SQL the engine rejects.
-   */
   readonly LINEAR_REGRESSION_AGG: {
     readonly label: "linear-regression aggregates (CORR / COVAR_* / REGR_*)";
     readonly dialects: readonly ["pg"];
@@ -3104,12 +3036,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Compute it with SUM and COUNT in the query.";
   };
-  /**
-   * Bitwise aggregates `BIT_AND(int)` / `BIT_OR(int)` — reduce a column
-   * of integers via the matching bitwise operator. PG and MySQL ship
-   * both natively (MySQL returns an unsigned 64-bit result). SQLite and
-   * MSSQL have no built-in equivalent.
-   */
   readonly BIT_AGGREGATES: {
     readonly label: "BIT_AND / BIT_OR aggregates";
     readonly dialects: readonly ["pg", "mysql"];
@@ -3120,10 +3046,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Aggregate the rows in the application.";
   };
-  /**
-   * `BIT_XOR(int)` aggregate — bitwise XOR fold. PG 14+ and MySQL ship
-   * it natively. SQLite and MSSQL have no equivalent.
-   */
   readonly BIT_XOR_AGG: {
     readonly label: "BIT_XOR aggregate";
     readonly dialects: readonly ["pg", "mysql"];
@@ -3134,13 +3056,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Aggregate the rows in the application.";
   };
-  /**
-   * Boolean aggregates `BOOL_AND(bool)` / `BOOL_OR(bool)` — reduce a
-   * column of booleans to a single boolean. PG ships both under the
-   * standard names (with `EVERY` as a synonym for `BOOL_AND`). **MySQL,
-   * SQLite and MSSQL have no equivalent built-in** — the portable
-   * workaround is `MIN(CAST(b AS int))` / `MAX(CAST(b AS int))`.
-   */
   readonly BOOL_AGGREGATES: {
     readonly label: "BOOL_AND / BOOL_OR aggregates";
     readonly dialects: readonly ["pg"];
@@ -3149,13 +3064,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use `MIN(CASE WHEN x THEN 1 ELSE 0 END) = 1`.";
   };
-  /**
-   * `NTH_VALUE(expr, n)` window function — the Nth value in the window
-   * frame (1-indexed). Supported on PG, MySQL 8, SQLite 3.25+. **MSSQL
-   * has no equivalent** — its `OFFSET FETCH` clause is row-based, not
-   * window-frame-based. Refuses on MSSQL. `FIRST_VALUE` / `LAST_VALUE`
-   * are portable across all four dialects and don't need a flag.
-   */
   readonly NTH_VALUE_FN: {
     readonly label: "NTH_VALUE window function";
     readonly dialects: readonly ["pg", "mysql", "sqlite"];
@@ -3183,17 +3091,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use a JSON column or a child table.";
   };
-  /**
-   * PG array function-call helpers — `array_append`, `array_prepend`,
-   * `array_cat`, `array_length`, `array_positions`, `array_position`,
-   * `array_remove`, `array_replace`, `array_to_string`, and `unnest`.
-   * All ten share the same PG-only support: MySQL / SQLite / MSSQL have
-   * no first-class array type, so none of these functions exist on them
-   * under the same names with the same semantics. A user-defined
-   * function with one of these names would have a colliding signature
-   * and silently mis-evaluate; the printer refuses on every non-PG
-   * dialect so the failure points at the builder call.
-   */
   readonly PG_ARRAY_FNS: {
     readonly label: "PostgreSQL array functions (array_append / array_cat / unnest / …)";
     readonly dialects: readonly ["pg"];
@@ -3202,11 +3099,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use a JSON column or a child table.";
   };
-  /**
-   * `col <op> ANY/ALL (subquery)`. PG supports all six comparison
-   * ops; MySQL 8 and SQL Server support the subquery-operand form;
-   * SQLite rejects both.
-   */
   readonly QUANTIFIED_SUBQUERY: {
     readonly label: "ANY/ALL subquery";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
@@ -3218,10 +3110,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use IN or EXISTS.";
   };
-  /**
-   * `col <op> ANY/ALL (ARRAY[...])` — array-operand form. PG only;
-   * MySQL and SQL Server accept the subquery form but not this one.
-   */
   readonly QUANTIFIED_ARRAY: {
     readonly label: "ANY/ALL array operand";
     readonly dialects: readonly ["pg"];
@@ -3230,7 +3118,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use `IN (…)`.";
   };
-  /** `GROUP BY GROUPING SETS ((a, b), (a), ())`. PG + MSSQL only; MySQL and SQLite have no such construct. */
   readonly GROUPING_SETS: {
     readonly label: "GROUPING SETS";
     readonly dialects: readonly ["pg", "mssql"];
@@ -3240,7 +3127,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use a UNION ALL of the GROUP BY queries.";
   };
-  /** `GROUP BY CUBE(a, b)`. PG + MSSQL only; SQLite has no CUBE and MySQL has no CUBE form. */
   readonly GROUPING_CUBE: {
     readonly label: "CUBE";
     readonly dialects: readonly ["pg", "mssql"];
@@ -3250,10 +3136,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use a UNION ALL of the GROUP BY queries.";
   };
-  /**
-   * `GROUP BY ROLLUP(a, b)`. PG + MSSQL. MySQL prints `GROUP BY a, b WITH
-   * ROLLUP` when ROLLUP is the only GROUP BY item. SQLite has no ROLLUP.
-   */
   readonly GROUPING_ROLLUP: {
     readonly label: "ROLLUP";
     readonly dialects: readonly ["pg", "mssql", "mysql"];
@@ -3265,7 +3147,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use a UNION ALL of the GROUP BY queries.";
   };
-  /** `GROUPING(col)` — tells a subtotal row from a data row. SQLite has none. */
   readonly GROUPING_FN: {
     readonly label: "GROUPING";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
@@ -3297,7 +3178,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Chain `->` one key at a time.";
   };
-  /** `@>` on PostgreSQL, `JSON_CONTAINS` on MySQL and MariaDB: each engine's own containment. */
   readonly JSON_CONTAINS_FN: {
     readonly label: "jsonContains()";
     readonly dialects: readonly ["pg", "mysql"];
@@ -3356,11 +3236,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use a `json` column.";
   };
-  /**
-   * `expr IS [NOT] JSON` — SQL:2016 predicate. PG 16+ has it natively; MySQL
-   * prints `JSON_VALID(expr)`, SQLite `json_valid(expr)`, MSSQL
-   * `ISJSON(expr, VALUE) = 1`.
-   */
   readonly IS_JSON_PREDICATE: {
     readonly label: "IS JSON predicate";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
@@ -3373,10 +3248,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Check with the dialect JSON validity function in `sql`.";
   };
-  /**
-   * The `SCALAR` / `ARRAY` / `OBJECT` kind of `IS JSON`. PG 16+ and MSSQL 2022
-   * (`ISJSON(expr, OBJECT)`); `JSON_VALID` / `json_valid` take no kind.
-   */
   readonly IS_JSON_KIND: {
     readonly label: "IS JSON SCALAR / ARRAY / OBJECT";
     readonly dialects: readonly ["pg", "mssql"];
@@ -3386,15 +3257,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use IS JSON without the SCALAR, ARRAY or OBJECT kind.";
   };
-  /**
-   * `JSON_VALUE(json_expr, '$.path' [RETURNING type])` — SQL:2016
-   * scalar JSON extraction. PG 17+, MySQL 8, MSSQL accept the bare
-   * form; PG 17+ and MySQL 8 also accept the `RETURNING type` clause
-   * (MSSQL always returns nvarchar(4000), and the printer refuses a
-   * non-empty `returningType`). SQLite has no direct equivalent
-   * (`json_extract` differs on both path grammar and the
-   * missing-vs-null semantics) and the printer refuses.
-   */
   readonly JSON_VALUE_FN: {
     readonly label: "JSON_VALUE function";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
@@ -3406,14 +3268,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use `->>`.";
   };
-  /**
-   * `JSON_QUERY(json_expr, '$.path' [RETURNING type])` — SQL:2016
-   * JSON-typed extraction (returns JSON / JSONB rather than a coerced
-   * scalar). PG 17+ accepts both the bare and `RETURNING` forms;
-   * MSSQL accepts only the bare form (its `JSON_QUERY` always returns
-   * nvarchar). MySQL 8 has no `JSON_QUERY` — `JSON_EXTRACT` is the
-   * closest fit. SQLite has no equivalent at all.
-   */
   readonly JSON_QUERY_FN: {
     readonly label: "JSON_QUERY function";
     readonly dialects: readonly ["pg", "mssql"];
@@ -3424,13 +3278,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use `->`.";
   };
-  /**
-   * `JSON_EXISTS(json_expr, '$.path')` — SQL:2016 boolean predicate
-   * that returns TRUE when the path resolves to a value in the JSON
-   * document. PG 17+ has it natively; MySQL prints
-   * `JSON_CONTAINS_PATH(doc, 'one', path)`, MSSQL 2022
-   * `JSON_PATH_EXISTS(doc, path) = 1`, SQLite `json_type(doc, path) IS NOT NULL`.
-   */
   readonly JSON_EXISTS_FN: {
     readonly label: "JSON_EXISTS function";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
@@ -3443,10 +3290,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use the JSON path operators or `jsonValue()`.";
   };
-  /**
-   * `JSON_BUILD_OBJECT(k, v, …)` — PG. MySQL prints `JSON_OBJECT(k, v, …)`,
-   * SQLite `json_object(k, v, …)`, MSSQL 2022 `JSON_OBJECT(k: v, …)`.
-   */
   readonly JSON_BUILD_OBJECT_FN: {
     readonly label: "JSON_BUILD_OBJECT";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
@@ -3459,10 +3302,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Build the object in the application.";
   };
-  /**
-   * `TO_JSON(expr)` — PG. SQLite prints `json_quote(expr)`. MySQL's
-   * `JSON_QUOTE` takes only strings and MSSQL has nothing equivalent.
-   */
   readonly TO_JSON_FN: {
     readonly label: "TO_JSON";
     readonly dialects: readonly ["pg", "sqlite"];
@@ -3531,18 +3370,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use the full-text search of the database you run.";
   };
-  /**
-   * `REGEXP_REPLACE(haystack, pattern, replacement[, flags])` —
-   * search-and-replace by regex. PG (since 7.4) and MySQL 8 ship it
-   * under the standard name. SQLite has a `regexp_replace` only when
-   * built with the `regexp` extension (e.g. `SQLITE_ENABLE_REGEXP`);
-   * we still list SQLite as supported here because the parser
-   * accepts the call — the failure surfaces at execution if the
-   * extension is absent, which matches sumak's policy of trusting
-   * the engine for extension presence. MSSQL has no equivalent
-   * built-in (`STRING_AGG` does not regex-replace and `LIKE` is a
-   * glob, not a regex); the printer refuses.
-   */
   readonly REGEXP_REPLACE_FN: {
     readonly label: "REGEXP_REPLACE";
     readonly dialects: readonly ["pg", "mysql"];
@@ -3553,16 +3380,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Replace in the application.";
   };
-  /**
-   * `REGEXP_LIKE(haystack, pattern[, flags])` — boolean regex test.
-   * PG 15+ ships the standard function name (`regexp_like(text,
-   * pattern[, flags])`); older PG users have only the `~` / `~*`
-   * operators. MySQL 8 implements `REGEXP_LIKE(expr, pat[,
-   * match_type])`. SQLite exposes the same semantics through the
-   * `REGEXP` operator (only when the regexp extension is loaded) but
-   * has no `regexp_like` function — the printer refuses so callers
-   * pick the operator form explicitly. MSSQL has neither.
-   */
   readonly REGEXP_LIKE_FN: {
     readonly label: "REGEXP_LIKE";
     readonly dialects: readonly ["pg", "mysql"];
@@ -3572,13 +3389,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use the REGEXP operator, or filter in the application.";
   };
-  /**
-   * PG `regexp_matches(haystack, pattern[, flags])` — returns a
-   * `text[]` of captured groups (and is set-returning under the `g`
-   * flag). **PG-only**: MySQL has `REGEXP_SUBSTR` which returns just
-   * the matched substring (no group breakdown); SQLite and MSSQL
-   * have no equivalent at all.
-   */
   readonly REGEXP_MATCHES_FN: {
     readonly label: "REGEXP_MATCHES";
     readonly dialects: readonly ["pg"];
@@ -3587,14 +3397,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use REGEXP_SUBSTR.";
   };
-  /**
-   * `REGEXP_SUBSTR(haystack, pattern[, position[, occurrence[,
-   * flags]]])` — extract the first (or Nth) regex match. PG 15+ and
-   * MySQL 8 both ship the function with the same shape (PG calls it
-   * `regexp_substr`; both engines accept the standard name and
-   * argument order). SQLite has no `REGEXP_SUBSTR`; MSSQL likewise
-   * has no native equivalent.
-   */
   readonly REGEXP_SUBSTR_FN: {
     readonly label: "REGEXP_SUBSTR";
     readonly dialects: readonly ["pg", "mysql"];
@@ -3605,12 +3407,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Match in the application.";
   };
-  /**
-   * SQL standard `OVERLAY(<target> PLACING <repl> FROM <from> [FOR
-   * <count>])` — substring replace by position. PG only. MySQL's `INSERT()`
-   * and MSSQL's `STUFF()` differ when `from` lies outside the string, so
-   * they are not printed as equivalents.
-   */
   readonly OVERLAY_FN: {
     readonly label: "OVERLAY";
     readonly dialects: readonly ["pg"];
@@ -3619,7 +3415,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use SUBSTRING and concatenation.";
   };
-  /** `REVERSE(str)`. SQLite has no such function. */
   readonly REVERSE_FN: {
     readonly label: "REVERSE";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
@@ -3631,11 +3426,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Reverse the string in the application.";
   };
-  /**
-   * `LTRIM(str, chars)` / `RTRIM(str, chars)` with a character-set argument.
-   * MySQL's `LTRIM` takes one argument; its `TRIM(LEADING chars FROM …)`
-   * strips a substring, not a character set.
-   */
   readonly TRIM_CHARS_ARG: {
     readonly label: "LTRIM / RTRIM with a character set";
     readonly dialects: readonly ["pg", "sqlite", "mssql"];
@@ -3646,7 +3436,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use TRIM(… FROM …), or REPLACE.";
   };
-  /** `CURRENT_USER` / `SESSION_USER`. SQLite has none. */
   readonly USER_FNS: {
     readonly label: "CURRENT_USER / SESSION_USER";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
@@ -3658,7 +3447,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Read the user in the application.";
   };
-  /** `SYSTEM_USER`: PostgreSQL has it from 16. SQLite has none. */
   readonly SYSTEM_USER_FN: {
     readonly label: "SYSTEM_USER";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
@@ -3670,7 +3458,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use CURRENT_USER, or read the user in the application.";
   };
-  /** `LOCALTIME` / `LOCALTIMESTAMP`. SQLite has neither. */
   readonly LOCAL_TIME_FNS: {
     readonly label: "LOCALTIME / LOCALTIMESTAMP";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
@@ -3682,15 +3469,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Pass the time as a parameter.";
   };
-  /**
-   * SQL standard `EXTRACT(<field> FROM <expr>)`. All four dialects
-   * accept the standard form for the common fields (YEAR, MONTH, DAY,
-   * HOUR, MINUTE, SECOND), but the *recognized* field set differs:
-   * PG has the richest list (DOW, DOY, EPOCH, ISOYEAR, ISODOW, etc.).
-   * MySQL, SQLite (strftime) and MSSQL (DATEPART) print the fields they
-   * have an exact equivalent for (the printers keep the table) and
-   * refuse the rest with the field named in the error.
-   */
   readonly EXTRACT_FN: {
     readonly label: "EXTRACT";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
@@ -3703,12 +3481,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use the date function of the database through `sql`.";
   };
-  /**
-   * PG `DATE_TRUNC(unit, ts)` — round a timestamp down to the named
-   * unit ('year', 'month', 'day', …). MSSQL 2022 prints `DATETRUNC(unit, ts)`
-   * for the units both have (year, quarter, month, week, day, hour, minute,
-   * second, millisecond, microsecond). MySQL/SQLite have no equivalent.
-   */
   readonly DATE_TRUNC_FN: {
     readonly label: "DATE_TRUNC";
     readonly dialects: readonly ["pg", "mssql"];
@@ -3718,12 +3490,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use DATE_FORMAT, strftime or DATEADD/DATEDIFF.";
   };
-  /**
-   * PG `AGE(end, start)` / `AGE(now, start)` — returns an interval
-   * difference between two timestamps. PG only — no portable
-   * equivalent on the other dialects (MySQL's `TIMESTAMPDIFF` returns
-   * a numeric in chosen units; MSSQL's `DATEDIFF` similarly).
-   */
   readonly AGE_FN: {
     readonly label: "AGE";
     readonly dialects: readonly ["pg"];
@@ -3732,7 +3498,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Subtract the two timestamps.";
   };
-  /** `GREATEST(a, b, …)` and `LEAST(a, b, …)`. SQLite prints its scalar `MAX` / `MIN`; SQL Server has them from 2022. */
   readonly GREATEST_LEAST_FNS: {
     readonly label: "GREATEST / LEAST";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
@@ -3745,11 +3510,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use a CASE expression.";
   };
-  /**
-   * `PI()` — the niladic constant function. PG / MySQL / MSSQL ship it
-   * natively; SQLite has it in the math functions (3.35+, compiled in
-   * by better-sqlite3 like `LN` / `SIN`).
-   */
   readonly PI_FN: {
     readonly label: "PI()";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
@@ -3762,16 +3522,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Pass the constant as a parameter.";
   };
-  /**
-   * Trigonometric and angle-unit-conversion built-ins — `SIN`, `COS`,
-   * `TAN`, `DEGREES`, `RADIANS`. PG / MySQL / MSSQL ship them
-   * unconditionally; SQLite added them in **3.35** alongside the rest
-   * of the math-extension built-ins. Older SQLite builds reject the
-   * names at parse — the printer can't gate per-version, so engines
-   * older than 3.35 will surface a driver-level "no such function"
-   * error. The feature is gated as available on `sqlite` because the
-   * supported version line for sumak is 3.35+.
-   */
   readonly TRIGONOMETRY_FNS: {
     readonly label: "SIN / COS / TAN / DEGREES / RADIANS";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
@@ -3826,7 +3576,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Add the new column, copy the data and drop the old one.";
   };
-  /** `CREATE VIEW … AS <select>`. SQL standard — every dialect ships it. */
   readonly CREATE_VIEW: {
     readonly label: "CREATE VIEW";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
@@ -3839,17 +3588,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Run the query itself.";
   };
-  /**
-   * `CREATE OR REPLACE VIEW` — PG / MySQL / SQLite emit the standard
-   * form. MSSQL's analogue is `CREATE OR ALTER VIEW` (2016-SP1+), which
-   * the DDL printer emits when this flag is set on the node and the
-   * dialect is `mssql` — the divergence is handled at print time, not
-   * via the feature matrix. SQLite has no `OR REPLACE` and no `OR
-   * ALTER`; the printer refuses there with a pointer at the DROP+CREATE
-   * workaround. The matrix excludes MSSQL because the user-facing
-   * keyword differs; callers who need MSSQL emit via the same builder
-   * (`createView(...).orReplace()`) and rely on the printer rewrite.
-   */
   readonly OR_REPLACE_VIEW: {
     readonly label: "CREATE OR REPLACE VIEW";
     readonly dialects: readonly ["pg", "mysql"];
@@ -3868,13 +3606,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use a table that you refresh.";
   };
-  /**
-   * `REFRESH MATERIALIZED VIEW CONCURRENTLY` — PG only. Requires a
-   * UNIQUE index on the view; without one PG raises at execution time.
-   * MySQL / SQLite / MSSQL have no materialized views at all (gated by
-   * {@link MATERIALIZED_VIEW}); this flag adds the concurrent-refresh
-   * subfeature on top.
-   */
   readonly MATERIALIZED_VIEW_CONCURRENT_REFRESH: {
     readonly label: "REFRESH MATERIALIZED VIEW CONCURRENTLY";
     readonly dialects: readonly ["pg"];
@@ -3980,16 +3711,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Remove USING.";
   };
-  /**
-   * PG `EXCLUDE` table-level constraint — a generalization of UNIQUE
-   * where each element specifies its own commutative operator (`room
-   * WITH =, during WITH &&` for range-overlap exclusion). Backed by a
-   * GiST / SP-GiST / btree index depending on the operators used.
-   * MySQL / SQLite / MSSQL have no equivalent grammar; the closest
-   * fit is a unique partial index, which is a different shape (only
-   * supports equality) and is best expressed via the partial-index
-   * API. The printer refuses on every non-PG dialect.
-   */
   readonly EXCLUDE_CONSTRAINTS: {
     readonly label: "EXCLUDE constraint";
     readonly dialects: readonly ["pg"];
@@ -3998,7 +3719,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use a unique index.";
   };
-  /** `DEFERRABLE [INITIALLY DEFERRED]` on a foreign key. */
   readonly DEFERRABLE_FOREIGN_KEYS: {
     readonly label: "DEFERRABLE foreign key";
     readonly dialects: readonly ["pg", "sqlite"];
@@ -4016,7 +3736,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Move the values through one that no row has.";
   };
-  /** `ON UPDATE CURRENT_TIMESTAMP` on a column. */
   readonly ON_UPDATE_NOW: {
     readonly label: "ON UPDATE CURRENT_TIMESTAMP";
     readonly dialects: readonly ["mysql"];
@@ -4034,15 +3753,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Drop the dependent objects first.";
   };
-  /**
-   * `COMMENT ON TABLE` / `COMMENT ON COLUMN` (PG syntax) and the
-   * equivalent MySQL forms (`ALTER TABLE … COMMENT = '…'` for table
-   * comments; inline `<col_def> COMMENT '…'` for column comments
-   * inside `CREATE TABLE`), and on SQL Server the `MS_Description` extended
-   * property set through `sp_addextendedproperty` / `sp_updateextendedproperty`.
-   * SQLite has no equivalent at all, so the DDL printer refuses a
-   * comment node there and the migration diff plans no comment step.
-   */
   readonly OBJECT_COMMENTS: {
     readonly label: "COMMENT ON TABLE / COLUMN";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
@@ -4054,15 +3764,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Keep the comment in the schema only.";
   };
-  /**
-   * `CREATE SEQUENCE` / `DROP SEQUENCE` — first-class sequence objects.
-   * PG and MSSQL both ship a standard-compliant grammar (PG's superset
-   * is broader: `OWNED BY`, `IF NOT EXISTS`, `CACHE` with explicit `NO
-   * CACHE`), and so does MariaDB. MySQL and SQLite have no sequence object at all — they
-   * only support inline `AUTO_INCREMENT` / `AUTOINCREMENT` on a column.
-   * The DDL printer refuses on the unsupported dialects rather than
-   * emit a statement the engine will reject.
-   */
   readonly SEQUENCES: {
     readonly label: "CREATE SEQUENCE / DROP SEQUENCE";
     readonly dialects: readonly ["pg", "mssql"];
@@ -4094,7 +3795,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Repeat the value in the application.";
   };
-  /** SQL Server's `RAND()` is one value for the whole statement, not one per row. */
   readonly RANDOM_FN: {
     readonly label: "random()";
     readonly dialects: readonly ["pg", "mysql", "sqlite"];
@@ -4106,14 +3806,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Order by `sql`NEWID()``, or draw the numbers in the application.";
   };
-  /**
-   * Runtime sequence helpers — `nextval('seq')`, `currval('seq')`,
-   * `setval('seq', n[, is_called])`. PG only; these are the PG-native
-   * function-shape access path to a sequence. MSSQL uses a different
-   * grammar (`NEXT VALUE FOR <seq>`) which is not a function call —
-   * supporting it cleanly needs a dedicated AST node and a separate
-   * pass. For the first cut we expose only the PG forms.
-   */
   readonly SEQUENCE_FNS: {
     readonly label: "nextval / currval / setval";
     readonly dialects: readonly ["pg"];
@@ -4122,14 +3814,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use an identity column.";
   };
-  /**
-   * `TRUNCATE [TABLE] <name>` — fast row-removal DDL. PG, MySQL, and
-   * MSSQL all ship it; SQLite has no TRUNCATE at all (DELETE FROM is
-   * the workaround, with different semantics — DELETE fires row
-   * triggers and is fully transactional, while TRUNCATE on PG/MySQL is
-   * DDL with looser durability and trigger semantics). The printer
-   * refuses on SQLite via this flag.
-   */
   readonly TRUNCATE_TABLE: {
     readonly label: "TRUNCATE TABLE";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
@@ -4141,15 +3825,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use DELETE without a WHERE and `.allRows()`.";
   };
-  /**
-   * PostgreSQL-specific TRUNCATE modifiers — multi-table list, `ONLY`,
-   * `RESTART IDENTITY` / `CONTINUE IDENTITY`, `CASCADE` / `RESTRICT`.
-   * MySQL and MSSQL accept only the simple `TRUNCATE TABLE <name>`
-   * form and refuse every option here at print time (the equivalents
-   * live in dialect-specific surfaces — `ALTER TABLE …
-   * AUTO_INCREMENT = 1` on MySQL, `DBCC CHECKIDENT (t, RESEED, 0)` on
-   * MSSQL).
-   */
   readonly TRUNCATE_PG_OPTIONS: {
     readonly label: "TRUNCATE multi-table / ONLY / RESTART IDENTITY / CASCADE";
     readonly dialects: readonly ["pg"];
@@ -4158,16 +3833,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Truncate each table on its own, without the options.";
   };
-  /**
-   * `VACUUM` — reclaim row storage left over by dead tuples (and,
-   * with `ANALYZE`, refresh planner stats). PG only as a first-class
-   * statement under this name: MySQL has the unrelated `OPTIMIZE
-   * TABLE`, SQLite has whole-database `VACUUM` with no options, and
-   * MSSQL has no equivalent (`DBCC SHRINKDATABASE` / `DBCC SHRINKFILE`
-   * cover similar ground but with different semantics). The dialect-
-   * aware variants need separate AST nodes; for the first cut we gate
-   * the shared `VacuumNode` shape behind this PG-only flag.
-   */
   readonly VACUUM_STMT: {
     readonly label: "VACUUM";
     readonly dialects: readonly ["pg"];
@@ -4176,13 +3841,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Run the maintenance command with the tool of your database.";
   };
-  /**
-   * `ANALYZE` — refresh planner stats. PG only under this exact shape
-   * (option-list form). MySQL has `ANALYZE TABLE` with different
-   * grammar; SQLite has `ANALYZE` with no options; MSSQL uses
-   * `UPDATE STATISTICS`. The first cut refuses on all three non-PG
-   * dialects and leaves dialect-aware variants for follow-ups.
-   */
   readonly ANALYZE_STMT: {
     readonly label: "ANALYZE";
     readonly dialects: readonly ["pg"];
@@ -4191,14 +3849,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Run the maintenance command with the tool of your database.";
   };
-  /**
-   * `REINDEX` — rebuild indexes. PG only under this exact grammar
-   * (`REINDEX { INDEX | TABLE | SCHEMA | DATABASE | SYSTEM } name`).
-   * MSSQL has `ALTER INDEX … REBUILD`; MySQL has `OPTIMIZE TABLE` /
-   * `ALTER TABLE … FORCE`; SQLite has its own `REINDEX [name]` form
-   * with no target keywords. The first cut refuses on non-PG; the
-   * SQLite shape in particular needs its own AST node.
-   */
   readonly REINDEX_STMT: {
     readonly label: "REINDEX";
     readonly dialects: readonly ["pg"];
@@ -4207,16 +3857,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Rebuild the index with the tool of your database.";
   };
-  /**
-   * Row Level Security — `ALTER TABLE … ENABLE / DISABLE / FORCE / NO
-   * FORCE ROW LEVEL SECURITY` and `CREATE POLICY` / `DROP POLICY` on
-   * top of it. PG only. MySQL / SQLite have no equivalent feature at
-   * all. MSSQL's "Row-Level Security" is a different design (security
-   * policy objects + predicate functions, attached via `CREATE
-   * SECURITY POLICY`); surfacing it cleanly needs a dedicated AST
-   * node and a separate pass. The DDL printer refuses on every non-PG
-   * dialect for both the RLS toggle and the policy DDL.
-   */
   readonly ROW_LEVEL_SECURITY: {
     readonly label: "Row Level Security";
     readonly dialects: readonly ["pg"];
@@ -4225,7 +3865,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Filter in the query with a plugin.";
   };
-  /** `CREATE ROLE` / `ALTER ROLE` / `DROP ROLE` and `GRANT` / `REVOKE` on tables. */
   readonly ROLES: {
     readonly label: "roles and grants";
     readonly dialects: readonly ["pg"];
@@ -4234,15 +3873,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Manage roles outside sumak.";
   };
-  /**
-   * `CREATE EXTENSION` / `DROP EXTENSION` — load and unload contrib
-   * extensions (`pgcrypto`, `uuid-ossp`, `btree_gist`, `postgis`,
-   * `pg_trgm`, …) into a database. PostgreSQL-only; the other three
-   * dialects have no analogous concept (MySQL plugins are server-wide
-   * and not DDL, MSSQL ditto, SQLite has loadable extensions but
-   * they're a connection-level `sqlite3_load_extension` C API rather
-   * than SQL DDL).
-   */
   readonly EXTENSIONS: {
     readonly label: "CREATE/DROP EXTENSION";
     readonly dialects: readonly ["pg"];
@@ -4251,11 +3881,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Install the extension outside sumak.";
   };
-  /**
-   * `ALTER TABLE … ALTER COLUMN` actions. SQLite has no ALTER COLUMN
-   * at all; the others differ per action and the printer refuses the
-   * unrepresentable ones.
-   */
   readonly ALTER_COLUMN: {
     readonly label: "ALTER COLUMN";
     readonly dialects: readonly ["pg", "mysql", "mssql"];
@@ -4267,11 +3892,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Rebuild the table.";
   };
-  /**
-   * `ALTER TABLE … ADD CONSTRAINT` and `DROP CONSTRAINT`. SQLite has them for CHECK and NOT NULL
-   * from 3.53.0 (2026-04-09); the dialect minimum is lower, so a plan that uses them checks the
-   * version of the database it runs on.
-   */
   readonly ALTER_TABLE_CONSTRAINTS: {
     readonly label: "ALTER TABLE ADD / DROP CONSTRAINT";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
@@ -4284,10 +3904,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Rebuild the table, or use SQLite 3.53 or later.";
   };
-  /**
-   * `CREATE TYPE … AS ENUM`, `DROP TYPE`, `CREATE DOMAIN`, `DROP
-   * DOMAIN` — named user-defined enum and domain types. PostgreSQL-only.
-   */
   readonly CUSTOM_TYPES: {
     readonly label: "CREATE TYPE / CREATE DOMAIN";
     readonly dialects: readonly ["pg"];
@@ -4296,10 +3912,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use a CHECK constraint or a lookup table.";
   };
-  /**
-   * `LOCK TABLE [ONLY] name [, …] [IN lock_mode MODE] [NOWAIT]` —
-   * PostgreSQL only. MySQL has a different statement; MSSQL uses table hints.
-   */
   readonly LOCK_TABLE_STMT: {
     readonly label: "LOCK TABLE";
     readonly dialects: readonly ["pg"];
@@ -4308,20 +3920,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Lock rows with FOR UPDATE inside a transaction.";
   };
-  /**
-   * `COPY table FROM STDIN` / `COPY { table | (query) } TO STDOUT`
-   * — PostgreSQL only as a SQL statement. MySQL has `LOAD DATA
-   * INFILE` (file-path + character-set surface, a different AST
-   * shape); SQLite uses CLI shell commands (`.import` / `.export`)
-   * which aren't SQL at all; MSSQL has `BULK INSERT` and the `bcp`
-   * utility, again a separate surface. The printer refuses on
-   * non-PG with a pointer at the dialect-native equivalent.
-   *
-   * Scope of the first cut: `STDIN` / `STDOUT` only (no `PROGRAM`,
-   * no server-side file paths) and the high-value options (`FORMAT`,
-   * `FREEZE`, `DELIMITER`, `NULL`, `HEADER`, `QUOTE`, `ESCAPE`,
-   * `ENCODING`).
-   */
   readonly COPY_STMT: {
     readonly label: "COPY";
     readonly dialects: readonly ["pg"];
@@ -4330,15 +3928,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use the bulk loader of your driver.";
   };
-  /**
-   * `CREATE FUNCTION` with a typed expression body (ADR 005, Phase 1).
-   * PostgreSQL only — MySQL has `CREATE FUNCTION` but its grammar
-   * diverges (procedural body only, no `LANGUAGE SQL` form, different
-   * return-type position); MSSQL similar; SQLite has no `CREATE
-   * FUNCTION` statement at all (functions register via the C API).
-   * Each non-PG dialect throws `UnsupportedDialectFeatureError`; the
-   * dialect-specific grammars are Phase 2 work.
-   */
   readonly CREATE_FUNCTION: {
     readonly label: "CREATE FUNCTION (PG typed body)";
     readonly dialects: readonly ["pg"];
@@ -4347,12 +3936,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Create the function with the tool of your database.";
   };
-  /**
-   * `CREATE TRIGGER`. PostgreSQL runs a function by name; the others hold
-   * the statements in the trigger, and each lacks some of the clauses
-   * (several events, `UPDATE OF`, `WHEN`, `BEFORE`), which the printer
-   * refuses one by one.
-   */
   readonly CREATE_TRIGGER: {
     readonly label: "CREATE TRIGGER";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
@@ -4365,15 +3948,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Create the trigger with the tool of your database.";
   };
-  /**
-   * `LISTEN <channel>` / `UNLISTEN <channel | *>` / `NOTIFY <channel> [,
-   * payload]` — PostgreSQL's per-channel async pubsub. Used for cache
-   * invalidation, real-time UI updates, and "wake up the worker" signals
-   * coordinated through the database itself rather than a separate
-   * broker. PG only — MySQL / SQLite / MSSQL have no equivalent
-   * primitive in core (MySQL's X Protocol notifications live in a
-   * plugin layer with different surface).
-   */
   readonly PUBSUB: {
     readonly label: "LISTEN / NOTIFY / UNLISTEN";
     readonly dialects: readonly ["pg"];
@@ -4507,9 +4081,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Use the default format.";
   };
-  /**
-   * `CAST(x AS JSON)`. MariaDB stores `json` as `longtext` and has no such cast.
-   */
   readonly CAST_AS_JSON: {
     readonly label: "CAST(… AS JSON)";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
@@ -4521,9 +4092,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Bind the value with sql.json(), or write it to a json column.";
   };
-  /**
-   * `JSON_VALUE(doc, path RETURNING type)`. MariaDB's `JSON_VALUE` has no `RETURNING` clause.
-   */
   readonly JSON_RETURNING_CLAUSE: {
     readonly label: "JSON_VALUE … RETURNING type";
     readonly dialects: readonly ["pg", "mysql"];
@@ -4533,9 +4101,6 @@ export declare const FEATURES: {
     };
     readonly hint: "Wrap the call: CAST(JSON_VALUE(…) AS type).";
   };
-  /**
-   * A `WITH` clause in front of `UPDATE` or `DELETE`. MariaDB has it from 13.0.
-   */
   readonly WITH_BEFORE_UPDATE_DELETE: {
     readonly label: "WITH in front of UPDATE or DELETE";
     readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
