@@ -114,7 +114,7 @@ import type { Printer, PrintOptions } from "./types.ts"
 export class BasePrinter implements Printer {
   protected params: unknown[] = []
   protected paramTypes: (ParamType | undefined)[] = []
-  visibleParams = new Set<number>()
+  visibleParams: Set<number> | undefined
   protected dialect: SQLDialect
   protected info: DialectLike
   /**
@@ -141,14 +141,20 @@ export class BasePrinter implements Printer {
   print(node: ASTNode, options?: PrintOptions): CompiledQuery {
     this.params = []
     this.paramTypes = []
-    this.visibleParams = new Set()
+    this.visibleParams = undefined
     this.inline = options?.inline === true
     this.#pretty = options?.pretty === true
     this.depth = 0
     const sql = this.printNode(node)
-    return this.paramTypes.length === 0
-      ? { sql, params: [...this.params] }
-      : { sql, params: [...this.params], paramTypes: this.params.map((_, i) => this.paramTypes[i]) }
+    const { params, paramTypes } = this
+    return paramTypes.length === 0
+      ? { sql, params }
+      : { sql, params, paramTypes: params.map((_, i) => paramTypes[i]) }
+  }
+
+  /** A log may print the parameter bound last. */
+  protected markVisible(): void {
+    ;(this.visibleParams ??= new Set()).add(this.params.length - 1)
   }
 
   /** Starts `sql` on a line of its own in the pretty layout. */
@@ -161,6 +167,37 @@ export class BasePrinter implements Printer {
     if (!this.#pretty) return parts.join(" ")
     let sql = (parts[0] ?? "").replace(/^\n */, "")
     for (const part of parts.slice(1)) sql += part.startsWith("\n") ? part : ` ${part}`
+    return sql
+  }
+
+  /** `sql` with one more part, as `joinClauses` would put it. */
+  protected append(sql: string, part: string): string {
+    if (!this.#pretty) return sql === "" ? part : `${sql} ${part}`
+    if (sql === "") return part.replace(/^\n */, "")
+    return part.startsWith("\n") ? sql + part : `${sql} ${part}`
+  }
+
+  /** `sql` with the keyword of a clause on a line of its own and what follows it. */
+  protected appendClause(sql: string, keyword: string, rest: string): string {
+    return this.append(this.append(sql, this.line(keyword)), rest)
+  }
+
+  /** The items printed as expressions, separated by commas. */
+  protected printList(items: readonly ExpressionNode[]): string {
+    let sql = ""
+    for (let i = 0; i < items.length; i++) {
+      const item = this.printExpression(items[i])
+      sql = i === 0 ? item : `${sql}, ${item}`
+    }
+    return sql
+  }
+
+  #outputs(items: readonly ExpressionNode[]): string {
+    let sql = ""
+    for (let i = 0; i < items.length; i++) {
+      const item = this.printOutput(items[i])
+      sql = i === 0 ? item : `${sql}, ${item}`
+    }
     return sql
   }
 
@@ -255,30 +292,25 @@ export class BasePrinter implements Printer {
   }
 
   protected printSelect(node: SelectNode): string {
-    const parts: string[] = []
-
     const ctes = node.setOp ? collectSetOperationCtes(node) : node.ctes
-    if (ctes.length > 0) {
-      parts.push(this.printCTEs(ctes))
-    }
-    const bodyStart = parts.length
+    let sql = ctes.length > 0 ? this.append("", this.printCTEs(ctes)) : ""
     this.depth += this.leftGroups(node)
 
-    parts.push(this.line(this.statementVerb("SELECT")))
+    let body = this.append(node.setOp ? "" : sql, this.line(this.statementVerb("SELECT")))
 
     if (node.distinctOn && node.distinctOn.length > 0) {
-      parts.push(`DISTINCT ON (${node.distinctOn.map((e) => this.printExpression(e)).join(", ")})`)
+      body += ` DISTINCT ON (${this.printList(node.distinctOn)})`
     } else if (node.distinct) {
-      parts.push("DISTINCT")
+      body += " DISTINCT"
     }
 
-    this.pushSelectBody(node, parts)
+    body = this.appendSelectBody(body, node)
 
     // `WINDOW name AS (...)` lives between HAVING and ORDER BY in the
     // PG / MySQL / SQLite grammars (per SQL:2003). Skip it when empty so
     // existing inline-spec queries are unchanged.
     if (node.windows && node.windows.length > 0) {
-      parts.push(this.line("WINDOW"), this.printNamedWindows(node.windows))
+      body = this.appendClause(body, "WINDOW", this.printNamedWindows(node.windows))
     }
 
     // SET OP ordering is tricky: in standard SQL, `ORDER BY / LIMIT / OFFSET`
@@ -287,56 +319,45 @@ export class BasePrinter implements Printer {
     // before the setOp produces a syntax error in PG/MySQL/SQLite.
     // Strategy: if a setOp is present, emit the right-hand SELECT first,
     // then the outer-query's ORDER BY/LIMIT/OFFSET.
-    if (node.setOp) {
-      parts.push(
-        this.line(this.printSetOperations(this.joinClauses(parts.splice(bodyStart)), node)),
-      )
-    }
+    sql = node.setOp ? this.append(sql, this.line(this.printSetOperations(body, node))) : body
     if (node.orderBy.length > 0) {
-      parts.push(this.line("ORDER BY"), node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
+      const terms = node.orderBy.map((o) => this.printOrderBy(o)).join(", ")
+      sql = this.appendClause(sql, "ORDER BY", terms)
     }
-    parts.push(...this.printPaging(node))
+    for (const part of this.printPaging(node)) sql = this.append(sql, part)
 
     if (node.lock) {
-      parts.push(this.line(this.printLockMode(node.lock.mode)))
+      sql = this.append(sql, this.line(this.printLockMode(node.lock.mode)))
       if (node.lock.of && node.lock.of.length > 0) {
-        parts.push("OF", node.lock.of.map((t) => quoteIdentifier(t, this.dialect)).join(", "))
+        sql += ` OF ${node.lock.of.map((t) => quoteIdentifier(t, this.dialect)).join(", ")}`
       }
       if (node.lock.noWait) {
-        parts.push("NOWAIT")
+        sql += " NOWAIT"
       } else if (node.lock.skipLocked) {
-        parts.push("SKIP LOCKED")
+        sql += " SKIP LOCKED"
       }
     }
 
-    return this.joinClauses(parts)
+    return sql
   }
 
-  /** Adds the select list and the clauses from FROM to HAVING, which every dialect writes alike. */
-  protected pushSelectBody(node: SelectNode, parts: string[]): void {
-    if (node.columns.length === 0) {
-      parts.push("*")
-    } else {
-      parts.push(node.columns.map((c) => this.printOutput(c)).join(", "))
-    }
+  /** `sql` with the select list and the clauses from FROM to HAVING, which every dialect writes alike. */
+  protected appendSelectBody(sql: string, node: SelectNode): string {
+    let body = this.append(sql, node.columns.length === 0 ? "*" : this.#outputs(node.columns))
 
-    if (node.from) parts.push(this.line("FROM"), this.printSource(node.from))
+    if (node.from) body = this.appendClause(body, "FROM", this.printSource(node.from))
 
-    for (const join of node.joins) {
-      parts.push(this.line(this.printJoin(join)))
-    }
+    for (const join of node.joins) body = this.append(body, this.line(this.printJoin(join)))
 
-    if (node.where) {
-      parts.push(this.line("WHERE"), this.printPredicate(node.where))
-    }
+    if (node.where) body = this.appendClause(body, "WHERE", this.printPredicate(node.where))
 
     if (node.groupBy.length > 0) {
-      parts.push(this.line("GROUP BY"), this.printGroupBy(node.groupBy))
+      body = this.appendClause(body, "GROUP BY", this.printGroupBy(node.groupBy))
     }
 
-    if (node.having) {
-      parts.push(this.line("HAVING"), this.printPredicate(node.having))
-    }
+    if (node.having) body = this.appendClause(body, "HAVING", this.printPredicate(node.having))
+
+    return body
   }
 
   /**
@@ -394,7 +415,7 @@ export class BasePrinter implements Printer {
   }
 
   protected printGroupBy(items: readonly ExpressionNode[]): string {
-    return items.map((g) => this.printExpression(g)).join(", ")
+    return this.printList(items)
   }
 
   /**
@@ -433,7 +454,7 @@ export class BasePrinter implements Printer {
       const late = cells.some((cell) => cell.value instanceof LateValue)
       const slot = this.bindSlot(late ? new LateValue(read) : read())
       if (!this.inline && cells.every((cell) => cell.visible)) {
-        this.visibleParams.add(this.params.length - 1)
+        this.markVisible()
       }
       arrays.push(`${slot}::${type}[]`)
       columns.push(column)
@@ -501,10 +522,12 @@ export class BasePrinter implements Printer {
       }
       assertValuesRows(node.values.length, node, this.dialect)
       parts.push(this.line("VALUES"))
-      const rows = node.values.map(
-        (row) => `(${row.map((v) => this.printExpression(v)).join(", ")})`,
-      )
-      parts.push(rows.join(", "))
+      let rows = ""
+      for (const row of node.values) {
+        const cells = this.printList(row)
+        rows = rows === "" ? `(${cells})` : `${rows}, (${cells})`
+      }
+      parts.push(rows)
     }
 
     if (node.onConflict) {
@@ -1061,7 +1084,7 @@ export class BasePrinter implements Printer {
   /** `NAME([DISTINCT] args [ORDER BY …] [RETURNING t]) [WITHIN GROUP …] [FILTER …]`. */
   protected printCallBody(node: FunctionCallNode): string {
     const distinctPrefix = node.distinct ? "DISTINCT " : ""
-    let inner = `${distinctPrefix}${node.args.map((a) => this.printExpression(a)).join(", ")}`
+    let inner = `${distinctPrefix}${this.printList(node.args)}`
     if (node.orderBy && node.orderBy.length > 0) {
       inner += ` ORDER BY ${node.orderBy.map((o) => this.printOrderBy(o)).join(", ")}`
     }
@@ -1105,7 +1128,7 @@ export class BasePrinter implements Printer {
 
   protected printParam(node: ParamNode): string {
     const slot = this.bindSlot(node.value, node.codec, node.column, node.paramType)
-    if (node.visible && !this.inline) this.visibleParams.add(this.params.length - 1)
+    if (node.visible && !this.inline) this.markVisible()
     return slot
   }
 
@@ -1215,14 +1238,12 @@ export class BasePrinter implements Printer {
         }
       }
       if (allParams) {
-        // Built by push rather than by length. `Array.from({ length })`
-        // measures 20x slower and this is the IN(...) path.
         const expr = this.printExpression(node.expr)
-        const placeholders: string[] = []
-        for (let i = 0; i < len; i++) placeholders.push(this.printParam(values[i] as ParamNode))
-        return `(${expr} ${neg}IN (${placeholders.join(", ")}))`
+        let list = this.printParam(values[0] as ParamNode)
+        for (let i = 1; i < len; i++) list = `${list}, ${this.printParam(values[i] as ParamNode)}`
+        return `(${expr} ${neg}IN (${list}))`
       }
-      return `(${this.printExpression(node.expr)} ${neg}IN (${values.map((v) => this.printExpression(v)).join(", ")}))`
+      return `(${this.printExpression(node.expr)} ${neg}IN (${this.printList(values)}))`
     }
     return `(${this.printExpression(node.expr)} ${neg}IN ${this.nested(node.values)})`
   }
@@ -1429,7 +1450,7 @@ export class BasePrinter implements Printer {
   }
 
   protected printReturning(returning: readonly ExpressionNode[]): string {
-    return returning.map((r) => this.printOutput(r)).join(", ")
+    return this.#outputs(returning)
   }
 
   protected printJoin(node: JoinNode): string {
@@ -1447,17 +1468,9 @@ export class BasePrinter implements Printer {
         "CROSS JOIN cannot have an ON condition; use .innerJoin(t, on) to filter it.",
       )
     }
-    const parts: string[] = []
     const lateral = node.lateral ? " LATERAL" : ""
-    parts.push(`${node.joinType} JOIN${lateral}`)
-
-    parts.push(this.printSource(node.table))
-
-    if (node.on) {
-      parts.push("ON", this.printPredicate(node.on))
-    }
-
-    return parts.join(" ")
+    const joined = `${node.joinType} JOIN${lateral} ${this.printSource(node.table)}`
+    return node.on ? `${joined} ON ${this.printPredicate(node.on)}` : joined
   }
 
   protected printLockMode(mode: string): string {
@@ -1541,7 +1554,7 @@ export class BasePrinter implements Printer {
   }
 
   protected printArrayExpr(node: ArrayExprNode): string {
-    return `ARRAY[${node.elements.map((e) => this.printExpression(e)).join(", ")}]`
+    return `ARRAY[${this.printList(node.elements)}]`
   }
 
   protected printWindowFunction(node: WindowFunctionNode): string {
@@ -1760,7 +1773,7 @@ export class BasePrinter implements Printer {
   }
 
   protected printTuple(node: TupleNode): string {
-    return `(${node.elements.map((e) => this.printExpression(e)).join(", ")})`
+    return `(${this.printList(node.elements)})`
   }
 
   protected printExplain(node: ExplainNode): string {

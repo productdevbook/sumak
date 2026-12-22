@@ -437,7 +437,6 @@ export class MssqlPrinter extends BasePrinter {
 
   #printSelectBody(select: SelectNode): string {
     const node = withResolvedNullKeys(select)
-    const parts: string[] = []
     const hints = node.options === undefined ? undefined : checkQueryOptions(node.options).mssql
 
     assertTies(node)
@@ -457,10 +456,7 @@ export class MssqlPrinter extends BasePrinter {
     }
 
     const ctes = node.setOp ? collectSetOperationCtes(node) : node.ctes
-    if (ctes.length > 0) {
-      parts.push(this.printCTEs(ctes))
-    }
-    const bodyStart = parts.length
+    let sql = ctes.length > 0 ? this.append("", this.printCTEs(ctes)) : ""
     this.depth += this.leftGroups(node)
 
     if (ctes.length > 0) this.#ctes = new Set([...this.#ctes, ...ctes.map((c) => c.name)])
@@ -478,11 +474,9 @@ export class MssqlPrinter extends BasePrinter {
       )
     }
 
-    parts.push(this.line("SELECT"))
+    let body = this.append(node.setOp ? "" : sql, this.line("SELECT"))
 
-    if (node.distinct) {
-      parts.push("DISTINCT")
-    }
+    if (node.distinct) body += " DISTINCT"
 
     // MSSQL: TOP N instead of LIMIT (only when no OFFSET and no set-op).
     // `SELECT TOP 10 ... UNION SELECT ...` applies TOP only to the left
@@ -492,25 +486,20 @@ export class MssqlPrinter extends BasePrinter {
     // set-op we still prefer the shorter `TOP N` form.
     const noRows = isZero(node.limit)
     if (node.limit && (!node.offset || noRows) && !node.setOp) {
-      parts.push(
-        `TOP (${this.printRowCount(node.limit, "limit")})${node.withTies ? " WITH TIES" : ""}`,
-      )
+      body += ` TOP (${this.printRowCount(node.limit, "limit")})${node.withTies ? " WITH TIES" : ""}`
     }
 
-    this.pushSelectBody(node, parts)
+    body = this.appendSelectBody(body, node)
 
     // MSSQL: UNION / INTERSECT / EXCEPT come between HAVING and ORDER BY —
     // the outer query's ORDER BY + OFFSET/FETCH apply to the combined
     // result, not to the left arm. Emitting OFFSET/FETCH before the
     // set-op was invalid SQL (SQL Server rejects the statement).
-    if (node.setOp) {
-      parts.push(
-        this.line(this.printSetOperations(this.joinClauses(parts.splice(bodyStart)), node)),
-      )
-    }
+    sql = node.setOp ? this.append(sql, this.line(this.printSetOperations(body, node))) : body
 
     if (node.orderBy.length > 0) {
-      parts.push(this.line("ORDER BY"), node.orderBy.map((o) => this.printOrderBy(o)).join(", "))
+      const terms = node.orderBy.map((o) => this.printOrderBy(o)).join(", ")
+      sql = this.appendClause(sql, "ORDER BY", terms)
     }
 
     // MSSQL: OFFSET/FETCH instead of LIMIT/OFFSET (requires ORDER BY).
@@ -528,19 +517,22 @@ export class MssqlPrinter extends BasePrinter {
         )
       }
       if (noRows) {
-        parts.push(this.line(`OFFSET ${PAST_EVERY_ROW} ROWS`))
+        sql = this.append(sql, this.line(`OFFSET ${PAST_EVERY_ROW} ROWS`))
       } else {
         const offset = node.offset ? this.printRowCount(node.offset, "offset") : "0"
-        parts.push(this.line(`OFFSET ${offset} ROWS`))
+        sql = this.append(sql, this.line(`OFFSET ${offset} ROWS`))
         if (node.limit) {
-          parts.push(this.line(`FETCH NEXT ${this.printRowCount(node.limit, "fetch")} ROWS ONLY`))
+          const fetch = this.printRowCount(node.limit, "fetch")
+          sql = this.append(sql, this.line(`FETCH NEXT ${fetch} ROWS ONLY`))
         }
       }
     }
 
-    if (hints !== undefined) parts.push(this.line(`OPTION (${hints.map(queryHint).join(", ")})`))
+    if (hints !== undefined) {
+      sql = this.append(sql, this.line(`OPTION (${hints.map(queryHint).join(", ")})`))
+    }
 
-    return this.joinClauses(parts)
+    return sql
   }
 
   protected override printTableRef(ref: TableRefNode): string {

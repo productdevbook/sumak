@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { cast, col, fn, lit, raw, star, eq } from "../../src/ast/expression.ts"
+import { cast, col, fn, lit, param, raw, star, eq } from "../../src/ast/expression.ts"
 import { createSelectNode, tableRef } from "../../src/ast/nodes.ts"
 import type {
   SelectNode,
@@ -15,12 +15,34 @@ import { createMergeNode, createInsertNode } from "../helpers/nodes.ts"
 
 describe("BasePrinter", () => {
   const printer = new BasePrinter("pg")
+  const own = (): BasePrinter => new BasePrinter("pg")
 
   function withColumns(
     ...columns: Parameters<typeof col>[] extends never[] ? any[] : any[]
   ): SelectNode {
     return { ...createSelectNode(), columns }
   }
+
+  it("gives every print parameters of its own", () => {
+    const one = own()
+    const first = one.print(withColumns(param(0, 1)))
+    const second = one.print(withColumns(param(0, 2), param(0, 3)))
+    expect(first).toEqual({ sql: "SELECT $1", params: [1] })
+    expect(second).toEqual({ sql: "SELECT $1, $2", params: [2, 3] })
+  })
+
+  it("keeps the line breaks of raw SQL in the pretty layout", () => {
+    const node: SelectNode = {
+      ...withColumns(raw("\n  1")),
+      distinct: true,
+      from: { type: "table_ref", name: "users" },
+      where: raw("\n  a = 1"),
+    }
+    expect(own().print(node, { pretty: true }).sql).toBe(
+      'SELECT DISTINCT\n  1\nFROM "users"\nWHERE\n  a = 1',
+    )
+    expect(own().print(node).sql).toBe('SELECT DISTINCT \n  1 FROM "users" WHERE \n  a = 1')
+  })
 
   it("prints NULL literal", () => {
     const node = withColumns(lit(null))

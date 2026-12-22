@@ -16,6 +16,7 @@ import type {
   TableFunctionNode,
   UpdateNode,
 } from "../ast/nodes.ts"
+import { mapPreserve } from "../ast/walker.ts"
 import { unsupportedFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
 import { InvalidExpressionError } from "../errors.ts"
@@ -138,6 +139,8 @@ function exactOperation(op: SetOperation): SetOperation {
   return op.left ? { ...op, query, left: exactOperation(op.left) } : { ...op, query }
 }
 
+const NO_NODES: ReadonlySet<ExpressionNode> = new Set()
+
 /** @internal */
 export class PgPrinter extends BasePrinter {
   constructor(dialect?: Dialect) {
@@ -147,9 +150,13 @@ export class PgPrinter extends BasePrinter {
   #source: SelectNode | undefined
   #typedOutputs = true
   /** Outputs of a set operation that take their type from the other operands. */
-  #untyped: ReadonlySet<ExpressionNode> = new Set()
-  readonly #recursive = new WeakSet<SelectNode>()
-  readonly #casts = new Map<CaseNode, boolean>()
+  #untyped: ReadonlySet<ExpressionNode> = NO_NODES
+  #recursive: WeakSet<SelectNode> | undefined
+  #caseCasts: Map<CaseNode, boolean> | undefined
+
+  get #casts(): Map<CaseNode, boolean> {
+    return (this.#caseCasts ??= new Map())
+  }
 
   protected override printParam(node: ParamNode): string {
     const slot = super.printParam(node)
@@ -159,7 +166,7 @@ export class PgPrinter extends BasePrinter {
   }
 
   protected override printCTEs(ctes: CTENode[]): string {
-    for (const cte of ctes) if (cte.recursive) this.#recursive.add(cte.query)
+    for (const cte of ctes) if (cte.recursive) (this.#recursive ??= new WeakSet()).add(cte.query)
     return super.printCTEs(ctes)
   }
 
@@ -187,7 +194,7 @@ export class PgPrinter extends BasePrinter {
     const unknown = arms.some(
       (arm) => arm.columns.length === 0 || arm.columns.some((c) => outputOf(c).type === "star"),
     )
-    for (const arm of this.#recursive.has(node) ? arms.slice(1) : arms) {
+    for (const arm of this.#recursive?.has(node) ? arms.slice(1) : arms) {
       for (const [i, column] of arm.columns.entries()) {
         const output = outputOf(column)
         if (output.type !== "param" && output.type !== "case") continue
@@ -348,7 +355,7 @@ export class PgPrinter extends BasePrinter {
     }
     const source = node.source && exactSelect(node.source)
     this.#source = source
-    const values = node.values.map(exactAll)
+    const values = mapPreserve(node.values, exactAll)
     const conflict = node.onConflict
     const onConflict =
       conflict && conflict.action !== "nothing"
