@@ -143,10 +143,19 @@ export function resolveColumn<T, D>(
       if (scope.opaque) return { kind: "none" }
       continue
     }
-    const owners = [...scope.sources.values()].filter((s) => owns(s, column))
-    if (owners.length === 1 && !scope.opaque) return { kind: "source", source: owners[0]! }
-    if (owners.length > 0 || scope.opaque) {
-      return { kind: "ambiguous", sources: owners, opaque: scope.opaque }
+    let first: Source<T, D> | undefined
+    let owners: Source<T, D>[] | undefined
+    for (const source of scope.sources.values()) {
+      if (!owns(source, column)) continue
+      if (first === undefined) first = source
+      else (owners ??= [first]).push(source)
+    }
+    if (first !== undefined && owners === undefined && !scope.opaque) {
+      return { kind: "source", source: first }
+    }
+    if (first !== undefined || scope.opaque) {
+      const sources = owners ?? (first === undefined ? [] : [first])
+      return { kind: "ambiguous", sources, opaque: scope.opaque }
     }
   }
   return { kind: "none" }
