@@ -257,8 +257,14 @@ class Described extends Itself {
     this.#info = info
   }
 
-  static set(target: object, info: StatementInfo): object {
-    if (!(#info in target)) return new Described(target, info)
+  /** Stamps an object that has no info yet. */
+  static stamp<T extends object>(target: T, info: StatementInfo): T {
+    void new Described(target, info)
+    return target
+  }
+
+  static set<T extends object>(target: T, info: StatementInfo): T {
+    if (!(#info in target)) return Described.stamp(target, info)
     target.#info = info
     return target
   }
@@ -270,7 +276,7 @@ class Described extends Itself {
 
 /** `describeStatement` for a query the caller has just made, which nothing else has touched. */
 export function describeNew(query: CompiledQuery, info: StatementInfo): CompiledQuery {
-  return new Described(query, info) as CompiledQuery
+  return Described.stamp(query, info)
 }
 
 /** Attaches `info` where neither a spread nor an equality check sees it. */
@@ -280,7 +286,7 @@ export function describeStatement(
 ): CompiledQuery {
   if (info === undefined) return query
   const target = Object.isExtensible(query) ? query : { ...query }
-  return Described.set(target, info) as CompiledQuery
+  return Described.set(target, info)
 }
 
 export function statementInfoOf(query: CompiledQuery): StatementInfo | undefined {

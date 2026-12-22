@@ -104,7 +104,8 @@ const columnRef: fc.Arbitrary<ExpressionNode> = fc
 
 const defaultCell: ExpressionNode = { type: "raw", sql: "DEFAULT", params: [] }
 
-interface Tied {
+// Not an interface: fast-check ties only what extends Record<string, unknown>.
+type Tied = {
   expr: ExpressionNode
   select: SelectNode
 }
