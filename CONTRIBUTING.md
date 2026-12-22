@@ -20,7 +20,7 @@ bun run build          # dist/, with source and declaration maps
 bun run api            # after a build: rewrites api/*.api.md; commit the result
 bun run test:jsdoc     # after a build: type-checks the samples in JSDoc
 bun run test:docs      # after a build: type-checks the snippets of README, MIGRATION and docs/ and compares their SQL
-bun run docs:reference # after bun run api: rewrites the generated pages and tables of docs/; commit the result
+bun run docs:reference # run after the api script: rewrites the generated pages and tables of docs/; commit the result
 bun run types:budget   # after a build: instantiations against bench/types/baseline.json
 bun run size           # after a build: bundle size against bench/size.json
 ```

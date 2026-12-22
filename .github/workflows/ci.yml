@@ -856,13 +856,22 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: package
+      - name: 📦 Pack the codemod
+        run: |
+          mkdir codemod-package
+          npm pack ./packages/codemod --pack-destination codemod-package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codemod
+          path: codemod-package/sumak-codemod-*.tgz
+          if-no-files-found: error
       - name: 🔁 Rewrite each 0.3 project and type-check it from the tarball
         run: |
           failed=""
           for project in shop aws-lambda casl-integration express fastify nextjs nitro nuxt; do
             echo "::group::$project"
             code=0
-            node scripts/codemod/run.mjs "$project" sumak-*.tgz || code=$?
+            node scripts/codemod/run.mjs "$project" sumak-*.tgz codemod-package/*.tgz || code=$?
             echo "::endgroup::"
             if [ "$code" -ne 0 ]; then
               echo "::error::codemod: $project failed"

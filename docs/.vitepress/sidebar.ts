@@ -18,6 +18,9 @@ export const sidebar: SidebarGroup[] = [
       { text: "Schema", link: "/schema" },
       { text: "Dialects", link: "/dialects" },
       { text: "Playground", link: "/playground" },
+      { text: "Coming from Drizzle", link: "/coming-from-drizzle" },
+      { text: "Coming from Kysely", link: "/coming-from-kysely" },
+      { text: "What sumak does not do", link: "/what-sumak-does-not-do" },
     ],
   },
   {
@@ -87,6 +90,7 @@ export const sidebar: SidebarGroup[] = [
       { text: "Dialect matrix", link: "/dialect-matrix" },
       { text: "Import map", link: "/import-map" },
       { text: "Architecture", link: "/architecture" },
+      { text: "Rules for assistants", link: "/rules-for-assistants" },
     ],
   },
 ]

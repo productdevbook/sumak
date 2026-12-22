@@ -2,6 +2,20 @@
 
 Written by `scripts/changelog.ts` from the commits of each release. The code to change for a breaking change is in [MIGRATION.md](MIGRATION.md).
 
+## 0.9.0 (2026-12-22)
+
+### Breaking
+
+- the CLI takes the sumak instance, finds renames, and has doctor, init and --json ([#309](https://github.com/productdevbook/sumak/pull/309)). Migrate: [The config takes the sumak instance](MIGRATION.md#the-config-takes-the-sumak-instance), [Statements that lose data need --yes](MIGRATION.md#statements-that-lose-data-need---yes), [Renames stop the command](MIGRATION.md#renames-stop-the-command), [Output and exit codes of the CLI](MIGRATION.md#output-and-exit-codes-of-the-cli)
+- a driver conformance kit and drivers for PGlite, node:sqlite and bun:sqlite ([#308](https://github.com/productdevbook/sumak/pull/308)). Migrate: [Database clients](MIGRATION.md#database-clients), [Affected rows on SQLite](MIGRATION.md#affected-rows-on-sqlite), [Bytes on MySQL and SQL Server](MIGRATION.md#bytes-on-mysql-and-sql-server), [Drivers of your own](MIGRATION.md#drivers-of-your-own)
+
+### Features
+
+- SQL files on every database, at run time, below TypeScript 7.1, and schema.sql as the schema ([#314](https://github.com/productdevbook/sumak/pull/314))
+- tsc types .sql files against the schema on PostgreSQL ([#306](https://github.com/productdevbook/sumak/pull/306))
+- drivers for libSQL and Cloudflare D1, and a database per test ([#313](https://github.com/productdevbook/sumak/pull/313))
+- drivers for postgres.js, Neon over HTTP and Bun.SQL ([#312](https://github.com/productdevbook/sumak/pull/312))
+
 ## 0.8.0 (2026-12-22)
 
 ### Breaking

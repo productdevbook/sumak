@@ -69,7 +69,9 @@ describe("the codemod job of CI", () => {
     expect(script).toContain(
       "for project in shop aws-lambda casl-integration express fastify nextjs nitro nuxt; do",
     )
-    expect(script).toContain('node scripts/codemod/run.mjs "$project" sumak-*.tgz || code=$?')
+    expect(script).toContain(
+      'node scripts/codemod/run.mjs "$project" sumak-*.tgz codemod-package/*.tgz || code=$?',
+    )
   })
 
   it("runs every project, names each that failed, and then fails", () => {

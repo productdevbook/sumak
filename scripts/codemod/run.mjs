@@ -14,9 +14,11 @@ import { dirname, join, resolve } from "node:path"
 
 const root = resolve(import.meta.dirname, "../..")
 const codemod = join(root, "packages", "codemod")
-const [name, tarball] = process.argv.slice(2)
-if (!name || !tarball) {
-  console.error("usage: node scripts/codemod/run.mjs <shop or an example> <tarball>")
+const [name, tarball, packed] = process.argv.slice(2)
+if (!name || !tarball || !packed) {
+  console.error(
+    "usage: node scripts/codemod/run.mjs <shop or an example> <sumak tarball> <codemod tarball>",
+  )
   process.exit(1)
 }
 
@@ -40,10 +42,8 @@ const writeJson = (path, value) => writeFileSync(path, `${JSON.stringify(value, 
 
 function installTool() {
   mkdirSync(tool)
-  run(codemod, "npm", "pack", "--pack-destination", tool)
-  const packed = readdirSync(tool).find((file) => file.endsWith(".tgz"))
   writeJson(join(tool, "package.json"), { name: "tool", private: true })
-  run(tool, "npm", "install", "--no-audit", "--no-fund", `./${packed}`)
+  run(tool, "npm", "install", "--no-audit", "--no-fund", resolve(packed))
 }
 
 /** An example as it was at v0.3.0, with what its type check needs from the example of today. */

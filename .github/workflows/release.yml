@@ -52,6 +52,44 @@ jobs:
           # npm uses the trusted publisher when one is set and falls back to this token until then.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
+  publish-codemod:
+    needs: publish
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: codemod
+      - name: 📦 Publish the codemod to npm, unless npm has this version
+        run: |
+          case "$GITHUB_REF_NAME" in
+            *-*) tag=next ;;
+            *) tag=latest ;;
+          esac
+          file="$(ls sumak-codemod-*.tgz)"
+          version="${file#sumak-codemod-}"
+          version="${version%.tgz}"
+          if found="$(npm view "sumak-codemod@$version" version 2> "$RUNNER_TEMP/view.log")"; then
+            if [ -n "$found" ]; then
+              echo "sumak-codemod $version is on npm already"
+              exit 0
+            fi
+          elif ! grep -q E404 "$RUNNER_TEMP/view.log"; then
+            cat "$RUNNER_TEMP/view.log"
+            exit 1
+          fi
+          npm publish "./$file" --provenance --access public --tag "$tag"
+        env:
+          # npm uses the trusted publisher when one is set and falls back to this token until then.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
   notes:
     needs: publish
     runs-on: ubuntu-latest

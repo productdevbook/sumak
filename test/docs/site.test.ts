@@ -4,7 +4,13 @@ import { dirname, join, posix } from "node:path"
 
 import { afterAll, describe, expect, it } from "vitest"
 
-import { isComment, setup, siteLink, slugify } from "../../docs/.vitepress/markdown.ts"
+import {
+  isComment,
+  repositoryLinks,
+  setup,
+  siteLink,
+  slugify,
+} from "../../docs/.vitepress/markdown.ts"
 import { sidebar } from "../../docs/.vitepress/sidebar.ts"
 import { foreignLoads, siteProblems } from "../../scripts/docs-site.ts"
 import { documentation } from "./pages.ts"
@@ -83,6 +89,12 @@ describe("the pages", () => {
     expect(links).toContain("/testing")
   })
 
+  it("have the comparisons and the rules for assistants", () => {
+    for (const page of ["coming-from-drizzle", "coming-from-kysely", "what-sumak-does-not-do"])
+      expect(links).toContain(`/${page}`)
+    expect(links).toContain("/rules-for-assistants")
+  })
+
   it.each([...pages])("%s has no dead link", (path, text) => {
     expect(deadLinks(path, text)).toEqual([])
   })
@@ -111,6 +123,15 @@ describe("the site's Markdown", () => {
     )
     expect(siteLink("./select.md")).toBe("./select.md")
     expect(siteLink("https://bun.sh")).toBe("https://bun.sh")
+  })
+
+  it("does the same in the Markdown llms.txt is made from", () => {
+    const { enforce, transform } = repositoryLinks()
+    expect(enforce).toBe("pre")
+    expect(transform("[a](../test/a.test.ts), [b](./b.md)", "/docs/select.md")).toBe(
+      "[a](https://github.com/productdevbook/sumak/blob/main/test/a.test.ts), [b](./b.md)",
+    )
+    expect(transform("[a](../b)", "/docs/theme/index.ts")).toBeUndefined()
   })
 
   it("knows a block that is only a comment", () => {
@@ -187,8 +208,29 @@ describe("the site", () => {
   })
 
   it("must have every page of the sidebar", () => {
-    for (const link of links) put(`${link === "/" ? "/index" : link}.html`, "<p>x</p>")
+    const names = links.map((link) => (link === "/" ? "/index" : link))
+    for (const name of names) {
+      put(`${name}.html`, "<p>x</p>")
+      put(`${name}.md`, "x")
+    }
+    const index = names.map((name) => `- [x](/sumak${name}.md)`)
+    const full = names.map((name) => `---\nurl: /sumak${name}.md\n---\n\nx`)
+    put("llms.txt", index.join("\n"))
+    put("llms-full.txt", full.join("\n"))
     expect(siteProblems(dir)).toEqual([])
+
+    put("llms.txt", index.filter((line) => !line.includes("/rules-for-assistants")).join("\n"))
+    put("llms-full.txt", `${full.slice(1).join("\n")}\n[x](../README.md)`)
+    expect(siteProblems(dir)).toEqual([
+      "llms.txt does not have /rules-for-assistants.md",
+      "llms-full.txt does not have /index.md",
+      "llms-full.txt links to ../README.md, which is not on the site",
+    ])
+    rmSync(join(dir, "llms-full.txt"))
+    put("llms.txt", index.join("\n"))
+    expect(siteProblems(dir)).toEqual(["llms-full.txt was not built"])
+    put("llms-full.txt", full.join("\n"))
+
     rmSync(join(dir, "select.html"))
     put("assets/style.css", "a{background:url(https://b.example/y.png)}")
     expect(siteProblems(dir)).toEqual([
@@ -201,6 +243,7 @@ describe("the site", () => {
     const config = readFileSync("docs/.vitepress/config.ts", "utf8")
     expect(config).not.toMatch(/^\s*(?:head|socialLinks|transformHead)\b/m)
     expect(config).toContain('provider: "local"')
+    expect(config).toContain("excludeIndexPage: false")
     const theme = readFileSync("docs/.vitepress/theme/index.ts", "utf8")
     expect(theme).toContain('from "vitepress/theme-without-fonts"')
   })
@@ -222,6 +265,7 @@ describe("the site", () => {
       "typescript-in-browser",
       "vite",
       "vitepress",
+      "vitepress-plugin-llms",
     ])
     const { dependencies, devDependencies, peerDependencies } = read("package.json")
     const all = { ...dependencies, ...devDependencies, ...peerDependencies }

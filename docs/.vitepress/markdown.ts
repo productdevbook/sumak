@@ -31,6 +31,22 @@ export function siteLink(href: string): string {
   return href.startsWith("../") ? REPOSITORY + href.slice("../".length) : href
 }
 
+/** Runs before llms.txt is made, so its copies of the pages have no link to a file the site lacks. */
+export function repositoryLinks(): {
+  name: string
+  enforce: "pre"
+  transform(code: string, id: string): string | undefined
+} {
+  return {
+    name: "sumak:repository-links",
+    enforce: "pre",
+    transform: (code, id) =>
+      id.endsWith(".md")
+        ? code.replaceAll(/\]\((\.\.\/[^)\s]+)\)/g, (_, href: string) => `](${siteLink(href)})`)
+        : undefined,
+  }
+}
+
 /** Whether a block is only a comment, such as the hidden set-up of a snippet. */
 export function isComment(html: string): boolean {
   return /^<!--(?:(?!-->)[\s\S])*-->\s*$/.test(html)

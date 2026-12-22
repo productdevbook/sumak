@@ -10,3 +10,11 @@ export function documentation(): Map<string, string> {
     ]),
   )
 }
+
+/** Whether `file` has a test with this title that is not skipped for good. */
+export function hasTest(file: string, title: string): boolean {
+  const literal = title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const call = new RegExp(`(\\.skip|\\.todo)?\\(\\s*(["'\`])${literal}\\2\\s*,`)
+  const found = call.exec(readFileSync(file, "utf8"))
+  return found !== null && found[1] === undefined
+}

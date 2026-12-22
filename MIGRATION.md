@@ -2,6 +2,7 @@
 
 Seven guides, newest first: [0.8 to 0.9](#08-to-09), [0.7 to 0.8](#07-to-08), [0.6 to 0.7](#06-to-07), [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.3 to 0.4](#03-to-04) and [0.2 to 0.3](#02-to-03). Code marked **Before** is the old version. Code marked **After** compiles against the new one.
 
+- [From 0.3 with the codemod](#from-03-with-the-codemod)
 - [0.8 to 0.9](#08-to-09)
   - [The config takes the sumak instance](#the-config-takes-the-sumak-instance)
   - [Statements that lose data need --yes](#statements-that-lose-data-need---yes)
@@ -75,6 +76,33 @@ Seven guides, newest first: [0.8 to 0.9](#08-to-09), [0.7 to 0.8](#07-to-08), [0
   - [DDL and migrations](#ddl-and-migrations)
   - [Plugins](#plugins-1)
   - [Types](#types)
+
+## From 0.3 with the codemod
+
+`sumak-codemod` rewrites a project from 0.3 to 1.0:
+
+```sh
+npx sumak-codemod 1.0 --dry-run   # writes nothing
+npx sumak-codemod 1.0             # the working directory, or the paths after 1.0
+```
+
+Commit first, and give it the whole project at once: a schema and the queries that use it change together. Then install the new sumak, make the changes it lists, and run your formatter, `tsc` and your tests. A second run changes nothing. The exit code is 1 when an argument or a file could not be read, and 0 otherwise, also when it lists changes.
+
+| Before                                                                  | After                                                               |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `from "sumak/schema"`                                                   | `from "sumak"`                                                      |
+| `import type { DDLNode } from "sumak"`                                  | `import type { DDLNode } from "sumak/ddl"`                          |
+| `Selectable`, `Insertable`, `Updateable`                                | `InferSelectModel`, `InferInsertModel`, `InferUpdateModel`          |
+| `SumakConfig` from `sumak/cli`                                          | `CliConfig`                                                         |
+| `sumak({ optimizeQueries: true, rules: [rule] })`                       | `sumak({ optimize: { rules: [rule] } })`                            |
+| `createOtelListener({ tracer, dbSystem: "postgresql", dbName: "app" })` | `createOtelListener({ tracer, namespace: "app" })`                  |
+| `defineConfig({ dialect, driver, schema, outFile })`                    | `defineConfig({ db, introspect: { outFile } })`                     |
+| `plugins: [camelCase()]` over `full_name: text()`                       | `casing: "snake_case"` over `fullName: text()`, also in the queries |
+| `sumak migrate` and `sumak migrate up` in the scripts of `package.json` | `sumak migrate push`                                                |
+
+Every other change it finds it leaves as it is, and prints the file, the line and the heading of this page. It does the same with a change of the table when it cannot be certain. `camelCase()` is rewritten only when the paths hold exactly one `defineSchema()` with every table and column written out and no views, functions, triggers or policies, every `sumak()` lists the plugin, and no file imports kysely; otherwise the output says what stands in the way.
+
+It does not read `.vue`, `.svelte` and `.astro` files, and names those that import sumak. Look for `sumak migrate up` and `sumak generate` in shell scripts and CI files yourself.
 
 ## 0.8 to 0.9
 

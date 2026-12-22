@@ -67,11 +67,13 @@ describe.each(all)("%s", (name, workflow) => {
     for (const step of checkouts) expect(step.with?.["persist-credentials"]).toBe(false)
   })
 
-  it("gives the npm token to no step but the publish one", () => {
+  it("gives the npm token to no job but the publish ones", () => {
     const holders = Object.entries(workflow.jobs).filter(([, job]) =>
       /NODE_AUTH_TOKEN|NPM_TOKEN/.test(JSON.stringify(job)),
     )
-    expect(holders.map(([job]) => job)).toEqual(name === "release.yml" ? ["publish"] : [])
+    expect(holders.map(([job]) => job)).toEqual(
+      name === "release.yml" ? ["publish", "publish-codemod"] : [],
+    )
   })
 })
 
@@ -102,16 +104,18 @@ describe("the release", () => {
     expect(scripts.release).toMatch(/bumpp .*--commit .*--execute 'bun run changelog'$/)
   })
 
-  it("only the publish and the Pages job can ask for an identity, each in its environment", () => {
+  it("only the publish jobs and the Pages job can ask for an identity, each in its environment", () => {
     const holders = all.flatMap(([, workflow]) =>
       Object.entries(workflow.jobs)
         .filter(([, job]) => job.permissions?.["id-token"] !== undefined)
         .map(([job]) => job),
     )
-    expect(holders.toSorted()).toEqual(["deploy", "publish"])
+    expect(holders.toSorted()).toEqual(["deploy", "publish", "publish-codemod"])
     expect(pages.jobs.deploy!.environment).toBe("github-pages")
-    expect(release.jobs.publish!.permissions).toEqual({ "id-token": "write" })
-    expect(release.jobs.publish!.environment).toBe("npm")
+    for (const job of [release.jobs.publish!, release.jobs["publish-codemod"]!]) {
+      expect(job.permissions).toEqual({ "id-token": "write" })
+      expect(job.environment).toBe("npm")
+    }
   })
 
   it("only the notes job can write to the repository", () => {
@@ -130,6 +134,40 @@ describe("the release", () => {
     const uses = steps(release.jobs.publish!).map((step) => step.uses?.split("@")[0])
     expect(uses).not.toContain("actions/checkout")
     expect(uses).toContain("actions/download-artifact")
+  })
+})
+
+describe("the release of the codemod", () => {
+  const job = release.jobs["publish-codemod"]!
+  const script = commands(job).join("\n")
+
+  it("comes after the one of sumak, and nothing waits for it", () => {
+    expect(job.needs).toBe("publish")
+    for (const [name, other] of Object.entries(release.jobs))
+      expect([other.needs ?? []].flat(), name).not.toContain("publish-codemod")
+  })
+
+  it("publishes the file CI tested, with the dist-tag of sumak and provenance", () => {
+    const upload = steps(ci.jobs.codemod!).find((s) =>
+      s.uses?.startsWith("actions/upload-artifact@"),
+    )
+    const download = steps(job).find((s) => s.uses?.startsWith("actions/download-artifact@"))
+    expect(upload!.with!.name).toBe("codemod")
+    expect(download!.with!.name).toBe("codemod")
+    const tag = /case "\$GITHUB_REF_NAME" in[^]*?esac/
+    expect(script.match(tag)![0]).toBe(commands(release.jobs.publish!).join("\n").match(tag)![0])
+    expect(script).toContain('npm publish "./$file" --provenance --access public --tag "$tag"')
+    expect(steps(job).map((s) => s.uses?.split("@")[0])).not.toContain("actions/checkout")
+    expect(script).not.toMatch(/\bnpm (?:install|ci|pack|run)\b|\b(?:bun|npx)\b/)
+  })
+
+  it("skips a version npm has, and fails when npm does not answer", () => {
+    const look = script.indexOf('npm view "sumak-codemod@$version" version')
+    expect(look).toBeGreaterThan(-1)
+    expect(look).toBeLessThan(script.indexOf("npm publish"))
+    expect(script).toContain('if [ -n "$found" ]')
+    expect(script).toContain('elif ! grep -q E404 "$RUNNER_TEMP/view.log"')
+    expect(script.match(/\bexit [01]\b/g)).toEqual(["exit 0", "exit 1"])
   })
 })
 
@@ -166,7 +204,12 @@ describe("CI", () => {
     const packers = Object.entries(ci.jobs).filter(([, job]) =>
       commands(job).some((run) => /\bnpm pack\b/.test(run)),
     )
-    expect(packers.map(([name]) => name)).toEqual(["pack"])
+    expect(packers.map(([name]) => name)).toEqual(["pack", "codemod"])
+    expect(
+      commands(ci.jobs.codemod!)
+        .join("\n")
+        .match(/\bnpm pack\b.*/g),
+    ).toEqual(["npm pack ./packages/codemod --pack-destination codemod-package"])
     const script = commands(ci.jobs.pack!).join("\n")
     expect(script.match(/\bnpm pack\b/g)).toHaveLength(1)
     expect(script).toContain("publint --strict sumak-*.tgz")

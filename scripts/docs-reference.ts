@@ -109,7 +109,7 @@ ${sections.join("\n\n")}
 `
 }
 
-type AnyColumn = ColumnBuilder<any, any, any, any, any, any>
+type AnyColumn = ColumnBuilder<any, any, any>
 
 const COLUMNS: Readonly<Record<string, () => AnyColumn>> = {
   "integer()": () => core.integer(),
