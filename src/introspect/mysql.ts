@@ -5,6 +5,7 @@ import { buildConstraints } from "./keys.ts"
 import type { KeyedForeignKey } from "./keys.ts"
 import { ownType } from "./own-type.ts"
 import { stripOuterParens } from "./parens.ts"
+import { introspectTriggers } from "./triggers.ts"
 import type {
   IntrospectedColumn,
   IntrospectedIndex,
@@ -19,7 +20,7 @@ import type {
  *
  * Queries `information_schema.tables`, `columns`, `key_column_usage`,
  * `referential_constraints`, `table_constraints`, `check_constraints`,
- * and `statistics` (for indexes). MySQL reports PRIMARY/UNIQUE on the
+ * `statistics` (for indexes) and `triggers`. MySQL reports PRIMARY/UNIQUE on the
  * column rows too (via COLUMN_KEY = 'PRI' / 'UNI'), so single-column
  * key detection is slightly cheaper than on PG — but composite keys
  * and CHECKs still round-trip via the table-level catalog.
@@ -344,7 +345,13 @@ export async function introspectMysql(
     }
     return entry
   })
-  return { dialect: "mysql", tables: out, ...(warnings.length > 0 ? { warnings } : {}) }
+  const triggers = await introspectTriggers(driver, "mysql", database, warnings)
+  return {
+    dialect: "mysql",
+    tables: out,
+    ...(triggers.length > 0 ? { triggers } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
+  }
 }
 
 const columnOf = (c: string | IntrospectedIndexColumn): string | undefined =>

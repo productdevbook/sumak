@@ -13,10 +13,10 @@ export type FunctionsList = readonly CreateFunctionNode[]
 export type TriggersList = readonly CreateTriggerNode[]
 
 export interface RoutineDiff {
-  dropTriggers: DDLNode[]
+  dropTriggers: DropTriggerNode[]
   dropFunctions: DDLNode[]
   createFunctions: DDLNode[]
-  createTriggers: DDLNode[]
+  createTriggers: CreateTriggerNode[]
   droppedNames: Set<string>
 }
 
@@ -150,7 +150,7 @@ export function diffRoutines(
   }
   for (const key of aTrg.keys()) if (!bTrg.has(key)) createTriggers.add(key)
 
-  const dropTriggerNodes: DDLNode[] = []
+  const dropTriggerNodes: DropTriggerNode[] = []
   for (const key of dropTriggers) dropTriggerNodes.push(dropTriggerNode(bTrg.get(key)!))
   const dropOrder = topoOrder([...droppedFns], functionDeps(bFns)).reverse()
   const dropFunctionNodes: DDLNode[] = dropOrder.map((key) => dropFunctionNode(bFns.get(key)!))
@@ -165,7 +165,7 @@ export function diffRoutines(
     else if (droppedFns.has(key)) createFunctions.push(withoutReplace(node))
     else createFunctions.push({ ...node })
   }
-  const createTriggerNodes: DDLNode[] = []
+  const createTriggerNodes: CreateTriggerNode[] = []
   for (const key of aTrg.keys()) {
     if (!createTriggers.has(key)) continue
     const node = aTrg.get(key)!

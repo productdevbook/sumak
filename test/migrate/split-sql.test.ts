@@ -147,6 +147,74 @@ describe("splitMigrationSql without markers", () => {
     expect(statements.map((s) => s.sql)).toEqual(expected)
   })
 
+  const trigger = "CREATE TRIGGER t AFTER INSERT ON a BEGIN UPDATE b SET n = 1; DELETE FROM c; END"
+
+  it.each<[SQLDialect | undefined, string, string]>([
+    ["sqlite", "a trigger", trigger],
+    [undefined, "a trigger of an unknown database", trigger],
+    [
+      "sqlite",
+      "a CASE in a trigger",
+      "CREATE TEMP TRIGGER t AFTER INSERT ON a BEGIN UPDATE b SET n = CASE WHEN 1 THEN 2 END; SELECT 1; END",
+    ],
+    [
+      "sqlite",
+      "a column named end",
+      "CREATE TRIGGER t AFTER INSERT ON a BEGIN UPDATE b SET n = NEW.end; SELECT 1; END",
+    ],
+    [
+      "mysql",
+      "a trigger with a definer and flow control",
+      "CREATE DEFINER=`root`@`%` TRIGGER t BEFORE INSERT ON a FOR EACH ROW BEGIN IF NEW.n < 0 THEN SET NEW.n = 0; END IF; CASE NEW.n WHEN 1 THEN SET @a = 1; END CASE; WHILE @a < 3 DO SET @a = @a + 1; END WHILE; END",
+    ],
+    [
+      "mysql",
+      "a procedure",
+      "CREATE PROCEDURE p() BEGIN DECLARE x INT; BEGIN SET x = 1; END; SELECT x; END",
+    ],
+    [
+      "mssql",
+      "a trigger with a transaction and TRY",
+      "CREATE OR ALTER TRIGGER t ON a AFTER INSERT AS BEGIN BEGIN TRY BEGIN TRAN; DELETE FROM b; COMMIT; END TRY BEGIN CATCH THROW; END CATCH; END",
+    ],
+    [
+      "pg",
+      "a function with a SQL body",
+      "CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; SELECT 2; END",
+    ],
+  ])("keeps the body whole on %s: %s", (dialect, _name, body) => {
+    const { statements } = parseMigrationSql(`SELECT 0; ${body};\nSELECT 2;`, undefined, dialect)
+    expect(statements.map((s) => s.sql)).toEqual(["SELECT 0", body, "SELECT 2"])
+  })
+
+  it("reads begin as the name of a parameter on PostgreSQL", () => {
+    const body = "CREATE FUNCTION f(begin int) RETURNS int LANGUAGE sql AS $$ SELECT begin; $$"
+    const { statements } = parseMigrationSql(`${body};\nSELECT 2;`, undefined, "pg")
+    expect(statements.map((s) => s.sql)).toEqual([body, "SELECT 2"])
+  })
+
+  it("splits after BEGIN of a transaction", () => {
+    expect(sqlOf("BEGIN; CREATE TABLE a (n int); COMMIT;")).toEqual([
+      "BEGIN",
+      "CREATE TABLE a (n int)",
+      "COMMIT",
+    ])
+  })
+
+  it("ends a batch at GO on SQL Server, and a module only there", () => {
+    const text =
+      "CREATE TABLE a (go int)\nGO\nCREATE PROCEDURE p AS SELECT 1; SELECT 2;\n  go  \nSELECT 'x\nGO\n'; SELECT 3"
+    const on = (dialect: SQLDialect) =>
+      parseMigrationSql(text, undefined, dialect).statements.map((s) => s.sql)
+    expect(on("mssql")).toEqual([
+      "CREATE TABLE a (go int)",
+      "CREATE PROCEDURE p AS SELECT 1; SELECT 2",
+      "SELECT 'x\nGO\n'",
+      "SELECT 3",
+    ])
+    expect(on("sqlite")[0]).toContain("GO")
+  })
+
   it("keeps the statements mysqldump writes as version comments", () => {
     const view = "/*!50001 CREATE VIEW v AS SELECT 1 */"
     expect(sqlOf(`${view};\nSELECT 2;`)).toEqual([view, "SELECT 2"])

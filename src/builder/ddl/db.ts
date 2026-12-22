@@ -1,6 +1,7 @@
-import type { DDLNode } from "../../ast/ddl-nodes.ts"
+import type { CreateVirtualTableNode, DDLNode } from "../../ast/ddl-nodes.ts"
 import type { ASTNode } from "../../ast/nodes.ts"
 import type { DialectLike } from "../../dialect/types.ts"
+import { createSearchTable, isSearchTable } from "../../migrate/diff-fts5.ts"
 import { createIndexFromDef, createTableFromSchema } from "../../migrate/diff.ts"
 import { lowerSchema } from "../../migrate/lower.ts"
 import {
@@ -13,6 +14,7 @@ import { createRoleNode, diffGrants } from "../../migrate/schema-roles.ts"
 import { DDLPrinter } from "../../printer/ddl.ts"
 import { withoutCatalogTables } from "../../schema/catalog.ts"
 import type { AnySchema } from "../../schema/define-schema.ts"
+import { syncTriggers } from "../../schema/fts5-sync.ts"
 import type { CompiledQuery, SQLDialect } from "../../types.ts"
 import { asNestedStatement } from "../../utils/nested-statement.ts"
 import { SchemaBuilder } from "./schema-builder.ts"
@@ -49,7 +51,8 @@ function unlessDuplicate(sql: string): string {
 
 /**
  * CREATE SCHEMA, CREATE SEQUENCE, CREATE TYPE (the schema's enums, PostgreSQL only), CREATE TABLE
- * and CREATE INDEX statements for the schema of `db`, in the order they can run.
+ * and CREATE INDEX statements for the schema of `db`, in the order they can run. An FTS5 table comes
+ * with the triggers that keep it in step.
  */
 export function generateDDL(
   db: DdlDb & { readonly definition: AnySchema },
@@ -87,12 +90,28 @@ export function generateDDL(
       results.push(ifNotExists ? { ...query, sql: unlessDuplicate(query.sql) } : query)
     }
   }
+  const search: [string, CreateVirtualTableNode][] = []
   for (const [tableName, table] of Object.entries(tables)) {
+    if (isSearchTable(table)) {
+      search.push([tableName, createSearchTable(tableName, table)])
+      continue
+    }
     const node = createTableFromSchema(tableName, table)
     results.push(printer.print(ifNotExists ? { ...node, ifNotExists: true } : node))
     for (const idx of table.indexes ?? []) {
       const indexNode = createIndexFromDef(tableName, idx)
       results.push(printer.print(ifNotExists ? { ...indexNode, ifNotExists: true } : indexNode))
+    }
+  }
+  for (const [name, node] of search) {
+    results.push(printer.print(ifNotExists ? { ...node, ifNotExists: true } : node))
+    for (const trigger of syncTriggers(name, tables[name]!)) {
+      const query = printer.print(trigger)
+      results.push(
+        ifNotExists
+          ? { ...query, sql: query.sql.replace("CREATE TRIGGER", "CREATE TRIGGER IF NOT EXISTS") }
+          : query,
+      )
     }
   }
   for (const [key, def] of Object.entries(lowered.sequences)) {

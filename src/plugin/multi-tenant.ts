@@ -23,11 +23,13 @@ import {
   keepsItself,
   scopeDmlSources,
   scopeSelectSources,
+  searchTablesOver,
   sourceName,
   sourceTable,
   viewGuard,
+  withSearchTables,
 } from "./row-scope.ts"
-import type { RowScope } from "./row-scope.ts"
+import type { RowScope, SearchTables } from "./row-scope.ts"
 import { tableKey } from "./table-key.ts"
 import type { TableKeys } from "./table-key.ts"
 import type { PluginSchema, PluginTargets, PluginViews, SumakPlugin } from "./types.ts"
@@ -124,7 +126,16 @@ export class MultiTenantPlugin implements SumakPlugin {
   private readonly known: TableKeys | undefined
   private readonly views: PluginViews | undefined
 
-  constructor(config: MultiTenantConfig, views?: PluginViews, known?: TableKeys) {
+  private readonly scope: RowScope
+  /** The listed tables and the FTS5 tables over them. */
+  private readonly governed: ReadonlySet<string>
+
+  constructor(
+    config: MultiTenantConfig,
+    views?: PluginViews,
+    known?: TableKeys,
+    search?: SearchTables,
+  ) {
     if (!Array.isArray(config.tables) || config.tables.length === 0) {
       throw new InvalidConfigError(
         "multiTenant: `tables` must list at least one table — without it no query is filtered.",
@@ -134,13 +145,29 @@ export class MultiTenantPlugin implements SumakPlugin {
     this.known = known
     this.views = views
     this.tables = new Set(config.tables)
-    this.rowScope = { plugin: "multiTenant", tables: [...config.tables] }
+    this.governed = new Set([
+      ...config.tables,
+      ...searchTablesOver(search, (key) => this.tables.has(key)),
+    ])
+    this.rowScope = { plugin: "multiTenant", tables: [...this.governed] }
+    this.scope = withSearchTables(
+      {
+        plugin: "multiTenant",
+        flag: QueryFlags.MultiTenantApplied,
+        predicate: (table, qualifier) =>
+          this.isTargetTable(table)
+            ? this.tenantCondition(qualifier, this.tenantId(this.keyOf(table)))
+            : undefined,
+      },
+      search,
+      (table) => this.keyOf(table),
+    )
     this.guard =
       views &&
       viewGuard({
         plugin: "multiTenant",
         option: "`tables`",
-        scoped: (name) => this.tables.has(name),
+        scoped: (name) => this.governed.has(name),
         scopedNames: config.tables,
         accepted: config.unscopedViews ?? [],
         views,
@@ -176,6 +203,10 @@ export class MultiTenantPlugin implements SumakPlugin {
     return new MultiTenantPlugin(this.config, views, this.known)
   }
 
+  forSearchTables(search: SearchTables): SumakPlugin {
+    return new MultiTenantPlugin(this.config, this.views, this.known, search)
+  }
+
   transformNode(node: ASTNode): ASTNode {
     this.guard?.(node)
     switch (node.type) {
@@ -200,15 +231,6 @@ export class MultiTenantPlugin implements SumakPlugin {
 
   private isTargetTable(ref: TableRefNode): boolean {
     return this.tables.has(this.keyOf(ref))
-  }
-
-  private readonly scope: RowScope = {
-    plugin: "multiTenant",
-    flag: QueryFlags.MultiTenantApplied,
-    predicate: (table, qualifier) =>
-      this.isTargetTable(table)
-        ? this.tenantCondition(qualifier, this.tenantId(this.keyOf(table)))
-        : undefined,
   }
 
   /**
@@ -302,7 +324,9 @@ export class MultiTenantPlugin implements SumakPlugin {
   private assertNoCrossTenantJoin(node: SelectNode): void {
     const names = [node.from, ...node.joins.map((j) => j.table)].flatMap((source) => {
       const ref = sourceTable(source)
-      return ref === undefined ? [] : [{ key: this.keyOf(ref), listed: this.isTargetTable(ref) }]
+      return ref === undefined
+        ? []
+        : [{ key: this.keyOf(ref), listed: this.governed.has(this.keyOf(ref)) }]
     })
     const listed = names.find((n) => n.listed)?.key
     const unlisted = names.find((n) => !n.listed)?.key
@@ -518,7 +542,7 @@ export class MultiTenantPlugin implements SumakPlugin {
     if (flags & QueryFlags.MultiTenantApplied) return node
     const targetListed = this.isTargetTable(node.target)
     const source =
-      node.source.type === "table_ref" && this.isTargetTable(node.source)
+      node.source.type === "table_ref" && this.governed.has(this.keyOf(node.source))
         ? (deriveTable(this.scope, node.source, "read") ?? node.source)
         : node.source
     if (!targetListed && source === node.source) return node

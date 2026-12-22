@@ -99,15 +99,15 @@ await applyMigration(shopLive, {}, catalog) // create everything
 
 ## Keys
 
-| Call or key                                              | Value                                                       |
-| -------------------------------------------------------- | ----------------------------------------------------------- |
-| `tables`                                                 | Required. The columns of every table.                       |
-| `enums`                                                  | `namedEnum(...)[]`, or `{ name: ["a", "b"] }`.              |
-| `.views(({ db, materialized, fromSql }) => ({ … }))`     | Each view is a query on the tables and the views before it. |
-| `.functions(() => ({ key: createFunction(…).build() }))` | Called as `db.fn.key(args)`.                                |
-| `.triggers(({ createTrigger }) => [ … ])`                | `.executeFunction(key)` takes a function key defined above. |
-| `.rls({ table: "enable" \| "force" })`                   | Row-level security mode per table.                          |
-| `.policies(({ createPolicy }) => [ … ])`                 | `createPolicy(name).on(table)…build()`.                     |
+| Call or key                                              | Value                                                                                                  |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `tables`                                                 | Required. The columns of every table.                                                                  |
+| `enums`                                                  | `namedEnum(...)[]`, or `{ name: ["a", "b"] }`.                                                         |
+| `.views(({ db, materialized, fromSql }) => ({ … }))`     | Each view is a query on the tables and the views before it.                                            |
+| `.functions(() => ({ key: createFunction(…).build() }))` | Called as `db.fn.key(args)`.                                                                           |
+| `.triggers(({ createTrigger }) => [ … ])`                | `.executeFunction(key)` takes a function key defined above; `.body({ … })` is for the other databases. |
+| `.rls({ table: "enable" \| "force" })`                   | Row-level security mode per table.                                                                     |
+| `.policies(({ createPolicy }) => [ … ])`                 | `createPolicy(name).on(table)…build()`.                                                                |
 
 `namedEnum(name, values).column()` is typed as the union of its values on select and insert. The name is an identifier or `schema.identifier`. A column from an enum that `enums` does not list throws.
 
@@ -150,11 +150,11 @@ CREATE UNIQUE INDEX "authors_user" ON "authors" ("userId")
 - **Enums.** New values become `ALTER TYPE … ADD VALUE`, in position. Removing or reordering a value throws `EnumMigrationError`, unless `enumRebuild: true` is given with `allowDestructive: true`: then the type is created anew and every column is cast to it. A row that holds a removed value, or a view or policy on the column, fails the plan, and everything rolls back. A removed enum is dropped, and refused while a column of the target schema still uses it.
 - **Views.** A changed view is `DROP` + `CREATE`, with the views that read it rebuilt too.
 - **Functions.** A body, volatility, language, `strict`, security or parallel change is `CREATE OR REPLACE`. A changed return type, or argument name, mode or default, is `DROP` + `CREATE`; a removal is `DROP`. Everything that calls a dropped function (views, functions, policies) is dropped and recreated with it, and so are the triggers that execute it. Removing a function the target schema still calls throws.
-- **Triggers.** A changed trigger is `DROP` + `CREATE`.
+- **Triggers.** A changed trigger is `DROP` + `CREATE`. White space and comments in a body are not a change.
 - **RLS.** `enable`, `force`, back to `enable` (`NO FORCE`), or removed (`DISABLE`, after `NO FORCE` when it was forced).
 - **Policies.** A changed role list, `USING` or `WITH CHECK` is `ALTER POLICY`. A changed command, permissive or restrictive kind, or a removed role list, `USING` or `WITH CHECK` is `DROP` + `CREATE`.
 
-Order, so one transaction works. Drops: policies, RLS, triggers, views, functions, then tables and columns. Creates: enums, tables, functions, views, triggers, RLS, policies. Functions and views are each ordered by what they call or read.
+Order, so one transaction works. New values of an enum and renamed tables come first. Drops: policies, RLS, triggers, views, functions, then indexes and keys, columns, tables, enums. Creates: enums, tables, functions, views, triggers, RLS, policies. Functions and views are each ordered by what they call or read.
 
 ## Raw SQL entries
 
@@ -186,4 +186,25 @@ Limits: function calls are matched by name, so overloads and schema-qualified ca
 
 ## Other dialects
 
-Enums, functions, triggers, RLS and policies are PostgreSQL only. On MySQL, SQL Server and SQLite a schema that uses them throws `UnsupportedDialectFeatureError` when the plan compiles. Tables and views work everywhere.
+Enums, functions, RLS and policies are PostgreSQL only. On MySQL, SQL Server and SQLite a schema that uses them throws `UnsupportedDialectFeatureError` when the plan compiles. Tables, views and triggers work everywhere.
+
+A trigger runs a function on PostgreSQL. On the other databases it runs the statements of `.body()`, one text for each:
+
+```ts
+import { sql } from "sumak"
+import { createTrigger } from "sumak/ddl"
+
+createTrigger("posts_deleted")
+  .on("posts")
+  .after("DELETE")
+  .body({
+    mysql: sql`DELETE FROM post_tags WHERE post_id = OLD.id`,
+    sqlite: sql`DELETE FROM post_tags WHERE post_id = OLD.id`,
+    mssql: sql`DELETE FROM post_tags WHERE post_id IN (SELECT id FROM deleted)`,
+  })
+  .build()
+```
+
+- sumak writes `BEGIN … END` around the statements. MariaDB takes `mariadb`, or else `mysql`. A bound value throws.
+- With `.triggers(...)` in the schema, a live trigger it does not have is dropped, so `migrate push` asks for `--allow-destructive`. Without it live triggers stay.
+- SQL Server refuses `OUTPUT` on a table with an enabled trigger, so `.returning()` fails there (error 334).

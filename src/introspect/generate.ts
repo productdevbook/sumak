@@ -1,8 +1,10 @@
 import { InvalidConfigError } from "../errors.ts"
+import { INTEGER_KEY } from "../schema/fts5.ts"
 import { camel, roundTrips, snake as snakeOf } from "../schema/name-map.ts"
 import { resolveRole, TABLE_PRIVILEGES } from "../schema/role.ts"
 import { resolveSequence } from "../schema/sequence.ts"
 import { joinTableKey } from "../schema/table-key.ts"
+import type { Fts5Options } from "../schema/table.ts"
 import type {
   IntrospectedColumn,
   IntrospectedEnum,
@@ -122,6 +124,9 @@ function keyOf(names: Naming, table: string, column: string): string {
  *    `checks` (raw SQL expressions as the catalog reports them), `uniques` and `foreignKeys`
  *    (composite ones, and those whose name is not the one their column gives them). Indexes
  *    are written in `indexes`.
+ *  - A SQLite FTS5 table is `fts5(name, columns, options)`; the triggers it creates itself are not
+ *    listed.
+ *
  *  - A generated column is `.generatedAlwaysAs(sql\`…\`)`, a column comment `.comment(…)` with
  *    the same text as a JSDoc block above the column.
  *
@@ -129,7 +134,7 @@ function keyOf(names: Naming, table: string, column: string): string {
  *    security or policies, the output is a `defineSchema({ tables, enums })` module
  *    chained with `.functions()`, `.views()`, `.triggers()`, `.rls()` and `.policies()`.
  *    Enums become `namedEnum(...)` constants and their columns `<enum>.column()`.
- *    Views, function bodies, trigger WHEN and policy USING / WITH CHECK are the SQL
+ *    Views, function bodies, trigger bodies, trigger WHEN and policy USING / WITH CHECK are the SQL
  *    text the catalog reports, emitted as `fromSql(sql\`…\`)`, `sql\`…\`` or
  *    `.rawBody(…)` — plpgsql is never turned back into the typed builder, and a view
  *    read from the catalog has untyped rows. A materialized view is `materialized(fromSql(…))`
@@ -268,7 +273,9 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
   if (keptTriggers.length > 0) {
     chain.push(`${indent}  .triggers(({ createTrigger }) => [`)
     for (const t of keptTriggers)
-      chain.push(...renderTrigger(t, functions, functionKeys, indent + "    ", usage, names))
+      chain.push(
+        ...renderTrigger(t, functions, functionKeys, indent + "    ", usage, names, schema.dialect),
+      )
     chain.push(`${indent}  ])`)
   }
   for (const t of triggers) {
@@ -521,7 +528,7 @@ const PG_FACTORIES: ReadonlySet<string> = new Set([
 const DIALECT_FACTORIES: Readonly<Record<string, ReadonlySet<string>>> = {
   "sumak/pg": PG_FACTORIES,
   "sumak/mysql": new Set(["decimal", "mediumint", "tinyint", "year"]),
-  "sumak/sqlite": new Set(["blob"]),
+  "sumak/sqlite": new Set(["blob", "fts5"]),
   "sumak/mssql": new Set(["datetime2", "money", "nvarchar"]),
 }
 
@@ -674,7 +681,10 @@ function renderTables(
       (t.indexes?.length ?? 0) > 0 ||
       t.strict === true ||
       t.withoutRowid === true
-    if (wrapped) {
+    if (t.fts5 !== undefined) {
+      usedFactories.add("fts5")
+      lines.push(`${indent}  ${identifier(t.name)}: fts5(${str(t.name)}, {`)
+    } else if (wrapped) {
       usedFactories.add("defineTable")
       lines.push(`${indent}  ${identifier(t.name)}: defineTable(${str(t.name)}, {`)
     } else {
@@ -698,7 +708,11 @@ function renderTables(
         `${indent}    ${identifier(keyOf(names, t.name, c.name))}: ${code},${todo ? ` // TODO: ${todo}` : ""}`,
       )
     }
-    if (wrapped) {
+    if (t.fts5 !== undefined) {
+      const options = searchOptions(t.name, t.fts5, schema.tables, names)
+      const given = options.length === 0 ? "" : `, { ${options.join(", ")} }`
+      lines.push(`${indent}  }${given}),`)
+    } else if (wrapped) {
       lines.push(...renderTableOptions(t, compositePk, indent, names, usage))
       lines.push(`${indent}  }),`)
     } else {
@@ -707,6 +721,29 @@ function renderTables(
     tableBlocks.push(lines.join("\n"))
   }
   return tableBlocks
+}
+
+function searchOptions(
+  table: string,
+  { content, contentRowid, unindexed, tokenize, prefix, ...rest }: Fts5Options,
+  tables: readonly IntrospectedTable[],
+  names: Naming,
+): string[] {
+  const out: string[] = []
+  if (content !== undefined) out.push(`content: ${str(content)}`)
+  if (content !== undefined && contentRowid !== undefined) {
+    const keys = tables.find((t) => t.name === content)?.columns.filter((c) => c.isPrimaryKey) ?? []
+    const isDefault =
+      keys.length === 1 && keys[0]!.name === contentRowid && INTEGER_KEY.test(keys[0]!.dataType)
+    if (!isDefault) out.push(`contentRowid: ${str(keyOf(names, content, contentRowid))}`)
+  }
+  if (unindexed !== undefined) {
+    out.push(`unindexed: [${unindexed.map((c) => str(keyOf(names, table, c))).join(", ")}]`)
+  }
+  if (tokenize !== undefined) out.push(`tokenize: ${str(tokenize)}`)
+  if (prefix !== undefined) out.push(`prefix: [${prefix.join(", ")}]`)
+  for (const [key, value] of Object.entries(rest)) out.push(`${key}: ${str(value)}`)
+  return out
 }
 
 function enumConstNames(enums: readonly IntrospectedEnum[]): Map<string, string> {
@@ -795,6 +832,7 @@ function renderTrigger(
   indent: string,
   usage: Usage,
   names: Naming,
+  dialect: Dialect,
 ): string[] {
   const table = joinTableKey(t.schema, t.table)
   const lines = [
@@ -810,6 +848,11 @@ function renderTrigger(
   }
   lines.push(`${indent}  .${t.forEach === "ROW" ? "forEachRow" : "forEachStatement"}()`)
   if (t.when !== undefined) lines.push(`${indent}  .when(${sqlTemplate(t.when, usage)})`)
+  if (t.body !== undefined) {
+    lines.push(`${indent}  .body({ ${dialect}: ${sqlTemplate(t.body, usage)} })`)
+    lines.push(`${indent}  .build(),`)
+    return lines
+  }
   const managed = functions.findIndex(
     (f) => f.name === t.functionName && f.schema === t.functionSchema,
   )

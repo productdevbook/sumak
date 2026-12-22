@@ -18,7 +18,9 @@ import type {
   ParamNode,
   QuantifiedExprNode,
   SelectNode,
+  SourceNode,
   TableFunctionNode,
+  TableRefNode,
   UpdateNode,
   ValuesClauseNode,
 } from "../ast/nodes.ts"
@@ -55,15 +57,22 @@ export class SqlitePrinter extends BasePrinter {
     return this.joinClauses(["SELECT *", this.line(`FROM ${this.wrap(sql)}`)])
   }
 
-  #selects: SelectNode[] = []
+  /** What each statement being printed reads, the innermost last. */
+  #sources: (readonly SourceNode[])[] = []
+
+  #reading(sources: readonly (SourceNode | undefined)[], print: () => string): string {
+    this.#sources.push(sources.filter((s) => s !== undefined))
+    try {
+      return print()
+    } finally {
+      this.#sources.pop()
+    }
+  }
 
   protected override printSelect(node: SelectNode): string {
-    this.#selects.push(node)
-    try {
-      return this.#printSelect(node)
-    } finally {
-      this.#selects.pop()
-    }
+    return this.#reading([node.from, ...node.joins.map((j) => j.table)], () =>
+      this.#printSelect(node),
+    )
   }
 
   #printSelect(node: SelectNode): string {
@@ -203,15 +212,19 @@ export class SqlitePrinter extends BasePrinter {
   }
 
   protected override printUpdate(node: UpdateNode): string {
-    if (node.from) {
-      const sources = [node.from, ...node.joins.map((j) => j.table)]
-      assertReturnsTarget(node.returning, node.table, sources)
-    }
-    return super.printUpdate(node)
+    const joined = node.joins.map((j) => j.table)
+    if (node.from) assertReturnsTarget(node.returning, node.table, [node.from, ...joined])
+    return this.#reading([node.table, node.from, ...joined], () => super.printUpdate(node))
+  }
+
+  protected override printDelete(node: DeleteNode): string {
+    return this.#reading([node.table, node.using, ...node.joins.map((j) => j.table)], () =>
+      this.#printDelete(node),
+    )
   }
 
   /** SQLite has no multi-table DELETE: the other tables go into an EXISTS. */
-  protected override printDelete(node: DeleteNode): string {
+  #printDelete(node: DeleteNode): string {
     if (!node.using && node.joins.length === 0) return super.printDelete(node)
     if (node.limit || (node.orderBy && node.orderBy.length > 0)) {
       isLimited(node, node.using, "sqlite")
@@ -481,27 +494,29 @@ export class SqlitePrinter extends BasePrinter {
     return undefined
   }
 
+  /** The table a column is of, when the statement reads it by its name and not as a query. */
+  #tableOf(column: ExpressionNode | undefined): TableRefNode | undefined {
+    if (column?.type !== "column_ref") return undefined
+    for (let i = this.#sources.length - 1; i >= 0; i--) {
+      const sources = this.#sources[i]!
+      const source =
+        column.table === undefined
+          ? sources.length === 1
+            ? sources[0]
+            : undefined
+          : sources.find(
+              (s) => (s.alias ?? (s.type === "table_ref" ? s.name : "")) === column.table,
+            )
+      if (source !== undefined) return source.type === "table_ref" ? source : undefined
+    }
+    return undefined
+  }
+
   /** The name bm25() and highlight() take: they do not resolve an alias. */
   #ftsTable(search: FullTextSearchNode): string {
-    const column = search.columns[0]
-    if (column?.type === "column_ref") {
-      for (let i = this.#selects.length - 1; i >= 0; i--) {
-        const { from, joins } = this.#selects[i]!
-        const sources = [...(from === undefined ? [] : [from]), ...joins.map((j) => j.table)]
-        const source =
-          column.table === undefined
-            ? sources.length === 1
-              ? sources[0]
-              : undefined
-            : sources.find(
-                (s) => (s.alias ?? (s.type === "table_ref" ? s.name : "")) === column.table,
-              )
-        if (source === undefined) continue
-        if (source.type === "table_ref" && (source.alias ?? source.name) === source.name) {
-          return quoteIdentifier(source.name, this.dialect)
-        }
-        break
-      }
+    const table = this.#tableOf(search.columns[0])
+    if (table !== undefined && (table.alias ?? table.name) === table.name) {
+      return quoteIdentifier(table.name, this.dialect)
     }
     throw new InvalidExpressionError(
       "textRank() and highlight() need the search column of an FTS5 table that is in FROM without an alias: SQLite's bm25() and highlight() take the table's name.",
@@ -510,13 +525,42 @@ export class SqlitePrinter extends BasePrinter {
 
   protected override printFullTextSearch(node: FullTextSearchNode): string {
     if (node.mode === "web") assertFeature(this.info, "FTS_WEB_QUERY")
-    // SQLite FTS5: table MATCH query
-    const col = node.columns.length > 0 ? this.printExpression(node.columns[0]) : "'*'"
-    let result = `(${col} MATCH ${this.printExpression(node.query)})`
+    const given = this.printExpression(node.query)
+    // Each word becomes an FTS5 string, "like" "this", in which nothing is an operator.
+    const query =
+      node.mode === "boolean"
+        ? given
+        : `('"' || replace(replace(${given}, '"', '""'), ' ', '" "') || '"')`
+    let result = `(${this.#match(node.columns, query)})`
     if (node.alias) {
       result += ` AS ${quoteAlias(node.alias, this.dialect)}`
     }
     return result
+  }
+
+  /** FTS5 takes one MATCH; several columns are a filter in its text, on the column named as the table. */
+  #match(columns: readonly ExpressionNode[], query: string): string {
+    const [first, ...others] = columns
+    if (first === undefined) return `'*' MATCH ${query}`
+    if (others.length === 0) return `${this.printExpression(first)} MATCH ${query}`
+    const table = this.#tableOf(first)
+    const names = columns.flatMap((c) =>
+      c.type === "column_ref" && first.type === "column_ref" && c.table === first.table
+        ? [`"${c.column.replaceAll('"', '""')}"`]
+        : [],
+    )
+    if (table === undefined || names.length < columns.length) {
+      throw new InvalidExpressionError(
+        "textSearch() over several columns needs columns of one FTS5 table that the statement reads itself, not through a subquery: SQLite searches them with one MATCH on the table.",
+      )
+    }
+    const hidden = quoteIdentifier(table.name, this.dialect)
+    const owner =
+      first.type === "column_ref" && first.table !== undefined
+        ? `${quoteIdentifier(first.table, this.dialect)}.`
+        : ""
+    const filter = quoteStringLiteral(`{${names.join(" ")}} : (`, this.dialect)
+    return `${owner}${hidden} MATCH (${filter} || ${query} || ')')`
   }
 
   /**

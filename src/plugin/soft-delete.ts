@@ -16,9 +16,11 @@ import {
   deriveTable,
   scopeDmlSources,
   scopeSelectSources,
+  searchTablesOver,
   sourceName,
+  withSearchTables,
 } from "./row-scope.ts"
-import type { RowScope } from "./row-scope.ts"
+import type { RowScope, SearchTables } from "./row-scope.ts"
 import { tableKey } from "./table-key.ts"
 import type { TableKeys } from "./table-key.ts"
 import type { PluginSchema, PluginTargets, SumakPlugin } from "./types.ts"
@@ -103,7 +105,10 @@ export class SoftDeletePlugin implements SumakPlugin {
   readonly targets: PluginTargets
   readonly rowScope: SumakPlugin["rowScope"]
 
-  constructor(config: SoftDeletePluginConfig, known?: TableKeys) {
+  readonly #search: SearchTables | undefined
+
+  constructor(config: SoftDeletePluginConfig, known?: TableKeys, search?: SearchTables) {
+    this.#search = search
     this.#config = config
     this.#known = known
     this.targets = {
@@ -116,7 +121,12 @@ export class SoftDeletePlugin implements SumakPlugin {
     this.#flag = config.flag ?? "timestamp"
     this.#column = config.column ?? (this.#flag === "timestamp" ? "deleted_at" : "deleted")
     this.#tables = new Set(config.tables)
-    this.rowScope = { plugin: "softDelete", tables: [...config.tables] }
+    this.rowScope = {
+      plugin: "softDelete",
+      tables: [
+        ...new Set([...config.tables, ...searchTablesOver(search, (key) => this.#tables.has(key))]),
+      ],
+    }
   }
 
   bind(schema: PluginSchema): SumakPlugin {
@@ -129,8 +139,16 @@ export class SoftDeletePlugin implements SumakPlugin {
     return new SoftDeletePlugin(this.#config, tables)
   }
 
+  forSearchTables(search: SearchTables): SumakPlugin {
+    return new SoftDeletePlugin(this.#config, this.#known, search)
+  }
+
+  #keyOf(ref: TableRefNode): string {
+    return tableKey(ref, this.#known ?? this.#tables)
+  }
+
   #listed(ref: TableRefNode): boolean {
-    return this.#tables.has(tableKey(ref, this.#known ?? this.#tables))
+    return this.#tables.has(this.#keyOf(ref))
   }
 
   /** Read the resolved configuration. Used by `db.softDelete()` / `db.restore()`. */
@@ -163,7 +181,7 @@ export class SoftDeletePlugin implements SumakPlugin {
 
   /** `onlyDeleted()` inverts the statement's own table; every other position still reads live rows. */
   #scope(mode: SoftDeleteMode | undefined): RowScope {
-    return {
+    const scope: RowScope = {
       plugin: "softDelete",
       flag: QueryFlags.SoftDeleteApplied,
       predicate: (table, qualifier, action, own) => {
@@ -172,6 +190,7 @@ export class SoftDeletePlugin implements SumakPlugin {
         return this.#condition(qualifier, own && mode === "only")
       },
     }
+    return withSearchTables(scope, this.#search, (table) => this.#keyOf(table))
   }
 
   #transformSelect(node: SelectNode): SelectNode {

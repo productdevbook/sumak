@@ -145,7 +145,8 @@ export interface LiveSchema {
  * inside a transaction that is always rolled back, both sides are read back through the catalog,
  * and a piece is taken as unchanged when the two reads are equal. Nothing is written to the
  * database. SQL Server does the same with scratch tables in the live schema, and compares a view's
- * stored text with the text the printer produces. MySQL cannot roll back DDL, so the desired tables
+ * stored text with the text the printer produces. A trigger of MySQL, SQLite and SQL Server is
+ * compared by its text, spaces and comments apart. MySQL cannot roll back DDL, so the desired tables
  * are created as session TEMPORARY tables on one pinned connection and dropped again; foreign keys
  * are compared from their definitions. An existing view on MySQL and an existing materialized view on
  * PostgreSQL are not compared: each gets a warning, or is rebuilt with `recreateViews`. The `sumak`

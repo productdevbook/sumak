@@ -22,6 +22,7 @@ import {
 } from "./live-sql.ts"
 import { nameConstraints, noteRenamed } from "./live-tables.ts"
 import type { Entry, LiveConstraint, LiveIndex, LiveTable } from "./live-tables.ts"
+import { readLiveTriggers } from "./live-triggers.ts"
 import type { LiveSchema } from "./live.ts"
 import { renamingOf, restoreNames, SAME_NAMES, shapeOfLive, shapeOfTables } from "./renames.ts"
 import type { Names } from "./renames.ts"
@@ -393,8 +394,21 @@ export async function readLiveMssql(
           }
         }
       }
+      const triggers = managed.has("triggers")
+        ? await readLiveTriggers({
+            db,
+            driver: tx,
+            dialect: "mssql",
+            namespace: schema,
+            declared: spec.triggers,
+            tables: desiredTables,
+            excluded,
+            renaming,
+            out,
+          })
+        : []
       result = {
-        before: brandedSchema(restoreNames(tables, renaming), views),
+        before: brandedSchema(restoreNames(tables, renaming), views, triggers),
         removals: out.removals,
         warnings: out.warnings,
       }

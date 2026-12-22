@@ -70,8 +70,21 @@ describe("Full-Text Search — dialect-specific printing", () => {
   describe("SQLite", () => {
     it("prints FTS5 MATCH", () => {
       const r = new SqlitePrinter().print(selectWithFts(ftsNode()))
-      expect(r.sql).toContain("MATCH")
+      expect(r.sql).toBe(
+        `SELECT * FROM "users" WHERE ("name" MATCH ('"' || replace(replace(?, '"', '""'), ' ', '" "') || '"'))`,
+      )
       expect(r.params).toEqual(["alice"])
+    })
+
+    it("hands the query over as FTS5 syntax for boolean mode", () => {
+      const print = (columns: string[]) =>
+        new SqlitePrinter().print(
+          selectWithFts(ftsNode({ mode: "boolean", columns: columns.map((c) => col(c)) })),
+        ).sql
+      expect(print(["name"])).toBe('SELECT * FROM "users" WHERE ("name" MATCH ?)')
+      expect(print(["name", `o"d'd`])).toBe(
+        `SELECT * FROM "users" WHERE ("users" MATCH ('{"name" "o""d''d"} : (' || ? || ')'))`,
+      )
     })
   })
 
