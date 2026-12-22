@@ -1,10 +1,18 @@
 import type { Deferrable } from "../ast/ddl-nodes.ts"
+import { parsePartitionBound } from "../introspect/pg-partitions.ts"
 import { oneOfExpression } from "../printer/ddl-types.ts"
 import { ColumnBuilder } from "../schema/column.ts"
 import type { ColumnDef } from "../schema/column.ts"
+import { partitionKey } from "../schema/partitions.ts"
 import { splitTableKey } from "../schema/table-key.ts"
 import { normalizeKeyDef, normalizeUniqueDef } from "../schema/table.ts"
-import type { IndexDef, NormalizedTable, TableConstraints } from "../schema/table.ts"
+import type {
+  IndexDef,
+  NormalizedTable,
+  PartitionBy,
+  PartitionDef,
+  TableConstraints,
+} from "../schema/table.ts"
 import type { SQLDialect } from "../types.ts"
 import { columnConstraintName, notNullCheckName } from "../utils/constraint-name.ts"
 import { deferrableClause } from "../utils/deferrable.ts"
@@ -43,6 +51,9 @@ export interface LiveTable {
   constraints: LiveConstraint[]
   indexes: LiveIndex[]
   partitioned?: boolean
+  partitionKey?: { readonly definition: string; readonly by: PartitionBy }
+  /** By the key a table with the name of the partition would have. */
+  partitions?: ReadonlyMap<string, string>
   /** The columns the plan renames, under their new names. */
   renamed?: ReadonlySet<string>
 }
@@ -348,6 +359,7 @@ export function mergeTable(
       : {}),
     indexes,
     ...(user.comment === undefined ? {} : { comment: user.comment }),
+    ...livePartitions(name, user, live, scratch, out),
   }
   if (dialect === "pg") {
     notePgTable(table, {
@@ -373,6 +385,43 @@ function columnKey(
   if (live.kind === "f") return def?.references
   if (live.kind !== "u" || def?.isUnique !== true) return undefined
   return def.uniqueDeferrable === undefined ? {} : { deferrable: def.uniqueDeferrable }
+}
+
+/**
+ * The partitioning as it stands in the live database, with the definition of the schema where both
+ * mean the same. A schema that does not say how a table is partitioned leaves it alone.
+ */
+function livePartitions(
+  name: string,
+  user: NormalizedTable,
+  live: LiveTable,
+  scratch: LiveTable | undefined,
+  out: Outcome,
+): Pick<NormalizedTable, "partitionBy" | "partitions"> {
+  const key = live.partitionKey
+  if (key === undefined) return {}
+  if (user.partitionBy === undefined) {
+    out.warnings.push(
+      `table "${name}" is partitioned by ${key.definition}, which the schema does not say; its partitions are not compared`,
+    )
+    return {}
+  }
+  const partitionBy =
+    scratch?.partitionKey?.definition === key.definition ? user.partitionBy : key.by
+  if (user.partitions === undefined) return { partitionBy }
+  const declared = new Map(
+    Object.entries(user.partitions).map(([own, def]) => [partitionKey(name, own), def]),
+  )
+  const partitions: Record<string, PartitionDef> = {}
+  for (const [own, bound] of live.partitions ?? []) {
+    const def = declared.get(own)
+    if (def === undefined) out.removals.push(`table ${own}`)
+    partitions[own] =
+      def !== undefined && scratch?.partitions?.get(own) === bound
+        ? def
+        : parsePartitionBound(bound)
+  }
+  return { partitionBy, partitions }
 }
 
 /** The column a CHECK proves NOT NULL, when it is the one a `safe` plan adds and drops again. */

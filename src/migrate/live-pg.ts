@@ -12,6 +12,7 @@ import type { Driver } from "../driver/types.ts"
 import { InvalidConfigError } from "../errors.ts"
 import { matchingNamespaces } from "../introspect/pg-namespaces.ts"
 import { introspectPgObjects } from "../introspect/pg-objects.ts"
+import { partitionByOf, readPartitions } from "../introspect/pg-partitions.ts"
 import { readGrantRows, readRoleRows } from "../introspect/pg-roles.ts"
 import { sequenceRows } from "../introspect/pg-sequences.ts"
 import type { SequenceRow } from "../introspect/pg-sequences.ts"
@@ -26,6 +27,7 @@ import type {
 } from "../introspect/types.ts"
 import { isSchema, managedKinds } from "../schema/define-schema.ts"
 import type { SchemaKind } from "../schema/define-schema.ts"
+import { mapPartitionBy } from "../schema/partitions.ts"
 import { sameRole } from "../schema/role.ts"
 import type { GrantDef, RoleDef } from "../schema/role.ts"
 import { sameSequence } from "../schema/sequence.ts"
@@ -211,6 +213,19 @@ async function readState(
       ...(r.partitioned ? { partitioned: true } : {}),
     })
   }
+  if ((tableRows as { partitioned?: boolean }[]).some((r) => r.partitioned === true)) {
+    const { keys, partitions } = await readPartitions(driver, ns)
+    for (const key of keys) {
+      const table = tables.get(qualify(ns, key.table))
+      if (table === undefined) continue
+      table.partitionKey = { definition: key.definition, by: partitionByOf(key) }
+      table.partitions = new Map(
+        partitions
+          .filter((r) => r.table === key.table)
+          .map((r) => [qualify(r.namespace, r.name), r.bound]),
+      )
+    }
+  }
   for (const r of columnRows as {
     tbl: string
     name: string
@@ -324,6 +339,7 @@ function tableTexts(old: LiveTable | undefined, next: LiveTable | undefined): Te
     pair(texts, i.tail, index?.tail)
     pair(texts, i.predicate, index?.predicate)
   }
+  pair(texts, old.partitionKey?.definition, next.partitionKey?.definition)
   return texts
 }
 
@@ -380,6 +396,14 @@ function underNewNames(live: PgState, names: Names, old: PgState, next: PgState)
         ...(i.predicate === undefined ? {} : { predicate: text(i.predicate) }),
         columns: i.columns.map(own),
       })),
+      ...(t.partitionKey === undefined
+        ? {}
+        : {
+            partitionKey: {
+              definition: text(t.partitionKey.definition),
+              by: mapPartitionBy(t.partitionKey.by, own),
+            },
+          }),
     })
   }
 
@@ -509,8 +533,16 @@ function withoutExcluded(
   const others = s.objects.triggers.filter((t) => !onKept(t))
   const usedFunction = (f: IntrospectedFunction): boolean =>
     others.some((t) => t.functionName === f.name && sameNs(t.functionSchema, f.schema))
+  const withoutPartitions = (t: LiveTable): LiveTable =>
+    t.partitions === undefined
+      ? t
+      : { ...t, partitions: new Map([...t.partitions].filter(([key]) => !excluded(key))) }
   return {
-    tables: new Map([...s.tables].filter(([key]) => !excluded(key))),
+    tables: new Map(
+      [...s.tables]
+        .filter(([key]) => !excluded(key))
+        .map(([key, t]) => [key, withoutPartitions(t)] as const),
+    ),
     matviews: s.matviews.filter(kept),
     objects: {
       ...s.objects,

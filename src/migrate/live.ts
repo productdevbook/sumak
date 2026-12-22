@@ -1,5 +1,6 @@
 import { unsupportedForm } from "../dialect/features.ts"
 import { InvalidConfigError } from "../errors.ts"
+import { partitionKey } from "../schema/partitions.ts"
 import { joinTableKey } from "../schema/table-key.ts"
 import { compileGlobs } from "../utils/globs.ts"
 import type { GlobList } from "../utils/globs.ts"
@@ -52,7 +53,12 @@ function assertNotExcluded(desired: SchemaLike, excludedBy: GlobList): void {
       "exclude",
     )
   }
-  for (const name of Object.keys(normalizeSchema(spec.tables))) refuse("table", name)
+  for (const [name, table] of Object.entries(normalizeSchema(spec.tables))) {
+    refuse("table", name)
+    for (const own of Object.keys(table.partitions ?? {})) {
+      refuse("partition", partitionKey(name, own))
+    }
+  }
   for (const v of Object.values(spec.views)) refuse("view", joinTableKey(v.schema, v.name))
 }
 

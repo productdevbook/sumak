@@ -27,6 +27,7 @@ import type { ColumnDef } from "../schema/column.ts"
 import { isSchema } from "../schema/define-schema.ts"
 import type { Schema } from "../schema/define-schema.ts"
 import { missingSyncTriggers, syncTriggerNames } from "../schema/fts5-sync.ts"
+import { assertPartitionNames, partitionsOf } from "../schema/partitions.ts"
 import type { GrantDef } from "../schema/role.ts"
 import { joinTableKey, splitTableKey } from "../schema/table-key.ts"
 import {
@@ -34,7 +35,7 @@ import {
   isNormalizedRecord,
   isTableDefinition,
   resolveCheckExpression,
-  withSqliteOptions,
+  withTableOptions,
 } from "../schema/table.ts"
 import type {
   IndexDef,
@@ -60,6 +61,7 @@ import {
 import { diffSearchTables, isSearchTable } from "./diff-fts5.ts"
 import { lowerSchema } from "./lower.ts"
 import { onlineTable } from "./online.ts"
+import { diffPartitions, partitionTables } from "./partitions.ts"
 import { rebuildSqliteTable } from "./rebuild-sqlite.ts"
 import { renameDefinitions, renameObjects, renamingOf, shapeOfTables } from "./renames.ts"
 import { assertNamespacesSupported, diffNamespaces, diffSequences } from "./schema-namespaces.ts"
@@ -275,7 +277,7 @@ export interface DiffOptions {
  * transaction on PG:
  *   1. DROP CONSTRAINT / DROP INDEX on surviving tables, and the indexes of tables about to be
  *      dropped (this releases every foreign key that points at a dropped table or column).
- *   2. DROP columns on surviving tables.
+ *   2. DROP columns and partitions on surviving tables.
  *   3. DROP tables no longer present, a table that references another dropped table first.
  *   4. CREATE new tables (with their FKs; FK targets already exist by
  *      virtue of depth-first creation below).
@@ -301,6 +303,7 @@ export function diffSchemas(
   const opts = { ...options, dialect }
   const beforeNorm = normalizeSchema(given.tables)
   const afterNorm = normalizeSchema(after.tables)
+  assertPartitionNames(afterNorm)
   for (const side of [
     { ...given, tables: Object.keys(beforeNorm) },
     { ...after, tables: Object.keys(afterNorm) },
@@ -410,7 +413,7 @@ export function diffSchemas(
     afterNorm,
   )
   for (const t of createdInOrder) {
-    additive.push(createTableFromSchema(t, afterNorm[t]!))
+    additive.push(createTableFromSchema(t, afterNorm[t]!), ...partitionTables(t, afterNorm[t]!))
   }
   additive.push(...sequenceDiff.owned)
 
@@ -1188,6 +1191,9 @@ function diffTable(
   // Comment changes never qualify as destructive — they're metadata
   // only — so they always land on the additive side.
   for (const n of commentNodesForTable(name, before, after, dialect)) result.additive.push(n)
+  const partitions = diffPartitions(name, before, after)
+  result.dropColumns.push(...partitions.drop)
+  result.additive.push(...partitions.change)
   return result
 }
 
@@ -1886,6 +1892,7 @@ function columnDefinitionFromDef(name: string, def: ColumnDef): ColumnDefinition
 }
 
 export function createTableFromSchema(name: string, table: NormalizedTable): CreateTableNode {
+  const partitioned = partitionsOf(name, table)
   return {
     type: "create_table",
     table: tableRefOf(name),
@@ -1895,6 +1902,7 @@ export function createTableFromSchema(name: string, table: NormalizedTable): Cre
     constraints: materializeConstraints(table.constraints),
     ...(table.strict ? { strict: true } : {}),
     ...(table.withoutRowid ? { withoutRowid: true } : {}),
+    ...(partitioned === undefined ? {} : { partitionBy: partitioned.by }),
   }
 }
 
@@ -1997,14 +2005,14 @@ export function normalizeSchema(schema: SchemaDef): Record<string, NormalizedTab
   const out: Record<string, NormalizedTable> = {}
   for (const [name, entry] of Object.entries(schema)) {
     if (isTableDefinition(entry)) {
-      out[name] = withSqliteOptions(
+      out[name] = withTableOptions(
         buildNormalized(entry.columns, entry.constraints, entry.indexes, entry.comment),
         entry,
       )
       continue
     }
     if (isNormalizedTable(entry)) {
-      out[name] = withSqliteOptions(
+      out[name] = withTableOptions(
         buildNormalized(entry.columns, entry.constraints, entry.indexes, entry.comment),
         entry,
       )

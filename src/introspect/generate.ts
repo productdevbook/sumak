@@ -126,7 +126,7 @@ function keyOf(names: Naming, table: string, column: string): string {
  *    are written in `indexes`.
  *  - A SQLite FTS5 table is `fts5(name, columns, options)`; the triggers it creates itself are not
  *    listed.
- *
+ *  - The `partitionBy` and `partitions` of a PostgreSQL partitioned table.
  *  - A generated column is `.generatedAlwaysAs(sql\`…\`)`, a column comment `.comment(…)` with
  *    the same text as a JSDoc block above the column.
  *
@@ -680,7 +680,8 @@ function renderTables(
       (t.constraints?.foreignKeys?.length ?? 0) > 0 ||
       (t.indexes?.length ?? 0) > 0 ||
       t.strict === true ||
-      t.withoutRowid === true
+      t.withoutRowid === true ||
+      t.partitionBy !== undefined
     if (t.fts5 !== undefined) {
       usedFactories.add("fts5")
       lines.push(`${indent}  ${identifier(t.name)}: fts5(${str(t.name)}, {`)
@@ -902,6 +903,17 @@ function renderTableOptions(
   const lines = [`${indent}  }, {`]
   if (t.strict) lines.push(`${indent}    strict: true,`)
   if (t.withoutRowid) lines.push(`${indent}    withoutRowid: true,`)
+  if (t.partitionBy !== undefined) {
+    const [strategy, columns] = Object.entries(t.partitionBy)[0]!
+    lines.push(`${indent}    partitionBy: { ${strategy}: ${list(t.name, columns)} },`)
+    lines.push(`${indent}    partitions: {`)
+    for (const [name, def] of Object.entries(t.partitions ?? {})) {
+      const fields = Object.entries(def).map(([key, value]) => `${key}: ${str(value)}`)
+      const code = def === "default" ? str(def) : `{ ${fields.join(", ")} }`
+      lines.push(`${indent}      ${identifier(name)}: ${code},`)
+    }
+    lines.push(`${indent}    },`)
+  }
   const checks = t.constraints?.checks ?? []
   const uniques = t.constraints?.uniques ?? []
   const foreignKeys = t.constraints?.foreignKeys ?? []

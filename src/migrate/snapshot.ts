@@ -16,6 +16,7 @@ import { ColumnBuilder } from "../schema/column.ts"
 import type { ColumnDef, IdentityOptions } from "../schema/column.ts"
 import { isSchema, managedKinds, manageKinds } from "../schema/define-schema.ts"
 import type { AnySchema } from "../schema/define-schema.ts"
+import { plainPartition } from "../schema/partitions.ts"
 import { grant, role } from "../schema/role.ts"
 import type { Privilege, RoleOptions } from "../schema/role.ts"
 import { sequence } from "../schema/sequence.ts"
@@ -34,6 +35,8 @@ import type {
   IndexColumn,
   IndexDef,
   NormalizedTable,
+  PartitionBy,
+  PartitionDef,
   TableConstraints,
 } from "../schema/table.ts"
 import { collationOn } from "../utils/collation.ts"
@@ -108,6 +111,8 @@ interface SnapshotTable {
   readonly comment?: string
   readonly strict?: true
   readonly withoutRowid?: true
+  readonly partitionBy?: PartitionBy
+  readonly partitions?: Readonly<Record<string, PartitionDef>>
   readonly fts5?: Fts5Options
 }
 
@@ -572,6 +577,13 @@ function serializeTable(key: string, table: NormalizedTable, dialect: Dialect, p
     comment: table.comment,
     strict: table.strict || undefined,
     withoutRowid: table.withoutRowid || undefined,
+    partitionBy: table.partitionBy,
+    partitions:
+      table.partitions === undefined
+        ? undefined
+        : Object.fromEntries(
+            Object.entries(table.partitions).map(([name, def]) => [name, plainPartition(def)]),
+          ),
     fts5: table.fts5,
   }
 }
@@ -796,6 +808,8 @@ function reviveTable(
     ...(table.comment === undefined ? {} : { comment: table.comment }),
     ...(table.strict ? { strict: true } : {}),
     ...(table.withoutRowid ? { withoutRowid: true } : {}),
+    ...(table.partitionBy === undefined ? {} : { partitionBy: table.partitionBy }),
+    ...(table.partitions === undefined ? {} : { partitions: table.partitions }),
     ...(table.fts5 === undefined ? {} : { fts5: table.fts5 }),
   }
 }

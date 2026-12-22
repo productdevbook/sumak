@@ -62,7 +62,7 @@ export interface OnlineDiff {
 export function onlineTable(input: OnlineInput): OnlineDiff {
   const { name, before, after, diff, safe } = input
   const live = facts.get(before.columns)
-  const partitioned = live?.partitioned === true
+  const partitioned = live?.partitioned === true || before.partitionBy !== undefined
   const table = tableRefOf(name)
   const base = splitTableKey(name).name
   const alter = (action: AlterTableAction): AlterTableNode => ({
