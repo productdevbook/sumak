@@ -156,7 +156,13 @@ describe("withReplicas() on SQLite", () => {
 
   it("filters rows by the plugins of the instance", async () => {
     const { db } = setup({
-      plugins: [multiTenant({ tables: ["users"], tenantId: (ctx) => ctx?.tenantId })],
+      plugins: [
+        multiTenant({
+          tables: ["users"],
+          column: "tenantId",
+          tenantId: (ctx) => ctx?.tenantId,
+        }),
+      ],
     })
     const names = (from: Db) => from.replica.selectFrom("users").select("name").many()
     expect(await names(db.withContext({ tenantId: 2 }))).toEqual([{ name: "first of tenant 2" }])
