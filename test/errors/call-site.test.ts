@@ -170,6 +170,39 @@ describe("errors: { callSite }", () => {
     expect(capture.mock.calls.filter(([target]) => !(target instanceof Error))).toHaveLength(1)
   })
 
+  it("takes no stack for a statement that succeeds", async () => {
+    const db = usersDb(
+      "pg",
+      mockDriver("pg", {
+        connection: "single",
+        query: async () => [{ id: 1 }],
+        execute: async () => ({ affected: 1 }),
+      }),
+    )
+    const capture = vi.spyOn(Error, "captureStackTrace")
+    await db.selectFrom("users").select("id").many()
+    await db.selectFrom("users").select("id").one()
+    await db.deleteFrom("users").allRows().exec()
+    await db.executeCompiled(query)
+    expect(capture).not.toHaveBeenCalled()
+  })
+
+  it("has the caller's frames when the client fails long after the call", async () => {
+    const db = usersDb(
+      "pg",
+      mockDriver("pg", {
+        connection: "pooled",
+        query: () => new Promise((_resolve, reject) => setTimeout(() => reject(cause), 5)),
+        execute: async () => ({ affected: 0 }),
+      }),
+    )
+    async function lateCaller() {
+      return await db.selectFrom("users").select("id").many()
+    }
+    const error = await rejection(lateCaller())
+    expect((error as DbError).stack!.split("    at caller\n")[1]).toContain("lateCaller")
+  })
+
   it.each(failures)("%s: false captures nothing", async (_name, run) => {
     const db = failingDb("pg", cause, { callSite: false })
     const capture = vi.spyOn(Error, "captureStackTrace")

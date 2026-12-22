@@ -611,7 +611,7 @@ export class Runner<O> {
 
   async exec(options?: RunOptions): Promise<ExecuteResult> {
     const exec = this.#executor()
-    return runExecute(exec.driver(), this.toSQL(), options, exec.runContext?.())
+    return await runExecute(exec.driver(), this.toSQL(), options, exec.runContext?.())
   }
 
   async many(options?: RunOptions): Promise<O[]> {

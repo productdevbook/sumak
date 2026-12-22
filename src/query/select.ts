@@ -2026,7 +2026,7 @@ export class SelectBuilder<
    * ```
    */
   async count(options?: RunOptions): Promise<number> {
-    return runCount(this.#ctx, countOf(this.build(), this.#sources()), options)
+    return await runCount(this.#ctx, countOf(this.build(), this.#sources()), options)
   }
 
   /**
@@ -2510,7 +2510,7 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect, Source = any> {
     where?: Predicate<{ [K in TableAlias<T>]: SelectRow<D, T> }>,
     options?: RunOptions,
   ): Promise<number> {
-    return runCount(this.#ctx, this.#countRows(table, where), options)
+    return await runCount(this.#ctx, this.#countRows(table, where), options)
   }
 
   /**

@@ -922,12 +922,12 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
       if (guarded) for (const row of rows) delete row[PACKET_COLUMN]
       return this.transformResult(rows)
     }
-    return runQuery(this.driver(), query, transform, options, this.runContext())
+    return await runQuery(this.driver(), query, transform, options, this.runContext())
   }
 
   /** Run a compiled statement that returns no rows. */
   async executeCompiledNoRows(query: CompiledQuery, options?: RunOptions): Promise<ExecuteResult> {
-    return runExecute(this.driver(), query, options, this.runContext())
+    return await runExecute(this.driver(), query, options, this.runContext())
   }
 }
 

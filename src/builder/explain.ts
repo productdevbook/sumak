@@ -43,7 +43,7 @@ export class ExplainBuilder {
     if (!this._executor) {
       throw new MissingDriverError()
     }
-    return runQuery(
+    return await runQuery(
       this._executor.driver(),
       this.toSQL(),
       (rows) => rows,
