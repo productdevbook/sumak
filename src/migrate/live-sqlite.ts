@@ -720,8 +720,10 @@ export async function readLiveSqlite(
         if (search === undefined) return managed ? undefined : "foreign"
         if (excluded(search)) return "foreign"
         const wanted = desiredTables[renaming.forward.table(search)]?.fts5
-        if (wanted?.sync === false) return managed ? undefined : "foreign"
-        return wanted === undefined ? undefined : "replaced"
+        if (wanted === undefined) return undefined
+        // fts5() makes triggers only for a table with content; under its names these are the user's.
+        const makesThem = wanted.content !== undefined && wanted.sync !== false
+        return makesThem ? "replaced" : managed ? undefined : "foreign"
       }
       const before =
         managed ||

@@ -43,12 +43,46 @@ describe("queries on an FTS5 table", () => {
       .select("rowid", "ownerId")
       .where(({ postsSearch }) => textSearch([postsSearch.body], "sqlite"))
     expect(query.toSQL()).toMatchObject({
-      sql: 'SELECT "rowid", "owner_id" AS "ownerId" FROM "postsSearch" WHERE ("body" MATCH ?)',
+      sql: `SELECT "rowid", "owner_id" AS "ownerId" FROM "postsSearch" WHERE ("body" MATCH ('"' || replace(replace(?, '"', '""'), ' ', '" "') || '"'))`,
       params: ["sqlite"],
     })
     expectTypeOf<Awaited<ReturnType<typeof query.many>>>().toEqualTypeOf<
       { rowid: number; ownerId: number }[]
     >()
+  })
+
+  it("search several columns by their database names, under an alias too", () => {
+    const filter = `('{"title" "owner_id"} : (' || ('"' || replace(replace(?, '"', '""'), ' ', '" "') || '"') || ')')`
+    expect(
+      db
+        .selectFrom("postsSearch")
+        .select("rowid")
+        .where(({ postsSearch: s }) => textSearch([s.title, s.ownerId], "a"))
+        .toSQL().sql,
+    ).toBe(`SELECT "rowid" FROM "postsSearch" WHERE ("postsSearch" MATCH ${filter})`)
+    expect(
+      db
+        .selectFrom("posts")
+        .innerJoin("postsSearch", "s", ({ posts, s }) => posts.id.eq(s.rowid))
+        .select(({ posts }) => ({ id: posts.id }))
+        .where(({ s }) => textSearch([s.title, s.ownerId], "a"))
+        .toSQL().sql,
+    ).toContain(`WHERE ("s"."postsSearch" MATCH ${filter})`)
+    expect(
+      db
+        .deleteFrom("postsSearch")
+        .where(({ postsSearch: s }) => textSearch([s.title, s.ownerId], "a"))
+        .toSQL().sql,
+    ).toBe(`DELETE FROM "postsSearch" WHERE ("postsSearch" MATCH ${filter})`)
+  })
+
+  it("refuse a search over the columns of two tables", () => {
+    const query = db
+      .selectFrom("notes")
+      .innerJoin("postsSearch", ({ notes, postsSearch }) => notes.rowid.eq(postsSearch.rowid))
+      .select(({ notes }) => ({ id: notes.rowid }))
+      .where(({ notes, postsSearch }) => textSearch([notes.label, postsSearch.title], "a"))
+    expect(() => query.toSQL()).toThrow("columns of one FTS5 table")
   })
 
   it("list the rowid for *, which SQLite leaves out of it", () => {

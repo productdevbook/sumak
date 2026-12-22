@@ -239,6 +239,65 @@ describe("an FTS5 table on another one", () => {
   })
 })
 
+describe("the text of a search", () => {
+  const search = async (
+    words: string,
+    {
+      columns = ["title", "body"],
+      mode,
+    }: { columns?: ("title" | "body")[]; mode?: "boolean" } = {},
+  ) => {
+    const rows = await dbOf(schemaOf())
+      .selectFrom("search")
+      .select("rowid")
+      .where(({ search }) =>
+        textSearch(
+          columns.map((c) => search[c]),
+          words,
+          { mode },
+        ),
+      )
+      .orderBy("rowid")
+      .many()
+    return rows.map((r) => r.rowid)
+  }
+
+  beforeEach(async () => {
+    await push(schemaOf())
+    seed()
+    raw.exec(`
+      INSERT INTO posts (id, title, body) VALUES (9, 'fox', 'NOT a dog, it''s a "wolf"');
+      INSERT INTO posts (id, title, body) VALUES (12, 'secret', 'one-off');
+    `)
+  })
+
+  it("is looked for in every column that is given", async () => {
+    expect(await search("fox")).toEqual([3, 9])
+    expect(await search("fox", { columns: ["body"] })).toEqual([3])
+    expect(await search("fox", { columns: ["title"] })).toEqual([9])
+    expect(await search("one fox")).toEqual([3])
+  })
+
+  it("is words and not FTS5 syntax", async () => {
+    expect(await search("one OR two")).toEqual([])
+    expect(await search("qui*")).toEqual([])
+    expect(await search("not dog")).toEqual([9])
+    expect(await search('it\'s  "wolf" ')).toEqual([9])
+    expect(await search("one-off")).toEqual([12])
+    expect(await search("title:secret")).toEqual([])
+    expect(await search("zebra) OR title:(secret", { columns: ["body"] })).toEqual([])
+    for (const text of ["", " ", '"', "(", "*", "-", "a AND", "NEAR(", "^", "{x}:"]) {
+      await expect(search(text), text).resolves.toBeInstanceOf(Array)
+    }
+  })
+
+  it('is FTS5 syntax in the mode "boolean"', async () => {
+    expect(await search("one OR two", { mode: "boolean" })).toEqual([3, 8, 12])
+    expect(await search("qui*", { mode: "boolean" })).toEqual([3])
+    await expect(search("a AND", { mode: "boolean" })).rejects.toThrow()
+  })
+})
+
 describe("an FTS5 table that holds its text", () => {
   const notes = (columns: any, options: Fts5Options = {}): AnySchema =>
     defineSchema({ tables: { notes: fts5("notes", columns, options) } })
@@ -259,6 +318,18 @@ describe("an FTS5 table that holds its text", () => {
     expect(
       (await rows("SELECT count(*) AS n FROM sqlite_master WHERE name LIKE '%sumak%'"))[0],
     ).toEqual({ n: 0 })
+  })
+
+  it("leaves a trigger alone that fills it and has the name of one fts5() makes", async () => {
+    const tables = { posts, notes: fts5("notes", { a: text() }) }
+    const schema = defineSchema({ casing: "snake_case", tables })
+    await push(schema)
+    raw.exec(
+      "CREATE TRIGGER notes_ai AFTER INSERT ON posts BEGIN INSERT INTO notes (rowid, a) VALUES (NEW.id, NEW.body); END",
+    )
+    expect(await live(schema)).toMatchObject({ sql: [], read: { removals: [] } })
+    const managed = schema.triggers(() => [])
+    expect((await live(managed)).read.removals).toEqual(["trigger notes_ai on posts"])
   })
 
   it("lists a dropped column as a removal", async () => {

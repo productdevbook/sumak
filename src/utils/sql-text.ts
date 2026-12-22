@@ -109,6 +109,8 @@ export function blockStep(
     case "CASE":
       return wordAt(tokens, at - 1) === "END" ? 0 : 1
     case "BEGIN":
+      // Any other BEGIN outside a dollar quote is a name there, of a parameter or a column.
+      if (dialect === "pg") return next === "ATOMIC" ? 1 : 0
       return NO_BLOCK.test(next) ? 0 : 1
     case "END":
       if (dialect === "mssql") return next === "CONVERSATION" ? 0 : -1

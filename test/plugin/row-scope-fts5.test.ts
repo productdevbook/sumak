@@ -37,7 +37,7 @@ describe("multiTenant over an FTS5 table", () => {
       .where(({ search }) => textSearch([search.body], "x"))
       .toSQL()
     expect(sql).toBe(
-      `SELECT "body" FROM "search" WHERE (("body" MATCH ?) AND ("rowid" IN (${OWN})))`,
+      `SELECT "body" FROM "search" WHERE (("body" MATCH ('"' || replace(replace(?, '"', '""'), ' ', '" "') || '"')) AND ("rowid" IN (${OWN})))`,
     )
     expect(params).toEqual(["x", 7])
   })

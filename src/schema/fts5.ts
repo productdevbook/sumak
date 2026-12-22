@@ -50,7 +50,8 @@ export const INTEGER_KEY = /^(?:small|big)?(?:integer|int|serial)$/i
  *   .select("rowid", "title")
  *   .where(({ postsSearch }) => textSearch([postsSearch.body], "sqlite"))
  *   .toSQL()
- * // SELECT "rowid", "title" FROM "postsSearch" WHERE ("body" MATCH ?)
+ * // SELECT "rowid", "title" FROM "postsSearch"
+ * //   WHERE ("body" MATCH ('"' || replace(replace(?, '"', '""'), ' ', '" "') || '"'))
  * ```
  */
 export function fts5<

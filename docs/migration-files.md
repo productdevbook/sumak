@@ -76,14 +76,14 @@ You can edit a generated file or write one yourself, named `<14 digits>_<name>.s
 
 | Line                                                                  | Meaning                                                                                        |
 | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `-- sumak:statement`                                                  | A statement begins. Without these lines the file is split at each `;`.                         |
+| `-- sumak:statement`                                                  | A statement begins. Without these lines the file is split at each `;` outside `BEGIN … END`.   |
 | `-- sumak:statement destructive`                                      | The same, for a statement that drops or narrows.                                               |
 | `-- sumak:transaction none`                                           | Runs outside a transaction. On SQLite `up` then needs `--no-lock`.                             |
 | `-- sumak:rebuild`                                                    | Rebuilds a SQLite table, with the rules of [a rebuild](./migrations.md#sqlite-table-rebuilds). |
 | `-- sumak:drops foreign key "posts" ("author_id") REFERENCES "users"` | The rebuild may lose this foreign key.                                                         |
 | `-- sumak:baseline`, `-- sumak:replaces <ids>`                        | Written by `baseline` and `squash`.                                                            |
 
-- Use `-- sumak:statement` before a trigger or a routine, because its body holds semicolons.
+- The semicolons inside `BEGIN … END` of a trigger or a routine and inside `$$ … $$` do not split the file, and on SQL Server a line `GO` does. `DELIMITER` is not SQL: leave it out.
 - `generate` writes `sumak:drops` when the schema removes the key. If a rebuild would lose a key that only the database has, `up` and `verify` fail and print the line to add.
 - An unknown `-- sumak:` line is an error.
 

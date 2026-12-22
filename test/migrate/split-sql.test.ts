@@ -187,6 +187,12 @@ describe("splitMigrationSql without markers", () => {
     expect(statements.map((s) => s.sql)).toEqual(["SELECT 0", body, "SELECT 2"])
   })
 
+  it("reads begin as the name of a parameter on PostgreSQL", () => {
+    const body = "CREATE FUNCTION f(begin int) RETURNS int LANGUAGE sql AS $$ SELECT begin; $$"
+    const { statements } = parseMigrationSql(`${body};\nSELECT 2;`, undefined, "pg")
+    expect(statements.map((s) => s.sql)).toEqual([body, "SELECT 2"])
+  })
+
   it("splits after BEGIN of a transaction", () => {
     expect(sqlOf("BEGIN; CREATE TABLE a (n int); COMMIT;")).toEqual([
       "BEGIN",

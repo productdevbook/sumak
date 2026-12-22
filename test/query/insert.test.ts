@@ -482,7 +482,7 @@ describe("INSERT SQL on every dialect", () => {
           ["sumak"],
         ],
         sqlite: [
-          'INSERT INTO "users" ("name", "age", "tenant_id", "active") SELECT "title" AS "name", "views" AS "age", "user_id" AS "tenant_id", ("title" MATCH ?) AS "active" FROM "posts"',
+          `INSERT INTO "users" ("name", "age", "tenant_id", "active") SELECT "title" AS "name", "views" AS "age", "user_id" AS "tenant_id", ("title" MATCH ('"' || replace(replace(?, '"', '""'), ' ', '" "') || '"')) AS "active" FROM "posts"`,
           ["sumak"],
         ],
         mssql: [

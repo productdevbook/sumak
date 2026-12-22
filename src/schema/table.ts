@@ -283,7 +283,7 @@ export interface Fts5Options<Column extends string = string> {
   readonly unindexed?: readonly Column[]
   /** The tokenizer with its arguments, as in `"porter unicode61 remove_diacritics 2"`. */
   readonly tokenize?: string
-  /** The lengths of the prefixes that get an index of their own, for searches like `"sql*"`. */
+  /** The lengths of the prefixes that get an index of their own, for searches like `"sql*"` in the mode `"boolean"`. */
   readonly prefix?: readonly number[]
   /** What is kept of each match; less than `"full"` is smaller and cannot search phrases. */
   readonly detail?: "full" | "column" | "none"
