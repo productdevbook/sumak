@@ -1016,7 +1016,8 @@ export declare function planMigration(db: MigrationDb, before: SchemaLike | Sche
  * inside a transaction that is always rolled back, both sides are read back through the catalog,
  * and a piece is taken as unchanged when the two reads are equal. Nothing is written to the
  * database. SQL Server does the same with scratch tables in the live schema, and compares a view's
- * stored text with the text the printer produces. MySQL cannot roll back DDL, so the desired tables
+ * stored text with the text the printer produces. A trigger of MySQL, SQLite and SQL Server is
+ * compared by its text, spaces and comments apart. MySQL cannot roll back DDL, so the desired tables
  * are created as session TEMPORARY tables on one pinned connection and dropped again; foreign keys
  * are compared from their definitions. An existing view on MySQL and an existing materialized view on
  * PostgreSQL are not compared: each gets a warning, or is rebuilt with `recreateViews`. The `sumak`
@@ -1079,8 +1080,10 @@ export declare function serializeSchema(schema: AnySchema | SchemaDef, dialect: 
 /**
  * Read a migration file: its headers and its statements. With a `-- sumak:statement` line in the
  * text the statements are what lies between those lines, so a `;` in the body of a function or a
- * trigger is safe. Without one the text is split at each `;` outside quotes, comments and
- * PostgreSQL dollar quotes; a trigger or routine with `BEGIN … END` then needs the markers.
+ * trigger is safe. Without one the text is split at each `;` outside quotes, comments, PostgreSQL
+ * dollar quotes and the `BEGIN … END` of a trigger or routine; one without `BEGIN … END` needs the
+ * markers. In a file for SQL Server a line `GO` ends a batch too. `DELIMITER` is not SQL and is not
+ * read.
  *
  * ```ts
  * import { splitMigrationSql } from "sumak/migrate"

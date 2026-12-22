@@ -1087,6 +1087,11 @@ export declare function tan<A extends Arg<Num>>(x: A): Expression<Maybe<A, numbe
  * query as a search box does (words, `"a phrase"`, `or`, `-not`) and never fails on it; it is
  * PostgreSQL only.
  *
+ * On SQLite the columns are those of one FTS5 table, and a row matches when it has every word of the
+ * query in them. The words are quoted, so nothing in the query is an operator of FTS5; the mode
+ * `"boolean"` hands it over as FTS5 syntax (`sql*`, `a OR b`, `"a phrase"`), which a user must not
+ * write: what FTS5 cannot read is an error, and it can name other columns.
+ *
  * @example
  * ```ts
  * import { textSearch } from "sumak/pg"

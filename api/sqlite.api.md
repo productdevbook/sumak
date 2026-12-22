@@ -71,6 +71,54 @@ export declare class CaseOnBuilder<V, T, N extends null | never> {
 export type ExtractField = "year" | "month" | "day" | "hour" | "minute" | "second" | "dow" | "doy" | "week" | "quarter" | "epoch" | "isoyear" | "isodow" | "millisecond" | "milliseconds" | "microsecond" | "microseconds" | "century" | "decade" | "millennium" | "timezone" | "timezone_hour" | "timezone_minute";
 ````
 
+## Fts5Options
+
+- stability: stable
+- declared in: dist/schema/table.d.mts
+
+````ts
+/**
+ * What `fts5()` takes besides the columns: the options of `CREATE VIRTUAL TABLE … USING fts5`.
+ *
+ * ```ts
+ * import { integer, text } from "sumak"
+ * import { fts5 } from "sumak/sqlite"
+ *
+ * fts5(
+ *   "notes",
+ *   { text: text().notNull(), userId: integer().notNull() },
+ *   { unindexed: ["userId"], tokenize: "trigram", prefix: [2, 3] },
+ * )
+ * ```
+ */
+export interface Fts5Options<Column extends string = string> {
+  /**
+   * The table of the schema whose text is indexed; every column of the FTS5 table is a column of
+   * it. Without it the FTS5 table holds the text itself.
+   */
+  readonly content?: string;
+  /** The column of `content` that is the `rowid` here. Default: its integer primary key. */
+  readonly contentRowid?: string;
+  /**
+   * Create the triggers `<name>_ai`, `<name>_ad` and `<name>_au` on `content`, which index each row
+   * that is inserted, deleted or updated. Default: true. `INSERT OR REPLACE` deletes the old row
+   * without its trigger unless `PRAGMA recursive_triggers` is on. With `false` the index is yours to
+   * keep in step.
+   */
+  readonly sync?: boolean;
+  /** Columns that are stored and returned but not searched. */
+  readonly unindexed?: readonly Column[];
+  /** The tokenizer with its arguments, as in `"porter unicode61 remove_diacritics 2"`. */
+  readonly tokenize?: string;
+  /** The lengths of the prefixes that get an index of their own, for searches like `"sql*"` in the mode `"boolean"`. */
+  readonly prefix?: readonly number[];
+  /** What is kept of each match; less than `"full"` is smaller and cannot search phrases. */
+  readonly detail?: "full" | "column" | "none";
+  /** `false` leaves out the sizes `textRank()` works with, which it then counts at each search. */
+  readonly columnsize?: boolean;
+}
+````
+
 ## Maybe
 
 - stability: stable
@@ -382,6 +430,52 @@ export declare function firstValue<A extends Arg<unknown>>(x: A): Expression<Of<
 
 ````ts
 export declare function floor<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>>;
+````
+
+## fts5
+
+- stability: stable
+- declared in: dist/schema/fts5.d.mts
+
+````ts
+/**
+ * A SQLite FTS5 table for `defineSchema()`: a table to search with `textSearch()`, `textRank()` and
+ * `highlight()`. It has the column `rowid` besides the ones you list.
+ *
+ * With `content` it is an index on another table: the text stays there, `rowid` is that table's key,
+ * and a migration also creates the triggers that keep the index in step. Without `content` it holds
+ * the text itself and you write to it like to any table.
+ *
+ * An FTS5 column has no type and no constraint in the database. `.notNull()`, `.oneOf()` and the
+ * column factory only say what TypeScript sees; anything else a column can declare throws.
+ *
+ * ```ts
+ * import { defineSchema, integer, sumak, text } from "sumak"
+ * import { fts5, sqliteDialect, textSearch } from "sumak/sqlite"
+ *
+ * const schema = defineSchema({
+ *   tables: {
+ *     posts: { id: integer().primaryKey(), title: text().notNull(), body: text().notNull() },
+ *     postsSearch: fts5(
+ *       "postsSearch",
+ *       { title: text().notNull(), body: text().notNull() },
+ *       { content: "posts", tokenize: "porter unicode61" },
+ *     ),
+ *   },
+ * })
+ * const db = sumak({ dialect: sqliteDialect(), schema })
+ *
+ * db.selectFrom("postsSearch")
+ *   .select("rowid", "title")
+ *   .where(({ postsSearch }) => textSearch([postsSearch.body], "sqlite"))
+ *   .toSQL()
+ * // SELECT "rowid", "title" FROM "postsSearch"
+ * //   WHERE ("body" MATCH ('"' || replace(replace(?, '"', '""'), ' ', '" "') || '"'))
+ * ```
+ */
+export declare function fts5<TName extends string, TColumns extends Record<string, ColumnBuilder<any, any, any>>>(name: TName, columns: TColumns, options?: Fts5Options<NoInfer<keyof TColumns & string>>): TableDefinition<TName, TColumns & {
+  rowid: ColumnBuilder<number, number | undefined, number, true>;
+}, never>;
 ````
 
 ## greatest
@@ -960,6 +1054,11 @@ export declare function textRank(search: ExpressionLike<boolean>): Expression<nu
  * Full-text search over columns: the printer picks the dialect's syntax. The mode `"web"` reads the
  * query as a search box does (words, `"a phrase"`, `or`, `-not`) and never fails on it; it is
  * PostgreSQL only.
+ *
+ * On SQLite the columns are those of one FTS5 table, and a row matches when it has every word of the
+ * query in them. The words are quoted, so nothing in the query is an operator of FTS5; the mode
+ * `"boolean"` hands it over as FTS5 syntax (`sql*`, `a OR b`, `"a phrase"`), which a user must not
+ * write: what FTS5 cannot read is an error, and it can name other columns.
  *
  * @example
  * ```ts
