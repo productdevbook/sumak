@@ -89,6 +89,8 @@ describe("bench/measure.ts", () => {
       "insert-many-100",
       "prepared-select-where-eq",
       "run-1",
+      "fresh-select-where-eq",
+      "fresh-update-where",
     ])
     for (const { name, calls, bySelf, byTotal } of report.profiles) {
       expect(calls, name).toBeGreaterThan(0)
