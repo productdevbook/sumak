@@ -45,7 +45,7 @@ node bench/measure.ts --rounds 0 --profile # only the profiles
 
 ### Where the time goes
 
-`--profile` runs seven scenarios of the head once more, each warmed up and in its own process, under `node --cpu-prof`. The report then lists for each the 25 functions with the most time of their own and the 25 with the most time together with what they call, with file and line in `src/` and the share of the time. The warm-up is not in it, the garbage collector is. CI does this in every run. `--profile-ms` (2000) is how long each is recorded.
+`--profile` runs nine scenarios of the head once more, each warmed up and in its own process, under `node --cpu-prof`. The report then lists for each the 25 functions with the most time of their own and the 25 with the most time together with what they call, with file and line in `src/` and the share of the time. The warm-up is not in it, the garbage collector is. CI does this in every run. `--profile-ms` (2000) is how long each is recorded.
 
 It also takes the cold start of the bundled PostgreSQL app apart: reading and compiling the file, evaluating the library, making the schema and the instance, and the first query. The times come from 15 new processes of each library without a profiler; the functions come from 8 profiled starts of sumak, `cold-pg-bundled-*.cpuprofile`, whose bundle keeps its names.
 
