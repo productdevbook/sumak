@@ -25,10 +25,17 @@ const clients: Record<Dialect, () => Promise<unknown>> = {
     return new Database(":memory:")
   },
   async mssql() {
-    await import("tarn")
-    await import("tedious")
+    const tarn = await import("tarn")
+    const tedious = await import("tedious")
     const { default: mssql } = await import("mssql")
-    return new mssql.ConnectionPool({ server: "127.0.0.1" })
+    return {
+      pool: new mssql.ConnectionPool({ server: "127.0.0.1" }),
+      tarn: { ...tarn, options: { min: 0, max: 10 } },
+      tedious: {
+        ...tedious,
+        connectionFactory: () => new tedious.Connection({ server: "127.0.0.1" }),
+      },
+    }
   },
 }
 

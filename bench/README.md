@@ -57,7 +57,7 @@ node bench/measure.ts --rounds 0 --profile # only the profiles
 
 **The first 100 calls** (`first-100-*`): five of these scenarios again, each in a process that has run nothing else, from the first call on and without any warm-up. That is what a server meets after a deploy, and a function after each cold start. The time is the mean of the 100 calls; loading the library and setting up its instance come before the clock.
 
-**Cold start** (`cold-*`): the import of a minimal app and its first query in a new process. Node.js and the database client are loaded before the clock starts. Once with the files of the package, once with the app bundled into one minified file.
+**Cold start** (`cold-*`): the import of a minimal app and its first query in a new process. Node.js is started and the database client is loaded and made before the clock starts. The app of each library does the same work: one table, the library's own adapter for the client, and one select, whose SQL and parameter are checked. On SQL Server kysely gets `tedious` and `tarn` instead of a pool of `mssql`, for which it has no adapter, and makes its pool from them. Once with the files of the package, once with the app bundled into one minified file.
 
 **Size**: that app for each dialect, bundled with esbuild and after gzip, without the database client. It has the adapter for the client in it; [`size.json`](./size.json), the budget `bun run size` checks, has not.
 

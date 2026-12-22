@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 
 import { describe, expect, it } from "vitest"
 
-import { appSource, DIALECTS } from "./src/apps.ts"
+import { appSource, CLIENTS, DIALECTS, isAppQuery } from "./src/apps.ts"
 import { cases } from "./src/cases.ts"
 import type { Library } from "./src/cases.ts"
 import { PREPARED_ARGS, preparedScenarios } from "./src/prepared.ts"
@@ -141,5 +141,31 @@ describe("the minimal apps", () => {
       expect(source, library).toMatch(/\bclient\b[^]*\bclient\b/)
     }
     expect(appSource("sumak", dialect, "/sumak")).toContain(`"/sumak/dist/${dialect}.mjs"`)
+  })
+
+  it.each(DIALECTS)("%s: no library makes the client itself", (dialect) => {
+    for (const library of LIBRARIES) {
+      const source = appSource(library, dialect, "/sumak")
+      const imported = [...source.matchAll(/from "([^"]+)"/g)].map(([, name]) => name!)
+      expect(imported.length, library).toBeGreaterThan(0)
+      expect(
+        imported.filter((name) => CLIENTS.includes(name.split("/")[0]!)),
+        library,
+      ).toEqual([])
+    }
+  })
+
+  it("print the same select, whatever quotes and placeholders it has", () => {
+    for (const sql of [
+      'SELECT "id", "name" FROM "users" WHERE ("id" = $1)',
+      "select `id`, `name` from `users` where `users`.`id` = ?",
+      "select [id], [name] from [users] where [users].[id] = @par0",
+    ])
+      expect(isAppQuery({ sql, params: [1] }), sql).toBe(true)
+    const sql = 'select "id", "name" from "users" where "id" = $1'
+    expect(isAppQuery({ sql, params: [] })).toBe(false)
+    expect(isAppQuery({ sql, params: [2] })).toBe(false)
+    expect(isAppQuery({ sql: 'select "id", "name" from "users"', params: [1] })).toBe(false)
+    expect(isAppQuery({ sql: 'select * from "users" where "id" = $1', params: [1] })).toBe(false)
   })
 })

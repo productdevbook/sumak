@@ -1,4 +1,5 @@
 import type { Library } from "./cases.ts"
+import type { Result } from "./scenarios.ts"
 
 export type Dialect = "pg" | "mysql" | "sqlite" | "mssql"
 
@@ -16,29 +17,26 @@ const SUMAK: Record<Dialect, { factory: string; driver: string; file: string; cl
     client: "client.promise()",
   },
   sqlite: { factory: "sqliteDialect", driver: "betterSqlite3Driver", file: "better-sqlite3" },
-  mssql: { factory: "mssqlDialect", driver: "mssqlDriver", file: "mssql" },
-}
-
-const KYSELY: Record<Dialect, { name: string; config: string; imports?: string }> = {
-  pg: { name: "PostgresDialect", config: "{ pool: client }" },
-  mysql: { name: "MysqlDialect", config: "{ pool: client }" },
-  sqlite: { name: "SqliteDialect", config: "{ database: client }" },
   mssql: {
-    name: "MssqlDialect",
-    imports: `import * as Tarn from "tarn"
-import * as Tedious from "tedious"
-`,
-    config: `{
-      tarn: { ...Tarn, options: { min: 0, max: 10 } },
-      tedious: {
-        ...Tedious,
-        connectionFactory: () => new Tedious.Connection({ server: "127.0.0.1" }),
-      },
-    }`,
+    factory: "mssqlDialect",
+    driver: "mssqlDriver",
+    file: "mssql",
+    client: "client.pool",
   },
 }
 
-const DRIZZLE: Record<Dialect, { driver: string; core: string; table: string; integer: string }> = {
+const KYSELY: Record<Dialect, { name: string; config: string }> = {
+  pg: { name: "PostgresDialect", config: "{ pool: client }" },
+  mysql: { name: "MysqlDialect", config: "{ pool: client }" },
+  sqlite: { name: "SqliteDialect", config: "{ database: client }" },
+  // kysely has no adapter for a pool of the package mssql: it pools connections of tedious itself.
+  mssql: { name: "MssqlDialect", config: "{ tarn: client.tarn, tedious: client.tedious }" },
+}
+
+const DRIZZLE: Record<
+  Dialect,
+  { driver: string; core: string; table: string; integer: string; client?: string }
+> = {
   pg: { driver: "node-postgres", core: "pg-core", table: "pgTable", integer: "integer" },
   mysql: { driver: "mysql2", core: "mysql-core", table: "mysqlTable", integer: "int" },
   sqlite: {
@@ -47,13 +45,20 @@ const DRIZZLE: Record<Dialect, { driver: string; core: string; table: string; in
     table: "sqliteTable",
     integer: "integer",
   },
-  mssql: { driver: "node-mssql", core: "mssql-core", table: "mssqlTable", integer: "int" },
+  mssql: {
+    driver: "node-mssql",
+    core: "mssql-core",
+    table: "mssqlTable",
+    integer: "int",
+    client: "client: client.pool",
+  },
 }
 
 /**
  * The smallest program that can run one typed query on a database: the library, its dialect, its
- * own adapter for the client, one table, one select. `first(client)` prints that select. sumak is
- * imported from `<root>/dist`.
+ * own adapter for the client, one table, one select. `first(client)` prints that select. The client
+ * comes ready from outside, so that no app pays for making one. sumak is imported from
+ * `<root>/dist`.
  */
 export function appSource(library: Library, dialect: Dialect, root: string): string {
   if (library === "sumak") {
@@ -77,9 +82,9 @@ export const first = (client) => {
 `
   }
   if (library === "kysely") {
-    const { name, config, imports = "" } = KYSELY[dialect]
+    const { name, config } = KYSELY[dialect]
     return `import { Kysely, ${name} } from "kysely"
-${imports}
+
 export const first = (client) => {
   const db = new Kysely({ dialect: new ${name}(${config}) })
   const query = db.selectFrom("users").select(["id", "name"]).where("id", "=", 1).compile()
@@ -87,7 +92,7 @@ export const first = (client) => {
 }
 `
   }
-  const { driver, core, table, integer } = DRIZZLE[dialect]
+  const { driver, core, table, integer, client = "client" } = DRIZZLE[dialect]
   return `import { eq } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/${driver}"
 import { ${integer}, ${table}, text } from "drizzle-orm/${core}"
@@ -97,10 +102,22 @@ const users = ${table}("users", {
   name: text("name").notNull(),
 })
 export const first = (client) => {
-  const db = drizzle({ client })
+  const db = drizzle({ ${client} })
   const query = db.select({ id: users.id, name: users.name }).from(users).where(eq(users.id, 1))
   const { sql, params } = query.toSQL()
   return { sql, params }
 }
 `
+}
+
+/** Whether an app printed the one select that all of them have to print. */
+export function isAppQuery({ sql, params }: Result): boolean {
+  const plain = sql
+    .toLowerCase()
+    .replaceAll(/["`[\]()]|\busers["`\]]?\./g, "")
+    .replaceAll(/\s*,\s*/g, ",")
+    .replaceAll(/[$@?]\w*/g, "?")
+  return (
+    plain === "select id,name from users where id = ?" && params.length === 1 && params[0] === 1
+  )
 }

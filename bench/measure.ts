@@ -17,7 +17,7 @@ import { gzipSync } from "node:zlib"
 
 import { build } from "esbuild"
 
-import { appSource, CLIENTS, DIALECTS } from "./src/apps.ts"
+import { appSource, CLIENTS, DIALECTS, isAppQuery } from "./src/apps.ts"
 import type { Dialect } from "./src/apps.ts"
 import type { Library } from "./src/cases.ts"
 import type { ColdOutput } from "./src/cold.ts"
@@ -276,8 +276,7 @@ function measureStarts(apps: readonly App[]): Starts {
             const { ms, query } = JSON.parse(
               node([script("cold.ts"), dialect, pathToFileURL(app[form]).href], sumakOf(contender)),
             ) as ColdOutput
-            if (!/users/.test(query.sql) || query.params[0] !== 1)
-              throw new Error(`the app printed ${JSON.stringify(query)}`)
+            if (!isAppQuery(query)) throw new Error(`the app printed ${JSON.stringify(query)}`)
             add(cold, name, contender, ms)
           } catch (error) {
             fail(contender, name, (error as Error).message)
