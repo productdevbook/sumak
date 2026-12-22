@@ -18,7 +18,6 @@ import type {
   ParamNode,
   QuantifiedExprNode,
   SelectNode,
-  SourceNode,
   TableFunctionNode,
   TableRefNode,
   UpdateNode,
@@ -58,9 +57,9 @@ export class SqlitePrinter extends BasePrinter {
   }
 
   /** What each statement being printed reads, the innermost last. */
-  #sources: (readonly SourceNode[])[] = []
+  #sources: (readonly NonNullable<SelectNode["from"]>[])[] = []
 
-  #reading(sources: readonly (SourceNode | undefined)[], print: () => string): string {
+  #reading(sources: readonly SelectNode["from"][], print: () => string): string {
     this.#sources.push(sources.filter((s) => s !== undefined))
     try {
       return print()
