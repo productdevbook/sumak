@@ -1,3 +1,4 @@
+import { freshScenarios } from "./fresh.ts"
 import { PREPARED_ARGS, preparedScenarios } from "./prepared.ts"
 import { rowsScenarios } from "./rows.ts"
 import { scenarios } from "./scenarios.ts"
@@ -5,7 +6,7 @@ import type { Result } from "./scenarios.ts"
 
 export type Library = "sumak" | "kysely" | "drizzle"
 
-export type Group = "compile" | "prepared" | "run"
+export type Group = "compile" | "fresh" | "prepared" | "run"
 
 interface Named {
   readonly name: string
@@ -61,6 +62,18 @@ export const cases: readonly Case[] = [
     ...noted(name),
     make: { sumak: () => sumak, kysely: () => kysely, drizzle: () => drizzle },
   })),
+  ...freshScenarios.map(({ name, sumak, kysely, drizzle }): Case => {
+    const counted = (run: typeof sumak) => () => {
+      let n = 0
+      return () => run(n++)
+    }
+    return {
+      kind: "query",
+      name,
+      group: "fresh",
+      make: { sumak: counted(sumak), kysely: counted(kysely), drizzle: counted(drizzle) },
+    }
+  }),
   ...preparedScenarios.map(({ name, sumak, kysely, drizzle }): Case => {
     const call = (make: typeof sumak) => () => {
       const fill = make()

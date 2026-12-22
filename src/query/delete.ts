@@ -511,6 +511,11 @@ export class DeleteBuilder<
    * ```
    */
   build(): DeleteNode {
+    return deepFreeze(this.#node())
+  }
+
+  /** The statement before it is frozen, for what no code outside sumak sees. */
+  #node(): DeleteNode {
     if (this.#built) return this.#built
     const st = this.#state
     const target = writeTarget(this.#ctx, st.table)
@@ -539,8 +544,8 @@ export class DeleteBuilder<
       }
     }
     if (st.aliases.length === 1) node = unqualifyStatement(node, st.alias)
-    this.#built = deepFreeze(node)
-    return this.#built
+    this.#built = node
+    return node
   }
 
   /**
@@ -791,11 +796,11 @@ export class DeleteBuilder<
   }
 
   [BATCH](): BatchEntry<WriteOutcome<O, ExecuteResult>> {
-    return batchEntry(this.#ctx, this.build(), { rowSchema: this.#state.rowSchema })
+    return batchEntry(this.#ctx, this.#node(), { rowSchema: this.#state.rowSchema })
   }
 
   #runner(): Runner<O> {
-    return new Runner<O>(this.#ctx, () => this.build(), this.#state.rowSchema)
+    return new Runner<O>(this.#ctx, () => this.#node(), this.#state.rowSchema)
   }
 }
 

@@ -1,0 +1,80 @@
+import fc from "fast-check"
+import { describe, expect, it } from "vitest"
+
+import type { ASTNode } from "../../src/ast/nodes.ts"
+import { statementInfoOf } from "../../src/driver/statement.ts"
+import type { SumakConfig } from "../../src/sumak.ts"
+import { sumak } from "../../src/sumak.ts"
+import { dialects } from "../query/fixture.ts"
+import { schema, statement, withOtherValues } from "./statements.ts"
+
+type Name = keyof typeof dialects
+type Options = Pick<SumakConfig<typeof schema>, "normalize" | "maxParameters" | "inList">
+
+const OPTIONS: readonly Options[] = [
+  {},
+  { normalize: false },
+  { maxParameters: 3 },
+  { inList: "array" },
+]
+
+/** An instance, and how many statements it has printed. */
+function instance(name: Name, options: Options) {
+  let printed = 0
+  const given = dialects[name]
+  const dialect = {
+    ...given,
+    createPrinter() {
+      printed++
+      return given.createPrinter()
+    },
+  }
+  const db = sumak({ dialect, schema, ...options } as SumakConfig<typeof schema>)
+  return { db, printed: () => printed }
+}
+
+/** Everything a caller can see of a compile, or the error it threw. */
+function outcome({ db }: ReturnType<typeof instance>, node: ASTNode): unknown {
+  try {
+    const query = db.internals().ctx.compile(node)
+    const info = statementInfoOf(query)
+    const plan = db.resultPlan(node)
+    return {
+      query,
+      facts: info?.facts,
+      label: info?.label,
+      hidden: info?.sensitiveParams(query.params.length),
+      decoded: plan?.columns.map(({ key }) => key),
+      bigint: plan?.bigint,
+    }
+  } catch (error) {
+    const { name, message, code } = error as Error & { code?: unknown }
+    return { name, message, code }
+  }
+}
+
+describe.each(Object.keys(dialects) as Name[])("statements an instance has seen on %s", (name) => {
+  it("compile to what a new instance makes of them", () => {
+    let reused = 0
+    fc.assert(
+      fc.property(
+        fc.array(statement, { minLength: 1, maxLength: 4 }),
+        fc.constantFrom(...OPTIONS),
+        (nodes, options) => {
+          const warm = instance(name, options)
+          for (let call = 0; call < 6; call++) {
+            for (const node of nodes) {
+              const given = withOtherValues(node, call)
+              const before = warm.printed()
+              const got = outcome(warm, given)
+              if (warm.printed() === before && "query" in (got as object)) reused++
+              expect(got).toEqual(outcome(instance(name, options), given))
+            }
+          }
+        },
+      ),
+      { numRuns: 150 },
+    )
+    expect(reused).toBeGreaterThan(100)
+  })
+})

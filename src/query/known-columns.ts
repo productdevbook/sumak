@@ -25,6 +25,41 @@ export interface VisibleCte extends Pick<CTENode, "search" | "cycle"> {
   readonly recursive?: boolean
 }
 
+/** The columns of one table of a schema: one object for every statement that reads it. */
+class TableColumns implements KnownColumns {
+  readonly #columns: Readonly<Record<string, unknown>>
+  /** What a callback gets for this table, by its alias; `scope.ts` fills it. */
+  readonly rows = new Map<string, object>()
+
+  constructor(columns: Readonly<Record<string, unknown>>) {
+    this.#columns = columns
+  }
+
+  has(name: string): boolean {
+    return Object.hasOwn(this.#columns, name)
+  }
+
+  names(): string[] {
+    return Object.keys(this.#columns)
+  }
+}
+
+const known = new WeakMap<object, TableColumns>()
+
+function tableColumns(columns: Readonly<Record<string, unknown>>): TableColumns {
+  let found = known.get(columns)
+  if (found === undefined) {
+    found = new TableColumns(columns)
+    known.set(columns, found)
+  }
+  return found
+}
+
+/** The rows shared between statements, or `undefined` when `columns` are those of one statement. */
+export function sharedRows(columns: KnownColumns | undefined): Map<string, object> | undefined {
+  return columns instanceof TableColumns ? columns.rows : undefined
+}
+
 export type ScopeRef = NonNullable<SelectNode["from"]> | JoinNode["table"]
 
 const ofSet = (names: ReadonlySet<string>): KnownColumns => ({
@@ -75,10 +110,7 @@ function columnsOfRef(
   }
   if (schema === undefined) return undefined
   const table = findTable(schema.normalized, ref)?.table
-  if (table !== undefined) {
-    const columns = table.columns
-    return { has: (name) => Object.hasOwn(columns, name), names: () => Object.keys(columns) }
-  }
+  if (table !== undefined) return tableColumns(table.columns)
   const view = findTable(schema.objects.views, ref)?.table
   return view === undefined ? undefined : viewColumns(view, schema)
 }
@@ -109,6 +141,31 @@ export function outputColumns(
   return ofSet(out)
 }
 
+/** A source of a statement, whose columns are looked up when they are first asked for. */
+class Source implements ScopeSource {
+  readonly alias: string
+  readonly #ref: ScopeRef
+  readonly #schema: AnySchema | undefined
+  readonly #ctes: readonly VisibleCte[]
+  #resolved = false
+  #columns: KnownColumns | undefined
+
+  constructor(ref: ScopeRef, schema: AnySchema | undefined, ctes: readonly VisibleCte[]) {
+    this.alias = ref.alias ?? (ref.type === "table_ref" ? ref.name : "")
+    this.#ref = ref
+    this.#schema = schema
+    this.#ctes = ctes
+  }
+
+  get columns(): KnownColumns | undefined {
+    if (!this.#resolved) {
+      this.#columns = columnsOfRef(this.#ref, this.#schema, this.#ctes)
+      this.#resolved = true
+    }
+    return this.#columns
+  }
+}
+
 /** The aliases a statement can read, each with the columns it is known to have. */
 export function scopeSources(
   refs: readonly (ScopeRef | undefined)[],
@@ -117,19 +174,7 @@ export function scopeSources(
 ): ScopeSource[] {
   const sources: ScopeSource[] = []
   for (const ref of refs) {
-    if (ref === undefined) continue
-    let resolved = false
-    let columns: KnownColumns | undefined
-    sources.push({
-      alias: ref.alias ?? (ref.type === "table_ref" ? ref.name : ""),
-      get columns() {
-        if (!resolved) {
-          columns = columnsOfRef(ref, schema, ctes)
-          resolved = true
-        }
-        return columns
-      },
-    })
+    if (ref !== undefined) sources.push(new Source(ref, schema, ctes))
   }
   return sources
 }

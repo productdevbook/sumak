@@ -103,8 +103,8 @@ src/query/
   insert.ts json-from.ts json-queries.ts json-shape.ts known-columns.ts map-names.ts merge.ts
   output-tags.ts page.ts param-codecs.ts ranges.ts raw.ts relation-filters.ts row-count.ts
   row-types.ts rule-call.ts schema-root.ts scope-resolve.ts scope.ts select.ts soft-delete.ts
-  sources.ts spatial.ts sql.ts table-functions.ts trigram.ts unnest.ts update.ts where-eq.ts
-  with-relations.ts write-root.ts write.ts
+  sources.ts spatial.ts sql.ts statement-cache.ts statement-key.ts table-functions.ts trigram.ts
+  unnest.ts update.ts where-eq.ts with-relations.ts write-root.ts write.ts
 src/schema/
   array-type.ts catalog.ts codec.ts column.ts define-schema.ts dialect-types.ts index.ts name-map.ts
   named-enum.ts object-keys.ts param-type.ts pg-types.ts range.ts relations.ts role.ts row-check.ts

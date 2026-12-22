@@ -488,6 +488,11 @@ export class MergeBuilder<
    * ```
    */
   build(): MergeNode {
+    return deepFreeze(this.#node())
+  }
+
+  /** The statement before it is frozen, for what no code outside sumak sees. */
+  #node(): MergeNode {
     if (this.#built) return this.#built
     const st = this.#state
     if (st.whens.length === 0) {
@@ -506,10 +511,9 @@ export class MergeBuilder<
       ctes: [...st.ctes],
     }
     if (st.label !== undefined) node.label = st.label
-    const built = deepFreeze(node)
     const target = this.#write()
-    if (!hasThunks(target, "defaultFn") && !hasThunks(target, "onUpdateFn")) this.#built = built
-    return built
+    if (!hasThunks(target, "defaultFn") && !hasThunks(target, "onUpdateFn")) this.#built = node
+    return node
   }
 
   #withApplicationValues(when: When): When {
@@ -823,11 +827,11 @@ export class MergeBuilder<
   }
 
   [BATCH](): BatchEntry<WriteOutcome<O, ExecuteResult>> {
-    return batchEntry(this.#ctx, this.build(), { rowSchema: this.#state.rowSchema })
+    return batchEntry(this.#ctx, this.#node(), { rowSchema: this.#state.rowSchema })
   }
 
   #runner(): Runner<O> {
-    return new Runner<O>(this.#ctx, () => this.build(), this.#state.rowSchema)
+    return new Runner<O>(this.#ctx, () => this.#node(), this.#state.rowSchema)
   }
 }
 

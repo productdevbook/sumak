@@ -118,6 +118,7 @@ export class BasePrinter implements Printer {
   protected params: unknown[] = []
   protected paramTypes: (ParamType | undefined)[] = []
   visibleParams: Set<number> | undefined
+  bound: ParamNode[] | undefined
   protected dialect: SQLDialect
   protected info: DialectLike
   /**
@@ -145,6 +146,7 @@ export class BasePrinter implements Printer {
     this.params = []
     this.paramTypes = []
     this.visibleParams = undefined
+    if (this.bound !== undefined) this.bound = []
     this.inline = options?.inline === true
     this.#pretty = options?.pretty === true
     this.depth = 0
@@ -1152,6 +1154,7 @@ export class BasePrinter implements Printer {
   protected printParam(node: ParamNode): string {
     const slot = this.bindSlot(node.value, node.codec, node.column, node.paramType)
     if (node.visible && !this.inline) this.markVisible()
+    this.bound?.push(node)
     return slot
   }
 

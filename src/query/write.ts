@@ -681,7 +681,7 @@ export class Runner<O> {
   }): ExplainBuilder {
     const node: ExplainNode = {
       type: "explain",
-      statement: this.#build() as ExplainNode["statement"],
+      statement: deepFreeze(this.#build()) as ExplainNode["statement"],
       analyze: options?.analyze,
       format: options?.format,
     }
@@ -695,7 +695,7 @@ export class Runner<O> {
 
   toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P, O> {
     return compiledFor<P, O>(
-      withLateDefaults(this.#build),
+      deepFreeze(withLateDefaults(this.#build)),
       "the write root",
       this.#ctx.dialect.createPrinter(),
       this.#ctx.compile,
