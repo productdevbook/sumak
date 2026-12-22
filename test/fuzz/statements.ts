@@ -396,7 +396,7 @@ const insert: fc.Arbitrary<InsertNode> = fc
       returning,
       onConflict: rarely(
         fc.record({
-          columns: fc.constant(["id"]),
+          columns: fc.constant<string[]>(["id"]),
           action: fc.oneof(
             fc.constant("nothing" as const),
             fc.record({ set: fc.array(assignment, { minLength: 1, maxLength: 2 }) }),

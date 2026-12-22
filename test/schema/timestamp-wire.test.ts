@@ -112,7 +112,7 @@ describe("a timestamp column", () => {
 
   it("refuses an invalid date by the name of the column", () => {
     expect(() => paramsOn(pgDialect(), new Date(Number.NaN))).toThrow(
-      /"at" takes a Date or an ISO-8601 string with an offset/,
+      /"events\.at" takes a Date or an ISO-8601 string with an offset/,
     )
   })
 })
