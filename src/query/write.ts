@@ -1,6 +1,5 @@
 import { param as rawParam } from "../ast/expression.ts"
 import type {
-  ASTNode,
   ConflictKey,
   DeleteNode,
   ExplainNode,
@@ -20,7 +19,6 @@ import type { CompiledQueryFn } from "../builder/compiled.ts"
 import { ExplainBuilder } from "../builder/explain.ts"
 import { compiledFor } from "../builder/runners.ts"
 import {
-  resultTransformer,
   runExecute,
   runFirst,
   runOne,
@@ -41,9 +39,8 @@ import {
   InvalidParameterError,
 } from "../errors.ts"
 import { LateValue, lateDefaultsActive, withLateDefaults } from "../plugin/late-bound.ts"
-import { deriveResultContext } from "../plugin/result-context.ts"
-import { schemaTableKeys } from "../plugin/table-key.ts"
 import type { Problem } from "../problem.ts"
+import type { Codec } from "../schema/codec.ts"
 import type { ColumnBuilder } from "../schema/column.ts"
 import type { StandardSchemaV1 } from "../schema/standard-schema.ts"
 import type { IndexDef, TableConstraints } from "../schema/table.ts"
@@ -51,6 +48,8 @@ import type { ColumnType, InsertType, SelectType, UpdateType } from "../schema/t
 import type { CompiledQuery } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import type { QueryContext } from "./context.ts"
+import { compileDraft, rowQuery } from "./draft.ts"
+import type { Draft } from "./draft.ts"
 import type { ExpressionLike } from "./expression.ts"
 import { Aliased, OrderTerm, isExpressionValue, orderNode, withAlias } from "./expression.ts"
 import { deepFreeze } from "./freeze.ts"
@@ -324,6 +323,63 @@ export function valueNode(value: unknown, target?: WriteTarget, column?: string)
   return Object.freeze(rawParam(0, value))
 }
 
+/** One row of an INSERT; the rows of one shape share `columns`. */
+export interface RowCells {
+  readonly columns: readonly string[]
+  readonly cells: readonly ExpressionNode[]
+}
+
+interface CellColumn {
+  readonly name: string
+  readonly codec: Codec | undefined
+  readonly label: string | undefined
+}
+
+/** Reads row objects into cells; what the schema says of a column is looked up once for all rows. */
+export function rowReader(target: WriteTarget | undefined): (row: object) => RowCells {
+  const known = new Map<string, CellColumn>()
+  const columnFor = (name: string): CellColumn => {
+    let column = known.get(name)
+    if (column === undefined) {
+      checkWritable(target, name, true)
+      const codec = target === undefined ? undefined : columnOf(target, name)?._def.codec
+      const label = codec === undefined ? undefined : `${target!.table}.${name}`
+      column = { name, codec, label }
+      known.set(name, column)
+    }
+    return column
+  }
+  let shape: readonly CellColumn[] = []
+  let columns: readonly string[] = []
+  return (row) => {
+    const cells: ExpressionNode[] = []
+    let own: CellColumn[] | undefined
+    for (const name of Object.keys(row)) {
+      const value = (row as Readonly<Record<string, unknown>>)[name]
+      if (value === undefined) continue
+      let column = own === undefined ? shape[cells.length] : undefined
+      if (column?.name !== name) {
+        own ??= shape.slice(0, cells.length)
+        column = columnFor(name)
+        own.push(column)
+      }
+      cells.push(cellNode(value, column))
+    }
+    if (own === undefined && cells.length < shape.length) own = shape.slice(0, cells.length)
+    if (own !== undefined) {
+      shape = own
+      columns = own.map((column) => column.name)
+    }
+    return { columns, cells }
+  }
+}
+
+/** Not frozen: `build()` freezes the statement before code outside sumak can hold it. */
+function cellNode(value: unknown, { codec, label }: CellColumn): ExpressionNode {
+  if (isExpressionValue(value)) return value.node
+  return codec === undefined ? rawParam(0, value) : rawParam(0, value, codec, label)
+}
+
 /**
  * Refuses a column the schema does not have, or one the database computes. An identity-always
  * column passes when `identityOk` is set, for the INSERT that checks `OVERRIDING SYSTEM VALUE`
@@ -360,12 +416,20 @@ export function checkIdentityWrites(
 
 type Thunk = "defaultFn" | "onUpdateFn"
 
+const thunksOf = new WeakMap<WriteTarget["columns"], Readonly<Record<Thunk, readonly string[]>>>()
+
 /** The columns of `target` an application function fills in. */
-export function thunkColumns(target: WriteTarget | undefined, kind: Thunk): string[] {
+export function thunkColumns(target: WriteTarget | undefined, kind: Thunk): readonly string[] {
   if (target === undefined) return []
-  return Object.entries(target.columns).flatMap(([key, builder]) =>
-    builder._def[kind] === undefined ? [] : [key],
-  )
+  const { columns } = target
+  let found = thunksOf.get(columns)
+  if (found === undefined) {
+    const having = (which: Thunk): readonly string[] =>
+      Object.keys(columns).filter((key) => columns[key]!._def[which] !== undefined)
+    found = { defaultFn: having("defaultFn"), onUpdateFn: having("onUpdateFn") }
+    thunksOf.set(columns, found)
+  }
+  return found[kind]
 }
 
 /** Whether a statement on `target` calls application functions each time it is built. */
@@ -577,21 +641,23 @@ export function joinOf(
 /** What the run methods of a write builder need from its context. */
 export class Runner<O> {
   readonly #ctx: QueryContext
-  readonly #build: () => ASTNode
+  readonly #draft: () => Draft
   readonly #rowSchema: StandardSchemaV1 | undefined
 
-  constructor(ctx: QueryContext, build: () => ASTNode, rowSchema?: StandardSchemaV1) {
+  constructor(ctx: QueryContext, draft: () => Draft, rowSchema?: StandardSchemaV1) {
     this.#ctx = ctx
-    this.#build = build
+    this.#draft = draft
     this.#rowSchema = rowSchema
   }
 
   toSQL(options?: { pretty?: boolean }): CompiledQuery {
-    return this.#ctx.compile(this.#build(), undefined, { pretty: options?.pretty === true })
+    return options?.pretty === true
+      ? this.#ctx.compile(this.#draft().node, undefined, { pretty: true })
+      : compileDraft(this.#ctx, this.#draft())
   }
 
   toDebugSQL(): string {
-    return this.#ctx.compile(this.#build(), undefined, { inline: true }).sql
+    return this.#ctx.compile(this.#draft().node, undefined, { inline: true }).sql
   }
 
   #executor(): SumakExecutor {
@@ -602,13 +668,13 @@ export class Runner<O> {
     return exec
   }
 
-  #rowsAst(): ASTNode {
-    const ast = this.#build()
-    const returning = (ast as { returning?: readonly unknown[] }).returning
+  #rowsDraft(): Draft {
+    const draft = this.#draft()
+    const { returning } = draft.raw as { returning?: readonly unknown[] }
     if (returning !== undefined && returning.length === 0) {
-      throw new NoReturningError(ast.type)
+      throw new NoReturningError(draft.raw.type)
     }
-    return ast
+    return draft
   }
 
   async exec(options?: RunOptions): Promise<ExecuteResult> {
@@ -618,40 +684,28 @@ export class Runner<O> {
 
   async many(options?: RunOptions): Promise<O[]> {
     const exec = this.#executor()
-    const ast = this.#rowsAst()
-    const rows = await runQuery(
-      exec.driver(),
-      this.#ctx.compile(ast),
-      resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
-      options,
-      exec.runContext?.(),
-    )
+    const statement = this.#rowsDraft()
+    const driver = exec.driver()
+    const { query, transform } = rowQuery(this.#ctx, exec, statement)
+    const rows = await runQuery(driver, query, transform, options, exec.runContext?.())
     return (await validatedRows(this.#rowSchema, rows)) as unknown as O[]
   }
 
   async one(options?: OneOptions): Promise<O> {
     const exec = this.#executor()
-    const ast = this.#rowsAst()
-    const row = await runOne(
-      exec.driver(),
-      this.#ctx.compile(ast),
-      resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
-      options,
-      exec.runContext?.(),
-    )
+    const statement = this.#rowsDraft()
+    const driver = exec.driver()
+    const { query, transform } = rowQuery(this.#ctx, exec, statement)
+    const row = await runOne(driver, query, transform, options, exec.runContext?.())
     return (await validatedRow(this.#rowSchema, row, 0)) as unknown as O
   }
 
   async first(options?: RunOptions): Promise<O | null> {
     const exec = this.#executor()
-    const ast = this.#rowsAst()
-    const row = await runFirst(
-      exec.driver(),
-      this.#ctx.compile(ast),
-      resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
-      options,
-      exec.runContext?.(),
-    )
+    const statement = this.#rowsDraft()
+    const driver = exec.driver()
+    const { query, transform } = rowQuery(this.#ctx, exec, statement)
+    const row = await runFirst(driver, query, transform, options, exec.runContext?.())
     return (row && (await validatedRow(this.#rowSchema, row, 0))) as unknown as O | null
   }
 
@@ -662,15 +716,11 @@ export class Runner<O> {
   }
 
   async *#rows(exec: SumakExecutor, options?: StreamOptions): AsyncIterable<O> {
-    const ast = this.#rowsAst()
+    const statement = this.#rowsDraft()
+    const driver = exec.driver()
+    const { query, transform } = rowQuery(this.#ctx, exec, statement)
     let index = 0
-    for await (const row of runStream(
-      exec.driver(),
-      this.#ctx.compile(ast),
-      resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
-      options,
-      exec.runContext?.(),
-    )) {
+    for await (const row of runStream(driver, query, transform, options, exec.runContext?.())) {
       yield (await validatedRow(this.#rowSchema, row, index++)) as unknown as O
     }
   }
@@ -681,7 +731,7 @@ export class Runner<O> {
   }): ExplainBuilder {
     const node: ExplainNode = {
       type: "explain",
-      statement: deepFreeze(this.#build()) as ExplainNode["statement"],
+      statement: deepFreeze(this.#draft().node) as ExplainNode["statement"],
       analyze: options?.analyze,
       format: options?.format,
     }
@@ -695,7 +745,7 @@ export class Runner<O> {
 
   toCompiled<P extends Record<string, unknown> = Record<string, unknown>>(): CompiledQueryFn<P, O> {
     return compiledFor<P, O>(
-      deepFreeze(withLateDefaults(this.#build)),
+      deepFreeze(withLateDefaults(() => this.#draft().node)),
       "the write root",
       this.#ctx.dialect.createPrinter(),
       this.#ctx.compile,

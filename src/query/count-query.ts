@@ -1,13 +1,12 @@
 import type { ColumnRefNode, ExpressionNode, SelectNode } from "../ast/nodes.ts"
 import { outputName } from "../ast/output-name.ts"
 import { ASTWalker } from "../ast/walker.ts"
-import { MissingDriverError, resultTransformer, runOne } from "../driver/execute.ts"
+import { MissingDriverError, runOne } from "../driver/execute.ts"
 import type { RunOptions } from "../driver/execute.ts"
 import { InvalidQueryError } from "../errors.ts"
-import { deriveResultContext } from "../plugin/result-context.ts"
-import { schemaTableKeys } from "../plugin/table-key.ts"
 import { cutsRows, hasDistinctOn } from "../printer/set-operation.ts"
 import type { QueryContext } from "./context.ts"
+import { Draft, rowQuery } from "./draft.ts"
 import { deepFreeze } from "./freeze.ts"
 import type { ScopeSource } from "./known-columns.ts"
 
@@ -146,12 +145,8 @@ export async function runCount(
 ): Promise<number> {
   const exec = ctx.executor
   if (!exec) throw new MissingDriverError()
-  const row = await runOne(
-    exec.driver(),
-    ctx.compile(node),
-    resultTransformer(exec, deriveResultContext(node, schemaTableKeys(ctx.schema))),
-    options,
-    exec.runContext?.(),
-  )
+  const driver = exec.driver()
+  const { query, transform } = rowQuery(ctx, exec, new Draft(node))
+  const row = await runOne(driver, query, transform, options, exec.runContext?.())
   return row["count"] as number
 }

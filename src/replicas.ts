@@ -7,6 +7,7 @@ import { closeDriver } from "./driver/close.ts"
 import { gatedDriver } from "./driver/scope.ts"
 import type { Driver, QueryTarget } from "./driver/types.ts"
 import { InvalidArgumentError, InvalidConfigError, InvalidQueryError } from "./errors.ts"
+import type { PluginManager } from "./plugin/plugin-manager.ts"
 import type { SumakPlugin } from "./plugin/types.ts"
 import { withBigintParams } from "./printer/integers.ts"
 import { SchemaRoot } from "./query/schema-root.ts"
@@ -31,13 +32,26 @@ interface ReplicaConnection {
   readonly reader: Driver
   readonly dialect: Dialect<SQLDialect>
   /** Its own: the primary's driver may take integers in another form, and more parameters. */
-  readonly statements: StatementCache
+  readonly statements: WeakMap<PluginManager, StatementCache>
 }
 
 /** The replicas and whose turn it is, shared by every instance derived from one `withReplicas()`. */
 interface ReplicaSet {
   readonly connections: readonly ReplicaConnection[]
   turn: number
+}
+
+/** The texts that instances with the same plugins share on this replica. */
+function statementsOf(
+  { dialect, statements }: ReplicaConnection,
+  manager: PluginManager,
+): StatementCache {
+  let own = statements.get(manager)
+  if (own === undefined) {
+    own = new StatementCache(() => dialect.createPrinter(), manager)
+    statements.set(manager, own)
+  }
+  return own
 }
 
 function connectionOf(
@@ -59,8 +73,7 @@ function connectionOf(
       : {}),
   }
   const dialect = driver.capabilities.integers === "safe" ? withBigintParams(given) : given
-  const statements = new StatementCache(() => dialect.createPrinter())
-  return { target, driver, reader, dialect, statements }
+  return { target, driver, reader, dialect, statements: new WeakMap() }
 }
 
 class LockFinder extends ASTWalker {
@@ -97,7 +110,7 @@ class ReplicaExecutor<S extends AnySchema, D extends SQLDialect> extends Sumak<S
   readonly #reader: Driver
 
   constructor(core: Core, connection: ReplicaConnection) {
-    const { target, driver, reader, dialect, statements } = connection
+    const { target, driver, reader, dialect } = connection
     const { maxParameters = Infinity } = driver.capabilities
     super(
       {
@@ -105,7 +118,7 @@ class ReplicaExecutor<S extends AnySchema, D extends SQLDialect> extends Sumak<S
         target,
         assertAllowed: (node) => void assertReads(node, target),
         dialect,
-        statements,
+        statements: statementsOf(connection, core.manager),
         maxParameters: Math.min(core.maxParameters, maxParameters),
       },
       driver,
@@ -155,6 +168,10 @@ export class ReadReplica<S extends AnySchema, D extends SQLDialect = SQLDialect>
         ...ctx,
         compile: (node, binding, options) =>
           ctx.compile(assertReads(node, target), binding, options),
+        compileDraft: (draft) => {
+          assertReads(draft.raw, target)
+          return ctx.compileDraft!(draft)
+        },
       },
       functionKeys(core.schema),
     )

@@ -1183,8 +1183,19 @@ export class BasePrinter implements Printer {
     return this.coerceParam(value, this.params.length + 1, codec, column)
   }
 
-  coerceParam = (value: unknown, position = 1, codec?: Codec, column?: string): unknown =>
-    bindParam(encodeParam(value, codec, this.dialect, position, column), position, this.dialect)
+  coerceParam = (value: unknown, position = 1, codec?: Codec, column?: string): unknown => {
+    if (
+      codec === undefined &&
+      (typeof value === "string" || (typeof value === "number" && Number.isFinite(value)))
+    ) {
+      return value
+    }
+    return bindParam(
+      encodeParam(value, codec, this.dialect, position, column),
+      position,
+      this.dialect,
+    )
+  }
 
   protected printRaw(node: RawNode): string {
     // `sql` tagged templates leave NUL-delimited sentinels (`raw-sentinel.ts`)

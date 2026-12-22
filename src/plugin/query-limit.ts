@@ -1,5 +1,6 @@
 import type { ASTNode, LiteralNode, SelectNode } from "../ast/nodes.ts"
 import { inNestedStatement } from "../utils/nested-statement.ts"
+import { markStructural } from "./structural.ts"
 import type { SumakPlugin } from "./types.ts"
 
 export interface QueryLimitConfig {
@@ -30,6 +31,7 @@ export class QueryLimitPlugin implements SumakPlugin {
 
   constructor(config?: QueryLimitConfig) {
     this.maxRows = config?.maxRows ?? 1000
+    if (new.target === QueryLimitPlugin) markStructural(this)
   }
 
   transformTree(node: ASTNode): ASTNode {

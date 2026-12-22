@@ -6,13 +6,24 @@ import { ParameterLimitError } from "../../src/errors.ts"
 import { multiTenant } from "../../src/plugin/factories.ts"
 import type { SumakPlugin } from "../../src/plugin/types.ts"
 import { and, exists, or, val } from "../../src/query/expression.ts"
-import { concat, count, greatest, jsonBuildObject, upper } from "../../src/query/functions.ts"
+import {
+  concat,
+  count,
+  greatest,
+  jsonBuildObject,
+  percentileCont,
+  rowNumber,
+  sum,
+  upper,
+} from "../../src/query/functions.ts"
+import { values } from "../../src/query/sources.ts"
 import { sql } from "../../src/query/sql.ts"
 import { statementKey } from "../../src/query/statement-key.ts"
 import { withReplicas } from "../../src/replicas.ts"
 import {
   bigint,
   boolean,
+  customType,
   integer,
   jsonb,
   numeric,
@@ -25,6 +36,7 @@ import type { SumakConfig } from "../../src/sumak.ts"
 import { sumak } from "../../src/sumak.ts"
 import type { CompiledQuery } from "../../src/types.ts"
 import { mockDriver } from "../helpers/driver.ts"
+import { keyText } from "../helpers/statement-key.ts"
 import { dialects } from "./fixture.ts"
 
 const schema = defineSchema({
@@ -209,6 +221,79 @@ const queries: Record<string, Make> = {
       .select("id")
       .where(({ users }: Loose) => users.id.eq(n))
       .union(db.selectFrom("posts").select("id")),
+  "a set operation of three": (db, n) =>
+    db
+      .selectFrom("users")
+      .select("id", "age")
+      .where(({ users }: Loose) => users.age.gt(n))
+      .unionAll(
+        db.selectFrom("posts").select(({ posts }: Loose) => ({ id: posts.id, age: val(n) })),
+      )
+      .except(
+        db
+          .selectFrom("users")
+          .select("id", "age")
+          .where(({ users }: Loose) => users.name.eq(`n${n}`)),
+      )
+      .orderBy("id")
+      .limit(3),
+  "a WITH query": (db, n) =>
+    db
+      .with(
+        "recent",
+        db
+          .selectFrom("posts")
+          .select("id", "userId")
+          .where(({ posts }: Loose) => posts.id.gt(n)),
+      )
+      .selectFrom("recent")
+      .select("id")
+      .where(({ recent }: Loose) => recent.userId.eq(n + 1)),
+  "a lock": (db, n) => (byId(db, n) as Loose).lock({ mode: "update", skipLocked: true }),
+  "windows, named and not": (db, n) =>
+    db
+      .selectFrom("posts")
+      .where(({ posts }: Loose) => posts.id.gt(n))
+      .window("w", ({ posts }: Loose) => ({
+        partitionBy: [posts.userId],
+        orderBy: [posts.id.desc()],
+      }))
+      .select(({ posts }: Loose) => ({
+        id: posts.id,
+        place: rowNumber().over("w"),
+        total: sum(posts.id).over({ partitionBy: [posts.title] }),
+      })),
+  "a percentile": (db, n) =>
+    db
+      .selectFrom("users")
+      .where(({ users }: Loose) => users.age.gt(n))
+      .select(({ users }: Loose) => ({ p: percentileCont(0.5).withinGroup(users.age.asc()) })),
+  "an upsert": (db, n) =>
+    db
+      .insertInto("users")
+      .values({ id: n, name: `n${n}`, email: `e${n}` })
+      .onConflict(["id"])
+      .doUpdate({ name: `m${n}`, seenAt: day(n) }),
+  "a merge": (db, n) =>
+    db
+      .mergeInto("users")
+      .using("posts", "p", ({ users, p }: Loose) => p.userId.eq(users.id))
+      .whenMatched(({ p }: Loose) => p.id.gt(n))
+      .update({ name: `n${n}`, seenAt: day(n) })
+      .whenNotMatched()
+      .insert(({ p }: Loose) => ({ name: p.title, age: n, total: BigInt(n) })),
+  "an update of a WITH query": (db, n) =>
+    db
+      .update("users")
+      .with(
+        "late",
+        db
+          .selectFrom("posts")
+          .select("userId")
+          .where(({ posts }: Loose) => posts.id.lt(n)),
+      )
+      .set({ age: n })
+      .where(({ users }: Loose) => users.id.in(db.selectFrom("posts").select("userId").limit(5))),
   "an insert": (db, n) =>
     db.insertInto("users").values({
       name: `n${n}`,
@@ -248,16 +333,24 @@ describe.each(names)("statements compiled again on %s", (name) => {
     }
   })
 
-  it("does not print a statement a third time", () => {
+  it.each([
+    "values of each kind",
+    "a set operation of three",
+    "a WITH query",
+    "windows, named and not",
+    "an upsert",
+    "a merge",
+    "a lock",
+  ])("%s is not printed a third time", (title) => {
     const { db, printers } = counting(name)
-    const run = (n: number): CompiledQuery => queries["values of each kind"]!(db, n).toSQL()
+    const run = (n: number): Outcome => outcome(() => queries[title]!(db, n).toSQL())
     run(1)
     run(2)
     run(3)
     const before = printers()
     const last = run(4)
-    expect(printers()).toBe(before)
-    expect(last.params[0]).toBe("n4")
+    if (last.query !== undefined) expect(printers()).toBe(before)
+    expect(last).toEqual(outcome(() => queries[title]!(make(name), 4).toSQL()))
   })
 })
 
@@ -381,6 +474,22 @@ const lookalikes: Record<string, Make> = {
       [`count of ${title}`, (db) => db.selectFrom("pairs").select({ v: count(a), w: count(b) })],
     ]),
   ),
+  "a union": (db) => {
+    const pairs = db.selectFrom("pairs").select("a")
+    return pairs.union(pairs)
+  },
+  "a union of all": (db) => {
+    const pairs = db.selectFrom("pairs").select("a")
+    return pairs.unionAll(pairs)
+  },
+  "a union of a union": (db) => {
+    const pairs = db.selectFrom("pairs").select("a")
+    return pairs.union(pairs.union(pairs))
+  },
+  "a union with a union": (db) => {
+    const pairs = db.selectFrom("pairs").select("a")
+    return pairs.union(pairs).union(pairs)
+  },
   "label x": (db) => db.selectFrom("pairs").select("a").label("x"),
   "label y": (db) => db.selectFrom("pairs").select("a").label("y"),
 }
@@ -407,7 +516,7 @@ describe("statementKey", () => {
   it("differs for each statement that looks like another", () => {
     const db = make("pg")
     const keys = Object.values(lookalikes)
-      .map((query) => statementKey((query(db, 0) as Loose).build())?.text)
+      .map((query) => keyText(statementKey((query(db, 0) as Loose).build())))
       .filter((key) => key !== undefined)
     expect(new Set(keys).size).toBe(keys.length)
     expect(keys.length).toBeGreaterThan(25)
@@ -422,14 +531,15 @@ describe("statementKey", () => {
         .where(({ users }: Loose) => users.email.eq("private@example.com"))
         .build(),
     )
-    expect(key?.text).not.toContain("private")
+    expect(keyText(key)).toContain('"email"')
+    expect(keyText(key)).not.toContain("private")
     expect(key?.params.map((p) => p.value)).toEqual(["private@example.com"])
   })
 
   it("is the same for lists of one length and rows of one shape", () => {
     const db = make("pg")
     const text = (rows: unknown[]): string | undefined =>
-      statementKey(db.insertInto("posts").values(rows).build())?.text
+      keyText(statementKey(db.insertInto("posts").values(rows).build()))
     expect(text([{ userId: 1, title: "a" }])).toBe(text([{ userId: 2, title: "b" }]))
     expect(text([{ userId: 1, title: "a" }])).not.toBe(
       text([
@@ -477,9 +587,9 @@ describe("statementKey", () => {
     const users = db.selectFrom("users").select("id")
     for (const query of [
       users.where(() => sql`true`),
-      users.union(db.selectFrom("posts").select("id")),
-      users.lock({ mode: "update" }),
-      db.with("u", users).selectFrom("u").select("id"),
+      users.distinctOn("name").orderBy("name"),
+      users.innerJoin(values("v", [{ n: 1 }]), ({ users: u, v }: Loose) => v.n.eq(u.id)),
+      users.union(db.with("p", users).selectFrom("p").select("id")),
     ]) {
       expect(statementKey(query.build())).toBeUndefined()
     }
@@ -679,6 +789,39 @@ describe("what still happens for a statement whose text is kept", () => {
     expect((rows[0] as Loose)[0].active).toBe(true)
   })
 
+  it("makes the plan of the rows once for the statements of one text", async () => {
+    const driver = mockDriver("sqlite", {
+      query: async () => [{ id: 1, active: 1 }],
+      execute: async () => ({ affected: 1 }),
+      connection: "single" as const,
+    })
+    const db = make("sqlite", { driver } as Loose)
+    let plans = 0
+    const plan = db.resultPlan.bind(db)
+    db.resultPlan = (node: unknown) => {
+      plans++
+      return plan(node)
+    }
+    const read = (id: number): Promise<Loose[]> =>
+      db
+        .selectFrom("users")
+        .select("id", "active")
+        .where(({ users }: Loose) => users.id.eq(id))
+        .many()
+    for (let i = 0; i < 3; i++) await read(i)
+    const before = plans
+    for (let i = 0; i < 3; i++) expect((await read(i))[0].active).toBe(true)
+    expect(plans).toBe(before)
+    const seen: unknown[] = []
+    db.hook("result:transform", (rows: unknown[], ctx: Loose) => {
+      seen.push(ctx.node.where.right.value)
+      return rows
+    })
+    await read(8)
+    await read(9)
+    expect(seen).toEqual([8, 9])
+  })
+
   it("filters by the tenant of each call, also what was compiled without the plugin", () => {
     const db = make("pg")
     const titles = (at: Loose): CompiledQuery => at.selectFrom("posts").select("title").toSQL()
@@ -717,6 +860,48 @@ describe("what still happens for a statement whose text is kept", () => {
       expect(totals(small, 1n).params).toEqual(["1"])
       expect(totals(db, 1n, 2n).params).toEqual(["1", "2"])
     }
+  })
+
+  it("keeps no text whose parameters come out another way each time", () => {
+    let calls = 0
+    const counted = customType<{ data: string }>({
+      dataType: "text",
+      codec: {
+        name: "counted",
+        encode: (value) => `${String(value)}#${calls++}`,
+        decode: (value) => String(value),
+      },
+    })
+    const db = sumak({
+      dialect: dialects.pg,
+      schema: defineSchema({ tables: { logs: { line: counted().notNull() } } }),
+    })
+    for (let i = 0; i < 5; i++) {
+      const before = calls
+      const { params } = db.insertInto("logs").values({ line: "a" }).toSQL()
+      expect(params).toEqual([`a#${before}`])
+    }
+  })
+
+  it("holds when the codec is another one in each call", () => {
+    const db = make("pg")
+    const bound = (mark: string): CompiledQuery => {
+      const codec = {
+        name: "mine",
+        encode: (value: unknown) => `${mark}${String(value)}`,
+        decode: (value: unknown) => value,
+      }
+      const node = db.selectFrom("users").select("id").build()
+      const value = { type: "param", index: 0, value: "x", codec }
+      const where = {
+        type: "binary_op",
+        op: "=",
+        left: { type: "column_ref", column: "name" },
+        right: value,
+      }
+      return db.internals().ctx.compile({ ...node, where })
+    }
+    for (let i = 0; i < 20; i++) expect(bound(`${i}:`).params).toEqual([`${i}:x`])
   })
 
   it("holds when more statements are compiled than are kept", () => {

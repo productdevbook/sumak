@@ -10,6 +10,7 @@ import type {
   UpdateNode,
 } from "../ast/nodes.ts"
 import { ASTWalker, mapPreserve } from "../ast/walker.ts"
+import { markStructural } from "./structural.ts"
 import type { SumakPlugin } from "./types.ts"
 
 interface Frame {
@@ -154,6 +155,7 @@ export class WithSchemaPlugin implements SumakPlugin {
 
   constructor(schema: string) {
     this.schema = schema
+    if (new.target === WithSchemaPlugin) markStructural(this)
   }
 
   transformTree(node: ASTNode): ASTNode {

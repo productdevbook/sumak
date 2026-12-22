@@ -15,6 +15,7 @@ import { InvalidConfigError } from "../errors.ts"
 import { currentContext } from "./late-bound.ts"
 import { isSoftDeleting } from "./soft-delete-tag.ts"
 import type { ResolvedSoftDeleteConfig } from "./soft-delete.ts"
+import { isStructural } from "./structural.ts"
 import type { ResultContext, SumakPlugin } from "./types.ts"
 
 function markPredicates(before: ASTNode, after: ASTNode, plugin: string): ASTNode {
@@ -53,6 +54,8 @@ export class PluginManager extends ASTWalker {
   // every compile. The plugin list is frozen at construction, so
   // this can never go stale.
   private readonly hasTransformNode: boolean
+  /** Whether every plugin that rewrites statements declares that their structure decides how. */
+  readonly structural: boolean
 
   constructor(plugins: SumakPlugin[]) {
     super()
@@ -65,6 +68,9 @@ export class PluginManager extends ASTWalker {
       }
     }
     this.hasTransformNode = hasTransformNode
+    this.structural = plugins.every(
+      (p) => (!p.transformNode && !p.transformTree) || isStructural(p),
+    )
   }
 
   /**

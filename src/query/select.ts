@@ -3,7 +3,6 @@ import { shareGroupValues } from "../ast/group-values.ts"
 import { checkQueryOptions, checkTableHints, checkTableSample } from "../ast/hints.ts"
 import type { QueryOptions, TableHints } from "../ast/hints.ts"
 import type {
-  ASTNode,
   CTENode,
   ExplainNode,
   ExpressionNode,
@@ -36,7 +35,6 @@ import type {
   SumakExecutor,
 } from "../driver/execute.ts"
 import {
-  bounded,
   resultTransformer,
   runFirst,
   runOne,
@@ -72,6 +70,7 @@ import { countOf, countRows, runCount } from "./count-query.ts"
 import { withCte, withSearchAndCycle } from "./cte.ts"
 import type { RecursiveOptions, RecursiveRow, WithOptions } from "./cte.ts"
 import { DerivedTable } from "./derived-table.ts"
+import { Draft, compileDraft, rowQuery } from "./draft.ts"
 import type { ExpressionLike, RowSource, WindowSpec } from "./expression.ts"
 import {
   Aliased,
@@ -398,10 +397,10 @@ export class SelectBuilder<
   declare readonly __row: O
   readonly #ctx: QueryContext
   readonly #state: State
-  #built: SelectNode | undefined
+  #built: Draft<SelectNode> | undefined
   #scope: SharedScope | undefined
   /** What `.first()` and `.one()` send; the plan of their rows is cached by this node. */
-  #limited: { 1?: ASTNode; 2?: ASTNode } | undefined
+  #limited: { 1?: Draft; 2?: Draft } | undefined
 
   /** @internal use `QueryRoot.selectFrom()` */
   constructor(ctx: QueryContext, state: State) {
@@ -1847,6 +1846,10 @@ export class SelectBuilder<
 
   /** The statement before it is frozen, for what no code outside sumak sees. */
   #node(): SelectNode {
+    return this.#draft().node
+  }
+
+  #draft(): Draft<SelectNode> {
     if (this.#built) return this.#built
     const st = this.#state
     const node: SelectNode = {
@@ -1875,11 +1878,12 @@ export class SelectBuilder<
     let compound: SelectNode = node
     for (const next of toArray(st.setOps)) compound = attachSetOp(compound, next)
     if (compound.setOp) node.setOp = compound.setOp
-    const finished = shareGroupValues(
-      st.sourceCount === 1 ? unqualify(node, toArray(st.aliases)[0]!) : node,
-    )
-    this.#built = finished
-    return finished
+    const alias = st.sourceCount === 1 ? toArray(st.aliases)[0]! : undefined
+    if (st.groupBy !== undefined || node.distinct || node.distinctOn !== undefined) {
+      // Which values are shared is part of the text, so it is settled before the text is looked up.
+      this.#built = new Draft(shareGroupValues(alias ? unqualify(node, alias) : node))
+    } else this.#built = alias ? new Draft(node, alias, unqualify) : new Draft(node)
+    return this.#built
   }
 
   /**
@@ -1900,7 +1904,9 @@ export class SelectBuilder<
    * ```
    */
   toSQL(options?: { pretty?: boolean }): CompiledQuery {
-    return this.#ctx.compile(this.#node(), undefined, { pretty: options?.pretty === true })
+    return options?.pretty === true
+      ? this.#ctx.compile(this.#node(), undefined, { pretty: true })
+      : compileDraft(this.#ctx, this.#draft())
   }
 
   /**
@@ -2004,14 +2010,9 @@ export class SelectBuilder<
 
   async #fetch(options?: RunOptions): Promise<Row[]> {
     const exec = this.#executor()
-    const ast = this.#node()
-    const rows = await runQuery(
-      exec.driver(),
-      this.#ctx.compile(ast),
-      resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
-      options,
-      exec.runContext?.(),
-    )
+    const driver = exec.driver()
+    const { query, transform } = rowQuery(this.#ctx, exec, this.#draft())
+    const rows = await runQuery(driver, query, transform, options, exec.runContext?.())
     return this.#state.reversed ? rows.toReversed() : rows
   }
 
@@ -2031,14 +2032,9 @@ export class SelectBuilder<
    */
   async one(options?: OneOptions): Promise<O> {
     const exec = this.#executor()
-    const ast = this.#boundedBy(2)
-    const row = await runOne(
-      exec.driver(),
-      this.#ctx.compile(ast),
-      resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
-      options,
-      exec.runContext?.(),
-    )
+    const driver = exec.driver()
+    const { query, transform } = rowQuery(this.#ctx, exec, this.#boundedBy(2))
+    const row = await runOne(driver, query, transform, options, exec.runContext?.())
     return (await validatedRow(this.#state.rowSchema, row, 0)) as unknown as O
   }
 
@@ -2054,20 +2050,15 @@ export class SelectBuilder<
   async first(options?: RunOptions): Promise<O | null> {
     if (this.#state.reversed) return this.#checked((await this.#fetch(options)).at(0) ?? null)
     const exec = this.#executor()
-    const ast = this.#boundedBy(1)
-    const row = await runFirst(
-      exec.driver(),
-      this.#ctx.compile(ast),
-      resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
-      options,
-      exec.runContext?.(),
-    )
+    const driver = exec.driver()
+    const { query, transform } = rowQuery(this.#ctx, exec, this.#boundedBy(1))
+    const row = await runFirst(driver, query, transform, options, exec.runContext?.())
     return this.#checked(row)
   }
 
-  #boundedBy(n: 1 | 2): ASTNode {
+  #boundedBy(n: 1 | 2): Draft {
     const limited = (this.#limited ??= {})
-    return (limited[n] ??= bounded(this.#node(), n))
+    return (limited[n] ??= this.#draft().bounded(n))
   }
 
   async #checked(row: Row | null): Promise<O | null> {
@@ -2133,7 +2124,6 @@ export class SelectBuilder<
   }
 
   async *#rows(exec: SumakExecutor, options?: StreamOptions): AsyncIterable<O> {
-    const ast = this.#node()
     if (this.#state.reversed) {
       assertStreams(exec.driver())
       for (const [i, row] of (await this.#fetch(options)).entries())
@@ -2141,13 +2131,9 @@ export class SelectBuilder<
       return
     }
     let index = 0
-    for await (const row of runStream(
-      exec.driver(),
-      this.#ctx.compile(ast),
-      resultTransformer(exec, deriveResultContext(ast, schemaTableKeys(this.#ctx.schema))),
-      options,
-      exec.runContext?.(),
-    )) {
+    const driver = exec.driver()
+    const { query, transform } = rowQuery(this.#ctx, exec, this.#draft())
+    for await (const row of runStream(driver, query, transform, options, exec.runContext?.())) {
       yield (await validatedRow(this.#state.rowSchema, row, index++)) as O
     }
   }

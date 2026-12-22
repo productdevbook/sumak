@@ -76,6 +76,7 @@ import type { QueryContext } from "./query/context.ts"
 import { copyInto } from "./query/copy-into.ts"
 import type { CopyResult } from "./query/copy-into.ts"
 import type { DeleteBuilder } from "./query/delete.ts"
+import { Draft } from "./query/draft.ts"
 import { deepFreeze } from "./query/freeze.ts"
 import type { Needs } from "./query/gate.ts"
 import { insertMany } from "./query/insert-many.ts"
@@ -330,13 +331,14 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
   }
   assertCatalogDialect(config.schema.normalized, config.dialect.name)
   const plugins = adoptPlugins(config.schema, config.plugins ?? [])
+  const manager = new PluginManager(plugins)
   const given = config.dialect as Dialect<SQLDialect>
   const core: Core = {
     given,
     dialect: config.driver?.capabilities.integers === "safe" ? withBigintParams(given) : given,
     schema: config.schema,
     plugins,
-    manager: new PluginManager(plugins),
+    manager,
     hooks: new Hookable(),
     normalize:
       config.normalize === false
@@ -360,7 +362,7 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
     timeoutMs,
     errors: config.errors,
     columnKeys: (table, columns) => columnKeysOf(nameMapOf(config.schema), table, columns),
-    statements: new StatementCache(() => core.dialect.createPrinter()),
+    statements: new StatementCache(() => core.dialect.createPrinter(), manager),
   }
   for (const [name, handler] of Object.entries(config.hooks ?? {})) {
     if (handler) core.hooks.hook(name as HookName, handler as never)
@@ -383,10 +385,12 @@ function runSetup(core: Core, plugins: readonly SumakPlugin[]): void {
 }
 
 function rebuild(core: Core, plugins: readonly SumakPlugin[], hooks: Hookable): Core {
+  const manager = new PluginManager([...plugins])
   return {
     ...core,
     plugins,
-    manager: new PluginManager([...plugins]),
+    manager,
+    statements: new StatementCache(() => core.dialect.createPrinter(), manager),
     hooks,
     pluginOnQuery: [...core.pluginOnQuery],
     combinedOnQuery: undefined,
@@ -420,6 +424,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     const ctx: { -readonly [K in keyof QueryContext]: QueryContext[K] } = {
       dialect: core.dialect,
       compile: (node, binding, options) => compileBuilt(core, node, binding, options),
+      compileDraft: (draft) => compileKept(core, draft),
       lower: (node) => lower(core, node),
       maxParameters: core.maxParameters,
       schema: core.schema,
@@ -941,12 +946,10 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   resultPlan(node: ASTNode): ResultPlan | undefined {
     let plan = this.#plans.get(node)
     if (plan === undefined) {
-      const { schema, dialect, statements } = this.#core
-      plan = statements.planOf(node, () =>
-        buildResultPlan(node, schema.normalized, dialect.name, {
-          mariadb: dialect.engine === "mariadb",
-        }),
-      )
+      const { schema, dialect } = this.#core
+      plan = buildResultPlan(node, schema.normalized, dialect.name, {
+        mariadb: dialect.engine === "mariadb",
+      })
       this.#plans.set(node, plan)
     }
     const { columns, aggregates, json } = plan
@@ -987,10 +990,16 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     this.#core.manager.assertStreamable()
   }
 
+  /** @internal Whether a plugin or a hook may read or change the rows. */
+  readsResults(): boolean {
+    const { plugins, hooks } = this.#core
+    return plugins.length > 0 || hooks.hasHook("result:transform")
+  }
+
   /** Rows through the plugins' and hooks' `transformResult`. */
   transformResult(rows: Row[], ctx?: ResultContext): Row[] {
-    const { context, plugins, hooks } = this.#core
-    if (plugins.length === 0 && !hooks.hasHook("result:transform")) return rows
+    if (!this.readsResults()) return rows
+    const { context } = this.#core
     if (ctx?.node !== undefined) deepFreeze(ctx.node)
     const given = context === undefined ? ctx : { ...ctx, context }
     let result = this.#core.manager.transformResult(rows, given)
@@ -1188,9 +1197,11 @@ function resolveSoftDelete(core: Core, table: string) {
   return { column: cfg.column, flag: cfg.flag, start: cfg.start }
 }
 
-/** Whether a hook, a rule or a plugin may be handed the nodes of a statement. */
-function seesStatements(core: Core): boolean {
-  return core.optimize !== undefined || core.manager.rewrites() || core.hooks.hasCompileHooks()
+/** Whether a hook, a rule or a plugin that is not declared structural is handed the statements. */
+function seesStatements({ optimize, manager, hooks }: Core): boolean {
+  return (
+    optimize !== undefined || (manager.rewrites() && !manager.structural) || hooks.hasCompileHooks()
+  )
 }
 
 /** Everything before the printer: hooks, rules, plugins, normalisation and the schema's names. */
@@ -1222,26 +1233,31 @@ function lower(core: Core, node: ASTNode, binding?: Binding): ASTNode {
   return withCatalogs(ast, core.schema.normalized)
 }
 
-/** Compiles the node of a builder, whose text is reused when nothing outside sumak sees it. */
+/** Compiles the node of a builder. */
 function compileBuilt(
   core: Core,
   node: ASTNode,
   binding?: Binding,
   options?: PrintOptions,
 ): CompiledQuery {
-  if (seesStatements(core)) return compileWith(core, deepFreeze(node), binding, options)
-  if (
-    binding !== undefined ||
-    options?.pretty === true ||
-    options?.inline === true ||
-    core.inList === "array" ||
-    inNestedStatement()
-  ) {
-    return compileWith(core, node, binding, options)
+  if (binding === undefined && options?.pretty !== true && options?.inline !== true) {
+    return compileKept(core, new Draft(node))
   }
-  core.assertAllowed?.(node)
-  return core.statements.compile(node, (given, bound) =>
-    compileWith(core, given, undefined, undefined, bound),
+  return compileWith(core, seesStatements(core) ? deepFreeze(node) : node, binding, options)
+}
+
+/** Compiles the statement of a builder, whose text is reused when nothing outside sumak sees it. */
+function compileKept(core: Core, draft: Draft): CompiledQuery {
+  if (seesStatements(core)) return compileWith(core, deepFreeze(draft.node))
+  const { statements } = core
+  if (core.inList === "array" || inNestedStatement() || statements.owner !== core.manager) {
+    return compileWith(core, draft.node)
+  }
+  core.assertAllowed?.(draft.raw)
+  return statements.compile(
+    draft,
+    (node, bound) => compileWith(core, node, bound?.binding, undefined, bound),
+    core.context,
   )
 }
 

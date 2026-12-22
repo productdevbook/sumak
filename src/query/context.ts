@@ -4,6 +4,8 @@ import type { SumakExecutor } from "../driver/execute.ts"
 import type { CompileFn } from "../plugin/late-bound.ts"
 import type { SoftDeleteFlag } from "../plugin/soft-delete.ts"
 import type { AnySchema } from "../schema/define-schema.ts"
+import type { CompiledQuery } from "../types.ts"
+import type { Draft } from "./draft.ts"
 import type { softDeleteOf } from "./soft-delete.ts"
 
 export interface SoftDeleteConfig {
@@ -17,6 +19,8 @@ export interface SoftDeleteConfig {
 export interface QueryContext {
   readonly dialect: Dialect
   readonly compile: CompileFn
+  /** `compile` for a statement whose last step is left out when its text is known. */
+  readonly compileDraft?: (draft: Draft) => CompiledQuery
   readonly executor?: SumakExecutor
   readonly schema?: AnySchema
   /** Whether a plugin hides the value of the output or column with this key. */

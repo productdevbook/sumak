@@ -24,6 +24,7 @@ import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import { BATCH, batchEntry } from "./batch-item.ts"
 import type { BatchEntry, WriteOutcome } from "./batch-item.ts"
+import { Draft } from "./draft.ts"
 import type { Aliased, ExpressionLike, RowSource } from "./expression.ts"
 import type { Needs } from "./gate.ts"
 import type { ScopeSource } from "./known-columns.ts"
@@ -831,7 +832,7 @@ export class MergeBuilder<
   }
 
   #runner(): Runner<O> {
-    return new Runner<O>(this.#ctx, () => this.#node(), this.#state.rowSchema)
+    return new Runner<O>(this.#ctx, () => new Draft(this.#node()), this.#state.rowSchema)
   }
 }
 

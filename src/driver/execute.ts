@@ -60,6 +60,8 @@ export interface SumakExecutor {
   ): void
   /** Which columns each output of `node` reads; `undefined` unless a plugin needs it. */
   outputSources?(node: ASTNode): OutputSources | undefined
+  /** `false` while `transformResult` returns the rows as they are. */
+  readsResults?(): boolean
   /** Throws when a result plugin cannot run on rows one at a time. */
   assertStreamable?(): void
   runContext?(): RunContext
@@ -371,16 +373,29 @@ export async function runCopy(
   )
 }
 
-/** Build a transform closure that forwards a ResultContext to the executor. */
-export function resultTransformer(exec: SumakExecutor, given?: ResultContext): RowTransformer {
-  const sources = given?.node === undefined ? undefined : exec.outputSources?.(given.node)
-  const ctx = sources === undefined ? given : { ...given, outputSources: sources }
-  const plan = ctx?.node === undefined ? undefined : exec.resultPlan?.(ctx.node)
-  if (plan === undefined) return (rows: Row[]) => exec.transformResult(rows, ctx)
+/**
+ * What makes the rows of a statement. `query` lets statements of one text share their plan, and
+ * `given` as a function is called only when a plan has to be made or a plugin or hook reads rows.
+ */
+export function resultTransformer(
+  exec: SumakExecutor,
+  given?: ResultContext | (() => ResultContext),
+  query?: CompiledQuery,
+): RowTransformer {
+  let made: ResultContext | undefined
+  const context = (): ResultContext | undefined => (made ??= contextWithSources(exec, given))
+  const isRead = (): boolean => exec.readsResults?.() !== false
+  // A plugin that needs to know where a column comes from refuses before anything is sent.
+  if (isRead()) context()
+  const plan = planOf(exec, context, query)
+  const finish = (rows: Row[]): Row[] => (isRead() ? exec.transformResult(rows, context()) : rows)
+  if (plan === undefined) return finish
   const transform: RowTransformer = (rows: Row[]) => {
     const decoded = applyResultPlan(plan, rows)
-    if (plan.nested.length > 0) exec.transformNested?.(decoded, plan.nested, sources)
-    return exec.transformResult(decoded, ctx)
+    if (plan.nested.length > 0) {
+      exec.transformNested?.(decoded, plan.nested, context()?.outputSources)
+    }
+    return finish(decoded)
   }
   if (plan.bigint || plan.aggregates !== undefined || plan.json !== undefined) {
     transform.hints = {
@@ -390,6 +405,31 @@ export function resultTransformer(exec: SumakExecutor, given?: ResultContext): R
     }
   }
   return transform
+}
+
+function contextWithSources(
+  exec: SumakExecutor,
+  given: ResultContext | (() => ResultContext) | undefined,
+): ResultContext | undefined {
+  const ctx = typeof given === "function" ? given() : given
+  const sources = ctx?.node === undefined ? undefined : exec.outputSources?.(ctx.node)
+  return sources === undefined ? ctx : { ...ctx, outputSources: sources }
+}
+
+function planOf(
+  exec: SumakExecutor,
+  context: () => ResultContext | undefined,
+  query: CompiledQuery | undefined,
+): ResultPlan | undefined {
+  const kept = query === undefined ? undefined : statementInfoOf(query)?.kept
+  if (kept?.plan !== undefined) return kept.plan ?? undefined
+  const node = context()?.node
+  const plan = node === undefined ? undefined : exec.resultPlan?.(node)
+  // A nested plan holds its query, and with it the values of one call.
+  if (kept !== undefined && (plan === undefined || plan.nested.length === 0)) {
+    kept.plan = plan ?? null
+  }
+  return plan
 }
 
 /**

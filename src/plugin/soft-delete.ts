@@ -24,6 +24,7 @@ import {
 import type { RowScope, SearchTables } from "./row-scope.ts"
 import { SOFT_DELETE } from "./soft-delete-tag.ts"
 import type { SoftDeleting } from "./soft-delete-tag.ts"
+import { markStructural } from "./structural.ts"
 import { tableKey } from "./table-key.ts"
 import type { TableKeys } from "./table-key.ts"
 import type { PluginSchema, PluginTargets, SumakPlugin } from "./types.ts"
@@ -133,6 +134,7 @@ export class SoftDeletePlugin implements SoftDeleting {
         ...new Set([...config.tables, ...searchTablesOver(search, (key) => this.#tables.has(key))]),
       ],
     }
+    if (new.target === SoftDeletePlugin) markStructural(this)
   }
 
   bind(schema: PluginSchema): SumakPlugin {
