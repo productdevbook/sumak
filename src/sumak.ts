@@ -1183,7 +1183,7 @@ function resolveSoftDelete(core: Core, table: string) {
         `[${[...cfg.tables].map((t) => `"${t}"`).join(", ")}].`,
     )
   }
-  return { column: cfg.column, flag: cfg.flag }
+  return { column: cfg.column, flag: cfg.flag, start: cfg.start }
 }
 
 /** Whether a hook, a rule or a plugin may be handed the nodes of a statement. */

@@ -10,6 +10,7 @@ import type {
   UpdateNode,
 } from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
+import { softDeleteOf } from "../query/soft-delete.ts"
 import { defaultKey } from "./bind.ts"
 import {
   andInto,
@@ -94,6 +95,8 @@ export interface ResolvedSoftDeleteConfig {
   tables: ReadonlySet<string>
   column: string
   flag: SoftDeleteFlag
+  /** @internal The builder of `db.softDelete()` and `db.restore()`. */
+  start: typeof softDeleteOf
 }
 
 /** @internal */
@@ -156,7 +159,12 @@ export class SoftDeletePlugin implements SoftDeleting {
 
   /** Read the resolved configuration. Used by `db.softDelete()` / `db.restore()`. */
   getConfig(): ResolvedSoftDeleteConfig {
-    return { tables: this.#tables, column: this.#column, flag: this.#flag }
+    return {
+      tables: this.#tables,
+      column: this.#column,
+      flag: this.#flag,
+      start: softDeleteOf,
+    }
   }
 
   transformNode(node: ASTNode): ASTNode {
