@@ -25,10 +25,13 @@ const ENTRIES = [
   "./drivers/pg",
   "./drivers/mysql2",
   "./drivers/node-sqlite",
+  "./drivers/bun-sql",
   "./drivers/bun-sqlite",
   "./drivers/better-sqlite3",
   "./drivers/mssql",
+  "./drivers/neon-http",
   "./drivers/pglite",
+  "./drivers/postgres-js",
 ]
 
 interface Export {

@@ -101,6 +101,10 @@
       "types": "./dist/drivers/node-sqlite.d.mts",
       "default": "./dist/drivers/node-sqlite.mjs"
     },
+    "./drivers/bun-sql": {
+      "types": "./dist/drivers/bun-sql.d.mts",
+      "default": "./dist/drivers/bun-sql.mjs"
+    },
     "./drivers/bun-sqlite": {
       "types": "./dist/drivers/bun-sqlite.d.mts",
       "default": "./dist/drivers/bun-sqlite.mjs"
@@ -113,9 +117,17 @@
       "types": "./dist/drivers/mssql.d.mts",
       "default": "./dist/drivers/mssql.mjs"
     },
+    "./drivers/neon-http": {
+      "types": "./dist/drivers/neon-http.d.mts",
+      "default": "./dist/drivers/neon-http.mjs"
+    },
     "./drivers/pglite": {
       "types": "./dist/drivers/pglite.d.mts",
       "default": "./dist/drivers/pglite.mjs"
+    },
+    "./drivers/postgres-js": {
+      "types": "./dist/drivers/postgres-js.d.mts",
+      "default": "./dist/drivers/postgres-js.mjs"
     }
   },
   "scripts": {
@@ -142,6 +154,7 @@
     "@arethetypeswrong/cli": "0.18.6",
     "@casl/ability": "^7.1.4",
     "@electric-sql/pglite": "^0.6.3",
+    "@neondatabase/serverless": "^1.2.2",
     "@opentelemetry/api": "~1.9.0",
     "@opentelemetry/sdk-trace-base": "^2.12.2",
     "@types/better-sqlite3": "^9.6.0",
@@ -165,6 +178,7 @@
     "pg": "^8.23.1",
     "pg-copy-streams": "^7.0.0",
     "pg-cursor": "^2.22.1",
+    "postgres": "^4.3.0",
     "publint": "0.3.25",
     "tsdown": "^0.23.10",
     "typescript": "^7.1.2",
@@ -175,15 +189,20 @@
   },
   "peerDependencies": {
     "@electric-sql/pglite": ">=0.3.0 <0.7",
+    "@neondatabase/serverless": "^1.0.0",
     "better-sqlite3": ">=12 <14",
     "mssql": ">=11 <13",
     "mysql2": "^3.16.0",
     "pg": "^8.11.0",
     "pg-copy-streams": ">=6 <8",
-    "pg-cursor": "^2.10.0"
+    "pg-cursor": "^2.10.0",
+    "postgres": "^4.1.1"
   },
   "peerDependenciesMeta": {
     "@electric-sql/pglite": {
+      "optional": true
+    },
+    "@neondatabase/serverless": {
       "optional": true
     },
     "better-sqlite3": {
@@ -202,6 +221,9 @@
       "optional": true
     },
     "pg-cursor": {
+      "optional": true
+    },
+    "postgres": {
       "optional": true
     }
   },

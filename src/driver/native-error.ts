@@ -71,7 +71,25 @@ const NETWORK: ReadonlySet<Code> = new Set([
   "ETIMEDOUT",
   "EPIPE",
   "ENOTFOUND",
+  // postgres.js
+  "CONNECTION_CLOSED",
+  "CONNECTION_DESTROYED",
+  "CONNECTION_ENDED",
+  "CONNECT_TIMEOUT",
+  // Bun.SQL
+  ...["POSTGRES", "MYSQL"].flatMap((name) =>
+    [
+      "CONNECTION_CLOSED",
+      "CONNECTION_FAILED",
+      "CONNECTION_REFUSED",
+      "CONNECTION_TIMEOUT",
+      "IDLE_TIMEOUT",
+      "LIFETIME_TIMEOUT",
+    ].map((what) => `ERR_${name}_${what}`),
+  ),
 ])
+
+export const isNetworkCode = (code: unknown): code is string => NETWORK.has(code as Code)
 
 const PG: Readonly<Record<string, DbErrorKind>> = {
   "23505": "unique",

@@ -19,6 +19,18 @@ export const DRIVERS: readonly DriverRow[] = [
     packages: ["pg", "pg-cursor", "pg-copy-streams"],
   },
   {
+    entry: "postgres-js",
+    factory: "postgresJsDriver",
+    database: "PostgreSQL",
+    packages: ["postgres"],
+  },
+  {
+    entry: "neon-http",
+    factory: "neonHttpDriver",
+    database: "Neon (PostgreSQL)",
+    packages: ["@neondatabase/serverless"],
+  },
+  {
     entry: "pglite",
     factory: "pgliteDriver",
     database: "PGlite",
@@ -37,6 +49,13 @@ export const DRIVERS: readonly DriverRow[] = [
     database: "SQLite",
     packages: [],
     runtime: "`node:sqlite`, Node.js 22.13 or newer",
+  },
+  {
+    entry: "bun-sql",
+    factory: "bunSqlDriver",
+    database: "PostgreSQL, MySQL, MariaDB",
+    packages: [],
+    runtime: "`Bun.SQL`, Bun 1.5 or newer",
   },
   {
     entry: "bun-sqlite",

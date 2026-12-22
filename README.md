@@ -3617,15 +3617,18 @@ const live = sumak({ dialect: pgDialect(), schema, driver: pgDriver(pool) })
 
 <!-- driver-table:start -->
 
-| Entry                          | Factory               | Database       | Client                                                            |
-| ------------------------------ | --------------------- | -------------- | ----------------------------------------------------------------- |
-| `sumak/drivers/pg`             | `pgDriver`            | PostgreSQL     | `pg` `^8.11.0`, `pg-cursor` `^2.10.0`, `pg-copy-streams` `>=6 <8` |
-| `sumak/drivers/pglite`         | `pgliteDriver`        | PGlite         | `@electric-sql/pglite` `>=0.3.0 <0.7`                             |
-| `sumak/drivers/mysql2`         | `mysql2Driver`        | MySQL, MariaDB | `mysql2` `^3.16.0`                                                |
-| `sumak/drivers/better-sqlite3` | `betterSqlite3Driver` | SQLite         | `better-sqlite3` `>=12 <14`                                       |
-| `sumak/drivers/node-sqlite`    | `nodeSqliteDriver`    | SQLite         | `node:sqlite`, Node.js 22.13 or newer                             |
-| `sumak/drivers/bun-sqlite`     | `bunSqliteDriver`     | SQLite         | `bun:sqlite`, Bun 1.3 or newer                                    |
-| `sumak/drivers/mssql`          | `mssqlDriver`         | SQL Server     | `mssql` `>=11 <13`                                                |
+| Entry                          | Factory               | Database                   | Client                                                            |
+| ------------------------------ | --------------------- | -------------------------- | ----------------------------------------------------------------- |
+| `sumak/drivers/pg`             | `pgDriver`            | PostgreSQL                 | `pg` `^8.11.0`, `pg-cursor` `^2.10.0`, `pg-copy-streams` `>=6 <8` |
+| `sumak/drivers/postgres-js`    | `postgresJsDriver`    | PostgreSQL                 | `postgres` `^4.1.1`                                               |
+| `sumak/drivers/neon-http`      | `neonHttpDriver`      | Neon (PostgreSQL)          | `@neondatabase/serverless` `^1.0.0`                               |
+| `sumak/drivers/pglite`         | `pgliteDriver`        | PGlite                     | `@electric-sql/pglite` `>=0.3.0 <0.7`                             |
+| `sumak/drivers/mysql2`         | `mysql2Driver`        | MySQL, MariaDB             | `mysql2` `^3.16.0`                                                |
+| `sumak/drivers/better-sqlite3` | `betterSqlite3Driver` | SQLite                     | `better-sqlite3` `>=12 <14`                                       |
+| `sumak/drivers/node-sqlite`    | `nodeSqliteDriver`    | SQLite                     | `node:sqlite`, Node.js 22.13 or newer                             |
+| `sumak/drivers/bun-sql`        | `bunSqlDriver`        | PostgreSQL, MySQL, MariaDB | `Bun.SQL`, Bun 1.5 or newer                                       |
+| `sumak/drivers/bun-sqlite`     | `bunSqliteDriver`     | SQLite                     | `bun:sqlite`, Bun 1.3 or newer                                    |
+| `sumak/drivers/mssql`          | `mssqlDriver`         | SQL Server                 | `mssql` `>=11 <13`                                                |
 
 <!-- driver-table:end -->
 
