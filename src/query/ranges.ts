@@ -15,49 +15,128 @@ import type { Expression, ExpressionLike } from "./expression.ts"
 import type { Maybe, Of } from "./functions.ts"
 import { openOperand, ruleCall } from "./rule-call.ts"
 
-type AnyRange = Range<any> | readonly BoundedRange<any>[]
+/**
+ * A range or multirange column, or an expression made from one.
+ *
+ * @example
+ * ```ts
+ * import type { RangeExpression } from "sumak/pg"
+ *
+ * const isRange = (value: RangeExpression) => value.node
+ * ```
+ */
+export type RangeExpression =
+  | ExpressionLike<string | null>
+  | ExpressionLike<Range<any> | readonly BoundedRange<any>[] | null>
 
-/** A range or multirange column, or an expression made from one. */
-type RangeExpression = ExpressionLike<string | null> | ExpressionLike<AnyRange | null>
-
-type ObjectExpression = ExpressionLike<AnyRange | null>
-
-/** The type of the ends of a range value in object mode. */
-type End<V> = V extends readonly (infer R)[]
-  ? End<R>
+/**
+ * The type of the ends of a range or multirange value.
+ *
+ * @example
+ * ```ts
+ * import type { Range, RangeEnd } from "sumak/pg"
+ *
+ * type Instant = RangeEnd<Range<Date>> // Date
+ * ```
+ */
+export type RangeEnd<V> = V extends readonly (infer R)[]
+  ? RangeEnd<R>
   : V extends { readonly from: infer F }
     ? NonNullable<F>
     : never
 
-/** An end as it is written: what the plain column of that type takes. */
-type EndInput<T> = T extends bigint ? bigint | number : T extends Date ? Date | string : T
+/**
+ * An end as it is written: what the plain column of that type takes.
+ *
+ * @example
+ * ```ts
+ * import type { RangeEndInput } from "sumak/pg"
+ *
+ * const start: RangeEndInput<Date> = "2024-01-01T00:00:00Z"
+ * ```
+ */
+export type RangeEndInput<T> = T extends bigint
+  ? bigint | number
+  : T extends Date
+    ? Date | string
+    : T
 
-type RangeValue<T> = RangeInput<EndInput<T>> | ExpressionLike<Range<T> | null>
-type MultirangeValue<T> =
-  | MultirangeInput<EndInput<T>>
+/**
+ * A range next to a range column with ends of type `T`: a value, a column or an expression.
+ *
+ * @example
+ * ```ts
+ * import type { RangeValue } from "sumak/pg"
+ *
+ * const firstFour: RangeValue<number> = { from: 1, to: 5 }
+ * ```
+ */
+export type RangeValue<T> = RangeInput<RangeEndInput<T>> | ExpressionLike<Range<T> | null>
+
+/**
+ * A multirange next to a range column with ends of type `T`: a value, a column or an expression.
+ *
+ * @example
+ * ```ts
+ * import type { MultirangeValue } from "sumak/pg"
+ *
+ * const rows: MultirangeValue<number> = [{ from: 1, to: 5 }, { from: 9, to: null }]
+ * ```
+ */
+export type MultirangeValue<T> =
+  | MultirangeInput<RangeEndInput<T>>
   | ExpressionLike<readonly BoundedRange<T>[] | null>
 
-/** A range or multirange with ends of the same type as those of `A`. */
-type RangeLike<A> =
+/**
+ * What goes next to the range `A`: a range or multirange with ends of the same type.
+ *
+ * @example
+ * ```ts
+ * import type { Range, RangeLike } from "sumak/pg"
+ *
+ * const during: RangeLike<Range<Date>> = { from: new Date(), to: null }
+ * ```
+ */
+export type RangeLike<A> =
   | PlaceholderMarker
   | (NonNullable<Of<A>> extends string
       ? string | ExpressionLike<string | null>
-      : RangeValue<End<NonNullable<Of<A>>>> | MultirangeValue<End<NonNullable<Of<A>>>>)
+      : RangeValue<RangeEnd<NonNullable<Of<A>>>> | MultirangeValue<RangeEnd<NonNullable<Of<A>>>>)
 
-/** As `RangeLike`, but a range for a range and a multirange for a multirange. */
-type SameKind<A> =
+/**
+ * As `RangeLike`, but a range next to a range and a multirange next to a multirange.
+ *
+ * @example
+ * ```ts
+ * import type { Range, SameRangeKind } from "sumak/pg"
+ *
+ * const during: SameRangeKind<Range<Date>> = { from: new Date(), to: null }
+ * ```
+ */
+export type SameRangeKind<A> =
   | PlaceholderMarker
   | (NonNullable<Of<A>> extends string
       ? string | ExpressionLike<string | null>
       : NonNullable<Of<A>> extends readonly unknown[]
-        ? MultirangeValue<End<NonNullable<Of<A>>>>
-        : RangeValue<End<NonNullable<Of<A>>>>)
+        ? MultirangeValue<RangeEnd<NonNullable<Of<A>>>>
+        : RangeValue<RangeEnd<NonNullable<Of<A>>>>)
 
-type ElementLike<A> =
+/**
+ * One value of the type the range `A` is made of.
+ *
+ * @example
+ * ```ts
+ * import type { Range, RangeElement } from "sumak/pg"
+ *
+ * const at: RangeElement<Range<Date>> = new Date()
+ * ```
+ */
+export type RangeElement<A> =
   | PlaceholderMarker
   | (NonNullable<Of<A>> extends string
       ? string | number | bigint | Date | ExpressionLike<string | number | bigint | Date | null>
-      : EndInput<End<NonNullable<Of<A>>>> | ExpressionLike<End<NonNullable<Of<A>>> | null>)
+      : | RangeEndInput<RangeEnd<NonNullable<Of<A>>>>
+        | ExpressionLike<RangeEnd<NonNullable<Of<A>>> | null>)
 
 function typeOf(like: KnownArgument | undefined) {
   const type = rangeTypeOf(like?.dataType)
@@ -173,7 +252,7 @@ export function rangeContainedBy<A extends RangeExpression, B extends RangeLike<
  * // SELECT "id" FROM "bookings" WHERE ("during" @> $1::timestamptz)
  * ```
  */
-export function rangeContainsElement<A extends RangeExpression, B extends ElementLike<A>>(
+export function rangeContainsElement<A extends RangeExpression, B extends RangeElement<A>>(
   range: A,
   element: B,
 ): Expression<Maybe<A | B, boolean>> {
@@ -292,7 +371,7 @@ export function rangeAdjacent<A extends RangeExpression, B extends RangeLike<A>>
  * // SELECT ("during" + $1::tstzrange) AS "x" FROM "bookings"
  * ```
  */
-export function rangeUnion<A extends RangeExpression, B extends SameKind<A>>(
+export function rangeUnion<A extends RangeExpression, B extends SameRangeKind<A>>(
   range: A,
   other: B,
 ): Expression<Maybe<A | B, NonNullable<Of<A>>>> {
@@ -315,7 +394,7 @@ export function rangeUnion<A extends RangeExpression, B extends SameKind<A>>(
  * // SELECT ("during" * $1::tstzrange) AS "x" FROM "bookings"
  * ```
  */
-export function rangeIntersection<A extends RangeExpression, B extends SameKind<A>>(
+export function rangeIntersection<A extends RangeExpression, B extends SameRangeKind<A>>(
   range: A,
   other: B,
 ): Expression<Maybe<A | B, NonNullable<Of<A>>>> {
@@ -339,7 +418,7 @@ export function rangeIntersection<A extends RangeExpression, B extends SameKind<
  * // SELECT ("during" - $1::tstzrange) AS "x" FROM "bookings"
  * ```
  */
-export function rangeDifference<A extends RangeExpression, B extends SameKind<A>>(
+export function rangeDifference<A extends RangeExpression, B extends SameRangeKind<A>>(
   range: A,
   other: B,
 ): Expression<Maybe<A | B, NonNullable<Of<A>>>> {
@@ -363,9 +442,9 @@ export function rangeDifference<A extends RangeExpression, B extends SameKind<A>
  * // SELECT LOWER("during") AS "at" FROM "bookings"
  * ```
  */
-export function rangeLower<A extends ObjectExpression>(
-  range: A,
-): Expression<End<NonNullable<Of<A>>> | null> {
+export function rangeLower<
+  A extends ExpressionLike<Range<any> | readonly BoundedRange<any>[] | null>,
+>(range: A): Expression<RangeEnd<NonNullable<Of<A>>> | null> {
   return ruleCall("lower", [openOperand(range)], {
     feature: "RANGE_OPERATORS",
     result: rangeElementCodec,
@@ -384,9 +463,9 @@ export function rangeLower<A extends ObjectExpression>(
  * // SELECT UPPER("during") AS "at" FROM "bookings"
  * ```
  */
-export function rangeUpper<A extends ObjectExpression>(
-  range: A,
-): Expression<End<NonNullable<Of<A>>> | null> {
+export function rangeUpper<
+  A extends ExpressionLike<Range<any> | readonly BoundedRange<any>[] | null>,
+>(range: A): Expression<RangeEnd<NonNullable<Of<A>>> | null> {
   return ruleCall("upper", [openOperand(range)], {
     feature: "RANGE_OPERATORS",
     result: rangeElementCodec,

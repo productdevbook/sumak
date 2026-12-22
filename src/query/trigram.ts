@@ -4,7 +4,17 @@ import type { Expression } from "./expression.ts"
 import type { Arg, Maybe } from "./functions.ts"
 import { ruleCall, typedOperand } from "./rule-call.ts"
 
-type TextArg = Arg<string | null> | PlaceholderMarker
+/**
+ * A text of a trigram function: a value, a column or an expression.
+ *
+ * @example
+ * ```ts
+ * import type { TrigramArg } from "sumak/pg"
+ *
+ * const word: TrigramArg = "jon"
+ * ```
+ */
+export type TrigramArg = Arg<string | null> | PlaceholderMarker
 
 const operand = (value: unknown) => typedOperand(value, "text")
 
@@ -37,7 +47,7 @@ function measured<R>(name: string, a: unknown, b: unknown, operator?: string): E
  * // SELECT "id" FROM "users" WHERE ("name" % $1::text)
  * ```
  */
-export function trigramSimilar<A extends TextArg, B extends TextArg>(
+export function trigramSimilar<A extends TrigramArg, B extends TrigramArg>(
   text: A,
   other: B,
 ): Expression<Maybe<A | B, boolean>> {
@@ -57,7 +67,7 @@ export function trigramSimilar<A extends TextArg, B extends TextArg>(
  * // SELECT "id" FROM "users" WHERE ("bio" %> $1::text)
  * ```
  */
-export function trigramWordSimilar<A extends TextArg, B extends TextArg>(
+export function trigramWordSimilar<A extends TrigramArg, B extends TrigramArg>(
   text: A,
   word: B,
 ): Expression<Maybe<A | B, boolean>> {
@@ -76,7 +86,7 @@ export function trigramWordSimilar<A extends TextArg, B extends TextArg>(
  * // SELECT "id" FROM "users" WHERE ("bio" %>> $1::text)
  * ```
  */
-export function trigramStrictWordSimilar<A extends TextArg, B extends TextArg>(
+export function trigramStrictWordSimilar<A extends TrigramArg, B extends TrigramArg>(
   text: A,
   word: B,
 ): Expression<Maybe<A | B, boolean>> {
@@ -95,7 +105,7 @@ export function trigramStrictWordSimilar<A extends TextArg, B extends TextArg>(
  * // SELECT similarity("name", $1::text) AS "score" FROM "users"
  * ```
  */
-export function trigramSimilarity<A extends TextArg, B extends TextArg>(
+export function trigramSimilarity<A extends TrigramArg, B extends TrigramArg>(
   text: A,
   other: B,
 ): Expression<Maybe<A | B, number>> {
@@ -113,7 +123,7 @@ export function trigramSimilarity<A extends TextArg, B extends TextArg>(
  * // SELECT word_similarity($1::text, "bio") AS "score" FROM "users"
  * ```
  */
-export function trigramWordSimilarity<A extends TextArg, B extends TextArg>(
+export function trigramWordSimilarity<A extends TrigramArg, B extends TrigramArg>(
   text: A,
   word: B,
 ): Expression<Maybe<A | B, number>> {
@@ -131,7 +141,7 @@ export function trigramWordSimilarity<A extends TextArg, B extends TextArg>(
  * // SELECT strict_word_similarity($1::text, "bio") AS "score" FROM "users"
  * ```
  */
-export function trigramStrictWordSimilarity<A extends TextArg, B extends TextArg>(
+export function trigramStrictWordSimilarity<A extends TrigramArg, B extends TrigramArg>(
   text: A,
   word: B,
 ): Expression<Maybe<A | B, number>> {
@@ -150,7 +160,7 @@ export function trigramStrictWordSimilarity<A extends TextArg, B extends TextArg
  * // SELECT "id" FROM "users" ORDER BY ("name" <-> $1::text) ASC LIMIT $2
  * ```
  */
-export function trigramDistance<A extends TextArg, B extends TextArg>(
+export function trigramDistance<A extends TrigramArg, B extends TrigramArg>(
   text: A,
   other: B,
 ): Expression<Maybe<A | B, number>> {
@@ -169,7 +179,7 @@ export function trigramDistance<A extends TextArg, B extends TextArg>(
  * // SELECT "id" FROM "users" ORDER BY ("bio" <->> $1::text) ASC LIMIT $2
  * ```
  */
-export function trigramWordDistance<A extends TextArg, B extends TextArg>(
+export function trigramWordDistance<A extends TrigramArg, B extends TrigramArg>(
   text: A,
   word: B,
 ): Expression<Maybe<A | B, number>> {
@@ -188,7 +198,7 @@ export function trigramWordDistance<A extends TextArg, B extends TextArg>(
  * // SELECT "id" FROM "users" ORDER BY ("bio" <->>> $1::text) ASC LIMIT $2
  * ```
  */
-export function trigramStrictWordDistance<A extends TextArg, B extends TextArg>(
+export function trigramStrictWordDistance<A extends TrigramArg, B extends TrigramArg>(
   text: A,
   word: B,
 ): Expression<Maybe<A | B, number>> {

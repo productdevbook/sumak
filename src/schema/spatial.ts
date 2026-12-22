@@ -28,22 +28,6 @@ export type Position = readonly [x: number, y: number]
  */
 export type PositionZ = readonly [x: number, y: number, z: number]
 
-interface Coordinates<P> {
-  readonly Point: P
-  readonly LineString: readonly P[]
-  readonly Polygon: readonly (readonly P[])[]
-  readonly MultiPoint: readonly P[]
-  readonly MultiLineString: readonly (readonly P[])[]
-  readonly MultiPolygon: readonly (readonly (readonly P[])[])[]
-}
-
-type SimpleName = keyof Coordinates<Position>
-
-type Simple<T extends SimpleName, P> = {
-  readonly type: T
-  readonly coordinates: Coordinates<P>[T]
-}
-
 /**
  * Several GeoJSON geometries in one value.
  *
@@ -70,7 +54,12 @@ export interface GeoJsonCollection<P = Position | PositionZ> {
  * ```
  */
 export type GeoJson<P = Position | PositionZ> =
-  | { [T in SimpleName]: Simple<T, P> }[SimpleName]
+  | { readonly type: "Point"; readonly coordinates: P }
+  | { readonly type: "LineString"; readonly coordinates: readonly P[] }
+  | { readonly type: "Polygon"; readonly coordinates: readonly (readonly P[])[] }
+  | { readonly type: "MultiPoint"; readonly coordinates: readonly P[] }
+  | { readonly type: "MultiLineString"; readonly coordinates: readonly (readonly P[])[] }
+  | { readonly type: "MultiPolygon"; readonly coordinates: readonly (readonly (readonly P[])[])[] }
   | GeoJsonCollection<P>
 
 /**
@@ -85,8 +74,6 @@ export type GeoJson<P = Position | PositionZ> =
  */
 export type SpatialKind = "geometry" | "geography"
 
-type FlatShape = SimpleName | "GeometryCollection" | "Geometry"
-
 /**
  * What a spatial column holds. `Geometry` is any shape, and a `Z` at the end adds a height.
  *
@@ -97,15 +84,7 @@ type FlatShape = SimpleName | "GeometryCollection" | "Geometry"
  * const shape: SpatialShape = "PointZ"
  * ```
  */
-export type SpatialShape = FlatShape | `${FlatShape}Z`
-
-type Shaped<S extends string, P> = S extends "Geometry"
-  ? GeoJson<P>
-  : S extends "GeometryCollection"
-    ? GeoJsonCollection<P>
-    : S extends SimpleName
-      ? Simple<S, P>
-      : never
+export type SpatialShape = GeoJson["type"] | "Geometry" | `${GeoJson["type"] | "Geometry"}Z`
 
 /**
  * The GeoJSON object of a shape.
@@ -117,9 +96,13 @@ type Shaped<S extends string, P> = S extends "Geometry"
  * const place: ShapeValue<"Point"> = { type: "Point", coordinates: [29, 41] }
  * ```
  */
-export type ShapeValue<S extends SpatialShape> = S extends `${infer Flat}Z`
-  ? Shaped<Flat, PositionZ>
-  : Shaped<S, Position>
+export type ShapeValue<S extends SpatialShape> = S extends "Geometry"
+  ? GeoJson<Position>
+  : S extends "GeometryZ"
+    ? GeoJson<PositionZ>
+    : S extends `${infer Flat}Z`
+      ? Extract<GeoJson<PositionZ>, { readonly type: Flat }>
+      : Extract<GeoJson<Position>, { readonly type: S }>
 
 declare const spatialTag: unique symbol
 
@@ -150,6 +133,8 @@ export interface SpatialTag<K extends SpatialKind = SpatialKind, S extends numbe
  * ```
  */
 export type SpatialValue<G, K extends SpatialKind, S extends number> = G & SpatialTag<K, S>
+
+type SimpleName = Exclude<GeoJson["type"], "GeometryCollection">
 
 const DEPTHS: Readonly<Record<SimpleName, number>> = {
   Point: 0,

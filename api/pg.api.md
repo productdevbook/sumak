@@ -32,6 +32,21 @@ export type Arg<T> = T | ExpressionLike<T>;
 export type AvgOf<T> = T extends string ? string : T extends number | bigint ? number : never;
 ````
 
+## BoundedRange
+
+- stability: stable
+- declared in: dist/schema/range.d.mts
+
+````ts
+/** A range that holds at least one value. `from` or `to` is `null` where the range has no end. */
+export interface BoundedRange<T> {
+  readonly from: T | null;
+  readonly to: T | null;
+  readonly bounds: RangeBounds;
+  readonly empty?: undefined;
+}
+````
+
 ## CaseBuilder
 
 - stability: stable
@@ -62,6 +77,18 @@ export declare class CaseOnBuilder<V, T, N extends null | never> {
 }
 ````
 
+## EmptyRange
+
+- stability: stable
+- declared in: dist/schema/range.d.mts
+
+````ts
+/** The range that holds no value. */
+export interface EmptyRange {
+  readonly empty: true;
+}
+````
+
 ## ExtractField
 
 - stability: stable
@@ -69,6 +96,65 @@ export declare class CaseOnBuilder<V, T, N extends null | never> {
 
 ````ts
 export type ExtractField = "year" | "month" | "day" | "hour" | "minute" | "second" | "dow" | "doy" | "week" | "quarter" | "epoch" | "isoyear" | "isodow" | "millisecond" | "milliseconds" | "microsecond" | "microseconds" | "century" | "decade" | "millennium" | "timezone" | "timezone_hour" | "timezone_minute";
+````
+
+## GeoJson
+
+- stability: stable
+- declared in: dist/schema/spatial.d.mts
+
+````ts
+/**
+ * A GeoJSON geometry object: what a typed `geometry()` or `geography()` column reads and writes.
+ *
+ * @example
+ * ```ts
+ * import type { GeoJson } from "sumak/pg"
+ *
+ * const route: GeoJson = { type: "LineString", coordinates: [[29, 41], [28.9, 41.1]] }
+ * ```
+ */
+export type GeoJson<P = Position | PositionZ> = {
+  readonly type: "Point";
+  readonly coordinates: P;
+} | {
+  readonly type: "LineString";
+  readonly coordinates: readonly P[];
+} | {
+  readonly type: "Polygon";
+  readonly coordinates: readonly (readonly P[])[];
+} | {
+  readonly type: "MultiPoint";
+  readonly coordinates: readonly P[];
+} | {
+  readonly type: "MultiLineString";
+  readonly coordinates: readonly (readonly P[])[];
+} | {
+  readonly type: "MultiPolygon";
+  readonly coordinates: readonly (readonly (readonly P[])[])[];
+} | GeoJsonCollection<P>;
+````
+
+## GeoJsonCollection
+
+- stability: stable
+- declared in: dist/schema/spatial.d.mts
+
+````ts
+/**
+ * Several GeoJSON geometries in one value.
+ *
+ * @example
+ * ```ts
+ * import type { GeoJsonCollection } from "sumak/pg"
+ *
+ * const nothing: GeoJsonCollection = { type: "GeometryCollection", geometries: [] }
+ * ```
+ */
+export interface GeoJsonCollection<P = Position | PositionZ> {
+  readonly type: "GeometryCollection";
+  readonly geometries: readonly GeoJson<P>[];
+}
 ````
 
 ## Maybe
@@ -79,6 +165,53 @@ export type ExtractField = "year" | "month" | "day" | "hour" | "minute" | "secon
 ````ts
 /** R, plus null when the argument can be null: SQL functions return NULL for a NULL input. */
 export type Maybe<A, R> = null extends Of<A> ? R | null : R;
+````
+
+## MultirangeFactory
+
+- stability: stable
+- declared in: dist/schema/range.d.mts
+
+````ts
+/** A multirange column factory. Without `{ mode: "object" }` a value is the text PostgreSQL prints. */
+export interface MultirangeFactory<T, I = T> {
+  (): NullableColumn<string>;
+  (options: {
+    readonly mode: "string";
+  }): NullableColumn<string>;
+  (options: {
+    readonly mode: "object";
+  }): NullableColumn<BoundedRange<T>[], MultirangeInput<I>, MultirangeInput<I>>;
+}
+````
+
+## MultirangeInput
+
+- stability: stable
+- declared in: dist/schema/range.d.mts
+
+````ts
+/** A multirange as it is written: a list of ranges, none of them empty. */
+export type MultirangeInput<T> = readonly Exclude<RangeInput<T>, EmptyRange>[];
+````
+
+## MultirangeValue
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * A multirange next to a range column with ends of type `T`: a value, a column or an expression.
+ *
+ * @example
+ * ```ts
+ * import type { MultirangeValue } from "sumak/pg"
+ *
+ * const rows: MultirangeValue<number> = [{ from: 1, to: 5 }, { from: 9, to: null }]
+ * ```
+ */
+export type MultirangeValue<T> = MultirangeInput<RangeEndInput<T>> | ExpressionLike<readonly BoundedRange<T>[] | null>;
 ````
 
 ## Of
@@ -103,6 +236,402 @@ export interface PgOptions {
 }
 ````
 
+## Position
+
+- stability: stable
+- declared in: dist/schema/spatial.d.mts
+
+````ts
+/**
+ * Longitude and latitude for SRID 4326, in that order; x and y for every other one.
+ *
+ * @example
+ * ```ts
+ * import type { Position } from "sumak/pg"
+ *
+ * const istanbul: Position = [29, 41]
+ * ```
+ */
+export type Position = readonly [x: number, y: number];
+````
+
+## PositionZ
+
+- stability: stable
+- declared in: dist/schema/spatial.d.mts
+
+````ts
+/**
+ * A position with a height.
+ *
+ * @example
+ * ```ts
+ * import type { PositionZ } from "sumak/pg"
+ *
+ * const summit: PositionZ = [86.925, 27.988, 8849]
+ * ```
+ */
+export type PositionZ = readonly [x: number, y: number, z: number];
+````
+
+## Range
+
+- stability: stable
+- declared in: dist/schema/range.d.mts
+
+````ts
+/**
+ * What a range column with `{ mode: "object" }` reads. Test `empty` before `from` and `to`.
+ *
+ * @example
+ * ```ts
+ * import type { Range } from "sumak/pg"
+ *
+ * const label = (during: Range<Date>) =>
+ *   during.empty ? "never" : `from ${during.from?.toISOString() ?? "the beginning"}`
+ * ```
+ */
+export type Range<T> = BoundedRange<T> | EmptyRange;
+````
+
+## RangeBounds
+
+- stability: stable
+- declared in: dist/schema/range.d.mts
+
+````ts
+/** Which ends belong to a range: `[` and `]` do, `(` and `)` do not. */
+export type RangeBounds = "[)" | "[]" | "(]" | "()";
+````
+
+## RangeElement
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * One value of the type the range `A` is made of.
+ *
+ * @example
+ * ```ts
+ * import type { Range, RangeElement } from "sumak/pg"
+ *
+ * const at: RangeElement<Range<Date>> = new Date()
+ * ```
+ */
+export type RangeElement<A> = PlaceholderMarker | (NonNullable<Of<A>> extends string ? string | number | bigint | Date | ExpressionLike<string | number | bigint | Date | null> : RangeEndInput<RangeEnd<NonNullable<Of<A>>>> | ExpressionLike<RangeEnd<NonNullable<Of<A>>> | null>);
+````
+
+## RangeEnd
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * The type of the ends of a range or multirange value.
+ *
+ * @example
+ * ```ts
+ * import type { Range, RangeEnd } from "sumak/pg"
+ *
+ * type Instant = RangeEnd<Range<Date>> // Date
+ * ```
+ */
+export type RangeEnd<V> = V extends readonly (infer R)[] ? RangeEnd<R> : V extends {
+  readonly from: infer F;
+} ? NonNullable<F> : never;
+````
+
+## RangeEndInput
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * An end as it is written: what the plain column of that type takes.
+ *
+ * @example
+ * ```ts
+ * import type { RangeEndInput } from "sumak/pg"
+ *
+ * const start: RangeEndInput<Date> = "2024-01-01T00:00:00Z"
+ * ```
+ */
+export type RangeEndInput<T> = T extends bigint ? bigint | number : T extends Date ? Date | string : T;
+````
+
+## RangeExpression
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * A range or multirange column, or an expression made from one.
+ *
+ * @example
+ * ```ts
+ * import type { RangeExpression } from "sumak/pg"
+ *
+ * const isRange = (value: RangeExpression) => value.node
+ * ```
+ */
+export type RangeExpression = ExpressionLike<string | null> | ExpressionLike<Range<any> | readonly BoundedRange<any>[] | null>;
+````
+
+## RangeFactory
+
+- stability: stable
+- declared in: dist/schema/range.d.mts
+
+````ts
+/** A range column factory. Without `{ mode: "object" }` a value is the text PostgreSQL prints. */
+export interface RangeFactory<T, I = T> {
+  (): NullableColumn<string>;
+  (options: {
+    readonly mode: "string";
+  }): NullableColumn<string>;
+  (options: {
+    readonly mode: "object";
+  }): NullableColumn<Range<T>, RangeInput<I>, RangeInput<I>>;
+}
+````
+
+## RangeInput
+
+- stability: stable
+- declared in: dist/schema/range.d.mts
+
+````ts
+/** A range as it is written: `bounds` is `"[)"` when it is left out. */
+export type RangeInput<T> = (Omit<BoundedRange<T>, "bounds"> & {
+  readonly bounds?: RangeBounds | undefined;
+}) | EmptyRange;
+````
+
+## RangeLike
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * What goes next to the range `A`: a range or multirange with ends of the same type.
+ *
+ * @example
+ * ```ts
+ * import type { Range, RangeLike } from "sumak/pg"
+ *
+ * const during: RangeLike<Range<Date>> = { from: new Date(), to: null }
+ * ```
+ */
+export type RangeLike<A> = PlaceholderMarker | (NonNullable<Of<A>> extends string ? string | ExpressionLike<string | null> : RangeValue<RangeEnd<NonNullable<Of<A>>>> | MultirangeValue<RangeEnd<NonNullable<Of<A>>>>);
+````
+
+## RangeValue
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * A range next to a range column with ends of type `T`: a value, a column or an expression.
+ *
+ * @example
+ * ```ts
+ * import type { RangeValue } from "sumak/pg"
+ *
+ * const firstFour: RangeValue<number> = { from: 1, to: 5 }
+ * ```
+ */
+export type RangeValue<T> = RangeInput<RangeEndInput<T>> | ExpressionLike<Range<T> | null>;
+````
+
+## SameRangeKind
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * As `RangeLike`, but a range next to a range and a multirange next to a multirange.
+ *
+ * @example
+ * ```ts
+ * import type { Range, SameRangeKind } from "sumak/pg"
+ *
+ * const during: SameRangeKind<Range<Date>> = { from: new Date(), to: null }
+ * ```
+ */
+export type SameRangeKind<A> = PlaceholderMarker | (NonNullable<Of<A>> extends string ? string | ExpressionLike<string | null> : NonNullable<Of<A>> extends readonly unknown[] ? MultirangeValue<RangeEnd<NonNullable<Of<A>>>> : RangeValue<RangeEnd<NonNullable<Of<A>>>>);
+````
+
+## ShapeValue
+
+- stability: stable
+- declared in: dist/schema/spatial.d.mts
+
+````ts
+/**
+ * The GeoJSON object of a shape.
+ *
+ * @example
+ * ```ts
+ * import type { ShapeValue } from "sumak/pg"
+ *
+ * const place: ShapeValue<"Point"> = { type: "Point", coordinates: [29, 41] }
+ * ```
+ */
+export type ShapeValue<S extends SpatialShape> = S extends "Geometry" ? GeoJson<Position> : S extends "GeometryZ" ? GeoJson<PositionZ> : S extends `${infer Flat}Z` ? Extract<GeoJson<PositionZ>, {
+  readonly type: Flat;
+}> : Extract<GeoJson<Position>, {
+  readonly type: S;
+}>;
+````
+
+## SpatialArg
+
+- stability: stable
+- declared in: dist/query/spatial.d.mts
+
+````ts
+/**
+ * A GeoJSON object, or a spatial column or expression.
+ *
+ * @example
+ * ```ts
+ * import type { SpatialArg } from "sumak/pg"
+ *
+ * const here: SpatialArg = { type: "Point", coordinates: [29, 41] }
+ * ```
+ */
+export type SpatialArg<K extends SpatialKind = SpatialKind, S extends number = number> = SpatialValue<GeoJson, K, S> | ExpressionLike<SpatialTag<K, S> | null> | PlaceholderMarker;
+````
+
+## SpatialExpression
+
+- stability: stable
+- declared in: dist/query/spatial.d.mts
+
+````ts
+/**
+ * A spatial column, or an expression that makes a shape.
+ *
+ * @example
+ * ```ts
+ * import type { SpatialExpression } from "sumak/pg"
+ *
+ * const isShape = (value: SpatialExpression) => value.node
+ * ```
+ */
+export type SpatialExpression = ExpressionLike<SpatialTag | null>;
+````
+
+## SpatialKind
+
+- stability: stable
+- declared in: dist/schema/spatial.d.mts
+
+````ts
+/**
+ * `geometry` is measured on a plane, `geography` on the globe in meters.
+ *
+ * @example
+ * ```ts
+ * import type { SpatialKind } from "sumak/pg"
+ *
+ * const kind: SpatialKind = "geography"
+ * ```
+ */
+export type SpatialKind = "geometry" | "geography";
+````
+
+## SpatialLike
+
+- stability: stable
+- declared in: dist/query/spatial.d.mts
+
+````ts
+/**
+ * What goes next to `A`: the same kind of value with the same SRID.
+ *
+ * @example
+ * ```ts
+ * import type { SpatialArg, SpatialLike } from "sumak/pg"
+ *
+ * const other: SpatialLike<SpatialArg<"geography", 4326>> = { type: "Point", coordinates: [29, 41] }
+ * ```
+ */
+export type SpatialLike<A, Only extends SpatialKind = SpatialKind> = NonNullable<Of<A>> extends SpatialTag<infer K extends SpatialKind, infer S extends number> ? SpatialArg<K & Only, S> : SpatialArg<Only>;
+````
+
+## SpatialShape
+
+- stability: stable
+- declared in: dist/schema/spatial.d.mts
+
+````ts
+/**
+ * What a spatial column holds. `Geometry` is any shape, and a `Z` at the end adds a height.
+ *
+ * @example
+ * ```ts
+ * import type { SpatialShape } from "sumak/pg"
+ *
+ * const shape: SpatialShape = "PointZ"
+ * ```
+ */
+export type SpatialShape = GeoJson["type"] | "Geometry" | `${GeoJson["type"] | "Geometry"}Z`;
+````
+
+## SpatialTag
+
+- stability: stable
+- declared in: dist/schema/spatial.d.mts
+
+````ts
+/**
+ * Marks a value with where it is measured. Never present at run time.
+ *
+ * @example
+ * ```ts
+ * import type { SpatialTag } from "sumak/pg"
+ *
+ * type OnTheGlobe = SpatialTag<"geography", 4326>
+ * ```
+ */
+export interface SpatialTag<K extends SpatialKind = SpatialKind, S extends number = number> {
+  readonly [spatialTag]?: {
+    readonly kind: K;
+    readonly srid: S;
+  };
+}
+````
+
+## SpatialValue
+
+- stability: stable
+- declared in: dist/schema/spatial.d.mts
+
+````ts
+/**
+ * A GeoJSON object of a spatial column. A plain object is one too; a value read from a column of
+ * another kind or SRID is a type error.
+ *
+ * @example
+ * ```ts
+ * import { point } from "sumak/pg"
+ * import type { GeoJson, SpatialValue } from "sumak/pg"
+ *
+ * const place: SpatialValue<GeoJson, "geography", 4326> = point(29, 41)
+ * ```
+ */
+export type SpatialValue<G, K extends SpatialKind, S extends number> = G & SpatialTag<K, S>;
+````
+
 ## SumOf
 
 - stability: stable
@@ -122,6 +651,25 @@ export interface PgOptions {
  * ```
  */
 export type SumOf<T> = T extends bigint ? bigint : T extends string ? string : T & number;
+````
+
+## TrigramArg
+
+- stability: stable
+- declared in: dist/query/trigram.d.mts
+
+````ts
+/**
+ * A text of a trigram function: a value, a column or an expression.
+ *
+ * @example
+ * ```ts
+ * import type { TrigramArg } from "sumak/pg"
+ *
+ * const word: TrigramArg = "jon"
+ * ```
+ */
+export type TrigramArg = Arg<string | null> | PlaceholderMarker;
 ````
 
 ## abs
@@ -634,13 +1182,45 @@ export declare function dateSub<A extends Arg<Time>>(x: A, amount: number, unit:
 export declare function dateTrunc<A extends Arg<Time>>(unit: string, x: A): Expression<Maybe<A, Date>>;
 ````
 
+## datemultirange
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+/**
+ * A list of ranges of days as `YYYY-MM-DD` that do not touch, as text or, with
+ * `{ mode: "object" }`, as an array of `{ from, to, bounds }`; the empty multirange is `[]`.
+ *
+ * @example
+ * ```ts
+ * import { datemultirange } from "sumak/pg"
+ *
+ * const stay = datemultirange({ mode: "object" }).notNull()
+ * ```
+ */
+export declare const datemultirange: MultirangeFactory<string, string | Date>;
+````
+
 ## daterange
 
 - stability: stable
 - declared in: dist/schema/pg-types.d.mts
 
 ````ts
-export declare function daterange(): NullableColumn<string>;
+/**
+ * A range of days as `YYYY-MM-DD`. A value is the text PostgreSQL prints, such as
+ * `[2024-01-01,2024-02-01)`; with `{ mode: "object" }` it is a `Range`: `{ from, to, bounds }` or
+ * `{ empty: true }`.
+ *
+ * @example
+ * ```ts
+ * import { daterange } from "sumak/pg"
+ *
+ * const stay = daterange({ mode: "object" }).notNull()
+ * ```
+ */
+export declare const daterange: RangeFactory<string, string | Date>;
 ````
 
 ## degrees
@@ -719,14 +1299,51 @@ export declare function floor<A extends Arg<Num>>(x: A): Expression<Maybe<A, num
 export declare function generateSeries(start: NumberArg, stop: NumberArg, step?: NumberArg): SetExpression<number>;
 ````
 
+## geography
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+/**
+ * A PostGIS shape on the globe; the database needs `CREATE EXTENSION postgis`. A value is a GeoJSON
+ * object with longitude first, and distances are in meters. The SRID is 4326 when it is left out.
+ * Without arguments a value is the hexadecimal text PostgreSQL prints.
+ *
+ * @example
+ * ```ts
+ * import { geography } from "sumak/pg"
+ *
+ * const location = geography("Point", 4326).notNull()
+ * ```
+ */
+export declare function geography(): NullableColumn<string>;
+
+export declare function geography<S extends SpatialShape, R extends number = 4326>(shape: S, srid?: R): NullableColumn<SpatialValue<ShapeValue<S>, "geography", R>>;
+````
+
 ## geometry
 
 - stability: stable
 - declared in: dist/schema/pg-types.d.mts
 
 ````ts
-/** A PostGIS geometry as the hex text PostgreSQL prints; the database needs `CREATE EXTENSION postgis`. */
+/**
+ * A PostGIS shape on a plane; the database needs `CREATE EXTENSION postgis`. With a shape and an
+ * SRID a value is a GeoJSON object, and distances are in the unit of the SRID. An SRID of 0 is the
+ * unknown one. Without arguments the column takes every shape and a value is the hexadecimal text
+ * PostgreSQL prints.
+ *
+ * @example
+ * ```ts
+ * import { geometry } from "sumak/pg"
+ *
+ * const outline = geometry("Polygon", 3857).notNull()
+ * ```
+ */
 export declare function geometry(): NullableColumn<string>;
+
+export declare function geometry<S extends SpatialShape, R extends number>(shape: S, srid: R): NullableColumn<SpatialValue<ShapeValue<S>, "geometry", R>>;
 ````
 
 ## greatest
@@ -806,14 +1423,64 @@ export declare function highlight(search: ExpressionLike<boolean>, options: {
 export declare function inet(): NullableColumn<string>;
 ````
 
+## int4multirange
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+/**
+ * A list of ranges of integers of 32 bits that do not touch, as text or, with
+ * `{ mode: "object" }`, as an array of `{ from, to, bounds }`; the empty multirange is `[]`.
+ *
+ * @example
+ * ```ts
+ * import { int4multirange } from "sumak/pg"
+ *
+ * const seats = int4multirange({ mode: "object" }).notNull()
+ * ```
+ */
+export declare const int4multirange: MultirangeFactory<number>;
+````
+
 ## int4range
 
 - stability: stable
 - declared in: dist/schema/pg-types.d.mts
 
 ````ts
-/** A range as its text form, such as `[1,5)`. */
-export declare function int4range(): NullableColumn<string>;
+/**
+ * A range of integers of 32 bits. A value is the text PostgreSQL prints, such as `[1,5)`; with
+ * `{ mode: "object" }` it is a `Range`: `{ from, to, bounds }` or `{ empty: true }`.
+ *
+ * @example
+ * ```ts
+ * import { int4range } from "sumak/pg"
+ *
+ * const seats = int4range({ mode: "object" }).notNull()
+ * ```
+ */
+export declare const int4range: RangeFactory<number>;
+````
+
+## int8multirange
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+/**
+ * A list of ranges of integers of 64 bits that do not touch, as text or, with
+ * `{ mode: "object" }`, as an array of `{ from, to, bounds }`; the empty multirange is `[]`.
+ *
+ * @example
+ * ```ts
+ * import { int8multirange } from "sumak/pg"
+ *
+ * const ids = int8multirange({ mode: "object" }).notNull()
+ * ```
+ */
+export declare const int8multirange: MultirangeFactory<bigint, bigint | number>;
 ````
 
 ## int8range
@@ -822,7 +1489,18 @@ export declare function int4range(): NullableColumn<string>;
 - declared in: dist/schema/pg-types.d.mts
 
 ````ts
-export declare function int8range(): NullableColumn<string>;
+/**
+ * A range of integers of 64 bits, read as `bigint`. A value is the text PostgreSQL prints, such as
+ * `[1,5)`; with `{ mode: "object" }` it is a `Range`: `{ from, to, bounds }` or `{ empty: true }`.
+ *
+ * @example
+ * ```ts
+ * import { int8range } from "sumak/pg"
+ *
+ * const ids = int8range({ mode: "object" }).notNull()
+ * ```
+ */
+export declare const int8range: RangeFactory<bigint, bigint | number>;
 ````
 
 ## jsonAgg
@@ -1376,13 +2054,44 @@ export declare function ntile(buckets: number): Expression<number>;
 export declare function nullif<A extends Arg<unknown>>(a: A, b: Arg<Of<A>>): Expression<Of<A> | null>;
 ````
 
+## nummultirange
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+/**
+ * A list of ranges of decimals that do not touch, as text or, with
+ * `{ mode: "object" }`, as an array of `{ from, to, bounds }`; the empty multirange is `[]`.
+ *
+ * @example
+ * ```ts
+ * import { nummultirange } from "sumak/pg"
+ *
+ * const price = nummultirange({ mode: "object" }).notNull()
+ * ```
+ */
+export declare const nummultirange: MultirangeFactory<string, string | number>;
+````
+
 ## numrange
 
 - stability: stable
 - declared in: dist/schema/pg-types.d.mts
 
 ````ts
-export declare function numrange(): NullableColumn<string>;
+/**
+ * A range of decimals, read as strings. A value is the text PostgreSQL prints, such as `[1.5,2.5)`;
+ * with `{ mode: "object" }` it is a `Range`: `{ from, to, bounds }` or `{ empty: true }`.
+ *
+ * @example
+ * ```ts
+ * import { numrange } from "sumak/pg"
+ *
+ * const price = numrange({ mode: "object" }).notNull()
+ * ```
+ */
+export declare const numrange: RangeFactory<string, string | number>;
 ````
 
 ## overlay
@@ -1454,6 +2163,27 @@ export declare function pgDialect<const O extends PgOptions = {}>(options?: O): 
 export declare function pi(): Expression<number>;
 ````
 
+## point
+
+- stability: stable
+- declared in: dist/schema/spatial.d.mts
+
+````ts
+/**
+ * A GeoJSON point: x and y, which are longitude and latitude in SRID 4326, and a height.
+ *
+ * @example
+ * ```ts
+ * import { point } from "sumak/pg"
+ *
+ * const istanbul = point(29, 41) // { type: "Point", coordinates: [29, 41] }
+ * ```
+ */
+export declare function point(x: number, y: number): ShapeValue<"Point">;
+
+export declare function point(x: number, y: number, z: number): ShapeValue<"PointZ">;
+````
+
 ## position
 
 - stability: stable
@@ -1501,6 +2231,321 @@ export declare function radians<A extends Arg<Num>>(x: A): Expression<Maybe<A, n
  * ```
  */
 export declare function random(): Expression<number>;
+````
+
+## rangeAdjacent
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * True when the two ranges touch and have no value in common (`-|-`).
+ *
+ * @example
+ * ```ts
+ * import { rangeAdjacent } from "sumak/pg"
+ *
+ * const from = new Date()
+ * db.selectFrom("bookings").select("id").where(({ bookings }) => rangeAdjacent(bookings.during, { from, to: null })).toSQL()
+ * // SELECT "id" FROM "bookings" WHERE ("during" -|- $1::tstzrange)
+ * ```
+ */
+export declare function rangeAdjacent<A extends RangeExpression, B extends RangeLike<A>>(range: A, other: B): Expression<Maybe<A | B, boolean>>;
+````
+
+## rangeAfter
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * True when `range` starts after `other` ends (`>>`).
+ *
+ * @example
+ * ```ts
+ * import { rangeAfter } from "sumak/pg"
+ *
+ * const from = new Date()
+ * db.selectFrom("bookings").select("id").where(({ bookings }) => rangeAfter(bookings.during, { from, to: null })).toSQL()
+ * // SELECT "id" FROM "bookings" WHERE ("during" >> $1::tstzrange)
+ * ```
+ */
+export declare function rangeAfter<A extends RangeExpression, B extends RangeLike<A>>(range: A, other: B): Expression<Maybe<A | B, boolean>>;
+````
+
+## rangeBefore
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * True when `range` ends before `other` starts (`<<`).
+ *
+ * @example
+ * ```ts
+ * import { rangeBefore } from "sumak/pg"
+ *
+ * const from = new Date()
+ * db.selectFrom("bookings").select("id").where(({ bookings }) => rangeBefore(bookings.during, { from, to: null })).toSQL()
+ * // SELECT "id" FROM "bookings" WHERE ("during" << $1::tstzrange)
+ * ```
+ */
+export declare function rangeBefore<A extends RangeExpression, B extends RangeLike<A>>(range: A, other: B): Expression<Maybe<A | B, boolean>>;
+````
+
+## rangeContainedBy
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * True when `other` contains every value of `range` (`<@`).
+ *
+ * @example
+ * ```ts
+ * import { rangeContainedBy } from "sumak/pg"
+ *
+ * const from = new Date()
+ * db.selectFrom("bookings").select("id").where(({ bookings }) => rangeContainedBy(bookings.during, { from, to: null })).toSQL()
+ * // SELECT "id" FROM "bookings" WHERE ("during" <@ $1::tstzrange)
+ * ```
+ */
+export declare function rangeContainedBy<A extends RangeExpression, B extends RangeLike<A>>(range: A, other: B): Expression<Maybe<A | B, boolean>>;
+````
+
+## rangeContains
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * True when `range` contains every value of `other` (`@>`). Every range contains the empty one. For
+ * one value use `rangeContainsElement`.
+ *
+ * @example
+ * ```ts
+ * import { rangeContains } from "sumak/pg"
+ *
+ * const from = new Date()
+ * db.selectFrom("bookings").select("id").where(({ bookings }) => rangeContains(bookings.during, { from, to: null })).toSQL()
+ * // SELECT "id" FROM "bookings" WHERE ("during" @> $1::tstzrange)
+ * ```
+ */
+export declare function rangeContains<A extends RangeExpression, B extends RangeLike<A>>(range: A, other: B): Expression<Maybe<A | B, boolean>>;
+````
+
+## rangeContainsElement
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * True when a range or multirange contains one value (`@>`): a value of the type of its ends, or a
+ * column of that type.
+ *
+ * @example
+ * ```ts
+ * import { rangeContainsElement } from "sumak/pg"
+ *
+ * db.selectFrom("bookings").select("id").where(({ bookings }) => rangeContainsElement(bookings.during, new Date())).toSQL()
+ * // SELECT "id" FROM "bookings" WHERE ("during" @> $1::timestamptz)
+ * ```
+ */
+export declare function rangeContainsElement<A extends RangeExpression, B extends RangeElement<A>>(range: A, element: B): Expression<Maybe<A | B, boolean>>;
+````
+
+## rangeDifference
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * The values of `range` that are not in `other` (`-`). PostgreSQL refuses a difference in two
+ * parts, because the result is not one range; multiranges have no such limit.
+ *
+ * @example
+ * ```ts
+ * import { rangeDifference } from "sumak/pg"
+ *
+ * db.selectFrom("bookings").select(({ bookings }) => ({ x: rangeDifference(bookings.during, { from: null, to: new Date() }) })).toSQL()
+ * // SELECT ("during" - $1::tstzrange) AS "x" FROM "bookings"
+ * ```
+ */
+export declare function rangeDifference<A extends RangeExpression, B extends SameRangeKind<A>>(range: A, other: B): Expression<Maybe<A | B, NonNullable<Of<A>>>>;
+````
+
+## rangeIntersection
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * The values the two ranges have in common (`*`); the empty range when there are none.
+ *
+ * @example
+ * ```ts
+ * import { rangeIntersection } from "sumak/pg"
+ *
+ * db.selectFrom("bookings").select(({ bookings }) => ({ x: rangeIntersection(bookings.during, { from: null, to: new Date() }) })).toSQL()
+ * // SELECT ("during" * $1::tstzrange) AS "x" FROM "bookings"
+ * ```
+ */
+export declare function rangeIntersection<A extends RangeExpression, B extends SameRangeKind<A>>(range: A, other: B): Expression<Maybe<A | B, NonNullable<Of<A>>>>;
+````
+
+## rangeIsEmpty
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * True when a range or multirange holds no value.
+ *
+ * @example
+ * ```ts
+ * import { rangeIsEmpty } from "sumak/pg"
+ *
+ * db.selectFrom("bookings").select("id").where(({ bookings }) => rangeIsEmpty(bookings.during)).toSQL()
+ * // SELECT "id" FROM "bookings" WHERE isempty("during")
+ * ```
+ */
+export declare function rangeIsEmpty<A extends RangeExpression>(range: A): Expression<Maybe<A, boolean>>;
+````
+
+## rangeLower
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * The lower end of a range or multirange in `{ mode: "object" }`: null when it is open or the range
+ * is empty.
+ *
+ * @example
+ * ```ts
+ * import { rangeLower } from "sumak/pg"
+ *
+ * db.selectFrom("bookings").select(({ bookings }) => ({ at: rangeLower(bookings.during) })).toSQL()
+ * // SELECT LOWER("during") AS "at" FROM "bookings"
+ * ```
+ */
+export declare function rangeLower<A extends ExpressionLike<Range<any> | readonly BoundedRange<any>[] | null>>(range: A): Expression<RangeEnd<NonNullable<Of<A>>> | null>;
+````
+
+## rangeNotExtendsLeft
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * True when `range` does not start before `other` starts (`&>`).
+ *
+ * @example
+ * ```ts
+ * import { rangeNotExtendsLeft } from "sumak/pg"
+ *
+ * const from = new Date()
+ * db.selectFrom("bookings").select("id").where(({ bookings }) => rangeNotExtendsLeft(bookings.during, { from, to: null })).toSQL()
+ * // SELECT "id" FROM "bookings" WHERE ("during" &> $1::tstzrange)
+ * ```
+ */
+export declare function rangeNotExtendsLeft<A extends RangeExpression, B extends RangeLike<A>>(range: A, other: B): Expression<Maybe<A | B, boolean>>;
+````
+
+## rangeNotExtendsRight
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * True when `range` does not end after `other` ends (`&<`).
+ *
+ * @example
+ * ```ts
+ * import { rangeNotExtendsRight } from "sumak/pg"
+ *
+ * const from = new Date()
+ * db.selectFrom("bookings").select("id").where(({ bookings }) => rangeNotExtendsRight(bookings.during, { from, to: null })).toSQL()
+ * // SELECT "id" FROM "bookings" WHERE ("during" &< $1::tstzrange)
+ * ```
+ */
+export declare function rangeNotExtendsRight<A extends RangeExpression, B extends RangeLike<A>>(range: A, other: B): Expression<Maybe<A | B, boolean>>;
+````
+
+## rangeOverlaps
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * True when the two ranges have a value in common (`&&`). The value takes the type of the column;
+ * on a multirange column it can be a range too, and the other way round. A GiST index serves it.
+ *
+ * @example
+ * ```ts
+ * import { rangeOverlaps } from "sumak/pg"
+ *
+ * const from = new Date()
+ * db.selectFrom("bookings").select("id").where(({ bookings }) => rangeOverlaps(bookings.during, { from, to: null })).toSQL()
+ * // SELECT "id" FROM "bookings" WHERE ("during" && $1::tstzrange)
+ * ```
+ */
+export declare function rangeOverlaps<A extends RangeExpression, B extends RangeLike<A>>(range: A, other: B): Expression<Maybe<A | B, boolean>>;
+````
+
+## rangeUnion
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * The values of both ranges (`+`). PostgreSQL refuses two ranges with a gap between them, because
+ * the result is not one range; multiranges have no such limit.
+ *
+ * @example
+ * ```ts
+ * import { rangeUnion } from "sumak/pg"
+ *
+ * db.selectFrom("bookings").select(({ bookings }) => ({ x: rangeUnion(bookings.during, { from: null, to: new Date() }) })).toSQL()
+ * // SELECT ("during" + $1::tstzrange) AS "x" FROM "bookings"
+ * ```
+ */
+export declare function rangeUnion<A extends RangeExpression, B extends SameRangeKind<A>>(range: A, other: B): Expression<Maybe<A | B, NonNullable<Of<A>>>>;
+````
+
+## rangeUpper
+
+- stability: stable
+- declared in: dist/query/ranges.d.mts
+
+````ts
+/**
+ * The upper end of a range or multirange in `{ mode: "object" }`: null when it is open or the range
+ * is empty.
+ *
+ * @example
+ * ```ts
+ * import { rangeUpper } from "sumak/pg"
+ *
+ * db.selectFrom("bookings").select(({ bookings }) => ({ at: rangeUpper(bookings.during) })).toSQL()
+ * // SELECT UPPER("during") AS "at" FROM "bookings"
+ * ```
+ */
+export declare function rangeUpper<A extends ExpressionLike<Range<any> | readonly BoundedRange<any>[] | null>>(range: A): Expression<RangeEnd<NonNullable<Of<A>>> | null>;
 ````
 
 ## rank
@@ -1736,6 +2781,244 @@ export declare function sqlFn<T = unknown>(name: string, ...args: Arg<unknown>[]
 export declare function sqrt<A extends Arg<Num>>(x: A): Expression<Maybe<A, number>>;
 ````
 
+## stArea
+
+- stability: stable
+- declared in: dist/query/spatial.d.mts
+
+````ts
+/**
+ * The area: square meters for a `geography` column, the squared unit of the SRID for a `geometry`
+ * column. 0 for a point or a line.
+ *
+ * @example
+ * ```ts
+ * import { stArea } from "sumak/pg"
+ *
+ * db.selectFrom("shops").select(({ shops }) => ({ x: stArea(shops.area) })).toSQL()
+ * // SELECT ST_Area("area") AS "x" FROM "shops"
+ * ```
+ */
+export declare function stArea<A extends SpatialExpression>(a: A): Expression<Maybe<A, number>>;
+````
+
+## stAsGeoJSON
+
+- stability: stable
+- declared in: dist/query/spatial.d.mts
+
+````ts
+/**
+ * The value as a GeoJSON object the database makes: with 9 decimal digits, or as many as
+ * `maxDecimalDigits` says. A column with a shape already reads GeoJSON with every digit; this is
+ * for fewer digits and for expressions. A value with an SRID other than 4326 gets a `crs` member.
+ *
+ * @example
+ * ```ts
+ * import { stAsGeoJSON } from "sumak/pg"
+ *
+ * db.selectFrom("shops").select(({ shops }) => ({ x: stAsGeoJSON(shops.location, { maxDecimalDigits: 6 }) })).toSQL()
+ * // SELECT CAST(ST_AsGeoJSON("location", $1::integer) AS json) AS "x" FROM "shops"
+ * ```
+ */
+export declare function stAsGeoJSON<A extends SpatialExpression>(a: A, options?: {
+  readonly maxDecimalDigits?: number;
+}): Expression<Maybe<A, GeoJson>>;
+````
+
+## stBoundingBoxOverlaps
+
+- stability: stable
+- declared in: dist/query/spatial.d.mts
+
+````ts
+/**
+ * True when the bounding boxes of the two overlap (`&&`): what a GiST index answers alone, without
+ * a look at the shapes.
+ *
+ * @example
+ * ```ts
+ * import { stBoundingBoxOverlaps } from "sumak/pg"
+ *
+ * db.selectFrom("shops").select("id").where(({ shops }) => stBoundingBoxOverlaps(shops.area, { type: "LineString", coordinates: [[29, 41], [30, 42]] })).toSQL()
+ * // SELECT "id" FROM "shops" WHERE ("area" && $1::geometry)
+ * ```
+ */
+export declare function stBoundingBoxOverlaps<A extends SpatialArg, B extends SpatialLike<A>>(a: A, b: B): Expression<Maybe<A | B, boolean>>;
+````
+
+## stContains
+
+- stability: stable
+- declared in: dist/query/spatial.d.mts
+
+````ts
+/**
+ * True when `b` lies in `a` and not only on its boundary; `geometry` only. `stCovers` counts the
+ * boundary and takes a `geography` too. A GiST index on the column serves it.
+ *
+ * @example
+ * ```ts
+ * import { point, stContains } from "sumak/pg"
+ *
+ * db.selectFrom("shops").select("id").where(({ shops }) => stContains(shops.area, point(29, 41))).toSQL()
+ * // SELECT "id" FROM "shops" WHERE ST_Contains("area", $1::geometry)
+ * ```
+ */
+export declare function stContains<A extends SpatialArg<"geometry">, B extends SpatialLike<A, "geometry">>(a: A, b: B): Expression<Maybe<A | B, boolean>>;
+````
+
+## stCovers
+
+- stability: stable
+- declared in: dist/query/spatial.d.mts
+
+````ts
+/**
+ * True when no point of `b` lies outside `a`. A GiST index on the column serves it.
+ *
+ * @example
+ * ```ts
+ * import { point, stCovers } from "sumak/pg"
+ *
+ * db.selectFrom("shops").select("id").where(({ shops }) => stCovers(shops.area, point(29, 41))).toSQL()
+ * // SELECT "id" FROM "shops" WHERE ST_Covers("area", $1::geometry)
+ * ```
+ */
+export declare function stCovers<A extends SpatialArg, B extends SpatialLike<A>>(a: A, b: B): Expression<Maybe<A | B, boolean>>;
+````
+
+## stDWithin
+
+- stability: stable
+- declared in: dist/query/spatial.d.mts
+
+````ts
+/**
+ * True when the two are at most `distance` apart: meters for a `geography` column, the unit of the
+ * SRID for a `geometry` column. A GiST index on the column serves it.
+ *
+ * @example
+ * ```ts
+ * import { point, stDWithin } from "sumak/pg"
+ *
+ * db.selectFrom("shops").select("id").where(({ shops }) => stDWithin(shops.location, point(29, 41), 500)).toSQL()
+ * // SELECT "id" FROM "shops" WHERE ST_DWithin("location", $1::geography, $2::float8)
+ * ```
+ */
+export declare function stDWithin<A extends SpatialArg, B extends SpatialLike<A>>(a: A, b: B, distance: number | ExpressionLike<number> | PlaceholderMarker): Expression<Maybe<A | B, boolean>>;
+````
+
+## stDistance
+
+- stability: stable
+- declared in: dist/query/spatial.d.mts
+
+````ts
+/**
+ * How far the two are apart: meters for a `geography` column, the unit of the SRID for a `geometry`
+ * column. Null when one of them is null or empty. To filter by a distance use `stDWithin`, which an
+ * index serves.
+ *
+ * @example
+ * ```ts
+ * import { point, stDistance } from "sumak/pg"
+ *
+ * db.selectFrom("shops").select(({ shops }) => ({ x: stDistance(shops.location, point(29, 41)) })).toSQL()
+ * // SELECT ST_Distance("location", $1::geography) AS "x" FROM "shops"
+ * ```
+ */
+export declare function stDistance<A extends SpatialArg, B extends SpatialLike<A>>(a: A, b: B): Expression<number | null>;
+````
+
+## stGeomFromGeoJSON
+
+- stability: stable
+- declared in: dist/query/spatial.d.mts
+
+````ts
+/**
+ * A `geometry` with SRID 4326 from GeoJSON the database reads: text that came in as it is, an
+ * object or a json column. A value for a typed column needs no call: write the GeoJSON object
+ * itself.
+ *
+ * @example
+ * ```ts
+ * import { stContains, stGeomFromGeoJSON } from "sumak/pg"
+ *
+ * declare const body: string
+ * db.selectFrom("shops").select("id").where(({ shops }) => stContains(shops.area, stGeomFromGeoJSON(body))).toSQL()
+ * // SELECT "id" FROM "shops" WHERE ST_Contains("area", ST_GeomFromGeoJSON($1::text))
+ * ```
+ */
+export declare function stGeomFromGeoJSON<G extends GeoJson = GeoJson>(json: string | G | PlaceholderMarker): Expression<SpatialValue<G, "geometry", 4326>>;
+
+export declare function stGeomFromGeoJSON<G extends GeoJson = GeoJson>(json: ExpressionLike<unknown>): Expression<SpatialValue<G, "geometry", 4326> | null>;
+````
+
+## stIntersects
+
+- stability: stable
+- declared in: dist/query/spatial.d.mts
+
+````ts
+/**
+ * True when the two have a point in common. A GiST index on the column serves it.
+ *
+ * @example
+ * ```ts
+ * import { point, stIntersects } from "sumak/pg"
+ *
+ * db.selectFrom("shops").select("id").where(({ shops }) => stIntersects(shops.area, point(29, 41))).toSQL()
+ * // SELECT "id" FROM "shops" WHERE ST_Intersects("area", $1::geometry)
+ * ```
+ */
+export declare function stIntersects<A extends SpatialArg, B extends SpatialLike<A>>(a: A, b: B): Expression<Maybe<A | B, boolean>>;
+````
+
+## stKnnDistance
+
+- stability: stable
+- declared in: dist/query/spatial.d.mts
+
+````ts
+/**
+ * The distance as an operator (`<->`): a GiST index serves an ascending order by it, so it finds
+ * the nearest rows. On a `geography` column it measures on a sphere, not on the spheroid
+ * `stDistance` uses.
+ *
+ * @example
+ * ```ts
+ * import { point, stKnnDistance } from "sumak/pg"
+ *
+ * db.selectFrom("shops").select("id").orderBy(({ shops }) => stKnnDistance(shops.location, point(29, 41))).limit(5).toSQL()
+ * // SELECT "id" FROM "shops" ORDER BY ("location" <-> $1::geography) ASC LIMIT $2
+ * ```
+ */
+export declare function stKnnDistance<A extends SpatialArg, B extends SpatialLike<A>>(a: A, b: B): Expression<number | null>;
+````
+
+## stLength
+
+- stability: stable
+- declared in: dist/query/spatial.d.mts
+
+````ts
+/**
+ * The length of a line: meters for a `geography` column, the unit of the SRID for a `geometry`
+ * column. 0 for a point or a polygon.
+ *
+ * @example
+ * ```ts
+ * import { stLength } from "sumak/pg"
+ *
+ * db.selectFrom("shops").select(({ shops }) => ({ x: stLength(shops.route) })).toSQL()
+ * // SELECT ST_Length("route") AS "x" FROM "shops"
+ * ```
+ */
+export declare function stLength<A extends SpatialExpression>(a: A): Expression<Maybe<A, number>>;
+````
+
 ## stddev
 
 - stability: stable
@@ -1903,6 +3186,195 @@ export declare function textSearch(columns: readonly ExpressionLike<unknown>[], 
 export declare function toJson(x: Arg<unknown>): Expression<unknown>;
 ````
 
+## trigramDistance
+
+- stability: stable
+- declared in: dist/query/trigram.d.mts
+
+````ts
+/**
+ * 1 minus `trigramSimilarity` (`<->` of `pg_trgm`), so the most similar text comes first in an
+ * ascending order. A `gist_trgm_ops` index serves that order, a `gin_trgm_ops` index does not.
+ *
+ * @example
+ * ```ts
+ * import { trigramDistance } from "sumak/pg"
+ *
+ * db.selectFrom("users").select("id").orderBy(({ users }) => trigramDistance(users.name, "jon")).limit(5).toSQL()
+ * // SELECT "id" FROM "users" ORDER BY ("name" <-> $1::text) ASC LIMIT $2
+ * ```
+ */
+export declare function trigramDistance<A extends TrigramArg, B extends TrigramArg>(text: A, other: B): Expression<Maybe<A | B, number>>;
+````
+
+## trigramSimilar
+
+- stability: stable
+- declared in: dist/query/trigram.d.mts
+
+````ts
+/**
+ * True when two texts share enough trigrams (`%` of `pg_trgm`), so a misspelled word finds the right
+ * one. The share has to be above `pg_trgm.similarity_threshold`, 0.3 by default. An index with
+ * `gin_trgm_ops` or `gist_trgm_ops` serves it; the database needs `CREATE EXTENSION pg_trgm`.
+ *
+ * @example
+ * ```ts
+ * import { trigramSimilar } from "sumak/pg"
+ *
+ * db.selectFrom("users").select("id").where(({ users }) => trigramSimilar(users.name, "jon")).toSQL()
+ * // SELECT "id" FROM "users" WHERE ("name" % $1::text)
+ * ```
+ */
+export declare function trigramSimilar<A extends TrigramArg, B extends TrigramArg>(text: A, other: B): Expression<Maybe<A | B, boolean>>;
+````
+
+## trigramSimilarity
+
+- stability: stable
+- declared in: dist/query/trigram.d.mts
+
+````ts
+/**
+ * How similar two texts are, from 0 (no trigram in common) to 1. No index serves it: filter with
+ * `trigramSimilar` and order by `trigramDistance`.
+ *
+ * @example
+ * ```ts
+ * import { trigramSimilarity } from "sumak/pg"
+ *
+ * db.selectFrom("users").select(({ users }) => ({ score: trigramSimilarity(users.name, "jon") })).toSQL()
+ * // SELECT similarity("name", $1::text) AS "score" FROM "users"
+ * ```
+ */
+export declare function trigramSimilarity<A extends TrigramArg, B extends TrigramArg>(text: A, other: B): Expression<Maybe<A | B, number>>;
+````
+
+## trigramStrictWordDistance
+
+- stability: stable
+- declared in: dist/query/trigram.d.mts
+
+````ts
+/**
+ * 1 minus `trigramStrictWordSimilarity` (`<->>>` of `pg_trgm`). A `gist_trgm_ops` index serves an
+ * ascending order by it.
+ *
+ * @example
+ * ```ts
+ * import { trigramStrictWordDistance } from "sumak/pg"
+ *
+ * db.selectFrom("users").select("id").orderBy(({ users }) => trigramStrictWordDistance(users.bio, "enginer")).limit(5).toSQL()
+ * // SELECT "id" FROM "users" ORDER BY ("bio" <->>> $1::text) ASC LIMIT $2
+ * ```
+ */
+export declare function trigramStrictWordDistance<A extends TrigramArg, B extends TrigramArg>(text: A, word: B): Expression<Maybe<A | B, number>>;
+````
+
+## trigramStrictWordSimilar
+
+- stability: stable
+- declared in: dist/query/trigram.d.mts
+
+````ts
+/**
+ * Like `trigramWordSimilar`, but the part of `text` starts and ends at whole words (`%>>` of
+ * `pg_trgm`). The threshold is `pg_trgm.strict_word_similarity_threshold`, 0.5 by default.
+ *
+ * @example
+ * ```ts
+ * import { trigramStrictWordSimilar } from "sumak/pg"
+ *
+ * db.selectFrom("users").select("id").where(({ users }) => trigramStrictWordSimilar(users.bio, "enginer")).toSQL()
+ * // SELECT "id" FROM "users" WHERE ("bio" %>> $1::text)
+ * ```
+ */
+export declare function trigramStrictWordSimilar<A extends TrigramArg, B extends TrigramArg>(text: A, word: B): Expression<Maybe<A | B, boolean>>;
+````
+
+## trigramStrictWordSimilarity
+
+- stability: stable
+- declared in: dist/query/trigram.d.mts
+
+````ts
+/**
+ * How similar `word` is to the most similar run of whole words of `text`, from 0 to 1.
+ *
+ * @example
+ * ```ts
+ * import { trigramStrictWordSimilarity } from "sumak/pg"
+ *
+ * db.selectFrom("users").select(({ users }) => ({ score: trigramStrictWordSimilarity(users.bio, "enginer") })).toSQL()
+ * // SELECT strict_word_similarity($1::text, "bio") AS "score" FROM "users"
+ * ```
+ */
+export declare function trigramStrictWordSimilarity<A extends TrigramArg, B extends TrigramArg>(text: A, word: B): Expression<Maybe<A | B, number>>;
+````
+
+## trigramWordDistance
+
+- stability: stable
+- declared in: dist/query/trigram.d.mts
+
+````ts
+/**
+ * 1 minus `trigramWordSimilarity` (`<->>` of `pg_trgm`). A `gist_trgm_ops` index serves an ascending
+ * order by it.
+ *
+ * @example
+ * ```ts
+ * import { trigramWordDistance } from "sumak/pg"
+ *
+ * db.selectFrom("users").select("id").orderBy(({ users }) => trigramWordDistance(users.bio, "enginer")).limit(5).toSQL()
+ * // SELECT "id" FROM "users" ORDER BY ("bio" <->> $1::text) ASC LIMIT $2
+ * ```
+ */
+export declare function trigramWordDistance<A extends TrigramArg, B extends TrigramArg>(text: A, word: B): Expression<Maybe<A | B, number>>;
+````
+
+## trigramWordSimilar
+
+- stability: stable
+- declared in: dist/query/trigram.d.mts
+
+````ts
+/**
+ * True when a part of `text` is similar to `word` (`%>` of `pg_trgm`): the way to find one word in a
+ * longer text. The threshold is `pg_trgm.word_similarity_threshold`, 0.6 by default. The two trigram
+ * operator classes serve it.
+ *
+ * @example
+ * ```ts
+ * import { trigramWordSimilar } from "sumak/pg"
+ *
+ * db.selectFrom("users").select("id").where(({ users }) => trigramWordSimilar(users.bio, "enginer")).toSQL()
+ * // SELECT "id" FROM "users" WHERE ("bio" %> $1::text)
+ * ```
+ */
+export declare function trigramWordSimilar<A extends TrigramArg, B extends TrigramArg>(text: A, word: B): Expression<Maybe<A | B, boolean>>;
+````
+
+## trigramWordSimilarity
+
+- stability: stable
+- declared in: dist/query/trigram.d.mts
+
+````ts
+/**
+ * How similar `word` is to the most similar part of `text`, from 0 to 1.
+ *
+ * @example
+ * ```ts
+ * import { trigramWordSimilarity } from "sumak/pg"
+ *
+ * db.selectFrom("users").select(({ users }) => ({ score: trigramWordSimilarity(users.bio, "enginer") })).toSQL()
+ * // SELECT word_similarity($1::text, "bio") AS "score" FROM "users"
+ * ```
+ */
+export declare function trigramWordSimilarity<A extends TrigramArg, B extends TrigramArg>(text: A, word: B): Expression<Maybe<A | B, number>>;
+````
+
 ## trim
 
 - stability: stable
@@ -1933,13 +3405,65 @@ export declare function trim<A extends Arg<Str>>(s: A): Expression<Maybe<A, stri
 export declare function trunc<A extends Arg<Num>>(x: A, digits?: number): Expression<Maybe<A, number>>;
 ````
 
+## tsmultirange
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+/**
+ * A list of ranges of timestamps without a time zone that do not touch, as text or, with
+ * `{ mode: "object" }`, as an array of `{ from, to, bounds }`; the empty multirange is `[]`.
+ *
+ * @example
+ * ```ts
+ * import { tsmultirange } from "sumak/pg"
+ *
+ * const shift = tsmultirange({ mode: "object" }).notNull()
+ * ```
+ */
+export declare const tsmultirange: MultirangeFactory<Date, Date | string>;
+````
+
 ## tsrange
 
 - stability: stable
 - declared in: dist/schema/pg-types.d.mts
 
 ````ts
-export declare function tsrange(): NullableColumn<string>;
+/**
+ * A range of timestamps without a time zone. A value is the text PostgreSQL prints, such as
+ * `["2024-01-01 00:00:00",)`; with `{ mode: "object" }` it is a `Range`: `{ from, to, bounds }` or
+ * `{ empty: true }`.
+ *
+ * @example
+ * ```ts
+ * import { tsrange } from "sumak/pg"
+ *
+ * const shift = tsrange({ mode: "object" }).notNull()
+ * ```
+ */
+export declare const tsrange: RangeFactory<Date, Date | string>;
+````
+
+## tstzmultirange
+
+- stability: stable
+- declared in: dist/schema/pg-types.d.mts
+
+````ts
+/**
+ * A list of ranges of moments in time that do not touch, as text or, with
+ * `{ mode: "object" }`, as an array of `{ from, to, bounds }`; the empty multirange is `[]`.
+ *
+ * @example
+ * ```ts
+ * import { tstzmultirange } from "sumak/pg"
+ *
+ * const during = tstzmultirange({ mode: "object" }).notNull()
+ * ```
+ */
+export declare const tstzmultirange: MultirangeFactory<Date, Date | string>;
 ````
 
 ## tstzrange
@@ -1948,7 +3472,19 @@ export declare function tsrange(): NullableColumn<string>;
 - declared in: dist/schema/pg-types.d.mts
 
 ````ts
-export declare function tstzrange(): NullableColumn<string>;
+/**
+ * A range of moments in time. A value is the text PostgreSQL prints, such as
+ * `["2024-01-01 00:00:00+00",)`; with `{ mode: "object" }` it is a `Range`: `{ from, to, bounds }`
+ * or `{ empty: true }`.
+ *
+ * @example
+ * ```ts
+ * import { tstzrange } from "sumak/pg"
+ *
+ * const during = tstzrange({ mode: "object" }).notNull()
+ * ```
+ */
+export declare const tstzrange: RangeFactory<Date, Date | string>;
 ````
 
 ## tsvector

@@ -17,21 +17,47 @@ import type { ExpressionLike } from "./expression.ts"
 import type { Maybe, Of } from "./functions.ts"
 import { openOperand, ruleCall, typedOperand } from "./rule-call.ts"
 
-/** A GeoJSON object, or a spatial column or expression. */
-type SpatialArg<K extends SpatialKind = SpatialKind, S extends number = number> =
+/**
+ * A GeoJSON object, or a spatial column or expression.
+ *
+ * @example
+ * ```ts
+ * import type { SpatialArg } from "sumak/pg"
+ *
+ * const here: SpatialArg = { type: "Point", coordinates: [29, 41] }
+ * ```
+ */
+export type SpatialArg<K extends SpatialKind = SpatialKind, S extends number = number> =
   | SpatialValue<GeoJson, K, S>
   | ExpressionLike<SpatialTag<K, S> | null>
   | PlaceholderMarker
 
-/** What goes next to `A`: the same kind of value with the same SRID. */
-type SpatialLike<A, Only extends SpatialKind = SpatialKind> =
+/**
+ * What goes next to `A`: the same kind of value with the same SRID.
+ *
+ * @example
+ * ```ts
+ * import type { SpatialArg, SpatialLike } from "sumak/pg"
+ *
+ * const other: SpatialLike<SpatialArg<"geography", 4326>> = { type: "Point", coordinates: [29, 41] }
+ * ```
+ */
+export type SpatialLike<A, Only extends SpatialKind = SpatialKind> =
   NonNullable<Of<A>> extends SpatialTag<infer K extends SpatialKind, infer S extends number>
     ? SpatialArg<K & Only, S>
     : SpatialArg<Only>
 
-type SpatialExpression = ExpressionLike<SpatialTag | null>
-
-type Distance = number | ExpressionLike<number> | PlaceholderMarker
+/**
+ * A spatial column, or an expression that makes a shape.
+ *
+ * @example
+ * ```ts
+ * import type { SpatialExpression } from "sumak/pg"
+ *
+ * const isShape = (value: SpatialExpression) => value.node
+ * ```
+ */
+export type SpatialExpression = ExpressionLike<SpatialTag | null>
 
 /** A value is measured where the column next to it is. */
 function bindSpatial(param: ParamNode, like: KnownArgument | undefined): ParamNode {
@@ -85,7 +111,7 @@ const measured = <R>(name: string, args: readonly unknown[], operator?: string):
 export function stDWithin<A extends SpatialArg, B extends SpatialLike<A>>(
   a: A,
   b: B,
-  distance: Distance,
+  distance: number | ExpressionLike<number> | PlaceholderMarker,
 ): Expression<Maybe<A | B, boolean>> {
   return tested("ST_DWithin", [a, b, new Expression(typedOperand(distance, "float8"))])
 }

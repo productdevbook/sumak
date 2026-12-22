@@ -19,6 +19,16 @@ export {
   rangeUnion,
   rangeUpper,
 } from "./query/ranges.ts"
+export type {
+  MultirangeValue,
+  RangeElement,
+  RangeEnd,
+  RangeEndInput,
+  RangeExpression,
+  RangeLike,
+  RangeValue,
+  SameRangeKind,
+} from "./query/ranges.ts"
 export {
   trigramDistance,
   trigramSimilar,
@@ -30,6 +40,7 @@ export {
   trigramWordSimilar,
   trigramWordSimilarity,
 } from "./query/trigram.ts"
+export type { TrigramArg } from "./query/trigram.ts"
 export {
   stArea,
   stAsGeoJSON,
@@ -43,6 +54,7 @@ export {
   stKnnDistance,
   stLength,
 } from "./query/spatial.ts"
+export type { SpatialArg, SpatialExpression, SpatialLike } from "./query/spatial.ts"
 export {
   cidr,
   citext,
