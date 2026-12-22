@@ -715,6 +715,11 @@ describe("the key of a statement", () => {
     expect(new Set([list(1n, 2n), list(1n, wide), list(wide, 1n), list(wide, wide)]).size).toBe(4)
   })
 
+  it("tells the kinds of numbers PostgreSQL is told apart", () => {
+    const keys = [1, 2 ** 40, 2 ** 60, 1.5].map((n) => keyText(statementKey(where(param(0, n)))))
+    expect(new Set(keys).size).toBe(4)
+  })
+
   it("lets go of the values of a statement it refuses", () => {
     const writer = new KeyWriter()
     const raw: ExpressionNode = { type: "raw", sql: "1 = 1", params: [] }

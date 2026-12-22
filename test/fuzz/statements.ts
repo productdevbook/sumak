@@ -84,7 +84,7 @@ const COLUMNS = [
 const value: fc.Arbitrary<unknown> = fc.oneof(
   { weight: 12, arbitrary: fc.integer({ min: -3, max: 3 }) },
   { weight: 9, arbitrary: fc.constantFrom("", "a", "1", "2024-01-01", "x' OR 1=1 --") },
-  { weight: 3, arbitrary: fc.constantFrom(2147483647, 2147483648, 1.5, -0) },
+  { weight: 3, arbitrary: fc.constantFrom(2147483647, 2147483648, 2 ** 60, 1.5, -0) },
   {
     weight: 3,
     arbitrary: fc.constantFrom<unknown>(true, false, null, 1n, 10_000_000_000n, 2n ** 70n),
