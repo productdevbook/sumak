@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest"
 import { appSource, CLIENTS, DIALECTS, isAppQuery } from "./src/apps.ts"
 import { cases } from "./src/cases.ts"
 import type { Library } from "./src/cases.ts"
+import { freshScenarios } from "./src/fresh.ts"
 import { PREPARED_ARGS, preparedScenarios } from "./src/prepared.ts"
 import { expectedRows, rowsScenarios } from "./src/rows.ts"
 import { scenarios } from "./src/scenarios.ts"
@@ -79,6 +80,26 @@ describe("bench scenarios produce equivalent SQL", () => {
   }
 })
 
+describe("the statements no library has seen", () => {
+  it.each(freshScenarios)("$name: the three print the same clauses and values", (scenario) => {
+    const { sql, params } = scenario.sumak(1)
+    for (const other of [scenario.kysely(1), scenario.drizzle(1)]) {
+      expect(sent(other.params)).toEqual(sent(params))
+      expect(clauses(other.sql)).toEqual(clauses(sql))
+    }
+  })
+
+  it("have another text in every call", () => {
+    for (const { name, make } of cases.filter(({ group }) => group === "fresh")) {
+      for (const library of LIBRARIES) {
+        const run = make[library]() as () => { readonly sql: string }
+        const texts = Array.from({ length: 20 }, () => run().sql)
+        expect(new Set(texts).size, `${library}, ${name}`).toBe(texts.length)
+      }
+    }
+  })
+})
+
 describe("the statements compiled once", () => {
   it.each(preparedScenarios)("$name: the values of the call are in each", (scenario) => {
     const { sql, params } = scenario.sumak()(PREPARED_ARGS)
@@ -114,7 +135,9 @@ describe("the list of cases", () => {
   it("has every scenario once, for each library", () => {
     const names = cases.map(({ name }) => name)
     expect(new Set(names).size).toBe(names.length)
-    expect(names).toHaveLength(scenarios.length + preparedScenarios.length + rowsScenarios.length)
+    expect(names).toHaveLength(
+      scenarios.length + freshScenarios.length + preparedScenarios.length + rowsScenarios.length,
+    )
     for (const { make } of cases) expect(Object.keys(make).toSorted()).toEqual(LIBRARIES.toSorted())
   })
 
