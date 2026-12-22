@@ -1172,7 +1172,12 @@ export class BasePrinter implements Printer {
       // all reject the keyword at parse. The operand-reorder rewrite
       // depends on GREATEST/LEAST (itself not portable), so refuse
       // rather than silently change semantics.
-      throw unsupportedFeature(this.info, "BETWEEN_SYMMETRIC")
+      throw unsupportedFeature(
+        this.info,
+        "BETWEEN_SYMMETRIC",
+        undefined,
+        "Write `x BETWEEN LEAST(a, b) AND GREATEST(a, b)`, or both orders of the bounds with OR.",
+      )
     }
     const neg = node.negated ? "NOT " : ""
     const sym = node.symmetric ? " SYMMETRIC" : ""

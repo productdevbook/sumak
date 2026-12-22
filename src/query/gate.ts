@@ -1,5 +1,5 @@
 import type { FeatureName, Supports } from "../dialect/features.ts"
-import type { Problem } from "../schema/schema-types.ts"
+import type { Problem } from "../problem.ts"
 import type { SQLDialect } from "../types.ts"
 
 /** The type a gated method asks of `this`: it names the feature and the dialect, so the error reads as a sentence. */

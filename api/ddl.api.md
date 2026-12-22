@@ -170,14 +170,13 @@ export interface AlterPolicyNode {
  *
  * Quick reference:
  *
- *  - `.ifExists()` — PG only. MSSQL has no first-class form on
+ *  - `.ifExists()` — PG and MariaDB. MSSQL has no first-class form on
  *    `ALTER SEQUENCE`; the printer refuses there.
- *  - `.dataType(t)` — PG only on this statement. MSSQL has no
- *    grammar for changing the data type after creation.
+ *  - `.dataType(t)` — PG only on this statement.
  *  - `.increment(n)` — step; may be negative to count downwards.
  *  - `.minValue(n)` / `.noMinValue()` / `.maxValue(n)` / `.noMaxValue()`
  *    — bounds.
- *  - `.start(n)` — `START WITH n`. PG only on `ALTER SEQUENCE`; this
+ *  - `.start(n)` — `START WITH n`. PG and MariaDB on `ALTER SEQUENCE`; this
  *    changes the *recorded* start (used by future `RESTART` with no
  *    argument) but does not move the current value. To reset the
  *    current value, use `.restart()` / `.restartWith(n)`.
@@ -186,7 +185,7 @@ export interface AlterPolicyNode {
  *  - `.restartWith(n)` — `RESTART WITH n`; resets the current value to
  *    the given number.
  *  - `.cache(n)` — batch size for pre-allocation.
- *  - `.noCache()` — MSSQL only; PG has no `NO CACHE` keyword on
+ *  - `.noCache()` — MSSQL and MariaDB; PG has no `NO CACHE` keyword on
  *    ALTER. Pass `.cache(1)` (the implicit minimum) on PG instead.
  *  - `.cycle()` / `.noCycle()` — wrap on overflow.
  *  - `.ownedBy(table, col)` / `.ownedByNone()` — PG only; ties the
@@ -219,7 +218,7 @@ export declare class AlterSequenceBuilder {
   restartWith(value: number): AlterSequenceBuilder;
   cache(value: number): AlterSequenceBuilder;
   /**
-   * `NO CACHE` — MSSQL only. PG has no `NO CACHE` keyword on `ALTER
+   * `NO CACHE` (`NOCACHE` on MariaDB) — not on PostgreSQL. PG has no `NO CACHE` keyword on `ALTER
    * SEQUENCE`; the printer refuses on PG and points at `.cache(1)`
    * (the implicit minimum) as the workaround.
    */
@@ -248,7 +247,7 @@ export declare class AlterSequenceBuilder {
  * `ALTER SEQUENCE` — change a sequence's properties post-creation. The
  * common workflows are resetting the current value (`RESTART [WITH n]`),
  * changing the increment / start, retuning the cache size, or toggling
- * cycle behaviour. PG and MSSQL both ship the statement; MySQL and
+ * cycle behaviour. PG, MSSQL and MariaDB ship the statement; MySQL and
  * SQLite have no sequence object at all — the printer refuses via the
  * `SEQUENCES` feature flag.
  *
@@ -259,23 +258,23 @@ export declare class AlterSequenceBuilder {
  *       [INCREMENT [BY] <step>]
  *       [MINVALUE <n> | NO MINVALUE]
  *       [MAXVALUE <n> | NO MAXVALUE]
- *       [START [WITH] <n>]                     -- PG only on ALTER
+ *       [START [WITH] <n>]                     -- PG and MariaDB on ALTER
  *       [RESTART [[WITH] <n>]]
- *       [CACHE <n> | NO CACHE]                 -- NO CACHE is MSSQL-only
+ *       [CACHE <n> | NO CACHE]                 -- NO CACHE: not PG
  *       [CYCLE | NO CYCLE]
  *       [OWNED BY { table.column | NONE }]     -- PG only
  *
  * Divergence the printer handles:
  *
- *  - `IF EXISTS` — PG only on `ALTER SEQUENCE`. MSSQL has no first-class
+ *  - `IF EXISTS` — PG and MariaDB on `ALTER SEQUENCE`. MSSQL has no first-class
  *    form on this statement and the printer refuses.
  *  - `AS <int_type>` — PG only on `ALTER SEQUENCE`. MSSQL has no
  *    grammar for changing the data type after creation; the printer
  *    refuses if set there.
- *  - `START WITH` — PG only on `ALTER SEQUENCE`. MSSQL has no
+ *  - `START WITH` — PG and MariaDB on `ALTER SEQUENCE`. MSSQL has no
  *    equivalent on ALTER (set it at CREATE time or via `RESTART`).
  *  - `OWNED BY` — PG only.
- *  - `NO CACHE` — MSSQL form. PG has no `NO CACHE` keyword on ALTER;
+ *  - `NO CACHE` — MSSQL form, `NOCACHE` on MariaDB. PG has no `NO CACHE` keyword on ALTER;
  *    pass `cache: 1` (the implicit minimum) instead.
  *  - `minValue` / `maxValue`: `null` → `NO MINVALUE` / `NO MAXVALUE`,
  *    `undefined` → leave unchanged.
@@ -294,7 +293,7 @@ export interface AlterSequenceNode {
   name: string;
   schema?: string;
   /**
-   * `IF EXISTS` — PG only on `ALTER SEQUENCE`. MSSQL has no first-class
+   * `IF EXISTS` — PG and MariaDB on `ALTER SEQUENCE`. MSSQL has no first-class
    * form; the printer refuses if set on that dialect.
    */
   ifExists?: boolean;
@@ -311,7 +310,7 @@ export interface AlterSequenceNode {
   /** `MAXVALUE <n>` when a number; `null` → `NO MAXVALUE`; `undefined` → unchanged. */
   maxValue?: number | null;
   /**
-   * `START WITH <n>` — PG only on `ALTER SEQUENCE`. Note that PG only
+   * `START WITH <n>` — PG and MariaDB on `ALTER SEQUENCE`. Note that PG only
    * applies this to the sequence's *recorded start*; the next value
    * produced is still determined by the current sequence state until a
    * `RESTART` is issued. MSSQL has no `START WITH` clause on `ALTER
@@ -328,7 +327,7 @@ export interface AlterSequenceNode {
     value: number;
   };
   /**
-   * `CACHE <n>` when a number; `null` → `NO CACHE` (MSSQL only — PG
+   * `CACHE <n>` when a number; `null` → `NO CACHE` (MSSQL and MariaDB — PG
    * has no `NO CACHE` keyword on ALTER); `undefined` → unchanged.
    */
   cache?: number | null;
@@ -2000,14 +1999,14 @@ export interface CreateSchemaNode {
  *
  * Quick reference:
  *
- * - `.ifNotExists()` — PG only on `CREATE SEQUENCE`. MSSQL has no
+ * - `.ifNotExists()` — PG and MariaDB. MSSQL has no
  *   first-class form (use `IF NOT EXISTS(SELECT * FROM sys.sequences …)`
  *   wrapper); SQLite / MySQL have no sequences at all and the printer
  *   refuses both at the feature-matrix gate.
  * - `.dataType("bigint")` — `AS <type>`. PG and MSSQL both accept
  *   `smallint` / `integer` / `bigint`; PG also accepts the
  *   `bigserial`-style identity types. Defaults to engine default
- *   (PG: bigint; MSSQL: bigint).
+ *   (PG: bigint; MSSQL: bigint). MariaDB accepts it from 11.5.
  * - `.increment(n)` — step; may be negative to count downwards.
  * - `.minValue(n)` / `.noMinValue()` / `.maxValue(n)` / `.noMaxValue()`
  *   — bounds. Default is engine-defined (PG: minimum / maximum of the
@@ -2798,8 +2797,8 @@ export interface DropSchemaNode {
 /**
  * Immutable builder for {@link DropSequenceNode}.
  *
- * - `.ifExists()` — PG / MSSQL both accept (MSSQL added it in 2016).
- * - `.cascade()` — PG only; MSSQL has no cascade on DROP SEQUENCE
+ * - `.ifExists()` — PG, MSSQL and MariaDB.
+ * - `.cascade()` — PG only; the others have no cascade on DROP SEQUENCE
  *   (sequences aren't referentially linked the way tables are).
  *
  * @experimental
@@ -3693,14 +3692,14 @@ export declare class SchemaBuilder {
    */
   createSequence(name: string, schema?: string): CreateSequenceBuilder;
   /**
-   * `DROP SEQUENCE [IF EXISTS] <name> [CASCADE]`. PG and MSSQL only;
+   * `DROP SEQUENCE [IF EXISTS] <name> [CASCADE]`. PG, MSSQL and MariaDB;
    * MySQL/SQLite refuse via the `SEQUENCES` feature gate. `CASCADE` is
    * PG-only (MSSQL sequences aren't auto-dropped with dependents).
    */
   dropSequence(name: string, schema?: string): DropSequenceBuilder;
   /**
    * `ALTER SEQUENCE [IF EXISTS] <name> [AS …] [INCREMENT …] [RESTART …] …`.
-   * PG and MSSQL only — the same dialect support and feature gate as
+   * PG, MSSQL and MariaDB — the same dialect support and feature gate as
    * `CREATE SEQUENCE`.
    *
    * Most common workflows:

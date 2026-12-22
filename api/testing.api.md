@@ -105,7 +105,7 @@ export interface DriverContractTarget {
  * import type { TestTransaction } from "sumak/testing"
  *
  * let t: TestTransaction<typeof schema, "pg"> | undefined
- * export const afterEach = () => t?.[Symbol.asyncDispose]()
+ * export const afterEach = () => t?.rollback()
  * ```
  *
  * @experimental
@@ -113,7 +113,19 @@ export interface DriverContractTarget {
 export interface TestTransaction<S extends AnySchema, D extends SQLDialect = SQLDialect> {
   /** The instance the test, and the code it tests, run their statements on. */
   readonly db: Transaction<S, D>;
-  /** Rolls everything back. */
+  /**
+   * Rolls everything back, for a test runner without `await using`. A second call does nothing.
+   *
+   * ```ts
+   * import { testTransaction } from "sumak/testing"
+   *
+   * const t = await testTransaction(db)
+   * await t.db.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).exec()
+   * await t.rollback()
+   * ```
+   */
+  rollback(): Promise<void>;
+  /** The same as {@link rollback}, called by `await using`. */
   [Symbol.asyncDispose](): Promise<void>;
 }
 ````

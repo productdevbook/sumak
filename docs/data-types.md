@@ -72,7 +72,27 @@ Every column has a codec: what a value becomes when it is bound against the colu
 | `json()`, `jsonb()`            | the parsed value                            | any value JSON can hold, as JSON text; do not call `JSON.stringify` yourself |
 | `uuid()`, `time()`             | `string` (lower-case uuid)                  | a string                                                                     |
 
-Rows are decoded from the schema before `result:transform` hooks and result plugins run: a selected column, an aliased one, a joined one, `select *` and `returning` all resolve to their column. `count()` is a number on every database, `sum()` and `avg()` are numbers, and the result of `jsonAgg`, `jsonBuildObject` and `toJson` is parsed where the driver returns text (SQLite, SQL Server). A value that cannot be decoded throws `ResultDecodeError` (`SUMAK_RESULT_DECODE`) with the `table`, `column` and codec, never the value. A column or expression sumak cannot resolve, and the rows of `db.raw` and `executeCompiled`, are returned as the driver gave them. [MIGRATION.md](../MIGRATION.md#values-in-and-out) lists what each database returned before.
+Rows are decoded from the schema before `result:transform` hooks and result plugins run: a selected column, an aliased one, a joined one, `select *` and `returning` all resolve to their column. A value that cannot be decoded throws `ResultDecodeError` (`SUMAK_RESULT_DECODE`) with the `table`, `column` and codec, never the value. A column or expression sumak cannot resolve, and the rows of `db.raw` and `executeCompiled`, are returned as the driver gave them.
+
+### Computed values
+
+A computed value has the type that the row type says, on every database:
+
+| Expression                                                                                      | Read as                                                                             |
+| ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `count()`, `rowNumber()`, `rank()`, `denseRank()`, `ntile()`                                    | `number`                                                                            |
+| `sum()`                                                                                         | a `bigint` for a `bigint()` column, a string for a `numeric()` one, else a `number` |
+| `avg()`                                                                                         | a string for a `numeric()` column, else a `number`                                  |
+| `min()`, `max()`, `lag()`, `lead()`, `firstValue()`, `coalesce()`, `greatest()`, `case_()`, ... | the value of the column it returns                                                  |
+| arithmetic, `round()`, `length()`, `extract()`, ...                                             | `number`                                                                            |
+| comparisons, `isNull()`, `exists()`, `and()`, ...                                               | `boolean`                                                                           |
+| `now()`, `dateAdd()`, `dateSub()`, `dateTrunc()`                                                | `Date`                                                                              |
+| `jsonAgg()`, `jsonBuildObject()`, `toJson()`, `jsonQuery()`                                     | the parsed value; a date or a `bigint()` inside it is what JSON has for it          |
+| `sql`, `sqlFn()`, `unsafeSqlFn()`, `db.fn`, `.cast()`                                           | what the driver returns                                                             |
+
+A column with `mode: "number"` has a `sum()` and an `avg()` that are numbers. A sum, or another whole number in text, that a `number` cannot hold exactly throws `ResultDecodeError` instead of being rounded.
+
+A value you compare with a column of a derived table or a CTE, with a one-column `scalar()` subquery, or with `min()`, `max()`, `sum()`, `coalesce()` or `nullif()` of a column is encoded by the codec of that column. On SQLite a `bigint`, or the text of a `numeric()` value, is printed there as `CAST(? AS INTEGER)` or `CAST(? AS NUMERIC)`.
 
 ## PostgreSQL column types
 

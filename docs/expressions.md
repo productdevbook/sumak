@@ -99,3 +99,17 @@ db.selectFrom("users")
 `array`, `arrayContains`, `arrayContainedBy`, `arrayOverlaps`, `arrayAppend`, `arrayPrepend`, `arrayCat`, `arrayLength`, `arrayPosition`, `arrayPositions`, `arrayRemove`, `arrayReplace`, `arrayToString`, and `unnest` are exported from `sumak/pg` only; `anyOf` and `allOf` are also in `sumak/mysql` and `sumak/mssql`.
 
 For [pgvector](https://github.com/pgvector/pgvector), `l2Distance` (`<->`), `cosineDistance` (`<=>`), `negativeInnerProduct` (`<#>`) and `l1Distance` (`<+>`) take a `vector` column and an array: `.orderBy(({ docs }) => l2Distance(docs.embedding, [1, 2, 3]))` prints `ORDER BY ("embedding" <-> $1::vector) ASC`.
+
+## A type error with your own message
+
+sumak refuses a call with a type whose key is the message, so the compiler prints it. A helper of your own can do the same with `Problem`:
+
+```ts norun
+import type { Problem } from "sumak"
+
+type NonEmpty<T extends string> = T extends "" ? Problem<"tag() needs a name: pass one"> : T
+
+declare function tag<T extends string>(name: T & NonEmpty<T>): void
+
+tag("a")
+```

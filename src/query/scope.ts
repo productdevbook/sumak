@@ -1,7 +1,7 @@
 import type { ColumnRefNode, ExpressionNode, SelectNode } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
 import { UnknownAliasError, UnknownColumnError } from "../errors.ts"
-import type { Problem } from "../schema/schema-types.ts"
+import type { Problem } from "../problem.ts"
 import { column } from "./expression.ts"
 import type { Expression } from "./expression.ts"
 import type { ScopeSource } from "./known-columns.ts"

@@ -136,7 +136,7 @@ describe.each(["pg", "sqlite"] as const)("a failed statement on %s", (dialect) =
         .select("id", "email", "kind", "owner")
         .where(({ ev }) => ev.email.eq(SECRET))
         .where(({ ev }) => ev.kind.in(["one", "two", "three", "four", "five", "six", "seven"]))
-        .where(({ ev }) => ev.owner.in([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]))
+        .where(({ ev }) => ev.owner.in(Array.from({ length: 60 }, (_, i) => i)))
         .one(),
     )
     expect(none).toBeInstanceOf(NotFoundError)
@@ -253,8 +253,8 @@ describe("a statement that does not compile", () => {
 })
 
 describe("input a message repeats", () => {
-  const long = `x\n${"y".repeat(500)}`
-  const shown = `"x\\n${"y".repeat(78)}…"`
+  const long = `x\n;${"y".repeat(500)}`
+  const shown = `"x\\n;${"y".repeat(77)}…"`
 
   it.each<[string, () => unknown]>([
     ["a data type", () => validateDataType(long)],
@@ -281,6 +281,6 @@ describe("input a message repeats", () => {
     const { message } = await failure(run)
     expect(message).toContain(shown)
     expect(message).not.toContain("\n")
-    expect(message).not.toContain("y".repeat(79))
+    expect(message).not.toContain("y".repeat(78))
   })
 })

@@ -1,3 +1,4 @@
+import type { Problem } from "../problem.ts"
 import type { ColumnBuilder } from "./column.ts"
 import type { AnySchema } from "./define-schema.ts"
 import type { TableDefinition } from "./table.ts"
@@ -19,9 +20,6 @@ export type TableColumns<T> =
 
 /** The tables of a schema as the query types see them: name -> columns map. */
 export type DbOf<T extends TablesConfig> = { [K in keyof T]: TableColumns<T[K]> }
-
-/** A type no value fits. Its keys carry the message the compiler prints. */
-export type Problem<Message extends string> = { readonly [M in Message]: never }
 
 type ColumnReference<C> = C extends { readonly __ref: (ref: infer R) => void } ? R : never
 

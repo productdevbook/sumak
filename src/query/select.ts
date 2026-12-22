@@ -53,9 +53,9 @@ import {
 } from "../errors.ts"
 import { deriveResultContext } from "../plugin/result-context.ts"
 import { schemaTableKeys, tableKey } from "../plugin/table-key.ts"
+import type { Problem } from "../problem.ts"
 import { countCodec } from "../schema/codec.ts"
 import { relationsOf } from "../schema/relations.ts"
-import type { Problem } from "../schema/schema-types.ts"
 import type { StandardSchemaOutput, StandardSchemaV1 } from "../schema/standard-schema.ts"
 import { joinTableKey } from "../schema/table-key.ts"
 import type { SelectRow } from "../schema/types.ts"
@@ -147,7 +147,9 @@ type Sampled<Dia extends SQLDialect> = Needs<Dia, "TABLESAMPLE", "TABLESAMPLE">
 export type TableAlias<T extends string> = T extends `${string}.${infer N}` ? N : T
 
 type Fresh<S, T extends string> =
-  TableAlias<T> extends keyof S ? Problem<"already in this query: pass an alias"> : unknown
+  TableAlias<T> extends keyof S
+    ? Problem<`"${TableAlias<T>}" is already in this query: pass an alias`>
+    : unknown
 
 type Joined<S, A extends string, R> = Merge<S, { [K in A]: R }>
 
@@ -191,10 +193,10 @@ type SetOpMatch<O, R> = [O] extends [R]
   : Problem<"set operation: the two queries select different columns">
 
 type NoDuplicateColumns<S, Self> = [keyof S] extends [never]
-  ? "selectAll() needs a table: this query has no FROM"
+  ? Problem<"selectAll() needs a table: this query has no FROM">
   : [AmbiguousName<S>] extends [never]
     ? Self
-    : `selectAll() would return the column "${AmbiguousName<S> & string}" more than once: use selectAll("<table>") or name the columns`
+    : Problem<`selectAll() would return the column "${AmbiguousName<S> & string}" more than once: use selectAll("<table>") or name the columns`>
 
 type BeforeJoins<S> =
   IsUnion<keyof S> extends true

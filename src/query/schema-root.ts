@@ -33,6 +33,7 @@ function callNode(fn: CreateFunctionNode, args: Readonly<Record<string, unknown>
     type: "function_call",
     name: fn.schema ? `${quote(fn.schema)}.${quote(fn.name)}` : fn.name,
     args: nodes,
+    byName: true,
   })
 }
 

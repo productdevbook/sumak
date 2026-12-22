@@ -235,12 +235,17 @@ function digitsOf(text: string): number {
   return text.replace(/\D/g, "").replace(/^0+/, "").length
 }
 
+const unscaled = new WeakSet<Codec<any>>()
+
 /** `numeric` read as text; SQLite and SQL Server hand back a double, which is exact to 15 digits. */
 export function numericCodec(scale?: number): Codec<string | number> {
-  return {
+  const codec: Codec<string | number> = {
     name: "numeric",
     encode: (value) => value,
     decode(value, dialect) {
+      if (typeof value === "bigint") {
+        return scale ? `${value}.${"0".repeat(scale)}` : value.toString()
+      }
       if (typeof value !== "number") return value as string
       if (dialect === "pg" || dialect === "mysql") return String(value)
       if (!Number.isFinite(value))
@@ -256,6 +261,52 @@ export function numericCodec(scale?: number): Codec<string | number> {
     },
     passes: { encode: ALL, decode: ["pg", "mysql"] },
   }
+  if (scale === undefined) unscaled.add(codec)
+  return codec
+}
+
+/** The decimal text of a double, without an exponent. */
+function plainText(value: number): string {
+  const text = String(value)
+  if (!text.includes("e")) return text
+  if (Math.abs(value) >= 1) return BigInt(value).toString()
+  return value.toFixed(20).replace(/\.?0+$/, "")
+}
+
+/** A sum of doubles ends in digits no value had: 0.1 + 0.2 is 0.30000000000000004. */
+const unscaledTotalCodec: Codec<any> = {
+  name: "numeric",
+  encode: (value) => value,
+  decode: (value, dialect) =>
+    typeof value === "number" && Number.isFinite(value) && !Number.isInteger(value)
+      ? plainText(Number(value.toPrecision(15)))
+      : anyNumericCodec.decode(value, dialect),
+  passes: { encode: ALL, decode: ["pg", "mysql"] },
+}
+
+/** `numeric` values whose scales differ. @internal */
+export const anyNumericCodec: Codec<string | number> = numericCodec()
+
+/** The codec of the sum of a column with this codec. @internal */
+export function sumCodecOf(codec: Codec<any>): Codec<any> {
+  if (unscaled.has(codec)) return unscaledTotalCodec
+  return codec.name === "bigint:number" || codec.name === "numeric:number" ? exactTotalCodec : codec
+}
+
+/**
+ * The average of a `numeric()` column: text like the column, but rounded by nature, so a double
+ * SQLite and SQL Server return is not refused for its digits. @internal
+ */
+export const averageCodec: Codec<string> = {
+  name: "numeric",
+  encode: (value) => value,
+  decode(value) {
+    if (typeof value === "string") return value
+    if (typeof value === "bigint") return value.toString()
+    if (typeof value === "number" && Number.isFinite(value)) return plainText(value)
+    throw fail("numeric", "the value is not a finite number")
+  },
+  passes: { encode: ALL },
 }
 
 export const numericNumberCodec: Codec<string | number> = {
@@ -333,6 +384,73 @@ export const measureCodec: Codec<number> = {
     return n
   },
   passes: { encode: ALL },
+}
+
+function totalOf(value: unknown, exact: boolean): number {
+  const n = measureCodec.decode(value, "pg")
+  if ((exact || typeof value !== "number") && Math.abs(n) > Number.MAX_SAFE_INTEGER) {
+    throw fail("number", "the total is outside ±2^53")
+  }
+  return n
+}
+
+/** `sum()` as a number: text and a `bigint` only when a number holds them. @internal */
+export const totalCodec: Codec<number> = {
+  name: "number",
+  encode: (value) => value,
+  decode: (value) => totalOf(value, false),
+  passes: { encode: ALL },
+}
+
+/** `sum()` of whole numbers or of a `numeric` column: a double beyond 2^53 was rounded. @internal */
+export const exactTotalCodec: Codec<number> = {
+  name: "number",
+  encode: (value) => value,
+  decode: (value) => totalOf(value, true),
+  passes: { encode: ALL },
+}
+
+const WHOLE_TEXT = /^-?\d+(?:\.0*)?$/
+
+function numberOf(value: unknown): number {
+  if (typeof value === "number") return value
+  if (typeof value !== "string" && typeof value !== "bigint") {
+    throw fail("number", `the driver returned a ${typeof value}`)
+  }
+  const n = value === "" ? NaN : Number(value)
+  if (Number.isNaN(n) && value !== "NaN") throw fail("number", "the value is not a number")
+  return n
+}
+
+/** A number that is rounded by nature, such as a variance: text of any size is one. @internal */
+export const roundedCodec: Codec<number> = {
+  name: "number",
+  encode: (value) => value,
+  decode: numberOf,
+  passes: { encode: ALL },
+}
+
+/** A computed number: a client's own number as it is, text only when a number holds it. @internal */
+export const numberCodec: Codec<number> = {
+  name: "number",
+  encode: (value) => value,
+  decode(value) {
+    const n = numberOf(value)
+    if (typeof value !== "number" && !Number.isSafeInteger(n) && WHOLE_TEXT.test(String(value))) {
+      throw fail("number", "the value is a whole number outside ±2^53")
+    }
+    return n
+  },
+  passes: { encode: ALL },
+}
+
+/** A computed boolean: only PostgreSQL returns one, SQL Server a `CASE` of 1 and 0. @internal */
+export const booleanResultCodec: Codec<boolean> = {
+  name: "boolean",
+  encode: (value, dialect) => booleanCodec.encode(value, dialect),
+  decode: (value, dialect) =>
+    value === "0" || value === "1" ? value === "1" : booleanCodec.decode(value, dialect),
+  passes: { encode: ["pg", "mysql", "mssql"], decode: ["pg"] },
 }
 
 export const jsonResultCodec: Codec<unknown> = {

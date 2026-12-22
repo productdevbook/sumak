@@ -152,12 +152,72 @@ export function count(x?: Arg<unknown>, options?: { distinct?: boolean }): Expre
   return wrap(options?.distinct ? nodes.countDistinct(node(x)) : nodes.count(node(x)))
 }
 
-/** SUM over a group: null when the group has no non-null value. */
-export function sum(x: Arg<Num>, options?: { distinct?: boolean }): Expression<number | null> {
+type Summed = number | null | ExpressionLike<number | bigint | string | null>
+
+/**
+ * What `sum()` gives for a value of type T: a `bigint` for a `bigint()` column, a string for a
+ * `numeric()` one, else a number.
+ *
+ * @example
+ * ```ts
+ * import type { SumOf } from "sumak/pg"
+ *
+ * const views: SumOf<bigint> = 9007199254740995n
+ * const price: SumOf<string> = "31.00"
+ * ```
+ */
+export type SumOf<T> = T extends bigint ? bigint : T extends string ? string : T & number
+
+/**
+ * What `avg()` gives for a value of type T: a string for a `numeric()` column, else a number.
+ *
+ * @example
+ * ```ts
+ * import type { AvgOf } from "sumak/pg"
+ *
+ * const views: AvgOf<bigint> = 1.5
+ * const price: AvgOf<string> = "15.5000000000000000"
+ * ```
+ */
+export type AvgOf<T> = T extends string ? string : T extends number | bigint ? number : never
+
+/**
+ * SUM over a group: null when the group has no non-null value. The sum of a `bigint()` column is a
+ * `bigint` and the sum of a `numeric()` column a string, like the column; with `mode: "number"`,
+ * and for every other argument, it is a number, and a sum beyond 2^53 throws `ResultDecodeError`.
+ *
+ * @example
+ * ```ts
+ * import { sum } from "sumak/pg"
+ *
+ * db.selectFrom("users").select(({ users }) => ({ total: sum(users.age) })).toSQL()
+ * // SELECT SUM("age") AS "total" FROM "users"
+ * ```
+ */
+export function sum<A extends Summed>(
+  x: A,
+  options?: { distinct?: boolean },
+): Expression<SumOf<Of<A>> | null> {
   return wrap(options?.distinct ? nodes.sumDistinct(node(x)) : nodes.sum(node(x)))
 }
 
-export function avg(x: Arg<Num>, options?: { distinct?: boolean }): Expression<number | null> {
+/**
+ * AVG over a group: null when the group has no non-null value. The average of a `numeric()` column
+ * is a string with the digits the database gives; every other average is a number, rounded to what
+ * a number holds, also that of a `bigint()` column.
+ *
+ * @example
+ * ```ts
+ * import { avg } from "sumak/pg"
+ *
+ * db.selectFrom("users").select(({ users }) => ({ mean: avg(users.age) })).toSQL()
+ * // SELECT AVG("age") AS "mean" FROM "users"
+ * ```
+ */
+export function avg<A extends Summed>(
+  x: A,
+  options?: { distinct?: boolean },
+): Expression<AvgOf<Of<A>> | null> {
   return wrap(options?.distinct ? nodes.avgDistinct(node(x)) : nodes.avg(node(x)))
 }
 

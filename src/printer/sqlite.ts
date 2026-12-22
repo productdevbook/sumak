@@ -15,6 +15,7 @@ import type {
   JsonFromNode,
   JsonShape,
   LiteralNode,
+  ParamNode,
   QuantifiedExprNode,
   SelectNode,
   TableFunctionNode,
@@ -123,6 +124,11 @@ export class SqlitePrinter extends BasePrinter {
     return super.printReturning(
       returning.map((r) => (r.type === "star" ? { type: "star" as const } : r)),
     )
+  }
+
+  protected override printParam(node: ParamNode): string {
+    const slot = super.printParam(node)
+    return node.affinity === undefined ? slot : `CAST(${slot} AS ${node.affinity.toUpperCase()})`
   }
 
   /** A page key is compared as it is stored: a cast to text would drop digits of a REAL. */
@@ -255,7 +261,12 @@ export class SqlitePrinter extends BasePrinter {
    */
   protected override printJsonAccess(node: import("../ast/nodes.ts").JsonAccessNode): string {
     if (node.operator === "#>" || node.operator === "#>>") {
-      throw unsupportedFeature(this.info, "JSON_PATH_ARROW", `${node.operator} JSON path operator`)
+      throw unsupportedFeature(
+        this.info,
+        "JSON_PATH_ARROW",
+        `${node.operator} JSON path operator`,
+        "Use json_extract(expr, '$.a.b'), or chain `->` one key at a time.",
+      )
     }
     const pathLiteral = jsonPathLiteral(node.path, "sqlite")
     const result = `${this.printExpression(node.expr)}${node.operator}${pathLiteral}`
@@ -270,18 +281,28 @@ export class SqlitePrinter extends BasePrinter {
    */
   protected override printExplain(node: import("../ast/nodes.ts").ExplainNode): string {
     if (node.analyze) {
-      throw unsupportedFeature(this.info, "EXPLAIN_ANALYZE")
+      throw unsupportedFeature(
+        this.info,
+        "EXPLAIN_ANALYZE",
+        undefined,
+        "Use EXPLAIN QUERY PLAN through raw SQL.",
+      )
     }
     if (node.format) {
       const { format } = node
       if (format === "TEXT" || format === "TRADITIONAL") {
         throw unsupportedForm(
           this.info,
-          `EXPLAIN (FORMAT ${format})`,
+          `EXPLAIN (FORMAT ${format}) (SQLite has only EXPLAIN and EXPLAIN QUERY PLAN)`,
           format === "TEXT" ? ["pg"] : ["mysql", "mariadb"],
         )
       }
-      throw unsupportedFeature(this.info, `EXPLAIN_${format}` as const)
+      throw unsupportedFeature(
+        this.info,
+        `EXPLAIN_${format}` as const,
+        undefined,
+        "SQLite has only EXPLAIN and EXPLAIN QUERY PLAN; leave the format out.",
+      )
     }
     return super.printExplain(node)
   }

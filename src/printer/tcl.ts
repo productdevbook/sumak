@@ -4,6 +4,9 @@ import type { DialectLike } from "../dialect/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 
+const SET_FIRST =
+  "Use `tx.setTransaction({ isolation })` before `tx.begin()`, or pass the level to db.transaction()."
+
 /**
  * Prints TCL (BEGIN / COMMIT / ROLLBACK / SAVEPOINT) nodes to dialect-specific SQL.
  * Same pattern as DDLPrinter — no params, no expressions; just keyword SQL.
@@ -86,6 +89,7 @@ export class TclPrinter {
           this.info,
           "TX_ISOLATION_INLINE",
           "START TRANSACTION ISOLATION LEVEL",
+          SET_FIRST,
         )
       }
       const options: string[] = []
@@ -109,6 +113,7 @@ export class TclPrinter {
         this.info,
         "TX_ISOLATION_INLINE",
         "BEGIN TRANSACTION ISOLATION LEVEL",
+        SET_FIRST,
       )
     }
 
@@ -118,7 +123,12 @@ export class TclPrinter {
   private printSetTransaction(node: SetTransactionNode): string {
     // SNAPSHOT is SQL Server only. PG / MySQL / SQLite reject it.
     if (node.isolation === "SNAPSHOT" && this.dialect !== "mssql") {
-      throw unsupportedFeature(this.info, "TX_SNAPSHOT_ISOLATION")
+      throw unsupportedFeature(
+        this.info,
+        "TX_SNAPSHOT_ISOLATION",
+        undefined,
+        "Use READ COMMITTED, REPEATABLE READ or SERIALIZABLE.",
+      )
     }
     const parts = ["SET TRANSACTION"]
     if (node.isolation) parts.push(`ISOLATION LEVEL ${node.isolation}`)

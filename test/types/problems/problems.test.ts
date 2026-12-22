@@ -129,6 +129,10 @@ const PROBLEMS: Record<string, { code: string; message: string | null }> = {
     message: 'ambiguous column "id": users.id and posts.id; select it with a callback',
   },
   "alias already in the query": { code: "TS2769", message: null },
+  "selectAll() of two tables with one name": {
+    code: "TS2741",
+    message: 'selectAll() would return the column "id" more than once',
+  },
   "set operation columns": {
     code: "TS2345",
     message: "set operation: the two queries select different columns",

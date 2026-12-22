@@ -45,7 +45,7 @@ function refused(name: Name, run: (db: Db) => unknown): UnsupportedDialectFeatur
 }
 
 describe("a refused feature of FEATURES", () => {
-  const cases: [Name, string, FeatureKey, (db: Db) => unknown][] = [
+  const cases: [Name, string, FeatureKey, (db: Db) => unknown, string?][] = [
     [
       "sqlite",
       "COMMIT AND CHAIN",
@@ -69,18 +69,21 @@ describe("a refused feature of FEATURES", () => {
       "START TRANSACTION ISOLATION LEVEL",
       "TX_ISOLATION_INLINE",
       (db) => db.compile(tx.begin({ isolation: "SERIALIZABLE" })),
+      "Use `tx.setTransaction({ isolation })` before `tx.begin()`, or pass the level to db.transaction().",
     ],
     [
       "mssql",
       "BEGIN TRANSACTION ISOLATION LEVEL",
       "TX_ISOLATION_INLINE",
       (db) => db.compile(tx.begin({ isolation: "SERIALIZABLE" })),
+      "Use `tx.setTransaction({ isolation })` before `tx.begin()`, or pass the level to db.transaction().",
     ],
     [
       "mysql",
       "SNAPSHOT isolation",
       "TX_SNAPSHOT_ISOLATION",
       (db) => db.compile(tx.setTransaction({ isolation: "SNAPSHOT" })),
+      "Use READ COMMITTED, REPEATABLE READ or SERIALIZABLE.",
     ],
     [
       "mssql",
@@ -99,12 +102,14 @@ describe("a refused feature of FEATURES", () => {
       "TRUNCATE TABLE",
       "TRUNCATE_TABLE",
       (db) => compileDDL(db, ddl(db).truncateTable("t").build()),
+      "Use `db.deleteFrom(t).allRows()`.",
     ],
     [
       "mariadb",
       "TRUNCATE ... RESTART IDENTITY",
       "TRUNCATE_PG_OPTIONS",
       (db) => compileDDL(db, ddl(db).truncateTable("t").restartIdentity().build()),
+      "Leave it out: TRUNCATE resets the counter, and ALTER TABLE … AUTO_INCREMENT = n sets another value.",
     ],
     [
       "mssql",
@@ -115,9 +120,10 @@ describe("a refused feature of FEATURES", () => {
     ],
   ]
 
-  it.each(cases)("%s: %s holds the hint and the engines of %s", (name, form, key, run) => {
+  it.each(cases)("%s: %s holds the hint and the engines of %s", (name, form, key, run, own) => {
     const error = refused(name, run)
-    const { hint, since } = FEATURES[key]
+    const { since } = FEATURES[key]
+    const hint = own ?? FEATURES[key].hint
     const engines = Object.keys(since).filter((e) => e !== name)
     expect(error.feature).toBe(form)
     expect(error.dialect).toBe(name)
@@ -158,6 +164,108 @@ describe("a hint that fits each form of its feature", () => {
     expect(message).toMatch(
       /^IS DISTINCT FROM is not supported .* for IS NOT DISTINCT FROM\. Run on/,
     )
+  })
+})
+
+describe("a hint that names what to do instead", () => {
+  const view = (db: Db) =>
+    ddl(db).createView("v").asSelect(db.selectFrom("users").select("id").build())
+  type HintCase = [Name, string, string, (db: Db) => unknown]
+  const cases: HintCase[] = [
+    [
+      "mssql",
+      "TRUNCATE ... RESTART IDENTITY",
+      "DBCC CHECKIDENT",
+      (db) => compileDDL(db, ddl(db).truncate("t").restartIdentity().build()),
+    ],
+    [
+      "mssql",
+      "TRUNCATE ... CONTINUE IDENTITY",
+      "`db.deleteFrom(t).allRows()` keeps it",
+      (db) => compileDDL(db, ddl(db).truncate("t").continueIdentity().build()),
+    ],
+    [
+      "mysql",
+      "TRUNCATE TABLE with multiple tables",
+      "one statement per table",
+      (db) => compileDDL(db, ddl(db).truncate(["a", "b"]).build()),
+    ],
+    [
+      "mysql",
+      "TRUNCATE ONLY",
+      "Leave it out",
+      (db) => compileDDL(db, ddl(db).truncate("t").only().build()),
+    ],
+    [
+      "mssql",
+      "TRUNCATE ... CASCADE",
+      "Empty the dependent tables first",
+      (db) => compileDDL(db, ddl(db).truncate("t").cascade().build()),
+    ],
+    [
+      "mysql",
+      "TRUNCATE ... RESTRICT",
+      "it is the default",
+      (db) => compileDDL(db, ddl(db).truncate("t").restrict().build()),
+    ],
+    ["mssql", "OR REPLACE", "`.orAlter()`", (db) => compileDDL(db, view(db).orReplace().build())],
+    [
+      "sqlite",
+      "OR REPLACE",
+      "DROP VIEW IF EXISTS and CREATE VIEW",
+      (db) => compileDDL(db, view(db).orReplace().build()),
+    ],
+    [
+      "mysql",
+      "MATERIALIZED VIEW",
+      "a table that you refresh",
+      (db) => compileDDL(db, view(db).materialized().build()),
+    ],
+    [
+      "mysql",
+      "BETWEEN SYMMETRIC",
+      "LEAST(a, b) AND GREATEST(a, b)",
+      (db) =>
+        db
+          .selectFrom("users")
+          .select("id")
+          .where(({ users }) => users.id.between(5, 1, { symmetric: true }))
+          .toSQL(),
+    ],
+    ...(["mysql", "sqlite"] as const).map((name): HintCase => [
+      name,
+      "#> JSON path operator",
+      name === "mysql" ? "JSON_EXTRACT(expr, '$.a.b')" : "json_extract(expr, '$.a.b')",
+      (db) =>
+        db
+          .selectFrom("users")
+          .select(({ users }) => ({ v: users.name.atPath("a.b") }))
+          .toSQL(),
+    ]),
+    [
+      "sqlite",
+      "EXPLAIN ANALYZE",
+      "EXPLAIN QUERY PLAN",
+      (db) => db.selectFrom("users").select("id").explain({ analyze: true }).toSQL(),
+    ],
+    [
+      "sqlite",
+      "EXPLAIN (FORMAT JSON)",
+      "leave the format out",
+      (db) => db.selectFrom("users").select("id").explain({ format: "JSON" }).toSQL(),
+    ],
+    [
+      "sqlite",
+      "EXPLAIN (FORMAT TEXT)",
+      "EXPLAIN QUERY PLAN",
+      (db) => db.selectFrom("users").select("id").explain({ format: "TEXT" }).toSQL(),
+    ],
+  ]
+
+  it.each(cases)("%s: %s points to %s", (name, form, pointer, run) => {
+    const { message } = refused(name, run)
+    expect(message).toContain(form)
+    expect(message).toContain(pointer)
   })
 })
 

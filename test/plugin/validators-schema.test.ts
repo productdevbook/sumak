@@ -88,9 +88,9 @@ describe("validators({ table: true })", () => {
       expect(inserting).toMatchObject({
         table: "users",
         column,
-        value,
         message: `users.${issues[0]!.message}`,
       })
+      expect(inserting).not.toHaveProperty("value")
       const updating = thrown(() =>
         db
           .update("users")

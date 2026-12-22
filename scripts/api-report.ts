@@ -1,8 +1,16 @@
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
 
 import { API } from "typescript/sync"
 import type { Checker, Symbol as TsSymbol } from "typescript/sync"
+
+import {
+  listedUnexported,
+  newlyUnexported,
+  renderUnexported,
+  unexportedMentions,
+} from "./api-mentions.ts"
+import type { ReportedExport } from "./api-mentions.ts"
 
 interface Entry {
   readonly key: string
@@ -16,6 +24,7 @@ const VARIABLE_DECLARATION = 261
 
 const root = resolve(".")
 const reportDir = join(root, "api")
+const unexportedFile = join(reportDir, "unexported.md")
 
 function entries(): Entry[] {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
@@ -66,6 +75,8 @@ function describe(checker: Checker, program: ReturnType<API["createProgram"]>, e
   }
 }
 
+const reported: ReportedExport[] = []
+
 export function render(entry: Entry, checker: Checker, program: ReturnType<API["createProgram"]>) {
   const module = checker.getSymbolOfSourceFile(entry.types)
   if (module === undefined) throw new Error(`no module symbol for ${entry.types}`)
@@ -73,6 +84,7 @@ export function render(entry: Entry, checker: Checker, program: ReturnType<API["
     .getExportsOfModule(module)
     .map((symbol) => describe(checker, program, symbol))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  reported.push(...items)
   const lines = [
     `# ${entry.key === "." ? "sumak" : "sumak/" + entry.name}`,
     "",
@@ -124,11 +136,24 @@ function committed(): Map<string, string> {
 }
 
 const fresh = reports()
+const mentions = unexportedMentions(reported, (path) => source(join(root, path)))
+const unexported = renderUnexported(mentions)
+const listed = existsSync(unexportedFile) ? readFileSync(unexportedFile, "utf8") : undefined
+
+if (listed !== undefined) {
+  const added = newlyUnexported(mentions, listedUnexported(listed))
+  if (added.length > 0) {
+    for (const line of added) console.error(line)
+    console.error("Export the type from the entry that mentions it, or write it out there.")
+    process.exit(1)
+  }
+}
 
 if (process.argv.includes("--check")) {
   const old = committed()
   const changed = [...fresh.keys()].filter((k) => old.get(k) !== fresh.get(k) + "\n")
   const stale = [...old.keys()].filter((k) => !fresh.has(k))
+  if (listed !== unexported) changed.push("unexported.md")
   if (changed.length > 0 || stale.length > 0) {
     for (const k of changed) console.error(`api/${k} differs from the built declarations`)
     for (const k of stale) console.error(`api/${k} has no entry in package.json exports`)
@@ -142,4 +167,5 @@ if (process.argv.includes("--check")) {
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, text + "\n")
   }
+  writeFileSync(unexportedFile, unexported)
 }
