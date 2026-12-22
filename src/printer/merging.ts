@@ -8,7 +8,11 @@ import { assertNever } from "../errors.ts"
 import { quoteAlias, quoteIdentifier } from "../utils/identifier.ts"
 import { BasePrinter } from "./base.ts"
 
-/** The printer of the databases that have `MERGE`: PostgreSQL and SQL Server. */
+/**
+ * The printer of the databases that have `MERGE`: PostgreSQL and SQL Server.
+ *
+ * @internal
+ */
 export class MergingPrinter extends BasePrinter {
   protected override printMerge(node: MergeNode): string {
     const parts: string[] = []
