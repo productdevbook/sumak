@@ -4,10 +4,13 @@ import type { SumakExecutor } from "../driver/execute.ts"
 import type { CompileFn } from "../plugin/late-bound.ts"
 import type { SoftDeleteFlag } from "../plugin/soft-delete.ts"
 import type { AnySchema } from "../schema/define-schema.ts"
+import type { softDeleteOf } from "./soft-delete.ts"
 
 export interface SoftDeleteConfig {
   readonly column: string
   readonly flag: SoftDeleteFlag
+  /** Starts the statement; the plugin brings its builder. */
+  readonly start: typeof softDeleteOf
 }
 
 /** What every builder carries besides its AST node. */

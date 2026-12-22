@@ -1,7 +1,7 @@
 {
-  "pg": 112658,
-  "mysql": 120404,
-  "sqlite": 117870,
-  "mssql": 125344,
-  "pg sql only": 112723
+  "pg": 111012,
+  "mysql": 118845,
+  "sqlite": 116464,
+  "mssql": 123656,
+  "pg sql only": 111078
 }

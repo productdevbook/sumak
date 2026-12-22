@@ -93,7 +93,14 @@ function refuse(
   throw unsupportedForm(dialect, `column type "${type}" (${hint})`, runsOn)
 }
 
+function refusePgOnly(dialect: SQLDialect, type: string): void {
+  if (type.endsWith("[]") || PG_ONLY_TYPE.test(type)) {
+    refuse(dialect, type, "only PostgreSQL has this type")
+  }
+}
+
 function sqliteType(type: string): MappedType {
+  refusePgOnly("sqlite", type)
   switch (type) {
     case "serial":
     case "bigserial":
@@ -115,6 +122,7 @@ function sqliteType(type: string): MappedType {
 }
 
 function mysqlType(type: string): MappedType {
+  refusePgOnly("mysql", type)
   switch (type) {
     case "text":
       return UNKEYABLE(type)
@@ -145,6 +153,7 @@ function mysqlType(type: string): MappedType {
 }
 
 function mssqlType(type: string): MappedType {
+  refusePgOnly("mssql", type)
   const sized = SIZED.exec(type)
   if (sized) {
     const n = Number(sized[2])
@@ -189,6 +198,79 @@ function mssqlType(type: string): MappedType {
   return PLAIN(type)
 }
 
+/** What one dialect does with a column type. */
+interface TypeRules {
+  /** A name the column factories produce. */
+  portable(type: string, shape: ColumnShape | undefined): MappedType
+  /** The type `dialectTypes` names for the dialect. */
+  own?(type: string, shape: ColumnShape | undefined): MappedType
+  /** A text column limited to a list of values. */
+  oneOf?(values: readonly string[]): MappedType
+}
+
+const PG: TypeRules = { portable: PLAIN }
+
+const MYSQL: TypeRules = {
+  portable: (type) => mysqlType(type.trim()),
+  oneOf: (values) => PLAIN(`enum(${values.map((v) => quoteStringLiteral(v, "mysql")).join(",")})`),
+}
+
+const SQLITE: TypeRules = {
+  portable: (type, shape) =>
+    shape?.strict ? PLAIN(strictType(type.trim())) : sqliteType(type.trim()),
+  own: (type, shape) => PLAIN(shape?.strict ? strictOwn(type) : type),
+}
+
+const MSSQL: TypeRules = {
+  portable: (type) => mssqlType(type.trim()),
+  own: (type) => (/^nvarchar\(max\)$/i.test(type) ? UNKEYABLE(type) : PLAIN(type)),
+}
+
+function columnType(
+  dialect: SQLDialect,
+  rules: TypeRules,
+  dataType: string,
+  dialectTypes: Partial<Record<SQLDialect, string>> | undefined,
+  shape: ColumnShape | undefined,
+): MappedType {
+  if (shape?.enumName !== undefined && dialect !== "pg") {
+    const { enumName: _enum, ...rest } = shape
+    return columnType(dialect, rules, "text", undefined, rest)
+  }
+  if (shape?.oneOf !== undefined && shape.enumName === undefined && rules.oneOf !== undefined) {
+    return rules.oneOf(shape.oneOf)
+  }
+  if (dialectTypes === undefined) return rules.portable(dataType, shape)
+  const own = dialectTypes[dialect]
+  if (own === undefined) {
+    throw unsupportedForm(dialect, `customType ${dataType}`, enginesOf(Object.keys(dialectTypes)))
+  }
+  return rules.own === undefined ? PLAIN(own) : rules.own(own, shape)
+}
+
+/** {@link mapColumnType} for one dialect: an application bundles that of its own database only. */
+export type ColumnTypeOf = (
+  dataType: string,
+  dialectTypes?: Partial<Record<SQLDialect, string>>,
+  shape?: ColumnShape,
+) => MappedType
+
+export const pgColumnType: ColumnTypeOf = (dataType, dialectTypes, shape) =>
+  columnType("pg", PG, dataType, dialectTypes, shape)
+export const mysqlColumnType: ColumnTypeOf = (dataType, dialectTypes, shape) =>
+  columnType("mysql", MYSQL, dataType, dialectTypes, shape)
+export const sqliteColumnType: ColumnTypeOf = (dataType, dialectTypes, shape) =>
+  columnType("sqlite", SQLITE, dataType, dialectTypes, shape)
+export const mssqlColumnType: ColumnTypeOf = (dataType, dialectTypes, shape) =>
+  columnType("mssql", MSSQL, dataType, dialectTypes, shape)
+
+const BY_DIALECT: Readonly<Record<SQLDialect, ColumnTypeOf>> = {
+  pg: pgColumnType,
+  mysql: mysqlColumnType,
+  sqlite: sqliteColumnType,
+  mssql: mssqlColumnType,
+}
+
 /**
  * Maps the type names the column factories produce to the dialect's own. A string that is not
  * one of those names is returned as written. PostgreSQL keeps every name. A column with
@@ -202,33 +284,5 @@ export function mapColumnType(
   dialectTypes?: Partial<Record<SQLDialect, string>>,
   shape?: ColumnShape,
 ): MappedType {
-  if (shape?.enumName !== undefined && dialect !== "pg") {
-    const { enumName: _enum, ...rest } = shape
-    return mapColumnType(dialect, "text", undefined, rest)
-  }
-  if (shape?.oneOf !== undefined && dialect === "mysql" && shape.enumName === undefined) {
-    return PLAIN(`enum(${shape.oneOf.map((v) => quoteStringLiteral(v, "mysql")).join(",")})`)
-  }
-  if (dialectTypes !== undefined) {
-    const own = dialectTypes[dialect]
-    if (own === undefined)
-      throw unsupportedForm(dialect, `customType ${dataType}`, enginesOf(Object.keys(dialectTypes)))
-    if (dialect === "sqlite" && shape?.strict) return PLAIN(strictOwn(own))
-    return /^nvarchar\(max\)$/i.test(own) ? UNKEYABLE(own) : PLAIN(own)
-  }
-  const type = dataType.trim()
-  if (dialect === "sqlite" && shape?.strict) return PLAIN(strictType(type))
-  if (dialect !== "pg" && (type.endsWith("[]") || PG_ONLY_TYPE.test(type))) {
-    refuse(dialect, type, "only PostgreSQL has this type")
-  }
-  switch (dialect) {
-    case "sqlite":
-      return sqliteType(type)
-    case "mysql":
-      return mysqlType(type)
-    case "mssql":
-      return mssqlType(type)
-    default:
-      return PLAIN(dataType)
-  }
+  return BY_DIALECT[dialect](dataType, dialectTypes, shape)
 }

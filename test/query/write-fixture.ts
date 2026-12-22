@@ -80,7 +80,7 @@ function softDeleteResolver(plugins: SumakPlugin[]): WriteContext["softDelete"] 
     if (!cfg.tables.has(table)) {
       throw new Error(`Table "${table}" is not configured for soft-delete.`)
     }
-    return { column: cfg.column, flag: cfg.flag }
+    return { column: cfg.column, flag: cfg.flag, start: cfg.start }
   }
 }
 

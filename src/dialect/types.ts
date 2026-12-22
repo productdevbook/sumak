@@ -1,3 +1,4 @@
+import type { ColumnTypeOf } from "../printer/ddl-types.ts"
 import type { Printer } from "../printer/types.ts"
 import type { SQLDialect } from "../types.ts"
 import type { Capabilities } from "./capabilities.ts"
@@ -31,6 +32,8 @@ export interface Dialect<D extends SQLDialect = SQLDialect> {
   /** True when the feature exists at this dialect's version. */
   supports(feature: FeatureName): boolean
   createPrinter(): Printer
+  /** @internal The type a column has on this dialect. */
+  readonly columnType: ColumnTypeOf
 }
 
 /** What a feature check reads: a dialect value, or the dialect name for "the oldest supported version". */

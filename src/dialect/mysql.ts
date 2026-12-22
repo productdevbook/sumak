@@ -1,4 +1,6 @@
+import { MYSQL_ERRORS } from "../driver/error-readers.ts"
 import { InvalidConfigError } from "../errors.ts"
+import { mysqlColumnType } from "../printer/ddl-types.ts"
 import { MysqlPrinter } from "../printer/mysql.ts"
 import { echo } from "../utils/quote.ts"
 import { makeDialect, rejectOptions } from "./make.ts"
@@ -56,11 +58,10 @@ export function mysqlDialect<const O extends MysqlOptions = {}>(options?: O): Di
     )
   }
   rejectOptions("mysql", options, ["flavor", "version"])
-  return makeDialect<MysqlOf<O>>(
-    "mysql",
-    flavor ?? "mysql",
-    options?.version,
-    flavor === "mariadb" ? MARIADB_REFUSED : MYSQL_REFUSED,
-    (d) => new MysqlPrinter(d),
-  )
+  return makeDialect<MysqlOf<O>>("mysql", flavor ?? "mysql", options?.version, {
+    refused: flavor === "mariadb" ? MARIADB_REFUSED : MYSQL_REFUSED,
+    errors: MYSQL_ERRORS,
+    columnType: mysqlColumnType,
+    printer: (dialect) => new MysqlPrinter(dialect),
+  })
 }

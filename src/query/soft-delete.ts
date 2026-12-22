@@ -9,7 +9,6 @@ import type { OneOptions, RunOptions, StreamOptions } from "../driver/execute.ts
 import { assertStandardSchema } from "../driver/row-validation.ts"
 import { assertLabel } from "../driver/statement.ts"
 import type { ExecuteResult } from "../driver/types.ts"
-import { InvalidConfigError } from "../errors.ts"
 import type { StandardSchemaOutput, StandardSchemaV1 } from "../schema/standard-schema.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
@@ -528,17 +527,13 @@ export class SoftDeleteBuilder<
   }
 }
 
+/** `softDelete()` carries it, so the builder is bundled with the plugin only. */
 export function softDeleteOf<DB, T extends keyof DB & string, Dia extends SQLDialect>(
   ctx: WriteContext,
+  cfg: SoftDeleteConfig,
   table: T,
   kind: SoftDeleteKind,
 ): SoftDeleteBuilder<DB, T, Dia> {
-  if (!ctx.softDelete) {
-    throw new InvalidConfigError(
-      `softDelete()/restore() requires the softDelete plugin to be registered.\n  Add it in sumak({ plugins: [softDelete({ tables: ["${table}"] })] }).`,
-    )
-  }
-  const cfg = ctx.softDelete(table)
   return new SoftDeleteBuilder<DB, T, Dia>(ctx, cfg, kind, {
     table,
     where: undefined,
