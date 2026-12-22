@@ -33,6 +33,7 @@ const CASES = [
   "stream.break",
   "batch.atomic",
   "copy.atomic",
+  "listen.messages",
   "release.once",
 ]
 
@@ -158,7 +159,12 @@ describe("the list of cases", () => {
     }).map(({ name }) => name)
 
   it("is every case, in order, for a driver that can do everything", () => {
-    const can = mockCapabilities("pg", { stream: "interleaved", cancel: "server", settings: true })
+    const can = mockCapabilities("pg", {
+      stream: "interleaved",
+      cancel: "server",
+      settings: true,
+      listen: true,
+    })
     expect(namesFor(pgDialect(), can)).toEqual(CASES)
   })
 
@@ -476,6 +482,34 @@ describe("a driver that breaks the contract fails", () => {
     await expect(run(cases, "tx.options")).rejects.toThrow(
       'rows committed meanwhile, with {"isolation":"READ UNCOMMITTED"}: expected [1], got []',
     )
+  })
+
+  it.each([
+    ["delivers the messages", (payload: string) => [payload], undefined],
+    ["repeats a message", (payload: string) => [payload, payload], /^the messages: expected/],
+    ["trims a message", (payload: string) => [payload.slice(0, 3)], /^the messages: expected/],
+  ] as const)("listens and %s", async (_, delivered, message) => {
+    const can = mockCapabilities("pg", { listen: true })
+    const cases = translated(pgDialect(), can, (driver) => {
+      const channels = new Map<string, Set<(payload: string) => void>>()
+      return {
+        connection: "single",
+        async execute(sql, params, options) {
+          if (!sql.includes("pg_notify")) return driver.execute(sql, params, options)
+          const [channel, payload = "other"] = params as [string, string?]
+          for (const listener of channels.get(channel) ?? []) delivered(payload).forEach(listener)
+          return { affected: 1 }
+        },
+        async listen(channel, { onMessage }) {
+          const listeners = channels.get(channel) ?? new Set()
+          channels.set(channel, listeners.add(onMessage))
+          return async () => void listeners.delete(onMessage)
+        },
+      }
+    })
+    const checked = run(cases, "listen.messages")
+    if (message === undefined) await checked
+    else await expect(checked).rejects.toThrow(message)
   })
 
   it("declares more parameters than its client takes", async () => {

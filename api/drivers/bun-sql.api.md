@@ -18,6 +18,10 @@ export interface BunSqlClient extends BunSqlQueryable {
   }): Promise<BunSqlReserved>;
   /** Closes the pool once its queries are done; `db.close()` calls it. */
   close(): Promise<void>;
+  /** PostgreSQL only: listens on a connection of its own, which it opens again when it is lost. */
+  listen?(channel: string, onnotify: (payload: string) => void, onlisten?: () => void): Promise<{
+    unlisten(): Promise<void>;
+  }>;
 }
 ````
 
@@ -138,7 +142,8 @@ export interface BunSqlWriter {
  * that of `sql.options.adapter`. Needs Bun 1.5.0.
  *
  * On PostgreSQL a signal or a time limit cancels the statement on the server and `db.copyInto()`
- * sends its rows with `COPY`. On MySQL the call rejects and the statement runs on, and rows are
+ * sends its rows with `COPY`; the listeners of `db.listen()` share one connection next to the pool,
+ * and one learns that it was lost when Bun has a new one. On MySQL the call rejects and the statement runs on, and rows are
  * inserted. `Bun.SQL` has no cursors, so `.stream()` is refused.
  *
  * ```ts

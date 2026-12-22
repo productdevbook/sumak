@@ -88,6 +88,7 @@ function report(source: CallbackSource, phase: CallbackPhase, since: number, err
     params: [],
     sensitiveParams: [],
     engine: context.engine,
+    target: context.target,
     tables: [],
     txId,
     depth,

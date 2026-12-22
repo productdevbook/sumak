@@ -11,6 +11,7 @@ import { abortError, withSignal } from "../driver/types.ts"
 import { TransactionRolledBackError } from "../errors.ts"
 import { onceInSession } from "./init.ts"
 import { lend } from "./lend.ts"
+import { connectionLost } from "./listen.ts"
 import { writeCopy } from "./pg-copy.ts"
 import type { PgCopyStream } from "./pg-copy.ts"
 import { pgText } from "./pg-text.ts"
@@ -61,6 +62,13 @@ export interface PostgresJsClient extends PostgresJsQueryable {
   reserve(): Promise<PostgresJsReserved>
   /** Closes the pool once its queries are done; `db.close()` calls it. */
   end(): Promise<void>
+  /** Listens on a connection of its own, which it opens again when it is lost. */
+  listen?(
+    channel: string,
+    onnotify: (payload: string) => void,
+    onlisten?: () => void,
+    onerror?: (error: Error) => void,
+  ): PromiseLike<{ unlisten(): Promise<void> }>
 }
 
 /**
@@ -139,6 +147,7 @@ interface Lent {
  *
  * A signal or a time limit cancels the statement on the server. `.stream()` reads through a
  * cursor, `batchSize` rows at a time, and `db.copyInto()` sends its rows with `COPY`. The
+ * listeners of `db.listen()` share one connection of the client's, next to its pool. The
  * client's own `transform` option must leave the column names alone.
  *
  * ```ts
@@ -178,6 +187,7 @@ export function postgresJsDriver<Sql extends PostgresJsClient>(
       namedStatements: false,
       settings: true,
       copy: true,
+      ...(sql.listen ? { listen: true } : {}),
     },
   } satisfies Pick<Driver, "name" | "capabilities">
 
@@ -369,6 +379,27 @@ export function postgresJsDriver<Sql extends PostgresJsClient>(
     },
     pin: <T>(fn: (conn: Driver) => Promise<T>, options: DriverPinOptions = {}): Promise<T> =>
       checkout(options.signal, (on) => fn(bind(on))),
+    ...(sql.listen
+      ? ({
+          async listen(channel, { signal, onMessage, onLost }) {
+            await ready(signal, undefined)
+            let listening = false
+            const lost = (error?: Error): void =>
+              onLost(error ?? connectionLost("CONNECTION_CLOSED"))
+            const { unlisten } = await sql.listen!(
+              channel,
+              onMessage,
+              // A second one follows a reconnect; the oldest clients have no `onerror`.
+              () => {
+                if (listening) lost()
+                listening = true
+              },
+              lost,
+            )
+            return unlisten
+          },
+        } satisfies Pick<Driver, "listen">)
+      : {}),
     close: () => sql.end(),
   }
 }

@@ -1,4 +1,5 @@
 import type { Dialect } from "../dialect/types.ts"
+import type { ChannelListener } from "../driver/listen.ts"
 import { assertTransactionOptions } from "../driver/transaction.ts"
 import { AbortError } from "../driver/types.ts"
 import type {
@@ -189,6 +190,24 @@ async function assertRefusesUnsafe(db: Db): Promise<void> {
   equal(ids, [{ id: 1 }, { id: 2 }, { id: 3 }], "rows after the refused bigints")
 }
 
+const CHANNEL = 'Sumak conf "a"'
+/** Ends every connection that listens, as a restart of the server does. */
+const TERMINATE =
+  "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND query ILIKE 'listen \"sumak conf%'"
+
+/** The payloads of the next `count` messages; fewer when the listener ends. */
+async function heard(listener: ChannelListener, count: number): Promise<string[]> {
+  const payloads: string[] = []
+  const read = async (): Promise<void> => {
+    for await (const { channel, payload } of listener) {
+      equal(channel, CHANNEL, "the channel")
+      if (payloads.push(payload) === count) break
+    }
+  }
+  await within(ANSWER_MS, read(), `${count} messages`)
+  return payloads
+}
+
 const SETTING = "sumak_conf.tenant"
 const READ_SETTING: Record<Exclude<SQLDialect, "sqlite">, string> = {
   pg: `SELECT current_setting('${SETTING}', true) AS value`,
@@ -322,8 +341,13 @@ const CASES: Readonly<Record<string, Definition>> = {
       for (const [name, there] of [
         ["stream", driver.stream !== undefined],
         ["copy", driver.copy !== undefined],
+        ["listen", driver.listen !== undefined],
       ] as const) {
-        equal(there, driver.capabilities[name] !== false, `whether the driver has ${name}()`)
+        equal(
+          there,
+          (driver.capabilities[name] ?? false) !== false,
+          `whether the driver has ${name}()`,
+        )
       }
       if (declared.namedStatements && declared.dialect === "pg") await assertNamed(driver)
     },
@@ -751,6 +775,55 @@ const CASES: Readonly<Record<string, Definition>> = {
             feature: /^batch$/,
             attempt: ({ db }) => db.copyInto("sumak_conf_rows", rows(2)),
           },
+  },
+
+  "listen.messages": {
+    tables: false,
+    async run({ db, driver, connections }) {
+      const send = (payload: string) =>
+        db.executeCompiledNoRows({ sql: "SELECT pg_notify($1, $2)", params: [CHANNEL, payload] })
+
+      const first = await db.listen(CHANNEL)
+      await db.executeCompiledNoRows({
+        sql: "SELECT pg_notify($1, 'not for this channel')",
+        params: [CHANNEL.toLowerCase()],
+      })
+      for (const payload of ["one", "it's two", ""]) await send(payload)
+      equal(await heard(first, 3), ["one", "it's two", ""], "the messages")
+      equal(await heard(first, 1), [], "messages of a listener whose loop was left")
+
+      for (let round = 0; round <= connections; round++) {
+        await within(
+          ANSWER_MS,
+          db.listen(CHANNEL).then(async (l) => l.close()),
+          "a listener",
+        )
+      }
+
+      const gone = AbortSignal.abort()
+      isA(await rejection(() => db.listen(CHANNEL, { signal: gone }), "it"), AbortError, "it")
+      const controller = new AbortController()
+      const { signal } = controller
+      const aborted = await db.listen(CHANNEL, { signal })
+      const waiting = rejection(() => heard(aborted, 1), "an aborted listener")
+      controller.abort()
+      isA(await waiting, AbortError, "an aborted listener")
+      await send("to nobody")
+
+      if (driver.connection !== "single") {
+        const lost = await db.listen(CHANNEL)
+        await db.executeCompiledNoRows(plain(TERMINATE))
+        await assertKind("connection", () => heard(lost, 1))
+        const next = await db.listen(CHANNEL)
+        await send("again")
+        equal(await heard(next, 1), ["again"], "the messages of a new listener")
+      }
+      await assertAnswers(db, connections * 2)
+    },
+    refusal: ({ can }) =>
+      can.listen
+        ? undefined
+        : { feature: /listen|PUBSUB/i, attempt: ({ db }) => db.listen(CHANNEL) },
   },
 
   "release.once": {
