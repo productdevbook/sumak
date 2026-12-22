@@ -5,8 +5,8 @@ import { pathToFileURL } from "node:url"
 
 import { afterAll, describe, expect, it } from "vitest"
 
-import { locator, summarize } from "../../bench/src/profile.ts"
-import type { CallFrame, CpuProfile } from "../../bench/src/profile.ts"
+import { locator, summarize, summarizePhases } from "../../bench/src/profile.ts"
+import type { CallFrame, CpuProfile, PhasedRun } from "../../bench/src/profile.ts"
 
 const frame = (functionName: string, url = "file:///x/dist/a.mjs", lineNumber = 0): CallFrame => ({
   functionName,
@@ -85,6 +85,45 @@ describe("summarize", () => {
 
   it("throws when the loop was never sampled", () => {
     expect(() => summarize(profile([[3, 10]]), at)).toThrow("no sample of the measured loop")
+  })
+})
+
+describe("summarizePhases", () => {
+  const run = (startTime: number): PhasedRun => ({
+    profile: {
+      ...profile([
+        [3, 10],
+        [5, 20],
+        [6, 10],
+        [8, 30],
+        [9, 50],
+      ]),
+      startTime,
+    },
+    marks: [startTime + 5, startTime + 35, startTime + 70],
+  })
+
+  it("puts each sample in the phase it was taken in and leaves out the rest", () => {
+    const [compiled, evaluated, ...more] = summarizePhases([run(1000)], at)
+    expect(more).toEqual([])
+    expect([compiled!.samples, evaluated!.samples]).toEqual([2, 1])
+    expect(compiled!.bySelf.map(({ name, self }) => [name, self])).toEqual([
+      ["compile", 20 / 30],
+      ["print", 10 / 30],
+    ])
+    expect(evaluated!.bySelf.map(({ name, self }) => [name, self])).toEqual([["optimize", 1]])
+  })
+
+  it("adds up the runs, each on its own clock", () => {
+    const [compiled, evaluated] = summarizePhases([run(0), run(5000)], at)
+    expect([compiled!.samples, evaluated!.samples]).toEqual([4, 2])
+    expect(compiled!.byTotal[0]).toMatchObject({ name: "compile", total: 1 })
+  })
+
+  it("throws when no sample is between the marks", () => {
+    expect(() => summarizePhases([{ ...run(0), marks: [9000, 9001] }], at)).toThrow(
+      "no sample between the marks",
+    )
   })
 })
 

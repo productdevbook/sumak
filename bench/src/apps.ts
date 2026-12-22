@@ -58,9 +58,16 @@ const DRIZZLE: Record<
  * The smallest program that can run one typed query on a database: the library, its dialect, its
  * own adapter for the client, one table, one select. `first(client)` prints that select. The client
  * comes ready from outside, so that no app pays for making one. sumak is imported from
- * `<root>/dist`.
+ * `<root>/dist`. A `marked` app calls `coldMark()` when the library is evaluated and when its
+ * instance is ready.
  */
-export function appSource(library: Library, dialect: Dialect, root: string): string {
+export function appSource(
+  library: Library,
+  dialect: Dialect,
+  root: string,
+  marked = false,
+): string {
+  const mark = marked ? "globalThis.coldMark()\n" : ""
   if (library === "sumak") {
     const { factory, driver, file, client = "client" } = SUMAK[dialect]
     const from = (path: string) => JSON.stringify(`${root}/dist/${path}.mjs`)
@@ -68,12 +75,12 @@ export function appSource(library: Library, dialect: Dialect, root: string): str
 import { ${factory} } from ${from(dialect)}
 import { ${driver} } from ${from(`drivers/${file}`)}
 
-const schema = defineSchema({
+${mark}const schema = defineSchema({
   tables: { users: { id: integer().primaryKey(), name: text().notNull() } },
 })
 export const first = (client) => {
   const db = sumak({ dialect: ${factory}(), driver: ${driver}(${client}), schema })
-  return db
+${mark}  return db
     .selectFrom("users")
     .select("id", "name")
     .where(({ users }) => users.id.eq(1))
@@ -85,9 +92,9 @@ export const first = (client) => {
     const { name, config } = KYSELY[dialect]
     return `import { Kysely, ${name} } from "kysely"
 
-export const first = (client) => {
+${mark}export const first = (client) => {
   const db = new Kysely({ dialect: new ${name}(${config}) })
-  const query = db.selectFrom("users").select(["id", "name"]).where("id", "=", 1).compile()
+${mark}  const query = db.selectFrom("users").select(["id", "name"]).where("id", "=", 1).compile()
   return { sql: query.sql, params: query.parameters }
 }
 `
@@ -97,13 +104,13 @@ export const first = (client) => {
 import { drizzle } from "drizzle-orm/${driver}"
 import { ${integer}, ${table}, text } from "drizzle-orm/${core}"
 
-const users = ${table}("users", {
+${mark}const users = ${table}("users", {
   id: ${integer}("id").primaryKey(),
   name: text("name").notNull(),
 })
 export const first = (client) => {
   const db = drizzle({ ${client} })
-  const query = db.select({ id: users.id, name: users.name }).from(users).where(eq(users.id, 1))
+${mark}  const query = db.select({ id: users.id, name: users.name }).from(users).where(eq(users.id, 1))
   const { sql, params } = query.toSQL()
   return { sql, params }
 }
