@@ -120,9 +120,10 @@ export type InsertColumns<Tbl> = {
 }[keyof Tbl] &
   string
 
-// The bound `keyof Tbl` keeps the declaration and the JSDoc of the column on the key.
-type RequiredValues<Tbl, K extends keyof Tbl> = { [C in K]: Val<InsertType<Tbl[C]>> }
-type OptionalValues<Tbl, K extends keyof Tbl> = { [C in K]?: Val<Defined<InsertType<Tbl[C]>>> }
+// The bound `keyof Tbl` keeps the declaration and the JSDoc of the column on the key. `& {}` keeps
+// the alias out of errors: a missing column is "required in type '{ name: ... }'".
+type RequiredValues<Tbl, K extends keyof Tbl> = { [C in K]: Val<InsertType<Tbl[C]>> } & {}
+type OptionalValues<Tbl, K extends keyof Tbl> = { [C in K]?: Val<Defined<InsertType<Tbl[C]>>> } & {}
 type Assignments<Tbl, K extends keyof Tbl> = { [C in K]?: Val<Defined<UpdateType<Tbl[C]>>> }
 
 /** A row for INSERT: required columns must be there, generated columns cannot be. */
