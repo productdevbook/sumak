@@ -6,10 +6,12 @@ import type { ExpressionLike } from "../../query/expression.ts"
 
 type TriggerEvent = "INSERT" | "UPDATE" | "DELETE" | "TRUNCATE"
 
-type TriggerStatement = ExpressionNode | Expression<unknown> | ExpressionLike<unknown>
-
 /** What a trigger runs on one database: a `sql` template, or one for each statement. */
-export type TriggerSql = TriggerStatement | readonly TriggerStatement[]
+export type TriggerSql =
+  | ExpressionNode
+  | Expression<unknown>
+  | ExpressionLike<unknown>
+  | readonly (ExpressionNode | Expression<unknown> | ExpressionLike<unknown>)[]
 
 /**
  * What a trigger runs, for each database it is used on. The text goes between `BEGIN` and `END` as it
@@ -218,7 +220,7 @@ export class CreateTriggerBuilder {
   body(body: TriggerBody): CreateTriggerBuilder {
     const nodes = Object.entries(body).flatMap(([name, given]) => {
       if (given === undefined) return []
-      const statements = (Array.isArray(given) ? given : [given]) as TriggerStatement[]
+      const statements = Array.isArray(given) ? given : [given]
       return [[name, statements.map((s) => coerceArg(s as ExpressionNode))] as const]
     })
     return this.clone({ body: Object.fromEntries(nodes) })
