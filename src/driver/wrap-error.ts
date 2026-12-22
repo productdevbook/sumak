@@ -15,8 +15,8 @@ export interface ErrorOptions {
   readonly wrapDriverErrors?: boolean
   /**
    * Adds the caller's stack to a `DbError`. The stack of a statement is taken when it fails, so one
-   * that succeeds costs nothing; the frame of a function that returns the promise without `await` can
-   * be missing. Default: true
+   * that succeeds costs nothing. The frame of a function that returns the promise without `await` is
+   * missing, and on Bun the frames above it too: write `return await`. Default: true
    */
   readonly callSite?: boolean
 }

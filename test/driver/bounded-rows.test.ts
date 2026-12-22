@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import { placeholder } from "../../src/builder/compiled.ts"
 import { TooManyRowsError } from "../../src/driver/execute.ts"
 import type { Driver } from "../../src/driver/types.ts"
+import { multiTenant } from "../../src/plugin/factories.ts"
 import type { SQLDialect } from "../../src/types.ts"
 import { mockDriver } from "../helpers/driver.ts"
 import { usersDb } from "./recording-driver.ts"
@@ -123,6 +124,40 @@ describe("a stored query", () => {
     await query.where(({ users }) => users.id.eq(1)).first()
     expect(planned[4]).not.toBe(first)
     expect(sent[4]).toContain("WHERE")
+  })
+
+  it("runs a hook registered after its first call", async () => {
+    const { driver, sent } = driverOf([{ id: 1 }])
+    const db = usersDb("pg", driver)
+    const query = db.selectFrom("users").select("id")
+    await query.first()
+    const off = db.hook("select:before", ({ node }) => ({ ...node, distinct: true }))
+    await query.first()
+    off()
+    await query.first()
+    expect(sent).toEqual([
+      'SELECT "id" FROM "users" LIMIT $1',
+      'SELECT DISTINCT "id" FROM "users" LIMIT $1',
+      'SELECT "id" FROM "users" LIMIT $1',
+    ])
+  })
+
+  it("asks a plugin for its value at every call", async () => {
+    const { driver, sent, params } = driverOf([{ id: 1 }])
+    let tenant = 1
+    const db = usersDb("pg", driver).use(
+      multiTenant({ tables: ["users"], column: "id", tenantId: () => tenant++ }),
+    )
+    const query = db.selectFrom("users").select("id")
+    await query.first()
+    await query.first()
+    await query.one()
+    expect(sent[0]).toBe('SELECT "id" FROM "users" WHERE ("id" = $1) LIMIT $2')
+    expect(params).toEqual([
+      [1, 1],
+      [2, 1],
+      [3, 2],
+    ])
   })
 })
 

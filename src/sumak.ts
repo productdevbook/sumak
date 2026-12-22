@@ -639,7 +639,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     options: RunOptions = {},
   ): Promise<CopyResult> {
     const kind = this.#scope?.kind
-    return copyInto(this.#ctx, table, rows, options, {
+    return await copyInto(this.#ctx, table, rows, options, {
       driver: this.driver(),
       context: this.runContext(),
       nested: kind === "transaction" || kind === "savepoint",
@@ -659,7 +659,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     if (!scope && driver.batch && settings === undefined) {
       assertTransactionOptions(this.#core.dialect.name, transaction)
       assertIsolation(driver, transaction.isolation)
-      return runDriverBatch(
+      return await runDriverBatch(
         driver as Driver & Required<Pick<Driver, "batch">>,
         calls,
         options,
@@ -669,7 +669,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     const run = (own: RunOptions, all: TransactionOptions & RunOptions): Promise<unknown[]> =>
       this.transaction((trx) => runSequence(trx.driver(), calls, own, trx.runContext()), all)
     const named = label === undefined ? {} : { label }
-    if (!scope || scope.kind === "pin") return run(named, options)
+    if (!scope || scope.kind === "pin") return await run(named, options)
     // A savepoint takes no options, so its statements share the clock and the signal.
     assertTimeout(timeoutMs)
     if (timeoutMs) assertTimeouts(driver)

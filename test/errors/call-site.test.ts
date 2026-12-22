@@ -41,6 +41,23 @@ const failures: [string, (db: Db) => Promise<unknown>, string][] = [
     'DELETE FROM "users"',
   ],
   [
+    "insertMany exec",
+    async function namedCaller(db) {
+      return await db.insertMany("users", [{ name: "Ada" }]).exec()
+    },
+    'INSERT INTO "users" ("name") VALUES ($1)',
+  ],
+  [
+    "insertMany many",
+    async function namedCaller(db) {
+      return await db
+        .insertMany("users", [{ name: "Ada" }])
+        .returning("id")
+        .many()
+    },
+    'INSERT INTO "users" ("name") VALUES ($1) RETURNING "id"',
+  ],
+  [
     "stream",
     async function namedCaller(db) {
       for await (const row of users(db).stream()) return row
@@ -185,6 +202,41 @@ describe("errors: { callSite }", () => {
     await db.deleteFrom("users").allRows().exec()
     await db.executeCompiled(query)
     expect(capture).not.toHaveBeenCalled()
+  })
+
+  it("names the function that awaits, not one that only returns the promise", async () => {
+    const db = failingDb("pg", cause)
+    async function passesOn() {
+      return users(db).many()
+    }
+    async function awaits() {
+      return await users(db).many()
+    }
+    async function outerCaller(run: () => Promise<unknown>) {
+      return await run()
+    }
+    const passed = await rejection(outerCaller(passesOn))
+    const awaited = await rejection(outerCaller(awaits))
+    expect((passed as DbError).stack!.split("    at caller\n")[1]).toContain("outerCaller")
+    const frames = (awaited as DbError).stack!.split("    at caller\n")[1]!
+    expect(frames).toMatch(/awaits[^]*outerCaller/)
+  })
+
+  it("has the frame of the callback of a transaction", async () => {
+    const db = usersDb(
+      "pg",
+      mockDriver("pg", {
+        connection: "single",
+        query: () => new Promise((_resolve, reject) => setTimeout(() => reject(cause), 1)),
+        execute: async () => ({ affected: 0 }),
+      }),
+    )
+    const error = await rejection(
+      db.transaction(async function inTransaction(trx) {
+        return await trx.selectFrom("users").select("id").many()
+      }),
+    )
+    expect((error as DbError).stack!.split("    at caller\n")[1]).toContain("inTransaction")
   })
 
   it("has the caller's frames when the client fails long after the call", async () => {
