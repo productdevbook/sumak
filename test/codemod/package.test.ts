@@ -55,7 +55,7 @@ describe("the codemod job of CI", () => {
       string,
       {
         needs: string
-        strategy: { matrix: { project: string[] } }
+        strategy?: unknown
         steps: { uses?: string; run?: string; with?: Record<string, unknown> }[]
       }
     >
@@ -64,17 +64,19 @@ describe("the codemod job of CI", () => {
 
   it("runs it on the fixture and on every example, against the packed file", () => {
     expect(job.needs).toBe("pack")
-    expect(job.strategy.matrix.project).toEqual([
-      "shop",
-      "aws-lambda",
-      "casl-integration",
-      "express",
-      "fastify",
-      "nextjs",
-      "nitro",
-      "nuxt",
-    ])
-    expect(job.steps.at(-1)!.run).toBe('node scripts/codemod/run.mjs "$PROJECT" sumak-*.tgz')
+    expect(job.strategy).toBeUndefined()
+    const script = job.steps.at(-1)!.run!
+    expect(script).toContain(
+      "for project in shop aws-lambda casl-integration express fastify nextjs nitro nuxt; do",
+    )
+    expect(script).toContain('node scripts/codemod/run.mjs "$project" sumak-*.tgz || code=$?')
+  })
+
+  it("runs every project, names each that failed, and then fails", () => {
+    const script = job.steps.at(-1)!.run!
+    expect(script).toContain('echo "::error::codemod: $project failed"')
+    expect(script.slice(script.lastIndexOf("done\n"))).toContain("exit 1")
+    expect(script.match(/\bexit\b/g)).toHaveLength(1)
   })
 
   it("has the tag the examples are taken from", () => {
