@@ -29,7 +29,7 @@ export interface PgCancelClient {
  */
 export interface PgClient extends PgQueryable {
   release(err?: Error | boolean): void;
-  on?(event: "error", listener: (error: Error) => void): unknown;
+  on?(event: "error" | "end" | "notification", listener: (value: any) => void): unknown;
   removeListener?(event: "error", listener: (error: Error) => void): unknown;
 }
 ````
@@ -275,6 +275,9 @@ export interface PgStatement {
  * A signal or a time limit stops the statement on the server with `pg_cancel_backend`, sent
  * over a short-lived connection that does not count towards the pool's `max`; the pooled
  * connection is destroyed. A single client needs `cancelClient` for that.
+ *
+ * `db.listen()` needs a pool: each listener takes a client out of it and closes that client at the
+ * end, so `max` has to leave room for them.
  *
  * ```ts
  * import { Pool } from "pg"
