@@ -524,7 +524,7 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    * ```ts
    * import { sql, timestamp } from "sumak"
    *
-   * timestamp().notNull().defaultTo(sql\`CURRENT_TIMESTAMP\`).onUpdateNow()
+   * timestamp().notNull().defaultTo(sql`CURRENT_TIMESTAMP`).onUpdateNow()
    * // mysql: datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
    * ```
    */
@@ -663,7 +663,7 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    * // pg: varchar(255) COLLATE "und-x-icu", mysql: varchar(255) COLLATE utf8mb4_bin
    * ```
    */
-  collate(this: ColumnBuilder<string | null, any, any, any, any, any>, collation: string | Readonly<Partial<Record<SQLDialect, string>>>): ColumnBuilder<S, I, U, D, R, A>;
+  collate(this: ColumnBuilder<string | null, any, any, any, R>, collation: string | Readonly<Partial<Record<SQLDialect, string>>>): ColumnBuilder<S, I, U, D, R, A>;
   /**
    * The name the database gives this column when it is not the key it is declared under. It wins
    * over the schema's `casing`.
@@ -680,7 +680,7 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
 
 ## ColumnCollation
 
-- stability: stable
+- stability: experimental
 - declared in: dist/ast/ddl-nodes.d.mts
 
 ````ts
@@ -694,6 +694,8 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
  * const ignoreCase = { sqlite: "NOCASE", mysql: "utf8mb4_0900_ai_ci" } satisfies ColumnCollation
  * text().collate(ignoreCase) // sqlite: text COLLATE "NOCASE"
  * ```
+ *
+ * @experimental
  */
 export type ColumnCollation = string | Readonly<Partial<Record<SQLDialect, string>>>;
 ````
@@ -1246,7 +1248,7 @@ export type DefaultsConfig = Readonly<Record<string, TableDefaults>>;
 
 ## Deferrable
 
-- stability: stable
+- stability: experimental
 - declared in: dist/ast/ddl-nodes.d.mts
 
 ````ts
@@ -1261,6 +1263,8 @@ export type DefaultsConfig = Readonly<Record<string, TableDefaults>>;
  * const atCommit: Deferrable = { initiallyDeferred: true }
  * text().unique({ deferrable: atCommit }) // pg: text UNIQUE DEFERRABLE INITIALLY DEFERRED
  * ```
+ *
+ * @experimental
  */
 export type Deferrable = boolean | {
   readonly initiallyDeferred?: boolean;

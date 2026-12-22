@@ -25,7 +25,7 @@ const plan = (before: SchemaDef, after: SchemaDef, dialect: Dialect = mysqlDiale
   planMigration(connect(dialect), before, after)
 const steps = (...args: Parameters<typeof plan>): string[] => plan(...args).steps.map((s) => s.sql)
 
-const now = sql`CURRENT_TIMESTAMP`
+const now = sql<Date>`CURRENT_TIMESTAMP`
 const plain = { t: { at: timestamp().notNull().defaultTo(now) } }
 const touched = { t: { at: timestamp().notNull().defaultTo(now).onUpdateNow() } }
 

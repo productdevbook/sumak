@@ -19,6 +19,8 @@ export type ForeignKeyAction = "NO ACTION" | "RESTRICT" | "CASCADE" | "SET NULL"
  * const atCommit: Deferrable = { initiallyDeferred: true }
  * text().unique({ deferrable: atCommit }) // pg: text UNIQUE DEFERRABLE INITIALLY DEFERRED
  * ```
+ *
+ * @experimental
  */
 export type Deferrable = boolean | { readonly initiallyDeferred?: boolean }
 
@@ -32,6 +34,8 @@ export type Deferrable = boolean | { readonly initiallyDeferred?: boolean }
  * const ignoreCase = { sqlite: "NOCASE", mysql: "utf8mb4_0900_ai_ci" } satisfies ColumnCollation
  * text().collate(ignoreCase) // sqlite: text COLLATE "NOCASE"
  * ```
+ *
+ * @experimental
  */
 export type ColumnCollation = string | Readonly<Partial<Record<SQLDialect, string>>>
 
