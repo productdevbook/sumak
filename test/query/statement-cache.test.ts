@@ -1,0 +1,530 @@
+import { describe, expect, it } from "vitest"
+
+import { statementInfoOf } from "../../src/driver/statement.ts"
+import type { SumakPlugin } from "../../src/plugin/types.ts"
+import { and, exists, or, val } from "../../src/query/expression.ts"
+import { sql } from "../../src/query/sql.ts"
+import { statementKey } from "../../src/query/statement-key.ts"
+import {
+  bigint,
+  boolean,
+  integer,
+  jsonb,
+  numeric,
+  serial,
+  text,
+  timestamptz,
+} from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import type { SumakConfig } from "../../src/sumak.ts"
+import { sumak } from "../../src/sumak.ts"
+import type { CompiledQuery } from "../../src/types.ts"
+import { mockDriver } from "../helpers/driver.ts"
+import { dialects } from "./fixture.ts"
+
+const schema = defineSchema({
+  tables: {
+    users: {
+      id: serial().primaryKey(),
+      name: text().notNull(),
+      email: text().sensitive(),
+      age: integer().notNull().defaultTo(0),
+      active: boolean().notNull().defaultTo(true),
+      balance: numeric(12, 2),
+      total: bigint(),
+      seenAt: timestamptz(),
+      settings: jsonb(),
+    },
+    posts: { id: serial().primaryKey(), userId: integer().notNull(), title: text().notNull() },
+    pairs: { a: text(), b: text(), ab: text() },
+  },
+})
+
+type Name = keyof typeof dialects
+// The same query is built for every dialect, so its types are not one dialect's.
+type Loose = any
+
+const names = Object.keys(dialects) as Name[]
+
+function make(name: Name, config: Partial<SumakConfig<typeof schema, any>> = {}): Loose {
+  return sumak({ dialect: dialects[name], schema, ...config } as Loose)
+}
+
+/** An instance that counts the printers it makes: a statement from the cache makes none. */
+function counting(name: Name): { readonly db: Loose; readonly printers: () => number } {
+  let made = 0
+  const dialect = {
+    ...dialects[name],
+    createPrinter() {
+      made++
+      return dialects[name].createPrinter()
+    },
+  }
+  return { db: sumak({ dialect, schema } as Loose), printers: () => made }
+}
+
+interface Outcome {
+  readonly query?: CompiledQuery
+  readonly facts?: unknown
+  readonly hidden?: unknown
+  readonly label?: unknown
+  readonly error?: string
+}
+
+function outcome(compile: () => CompiledQuery): Outcome {
+  try {
+    const query = compile()
+    const info = statementInfoOf(query)
+    return {
+      query,
+      facts: info?.facts,
+      hidden: info?.sensitiveParams(query.params.length),
+      label: info?.label,
+    }
+  } catch (error) {
+    return { error: String(error) }
+  }
+}
+
+type Make = (db: Loose, n: number) => { toSQL(): CompiledQuery }
+
+const day = (n: number): Date => new Date(Date.UTC(2024, 0, n + 1))
+
+const queries: Record<string, Make> = {
+  "every column": (db) => db.selectFrom("users").selectAll(),
+  "a value": (db, n) =>
+    db
+      .selectFrom("users")
+      .select("id", "name")
+      .where(({ users }: Loose) => users.id.eq(n)),
+  "values of each kind": (db, n) =>
+    db
+      .selectFrom("users")
+      .select("id")
+      .where(({ users }: Loose) =>
+        and(
+          users.name.eq(`n${n}`),
+          users.active.eq(n % 2 === 0),
+          users.balance.gt(`${n}.50`),
+          users.total.lt(BigInt(n) * 10_000_000_000n),
+          users.seenAt.gte(day(n)),
+          users.age.between(n, n + 10),
+        ),
+      ),
+  "a list": (db, n) =>
+    db
+      .selectFrom("users")
+      .select("id")
+      .where(({ users }: Loose) => users.id.in([n, n + 1, n + 2])),
+  "the same value twice": (db) =>
+    db
+      .selectFrom("users")
+      .select("id")
+      .where(({ users }: Loose) => or(users.id.eq(5), users.age.eq(5))),
+  "OR in AND": (db, n) =>
+    db
+      .selectFrom("users")
+      .select("id")
+      .where(({ users }: Loose) =>
+        and(or(users.id.eq(n), users.name.eq("x")), or(users.age.lt(n), users.email.isNull())),
+      ),
+  "a join, an order and a page": (db, n) =>
+    db
+      .selectFrom("users")
+      .innerJoin("posts", ({ users, posts }: Loose) => posts.userId.eq(users.id))
+      .select(({ users, posts }: Loose) => ({ name: users.name, title: posts.title }))
+      .where(({ posts }: Loose) => posts.title.neq(`t${n}`))
+      .orderBy(({ users }: Loose) => users.name)
+      .limit(10)
+      .offset(n * 10),
+  "a value in the output": (db, n) =>
+    db.selectFrom("users").select(({ users }: Loose) => ({ id: users.id, tag: val(n) })),
+  "a subquery": (db, n) =>
+    db
+      .selectFrom("users")
+      .select("id")
+      .where(({ users }: Loose) =>
+        exists(
+          db
+            .selectFrom("posts")
+            .select("id")
+            .where(({ posts }: Loose) => and(posts.userId.eq(users.id), posts.title.eq(`t${n}`))),
+        ),
+      ),
+  "a labelled statement": (db, n) =>
+    db
+      .selectFrom("users")
+      .select("id")
+      .where(({ users }: Loose) => users.email.eq(`e${n}`))
+      .label("by-email"),
+  "a SQL template": (db, n) =>
+    db
+      .selectFrom("users")
+      .select("id")
+      .where(({ users }: Loose) => sql`${users.id} > ${n}`),
+  "a set operation": (db, n) =>
+    db
+      .selectFrom("users")
+      .select("id")
+      .where(({ users }: Loose) => users.id.eq(n))
+      .union(db.selectFrom("posts").select("id")),
+  "an insert": (db, n) =>
+    db.insertInto("users").values({
+      name: `n${n}`,
+      email: `e${n}`,
+      age: n,
+      active: true,
+      balance: "1.50",
+      total: 1n,
+      seenAt: day(n),
+      settings: { n },
+    }),
+  "an insert of rows": (db, n) =>
+    db.insertInto("posts").values([1, 2, 3].map((i) => ({ userId: i + n, title: `t${i}` }))),
+  "an insert with a column left out": (db, n) =>
+    db.insertInto("users").values([{ name: "a", age: n }, { name: "b" }]),
+  "an insert of null": (db, n) =>
+    db.insertInto("users").values([
+      { name: "a", email: null },
+      { name: "b", email: `e${n}` },
+    ]),
+  "an update": (db, n) =>
+    db
+      .update("users")
+      .set({ name: `n${n}`, seenAt: day(n), email: null })
+      .where(({ users }: Loose) => users.id.eq(n)),
+  "an update of every row": (db, n) => db.update("users").set({ age: n }).allRows(),
+  "a delete": (db, n) => db.deleteFrom("users").where(({ users }: Loose) => users.id.eq(n)),
+}
+
+describe.each(names)("statements compiled again on %s", (name) => {
+  it.each(Object.entries(queries))("%s is what a new instance compiles", (_title, query) => {
+    const db = make(name)
+    for (const n of [1, 2, 3, 4, 3, 1]) {
+      expect(outcome(() => query(db, n).toSQL())).toEqual(
+        outcome(() => query(make(name), n).toSQL()),
+      )
+    }
+  })
+
+  it("does not print a statement a third time", () => {
+    const { db, printers } = counting(name)
+    const run = (n: number): CompiledQuery => queries["values of each kind"]!(db, n).toSQL()
+    run(1)
+    run(2)
+    run(3)
+    const before = printers()
+    const last = run(4)
+    expect(printers()).toBe(before)
+    expect(last.params[0]).toBe("n4")
+  })
+})
+
+const lookalikes: Record<string, Make> = {
+  "two columns": (db) => db.selectFrom("pairs").select("a", "b"),
+  "one column of both letters": (db) => db.selectFrom("pairs").select("ab"),
+  "columns the other way": (db) => db.selectFrom("pairs").select("b", "a"),
+  distinct: (db) => db.selectFrom("pairs").select("a", "b").distinct(),
+  alias: (db) => db.selectFrom("pairs", "p").select("a", "b"),
+  "alias with a separator": (db) =>
+    db.selectFrom("pairs").select(({ pairs }: Loose) => ({ "1:a": pairs.a, "2x": pairs.b })),
+  "alias with another separator": (db) =>
+    db.selectFrom("pairs").select(({ pairs }: Loose) => ({ "1": pairs.a, a2x: pairs.b })),
+  "= string": (db) =>
+    db
+      .selectFrom("pairs")
+      .select("a")
+      .where(({ pairs }: Loose) => pairs.a.eq("1")),
+  "<> string": (db) =>
+    db
+      .selectFrom("pairs")
+      .select("a")
+      .where(({ pairs }: Loose) => pairs.a.neq("1")),
+  "= other column": (db) =>
+    db
+      .selectFrom("pairs")
+      .select("a")
+      .where(({ pairs }: Loose) => pairs.b.eq("1")),
+  "is null": (db) =>
+    db
+      .selectFrom("pairs")
+      .select("a")
+      .where(({ pairs }: Loose) => pairs.a.isNull()),
+  "is not null": (db) =>
+    db
+      .selectFrom("pairs")
+      .select("a")
+      .where(({ pairs }: Loose) => pairs.a.isNull({ negate: true })),
+  "one in the list": (db) =>
+    db
+      .selectFrom("pairs")
+      .select("a")
+      .where(({ pairs }: Loose) => pairs.a.in(["1"])),
+  "two in the list": (db) =>
+    db
+      .selectFrom("pairs")
+      .select("a")
+      .where(({ pairs }: Loose) => pairs.a.in(["1", "2"])),
+  "not in the list": (db) =>
+    db
+      .selectFrom("pairs")
+      .select("a")
+      .where(({ pairs }: Loose) => pairs.a.in(["1", "2"], { negate: true })),
+  "an empty list": (db) =>
+    db
+      .selectFrom("pairs")
+      .select("a")
+      .where(({ pairs }: Loose) => pairs.a.in([])),
+  "a AND b": (db) =>
+    db
+      .selectFrom("pairs")
+      .select("a")
+      .where(({ pairs }: Loose) => and(pairs.a.eq("1"), pairs.b.eq("2"))),
+  "a OR b": (db) =>
+    db
+      .selectFrom("pairs")
+      .select("a")
+      .where(({ pairs }: Loose) => or(pairs.a.eq("1"), pairs.b.eq("2"))),
+  "limit 1": (db) => db.selectFrom("pairs").select("a").orderBy("a").limit(1),
+  "limit 11": (db) => db.selectFrom("pairs").select("a").orderBy("a").limit(11),
+  "limit 1 offset 1": (db) => db.selectFrom("pairs").select("a").orderBy("a").limit(1).offset(1),
+  "ordered down": (db) => db.selectFrom("pairs").select("a").orderBy("a", "DESC").limit(1),
+  "one row": (db) => db.insertInto("pairs").values({ a: "1", b: "2" }),
+  "two rows": (db) =>
+    db.insertInto("pairs").values([
+      { a: "1", b: "2" },
+      { a: "3", b: "4" },
+    ]),
+  "null in the first row": (db) =>
+    db.insertInto("pairs").values([
+      { a: null, b: "2" },
+      { a: "3", b: "4" },
+    ]),
+  "null in the second row": (db) =>
+    db.insertInto("pairs").values([
+      { a: "1", b: "2" },
+      { a: null, b: "4" },
+    ]),
+  "output of an integer": (db) =>
+    db.selectFrom("pairs").select(({ pairs }: Loose) => ({ a: pairs.a, v: val(1) })),
+  "output of a larger integer": (db) =>
+    db.selectFrom("pairs").select(({ pairs }: Loose) => ({ a: pairs.a, v: val(2147483648) })),
+  "output of a fraction": (db) =>
+    db.selectFrom("pairs").select(({ pairs }: Loose) => ({ a: pairs.a, v: val(1.5) })),
+  "output of a string": (db) =>
+    db.selectFrom("pairs").select(({ pairs }: Loose) => ({ a: pairs.a, v: val("1") })),
+  "output of a boolean": (db) =>
+    db.selectFrom("pairs").select(({ pairs }: Loose) => ({ a: pairs.a, v: val(true) })),
+  "output of null": (db) =>
+    db.selectFrom("pairs").select(({ pairs }: Loose) => ({ a: pairs.a, v: val(null) })),
+  "output of a date": (db) =>
+    db.selectFrom("pairs").select(({ pairs }: Loose) => ({ a: pairs.a, v: val(day(1)) })),
+  "output of a bigint": (db) =>
+    db.selectFrom("pairs").select(({ pairs }: Loose) => ({ a: pairs.a, v: val(1n) })),
+  "label x": (db) => db.selectFrom("pairs").select("a").label("x"),
+  "label y": (db) => db.selectFrom("pairs").select("a").label("y"),
+}
+
+describe.each(names)("statements that look alike on %s", (name) => {
+  it("never get the text, the parameters or the facts of each other", () => {
+    const db = make(name)
+    const expected = Object.entries(lookalikes).map(([title, query]) => [
+      title,
+      outcome(() => query(make(name), 0).toSQL()),
+    ])
+    for (let round = 0; round < 3; round++) {
+      expect(
+        Object.entries(lookalikes).map(([title, query]) => [
+          title,
+          outcome(() => query(db, 0).toSQL()),
+        ]),
+      ).toEqual(expected)
+    }
+  })
+})
+
+describe("statementKey", () => {
+  it("differs for each statement that looks like another", () => {
+    const db = make("pg")
+    const keys = Object.values(lookalikes)
+      .map((query) => statementKey((query(db, 0) as Loose).build())?.text)
+      .filter((key) => key !== undefined)
+    expect(new Set(keys).size).toBe(keys.length)
+    expect(keys.length).toBeGreaterThan(25)
+  })
+
+  it("holds no bound value", () => {
+    const db = make("pg")
+    const key = statementKey(
+      db
+        .selectFrom("users")
+        .select("id")
+        .where(({ users }: Loose) => users.email.eq("private@example.com"))
+        .build(),
+    )
+    expect(key?.text).not.toContain("private")
+    expect(key?.params.map((p) => p.value)).toEqual(["private@example.com"])
+  })
+
+  it("is the same for lists of one length and rows of one shape", () => {
+    const db = make("pg")
+    const text = (rows: unknown[]): string | undefined =>
+      statementKey(db.insertInto("posts").values(rows).build())?.text
+    expect(text([{ userId: 1, title: "a" }])).toBe(text([{ userId: 2, title: "b" }]))
+    expect(text([{ userId: 1, title: "a" }])).not.toBe(
+      text([
+        { userId: 1, title: "a" },
+        { userId: 2, title: "b" },
+      ]),
+    )
+  })
+
+  it("refuses what it does not cover", () => {
+    const db = make("pg")
+    const users = db.selectFrom("users").select("id")
+    for (const query of [
+      users.where(() => sql`true`),
+      users.union(db.selectFrom("posts").select("id")),
+      users.lock({ mode: "update" }),
+      db.with("u", users).selectFrom("u").select("id"),
+    ]) {
+      expect(statementKey(query.build())).toBeUndefined()
+    }
+  })
+})
+
+/** Compiles a statement often enough for its text to be kept. */
+function warm(query: () => { toSQL(): CompiledQuery }): void {
+  for (let i = 0; i < 3; i++) query().toSQL()
+}
+
+const byId = (db: Loose, id: unknown): { toSQL(): CompiledQuery } =>
+  db
+    .selectFrom("users")
+    .select("id")
+    .where(({ users }: Loose) => users.id.eq(id))
+
+describe("what still happens for a statement whose text is kept", () => {
+  it("refuses a value the printer refuses, with the same error", () => {
+    const db = make("pg")
+    const seenAt = (at: Loose, value: unknown): { toSQL(): CompiledQuery } =>
+      at
+        .selectFrom("users")
+        .select("id")
+        .where(({ users }: Loose) => users.seenAt.eq(value))
+    warm(() => seenAt(db, day(1)))
+    const bad = new Date(Number.NaN)
+    const got = outcome(() => seenAt(db, bad).toSQL())
+    expect(got.error).toBeDefined()
+    expect(got).toEqual(outcome(() => seenAt(make("pg"), bad).toSQL()))
+    expect(outcome(() => byId(db, Number.NaN).toSQL())).toEqual(
+      outcome(() => byId(make("pg"), Number.NaN).toSQL()),
+    )
+  })
+
+  it("runs a hook registered later", () => {
+    const db = make("pg")
+    warm(() => byId(db, 1))
+    const seen: string[] = []
+    const off = db.hook("query:after", (ctx: Loose) => {
+      seen.push(ctx.query.sql)
+    })
+    const { sql: text } = byId(db, 2).toSQL()
+    expect(seen).toEqual([text])
+    off()
+    byId(db, 3).toSQL()
+    expect(seen).toHaveLength(1)
+  })
+
+  it("runs the plugins of an instance made from it", () => {
+    const db = make("pg")
+    warm(() => byId(db, 1))
+    let calls = 0
+    const plugin: SumakPlugin = {
+      name: "spy",
+      transformNode(node) {
+        calls++
+        return node
+      },
+    }
+    byId(db.use(plugin), 1).toSQL()
+    expect(calls).toBeGreaterThan(0)
+    expect(byId(db.withSchema("other"), 1).toSQL().sql).toContain('"other"."users"')
+    expect(byId(db, 1).toSQL().sql).not.toContain("other")
+  })
+
+  it("refuses an UPDATE and a DELETE without a condition", () => {
+    const db = make("pg")
+    warm(() => db.update("users").set({ age: 1 }).allRows())
+    warm(() => db.deleteFrom("users").allRows())
+    for (let i = 0; i < 3; i++) {
+      expect(() => db.update("users").set({ age: 1 }).toSQL()).toThrow()
+      expect(() => db.deleteFrom("users").toSQL()).toThrow()
+    }
+  })
+
+  it("lays out pretty and debug text as before", () => {
+    const db = make("pg")
+    warm(() => byId(db, 1))
+    const query = (at: Loose): Loose => byId(at, 7)
+    expect(query(db).toSQL({ pretty: true })).toEqual(query(make("pg")).toSQL({ pretty: true }))
+    expect(query(db).toDebugSQL()).toBe(query(make("pg")).toDebugSQL())
+  })
+
+  it("does not share the parameters of two calls", () => {
+    const db = make("mssql")
+    const query = (n: number): CompiledQuery => queries["values of each kind"]!(db, n).toSQL()
+    warm(() => queries["values of each kind"]!(db, 1))
+    const first = query(1) as Loose
+    const { length } = first.params
+    first.params.push("extra")
+    first.paramTypes?.splice(0)
+    first.sql = "changed"
+    expect(query(1)).toEqual(queries["values of each kind"]!(make("mssql"), 1).toSQL())
+    expect(query(1).params).toHaveLength(length)
+  })
+
+  it("keeps to maxParameters", () => {
+    const db = make("pg", { maxParameters: 2 })
+    const list = (ids: number[]): { toSQL(): CompiledQuery } =>
+      db
+        .selectFrom("users")
+        .select("id")
+        .where(({ users }: Loose) => users.id.in(ids))
+    warm(() => list([1, 2]))
+    for (let i = 0; i < 3; i++) expect(() => list([1, 2, 3]).toSQL()).toThrow()
+  })
+
+  it("decodes the rows", async () => {
+    const driver = mockDriver("sqlite", {
+      query: async () => [{ id: 1, active: 1, total: "9007199254740993" }],
+      execute: async () => ({ affected: 1 }),
+      connection: "single" as const,
+    })
+    const db = make("sqlite", { driver } as Loose)
+    const rows: unknown[] = []
+    for (let i = 0; i < 5; i++) {
+      rows.push(
+        await db
+          .selectFrom("users")
+          .select("id", "active", "total")
+          .where(({ users }: Loose) => users.id.eq(i))
+          .many(),
+      )
+    }
+    expect(rows).toEqual(Array.from({ length: 5 }, () => rows[0]))
+    expect((rows[0] as Loose)[0].active).toBe(true)
+  })
+
+  it("holds when more statements are compiled than are kept", () => {
+    const db = make("pg")
+    for (let i = 1; i <= 700; i++) {
+      const query = (at: Loose): CompiledQuery =>
+        at.selectFrom("users").select("id").orderBy("id").limit(i).toSQL()
+      query(db)
+      query(db)
+      expect(query(db).params).toEqual([i])
+    }
+    expect(byId(db, 1).toSQL()).toEqual(byId(make("pg"), 1).toSQL())
+  })
+})

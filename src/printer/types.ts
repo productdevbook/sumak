@@ -13,6 +13,8 @@ export interface Printer {
   print(node: import("../ast/nodes.ts").ASTNode, options?: PrintOptions): CompiledQuery
   /** @internal The positions of the last printed statement whose value a log may show. */
   readonly visibleParams?: ReadonlySet<number>
+  /** @internal Set to a list before `print()`: the node behind each parameter it binds. */
+  bound?: import("../ast/nodes.ts").ParamNode[]
   /**
    * Convert one value into the form the driver accepts.
    *

@@ -545,7 +545,7 @@ export class SelectBuilder<
       throw new InvalidQueryError("selectAll() needs a table: this query has no FROM")
     }
     const node: ExpressionNode = Object.freeze({ type: "star", table })
-    return self.#next({ columns: push(self.#state.columns, node) })
+    return self.#into({ ...self.#state, columns: push(self.#state.columns, node) })
   }
 
   /**

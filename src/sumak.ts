@@ -93,6 +93,8 @@ import { graphTable, values } from "./query/sources.ts"
 import type { GraphTable } from "./query/sources.ts"
 import { sql } from "./query/sql.ts"
 import type { Interpolated } from "./query/sql.ts"
+import { StatementCache } from "./query/statement-cache.ts"
+import type { BoundParams } from "./query/statement-cache.ts"
 import type { UpdateBuilder } from "./query/update.ts"
 import type { SchemaRelations } from "./query/with-relations.ts"
 import { writeRoot } from "./query/write-root.ts"
@@ -108,6 +110,7 @@ import type { CompiledQuery, SQLDialect } from "./types.ts"
 import { editDistance } from "./utils/edit-distance.ts"
 import { GUARD_PREFIX, PACKET_COLUMN } from "./utils/json-aggregate.ts"
 import { assertParameterCount } from "./utils/limits.ts"
+import { inNestedStatement } from "./utils/nested-statement.ts"
 import { quote, echo } from "./utils/quote.ts"
 
 export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDialect> {
@@ -266,6 +269,7 @@ export interface Core {
   readonly timeoutMs: number
   readonly errors: ErrorOptions | undefined
   readonly columnKeys: RunContext["columnKeys"]
+  readonly statements: StatementCache
   /** What `withContext()` was given. */
   readonly context?: unknown
   /** The server its statements go to, once `withReplicas()` made them more than one. */
@@ -354,6 +358,7 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
     timeoutMs,
     errors: config.errors,
     columnKeys: (table, columns) => columnKeysOf(nameMapOf(config.schema), table, columns),
+    statements: new StatementCache(() => core.dialect.createPrinter()),
   }
   for (const [name, handler] of Object.entries(config.hooks ?? {})) {
     if (handler) core.hooks.hook(name as HookName, handler as never)
@@ -412,8 +417,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   constructor(core: Core, driver?: Driver, scope?: Scope) {
     const ctx: { -readonly [K in keyof QueryContext]: QueryContext[K] } = {
       dialect: core.dialect,
-      compile: (node, binding, options) =>
-        compileWith(core, seesStatements(core) ? deepFreeze(node) : node, binding, options),
+      compile: (node, binding, options) => compileBuilt(core, node, binding, options),
       lower: (node) => lower(core, node),
       maxParameters: core.maxParameters,
       schema: core.schema,
@@ -935,9 +939,12 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   resultPlan(node: ASTNode): ResultPlan | undefined {
     let plan = this.#plans.get(node)
     if (plan === undefined) {
-      plan = buildResultPlan(node, this.#core.schema.normalized, this.#core.dialect.name, {
-        mariadb: this.#core.dialect.engine === "mariadb",
-      })
+      const { schema, dialect, statements } = this.#core
+      plan = statements.planOf(node, () =>
+        buildResultPlan(node, schema.normalized, dialect.name, {
+          mariadb: dialect.engine === "mariadb",
+        }),
+      )
       this.#plans.set(node, plan)
     }
     const { columns, aggregates, json } = plan
@@ -1213,11 +1220,34 @@ function lower(core: Core, node: ASTNode, binding?: Binding): ASTNode {
   return withCatalogs(ast, core.schema.normalized)
 }
 
+/** Compiles the node of a builder, whose text is reused when nothing outside sumak sees it. */
+function compileBuilt(
+  core: Core,
+  node: ASTNode,
+  binding?: Binding,
+  options?: PrintOptions,
+): CompiledQuery {
+  if (seesStatements(core)) return compileWith(core, deepFreeze(node), binding, options)
+  if (
+    binding !== undefined ||
+    options?.pretty === true ||
+    options?.inline === true ||
+    core.inList === "array" ||
+    inNestedStatement()
+  ) {
+    return compileWith(core, node, binding, options)
+  }
+  return core.statements.compile(node, (given, bound) =>
+    compileWith(core, given, undefined, undefined, bound),
+  )
+}
+
 function compileWith(
   core: Core,
   node: ASTNode | TclNode,
   binding?: Binding,
   options?: PrintOptions,
+  bound?: BoundParams,
 ): CompiledQuery {
   if (DDL_NODE_TYPES.has(node.type)) {
     throw new InvalidArgumentError(
@@ -1235,7 +1265,9 @@ function compileWith(
   const ast = lower(core, node as ASTNode, binding)
   core.assertAllowed?.(ast)
   const printer = core.dialect.createPrinter()
+  if (bound !== undefined) printer.bound = []
   const printed = printer.print(ast, options)
+  if (bound !== undefined) bound.nodes = printer.bound
   // Its text holds the values: a hook that logs statements must not see it.
   if (options?.inline === true) return printed
   const info = new StatementInfo(
