@@ -141,6 +141,8 @@ const key = /* @__PURE__ */ new KeyWriter()
  * The texts of the statements an instance has compiled more than once, by their structure. A
  * statement whose key is known is not lowered and printed again: its parameters are converted
  * as the printer converts them, by the same codecs and in the same order.
+ *
+ * @internal
  */
 export class StatementCache {
   readonly #newPrinter: () => Printer
