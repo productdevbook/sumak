@@ -1,6 +1,7 @@
 import type { ASTNode, SelectNode } from "./ast/nodes.ts"
 import { ASTWalker } from "./ast/walker.ts"
 import type { CompiledQueryFn } from "./builder/compiled.ts"
+import type { Dialect } from "./dialect/types.ts"
 import { assertDriver, assertTimeouts } from "./driver/capabilities.ts"
 import { closeDriver } from "./driver/close.ts"
 import { gatedDriver } from "./driver/scope.ts"
@@ -11,6 +12,7 @@ import { withBigintParams } from "./printer/integers.ts"
 import { SchemaRoot } from "./query/schema-root.ts"
 import { graphTable, values } from "./query/sources.ts"
 import type { GraphTable } from "./query/sources.ts"
+import { StatementCache } from "./query/statement-cache.ts"
 import type { SchemaRelations } from "./query/with-relations.ts"
 import { functionKeys } from "./schema/define-schema.ts"
 import type { AnySchema } from "./schema/define-schema.ts"
@@ -27,6 +29,9 @@ interface ReplicaConnection {
   readonly driver: Driver
   /** `driver` with its reading methods only, under a name that says which replica it is. */
   readonly reader: Driver
+  readonly dialect: Dialect<SQLDialect>
+  /** Its own: the primary's driver may take integers in another form, and more parameters. */
+  readonly statements: StatementCache
 }
 
 /** The replicas and whose turn it is, shared by every instance derived from one `withReplicas()`. */
@@ -35,7 +40,11 @@ interface ReplicaSet {
   turn: number
 }
 
-function connectionOf(driver: Driver, index: number): ReplicaConnection {
+function connectionOf(
+  driver: Driver,
+  index: number,
+  given: Dialect<SQLDialect>,
+): ReplicaConnection {
   const target: QueryTarget = `replica:${index}`
   const gated = gatedDriver(driver)
   const reader: Driver = {
@@ -49,7 +58,9 @@ function connectionOf(driver: Driver, index: number): ReplicaConnection {
       ? { stream: (sql, params, options) => gated.stream!(sql, params, options) }
       : {}),
   }
-  return { target, driver, reader }
+  const dialect = driver.capabilities.integers === "safe" ? withBigintParams(given) : given
+  const statements = new StatementCache(() => dialect.createPrinter())
+  return { target, driver, reader, dialect, statements }
 }
 
 class LockFinder extends ASTWalker {
@@ -85,14 +96,16 @@ function assertReads(node: ASTNode, target: QueryTarget): ASTNode {
 class ReplicaExecutor<S extends AnySchema, D extends SQLDialect> extends Sumak<S, D> {
   readonly #reader: Driver
 
-  constructor(core: Core, { target, driver, reader }: ReplicaConnection) {
-    const { integers, maxParameters = Infinity } = driver.capabilities
+  constructor(core: Core, connection: ReplicaConnection) {
+    const { target, driver, reader, dialect, statements } = connection
+    const { maxParameters = Infinity } = driver.capabilities
     super(
       {
         ...core,
         target,
         assertAllowed: (node) => void assertReads(node, target),
-        dialect: integers === "safe" ? withBigintParams(core.given) : core.given,
+        dialect,
+        statements,
         maxParameters: Math.min(core.maxParameters, maxParameters),
       },
       driver,
@@ -316,7 +329,7 @@ export function withReplicas<S extends AnySchema, D extends SQLDialect>(
   }
   const connections = replicas.map((replica, i) => {
     assertDriver(replica, core.dialect.name, `replicas[${i}]`)
-    const connection = connectionOf(replica, i)
+    const connection = connectionOf(replica, i, core.given)
     if (core.timeoutMs > 0) assertTimeouts(connection.reader)
     return connection
   })

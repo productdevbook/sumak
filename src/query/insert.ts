@@ -640,6 +640,11 @@ export class InsertBuilder<
    * ```
    */
   build(): InsertNode {
+    return deepFreeze(this.#node())
+  }
+
+  /** The statement before it is frozen, for what no code outside sumak sees. */
+  #node(): InsertNode {
     if (this.#built) return this.#built
     const st = this.#state
     const target = writeTarget(this.#ctx, st.table)
@@ -706,12 +711,11 @@ export class InsertBuilder<
     if (st.overriding) node.overriding = st.overriding
     if (st.label !== undefined) node.label = st.label
     if (st.conflict) this.#applyConflict(node, st.conflict, target)
-    const built = deepFreeze(node)
     const dynamic =
       thunks.length > 0 ||
       (st.conflict?.action.kind === "update" && hasThunks(target, "onUpdateFn"))
-    if (!dynamic) this.#built = built
-    return built
+    if (!dynamic) this.#built = node
+    return node
   }
 
   #applyConflict(node: InsertNode, conflict: Conflict, written: WriteTarget | undefined): void {
@@ -819,7 +823,7 @@ export class InsertBuilder<
   async exec(options?: RunOptions): Promise<InsertResult<Dia>> {
     const result = await this.#runner().exec(options)
     if (result.insertId === undefined) return result as InsertResult<Dia>
-    return (plainInsert(this.build()) ? result : { affected: result.affected }) as InsertResult<Dia>
+    return (plainInsert(this.#node()) ? result : { affected: result.affected }) as InsertResult<Dia>
   }
 
   /**
@@ -1027,11 +1031,11 @@ export class InsertBuilder<
   }
 
   [BATCH](): BatchEntry<WriteOutcome<O, InsertResult<Dia>>> {
-    return batchEntry(this.#ctx, this.build(), { rowSchema: this.#state.rowSchema })
+    return batchEntry(this.#ctx, this.#node(), { rowSchema: this.#state.rowSchema })
   }
 
   #runner(): Runner<O> {
-    return new Runner<O>(this.#ctx, () => this.build(), this.#state.rowSchema)
+    return new Runner<O>(this.#ctx, () => this.#node(), this.#state.rowSchema)
   }
 }
 
