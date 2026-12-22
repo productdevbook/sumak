@@ -131,7 +131,3 @@ export function diffPolicies(
   }
   return { dropPolicies, dropRls, createRls, createPolicies }
 }
-
-export function policyCalls(policies: PoliciesList): Set<string> {
-  return callNames(policies.map((p) => [p.using, p.withCheck]))
-}

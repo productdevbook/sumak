@@ -1081,7 +1081,7 @@ export const scenarios: Scenario[] = [
     // spec. Sumak has `.window(name, build)` + `over(fn, name)`. Kysely
     // and drizzle have no named-WINDOW surface — both fall back to a
     // raw SELECT-string composition. The compile cost difference is
-    // the point: sumak's AST has a dedicated WindowNode and a single
+    // the point: sumak's AST has a node for the window and a single
     // emit pass; the raw forms drop their entire payload as a string
     // literal and skip the AST work entirely.
     sumak: () =>

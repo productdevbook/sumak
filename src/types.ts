@@ -19,8 +19,6 @@ export interface CompiledQuery {
   paramTypes?: readonly (ParamType | undefined)[]
 }
 
-export type Primitive = string | number | boolean | null
-
 export type OrderDirection = "ASC" | "DESC"
 
 export type JoinType = "INNER" | "LEFT" | "RIGHT" | "FULL" | "CROSS"
@@ -32,9 +30,3 @@ export type SetOperator =
   | "INTERSECT ALL"
   | "EXCEPT"
   | "EXCEPT ALL"
-
-export interface DialectConfig {
-  name: SQLDialect
-  quoteIdentifier(name: string): string
-  formatParam(index: number): string
-}

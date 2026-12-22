@@ -3,12 +3,7 @@ import { describe, expect, it } from "vitest"
 import { col, eq, param } from "../../src/ast/expression.ts"
 import { createSelectNode, tableRef } from "../../src/ast/nodes.ts"
 import type { SelectNode } from "../../src/ast/nodes.ts"
-import {
-  collectPlaceholders,
-  compileQuery,
-  isPlaceholder,
-  placeholder,
-} from "../../src/builder/compiled.ts"
+import { compileQuery, isPlaceholder, placeholder } from "../../src/builder/compiled.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { PgPrinter } from "../../src/printer/pg.ts"
 import { serial, text } from "../../src/schema/column.ts"
@@ -110,53 +105,6 @@ describe("compileQuery", () => {
 
     compileQuery(node, printer, compileFn)
     expect(compileCalled).toBe(true)
-  })
-})
-
-describe("collectPlaceholders", () => {
-  it("finds placeholder names in AST", () => {
-    const node: SelectNode = {
-      ...createSelectNode(),
-      from: tableRef("users"),
-      columns: [{ type: "star" }],
-      where: {
-        type: "binary_op",
-        op: "AND",
-        left: eq(col("name"), param(0, placeholder("name"))),
-        right: eq(col("age"), param(0, placeholder("age"))),
-      },
-    }
-
-    const names = collectPlaceholders(node)
-    expect(names).toContain("name")
-    expect(names).toContain("age")
-    expect(names.length).toBe(2)
-  })
-
-  it("deduplicates placeholder names", () => {
-    const node: SelectNode = {
-      ...createSelectNode(),
-      from: tableRef("users"),
-      columns: [{ type: "star" }],
-      where: {
-        type: "binary_op",
-        op: "AND",
-        left: eq(col("id"), param(0, placeholder("id"))),
-        right: eq(col("ref"), param(0, placeholder("id"))),
-      },
-    }
-
-    const names = collectPlaceholders(node)
-    expect(names).toEqual(["id"])
-  })
-
-  it("returns empty array when no placeholders", () => {
-    const node: SelectNode = {
-      ...createSelectNode(),
-      from: tableRef("users"),
-      columns: [{ type: "star" }],
-    }
-    expect(collectPlaceholders(node)).toEqual([])
   })
 })
 

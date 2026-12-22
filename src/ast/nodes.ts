@@ -637,11 +637,6 @@ export interface CteCycle {
   using: string
 }
 
-export interface WindowNode {
-  partitionBy: ExpressionNode[]
-  orderBy: OrderByNode[]
-}
-
 export type LockMode = "UPDATE" | "SHARE" | "NO KEY UPDATE" | "KEY SHARE"
 
 export interface LockClause {

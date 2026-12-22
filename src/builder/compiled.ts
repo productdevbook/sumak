@@ -8,28 +8,6 @@ import type { Printer } from "../printer/types.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { CompiledQuery } from "../types.ts"
 
-/**
- * A placeholder marker in the AST.
- * Used by compiled queries to mark positions where runtime values will be injected.
- *
- * ```ts
- * const findUser = db
- *   .selectFrom("users")
- *   .select("id", "name")
- *   .where(({ users }) => users.id.eq(placeholder("userId")))
- *   .toCompiled<{ userId: number }>()
- *
- * // At run time there is no AST walk: the call only fills the parameters.
- * findUser({ userId: 42 })
- * // { sql: 'SELECT "id", "name" FROM "users" WHERE ("id" = $1)', params: [42] }
- * ```
- */
-export interface PlaceholderNode {
-  type: "param"
-  index: number
-  value: PlaceholderMarker
-}
-
 const PLACEHOLDER_BRAND: unique symbol = Symbol.for("sumak.placeholder") as any
 
 export interface PlaceholderMarker {
@@ -321,41 +299,5 @@ function bind<P extends Record<string, unknown>>(
       )
     }
     return { sql, params: filled }
-  }
-}
-
-/**
- * Collect all placeholder names from an AST node.
- * Useful for type inference and validation.
- */
-export function collectPlaceholders(node: ASTNode): string[] {
-  const names: string[] = []
-  walkForPlaceholders(node, names)
-  return [...new Set(names)]
-}
-
-function walkForPlaceholders(node: unknown, names: string[]): void {
-  if (node === null || node === undefined || typeof node !== "object") return
-
-  if (isPlaceholder(node)) {
-    names.push(node.name)
-    return
-  }
-
-  // Check if it's a param node with a placeholder value
-  const n = node as Record<string, unknown>
-  if (n.type === "param" && isPlaceholder(n.value)) {
-    names.push((n.value as PlaceholderMarker).name)
-    return
-  }
-
-  // Recurse into arrays and objects
-  if (Array.isArray(node)) {
-    for (const item of node) walkForPlaceholders(item, names)
-    return
-  }
-
-  for (const value of Object.values(n)) {
-    walkForPlaceholders(value, names)
   }
 }

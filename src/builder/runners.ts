@@ -115,26 +115,6 @@ export function runnersFor<P extends Record<string, unknown>, Row>(
   }
 }
 
-/**
- * The two halves every builder repeats: compile an AST this builder already
- * produced, and hand back a compiled query wired to run.
- *
- * Extracted because it was written out nine times, and the ninth copy is where
- * the executor gets forgotten.
- */
-export function compileNode(
-  ast: ASTNode,
-  entryPoint: string,
-  printer: Printer | undefined,
-  compile: ((node: ASTNode) => CompiledQuery) | undefined,
-): CompiledQuery {
-  if (compile) return compile(ast)
-  if (!printer) {
-    throw new InternalError(`toSQL() has no printer; ${entryPoint} did not wire one`)
-  }
-  return printer.print(ast)
-}
-
 export function compiledFor<P extends Record<string, unknown>, Row>(
   ast: ASTNode,
   entryPoint: string,
