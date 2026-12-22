@@ -32,7 +32,7 @@ function reachable(entry: string): string[] {
 }
 
 const heavy = (file: string): boolean =>
-  file === "src/printer/ddl.ts" ||
+  /^src\/printer\/ddl(?:-(?:functions|maintenance|policies|sequences))?\.ts$/.test(file) ||
   file === "src/builder/ddl/schema-builder.ts" ||
   file.startsWith("src/migrate/") ||
   file.startsWith("src/introspect/") ||
