@@ -8,7 +8,7 @@
   },
   "dependencies": {
     "@casl/ability": "^7.1.4",
-    "sumak": "^0.7.0"
+    "sumak": "^0.8.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

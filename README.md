@@ -185,7 +185,7 @@ const adults = await db
 ```
 
 > [!NOTE]
-> Coming from sumak 0.6? In 0.7 a limit is a bound parameter, `queryLimit()` limits only the statement itself, PostgreSQL casts bound values in a select list, a migration waits at most 30 seconds for its lock, and a SQLite table is rebuilt when `ALTER TABLE` cannot make a change. See [MIGRATION.md](./MIGRATION.md#06-to-07); it also has the guides [from 0.5](./MIGRATION.md#05-to-06), [from 0.4](./MIGRATION.md#04-to-05), [from 0.3](./MIGRATION.md#03-to-04) and [from 0.2](./MIGRATION.md#02-to-03), with every breaking change before and after.
+> Coming from sumak 0.7? In 0.8 a driver declares its `capabilities`, a database error is a `DbError`, `.stream()` never buffers and needs the `cursor` option on pg, and `sumak migrate up` applies migration files. See [MIGRATION.md](./MIGRATION.md#07-to-08); it also has the guides [from 0.6](./MIGRATION.md#06-to-07), [from 0.5](./MIGRATION.md#05-to-06), [from 0.4](./MIGRATION.md#04-to-05), [from 0.3](./MIGRATION.md#03-to-04) and [from 0.2](./MIGRATION.md#02-to-03), with every breaking change before and after.
 
 The examples below use the schema above, the PostgreSQL dialect, and `db` as defined here, unless a section says otherwise.
 
@@ -193,21 +193,23 @@ The examples below use the schema above, the PostgreSQL dialect, and `db` as def
 
 `sumak()` throws `InvalidConfigError` for a key it does not know, with the nearest known one when there is one: `unknown option "optimise" (did you mean "optimize"?)`.
 
-| Option          | Default              | What it does                                                                                                                                 |
-| --------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dialect`       | none                 | Required. `pgDialect()`, `mysqlDialect()`, `sqliteDialect()` or `mssqlDialect()`; each takes the server version (see [Dialects](#dialects)). |
-| `schema`        | none                 | Required. The `defineSchema()` value.                                                                                                        |
-| `plugins`       | `[]`                 | Plugins, applied in order.                                                                                                                   |
-| `hooks`         | none                 | Lifecycle hooks registered at construction; `db.hook()` adds more later.                                                                     |
-| `driver`        | none                 | Enables `.many()`, `.one()`, `.first()`, `.exec()` and `db.transaction()`.                                                                   |
-| `onQuery`       | none                 | Called around every driver call with a `QueryEvent` (see [Query events](#query-events)). An error it throws never reaches the query.         |
-| `onQueryError`  | `console.error`      | `(error, event) => void` for an error of a listener or a `log` function. The default prints once per listener.                               |
-| `log`           | `false`              | `true`, `"errors"` or a function (see [Logging](#logging-and-sensitive-columns)).                                                            |
-| `sqlComments`   | `false`              | Sends `/* label=... */` before a labelled statement (see [Labels](#labels)).                                                                 |
-| `inList`        | `"values"`           | `"array"` binds an `in([...])` list as one array on PostgreSQL (see [Range and lists](#range-and-lists)).                                    |
-| `normalize`     | `true`               | Exact normalisation of the final statement; `false` skips it, an object picks passes.                                                        |
-| `optimize`      | none                 | `{ rules, maxIterations? }`: rewrite rules run before the plugins. No rule runs by default.                                                  |
-| `maxParameters` | the database's limit | The most values one statement may bind; see [Limits](#limits).                                                                               |
+| Option          | Default                                          | What it does                                                                                                                                             |
+| --------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dialect`       | none                                             | Required. `pgDialect()`, `mysqlDialect()`, `sqliteDialect()` or `mssqlDialect()`; each takes the server version (see [Dialects](#dialects)).             |
+| `schema`        | none                                             | Required. The `defineSchema()` value.                                                                                                                    |
+| `plugins`       | `[]`                                             | Plugins, applied in order.                                                                                                                               |
+| `hooks`         | none                                             | Lifecycle hooks registered at construction; `db.hook()` adds more later.                                                                                 |
+| `driver`        | none                                             | Runs what you build: `.many()`, `.exec()`, `.stream()`, `db.transaction()`, `db.batch()` and the rest of [Executing Queries](#executing-queries-driver). |
+| `defaults`      | none                                             | `{ timeoutMs }`: a time limit for every statement without one of its own (see [Time limits and cancelling](#time-limits-and-cancelling)).                |
+| `errors`        | see [Database errors](#database-errors)          | `{ params, wrapDriverErrors, callSite }`: what a `DbError` carries.                                                                                      |
+| `onQuery`       | none                                             | Called around every driver call with a `QueryEvent` (see [Query events](#query-events)). An error it throws never reaches the query.                     |
+| `onQueryError`  | `console.error`                                  | `(error, event) => void` for an error of a listener or a `log` function. The default prints once per listener.                                           |
+| `log`           | `false`                                          | `true`, `"errors"` or a function (see [Logging](#logging-and-sensitive-columns)).                                                                        |
+| `sqlComments`   | `false`                                          | Sends `/* label=... */` before a labelled statement (see [Labels](#labels)).                                                                             |
+| `inList`        | `"values"`                                       | `"array"` binds an `in([...])` list as one array on PostgreSQL (see [Range and lists](#range-and-lists)).                                                |
+| `normalize`     | `true`                                           | Exact normalisation of the final statement; `false` skips it, an object picks passes.                                                                    |
+| `optimize`      | none                                             | `{ rules, maxIterations? }`: rewrite rules run before the plugins. No rule runs by default.                                                              |
+| `maxParameters` | the database's limit, or the driver's when lower | The most values one statement may bind; see [Limits](#limits).                                                                                           |
 
 ## Schema
 
@@ -2436,15 +2438,18 @@ left for the request but building the parameter array.
 Two things are read at every call instead. A function `tenantId` of
 `multiTenant` is called for each call of the compiled query, so one compiled
 query serves every tenant. A function `ability` of `caslAuthz` decides the SQL
-itself, so a query compiled on that instance compiles again at every call.
+itself, so a query compiled on that instance compiles again at every call. So
+does a write into which `audit({ userId })` or `defaults()` puts a value.
 
 It also buys something the numbers above do not show, and this is the larger
 half. A compiled query's SQL text is fixed, so it is sent to PostgreSQL as a
 **named prepared statement** — parsed and planned once per connection, then
 reused. Against pglite the same query costs 243µs prepared and 303µs not, and
 that 60µs is twenty times what compiling ever cost. Nothing is required to opt
-in: `.toCompiled()` carries a `statementName`, a hash of its SQL, and `sumak/drivers/pg` uses it.
-Drivers that cannot keep prepared statements ignore it.
+in: `.toCompiled()` carries a `statementName`, `sumak_` and 12 hex digits of a
+hash of its SQL, and `pgDriver` uses it. It keeps at most 256 names on a
+connection; `namedStatements` in the [driver options](#driver-options) changes
+that or turns it off. Drivers that cannot keep prepared statements ignore the name.
 
 Measured end to end, a single query against a local engine shows no difference
 — ~330µs either way — because the compile it removes is ~1% of that. The split
@@ -3319,6 +3324,31 @@ const db = sumak({
 
 > Plugins are plain factory functions (`softDelete(...)`, `audit(...)`, …) — no `new` keyword, no class imports. The plugin classes are internal. `db.use(...plugins)` returns a new instance with more plugins and leaves the original untouched.
 
+### Request context
+
+`db.withContext(value)` returns an instance on the same driver that carries a value for one request. Make one per request and keep one `db`:
+
+```ts
+import { multiTenant, sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const app = sumak({
+  dialect: pgDialect(),
+  schema,
+  plugins: [multiTenant({ tables: ["users"], tenantId: (ctx) => ctx.tenantId })],
+})
+const mine = app.withContext({ tenantId: 7 })
+
+mine.selectFrom("users").select("id").toSQL()
+// SELECT "id" FROM "users" WHERE ("tenant_id" = $1)
+// params: [7]
+```
+
+- The functions `tenantId`, `ability`, `userId` and those of `defaults` receive it. Hooks read `ctx.context`, listeners `event.context`.
+- Transactions, `use()` and `withSchema()` keep it.
+- A compiled query keeps the context of the instance it was compiled on. Bind it to another one with `mine.prepared(query)`.
+- A `log` function gets the value as it is, so do not print it whole if it holds a secret.
+
 ## Hooks
 
 <!-- docs:use instances -->
@@ -3381,7 +3411,7 @@ await db.transaction(
 )
 ```
 
-The options reach the driver, or the call throws before anything is sent. An option the dialect cannot honour is an error: `isolation` on SQLite, `deferrable` outside PostgreSQL, `consistentSnapshot` outside MySQL, `readOnly` on SQLite and SQL Server, `locking` outside SQLite. SQLite transactions begin with `BEGIN IMMEDIATE` unless `locking` says otherwise. `{ signal }` takes an `AbortSignal`: when it fires, the call rejects with `AbortError` and the transaction does not commit.
+The options reach the driver, or the call throws before anything is sent. An option the dialect cannot honour is an error: `isolation` on SQLite, `deferrable` outside PostgreSQL, `consistentSnapshot` outside MySQL, `readOnly` on SQLite and SQL Server, `locking` outside SQLite. SQLite transactions begin with `BEGIN IMMEDIATE` unless `locking` says otherwise. `{ signal }` takes an `AbortSignal`: when it fires, the call rejects with `AbortError` and the transaction does not commit. `{ timeoutMs }` limits the whole transaction, the wait for a connection included.
 
 **Nesting is a savepoint.** `transaction()` called on the callback's instance opens a savepoint on the same connection. If the inner callback throws, sumak rolls back to the savepoint and rethrows; catch the error in the outer callback to keep the outer work. A nested call takes no options: set them on the outermost `db.transaction()`.
 
@@ -3410,7 +3440,105 @@ await db.connection(async (conn) => {
 })
 ```
 
-**What the driver must do.** A driver is _pooled_ by default: calls may land on different connections, so BEGIN, the statements and COMMIT could be split. A pooled driver therefore needs `transaction()` (and `pin()` for `db.connection`), or `db.transaction()` throws `TransactionNotSupportedError`. A driver that declares `connection: "single"` has one connection: sumak sends BEGIN, COMMIT and ROLLBACK itself and makes transactions and outside calls wait for each other. The four drivers in `sumak/drivers/*` do one or the other; see [Executing Queries](#executing-queries-driver). A compiled query built outside the block must go through `trx.prepared(query)` (see [Compiled Queries](#compiled-queries)).
+**After a deadlock.** A deadlock, a serialization failure or a lock wait timeout of MySQL ends the transaction: no further statement is sent, and `db.transaction()` rejects with that error even if the callback caught it.
+
+**Several connections.** A pooled driver may send each call over another connection, so `db.transaction()` needs its `transaction()` method and `db.connection()` its `pin()`. A driver with `connection: "single"` needs neither. All four drivers in `sumak/drivers/*` do one or the other; for your own see [Writing a driver](#writing-a-driver). A compiled query built outside the block must go through `trx.prepared(query)` (see [Compiled Queries](#compiled-queries)).
+
+### Retry
+
+`retry` runs the callback again after a deadlock or a serialization failure, each time in a new transaction with a new `trx`:
+
+```ts norun
+await db.transaction(
+  async (trx) => {
+    await trx
+      .update("posts")
+      .set({ views: 1 })
+      .where(({ posts }) => posts.id.eq(1))
+      .exec()
+  },
+  { isolation: "SERIALIZABLE", retry: { attempts: 3, backoffMs: (n) => 20 * 2 ** n } },
+)
+```
+
+- `attempts` counts every run, the first included. `backoffMs` is the wait before the next one; the default is the function above.
+- Any other error is thrown at once. The error of the last run has `attempts`.
+- `signal` and `timeoutMs` cover all runs together.
+- The callback must be safe to run twice. Put mails, queues and other side effects in `afterCommit()`.
+
+### After the outcome
+
+`trx.afterCommit(fn)` runs after COMMIT, and `trx.afterRollback(fn)` after a rollback, before `db.transaction()` settles and one at a time in the order you gave them:
+
+<!-- docs:setup
+const mailer = { welcome: async (address: string) => void address }
+-->
+
+```ts norun
+await db.transaction(async (trx) => {
+  await trx.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).exec()
+  trx.afterCommit(() => mailer.welcome("ada@example.com"))
+})
+```
+
+- A nested transaction that rolls back drops its `afterCommit()` callbacks and runs its `afterRollback()` ones. One that succeeds leaves both to the transaction around it.
+- When the connection is lost during COMMIT neither runs, because the outcome is not known.
+- A callback that throws changes nothing about the transaction. The error goes to `onQuery` as an `error` event with `txPhase` `"after-commit"` or `"after-rollback"`, and to `console.error` when there is no listener.
+
+### A transaction you end yourself
+
+`db.startTransaction(options)` returns the transaction as an object, for code that does not fit in one callback:
+
+```ts norun
+await using trx = await db.startTransaction()
+
+await trx.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).exec()
+await trx.savepoint("post")
+await trx.insertInto("posts").values({ userId: 1, title: "Hello" }).exec()
+await trx.rollbackTo("post")
+await trx.commit()
+```
+
+```sql
+BEGIN
+INSERT INTO "users" ("name", "email") VALUES ($1, $2)
+SAVEPOINT "post"
+INSERT INTO "posts" ("userId", "title") VALUES ($1, $2)
+ROLLBACK TO SAVEPOINT "post"
+COMMIT
+```
+
+- It has `commit()`, `rollback()`, `savepoint(name)`, `rollbackTo(name)` and `release(name)`. SQL Server has no release, so nothing is sent there.
+- With `await using`, leaving the block without `commit()` or `rollback()` rolls back. Without it, always call one: the connection is held until then.
+- After either, every call rejects with `TransactionClosedError`.
+- It takes the options of `db.transaction()` except `retry`, and cannot begin inside a transaction.
+- A savepoint name is letters, digits and underscores, and does not start with `sumak_sp_`.
+
+### Session settings for row level security
+
+`settings` sets values for one transaction, right after BEGIN. A policy in the database can read them:
+
+```ts norun
+const titles = await db.transaction((trx) => trx.selectFrom("posts").select("title").many(), {
+  settings: { "app.tenant_id": 7 },
+})
+```
+
+```sql
+CREATE POLICY tenant ON posts
+  USING (tenant_id = nullif(current_setting('app.tenant_id', true), '')::int);
+```
+
+|                | Sent                                                   | Read it with                             |
+| -------------- | ------------------------------------------------------ | ---------------------------------------- |
+| PostgreSQL     | `SELECT set_config($1, $2, true)`                      | `current_setting('app.tenant_id', true)` |
+| MySQL, MariaDB | `SET @app.tenant_id = ?`                               | `@app.tenant_id`                         |
+| SQL Server     | `EXEC sp_set_session_context @key = @p0, @value = @p1` | `SESSION_CONTEXT(N'app.tenant_id')`      |
+| SQLite         | throws `UnsupportedDialectFeatureError`                |                                          |
+
+- A name is two lower-case words with a dot. A value is a string, a finite number, a boolean or a bigint, and arrives as text.
+- The value is gone when the transaction ends, so the next user of the connection does not see it. On PostgreSQL it then reads as an empty string, which is why the policy has `nullif`.
+- The owner of the table and superusers bypass a policy: connect as another role, or use `FORCE ROW LEVEL SECURITY`.
 
 ### Lower-level TCL builders
 
@@ -3496,7 +3624,265 @@ import { mssqlDriver } from "sumak/drivers/mssql"
 const driver = mssqlDriver(await sql.connect(process.env.DATABASE_URL!), { types: sql })
 ```
 
-A driver is any object with `query(sql, params)`, `execute(sql, params)` and `capabilities`, plus one thing about its connections. For a single client, declare `connection: "single"`:
+### Drivers
+
+|                       | `pgDriver`                            | `mysql2Driver`                        | `betterSqlite3Driver`               | `mssqlDriver`           |
+| --------------------- | ------------------------------------- | ------------------------------------- | ----------------------------------- | ----------------------- |
+| Takes                 | a `pg` pool or client                 | a `mysql2/promise` pool or connection | a `better-sqlite3` database         | an `mssql` pool         |
+| `.stream()`           | with `cursor`                         | yes                                   | yes                                 | yes                     |
+| Cancels on the server | a pool; a client with `cancelClient`  | with `cancelConnection`               | no, a statement refuses `timeoutMs` | yes                     |
+| Isolation levels      | the four standard ones                | the four standard ones                | none                                | the four and `SNAPSHOT` |
+| `settings`            | yes                                   | yes                                   | no                                  | yes                     |
+| `db.copyInto()` sends | `COPY` with `copyFrom`, else `INSERT` | `INSERT`                              | `INSERT`                            | `INSERT`                |
+
+What a driver cannot do throws `UnsupportedDriverFeatureError` before anything is sent. [Runtime guarantees](./docs/runtime-guarantees.md) says what happens to the statement and to the connection after an abort, a time limit, a failed ROLLBACK or a `break`, for each driver.
+
+### Driver options
+
+The second argument of the factory:
+
+| Driver         | Option             | Default                           | What it does                                                                                |
+| -------------- | ------------------ | --------------------------------- | ------------------------------------------------------------------------------------------- |
+| pg             | `cursor`           | none                              | The default export of `pg-cursor`, for `.stream()`                                          |
+| pg             | `copyFrom`         | none                              | `from` of `pg-copy-streams`, for `db.copyInto()`                                            |
+| pg             | `namedStatements`  | `{ max: 256 }`                    | Prepared statements kept on each connection; `false` for a pooler that does not follow them |
+| pg             | `cancel`           | none                              | `"local"` only stops waiting; needed behind PgBouncer                                       |
+| pg             | `cancelClient`     | a pool: a client with its options | Makes the client that cancels a statement                                                   |
+| mysql2         | `cancelConnection` | none                              | Opens the connection that sends `KILL QUERY`                                                |
+| better-sqlite3 | `foreignKeys`      | `true`                            | Whether SQLite enforces foreign keys                                                        |
+| better-sqlite3 | `statementCache`   | `128`                             | Prepared statements kept; `0` keeps none                                                    |
+| mssql          | `types`            | none                              | The `mssql` module; binds a parameter as the type of its column                             |
+| all            | `init(connection)` | none                              | Runs once on each connection, before its first statement                                    |
+
+```ts norun
+import Database from "better-sqlite3"
+import { betterSqlite3Driver } from "sumak/drivers/better-sqlite3"
+
+const driver = betterSqlite3Driver(new Database("app.db"), {
+  statementCache: 500,
+  init: (connection) => connection.exec("PRAGMA journal_mode = WAL"),
+})
+```
+
+A connection `init` fails on is not used, and the statement that needed it rejects. On SQL Server send a `SET` in `init` with `connection.request().batch!(...)`: `query()` undoes it.
+
+### Execute methods
+
+```ts norun
+// SELECT
+const users = await db.selectFrom("users").select("id", "name").many() // Row[]
+const user = await db
+  .selectFrom("users")
+  .select("id", "name")
+  .where(({ users }) => users.id.eq(1))
+  .one() // Row; NotFoundError for no row, TooManyRowsError for more than one
+const found = await db
+  .selectFrom("users")
+  .select("id", "name")
+  .where(({ users }) => users.id.eq(1))
+  .first() // Row | null
+
+// INSERT / UPDATE / DELETE without RETURNING
+const result = await db
+  .insertInto("users")
+  .values({ name: "Alice", email: "alice@example.com" })
+  .exec() // { affected }, plus insertId on MySQL and SQLite
+
+// With RETURNING (PostgreSQL, SQLite; SQL Server prints OUTPUT)
+const rows = await db
+  .insertInto("users")
+  .values({ name: "Alice", email: "alice@example.com" })
+  .returningAll()
+  .many()
+```
+
+Every execute method takes `{ signal, timeoutMs, label }` (see [Time limits and cancelling](#time-limits-and-cancelling)). Without a driver, `.many()` / `.one()` / `.first()` / `.exec()` throw `MissingDriverError`; `.toSQL()` still works.
+
+`.many()`, `.one()` and `.first()` on an INSERT, UPDATE, DELETE or MERGE need `returning()` or `returningAll()`. Without it the call is a type error, and a JavaScript caller gets `NoReturningError` before anything is sent: `INSERT without RETURNING has no rows; use .exec()`. `.one()` throws `NotFoundError` for no row and `TooManyRowsError` for more than one; `.first()` returns `null` for no row.
+
+`.exec()` on an INSERT also returns `insertId` on MySQL and SQLite: the generated id of a plain INSERT (no conflict clause) that inserted a row. A multi-row insert reports the first id on MySQL and the last on SQLite. It is a `number` when it is a safe integer and a `bigint` otherwise; mysql2 reads ids above 2^53 exactly only when the pool sets `supportBigNumbers` and `bigNumberStrings`. PostgreSQL and SQL Server have no `insertId` (the type has no such member): use `.returning()` there, or `.returning()` on SQLite when every id of a multi-row insert is needed.
+
+`.first()` on a SELECT without a limit adds a limit of 1 and `.one()` one of 2, so neither reads a whole table to return one row. An explicit `.limit()` is kept, and a set operation is sent as written. `.toSQL()` still prints the query without the limit; compiled queries and `db.prepared()` do the same.
+
+### Checking rows
+
+`.validateWith(schema)` passes every row through a [Standard Schema](https://standardschema.dev) (Zod, Valibot, ArkType, or one from [`sumak/validate`](#validators-from-the-schema)). The row becomes what the schema returns, in value and type.
+
+```ts norun
+import { z } from "zod"
+
+const rows = await db
+  .selectFrom("users")
+  .select("id", "age")
+  .validateWith(z.object({ id: z.number(), age: z.number().nullable() }))
+  .many()
+```
+
+It is on selects, on writes with `returning()` and on `db.raw`, and runs after decoding and the result plugins. A row that does not fit throws `ResultValidationError` with `rowIndex` and `issues`. On a write the statement has already run by then: use a transaction to undo it. `.exec()` and a query used as a subquery are not checked.
+
+### Streaming rows
+
+`.stream()` reads the rows in batches, so a large result never sits in memory:
+
+<!-- docs:file node_modules/pg-cursor/index.d.ts
+declare const Cursor: new (text: string, values?: any[], config?: any) => any
+export default Cursor
+-->
+
+```ts norun
+import { Pool } from "pg"
+import Cursor from "pg-cursor"
+import { sumak } from "sumak"
+import { pgDriver } from "sumak/drivers/pg"
+import { pgDialect } from "sumak/pg"
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const db = sumak({ dialect: pgDialect(), schema, driver: pgDriver(pool, { cursor: Cursor }) })
+
+for await (const user of db.selectFrom("users").select("id", "name").stream({ batchSize: 500 })) {
+  console.log(user.name)
+}
+```
+
+- `batchSize` is how many rows are held at a time; the default is 100.
+- A `break` stops the read and frees the connection.
+- A write with `returning()` streams too. Read it to the end or put it in a transaction: outside one, a `break` may keep or undo the write.
+- While a stream is open in a transaction or in `db.connection()`, another statement on it throws `InvalidQueryError`. On a single-connection driver a statement of the outer `db` inside its own loop waits for ever.
+- Result plugins run on one row at a time, so a plugin with `transformResult` must declare `perRow: true`; otherwise `.stream()` throws `InvalidConfigError` when called. `dataMasking` and `subjectType` declare it.
+- Compiled queries have no `.stream()`.
+
+### Time limits and cancelling
+
+Every method that runs a statement takes the same options:
+
+```ts norun
+const controller = new AbortController()
+
+const rows = await db.selectFrom("users").select("id").many({
+  signal: controller.signal,
+  timeoutMs: 2000,
+  label: "users.list",
+})
+```
+
+| Option      | What it does                                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `signal`    | An `AbortSignal`. When it fires the call rejects with `AbortError`.                                                            |
+| `timeoutMs` | Milliseconds the call may take, the wait for a connection included. Then it rejects with `QueryTimeoutError`. `0` is no limit. |
+| `label`     | Names the run in events and in the message: `statement timed out after 2000 ms (label "users.list")`.                          |
+
+- `sumak({ defaults: { timeoutMs: 5000 } })` limits every statement that has no limit of its own. It does not limit a transaction as a whole or a migration.
+- On a stream the limit is for each wait for a row, not for the whole loop.
+- On `db.transaction()` it covers everything, and nothing is committed past it. `error.scope` is `"transaction"` then, and `"statement"` otherwise.
+
+The call rejects at once. Whether the statement also stops on the server depends on the [driver](#drivers). A `pg` pool does it out of the box; mysql2 needs a way to open a second connection:
+
+```ts norun
+import * as mysql from "mysql2/promise"
+import { mysql2Driver } from "sumak/drivers/mysql2"
+
+const config = { uri: process.env.DATABASE_URL }
+const driver = mysql2Driver(mysql.createPool(config), {
+  cancelConnection: () => mysql.createConnection(config),
+})
+```
+
+Behind PgBouncer use `pgDriver(pool, { cancel: "local" })`: the process a client knows there is not the one that runs its statement.
+
+### Many statements in one call
+
+`db.batch()` runs several selects and writes, all or nothing:
+
+```ts norun
+const [created, renamed] = await db.batch([
+  db.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).returning("id"),
+  db
+    .update("users")
+    .set({ name: "Bob" })
+    .where(({ users }) => users.id.eq(1)),
+])
+// created: { id: number }[], renamed: { affected: number }
+```
+
+- They go to the driver's `batch()` in one call when it has one, and else run in a transaction, or in a savepoint inside one.
+- Besides `signal`, `timeoutMs` (for all of them together) and `label` it takes `isolation`, `readOnly` and `deferrable`. The last three throw inside a transaction.
+- `DbError.batchIndex` is the position of the statement that failed, from 0.
+- `db.raw` and compiled queries are not accepted. An empty list sends nothing.
+
+### Many rows
+
+`db.insertMany()` splits the rows into as few INSERTs as the parameter limit allows:
+
+```ts norun
+const people = [
+  { name: "Ada", email: "ada@example.com" },
+  { name: "Bob", email: "bob@example.com" },
+]
+
+const { affected } = await db.insertMany("users", people).exec()
+const ids = await db.insertMany("users", people, { chunkSize: 1000 }).returning("id").many()
+```
+
+One statement runs alone; more run as `db.batch()` runs them. `chunkSize` is the most rows of one statement, and the third argument takes the run options too. There is no `insertId` and no upsert: use `insertInto().values(rows).onConflict(...)` for that.
+
+### Rows from a stream
+
+`db.copyInto()` takes an iterable or async iterable, for more rows than you want in memory. With `copyFrom` it uses PostgreSQL's `COPY`:
+
+<!-- docs:file node_modules/pg-copy-streams/index.d.ts
+export declare const from: (sql: string) => any
+-->
+
+```ts norun
+import { Pool } from "pg"
+import { from } from "pg-copy-streams"
+import { sumak } from "sumak"
+import { pgDriver } from "sumak/drivers/pg"
+import { pgDialect } from "sumak/pg"
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const db = sumak({ dialect: pgDialect(), schema, driver: pgDriver(pool, { copyFrom: from }) })
+
+const people = async function* () {
+  for (let i = 0; i < 100_000; i++) yield { name: `User ${i}`, email: `user${i}@example.com` }
+}
+
+const { rows, method } = await db.copyInto("users", people())
+// rows: 100000, method: "copy"
+```
+
+```sql
+COPY "users" ("name", "email") FROM STDIN
+```
+
+- Without `copyFrom`, and on every other database, `method` is `"insert"`: INSERTs of at most 1000 rows in one transaction.
+- The columns are those of the first row. A row with others throws `InvalidArgumentError`.
+- Rows hold values only. An SQL expression, also one a plugin adds (`audit()` writes `CURRENT_TIMESTAMP`), throws `InvalidQueryError`.
+- When the source throws, nothing is written and you get its error.
+- Do not read the source from the connection you write to: both sides wait for ever.
+- PostgreSQL refuses `COPY` into a table with row level security for a role the policies apply to.
+
+### Closing
+
+`db.close()` closes the pool or connection the driver was given. `await using` does it at the end of the block:
+
+```ts norun
+import { Pool } from "pg"
+import { sumak } from "sumak"
+import { pgDriver } from "sumak/drivers/pg"
+import { pgDialect } from "sumak/pg"
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+await using short = sumak({ dialect: pgDialect(), schema, driver: pgDriver(pool) })
+
+await short.selectFrom("users").select("id").many()
+```
+
+Every instance on that driver then rejects with `ConnectionClosedError`. sumak does not wait for calls in flight. On the instance of a transaction or of `db.connection()`, `close()` rejects with `TransactionCloseError`.
+
+### Writing a driver
+
+A driver is any object with `query(sql, params)`, `execute(sql, params)` and `capabilities`. For a single client, declare `connection: "single"`, and sumak sends BEGIN, COMMIT and ROLLBACK itself:
 
 ```ts
 import { Client } from "pg"
@@ -3528,6 +3914,37 @@ const driver: Driver = {
   },
 }
 ```
+
+sumak refuses what `capabilities` rules out, with `UnsupportedDriverFeatureError` and before anything is sent. So a driver never has to ignore an option.
+
+| Capability        | Values                                                                                                                                         |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dialect`         | `"pg"`, `"mysql"`, `"sqlite"` or `"mssql"`; must be the dialect of `sumak()`                                                                   |
+| `transactions`    | `"interactive"`: `db.transaction()` works. `"batch"`: only `batch()` is atomic. `"none"`                                                       |
+| `savepoints`      | whether a nested `transaction()` works                                                                                                         |
+| `isolation`       | the isolation levels a transaction can ask for                                                                                                 |
+| `stream`          | `false`; `"exclusive"`: no other statement on the connection while a stream is open; `"interleaved"`: others may run                           |
+| `cancel`          | `"server"`: a signal stops the statement on the database. `"local"`: the call rejects, the statement runs on. `"none"`: `timeoutMs` is refused |
+| `namedStatements` | whether `options.statementName` keeps a prepared statement                                                                                     |
+| `settings`        | whether `transaction()` applies `options.settings`                                                                                             |
+| `copy`            | whether there is a `copy()`                                                                                                                    |
+| `maxParameters`   | optional: the most values one statement may bind, when the client allows fewer than the database                                               |
+
+`sumak()` throws `InvalidConfigError` when they are missing, are for another dialect, or promise a method the driver lacks.
+
+The other members are optional:
+
+| Member                                         | What it is for                                                                 |
+| ---------------------------------------------- | ------------------------------------------------------------------------------ |
+| `name`                                         | the driver's name in messages                                                  |
+| `transaction(fn, options)`, `pin(fn, options)` | a pool: one connection for a transaction, or without one                       |
+| `stream(sql, params, options)`                 | `.stream()`; `options.batchSize` is always set                                 |
+| `batch(statements, options)`                   | runs every statement or none, for `db.batch()` and `db.insertMany()`           |
+| `copy(sql, chunks, options)`                   | sends the text of a `COPY … FROM STDIN` and returns the number of rows         |
+| `errorInfo(error)`                             | says where the client keeps the code, constraint, table and column of an error |
+| `close()`                                      | called once by `db.close()`                                                    |
+
+Reject with the client's own error; sumak makes the `DbError`. `options.signal` also carries the time limit, so a driver needs no timer, and `withSignal(options?.signal, promise)` rejects when it fires.
 
 For a pool, `query` and `execute` may use any connection, so the driver also implements `transaction(fn, options)`. It checks out one connection, begins with **every** option or rejects before sending anything, calls `fn` once with a driver bound to that connection, commits when `fn` resolves, rolls back when it rejects, and releases the connection. A connection whose COMMIT or ROLLBACK failed is destroyed, not released. `pin(fn, options)` does the same without a transaction, for `db.connection()` and the migration lock.
 
@@ -3596,67 +4013,6 @@ const pooled: Driver = {
 
 This sketch ignores `options.signal` and a COMMIT that fails halfway; the shipped drivers handle both.
 
-### Execute methods
-
-```ts norun
-// SELECT
-const users = await db.selectFrom("users").select("id", "name").many() // Row[]
-const user = await db
-  .selectFrom("users")
-  .select("id", "name")
-  .where(({ users }) => users.id.eq(1))
-  .one() // Row; NotFoundError for no row, TooManyRowsError for more than one
-const found = await db
-  .selectFrom("users")
-  .select("id", "name")
-  .where(({ users }) => users.id.eq(1))
-  .first() // Row | null
-
-// INSERT / UPDATE / DELETE without RETURNING
-const result = await db
-  .insertInto("users")
-  .values({ name: "Alice", email: "alice@example.com" })
-  .exec() // { affected }, plus insertId on MySQL and SQLite
-
-// With RETURNING (PostgreSQL, SQLite; SQL Server prints OUTPUT)
-const rows = await db
-  .insertInto("users")
-  .values({ name: "Alice", email: "alice@example.com" })
-  .returningAll()
-  .many()
-
-// Stream rows without holding them all in memory
-for await (const row of db.selectFrom("users").select("id").stream()) {
-  console.log(row.id)
-}
-```
-
-`.stream()` runs the result plugins on one row at a time, so a plugin with `transformResult` must declare `perRow: true` (it changes each row on its own); otherwise `.stream()` throws `InvalidConfigError` when called, before a row is read. `dataMasking` and `subjectType` declare it. When the driver has no `stream()`, the buffered fallback checks the signal between rows and throws `AbortError` once it fires.
-
-Every execute method takes `{ signal }` to cancel the query with an `AbortSignal` (`AbortError` is thrown, and `withSignal` is exported for drivers). Without a driver, `.many()` / `.one()` / `.first()` / `.exec()` throw `MissingDriverError`; `.toSQL()` still works.
-
-`.many()`, `.one()` and `.first()` on an INSERT, UPDATE, DELETE or MERGE need `returning()` or `returningAll()`. Without it the call is a type error, and a JavaScript caller gets `NoReturningError` before anything is sent: `INSERT without RETURNING has no rows; use .exec()`. `.one()` throws `NotFoundError` for no row and `TooManyRowsError` for more than one; `.first()` returns `null` for no row.
-
-`.exec()` on an INSERT also returns `insertId` on MySQL and SQLite: the generated id of a plain INSERT (no conflict clause) that inserted a row. A multi-row insert reports the first id on MySQL and the last on SQLite. It is a `number` when it is a safe integer and a `bigint` otherwise; mysql2 reads ids above 2^53 exactly only when the pool sets `supportBigNumbers` and `bigNumberStrings`. PostgreSQL and SQL Server have no `insertId` (the type has no such member): use `.returning()` there, or `.returning()` on SQLite when every id of a multi-row insert is needed.
-
-`.first()` on a SELECT without a limit adds a limit of 1 and `.one()` one of 2, so neither reads a whole table to return one row. An explicit `.limit()` is kept, and a set operation is sent as written. `.toSQL()` still prints the query without the limit; compiled queries and `db.prepared()` do the same.
-
-### Checking rows
-
-`.validateWith(schema)` passes every row through a [Standard Schema](https://standardschema.dev) (Zod, Valibot, ArkType, or one from [`sumak/validate`](#validators-from-the-schema)). The row becomes what the schema returns, in value and type.
-
-```ts norun
-import { z } from "zod"
-
-const rows = await db
-  .selectFrom("users")
-  .select("id", "age")
-  .validateWith(z.object({ id: z.number(), age: z.number().nullable() }))
-  .many()
-```
-
-It is on selects, on writes with `returning()` and on `db.raw`, and runs after decoding and the result plugins. A row that does not fit throws `ResultValidationError` with `rowIndex` and `issues`. On a write the statement has already run by then: use a transaction to undo it. `.exec()` and a query used as a subquery are not checked.
-
 ### Query events
 
 `onQuery` gets an event at the start of every driver call and one at its end or error:
@@ -3675,15 +4031,17 @@ const db = sumak({
 })
 ```
 
-| Field                                         | Value                                                                                                                  |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `phase`, `kind`                               | `"start"`, `"end"` or `"error"`; `"query"`, `"execute"` or `"transaction"`                                             |
-| `sql`, `params`, `sensitiveParams`            | the text sent, the **raw** values, the positions of the sensitive ones                                                 |
-| `engine`                                      | `"pg"`, `"mysql"`, `"mariadb"`, `"sqlite"` or `"mssql"`                                                                |
-| `operation`, `table`, `tables`                | `SELECT`, `INSERT`, `BEGIN`, ...; the first table; each table once. Read from the query, so raw SQL has no `operation` |
-| `id`, `txId`, `depth`, `attempt`              | the call; the call of its BEGIN; 0 outside a transaction and one more per level; always 1 today                        |
-| `label`, `crossTenantReason`                  | from `.label()` and `.crossTenant()`                                                                                   |
-| `durationMs`, `rowCount`, `affected`, `error` | on the end or error event                                                                                              |
+| Field                                         | Value                                                                                                                                                                                                                  |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `phase`, `kind`                               | `"start"`, `"end"` or `"error"`; `"query"`, `"execute"` or `"transaction"`                                                                                                                                             |
+| `sql`, `params`, `sensitiveParams`            | the text sent, the **raw** values, the positions of the sensitive ones                                                                                                                                                 |
+| `engine`                                      | `"pg"`, `"mysql"`, `"mariadb"`, `"sqlite"` or `"mssql"`                                                                                                                                                                |
+| `operation`, `table`, `tables`                | `SELECT`, `INSERT`, `BEGIN`, ...; the first table; each table once. Read from the query, so raw SQL has no `operation`                                                                                                 |
+| `id`, `txId`, `depth`, `attempt`              | the call; the call of its BEGIN; 0 outside a transaction and one more per level; which run of the transaction, from 1 (see [Retry](#retry))                                                                            |
+| `txPhase`                                     | on a transaction event: `"begin"`, `"commit"` or `"rollback"`; `"after-commit"` or `"after-rollback"` on the `error` event of a [callback](#after-the-outcome) that threw, which has no start event and an empty `sql` |
+| `context`                                     | what [`db.withContext()`](#request-context) was given                                                                                                                                                                  |
+| `label`, `crossTenantReason`                  | from `.label()` and `.crossTenant()`                                                                                                                                                                                   |
+| `durationMs`, `rowCount`, `affected`, `error` | on the end or error event                                                                                                                                                                                              |
 
 What a listener throws or rejects with goes to `onQueryError` and never reaches the query. Without `onQueryError` it is printed once per listener.
 
@@ -3882,21 +4240,57 @@ Notes on the classes:
 - `MissingDriverError` — a builder was asked to execute but no driver is configured.
 - `NotFoundError` and `TooManyRowsError`, both `UnexpectedRowCountError` — `.one()` saw 0 or more than 1 rows. `.one({ error: ({ rowCount, sql }) => new HttpError(404) })` throws your own error instead.
 - `UnsupportedDialectFeatureError` — the query uses something the dialect lacks, or a transaction option the dialect cannot honour.
-- `TransactionNotSupportedError` — `db.transaction()` on a pooled driver that has no `transaction()`.
-- `TransactionClosedError` / `ConnectionClosedError` — a handle from `db.transaction()` or `db.connection()` was used after its block ended.
+- `UnsupportedDriverFeatureError` — the [driver](#drivers) cannot do what was asked. Fields: `driver`, `feature`.
+- `DbError` — the database or the connection failed. See [Database errors](#database-errors).
+- `QueryTimeoutError` — a `timeoutMs` passed. Fields: `timeoutMs`, `scope`, `label`.
+- `TransactionClosedError` / `ConnectionClosedError` — a handle from `db.transaction()` or `db.connection()` was used after its block ended, or any instance after `db.close()`.
 - `MigrationStepError`, `MigrationRenameError`, `DestructiveMigrationError`, `MigrationRequiresDriverError` — from `sumak/migrate`. See [Migrations](#migrations).
 - `SecurityError` — base class of the errors below.
 - `RowScopeError` — `multiTenant` or `caslAuthz` could not scope a listed table, the tenant id is missing, or a statement writes another tenant's id. Fields: `plugin`, `table`, `reason`. See [`multiTenant`](#multitenant).
 - `CrossTenantJoinError` — `multiTenant({ strict: true })` saw a listed and an unlisted table in one SELECT.
 - `ForbiddenByCaslError` — no CASL rule allows the action. See [`caslAuthz`](#caslauthz-casl-rules--ast-where-injection).
 
-Driver errors (connection loss, constraint violations, etc.) surface unchanged so retry and observability wrappers keep working.
+### Database errors
+
+An error of the database or the connection is a `DbError` on every driver. Switch on `kind`, which is the same for all databases:
+
+```ts norun
+import { DbError } from "sumak"
+
+try {
+  await db.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).exec()
+} catch (error) {
+  if (!(error instanceof DbError) || error.kind !== "unique") throw error
+  console.log(error.message) // unique constraint violated (constraint "users_email_key", table "users", code 23505)
+  console.log(error.constraint) // users_email_key
+}
+```
+
+| `kind`                                     | When                                                           |
+| ------------------------------------------ | -------------------------------------------------------------- |
+| `unique`, `foreignKey`, `notNull`, `check` | a constraint refused the row                                   |
+| `deadlock`, `serialization`                | the transaction has to run again (see [Retry](#retry))         |
+| `timeout`                                  | the database gave up: a lock wait or its own statement timeout |
+| `cancelled`                                | someone else cancelled the statement on the server             |
+| `connection`                               | the connection could not be made or was lost                   |
+| `unknown`                                  | anything else; `nativeCode` and `cause` say what               |
+
+- Other fields: `code` (`SUMAK_DB_UNIQUE`, …), `nativeCode` (a SQLSTATE or the database's own number), `dialect`, `sql`, `constraint`, `table`, `columns` (keys of the schema). A name is there only when the client gives it.
+- `cause` is the client's own error. It can quote a value of a row; the message of a `DbError` never does.
+
+The `errors` option of `sumak()`:
+
+| Key                | Default | What it does                                                             |
+| ------------------ | ------- | ------------------------------------------------------------------------ |
+| `params`           | `false` | `true` adds the bound values as `error.params`                           |
+| `wrapDriverErrors` | `true`  | `false` rejects with the client's error instead of a `DbError`           |
+| `callSite`         | `true`  | Adds the stack of the code that ran the statement; `false` leaves it out |
 
 ---
 
 ## Migrations
 
-sumak ships a structural schema-diff engine: give it two schemas and it returns the DDL steps to go from one to the other. The migration functions are in `sumak/migrate`.
+sumak ships a structural schema-diff engine: give it two schemas and it returns the DDL steps to go from one to the other. The migration functions are in `sumak/migrate`. The [`sumak` command](#cli) works on top of them: it writes the steps to [migration files](#migration-files) and applies those, or changes a database directly.
 
 <!-- docs:prelude migration -->
 
@@ -3933,7 +4327,7 @@ console.log("destructive:", plan.hasDestructiveSteps)
 
 - **Transaction.** The `transaction` option defaults to what the dialect supports. PostgreSQL, SQLite and SQL Server run the steps in one transaction and roll back on any failure; on PostgreSQL a new enum value is committed first, on its own. MySQL commits each DDL statement itself, so it is never wrapped in BEGIN, and `transaction: true` there throws before anything runs.
 - **Lock.** Two migrations of one database never run at the same time. A run waits 30 seconds for the lock (`lockTimeoutMs`), then throws `MigrationLockTimeoutError`, and nothing was applied. See [Locks](#locks).
-- **Steps.** `plan.modes[i]` says how a step is committed: `"shared"` with its neighbours, `"own"` in a transaction before the rest (a new PostgreSQL enum value), or `"none"`.
+- **Steps.** `plan.modes[i]` says how a step is committed: `"shared"` with its neighbours, `"own"` in a transaction of its own (a new PostgreSQL enum value, `VALIDATE CONSTRAINT`), or `"none"` (`CONCURRENTLY`, and every step on MySQL).
 - **A failed step** throws `MigrationStepError` with `index`, `total`, `sql`, `applied` (the statements that stay applied) and `transactional`; the driver error is its `cause`.
 
 ```ts norun
@@ -4004,6 +4398,111 @@ diffSchemas(before, renamed, {
 })
 ```
 
+### Rows that forbid a step
+
+Before the first statement, `applyMigration()` and `runPlan()` count the rows a step would fail on: a NULL under a new NOT NULL, and duplicates under a new unique key. If there are any, they throw `MigrationWouldFailError` (`reason`, `table`, `columns`, `count`) and change nothing:
+
+```text
+cannot make users.email NOT NULL: 2 rows have a NULL in it. Nothing was changed; fill them first.
+cannot add a unique key on users.email: 1 value occurs in more than one row. Nothing was changed; remove the duplicates first.
+```
+
+A unique index on an expression is not counted when the same plan changes the columns of its table.
+
+### Steps that block or lose data: `lintPlan()`
+
+`lintPlan()` lists the steps of a plan that make other sessions wait, can fail on the rows that exist, or can lose data. It reads the plan, not the database, and a table the plan creates has no findings.
+
+```ts
+import { lintPlan, planMigration } from "sumak/migrate"
+
+const plan = planMigration(db, before, after)
+for (const f of lintPlan(plan, { dialect: db.dialect })) {
+  console.warn(`${f.code}: ${f.message}. Safer: ${f.safe}`)
+}
+```
+
+A finding has `code`, `severity`, `step` (the position in `plan.steps`), `table`, `column`, `message` and `safe`.
+
+| `code`                 | What the step does                                                | Database   |
+| ---------------------- | ----------------------------------------------------------------- | ---------- |
+| `set-not-null`         | makes a column NOT NULL and reads every row under a lock          | all        |
+| `narrow-type`          | changes a column to a type that holds less                        | all        |
+| `table-rewrite`        | writes every row again                                            | all        |
+| `index-not-concurrent` | builds an index while writes wait                                 | PostgreSQL |
+| `fk-not-valid`         | adds a foreign key and checks every row under a lock              | PostgreSQL |
+| `check-not-valid`      | adds a CHECK and checks every row under a lock                    | PostgreSQL |
+| `add-unique`           | adds a unique key, which fails on duplicates                      | all        |
+| `rename-candidate`     | drops one column and adds another: a rename would keep the values | all        |
+| `drop-index`           | drops an index queries may use; its `severity` is `"info"`        | all        |
+
+### Constraints without a long lock: `safe`
+
+On PostgreSQL `safe: true` adds foreign keys and checks as `NOT VALID` and validates them in a transaction of their own, so writes go on while the rows are read.
+
+```ts
+import { defineSchema, integer, varchar } from "sumak"
+import { planMigration } from "sumak/migrate"
+
+const was = defineSchema({ tables: { users: { id: integer().primaryKey(), email: varchar(255) } } })
+const now = defineSchema({
+  tables: { users: { id: integer().primaryKey(), email: varchar(255).notNull() } },
+})
+
+planMigration(db, was, now, { safe: true })
+```
+
+```sql
+ALTER TABLE "users" ADD CONSTRAINT "users_email_not_null" CHECK (("email" IS NOT NULL)) NOT VALID
+ALTER TABLE "users" VALIDATE CONSTRAINT "users_email_not_null"
+ALTER TABLE "users" ALTER COLUMN "email" SET NOT NULL
+ALTER TABLE "users" DROP CONSTRAINT "users_email_not_null"
+```
+
+If a run stops in between, the next one finishes it. A foreign key of a partitioned table is added plainly, and other databases ignore the option.
+
+### Concurrent indexes
+
+On PostgreSQL an index with `concurrently: true` is built and dropped while writes go on. `concurrentIndexes: true` in the plan options does it for every index.
+
+```ts
+import { defineSchema, defineTable, integer, varchar } from "sumak"
+import { planMigration } from "sumak/migrate"
+
+const columns = { id: integer().primaryKey(), email: varchar(255) }
+const was = defineSchema({ tables: { users: defineTable("users", columns) } })
+const now = defineSchema({
+  tables: {
+    users: defineTable("users", columns, {
+      indexes: [{ name: "users_email_idx", columns: ["email"], concurrently: true }],
+    }),
+  },
+})
+
+planMigration(db, was, now)
+```
+
+```sql
+CREATE INDEX CONCURRENTLY "users_email_idx" ON "users" ("email")
+```
+
+- The step runs outside a transaction, so the steps before it stay applied when it fails.
+- The index of a table the plan creates, of a partitioned table and of any other database is built plainly.
+- A build that fails leaves an INVALID index behind. A plan from [`readLiveSchema()`](#reading-the-live-schema-from-code) drops it and builds it again.
+
+### Comparing with a stored schema
+
+`serializeSchema()` turns a schema into JSON, and `diffSchemas()`, `planMigration()` and `applyMigration()` take that JSON as the "before" side.
+
+```ts
+import { diffSchemas, serializeSchema } from "sumak/migrate"
+import { pgDialect } from "sumak/pg"
+
+const stored = JSON.stringify(serializeSchema(before, pgDialect()))
+
+diffSchemas(JSON.parse(stored), after, { dialect: pgDialect() })
+```
+
 ### SQLite table rebuilds
 
 SQLite's `ALTER TABLE` cannot change a type, a default, a key, STRICT and more. `planMigration` then builds the table anew, once for all of its changes:
@@ -4029,6 +4528,7 @@ ALTER TABLE "__sumak_new_items" RENAME TO "items"
 
 - NOT NULL and CHECK changes rebuild too, unless the dialect is `sqliteDialect({ version: "3.53" })` or later. `typeMigrations` and `backfill` give the expression a column is copied with.
 - Plan from [`readLiveSchema()`](#reading-the-live-schema-from-code): it carries triggers and AUTOINCREMENT over. A run that would lose a column, an index, a trigger, AUTOINCREMENT or a DEFERRABLE, ON CONFLICT or COLLATE clause stops and rolls back.
+- A run that would lose a foreign key neither schema has throws `InvalidMigrationPlanError` with the name of the key and rolls back. Plan from `readLiveSchema()`, or declare the key in both schemas. In a migration file a [header](#headers-of-a-file) lets the key go.
 - `foreign_keys` is off during the run, so the rows of cascading children stay, and `PRAGMA foreign_key_check` has to come back empty before the commit. The run therefore needs its own transaction: it cannot be inside `db.transaction()` while foreign keys are on, nor use `transaction: false`.
 - It is destructive only when a column is dropped or a type narrows.
 
@@ -4349,7 +4849,7 @@ Not recovered: materialized views and view options, languages other than `sql` a
 
 ## CLI
 
-A zero-dependency `sumak` command migrates a live database, generates migration SQL and introspects. Put a `sumak.config.ts` at the repo root:
+The `sumak` command writes migration files, applies them, and reads a database into a schema. It has no dependencies. Put a `sumak.config.ts` at the root of the project:
 
 <!-- docs:file src/schema.ts
 import { defineSchema, serial } from "sumak"
@@ -4372,17 +4872,186 @@ export default defineConfig({
 })
 ```
 
-`schema()` returns a `defineSchema()` value, or a `sumak()` instance built from one. A plain `{ tables }` object is no longer accepted: wrap it in `defineSchema`. `namespace` picks the PostgreSQL schema (default `public`); `namespaces` lists more PostgreSQL schemas to read (`migrate` and `generate` default to the `schemas` of the schema definition); `outFile` is where `generate` and `introspect` write by default. Given a `defineSchema()` value, the CLI builds the dialect from `dialect` with its defaults: the oldest supported version, and the MySQL flavor for `"mysql"`. To target MariaDB or a newer version, return a `sumak()` instance: the CLI uses its dialect, and throws when it is for another database than `dialect` names.
+`schema()` returns a `defineSchema()` value, or a `sumak()` instance built from one. For a `defineSchema()` value the CLI builds the dialect from `dialect` with its defaults: the oldest supported version, and the MySQL flavor for `"mysql"`. To target MariaDB or a newer version, return a `sumak()` instance; the CLI uses its dialect, and throws when it is for another database than `dialect` names.
 
 ```bash
-sumak migrate plan           # print the DDL that would run; changes nothing
-sumak migrate up             # apply it
-sumak generate --out ./migrations/001_init.sql   # write the same DDL to a file
-sumak introspect             # read the database, print a TypeScript schema
-sumak introspect --out src/schema.generated.ts   # add --force to overwrite the file
+sumak migrate generate --name add_posts   # write a migration file; opens no database
+sumak migrate up                          # apply the files the database does not have
+sumak migrate status                      # list the files and their state
+sumak introspect                          # read the database, print a TypeScript schema
 ```
 
-`migrate` and `generate` read the live database and diff it against `schema()`, so `migrate plan` right after `migrate up` prints `-- no changes`. `migrate up` reads it inside the migration lock. This works on all four dialects. On MySQL the driver needs `transaction()`, because the read has to stay on one connection.
+| `sumak migrate …` | What it does                                                      | Database          |
+| ----------------- | ----------------------------------------------------------------- | ----------------- |
+| `generate`        | writes the difference between the last file and the schema        | none              |
+| `up`              | applies the pending files                                         | changes it        |
+| `status`          | lists the files as applied, pending, failed, modified or missing  | reads it          |
+| `check`           | compares the files with the schema; `--against live` the database | none, or reads it |
+| `verify`          | runs the pending files and rolls them back                        | changes nothing   |
+| `hash`            | writes `sumak.sum` again after you edited or added a file         | none              |
+| `baseline`        | records a first file for a database that has its tables already   | writes a record   |
+| `squash`          | puts one file in the place of the older ones                      | none              |
+| `push`            | changes the database to the schema, without files                 | changes it        |
+| `plan`            | prints what `push` would run                                      | reads it          |
+
+`sumak migrate` without a subcommand is an error.
+
+### Migration files
+
+`generate` compares the schema with the snapshot of the newest file, and writes the difference:
+
+```bash
+sumak migrate generate --name add_posts
+```
+
+```text
+migrations/20261218143000_add_posts.sql
+migrations/meta/20261218143000.snapshot.json
+migrations/sumak.sum
+```
+
+```sql
+-- sumak:statement
+CREATE TABLE "posts" ("id" integer PRIMARY KEY NOT NULL, "title" text NOT NULL);
+```
+
+Commit all three. The 14 digits are the time in UTC and the id of the migration. The snapshot is the schema after the file, and `sumak.sum` has a checksum of each file.
+
+- A file with a statement that drops or narrows needs `--allow-destructive`; without it nothing is written.
+- Findings of [`lintPlan()`](#steps-that-block-or-lose-data-lintplan) are printed on stderr. With `--fail-on warning` a warning stops the command before it writes.
+- Steps that commit on their own get a file of their own, such as `CREATE INDEX CONCURRENTLY`.
+- When two branches each add a file, `generate` and `check` say so: `migrations A and B both follow C; delete one and generate it again`.
+
+### Applying the files
+
+`sumak migrate up` checks the files against `sumak.sum`, takes the [migration lock](#locks) and applies what is pending, in the order of the ids:
+
+```text
+✓ 20261218143000_add_posts.sql
+1 applied
+```
+
+- A file and its record commit together, so a file that fails leaves nothing. On MySQL, and in a file with `-- sumak:transaction none`, each statement is recorded after it ran. Fix the failed statement, run `sumak migrate hash`, and `up` goes on from there.
+- A file that was edited after it was applied is refused. So is one older than the last applied file, unless you pass `--allow-unordered`.
+- `up` does not ask about destructive statements: that was decided when the file was written.
+
+`sumak migrate status` prints one line per file, and exits 1 when one is failed, modified or missing:
+
+```text
+applied 20261218143000_add_posts.sql
+pending 20261218143001_add_body.sql
+```
+
+The history is the table `sumak_migrations` in the same database:
+
+| Column               | Value                                                        |
+| -------------------- | ------------------------------------------------------------ |
+| `id`, `name`         | the 14 digits and the file name                              |
+| `checksum`           | of the file that was applied                                 |
+| `statements_applied` | how many of its statements ran                               |
+| `applied_at`         | when it was finished; NULL while a statement is still to run |
+| `duration_ms`        | how long it took                                             |
+
+A plan, a comparison and `sumak introspect` leave this table out.
+
+### Headers of a file
+
+You can edit a generated file or write one yourself, named `<14 digits>_<name>.sql`. Run `sumak migrate hash` afterwards; until then `up` stops with `checksum mismatch`.
+
+| Line                                                                  | Meaning                                                                         |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `-- sumak:statement`                                                  | A statement begins. Without these lines the file is split at each `;`.          |
+| `-- sumak:statement destructive`                                      | The same, for a statement that drops or narrows.                                |
+| `-- sumak:transaction none`                                           | Runs outside a transaction. On SQLite `up` then needs `--no-lock`.              |
+| `-- sumak:rebuild`                                                    | Rebuilds a SQLite table, with the rules of [a rebuild](#sqlite-table-rebuilds). |
+| `-- sumak:drops foreign key "posts" ("author_id") REFERENCES "users"` | The rebuild may lose this foreign key.                                          |
+| `-- sumak:baseline`, `-- sumak:replaces <ids>`                        | Written by `baseline` and `squash`.                                             |
+
+- Use `-- sumak:statement` before a trigger or a routine, because its body holds semicolons.
+- `generate` writes `sumak:drops` when the schema removes the key. If a rebuild would lose a key that only the database has, `up` and `verify` fail and print the line to add.
+- An unknown `-- sumak:` line is an error.
+
+### Checking files in CI
+
+`sumak migrate check` needs no database. It exits 2 and prints the steps when somebody changed the schema and forgot `generate`:
+
+```sql
+-- alter_table
+ALTER TABLE "posts" ADD COLUMN "body" text;
+```
+
+`sumak migrate check --against live` compares the database with the newest snapshot, and finds what was changed by hand. It exits 1 while a file is still to be applied, and 2 on a difference:
+
+```text
+index ix_x exists only in live
+column posts.mood is missing in live
+```
+
+`sumak migrate verify` runs the pending files on the database in one transaction and rolls it back. It also counts the [rows that forbid a step](#rows-that-forbid-a-step):
+
+```text
+error: 20261218143001_title_required.sql: cannot make posts.title NOT NULL: 1 row has a NULL in it. Nothing was changed; fill it first.
+```
+
+- It stops at the first file with `-- sumak:transaction none` and names the files it did not run.
+- MySQL and MariaDB commit every DDL statement, so there use `sumak migrate verify --shadow`. It applies all files to the empty database of `migrate.shadow` and compares the result with the schema; exit code 2 is a difference. A database that has a table is refused, and sumak drops nothing there afterwards.
+
+### A database that has its tables already
+
+`sumak migrate baseline` starts the history of an existing database. The database must match the schema: otherwise the command prints the plan and writes nothing. It writes a first file and records it without running it:
+
+```text
+migrations/20261218143000_baseline.sql
+```
+
+Run `baseline` once more against each other environment that has the tables. In an empty one run `up`, which creates them from the same file.
+
+### Squashing old files
+
+`squash` writes one baseline in the place of every file up to an id, and deletes those files. It opens no database.
+
+```bash
+sumak migrate squash --through 20261218143001
+```
+
+```sql
+-- sumak:baseline
+-- sumak:replaces 20261218143000 20261218143001
+-- sumak:statement
+CREATE TABLE "posts" ("id" integer PRIMARY KEY NOT NULL, "title" text NOT NULL, "body" text);
+```
+
+- A database that has all the replaced files gets a new history from the next `up`, and nothing runs. One that has only some of them is refused: apply the old files there first.
+- A baseline holds what the schema says. A file you wrote or edited by hand stops the command; `--drop-manual` leaves its own statements out.
+
+### Without files: `push` and `plan`
+
+`push` reads the live database, compares it with the schema and applies the difference at once. It suits a prototype or a test database. `plan` prints the same steps and changes nothing:
+
+```bash
+sumak migrate plan
+sumak migrate push
+```
+
+- `plan` marks a step with `-- destructive`, or with `[blocking]` when other sessions wait for it. Warnings and findings go to stderr. It exits 1 when the rows of the database [forbid a step](#rows-that-forbid-a-step), and with `--fail-on warning` also on a warning.
+- `plan --json` prints one document: `{ steps: [{ sql, kind, destructive }], removals, warnings, findings }`.
+- `push` writes no history, and warns when the database has one.
+- Both work on all four databases. On MySQL the driver needs `transaction()`, because the read has to stay on one connection.
+
+**What `push` and `plan` manage.** Tables and columns always. Enums, views, functions, triggers, `rls` and `policies` only when `schema()` declares that kind: a kind that is absent leaves the live objects of that kind untouched, an empty one (`.views(() => ({}))`) drops them all. A schema with only `tables` never touches views.
+
+**`--allow-destructive`.** A live object the schema does not contain (table, column, view, function, trigger, policy, enum, RLS setting) is dropped by the diff. Without the flag `push` changes nothing, lists what would be dropped and exits 1. `plan` always prints the full plan and warns on stderr.
+
+**Warnings.** Printed to stderr as `warning: …`. They name what cannot be compared with the live database:
+
+- table and column comments are set only when created;
+- an existing view on MySQL and MariaDB, and an existing materialized view on PostgreSQL, is not compared: `--recreate-views` drops and creates each of them again;
+- a foreign key to an excluded table;
+- on SQLite, a live column type that SQLite reads differently from the schema's, and on MySQL a `timestamp` column where the schema wants `datetime(6)`.
+
+Views, policies, checks and defaults are compared as the database prints them. On PostgreSQL the schema is created in a scratch schema inside a transaction that is always rolled back; SQLite and SQL Server do the same with prefixed scratch tables, and MySQL uses temporary tables.
+
+### Options and flags
 
 <!-- docs:setup
 import { Pool } from "pg"
@@ -4395,45 +5064,90 @@ export default defineConfig({
   dialect: "pg",
   driver: () => pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
   schema: () => catalog,
+  migrations: "./db/migrations",
   migrate: {
     driver: () => pgDriver(new Pool({ connectionString: process.env.DIRECT_DATABASE_URL })),
+    shadow: () => pgDriver(new Pool({ connectionString: process.env.SHADOW_DATABASE_URL })),
     lockTimeoutMs: 60_000,
     ddlLockTimeoutMs: 5_000,
+    safe: true,
+    concurrentIndexes: true,
     exclude: ["other_svc_*"], // live tables and views to leave alone
   },
   introspect: { exclude: ["other_svc_*"] },
 })
 ```
 
-| Key          | Options                                                                                                                                                            |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `migrate`    | `driver` (used instead of `driver` by `migrate` and `generate`), `lock`, `lockTimeoutMs`, `ddlLockTimeoutMs`, `enumRebuild`, `exclude`, `schemas`, `recreateViews` |
-| `introspect` | `include`, `exclude`, `schemas`, `types` (see [Choosing what is read](#choosing-what-is-read))                                                                     |
+| Key                         | What it sets                                                                                         |
+| --------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `migrations`                | the directory of the files, default `./migrations`                                                   |
+| `outFile`                   | where `introspect` writes; without it, stdout                                                        |
+| `namespace`                 | the PostgreSQL schema to migrate and read, default `public`; `sumak_migrations` is in it             |
+| `namespaces`                | more PostgreSQL schemas to read; `push` and `plan` default to the `schemas` of the schema definition |
+| `migrate.driver`            | the connection of `migrate`, instead of `driver`                                                     |
+| `migrate.shadow`            | the empty database of `verify --shadow`                                                              |
+| `migrate.lock`              | `"advisory"` (default), `false` or a lock of your own                                                |
+| `migrate.lockTimeoutMs`     | how long to wait for the lock, default 30000                                                         |
+| `migrate.ddlLockTimeoutMs`  | how long one statement waits for a table lock                                                        |
+| `migrate.safe`              | [constraints without a long lock](#constraints-without-a-long-lock-safe)                             |
+| `migrate.concurrentIndexes` | [concurrent indexes](#concurrent-indexes)                                                            |
+| `migrate.enumRebuild`       | rebuild a PostgreSQL enum that loses or reorders values; also needs `--allow-destructive`            |
+| `migrate.exclude`           | live tables and views to leave alone                                                                 |
+| `migrate.schemas`           | patterns for more PostgreSQL schemas to read                                                         |
+| `migrate.recreateViews`     | the default of `--recreate-views`                                                                    |
+| `introspect`                | `include`, `exclude`, `schemas`, `types` (see [Choosing what is read](#choosing-what-is-read))       |
 
-`sumak migrate up` holds its lock for the session, so behind a transaction pooler (PgBouncer with `pool_mode = transaction`) it needs a direct connection in `migrate.driver`.
+Behind a transaction pooler (PgBouncer with `pool_mode = transaction`) `push`, and `up` with a `-- sumak:transaction none` file, need a direct connection in `migrate.driver`: their lock belongs to a session.
 
-**What is managed.** Tables and columns always. Enums, views, functions, triggers, `rls` and `policies` only when `schema()` declares that kind: a kind that is absent leaves the live objects of that kind untouched, an empty one (`.views(() => ({}))`) drops them all. A schema with only `tables` never touches views.
+| Command            | Flags                                                                                  |
+| ------------------ | -------------------------------------------------------------------------------------- |
+| `migrate generate` | `--name <name>` (a-z, 0-9 and _), `--allow-destructive`, `--fail-on warning`           |
+| `migrate up`       | `--allow-unordered`, `--no-lock`                                                       |
+| `migrate check`    | `--against live`                                                                       |
+| `migrate verify`   | `--shadow`                                                                             |
+| `migrate squash`   | `--through <id>`, `--drop-manual`                                                      |
+| `migrate push`     | `--allow-destructive`, `--recreate-views`, `--no-transaction`, `--no-lock`             |
+| `migrate plan`     | `--allow-destructive`, `--recreate-views`, `--json`, `--fail-on warning`               |
+| `introspect`       | `--out <path>`, `--force`, `--print`, `--casing auto\|snake_case\|none`, `--roles a,b` |
 
-**`--allow-destructive`.** A live object the schema does not contain (table, column, view, function, trigger, policy, enum, RLS setting) is dropped by the diff. Without the flag `up` and `generate` change nothing, list what would be dropped, and exit with an error. `plan` always prints the full plan and warns on stderr.
-
-**Warnings.** Printed to stderr as `warning: …`. They name what cannot be compared with the live database:
-
-- table and column comments are set only when created;
-- an existing view on MySQL and MariaDB, and an existing materialized view on PostgreSQL, is not compared: `--recreate-views` drops and creates each of them again;
-- a foreign key to an excluded table;
-- on SQLite, a live column type that SQLite reads differently from the schema's, and on MySQL a `timestamp` column where the schema wants `datetime(6)`.
-
-Views, policies, checks and defaults are compared as the database prints them. On PostgreSQL the schema is created in a scratch schema inside a transaction that is always rolled back; SQLite and SQL Server do the same with prefixed scratch tables, and MySQL uses temporary tables.
-
-**Flags.** Each command declares its flags. `migrate` takes `--allow-destructive`, `--recreate-views`, `--no-transaction` and `--no-lock` (skip the migration lock, whatever `migrate.lock` says); `generate` takes `--out <path>`, `--allow-destructive` and `--recreate-views`; `introspect` takes `--out <path>`, `--force`, `--print`, `--casing auto|snake_case|none` and, on PostgreSQL, `--roles a,b`; every command takes `--config <path>`. A boolean flag never takes the next token, so `sumak migrate --allow-destructive plan` runs `plan`. A value flag (`--out`, `--config`) needs one. An unknown flag, or a flag of another command, exits 1 with a suggestion:
+Every command takes `--config <path>`. `status`, `hash` and `baseline` have no other flag. An unknown flag, or a flag of another command, exits 1:
 
 ```text
 unknown flag --allow-destrucive (did you mean --allow-destructive?)
 ```
 
-On SQLite `--no-transaction` also needs `--no-lock`, because its only lock is the transaction. MySQL is never wrapped in a transaction. `migrate plan` marks each destructive statement with a `-- destructive` line. The argv parser is a few dozen lines of TypeScript: no `commander` / `yargs` / `tsx` runtime deps.
+On SQLite `--no-transaction` also needs `--no-lock`, because its only lock is the transaction. MySQL is never wrapped in a transaction.
 
-`sumak introspect` writes a `defineSchema` module on PostgreSQL when the database has enums, views, functions, triggers, RLS or policies (see [Introspection](#introspection)).
+| Exit code | Meaning                                                                                                 |
+| --------- | ------------------------------------------------------------------------------------------------------- |
+| 0         | done                                                                                                    |
+| 1         | an error, a warning with `--fail-on warning`, or a file that `status` finds failed, modified or missing |
+| 2         | `check` or `verify --shadow` found a difference                                                         |
+
+`sumak introspect --out src/schema.generated.ts` writes a file, and needs `--force` to overwrite one. It writes a `defineSchema` module on PostgreSQL when the database has enums, views, functions, triggers, RLS or policies (see [Introspection](#introspection)).
+
+### Applying the files from a program
+
+`createMigrator()` does what `sumak migrate up` does, with the same lock and history table. `readMigrationFiles()` reads the directory:
+
+```ts norun
+import { readMigrationFiles } from "sumak/cli"
+import { createMigrator } from "sumak/migrate"
+
+const migrator = createMigrator(live, { files: await readMigrationFiles("./migrations") })
+const applied = await migrator.up()
+// [{ id: "20261218143000", status: "applied" }]
+```
+
+`createMigrator()` uses no file system, so where there is none you can pass the files as text: `{ name: "20261218143000_add_tags.sql", sql: "CREATE TABLE tags (id integer PRIMARY KEY)" }`.
+
+| Method     | What it returns                                                                                   |
+| ---------- | ------------------------------------------------------------------------------------------------- |
+| `up()`     | the files this run applied; `[]` when there was nothing to do                                     |
+| `status()` | every file with `"applied"`, `"pending"`, `"failed"`, `"modified"` or `"missing"`; writes nothing |
+| `check()`  | the same, with the files checked against `sumak.sum`; a file that differs has an `error`          |
+
+The options are `files`, `allowUnordered`, `searchPath`, and `lock`, `lockTimeoutMs` and `ddlLockTimeoutMs` as in [Locks](#locks).
 
 ### Reading the live schema from code
 
