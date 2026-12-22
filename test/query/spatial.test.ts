@@ -61,6 +61,7 @@ const schema = defineSchema({
       plain: geometry(),
       radius: doublePrecision().notNull(),
       geo: jsonb(),
+      stops: geography("Point").array(),
       name: text(),
       open: boolean(),
       tenantId: integer(),
@@ -207,6 +208,43 @@ describe("the spatial functions", () => {
           .where(({ shops }) => shops.location.eq(here)),
       ),
     ).toEqual(['UPDATE "shops" SET "location" = $1 WHERE ("location" = $2)', [wire, wire]])
+  })
+
+  it("a list of values is one array with colons, as PostGIS reads it", () => {
+    const list = `{"${wire}":"SRID=4326;POINT(1 2)"}`
+    expect(
+      sqlOf(
+        db
+          .update("shops")
+          .set({ stops: [here, point(1, 2)] })
+          .allRows(),
+      ),
+    ).toEqual(['UPDATE "shops" SET "stops" = $1', [list]])
+    expect(
+      sqlOf(
+        db.insertInto("regions").values(
+          [
+            { border: { type: "MultiPolygon", coordinates: [] }, center: here },
+            { border: { type: "MultiPolygon", coordinates: [] }, center: point(1, 2) },
+          ],
+          { strategy: "unnest" },
+        ),
+      ),
+    ).toEqual([
+      'INSERT INTO "regions" ("border", "center") SELECT * FROM unnest($1::geography[], $2::geometry[])',
+      ['{"SRID=4326;MULTIPOLYGON EMPTY":"SRID=4326;MULTIPOLYGON EMPTY"}', list],
+    ])
+    expect(
+      sqlOf(
+        sumak({ dialect: pgDialect(), schema, inList: "array" })
+          .selectFrom("shops")
+          .select("id")
+          .where(({ shops }) => shops.plain.in(["POINT(1 2)", "POINT(3 4)"])),
+      ),
+    ).toEqual([
+      'SELECT "id" FROM "shops" WHERE ("plain" = ANY($1::geometry[]))',
+      ['{"POINT(1 2)":"POINT(3 4)"}'],
+    ])
   })
 
   it("take a placeholder, encoded when it is filled", () => {

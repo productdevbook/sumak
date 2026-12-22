@@ -503,8 +503,43 @@ function isList(value: unknown): value is unknown[] {
   return Array.isArray(value)
 }
 
+type Delimiter = "," | ":"
+
+/** PostGIS gives its types ":" between the elements of an array; every other type here has ",". */
+const delimiterOf = (type: string | undefined): Delimiter =>
+  type !== undefined && /^(?:geometry|geography)\b/.test(type) ? ":" : ","
+
+function delimited(values: readonly unknown[], delimiter: Delimiter): string {
+  const items = values.map((v) => {
+    if (isList(v)) return delimited(v, delimiter)
+    if (v === null) return "NULL"
+    if (typeof v !== "string") throw refuse("takes an array of text")
+    return `"${v.replace(/["\\]/g, "\\$&")}"`
+  })
+  return `{${items.join(delimiter)}}`
+}
+
+/** Encoded elements as one array parameter: the drivers write the "," form only. @internal */
+export function arrayParam(type: string | undefined, values: readonly unknown[]): Bound | string {
+  const delimiter = delimiterOf(type)
+  return delimiter === "," ? new Bound("array", values) : delimited(values, delimiter)
+}
+
+/** postgres.js and PGlite split every array at ",", so a list of PostGIS values is one string. */
+function splitElements(list: readonly unknown[]): unknown[] {
+  return list.flatMap((v) => {
+    if (isList(v)) return [splitElements(v)]
+    if (typeof v !== "string") return [v]
+    return v.split(":").map((part) => (part === "NULL" ? null : part))
+  })
+}
+
 /** Reads a PostgreSQL array literal such as `{1,NULL,"a b",{2}}` into nested arrays of strings. */
-export function parseArrayLiteral(codec: string, text: string): unknown[] {
+export function parseArrayLiteral(
+  codec: string,
+  text: string,
+  delimiter: Delimiter = ",",
+): unknown[] {
   let i = 0
   const bad = (): never => {
     throw fail(codec, "the driver returned text that is not a PostgreSQL array")
@@ -534,12 +569,12 @@ export function parseArrayLiteral(codec: string, text: string): unknown[] {
         out.push(s)
       } else {
         const start = i
-        while (i < text.length && text[i] !== "," && text[i] !== "}") i++
+        while (i < text.length && text[i] !== delimiter && text[i] !== "}") i++
         const s = text.slice(start, i)
         if (s === "") bad()
         out.push(s === "NULL" ? null : s)
       }
-      if (text[i] === ",") {
+      if (text[i] === delimiter) {
         i++
         continue
       }
@@ -571,8 +606,15 @@ function mapNested(
 
 const elementCodecs = new WeakMap<object, Codec>()
 
-/** An array column of `dims` dimensions: the element codec runs on every element, a NULL stays NULL. @internal */
-export function arrayCodec(element: Codec | undefined, dims: number): Codec<unknown[]> {
+/**
+ * An array column of `dims` dimensions: the element codec runs on every element, a NULL stays NULL.
+ * `type` is the database type of an element. @internal
+ */
+export function arrayCodec(
+  element: Codec | undefined,
+  dims: number,
+  type: string | undefined = element?.name,
+): Codec<unknown[]> {
   const name = `${element?.name ?? "value"}[]`
   const codec: Codec<unknown[]> = {
     name,
@@ -580,15 +622,16 @@ export function arrayCodec(element: Codec | undefined, dims: number): Codec<unkn
       if (!isList(value)) throw refuse("takes an array")
       const leaf =
         element === undefined ? (v: unknown) => v : (v: unknown) => element.encode(v, dialect)
-      return new Bound(
-        "array",
+      return arrayParam(
+        type,
         mapNested(value, 1, dims, leaf, element !== undefined),
       ) as unknown as Wire
     },
     decode(value, dialect) {
       let list: unknown
-      if (typeof value === "string") list = parseArrayLiteral(name, value)
-      else if (isList(value)) list = value
+      const delimiter = delimiterOf(type)
+      if (typeof value === "string") list = parseArrayLiteral(name, value, delimiter)
+      else if (isList(value)) list = delimiter === "," ? value : splitElements(value)
       else if (typeof value === "object" && value !== null && !(value instanceof Uint8Array)) {
         list = Object.keys(value)
           .filter((k) => /^\d+$/.test(k))

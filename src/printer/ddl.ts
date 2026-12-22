@@ -1995,7 +1995,15 @@ export class DDLPrinter {
           return `${node.name}(${node.args.map((a) => this.printExpr(a)).join(", ")})`
         }
         validateFunctionName(node.name)
-        return `${node.name}(${node.args.map((a) => this.printExpr(a)).join(", ")})`
+        const { rules } = node
+        if (rules !== undefined) assertFeature(this.info, rules.feature)
+        const args = node.args.map((a) => this.printExpr(a))
+        if (rules?.operator !== undefined) {
+          validateOperator(rules.operator)
+          return `(${args.join(` ${rules.operator} `)})`
+        }
+        const call = `${node.name}(${args.join(", ")})`
+        return rules?.castTo === undefined ? call : `CAST(${call} AS ${rules.castTo})`
       }
       case "param": {
         // A bound parameter inside a DDL expression context — the body

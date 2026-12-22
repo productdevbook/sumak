@@ -63,6 +63,32 @@ describe("arrayCodec", () => {
   })
 })
 
+describe("an array of a PostGIS type", () => {
+  const places = arrayCodec(undefined, 1, "geometry")
+  const nested = arrayCodec(undefined, 2, "geography(Point,4326)")
+
+  it("has a colon between its elements", () => {
+    expect(places.encode(["POINT(1 2)", null, 'a"\\'], "pg")).toBe('{"POINT(1 2)":NULL:"a\\"\\\\"}')
+    expect(nested.encode([["a", "b"], ["c"]], "pg")).toBe('{{"a":"b"}:{"c"}}')
+    expect(places.encode([], "pg")).toBe("{}")
+    expect(() => places.encode([{}], "pg")).toThrow(InvalidParameterError)
+    expect(places.decode("{0101:NULL:0102}", "pg")).toEqual(["0101", null, "0102"])
+    expect(nested.decode("{{01:02}:{03:04}}", "pg")).toEqual([
+      ["01", "02"],
+      ["03", "04"],
+    ])
+  })
+
+  it("is read from the list of a client that splits at commas", () => {
+    expect(places.decode(["0101:NULL:0102"], "pg")).toEqual(["0101", null, "0102"])
+    expect(nested.decode([["01:02"], ["03:04"]], "pg")).toEqual([
+      ["01", "02"],
+      ["03", "04"],
+    ])
+    expect(places.decode([], "pg")).toEqual([])
+  })
+})
+
 describe("vectorCodec", () => {
   const v3 = vectorCodec(3)
 

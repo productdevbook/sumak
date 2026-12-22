@@ -71,10 +71,11 @@ import {
 } from "../errors.ts"
 import type { UnsupportedDialectFeatureError } from "../errors.ts"
 import { LateValue } from "../plugin/late-bound.ts"
-import { encodeParam } from "../schema/codec.ts"
+import { arrayParam, encodeParam } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { CompiledQuery, ParamType, SetOperator, SQLDialect } from "../types.ts"
-import { Bound, bindParam } from "../utils/bind.ts"
+import { bindParam } from "../utils/bind.ts"
+import type { Bound } from "../utils/bind.ts"
 import { quoteAlias, quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { jsonElementSql } from "../utils/json-element.ts"
 import { assertValuesRows } from "../utils/limits.ts"
@@ -420,9 +421,9 @@ export class BasePrinter implements Printer {
       validateDataType(type)
       const cells = node.values.map((row) => row[i] as ParamNode)
       const position = this.params.length + 1
-      const read = (): Bound =>
-        new Bound(
-          "array",
+      const read = (): Bound | string =>
+        arrayParam(
+          type,
           cells.map(({ value, codec, column: label }) =>
             this.coerceParam(
               value instanceof LateValue ? value.read() : value,

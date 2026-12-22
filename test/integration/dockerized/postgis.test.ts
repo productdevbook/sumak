@@ -4,6 +4,7 @@ import { generateDDL } from "../../../src/builder/ddl/db.ts"
 import { generateSchemaCode, introspectPg } from "../../../src/introspect/index.ts"
 import { diffSchemas } from "../../../src/migrate/diff.ts"
 import { readLiveSchema } from "../../../src/migrate/live.ts"
+import { arrayAgg } from "../../../src/query/functions.ts"
 import {
   stArea,
   stAsGeoJSON,
@@ -188,6 +189,30 @@ describe.skipIf(env?.INTEGRATION_DB !== "1")("a live PostGIS", () => {
       plain: "0101000020E61000000000000000003D400000000000804440",
       places: [point(1, 2), null, point(3, 4)],
     })
+  })
+
+  it("a list of values goes as one array, and an aggregate comes back as one", async () => {
+    const on = sumak({ ...open(), schema, inList: "array" })
+    await on
+      .insertInto("gis_shapes")
+      .values(
+        [
+          { id: 50, anything: point(1, 2), plain: "SRID=4326;POINT(29 41)" },
+          { id: 51, anything: point(3, 4), plain: "SRID=4326;POINT(30 42)" },
+        ],
+        { strategy: "unnest" },
+      )
+      .exec()
+    const row = await on
+      .selectFrom("gis_shapes")
+      .select(({ gis_shapes }) => ({ all: arrayAgg(gis_shapes.anything) }))
+      .where(({ gis_shapes }) =>
+        gis_shapes.plain.in(["SRID=4326;POINT(29 41)", "SRID=4326;POINT(30 42)"]),
+      )
+      .where(({ gis_shapes }) => gis_shapes.id.gte(50))
+      .one()
+    expect(row.all).toHaveLength(2)
+    expect(row.all).toEqual(expect.arrayContaining([point(1, 2), point(3, 4)]))
   })
 
   it("a value equals the column", async () => {
