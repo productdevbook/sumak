@@ -103,5 +103,6 @@ Things worth knowing:
   function against a real engine for that reason, and yours should too.
 - `.call()` takes every argument, also those that have a default.
 
-PostgreSQL only. MySQL and MSSQL have functions with divergent grammar; SQLite
-has none.
+Functions are PostgreSQL only: MySQL and SQL Server have functions with a grammar of
+their own, and SQLite has none. Triggers work on every database, with the
+statements in [`.body()`](./schema-as-code.md#other-dialects) instead of a function.

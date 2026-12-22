@@ -123,7 +123,7 @@ db.selectFrom("posts")
 
 - `.one()` gives the row and throws when there is none or more than one. `.first()` gives the row or `null`.
 - `count`, `sum` and the other SQL functions come from the entry of the database: `import { count } from "sumak/pg"`. A function the database does not have is not exported there.
-- Related rows, `db.query.users.findMany({ with: { posts: true } })` in Drizzle, are `.with({ posts: true })` on a select: see [Relations](./relations.md#relations).
+- Related rows, `db.query.users.findMany({ with: { posts: true } })` in Drizzle, are `.with({ posts: true })` on a select: see [Relations](./relations.md#relations). `db.$count(posts, ...)` in a select is [`count` of a relation](./relations.md#filter-count-and-order-by-a-relation).
 
 ## Insert and returning
 

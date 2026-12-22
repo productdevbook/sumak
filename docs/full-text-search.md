@@ -99,3 +99,29 @@ notes
 - `INSERT OR REPLACE` on the `content` table leaves the old text in the index unless `PRAGMA recursive_triggers` is on.
 
 On SQLite the call is `highlight(search, { column: 0, start, stop })`, with the index of the column in the FTS5 table, and that table is in FROM without an alias. `highlight` does not escape HTML in the text around the match.
+
+## Similar text (pg_trgm)
+
+On PostgreSQL with `CREATE EXTENSION pg_trgm`, trigrams find text that is spelled a little differently:
+
+```ts
+import { trigramDistance, trigramSimilar } from "sumak/pg"
+
+db.selectFrom("users")
+  .select("id")
+  .where(({ users }) => trigramSimilar(users.name, "jon"))
+  .orderBy(({ users }) => trigramDistance(users.name, "jon"))
+  .toSQL()
+// SELECT "id" FROM "users" WHERE ("name" % $1::text) ORDER BY ("name" <-> $2::text) ASC
+// params: ["jon","jon"]
+```
+
+| Compares the query with | Condition                          | Likeness, 0 to 1              | Distance, for ORDER BY                |
+| ----------------------- | ---------------------------------- | ----------------------------- | ------------------------------------- |
+| the whole text          | `trigramSimilar` (`%`)             | `trigramSimilarity`           | `trigramDistance` (`<->`)             |
+| the best part of it     | `trigramWordSimilar` (`%>`)        | `trigramWordSimilarity`       | `trigramWordDistance` (`<->>`)        |
+| whole words of it       | `trigramStrictWordSimilar` (`%>>`) | `trigramStrictWordSimilarity` | `trigramStrictWordDistance` (`<->>>`) |
+
+- The column comes first, the text you look for second.
+- How alike two texts must be is a setting of the server, such as `pg_trgm.similarity_threshold`.
+- An index needs an operator class: `{ name: "users_name_trgm", columns: [{ column: "name", opclass: "gin_trgm_ops" }], using: "gin" }`. With `gist` and `gist_trgm_ops` it also serves the order by distance.

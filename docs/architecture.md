@@ -14,7 +14,7 @@ sumak uses a 7-layer pipeline. Your code never touches SQL strings — everythin
 ├─────────────────────────────────────────────────────────────────┤
 │  3. AST                                                         │
 │     .build() → SelectNode (frozen, discriminated union)         │
-│     → ~40 node types, Object.freeze on all outputs              │
+│     → .build() freezes the whole tree                           │
 ├─────────────────────────────────────────────────────────────────┤
 │  4. BEFORE-HOOKS AND REWRITE RULES                              │
 │     "select:before" … "query:before", then optimize: { rules }  │
@@ -55,3 +55,16 @@ The query is never a string until the very last step. This means:
 - **Dialect in the type** — a statement or function a database lacks does not compile there
 - **NbE normalization** — exact simplification before printing
 - **Compiled queries** — pre-bake SQL at setup, zero AST walk at runtime
+
+## Kept statement texts
+
+An instance keeps the SQL text of a statement it compiles again. The first two times a statement goes through the whole pipeline; from the third on, sumak only looks up the text and encodes the parameters.
+
+- The key is the structure of the AST: tables, columns, operators, the length of each list, the kind of each value, and the number of a `LIMIT` or an `OFFSET`. A bound value is not in it, and none is kept.
+- The number of texts and their length have a limit, so a program that makes new statements all the time does not grow.
+- Whatever must see each statement turns it off: a compile hook, a plugin or a rule that rewrites statements, and `inList: "array"`. Set operations, CTEs, upserts, `MERGE`, `INSERT … SELECT`, window clauses, row locks, `DISTINCT ON`, table functions, raw SQL and [relation filters](./relations.md#filter-count-and-order-by-a-relation) are printed each time.
+- The walk over the AST for the key stays. [`.toCompiled()`](./compiled-queries.md) saves that too.
+
+## Frozen nodes
+
+`.build()` returns a tree that is frozen to its leaves, and so is every node that a hook, a plugin or a rule receives: change one by returning a new node. A bound value, such as a `Date` or an object, is yours and is not frozen. The nodes of a statement that is only printed are not frozen, because no one else sees them.
