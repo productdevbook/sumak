@@ -291,6 +291,8 @@ class Analyzer {
       case "json_access":
         return merge([this.info(expr.expr, scope)], false)
       case "function_call": {
+        const result = expr.rules?.result
+        if (typeof result === "object" && result.name === "boolean") return NONE
         const name = expr.name.toUpperCase()
         if (NOT_CARRYING_FUNCTIONS.has(name)) return NONE
         if (expr.helper !== undefined && NOT_CARRYING_HELPERS.has(expr.helper)) return NONE

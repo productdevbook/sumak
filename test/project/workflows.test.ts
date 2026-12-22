@@ -303,11 +303,19 @@ describe("CI", () => {
       .map((service) => service.image.split(":").pop()!)
     expect(images.length).toBeGreaterThan(3)
     for (const tag of images)
-      expect(tag).toMatch(/^(?:pg)?(?:\d+(?:\.\d+)?|\$\{\{ matrix\.\w+ \}\})(?:-latest)?$/)
+      expect(tag).toMatch(
+        /^(?:pg)?(?:\d+(?:\.\d+)?|\$\{\{ matrix\.\w+ \}\})(?:-latest|-\d+\.\d+)?$/,
+      )
   })
 
   it("asserts the server's version before any other suite", () => {
-    for (const name of ["live-servers", "live-postgres", "live-mariadb", "live-sqlite"]) {
+    for (const name of [
+      "live-servers",
+      "live-postgres",
+      "live-postgis",
+      "live-mariadb",
+      "live-sqlite",
+    ]) {
       const suites = commands(ci.jobs[name]!).filter((run) => run.includes("vitest run"))
       expect(suites[0], name).toBe("bunx vitest run test/integration/server-version.test.ts")
       expect(suites.length, name).toBeGreaterThan(1)

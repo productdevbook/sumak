@@ -21,7 +21,7 @@ const PLAIN = (type: string): MappedType => ({ type, trailing: [], unkeyable: fa
 const UNKEYABLE = (type: string): MappedType => ({ type, trailing: [], unkeyable: true })
 
 const PG_ONLY_TYPE =
-  /^(?:vector\(\d+\)|tsvector|inet|cidr|macaddr|citext|geometry|(?:int[48]|num|ts|tstz|date)range)$/
+  /^(?:vector\(\d+\)|tsvector|inet|cidr|macaddr|citext|(?:geometry|geography)(?:\([A-Za-z]+(?:,\d+)?\))?|(?:int[48]|num|ts|tstz|date)(?:multi)?range)$/
 
 const STRICT_OWN = new Set(["INT", "INTEGER", "REAL", "TEXT", "BLOB", "ANY"])
 

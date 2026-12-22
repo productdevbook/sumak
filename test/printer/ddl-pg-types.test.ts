@@ -6,20 +6,26 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { column } from "../../src/query/expression.ts"
+import { rangeContains, rangeIsEmpty } from "../../src/query/ranges.ts"
 import { bigint, customType, integer, serial, text, timestamptz } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import {
   cidr,
   citext,
   daterange,
+  geography,
   geometry,
   inet,
+  int4multirange,
   int4range,
   macaddr,
   tsrange,
+  tstzmultirange,
   tsvector,
   vector,
 } from "../../src/schema/pg-types.ts"
+import type { Range } from "../../src/schema/range.ts"
 import { sumak } from "../../src/sumak.ts"
 
 const schema = defineSchema({
@@ -67,6 +73,21 @@ describe("DDL of the PostgreSQL types", () => {
     )
   })
 
+  it("a CHECK prints the operator of a range or spatial function", () => {
+    const range = (name: string) => column<Range<number>>(name)
+    const checked = defineSchema({
+      tables: {
+        t: {
+          outer: int4range({ mode: "object" }).check(rangeContains(range("outer"), range("inner"))),
+          inner: int4range({ mode: "object" }).check(rangeIsEmpty(range("inner")).not()),
+        },
+      },
+    })
+    const [sql] = ddl(pgDialect(), checked)
+    expect(sql).toContain('CHECK (("outer" @> "inner"))')
+    expect(sql).toContain('CHECK ((NOT isempty("inner")))')
+  })
+
   const one = (column: unknown) =>
     defineSchema({ tables: { t: { id: serial().primaryKey(), c: column as never } } })
 
@@ -78,7 +99,12 @@ describe("DDL of the PostgreSQL types", () => {
     ["citext", citext()],
     ["int4range", int4range()],
     ["daterange", daterange()],
+    ["int4multirange", int4multirange()],
+    ["tstzmultirange", tstzmultirange({ mode: "object" })],
     ["geometry", geometry()],
+    ["geography", geography()],
+    ["geometry(Polygon,3857)", geometry("Polygon", 3857)],
+    ["geography(Point,4326)", geography("Point")],
     ["vector(3)", vector(3)],
     ["integer[]", integer().array()],
   ])("%s is refused on every dialect but PostgreSQL", (type, column) => {

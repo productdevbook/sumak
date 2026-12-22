@@ -220,6 +220,15 @@ const PROBES: Record<string, Probe> = {
       "SELECT v <-> v, v <=> v, v <#> v, v <+> v FROM (SELECT '[1,2]'::vector AS v) t",
     ],
   },
+  RANGE_OPERATORS: one(
+    "SELECT r && m, r @> 1, r <@ m, r << m, r >> m, r &< m, r &> m, r -|- m, r + r, r * r, r - r, lower(m), upper(m), isempty(m) FROM (SELECT '[1,5)'::int4range AS r, '{[1,3)}'::int4multirange AS m) t",
+  ),
+  TRIGRAM_SEARCH: {
+    statements: [
+      "CREATE EXTENSION pg_trgm",
+      "SELECT 'a' % 'a', 'a' %> 'a', 'a' %>> 'a', 'a' <-> 'a', 'a' <->> 'a', 'a' <->>> 'a', similarity('a', 'a'), word_similarity('a', 'a'), strict_word_similarity('a', 'a')",
+    ],
+  },
   PAD_FNS: select("lpad('a', 3, 'x'), rpad('a', 3, 'x')"),
   REPEAT_FN: select("repeat('a', 3)"),
   RANDOM_FN: select("random()"),
@@ -235,6 +244,11 @@ const PROBES: Record<string, Probe> = {
   WITH_BEFORE_UPDATE_DELETE: one(
     `WITH x AS (SELECT 1 AS id) UPDATE ${items} SET n = 1 FROM x WHERE ${items}.id = x.id`,
   ),
+}
+
+/** The image of this suite has no PostGIS: the named file runs these on one that has it. */
+const PROBED_ELSEWHERE: Partial<Record<FeatureName, string>> = {
+  SPATIAL_FUNCTIONS: "test/integration/dockerized/postgis.test.ts",
 }
 
 const sinceOf = (name: FeatureName): string | undefined =>
@@ -299,7 +313,8 @@ const attempt = async (probe: Probe): Promise<string | undefined> => {
 
 describe("every PostgreSQL feature has a statement", () => {
   it("covers each entry that names pg, and no other", () => {
-    expect(Object.keys(PROBES).toSorted()).toEqual([...pgFeatures].toSorted())
+    const covered = [...Object.keys(PROBES), ...Object.keys(PROBED_ELSEWHERE)]
+    expect(covered.toSorted()).toEqual([...pgFeatures].toSorted())
   })
 })
 
@@ -308,14 +323,17 @@ describe.skipIf(!enabled)("the feature matrix against a live PostgreSQL", () => 
     expect(serverMajor).toBeGreaterThanOrEqual(15)
   })
 
-  it.each(pgFeatures)("%s runs exactly when the matrix says the server has it", async (name) => {
-    const since = Number(sinceOf(name))
-    const claimed = supportsFeature(pgDialect({ version: serverMajor }), name)
-    expect(claimed, "the dialect reads the matrix").toBe(since <= serverMajor)
-    const failure = await attempt(PROBES[name]!)
-    if (claimed) expect(failure, `${name} on PostgreSQL ${serverMajor}`).toBeUndefined()
-    else expect(failure, `${name} is newer than PostgreSQL ${serverMajor}`).toBeDefined()
-  })
+  it.each(pgFeatures.filter((name) => !(name in PROBED_ELSEWHERE)))(
+    "%s runs exactly when the matrix says the server has it",
+    async (name) => {
+      const since = Number(sinceOf(name))
+      const claimed = supportsFeature(pgDialect({ version: serverMajor }), name)
+      expect(claimed, "the dialect reads the matrix").toBe(since <= serverMajor)
+      const failure = await attempt(PROBES[name]!)
+      if (claimed) expect(failure, `${name} on PostgreSQL ${serverMajor}`).toBeUndefined()
+      else expect(failure, `${name} is newer than PostgreSQL ${serverMajor}`).toBeDefined()
+    },
+  )
 
   it("the oldest version the matrix names for pg is one the server can be", () => {
     const newest = Math.max(...pgFeatures.map((name) => Number(sinceOf(name))))

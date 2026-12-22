@@ -1,3 +1,5 @@
+import type { FeatureKey } from "../dialect/features.ts"
+import type { Codec } from "../schema/codec.ts"
 import type { JoinType, OrderDirection, SetOperator } from "../types.ts"
 import type { QueryOptions, TableHints, TableSample } from "./hints.ts"
 
@@ -168,7 +170,30 @@ export interface FunctionCallNode {
   byName?: boolean
   /** `IGNORE NULLS` between the call and its `OVER`. */
   ignoreNulls?: boolean
+  rules?: CallRules
   alias?: string
+}
+
+/** What is known of an argument next to a value: the type of its column and the codec of it. */
+export interface KnownArgument {
+  readonly dataType: string | undefined
+  readonly codec: Codec | undefined
+}
+
+/**
+ * How a call prints, binds and reads, given by the module of the function instead of by the
+ * printers: an app that does not import the module does not carry it.
+ */
+export interface CallRules {
+  readonly feature: FeatureKey
+  /** Printed between the two arguments instead of `name(args)`. */
+  readonly operator?: string
+  /** Prints the call as `CAST(name(args) AS castTo)`. */
+  readonly castTo?: string
+  /** What decodes the result; `"argument"`: the first argument does, a function: from its codec. */
+  readonly result: Codec | "argument" | ((first: Codec) => Codec | undefined)
+  /** Gives a value without a type the one it needs next to the first argument with a known type. */
+  readonly bind?: (value: ParamNode, like: KnownArgument | undefined) => ParamNode
 }
 
 export type FunctionHelper =
