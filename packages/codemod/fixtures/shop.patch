@@ -1,0 +1,48 @@
+diff --git a/src/customers.ts b/src/customers.ts
+index da16da3..a180f02 100644
+--- a/src/customers.ts
++++ b/src/customers.ts
+@@ -1,3 +1,4 @@
++import { DbError } from "sumak"
+ import type { SelectNode } from "sumak"
+ import type { DDLNode } from "sumak/ddl"
+ import { sum } from "sumak/pg"
+@@ -34,12 +35,12 @@ export const rename = (db: Db, id: number, full_name: string) =>
+     .where(({ customers }) => customers.id.eq(id))
+     .exec()
+ 
+-export const greeting = (customer: Customer) => `Hello ${customer.full_name}`
++export const greeting = (customer: Customer) => `Hello ${customer.fullName}`
+ 
+ export const isTable = (node: DDLNode) => node.type === "create_table"
+ 
+ export const tableOf = (node: SelectNode) => node.from
+ 
+-export function isDuplicate(error: { code?: string }): boolean {
+-  return error.code === "23505"
++export function isDuplicate(error: unknown): boolean {
++  return error instanceof DbError && error.kind === "unique"
+ }
+diff --git a/src/driver.ts b/src/driver.ts
+index cea85b9..0ab7acc 100644
+--- a/src/driver.ts
++++ b/src/driver.ts
+@@ -12,6 +12,18 @@ export const client: Client = {
+ 
+ export function clientDriver(target: Client): Driver {
+   return {
++    connection: "single",
++    capabilities: {
++      dialect: "pg",
++      transactions: "interactive",
++      savepoints: true,
++      isolation: ["READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"],
++      stream: false,
++      cancel: "none",
++      namedStatements: false,
++      settings: false,
++      copy: false,
++    },
+     query: (sql, params) => target.rows(sql, params),
+     execute: async (sql, params) => ({ affected: await target.run(sql, params) }),
+   }
