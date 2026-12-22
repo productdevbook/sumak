@@ -62,6 +62,7 @@ export function validatePluginTargets(schema: AnySchema, plugins: readonly Sumak
  * @internal
  */
 export function adoptPlugins(schema: AnySchema, plugins: readonly SumakPlugin[]): SumakPlugin[] {
+  if (plugins.length === 0) return []
   const view = pluginSchema(nameMapOf(schema), schema.normalized)
   const bound = plugins.map((p) => p.bind?.(view) ?? p)
   validatePluginTargets(schema, bound)
