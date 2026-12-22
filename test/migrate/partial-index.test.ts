@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest"
 
 import type { CreateIndexNode, DropIndexNode } from "../../src/ast/ddl-nodes.ts"
+import type { ExpressionNode } from "../../src/ast/nodes.ts"
 import { compileDDL, ddl } from "../../src/ddl.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
-import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { InvalidDdlError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
+import { and, column, or } from "../../src/query/expression.ts"
 import { integer, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
@@ -15,11 +17,9 @@ import { sumak } from "../../src/sumak.ts"
 import type { SQLDialect } from "../../src/types.ts"
 
 // Partial indexes — `CREATE INDEX … WHERE <predicate>`. PG and SQLite
-// (3.8+) accept the standard form. MySQL has no equivalent at all and
-// MSSQL's "filtered indexes" use the same keyword but a stricter subset
-// of allowed predicates; sumak refuses both rather than emit SQL the
-// engine will reject (PG / SQLite go through; MySQL / MSSQL throw
-// UnsupportedDialectFeatureError via the PARTIAL_INDEX feature flag).
+// (3.8+) accept the standard form, and MSSQL's filtered indexes a
+// stricter subset of predicates. MySQL has no equivalent and throws
+// UnsupportedDialectFeatureError via the PARTIAL_INDEX feature flag.
 //
 // The predicate is part of the index's identity: two indexes sharing a
 // name but differing in their WHERE clause are surfaced as drop +
@@ -317,7 +317,7 @@ describe("partial index — DDL printer", () => {
     expect(() => compileWith("mysql", nodes)).toThrow(UnsupportedDialectFeatureError)
   })
 
-  it("MSSQL throws UnsupportedDialectFeatureError (filtered indexes have stricter rules)", () => {
+  it("MSSQL emits CREATE INDEX … WHERE … with raw SQL as it is", () => {
     const after = {
       users: defineTable(
         "users",
@@ -334,7 +334,9 @@ describe("partial index — DDL printer", () => {
       ),
     }
     const nodes = diffSchemas({}, after)
-    expect(() => compileWith("mssql", nodes)).toThrow(UnsupportedDialectFeatureError)
+    expect(compileWith("mssql", nodes)[1]).toBe(
+      "CREATE INDEX [idx_users_email] ON [users] ([email]) WHERE email IS NOT NULL",
+    )
   })
 
   it("MySQL / MSSQL still print a regular (non-partial) index without throwing", () => {
@@ -376,5 +378,43 @@ describe("partial index — builder ergonomics", () => {
     expect(node.where!.type).toBe("raw")
     const q = compileDDL(db, node)
     expect(q.sql).toContain("WHERE status = 'active'")
+  })
+})
+
+describe("partial index — the predicates of SQL Server", () => {
+  const status = column<string | null>("status")
+  const n = column<number>("n")
+  const print = (where: { node: ExpressionNode }) => {
+    const db = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
+    return compileDDL(db, {
+      type: "create_index",
+      name: "ix",
+      table: "t",
+      columns: [{ column: "id" }],
+      unique: false,
+      ifNotExists: false,
+      where: where.node,
+    })
+  }
+
+  it("writes the constants into the statement and joins with AND", () => {
+    const { sql, params } = print(
+      and(status.isNull({ negate: true }), n.gte(3), status.neq("it's")),
+    )
+    expect(sql).toBe(
+      "CREATE INDEX [ix] ON [t] ([id]) WHERE [status] IS NOT NULL AND [n] >= 3 AND [status] <> N'it''s'",
+    )
+    expect(params).toEqual([])
+    expect(print(status.in(["a", "b"])).sql).toContain("WHERE [status] IN (N'a', N'b')")
+  })
+
+  it.each([
+    ["OR", or(n.eq(1), n.eq(2))],
+    ["NOT IN", status.in(["a"], { negate: true })],
+    ["LIKE", status.like("a%")],
+    ["BETWEEN", n.between(1, 2)],
+    ["two columns", n.eq(column<number>("m"))],
+  ])("refuses %s", (_, where) => {
+    expect(() => print(where)).toThrow(InvalidDdlError)
   })
 })

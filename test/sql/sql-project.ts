@@ -122,12 +122,13 @@ export class SqlProjectFixture {
     return readFileSync(join(this.root, path), "utf8")
   }
 
+  /** The path of each file from the root, with `/` on every system. */
   files(): string[] {
     const walk = (dir: string): string[] =>
       readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
         if (entry.name === "node_modules") return []
         const path = join(dir, entry.name)
-        return entry.isDirectory() ? walk(path) : [relative(this.root, path)]
+        return entry.isDirectory() ? walk(path) : [relative(this.root, path).replaceAll("\\", "/")]
       })
     return walk(this.root).sort()
   }

@@ -36,6 +36,7 @@
 - [Conditional / Dynamic Queries](#conditional--dynamic-queries)
 - [Pagination](#pagination)
 - [Raw SQL](#raw-sql)
+- [SQL files](#sql-files)
 - [INSERT](#insert)
 - [UPDATE](#update)
 - [DELETE](#delete)
@@ -54,6 +55,7 @@
 - [Hooks](#hooks)
 - [Transactions](#transactions)
 - [Executing Queries (Driver)](#executing-queries-driver)
+- [Testing](#testing)
 - [Migrations](#migrations)
 - [Schema as code](#schema-as-code)
 - [Introspection](#introspection)
@@ -87,6 +89,8 @@ npm install sumak
 | SQL Server | 2019    | 2019, 2022, 2025                     |
 
 Cloudflare Workers: supported, no compatibility flag.
+
+A driver can need a newer version of its client or runtime, see [the driver table](#executing-queries-driver). [SQL files](#sql-files) need Node 22.15, and TypeScript 7.1 unless a command writes their types.
 
 The package is ESM only. `require("sumak")` works too, because every supported Node version loads ESM from `require`. The TypeScript source and its maps are in the package, so "go to definition" opens the `.ts` file. [SECURITY.md](./SECURITY.md) says how to report a vulnerability and [CONTRIBUTING.md](./CONTRIBUTING.md) how to work on sumak.
 
@@ -185,7 +189,7 @@ const adults = await db
 ```
 
 > [!NOTE]
-> Coming from sumak 0.7? In 0.8 a driver declares its `capabilities`, a database error is a `DbError`, `.stream()` never buffers and needs the `cursor` option on pg, and `sumak migrate up` applies migration files. See [MIGRATION.md](./MIGRATION.md#07-to-08); it also has the guides [from 0.6](./MIGRATION.md#06-to-07), [from 0.5](./MIGRATION.md#05-to-06), [from 0.4](./MIGRATION.md#04-to-05), [from 0.3](./MIGRATION.md#03-to-04) and [from 0.2](./MIGRATION.md#02-to-03), with every breaking change before and after.
+> Coming from sumak 0.8? In 0.9 the config of the CLI takes the `sumak()` instance of the app, and a script that applies statements which lose data passes `--yes`; the supported versions of the database clients are peer dependencies. See [MIGRATION.md](./MIGRATION.md#08-to-09); it also has the guides [from 0.7](./MIGRATION.md#07-to-08), [from 0.6](./MIGRATION.md#06-to-07), [from 0.5](./MIGRATION.md#05-to-06), [from 0.4](./MIGRATION.md#04-to-05), [from 0.3](./MIGRATION.md#03-to-04) and [from 0.2](./MIGRATION.md#02-to-03), with every breaking change before and after.
 
 The examples below use the schema above, the PostgreSQL dialect, and `db` as defined here, unless a section says otherwise.
 
@@ -1754,6 +1758,261 @@ db.selectFrom("users")
 ```
 
 To find every place raw SQL enters a codebase, scan the AST in CI with `findRawNodes(node)` / `hasRawNodes(node)` (both take the node from `.build()`), or install `setUnsafeWarnHandler(handler)` in development to be told when `unsafeSqlFn` runs.
+
+## SQL files
+
+Write a query in a `.sql` file and import it. `tsc` checks the statement against the schema and gives its parameters and rows a type, on PostgreSQL, SQLite, MySQL, MariaDB and SQL Server. No file is generated.
+
+It needs TypeScript 7.1 and Node 22.15; [older TypeScript](#below-typescript-71) uses a command. On PostgreSQL also add `@electric-sql/pglite` 0.6.3 or newer (PostgreSQL 19) to `devDependencies`. Put this in `tsconfig.json`:
+
+```json
+{
+  "contentMappers": [
+    { "package": "sumak", "extensions": [".sql"], "options": { "schema": "./src/schema.ts" } }
+  ]
+}
+```
+
+```bash
+tsc --runExternalCode
+```
+
+The flag allows TypeScript to run sumak; an editor asks for the same permission in the settings of its TypeScript server. The options:
+
+| Option    | Default                | What it is                                                                                                              |
+| --------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `schema`  | required               | The module that exports the `defineSchema()` value as `schema` or by default, or [a SQL file](#a-schema-written-in-sql) |
+| `dialect` | `"pg"`                 | `"pg"`, `"sqlite"`, `"mysql"` or `"mssql"`                                                                              |
+| `flavor`  | `"mysql"`              | `"mariadb"` for MariaDB, with the dialect `"mysql"`                                                                     |
+| `url`     | required on a server   | The name of an environment variable, for [MySQL, MariaDB and SQL Server](#mysql-mariadb-and-sql-server)                 |
+| `cache`   | `sumak.sql-cache.json` | Where the answers of that server are kept                                                                               |
+
+Node loads the schema module, so its relative imports need a file extension and `paths` do not work. On PostgreSQL a schema that needs an extension (`citext`, `vector`) is refused.
+
+A file holds one statement: `SELECT`, `VALUES`, `WITH`, `INSERT`, `UPDATE`, `DELETE` or `MERGE`. `:name` is a parameter:
+
+```sql
+-- src/top-spenders.sql
+SELECT u.id, u.name, sum(o.total) AS spent
+FROM users u
+JOIN orders o ON o.user_id = u.id
+WHERE u.active = :active AND o.year > :since
+GROUP BY u.id, u.name
+ORDER BY spent DESC
+```
+
+Its default export takes `db`, or the `trx` of a transaction, and the parameters. The result has `.many()`, `.one()`, `.first()`, `.exec()` and `.toSQL()`:
+
+<!-- docs:file top-spenders.sql.d.ts
+import type { SqlFile } from "sumak/sql"
+
+declare const topSpenders: SqlFile<
+  { active: boolean; since: number },
+  { id: number; name: string; spent: bigint | null },
+  "pg"
+>
+export default topSpenders
+-->
+
+```ts norun
+import topSpenders from "./top-spenders.sql"
+
+const rows = await topSpenders(db, { active: true, since: 2020 }).many()
+// { id: number; name: string; spent: bigint | null }[]
+```
+
+On PostgreSQL this sends the statement with `$1` and `$2` in place of the names. `tsc` checks files; to run them see [Running SQL files](#running-sql-files).
+
+An unknown table or column is an error at its place in the `.sql` file. Go to definition and find references work from both files.
+
+### Types of columns and parameters
+
+A column of the schema keeps its type. Any other column has the type of its database type: `int8` is `bigint`, `numeric` is `string`, a timestamp is `Date`. A column is nullable unless it is proven never to be null. PostgreSQL proves the most; on the others that is a NOT NULL column in a simple query, `count()`, a literal, and `coalesce()` with a literal at the end. To say it yourself, end the alias with `!` (never null) or `?` (can be null):
+
+```sql
+SELECT sum(total) AS "spent!" FROM orders
+```
+
+The row has the key `spent`, and a null in it throws `ResultDecodeError`.
+
+Comment lines before the statement declare what cannot be inferred, or a narrower type:
+
+| Line                          | Meaning                                                                           |
+| ----------------------------- | --------------------------------------------------------------------------------- |
+| `-- @param name type [null]`  | the type of a parameter                                                           |
+| `-- @column name type [null]` | the type of a result column                                                       |
+| `-- @unscoped reason`         | the file may read tables of `multiTenant`, `caslAuthz` or `softDelete`, see below |
+
+A type is `table.column` or one of `boolean`, `number`, `bigint`, `numeric`, `string`, `date`, `timestamp`, `bytes`, `json` and `uuid`, each with an optional `[]` on PostgreSQL. What you must declare depends on the database:
+
+| Database       | A parameter                     | A result that is no column of a table |
+| -------------- | ------------------------------- | ------------------------------------- |
+| PostgreSQL     | inferred, rarely `-- @param`    | inferred                              |
+| SQLite         | `-- @param`                     | `-- @column`                          |
+| MySQL, MariaDB | `-- @param`                     | inferred                              |
+| SQL Server     | inferred, sometimes `-- @param` | inferred                              |
+
+The error names the line to write. `-- @column total number` also reads a `bigint` or `numeric` result as a number.
+
+### SQLite
+
+Set `"dialect": "sqlite"`. The files are checked in memory with `node:sqlite`, which needs Node 24.10 or newer:
+
+```sql
+-- @param active users.active
+-- @column total number
+SELECT id, name, count(*) OVER () AS total
+FROM users
+WHERE active = :active
+```
+
+### MySQL, MariaDB and SQL Server
+
+These are checked on a server you name, with `mysql2` or `mssql` in `devDependencies`:
+
+```json
+{
+  "contentMappers": [
+    {
+      "package": "sumak",
+      "extensions": [".sql"],
+      "options": {
+        "schema": "./src/schema.ts",
+        "dialect": "mysql",
+        "flavor": "mariadb",
+        "url": "DESCRIBE_DATABASE_URL"
+      }
+    }
+  ]
+}
+```
+
+```bash
+export DESCRIBE_DATABASE_URL="mysql://root:pw@localhost:3306"
+export DESCRIBE_DATABASE_URL="mssql://sa:pw@localhost:1433?encrypt=false&trustServerCertificate=true"
+```
+
+- `url` is the name of the variable, never the address.
+- Use a development server and a user that may create databases. sumak makes a database `sumak_describe_…` with empty tables, and another one when the schema changes. You can drop them at any time.
+- No statement of your files is run.
+- MySQL needs no setting. MariaDB has to record its locks, which say what tables a statement uses:
+
+```ini
+[mysqld]
+performance_schema=ON
+performance-schema-instrument='wait/lock/metadata/sql/mdl=ON'
+```
+
+**In CI no server is needed.** The answers are kept in `sumak.sql-cache.json` beside the tsconfig. Commit it: where the variable is not set, the types come from it, and a statement that is not in it is an error. It holds types and table names, not your SQL.
+
+### Running SQL files
+
+The program needs something that turns the import into a query:
+
+| Where                | How                                                            |
+| -------------------- | -------------------------------------------------------------- |
+| Node                 | `node --import sumak/sql/register src/main.ts`                 |
+| Bun                  | `bun --preload sumak/sql/register src/main.ts`                 |
+| Vite, Rolldown       | `viteSqlFiles()`, `rolldownSqlFiles()` from `sumak/sql/plugin` |
+| esbuild, `Bun.build` | `esbuildSqlFiles()`, `bunSqlFiles()` from `sumak/sql/plugin`   |
+| Cloudflare Workers   | `viteSqlFiles()` next to the Cloudflare plugin for Vite        |
+| The output of `tsc`  | [`sumak sql build`](#building-with-tsc)                        |
+
+For Deno 2.1 or newer, put `import "sumak/sql/register"` in a file `preload.mjs` and run `deno run --allow-all --preload ./preload.mjs src/main.ts`.
+
+```ts norun
+// vite.config.ts
+import { viteSqlFiles } from "sumak/sql/plugin"
+import { defineConfig } from "vite"
+
+export default defineConfig({ plugins: [viteSqlFiles()] })
+```
+
+- `sumak/sql/register` checks each file when the program loads it, so it needs the same packages and server as `tsc`, but not TypeScript. Use it in development and tests, and a plugin or `sumak sql build` in production: their output holds the finished statement.
+- All of them read `tsconfig.json` in the working directory. The option `tsconfig` of a plugin and the variable `SUMAK_TSCONFIG` of the preload name another one.
+
+> [!WARNING]
+> Bun without the preload, and Wrangler without Vite, import a `.sql` file as a string.
+
+### Building with tsc
+
+`sumak sql build` writes a module such as `top-spenders.sql.js` into `outDir`, beside the output of `tsc`:
+
+```bash
+tsc --runExternalCode
+sumak sql build
+```
+
+The tsconfig makes `tsc` write the import as `./top-spenders.sql.js`:
+
+```json
+{
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src",
+    "rewriteRelativeImportExtensions": true
+  },
+  "contentMappers": [
+    {
+      "package": "sumak",
+      "extensions": [".sql"],
+      "outputExtensions": { ".sql": ".sql.js" },
+      "options": { "schema": "./src/schema.ts" }
+    }
+  ]
+}
+```
+
+### Below TypeScript 7.1
+
+TypeScript 5.9 to 7.0 reads the types from files that `sumak sql types` writes. Set `"allowArbitraryExtensions": true` in `compilerOptions`, keep the `contentMappers` entry, and commit the files:
+
+| Command                   | What it does                                                                                |
+| ------------------------- | ------------------------------------------------------------------------------------------- |
+| `sumak sql types`         | Writes `top-spenders.d.sql.ts` beside `top-spenders.sql`, and removes one that is left over |
+| `sumak sql types --check` | Writes nothing; exits 2 when a file is missing, stale or left over                          |
+| `sumak sql check`         | Reports the errors of every SQL file as `file:line:column: message`                         |
+| `sumak sql build`         | Writes the modules, see [Building with tsc](#building-with-tsc)                             |
+
+An error in a SQL file makes each of them exit 1. `--tsconfig <path>` names another config, and none of them reads `sumak.config.ts`.
+
+### A schema written in SQL
+
+On PostgreSQL the schema can be the DDL itself, or a dump of it. Set `"schema": "./src/schema.sql"` and import the file as the schema:
+
+<!-- docs:file app-schema.ts
+import { defineSchema, serial, text } from "sumak"
+
+export const schema = defineSchema({
+  tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+})
+-->
+<!-- docs:file schema.sql.d.ts
+export { schema as default } from "./app-schema"
+-->
+
+```ts norun
+import { sumak } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+import schema from "./schema.sql"
+
+const db = sumak({ dialect: pgDialect(), schema })
+```
+
+- The schema is the one `sumak introspect` writes for that database. What DDL cannot say, such as `$type` and `$defaultFn`, needs a schema module.
+- `sumak sql types` refuses it: below TypeScript 7.1 write the module with `sumak introspect`.
+
+### SQL files and plugins
+
+A plugin cannot add its filter to a SQL file. When `multiTenant`, `caslAuthz` or `softDelete` lists a table the file uses, also through a view, the call throws `RowScopeError` before anything is sent. The same happens when the file calls a function that can read tables the database does not report. Write the filter yourself and give the reason:
+
+```sql
+-- @unscoped the billing report counts every tenant
+SELECT count(*) AS invoices FROM invoices
+```
+
+A plugin of your own that filters rows names its tables in `rowScope: { plugin, tables }`, and SQL files on them are refused too.
 
 ## INSERT
 
@@ -3442,7 +3701,7 @@ await db.connection(async (conn) => {
 
 **After a deadlock.** A deadlock, a serialization failure or a lock wait timeout of MySQL ends the transaction: no further statement is sent, and `db.transaction()` rejects with that error even if the callback caught it.
 
-**Several connections.** A pooled driver may send each call over another connection, so `db.transaction()` needs its `transaction()` method and `db.connection()` its `pin()`. A driver with `connection: "single"` needs neither. All four drivers in `sumak/drivers/*` do one or the other; for your own see [Writing a driver](#writing-a-driver). A compiled query built outside the block must go through `trx.prepared(query)` (see [Compiled Queries](#compiled-queries)).
+**Several connections.** A pooled driver may send each call over another connection, so `db.transaction()` needs its `transaction()` method and `db.connection()` its `pin()`. A driver with `connection: "single"` needs neither. `neonHttpDriver` and `d1Driver` have neither and refuse both calls; there `db.batch()` is what is atomic. The other drivers in `sumak/drivers/*` have what they need; for your own see [Writing a driver](#writing-a-driver). A compiled query built outside the block must go through `trx.prepared(query)` (see [Compiled Queries](#compiled-queries)).
 
 ### Retry
 
@@ -3603,7 +3862,7 @@ MariaDB prints the MySQL column.
 
 ## Executing Queries (Driver)
 
-By default, sumak just builds SQL and you execute it. Pass a `Driver` to `sumak({ …, driver })` and every builder gets async execute methods. The `sumak/drivers/*` entries adapt the common clients (`pgDriver`, `mysql2Driver` for MySQL and MariaDB, `betterSqlite3Driver`, `mssqlDriver`):
+By default, sumak just builds SQL and you execute it. Pass a `Driver` to `sumak({ …, driver })` and every builder gets async execute methods. The `sumak/drivers/*` entries adapt the common clients, listed below. With `pg`:
 
 ```ts
 import { Pool } from "pg"
@@ -3634,6 +3893,8 @@ const live = sumak({ dialect: pgDialect(), schema, driver: pgDriver(pool) })
 
 <!-- driver-table:end -->
 
+Install the client yourself: sumak has no dependencies. The ranges are optional peer dependencies, and CI runs each driver with the oldest and the newest version of its range.
+
 On SQL Server, pass the `mssql` module as `types` and every parameter that meets a known column is bound as that column's type (`VarChar(n)`, `DateTime2`, `BigInt`, `Decimal(p, s)`), so a `datetime2` keeps its milliseconds and an index on a `varchar` column stays usable. A value the column type would cut or round (41 characters for a `varchar(40)`) is bound untyped. The types are in `CompiledQuery.paramTypes`:
 
 ```ts
@@ -3645,33 +3906,42 @@ const driver = mssqlDriver(await sql.connect(process.env.DATABASE_URL!), { types
 
 ### Drivers
 
-|                       | `pgDriver`                            | `mysql2Driver`                        | `betterSqlite3Driver`               | `mssqlDriver`           |
-| --------------------- | ------------------------------------- | ------------------------------------- | ----------------------------------- | ----------------------- |
-| Takes                 | a `pg` pool or client                 | a `mysql2/promise` pool or connection | a `better-sqlite3` database         | an `mssql` pool         |
-| `.stream()`           | with `cursor`                         | yes                                   | yes                                 | yes                     |
-| Cancels on the server | a pool; a client with `cancelClient`  | with `cancelConnection`               | no, a statement refuses `timeoutMs` | yes                     |
-| Isolation levels      | the four standard ones                | the four standard ones                | none                                | the four and `SNAPSHOT` |
-| `settings`            | yes                                   | yes                                   | no                                  | yes                     |
-| `db.copyInto()` sends | `COPY` with `copyFrom`, else `INSERT` | `INSERT`                              | `INSERT`                            | `INSERT`                |
+| Factory               | `db.transaction()`   | `.stream()`   | A signal or `timeoutMs` stops the statement                                     | `settings` | `db.copyInto()` sends                               |
+| --------------------- | -------------------- | ------------- | ------------------------------------------------------------------------------- | ---------- | --------------------------------------------------- |
+| `pgDriver`            | yes                  | with `cursor` | yes with a pool; a client needs `cancelClient`                                  | yes        | `COPY` with `copyFrom`, else `INSERT`               |
+| `postgresJsDriver`    | yes                  | yes           | yes                                                                             | yes        | `COPY`                                              |
+| `neonHttpDriver`      | no, use `db.batch()` | no            | the call rejects, the statement can run on                                      | no         | `INSERT`                                            |
+| `pgliteDriver`        | yes                  | no            | no, a statement refuses `timeoutMs`                                             | yes        | `INSERT`                                            |
+| `mysql2Driver`        | yes                  | yes           | with `cancelConnection`                                                         | yes        | `INSERT`                                            |
+| `betterSqlite3Driver` | yes                  | yes           | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
+| `nodeSqliteDriver`    | yes                  | yes           | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
+| `bunSqlDriver`        | yes                  | no            | yes on PostgreSQL; on MySQL and MariaDB the call rejects, the statement runs on | yes        | `COPY` on PostgreSQL, `INSERT` on MySQL and MariaDB |
+| `bunSqliteDriver`     | yes                  | yes           | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
+| `d1Driver`            | no, use `db.batch()` | no            | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
+| `libsqlDriver`        | yes                  | no            | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
+| `mssqlDriver`         | yes                  | yes           | yes                                                                             | yes        | `INSERT`                                            |
+
+The drivers for PostgreSQL, MySQL and MariaDB take the four standard isolation levels, `mssqlDriver` also `SNAPSHOT`, and those for SQLite none.
 
 What a driver cannot do throws `UnsupportedDriverFeatureError` before anything is sent. [Runtime guarantees](./docs/runtime-guarantees.md) says what happens to the statement and to the connection after an abort, a time limit, a failed ROLLBACK or a `break`, for each driver.
 
 ### Driver options
 
-The second argument of the factory:
+The second argument of the factory. `neonHttpDriver`, `d1Driver` and `libsqlDriver` have none.
 
-| Driver         | Option             | Default                           | What it does                                                                                |
-| -------------- | ------------------ | --------------------------------- | ------------------------------------------------------------------------------------------- |
-| pg             | `cursor`           | none                              | The default export of `pg-cursor`, for `.stream()`                                          |
-| pg             | `copyFrom`         | none                              | `from` of `pg-copy-streams`, for `db.copyInto()`                                            |
-| pg             | `namedStatements`  | `{ max: 256 }`                    | Prepared statements kept on each connection; `false` for a pooler that does not follow them |
-| pg             | `cancel`           | none                              | `"local"` only stops waiting; needed behind PgBouncer                                       |
-| pg             | `cancelClient`     | a pool: a client with its options | Makes the client that cancels a statement                                                   |
-| mysql2         | `cancelConnection` | none                              | Opens the connection that sends `KILL QUERY`                                                |
-| better-sqlite3 | `foreignKeys`      | `true`                            | Whether SQLite enforces foreign keys                                                        |
-| better-sqlite3 | `statementCache`   | `128`                             | Prepared statements kept; `0` keeps none                                                    |
-| mssql          | `types`            | none                              | The `mssql` module; binds a parameter as the type of its column                             |
-| all            | `init(connection)` | none                              | Runs once on each connection, before its first statement                                    |
+| Driver                                  | Option             | Default                           | What it does                                                                                |
+| --------------------------------------- | ------------------ | --------------------------------- | ------------------------------------------------------------------------------------------- |
+| pg                                      | `cursor`           | none                              | The default export of `pg-cursor`, for `.stream()`                                          |
+| pg                                      | `copyFrom`         | none                              | `from` of `pg-copy-streams`, for `db.copyInto()`                                            |
+| pg                                      | `namedStatements`  | `{ max: 256 }`                    | Prepared statements kept on each connection; `false` for a pooler that does not follow them |
+| pg                                      | `cancel`           | none                              | `"local"` only stops waiting; needed behind PgBouncer                                       |
+| pg                                      | `cancelClient`     | a pool: a client with its options | Makes the client that cancels a statement                                                   |
+| postgres-js                             | `prepare`          | `false`                           | Keeps prepared statements; not behind a pooler that does not follow them                    |
+| mysql2                                  | `cancelConnection` | none                              | Opens the connection that sends `KILL QUERY`                                                |
+| better-sqlite3, node-sqlite, bun-sqlite | `foreignKeys`      | `true`                            | Whether SQLite enforces foreign keys                                                        |
+| better-sqlite3, node-sqlite, bun-sqlite | `statementCache`   | `128`                             | Prepared statements kept; `0` keeps none                                                    |
+| mssql                                   | `types`            | none                              | The `mssql` module; binds a parameter as the type of its column                             |
+| every driver with options               | `init(connection)` | none                              | Runs once on each connection, before its first statement                                    |
 
 ```ts norun
 import Database from "better-sqlite3"
@@ -3683,7 +3953,161 @@ const driver = betterSqlite3Driver(new Database("app.db"), {
 })
 ```
 
-A connection `init` fails on is not used, and the statement that needed it rejects. On SQL Server send a `SET` in `init` with `connection.request().batch!(...)`: `query()` undoes it.
+A connection `init` fails on is not used, and the statement that needed it rejects. On SQL Server send a `SET` in `init` with `connection.request().batch!(...)`: `query()` undoes it. On postgres-js and bun-sql `init` costs one more round trip for every call, because the client does not say which connection it lends.
+
+### postgres.js
+
+```ts norun
+import postgres from "postgres"
+import { sumak } from "sumak"
+import { postgresJsDriver } from "sumak/drivers/postgres-js"
+import { pgDialect } from "sumak/pg"
+
+const sql = postgres(process.env.DATABASE_URL!)
+const db = sumak({ dialect: pgDialect(), driver: postgresJsDriver(sql), schema })
+```
+
+- Do not give the client a `transform` that renames columns: sumak reads the rows by the names it printed. Use [`casing` or `.name()`](#schema) in the schema.
+- Your own parsers for `date`, `timestamp` and `interval` are not used.
+
+### Neon over HTTP
+
+```ts norun
+import * as neon from "@neondatabase/serverless"
+import { sumak } from "sumak"
+import { neonHttpDriver } from "sumak/drivers/neon-http"
+import { pgDialect } from "sumak/pg"
+
+const sql = neon.neon(process.env.DATABASE_URL!)
+const db = sumak({ dialect: pgDialect(), driver: neonHttpDriver(sql), schema })
+const [, users] = await db.batch([
+  db.insertInto("users").values({ name: "Ada", email: "ada@example.com" }),
+  db.selectFrom("users").select("id", "name"),
+])
+```
+
+- Every statement is one HTTP request. `db.batch()` is one request too, and runs as a transaction.
+- `db.transaction()`, `db.connection()` and `.stream()` throw and send nothing. For those, connect to Neon with `pgDriver` or `postgresJsDriver`.
+
+### PGlite
+
+PostgreSQL inside the process, for tests and local apps:
+
+```ts norun
+import { PGlite } from "@electric-sql/pglite"
+import { sumak } from "sumak"
+import { pgliteDriver } from "sumak/drivers/pglite"
+import { pgDialect } from "sumak/pg"
+
+const db = sumak({ dialect: pgDialect(), driver: pgliteDriver(new PGlite("./pgdata")), schema })
+```
+
+- It is one connection: while a transaction is open, a call on `db` waits for it.
+- No `.stream()` and no `timeoutMs` on a statement. A signal is read before a statement starts.
+
+### SQLite in Node and Bun
+
+Both runtimes bring a SQLite client, so there is nothing to install:
+
+```ts norun
+import { DatabaseSync } from "node:sqlite"
+
+import { sumak } from "sumak"
+import { nodeSqliteDriver } from "sumak/drivers/node-sqlite"
+import { sqliteDialect } from "sumak/sqlite"
+
+const driver = nodeSqliteDriver(new DatabaseSync("app.db"))
+const db = sumak({ dialect: sqliteDialect(), driver, schema })
+```
+
+<!-- docs:file bun-sqlite-types.d.ts
+declare module "bun:sqlite" {
+  export const Database: new (path?: string) => any
+}
+-->
+<!-- docs:setup
+import "./bun-sqlite-types"
+-->
+
+```ts norun
+import { Database } from "bun:sqlite"
+
+import { sumak } from "sumak"
+import { bunSqliteDriver } from "sumak/drivers/bun-sqlite"
+import { sqliteDialect } from "sumak/sqlite"
+
+const driver = bunSqliteDriver(new Database("app.db"))
+const db = sumak({ dialect: sqliteDialect(), driver, schema })
+```
+
+- The clients are synchronous: a statement blocks the event loop, and `timeoutMs` on one is refused.
+- A `bigint()` column is read exactly. For an integer past 2^53 in a raw statement, `node:sqlite` throws `ERR_OUT_OF_RANGE` and `bun:sqlite` rounds.
+- Other statements may run while a stream is open. `betterSqlite3Driver` refuses them.
+
+### Bun.SQL
+
+For PostgreSQL, MySQL and MariaDB. The URL decides which, and the dialect of `sumak()` must be the same:
+
+<!-- docs:file node_modules/bun/index.d.ts
+export const SQL: new (url: string, options?: any) => any
+-->
+
+```ts norun
+import { SQL } from "bun"
+import { sumak } from "sumak"
+import { bunSqlDriver } from "sumak/drivers/bun-sql"
+import { mysqlDialect } from "sumak/mysql"
+
+const sql = new SQL("mysql://localhost/app")
+const db = sumak({ dialect: mysqlDialect(), driver: bunSqlDriver(sql), schema })
+```
+
+- No `.stream()`: `Bun.SQL` has no cursors.
+- On MySQL and MariaDB `affected` of an UPDATE counts the rows that changed. Give the client `foundRows: true` to count the rows that matched, as `mysql2Driver` does.
+- For SQLite use `bunSqliteDriver`.
+
+### Cloudflare D1
+
+```ts norun
+import { sumak } from "sumak"
+import { d1Driver } from "sumak/drivers/d1"
+import type { D1Binding } from "sumak/drivers/d1"
+import { sqliteDialect } from "sumak/sqlite"
+
+export default {
+  async fetch(_request: Request, env: { DB: D1Binding }): Promise<Response> {
+    const db = sumak({ dialect: sqliteDialect(), driver: d1Driver(env.DB), schema })
+    const [, users] = await db.batch([
+      db.insertInto("users").values({ name: "Ada", email: "ada@example.com" }),
+      db.selectFrom("users").select("id", "name"),
+    ])
+    return Response.json(users)
+  },
+}
+```
+
+- `db.batch()` is atomic. `db.transaction()`, `db.startTransaction()`, `db.connection()`, `.stream()` and `timeoutMs` are refused.
+- A statement binds at most 100 parameters. `db.insertMany()` splits its rows by that and sends one batch.
+- D1 cannot hold an exact integer past 2^53 in a result or a parameter: a `bigint` parameter throws `InvalidParameterError`, a result with a `bigint()` column throws `ResultDecodeError`. Store such numbers as text.
+- `affected` includes the rows that triggers and cascades wrote.
+- Write migrations with `sumak migrate generate` and apply the files with `wrangler d1 migrations apply`. `applyMigration()` in a Worker needs `{ transaction: false, lock: false }` and cannot rebuild a table.
+
+### libSQL and Turso
+
+```ts norun
+import * as libsql from "@libsql/client"
+import { sumak } from "sumak"
+import { libsqlDriver } from "sumak/drivers/libsql"
+import { sqliteDialect } from "sumak/sqlite"
+
+const client = libsql.createClient({ url: "file:app.db", intMode: "bigint" })
+const db = sumak({ dialect: sqliteDialect(), driver: libsqlDriver(client), schema })
+```
+
+- Always pass `intMode: "bigint"`. A small integer still arrives as a number and a large one is exact; without it, a result with an integer past 2^53 rejects.
+- One call runs at a time: while a transaction is open, a call on `db` waits for it.
+- No `.stream()`, no `timeoutMs` on a statement, and `locking: "EXCLUSIVE"` is refused.
+- With the URL of a server (`libsql:`, `http:`, `ws:`) each statement outside a transaction has its own connection. `db.connection()` is refused there, and a `PRAGMA` does not outlive its statement.
 
 ### Execute methods
 
@@ -3901,7 +4325,7 @@ Every instance on that driver then rejects with `ConnectionClosedError`. sumak d
 
 ### Writing a driver
 
-A driver is any object with `query(sql, params)`, `execute(sql, params)` and `capabilities`. For a single client, declare `connection: "single"`, and sumak sends BEGIN, COMMIT and ROLLBACK itself:
+A driver is any object with `query(sql, params)`, `execute(sql, params)` and `capabilities`. [`driverContract()`](#checking-a-driver) checks one. For a single client, declare `connection: "single"`, and sumak sends BEGIN, COMMIT and ROLLBACK itself:
 
 ```ts
 import { Client } from "pg"
@@ -3948,6 +4372,7 @@ sumak refuses what `capabilities` rules out, with `UnsupportedDriverFeatureError
 | `settings`        | whether `transaction()` applies `options.settings`                                                                                             |
 | `copy`            | whether there is a `copy()`                                                                                                                    |
 | `maxParameters`   | optional: the most values one statement may bind, when the client allows fewer than the database                                               |
+| `integers`        | optional: `"safe"` when the client reads no integer past 2^53 exactly; a `bigint()` column that holds one then throws                          |
 
 `sumak()` throws `InvalidConfigError` when they are missing, are for another dialect, or promise a method the driver lacks.
 
@@ -4304,6 +4729,80 @@ The `errors` option of `sumak()`:
 | `params`           | `false` | `true` adds the bound values as `error.params`                           |
 | `wrapDriverErrors` | `true`  | `false` rejects with the client's error instead of a `DbError`           |
 | `callSite`         | `true`  | Adds the stack of the code that ran the statement; `false` leaves it out |
+
+---
+
+## Testing
+
+> [!NOTE]
+> `sumak/testing` is experimental: it can change in any version.
+
+`testDb()` gives a `sumak()` instance on a new database with everything the schema declares. Pass it an empty `PGlite`, or a `better-sqlite3` database for SQLite. `testTransaction()` puts one transaction around a test and rolls it back, so tests share a database and none sees the rows of another:
+
+```ts norun
+import assert from "node:assert/strict"
+import test from "node:test"
+
+import { PGlite } from "@electric-sql/pglite"
+import type { Sumak } from "sumak"
+import { testDb, testTransaction } from "sumak/testing"
+
+async function signUp(db: Sumak<typeof schema, "pg">, email: string) {
+  await db.transaction(async (trx) => {
+    await trx.insertInto("users").values({ name: "Ada", email }).exec()
+  })
+}
+
+const app = await testDb(schema, new PGlite())
+test.after(() => app.close())
+
+test("signUp() stores the user", async () => {
+  await using t = await testTransaction(app)
+  await signUp(t.db, "ada@example.com")
+  const users = await t.db.selectFrom("users").select("email").many()
+  assert.deepEqual(users, [{ email: "ada@example.com" }])
+})
+```
+
+- Give `t.db` to the code under test. A call on `app` itself waits until the test is over, because PGlite and SQLite are one connection; a test that awaits one hangs.
+- `t.db.transaction()` is a savepoint. Nothing is committed, so `afterCommit()` callbacks do not run.
+- The instance has no plugins: `app.use(...plugins)` returns one with those of your application.
+- `testTransaction()` takes any instance whose driver has `db.transaction()`.
+
+### Checking a driver
+
+`driverContract()` returns the checks that every driver of sumak passes, for any test runner. `capabilities` is what you expect the driver to declare; a call they rule out must be refused:
+
+```ts norun
+import { DatabaseSync } from "node:sqlite"
+import test from "node:test"
+
+import { nodeSqliteDriver } from "sumak/drivers/node-sqlite"
+import { sqliteDialect } from "sumak/sqlite"
+import { driverContract } from "sumak/testing"
+
+const cases = driverContract({
+  dialect: sqliteDialect(),
+  capabilities: {
+    dialect: "sqlite",
+    transactions: "interactive",
+    savepoints: true,
+    isolation: [],
+    stream: "interleaved",
+    cancel: "none",
+    namedStatements: false,
+    settings: false,
+    copy: false,
+  },
+  make: async () => {
+    const file = new DatabaseSync(":memory:")
+    return { driver: nodeSqliteDriver(file), dispose: async () => file.close() }
+  },
+})
+for (const { name, run } of cases) test(name, run)
+```
+
+Run the cases one after the other: each creates tables named `sumak_conf_*` and drops them. `make()` is called once for each case.
 
 ---
 
@@ -4856,7 +5355,7 @@ const code = generateSchemaCode(found, {
 - `serial` / `bigserial` defaults are implied by the column factory.
 - Any other `DEFAULT` expression becomes `.defaultTo(sql`…`)` with the SQL text of the catalog.
 - Composite keys, CHECK constraints and constraints with a name of their own go in a `constraints` object, indexes in `indexes`. Check bodies are the raw SQL the catalog reports.
-- What the schema cannot declare, such as a filtered SQL Server index or a MySQL FULLTEXT index, is left out with a `// TODO:` comment.
+- What the schema cannot declare, such as a MySQL FULLTEXT index, is left out with a `// TODO:` comment.
 
 ### Enums, views, functions, triggers, RLS and policies (PostgreSQL)
 
@@ -4868,7 +5367,7 @@ Not recovered: materialized views and view options, languages other than `sql` a
 
 ## CLI
 
-The `sumak` command writes migration files, applies them, and reads a database into a schema. It has no dependencies. Put a `sumak.config.ts` at the root of the project:
+The `sumak` command writes migration files, applies them, and reads a database into a schema. It has no dependencies. `sumak init` asks for the database and its client and writes two files, `sumak.config.ts` and `src/schema.ts`. The config of a project looks like this:
 
 <!-- docs:file src/schema.ts
 import { defineSchema, serial } from "sumak"
@@ -4896,13 +5395,15 @@ export default defineConfig({
 })
 ```
 
-`db` is the `sumak()` instance of the app, or a function (also async) that returns one. The CLI takes its dialect, schema and driver, and closes the driver when the command ends; plugins, hooks and `onQuery` see no statement of the CLI. `namespace` picks the PostgreSQL schema (default `public`); `namespaces` lists more PostgreSQL schemas to read (`migrate` defaults to the `schemas` of the schema definition).
+`db` is the `sumak()` instance of the app, or a function (also async) that returns one. The CLI takes its dialect, schema and driver, and closes the driver when the command ends; plugins, hooks and `onQuery` see no statement of the CLI. Node reads the config from 22.18 on without a loader, and a relative import in it needs its extension (`./src/schema.ts`). `namespace` picks the PostgreSQL schema (default `public`); `namespaces` lists more PostgreSQL schemas to read (`migrate` defaults to the `schemas` of the schema definition).
 
 ```bash
+sumak init --dialect pg --driver pg       # write the config and a first schema
 sumak migrate generate --name add_posts   # write a migration file; opens no database
 sumak migrate up                          # apply the files the database does not have
 sumak migrate status                      # list the files and their state
 sumak introspect                          # read the database, print a TypeScript schema
+sumak doctor                              # check the config, the database and the files
 ```
 
 | `sumak migrate …` | What it does                                                      | Database          |
@@ -4918,7 +5419,81 @@ sumak introspect                          # read the database, print a TypeScrip
 | `push`            | changes the database to the schema, without files                 | changes it        |
 | `plan`            | prints what `push` would run                                      | reads it          |
 
-`sumak migrate` without a subcommand is an error.
+`sumak migrate` without a subcommand is an error. `sumak sql` checks, types and builds [SQL files](#below-typescript-71). What you asked for goes to stdout; progress, questions, warnings and errors go to stderr, with the password of a connection string masked.
+
+### Starting a project: `init`
+
+```bash
+sumak init --dialect sqlite --driver better-sqlite3
+```
+
+| `--dialect` | `--driver`                                                    |
+| ----------- | ------------------------------------------------------------- |
+| `pg`        | `pg`, `postgres`, `neon-http`, `pglite`, `bun-sql`            |
+| `mysql`     | `mysql2`, `bun-sql`                                           |
+| `sqlite`    | `better-sqlite3`, `node-sqlite`, `bun-sqlite`, `libsql`, `d1` |
+| `mssql`     | `mssql`                                                       |
+
+- On a terminal `init` asks for a flag you leave out; without one it is an error.
+- It installs nothing: it prints the install commands, with the versions sumak supports.
+- When one of the two files exists nothing is written; `--force` overwrites both.
+
+### When something is wrong: `doctor`
+
+`sumak doctor` prints one line for each fact, and changes nothing:
+
+```text
+dialect: pg (version 15, assumed)
+server: 17.6
+driver: pg (pooled)
+namespace: public
+migration lock: free
+plan: 2 statements (1 destructive)
+migration files: 4 checked
+```
+
+It warns about a client or a server older than sumak supports, a driver without transactions, a likely rename and a schema that no migration file makes. A part that fails does not stop the others, and the exit code is then 1. `--offline` opens no database. Every command prints the stack and the causes of an error with `--verbose`.
+
+### Several databases: `--env`
+
+An entry of `environments` replaces the keys of the config it names, each one whole:
+
+<!-- docs:setup
+import { Pool } from "pg"
+import { sumak } from "sumak"
+import { defineConfig } from "sumak/cli"
+import { pgDriver } from "sumak/drivers/pg"
+import { pgDialect } from "sumak/pg"
+-->
+
+```ts norun
+const connect = (connectionString: string | undefined) =>
+  sumak({
+    dialect: pgDialect(),
+    driver: pgDriver(new Pool({ connectionString })),
+    schema: catalog,
+  })
+
+export default defineConfig({
+  db: () => connect(process.env.DATABASE_URL),
+  environments: {
+    staging: { db: () => connect(process.env.STAGING_DATABASE_URL) },
+  },
+})
+```
+
+```bash
+sumak migrate up --env staging
+```
+
+Only the `db` of the chosen environment is called. A name the config does not have is an error.
+
+### Drivers without transactions
+
+`d1Driver` and `neonHttpDriver` have no transactions. `migrate generate`, `check`, `hash` and `squash` open no database and work with them.
+
+- **Neon:** `introspect` works too. For the other `migrate` commands set `migrate.driver` to a driver with transactions, such as `pgDriver`.
+- **D1:** the binding exists only in a Worker. Apply each file with `wrangler d1 execute <database> --remote --file <file>`.
 
 ### Migration files
 
@@ -4944,6 +5519,7 @@ Commit all three. The 14 digits are the time in UTC and the id of the migration.
 - A file with a statement that drops or narrows needs `--allow-destructive`; without it nothing is written.
 - Findings of [`lintPlan()`](#steps-that-block-or-lose-data-lintplan) are printed on stderr. With `--fail-on warning` a warning stops the command before it writes.
 - Steps that commit on their own get a file of their own, such as `CREATE INDEX CONCURRENTLY`.
+- A name that changed stops the command until you decide: see [Renames](#renames).
 - When two branches each add a file, `generate` and `check` say so: `migrations A and B both follow C; delete one and generate it again`.
 
 ### Applying the files
@@ -4951,13 +5527,26 @@ Commit all three. The 14 digits are the time in UTC and the id of the migration.
 `sumak migrate up` checks the files against `sumak.sum`, takes the [migration lock](#locks) and applies what is pending, in the order of the ids:
 
 ```text
-✓ 20261218143000_add_posts.sql
+20261218143000_add_posts.sql
 1 applied
 ```
 
 - A file and its record commit together, so a file that fails leaves nothing. On MySQL, and in a file with `-- sumak:transaction none`, each statement is recorded after it ran. Fix the failed statement, run `sumak migrate hash`, and `up` goes on from there.
 - A file that was edited after it was applied is refused. So is one older than the last applied file, unless you pass `--allow-unordered`.
-- `up` does not ask about destructive statements: that was decided when the file was written.
+- Without a migration file `up` is an error.
+
+**Statements that lose data.** When a pending file has a `destructive` statement, `up` lists it and asks first. Only `y` or `yes` goes on:
+
+```text
+20261218143002_drop_body.sql: ALTER TABLE "posts" DROP COLUMN "body" [destructive]
+Apply 1 statement (1 destructive)? [y/N]
+```
+
+A CI job has no terminal to ask on. There `up` applies nothing and exits 1, unless you pass `--yes`:
+
+```text
+error: 1 destructive statement; pass --yes to apply it without a terminal
+```
 
 `sumak migrate status` prints one line per file, and exits 1 when one is failed, modified or missing:
 
@@ -5057,14 +5646,35 @@ sumak migrate plan
 sumak migrate push
 ```
 
-- `plan` marks a step with `-- destructive`, or with `[blocking]` when other sessions wait for it. Warnings and findings go to stderr. It exits 1 when the rows of the database [forbid a step](#rows-that-forbid-a-step), and with `--fail-on warning` also on a warning.
-- `plan --json` prints one document: `{ steps: [{ sql, kind, destructive }], removals, warnings, findings }`.
+- `plan` prints `-- no changes` when there is nothing to do. Each step begins with its kind, with `[destructive]` when it loses data and `[blocking]` when other sessions wait for it. Warnings, findings, a summary and the rows of each dropped table and column go to stderr.
+- `plan` exits 1 when the rows of the database [forbid a step](#rows-that-forbid-a-step), and with `--fail-on warning` also on a warning. With `--check` it exits 2 when there is a step.
+- `push` asks before it runs a step that loses data, as `up` does, and needs `--yes` without a terminal. The lock is free while the question is open; if the plan is another one after it, nothing runs.
 - `push` writes no history, and warns when the database has one.
 - Both work on all four databases. On MySQL the driver needs `transaction()`, because the read has to stay on one connection.
 
-**What `push` and `plan` manage.** Tables and columns always. Enums, views, functions, triggers, `rls` and `policies` only when `schema()` declares that kind: a kind that is absent leaves the live objects of that kind untouched, an empty one (`.views(() => ({}))`) drops them all. A schema with only `tables` never touches views.
+**What `push` and `plan` manage.** Tables and columns always. Enums, views, functions, triggers, `rls` and `policies` only when the schema declares that kind: a kind that is absent leaves the live objects of that kind untouched, an empty one (`.views(() => ({}))`) drops them all. A schema with only `tables` never touches views.
 
-**`--allow-destructive`.** A live object the schema does not contain (table, column, view, function, trigger, policy, enum, RLS setting) is dropped by the diff. Without the flag `push` changes nothing, lists what would be dropped and exits 1. `plan` always prints the full plan and warns on stderr.
+**`--allow-destructive`.** A live object the schema does not contain (table, column, view, function, trigger, policy, enum, RLS setting) is dropped by the diff. Without the flag `push` changes nothing, lists what would be dropped and exits 1. The flag allows the plan; `--yes` answers the question. `plan` always prints the full plan and warns on stderr.
+
+**`plan --json`** prints one document on stdout, also when there are no steps:
+
+```json
+{
+  "steps": [
+    {
+      "sql": "ALTER TABLE \"posts\" DROP COLUMN \"body\"",
+      "kind": "alter_table",
+      "destructive": true,
+      "drops": [{ "object": "posts.body", "rows": 1204, "filled": 310 }]
+    }
+  ],
+  "removals": ["column posts.body"],
+  "warnings": [],
+  "findings": []
+}
+```
+
+`drops` is there only for a step that drops a table or a column. `filled` counts the rows with a value in the column, and is absent for a table. A count that could not be read is `null`.
 
 **Warnings.** Printed to stderr as `warning: …`. They name what cannot be compared with the live database:
 
@@ -5074,6 +5684,49 @@ sumak migrate push
 - on SQLite, a live column type that SQLite reads differently from the schema's, and on MySQL a `timestamp` column where the schema wants `datetime(6)`.
 
 Views, policies, checks and defaults are compared as the database prints them. On PostgreSQL the schema is created in a scratch schema inside a transaction that is always rolled back; SQLite and SQL Server do the same with prefixed scratch tables, and MySQL uses temporary tables.
+
+### Renames
+
+A diff sees a renamed column as one that is gone and one that is new, and would lose its values. When a table loses a column and gains one of the same type, `generate` and `push` ask on a terminal:
+
+```text
+Is members.fullname now members.name? [y/N]
+```
+
+No drops the column. Without a terminal, and always in `plan`, the command stops, exits 1 and prints the flags:
+
+```text
+error: possible rename members.fullname -> members.name; pass --rename members.fullname=name or --no-rename members.fullname
+```
+
+| Flag                     | Meaning                                         |
+| ------------------------ | ----------------------------------------------- |
+| `--rename t.a=b`         | the column `a` of the table `t` is now `b`      |
+| `--rename-table old=new` | the table `old` is now `new`                    |
+| `--no-rename t.a`        | the column `a` is dropped, and `b` is a new one |
+
+Each may repeat, and the names are those of the database. A renamed table is never guessed: without `--rename-table` it is a dropped table and a new one. When several columns could be the same one, the command says `ambiguous rename` and asks nothing; pass a flag for each.
+
+A decision for every environment can be in the config, next to the values that a changed column needs. An entry can stay there after it was applied:
+
+<!-- docs:setup
+import { sql, sumak } from "sumak"
+import { defineConfig } from "sumak/cli"
+import { pgDialect } from "sumak/pg"
+
+const appDb = sumak({ dialect: pgDialect(), schema: catalog })
+-->
+
+```ts norun
+export default defineConfig({
+  db: appDb,
+  migrate: {
+    renames: { columns: { "members.fullname": "name" }, tables: { purchases: "orders" } },
+    typeMigrations: { "orders.price": { using: sql`price::integer` } },
+    backfill: { "orders.owner": sql`'unknown'` },
+  },
+})
+```
 
 ### Options and flags
 
@@ -5103,57 +5756,64 @@ export default defineConfig({
     concurrentIndexes: true,
     exclude: ["other_svc_*"], // live tables and views to leave alone
   },
-  introspect: { exclude: ["other_svc_*"] },
+  introspect: { outFile: "src/schema.generated.ts", exclude: ["other_svc_*"] },
 })
 ```
 
-| Key                         | What it sets                                                                                         |
-| --------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `migrations`                | the directory of the files, default `./migrations`                                                   |
-| `outFile`                   | where `introspect` writes; without it, stdout                                                        |
-| `namespace`                 | the PostgreSQL schema to migrate and read, default `public`; `sumak_migrations` is in it             |
-| `namespaces`                | more PostgreSQL schemas to read; `push` and `plan` default to the `schemas` of the schema definition |
-| `migrate.driver`            | the connection of `migrate`, instead of `driver`                                                     |
-| `migrate.shadow`            | the empty database of `verify --shadow`                                                              |
-| `migrate.lock`              | `"advisory"` (default), `false` or a lock of your own                                                |
-| `migrate.lockTimeoutMs`     | how long to wait for the lock, default 30000                                                         |
-| `migrate.ddlLockTimeoutMs`  | how long one statement waits for a table lock                                                        |
-| `migrate.safe`              | [constraints without a long lock](#constraints-without-a-long-lock-safe)                             |
-| `migrate.concurrentIndexes` | [concurrent indexes](#concurrent-indexes)                                                            |
-| `migrate.enumRebuild`       | rebuild a PostgreSQL enum that loses or reorders values; also needs `--allow-destructive`            |
-| `migrate.exclude`           | live tables and views to leave alone                                                                 |
-| `migrate.schemas`           | patterns for more PostgreSQL schemas to read                                                         |
-| `migrate.recreateViews`     | the default of `--recreate-views`                                                                    |
-| `introspect`                | `include`, `exclude`, `schemas`, `types` (see [Choosing what is read](#choosing-what-is-read))       |
+| Key                                     | What it sets                                                                                         |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `migrations`                            | the directory of the files, default `./migrations`                                                   |
+| `environments`                          | the keys `--env <name>` replaces (see [Several databases](#several-databases---env))                 |
+| `namespace`                             | the PostgreSQL schema to migrate and read, default `public`; `sumak_migrations` is in it             |
+| `namespaces`                            | more PostgreSQL schemas to read; `push` and `plan` default to the `schemas` of the schema definition |
+| `migrate.driver`                        | the connection of `migrate`, instead of the driver of `db`                                           |
+| `migrate.shadow`                        | the empty database of `verify --shadow`                                                              |
+| `migrate.lock`                          | `"advisory"` (default), `false` or a lock of your own                                                |
+| `migrate.lockTimeoutMs`                 | how long to wait for the lock, default 30000                                                         |
+| `migrate.ddlLockTimeoutMs`              | how long one statement waits for a table lock                                                        |
+| `migrate.safe`                          | [constraints without a long lock](#constraints-without-a-long-lock-safe)                             |
+| `migrate.concurrentIndexes`             | [concurrent indexes](#concurrent-indexes)                                                            |
+| `migrate.enumRebuild`                   | rebuild a PostgreSQL enum that loses or reorders values; also needs `--allow-destructive`            |
+| `migrate.renames`                       | columns and tables with a new name (see [Renames](#renames))                                         |
+| `migrate.typeMigrations`                | how a column of another type gets its values                                                         |
+| `migrate.backfill`                      | the value of the old rows in a new NOT NULL column                                                   |
+| `migrate.exclude`                       | live tables and views to leave alone                                                                 |
+| `migrate.schemas`                       | patterns for more PostgreSQL schemas to read                                                         |
+| `migrate.recreateViews`                 | the default of `--recreate-views`                                                                    |
+| `introspect.outFile`                    | where `introspect` writes; without it, stdout                                                        |
+| `introspect.casing`, `introspect.roles` | the defaults of `--casing` and `--roles`                                                             |
+| `introspect`                            | `include`, `exclude`, `schemas`, `types` (see [Choosing what is read](#choosing-what-is-read))       |
 
 Behind a transaction pooler (PgBouncer with `pool_mode = transaction`) `push`, and `up` with a `-- sumak:transaction none` file, need a direct connection in `migrate.driver`: their lock belongs to a session.
 
-| Command            | Flags                                                                                  |
-| ------------------ | -------------------------------------------------------------------------------------- |
-| `migrate generate` | `--name <name>` (a-z, 0-9 and _), `--allow-destructive`, `--fail-on warning`           |
-| `migrate up`       | `--allow-unordered`, `--no-lock`                                                       |
-| `migrate check`    | `--against live`                                                                       |
-| `migrate verify`   | `--shadow`                                                                             |
-| `migrate squash`   | `--through <id>`, `--drop-manual`                                                      |
-| `migrate push`     | `--allow-destructive`, `--recreate-views`, `--no-transaction`, `--no-lock`             |
-| `migrate plan`     | `--allow-destructive`, `--recreate-views`, `--json`, `--fail-on warning`               |
-| `introspect`       | `--out <path>`, `--force`, `--print`, `--casing auto\|snake_case\|none`, `--roles a,b` |
+| Command            | Flags                                                                                                 |
+| ------------------ | ----------------------------------------------------------------------------------------------------- |
+| `init`             | `--dialect <name>`, `--driver <name>`, `--force`                                                      |
+| `doctor`           | `--offline`                                                                                           |
+| `migrate generate` | `--name <name>` (a-z, 0-9 and _), `--allow-destructive`, `--fail-on warning`, the rename flags        |
+| `migrate up`       | `--yes`, `--allow-unordered`, `--no-lock`                                                             |
+| `migrate check`    | `--against live`                                                                                      |
+| `migrate verify`   | `--shadow`                                                                                            |
+| `migrate squash`   | `--through <id>`, `--drop-manual`                                                                     |
+| `migrate push`     | `--allow-destructive`, `--yes`, `--recreate-views`, `--no-transaction`, `--no-lock`, the rename flags |
+| `migrate plan`     | `--recreate-views`, `--json`, `--check`, `--fail-on warning`, the rename flags                        |
+| `introspect`       | `--out <path>`, `--force`, `--print`, `--check`, `--casing auto\|snake_case\|none`, `--roles a,b`     |
 
-Every command takes `--config <path>`. `status`, `hash` and `baseline` have no other flag. An unknown flag, or a flag of another command, exits 1:
+The rename flags are `--rename`, `--rename-table` and `--no-rename`. Every command takes `--config <path>`, `--env <name>`, `--verbose` and `--help`. Without `--config` the environment variable `SUMAK_CONFIG` names the file, else it is the only `sumak.config.ts`, `.mts`, `.js` or `.mjs` of the working directory; two of them are an error. `sumak --version` prints the version. `status`, `hash` and `baseline` have no other flag. An unknown flag, or a flag of another command, exits 1:
 
 ```text
-unknown flag --allow-destrucive (did you mean --allow-destructive?)
+error: unknown flag --allow-destrucive (did you mean --allow-destructive?)
 ```
 
 On SQLite `--no-transaction` also needs `--no-lock`, because its only lock is the transaction. MySQL is never wrapped in a transaction.
 
-| Exit code | Meaning                                                                                                 |
-| --------- | ------------------------------------------------------------------------------------------------------- |
-| 0         | done                                                                                                    |
-| 1         | an error, a warning with `--fail-on warning`, or a file that `status` finds failed, modified or missing |
-| 2         | `check` or `verify --shadow` found a difference                                                         |
+| Exit code | Meaning                                                                                                                                      |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0         | done                                                                                                                                         |
+| 1         | an error, a refusal such as a missing `--yes`, a warning with `--fail-on warning`, or a file that `status` finds failed, modified or missing |
+| 2         | `check`, `verify --shadow`, `plan --check`, `introspect --check` or `sql types --check` found a difference                                   |
 
-`sumak introspect --out src/schema.generated.ts` writes a file, and needs `--force` to overwrite one. It writes a `defineSchema` module on PostgreSQL when the database has enums, views, functions, triggers, RLS or policies (see [Introspection](#introspection)).
+`sumak introspect --out src/schema.generated.ts` writes a file, and needs `--force` to overwrite one. With `--check` it writes nothing and exits 2 when the file is missing or differs from the database. It writes a `defineSchema` module on PostgreSQL when the database has enums, views, functions, triggers, RLS or policies (see [Introspection](#introspection)).
 
 ### Applying the files from a program
 
@@ -5195,7 +5855,7 @@ console.log(live.warnings, live.removals)
 const nodes = diffSchemas(live.before, catalog, { allowDestructive: true })
 ```
 
-`live.before` is the `before` side of the diff, `live.removals` lists the live objects the diff would drop, `live.warnings` is the list above. The options `exclude`, `schemas` and `recreateViews` are those of `migrate` in the config. A table that `schema()` declares and a pattern excludes throws `InvalidConfigError`.
+`live.before` is the `before` side of the diff, `live.removals` lists the live objects the diff would drop, `live.warnings` is the list above. The options `exclude`, `schemas` and `recreateViews` are those of `migrate` in the config. A table that the schema declares and a pattern excludes throws `InvalidConfigError`.
 
 ---
 
@@ -5217,17 +5877,22 @@ Prisma is intentionally excluded — it is a code-gen + engine layer, not a pure
 
 ## Examples
 
-Seven runnable integration recipes in [`examples/`](./examples). All target **Node 24+**. Each directory has a `sumak.config.ts` wired to the CLI (`bun run migrate`) and a README calling out the runtime-specific gotchas.
+Runnable recipes in [`examples/`](./examples), each with a README. CI type-checks every one.
 
-| directory                                          | stack                      |
-| -------------------------------------------------- | -------------------------- |
-| [`express/`](./examples/express)                   | Express 5 + pg             |
-| [`fastify/`](./examples/fastify)                   | Fastify 5 + pg             |
-| [`aws-lambda/`](./examples/aws-lambda)             | AWS Lambda + pg            |
-| [`nextjs/`](./examples/nextjs)                     | Next.js 16 App Router + pg |
-| [`nuxt/`](./examples/nuxt)                         | Nuxt 4 + Nitro + pg        |
-| [`nitro/`](./examples/nitro)                       | Nitro 3 standalone + pg    |
-| [`casl-integration/`](./examples/casl-integration) | CASL rules as SQL + pg     |
+| directory                                          | stack                       |
+| -------------------------------------------------- | --------------------------- |
+| [`express/`](./examples/express)                   | Express 5 + pg              |
+| [`fastify/`](./examples/fastify)                   | Fastify 5 + pg              |
+| [`hono/`](./examples/hono)                         | Hono 5 + postgres.js        |
+| [`aws-lambda/`](./examples/aws-lambda)             | AWS Lambda + pg             |
+| [`cloudflare-d1/`](./examples/cloudflare-d1)       | Cloudflare Workers + D1     |
+| [`bun-sqlite/`](./examples/bun-sqlite)             | Bun + bun:sqlite            |
+| [`deno/`](./examples/deno)                         | Deno + postgres.js          |
+| [`sqlite-script/`](./examples/sqlite-script)       | A Node script + node:sqlite |
+| [`nextjs/`](./examples/nextjs)                     | Next.js 16 App Router + pg  |
+| [`nuxt/`](./examples/nuxt)                         | Nuxt 4 + Nitro + pg         |
+| [`nitro/`](./examples/nitro)                       | Nitro 3 standalone + pg     |
+| [`casl-integration/`](./examples/casl-integration) | CASL rules as SQL + pg      |
 
 Highlights: per-request tenant scopes via `multiTenant({ strict: true })`, streaming NDJSON responses backed by pg cursors, `AbortSignal` propagation from client disconnects down to driver cancellation, HMR-safe `Pool` reuse via Nitro's `close` hook, and Lambda timeout handling via `getRemainingTimeInMillis()`.
 

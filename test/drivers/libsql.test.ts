@@ -113,7 +113,9 @@ describe("libsqlDriver, call by call", () => {
     const cause = new Error("no")
     const error = await rejection(connect(client).transaction(() => Promise.reject(cause)))
     expect(error).toBe(cause)
-    expect(error).toMatchObject({ rollbackError: failed })
+    const { rollbackError } = error as { rollbackError?: Error }
+    expect(rollbackError).toBeInstanceOf(DbError)
+    expect(rollbackError!.cause).toBe(failed)
     expect(client.log).toEqual(["begin write", "rollback"])
   })
 

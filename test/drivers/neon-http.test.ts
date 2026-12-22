@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+
 import { neon, neonConfig } from "@neondatabase/serverless"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -26,6 +28,13 @@ interface NeonOptions {
   isolationLevel?: "Serializable"
 }
 
+const { version } = JSON.parse(
+  readFileSync("node_modules/@neondatabase/serverless/package.json", "utf8"),
+) as { version: string }
+const [major, minor] = version.split(".").map(Number) as [number, number]
+/** From 1.2.0 on a query reads the connection string; before, `neon()` itself did. */
+const readsLate = major > 1 || minor >= 2
+
 const TEXT = 25
 const INT4 = 23
 const result = (
@@ -40,6 +49,12 @@ const result = (
   rows,
 })
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status })
+
+const unreadable = (): never => {
+  throw new Error(
+    "Database connection string provided to neon() is not a valid URL (connection string: postgresql://app:se/cret@db/app)",
+  )
+}
 
 /** `neon()` with `answer` in the place of the network. */
 function open(answer: () => Response | Promise<Response>, options: NeonOptions = {}) {
@@ -80,7 +95,7 @@ describe("neonHttpDriver sends", () => {
     expect(new URL(request!.url).protocol).toBe("https:")
     expect(request).toMatchObject({
       method: "POST",
-      body: { query: 'SELECT "id", "name" FROM "users" WHERE "id" > $1', params: ["0"] },
+      body: { query: 'SELECT "id", "name" FROM "users" WHERE ("id" > $1)', params: ["0"] },
       headers: { "Neon-Raw-Text-Output": "true", "Neon-Array-Mode": "true" },
       signal: undefined,
     })
@@ -230,12 +245,10 @@ describe("neonHttpDriver errors", () => {
     expect(sent).toHaveLength(2)
   })
 
-  it("a connection string neon() cannot read is not repeated", async () => {
-    const quoted = async () => {
-      throw new Error(
-        "Database connection string provided to neon() is not a valid URL (connection string: postgresql://app:se/cret@db/app)",
-      )
-    }
+  it.each([
+    ["rejects", async () => unreadable()],
+    ["throws", () => unreadable()],
+  ])("a connection string neon() cannot read is not repeated when it %s", async (_how, quoted) => {
     const db = usersDb("pg", neonHttpDriver({ query: quoted, transaction: quoted }))
     const read = db.selectFrom("users").select("id")
     const runs: (() => Promise<unknown>)[] = [() => read.many(), () => db.batch([read])]
@@ -245,6 +258,25 @@ describe("neonHttpDriver errors", () => {
       const { message, stack, cause } = error as Error
       expect(`${message} ${stack} ${String(cause)}`).not.toContain("se/cret")
     }
+  })
+
+  it.runIf(!readsLate)("neon() before 1.2.0 quotes it before there is a driver", () => {
+    const { sent } = open(() => json(result("SELECT", 0)))
+    expect(() => neon("postgresql://app:se/cret@db/app")).toThrow("se/cret")
+    expect(sent).toEqual([])
+  })
+
+  it.runIf(readsLate)("the driver hides what neon() from 1.2.0 on quotes in a query", async () => {
+    const { sent } = open(() => json(result("SELECT", 0)))
+    const db = usersDb("pg", neonHttpDriver(neon("postgresql://app:se/cret@db/app")))
+    const read = db.selectFrom("users").select("id")
+    const runs: (() => Promise<unknown>)[] = [() => read.many(), () => db.batch([read, read])]
+    for (const run of runs) {
+      const error = await run().catch((thrown: unknown) => thrown)
+      expect(error).toBeInstanceOf(InvalidConfigError)
+      expect(`${(error as Error).stack}`).not.toContain("se/cret")
+    }
+    expect(sent).toEqual([])
   })
 
   it("an answer that is not SQL's keeps the client's message as the cause", async () => {

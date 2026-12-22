@@ -161,37 +161,6 @@ const cells = {
     npmInstall(packed)
     cli("deno", "run", "--allow-all", "--node-modules-dir=manual", BIN)
   },
-  "cli-configs"() {
-    npmInstall(packed)
-    configs()
-  },
-  "cli-npm"() {
-    npmInstall(packed)
-    cli("npx", "--no-install", "sumak")
-    initialized("node-sqlite", "npx", "--no-install", "sumak")
-    missingClient("npx", "--no-install", "sumak")
-  },
-  "cli-pnpm"() {
-    const pnpm = ["npx", "--yes", "pnpm@10"]
-    run(pnpm[0], [...pnpm.slice(1), "add", packed])
-    cli(...pnpm, "exec", "sumak")
-  },
-  "cli-yarn"() {
-    const yarn = ["npx", "--yes", "--package=@yarnpkg/cli-dist@4", "yarn"]
-    write(".yarnrc.yml", "nodeLinker: node-modules\nenableTelemetry: false\n")
-    write("yarn.lock", "")
-    run(yarn[0], [...yarn.slice(1), "add", `sumak@file:${packed}`])
-    cli(...yarn, "run", "sumak")
-  },
-  "cli-bun"() {
-    run("bun", ["add", packed])
-    cli("bun", BIN)
-    initialized("bun-sqlite", "bun", BIN)
-  },
-  "cli-deno"() {
-    npmInstall(packed)
-    cli("deno", "run", "--allow-all", "--node-modules-dir=manual", BIN)
-  },
   async workerd() {
     const [{ build }, vite] = await Promise.all([import("esbuild"), import("vite")])
     const bundle = async (entry) => {

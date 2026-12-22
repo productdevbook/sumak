@@ -63,6 +63,7 @@ import { schemaTableKeys, tableKey } from "./plugin/table-key.ts"
 import type { ResultContext, SumakPlugin } from "./plugin/types.ts"
 import { adoptPlugins } from "./plugin/validate-targets.ts"
 import { WithSchemaPlugin } from "./plugin/with-schema.ts"
+import { withBigintParams } from "./printer/integers.ts"
 import { TclPrinter } from "./printer/tcl.ts"
 import type { PrintOptions } from "./printer/types.ts"
 import { batchCalls } from "./query/batch-item.ts"
@@ -237,6 +238,8 @@ function assertListenerOptions(config: {
 }
 
 interface Core {
+  /** The dialect as it was given; `dialect` may bind integers in the driver's form. */
+  readonly given: Dialect<SQLDialect>
   readonly dialect: Dialect<SQLDialect>
   readonly schema: AnySchema
   readonly plugins: readonly SumakPlugin[]
@@ -310,8 +313,10 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
   }
   assertCatalogDialect(config.schema.normalized, config.dialect.name)
   const plugins = adoptPlugins(config.schema, config.plugins ?? [])
+  const given = config.dialect as Dialect<SQLDialect>
   const core: Core = {
-    dialect: config.dialect as Dialect<SQLDialect>,
+    given,
+    dialect: config.driver?.capabilities.integers === "safe" ? withBigintParams(given) : given,
     schema: config.schema,
     plugins,
     manager: new PluginManager(plugins),
@@ -410,7 +415,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     this.#ctx = ctx
     this.#write = writeRoot<WritableDb<S>, D>(ctx)
     this.definition = core.schema as S
-    this.dialect = core.dialect as Dialect<D>
+    this.dialect = core.given as Dialect<D>
   }
 
   insertInto<T extends TableNames<S>>(table: T): InsertBuilder<WritableDb<S>, T, D> {
@@ -860,7 +865,8 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
       })
       this.#plans.set(node, plan)
     }
-    return plan.columns.length === 0 && plan.aggregates === undefined ? undefined : plan
+    const { columns, aggregates, json } = plan
+    return columns.length === 0 && aggregates === undefined && json === undefined ? undefined : plan
   }
 
   /** The per-row result plugins on the rows inside nested columns; hooks see the outer rows only. */

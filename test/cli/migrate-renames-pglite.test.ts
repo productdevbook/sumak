@@ -44,7 +44,7 @@ const make = (users: string, name: string): AnySchema =>
         id: integer().primaryKey(),
         author: text().references(users as never, name as never),
       },
-    } as never,
+    } as any,
   })
 
 const statements = (): string[] => h.stdout.match(/^[A-Z].*;$/gm) ?? []

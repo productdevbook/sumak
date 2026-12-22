@@ -142,7 +142,7 @@ if (targets.length > 0) {
           } finally {
             await holder.query(release, [])
           }
-        })
+        }, {})
 
         if (dialect === "mysql") {
           const flavor = product === "mariadb" ? "mysql" : "mariadb"

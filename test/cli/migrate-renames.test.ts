@@ -40,7 +40,7 @@ const POSSIBLE =
 
 describe("a likely rename", () => {
   it.each(["plan", "push"])("stops %s, also with --yes, and changes nothing", async (sub) => {
-    const flags = sub === "push" ? { yes: true, "allow-destructive": true } : { json: true }
+    const flags: Flags = sub === "push" ? { yes: true, "allow-destructive": true } : { json: true }
     expect((await rejection(h.run(live(renamed), sub, flags))).message).toBe(POSSIBLE)
     expect(h.stdout).toBe("")
     expect(h.questions).toEqual([])
@@ -310,7 +310,7 @@ describe("reading for a rename", () => {
           id: integer().primaryKey(),
           author: text().references(name as never, column as never),
         },
-      } as never,
+      } as any,
     })
   const flags = flagsOf("--rename-table", "users=people", "--rename", "people.fullname=name")
   const renames = [

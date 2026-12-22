@@ -156,7 +156,7 @@ describe("testTransaction on better-sqlite3", () => {
 it("testTransaction() is refused where a transaction cannot stay open", async () => {
   const driver = mockDriver(
     "sqlite",
-    { query: async () => [], execute: async () => ({ affected: 0 }) },
+    { query: async () => [], execute: async () => ({ affected: 0 }), batch: async () => [] },
     { transactions: "batch" },
   )
   const db = sumak({ dialect: sqliteDialect(), driver, schema })

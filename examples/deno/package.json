@@ -1,0 +1,18 @@
+{
+  "name": "sumak-example-deno",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "deno run --watch --allow-net --allow-env --allow-read --allow-sys src/server.ts",
+    "migrate": "deno run --allow-all node_modules/sumak/bin/sumak.mjs migrate push",
+    "typecheck": "deno check src/server.ts sumak.config.ts"
+  },
+  "dependencies": {
+    "postgres": "^4.3.0",
+    "sumak": "^0.9.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

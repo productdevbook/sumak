@@ -11,6 +11,7 @@ import {
   ResultDecodeError,
   UnsupportedDriverFeatureError,
 } from "../../src/errors.ts"
+import { and, placeholder } from "../../src/index.ts"
 import { applyMigration } from "../../src/migrate/runner.ts"
 import { bigint, doublePrecision, integer, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -155,6 +156,23 @@ describe("integers of d1Driver", () => {
     expect(binding.log[0]!.values).toEqual([1, 9007199254740991])
   })
 
+  it("does the same for a compiled query and a template, and leaves digits in a text alone", async () => {
+    const binding = mock()
+    const db = connect(binding)
+    const byBig = db
+      .selectFrom("users")
+      .select("id")
+      .where(({ users }) => and(users.big.eq(placeholder("big")), users.name.eq("42")))
+      .toCompiled<{ big: bigint }>()
+    await byBig.many({ big: 7n })
+    await db.raw`SELECT ${8n} AS n`.many()
+    expect(binding.log.map(({ values }) => values)).toEqual([[7, "42"], [8]])
+    expect(await rejection(byBig.many({ big: 9007199254740992n }))).toBeInstanceOf(
+      InvalidParameterError,
+    )
+    expect(binding.log).toHaveLength(2)
+  })
+
   it("refuses a larger one, and with it the whole batch", async () => {
     const binding = mock()
     const db = connect(binding)
@@ -185,7 +203,7 @@ describe("integers of d1Driver", () => {
     const insert = (id: number) =>
       connect(mock({ meta: { changes: 1, last_row_id: id } }))
         .insertInto("users")
-        .values({ name: "a" })
+        .values({ id: 1, name: "a" })
         .exec()
     expect(await insert(7)).toEqual({ affected: 1, insertId: 7 })
     expect(await insert(9007199254740992)).toEqual({ affected: 1 })
@@ -244,10 +262,12 @@ describe("d1Driver on D1", () => {
   it("has the limit of 100 parameters that the driver declares", async () => {
     const select = (count: number) =>
       binding
-        .prepare(`SELECT ${Array.from({ length: count }, () => "?").join(" + ")} AS n`)
+        .prepare(
+          `SELECT 1 AS n WHERE 1 IN (${Array.from({ length: count }, () => "?").join(", ")})`,
+        )
         .bind(...Array.from({ length: count }, () => 1))
         .all()
-    expect((await select(100)).results).toEqual([{ n: 100 }])
+    expect((await select(100)).results).toEqual([{ n: 1 }])
     await expect(select(101)).rejects.toThrow(/too many SQL variables/)
   })
 

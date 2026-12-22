@@ -165,7 +165,8 @@ function serverDoubt({ dialect }: Sumak<any, any>, reported: string): string | u
 }
 
 async function defaultNamespace(db: Sumak<any, any>): Promise<string> {
-  switch (db.dialectName()) {
+  const dialect: SQLDialect = db.dialectName()
+  switch (dialect) {
     case "pg":
       return "public"
     case "mysql":

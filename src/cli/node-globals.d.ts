@@ -6,6 +6,7 @@
 declare const process: {
   readonly argv: readonly string[]
   readonly version: string
+  readonly execPath: string
   readonly env: Readonly<Record<string, string | undefined>>
   readonly cwd: () => string
   readonly pid: number

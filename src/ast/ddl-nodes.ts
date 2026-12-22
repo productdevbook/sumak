@@ -350,11 +350,11 @@ export interface CreateIndexNode {
    * (`WHERE status = 'active'`).
    *
    * PG and SQLite (3.8+) both support this with identical syntax.
-   * MySQL has no partial-index grammar at all; MSSQL has "filtered
-   * indexes" with a similar `WHERE` clause but a stricter subset of
-   * supported predicates — sumak refuses both with
-   * `UnsupportedDialectFeatureError` rather than emitting SQL the
-   * engine will reject. See {@link FEATURES.PARTIAL_INDEX}.
+   * MySQL has none, and `UnsupportedDialectFeatureError` is thrown.
+   * A SQL Server filtered index takes only a column compared with a
+   * constant, `IN` and `IS [NOT] NULL`, joined by `AND`; another
+   * expression throws `InvalidDdlError`, and raw SQL is printed as it
+   * is. See {@link FEATURES.PARTIAL_INDEX}.
    */
   where?: ExpressionNode
 }

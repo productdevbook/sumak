@@ -198,6 +198,12 @@ describe.runIf(enabled).each(enginesOf("mysql", "mariadb", "mssql"))("SQL files 
     const { columns, report } = await on.describe(statement)
     expect(columns.map((column) => column.name)).toEqual(["id", "total"])
     expect(report.tables).toEqual(["orders"])
+    expect(
+      await on.columns(
+        "-- @param id users.id\nDELETE FROM users WHERE id = :id RETURNING name, nick, upper(name) AS loud",
+      ),
+    ).toEqual(["name", "nick?", "loud?"])
+    expect((await on.problem("DELETE FROM users RETURNING nmae")).at).toBe("nmae")
   })
 
   it.runIf(mssql)("describes OUTPUT", async () => {

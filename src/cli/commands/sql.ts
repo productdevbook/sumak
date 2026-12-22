@@ -26,6 +26,8 @@ const DECLARATION = ".d.sql.ts"
 const HEADER = "// Written by `sumak sql types`. Do not edit.\n"
 
 const posix = (path: string): string => path.replaceAll("\\", "/")
+/** Git may check a file out with the line ends of Windows. */
+const readLf = (file: string): string => readFileSync(file, "utf8").replaceAll("\r\n", "\n")
 const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? "" : "s"}`
 
 /**
@@ -96,7 +98,7 @@ async function writeTypes(
   for (const [file, one] of described) {
     const target = declarationOf(file)
     const text = HEADER + emitDeclarations(one, project.schemaImport(file))
-    const old = existsSync(target) ? readFileSync(target, "utf8") : undefined
+    const old = existsSync(target) ? readLf(target) : undefined
     if (old === text) continue
     if (onlyCheck) wrong.push(`${show(target)}: ${old === undefined ? "missing" : "stale"}`)
     else writeFileSync(target, text)
@@ -104,7 +106,7 @@ async function writeTypes(
   for (const file of config.find((name) => name.endsWith(DECLARATION))) {
     // One without the header is somebody's own declaration of a SQL file.
     if (existsSync(sqlOf(file)) || !config.includes(sqlOf(file))) continue
-    if (!readFileSync(file, "utf8").startsWith(HEADER)) continue
+    if (!readLf(file).startsWith(HEADER)) continue
     if (onlyCheck) wrong.push(`${show(file)}: left over, there is no ${show(sqlOf(file))}`)
     else rmSync(file)
   }

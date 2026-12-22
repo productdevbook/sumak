@@ -80,7 +80,9 @@ describe("a schema written in SQL", () => {
       const response = await read(sql)
       if (!response.ok) throw new Error(response.message)
       const script = schemaJavaScript(response.code!)
-      expect(words(script)).toBe(words(stripTypeScriptTypes(response.code!)))
+      // Node leaves spaces where a type argument was.
+      const calls = (code: string) => words(code).replaceAll(" (", "(")
+      expect(calls(script)).toBe(calls(stripTypeScriptTypes(response.code!)))
     },
     60_000,
   )

@@ -229,7 +229,6 @@ export async function introspectMssql(
       }
       if (r.has_filter && r.filter_definition) {
         g.where = stripOuterParens(r.filter_definition)
-        g.undeclarable = "it has a filter"
       }
       byName.set(r.index_name, g)
     }

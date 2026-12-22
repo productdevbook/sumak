@@ -92,8 +92,8 @@ src/plugin/
   table-key.ts types.ts validate-targets.ts validators.ts with-schema.ts
 src/printer/
   aggregate-filter.ts base.ts cast-types.ts copy.ts ddl-roles.ts ddl-types.ts ddl.ts
-  debug-literal.ts distinct-on.ts dml-sources.ts excluded.ts function-tables.ts json-from.ts
-  like-insensitive.ts lock-hints.ts mssql.ts mysql.ts openjson.ts order-nulls.ts pg.ts
+  debug-literal.ts distinct-on.ts dml-sources.ts excluded.ts function-tables.ts integers.ts
+  json-from.ts like-insensitive.ts lock-hints.ts mssql.ts mysql.ts openjson.ts order-nulls.ts pg.ts
   ranked-select.ts repeatable.ts row-count.ts row-values.ts search.ts set-operation.ts sqlite.ts
   tcl.ts types.ts
 src/query/
@@ -118,7 +118,7 @@ src/sql/
 src/sql/mssql/
   connect.ts index.ts one-statement.ts types.ts
 src/sql/mysql/
-  index.ts types.ts
+  index.ts returning.ts types.ts
 src/sql/pg/
   columns.ts index.ts node-tree.ts nullability.ts pglite.ts types.ts
 src/sql/sqlite/
@@ -153,7 +153,7 @@ What the directories hold:
 - `src/testing/`: the cases of `driverContract()`: `cases.ts` (each case, and what replaces it when the capabilities rule it out), `database.ts` (the `sumak_conf_*` tables), `counting.ts` (proves that a refused call sent nothing), `assert.ts`; and `test-db.ts` (`testDb()`: an instance with its schema created, `testTransaction()`: a transaction rolled back after a test). It imports no test runner and no client. What each does on an abort, a timeout, a failed ROLLBACK and a broken-off stream is in `docs/runtime-guarantees.md`.
 - `src/migrate/`: diff, runner, schema objects, routines, policies, live readers per dialect; `migrator.ts` (`createMigrator`: applies migration files), `files.ts` and `split-sql.ts` (file names, checksums, headers and statements), `history.ts` (the table `sumak_migrations`), `snapshot.ts` (`serializeSchema`), `lint.ts` (`lintPlan`), `online.ts` (`safe` and `CONCURRENTLY`), `data-checks.ts` (rows a step would fail on).
 - `src/introspect/`: catalog readers per dialect, `generateSchemaCode`.
-- `src/cli/`: `sumak migrate <subcommand>`, `sumak introspect` and `defineConfig` (`sumak/cli`).
+- `src/cli/`: `sumak migrate <subcommand>`, `sumak introspect`, `sumak sql check|types|build` and `defineConfig` (`sumak/cli`).
 - `src/normalize/`, `src/optimize/`: exact NbE normalization; opt-in rewrite rules (`createRule`).
 - `src/ns/tx.ts`: `tx`, the TCL node factories (public).
 - `src/utils/`: `bind.ts` (the parameter rule: plain values, `sql.json`, `sql.array`), `limits.ts` (parameter, row and name limits, checked at compile), `like.ts` (`escapeLike`), `integer.ts`, `json-path.ts`, `identifier.ts`.
@@ -162,7 +162,7 @@ What the directories hold:
 
 ## Public API
 
-The public API is the new core in `src/query`. Internals (AST factories, printer classes, DDL builder classes, normalize and optimize internals, plugin classes) are not exported. The breaking changes of each version, 0.2 to 0.8, are in [MIGRATION.md](./MIGRATION.md).
+The public API is the new core in `src/query`. Internals (AST factories, printer classes, DDL builder classes, normalize and optimize internals, plugin classes) are not exported. The breaking changes of each version, 0.2 to 0.9, are in [MIGRATION.md](./MIGRATION.md).
 
 - `sumak({ dialect, schema, driver?, plugins?, hooks?, onQuery?, onQueryError?, log?, sqlComments?, defaults?, errors?, inList?, normalize?, optimize?, maxParameters? })` (`optimize: { rules }`, `defaults: { timeoutMs }`, no limit by default, `errors: { params, wrapDriverErrors, callSite }`) returns `Sumak<S, D>`. `tables` is gone: the schema is `defineSchema({ tables, relations?, casing?, enums?, schemas?, sequences?, roles?, grants? })` with the chained `.views()`, `.functions()`, `.triggers()`, `.rls()` and `.policies()`.
 - The dialect is in the type. `Dialect<D>` and `Supports<D, F>` gate statements (RETURNING, ON CONFLICT, MERGE, UPDATE ... FROM, ...) at compile time; functions a database lacks are not exported from its entry. A dialect carries the server version it targets (the oldest supported release when none is given); a feature newer than it throws `UnsupportedDialectFeatureError` at compile, and a literal version also narrows the types. Anything else that is unsupported throws the same error at compile. A statement over the database's parameter or row limit throws `ParameterLimitError`, a name over its limit `IdentifierTooLongError`.
@@ -190,7 +190,7 @@ The public API is the new core in `src/query`. Internals (AST factories, printer
 
 ### Sub-paths
 
-`sumak`, `sumak/pg`, `sumak/mysql`, `sumak/sqlite`, `sumak/mssql` (dialect, its functions and the column types only that database has: `vector`, `inet`, `tinyint`, `blob`, `nvarchar`, ...), `sumak/ddl`, `sumak/migrate`, `sumak/introspect`, `sumak/validate` (`insertSchema`, `updateSchema`, `selectSchema` as Standard Schemas), `sumak/otel`, `sumak/testing` (`driverContract()`, `testDb()`, `testTransaction()`, experimental), `sumak/cli`, `sumak/drivers/pg`, `sumak/drivers/mysql2`, `sumak/drivers/better-sqlite3`, `sumak/drivers/node-sqlite`, `sumak/drivers/bun-sql`, `sumak/drivers/bun-sqlite`, `sumak/drivers/d1`, `sumak/drivers/libsql`, `sumak/drivers/mssql`, `sumak/drivers/neon-http`, `sumak/drivers/pglite`, `sumak/drivers/postgres-js`.
+`sumak`, `sumak/pg`, `sumak/mysql`, `sumak/sqlite`, `sumak/mssql` (dialect, its functions and the column types only that database has: `vector`, `inet`, `tinyint`, `blob`, `nvarchar`, ...), `sumak/ddl`, `sumak/migrate`, `sumak/introspect`, `sumak/validate` (`insertSchema`, `updateSchema`, `selectSchema` as Standard Schemas), `sumak/otel`, `sumak/testing` (`driverContract()`, `testDb()`, `testTransaction()`, experimental), `sumak/sql` (what a `.sql` file typed by `tsc` is made of), `sumak/sql/register` (loads SQL files at run time in Node, Bun and Deno), `sumak/sql/plugin` (`viteSqlFiles`, `rolldownSqlFiles`, `esbuildSqlFiles`, `bunSqlFiles`), `sumak/cli`, `sumak/drivers/pg`, `sumak/drivers/mysql2`, `sumak/drivers/better-sqlite3`, `sumak/drivers/node-sqlite`, `sumak/drivers/bun-sql`, `sumak/drivers/bun-sqlite`, `sumak/drivers/d1`, `sumak/drivers/libsql`, `sumak/drivers/mssql`, `sumak/drivers/neon-http`, `sumak/drivers/pglite`, `sumak/drivers/postgres-js`.
 
 `sumak/migrate` exports `diffSchemas`, `planMigration`, `applyMigration`, `runPlan`, `readLiveSchema`, `createMigrator`, `serializeSchema`, `splitMigrationSql`, `lintPlan` and the migration errors; `sumak/cli` exports `defineConfig`, `readMigrationFiles`, `runCli` and `CliError`.
 
@@ -379,4 +379,4 @@ bun run release        # test && build && bumpp (tag push triggers npm publish i
 - **No code without tests** — PR must include tests for all new/changed code
 - Run all: `bun run test`
 - Run single: `bunx vitest run test/<path>.test.ts`
-- **Current:** 763 test files (`find test -name "*.test.ts"`); test count not re-measured, CI reports it
+- **Current:** 764 test files (`find test -name "*.test.ts"`); test count not re-measured, CI reports it
