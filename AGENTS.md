@@ -98,9 +98,9 @@ src/printer/
   aggregate-filter.ts base.ts cast-types.ts copy.ts ddl-fts5.ts ddl-functions.ts ddl-maintenance.ts
   ddl-partitions.ts ddl-policies.ts ddl-roles.ts ddl-sequences.ts ddl-triggers.ts ddl-types.ts
   ddl.ts debug-literal.ts distinct-on.ts dml-sources.ts excluded.ts function-tables.ts integers.ts
-  json-from.ts like-insensitive.ts lock-hints.ts merging.ts mssql.ts mysql.ts openjson.ts
-  order-nulls.ts pg-value-types.ts pg.ts ranked-select.ts repeatable.ts row-count.ts row-values.ts
-  search.ts set-operation.ts sqlite.ts tcl.ts types.ts
+  json-from.ts like-insensitive.ts lock-hints.ts merging.ts mssql.ts mysql-group.ts mysql.ts
+  openjson.ts order-nulls.ts pg-value-types.ts pg.ts ranked-select.ts repeatable.ts row-count.ts
+  row-values.ts search.ts set-operation.ts sqlite.ts tcl.ts types.ts
 src/query/
   batch-item.ts catalog-refs.ts context.ts copy-into.ts count-query.ts cte.ts delete.ts
   derived-table.ts expression.ts freeze.ts function-results.ts functions-mssql.ts functions-mysql.ts

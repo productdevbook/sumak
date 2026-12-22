@@ -6,6 +6,7 @@ import { ParameterLimitError } from "../../src/errors.ts"
 import { multiTenant } from "../../src/plugin/factories.ts"
 import type { SumakPlugin } from "../../src/plugin/types.ts"
 import { and, exists, or, val } from "../../src/query/expression.ts"
+import { concat, count, greatest, jsonBuildObject, upper } from "../../src/query/functions.ts"
 import { sql } from "../../src/query/sql.ts"
 import { statementKey } from "../../src/query/statement-key.ts"
 import { withReplicas } from "../../src/replicas.ts"
@@ -90,6 +91,9 @@ function outcome(compile: () => CompiledQuery): Outcome {
   }
 }
 
+/** `name` joined to itself by a value. */
+const joined = (users: Loose, by: string) => concat(users.name, by, users.name)
+
 type Make = (db: Loose, n: number) => { toSQL(): CompiledQuery }
 
 const day = (n: number): Date => new Date(Date.UTC(2024, 0, n + 1))
@@ -166,6 +170,39 @@ const queries: Record<string, Make> = {
       .selectFrom("users")
       .select("id")
       .where(({ users }: Loose) => sql`${users.id} > ${n}`),
+  "a grouped expression used again": (db, n) =>
+    db
+      .selectFrom("users")
+      .groupBy(({ users }: Loose) => [joined(users, `s${n}`)])
+      .select(({ users }: Loose) => ({
+        x: joined(users, `s${n}`),
+        loud: upper(joined(users, `s${n}`)),
+      }))
+      .having(({ users }: Loose) => joined(users, `s${n}`).neq(`s${n}`))
+      .orderBy(({ users }: Loose) => joined(users, `s${n}`)),
+  "a grouped expression beside one whose value is the same in one call": (db, n) =>
+    db
+      .selectFrom("users")
+      .select(({ users }: Loose) => ({ x: joined(users, "s2") }))
+      .groupBy(({ users }: Loose) => [joined(users, `s${n}`), users.name]),
+  "a grouped expression and an equal value elsewhere": (db, n) =>
+    db
+      .selectFrom("users")
+      .select(({ users }: Loose) => ({ x: joined(users, `s${n}`) }))
+      .where(({ users }: Loose) => users.name.neq(`s${n}`))
+      .groupBy(({ users }: Loose) => [joined(users, `s${n}`)]),
+  "a distinct output ordered by a copy": (db, n) =>
+    db
+      .selectFrom("users")
+      .orderBy(({ users }: Loose) => joined(users, "s2"))
+      .select(({ users }: Loose) => ({ x: joined(users, `s${n}`) }))
+      .distinct(),
+  "functions that cast by the value": (db, n) =>
+    db.selectFrom("users").select({
+      top: greatest(n, n % 2 === 0 ? 1.5 : 1),
+      n: count(n % 2 === 0 ? n : (`${n}` as Loose)),
+      made: jsonBuildObject({ big: n === 3 ? 2n ** 70n : 1n, day: day(n) }),
+    }),
   "a set operation": (db, n) =>
     db
       .selectFrom("users")
@@ -325,6 +362,25 @@ const lookalikes: Record<string, Make> = {
     db.selectFrom("pairs").select(({ pairs }: Loose) => ({ a: pairs.a, v: val(day(1)) })),
   "output of a bigint": (db) =>
     db.selectFrom("pairs").select(({ pairs }: Loose) => ({ a: pairs.a, v: val(1n as Loose) })),
+  ...Object.fromEntries(
+    Object.entries<[unknown, unknown]>({
+      integers: [1, 2],
+      strings: ["a", "b"],
+      "an integer and a fraction": [1, 2.5],
+      "a fraction and an integer": [2.5, 1],
+      "an integer and null": [1, null],
+      booleans: [true, false],
+      dates: [day(1), day(2)],
+      bigints: [1n, 2n],
+      "bigints past 64 bits": [1n, 2n ** 70n],
+    }).flatMap(([title, [a, b]]): [string, Make][] => [
+      [
+        `greatest of ${title}`,
+        (db) => db.selectFrom("pairs").select({ v: greatest(a as Loose, b as Loose) }),
+      ],
+      [`count of ${title}`, (db) => db.selectFrom("pairs").select({ v: count(a), w: count(b) })],
+    ]),
+  ),
   "label x": (db) => db.selectFrom("pairs").select("a").label("x"),
   "label y": (db) => db.selectFrom("pairs").select("a").label("y"),
 }
@@ -381,6 +437,25 @@ describe("statementKey", () => {
         { userId: 2, title: "b" },
       ]),
     )
+  })
+
+  it("tells values apart whose type decides the text", () => {
+    const db = make("pg")
+    const text = (...args: unknown[]): string =>
+      db
+        .selectFrom("pairs")
+        .select({ v: greatest(...(args as [Loose, Loose])) })
+        .toSQL().sql
+    const cold = [text(1, 2), text("a", "b"), text(1n, 2n ** 70n)]
+    expect(cold).toEqual([
+      'SELECT GREATEST($1::int4, $2::int4) AS "v" FROM "pairs"',
+      'SELECT GREATEST($1, $2) AS "v" FROM "pairs"',
+      'SELECT GREATEST($1::numeric, $2::numeric) AS "v" FROM "pairs"',
+    ])
+    for (let i = 0; i < 3; i++) {
+      expect([text(3, 4), text("c", "d"), text(3n, 2n ** 71n)]).toEqual(cold)
+      expect(text(3n, 4n)).toBe('SELECT GREATEST($1::int8, $2::int8) AS "v" FROM "pairs"')
+    }
   })
 
   it("refuses what it does not cover", () => {
@@ -501,6 +576,20 @@ describe("what still happens for a statement whose text is kept", () => {
           .insertInto("pairs")
           .values({ a: `${n}` })
           .orIgnore(),
+    ],
+    [
+      "GROUP BY of a value",
+      "mssql",
+      (db) =>
+        db
+          .selectFrom("pairs")
+          .select("a")
+          .groupBy(({ pairs }: Loose) => [pairs.a]),
+      (db, n) =>
+        db
+          .selectFrom("pairs")
+          .select({ v: val(n) })
+          .groupBy(() => [val(n)]),
     ],
   ])("refuses %s on %s every time, as the first time", (feature, name, allowed, refused) => {
     const db = make(name)

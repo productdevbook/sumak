@@ -10,7 +10,7 @@ import { sql } from "../../src/query/sql.ts"
 import { integer, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
-import { COPY_CASES, GROUP_CASES, GROUP_TABLE } from "./computed-group-cases.ts"
+import { GROUP_CASES, GROUP_TABLE } from "./computed-group-cases.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
@@ -52,9 +52,7 @@ describe.each([
       .exec()
   })
 
-  it.each(Object.entries({ ...GROUP_CASES, ...COPY_CASES }))("GROUP BY: %s", (_case, run) =>
-    run({ dialect, driver }),
-  )
+  it.each(Object.entries(GROUP_CASES))("GROUP BY: %s", (_case, run) => run({ dialect, driver }))
 
   it("selects, filters, orders and groups", async () => {
     expect(

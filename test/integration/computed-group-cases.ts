@@ -79,10 +79,18 @@ export const GROUP_CASES: Record<string, (target: GroupTarget) => Promise<void>>
       { hundred: 2006, renamed: "Hopper" },
     ])
   },
-}
-
-/** Copies inside another expression and in HAVING, where MySQL reads no column that is not selected. */
-export const COPY_CASES: Record<string, (target: GroupTarget) => Promise<void>> = {
+  "distinct(), with orderBy() before select()": async (target) => {
+    const rows = await from(target).orderBy("full", "DESC").select("full").distinct().many()
+    expect(rows).toEqual([{ full: GRACE }, { full: ADA }])
+  },
+  "HAVING on a field that is not selected": async (target) => {
+    const rows = await from(target)
+      .select({ n: count() })
+      .groupBy("full")
+      .having(({ cg_people: p }) => p.full.eq(ADA))
+      .many()
+    expect(rows).toEqual([{ n: 2 }])
+  },
   "copies in the select list, HAVING and ORDER BY": async (target) => {
     const rows = await from(target)
       .select("full")
