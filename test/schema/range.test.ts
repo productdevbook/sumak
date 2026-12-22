@@ -16,7 +16,7 @@ import {
   tstzrange,
 } from "../../src/pg.ts"
 import type { BoundedRange, Range, RangeInput } from "../../src/pg.ts"
-import type { InferInsertModel, InferSelectModel } from "../../src/schema/types.ts"
+import type { InferInsertModel, InferSelectModel, Writable } from "../../src/schema/types.ts"
 
 const object = { mode: "object" } as const
 const codecs = {
@@ -66,7 +66,7 @@ describe("the range factories", () => {
       d: BoundedRange<string>[]
     }>()
     type Insert = InferInsertModel<typeof table>
-    expectTypeOf<Insert["b"]>().toEqualTypeOf<RangeInput<Date | string>>()
+    expectTypeOf<Insert["b"]>().toEqualTypeOf<Writable<RangeInput<Date | string>>>()
     const value: RangeInput<number> = { from: 1, to: null }
     expect(value).toBeDefined()
     // @ts-expect-error an open end is null, never left out
@@ -107,7 +107,7 @@ describe("a range in object mode", () => {
       ],
       "{[1,3),[5,)}",
     ],
-  ] as const)("%s writes %j", (type, value, text) => {
+  ] as const)("%s writes value %#", (type, value, text) => {
     expect(codecs[type].encode(value, "pg")).toBe(text)
   })
 
