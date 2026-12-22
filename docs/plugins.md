@@ -2,8 +2,6 @@
 
 <!-- docs:use getting-started#instances -->
 
-The examples use the schema and `db` of [Getting started](./getting-started.md#quick-start).
-
 Plugins are plain factory functions — no `new`, no class imports. They rewrite the AST of every statement, so a plugin cannot be skipped: there is no way to print a query without them. A plugin option that names a table or column the schema does not have throws when the instance is created (and in `db.use()`):
 
 ```text
