@@ -113,6 +113,7 @@ const expressions = {
     visible: [true],
     castType: ["jsonb", "int4"],
     affinity: ["integer"],
+    repeat: [{}],
   }),
   binary_op: sample<BinaryOpNode>({ type: "binary_op", op: "=", left: id, right: one }, where, {
     op: ["<>", "LIKE", "AND"],
@@ -152,6 +153,7 @@ const expressions = {
     // Printed by nothing; the label of the statement is on its own node.
     label: [],
     exprs: [[id]],
+    repeat: [{}],
   }),
   subquery: sample<SubqueryNode>({ type: "subquery", query: other }, where, {
     query: [selectNode("posts", "title"), where(one)],

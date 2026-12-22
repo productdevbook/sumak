@@ -174,7 +174,10 @@ describe("a field of withComputed()", () => {
         },
       })
     const { sql: text } = named.toSQL()
-    expect(text).toContain('CONCAT("author"."first_name", "author"."last_name")')
+    expect(text).toContain(
+      '(SELECT CONCAT("first_name", "last_name") AS "fullName" FROM "users" AS "author" ' +
+        'WHERE (("id" = "posts"."user_id") AND (CONCAT("first_name", "last_name") != $1)) LIMIT $2)',
+    )
     expectTypeOf<(typeof named)["__row"]>().toEqualTypeOf<{
       id: number
       author: { fullName: string } | null
@@ -497,7 +500,12 @@ describe("plugins and a computed field", () => {
       .select("fullName")
       .toSQL()
     expect(joined.params).toEqual([7])
-    expect(joined.sql).toContain('CONCAT("users"."first_name", "users"."last_name")')
+    expect(joined.sql).toBe(
+      'SELECT CONCAT("users"."firstName", "users"."lastName") AS "fullName" FROM "posts" ' +
+        'RIGHT JOIN (SELECT "users"."id", "users"."first_name" AS "firstName", "users"."last_name" AS "lastName", ' +
+        '"users"."nick", "users"."tenant_id" AS "tenantId", "users"."deleted_at" AS "deletedAt" FROM "users" ' +
+        'WHERE (("users"."tenant_id" = $1) AND ("deleted_at" IS NULL))) AS "users" ON ("posts"."user_id" = "users"."id")',
+    )
     const none = sumak({
       dialect: pgDialect(),
       schema,

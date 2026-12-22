@@ -249,7 +249,7 @@ const { expr, select } = fc.letrec<Tied>((tie) => {
         joins: fc.array(join, { maxLength: 1 }),
         where: fc.option(some, { nil: undefined, freq: 4 }),
         groupBy: fc.oneof(
-          { weight: 5, arbitrary: fc.constant([]) },
+          { weight: 5, arbitrary: fc.constant<ExpressionNode[]>([]) },
           { weight: 1, arbitrary: list },
         ),
         having: rarely(some),

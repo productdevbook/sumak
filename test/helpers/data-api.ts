@@ -54,7 +54,11 @@ function scalarOf(text: string, type: string): DataApiField {
     case "float8":
       return { doubleValue: Number(text) }
     case "bytea":
-      return { blobValue: new Uint8Array(Buffer.from(text.slice(2), "hex")) }
+      return {
+        blobValue: Uint8Array.from(text.slice(2).match(/../g) ?? [], (byte) =>
+          Number.parseInt(byte, 16),
+        ),
+      }
     case "timestamptz":
       return { stringValue: text.replace(/\+00$/, "") }
     default:

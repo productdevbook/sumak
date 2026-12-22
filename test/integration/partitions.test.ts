@@ -203,8 +203,8 @@ describe("introspection of partitioned tables", () => {
       partitionBy: { range: ["madeAt", "id"] },
       partitions: {
         "logs-rest": "default",
-        logs_a: { to: ["2026-01-01", 5] },
-        logs_b: { from: ["2026-01-01", 5], to: ["2027-01-01", {"value":"MINVALUE"}] },
+        logs_a: { to: ["2026-01-01",5] },
+        logs_b: { from: ["2026-01-01",5], to: ["2027-01-01",{"value":"MINVALUE"}] },
       },
       constraints: {`)
   })

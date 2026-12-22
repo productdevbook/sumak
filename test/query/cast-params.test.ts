@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { arrayContains, coalesce, max, sum } from "../../src/pg.ts"
+import { val } from "../../src/query/expression.ts"
+import type { Expression } from "../../src/query/expression.ts"
 import {
   integer,
   jsonb,
@@ -18,7 +20,7 @@ import { mockCapabilities, mockDriver } from "../helpers/driver.ts"
 
 const mood = namedEnum("mood", ["sad", "ok"])
 const schema = defineSchema({
-  enums: { mood },
+  enums: [mood],
   tables: {
     items: {
       id: uuid().primaryKey(),
@@ -123,7 +125,11 @@ describe("a driver that declares castParams", () => {
     ],
     [
       "arithmetic, for a number given as text",
-      () => from().where(({ items }) => items.price.add("1.5").gt(items.price)),
+      () =>
+        from().where(({ items }) => {
+          const price = items.price as Expression<any>
+          return price.add(val<any>("1.5")).gt(price)
+        }),
       '(("price" + $1::numeric) > "price")',
     ],
   ])("casts beside %s", (_name, query, where) => {

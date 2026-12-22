@@ -36,7 +36,9 @@ function elementType(dataType: string): string {
 }
 
 /** The PostgreSQL type a parameter of this column is cast to, without a length or a precision. */
-export function castTypeOf(def: ColumnDef): string | undefined {
+export function castTypeOf(
+  def: Pick<ColumnDef, "dataType" | "dialectTypes" | "arrayDims">,
+): string | undefined {
   const declared = (def.dialectTypes === undefined ? def.dataType : def.dialectTypes.pg)?.trim()
   if (declared === undefined) return undefined
   const element = declared.replace(/(?:\s*\[\d*\])+$/, "")
