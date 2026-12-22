@@ -116,6 +116,9 @@ The pages are in [`docs/`](./docs/index.md).
 - <a id="schema"></a>[Schema](./docs/schema.md): <a id="columns"></a>[Columns](./docs/schema.md#columns), <a id="column-names"></a>[Column names](./docs/schema.md#column-names), <a id="custom-column-types-and-type"></a>[Custom column types and `$type`](./docs/schema.md#custom-column-types-and-type), <a id="identity-columns"></a>[Identity columns](./docs/schema.md#identity-columns), <a id="application-side-defaults"></a>[Application-side defaults](./docs/schema.md#application-side-defaults), <a id="enumerated-text-columns"></a>[Enumerated text columns](./docs/schema.md#enumerated-text-columns), <a id="row-types-inferselectmodel-etc"></a>[Row types (`InferSelectModel`, etc.)](./docs/schema.md#row-types-inferselectmodel-etc), <a id="validators-from-the-schema"></a>[Validators from the schema](./docs/schema.md#validators-from-the-schema), <a id="enums-views-functions"></a>[Enums, views, functions](./docs/schema.md#enums-views-functions)
 - <a id="dialects"></a>[Dialects](./docs/dialects.md): <a id="what-a-dialect-does-not-support"></a>[What a dialect does not support](./docs/dialects.md#what-a-dialect-does-not-support), <a id="versions-and-mariadb"></a>[Versions and MariaDB](./docs/dialects.md#versions-and-mariadb), <a id="how-a-dialect-prints"></a>[How a dialect prints](./docs/dialects.md#how-a-dialect-prints), <a id="where-the-functions-exist"></a>[Where the functions exist](./docs/dialects.md#where-the-functions-exist)
 - [Playground](./docs/playground.md)
+- [Coming from Drizzle](./docs/coming-from-drizzle.md)
+- [Coming from Kysely](./docs/coming-from-kysely.md)
+- [What sumak does not do](./docs/what-sumak-does-not-do.md)
 
 **Recipes**
 
@@ -173,6 +176,7 @@ The pages are in [`docs/`](./docs/index.md).
 - [Dialect matrix](./docs/dialect-matrix.md)
 - [Import map](./docs/import-map.md)
 - <a id="architecture"></a>[Architecture](./docs/architecture.md): <a id="why-ast-first"></a>[Why AST-first?](./docs/architecture.md#why-ast-first), <a id="key-design-decisions"></a>[Key design decisions](./docs/architecture.md#key-design-decisions)
+- [Rules for assistants](./docs/rules-for-assistants.md)
 
 ## Benchmarks
 
