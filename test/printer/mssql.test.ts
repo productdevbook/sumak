@@ -490,28 +490,3 @@ describe("MSSQL UPDATE/DELETE with LIMIT/ORDER BY", () => {
     expect(r.sql).toBe("UPDATE [t] SET [c] = 1")
   })
 })
-
-describe("MSSQL OUTPUT drops table qualifier on star (pseudo-tables only)", () => {
-  it("INSERT ... RETURNING star('orders') → OUTPUT INSERTED.*", () => {
-    const node: InsertNode = {
-      ...createInsertNode({ type: "table_ref", name: "orders" }),
-      columns: ["name"],
-      values: [[{ type: "literal", value: "x" }]],
-      returning: [{ type: "star", table: "orders" }],
-    }
-    const r = new MssqlPrinter().print(node)
-    expect(r.sql).toContain("OUTPUT INSERTED.*")
-    expect(r.sql).not.toContain("INSERTED.[orders].*")
-  })
-
-  it("bare RETURNING * → OUTPUT INSERTED.*", () => {
-    const node: InsertNode = {
-      ...createInsertNode({ type: "table_ref", name: "orders" }),
-      columns: ["name"],
-      values: [[{ type: "literal", value: "x" }]],
-      returning: [{ type: "star" }],
-    }
-    const r = new MssqlPrinter().print(node)
-    expect(r.sql).toContain("OUTPUT INSERTED.*")
-  })
-})

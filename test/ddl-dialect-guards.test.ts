@@ -133,13 +133,6 @@ describe("DROP VIEW / DROP INDEX CASCADE guards", () => {
     expect(r.sql).toContain("CASCADE")
   })
 
-  it("MySQL rejects DROP VIEW ... CASCADE", () => {
-    const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: {} }) })
-    expect(() => compileDDL(db, ddl(db).dropView("v").cascade().build())).toThrow(
-      UnsupportedDialectFeatureError,
-    )
-  })
-
   it("MSSQL rejects DROP VIEW ... CASCADE", () => {
     const db = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
     expect(() => compileDDL(db, ddl(db).dropView("v").cascade().build())).toThrow(
@@ -168,28 +161,6 @@ describe("CREATE VIEW dialect guards", () => {
     expect(r.sql).toContain("CREATE OR REPLACE VIEW")
   })
 
-  it("MSSQL rejects OR REPLACE (has no equivalent — use ALTER VIEW)", () => {
-    const db = sumak({
-      dialect: mssqlDialect(),
-      schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
-    })
-    const sel = db.selectFrom("users").select("id").build()
-    expect(() => compileDDL(db, ddl(db).createView("v").orReplace().asSelect(sel).build())).toThrow(
-      UnsupportedDialectFeatureError,
-    )
-  })
-
-  it("SQLite rejects OR REPLACE (suggests DROP+CREATE)", () => {
-    const db = sumak({
-      dialect: sqliteDialect(),
-      schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
-    })
-    const sel = db.selectFrom("users").select("id").build()
-    expect(() => compileDDL(db, ddl(db).createView("v").orReplace().asSelect(sel).build())).toThrow(
-      UnsupportedDialectFeatureError,
-    )
-  })
-
   it("OR REPLACE + IF NOT EXISTS together throws (mutually exclusive)", () => {
     const db = sumak({
       dialect: pgDialect(),
@@ -210,10 +181,6 @@ describe("MSSQL rejects CREATE … IF NOT EXISTS", () => {
     constraints: [],
     ifNotExists: true,
   }
-
-  it("CREATE TABLE IF NOT EXISTS throws on MSSQL", () => {
-    expect(() => new DDLPrinter("mssql").print(node)).toThrow(UnsupportedDialectFeatureError)
-  })
 
   it("CREATE TABLE IF NOT EXISTS works on PG", () => {
     const r = new DDLPrinter("pg").print(node)

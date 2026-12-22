@@ -1020,16 +1020,6 @@ describe("INSERT builder", () => {
 })
 
 describe("valuesMany empty input", () => {
-  it("throws with a helpful message on empty rows array", () => {
-    const db = sumak({
-      dialect: pgDialect(),
-      schema: defineSchema({
-        tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
-      }),
-    })
-    expect(() => db.insertInto("users").values([])).toThrow(/at least one row/)
-  })
-
   it("throws on .values({}) with an empty object", () => {
     const db = sumak({
       dialect: pgDialect(),

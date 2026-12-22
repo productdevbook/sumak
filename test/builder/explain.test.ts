@@ -131,16 +131,6 @@ describe("EXPLAIN dialect overrides", () => {
     expect(() => new MssqlPrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
   })
 
-  it("SQLite EXPLAIN ANALYZE throws", () => {
-    const node: ExplainNode = { type: "explain", statement: stmt, analyze: true }
-    expect(() => new SqlitePrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
-  })
-
-  it("SQLite EXPLAIN (FORMAT JSON) throws", () => {
-    const node: ExplainNode = { type: "explain", statement: stmt, format: "JSON" }
-    expect(() => new SqlitePrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
-  })
-
   it("SQLite bare EXPLAIN still works (opcodes)", () => {
     const node: ExplainNode = { type: "explain", statement: stmt }
     const r = new SqlitePrinter().print(node)

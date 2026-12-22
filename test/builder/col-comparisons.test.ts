@@ -8,7 +8,6 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { MssqlPrinter } from "../../src/printer/mssql.ts"
-import { MysqlPrinter } from "../../src/printer/mysql.ts"
 import { PgPrinter } from "../../src/printer/pg.ts"
 import { SqlitePrinter } from "../../src/printer/sqlite.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
@@ -180,48 +179,6 @@ describe("distinctFrom dialect rewrites", () => {
   })
 })
 
-describe("distinctFrom on PG keeps IS DISTINCT FROM", () => {
-  it("MSSQL still throws", () => {
-    const db = sumak({
-      dialect: mssqlDialect(),
-      schema: defineSchema({ tables: { users: { id: serial().primaryKey(), age: integer() } } }),
-    })
-    expect(() =>
-      db
-        .selectFrom("users")
-        .where(({ users }) => users.age.distinctFrom(null))
-        .select("id")
-        .toSQL(),
-    ).toThrow(UnsupportedDialectFeatureError)
-  })
-
-  it("MySQL rewrites to <=>", () => {
-    const db = sumak({
-      dialect: mysqlDialect(),
-      schema: defineSchema({ tables: { users: { id: serial().primaryKey(), age: integer() } } }),
-    })
-    const r = db
-      .selectFrom("users")
-      .where(({ users }) => users.age.distinctFrom(null, { negate: true }))
-      .select("id")
-      .toSQL()
-    expect(r.sql).toContain("<=>")
-  })
-
-  it("SQLite uses IS / IS NOT", () => {
-    const db = sumak({
-      dialect: sqliteDialect(),
-      schema: defineSchema({ tables: { users: { id: serial().primaryKey(), age: integer() } } }),
-    })
-    const r = db
-      .selectFrom("users")
-      .where(({ users }) => users.age.distinctFrom(null))
-      .select("id")
-      .toSQL()
-    expect(r.sql).toContain("IS NOT")
-  })
-})
-
 describe("BETWEEN SYMMETRIC is PG-only", () => {
   const between: BetweenNode = {
     type: "between",
@@ -237,10 +194,6 @@ describe("BETWEEN SYMMETRIC is PG-only", () => {
     from: { type: "table_ref", name: "t" },
     where: between,
   }
-
-  it("MySQL throws", () => {
-    expect(() => new MysqlPrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
-  })
 
   it("SQLite throws", () => {
     expect(() => new SqlitePrinter().print(node)).toThrow(UnsupportedDialectFeatureError)

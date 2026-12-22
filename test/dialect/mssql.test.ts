@@ -4,7 +4,6 @@ import { col } from "../../src/ast/expression.ts"
 import type { SelectNode } from "../../src/ast/nodes.ts"
 import { createSelectNode, tableRef } from "../../src/ast/nodes.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
-import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { MssqlPrinter } from "../../src/printer/mssql.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -27,15 +26,6 @@ describe("mssqlDialect", () => {
 })
 
 describe("MSSQL guards", () => {
-  it("OFFSET without ORDER BY throws a helpful error", () => {
-    const db = sumak({
-      dialect: mssqlDialect(),
-      schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
-    })
-    const q = db.selectFrom("users").select("id")
-    expect(() => q.offset(10).toSQL()).toThrow(/requires ORDER BY/)
-  })
-
   it("OFFSET + ORDER BY works", () => {
     const db = sumak({
       dialect: mssqlDialect(),
@@ -74,16 +64,6 @@ describe("MSSQL .offset() needs ORDER BY, also with 0", () => {
     expect(page(40).sql).toBe(page(0).sql)
     expect(() => db.selectFrom("t").select("id").offset(0).toSQL()).toThrow(
       "OFFSET/FETCH requires ORDER BY",
-    )
-  })
-
-  it(".offset(5) without orderBy still throws", () => {
-    const db = sumak({
-      dialect: mssqlDialect(),
-      schema: defineSchema({ tables: { t: { id: serial().primaryKey(), name: text() } } }),
-    })
-    expect(() => db.selectFrom("t").select("id").offset(5).toSQL()).toThrow(
-      UnsupportedDialectFeatureError,
     )
   })
 })

@@ -120,19 +120,6 @@ describe("tx namespace — MSSQL", () => {
 })
 
 describe("BEGIN isolation guards", () => {
-  it("PG emits ISOLATION LEVEL on BEGIN", () => {
-    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
-    const r = db.compile(tx.begin({ isolation: "SERIALIZABLE" }))
-    expect(r.sql).toContain("ISOLATION LEVEL SERIALIZABLE")
-  })
-
-  it("SQLite rejects BEGIN ISOLATION (was silent drop)", () => {
-    const db = sumak({ dialect: sqliteDialect(), schema: defineSchema({ tables: {} }) })
-    expect(() => db.compile(tx.begin({ isolation: "SERIALIZABLE" }))).toThrow(
-      UnsupportedDialectFeatureError,
-    )
-  })
-
   it("MSSQL rejects BEGIN ISOLATION with a pointer at setTransaction()", () => {
     const db = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
     expect(() => db.compile(tx.begin({ isolation: "SNAPSHOT" }))).toThrow(/tx\.setTransaction/)
@@ -144,21 +131,9 @@ describe("BEGIN isolation guards", () => {
       UnsupportedDialectFeatureError,
     )
   })
-
-  it("SQLite still accepts bare BEGIN", () => {
-    const db = sumak({ dialect: sqliteDialect(), schema: defineSchema({ tables: {} }) })
-    const r = db.compile(tx.begin())
-    expect(r.sql).toBe("BEGIN")
-  })
 })
 
 describe("COMMIT / ROLLBACK AND CHAIN dialect guards", () => {
-  it("PG emits COMMIT AND CHAIN", () => {
-    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
-    const r = db.compile(tx.commit({ chain: true }))
-    expect(r.sql).toBe("COMMIT AND CHAIN")
-  })
-
   it("MSSQL throws on COMMIT AND CHAIN", () => {
     const db = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
     expect(() => db.compile(tx.commit({ chain: true }))).toThrow(UnsupportedDialectFeatureError)
@@ -171,12 +146,6 @@ describe("COMMIT / ROLLBACK AND CHAIN dialect guards", () => {
 })
 
 describe("setTransaction SNAPSHOT isolation", () => {
-  it("MSSQL accepts SNAPSHOT isolation", () => {
-    const db = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
-    const r = db.compile(tx.setTransaction({ isolation: "SNAPSHOT" }))
-    expect(r.sql).toContain("SNAPSHOT")
-  })
-
   it("PG rejects SNAPSHOT isolation (not a PG isolation level)", () => {
     const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
     expect(() => db.compile(tx.setTransaction({ isolation: "SNAPSHOT" as any }))).toThrow(

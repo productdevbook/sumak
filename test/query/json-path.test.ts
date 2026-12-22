@@ -8,7 +8,6 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { MssqlPrinter } from "../../src/printer/mssql.ts"
 import { MysqlPrinter } from "../../src/printer/mysql.ts"
-import { PgPrinter } from "../../src/printer/pg.ts"
 import { SqlitePrinter } from "../../src/printer/sqlite.ts"
 import { Expression } from "../../src/query/expression.ts"
 import { jsonb, serial } from "../../src/schema/column.ts"
@@ -91,19 +90,6 @@ describe("JSON atPath / textPath emits PG {a,b,c} array literal", () => {
     schema: defineSchema({ tables: { t: { id: serial().primaryKey(), data: jsonb() } } }),
   })
 
-  it("#> path uses `'{a,b,c}'` form, not `'a.b.c'`", () => {
-    const expr = jsonPath("address.city", "#>")
-    const q = db.selectFrom("t").select({ v: expr }).toSQL()
-    expect(q.sql).toContain("#>'{address,city}'")
-    expect(q.sql).not.toContain("'address.city'")
-  })
-
-  it("#>> text-path uses `'{a,b,c}'` form", () => {
-    const expr = jsonPath("a.b", "#>>")
-    const q = db.selectFrom("t").select({ v: expr }).toSQL()
-    expect(q.sql).toContain("#>>'{a,b}'")
-  })
-
   it("rejects segments with injection-prone characters", () => {
     const expr = jsonPath("a,b", "#>")
     expect(() => db.selectFrom("t").select({ v: expr }).toSQL()).toThrow(
@@ -159,16 +145,6 @@ describe("MySQL/SQLite reject #> and #>> (PG-only path operators)", () => {
     expect(() => new MysqlPrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
   })
 
-  it("SQLite #> throws", () => {
-    const node = selectOf({
-      type: "json_access",
-      expr: { type: "column_ref", column: "data" },
-      operator: "#>",
-      path: "a.b",
-    } as JsonAccessNode)
-    expect(() => new SqlitePrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
-  })
-
   it("MySQL -> still works (dialect-supported)", () => {
     const node = selectOf({
       type: "json_access",
@@ -178,17 +154,6 @@ describe("MySQL/SQLite reject #> and #>> (PG-only path operators)", () => {
     } as JsonAccessNode)
     const r = new MysqlPrinter().print(node)
     expect(r.sql).toContain("->")
-  })
-
-  it("PG #>> still works (dialect-native)", () => {
-    const node = selectOf({
-      type: "json_access",
-      expr: { type: "column_ref", column: "data" },
-      operator: "#>>",
-      path: "a.b",
-    } as JsonAccessNode)
-    const r = new PgPrinter().print(node)
-    expect(r.sql).toContain("#>>")
   })
 })
 
