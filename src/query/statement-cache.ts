@@ -1,4 +1,4 @@
-import type { ASTNode, ExpressionNode, ParamNode } from "../ast/nodes.ts"
+import type { ExpressionNode, ParamNode } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
 import { describeNew, statementInfoOf } from "../driver/statement.ts"
 import type { StatementInfo } from "../driver/statement.ts"
@@ -9,7 +9,7 @@ import type { Printer } from "../printer/types.ts"
 import { RowCountCodec } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { CompiledQuery } from "../types.ts"
-import type { Draft } from "./draft.ts"
+import { Draft } from "./draft.ts"
 import { KeyWriter, kindOf } from "./statement-key.ts"
 
 const MOST_TEMPLATES = 500
@@ -56,7 +56,7 @@ export interface BoundParams {
   readonly binding?: Binding
 }
 
-type Compile = (node: ASTNode, bound?: BoundParams) => CompiledQuery
+type Compile = (draft: Draft, bound?: BoundParams) => CompiledQuery
 
 /** Gives every parameter an object and a position of its own. */
 class Numbered extends ASTWalker {
@@ -160,11 +160,11 @@ export class StatementCache {
   }
 
   /**
-   * What `compile(draft.node)` returns, for statements that no hook, rule or plugin sees but the
+   * What `compile(draft)` returns, for statements that no hook, rule or plugin sees but the
    * plugins that declare it. `context` is that of this call.
    */
   compile(draft: Draft, compile: Compile, context: unknown): CompiledQuery {
-    if (!key.write(draft.raw, draft.alias)) return compile(draft.node)
+    if (!key.write(draft.raw, draft.alias)) return compile(draft)
     const { hash } = key
     const params = key.take()
     const alike = this.#entries.get(hash)
@@ -172,20 +172,20 @@ export class StatementCache {
       for (const { tokens, template } of alike) {
         if (key.is(tokens)) {
           const late = template === null ? undefined : lateValues(template, context)
-          return late === undefined ? compile(draft.node) : this.#fill(template!, params, late)
+          return late === undefined ? compile(draft) : this.#fill(template!, params, late)
         }
       }
-      if (alike.length >= MOST_ALIKE) return compile(draft.node)
+      if (alike.length >= MOST_ALIKE) return compile(draft)
     }
     if (!this.#seen.has(hash)) {
       if (this.#seen.size >= MOST_SEEN) this.#seen.clear()
       this.#seen.add(hash)
-      return compile(draft.node)
+      return compile(draft)
     }
     this.#seen.delete(hash)
     const tokens = key.tokens()
     const first: BoundParams = {}
-    const query = compile(draft.node, first)
+    const query = compile(draft, first)
     const template = this.#learn(tokens, draft, params, query, first.nodes, compile)
     this.#keep(hash, { tokens, template })
     return query
@@ -222,7 +222,7 @@ export class StatementCache {
     const places = key.take()
     const binding: Binding = { perCall: false, template: true }
     const bound: BoundParams = { binding }
-    const { sql } = compile(draft.finished(numbered), bound)
+    const { sql } = compile(new Draft(numbered, draft.alias), bound)
     const sources: ContextValue[] = []
     const slots = slotsOf(bound.nodes, places, sources)
     if (binding.perCall || sql !== query.sql) return null

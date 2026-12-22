@@ -42,6 +42,7 @@ import type { Narrowed, Narrowing, NotNullRow } from "./row-types.ts"
 import type { Merge, Tables, TypeOfColumn, UniqueName } from "./scope.ts"
 import { tableProxies } from "./scope.ts"
 import type { TableAlias } from "./select.ts"
+import { unqualify } from "./unqualify.ts"
 import type {
   AliasedFields,
   Base,
@@ -73,7 +74,6 @@ import {
   predicateOf,
   rowReader,
   starNode,
-  stripAlias,
   writeTarget,
 } from "./write.ts"
 
@@ -194,7 +194,7 @@ export class InsertBuilder<
       unwrapPredicate,
     )
     assertConstantTarget(node)
-    return { where: stripAlias(node, this.#state.alias) }
+    return { where: unqualify(node, this.#state.alias) }
   }
 
   #assertSource(kind: string): void {
@@ -696,7 +696,7 @@ export class InsertBuilder<
       table: st.table,
       columns,
       values,
-      returning: st.returning.map((r) => stripAlias(r, st.alias)),
+      returning: st.returning.map((r) => unqualify(r, st.alias)),
       ctes: [...st.ctes],
     }
     if (source) node.source = source

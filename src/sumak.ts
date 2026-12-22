@@ -1204,8 +1204,11 @@ function seesStatements({ optimize, manager, hooks }: Core): boolean {
   )
 }
 
-/** Everything before the printer: hooks, rules, plugins, normalisation and the schema's names. */
-function lower(core: Core, node: ASTNode, binding?: Binding): ASTNode {
+/**
+ * Everything before the printer: hooks, rules, plugins, normalisation and the schema's names. With
+ * `alias` the columns lose that qualifier, which hooks, rules and plugins would still see.
+ */
+function lower(core: Core, node: ASTNode, binding?: Binding, alias?: string): ASTNode {
   let ast = runBeforeHooks(core, node)
   if (core.optimize) ast = optimize(ast, core.optimize)
   if (core.manager.rewrites()) {
@@ -1228,6 +1231,7 @@ function lower(core: Core, node: ASTNode, binding?: Binding): ASTNode {
     core.inList,
     core.dialect.engine === "mariadb",
     core.castParams,
+    alias,
   )
   ast = mapNames(annotated.node, nameMapOf(core.schema), annotated.functions)
   return withCatalogs(ast, core.schema.normalized)
@@ -1251,14 +1255,17 @@ function compileKept(core: Core, draft: Draft): CompiledQuery {
   if (seesStatements(core)) return compileWith(core, deepFreeze(draft.node))
   const { statements } = core
   if (core.inList === "array" || inNestedStatement() || statements.owner !== core.manager) {
-    return compileWith(core, draft.node)
+    return compileUnseen(core, draft)
   }
   core.assertAllowed?.(draft.raw)
-  return statements.compile(
-    draft,
-    (node, bound) => compileWith(core, node, bound?.binding, undefined, bound),
-    core.context,
-  )
+  return statements.compile(draft, (d, bound) => compileUnseen(core, d, bound), core.context)
+}
+
+/** Compiles a statement no code outside sumak sees; a plugin still gets it without the qualifier. */
+function compileUnseen(core: Core, draft: Draft, bound?: BoundParams): CompiledQuery {
+  return core.manager.rewrites()
+    ? compileWith(core, draft.node, bound?.binding, undefined, bound)
+    : compileWith(core, draft.raw, undefined, undefined, bound, draft.alias)
 }
 
 function compileWith(
@@ -1267,6 +1274,7 @@ function compileWith(
   binding?: Binding,
   options?: PrintOptions,
   bound?: BoundParams,
+  alias?: string,
 ): CompiledQuery {
   if (DDL_NODE_TYPE.test(node.type)) {
     throw new InvalidArgumentError(
@@ -1281,7 +1289,7 @@ function compileWith(
     )
   }
 
-  const ast = lower(core, node as ASTNode, binding)
+  const ast = lower(core, node as ASTNode, binding, alias)
   core.assertAllowed?.(ast)
   const printer = core.dialect.createPrinter()
   if (bound !== undefined) printer.bound = []

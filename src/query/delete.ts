@@ -59,7 +59,6 @@ import {
   qualifyReturning,
   sourceOf,
   writeTarget,
-  unqualifyStatement,
 } from "./write.ts"
 
 type Row<DB, T extends keyof DB & string> = SelectRow<DB, T>
@@ -548,8 +547,7 @@ export class DeleteBuilder<
         if (target) node.primaryKey = primaryKeyOf(target)
       }
     }
-    this.#built =
-      st.aliases.length === 1 ? new Draft(node, st.alias, unqualifyStatement) : new Draft(node)
+    this.#built = new Draft(node, st.aliases.length === 1 ? st.alias : undefined)
     return this.#built
   }
 

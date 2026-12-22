@@ -65,7 +65,6 @@ import {
   primaryKeyOf,
   qualifyReturning,
   sourceOf,
-  unqualifyStatement,
   writeTarget,
 } from "./write.ts"
 
@@ -670,8 +669,7 @@ export class UpdateBuilder<
       if (target) node.primaryKey = primaryKeyOf(target)
     }
     if (st.softDeleteMode) node.softDeleteMode = st.softDeleteMode
-    const draft =
-      st.aliases.length === 1 ? new Draft(node, st.alias, unqualifyStatement) : new Draft(node)
+    const draft = new Draft(node, st.aliases.length === 1 ? st.alias : undefined)
     if (!hasThunks(target, "onUpdateFn")) this.#built = draft
     return draft
   }

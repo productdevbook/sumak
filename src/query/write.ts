@@ -1,19 +1,13 @@
 import { param as rawParam } from "../ast/expression.ts"
 import type {
   ConflictKey,
-  DeleteNode,
   ExplainNode,
   ExpressionNode,
-  InsertNode,
   JoinNode,
-  MergeNode,
   OrderByNode,
-  SelectNode,
   SourceNode,
   TableRefNode,
-  UpdateNode,
 } from "../ast/nodes.ts"
-import { ASTWalker } from "../ast/walker.ts"
 import type { PlaceholderMarker } from "../builder/compiled.ts"
 import type { CompiledQueryFn } from "../builder/compiled.ts"
 import { ExplainBuilder } from "../builder/explain.ts"
@@ -573,45 +567,6 @@ export function fieldNodes(
 
 export function starNode(table?: string): ExpressionNode {
   return Object.freeze({ type: "star", table })
-}
-
-/** Strips the qualifier `alias` from the columns of one statement; SELECTs inside it keep theirs. */
-class StripAlias extends ASTWalker {
-  #alias: string
-  #stars: boolean
-
-  constructor(alias: string, stars: boolean) {
-    super()
-    this.#alias = alias
-    this.#stars = stars
-  }
-
-  override visitSelect(node: SelectNode): SelectNode {
-    return node
-  }
-
-  override visitExpression(expr: ExpressionNode): ExpressionNode {
-    if (expr.type === "column_ref" && expr.table === this.#alias) {
-      return Object.freeze({ ...expr, table: undefined })
-    }
-    if (this.#stars && expr.type === "star" && expr.table === this.#alias) {
-      return Object.freeze({ type: "star" as const, table: undefined })
-    }
-    // The text around an embedded column can open a SELECT, where the bare name is another table's.
-    if (expr.type === "raw") return expr
-    return super.visitExpression(expr)
-  }
-}
-
-export function stripAlias(node: ExpressionNode, alias: string): ExpressionNode {
-  return new StripAlias(alias, false).visitExpression(node)
-}
-
-export function unqualifyStatement<N extends InsertNode | UpdateNode | DeleteNode | MergeNode>(
-  node: N,
-  alias: string,
-): N {
-  return new StripAlias(alias, true).visitNode(node) as N
 }
 
 export function joinOf(

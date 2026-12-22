@@ -1,5 +1,4 @@
-import type { ColumnRefNode, ExpressionNode, SelectNode } from "../ast/nodes.ts"
-import { ASTWalker } from "../ast/walker.ts"
+import type { ExpressionNode } from "../ast/nodes.ts"
 import { InvalidQueryError, UnknownAliasError, UnknownColumnError } from "../errors.ts"
 import type { Problem } from "../problem.ts"
 import type { Computed, Plain } from "../schema/types.ts"
@@ -207,39 +206,4 @@ export function computedNode(
     throw new InvalidQueryError(`"${name}" is ambiguous: select it with a callback`)
   }
   return columnsOf(owners[0]!)[name]!.node
-}
-
-/**
- * Drops the table qualifier from every column of one SELECT whose sources are a single table.
- * It stops at nested SELECTs: those were finished by their own builders, and a column in them that
- * names an outer table is a correlation that has to stay qualified.
- */
-class Unqualify extends ASTWalker {
-  #alias: string
-  #entered = false
-
-  constructor(alias: string) {
-    super()
-    this.#alias = alias
-  }
-
-  override visitSelect(node: SelectNode): SelectNode {
-    if (this.#entered) return node
-    this.#entered = true
-    return super.visitSelect(node)
-  }
-
-  override visitExpression(expr: ExpressionNode): ExpressionNode {
-    if (expr.type === "column_ref" && expr.table === this.#alias) {
-      const bare: ColumnRefNode = Object.freeze({ ...expr, table: undefined })
-      return bare
-    }
-    // The text around an embedded column can open a SELECT, where the bare name is another table's.
-    if (expr.type === "raw") return expr
-    return super.visitExpression(expr)
-  }
-}
-
-export function unqualify(node: SelectNode, alias: string): SelectNode {
-  return new Unqualify(alias).visitSelect(node)
 }

@@ -10,15 +10,18 @@ import {
   softDelete,
   withSchema,
 } from "../../src/plugin/factories.ts"
+import type { QueryContext } from "../../src/query/context.ts"
+import { Draft } from "../../src/query/draft.ts"
 import type { SumakConfig } from "../../src/sumak.ts"
 import { sumak } from "../../src/sumak.ts"
+import type { CompiledQuery } from "../../src/types.ts"
 import { dialects } from "../query/fixture.ts"
 import { schema, statement, withOtherValues } from "./statements.ts"
 
 type Name = keyof typeof dialects
 type Options = Pick<
   SumakConfig<typeof schema>,
-  "normalize" | "maxParameters" | "inList" | "plugins"
+  "normalize" | "maxParameters" | "inList" | "plugins" | "hooks"
 >
 
 interface Context {
@@ -75,10 +78,11 @@ function outcome(
   { db: given }: ReturnType<typeof instance>,
   node: ASTNode,
   context: Context,
+  compile = (ctx: QueryContext): CompiledQuery => ctx.compile(node),
 ): unknown {
   const db = given.withContext(context)
   try {
-    const query = db.internals().ctx.compile(node)
+    const query = compile(db.internals().ctx)
     const info = statementInfoOf(query)
     const plan = db.resultPlan(node)
     return {
@@ -122,3 +126,28 @@ describe.each(Object.keys(dialects) as Name[])("statements an instance has seen 
     expect(reused).toBeGreaterThan(100)
   })
 })
+
+describe.each(Object.keys(dialects) as Name[])(
+  "columns that lose their qualifier on %s",
+  (name) => {
+    it("are the same whether the statement is seen by a hook or not", () => {
+      fc.assert(
+        fc.property(
+          statement,
+          fc.constantFrom("users", "posts", "u"),
+          fc.constantFrom<Options>({}, { normalize: false }, { inList: "array" }),
+          (node, alias, options) => {
+            const context = { tenant: 1 }
+            const compile = (ctx: QueryContext): CompiledQuery =>
+              ctx.compileDraft!(new Draft(node, alias))
+            const hooks = { "query:before": () => undefined }
+            expect(outcome(instance(name, options), node, context, compile)).toEqual(
+              outcome(instance(name, { ...options, hooks }), node, context, compile),
+            )
+          },
+        ),
+        { numRuns: 400 },
+      )
+    })
+  },
+)

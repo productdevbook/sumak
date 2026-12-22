@@ -115,7 +115,8 @@ import type {
   ColumnName,
   Unambiguous,
 } from "./scope.ts"
-import { computedNames, computedNode, SharedScope, tableProxies, unqualify } from "./scope.ts"
+import { computedNames, computedNode, SharedScope, tableProxies } from "./scope.ts"
+import { unqualify } from "./unqualify.ts"
 import type { Equalities } from "./where-eq.ts"
 import { equalities } from "./where-eq.ts"
 import { relationFields } from "./with-relations.ts"
@@ -1882,7 +1883,7 @@ export class SelectBuilder<
     if (st.groupBy !== undefined || node.distinct || node.distinctOn !== undefined) {
       // Which values are shared is part of the text, so it is settled before the text is looked up.
       this.#built = new Draft(shareGroupValues(alias ? unqualify(node, alias) : node))
-    } else this.#built = alias ? new Draft(node, alias, unqualify) : new Draft(node)
+    } else this.#built = new Draft(node, alias)
     return this.#built
   }
 

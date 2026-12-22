@@ -31,6 +31,7 @@ import type { Frame, OutputTag } from "./output-tags.ts"
 import { cteNames, findTable, resolveColumn, scopeOf, statementRefs } from "./scope-resolve.ts"
 import type { Scope as ScopeOf } from "./scope-resolve.ts"
 import { castTypeOf, unnestTypes } from "./unnest.ts"
+import { bareOf } from "./unqualify.ts"
 
 type Columns = Readonly<Record<string, ColumnBuilder<any, any, any>>>
 
@@ -115,6 +116,8 @@ class Annotate extends ASTWalker {
   #outputTags: OutputTags | undefined
   /** The target of the INSERT being visited: `excluded` has its columns. */
   #inserted: string | undefined
+  /** The qualifier the columns of the outermost statement lose on the way, as `unqualify` does it. */
+  #alias: string | undefined
   /** The column looked up last, so every value of one `IN` list shares a lookup. */
   #lastRef: object | undefined
   #lastFound: Found | undefined
@@ -129,8 +132,10 @@ class Annotate extends ASTWalker {
     inList: InList,
     mariadb: boolean,
     casts: boolean,
+    alias: string | undefined,
   ) {
     super()
+    this.#alias = alias
     this.#tables = tables
     this.#typed = dialect === "mssql"
     this.#casts = casts
@@ -598,6 +603,17 @@ class Annotate extends ASTWalker {
   }
 
   override visitExpression(expr: ExpressionNode): ExpressionNode {
+    const alias = this.#alias
+    if (alias !== undefined && this.#statements.length === 1) {
+      if (expr.type === "raw") {
+        this.#alias = undefined
+        const visited = super.visitExpression(expr)
+        this.#alias = alias
+        return visited
+      }
+      const bare = bareOf(expr, alias, this.#statements[0]!.node.type)
+      if (bare !== expr) return Object.freeze(bare)
+    }
     const visited = super.visitExpression(expr)
     switch (visited.type) {
       case "binary_op": {
@@ -676,8 +692,9 @@ function affinityOf(value: unknown, codec: Codec | undefined): ParamNode["affini
  * does `min()`, `max()`, `sum()`, `coalesce()` or `nullif()` of one column. With `marks`, a
  * parameter tied to a column that is not sensitive is marked `visible`. With `inList: "array"` a
  * list of values gets the array type of its column on PostgreSQL. With `casts` a parameter is cast
- * to the type of its column on PostgreSQL. Prepares the `json_from` queries
- * of the statement. `functions` says whether it met a table function.
+ * to the type of its column on PostgreSQL. With `alias` the columns lose that qualifier, as
+ * `unqualify` takes it off. Prepares the `json_from` queries of the statement. `functions` says
+ * whether it met a table function.
  */
 export function annotateParams<N extends ASTNode>(
   node: N,
@@ -687,8 +704,9 @@ export function annotateParams<N extends ASTNode>(
   inList: InList = "values",
   mariadb = false,
   casts = false,
+  alias?: string,
 ): { readonly node: N; readonly functions: boolean } {
-  const pass = new Annotate(tables, dialect, marks, inList, mariadb, casts)
+  const pass = new Annotate(tables, dialect, marks, inList, mariadb, casts, alias)
   const annotated = pass.visitNode(node) as N
   return {
     node: pass.json ? resolveJsonQueries(annotated, tables, dialect ?? "pg", mariadb) : annotated,
