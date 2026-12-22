@@ -72,6 +72,7 @@ export type Covered = All<
       | "crossTenantReason"
       | "label"
       | "options"
+      | "guard"
     >,
     Reads<
       InsertNode,
@@ -173,6 +174,7 @@ export type Covered = All<
       | "helper"
       | "byName"
       | "ignoreNulls"
+      | "rules"
       | "alias"
     >,
   ]
@@ -265,7 +267,8 @@ class Writer {
       node.flags !== undefined ||
       node.softDeleteMode !== undefined ||
       node.crossTenantReason !== undefined ||
-      node.options !== undefined
+      node.options !== undefined ||
+      node.guard !== undefined
     ) {
       return this.#refuse()
     }
@@ -410,7 +413,8 @@ class Writer {
       node.isOverlayCall === true ||
       node.helper !== undefined ||
       node.byName === true ||
-      node.ignoreNulls === true
+      node.ignoreNulls === true ||
+      node.rules !== undefined
     ) {
       return this.#refuse()
     }
@@ -451,7 +455,7 @@ class Writer {
         if (node.element !== undefined) return this.#refuse()
         return `c${named(node.table)}${named(node.column)}${named(node.alias)}`
       case "literal":
-        return literal(node.value)
+        return literal(node.value) ?? this.#refuse()
       case "star":
         return `s${named(node.table)}`
       case "aliased_expr":
@@ -493,7 +497,8 @@ function names(list: readonly string[] | undefined): string {
   return out
 }
 
-function literal(value: LiteralNode["value"]): string {
+/** `undefined` for a value a hand-built node holds against its type. */
+function literal(value: LiteralNode["value"]): string | undefined {
   switch (typeof value) {
     case "string":
       return `l${named(value)}`
@@ -502,7 +507,7 @@ function literal(value: LiteralNode["value"]): string {
     case "boolean":
       return value ? "lt" : "lf"
     default:
-      return "l0"
+      return value === null ? "l0" : undefined
   }
 }
 

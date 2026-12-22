@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest"
 
 import { statementInfoOf } from "../../src/driver/statement.ts"
+import type { DriverCapabilities } from "../../src/driver/types.ts"
+import { ParameterLimitError } from "../../src/errors.ts"
+import { multiTenant } from "../../src/plugin/factories.ts"
 import type { SumakPlugin } from "../../src/plugin/types.ts"
 import { and, exists, or, val } from "../../src/query/expression.ts"
 import { sql } from "../../src/query/sql.ts"
 import { statementKey } from "../../src/query/statement-key.ts"
+import { withReplicas } from "../../src/replicas.ts"
 import {
   bigint,
   boolean,
@@ -514,6 +518,46 @@ describe("what still happens for a statement whose text is kept", () => {
     }
     expect(rows).toEqual(Array.from({ length: 5 }, () => rows[0]))
     expect((rows[0] as Loose)[0].active).toBe(true)
+  })
+
+  it("filters by the tenant of each call, also what was compiled without the plugin", () => {
+    const db = make("pg")
+    const titles = (at: Loose): CompiledQuery => at.selectFrom("posts").select("title").toSQL()
+    for (let i = 0; i < 3; i++) titles(db)
+    let tenant = 0
+    const scoped = db.use(
+      multiTenant({ tables: ["posts"], column: "userId", tenantId: () => tenant }),
+    )
+    for (tenant = 1; tenant < 5; tenant++) {
+      expect(titles(scoped)).toEqual({
+        sql: 'SELECT "title" FROM "posts" WHERE ("userId" = $1)',
+        params: [tenant],
+      })
+      expect(titles(db).sql).toBe('SELECT "title" FROM "posts"')
+    }
+  })
+
+  it("binds in the form each replica's driver takes, whatever the primary has compiled", () => {
+    const driver = (over: Partial<DriverCapabilities>) =>
+      mockDriver("pg", { query: async () => [], execute: async () => ({ affected: 0 }) }, over)
+    const db = withReplicas(make("pg", { driver: driver({}) } as Loose), [
+      driver({ integers: "safe" }),
+      driver({ maxParameters: 1 }),
+    ]) as Loose
+    const [safe, small] = [db.replica, db.replica]
+    const totals = (at: Loose, ...total: bigint[]): CompiledQuery =>
+      at
+        .selectFrom("users")
+        .select("id")
+        .where(({ users }: Loose) => users.total.in(total))
+        .toSQL()
+    for (let i = 0; i < 3; i++) expect(totals(db, 1n, 2n).params).toEqual(["1", "2"])
+    for (let i = 0; i < 4; i++) {
+      expect(totals(safe, 1n, 2n).params).toEqual([1n, 2n])
+      expect(() => totals(small, 1n, 2n)).toThrow(ParameterLimitError)
+      expect(totals(small, 1n).params).toEqual(["1"])
+      expect(totals(db, 1n, 2n).params).toEqual(["1", "2"])
+    }
   })
 
   it("holds when more statements are compiled than are kept", () => {

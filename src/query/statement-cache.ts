@@ -4,6 +4,7 @@ import type { ResultPlan } from "../driver/result-plan.ts"
 import { describeNew, statementInfoOf } from "../driver/statement.ts"
 import type { StatementInfo } from "../driver/statement.ts"
 import type { Printer } from "../printer/types.ts"
+import { RowCountCodec } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { CompiledQuery } from "../types.ts"
 import { statementKey } from "./statement-key.ts"
@@ -73,7 +74,9 @@ function templateOf(
   const slots: Slot[] = []
   for (const { index, value, codec, column } of bound) {
     if (index === 0) {
-      if (typeof value === "object" && value !== null) return undefined
+      // The number of a LIMIT or an OFFSET, which the key holds. Any other value made on the way to
+      // the printer may come from a parameter.
+      if (!(codec instanceof RowCountCodec)) return undefined
       slots.push({ at: -1, value, codec, column })
       continue
     }
@@ -95,7 +98,7 @@ export class StatementCache {
   /** `null` for a statement whose text cannot be used again. */
   readonly #templates = new Map<string, Template | null>()
   #coerce: Printer["coerceParam"] | undefined
-  #last: { readonly node: ASTNode; readonly template: Template } | undefined
+  readonly #filled = new WeakMap<ASTNode, Template>()
 
   constructor(newPrinter: () => Printer) {
     this.#newPrinter = newPrinter
@@ -111,7 +114,7 @@ export class StatementCache {
     const template = this.#templates.get(key.text)
     if (template === null) return compile(node)
     if (template !== undefined) {
-      this.#last = { node, template }
+      this.#filled.set(node, template)
       return this.#fill(template, key.params)
     }
     if (this.#seen.has(key.text)) return this.#learn(key, node, compile)
@@ -122,8 +125,8 @@ export class StatementCache {
 
   /** The result plan of `node`, made once for all statements that share its text. */
   planOf(node: ASTNode, build: () => ResultPlan): ResultPlan {
-    const last = this.#last
-    return last?.node === node ? (last.template.plan ??= build()) : build()
+    const template = this.#filled.get(node)
+    return template === undefined ? build() : (template.plan ??= build())
   }
 
   #learn(

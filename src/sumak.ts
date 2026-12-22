@@ -1237,6 +1237,7 @@ function compileBuilt(
   ) {
     return compileWith(core, node, binding, options)
   }
+  core.assertAllowed?.(node)
   return core.statements.compile(node, (given, bound) =>
     compileWith(core, given, undefined, undefined, bound),
   )
