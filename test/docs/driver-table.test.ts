@@ -45,12 +45,12 @@ describe("the driver table", () => {
     expect(packages.length > 0).toBe(runtime === undefined)
   })
 
-  it("in the README is the output of scripts/driver-table.ts", () => {
-    const readme = readFileSync("README.md", "utf8")
+  it("in docs/drivers.md is the output of scripts/driver-table.ts", () => {
+    const page = readFileSync("docs/drivers.md", "utf8")
     const [start, end] = ["<!-- driver-table:start -->", "<!-- driver-table:end -->"]
-    expect(readme).toContain(start)
-    expect(readme).toContain(end)
-    const table = readme.slice(readme.indexOf(start) + start.length, readme.indexOf(end)).trim()
+    expect(page).toContain(start)
+    expect(page).toContain(end)
+    const table = page.slice(page.indexOf(start) + start.length, page.indexOf(end)).trim()
     expect(table).toBe(driverTable(manifest.peerDependencies))
   })
 })

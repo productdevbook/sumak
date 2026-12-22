@@ -10,7 +10,7 @@ import {
   instrument,
   preludeImports,
   providedNames,
-  readPage,
+  readPages,
   staticProblems,
   statementsOf,
 } from "./docs-snippets.ts"
@@ -54,7 +54,7 @@ function place(path: string, page: string, header: string, parts: readonly Sourc
   origins.set(path, { page, parts })
 }
 
-const preludePath = (page: string, name: string): string =>
+const preludePath = ({ page, name }: Prelude): string =>
   join(work, page.replace(/\W+/g, "-"), "preludes", `${name}.ts`)
 const importPath = (from: string, to: string): string => {
   const path = relative(dirname(from), to)
@@ -62,10 +62,10 @@ const importPath = (from: string, to: string): string => {
 }
 
 function writePrelude(page: Page, prelude: Prelude): void {
-  const path = preludePath(prelude.page, prelude.name)
+  const path = preludePath(prelude)
   const code = prelude.parts.map((part) => part.code).join("\n")
   const header = preludeImports(code, prelude.parent, page.preludes, (name) =>
-    importPath(path, preludePath(prelude.page, name)),
+    importPath(path, preludePath(page.preludes.get(name)!)),
   )
   place(
     path,
@@ -82,7 +82,7 @@ function writeSnippet(page: Page, snippet: Snippet): string {
   const parts = snippet.setup ? [snippet.setup, snippet] : [snippet]
   const code = parts.map((part) => part.code).join("\n")
   const header = preludeImports(code, snippet.prelude, page.preludes, (name) =>
-    importPath(path, preludePath(snippet.page, name)),
+    importPath(path, preludePath(page.preludes.get(name)!)),
   )
   place(path, snippet.page, header, parts)
   for (const file of snippet.files) {
@@ -243,12 +243,13 @@ async function main(): Promise<void> {
   try {
     const files: string[] = []
     const all: Snippet[] = []
-    for (const name of pages()) {
-      const page = readPage(name, readFileSync(join(root, name), "utf8"))
+    const texts = new Map(pages().map((name) => [name, readFileSync(join(root, name), "utf8")]))
+    for (const page of readPages(texts).values()) {
       problems.push(...page.problems)
-      for (const prelude of page.preludes.values()) {
+      for (const [name, prelude] of page.preludes) {
+        if (name.includes("#")) continue
         writePrelude(page, prelude)
-        files.push(preludePath(prelude.page, prelude.name))
+        files.push(preludePath(prelude))
       }
       for (const snippet of page.snippets) {
         problems.push(...staticProblems(snippet))
