@@ -24,6 +24,7 @@ import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import { BATCH, batchEntry } from "./batch-item.ts"
 import type { BatchEntry, WriteOutcome } from "./batch-item.ts"
+import { Draft } from "./draft.ts"
 import type { Aliased, ExpressionLike, RowSource } from "./expression.ts"
 import { OrderTerm, assertOrderColumn, orderNode } from "./expression.ts"
 import type { AnyOf, Gate, In, Needs } from "./gate.ts"
@@ -106,7 +107,7 @@ export class UpdateBuilder<
 > {
   readonly #ctx: WriteContext
   readonly #state: UpdateState
-  #built: UpdateNode | undefined
+  #built: Draft<UpdateNode> | undefined
   #scope: SharedScope | undefined
 
   /** @internal use `WriteRoot.update()` */
@@ -624,6 +625,10 @@ export class UpdateBuilder<
 
   /** The statement before it is frozen, for what no code outside sumak sees. */
   #node(): UpdateNode {
+    return this.#draft().node
+  }
+
+  #draft(): Draft<UpdateNode> {
     if (this.#built) return this.#built
     const st = this.#state
     if (st.set.length === 0) {
@@ -641,7 +646,7 @@ export class UpdateBuilder<
     }
     const target = writeTarget(this.#ctx, st.table)
     const sources = [...(st.from ? [st.from] : []), ...st.joins.map((j) => j.table)]
-    let node: UpdateNode = {
+    const node: UpdateNode = {
       type: "update",
       table: st.table,
       set: [
@@ -665,9 +670,10 @@ export class UpdateBuilder<
       if (target) node.primaryKey = primaryKeyOf(target)
     }
     if (st.softDeleteMode) node.softDeleteMode = st.softDeleteMode
-    if (st.aliases.length === 1) node = unqualifyStatement(node, st.alias)
-    if (!hasThunks(target, "onUpdateFn")) this.#built = node
-    return node
+    const draft =
+      st.aliases.length === 1 ? new Draft(node, st.alias, unqualifyStatement) : new Draft(node)
+    if (!hasThunks(target, "onUpdateFn")) this.#built = draft
+    return draft
   }
 
   /**
@@ -938,7 +944,7 @@ export class UpdateBuilder<
   }
 
   #runner(): Runner<O> {
-    return new Runner<O>(this.#ctx, () => this.#node(), this.#state.rowSchema)
+    return new Runner<O>(this.#ctx, () => this.#draft(), this.#state.rowSchema)
   }
 }
 

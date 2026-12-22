@@ -33,6 +33,7 @@ import { echo } from "../utils/quote.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import { BATCH, batchEntry, plainInsert } from "./batch-item.ts"
 import type { BatchEntry, WriteOutcome } from "./batch-item.ts"
+import { Draft } from "./draft.ts"
 import type { Aliased, ExpressionLike, RowSource } from "./expression.ts"
 import type { AnyOf, Gate, In, Needs } from "./gate.ts"
 import type { ScopeSource } from "./known-columns.ts"
@@ -1035,7 +1036,7 @@ export class InsertBuilder<
   }
 
   #runner(): Runner<O> {
-    return new Runner<O>(this.#ctx, () => this.#node(), this.#state.rowSchema)
+    return new Runner<O>(this.#ctx, () => new Draft(this.#node()), this.#state.rowSchema)
   }
 }
 

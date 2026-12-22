@@ -76,6 +76,7 @@ import type { QueryContext } from "./query/context.ts"
 import { copyInto } from "./query/copy-into.ts"
 import type { CopyResult } from "./query/copy-into.ts"
 import type { DeleteBuilder } from "./query/delete.ts"
+import { Draft } from "./query/draft.ts"
 import { deepFreeze } from "./query/freeze.ts"
 import type { Needs } from "./query/gate.ts"
 import { insertMany } from "./query/insert-many.ts"
@@ -420,6 +421,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     const ctx: { -readonly [K in keyof QueryContext]: QueryContext[K] } = {
       dialect: core.dialect,
       compile: (node, binding, options) => compileBuilt(core, node, binding, options),
+      compileDraft: (draft) => compileKept(core, draft),
       lower: (node) => lower(core, node),
       maxParameters: core.maxParameters,
       schema: core.schema,
@@ -1226,26 +1228,26 @@ function lower(core: Core, node: ASTNode, binding?: Binding): ASTNode {
   return withCatalogs(ast, core.schema.normalized)
 }
 
-/** Compiles the node of a builder, whose text is reused when nothing outside sumak sees it. */
+/** Compiles the node of a builder. */
 function compileBuilt(
   core: Core,
   node: ASTNode,
   binding?: Binding,
   options?: PrintOptions,
 ): CompiledQuery {
-  if (seesStatements(core)) return compileWith(core, deepFreeze(node), binding, options)
-  if (
-    binding !== undefined ||
-    options?.pretty === true ||
-    options?.inline === true ||
-    core.inList === "array" ||
-    inNestedStatement()
-  ) {
-    return compileWith(core, node, binding, options)
+  if (binding === undefined && options?.pretty !== true && options?.inline !== true) {
+    return compileKept(core, new Draft(node))
   }
-  core.assertAllowed?.(node)
-  return core.statements.compile(node, (given, bound) =>
-    compileWith(core, given, undefined, undefined, bound),
+  return compileWith(core, seesStatements(core) ? deepFreeze(node) : node, binding, options)
+}
+
+/** Compiles the statement of a builder, whose text is reused when nothing outside sumak sees it. */
+function compileKept(core: Core, draft: Draft): CompiledQuery {
+  if (seesStatements(core)) return compileWith(core, deepFreeze(draft.node))
+  if (core.inList === "array" || inNestedStatement()) return compileWith(core, draft.node)
+  core.assertAllowed?.(draft.raw)
+  return core.statements.compile(draft, (node, bound) =>
+    compileWith(core, node, undefined, undefined, bound),
   )
 }
 

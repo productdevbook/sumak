@@ -682,6 +682,39 @@ describe("what still happens for a statement whose text is kept", () => {
     expect((rows[0] as Loose)[0].active).toBe(true)
   })
 
+  it("makes the plan of the rows once for the statements of one text", async () => {
+    const driver = mockDriver("sqlite", {
+      query: async () => [{ id: 1, active: 1 }],
+      execute: async () => ({ affected: 1 }),
+      connection: "single" as const,
+    })
+    const db = make("sqlite", { driver } as Loose)
+    let plans = 0
+    const plan = db.resultPlan.bind(db)
+    db.resultPlan = (node: unknown) => {
+      plans++
+      return plan(node)
+    }
+    const read = (id: number): Promise<Loose[]> =>
+      db
+        .selectFrom("users")
+        .select("id", "active")
+        .where(({ users }: Loose) => users.id.eq(id))
+        .many()
+    for (let i = 0; i < 3; i++) await read(i)
+    const before = plans
+    for (let i = 0; i < 3; i++) expect((await read(i))[0].active).toBe(true)
+    expect(plans).toBe(before)
+    const seen: unknown[] = []
+    db.hook("result:transform", (rows: unknown[], ctx: Loose) => {
+      seen.push(ctx.node.where.right.value)
+      return rows
+    })
+    await read(8)
+    await read(9)
+    expect(seen).toEqual([8, 9])
+  })
+
   it("filters by the tenant of each call, also what was compiled without the plugin", () => {
     const db = make("pg")
     const titles = (at: Loose): CompiledQuery => at.selectFrom("posts").select("title").toSQL()

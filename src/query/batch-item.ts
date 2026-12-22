@@ -80,8 +80,8 @@ export function statementCall(
       },
     }
   }
-  const given = deriveResultContext(node, schemaTableKeys(ctx.schema))
-  const transform = resultTransformer(executorOf(ctx), given)
+  const given = () => deriveResultContext(node, schemaTableKeys(ctx.schema))
+  const transform = resultTransformer(executorOf(ctx), given, query)
   return {
     query,
     transform,

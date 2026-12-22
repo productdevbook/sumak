@@ -6,6 +6,7 @@ import type { Printer } from "../printer/types.ts"
 import { RowCountCodec } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { CompiledQuery } from "../types.ts"
+import type { Draft } from "./draft.ts"
 import { KeyWriter } from "./statement-key.ts"
 
 const MOST_TEMPLATES = 500
@@ -111,27 +112,29 @@ export class StatementCache {
     this.#newPrinter = newPrinter
   }
 
-  /** What `compile(node)` returns, for statements that no hook, rule or plugin sees. */
-  compile(node: ASTNode, compile: Compile): CompiledQuery {
-    if (!key.write(node)) return compile(node)
+  /** What `compile(draft.node)` returns, for statements that no hook, rule or plugin sees. */
+  compile(draft: Draft, compile: Compile): CompiledQuery {
+    if (!key.write(draft.raw, draft.alias)) return compile(draft.node)
     const { hash } = key
     const params = key.take()
     const alike = this.#entries.get(hash)
     if (alike !== undefined) {
       for (const { tokens, template } of alike) {
-        if (key.is(tokens)) return template === null ? compile(node) : this.#fill(template, params)
+        if (key.is(tokens)) {
+          return template === null ? compile(draft.node) : this.#fill(template, params)
+        }
       }
-      if (alike.length >= MOST_ALIKE) return compile(node)
+      if (alike.length >= MOST_ALIKE) return compile(draft.node)
     }
     if (!this.#seen.has(hash)) {
       if (this.#seen.size >= MOST_SEEN) this.#seen.clear()
       this.#seen.add(hash)
-      return compile(node)
+      return compile(draft.node)
     }
     this.#seen.delete(hash)
     const tokens = key.tokens()
-    const query = compile(node)
-    this.#keep(hash, { tokens, template: this.#learn(tokens, node, params, query, compile) })
+    const query = compile(draft.node)
+    this.#keep(hash, { tokens, template: this.#learn(tokens, draft, params, query, compile) })
     return query
   }
 
@@ -153,18 +156,18 @@ export class StatementCache {
    */
   #learn(
     tokens: readonly unknown[],
-    node: ASTNode,
+    draft: Draft,
     params: readonly ParamNode[],
     query: CompiledQuery,
     compile: Compile,
   ): Template | null {
     const info = statementInfoOf(query)
     if (info === undefined || query.sql.length > LONGEST_SQL) return null
-    const numbered = new Numbered().visitNode(node)
-    if (!key.write(numbered) || !key.is(tokens)) return null
+    const numbered = new Numbered().visitNode(draft.raw)
+    if (!key.write(numbered, draft.alias) || !key.is(tokens)) return null
     const places = key.take()
     const bound: BoundParams = {}
-    const { sql } = compile(numbered, bound)
+    const { sql } = compile(draft.finished(numbered), bound)
     const slots = slotsOf(bound.nodes, places)
     if (sql !== query.sql || slots?.length !== query.params.length) return null
     const template: Template = {

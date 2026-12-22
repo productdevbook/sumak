@@ -155,6 +155,10 @@ export class ReadReplica<S extends AnySchema, D extends SQLDialect = SQLDialect>
         ...ctx,
         compile: (node, binding, options) =>
           ctx.compile(assertReads(node, target), binding, options),
+        compileDraft: (draft) => {
+          assertReads(draft.raw, target)
+          return ctx.compileDraft!(draft)
+        },
       },
       functionKeys(core.schema),
     )
