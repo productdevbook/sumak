@@ -29,10 +29,16 @@ export interface IntrospectedColumn {
   readonly unsigned?: boolean
   /** The values a text column is limited to: a MySQL ENUM, or a CHECK of the shape `oneOf` prints. */
   readonly oneOf?: readonly string[]
+  /** The collation of a text column, when it is not the default one. */
+  readonly collation?: string
+  /** MySQL and MariaDB: the column has `ON UPDATE CURRENT_TIMESTAMP`. */
+  readonly onUpdateNow?: boolean
   readonly isPrimaryKey: boolean
   readonly isUnique: boolean
   /** PostgreSQL: the unique constraint is `NULLS NOT DISTINCT`. */
   readonly uniqueNullsNotDistinct?: boolean
+  /** PostgreSQL: the unique constraint is `DEFERRABLE`; `initiallyDeferred` when it is checked at commit. */
+  readonly uniqueDeferrable?: { readonly initiallyDeferred: boolean }
   readonly defaultExpression?: string
   /** The default as SQL text a DEFAULT clause accepts. The generator uses it for a default that is not a literal it knows. */
   readonly defaultSql?: string
@@ -51,6 +57,7 @@ export interface IntrospectedColumn {
     readonly column: string
     readonly onDelete?: string
     readonly onUpdate?: string
+    readonly deferrable?: { readonly initiallyDeferred: boolean }
   }
 }
 
@@ -66,6 +73,7 @@ export interface IntrospectedConstraints {
     readonly name?: string
     readonly columns: readonly string[]
     readonly nullsNotDistinct?: boolean
+    readonly deferrable?: { readonly initiallyDeferred: boolean }
   }>
   readonly checks?: ReadonlyArray<{ readonly name?: string; readonly expression: string }>
   readonly foreignKeys?: ReadonlyArray<{
@@ -74,6 +82,7 @@ export interface IntrospectedConstraints {
     readonly references: { readonly table: string; readonly columns: readonly string[] }
     readonly onDelete?: string
     readonly onUpdate?: string
+    readonly deferrable?: { readonly initiallyDeferred: boolean }
   }>
 }
 
@@ -135,6 +144,9 @@ export interface IntrospectedView {
   readonly schema?: string
   /** The SELECT as `pg_get_viewdef` prints it, without the trailing semicolon. */
   readonly definition: string
+  readonly materialized?: boolean
+  /** Of a materialized view. */
+  readonly indexes?: readonly IntrospectedIndex[]
 }
 
 export interface IntrospectedFunctionArg {

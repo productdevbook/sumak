@@ -362,7 +362,9 @@ export declare class AlterTableBuilder {
   renameTo(newName: string): AlterTableBuilder;
   alterColumn(column: string, set: AlterColumnSet, definition?: ColumnDefinitionNode): AlterTableBuilder;
   addPrimaryKeyConstraint(name: string | undefined, columns: string[]): AlterTableBuilder;
-  addUniqueConstraint(name: string | undefined, columns: string[]): AlterTableBuilder;
+  addUniqueConstraint(name: string | undefined, columns: string[], opts?: {
+    deferrable?: Deferrable;
+  }): AlterTableBuilder;
   addForeignKeyConstraint(name: string | undefined, columns: string[], refTable: string, refColumns: string[], build?: (fk: ForeignKeyConstraintBuilder) => ForeignKeyConstraintBuilder): AlterTableBuilder;
   dropConstraint(name: string): AlterTableBuilder;
   /**
@@ -376,6 +378,23 @@ export declare class AlterTableBuilder {
    * ```
    */
   validateConstraint(name: string): AlterTableBuilder;
+  /**
+   * PostgreSQL `ALTER CONSTRAINT`: changes when a foreign key is checked, without reading a row.
+   * `false` is `NOT DEFERRABLE`.
+   *
+   * ```ts
+   * import { ddl } from "sumak/ddl"
+   *
+   * ddl(db)
+   *   .alterTable("nodes")
+   *   .alterConstraint("nodes_parent_id_fkey", { deferrable: { initiallyDeferred: true } })
+   *   .build()
+   * // ALTER TABLE "nodes" ALTER CONSTRAINT "nodes_parent_id_fkey" DEFERRABLE INITIALLY DEFERRED
+   * ```
+   */
+  alterConstraint(name: string, set: {
+    readonly deferrable: Deferrable;
+  }): AlterTableBuilder;
   /**
    * `ENABLE ROW LEVEL SECURITY` — PG only. Turns the per-row policy
    * machinery on for this table; without any policies, non-owner roles
@@ -2141,10 +2160,11 @@ export declare class CreateTableBuilder {
    * Add a table-level UNIQUE constraint. Pass `{ nullsNotDistinct: true }`
    * in the third arg for PG 15+ `UNIQUE NULLS NOT DISTINCT`; the DDL
    * printer emits `UNIQUE NULLS NOT DISTINCT (cols…)` on PG and throws
-   * `UnsupportedDialectFeatureError` on MySQL/SQLite/MSSQL.
+   * `UnsupportedDialectFeatureError` on MySQL/SQLite/MSSQL. `deferrable` is PostgreSQL only as well.
    */
   addUniqueConstraint(name: string | undefined, columns: string[], opts?: {
     nullsNotDistinct?: boolean;
+    deferrable?: Deferrable;
   }): CreateTableBuilder;
   addCheckConstraint(name: string | undefined, expression: ExpressionNode): CreateTableBuilder;
   addForeignKeyConstraint(name: string | undefined, columns: string[], refTable: string, refColumns: string[], build?: (fk: ForeignKeyBuilder) => ForeignKeyBuilder): CreateTableBuilder;
@@ -2489,6 +2509,11 @@ export interface CreateViewNode {
    * non-PG dialects.
    */
   withData?: boolean;
+  /**
+   * The indexes of a materialized view, for the migration, which prints each as a statement of its
+   * own. An empty list says that it has none; without a list a migration leaves those it has.
+   */
+  indexes?: readonly IndexDef[];
 }
 ````
 

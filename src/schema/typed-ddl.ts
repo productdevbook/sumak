@@ -6,16 +6,36 @@ import { CreateTriggerBuilder } from "../builder/ddl/trigger.ts"
 import { InvalidSchemaError } from "../errors.ts"
 import type { ExpressionLike, RowSource } from "../query/expression.ts"
 import { splitTableKey } from "./table-key.ts"
+import type { IndexColumnDef, IndexDef } from "./table.ts"
 
-/** A materialized view: the query, and whether it is filled when it is created. */
+type ViewColumn<R> = keyof R & string
+
+/** An index of a materialized view with the rows `R`: an {@link IndexDef} on the columns of the view. */
+export type ViewIndex<R> = Omit<IndexDef, "columns" | "include"> & {
+  readonly columns: readonly (
+    | ViewColumn<R>
+    | (Omit<IndexColumnDef, "column"> & { readonly column?: ViewColumn<R> })
+  )[]
+  readonly include?: readonly ViewColumn<R>[]
+}
+
+export interface MaterializedOptions<R> {
+  /** `false` creates the view empty: `WITH NO DATA`. */
+  readonly withData?: boolean
+  readonly indexes?: readonly ViewIndex<R>[]
+}
+
+/** A materialized view: the query, whether it is filled when it is created, and its indexes. */
 export class MaterializedView<R> {
   declare readonly __row: R
-  readonly query: RowSource<R>
+  readonly query: RowSource<R> | RawView<R>
   readonly withData: boolean
+  readonly indexes: readonly IndexDef[] | undefined
 
-  constructor(query: RowSource<R>, withData: boolean) {
+  constructor(query: RowSource<R> | RawView<R>, options: MaterializedOptions<R> = {}) {
     this.query = query
-    this.withData = withData
+    this.withData = options.withData !== false
+    this.indexes = options.indexes
   }
 }
 

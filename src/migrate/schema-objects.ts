@@ -121,11 +121,13 @@ export function enumsInUse(dataTypes: Iterable<string>, names: readonly string[]
 export interface ViewDiff {
   dropFirst: DDLNode[]
   create: DDLNode[]
+  /** The views on both sides that are dropped and created again. */
+  rebuilt: ReadonlySet<string>
 }
 
 /**
- * The indexes of a live materialized view. A schema cannot declare them and a DROP takes them
- * along, so a rebuild puts them back.
+ * The indexes of a live materialized view whose schema does not list any. A DROP takes them along,
+ * so a rebuild puts them back.
  */
 export const viewIndexes = new WeakMap<CreateViewNode, readonly CreateIndexNode[]>()
 
@@ -133,7 +135,8 @@ export function diffViews(
   before: ViewsMap,
   after: ViewsMap,
   ignoreRemovals: boolean,
-  droppedFunctions: ReadonlySet<string> = new Set(),
+  droppedFunctions: ReadonlySet<string>,
+  indexesOf: (view: CreateViewNode) => readonly DDLNode[],
 ): ViewDiff {
   const beforeDeps = viewDeps(before)
   const afterDeps = viewDeps(after)
@@ -143,7 +146,8 @@ export function diffViews(
   for (const name of Object.keys(before)) {
     if (!after[name]) removed.add(name)
     else if (
-      canonicalJson(before[name]) !== canonicalJson(after[name]) ||
+      canonicalJson(withoutIndexes(before[name]!)) !==
+        canonicalJson(withoutIndexes(after[name]!)) ||
       [...callNames(viewQuery(before[name]!))].some((f) => droppedFunctions.has(f))
     ) {
       rebuild.add(name)
@@ -169,11 +173,16 @@ export function diffViews(
     .map((n) => dropViewNode(before[n]!))
 
   const toCreate = Object.keys(after).filter((n) => !before[n] || rebuild.has(n))
-  const create: DDLNode[] = topoOrder(toCreate, afterDeps).flatMap((n): DDLNode[] => [
-    { ...after[n]! },
-    ...((after[n]!.materialized && before[n] && viewIndexes.get(before[n]!)) || []),
-  ])
-  return { dropFirst, create }
+  const create: DDLNode[] = topoOrder(toCreate, afterDeps).flatMap((n): DDLNode[] => {
+    const view = after[n]!
+    const kept = view.materialized && before[n] ? viewIndexes.get(before[n]!) : undefined
+    return [withoutIndexes(view), ...(view.indexes === undefined ? (kept ?? []) : indexesOf(view))]
+  })
+  return { dropFirst, create, rebuilt: rebuild }
+}
+
+function withoutIndexes({ indexes: _indexes, ...view }: CreateViewNode): CreateViewNode {
+  return view
 }
 
 function dropViewNode(node: CreateViewNode): DropViewNode {

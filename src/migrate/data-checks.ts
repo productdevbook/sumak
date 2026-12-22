@@ -148,7 +148,7 @@ function* probes(
     const key = keyOf(table)
     let probe: Probe | undefined
     if ("type" in change) {
-      if (change.type === "create_index" && change.unique) {
+      if (change.type === "create_index" && change.unique && !change.onView) {
         probe = duplicates(table, change.columns, false, change.where)
       }
     } else if (change.kind === "alter_column" && change.set.type === "set_not_null") {

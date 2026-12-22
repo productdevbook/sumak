@@ -228,13 +228,16 @@ export function liftKeys(
   after: Tables,
 ): DDLNode[] {
   const types = new Map<string, Set<string>>()
+  const collations = new Map<string, Set<string>>()
   const nullability = new Map<string, Set<string>>()
   for (const n of nodes) {
     if (n.type !== "alter_table") continue
     for (const a of n.actions) {
       if (a.kind !== "alter_column") continue
-      if (a.set.type === "set_data_type") note(types, keyOf(n.table), a.column)
-      else if (
+      if (a.set.type === "set_data_type") {
+        note(types, keyOf(n.table), a.column)
+        if (a.set.recollates !== undefined) note(collations, keyOf(n.table), a.column)
+      } else if (
         dialect === "mssql" &&
         (a.set.type === "set_not_null" || a.set.type === "drop_not_null")
       ) {
@@ -276,7 +279,7 @@ export function liftKeys(
     const early =
       onRebuilt(f.table, f.node.columns) || onRebuilt(f.refTable, f.node.references.columns)
     if (!changes && !early && !usesKey(f.refTable, f.node.references.columns)) continue
-    if (changes) assertBothSides(dialect, f, types, after)
+    if (changes) assertBothSides(dialect, f, types, collations, after)
     const name = nameOf(dialect, f.table, f.node, early)
     lifted.push({
       early,
@@ -606,6 +609,7 @@ function assertBothSides(
   dialect: "mysql" | "mssql",
   f: LiveForeignKey,
   types: ReadonlyMap<string, ReadonlySet<string>>,
+  collations: ReadonlyMap<string, ReadonlySet<string>>,
   after: Tables,
 ): void {
   const typeOf = (def: ColumnDef | undefined): string | undefined =>
@@ -621,11 +625,15 @@ function assertBothSides(
     if (own === other) return
     const ownType = typeOf(after[f.table]?.columns[column]?._def)
     const otherType = typeOf(after[f.refTable]?.columns[refColumn]?._def)
-    if (ownType !== undefined && ownType === otherType) return
+    const sameTypes = ownType !== undefined && ownType === otherType
+    const recollated =
+      collations.get(own ? f.table : f.refTable)?.has(own ? column : refColumn) === true
+    if (sameTypes && !recollated) return
+    const what = sameTypes ? "collation" : "type"
     const changed = own ? `"${f.table}"."${column}"` : `"${f.refTable}"."${refColumn}"`
     const still = own ? `"${f.refTable}"."${refColumn}"` : `"${f.table}"."${column}"`
     throw new InvalidMigrationPlanError(
-      `cannot change the type of ${changed} on ${dialect}: foreign key ${f.node.name === undefined ? "" : `"${f.node.name}" `}on "${f.table}" (${f.node.columns.join(", ")}) → "${f.refTable}" (${f.node.references.columns.join(", ")}) also uses ${still}, whose type does not change in the schema. Change both columns to the same type.`,
+      `cannot change the ${what} of ${changed} on ${dialect}: foreign key ${f.node.name === undefined ? "" : `"${f.node.name}" `}on "${f.table}" (${f.node.columns.join(", ")}) → "${f.refTable}" (${f.node.references.columns.join(", ")}) also uses ${still}, whose ${what} does not change in the schema. Change both columns to the same ${what}.`,
     )
   })
 }

@@ -30,6 +30,7 @@ const schema = defineSchema({
 - `serial()` and `bigserial()` are auto-increment integers. They are **not** a primary key: write `serial().primaryKey()`.
 - `.defaultTo(value)` makes the column optional on insert. `.generatedAlwaysAs(expression)` leaves it out of insert and update. `.generatedAlwaysAsIdentity()`, `.generatedByDefaultAsIdentity()`, `.$defaultFn()` and `.$onUpdate()` are below.
 - `.references("table", "column")` is a foreign key. Both names are checked against the schema.
+- `.deferrable()`, `.collate()` and `.onUpdateNow()` depend on the database: see [Keys checked at commit](#keys-checked-at-commit), [Collation](#collation) and [A timestamp the database updates](#a-timestamp-the-database-updates).
 - Also: `.unique()`, `.check()`, `.onDelete()`, `.onUpdate()`, `.comment()`, and `.sensitive()`, which keeps the column's values out of [logs and spans](./observability.md#logging-and-sensitive-columns). Table level constraints, composite keys and indexes go through `defineTable(name, columns, { constraints, indexes })`.
 
 The factories are `integer`, `bigint`, `smallint`, `serial`, `bigserial`, `text`, `varchar`, `char`, `boolean`, `timestamp`, `timestamptz`, `date`, `time`, `interval`, `uuid`, `json`, `jsonb`, `numeric`, `real`, `doublePrecision`, `bytea` and `enumType`. Import them from `sumak`. [Data types per dialect](./data-types.md) shows what each one prints and reads.
@@ -173,6 +174,79 @@ db.update("notes")
 - It does not run for `insertInto().fromSelect()`, `.defaultValues()`, `onConflict().doNothing()` or DELETE.
 - Neither changes the DDL, the diff or the introspected code. `$defaultFn` may be combined with `.defaultTo()`: the function wins when the call omits the column.
 - `audit()` stamps `updated_at` with `CURRENT_TIMESTAMP` in SQL and skips a column the statement already sets; use `audit()` or `$onUpdate` for a column, not both.
+
+### A timestamp the database updates
+
+`.onUpdateNow()` is `ON UPDATE CURRENT_TIMESTAMP` on MySQL and MariaDB: every UPDATE that changes the row and does not set the column sets it to the current time, also one that does not come from sumak.
+
+```ts
+import { defineSchema, serial, sql, timestamp } from "sumak"
+
+const schema = defineSchema({
+  tables: {
+    notes: {
+      id: serial().primaryKey(),
+      updatedAt: timestamp()
+        .notNull()
+        .defaultTo(sql`CURRENT_TIMESTAMP`)
+        .onUpdateNow(),
+    },
+  },
+})
+// MySQL, MariaDB: `updatedAt` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
+```
+
+The column is a `timestamp()`, a `timestamptz()` or a `customType` that is `timestamp` or `datetime` on MySQL; the clause gets its precision. Another column throws `InvalidSchemaError`, and another database throws `UnsupportedDialectFeatureError` when DDL is printed: use `$onUpdate()` or a trigger there. A live column that has the clause keeps it, with a warning, while the schema does not mention it; `.onUpdateNow(false)` takes it off.
+
+### Keys checked at commit
+
+`.deferrable({ initiallyDeferred: true })` after `.references()` checks the foreign key when the transaction commits, so two rows can point at each other. PostgreSQL and SQLite have it.
+
+```ts
+import { defineSchema, integer } from "sumak"
+
+const schema = defineSchema({
+  tables: {
+    nodes: {
+      id: integer().primaryKey(),
+      parent: integer().references("nodes", "id").deferrable({ initiallyDeferred: true }),
+    },
+  },
+})
+// PostgreSQL, SQLite: "parent" integer REFERENCES "nodes"("id") DEFERRABLE INITIALLY DEFERRED
+```
+
+- `.deferrable()` alone checks the key at each statement, until the transaction runs `SET CONSTRAINTS … DEFERRED` (PostgreSQL).
+- A unique key takes the same value on PostgreSQL: `.unique({ deferrable: true })`, or `deferrable` on an entry of `uniques`. Such a key cannot be the target of `onConflict()` or of a foreign key. An entry of `foreignKeys` takes `deferrable` too.
+- Another database throws `UnsupportedDialectFeatureError` when DDL is printed.
+- A migration changes a foreign key in place on PostgreSQL (`ALTER CONSTRAINT`), and rebuilds the table on SQLite. A unique key is dropped and added again.
+- A live key that is deferrable stays so, with a warning, while the schema does not mention it. `.deferrable(false)` changes it back.
+
+### Collation
+
+`.collate()` sets how the values of a text column compare and sort, in every query and index. One name is used on every database; a record names one for each.
+
+```ts
+import { defineSchema, varchar } from "sumak"
+
+const schema = defineSchema({
+  tables: {
+    users: {
+      email: varchar(255)
+        .notNull()
+        .collate({ pg: "und-x-icu", mysql: "utf8mb4_bin", sqlite: "NOCASE" }),
+    },
+  },
+})
+// PostgreSQL: "email" varchar(255) COLLATE "und-x-icu" NOT NULL
+// MySQL, MariaDB: `email` varchar(255) COLLATE utf8mb4_bin NOT NULL
+// SQLite: "email" varchar(255) COLLATE "NOCASE" NOT NULL
+```
+
+- Printing DDL for a database the record lacks throws `UnsupportedDialectFeatureError`. A column that holds no text throws `InvalidSchemaError`.
+- A change alters the column, and rebuilds the table on SQLite. The database builds the indexes of the column again, and a unique one fails when two values become equal; [`lintPlan()`](./migrations.md#steps-that-block-or-lose-data-lintplan) reports it, except on SQLite. SQL Server refuses the change while an index, a CHECK or a computed column uses the column.
+- A live column that has a collation of its own keeps it, with a warning, while the schema does not mention it. To go back to the default, name it: `"default"` on PostgreSQL, `"BINARY"` on SQLite, and on MySQL and SQL Server the collation of the table or the database.
+- For one query, use [`.collate()` of an expression](./expressions.md).
 
 ## Enumerated text columns
 

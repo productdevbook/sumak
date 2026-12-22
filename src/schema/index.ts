@@ -41,6 +41,7 @@ export {
   varchar,
 } from "./column.ts"
 export type { ColumnDef } from "./column.ts"
+export type { ColumnCollation, Deferrable } from "../ast/ddl-nodes.ts"
 export type { Codec } from "./codec.ts"
 
 // Table
