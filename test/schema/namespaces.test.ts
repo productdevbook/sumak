@@ -34,6 +34,14 @@ describe("defineSchema() namespaces", () => {
     )
   })
 
+  it.each([
+    ["", 'table key "" has an empty part'],
+    [".a", 'table key ".a" has an empty part'],
+    ["a.b.c", 'table key "a.b.c" has more than one dot'],
+  ])("the table key %j throws without schemas", (key, message) => {
+    expect(() => defineSchema({ tables: { [key]: invoices } })).toThrow(message)
+  })
+
   it("a key with an empty part throws", () => {
     expect(() => defineSchema({ schemas: ["a"], tables: { "a.": invoices } })).toThrow(
       'table key "a." has an empty part',
