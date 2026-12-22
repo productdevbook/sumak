@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
+import { transformSync } from "esbuild"
 import { describe, expect, it } from "vitest"
 
 const root = resolve(".")
@@ -31,6 +32,15 @@ function reachable(entry: string): string[] {
   return [...seen].map((f) => f.slice(root.length + 1))
 }
 
+/** Whether `file` runs an `import()`; one in a type or a comment does not count. */
+function importsLater(file: string): boolean {
+  const { code } = transformSync(readFileSync(file, "utf8"), {
+    loader: "ts",
+    minifyWhitespace: true,
+  })
+  return /\bimport\(/.test(code)
+}
+
 const heavy = (file: string): boolean =>
   /^src\/printer\/ddl(?:-(?:functions|maintenance|policies|sequences))?\.ts$/.test(file) ||
   file === "src/builder/ddl/schema-builder.ts" ||
@@ -58,16 +68,22 @@ describe("what importing sumak bundles", () => {
     expect(files.filter((file) => heavy(file) && !file.startsWith("src/sql/"))).toEqual([])
   })
 
-  it("loads the rows of copyInto() with import(), from modules that import nothing of the rest", () => {
-    const files = reachable("src/index.ts")
-    expect(files).toContain("src/query/copy-into.ts")
-    expect(files).not.toContain("src/query/copy-rows.ts")
-    expect(files).not.toContain("src/printer/copy.ts")
-    expect(readFileSync("src/query/copy-into.ts", "utf8")).toContain('import("./copy-rows.ts")')
-    expect(reachable("src/query/copy-rows.ts").sort()).toEqual([
-      "src/printer/copy.ts",
-      "src/query/copy-rows.ts",
-    ])
+  // A bundler told to write one file refuses an application with an import() in it.
+  it.each([
+    "src/index.ts",
+    "src/pg.ts",
+    "src/mysql.ts",
+    "src/sqlite.ts",
+    "src/mssql.ts",
+    "src/schema.ts",
+  ])("%s reaches no module with an import()", (entry) => {
+    expect(reachable(entry).filter(importsLater)).toEqual([])
+  })
+
+  it("tells an import() from the type of one", () => {
+    expect(importsLater("src/cli/load-config.ts")).toBe(true)
+    expect(readFileSync("src/printer/types.ts", "utf8")).toContain("import(")
+    expect(importsLater("src/printer/types.ts")).toBe(false)
   })
 
   it("reaches the softDelete plugin through its factory only", () => {

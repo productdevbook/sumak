@@ -1,11 +1,7 @@
 {
-  "pg": 113342,
-  "pg first chunk": 111318,
-  "mysql": 121141,
-  "mysql first chunk": 119052,
-  "sqlite": 118628,
-  "sqlite first chunk": 116488,
-  "mssql": 126123,
-  "mssql first chunk": 124055,
-  "pg sql only": 113412
+  "pg": 112658,
+  "mysql": 120404,
+  "sqlite": 117870,
+  "mssql": 125344,
+  "pg sql only": 112723
 }

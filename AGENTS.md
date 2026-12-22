@@ -93,14 +93,14 @@ src/plugin/
   plugin-manager.ts query-limit.ts result-context.ts row-scope.ts soft-delete-tag.ts soft-delete.ts
   subject-type.ts table-key.ts types.ts validate-targets.ts validators.ts with-schema.ts
 src/printer/
-  aggregate-filter.ts base.ts cast-types.ts copy-statement.ts copy.ts ddl-fts5.ts ddl-functions.ts
-  ddl-maintenance.ts ddl-policies.ts ddl-roles.ts ddl-sequences.ts ddl-triggers.ts ddl-types.ts
-  ddl.ts debug-literal.ts distinct-on.ts dml-sources.ts excluded.ts function-tables.ts integers.ts
-  json-from.ts like-insensitive.ts lock-hints.ts merging.ts mssql.ts mysql.ts openjson.ts
-  order-nulls.ts pg.ts ranked-select.ts repeatable.ts row-count.ts row-values.ts search.ts
-  set-operation.ts sqlite.ts tcl.ts types.ts
+  aggregate-filter.ts base.ts cast-types.ts copy.ts ddl-fts5.ts ddl-functions.ts ddl-maintenance.ts
+  ddl-policies.ts ddl-roles.ts ddl-sequences.ts ddl-triggers.ts ddl-types.ts ddl.ts debug-literal.ts
+  distinct-on.ts dml-sources.ts excluded.ts function-tables.ts integers.ts json-from.ts
+  like-insensitive.ts lock-hints.ts merging.ts mssql.ts mysql.ts openjson.ts order-nulls.ts pg.ts
+  ranked-select.ts repeatable.ts row-count.ts row-values.ts search.ts set-operation.ts sqlite.ts
+  tcl.ts types.ts
 src/query/
-  batch-item.ts catalog-refs.ts context.ts copy-into.ts copy-rows.ts count-query.ts cte.ts delete.ts
+  batch-item.ts catalog-refs.ts context.ts copy-into.ts count-query.ts cte.ts delete.ts
   derived-table.ts expression.ts freeze.ts function-results.ts functions-mssql.ts functions-mysql.ts
   functions-pg.ts functions-portable.ts functions-sqlite.ts functions.ts gate.ts insert-many.ts
   insert.ts json-from.ts json-queries.ts json-shape.ts known-columns.ts map-names.ts merge.ts
