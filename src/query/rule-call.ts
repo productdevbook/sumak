@@ -9,9 +9,7 @@ export function ruleCall<R>(
   args: readonly ExpressionNode[],
   rules: CallRules,
 ): Expression<R> {
-  return new Expression<R>(
-    Object.freeze({ type: "function_call", name, args: [...args], rules: Object.freeze(rules) }),
-  )
+  return new Expression<R>({ type: "function_call", name, args: [...args], rules })
 }
 
 /** The node of an expression, or a plain value as a parameter cast to `castType`. @internal */

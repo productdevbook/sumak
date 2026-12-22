@@ -20,6 +20,7 @@ import { InvalidExpressionError, InvalidArgumentError } from "../errors.ts"
 import { checkFrame } from "../utils/integer.ts"
 import { assertLikeEscape, escapeLike } from "../utils/like.ts"
 import { quote } from "../utils/quote.ts"
+import { deepFreeze } from "./freeze.ts"
 
 /** Anything that carries an AST node and a phantom value type: this class, and the branded `Expression<T>` of ast/typed-expression. */
 export interface ExpressionLike<T> {
@@ -165,7 +166,7 @@ export class Expression<T> implements ExpressionLike<T> {
   readonly node: ExpressionNode
 
   constructor(node: ExpressionNode) {
-    this.node = node
+    this.node = Object.isFrozen(node) ? node : deepFreeze(node)
   }
 
   eq(value: NonNullOperand<T>): Expression<boolean> {
@@ -475,17 +476,17 @@ export class Expression<T> implements ExpressionLike<T> {
 
   filter(condition: ExpressionLike<boolean | null>): Expression<T> {
     const fn = this.#aggregate("filter")
-    return new Expression(frozen({ ...fn, filter: expressionNode(condition, ".filter()") }))
+    return new Expression({ ...fn, filter: expressionNode(condition, ".filter()") })
   }
 
   orderBy(...terms: (OrderTerm<unknown> | ExpressionLike<unknown>)[]): Expression<T> {
     const fn = this.#aggregate("orderBy")
-    return new Expression(frozen({ ...fn, orderBy: terms.map(orderNode) }))
+    return new Expression({ ...fn, orderBy: terms.map(orderNode) })
   }
 
   withinGroup(...terms: (OrderTerm<unknown> | ExpressionLike<unknown>)[]): Expression<T> {
     const fn = this.#aggregate("withinGroup")
-    return new Expression(frozen({ ...fn, withinGroup: terms.map(orderNode) }))
+    return new Expression({ ...fn, withinGroup: terms.map(orderNode) })
   }
 
   /**
@@ -511,7 +512,7 @@ export class Expression<T> implements ExpressionLike<T> {
         `.ignoreNulls() applies to lag(), lead(), firstValue(), lastValue() and nthValue(); this is ${fn.name}().`,
       )
     }
-    return new Expression(frozen({ ...fn, ignoreNulls: true }))
+    return new Expression({ ...fn, ignoreNulls: true })
   }
 
   over(spec: WindowSpec | string): Expression<T> {
@@ -524,7 +525,7 @@ export class Expression<T> implements ExpressionLike<T> {
         orderBy: [],
         windowName: spec,
       }
-      return new Expression(frozen(named))
+      return new Expression(named)
     }
     checkFrame(spec.frame)
     const node: WindowFunctionNode = {
@@ -534,7 +535,7 @@ export class Expression<T> implements ExpressionLike<T> {
       orderBy: (spec.orderBy ?? []).map(orderNode),
       frame: spec.frame,
     }
-    return new Expression(frozen(node))
+    return new Expression(node)
   }
 
   #aggregate(method: string): FunctionCallNode {

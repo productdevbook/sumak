@@ -8,6 +8,7 @@ import { defineSchema } from "../../src/schema/define-schema.ts"
 import type { SumakConfig } from "../../src/sumak.ts"
 import { sumak } from "../../src/sumak.ts"
 import { mockDriver } from "../helpers/driver.ts"
+import { FN_CASES } from "../helpers/function-cases.ts"
 import { dialects, tables } from "./fixture.ts"
 
 const schema = defineSchema({ tables })
@@ -20,6 +21,7 @@ function thawed(value: unknown, path = "node"): string | undefined {
   for (const [key, child] of Object.entries(value)) {
     if (type === "param" && (key === "value" || key === "codec")) continue
     if (type === "raw" && key === "params") continue
+    if (type === "function_call" && key === "rules") continue
     const found = thawed(child, `${path}.${key}`)
     if (found !== undefined) return found
   }
@@ -199,5 +201,9 @@ describe("an expression the caller keeps", () => {
     const { values } = kept as { values: unknown[] }
     expect(() => values.push({ type: "literal", value: 3 })).toThrow(TypeError)
     expect(query.toSQL()).toEqual(before)
+  })
+
+  it("is frozen with everything in it, whatever function made it", () => {
+    for (const { id, build } of FN_CASES) expect(thawed(build().node), id).toBeUndefined()
   })
 })
