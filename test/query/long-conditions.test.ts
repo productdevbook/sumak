@@ -6,7 +6,9 @@ import { dialects, makeDb } from "./fixture.ts"
 const LENGTH = 5000
 
 describe.each(["pg", "mysql", "sqlite"] as const)("thousands of conditions on %s", (name) => {
-  const db = makeDb(dialects[name], [multiTenant({ tables: ["users"], tenantId: () => -1 })])
+  const db = makeDb(dialects[name], [
+    multiTenant({ tables: ["users"], column: "tenantId", tenantId: () => -1 }),
+  ])
   const bound = [...Array.from({ length: LENGTH }, (_, i) => i), -1]
 
   it("compile in the order they were added, with the plugin's condition last", () => {
