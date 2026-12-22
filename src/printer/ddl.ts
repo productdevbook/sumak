@@ -4,6 +4,7 @@ import type {
   AlterTypeAddValueNode,
   AlterTypeRenameNode,
   AlterTypeRenameValueNode,
+  ColumnCollation,
   ColumnDefinitionNode,
   CommentNode,
   CreateDomainNode,
@@ -50,12 +51,14 @@ import type { UnsupportedDialectFeatureError } from "../errors.ts"
 import type { IdentityDef } from "../schema/column.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { bindParam } from "../utils/bind.ts"
+import { collationOn } from "../utils/collation.ts"
 import { columnConstraintName } from "../utils/constraint-name.ts"
 import { deferrableClause } from "../utils/deferrable.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { formatParam } from "../utils/param.ts"
 import { hasParamSentinel, resolveRawSentinels } from "../utils/raw-sentinel.ts"
 import {
+  collationName,
   quoteStringLiteral,
   validateDataType,
   validateExtensionName,
@@ -723,7 +726,18 @@ export class DDLPrinter {
     // TABLE …")` would land verbatim in CREATE TABLE. CAST paths
     // already validate; the DDL path was missed.
     validateDataType(dataType)
-    const parts: string[] = [quoteIdentifier(col.name, this.dialect), dataType]
+    if (this.dialect === "mssql" && col.generatedAs && col.collation !== undefined) {
+      throw unsupportedForm(
+        this.info,
+        `collate() on the computed column "${col.name}" (write COLLATE in its expression)`,
+        ["pg", "mysql", "mariadb", "sqlite"],
+      )
+    }
+    const parts: string[] = [
+      quoteIdentifier(col.name, this.dialect),
+      dataType,
+      ...this.collate(col.name, col.collation),
+    ]
     if (identity !== undefined) parts.push(identity)
     if (col.primaryKey) parts.push("PRIMARY KEY")
     if (trailingTokens.length > 0) parts.push(...trailingTokens)
@@ -834,6 +848,18 @@ export class DDLPrinter {
       parts.push("COMMENT", quoteStringLiteral(col.comment, this.dialect))
     }
     return parts.join(" ")
+  }
+
+  private collate(column: string, collation: ColumnCollation | undefined): string[] {
+    if (collation === undefined) return []
+    const name = collationOn(collation, this.dialect)
+    if (name === undefined) {
+      throw unsupportedForm(
+        this.info,
+        `collate() on "${column}" (it names no collation for ${this.dialect})`,
+      )
+    }
+    return ["COLLATE", collationName(name, this.dialect)]
   }
 
   private printGenerated(def: NonNullable<ColumnDefinitionNode["generatedAs"]>): string {
@@ -1222,6 +1248,8 @@ export class DDLPrinter {
           break
         case "set_data_type":
           target.dataType = set.dataType
+          if (set.collation === undefined) delete target.collation
+          else target.collation = set.collation
           if (set.notNull === true) target.notNull = true
           else if (set.notNull === false) delete target.notNull
           break
@@ -1334,7 +1362,9 @@ export class DDLPrinter {
               ["pg"],
             )
           }
-          return `ALTER COLUMN ${col} ${type} ${notNull ? "NOT NULL" : "NULL"}`
+          return ["ALTER COLUMN", col, type, ...this.collate(column, set.collation)]
+            .concat(notNull ? "NOT NULL" : "NULL")
+            .join(" ")
         }
         case "set_default":
           return `ADD DEFAULT ${this.printExpr(set.value)} FOR ${col}`
@@ -1354,7 +1384,9 @@ export class DDLPrinter {
             shapeOf(definition),
           ).type
           validateDataType(type)
-          return `ALTER COLUMN ${col} ${type} ${set.type === "set_not_null" ? "NOT NULL" : "NULL"}`
+          return ["ALTER COLUMN", col, type, ...this.collate(column, definition.collation)]
+            .concat(set.type === "set_not_null" ? "NOT NULL" : "NULL")
+            .join(" ")
         case "drop_default":
           throw unsupportedForm(
             this.info,
@@ -1389,7 +1421,7 @@ export class DDLPrinter {
             ? set.dataType
             : mapColumnType(this.dialect, set.dataType, set.dialectTypes).type
         validateDataType(type)
-        sub.push("SET DATA TYPE", type)
+        sub.push("SET DATA TYPE", type, ...this.collate(column, set.collation))
         if (set.using) sub.push("USING", this.printExpr(set.using))
         break
       }

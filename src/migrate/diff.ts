@@ -22,7 +22,8 @@ import { InvalidMigrationPlanError, InvalidSchemaError, SumakError } from "../er
 import { mapColumnType } from "../printer/ddl-types.ts"
 import type { ColumnShape } from "../printer/ddl-types.ts"
 import { withoutCatalogTables } from "../schema/catalog.ts"
-import type { ColumnBuilder, ColumnDef } from "../schema/column.ts"
+import { ColumnBuilder } from "../schema/column.ts"
+import type { ColumnDef } from "../schema/column.ts"
 import { isSchema } from "../schema/define-schema.ts"
 import type { Schema } from "../schema/define-schema.ts"
 import type { GrantDef } from "../schema/role.ts"
@@ -40,6 +41,7 @@ import type {
   TableDefinition,
 } from "../schema/table.ts"
 import type { SQLDialect } from "../types.ts"
+import { collationOn, sameCollation } from "../utils/collation.ts"
 import { oldEnumName } from "../utils/constraint-name.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import { quoteStringLiteral } from "../utils/security.ts"
@@ -810,10 +812,49 @@ export function tableRefOf(key: string): TableRefNode {
   return tableRef(name, undefined, schema)
 }
 
+/** The desired table, whose columns keep the collation a live column has and the schema does not say. */
+export function keepCollations(
+  before: NormalizedTable,
+  after: NormalizedTable,
+  renamedTo: ReadonlyMap<string, string>,
+  dialect: SQLDialect,
+): NormalizedTable {
+  const kept = Object.entries(after.columns).flatMap(([name, builder]) => {
+    const def = builder._def
+    const was = before.columns[renamedTo.get(name) ?? name]?._def
+    const keptCollation = was?.keptCollation
+    if (keptCollation === undefined || def.collation !== undefined) return []
+    const holdsText =
+      dialect === "sqlite" ||
+      sameType(was!, def, dialect) ||
+      /^(?:enum|set)\b|char|text/i.test(printedType(def, dialect))
+    if (!holdsText) return []
+    return [[name, new ColumnBuilder(def.dataType, { ...def, keptCollation })] as const]
+  })
+  if (kept.length === 0) return after
+  return { ...after, columns: { ...after.columns, ...Object.fromEntries(kept) } }
+}
+
+/** Whether a column gets another collation. One without a name for the dialect is refused in print. */
+function collationChanges(
+  before: ColumnDef,
+  after: ColumnDef,
+  dialect: SQLDialect | undefined,
+): boolean {
+  if (before.collation === undefined && after.collation === undefined) return false
+  if (dialect === undefined) {
+    return canonicalJson(before.collation) !== canonicalJson(after.collation)
+  }
+  const next = collationOn(after.collation, dialect)
+  if (after.collation !== undefined && next === undefined) return true
+  const was = collationOn(before.collation, dialect) ?? before.keptCollation
+  return !sameCollation(was, next ?? after.keptCollation, dialect)
+}
+
 function diffTable(
   name: string,
   before: NormalizedTable,
-  after: NormalizedTable,
+  desired: NormalizedTable,
   columnRenames: Record<string, string> = {},
   typeMigrations: Record<string, ExpressionNode> = {},
   skipDestructive = false,
@@ -837,13 +878,14 @@ function diffTable(
     const fromCol = key.slice(at + 1)
     if (!fromCol) continue
     if (!before.columns[fromCol]) continue // old column doesn't exist
-    if (!after.columns[target]) continue // new column doesn't exist
-    if (after.columns[fromCol]) continue // ambiguous — skip silently
+    if (!desired.columns[target]) continue // new column doesn't exist
+    if (desired.columns[fromCol]) continue // ambiguous — skip silently
     renameActions.push({ kind: "rename_column", from: fromCol, to: target })
     renamedFrom.add(fromCol)
     renamedTo.set(target, fromCol)
   }
 
+  const after = keepCollations(before, desired, renamedTo, dialect ?? "pg")
   const beforeCols = new Set(Object.keys(before.columns))
   const afterCols = new Set(Object.keys(after.columns))
 
@@ -1481,7 +1523,8 @@ function alterActionsForColumn(
   const typeDiffers = fromSerial
     ? integerBase(before) !== integerBase(after)
     : typeChanged(before, after, dialect)
-  if (typeDiffers) {
+  const recollates = collationChanges(before, after, dialect)
+  if (typeDiffers || recollates) {
     actions.push({
       kind: "alter_column",
       column: name,
@@ -1489,13 +1532,19 @@ function alterActionsForColumn(
         type: "set_data_type",
         dataType: after.dataType,
         ...(after.dialectTypes === undefined ? {} : { dialectTypes: after.dialectTypes }),
-        ...(typeMigration ? { using: typeMigration } : {}),
+        ...(definition.collation === undefined ? {} : { collation: definition.collation }),
+        ...(recollates ? { recollates: typeDiffers ? "with-type" : "only" } : {}),
+        ...(typeDiffers && typeMigration ? { using: typeMigration } : {}),
         notNull: after.isNotNull,
-        ...(narrowsType(before.dataType, after.dataType) ||
-        (dialect === "sqlite" && typeMigration === undefined && rewritesText(before, after))
+        ...(typeDiffers &&
+        (narrowsType(before.dataType, after.dataType) ||
+          (dialect === "sqlite" && typeMigration === undefined && rewritesText(before, after)))
           ? { narrowing: true }
           : {}),
-        ...((dialect ?? "pg") === "pg" && typeMigration === undefined && widensType(before, after)
+        ...((dialect ?? "pg") === "pg" &&
+        !recollates &&
+        typeMigration === undefined &&
+        widensType(before, after)
           ? { widening: true }
           : {}),
       },
@@ -1707,6 +1756,8 @@ function columnDefinitionFromDef(name: string, def: ColumnDef): ColumnDefinition
     dataType: def.dataType,
   }
   if (def.dialectTypes !== undefined) node.dialectTypes = { ...def.dialectTypes }
+  const collation = def.collation ?? def.keptCollation
+  if (collation !== undefined) node.collation = collation
   if (def.oneOf !== undefined) node.oneOf = [...def.oneOf]
   if (def.enumName !== undefined) node.enumName = def.enumName
   if (def.isNotNull) node.notNull = true

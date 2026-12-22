@@ -243,7 +243,7 @@ export function mergeTable(
     const lc = live.columns.find((c) => c.name === cname)
     if (!lc) continue
     const sc = scratch?.columns.find((c) => c.name === cname)
-    const merged = sc ? mergedColumn(builder, lc, sc, dialect) : builder
+    const merged = sc ? mergedColumn(builder, lc, sc, dialect, { table: name, out }) : builder
     columns[cname] = withoutMissingKeys(
       name,
       cname,
@@ -259,7 +259,7 @@ export function mergeTable(
   }
   for (const lc of live.columns) {
     if (Object.hasOwn(user.columns, lc.name)) continue
-    columns[lc.name] = liveBuilder(lc)
+    columns[lc.name] = liveBuilder(lc, dialect)
     out.removals.push(`column ${name}.${lc.name}`)
   }
 
@@ -506,10 +506,15 @@ function withoutMissingKeys(
     : new ColumnBuilder(def.dataType, next as Partial<ColumnDef>)
 }
 
-export function removedTable(name: string, live: LiveTable, out: Outcome): NormalizedTable {
+export function removedTable(
+  name: string,
+  live: LiveTable,
+  out: Outcome,
+  dialect: SQLDialect = "pg",
+): NormalizedTable {
   out.removals.push(`table ${name}`)
   return {
-    columns: Object.fromEntries(live.columns.map((c) => [c.name, liveBuilder(c)])),
+    columns: Object.fromEntries(live.columns.map((c) => [c.name, liveBuilder(c, dialect)])),
     indexes: live.indexes.map(liveIndexDef),
   }
 }

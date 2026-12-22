@@ -23,7 +23,14 @@ import type { SqliteTableFacts } from "./rebuild-sqlite.ts"
 import { renamingOf, restoreNames, shapeOfLive, shapeOfTables, undoRenames } from "./renames.ts"
 import type { Names, Renaming } from "./renames.ts"
 import { MigrationRequiresDriverError } from "./runner.ts"
-import { columnTexts, deferrableKeys, isAutoincrement, outline, sameNames } from "./sqlite-text.ts"
+import {
+  collationOf,
+  columnTexts,
+  deferrableKeys,
+  isAutoincrement,
+  outline,
+  sameNames,
+} from "./sqlite-text.ts"
 import type { DeferrableKey } from "./sqlite-text.ts"
 
 const PREFIX = "__sumak_scratch_"
@@ -96,6 +103,8 @@ async function readState(driver: Driver): Promise<SqliteState> {
           type: sqliteTypeName(r.type),
           // SQLite lets a primary key column hold NULL unless told otherwise; a schema cannot say so.
           notNull: r.notnull === 1 || r.pk > 0,
+          collation: collationOf(definitions.get(r.name) ?? "") ?? "BINARY",
+          defaultCollation: "BINARY",
           ...(r.dflt_value === null ? {} : { default: defaultText(r.dflt_value) }),
           ...(r.hidden > 1 ? { generated: generatedOf(definitions.get(r.name))! } : {}),
         })),
@@ -678,7 +687,7 @@ function generatedDef(c: SqliteColumn): MutableDef {
 }
 
 function liveColumnBuilder(c: SqliteColumn): ColumnBuilder<unknown> {
-  const builder = liveBuilder(c)
+  const builder = liveBuilder(c, "sqlite")
   return c.generated === undefined
     ? builder
     : new ColumnBuilder(c.type, { ...builder._def, ...generatedDef(c) })
@@ -751,7 +760,9 @@ function compose(
           `${name}.${cname}: declared as ${lc.type}, which SQLite reads with a different affinity than the ${sc.type} the schema now creates; SQLite cannot alter a column type, recreate the table to change it`,
         )
       }
-      const merged = sc ? mergedGenerated(mergedColumn(builder, lc, sc), lc, sc) : builder
+      const merged = sc
+        ? mergedGenerated(mergedColumn(builder, lc, sc, "sqlite", { table: name, out }), lc, sc)
+        : builder
       const values = merged._def.oneOf
       if (values === undefined) {
         columns[cname] = merged

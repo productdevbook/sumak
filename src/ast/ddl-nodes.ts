@@ -14,12 +14,17 @@ export type ForeignKeyAction = "NO ACTION" | "RESTRICT" | "CASCADE" | "SET NULL"
  */
 export type Deferrable = boolean | { readonly initiallyDeferred?: boolean }
 
+/** The name of a collation, or its name on each database. */
+export type ColumnCollation = string | Readonly<Partial<Record<SQLDialect, string>>>
+
 export interface ColumnDefinitionNode {
   type: "column_definition"
   name: string
   dataType: string
   /** The type per dialect for a custom column; a dialect it lacks is refused when the column is printed. */
   dialectTypes?: Partial<Record<SQLDialect, string>>
+  /** `COLLATE` after the type; a record that lacks the dialect is refused when the column is printed. */
+  collation?: ColumnCollation
   notNull?: boolean
   /** The values a text column is limited to: a named CHECK, or an ENUM on MySQL. */
   oneOf?: string[]
@@ -287,6 +292,10 @@ export type AlterColumnSet =
       type: "set_data_type"
       dataType: string
       dialectTypes?: Partial<Record<SQLDialect, string>>
+      /** The collation after the change. Every database resets a column to its default without one. */
+      collation?: ColumnCollation
+      /** Set by the diff when the collation changes, with the type or alone. Printers ignore it. */
+      recollates?: "with-type" | "only"
       /**
        * Optional `USING <expression>` clause for the type change.
        * PG requires this when the old → new type isn't an implicit

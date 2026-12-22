@@ -1,8 +1,9 @@
-import type { Deferrable, ForeignKeyAction } from "../ast/ddl-nodes.ts"
+import type { ColumnCollation, Deferrable, ForeignKeyAction } from "../ast/ddl-nodes.ts"
 import type { ExpressionNode } from "../ast/nodes.ts"
 import type { Expression } from "../ast/typed-expression.ts"
 import { InvalidSchemaError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
+import { isTextType } from "../utils/collation.ts"
 import { quote } from "../utils/quote.ts"
 import {
   arrayCodec,
@@ -79,6 +80,10 @@ export interface ColumnDef {
   readonly dataType: string
   /** Set by `customType`: the type per dialect. A dialect without an entry is refused when DDL is printed. */
   readonly dialectTypes?: Partial<Record<SQLDialect, string>>
+  /** Set by `.collate()`. */
+  readonly collation?: ColumnCollation
+  /** On a column read from a live database: the collation it has and the schema does not declare. */
+  readonly keptCollation?: string
   readonly isNotNull: boolean
   readonly hasDefault: boolean
   /** Literal default value. Set when the caller wrote `.defaultTo(123)`. */
@@ -627,6 +632,49 @@ export class ColumnBuilder<
     }
     checkOneOfValues(values)
     return new ColumnBuilder(def.dataType, { ...def, oneOf: Object.freeze([...values]) }) as any
+  }
+
+  /**
+   * The collation of a text column: how its values compare and sort, in every query and index. One
+   * name is used on every database; a record names one for each, and printing DDL for a database it
+   * lacks throws `UnsupportedDialectFeatureError`. A collation of a single query is
+   * `Expression.collate()`.
+   *
+   * Without a call the column has the default of the database, and a migration leaves the collation a
+   * live column has as it is. To go back to the default, name it: `"default"` on PostgreSQL,
+   * `"BINARY"` on SQLite.
+   *
+   * ```ts
+   * import { text, varchar } from "sumak"
+   *
+   * text().notNull().collate("NOCASE") // sqlite: text COLLATE "NOCASE" NOT NULL
+   * varchar(255).collate({ pg: "und-x-icu", mysql: "utf8mb4_bin" })
+   * // pg: varchar(255) COLLATE "und-x-icu", mysql: varchar(255) COLLATE utf8mb4_bin
+   * ```
+   */
+  collate(
+    this: ColumnBuilder<string | null, any, any, any, any, any>,
+    collation: string | Readonly<Partial<Record<SQLDialect, string>>>,
+  ): ColumnBuilder<S, I, U, D, R, A> {
+    const def = this._def
+    if (
+      def.enumName !== undefined ||
+      (def.dialectTypes === undefined && !isTextType(def.dataType))
+    ) {
+      throw new InvalidSchemaError(
+        `collate(): the column is ${def.enumName ?? def.dataType}; only a text column has a collation`,
+      )
+    }
+    const names = typeof collation === "string" ? [collation] : Object.values(collation ?? {})
+    if (names.length === 0 || names.some((n) => typeof n !== "string" || n === "")) {
+      throw new InvalidSchemaError(
+        "collate(): takes the name of a collation, or one for a database",
+      )
+    }
+    return new ColumnBuilder(def.dataType, {
+      ...def,
+      collation: typeof collation === "string" ? collation : Object.freeze({ ...collation }),
+    }) as any
   }
 
   /**

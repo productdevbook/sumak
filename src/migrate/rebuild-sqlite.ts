@@ -15,7 +15,12 @@ import type { ColumnDef } from "../schema/column.ts"
 import { normalizeKeyDef } from "../schema/table.ts"
 import type { ForeignKeyDef, NormalizedTable } from "../schema/table.ts"
 import { derivedConstraints, materializeConstraints } from "./constraints.ts"
-import { columnDefinitionFromBuilder, createIndexFromDef, createTableFromSchema } from "./diff.ts"
+import {
+  columnDefinitionFromBuilder,
+  createIndexFromDef,
+  createTableFromSchema,
+  keepCollations,
+} from "./diff.ts"
 import type { TableDiff } from "./diff.ts"
 import { canonicalJson } from "./schema-objects.ts"
 import { sameNames } from "./sqlite-text.ts"
@@ -66,13 +71,17 @@ export function rebuildSqliteTable(input: RebuildInput): TableDiff {
 
   const { name, before } = input
   const live = facts.get(before.columns)
-  const after = withDeferral(
-    withForeignKeys(
-      input.keepRemoved ? withRemoved(input) : input.after,
-      live?.foreignKeys ?? [],
+  const after = withCollations(
+    before,
+    withDeferral(
+      withForeignKeys(
+        input.keepRemoved ? withRemoved(input) : input.after,
+        live?.foreignKeys ?? [],
+        diff,
+      ),
+      live?.deferrable ?? [],
       diff,
     ),
-    live?.deferrable ?? [],
     diff,
   )
   const old = tableRef(name)
@@ -290,6 +299,26 @@ function withForeignKeys(
   }
 }
 
+/** A collation the schema took back is written as BINARY, so that the rebuild does not take it for a lost one. */
+function withCollations(
+  before: NormalizedTable,
+  after: NormalizedTable,
+  diff: TableDiff,
+): NormalizedTable {
+  const table = keepCollations(before, after, diff.renamedTo, "sqlite")
+  return {
+    ...table,
+    columns: Object.fromEntries(
+      Object.entries(table.columns).map(([name, builder]) => {
+        const def = builder._def
+        const was = before.columns[diff.renamedTo.get(name) ?? name]?._def
+        if (was?.collation === undefined || def.collation !== undefined) return [name, builder]
+        return [name, new ColumnBuilder(def.dataType, { ...def, collation: "BINARY" })]
+      }),
+    ),
+  }
+}
+
 /** A key the schema gives no deferral keeps the one it has in the database. */
 function withDeferral(
   table: NormalizedTable,
@@ -386,7 +415,9 @@ function copyRows(input: RebuildInput, after: NormalizedTable, diff: TableDiff):
   const left = input.keepRemoved ? [] : [...diff.removed]
   const retyped = new Set(
     actionsOf(diff.additive).flatMap((a) =>
-      a.kind === "alter_column" && a.set.type === "set_data_type" ? [a.column] : [],
+      a.kind === "alter_column" && a.set.type === "set_data_type" && a.set.recollates !== "only"
+        ? [a.column]
+        : [],
     ),
   )
   const becomesStrict = after.strict === true && before.strict !== true

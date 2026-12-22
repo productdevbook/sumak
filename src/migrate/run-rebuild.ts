@@ -2,6 +2,7 @@ import type { CreateTableNode, DDLNode, RebuildCopyNode } from "../ast/ddl-nodes
 import type { Driver } from "../driver/types.ts"
 import { DbError, InvalidMigrationPlanError } from "../errors.ts"
 import type { CompiledQuery } from "../types.ts"
+import { sameCollation } from "../utils/collation.ts"
 import { deferrableClause } from "../utils/deferrable.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import type { MigrationDb } from "./db.ts"
@@ -9,6 +10,7 @@ import { NO_LIMIT } from "./lock.ts"
 import { REBUILD_PREFIX } from "./rebuild-sqlite.ts"
 import { dropsForeignKey } from "./split-sql.ts"
 import {
+  collationOf,
   deferrableKeys,
   isAutoincrement,
   sameNames,
@@ -261,6 +263,17 @@ export function assertKeepsClauses(
         ? undefined
         : next.find((p) => p.column !== undefined && key(p.column) === key(column))
     if (column !== undefined && target === undefined) continue
+    const collation = collationOf(text)
+    if (
+      target !== undefined &&
+      collation !== undefined &&
+      !sameCollation(collation, undefined, "sqlite") &&
+      collationOf(target.text) === undefined
+    ) {
+      throw new InvalidMigrationPlanError(
+        `${prefix}, column "${column}" of "${table}" would lose COLLATE ${collation}. Say which it is: .collate("${collation}") or .collate("BINARY") in the schema, or the COLLATE clause in a file.`,
+      )
+    }
     const kept = undeclarableClauses(target?.text ?? "")
     const lost = undeclarableClauses(text).find((c) => !kept.includes(c))
     if (lost === undefined) continue

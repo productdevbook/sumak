@@ -38,12 +38,14 @@ describe("reading a CREATE TABLE text", () => {
     expect(isAutoincrement("CREATE TABLE t (id integer DEFAULT 'AUTOINCREMENT')")).toBe(false)
   })
 
-  it("reads a collation other than BINARY", () => {
+  it("reads the collation of a column", () => {
     const texts = columnTexts(TABLE)
     expect(collationOf(texts.get('full "name')!)).toBe("NOCASE")
     expect(collationOf(texts.get("id")!)).toBeUndefined()
     expect(collationOf('a text COLLATE "rtrim"')).toBe("rtrim")
-    expect(collationOf("a text COLLATE binary")).toBeUndefined()
+    expect(collationOf("a text COLLATE binary")).toBe("binary")
+    expect(collationOf("a text COLLATE [my coll] NOT NULL")).toBe("my coll")
+    expect(collationOf("a text COLLATE 'rtrim'")).toBe("rtrim")
     expect(collationOf("a text DEFAULT 'COLLATE NOCASE'")).toBeUndefined()
   })
 
@@ -85,7 +87,7 @@ describe("reading a CREATE TABLE text", () => {
     ],
     ["a int UNIQUE ON CONFLICT ABORT", []],
     ["a text DEFAULT 'DEFERRABLE' CHECK (a <> 'ON CONFLICT IGNORE')", []],
-    ["a text COLLATE NOCASE", ["COLLATE NOCASE"]],
+    ["a text COLLATE NOCASE", []],
   ])("reads the clauses of %j", (definition, clauses) => {
     expect(undeclarableClauses(definition)).toEqual(clauses)
   })

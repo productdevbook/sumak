@@ -75,7 +75,7 @@ export function composeTables(
           out,
           dialect,
         )
-      : removedTable(name, l, out)
+      : removedTable(name, l, out, dialect)
   }
   const hasComments = Object.values(desired).some(
     (t) =>

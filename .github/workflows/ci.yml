@@ -229,6 +229,10 @@ jobs:
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/column-change-mysql.test.ts
           test/integration/dockerized/column-change-mssql.test.ts
+      - name: 🧪 Column properties on MySQL and SQL Server
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/collation-live.test.ts
       - name: 🧪 Pages on MySQL and SQL Server
         env:
           LIVE_PAGE_MYSQL_PORT: "3307"
@@ -412,6 +416,12 @@ jobs:
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/column-change-mysql.test.ts
+      - name: 🧪 Column properties on MariaDB ${{ matrix.mariadb }}
+        env:
+          LIVE_ENGINES: mariadb
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/collation-live.test.ts
       - name: 🧪 Pages on MariaDB ${{ matrix.mariadb }}
         env:
           LIVE_PAGE_MYSQL_PORT: "3308"

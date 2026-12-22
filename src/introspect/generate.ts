@@ -992,6 +992,7 @@ function renderColumn(
   ]
   if (c.identity !== undefined) parts.push(identityCall(c.identity))
   if (c.oneOf !== undefined) parts.push(`.oneOf(${str(c.oneOf)})`)
+  if (c.collation !== undefined) parts.push(`.collate(${str(c.collation)})`)
   const needsNotNull = !c.nullable && !isPrimaryKey && c.identity === undefined
   if (c.arrayDims !== undefined) {
     if (needsNotNull) parts.push(".notNull()")

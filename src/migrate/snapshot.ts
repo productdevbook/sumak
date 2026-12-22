@@ -35,6 +35,7 @@ import type {
   NormalizedTable,
   TableConstraints,
 } from "../schema/table.ts"
+import { collationOn } from "../utils/collation.ts"
 import { asNestedStatement } from "../utils/nested-statement.ts"
 import { defaultNodeFromDef, normalizeSchema, splitSchema } from "./diff.ts"
 import type { SchemaDef } from "./diff.ts"
@@ -48,6 +49,8 @@ interface SnapshotColumn {
   readonly type: string
   /** The type a `customType` column has on the dialect of the snapshot. */
   readonly dialectType?: string
+  /** The collation the column has on the dialect of the snapshot. */
+  readonly collation?: string
   readonly notNull?: true
   readonly default?: string
   readonly primaryKey?: true
@@ -579,6 +582,7 @@ function serializeColumn(
     name,
     type: def.dataType,
     dialectType: def.dialectTypes?.[dialect.name],
+    collation: collationOn(def.collation, dialect.name),
     notNull: def.isNotNull || undefined,
     default: written === undefined ? undefined : print(written),
     primaryKey: def.isPrimaryKey || undefined,
@@ -793,6 +797,7 @@ function reviveColumn(
     ...(own === undefined
       ? {}
       : { dialectTypes: { pg: own, mysql: own, sqlite: own, mssql: own } }),
+    ...(c.collation === undefined ? {} : { collation: c.collation }),
     isNotNull: c.notNull === true,
     hasDefault: c.default !== undefined || /serial$/i.test(c.type),
     ...(c.default === undefined ? {} : { defaultExpression: expression(c.default) }),

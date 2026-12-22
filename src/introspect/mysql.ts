@@ -44,19 +44,20 @@ export async function introspectMysql(
 
   const tables = lowerKeys(
     await driver.query(
-      `SELECT table_name
+      `SELECT table_name, table_collation
        FROM information_schema.tables
        WHERE table_type = 'BASE TABLE' AND table_name <> '${HISTORY_TABLE}' ${dbClause}
        ORDER BY table_name`,
       params,
     ),
-  ) as { table_name: string }[]
+  ) as { table_name: string; table_collation?: string | null }[]
+  const defaultCollations = new Map(tables.map((t) => [t.table_name, t.table_collation]))
 
   const columns = lowerKeys(
     await driver.query(
       `SELECT
        table_name, column_name, is_nullable, data_type, column_type,
-       column_default, column_key, extra, generation_expression
+       column_default, column_key, extra, generation_expression, collation_name
      FROM information_schema.columns
      WHERE 1=1 ${dbClause}
      ORDER BY table_name, ordinal_position`,
@@ -72,6 +73,7 @@ export async function introspectMysql(
     column_key: "" | "PRI" | "UNI" | "MUL"
     extra: string
     generation_expression?: string | null
+    collation_name?: string | null
   }[]
   const mariadb = await isMariadb(driver)
   const catalogText = (text: string): string => (mariadb ? text : unescaped(text))
@@ -293,6 +295,11 @@ export async function introspectMysql(
       ...(jsonColumns.has(key)
         ? { dataType: "json" }
         : mysqlColumnType(row.data_type, isSerial, row.column_type)),
+      ...(row.collation_name &&
+      !jsonColumns.has(key) &&
+      row.collation_name !== defaultCollations.get(row.table_name)
+        ? { collation: row.collation_name }
+        : {}),
       nullable: row.is_nullable === "YES",
       isPrimaryKey: row.column_key === "PRI",
       isUnique:

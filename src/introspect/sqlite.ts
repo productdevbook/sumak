@@ -1,7 +1,8 @@
 import type { Driver } from "../driver/types.ts"
 import { UnsafeInputError } from "../errors.ts"
 import { HISTORY_TABLE } from "../migrate/history-table.ts"
-import { deferrableKeys, sameNames } from "../migrate/sqlite-text.ts"
+import { collationOf, columnTexts, deferrableKeys, sameNames } from "../migrate/sqlite-text.ts"
+import { isTextType, sameCollation } from "../utils/collation.ts"
 import { quote as quoteInput } from "../utils/quote.ts"
 import { isDefaultName, ownType } from "./own-type.ts"
 import type { ReadType } from "./own-type.ts"
@@ -37,6 +38,7 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
 
   const flags = await tableFlags(driver)
   const out: IntrospectedTable[] = []
+  const warnings: string[] = []
   for (const t of tables) {
     const listedColumns = (await driver.query(`PRAGMA table_xinfo(${quote(t.name)})`, [])) as {
       cid: number
@@ -175,6 +177,16 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
     // generator apply them at table scope.
     const checks = t.sql ? extractChecks(t.sql) : []
 
+    const texts = columnTexts(t.sql ?? "")
+    const collationOfColumn = (c: { name: string; type: string }): { collation?: string } => {
+      const collation = collationOf(texts.get(c.name) ?? "")
+      if (sameCollation(collation, undefined, "sqlite")) return {}
+      if (isTextType(sqliteTypeName(c.type))) return { collation: collation! }
+      warnings.push(
+        `column "${t.name}.${c.name}": COLLATE ${collation} is left out, because the column is not text`,
+      )
+      return {}
+    }
     const columns: IntrospectedColumn[] = cols.map((c) => {
       const fk = fkSingle.get(c.name)
       const rowidAlias =
@@ -186,6 +198,7 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
       return {
         name: c.name,
         ...(rowidAlias ? { dataType: "serial" } : mapSqliteType(c.type)),
+        ...collationOfColumn(c),
         nullable: c.notnull === 0,
         isPrimaryKey: pkCols.length === 1 && c.pk === 1,
         isUnique: uniqueSet.has(c.name),
@@ -236,7 +249,11 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
     out.push(entry)
   }
 
-  return { dialect: "sqlite", tables: out }
+  return {
+    dialect: "sqlite",
+    tables: out,
+    ...(warnings.length > 0 ? { warnings } : {}),
+  }
 }
 
 async function primaryKeyOf(driver: Driver, table: string): Promise<string[]> {

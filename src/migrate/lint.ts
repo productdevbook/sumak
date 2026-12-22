@@ -226,7 +226,14 @@ function actionFindings(
           safe: "check that every value fits, or add a column of the new type and copy the values",
         })
       }
-      if (dialect !== "sqlite" && !set.widening) {
+      if (dialect !== "sqlite" && set.recollates === "only") {
+        out.push({
+          code: "table-rewrite",
+          column,
+          message: `the new collation of ${key}.${column} makes the database build its indexes again${dialect === "mysql" ? " and rewrite the table" : ""} while it is locked; a unique index fails when two values become equal`,
+          safe: `check that no two values become equal, and ${QUIET}`,
+        })
+      } else if (dialect !== "sqlite" && !set.widening) {
         out.push({
           code: "table-rewrite",
           column,

@@ -519,12 +519,14 @@ describe("a rebuild that would lose values", () => {
     )
   })
 
-  it("rolls back when a copied column would lose its collation", async () => {
+  it("keeps the collation of a copied column, which the schema does not mention", async () => {
     raw.exec("CREATE TABLE t (id integer PRIMARY KEY NOT NULL, email text COLLATE NOCASE, n text)")
     raw.exec("INSERT INTO t VALUES (1, 'A@x', 'n')")
-    await expect(push({ t: { id, email: text(), n: text().unique() } })).rejects.toThrow(
-      'column "email" of "t" would lose COLLATE NOCASE',
-    )
+    const next = { t: { id, email: text(), n: text().unique() } }
+    await push(next)
+    const [table] = await query("SELECT sql FROM sqlite_master WHERE name = 't'")
+    expect(table!.sql).toContain('"email" text COLLATE "NOCASE"')
+    expect(await statements(next)).toEqual([])
     expect(await query("SELECT id FROM t WHERE email = 'a@X'")).toEqual([{ id: 1 }])
     await expectClean()
   })

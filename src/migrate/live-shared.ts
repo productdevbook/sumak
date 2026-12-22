@@ -3,6 +3,7 @@ import type { RawNode } from "../ast/nodes.ts"
 import { ColumnBuilder } from "../schema/column.ts"
 import type { ColumnDef } from "../schema/column.ts"
 import type { SQLDialect } from "../types.ts"
+import { sameCollation } from "../utils/collation.ts"
 import { deferrableClause } from "../utils/deferrable.ts"
 import { canonicalJson } from "./schema-objects.ts"
 
@@ -12,6 +13,9 @@ export interface LiveColumn {
   notNull: boolean
   default?: string
   identity?: "always" | "byDefault"
+  collation?: string
+  /** The collation the column would have without a COLLATE of its own. */
+  defaultCollation?: string
 }
 
 export interface Outcome {
@@ -46,11 +50,46 @@ export function keptDeferral(
   return undefined
 }
 
-export function liveBuilder(c: LiveColumn): ColumnBuilder<unknown> {
+/** The collation of a live column when it is not the one every column gets. */
+function ownCollation(c: LiveColumn, dialect: SQLDialect): string | undefined {
+  return c.collation === undefined || sameCollation(c.collation, c.defaultCollation, dialect)
+    ? undefined
+    : c.collation
+}
+
+/**
+ * The collation on the `before` side: the live one when the schema declares another, and a kept one,
+ * which no step changes, when the schema does not mention it.
+ */
+function withLiveCollation(
+  def: ColumnDef,
+  live: LiveColumn,
+  scratch: LiveColumn,
+  dialect: SQLDialect,
+  report: { readonly table: string; readonly out: Outcome },
+): ColumnDef {
+  if (def.collation !== undefined) {
+    if (sameCollation(live.collation, scratch.collation, dialect)) return def
+    const { collation: _collation, ...rest } = def
+    return live.collation === undefined ? rest : { ...rest, collation: live.collation }
+  }
+  const kept = ownCollation(live, dialect)
+  if (kept === undefined) return def
+  if (!sameCollation(kept, scratch.collation, dialect)) {
+    report.out.warnings.push(
+      `${report.table}.${live.name} has the collation ${kept}, which the schema does not say; it stays so. Declare .collate("${kept}") to keep it in the schema, or .collate("${live.defaultCollation}") to change it`,
+    )
+  }
+  return { ...def, keptCollation: kept }
+}
+
+export function liveBuilder(c: LiveColumn, dialect: SQLDialect): ColumnBuilder<unknown> {
+  const keptCollation = ownCollation(c, dialect)
   return new ColumnBuilder(c.type, {
     isNotNull: c.notNull,
     ...(c.default === undefined ? {} : { hasDefault: true, defaultExpression: raw(c.default) }),
     ...(c.identity === undefined ? {} : { identity: { kind: c.identity, options: {} } }),
+    ...(keptCollation === undefined ? {} : { keptCollation }),
   })
 }
 
@@ -62,9 +101,10 @@ export function mergedColumn(
   user: ColumnBuilder<any, any, any>,
   live: LiveColumn,
   scratch: LiveColumn,
-  dialect?: SQLDialect,
+  dialect: SQLDialect,
+  report: { readonly table: string; readonly out: Outcome },
 ): ColumnBuilder<any, any, any> {
-  let def: ColumnDef = user._def
+  let def: ColumnDef = withLiveCollation(user._def, live, scratch, dialect, report)
   if (live.type !== scratch.type) {
     if (dialect === "mysql") {
       const { oneOf: _oneOf, enumName: _enumName, ...rest } = def

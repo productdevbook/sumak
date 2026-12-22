@@ -29,6 +29,8 @@ export interface IntrospectedColumn {
   readonly unsigned?: boolean
   /** The values a text column is limited to: a MySQL ENUM, or a CHECK of the shape `oneOf` prints. */
   readonly oneOf?: readonly string[]
+  /** The collation of a text column, when it is not the default one. */
+  readonly collation?: string
   readonly isPrimaryKey: boolean
   readonly isUnique: boolean
   /** PostgreSQL: the unique constraint is `NULLS NOT DISTINCT`. */

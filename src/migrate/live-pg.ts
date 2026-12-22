@@ -141,7 +141,10 @@ async function readState(
       driver.query(
         `SELECT c.relname AS tbl, a.attname AS name, format_type(a.atttypid, a.atttypmod) || repeat('[]', greatest(a.attndims - 1, 0)) AS type,
               a.attnotnull AS not_null, pg_get_expr(d.adbin, d.adrelid) AS dflt,
-              a.attidentity::text AS identity
+              a.attidentity::text AS identity,
+              (SELECT co.collname FROM pg_collation co WHERE co.oid = a.attcollation) AS collation,
+              (SELECT co.collname FROM pg_collation co JOIN pg_type ty ON ty.typcollation = co.oid
+                WHERE ty.oid = a.atttypid) AS default_collation
          FROM ${baseTables}
          JOIN pg_attribute a ON a.attrelid = c.oid
          LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
@@ -215,6 +218,8 @@ async function readState(
     not_null: boolean
     dflt: string | null
     identity: string | null
+    collation: string | null
+    default_collation: string | null
   }[]) {
     tables.get(qualify(ns, r.tbl))?.columns.push({
       name: r.name,
@@ -223,6 +228,8 @@ async function readState(
       ...(r.dflt === null ? {} : { default: r.dflt }),
       ...(r.identity === "a" ? { identity: "always" as const } : {}),
       ...(r.identity === "d" ? { identity: "byDefault" as const } : {}),
+      ...(r.collation === null ? {} : { collation: r.collation }),
+      ...(r.default_collation === null ? {} : { defaultCollation: r.default_collation }),
     })
   }
   for (const r of constraintRows as {

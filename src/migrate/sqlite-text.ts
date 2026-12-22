@@ -30,7 +30,7 @@ export function outline(text: string): string {
 }
 
 const NAME =
-  /^(?:\s|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*(?:"((?:[^"]|"")*)"|`((?:[^`]|``)*)`|\[([^\]]*)\]|([^\s"`[]+))/
+  /^(?:\s|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*(?:"((?:[^"]|"")*)"|`((?:[^`]|``)*)`|\[([^\]]*)\]|'((?:[^']|'')*)'|([^\s"`[']+))/
 
 const SKIPPED = /^(?:\s|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/
 const TABLE_CONSTRAINT = /^(?:CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN)(?![\w$])/i
@@ -39,7 +39,13 @@ const TABLE_CONSTRAINT = /^(?:CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN)(?![\w$])/
 function nameOf(text: string): string | undefined {
   const name = NAME.exec(text)
   if (name === null) return undefined
-  return name[1]?.replaceAll('""', '"') ?? name[2]?.replaceAll("``", "`") ?? name[3] ?? name[4]
+  return (
+    name[1]?.replaceAll('""', '"') ??
+    name[2]?.replaceAll("``", "`") ??
+    name[3] ??
+    name[4]?.replaceAll("''", "'") ??
+    name[5]
+  )
 }
 
 /** One definition of a CREATE TABLE text; `column` is unset for a table constraint. */
@@ -119,13 +125,10 @@ export const sameNames = (a: readonly string[], b: readonly string[]): boolean =
 
 /** The clauses of a definition that a schema cannot declare and that change what SQLite does. */
 export function undeclarableClauses(definition: string): string[] {
-  const shape = outline(definition)
-  const collation = collationOf(definition)
   const conflict = /\bON\s+CONFLICT\s+(?!ABORT\b)\w+/gi
-  return [
-    ...(collation === undefined ? [] : [`COLLATE ${collation}`]),
-    ...[...shape.matchAll(conflict)].map((m) => m[0].toUpperCase().replaceAll(/\s+/g, " ")),
-  ]
+  return [...outline(definition).matchAll(conflict)].map((m) =>
+    m[0].toUpperCase().replaceAll(/\s+/g, " "),
+  )
 }
 
 /** Whether a CREATE TABLE text says AUTOINCREMENT outside its literals and comments. */
@@ -137,10 +140,8 @@ export const isAutoincrement = (sql: string): boolean =>
     ),
   )
 
-/** The collation a column definition names, unless it is the default one. */
+/** The collation a column definition names, also when it is BINARY, the default one. */
 export function collationOf(definition: string): string | undefined {
   const at = /\bCOLLATE\b/i.exec(outline(definition))?.index
-  if (at === undefined) return undefined
-  const name = /^COLLATE\s+["'`[]?(\w+)/i.exec(definition.slice(at))?.[1]
-  return name === undefined || name.toUpperCase() === "BINARY" ? undefined : name
+  return at === undefined ? undefined : nameOf(definition.slice(at + "COLLATE".length))
 }

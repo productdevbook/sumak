@@ -188,6 +188,7 @@ async function introspectNamespace(
        pa.formatted,
        pa.stored_kind,
        pa.comment,
+       pa.collation,
        pa.owns_sequence,
        c.generation_expression,
        c.identity_generation,
@@ -197,6 +198,8 @@ async function introspectNamespace(
      LEFT JOIN (
        SELECT cl.relname, a.attname, a.attndims, format_type(a.atttypid, a.atttypmod) AS formatted,
               a.attgenerated::text AS stored_kind, col_description(cl.oid, a.attnum) AS comment,
+              (SELECT co.collname FROM pg_collation co JOIN pg_type ty ON ty.oid = a.atttypid
+                WHERE co.oid = a.attcollation AND co.oid <> ty.typcollation) AS collation,
               EXISTS (SELECT 1 FROM pg_depend sd JOIN pg_class sq ON sq.oid = sd.objid AND sq.relkind = 'S'
                        WHERE sd.classid = 'pg_class'::regclass AND sd.refclassid = 'pg_class'::regclass
                          AND sd.refobjid = cl.oid AND sd.refobjsubid = a.attnum AND sd.deptype = 'a') AS owns_sequence
@@ -223,6 +226,7 @@ async function introspectNamespace(
     formatted: string | null
     stored_kind: string | null
     comment: string | null
+    collation?: string | null
     owns_sequence: boolean | null
     generation_expression: string | null
     identity_generation: "ALWAYS" | "BY DEFAULT" | null
@@ -385,6 +389,7 @@ async function introspectNamespace(
               stored: row.stored_kind !== "v",
             },
           }),
+      ...(row.collation ? { collation: row.collation } : {}),
       ...(row.comment === null || row.comment === undefined ? {} : { comment: row.comment }),
       ...(row.identity_generation === null
         ? {}

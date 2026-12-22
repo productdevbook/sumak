@@ -1,4 +1,5 @@
 import type {
+  ColumnCollation,
   ColumnDefinitionNode,
   CreateTableNode,
   Deferrable,
@@ -70,6 +71,11 @@ export class ColumnDefBuilder {
 
   defaultTo(value: ExpressionNode): ColumnDefBuilder {
     return this.clone({ defaultTo: value })
+  }
+
+  /** `COLLATE`: one name, or a name for each database. */
+  collate(collation: ColumnCollation): ColumnDefBuilder {
+    return this.clone({ collation })
   }
 
   primaryKey(): ColumnDefBuilder {
