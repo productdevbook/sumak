@@ -13,7 +13,8 @@ import {
   UnknownAliasError,
   UnknownColumnError,
 } from "../../src/errors.ts"
-import { dataMasking, multiTenant, softDelete, withComputed } from "../../src/index.ts"
+import { dataMasking, multiTenant, relations, softDelete, withComputed } from "../../src/index.ts"
+import type { Expression } from "../../src/index.ts"
 import { diffSchemas } from "../../src/migrate.ts"
 import { concat, upper } from "../../src/pg.ts"
 import { sql } from "../../src/query/sql.ts"
@@ -205,6 +206,74 @@ describe("a field of withComputed()", () => {
         // @ts-expect-error the first schema has no such field
         .select("fullName"),
     ).toThrow(UnknownColumnError)
+  })
+})
+
+describe("a computed field in the rest of a query", () => {
+  const low = withComputed(base, { users: ({ users }) => ({ low: upper(users.nick) }) })
+  const on = sumak({ dialect: pgDialect(), schema: low })
+  const field = () => on.selectFrom("users").select("low")
+  const LOW = 'SELECT UPPER("nick") AS "low" FROM "users"'
+
+  it.each([
+    [
+      "DISTINCT",
+      () => field().distinct().orderBy("low"),
+      'SELECT DISTINCT UPPER("nick") AS "low" FROM "users" ORDER BY "low" ASC',
+    ],
+    ["a set operation", () => field().union(field()), `${LOW} UNION ${LOW}`],
+    [
+      "a CTE",
+      () => on.with("c", field()).selectFrom("c").select("low"),
+      `WITH "c" AS (${LOW}) SELECT "low" FROM "c"`,
+    ],
+    [
+      "a derived table",
+      () => on.selectFrom(field().as("d")).select("low"),
+      `SELECT "low" FROM (${LOW}) AS "d"`,
+    ],
+  ])("%s", (_name, query, sql) => {
+    expect(query().toSQL().sql).toBe(sql)
+  })
+
+  it("groups by its name, which SQL Server takes as the expression only", () => {
+    const grouped = (dialect: ReturnType<typeof mssqlDialect> | ReturnType<typeof mysqlDialect>) =>
+      sumak({ dialect: dialect as ReturnType<typeof mssqlDialect>, schema: low })
+        .selectFrom("users")
+        .select("low")
+        .groupBy("low")
+        .toSQL().sql
+    expect(grouped(mssqlDialect())).toBe(
+      "SELECT UPPER([nick]) AS [low] FROM [users] GROUP BY UPPER([nick])",
+    )
+    expect(grouped(mysqlDialect())).toBe(
+      "SELECT UPPER(`nick`) AS `low` FROM `users` GROUP BY `low`",
+    )
+  })
+
+  it("is made anew for every statement, also of one shape", () => {
+    let year = 2025
+    const aged = withComputed(base, { users: ({ users }) => ({ age: users.id.add(++year) }) })
+    const db = sumak({ dialect: pgDialect(), schema: aged })
+    const read = () => db.selectFrom("users").select("age").toSQL()
+    const [first, second] = [read(), read()]
+    expect(first.sql).toBe('SELECT ("id" + $1) AS "age" FROM "users"')
+    expect(second.sql).toBe(first.sql)
+    expect(second.params[0]).toBe((first.params[0] as number) + 1)
+  })
+
+  it("is in the callback of a relation filter", () => {
+    const query = db.selectFrom("users").select("id")
+    const { sql: text, params } = query
+      .where(({ users }) =>
+        relations(schema).users.posts.exists(users, ({ posts }) => {
+          expectTypeOf(posts.total).toEqualTypeOf<Expression<number>>()
+          return posts.total.gt(5)
+        }),
+      )
+      .toSQL()
+    expect(text).toContain('("posts_1"."price" + "posts_1"."tax") > $1')
+    expect(params).toEqual([5])
   })
 })
 

@@ -20,7 +20,7 @@ import type {
   ValuesClauseNode,
 } from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
-import { outputName } from "../ast/output-name.ts"
+import { outputName, withoutAlias } from "../ast/output-name.ts"
 import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { CompiledQueryFn, PlaceholderMarker } from "../builder/compiled.ts"
 import { ExplainBuilder } from "../builder/explain.ts"
@@ -449,6 +449,19 @@ export class SelectBuilder<
     return () => (extra === undefined ? this.#shared().tables : tableProxies(this.#read(extra)))
   }
 
+  /** GROUP BY of SQL Server knows no output alias, so one stands there as its expression. */
+  #grouped(names: ExpressionNode[]): ExpressionNode[] {
+    if (this.#ctx.dialect.name !== "mssql") return names
+    const sources = this.#sources()
+    const outputs = toArray(this.#state.columns)
+    return names.map((node) => {
+      if (node.type !== "column_ref" || node.table !== undefined) return node
+      if (sources.some((s) => s.columns === undefined || s.columns.has(node.column))) return node
+      const output = outputs.find((column) => outputName(column) === node.column)
+      return output === undefined ? node : Object.freeze(withoutAlias(output))
+    })
+  }
+
   /** The nodes of names a clause takes, which may also be the aliases of the select list. */
   #named(names: unknown[]): ExpressionNode[] {
     const sources = this.#sources()
@@ -837,7 +850,7 @@ export class SelectBuilder<
     const nodes =
       typeof args[0] === "function"
         ? expressionsOf((args[0] as (t: unknown) => unknown)(this.#tables()()), "groupBy")
-        : this.#named(args)
+        : this.#grouped(this.#named(args))
     let groupBy = this.#state.groupBy
     for (const node of nodes) groupBy = push(groupBy, node)
     return this.#next({ groupBy })

@@ -1,6 +1,6 @@
 import { createSelectNode } from "../ast/nodes.ts"
 import type { ExpressionNode, OrderByNode, SelectNode } from "../ast/nodes.ts"
-import { outputName } from "../ast/output-name.ts"
+import { outputName, withoutAlias } from "../ast/output-name.ts"
 import { ASTWalker } from "../ast/walker.ts"
 import { unsupportedForm } from "../dialect/features.ts"
 import type { Engine } from "../dialect/version.ts"
@@ -191,11 +191,6 @@ function nullRank(expr: ExpressionNode, engine: Engine): ExpressionNode {
 
 function isPosition(expr: ExpressionNode): boolean {
   return expr.type === "literal" && typeof expr.value === "number"
-}
-
-function withoutAlias(expr: ExpressionNode): ExpressionNode {
-  if (expr.type === "aliased_expr") return expr.expr
-  return "alias" in expr && expr.alias !== undefined ? { ...expr, alias: undefined } : expr
 }
 
 function unique(list: readonly ExpressionNode[]): ExpressionNode[] {
