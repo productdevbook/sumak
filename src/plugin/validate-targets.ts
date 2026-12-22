@@ -57,7 +57,7 @@ export function validatePluginTargets(schema: AnySchema, plugins: readonly Sumak
 }
 
 /**
- * Validates the plugins against the schema and hands each its table keys and views.
+ * Validates the plugins against the schema and hands each its table keys, views and FTS5 tables.
  *
  * @internal
  */
@@ -67,8 +67,17 @@ export function adoptPlugins(schema: AnySchema, plugins: readonly SumakPlugin[])
   validatePluginTargets(schema, bound)
   const views = schema.objects.views
   const keys = schemaTableKeys(schema)!
+  const search = Object.fromEntries(
+    Object.entries(schema.normalized).flatMap(([key, { fts5 }]) =>
+      fts5?.content === undefined
+        ? []
+        : [[key, { content: fts5.content, contentRowid: fts5.contentRowid! }]],
+    ),
+  )
+  const hasSearch = Object.keys(search).length > 0
   return bound.map((p) => {
     const keyed = p.forTables?.(keys) ?? p
-    return keyed.forViews?.(views) ?? keyed
+    const viewed = keyed.forViews?.(views) ?? keyed
+    return (hasSearch ? viewed.forSearchTables?.(search) : undefined) ?? viewed
   })
 }

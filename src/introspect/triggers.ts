@@ -19,7 +19,8 @@ export interface ParsedTrigger {
   readonly options: readonly string[]
 }
 
-function nameOf({ text, quoted }: SqlToken): string {
+/** The name a token writes, without its quotes. */
+export function nameOf({ text, quoted }: SqlToken): string {
   if (!quoted) return text
   const close = text.at(-1)!
   return text.slice(1, -1).replaceAll(close + close, close)

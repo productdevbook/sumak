@@ -66,6 +66,7 @@ import {
   validateFunctionName,
   validateOperator,
 } from "../utils/security.ts"
+import { printVirtualTable } from "./ddl-fts5.ts"
 import {
   printCreateFunction,
   functionBody,
@@ -238,6 +239,9 @@ export class DDLPrinter {
       case "rebuild_sequence":
       case "rebuild_object":
         return this.printRebuild(node)
+      case "create_virtual_table":
+      case "fill_virtual_table":
+        return printVirtualTable(node, this.info)
       case "reset_identity":
         return this.printResetIdentity(node)
       case "create_sequence":

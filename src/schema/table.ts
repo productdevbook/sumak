@@ -250,6 +250,47 @@ export interface TableOptions {
   readonly withoutRowid?: boolean
 }
 
+/**
+ * What `fts5()` takes besides the columns: the options of `CREATE VIRTUAL TABLE … USING fts5`.
+ *
+ * ```ts
+ * import { integer, text } from "sumak"
+ * import { fts5 } from "sumak/sqlite"
+ *
+ * fts5(
+ *   "notes",
+ *   { text: text().notNull(), userId: integer().notNull() },
+ *   { unindexed: ["userId"], tokenize: "trigram", prefix: [2, 3] },
+ * )
+ * ```
+ */
+export interface Fts5Options<Column extends string = string> {
+  /**
+   * The table of the schema whose text is indexed; every column of the FTS5 table is a column of
+   * it. Without it the FTS5 table holds the text itself.
+   */
+  readonly content?: string
+  /** The column of `content` that is the `rowid` here. Default: its integer primary key. */
+  readonly contentRowid?: string
+  /**
+   * Create the triggers `<name>_ai`, `<name>_ad` and `<name>_au` on `content`, which index each row
+   * that is inserted, deleted or updated. Default: true. `INSERT OR REPLACE` deletes the old row
+   * without its trigger unless `PRAGMA recursive_triggers` is on. With `false` the index is yours to
+   * keep in step.
+   */
+  readonly sync?: boolean
+  /** Columns that are stored and returned but not searched. */
+  readonly unindexed?: readonly Column[]
+  /** The tokenizer with its arguments, as in `"porter unicode61 remove_diacritics 2"`. */
+  readonly tokenize?: string
+  /** The lengths of the prefixes that get an index of their own, for searches like `"sql*"`. */
+  readonly prefix?: readonly number[]
+  /** What is kept of each match; less than `"full"` is smaller and cannot search phrases. */
+  readonly detail?: "full" | "column" | "none"
+  /** `false` leaves out the sizes `textRank()` works with, which it then counts at each search. */
+  readonly columnsize?: boolean
+}
+
 export interface TableDefinition<
   TName extends string = string,
   TColumns extends Record<string, ColumnBuilder<any, any, any>> = Record<
@@ -268,6 +309,8 @@ export interface TableDefinition<
   readonly catalog?: string
   readonly strict?: boolean
   readonly withoutRowid?: boolean
+  /** Set by `fts5()`: a SQLite FTS5 table. */
+  readonly fts5?: Fts5Options
 }
 
 /**
@@ -383,6 +426,29 @@ export interface NormalizedTable {
   readonly catalog?: string
   readonly strict?: boolean
   readonly withoutRowid?: boolean
+  readonly fts5?: Fts5Options
+}
+
+type Binder = (
+  name: string,
+  table: NormalizedTable,
+  tables: Readonly<Record<string, NormalizedTable>>,
+) => NormalizedTable
+
+const binders = new WeakMap<object, Binder>()
+
+/** Finish a table once the others are known; what does it stays out of an app without such a table. */
+export function bindLater(options: Fts5Options, binder: Binder): void {
+  binders.set(options, binder)
+}
+
+/** Runs what {@link bindLater} was given, in place. */
+export function bindTables<R extends Record<string, NormalizedTable>>(tables: R): R {
+  for (const [name, table] of Object.entries(tables)) {
+    const binder = table.fts5 && binders.get(table.fts5)
+    if (binder) (tables as Record<string, NormalizedTable>)[name] = binder(name, table, tables)
+  }
+  return tables
 }
 
 const normalizedTables = new WeakSet<object>()
@@ -415,13 +481,14 @@ export function isTableDefinition(entry: unknown): entry is TableDefinition {
 /** @internal */
 export function withSqliteOptions(
   table: NormalizedTable,
-  from: { readonly strict?: boolean; readonly withoutRowid?: boolean },
+  from: Pick<NormalizedTable, "strict" | "withoutRowid" | "fts5">,
 ): NormalizedTable {
-  if (!from.strict && !from.withoutRowid) return table
+  if (!from.strict && !from.withoutRowid && !from.fts5) return table
   return {
     ...table,
     ...(from.strict ? { strict: true } : {}),
     ...(from.withoutRowid ? { withoutRowid: true } : {}),
+    ...(from.fts5 ? { fts5: from.fts5 } : {}),
   }
 }
 

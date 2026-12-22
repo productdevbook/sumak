@@ -141,6 +141,15 @@ export interface SumakPlugin {
   forViews?(views: PluginViews): SumakPlugin
 
   /**
+   * Called when the schema has FTS5 tables with `content`, by key: such a table returns the text of
+   * the table it indexes, so a plugin that filters the rows of one filters those of the other.
+   * Returns the plugin to use.
+   */
+  forSearchTables?(
+    tables: Readonly<Record<string, { readonly content: string; readonly contentRowid: string }>>,
+  ): SumakPlugin
+
+  /**
    * Transform AST before compilation. Return a new node (never mutate). `context` is what
    * `db.withContext()` was given; a compiled query calls this once, when it is compiled.
    */

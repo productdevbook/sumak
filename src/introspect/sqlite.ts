@@ -4,6 +4,7 @@ import { HISTORY_TABLE } from "../migrate/history-table.ts"
 import { collationOf, columnTexts, deferrableKeys, sameNames } from "../migrate/sqlite-text.ts"
 import { isTextType, sameCollation } from "../utils/collation.ts"
 import { quote as quoteInput } from "../utils/quote.ts"
+import { findSearchTables, introspectSearchTables, takeSyncTriggers } from "./fts5.ts"
 import { isDefaultName, ownType } from "./own-type.ts"
 import type { ReadType } from "./own-type.ts"
 import { generatedExpression, indexTerms, namedKeys } from "./sqlite-sql.ts"
@@ -39,7 +40,10 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
   const flags = await tableFlags(driver)
   const out: IntrospectedTable[] = []
   const warnings: string[] = []
+  const { found, shadows } = findSearchTables(tables)
+  const searchTables = new Set(found.map((t) => t.name))
   for (const t of tables) {
+    if (searchTables.has(t.name) || shadows.has(t.name)) continue
     const listedColumns = (await driver.query(`PRAGMA table_xinfo(${quote(t.name)})`, [])) as {
       cid: number
       name: string
@@ -251,10 +255,15 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
     out.push(entry)
   }
 
-  const triggers = await introspectTriggers(driver, "sqlite", undefined, warnings)
+  const search = introspectSearchTables(found, out, warnings)
+  const read = takeSyncTriggers(
+    [...out, ...search].sort((x, y) => (x.name < y.name ? -1 : 1)),
+    await introspectTriggers(driver, "sqlite", undefined, warnings),
+  )
+  const { triggers } = read
   return {
     dialect: "sqlite",
-    tables: out,
+    tables: read.tables,
     ...(triggers.length > 0 ? { triggers } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
   }

@@ -30,6 +30,7 @@ import {
 import type {
   CheckDef,
   ExcludeDef,
+  Fts5Options,
   IndexColumn,
   IndexDef,
   NormalizedTable,
@@ -107,6 +108,7 @@ interface SnapshotTable {
   readonly comment?: string
   readonly strict?: true
   readonly withoutRowid?: true
+  readonly fts5?: Fts5Options
 }
 
 type SnapshotIndex = Omit<IndexDef, "columns" | "where"> & {
@@ -570,6 +572,7 @@ function serializeTable(key: string, table: NormalizedTable, dialect: Dialect, p
     comment: table.comment,
     strict: table.strict || undefined,
     withoutRowid: table.withoutRowid || undefined,
+    fts5: table.fts5,
   }
 }
 
@@ -793,6 +796,7 @@ function reviveTable(
     ...(table.comment === undefined ? {} : { comment: table.comment }),
     ...(table.strict ? { strict: true } : {}),
     ...(table.withoutRowid ? { withoutRowid: true } : {}),
+    ...(table.fts5 === undefined ? {} : { fts5: table.fts5 }),
   }
 }
 

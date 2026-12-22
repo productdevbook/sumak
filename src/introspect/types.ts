@@ -1,3 +1,5 @@
+import type { Fts5Options } from "../schema/table.ts"
+
 /**
  * A column as read from `information_schema` / driver metadata.
  *
@@ -131,6 +133,8 @@ export interface IntrospectedTable {
   readonly strict?: boolean
   /** SQLite: the table is `WITHOUT ROWID`. */
   readonly withoutRowid?: boolean
+  /** SQLite: the table is an FTS5 table; `columns` lacks its `rowid`. */
+  readonly fts5?: Fts5Options
 }
 
 export interface IntrospectedEnum {

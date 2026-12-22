@@ -31,7 +31,7 @@ import { isSequenceDef, ownerOf } from "./sequence.ts"
 import type { SequenceDef } from "./sequence.ts"
 import { checkSqliteOptions, withEnumValues } from "./table-checks.ts"
 import { joinTableKey, splitTableKey } from "./table-key.ts"
-import { isTableDefinition, markNormalized, normalizeTableEntry } from "./table.ts"
+import { bindTables, isTableDefinition, markNormalized, normalizeTableEntry } from "./table.ts"
 import type { IndexDef, NormalizedTable } from "./table.ts"
 import { MaterializedView, RawView, typedPolicy, typedTrigger } from "./typed-ddl.ts"
 import type { MaterializedOptions, TypedPolicy, TypedTrigger } from "./typed-ddl.ts"
@@ -822,11 +822,13 @@ export function defineSchema<
   const sequences = Object.freeze({ ...input.sequences })
   const tables = input.tables as TablesConfig
   const normalized = markNormalized(
-    Object.fromEntries(
-      Object.entries(tables).map(([name, entry]) => [
-        name,
-        withEnumValues(normalizeTableEntry(entry), enums),
-      ]),
+    bindTables(
+      Object.fromEntries(
+        Object.entries(tables).map(([name, entry]) => [
+          name,
+          withEnumValues(normalizeTableEntry(entry), enums),
+        ]),
+      ),
     ),
   )
   for (const [name, table] of Object.entries(normalized)) checkSqliteOptions(name, table)

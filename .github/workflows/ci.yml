@@ -544,6 +544,7 @@ jobs:
           test/integration/debug-sql-sqlite.test.ts
           test/integration/deferrable-sqlite.test.ts
           test/integration/from-sources-sqlite.test.ts
+          test/integration/fts5-sqlite.test.ts
           test/integration/function-live.test.ts
           test/integration/insert-id-sqlite.test.ts
           test/integration/insert-many.test.ts

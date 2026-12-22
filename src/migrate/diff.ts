@@ -26,9 +26,11 @@ import { ColumnBuilder } from "../schema/column.ts"
 import type { ColumnDef } from "../schema/column.ts"
 import { isSchema } from "../schema/define-schema.ts"
 import type { Schema } from "../schema/define-schema.ts"
+import { missingSyncTriggers, syncTriggerNames } from "../schema/fts5-sync.ts"
 import type { GrantDef } from "../schema/role.ts"
 import { joinTableKey, splitTableKey } from "../schema/table-key.ts"
 import {
+  bindTables,
   isNormalizedRecord,
   isTableDefinition,
   resolveCheckExpression,
@@ -55,6 +57,7 @@ import {
   derivedConstraints,
   signConstraint,
 } from "./constraints.ts"
+import { diffSearchTables, isSearchTable } from "./diff-fts5.ts"
 import { lowerSchema } from "./lower.ts"
 import { onlineTable } from "./online.ts"
 import { rebuildSqliteTable } from "./rebuild-sqlite.ts"
@@ -402,7 +405,10 @@ export function diffSchemas(
   }
 
   // ── CREATE TABLES (topo order by FK references) ───────────────
-  const createdInOrder = topoSortForCreation(added, afterNorm)
+  const createdInOrder = topoSortForCreation(
+    added.filter((t) => !isSearchTable(afterNorm[t])),
+    afterNorm,
+  )
   for (const t of createdInOrder) {
     additive.push(createTableFromSchema(t, afterNorm[t]!))
   }
@@ -455,6 +461,12 @@ export function diffSchemas(
     ...(ignoreRemovals ? before.triggers.filter((n) => !wantedTriggers.has(n.name)) : []),
   ]
   for (const t of shared) {
+    if (isSearchTable(afterNorm[t]) !== isSearchTable(beforeAfterRename[t])) {
+      throw new InvalidMigrationPlanError(
+        `"${t}" is an FTS5 table on one side and a plain table on the other; use another name for one of them`,
+      )
+    }
+    if (isSearchTable(afterNorm[t])) continue
     const was = renaming.backward.table(t)
     const altered = diffTable(
       t,
@@ -536,6 +548,16 @@ export function diffSchemas(
     ...namespaceDiff.drop,
   ]
   additive.push(...trailing, ...enumRebuild.last)
+  additive.push(
+    ...diffSearchTables({
+      before: beforeAfterRename,
+      after: afterNorm,
+      columnRenames,
+      keepRemoved: ignoreRemovals,
+      createdTriggers: routineDiff.createTriggers,
+      planned: additive,
+    }),
+  )
   additive.push(...grantDiff.grant)
   additive.push(
     ...routineDiff.createFunctions,
@@ -545,15 +567,26 @@ export function diffSchemas(
     ...policyDiff.createRls,
     ...policyDiff.createPolicies,
   )
+  // SQLite reads every trigger again when a table is renamed, and refuses one it can no longer follow.
+  const syncing = new Set(
+    Object.entries(beforeNorm).flatMap(([name, table]) =>
+      isSearchTable(table) ? syncTriggerNames(name) : [],
+    ),
+  )
   const dropFirst = [
     ...grantDiff.revoke,
     ...policyDiff.dropPolicies,
     ...policyDiff.dropRls,
-    ...routineDiff.dropTriggers,
+    ...routineDiff.dropTriggers.filter((n) => !syncing.has(n.name)),
     ...viewDiff.dropFirst,
     ...routineDiff.dropFunctions,
   ]
-  const first = [...enumDiff.addValues, ...renaming.tableNodes, ...dropFirst]
+  const first = [
+    ...enumDiff.addValues,
+    ...routineDiff.dropTriggers.filter((n) => syncing.has(n.name)),
+    ...renaming.tableNodes,
+    ...dropFirst,
+  ]
   const checked = [...validate, ...settle]
   const last = [...roleDiff.drop, ...checked]
   if ([...destructive, ...additive, ...last].some(isDestructive)) {
@@ -721,6 +754,8 @@ function describeDestructive(nodes: DDLNode[]): string {
       if (n.type === "drop_role") return `DROP ROLE ${n.name}`
       if (n.type === "drop_index") return `DROP INDEX ${n.name}`
       if (n.type === "rebuild_copy") return `REBUILD TABLE ${n.from.name}`
+      if (n.type === "fill_virtual_table")
+        return `DROP COLUMN ${(n.left ?? []).map((c) => `${n.from!.name}.${c}`).join(", ")}`
       if (n.type === "alter_table") {
         const drops = n.actions
           .filter((a) => a.kind === "drop_column")
@@ -768,6 +803,8 @@ export function isDestructive(node: DDLNode): boolean {
       return node.recreated !== true
     case "rebuild_copy":
       return node.destructive === true
+    case "fill_virtual_table":
+      return (node.left?.length ?? 0) > 0
     case "drop_sequence":
       return node.ownedByIdentity !== true
     case "alter_table":
@@ -1888,7 +1925,7 @@ export function splitSchema(input: SchemaLike | SchemaSnapshot): {
       enums: input.objects.enums,
       views: lowered.views,
       functions: input.objects.functions,
-      triggers: lowered.triggers,
+      triggers: withSyncTriggers(lowered.normalized ?? input.tables, lowered.triggers),
       rls: input.objects.rls,
       policies: lowered.policies,
     }
@@ -1902,10 +1939,17 @@ export function splitSchema(input: SchemaLike | SchemaSnapshot): {
     enums: {},
     views: {},
     functions: [],
-    triggers: [],
+    triggers: withSyncTriggers(input as SchemaDef, []),
     rls: {},
     policies: [],
   }
+}
+
+function withSyncTriggers(
+  tables: SchemaDef,
+  declared: readonly CreateTriggerNode[],
+): readonly CreateTriggerNode[] {
+  return [...declared, ...missingSyncTriggers(normalizeSchema(tables), declared)]
 }
 
 /** The triggers as the dialect runs them: a body for another one is no part of the comparison. */
@@ -1968,7 +2012,7 @@ export function normalizeSchema(schema: SchemaDef): Record<string, NormalizedTab
     }
     out[name] = { columns: entry }
   }
-  return out
+  return bindTables(out)
 }
 
 function buildNormalized(

@@ -18,6 +18,8 @@ interface LiveTriggerInput {
   readonly tables: Readonly<Record<string, unknown>>
   readonly excluded: (table: string) => boolean
   readonly renaming: Renaming
+  /** Of a trigger the schema does not declare: not its business, or one the plan makes anew. */
+  readonly standing?: (name: string) => "foreign" | "replaced" | undefined
   readonly out: Outcome
 }
 
@@ -50,8 +52,10 @@ export async function readLiveTriggers(input: LiveTriggerInput): Promise<CreateT
     const label = `trigger ${found.name} on ${table}`
     const user = declared.find((t) => t.name === found.name && t.table === table)
     if (user === undefined) {
+      const standing = input.standing?.(found.name)
+      if (standing === "foreign") continue
       nodes.push(liveNode(found, dialect))
-      if (Object.hasOwn(input.tables, table)) out.removals.push(label)
+      if (standing === undefined && Object.hasOwn(input.tables, table)) out.removals.push(label)
       continue
     }
     if (found.parsed === undefined) {

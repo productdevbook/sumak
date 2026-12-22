@@ -13,6 +13,7 @@ import { markNormalized } from "../schema/table.ts"
 import type {
   ExcludeDef,
   ForeignKeyDef,
+  Fts5Options,
   IndexColumn,
   IndexDef,
   NormalizedTable,
@@ -139,6 +140,17 @@ function lowerIndex(
   }
 }
 
+function lowerSearch(fts5: Fts5Options, names: NameMap, table: TableNames): Fts5Options {
+  const { content, contentRowid, unindexed } = fts5
+  return {
+    ...fts5,
+    ...(content === undefined || contentRowid === undefined
+      ? {}
+      : { contentRowid: columnOf(names, content, contentRowid) }),
+    ...(unindexed === undefined ? {} : { unindexed: unindexed.map((c) => table.toDb.get(c) ?? c) }),
+  }
+}
+
 function lowerTable(key: string, table: NormalizedTable, names: NameMap): NormalizedTable {
   const own = names.tables[key]!
   const columns: Record<string, ColumnBuilder<any, any, any>> = {}
@@ -158,6 +170,7 @@ function lowerTable(key: string, table: NormalizedTable, names: NameMap): Normal
     ...(table.catalog === undefined ? {} : { catalog: table.catalog }),
     ...(table.strict ? { strict: true } : {}),
     ...(table.withoutRowid ? { withoutRowid: true } : {}),
+    ...(table.fts5 === undefined ? {} : { fts5: lowerSearch(table.fts5, names, own) }),
   }
 }
 

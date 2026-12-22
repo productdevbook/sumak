@@ -47,7 +47,17 @@ function targetsOf(nodes: readonly DDLNode[], dialect: SQLDialect): Target[] {
       { step, object: `${key}.${change.column}`, table: before.table(key), column: change.column },
     ]
   })
-  return [...tables, ...columns].sort((a, b) => a.step - b.step)
+  const copied = nodes.flatMap((n, step): Target[] => {
+    if (n.type !== "fill_virtual_table" || n.from === undefined) return []
+    const key = keyOf(n.from)
+    return (n.left ?? []).map((column) => ({
+      step,
+      object: `${key}.${column}`,
+      table: before.table(key),
+      column,
+    }))
+  })
+  return [...tables, ...columns, ...copied].sort((a, b) => a.step - b.step)
 }
 
 /** `CASE`, because SQL Server refuses to count an `ntext` column itself. */

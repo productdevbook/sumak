@@ -63,6 +63,13 @@ export function filterIntrospected(
     }
   }
 
+  const kept = schema.tables.filter((t) => {
+    if (!keep(keyOf(t, t.name))) return false
+    const content = t.fts5?.content
+    if (content === undefined || !gone(content)) return true
+    warnings.push(`FTS5 table "${t.name}" indexes the excluded table "${content}"; it is left out`)
+    return false
+  })
   const onKept = <T extends { readonly table: string; readonly schema?: string }>(
     list: readonly T[] | undefined,
   ): T[] | undefined => list?.filter((o) => keep(keyOf(o, o.table)))
@@ -71,7 +78,7 @@ export function filterIntrospected(
   const grants = onKept(schema.grants)
   return {
     ...schema,
-    tables: schema.tables.filter((t) => keep(keyOf(t, t.name))).map(withoutKeys),
+    tables: kept.map(withoutKeys),
     ...(schema.views === undefined
       ? {}
       : { views: schema.views.filter((v) => keep(keyOf(v, v.name))) }),

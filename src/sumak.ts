@@ -1304,6 +1304,8 @@ const DDL_NODE_TYPES = new Set<string>([
   "rebuild_copy",
   "rebuild_sequence",
   "rebuild_object",
+  "create_virtual_table",
+  "fill_virtual_table",
   "reset_identity",
   "create_sequence",
   "drop_sequence",

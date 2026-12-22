@@ -1,5 +1,5 @@
-import { and } from "../ast/expression.ts"
-import { createSelectNode } from "../ast/nodes.ts"
+import { and, col } from "../ast/expression.ts"
+import { createSelectNode, tableRef } from "../ast/nodes.ts"
 import type {
   ASTNode,
   ExpressionNode,
@@ -13,7 +13,7 @@ import { ASTWalker, mapPreserve } from "../ast/walker.ts"
 import { RowScopeError } from "../errors.ts"
 import { tableKey } from "./table-key.ts"
 import type { TableKeys } from "./table-key.ts"
-import type { PluginViews } from "./types.ts"
+import type { PluginViews, SumakPlugin } from "./types.ts"
 
 export type ScopeAction = "read" | "update" | "delete"
 
@@ -38,6 +38,57 @@ export interface RowScope {
     action: ScopeAction,
     own: boolean,
   ): ExpressionNode | undefined
+}
+
+export type SearchTables = Parameters<NonNullable<SumakPlugin["forSearchTables"]>>[0]
+
+/**
+ * The scope, which also covers the FTS5 tables that index a governed table:
+ * `rowid IN (SELECT <key> FROM <content> WHERE <predicate>)`.
+ *
+ * @internal
+ */
+export function withSearchTables(
+  scope: RowScope,
+  search: SearchTables | undefined,
+  keyOf: (table: TableRefNode) => string,
+): RowScope {
+  if (search === undefined) return scope
+  return {
+    ...scope,
+    predicate(table, qualifier, action, own) {
+      const direct = scope.predicate(table, qualifier, action, own)
+      if (direct) return direct
+      const key = keyOf(table)
+      const index = Object.hasOwn(search, key) ? search[key] : undefined
+      if (index === undefined) return undefined
+      const content = tableRef(index.content)
+      const where = scope.predicate(content, content.name, action, own)
+      if (!where) return undefined
+      const rows: SelectNode = {
+        ...createSelectNode(),
+        columns: [col(index.contentRowid, content.name)],
+        from: content,
+        where,
+        flags: scope.flag,
+      }
+      return { type: "in", expr: col("rowid", qualifier), values: rows, negated: false }
+    },
+  }
+}
+
+/**
+ * The FTS5 tables that return rows of a table `listed` holds.
+ *
+ * @internal
+ */
+export function searchTablesOver(
+  search: SearchTables | undefined,
+  listed: (key: string) => boolean,
+): string[] {
+  return Object.entries(search ?? {}).flatMap(([key, { content }]) =>
+    listed(content) ? [key] : [],
+  )
 }
 
 /** @internal */

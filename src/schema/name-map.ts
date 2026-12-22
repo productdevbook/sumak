@@ -14,7 +14,7 @@ export interface TableNames {
   readonly toKey: ReadonlyMap<string, string>
   /** Column keys in declaration order, for star expansion. */
   readonly order: readonly string[]
-  /** Some key prints another name. */
+  /** Some key prints another name, or `*` leaves a column out, as the rowid of an FTS5 table. */
   readonly differs: boolean
 }
 
@@ -54,10 +54,11 @@ function tableNames(
   key: string,
   keys: readonly string[],
   dbOf: (column: string) => string,
+  hidesColumn = false,
 ): TableNames {
   const toDb = new Map<string, string>()
   const toKey = new Map<string, string>()
-  let differs = false
+  let differs = hidesColumn
   for (const column of keys) {
     const db = dbOf(column)
     if (db === "" || db.includes("\u0000")) {
@@ -130,10 +131,8 @@ export function buildNameMap(
   const tables: Record<string, TableNames> = Object.create(null) as Record<string, TableNames>
   for (const [key, table] of Object.entries(normalized)) {
     const columns = table.columns
-    tables[key] = tableNames(key, Object.keys(columns), (column) => {
-      const own = columns[column]!._def.name
-      return own ?? cased(column, casing)
-    })
+    const dbOf = (column: string): string => columns[column]!._def.name ?? cased(column, casing)
+    tables[key] = tableNames(key, Object.keys(columns), dbOf, table.fts5 !== undefined)
   }
   if (casing === "snake_case") {
     for (const [key, view] of Object.entries(views)) {
