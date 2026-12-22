@@ -16,6 +16,7 @@ import { nodeSqliteDriver } from "../../src/drivers/node-sqlite.ts"
 import { pgDriver } from "../../src/drivers/pg.ts"
 import { pgliteDriver } from "../../src/drivers/pglite.ts"
 import { postgresJsDriver } from "../../src/drivers/postgres-js.ts"
+import { hasTest } from "./pages.ts"
 
 const PAGE = "docs/runtime-guarantees.md"
 
@@ -96,14 +97,6 @@ const shipped = Object.keys(
   .sort()
 
 const code = (name: string) => `\`${name}\``
-
-/** Whether `file` has a test with this title that is not skipped for good. */
-function hasTest(file: string, title: string): boolean {
-  const literal = title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-  const call = new RegExp(`(\\.skip|\\.todo)?\\(\\s*(["'\`])${literal}\\2\\s*,`)
-  const found = call.exec(readFileSync(file, "utf8"))
-  return found !== null && found[1] === undefined
-}
 
 describe(PAGE, () => {
   it("has a table for each of the five events", () => {

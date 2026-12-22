@@ -94,7 +94,8 @@ function renameTypes(file: SourceFile): void {
     const rename = renameOf(source, name)
     if (!rename) continue
     if (local !== name) edits.push(named(specifier.imported as Node, rename.to))
-    else edits.push(...(renamedEverywhere(file, rename) ?? [aliased(specifier, rename.to)]))
+    else
+      edits.push(...(renamedEverywhere(file, rename, specifier) ?? [aliased(specifier, rename.to)]))
   }
   walk(file.program, (node) => {
     if (node.type === "ExportNamedDeclaration" && node.source) {
@@ -137,7 +138,11 @@ const TYPE_USES = new Set([
  * The edits that rename an imported type and its uses. Undefined when a use is not one that can be
  * renamed on its own, or when the file has the new name already.
  */
-function renamedEverywhere(file: SourceFile, { from, to }: Rename): Edit[] | undefined {
+function renamedEverywhere(
+  file: SourceFile,
+  { from, to }: Rename,
+  specifier: Node,
+): Edit[] | undefined {
   const edits = new Map<number, Edit>()
   let certain = true
   walk(file.program, (node, parents) => {
@@ -150,8 +155,8 @@ function renamedEverywhere(file: SourceFile, { from, to }: Rename): Edit[] | und
     if (node.name === to) certain = false
     if (node.name !== from) return
     const parent = parents.at(-1)!
-    if (parent.type === "ImportSpecifier" || TYPE_USES.has(parent.type))
-      edits.set(node.start, named(node, to))
+    if (parent.type === "ImportSpecifier" && parent !== specifier) return
+    if (parent === specifier || TYPE_USES.has(parent.type)) edits.set(node.start, named(node, to))
     else certain = false
   })
   return certain ? [...edits.values()] : undefined

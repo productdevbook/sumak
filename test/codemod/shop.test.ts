@@ -88,8 +88,8 @@ export default defineConfig({
 
   it("lists each edit of shop.patch by line and heading", () => {
     expect(places).toEqual([
-      "src/customers.ts:37 #column-names",
-      "src/customers.ts:44 #database-errors",
+      "src/customers.ts:39 #column-names",
+      "src/customers.ts:46 #database-errors",
       "src/db.ts:16 #logs-events-and-opentelemetry",
       "src/driver.ts:14 #driver-capabilities",
     ])

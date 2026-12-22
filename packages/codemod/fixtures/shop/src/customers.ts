@@ -23,8 +23,10 @@ export const spent = (db: Db) =>
     .groupBy(({ customers }) => customers.full_name)
     .many()
 
-export const add = (db: Db, customer: NewCustomer) =>
-  db.insertInto("customers").values(customer).returning("id").one()
+export const add = (db: Db, name: string) =>
+  db.insertInto("customers").values({ full_name: name }).returning("id").one()
+
+export const hasId = (customer: NewCustomer) => customer.id !== undefined
 
 export const rename = (db: Db, id: number, full_name: string) =>
   db

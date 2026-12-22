@@ -1,6 +1,7 @@
 import { defineConfig } from "vitepress"
+import llmstxt from "vitepress-plugin-llms"
 
-import { setup, slugify } from "./markdown.ts"
+import { repositoryLinks, setup, slugify } from "./markdown.ts"
 import { playground } from "./playground/plugin.ts"
 import { sidebar } from "./sidebar.ts"
 
@@ -14,7 +15,13 @@ export default defineConfig({
     attrs: { disable: true },
     config: setup,
   },
-  vite: { plugins: [playground()] },
+  vite: {
+    plugins: [
+      playground(),
+      repositoryLinks(),
+      llmstxt({ excludeIndexPage: false, injectLLMHint: false }),
+    ],
+  },
   transformPageData: ({ relativePath, frontmatter }) =>
     relativePath === "playground.md"
       ? { frontmatter: { ...frontmatter, aside: false } }
