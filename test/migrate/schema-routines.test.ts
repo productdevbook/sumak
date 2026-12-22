@@ -6,7 +6,7 @@ import { createTrigger } from "../../src/builder/ddl/trigger.ts"
 import { compileDDL } from "../../src/ddl.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { InvalidDdlError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { DestructiveMigrationError, diffSchemas } from "../../src/migrate/diff.ts"
 import { planMigration } from "../../src/migrate/runner.ts"
 import { integer, serial } from "../../src/schema/column.ts"
@@ -350,13 +350,17 @@ describe("trigger changes", () => {
 })
 
 describe("non-PG dialects", () => {
-  it("refuses functions and triggers at plan time", () => {
+  it("refuses functions at plan time", () => {
     const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables }) })
     expect(() =>
       planMigration(db, empty, defineSchema({ tables, functions: [guard().buildNode()] })),
     ).toThrow(UnsupportedDialectFeatureError)
+  })
+
+  it("refuses a trigger that has only a function at plan time", () => {
+    const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables }) })
     expect(() => planMigration(db, empty, defineSchema({ tables, triggers: [trig()] }))).toThrow(
-      UnsupportedDialectFeatureError,
+      InvalidDdlError,
     )
   })
 })

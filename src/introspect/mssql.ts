@@ -5,6 +5,7 @@ import type { KeyedForeignKey } from "./keys.ts"
 import { ownType } from "./own-type.ts"
 import type { ReadType } from "./own-type.ts"
 import { stripOuterParens } from "./parens.ts"
+import { introspectTriggers } from "./triggers.ts"
 import type {
   IntrospectedColumn,
   IntrospectedIndex,
@@ -307,7 +308,14 @@ export async function introspectMssql(
     }
     return entry
   })
-  return { dialect: "mssql", tables: out }
+  const warnings: string[] = []
+  const triggers = await introspectTriggers(driver, "mssql", schema, warnings)
+  return {
+    dialect: "mssql",
+    tables: out,
+    ...(triggers.length > 0 ? { triggers } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
+  }
 }
 
 type MutableIndex = { -readonly [K in keyof IntrospectedIndex]: IntrospectedIndex[K] } & {

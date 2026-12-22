@@ -37,7 +37,7 @@ const clean = { steps: [], warnings: [], removals: [] }
 const definitions = async (): Promise<string[]> =>
   (
     await pg.query<{ def: string }>(
-      "SELECT conname || ': ' || pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE contype IN ('u', 'f') ORDER BY conname",
+      "SELECT conname || ': ' || pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid = 'df_nodes'::regclass AND contype IN ('u', 'f') ORDER BY conname",
     )
   ).rows.map((r) => r.def)
 

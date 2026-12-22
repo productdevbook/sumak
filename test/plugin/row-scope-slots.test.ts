@@ -80,6 +80,7 @@ const kinds = {
     crossTenantReason: "none",
     label: "none",
     options: "none",
+    guard: "none",
   } satisfies Record<keyof SelectNode, Kind>,
   insert: {
     type: "none",

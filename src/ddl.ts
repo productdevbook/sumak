@@ -27,6 +27,7 @@ export type {
   CreateTriggerNode,
   CreateTypeEnumNode,
   CreateViewNode,
+  CreateVirtualTableNode,
   DDLNode,
   DropDomainNode,
   DropExtensionNode,
@@ -37,6 +38,7 @@ export type {
   DropTriggerNode,
   DropTypeNode,
   DropViewNode,
+  FillVirtualTableNode,
   FunctionArg,
   ListenNode,
   LockTableNode,
@@ -117,3 +119,4 @@ export {
   DropTriggerBuilder,
   dropTrigger,
 } from "./builder/ddl/trigger.ts"
+export type { TriggerBody, TriggerSql } from "./builder/ddl/trigger.ts"

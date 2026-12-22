@@ -14,7 +14,7 @@ import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
-import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { InvalidDdlError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { sql } from "../../src/query/sql.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
@@ -323,7 +323,7 @@ describe("DROP TRIGGER — builder shape & emission", () => {
   })
 })
 
-describe("non-PG dialects refuse every trigger surface", () => {
+describe("a function is no body for the other databases", () => {
   const dialects = [
     ["MySQL", mysqlDialect()],
     ["SQLite", sqliteDialect()],
@@ -341,13 +341,14 @@ describe("non-PG dialects refuse every trigger surface", () => {
           .forEachRow()
           .executeFunction("fn")
           .build()
-        expect(() => compileDDL(db, t)).toThrow(UnsupportedDialectFeatureError)
+        const refused = label === "MSSQL" ? UnsupportedDialectFeatureError : InvalidDdlError
+        expect(() => compileDDL(db, t)).toThrow(refused)
       })
 
-      it("DROP TRIGGER refuses", () => {
-        expect(() => compileDDL(db, dropTrigger("t").on("users").build())).toThrow(
-          UnsupportedDialectFeatureError,
-        )
+      it("DROP TRIGGER names no table and refuses CASCADE", () => {
+        const drop = dropTrigger("t").on("users")
+        expect(compileDDL(db, drop.build()).sql).toMatch(/^DROP TRIGGER .t.$/)
+        expect(() => compileDDL(db, drop.cascade().build())).toThrow(UnsupportedDialectFeatureError)
       })
     })
   }
