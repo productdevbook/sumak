@@ -1,10 +1,12 @@
-import { access, writeFile } from "node:fs/promises"
+import { access, readFile, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
 import { generateSchemaCode } from "../../introspect/generate.ts"
 import { introspect } from "../../introspect/index.ts"
-import type { CliConfig } from "../config.ts"
-import { loadDialect } from "../dialect.ts"
+import type { Flags } from "../args.ts"
+import { valueOf } from "../args.ts"
+import { needsDriver } from "../context.ts"
+import type { Context } from "../context.ts"
 import { CliError } from "../errors.ts"
 
 const exists = (path: string): Promise<boolean> =>
@@ -13,45 +15,42 @@ const exists = (path: string): Promise<boolean> =>
     () => false,
   )
 
+/** A checkout on Windows can have CRLF; undefined when there is no such file. */
+async function textOf(path: string): Promise<string | undefined> {
+  if (!(await exists(path))) return undefined
+  return (await readFile(path, "utf8")).replaceAll("\r\n", "\n")
+}
+
 /**
- * `sumak introspect` — read the live database through the configured
- * driver, generate the TypeScript schema source, and either print it
- * to stdout (default) or write it to the configured `outFile`.
- *
- * Flags:
- *   --out <path>   override outFile
- *   --force        overwrite the output file when it exists
- *   --print        force stdout even when outFile is set
- *   --casing <m>   auto (default), snake_case or none: how column keys are written
- *   --roles a,b    PostgreSQL: also read these roles and their grants on the tables
+ * `sumak introspect`: read the live database through the driver of the app's instance and write the
+ * TypeScript source of its schema to `--out`, else `introspect.outFile`, else stdout.
  */
-export async function introspectCommand(
-  config: CliConfig,
-  args: {
-    readonly flags: Readonly<Record<string, string | boolean>>
-    readonly positional: readonly string[]
-  },
-): Promise<void> {
-  loadDialect(config.dialect)
-  const outFlag = args.flags.out
-  const outFile = typeof outFlag === "string" ? outFlag : config.outFile
-  const target = args.flags.print === true ? undefined : outFile
-  if (target && args.flags.force !== true && (await exists(resolve(process.cwd(), target)))) {
+export async function introspectCommand(ctx: Context, flags: Flags): Promise<number> {
+  const { config, dialect, io, out, appDriver } = ctx
+  const outFile = valueOf(flags, "out") ?? config.introspect?.outFile
+  const checks = flags.check === true
+  if (checks && (outFile === undefined || flags.print === true)) {
+    throw new CliError(
+      "SUMAK_CLI_USAGE",
+      "introspect --check compares a file: pass --out <path> or set introspect.outFile, and leave out --print",
+    )
+  }
+  const target = flags.print === true ? undefined : outFile
+  if (target && !checks && flags.force !== true && (await exists(resolve(io.cwd, target)))) {
     throw new CliError("SUMAK_CLI_REFUSED", `${target} exists; pass --force to overwrite it`)
   }
 
-  const rolesFlag = args.flags.roles
   const roles =
-    typeof rolesFlag === "string"
-      ? rolesFlag
-          .split(",")
-          .map((r) => r.trim())
-          .filter((r) => r !== "")
-      : []
-  if (roles.length > 0 && config.dialect !== "pg") {
+    valueOf(flags, "roles")
+      ?.split(",")
+      .map((r) => r.trim())
+      .filter((r) => r !== "") ??
+    config.introspect?.roles ??
+    []
+  if (roles.length > 0 && dialect !== "pg") {
     throw new CliError("SUMAK_CLI_USAGE", "--roles is PostgreSQL only")
   }
-  const casing = args.flags.casing
+  const casing = flags.casing ?? config.introspect?.casing
   if (casing !== undefined && casing !== "auto" && casing !== "snake_case" && casing !== "none") {
     throw new CliError(
       "SUMAK_CLI_USAGE",
@@ -59,8 +58,8 @@ export async function introspectCommand(
     )
   }
   const { include, exclude, schemas, types } = config.introspect ?? {}
-  const driver = await config.driver()
-  const schema = await introspect(driver, config.dialect, {
+  if (appDriver === undefined) throw needsDriver()
+  const schema = await introspect(appDriver, dialect, {
     ...(config.namespace === undefined
       ? {}
       : { schema: config.namespace, database: config.namespace }),
@@ -72,21 +71,27 @@ export async function introspectCommand(
     ...(exclude === undefined ? {} : { exclude }),
     ...(schemas === undefined ? {} : { schemas }),
   })
-  const warn = (message: string): void => {
-    process.stderr.write(`warning: ${message}\n`)
-  }
-  for (const message of schema.warnings ?? []) warn(message)
+  for (const message of schema.warnings ?? []) out.warning(message)
   const code = generateSchemaCode(schema, {
-    onWarning: warn,
+    onWarning: out.warning,
     ...(casing === undefined ? {} : { casing }),
     ...(types === undefined ? {} : { types }),
   })
 
   if (!target) {
-    process.stdout.write(code)
-    return
+    out.data(code)
+    return 0
   }
-  const abs = resolve(process.cwd(), target)
+  const abs = resolve(io.cwd, target)
+  if (checks) {
+    const written = await textOf(abs)
+    if (written === code) return 0
+    out.note(
+      `${target} ${written === undefined ? "does not exist" : "differs from the database"}; sumak introspect --force writes it`,
+    )
+    return 2
+  }
   await writeFile(abs, code, "utf8")
-  process.stderr.write(`✓ wrote ${schema.tables.length} tables → ${abs}\n`)
+  out.note(`wrote ${schema.tables.length} tables to ${abs}`)
+  return 0
 }

@@ -78,8 +78,9 @@ export interface DiffOptions {
    * Format: `"<table>.<old_column>": "<new_column>"` for columns (the table is the one
    * named in the after schema), `"<old_table>"` for tables. A column entry whose old column
    * is not in the before schema, or whose new column is not in the after schema, throws
-   * {@link MigrationRenameError}; an entry that is already applied (new column present, old
-   * absent in the before schema) is skipped, so a migration history survives replays.
+   * {@link MigrationRenameError}, and so does a table entry; an entry that is already applied (new
+   * name present, old absent in the before schema) is skipped, so a migration history survives
+   * replays, and so is one for a table the plan creates.
    */
   renames?: {
     /** `{ "table.old_col": "new_col" }`. The table is the one in the key. */
@@ -324,6 +325,27 @@ export interface LiveSchemaOptions {
    * each of them gets a warning and is left as it is.
    */
   readonly recreateViews?: boolean;
+  /**
+   * The renames the plan is made with. What they rename is compared under its new name, with its
+   * keys and indexes, and is no removal; `before` has the names of the database. Pass the same ones
+   * to `planMigration`. An entry that does not fit the database is left for the plan to refuse.
+   *
+   * No table of yours is renamed or locked for it: the names are changed in what was read. An
+   * expression that reads a renamed column in another way than the schema does counts as different.
+   *
+   * ```ts
+   * import { planMigration, readLiveSchema } from "sumak/migrate"
+   * import type { MigrationDb } from "sumak/migrate"
+   * import { defineSchema, serial, text } from "sumak"
+   *
+   * declare const db: MigrationDb
+   * const schema = defineSchema({ tables: { users: { id: serial().primaryKey(), name: text() } } })
+   * const renames = { columns: { "users.fullname": "name" } }
+   * const live = await readLiveSchema(db, schema, { renames })
+   * const plan = planMigration(db, live.before, schema, { renames })
+   * ```
+   */
+  readonly renames?: DiffOptions["renames"];
 }
 ````
 
@@ -610,12 +632,12 @@ export interface MigrationPlan {
 
 ````ts
 /**
- * Thrown when a `renames.columns` entry names a column or table the schemas do not contain, so a
- * typo cannot silently turn a rename into DROP COLUMN + ADD COLUMN.
+ * Thrown when an entry of `renames` names a column or table the schemas do not contain, so a
+ * typo cannot silently turn a rename into a drop and an add.
  */
 export declare class MigrationRenameError extends SumakError {
   readonly code = "SUMAK_MIGRATE_RENAME";
-  constructor(key: string, reason: string);
+  constructor(key: string, reason: string, kind?: "columns" | "tables");
 }
 ````
 

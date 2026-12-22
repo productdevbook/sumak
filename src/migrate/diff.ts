@@ -57,6 +57,7 @@ import { quoteStringLiteral } from "../utils/security.ts"
 import { lowerSchema } from "./lower.ts"
 import { onlineTable } from "./online.ts"
 import { rebuildSqliteTable } from "./rebuild-sqlite.ts"
+import { renameDefinitions, renameObjects, renamingOf, shapeOfTables } from "./renames.ts"
 import { assertNamespacesSupported, diffNamespaces, diffSequences } from "./schema-namespaces.ts"
 import type { SequencesMap } from "./schema-namespaces.ts"
 import { callNames, canonicalJson, diffEnums, diffViews, enumsInUse } from "./schema-objects.ts"
@@ -127,8 +128,9 @@ export interface DiffOptions {
    * Format: `"<table>.<old_column>": "<new_column>"` for columns (the table is the one
    * named in the after schema), `"<old_table>"` for tables. A column entry whose old column
    * is not in the before schema, or whose new column is not in the after schema, throws
-   * {@link MigrationRenameError}; an entry that is already applied (new column present, old
-   * absent in the before schema) is skipped, so a migration history survives replays.
+   * {@link MigrationRenameError}, and so does a table entry; an entry that is already applied (new
+   * name present, old absent in the before schema) is skipped, so a migration history survives
+   * replays, and so is one for a table the plan creates.
    */
   renames?: {
     /** `{ "table.old_col": "new_col" }`. The table is the one in the key. */
@@ -285,50 +287,28 @@ export function diffSchemas(
   afterInput: SchemaLike,
   options: DiffOptions = {},
 ): DDLNode[] {
-  const { before, after } = isSchemaSnapshot(beforeInput)
+  const { before: given, after } = isSchemaSnapshot(beforeInput)
     ? splitWithSnapshot(beforeInput, splitSchema(afterInput), options.dialect)
     : { before: splitSchema(beforeInput), after: splitSchema(afterInput) }
   const dialect = typeof options.dialect === "object" ? options.dialect.name : options.dialect
   const opts = { ...options, dialect }
-  const beforeNorm = normalizeSchema(before.tables)
+  const beforeNorm = normalizeSchema(given.tables)
   const afterNorm = normalizeSchema(after.tables)
   for (const side of [
-    { ...before, tables: Object.keys(beforeNorm) },
+    { ...given, tables: Object.keys(beforeNorm) },
     { ...after, tables: Object.keys(afterNorm) },
   ]) {
     assertNamespacesSupported(opts.dialect, side)
   }
 
-  // Resolve explicit table renames up-front. An entry like
-  // `{ tables: { posts: "articles" } }` takes the "posts" key in the
-  // before map and treats it as the "articles" key for the rest of
-  // the diff — plus emits an ALTER TABLE RENAME. Structural diffing
-  // then compares the post-rename shape so column changes against a
-  // renamed table still go through.
-  const tableRenames = opts.renames?.tables ?? {}
-  const renameTableNodes: DDLNode[] = []
-  const beforeAfterRename: Record<string, NormalizedTable> = {}
-  for (const [name, entry] of Object.entries(beforeNorm)) {
-    const renamed = tableRenames[name]
-    if (renamed && renamed !== name && afterNorm[renamed] && !afterNorm[name]) {
-      beforeAfterRename[renamed] = entry
-      const from = splitTableKey(name)
-      const to = splitTableKey(renamed)
-      if (from.schema !== to.schema) {
-        throw new InvalidMigrationPlanError(
-          `cannot rename table "${name}" to "${renamed}": a table does not move to another namespace; create the new table, copy the rows and drop the old one`,
-        )
-      }
-      renameTableNodes.push({
-        type: "alter_table",
-        table: tableRefOf(name),
-        actions: [{ kind: "rename_table", to: to.name }],
-      } satisfies AlterTableNode)
-    } else {
-      beforeAfterRename[name] = entry
-    }
-  }
-
+  // Everything the database renames along with a table or a column is compared under its new name:
+  // the keys, indexes and references, and the triggers, policies and grants of the table.
+  const renaming = renamingOf(opts.renames, shapeOfTables(beforeNorm), shapeOfTables(afterNorm))
+  const before = renaming.empty ? given : renameObjects(given, renaming.forward)
+  const beforeAfterRename: Record<string, NormalizedTable> = Object.fromEntries(
+    Object.entries(beforeNorm).map(([name, entry]) => [renaming.forward.table(name), entry]),
+  )
+  assertTableRenames(opts.renames?.tables ?? {}, beforeNorm, afterNorm)
   assertColumnRenames(opts.renames?.columns ?? {}, beforeAfterRename, afterNorm)
   if (opts.dialect !== undefined) assertColumnTypes(opts.dialect, afterNorm)
 
@@ -354,14 +334,13 @@ export function diffSchemas(
     ...namespaceDiff.create,
     ...sequenceDiff.create,
     ...sequenceDiff.alter,
-    ...renameTableNodes,
   )
 
   const enumDiff =
     opts.dialect === undefined || opts.dialect === "pg"
       ? diffEnums(before.enums, after.enums, opts.enumRebuild === true && !ignoreNamespaceRemovals)
       : { create: [], addValues: [], drop: [], removed: [], rebuilt: [] }
-  const columnRenames = opts.renames?.columns ?? {}
+  const { columns: columnRenames, tables: tableRenames } = renaming.entries
   const enumRebuild = rebuildEnums(
     enumDiff,
     before.enums,
@@ -386,18 +365,7 @@ export function diffSchemas(
   const routineDiff = diffRoutines(before, after, { ignoreRemovals, removedTables })
   if (!ignoreRemovals) assertNoDanglingCalls(before, after)
   const viewDiff = diffViews(before.views, after.views, ignoreRemovals, routineDiff.droppedNames)
-  const renamedTables = new Map(
-    Object.entries(tableRenames).filter(
-      ([from, to]) => from !== to && afterNorm[to] && !afterNorm[from],
-    ),
-  )
-  const grantDiff = diffGrants(
-    before.grants.map((g) =>
-      renamedTables.has(g.table) ? { ...g, table: renamedTables.get(g.table)! } : g,
-    ),
-    after.grants,
-    removedTables,
-  )
+  const grantDiff = diffGrants(before.grants, after.grants, removedTables)
   const policyDiff = diffPolicies(before, after, {
     ignoreRemovals,
     removedTables,
@@ -470,15 +438,19 @@ export function diffSchemas(
   const validate: DDLNode[] = []
   const settle: DDLNode[] = []
   for (const t of shared) {
+    const was = renaming.backward.table(t)
     const altered = diffTable(
       t,
-      beforeAfterRename[t]!,
+      renaming.empty
+        ? beforeAfterRename[t]!
+        : renameDefinitions(was, beforeAfterRename[t]!, renaming.forward),
       afterNorm[t]!,
       columnRenames,
       typeMigrations,
       ignoreRemovals,
       opts.dialect,
       backfills,
+      was,
     )
     const sides = { name: t, before: beforeAfterRename[t]!, after: afterNorm[t]!, diff: altered }
     let tableDiff = altered
@@ -536,13 +508,14 @@ export function diffSchemas(
     ...viewDiff.dropFirst,
     ...routineDiff.dropFunctions,
   ]
+  const first = [...enumDiff.addValues, ...renaming.tableNodes, ...dropFirst]
   const checked = [...validate, ...settle]
   const last = [...roleDiff.drop, ...checked]
   if ([...destructive, ...additive, ...last].some(isDestructive)) {
     if (opts.allowDestructive === true) {
       // OK, merge.
     } else if (opts.allowDestructive === "ignore") {
-      return [...enumDiff.addValues, ...dropFirst, ...additive, ...checked]
+      return [...first, ...additive, ...checked]
     } else {
       throw new DestructiveMigrationError(
         describeDestructive([...destructive, ...additive, ...last].filter(isDestructive)),
@@ -550,7 +523,7 @@ export function diffSchemas(
     }
   }
 
-  return [...enumDiff.addValues, ...dropFirst, ...destructive, ...additive, ...last]
+  return [...first, ...destructive, ...additive, ...last]
 }
 
 /**
@@ -614,14 +587,32 @@ function rebuildEnums(
 }
 
 /**
- * Thrown when a `renames.columns` entry names a column or table the schemas do not contain, so a
- * typo cannot silently turn a rename into DROP COLUMN + ADD COLUMN.
+ * Thrown when an entry of `renames` names a column or table the schemas do not contain, so a
+ * typo cannot silently turn a rename into a drop and an add.
  */
 export class MigrationRenameError extends SumakError {
   readonly code = "SUMAK_MIGRATE_RENAME"
-  constructor(key: string, reason: string) {
-    super(`renames.columns["${key}"]: ${reason}`)
+  constructor(key: string, reason: string, kind: "columns" | "tables" = "columns") {
+    super(`renames.${kind}["${key}"]: ${reason}`)
     this.name = "MigrationRenameError"
+  }
+}
+
+/** An empty database has nothing to rename: the plan creates the tables under their new names. */
+function assertTableRenames(
+  renames: Record<string, string>,
+  before: Record<string, NormalizedTable>,
+  after: Record<string, NormalizedTable>,
+): void {
+  if (Object.keys(before).length === 0) return
+  for (const [from, to] of Object.entries(renames)) {
+    if (from === to || to in before) continue
+    if (!(from in before)) {
+      throw new MigrationRenameError(from, "table not in the before schema", "tables")
+    }
+    if (!(to in after)) {
+      throw new MigrationRenameError(from, `target table "${to}" not in the after schema`, "tables")
+    }
   }
 }
 
@@ -641,7 +632,11 @@ function assertColumnRenames(
     const table = key.slice(0, at)
     const column = key.slice(at + 1)
     const from = before[table]?.columns
-    if (!from) throw new MigrationRenameError(key, "column not in the before schema")
+    if (!from) {
+      // The plan creates the table, with the column under its new name.
+      if (target in (after[table]?.columns ?? {})) continue
+      throw new MigrationRenameError(key, "column not in the before schema")
+    }
     if (!(column in from)) {
       if (target in from) continue
       throw new MigrationRenameError(key, "column not in the before schema")
@@ -733,7 +728,7 @@ export function isDestructive(node: DDLNode): boolean {
     case "alter_table":
       return node.actions.some(
         (a) =>
-          a.kind === "drop_column" ||
+          (a.kind === "drop_column" && a.recreated !== true) ||
           (a.kind === "drop_constraint" && a.relax !== true) ||
           (a.kind === "alter_column" &&
             (a.set.type === "drop_identity" ||
@@ -794,6 +789,8 @@ function diffTable(
   skipDestructive = false,
   dialect?: SQLDialect,
   backfills: Record<string, ExpressionNode> = {},
+  /** The key the table has in the database; its keys are named after that. */
+  was = name,
 ): TableDiff {
   // Pull out renames that target this table. The keys are
   // "table.col" — entries whose table prefix doesn't match get
@@ -826,7 +823,7 @@ function diffTable(
 
   assertSqliteOptions(name, before, after, dialect)
   const removedKeys =
-    dialect === "sqlite" ? [] : derivedConstraints(name, before.columns, removed, dialect)
+    dialect === "sqlite" ? [] : derivedConstraints(was, before.columns, removed, dialect)
   const keyActions: AlterTableAction[] = removedKeys.map((c): AlterTableAction => ({
     kind: "drop_constraint",
     name: c.name!,
@@ -934,8 +931,15 @@ function diffTable(
   // same-named constraint; unnamed constraints are matched purely by
   // their body (see `signConstraint`). Splitting additions vs. drops
   // keeps them on either side of the destructive gate.
-  const derivedBefore = derivedConstraints(name, before.columns, shared, dialect)
+  const derivedBefore = derivedConstraints(was, before.columns, shared, dialect)
   const derivedAfter = derivedConstraints(name, after.columns, shared, dialect)
+  // A renamed column keeps the keys it has on both sides.
+  for (const [newName, oldName] of renamedTo) {
+    const old = derivedConstraints(was, before.columns, [oldName], dialect)
+    const next = derivedConstraints(name, after.columns, [newName], dialect)
+    derivedBefore.push(...old.filter((k) => next.every((n) => n.type !== k.type)))
+    derivedAfter.push(...next.filter((k) => old.every((o) => o.type !== k.type)))
+  }
   const { dropped, addedConstraints } = diffConstraints(
     before.constraints,
     after.constraints,
@@ -1553,7 +1557,7 @@ function comparableType(def: ColumnDef, dialect: SQLDialect): string {
 }
 
 /** Whether a column could be the other one under a new name. */
-function sameType(before: ColumnDef, after: ColumnDef, dialect: SQLDialect): boolean {
+export function sameType(before: ColumnDef, after: ColumnDef, dialect: SQLDialect): boolean {
   return comparableType(before, dialect) === comparableType(after, dialect)
 }
 
@@ -1772,6 +1776,8 @@ export function markLive<T extends object>(def: T): T {
   liveDefs.add(def)
   return def
 }
+
+export const isMarkedLive = (def: object): boolean => liveDefs.has(def)
 
 function materializePrimaryKey(def: PrimaryKeyDef): TableConstraintNode {
   const { name, columns } = normalizeKeyDef(def)

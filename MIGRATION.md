@@ -1964,7 +1964,7 @@ planMigration(db, schema, schema).steps
 
 #### CLI schema source
 
-The CLI wants a `defineSchema()` value or a `sumak()` instance. A plain `{ tables }` object is no longer accepted.
+The CLI takes the `sumak()` instance of the app, whose schema is a `defineSchema()` value. A plain `{ tables }` object is no longer accepted.
 
 **Before**
 
@@ -1987,15 +1987,20 @@ export const catalog = defineSchema({ tables: { members: { id: serial().primaryK
 ```ts
 // sumak.config.ts
 import { Pool } from "pg"
+import { sumak } from "sumak"
 import { defineConfig } from "sumak/cli"
 import { pgDriver } from "sumak/drivers/pg"
+import { pgDialect } from "sumak/pg"
 
 import { catalog } from "./src/schema.ts"
 
 export default defineConfig({
-  dialect: "pg",
-  driver: () => pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
-  schema: () => catalog,
+  db: () =>
+    sumak({
+      dialect: pgDialect(),
+      driver: pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
+      schema: catalog,
+    }),
 })
 ```
 

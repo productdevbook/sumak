@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { SchemaSource } from "../../src/cli/config.ts"
 import { CliError } from "../../src/cli/errors.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
 import { MigrationHistoryError } from "../../src/migrate/file-errors.ts"
 import { text } from "../../src/schema/column.ts"
+import type { AnySchema } from "./cli-config.ts"
 import {
   migrationsHarness,
   openSqlite,
@@ -22,7 +22,7 @@ beforeEach(() => {
 })
 afterEach(() => db.close())
 
-const live = (schema: SchemaSource, on: Database = db) =>
+const live = (schema: AnySchema, on: Database = db) =>
   h.config("sqlite", schema, () => betterSqlite3Driver(on))
 const populate = (on: Database): void =>
   on.exec(

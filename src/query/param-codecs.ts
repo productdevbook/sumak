@@ -207,10 +207,15 @@ class Annotate extends ASTWalker {
     }
     return this.#within(scope, () => {
       const visited = super.visitMerge(node)
-      if (!this.#pg && !this.#marks) return visited
+      if (!this.#pg && !this.#marks && !this.#typed) return visited
+      const table = node.target.alias ?? node.target.name
       const whens = mapPreserve(visited.whens, (when) => {
         if (when.type === "not_matched") {
-          const values = this.#storedRow(when.values, when.columns, node.target)
+          const typed = this.#storedRow(when.values, when.columns, node.target).map((value, i) =>
+            this.#typedFor(value, table, when.columns[i]),
+          )
+          const same = typed.every((value, i) => value === when.values[i])
+          const values = same ? when.values : typed
           if (this.#marks) {
             const marked = values.map((v, i) => this.#written(v, visited.target, when.columns[i]!))
             return { ...when, values: marked }
@@ -218,12 +223,19 @@ class Annotate extends ASTWalker {
           return values === when.values ? when : { ...when, values }
         }
         if (when.set === undefined) return when
-        const set = this.#storedSet(when.set, node.target)
+        const set = mapPreserve(this.#storedSet(when.set, node.target), (s) => {
+          const value = this.#typedFor(s.value, table, s.column)
+          return value === s.value ? s : { ...s, value }
+        })
         if (this.#marks) return { ...when, set: this.#assigned(set, visited.target) }
         return set === when.set ? when : { ...when, set }
       })
       return whens === visited.whens ? visited : Object.freeze({ ...visited, whens })
     })
+  }
+
+  #typedFor(value: ExpressionNode, table: string, column: string | undefined): ExpressionNode {
+    return this.#typed && column !== undefined ? this.#annotated(value, { table, column }) : value
   }
 
   /**

@@ -1,11 +1,16 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { SchemaSource } from "../../../src/cli/config.ts"
+import { doctor } from "../../../src/cli/commands/doctor.ts"
+import { openContext } from "../../../src/cli/context.ts"
+import { mysqlDialect } from "../../../src/dialect/mysql.ts"
+import type { Dialect } from "../../../src/dialect/types.ts"
 import type { Driver } from "../../../src/driver/types.ts"
 import { integer, varchar } from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { defineTable } from "../../../src/schema/table.ts"
 import { quoteIdentifier } from "../../../src/utils/identifier.ts"
+import { cliConfig, recordingIo } from "../../cli/cli-config.ts"
+import type { AnySchema } from "../../cli/cli-config.ts"
 import { migrationsHarness, rejection } from "../../cli/migrations-harness.ts"
 import { engines } from "./file-engines.ts"
 import type { Pool } from "./file-engines.ts"
@@ -54,9 +59,9 @@ if (targets.length > 0) {
       }
       let driver: Driver
       let shadow: Driver
-      const live = (schema: SchemaSource) =>
+      const live = (schema: AnySchema) =>
         h.config(dialect, schema, () => driver, { migrate: { shadow: () => shadow } })
-      const run = (schema: SchemaSource, sub: string, flags = {}) => h.run(live(schema), sub, flags)
+      const run = (schema: AnySchema, sub: string, flags = {}) => h.run(live(schema), sub, flags)
       const tables = async (on: Driver = driver): Promise<string[]> =>
         (await engine.introspect(on)).tables.map((t) => t.name)
       const dropAll = async (): Promise<void> => {
@@ -80,6 +85,70 @@ if (targets.length > 0) {
       afterAll(async () => {
         if (shadow !== undefined) await dropAll()
         for (const pool of pools) await pool.close()
+      })
+
+      it("doctor prints the facts, sees the lock of another session and leaves nothing", async () => {
+        const examine = async (value: Dialect = engine.dialect()) => {
+          const io = recordingIo()
+          const config = cliConfig({
+            dialect: value,
+            schema: () => make(),
+            driver: () => driver,
+            migrations: h.dir,
+          })
+          const code = await doctor(await openContext(config, io), {})
+          return { code, out: io.out, err: io.err }
+        }
+        const {
+          engine: product,
+          version: { raw },
+        } = engine.dialect()
+        const first = await examine()
+        expect(first.err).toBe("")
+        expect(first.code).toBe(0)
+        const lines = first.out.split("\n")
+        expect(lines[0]).toBe(`dialect: ${product} (version ${raw}, assumed)`)
+        expect(lines[1]).toMatch(/^server: \d+\.\d+/)
+        expect(lines.slice(2, 5)).toEqual([
+          `driver: ${{ pg: "pg", mysql: "mysql2", mssql: "mssql", sqlite: "" }[dialect]} (pooled)`,
+          `namespace: ${{ pg: "public", mysql: DATABASE, mssql: "dbo", sqlite: "" }[dialect]}`,
+          "migration lock: free",
+        ])
+        expect(lines[5]).toMatch(/^plan: \d+ statements?$/)
+        expect(lines[6]).toBe("migration files: none")
+        expect(await tables()).toEqual([])
+
+        await run(make(), "push")
+        expect((await examine()).out).toContain("migration lock: free\nplan: no changes\n")
+
+        const [take, release] = {
+          pg: [
+            "SELECT pg_advisory_lock(hashtext('sumak-migrate'))",
+            "SELECT pg_advisory_unlock(hashtext('sumak-migrate'))",
+          ],
+          mysql: ["SELECT GET_LOCK('sumak-migrate', 0)", "SELECT RELEASE_LOCK('sumak-migrate')"],
+          mssql: [
+            "EXEC sp_getapplock @Resource = 'sumak-migrate', @LockMode = 'Exclusive', @LockOwner = 'Session'",
+            "EXEC sp_releaseapplock @Resource = 'sumak-migrate', @LockOwner = 'Session'",
+          ],
+          sqlite: ["", ""],
+        }[dialect] as [string, string]
+        await driver.pin!(async (holder) => {
+          await holder.query(take, [])
+          try {
+            const held = await examine()
+            expect(held.code).toBe(0)
+            expect(held.out).toContain("migration lock: held by another session\n")
+          } finally {
+            await holder.query(release, [])
+          }
+        })
+
+        if (dialect === "mysql") {
+          const flavor = product === "mariadb" ? "mysql" : "mariadb"
+          const other = await examine(mysqlDialect({ flavor }))
+          expect(other.err).toContain("warning: the server is ")
+        }
       })
 
       it("check --against live lists what was changed by hand", async () => {

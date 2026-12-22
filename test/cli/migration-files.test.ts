@@ -13,13 +13,12 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createFunction } from "../../src/builder/ddl/function.ts"
-import { migrateCommand } from "../../src/cli/commands/migrate.ts"
-import type { CliConfig, SchemaSource } from "../../src/cli/config.ts"
+import { parseArgs } from "../../src/cli/args.ts"
+import type { CliEnvironment } from "../../src/cli/config.ts"
 import { CliError } from "../../src/cli/errors.ts"
 import { runCli } from "../../src/cli/main.ts"
 import { readMigrationFiles } from "../../src/cli/migration-files.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
-import type { Driver } from "../../src/driver/types.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
 import type { BetterSqlite3Database } from "../../src/drivers/better-sqlite3.ts"
 import {
@@ -35,6 +34,9 @@ import { defineSchema } from "../../src/schema/define-schema.ts"
 import { namedEnum } from "../../src/schema/named-enum.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import { sumak } from "../../src/sumak.ts"
+import type { SQLDialect } from "../../src/types.ts"
+import { cliConfig, ROOT, runMigrate } from "./cli-config.ts"
+import type { AnySchema } from "./cli-config.ts"
 
 type Database = BetterSqlite3Database & { close(): void; exec(sql: string): void }
 
@@ -69,30 +71,30 @@ afterEach(() => {
   rmSync(join(dir, ".."), { recursive: true, force: true })
 })
 
-const noDatabase = (): Driver => {
-  throw new Error("a database was opened")
-}
-const offline = (
-  dialect: CliConfig["dialect"],
-  schema: SchemaSource,
-  extra: Partial<CliConfig> = {},
-): CliConfig => ({ dialect, driver: noDatabase, schema: () => schema, migrations: dir, ...extra })
-const live = (schema: SchemaSource): CliConfig => ({
-  ...offline("sqlite", schema),
-  driver: () => betterSqlite3Driver(db),
-})
+const offline = (dialect: SQLDialect, schema: AnySchema): CliEnvironment =>
+  cliConfig({ dialect, schema: () => schema, migrations: dir })
+const live = (schema: AnySchema): CliEnvironment =>
+  cliConfig({
+    dialect: "sqlite",
+    schema: () => schema,
+    driver: () => betterSqlite3Driver(db),
+    migrations: dir,
+  })
 
 const run = async (
-  config: CliConfig,
+  config: CliEnvironment,
   sub: string,
   flags: Record<string, string | boolean> = {},
 ): Promise<number> => {
   stdout = ""
   stderr = ""
-  return migrateCommand(config, { flags, positional: [sub] })
+  return runMigrate(config, sub, flags)
 }
-const generate = (config: CliConfig, name: string, flags: Record<string, string | boolean> = {}) =>
-  run(config, "generate", { name, ...flags })
+const generate = (
+  config: CliEnvironment,
+  name: string,
+  flags: Record<string, string | boolean> = {},
+) => run(config, "generate", { name, ...flags })
 
 const read = (name: string): string => readFileSync(join(dir, name), "utf8")
 const sqlFiles = (): string[] => readdirSync(dir).filter((f) => f.endsWith(".sql"))
@@ -510,7 +512,7 @@ describe("sumak migrate push beside a history", () => {
     await run(live(schema), "plan")
     expect(stdout).not.toContain("sumak_migrations")
     expect(stderr).toContain("`migrate push` needs --allow-destructive:\n  - table hand_table\n")
-    await run(live(schema), "push", { "allow-destructive": true })
+    await run(live(schema), "push", { "allow-destructive": true, yes: true })
     expect(stderr).toContain(
       "warning: this database has migration history; push is not recorded in it\n",
     )
@@ -520,21 +522,18 @@ describe("sumak migrate push beside a history", () => {
 })
 
 describe("the subcommands of sumak migrate", () => {
-  it.each<[string[], Record<string, boolean>, string]>([
-    [[], {}, "migrate needs a subcommand"],
-    [["down"], {}, "Unknown migrate subcommand: down"],
-    [["status"], { lock: false }, "--lock is not a flag of migrate status"],
+  it.each<[string[], string]>([
+    [[], "migrate needs a subcommand"],
+    [["down"], "Unknown migrate subcommand: down"],
+    [["status", "--no-lock"], "--no-lock is not a flag of migrate status"],
     [
-      ["up"],
-      { "allow-destructive": true },
+      ["up", "--allow-destructive"],
       "--allow-destructive is not a flag of migrate up; it is one of migrate generate, push, plan",
     ],
-  ])("refuses %j %j", async (positional, flags, message) => {
-    const error = await migrateCommand(offline("pg", posts()), { flags, positional }).catch(
-      (e: unknown) => e,
-    )
-    expect(error).toBeInstanceOf(CliError)
-    expect((error as Error).message).toContain(message)
+  ])("refuses %j", (argv, message) => {
+    const parse = () => parseArgs(["migrate", ...argv])
+    expect(parse).toThrow(CliError)
+    expect(parse).toThrow(message)
   })
 
   it("prints a checksum error on one line and exits 1", async () => {
@@ -543,11 +542,11 @@ describe("the subcommands of sumak migrate", () => {
     const config = join(dir, "..", "sumak.config.mjs")
     writeFileSync(
       config,
-      `import { defineSchema } from "${process.cwd()}/src/schema/define-schema.ts"
+      `import { pgDialect } from "${ROOT}/src/dialect/pg.ts"
+import { defineSchema } from "${ROOT}/src/schema/define-schema.ts"
+import { sumak } from "${ROOT}/src/sumak.ts"
 export default {
-  dialect: "pg",
-  driver: () => { throw new Error("a database was opened") },
-  schema: () => defineSchema({ tables: {} }),
+  db: sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) }),
   migrations: ${JSON.stringify(dir)},
 }`,
     )

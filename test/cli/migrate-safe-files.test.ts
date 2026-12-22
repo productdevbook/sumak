@@ -1,7 +1,7 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { CliConfig, SchemaSource } from "../../src/cli/config.ts"
+import type { CliEnvironment } from "../../src/cli/config.ts"
 import { CliError } from "../../src/cli/errors.ts"
 import { integer, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -9,6 +9,7 @@ import type { IndexDef } from "../../src/schema/table.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
+import type { AnySchema } from "./cli-config.ts"
 import { migrationsHarness, rejection } from "./migrations-harness.ts"
 
 const h = migrationsHarness(vi)
@@ -20,7 +21,7 @@ beforeEach(async () => {
 const [B, C, D, E] = ["20261218143001", "20261218143002", "20261218143003", "20261218143004"]
 const ONLINE = { safe: true, concurrentIndexes: true }
 
-const config = (schema: SchemaSource, migrate: CliConfig["migrate"] = {}): CliConfig =>
+const config = (schema: AnySchema, migrate: CliEnvironment["migrate"] = {}): CliEnvironment =>
   h.config("pg", schema, () => pgliteDriver(pg), { migrate })
 
 const index: IndexDef = { name: "users_email_idx", columns: ["email"] }
@@ -102,7 +103,7 @@ describe("sumak migrate generate for steps that commit alone", () => {
 describe("sumak migrate verify counts the rows a generated file fails on", () => {
   const required = make({ email: text().notNull() })
   const unique = make({}, [{ ...index, unique: true }])
-  const verify = (schema: SchemaSource, migrate?: CliConfig["migrate"]) =>
+  const verify = (schema: AnySchema, migrate?: CliEnvironment["migrate"]) =>
     h.run(config(schema, migrate), "verify")
 
   beforeEach(async () => {

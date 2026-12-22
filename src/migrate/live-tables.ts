@@ -39,6 +39,18 @@ export interface LiveTable {
   constraints: LiveConstraint[]
   indexes: LiveIndex[]
   partitioned?: boolean
+  /** The columns the plan renames, under their new names. */
+  renamed?: ReadonlySet<string>
+}
+
+export function noteRenamed(
+  tables: ReadonlyMap<string, LiveTable>,
+  renaming: { readonly columns: ReadonlyMap<string, ReadonlyMap<string, string>> },
+): void {
+  for (const [key, columns] of renaming.columns) {
+    const table = tables.get(key)
+    if (table !== undefined) table.renamed = new Set(columns.keys())
+  }
 }
 
 export interface Entry {
@@ -342,12 +354,14 @@ function withoutMissingKeys(
   const resolve = (
     sc: LiveConstraint | undefined,
     wanted: string,
-  ): { missing: boolean; liveName?: string } => {
+  ): { missing: boolean; liveName?: string; kept?: string } => {
     if (!sc) return { missing: false }
     explained.add(sc)
     const hits = live.constraints.filter((l) => l.kind === sc.kind && l.def === sc.def)
     const hit = hits.find((l) => l.name === wanted) ?? hits[0]
     if (!hit) return { missing: true }
+    // The diff leaves the keys of a renamed column alone, whatever their names.
+    if (live.renamed?.has(column)) return { missing: false, kept: hit.name }
     return hit.name === wanted ? { missing: false } : { missing: false, liveName: hit.name }
   }
 
@@ -399,6 +413,8 @@ function withoutMissingKeys(
       wanted,
     )
     if (r.missing || r.liveName !== undefined) delete next.check
+    // The rename has to take it off by the name it has.
+    else if (r.kept !== undefined && dialect === "mssql") next.check = { ...check, name: r.kept }
     if (r.liveName !== undefined) {
       if (check.name !== undefined) out.removals.push(`constraint ${r.liveName} on ${table}`)
       ;(into.checks ??= []).push({
@@ -414,6 +430,10 @@ function withoutMissingKeys(
       wanted,
     )
     if (r.missing || r.liveName !== undefined) delete next.oneOf
+    else if (r.kept !== undefined && dialect === "mssql" && def.check === undefined) {
+      delete next.oneOf
+      next.check = { sql: "", name: r.kept, node: oneOfExpression(column, def.oneOf) }
+    }
     if (r.liveName !== undefined) {
       ;(into.checks ??= []).push({
         name: r.liveName,
@@ -421,7 +441,7 @@ function withoutMissingKeys(
       })
     }
   }
-  return Object.keys(next).length === Object.keys(def).length
+  return Object.keys(next).length === Object.keys(def).length && next.check === def.check
     ? builder
     : new ColumnBuilder(def.dataType, next as Partial<ColumnDef>)
 }

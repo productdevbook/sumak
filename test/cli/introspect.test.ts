@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { runCli } from "../../src/cli/main.ts"
+import { ROOT } from "./cli-config.ts"
 
 let dir: string
 let stdout: string
@@ -30,7 +31,7 @@ afterEach(async () => {
 })
 
 const configure = async (extra = ""): Promise<string> => {
-  const src = `${process.cwd()}/src`
+  const src = `${ROOT}/src`
   const path = join(dir, "sumak.config.mjs")
   await writeFile(
     path,
@@ -38,18 +39,21 @@ const configure = async (extra = ""): Promise<string> => {
     import { createRequire } from "node:module"
     import { defineConfig } from "${src}/cli/index.ts"
     import { betterSqlite3Driver } from "${src}/drivers/better-sqlite3.ts"
+    import { sqliteDialect } from "${src}/dialect/sqlite.ts"
     import { integer } from "${src}/schema/column.ts"
     import { defineSchema } from "${src}/schema/define-schema.ts"
+    import { sumak } from "${src}/sumak.ts"
 
-    const Database = createRequire("${process.cwd()}/package.json")("better-sqlite3")
-    const raw = new Database(":memory:")
-    raw.exec("CREATE TABLE users (id integer PRIMARY KEY, at datetime)")
-    raw.exec("CREATE TABLE other_svc_users (id integer PRIMARY KEY)")
+    const Database = createRequire("${ROOT}/package.json")("better-sqlite3")
+    const schema = defineSchema({ tables: { users: { id: integer().primaryKey() } } })
 
     export default defineConfig({
-      dialect: "sqlite",
-      driver: () => betterSqlite3Driver(raw),
-      schema: () => defineSchema({ tables: { users: { id: integer().primaryKey() } } }),
+      db() {
+        const raw = new Database(":memory:")
+        raw.exec("CREATE TABLE users (id integer PRIMARY KEY, at datetime)")
+        raw.exec("CREATE TABLE other_svc_users (id integer PRIMARY KEY)")
+        return sumak({ dialect: sqliteDialect(), driver: betterSqlite3Driver(raw), schema })
+      },
       ${extra}
     })
   `,
@@ -76,15 +80,48 @@ describe("sumak introspect --out", () => {
     expect(await readFile(out, "utf8")).toContain("users: {")
   })
 
-  it("refuses the configured outFile too, and --print does not touch it", async () => {
+  it("refuses the configured introspect.outFile too, and --print does not touch it", async () => {
     const out = join(dir, "schema.ts")
     await writeFile(out, "// mine")
-    const config = await configure(`outFile: ${JSON.stringify(out)},`)
+    const config = await configure(`introspect: { outFile: ${JSON.stringify(out)} },`)
     expect(await runCli(["introspect", "--config", config])).toBe(1)
     expect(stderr).toContain("exists; pass --force to overwrite it")
     expect(await runCli(["introspect", "--config", config, "--print"])).toBe(0)
     expect(stdout).toContain("users: {")
     expect(await readFile(out, "utf8")).toBe("// mine")
+  })
+})
+
+describe("sumak introspect --check", () => {
+  it("exits 0 for the file as written, with CRLF too, and 2 when it differs or is missing", async () => {
+    const out = join(dir, "schema.ts")
+    const config = await configure(`introspect: { outFile: ${JSON.stringify(out)} },`)
+    const check = () => runCli(["introspect", "--check", "--config", config])
+    expect(await check()).toBe(2)
+    expect(stderr).toContain(`${out} does not exist; sumak introspect --force writes it\n`)
+    await expect(readFile(out, "utf8")).rejects.toThrow()
+
+    expect(await runCli(["introspect", "--config", config])).toBe(0)
+    expect(await check()).toBe(0)
+    const code = await readFile(out, "utf8")
+    await writeFile(out, code.replaceAll("\n", "\r\n"))
+    expect(await check()).toBe(0)
+
+    await writeFile(out, `${code}// mine\n`)
+    stderr = ""
+    expect(await runCli(["introspect", "--check", "--force", "--config", config])).toBe(2)
+    expect(stderr).toContain(`${out} differs from the database`)
+    expect(await readFile(out, "utf8")).toBe(`${code}// mine\n`)
+    expect(stdout).toBe("")
+  })
+
+  it("exits 1 without a file to compare, and with --print", async () => {
+    const config = await configure()
+    for (const argv of [[], ["--out", join(dir, "schema.ts"), "--print"]]) {
+      expect(await runCli(["introspect", "--check", ...argv, "--config", config])).toBe(1)
+      expect(stderr).toContain("error: introspect --check compares a file: pass --out <path>")
+      stderr = ""
+    }
   })
 })
 

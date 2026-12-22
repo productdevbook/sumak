@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { CliConfig, SchemaSource } from "../../src/cli/config.ts"
+import type { CliEnvironment } from "../../src/cli/config.ts"
 import { CliError } from "../../src/cli/errors.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
 import { MigrationHistoryError } from "../../src/migrate/file-errors.ts"
 import { integer, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
+import type { AnySchema } from "./cli-config.ts"
 import {
   migrationsHarness,
   openSqlite,
@@ -22,7 +23,7 @@ beforeEach(() => {
 })
 afterEach(() => db.close())
 
-const live = (schema: SchemaSource, extra: Partial<CliConfig> = {}) =>
+const live = (schema: AnySchema, extra: CliEnvironment = {}) =>
   h.config("sqlite", schema, () => betterSqlite3Driver(db), extra)
 
 describe("sumak migrate verify on SQLite", () => {
@@ -31,7 +32,7 @@ describe("sumak migrate verify on SQLite", () => {
     await h.generate(live(posts({ body: text() })), "add_body")
     expect(await h.run(live(posts()), "verify")).toBe(0)
     expect(h.stdout).toBe("2 rehearsed\n")
-    expect(h.stderr).toBe("✓ 20261218143000_add_posts.sql\n✓ 20261218143001_add_body.sql\n")
+    expect(h.stderr).toBe("20261218143000_add_posts.sql\n20261218143001_add_body.sql\n")
     expect(sqliteTables(db)).toEqual([])
   })
 
@@ -40,7 +41,7 @@ describe("sumak migrate verify on SQLite", () => {
     await h.run(live(posts()), "up")
     await h.generate(live(posts({ body: text() })), "add_body")
     expect(await h.run(live(posts()), "verify")).toBe(0)
-    expect(h.stderr).toBe("✓ 20261218143001_add_body.sql\n")
+    expect(h.stderr).toBe("20261218143001_add_body.sql\n")
     expect(db.prepare("SELECT id FROM sumak_migrations").all()).toEqual([{ id: "20261218143000" }])
   })
 
@@ -54,7 +55,7 @@ describe("sumak migrate verify on SQLite", () => {
     await h.run(live(posts()), "hash")
     expect(await h.run(live(posts()), "verify")).toBe(1)
     expect(h.stdout).toBe("")
-    expect(h.stderr).toContain("✓ 20261218143000_add_posts.sql\n")
+    expect(h.stderr).toContain("20261218143000_add_posts.sql\n")
     expect(h.stderr).toContain(
       "error: step 2/2 of 20261218143001_bad.sql failed: INSERT INTO nowhere VALUES (1);",
     )
@@ -158,11 +159,11 @@ describe("sumak migrate verify --shadow", () => {
   })
   afterEach(() => shadow.close())
 
-  const config = (schema: SchemaSource) =>
+  const config = (schema: AnySchema) =>
     h.config("sqlite", schema, undefined, {
       migrate: { shadow: () => betterSqlite3Driver(shadow) },
     })
-  const verify = (schema: SchemaSource) => h.run(config(schema), "verify", { shadow: true })
+  const verify = (schema: AnySchema) => h.run(config(schema), "verify", { shadow: true })
 
   it("applies every file there and compares the result with the schema", async () => {
     await h.generate(config(posts()), "add_posts")

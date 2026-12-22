@@ -122,7 +122,7 @@ describe("CI", () => {
     expect(script).toContain("publint --strict sumak-*.tgz")
     expect(script).toContain("attw sumak-*.tgz --profile esm-only")
     expect(script).toContain("test/package/")
-    for (const job of ["smoke", "workerd"]) {
+    for (const job of ["smoke", "workerd", "cli"]) {
       expect(ci.jobs[job]!.needs, job).toBe("pack")
       expect(commands(ci.jobs[job]!).at(-1), job).toContain("sumak-*.tgz")
     }
@@ -141,6 +141,20 @@ describe("CI", () => {
       "typescript@5.9",
       "typescript@7",
     ])
+  })
+
+  it("runs the CLI on each system, and as each package manager installs it", () => {
+    expect(matrix("cli").os).toEqual(["windows-latest", "macos-latest"])
+    const script = commands(ci.jobs.cli!).join("\n")
+    expect(script).toContain("vitest run test/cli/")
+    expect(script).toContain("run.mjs cli-npm sumak-*.tgz")
+
+    const installs = ci.jobs["cli-installs"]!
+    expect(commands(installs).at(-1)).toContain(
+      "for cell in cli-configs cli-npm cli-pnpm cli-yarn cli-bun cli-deno; do",
+    )
+    const node = steps(installs).find((s) => s.uses?.startsWith("actions/setup-node@"))
+    expect(node!.with?.["node-version"]).toBe("22.18")
   })
 
   it("covers each supported database version", () => {

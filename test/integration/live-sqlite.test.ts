@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { migrateCommand } from "../../src/cli/commands/migrate.ts"
-import type { CliConfig } from "../../src/cli/config.ts"
+import type { CliEnvironment } from "../../src/cli/config.ts"
 import { CliError } from "../../src/cli/errors.ts"
 import type { BetterSqlite3Database } from "../../src/drivers/better-sqlite3.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
@@ -13,6 +12,8 @@ const Database = (await import("better-sqlite3" as any)).default as new (
 import { integer, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
+import { cliConfig, runMigrate } from "../cli/cli-config.ts"
+import type { AnySchema } from "../cli/cli-config.ts"
 
 let db: BetterSqlite3Database & { close(): void; exec(sql: string): void }
 let stdout: string
@@ -74,22 +75,19 @@ const tables = (v: Variant = {}) => ({
   ),
 })
 
-const config = (schema: CliConfig["schema"]): CliConfig => ({
-  dialect: "sqlite",
-  driver: () => betterSqlite3Driver(db),
-  schema,
-})
+const config = (schema: () => AnySchema): CliEnvironment =>
+  cliConfig({ dialect: "sqlite", driver: () => betterSqlite3Driver(db), schema })
 
 const forVariant = (v: Variant = {}) => config(() => defineSchema({ tables: tables(v) }))
 
 const migrate = async (
-  cfg: CliConfig,
+  cfg: CliEnvironment,
   sub: "push" | "plan",
   flags: Record<string, string | boolean> = {},
 ): Promise<string> => {
   stdout = ""
   stderr = ""
-  await migrateCommand(cfg, { flags, positional: [sub] })
+  await runMigrate(cfg, sub, sub === "push" ? { yes: true, ...flags } : flags)
   return stdout
 }
 
@@ -116,9 +114,9 @@ describe("sumak migrate against a live SQLite database", () => {
     const indexPlan = await migrate(forVariant({ unique: true }), "plan")
     expect(indexPlan).toContain('DROP INDEX IF EXISTS "sl_users_name_idx"')
     expect(indexPlan).toContain('CREATE UNIQUE INDEX "sl_users_name_idx"')
-    expect(indexPlan.match(/^-- (?!destructive)/gm)).toHaveLength(2)
-    expect(indexPlan).toContain("-- drop_index\n-- destructive\nDROP INDEX")
-    expect(indexPlan.match(/^-- destructive$/gm)).toHaveLength(1)
+    expect(indexPlan.match(/^-- /gm)).toHaveLength(2)
+    expect(indexPlan).toContain("-- drop_index [destructive]\nDROP INDEX")
+    expect(indexPlan.match(/\[destructive\]/g)).toHaveLength(1)
     await migrate(forVariant({ unique: true }), "push")
     expect(await migrate(forVariant({ unique: true }), "plan")).toBe("-- no changes\n")
 

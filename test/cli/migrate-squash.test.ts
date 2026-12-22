@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { SchemaSource } from "../../src/cli/config.ts"
 import { CliError } from "../../src/cli/errors.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
 import { introspectSqlite } from "../../src/introspect/sqlite.ts"
 import { MigrationHistoryError } from "../../src/migrate/file-errors.ts"
 import { integer, text } from "../../src/schema/column.ts"
+import type { AnySchema } from "./cli-config.ts"
 import { migrationsHarness, openSqlite, posts, rejection } from "./migrations-harness.ts"
 import type { Database } from "./migrations-harness.ts"
 
@@ -22,9 +22,9 @@ beforeEach(() => {
 })
 afterEach(() => db.close())
 
-const live = (schema: SchemaSource, on: Database = db) =>
+const live = (schema: AnySchema, on: Database = db) =>
   h.config("sqlite", schema, () => betterSqlite3Driver(on))
-const offlineOf = (schema: SchemaSource) => h.config("sqlite", schema)
+const offlineOf = (schema: AnySchema) => h.config("sqlite", schema)
 const squash = (flags: Record<string, string | boolean> = {}) =>
   h.run(offlineOf(three), "squash", { through: B, ...flags })
 const up = (on: Database = db) => h.run(live(three, on), "up")

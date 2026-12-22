@@ -34,6 +34,8 @@ export function markInvalidIndex(index: IndexDef): IndexDef {
   return index
 }
 
+export const isInvalidIndex = (index: IndexDef): boolean => invalidIndexes.has(index)
+
 interface OnlineInput {
   readonly name: string
   readonly before: NormalizedTable

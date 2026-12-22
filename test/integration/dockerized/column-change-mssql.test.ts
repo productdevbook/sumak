@@ -4,6 +4,7 @@ import { mssqlDialect } from "../../../src/dialect/mssql.ts"
 import type { Driver } from "../../../src/driver/types.ts"
 import { readLiveSchema } from "../../../src/migrate/live.ts"
 import { applyMigration, planMigration } from "../../../src/migrate/runner.ts"
+import { sql } from "../../../src/query/sql.ts"
 import { bigint, integer, varchar } from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { defineTable } from "../../../src/schema/table.ts"
@@ -142,6 +143,60 @@ describe.runIf(enabled)(
       await expect(driver.execute("INSERT INTO users (id, n) VALUES (4, 4)", [])).rejects.toThrow(
         /NULL/,
       )
+    })
+
+    it("renames a column that checks, a filtered index and a computed column use", async () => {
+      const named = (code: string) =>
+        defineSchema({
+          tables: {
+            renamed_t: defineTable(
+              "renamed_t",
+              {
+                id: integer().primaryKey(),
+                [code]: varchar(20).notNull().oneOf(["ab", "abc"]),
+                size: integer().generatedAlwaysAs(sql.unsafe(`len(${code})`)),
+              },
+              {
+                constraints: { checks: [{ name: "renamed_len", expression: `len(${code}) < 9` }] },
+                indexes: [
+                  { name: "renamed_some", columns: ["id"], where: sql.unsafe(`${code} <> 'ab'`) },
+                  { name: "renamed_size", columns: ["size"] },
+                ],
+              } as never,
+            ),
+          },
+        })
+      await driver.execute("DROP TABLE IF EXISTS renamed_t", [])
+      const first = named("first_code")
+      await applyMigration(sumak({ dialect: mssqlDialect(), driver, schema: first }), {}, first)
+      await driver.execute("INSERT INTO renamed_t (id, first_code) VALUES (1, 'ab')", [])
+
+      // The second rename finds the names the first one gave.
+      for (const [from, to] of [
+        ["first_code", "code"],
+        ["code", "last_code"],
+      ] as const) {
+        const schema = named(to)
+        const db = sumak({ dialect: mssqlDialect(), driver, schema })
+        const options = {
+          exclude: ["users", "posts"],
+          renames: { columns: { [`renamed_t.${from}`]: to } },
+        }
+        const live = await readLiveSchema(db, schema, options)
+        const plan = planMigration(db, live.before, schema, { renames: options.renames })
+        expect(plan.hasDestructiveSteps).toBe(false)
+        await applyMigration(db, live.before, schema, { renames: options.renames })
+        const after = await readLiveSchema(db, schema, { exclude: options.exclude })
+        expect(planMigration(db, after.before, schema).steps).toEqual([])
+      }
+
+      expect(await run("SELECT last_code, size FROM renamed_t")).toEqual([
+        { last_code: "ab", size: 2 },
+      ])
+      await expect(
+        driver.execute("INSERT INTO renamed_t (id, last_code) VALUES (2, 'x')", []),
+      ).rejects.toThrow(/renamed_t_last_code_check/)
+      await driver.execute("DROP TABLE renamed_t", [])
     })
   },
 )

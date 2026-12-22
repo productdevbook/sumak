@@ -2,17 +2,16 @@ import type { PGlite } from "@electric-sql/pglite"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { parseArgs } from "../../src/cli/args.ts"
-import { migrateCommand } from "../../src/cli/commands/migrate.ts"
-import type { SchemaSource, CliConfig } from "../../src/cli/config.ts"
+import type { CliEnvironment } from "../../src/cli/config.ts"
 import { CliError } from "../../src/cli/errors.ts"
-import { pgDialect } from "../../src/dialect/pg.ts"
 import type { Driver } from "../../src/driver/types.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { namedEnum } from "../../src/schema/named-enum.ts"
-import { sumak } from "../../src/sumak.ts"
 import { pgliteStatements } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
+import { cliConfig, runMigrate } from "./cli-config.ts"
+import type { AnySchema, CliConfigOptions } from "./cli-config.ts"
 import { buildSchema } from "./live-fixture.ts"
 import type { Variant } from "./live-fixture.ts"
 
@@ -54,33 +53,30 @@ function recording(inner: Driver): Driver {
   }
 }
 
-const config = (schema: () => SchemaSource, extra: Partial<CliConfig> = {}): CliConfig => ({
-  dialect: "pg",
-  driver: () => recording(pgliteStatements(pg)),
-  schema,
-  ...extra,
-})
+const config = (schema: () => AnySchema, extra: Partial<CliConfigOptions> = {}): CliEnvironment =>
+  cliConfig({ dialect: "pg", driver: () => recording(pgliteStatements(pg)), schema, ...extra })
 
-const forSchema = (v: Variant = {}, extra: Partial<CliConfig> = {}) =>
+const forSchema = (v: Variant = {}, extra: Partial<CliConfigOptions> = {}) =>
   config(() => buildSchema(v), extra)
 
 const migrate = async (
-  cfg: CliConfig,
+  cfg: CliEnvironment,
   sub: "push" | "plan",
   flags: Record<string, string | boolean> = {},
 ): Promise<string> => {
   stdout = ""
   stderr = ""
-  await migrateCommand(cfg, { flags, positional: [sub] })
+  await runMigrate(cfg, sub, sub === "push" ? { yes: true, ...flags } : flags)
   return stdout
 }
 
 const stepTypes = (plan: string): string[] =>
   plan
     .split("\n")
-    .filter((l) => l.startsWith("-- ") && l !== "-- destructive")
-    .map((l) => l.slice(3).replace(" [blocking]", ""))
+    .filter((l) => l.startsWith("-- "))
+    .map((l) => l.slice(3).replace(/ \[.*$/, ""))
 
+const summaryLine = /^\d+ statements?: .*\n$/
 const findingLine = /^(?:warning|info): ([a-z-]+): .*\n/gm
 const findingCodes = (): string[] => [...stderr.matchAll(findingLine)].map((m) => m[1]!)
 
@@ -154,7 +150,7 @@ describe("sumak migrate against a live PostgreSQL database", () => {
       const plan = await migrate(next, "plan")
       expect(stepTypes(plan)).toEqual(steps)
       expect(findingCodes()).toEqual(codes)
-      expect(stderr.replace(findingLine, "")).toBe("")
+      expect(stderr.replace(findingLine, "")).toMatch(summaryLine)
 
       await migrate(next, "push")
       expect(await migrate(next, "plan")).toBe("-- no changes\n")
@@ -165,20 +161,12 @@ describe("sumak migrate against a live PostgreSQL database", () => {
   it("prints the plan and applies nothing for `migrate --allow-destructive plan`", async () => {
     const parsed = parseArgs(["migrate", "--allow-destructive", "plan"])
     stdout = ""
-    await migrateCommand(forSchema(), { flags: parsed.flags, positional: parsed.positional })
+    await runMigrate(forSchema(), parsed.positional[0]!, parsed.flags)
     expect(stepTypes(stdout)).toContain("create_table")
     expect(stdout).toContain("CREATE TABLE")
     expect(await exists("lcl_big_orders")).toBe(false)
     expect(await scratchSchemas()).toEqual([])
     expect(stderr).not.toContain("applied")
-  })
-
-  it("keeps the schema objects when config.schema() returns a sumak() instance", async () => {
-    await migrate(forSchema(), "push")
-    const viaInstance = config(() =>
-      sumak({ dialect: pgDialect(), schema: buildSchema({ viewMin: 9 }) }),
-    )
-    expect(stepTypes(await migrate(viaInstance, "plan"))).toEqual(["drop_view", "create_view"])
   })
 
   it("leaves live views, functions, triggers and policies alone when the schema declares only tables and enums", async () => {
@@ -245,8 +233,8 @@ describe("sumak migrate against a live PostgreSQL database", () => {
         expect.arrayContaining(["drop_table", "drop_view", "drop_function", "drop_type"]),
       )
       expect(stepTypes(plan)).toContain("alter_table")
-      expect(plan).toContain("-- drop_table\n-- destructive\n")
-      expect(plan).not.toContain("-- drop_view\n-- destructive\n")
+      expect(plan).toContain("-- drop_table [destructive]\n")
+      expect(plan).not.toContain("-- drop_view [destructive]\n")
       expect(stderr).toContain("--allow-destructive")
       expect(stderr).toContain("table hand_table")
     })
@@ -280,7 +268,7 @@ describe("sumak migrate against a live PostgreSQL database", () => {
   })
 
   it("rebuilds an enum only with migrate.enumRebuild and --allow-destructive", async () => {
-    const withMoods = (values: [string, ...string[]], extra: Partial<CliConfig> = {}) => {
+    const withMoods = (values: [string, ...string[]], extra: Partial<CliConfigOptions> = {}) => {
       const mood = namedEnum("lcl_mood", values)
       return config(
         () =>
@@ -366,6 +354,13 @@ describe("sumak migrate against a live PostgreSQL database", () => {
       (await pg.query("SELECT 1 FROM pg_tables WHERE schemaname = 'public'")).rows,
     ).toHaveLength(0)
     expect(await migrate(cfg, "plan")).toBe("-- no changes\n")
+
+    await pg.exec("ALTER TABLE app.lcl_users ADD COLUMN a int, ADD COLUMN b int")
+    expect(stepTypes(await migrate(cfg, "plan"))).toEqual(["alter_table"])
+    expect(stderr).toContain(
+      "drop column lcl_users.a: 0 rows, 0 not null\ndrop column lcl_users.b: 0 rows, 0 not null\n1 statement: 1 alter_table; 1 destructive\n",
+    )
+    await pg.exec("ALTER TABLE app.lcl_users DROP COLUMN a, DROP COLUMN b")
 
     expect(
       stepTypes(await migrate(forSchema({ scoreDefault: 4 }, { namespace: "app" }), "plan")),

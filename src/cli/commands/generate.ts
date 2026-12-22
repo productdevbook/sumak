@@ -4,7 +4,6 @@ import { resolve } from "node:path"
 import { InvalidMigrationPlanError } from "../../errors.ts"
 import { isDestructive } from "../../migrate/diff.ts"
 import { checksumOf } from "../../migrate/files.ts"
-import { lintPlan } from "../../migrate/lint.ts"
 import { isRebuild } from "../../migrate/run-rebuild.ts"
 import { planMigration, stepGroups } from "../../migrate/runner.ts"
 import type { MigrationPlan, StepGroup } from "../../migrate/runner.ts"
@@ -20,7 +19,8 @@ import {
   STATEMENT,
   dropsForeignKey,
 } from "../../migrate/split-sql.ts"
-import type { CliConfig } from "../config.ts"
+import type { Flags } from "../args.ts"
+import type { Context } from "../context.ts"
 import { CliError } from "../errors.ts"
 import {
   checkedFiles,
@@ -30,8 +30,9 @@ import {
   writeSnapshot,
   writeSum,
 } from "../migration-files.ts"
-import { resolveSchema } from "../schema-source.ts"
-import { failsOnWarning, planOptions, printFindings } from "./live.ts"
+import type { Output } from "../output.ts"
+import { failsOnWarning, findingsOf, planOptions, printFindings } from "./live.ts"
+import { askRenames, openRenames, renamesOf } from "./renames.ts"
 
 const NAME = /^[a-z0-9_]+$/
 
@@ -39,10 +40,8 @@ const NAME = /^[a-z0-9_]+$/
  * `sumak migrate generate --name <name>`: compare the newest snapshot with the schema and write
  * the difference as migration files, the snapshot after them and `sumak.sum`. It opens no database.
  */
-export async function generateMigration(
-  config: CliConfig,
-  flags: Readonly<Record<string, string | boolean>>,
-): Promise<void> {
+export async function generateMigration(ctx: Context, flags: Flags): Promise<void> {
+  const { desired, dialect, offline: db, out } = ctx
   const { name } = flags
   if (typeof name !== "string" || !NAME.test(name)) {
     throw new CliError(
@@ -50,15 +49,17 @@ export async function generateMigration(
       "migrate generate needs --name <name> of a-z, 0-9 and _, for example --name add_posts",
     )
   }
-  const { db, desired } = await resolveSchema(config)
-  const dialect = db.dialect.name
-  const dir = migrationsDir(config)
+  const dir = migrationsDir(ctx)
   const files = await checkedFiles(await readMigrationFiles(dir), dialect)
   const newest = await checkedSnapshot(dir, dialect, files)
 
-  const plan = planMigration(db, newest?.schema ?? {}, desired, planOptions(config))
+  const before = newest?.schema ?? {}
+  let renames = renamesOf(ctx, flags)
+  const open = openRenames(ctx, before, renames)
+  if (open !== undefined) renames = await askRenames(ctx, open, renames)
+  const plan = planMigration(db, before, desired, planOptions(ctx, renames))
   if (plan.steps.length === 0) {
-    process.stdout.write("no changes\n")
+    out.data("no changes\n")
     return
   }
   if (plan.hasDestructiveSteps && flags["allow-destructive"] !== true) {
@@ -68,8 +69,8 @@ export async function generateMigration(
       `the migration has destructive statements; nothing was written. Pass --allow-destructive to write them:\n${list.map((s) => `  - ${s}`).join("\n")}`,
     )
   }
-  const findings = lintPlan(plan, { dialect: db.dialect })
-  printFindings(findings)
+  const findings = findingsOf(plan, db.dialect)
+  printFindings(out, findings)
   if (failsOnWarning(flags, findings)) {
     throw new CliError(
       "SUMAK_CLI_REFUSED",
@@ -84,7 +85,7 @@ export async function generateMigration(
     id = written.length === 0 && now > id ? now : idAfter(id)
     written.push({ name: `${id}_${name}.sql`, text: fileText(group) })
   }
-  await writeMigration(dir, {
+  await writeMigration(out, dir, {
     dialect,
     id,
     parent: newest?.id ?? null,
@@ -96,6 +97,7 @@ export async function generateMigration(
 
 /** Write the files, the snapshot after them and `sumak.sum` over them and `others`. */
 export async function writeMigration(
+  out: Output,
   dir: string,
   migration: Omit<SnapshotFile, "version" | "files"> & {
     readonly files: readonly { readonly name: string; readonly text: string }[]
@@ -116,7 +118,7 @@ export async function writeMigration(
     }),
   )
   await writeSum(dir, [...others, ...written])
-  for (const file of files) process.stderr.write(`✓ wrote ${resolve(dir, file.name)}\n`)
+  for (const file of files) out.note(`wrote ${resolve(dir, file.name)}`)
 }
 
 /** The whole of `plan`, made from an empty schema, as one file; `replaces` are the ids it stands for. */

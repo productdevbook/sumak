@@ -5,8 +5,8 @@ import { join } from "node:path"
 import type { PGlite } from "@electric-sql/pglite"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { migrateCommand } from "../../src/cli/commands/migrate.ts"
-import type { CliConfig } from "../../src/cli/config.ts"
+import { parseArgs } from "../../src/cli/args.ts"
+import type { CliEnvironment } from "../../src/cli/config.ts"
 import { runCli } from "../../src/cli/main.ts"
 import { MigrationWouldFailError } from "../../src/migrate/data-checks.ts"
 import { integer, text } from "../../src/schema/column.ts"
@@ -14,6 +14,8 @@ import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
+import { cliConfig, ROOT, runMigrate } from "./cli-config.ts"
+import type { CliConfigOptions } from "./cli-config.ts"
 
 let stdout: string
 let stderr: string
@@ -48,21 +50,26 @@ describe("the findings of sumak migrate plan", () => {
     await pg.exec("CREATE TABLE users (id integer PRIMARY KEY NOT NULL, email text)")
   })
 
-  const config = (migrate: CliConfig["migrate"] = {}): CliConfig => ({
-    dialect: "pg",
-    driver: () => pgliteDriver(pg),
-    schema: () =>
-      defineSchema({
-        tables: {
-          users: defineTable(
-            "users",
-            { id: integer().primaryKey(), email: text().notNull() },
-            { indexes: [{ name: "users_email_idx", columns: ["email"] }] },
-          ),
-        },
-      }),
-    migrate,
-  })
+  const config = (
+    migrate: CliEnvironment["migrate"] = {},
+    extra: Partial<CliConfigOptions> = {},
+  ): CliEnvironment =>
+    cliConfig({
+      dialect: "pg",
+      driver: () => pgliteDriver(pg),
+      schema: () =>
+        defineSchema({
+          tables: {
+            users: defineTable(
+              "users",
+              { id: integer().primaryKey(), email: text().notNull() },
+              { indexes: [{ name: "users_email_idx", columns: ["email"] }] },
+            ),
+          },
+        }),
+      migrate,
+      ...extra,
+    })
 
   const run = (
     sub: "push" | "plan",
@@ -71,12 +78,12 @@ describe("the findings of sumak migrate plan", () => {
   ): Promise<number> => {
     stdout = ""
     stderr = ""
-    return migrateCommand(cfg, { flags, positional: [sub] })
+    return runMigrate(cfg, sub, flags)
   }
 
   it("go to stderr, and their steps are marked in the plan", async () => {
     expect(await run("plan")).toBe(0)
-    expect(stderr).toBe(`${FINDINGS.join("\n")}\n`)
+    expect(stderr).toBe(`${FINDINGS.join("\n")}\n2 statements: 1 alter_table, 1 create_index\n`)
     expect(stdout).toBe(
       [
         "-- alter_table [blocking]",
@@ -120,15 +127,30 @@ describe("the findings of sumak migrate plan", () => {
     expect(stdout).toContain("SET NOT NULL")
     const online = config({ safe: true, concurrentIndexes: true })
     expect(await run("plan", { "fail-on": "warning" }, online)).toBe(0)
-    expect(stderr).toBe("")
+    expect(stderr).toMatch(/^5 statements: [^;\n]*\n$/)
     expect(stdout).not.toContain("[blocking]")
     expect(stdout).toContain('VALIDATE CONSTRAINT "users_email_not_null"')
     expect(stdout).toContain("CREATE INDEX CONCURRENTLY")
   })
 
+  it("--check resolves to 2 while the plan has a statement, and changes nothing", async () => {
+    expect(await run("plan", { check: true })).toBe(2)
+    expect(stdout).toContain("SET NOT NULL")
+    expect(await run("plan", { check: true, json: true })).toBe(2)
+    expect(await run("plan", { check: true, "fail-on": "warning" })).toBe(1)
+    const { rows } = await pg.query(
+      "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg_%' AND c.relkind = 'r'",
+    )
+    expect(rows).toEqual([{ relname: "users" }])
+
+    await run("push")
+    expect(await run("plan", { check: true })).toBe(0)
+    expect(stdout).toBe("-- no changes\n")
+  })
+
   it("push prints them before it runs, and runs what migrate.safe asks for", async () => {
     expect(await run("push", {}, config({ safe: true }))).toBe(0)
-    expect(stderr).toBe(`${FINDINGS[1]}\n✓ applied 5 step(s)\n`)
+    expect(stderr).toBe(`${FINDINGS[1]}\napplied 5 step(s)\n`)
     expect(await run("plan")).toBe(0)
     expect(stdout).toBe("-- no changes\n")
   })
@@ -141,16 +163,18 @@ describe("the findings of sumak migrate plan", () => {
 
   it("an info finding neither fails nor marks the plan", async () => {
     await run("push")
-    const dropped: CliConfig = {
-      ...config(),
-      schema: () =>
-        defineSchema({
-          tables: { users: { id: integer().primaryKey(), email: text().notNull() } },
-        }),
-    }
+    const dropped = config(
+      {},
+      {
+        schema: () =>
+          defineSchema({
+            tables: { users: { id: integer().primaryKey(), email: text().notNull() } },
+          }),
+      },
+    )
     expect(await run("plan", { "fail-on": "warning" }, dropped)).toBe(0)
     expect(stderr).toMatch(/^info: drop-index: /)
-    expect(stdout).toContain("-- drop_index\n")
+    expect(stdout).toContain("-- drop_index [destructive]\n")
   })
 
   it("prints nothing on stdout when the rows do not allow the plan", async () => {
@@ -166,10 +190,10 @@ describe("the findings of sumak migrate plan", () => {
   })
 
   it("refuses the plan flags on push, and another value of --fail-on", async () => {
-    await expect(run("push", { json: true })).rejects.toThrow(
+    expect(() => parseArgs(["migrate", "push", "--json"])).toThrow(
       "--json is not a flag of migrate push; it is one of migrate plan",
     )
-    await expect(run("push", { "fail-on": "warning" })).rejects.toThrow(
+    expect(() => parseArgs(["migrate", "push", "--fail-on", "warning"])).toThrow(
       "--fail-on is not a flag of migrate push; it is one of migrate generate, plan",
     )
     await expect(run("plan", { "fail-on": "info" })).rejects.toThrow(
@@ -191,7 +215,7 @@ describe("the exit code of sumak migrate plan", () => {
 
   const configFile = async (row: string): Promise<string> => {
     const path = join(dir, "sumak.config.mjs")
-    const root = process.cwd()
+    const root = ROOT
     await writeFile(
       path,
       `
@@ -199,16 +223,20 @@ describe("the exit code of sumak migrate plan", () => {
       import { betterSqlite3Driver } from "${root}/src/drivers/better-sqlite3.ts"
       import { integer, text } from "${root}/src/schema/column.ts"
       import { defineSchema } from "${root}/src/schema/define-schema.ts"
+      import { sqliteDialect } from "${root}/src/dialect/sqlite.ts"
+      import { sumak } from "${root}/src/sumak.ts"
 
-      const db = new Database(":memory:")
-      db.exec("CREATE TABLE t (id integer PRIMARY KEY NOT NULL, a text)")
-      db.exec("INSERT INTO t VALUES (1, ${row})")
+      const schema = defineSchema({
+        tables: { t: { id: integer().primaryKey(), a: text().notNull() } },
+      })
 
       export default {
-        dialect: "sqlite",
-        driver: () => betterSqlite3Driver(db),
-        schema: () =>
-          defineSchema({ tables: { t: { id: integer().primaryKey(), a: text().notNull() } } }),
+        db() {
+          const db = new Database(":memory:")
+          db.exec("CREATE TABLE t (id integer PRIMARY KEY NOT NULL, a text)")
+          db.exec("INSERT INTO t VALUES (1, ${row})")
+          return sumak({ dialect: sqliteDialect(), driver: betterSqlite3Driver(db), schema })
+        },
       }
     `,
       "utf8",

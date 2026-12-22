@@ -183,12 +183,19 @@ export interface CreateTableNode {
 // ── ALTER TABLE ──
 
 export type AlterTableAction =
-  | { kind: "add_column"; column: ColumnDefinitionNode }
+  | {
+      kind: "add_column"
+      column: ColumnDefinitionNode
+      /** The same plan took the column off, as {@link DropIndexNode.recreated}. */
+      recreated?: boolean
+    }
   | {
       kind: "drop_column"
       column: string
       /** Set by the diff: the columns the same plan adds with the type of this one. Printers ignore it. */
       renameCandidates?: string[]
+      /** A computed column the same plan adds again, so nothing is lost. */
+      recreated?: boolean
     }
   | { kind: "rename_column"; from: string; to: string }
   | { kind: "rename_table"; to: string }
@@ -206,7 +213,12 @@ export type AlterTableAction =
        */
       definition?: ColumnDefinitionNode
     }
-  | { kind: "add_constraint"; constraint: TableConstraintNode }
+  | {
+      kind: "add_constraint"
+      constraint: TableConstraintNode
+      /** The same plan took it off, possibly under the name of a column that is renamed. */
+      recreated?: boolean
+    }
   | {
       kind: "drop_constraint"
       name: string

@@ -1,115 +1,222 @@
-import { editDistance } from "../utils/edit-distance.ts"
+import { closest } from "../utils/suggest.ts"
 import { CliError } from "./errors.ts"
+
+/** A flag that may repeat gives a list. */
+export type Flags = Readonly<Record<string, string | boolean | readonly string[]>>
 
 export interface ParsedArgs {
   readonly command?: string
   readonly positional: readonly string[]
-  readonly flags: Readonly<Record<string, string | boolean>>
+  readonly flags: Flags
 }
 
-type FlagKind = "boolean" | "value"
+type FlagKind = "boolean" | "value" | "list"
 type FlagSpec = Readonly<Record<string, FlagKind>>
 
-const GLOBAL_FLAGS: FlagSpec = { config: "value", help: "boolean" }
+const GLOBAL_FLAGS: FlagSpec = {
+  config: "value",
+  env: "value",
+  verbose: "boolean",
+  help: "boolean",
+  version: "boolean",
+}
 
-const COMMAND_FLAGS: Readonly<Record<string, FlagSpec>> = {
-  migrate: {
-    name: "value",
+const COMMANDS: Readonly<Record<string, FlagSpec>> = {
+  help: {},
+  doctor: { offline: "boolean" },
+  init: { dialect: "value", driver: "value", force: "boolean" },
+  introspect: {
+    out: "value",
+    print: "boolean",
+    check: "boolean",
+    force: "boolean",
+    casing: "value",
+    roles: "value",
+  },
+}
+
+const RENAMES: FlagSpec = { rename: "list", "rename-table": "list", "no-rename": "list" }
+
+const MIGRATE: Readonly<Record<string, FlagSpec>> = {
+  generate: { name: "value", "allow-destructive": "boolean", "fail-on": "value", ...RENAMES },
+  up: { yes: "boolean", lock: "boolean", "allow-unordered": "boolean" },
+  status: {},
+  check: { against: "value" },
+  hash: {},
+  verify: { shadow: "boolean" },
+  baseline: {},
+  squash: { through: "value", "drop-manual": "boolean" },
+  push: {
     "allow-destructive": "boolean",
-    "allow-unordered": "boolean",
+    yes: "boolean",
     transaction: "boolean",
     lock: "boolean",
     "recreate-views": "boolean",
-    against: "value",
-    shadow: "boolean",
-    through: "value",
-    "drop-manual": "boolean",
-    json: "boolean",
-    "fail-on": "value",
+    ...RENAMES,
   },
-  introspect: { out: "value", print: "boolean", force: "boolean", casing: "value", roles: "value" },
+  plan: {
+    "allow-destructive": "boolean",
+    "recreate-views": "boolean",
+    json: "boolean",
+    check: "boolean",
+    "fail-on": "value",
+    ...RENAMES,
+  },
 }
 
-function findCommand(argv: readonly string[]): string | undefined {
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]!
-    if (!arg.startsWith("--")) return arg
-    if (!arg.includes("=") && GLOBAL_FLAGS[arg.slice(2)] === "value") i++
+const ALL_COMMANDS: FlagSpec = Object.assign(
+  {},
+  ...Object.values(MIGRATE),
+  ...Object.values(COMMANDS),
+)
+
+const usage = (message: string): CliError => new CliError("SUMAK_CLI_USAGE", message)
+
+const kindOf = (spec: FlagSpec, name: string): FlagKind | undefined =>
+  Object.hasOwn(spec, name) ? spec[name] : undefined
+
+interface Token {
+  readonly name: string
+  readonly inline: string | undefined
+}
+
+/** The flag a token is, or undefined for a bare word. */
+function flagToken(arg: string): Token | undefined {
+  if (!arg.startsWith("-")) return undefined
+  if (arg === "-h") return { name: "help", inline: undefined }
+  if (!arg.startsWith("--")) throw usage(`unknown flag ${arg}`)
+  const body = arg.slice(2)
+  const eq = body.indexOf("=")
+  return eq < 0
+    ? { name: body, inline: undefined }
+    : { name: body.slice(0, eq), inline: body.slice(eq + 1) }
+}
+
+/** The kind of a flag, also written `--no-flag`. */
+function lookup(
+  spec: FlagSpec,
+  { name, inline }: Token,
+): { readonly key: string; readonly kind: FlagKind; readonly negated: boolean } | undefined {
+  const kind = kindOf(spec, name)
+  if (kind !== undefined) return { key: name, kind, negated: false }
+  const key = name.startsWith("no-") ? name.slice(3) : ""
+  if (inline === undefined && kindOf(spec, key) === "boolean") {
+    return { key, kind: "boolean", negated: true }
   }
   return undefined
 }
 
-function specFor(command: string | undefined): Record<string, FlagKind> {
-  const known = command === undefined ? undefined : COMMAND_FLAGS[command]
-  if (known) return { ...GLOBAL_FLAGS, ...known }
-  return Object.assign({}, GLOBAL_FLAGS, ...Object.values(COMMAND_FLAGS))
+function unknownFlag(token: Token, spec: FlagSpec): CliError {
+  const best = closest(token.name, Object.keys(spec))
+  const hint = best === undefined ? "" : ` (did you mean --${best}?)`
+  return usage(`unknown flag --${token.name}${hint}`)
 }
 
-function unknownFlag(name: string, spec: FlagSpec): CliError {
-  let best: string | undefined
-  let bestDistance = 3
-  for (const candidate of Object.keys(spec)) {
-    const d = editDistance(name, candidate)
-    if (d < bestDistance) {
-      best = candidate
-      bestDistance = d
-    }
+function foreignFlag(token: Token, spec: FlagSpec, command: string, sub?: string): CliError {
+  if (lookup(ALL_COMMANDS, token) === undefined) return unknownFlag(token, spec)
+  const takes = Object.keys(MIGRATE).filter((c) => lookup(MIGRATE[c]!, token) !== undefined)
+  const hint =
+    sub === undefined || takes.length === 0 ? "" : `; it is one of migrate ${takes.join(", ")}`
+  const where = sub === undefined ? command : `${command} ${sub}`
+  return usage(`--${token.name} is not a flag of ${where}${hint}`)
+}
+
+/** The position of the first bare word from `start`, over the flags of `spec` and their values. */
+function nextWord(
+  argv: readonly string[],
+  start: number,
+  spec: FlagSpec,
+  onOther: (token: Token) => void,
+): number | undefined {
+  for (let i = start; i < argv.length; i++) {
+    const token = flagToken(argv[i]!)
+    if (token === undefined) return i
+    const found = lookup(spec, token)
+    if (found === undefined) onOther(token)
+    else if (found.kind !== "boolean" && token.inline === undefined) i++
   }
-  const hint = best === undefined ? "" : ` (did you mean --${best}?)`
-  return new CliError("SUMAK_CLI_USAGE", `unknown flag --${name}${hint}`)
+  return undefined
 }
 
 /**
- * Argv parser driven by the flags each command declares. A boolean flag never consumes the
- * next token; a value flag always does and fails without one. `--flag=true|false` is accepted
- * for boolean flags and `--no-flag` turns one off. Unknown flags throw a `CliError`.
+ * Argv parser driven by the flags each command and each subcommand of `migrate` declares. A boolean
+ * flag never consumes the next token; a value flag always does and fails without one.
+ * `--flag=true|false` is accepted for boolean flags and `--no-flag` turns one off. Whatever the
+ * command does not take throws a `CliError`.
  */
 export function parseArgs(argv: readonly string[]): ParsedArgs {
-  const spec = specFor(findCommand(argv))
-  const positional: string[] = []
-  const flags: Record<string, string | boolean> = {}
+  const at = nextWord(argv, 0, GLOBAL_FLAGS, (token) => {
+    if (lookup(ALL_COMMANDS, token) === undefined) throw unknownFlag(token, GLOBAL_FLAGS)
+    throw usage(`put --${token.name} after the command`)
+  })
+  if (at === undefined) return { positional: [], flags: readFlags(argv, GLOBAL_FLAGS, []) }
 
+  const command = argv[at]!
+  if (command === "generate") {
+    throw usage(
+      "`sumak generate` is gone: `sumak migrate generate --name <name>` writes a migration file, `sumak migrate plan` prints the SQL.",
+    )
+  }
+  if (command !== "migrate") {
+    if (!Object.hasOwn(COMMANDS, command)) {
+      throw usage(`Unknown command: ${command}. Run \`sumak help\` for usage.`)
+    }
+    const flags = readFlags(argv, { ...GLOBAL_FLAGS, ...COMMANDS[command] }, [at], command)
+    return { command, positional: [], flags }
+  }
+
+  const subAt = nextWord(argv, at + 1, { ...GLOBAL_FLAGS, ...ALL_COMMANDS }, () => {})
+  const sub = subAt === undefined ? undefined : argv[subAt]!
+  if (sub === undefined || !Object.hasOwn(MIGRATE, sub)) {
+    if (sub === undefined && argv.some((arg) => arg === "--help" || arg === "-h")) {
+      return { command, positional: [], flags: { help: true } }
+    }
+    const given =
+      sub === undefined ? "migrate needs a subcommand" : `Unknown migrate subcommand: ${sub}`
+    throw usage(`${given}. Expected ${Object.keys(MIGRATE).join(", ")}.`)
+  }
+  const spec = { ...GLOBAL_FLAGS, ...MIGRATE[sub] }
+  return { command, positional: [sub], flags: readFlags(argv, spec, [at, subAt!], command, sub) }
+}
+
+function readFlags(
+  argv: readonly string[],
+  spec: FlagSpec,
+  words: readonly number[],
+  command = "",
+  sub?: string,
+): Flags {
+  const flags: Record<string, string | boolean | readonly string[]> = {}
   for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]!
-    if (!arg.startsWith("--")) {
-      positional.push(arg)
-      continue
-    }
-    const body = arg.slice(2)
-    const eq = body.indexOf("=")
-    const name = eq >= 0 ? body.slice(0, eq) : body
-    const inline = eq >= 0 ? body.slice(eq + 1) : undefined
-
-    if (inline === undefined && name.startsWith("no-") && spec[name.slice(3)] === "boolean") {
-      flags[name.slice(3)] = false
-      continue
-    }
-    const kind = spec[name]
-    if (kind === undefined) throw unknownFlag(name, spec)
+    if (words.includes(i)) continue
+    const token = flagToken(argv[i]!)
+    if (token === undefined) throw usage(`unexpected argument ${argv[i]!}`)
+    const { name, inline } = token
+    const found = lookup(spec, token)
+    if (found === undefined) throw foreignFlag(token, spec, command, sub)
+    const { key, kind, negated } = found
 
     if (kind === "boolean") {
-      if (inline === undefined || inline === "true") flags[name] = true
-      else if (inline === "false") flags[name] = false
-      else throw new CliError("SUMAK_CLI_USAGE", `--${name} takes true or false, got "${inline}"`)
+      if (inline !== undefined && inline !== "true" && inline !== "false") {
+        throw usage(`--${name} takes true or false, got "${inline}"`)
+      }
+      flags[key] = !negated && inline !== "false"
       continue
     }
-
-    if (inline !== undefined) {
-      if (inline === "") throw new CliError("SUMAK_CLI_USAGE", `--${name} needs a value`)
-      flags[name] = inline
-      continue
+    const value = inline ?? argv[++i]
+    if (value === undefined || value === "" || (inline === undefined && value.startsWith("-"))) {
+      throw usage(`--${name} needs a value`)
     }
-    const next = argv[i + 1]
-    if (next === undefined || next.startsWith("--")) {
-      throw new CliError("SUMAK_CLI_USAGE", `--${name} needs a value`)
-    }
-    flags[name] = next
-    i++
+    const before = flags[key]
+    if (kind === "list") flags[key] = [...(Array.isArray(before) ? before : []), value]
+    else if (before === undefined) flags[key] = value
+    else throw usage(`--${name} is given twice`)
   }
+  return flags
+}
 
-  return {
-    command: positional[0],
-    positional: positional.slice(1),
-    flags,
-  }
+/** The one value of a flag that takes one. */
+export function valueOf(flags: Flags, name: string): string | undefined {
+  const value = flags[name]
+  return typeof value === "string" ? value : undefined
 }

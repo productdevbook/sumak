@@ -2,15 +2,15 @@ import { writeFileSync } from "node:fs"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { SchemaSource } from "../../src/cli/config.ts"
 import { CliError } from "../../src/cli/errors.ts"
-import { runCli } from "../../src/cli/main.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
 import { MigrationChecksumError } from "../../src/migrate/file-errors.ts"
 import { integer, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { namedEnum } from "../../src/schema/named-enum.ts"
 import { defineTable } from "../../src/schema/table.ts"
+import { ROOT } from "./cli-config.ts"
+import type { AnySchema } from "./cli-config.ts"
 import { migrationsHarness, openSqlite, posts, rejection } from "./migrations-harness.ts"
 import type { Database } from "./migrations-harness.ts"
 
@@ -70,27 +70,28 @@ describe("sumak migrate check without a database", () => {
     const configure = (extra: string): void =>
       writeFileSync(
         path,
-        `import { defineSchema } from "${process.cwd()}/src/schema/define-schema.ts"
-import { integer, text } from "${process.cwd()}/src/schema/column.ts"
+        `import { defineSchema } from "${ROOT}/src/schema/define-schema.ts"
+import { integer, text } from "${ROOT}/src/schema/column.ts"
+import { pgDialect } from "${ROOT}/src/dialect/pg.ts"
+import { sumak } from "${ROOT}/src/sumak.ts"
+const schema = defineSchema({
+  tables: { posts: { id: integer().primaryKey(), title: text().notNull() ${extra} } },
+})
 export default {
-  dialect: "pg",
-  driver: () => { throw new Error("a database was opened") },
-  schema: () => defineSchema({
-    tables: { posts: { id: integer().primaryKey(), title: text().notNull() ${extra} } },
-  }),
+  db: sumak({ dialect: pgDialect(), schema }),
   migrations: ${JSON.stringify(h.dir)},
 }`,
       )
     configure("")
-    expect(await runCli(["migrate", "check", "--config", path])).toBe(0)
+    expect(await h.cli(["migrate", "check", "--config", path])).toBe(0)
     h.write("20261218143001_seed.sql", "SELECT 1;\n")
-    expect(await runCli(["migrate", "check", "--config", path])).toBe(1)
+    expect(await h.cli(["migrate", "check", "--config", path])).toBe(1)
     expect(h.stderr).toContain("error: checksum mismatch: 20261218143001_seed.sql")
     h.remove("20261218143001_seed.sql")
     const other = h.path("other.config.mjs")
     configure(", body: text()")
     writeFileSync(other, h.read("sumak.config.mjs"))
-    expect(await runCli(["migrate", "check", "--config", other])).toBe(2)
+    expect(await h.cli(["migrate", "check", "--config", other])).toBe(2)
   })
 
   it("takes only live after --against", async () => {
@@ -107,8 +108,8 @@ describe("sumak migrate check --against live on SQLite", () => {
   })
   afterEach(() => db.close())
 
-  const live = (schema: SchemaSource) => h.config("sqlite", schema, () => betterSqlite3Driver(db))
-  const against = (schema: SchemaSource) => h.run(live(schema), "check", { against: "live" })
+  const live = (schema: AnySchema) => h.config("sqlite", schema, () => betterSqlite3Driver(db))
+  const against = (schema: AnySchema) => h.run(live(schema), "check", { against: "live" })
   const indexed = defineSchema({
     tables: {
       posts: defineTable(
@@ -118,7 +119,7 @@ describe("sumak migrate check --against live on SQLite", () => {
       ),
     },
   })
-  const applied = async (schema: SchemaSource): Promise<void> => {
+  const applied = async (schema: AnySchema): Promise<void> => {
     await h.generate(live(schema), "first")
     await h.run(live(schema), "up")
   }

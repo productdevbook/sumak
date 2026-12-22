@@ -9,7 +9,7 @@ import type { NormalizedTable } from "../schema/table.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import type { MigrationDb } from "./db.ts"
 import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
-import type { SchemaLike } from "./diff.ts"
+import type { DiffOptions, SchemaLike } from "./diff.ts"
 import { HISTORY_TABLE } from "./history-table.ts"
 import type { LiveColumn, Outcome } from "./live-shared.ts"
 import {
@@ -22,9 +22,11 @@ import {
   withoutCheckNames,
   withoutForeignKeys,
 } from "./live-sql.ts"
-import { nameConstraints } from "./live-tables.ts"
+import { nameConstraints, noteRenamed } from "./live-tables.ts"
 import type { Entry, LiveConstraint, LiveIndex, LiveTable } from "./live-tables.ts"
 import type { LiveSchema } from "./live.ts"
+import { renamingOf, restoreNames, shapeOfTables } from "./renames.ts"
+import type { Names } from "./renames.ts"
 import { MigrationRequiresDriverError } from "./runner.ts"
 
 const PREFIX = "__sumak_t_"
@@ -50,6 +52,16 @@ interface ShowIndex {
   Index_type: unknown
   Expression: unknown
 }
+
+/** The columns of a table, each under the name the plan gives it. */
+type NewName = (column: string) => string
+
+const asIs: NewName = (column) => column
+
+const inBackticks = (sql: string, rename: NewName): string =>
+  sql.replace(CREATE_TOKEN, (token) =>
+    token.startsWith("`") ? q(rename(token.slice(1, -1).replaceAll("``", "`"))) : token,
+  )
 
 const CREATE_TOKEN = /'(?:[^'\\]|\\.|'')*'|`(?:[^`]|``)*`|[()]|[^\s'`()]+/g
 
@@ -154,20 +166,28 @@ async function readTable(
   ref: string,
   name: string,
   indexNames: ReadonlySet<string>,
+  rename: NewName = asIs,
 ): Promise<LiveTable> {
   const [columnRows, indexRows, createRows] = await Promise.all([
     driver.query(`SHOW COLUMNS FROM ${ref}`, []),
     driver.query(`SHOW INDEX FROM ${ref}`, []),
     driver.query(`SHOW CREATE TABLE ${ref}`, []),
   ])
-  const { constraints, indexes } = readKeys(indexRows as unknown as ShowIndex[], indexNames)
+  const keyRows = (indexRows as unknown as ShowIndex[]).map((r) => ({
+    ...r,
+    ...(r.Column_name == null ? {} : { Column_name: rename(text(r.Column_name)) }),
+    ...(r.Expression == null ? {} : { Expression: inBackticks(text(r.Expression), rename) }),
+  }))
+  const { constraints, indexes } = readKeys(keyRows, indexNames)
   const create = text((createRows[0] as Record<string, unknown> | undefined)?.["Create Table"])
   const defaults = new Map<string, string>()
   for (const line of create.split("\n")) {
     const column = COLUMN_LINE.exec(line.trim())
     if (column) {
       const value = defaultOf(line.trim())
-      if (value !== undefined) defaults.set(column[1]!.replaceAll("``", "`"), value)
+      if (value !== undefined) {
+        defaults.set(column[1]!.replaceAll("``", "`"), inBackticks(value, rename))
+      }
       continue
     }
     const m = CHECK_LINE.exec(line.trim().replace(/,$/, ""))
@@ -175,7 +195,7 @@ async function readTable(
       constraints.push({
         name: m[1]!.replaceAll("``", "`"),
         kind: "c",
-        def: `CHECK ${m[2]!}`,
+        def: `CHECK ${inBackticks(m[2]!, rename)}`,
         columns: [],
         refColumns: [],
       })
@@ -183,7 +203,9 @@ async function readTable(
   }
   return {
     name,
-    columns: (columnRows as unknown as ShowColumn[]).map((r) => liveColumn(r, defaults)),
+    columns: (columnRows as unknown as ShowColumn[])
+      .map((r) => liveColumn(r, defaults))
+      .map((c) => ({ ...c, name: rename(c.name) })),
     constraints,
     indexes,
   }
@@ -192,6 +214,7 @@ async function readTable(
 async function readForeignKeys(
   driver: Driver,
   database: string,
+  renamed: Names,
 ): Promise<Map<string, LiveConstraint[]>> {
   const rows = (await driver.query(
     `SELECT kcu.table_name AS tbl, kcu.constraint_name AS name, kcu.column_name AS col,
@@ -218,7 +241,8 @@ async function readForeignKeys(
   const byKey = new Map<string, LiveConstraint>()
   const rules = new Map<string, [string, string]>()
   for (const r of rows) {
-    const table = text(r.tbl)
+    const table = renamed.table(text(r.tbl))
+    const refTable = text(r.ref_table)
     const key = `${table}\u0000${text(r.name)}`
     let c = byKey.get(key)
     if (!c) {
@@ -227,7 +251,7 @@ async function readForeignKeys(
         kind: "f",
         def: "",
         columns: [],
-        refTable: text(r.ref_table),
+        refTable: renamed.table(refTable),
         refColumns: [],
       }
       byKey.set(key, c)
@@ -235,13 +259,28 @@ async function readForeignKeys(
       if (!out.has(table)) out.set(table, [])
       out.get(table)!.push(c)
     }
-    c.columns.push(text(r.col))
-    c.refColumns.push(text(r.ref_col))
+    c.columns.push(renamed.column(text(r.tbl), text(r.col)))
+    c.refColumns.push(renamed.column(refTable, text(r.ref_col)))
   }
   for (const [key, c] of byKey) {
     const [onDelete, onUpdate] = rules.get(key)!
     c.def = foreignKeyDef(c.columns, c.refTable!, c.refColumns, onDelete, onUpdate)
   }
+  return out
+}
+
+async function columnsOf(
+  driver: Driver,
+  database: string,
+  tables: readonly string[],
+): Promise<Record<string, Set<string>>> {
+  const rows = (await driver.query(
+    `SELECT table_name AS name, column_name AS col FROM information_schema.columns
+      WHERE table_schema = ?`,
+    [database],
+  )) as { name: unknown; col: unknown }[]
+  const out: Record<string, Set<string>> = Object.fromEntries(tables.map((t) => [t, new Set()]))
+  for (const r of rows) out[text(r.name)]?.add(text(r.col))
   return out
 }
 
@@ -254,6 +293,7 @@ export async function readLiveMysql(
   namespace: string | undefined,
   excluded: (name: string) => boolean,
   recreateViews: boolean,
+  renames?: DiffOptions["renames"],
 ): Promise<LiveSchema> {
   const driver = db.driverOrNull()
   if (!driver) throw new MigrationRequiresDriverError("readLiveSchema")
@@ -299,6 +339,15 @@ export async function readLiveMysql(
     )
   }
 
+  // MySQL commits a rename, so what is read is renamed here instead.
+  const renaming = renamingOf(
+    renames,
+    renames === undefined ? {} : await columnsOf(driver, database, liveNames),
+    shapeOfTables(desiredTables),
+  )
+  const { forward } = renaming
+  const newNames = new Set(liveNames.map(forward.table))
+
   let counter = 0
   const nextId = (): string => `__sumak_${counter++}`
   const entriesByTable = new Map<string, Entry[]>()
@@ -308,7 +357,7 @@ export async function readLiveMysql(
     const { scratch, entries } = nameConstraints(t.constraints, nextId)
     entriesByTable.set(name, entries)
     sources.set(name, t)
-    if (liveNames.includes(name)) {
+    if (newNames.has(name)) {
       scratchSources.set(
         name,
         withoutForeignKeys({ ...t, columns: withoutCheckNames(t.columns) }, scratch),
@@ -318,7 +367,7 @@ export async function readLiveMysql(
 
   const fks =
     liveNames.length > 0
-      ? await readForeignKeys(driver, database)
+      ? await readForeignKeys(driver, database, forward)
       : new Map<string, LiveConstraint[]>()
   const indexNamesOf = (name: string): Set<string> =>
     new Set((desiredTables[name]?.indexes ?? []).map((i) => i.name))
@@ -342,8 +391,15 @@ export async function readLiveMysql(
           await tx.execute(step.sql, step.params)
         }
       }
-      for (const name of liveNames) {
-        const table = await readTable(tx, `${q(database)}.${q(name)}`, name, indexNamesOf(name))
+      for (const liveName of liveNames) {
+        const name = forward.table(liveName)
+        const table = await readTable(
+          tx,
+          `${q(database)}.${q(liveName)}`,
+          name,
+          indexNamesOf(name),
+          (column) => forward.column(liveName, column),
+        )
         const keys = fks.get(name) ?? []
         table.constraints.push(...keys)
         const declared = indexNamesOf(name)
@@ -377,6 +433,7 @@ export async function readLiveMysql(
   if (failure) throw failure.error
   if (cleanupFailure) throw cleanupFailure.error
 
+  noteRenamed(live, renaming)
   const out: Outcome = { removals: [], warnings: [] }
   const tables = composeTables(desiredTables, entriesByTable, live, scratch, out, "mysql", excluded)
   for (const [name, table] of live) {
@@ -406,7 +463,7 @@ export async function readLiveMysql(
     }
   }
   return {
-    before: brandedSchema(tables, views),
+    before: brandedSchema(restoreNames(tables, renaming), views),
     removals: out.removals,
     warnings: out.warnings,
   }

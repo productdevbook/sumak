@@ -1,4 +1,5 @@
-import type { ForeignKeyAction } from "../ast/ddl-nodes.ts"
+import type { DDLNode, ForeignKeyAction } from "../ast/ddl-nodes.ts"
+import { tableRef } from "../ast/nodes.ts"
 import { compileDDL } from "../builder/ddl/db.ts"
 import { runInTransaction } from "../driver/transaction.ts"
 import type { Driver } from "../driver/types.ts"
@@ -12,12 +13,14 @@ import type { ForeignKeyDef, IndexDef, NormalizedTable, TableConstraints } from 
 import { columnConstraintName } from "../utils/constraint-name.ts"
 import type { MigrationDb } from "./db.ts"
 import { diffSchemas, markLive, normalizeSchema, splitSchema } from "./diff.ts"
-import type { SchemaLike } from "./diff.ts"
+import type { DiffOptions, SchemaLike } from "./diff.ts"
 import { liveBuilder, mergedColumn, raw, same } from "./live-shared.ts"
 import type { LiveColumn, Outcome } from "./live-shared.ts"
 import type { LiveSchema } from "./live.ts"
 import { noteSqliteTable } from "./rebuild-sqlite.ts"
 import type { SqliteTableFacts } from "./rebuild-sqlite.ts"
+import { renamingOf, restoreNames, shapeOfLive, shapeOfTables, undoRenames } from "./renames.ts"
+import type { Names, Renaming } from "./renames.ts"
 import { MigrationRequiresDriverError } from "./runner.ts"
 import { columnTexts, isAutoincrement, outline } from "./sqlite-text.ts"
 
@@ -380,6 +383,163 @@ function scratchTables(tables: Record<string, NormalizedTable>): Record<string, 
   return out
 }
 
+/** The tables, or their scratch copies, of what was read. */
+function sideOf(
+  both: SqliteState,
+  own: (name: string) => boolean,
+  nameOf: (text: string) => string,
+): SqliteState {
+  return {
+    tables: new Map(
+      [...both.tables].filter(([name]) => own(name)).map(([name, t]) => [nameOf(name), t]),
+    ),
+    indexSql: new Map(
+      [...both.indexSql]
+        .filter(([name]) => own(name))
+        .map(([name, sql]) => [nameOf(name), nameOf(sql)]),
+    ),
+    rawIndexes: both.rawIndexes,
+  }
+}
+
+/** For a `plan`: `checkedRebuild` runs the text SQLite has after the rename. */
+const STALE = "-- as it was before the rename; push runs the text SQLite makes of it\n"
+
+/**
+ * The live tables as they are after the renames, without making them: a table and a column get
+ * their new names here, and an expression is that of `next` where the same definition of the scratch
+ * tables has it in `old`, under the names of the database. One the scratch tables lack belongs to
+ * something that differs, and stays.
+ */
+function underNewNames(
+  live: SqliteState,
+  names: Names,
+  old: SqliteState,
+  next: SqliteState,
+  strip: (s: string) => string,
+): SqliteState {
+  const tables = new Map<string, SqliteTable>()
+  const rawIndexes = new Map(live.rawIndexes)
+  for (const [key, t] of live.tables) {
+    const now = names.table(key)
+    const own = (column: string): string => names.column(key, column)
+    const was = old.tables.get(key)
+    const after = next.tables.get(now)
+    const texts = new Map<string, string>()
+    const pair = (a: string | undefined, b: string | undefined): void => {
+      if (a !== undefined && b !== undefined) texts.set(expressionSignature(strip(a)), strip(b))
+    }
+    for (const [i, c] of (was?.intro.constraints?.checks ?? []).entries()) {
+      pair(c.expression, after?.intro.constraints?.checks?.[i]?.expression)
+    }
+    for (const [i, c] of (was?.columns ?? []).entries()) {
+      pair(c.generated?.expression, after?.columns[i]?.generated?.expression)
+    }
+    const expression = (text: string): string => texts.get(expressionSignature(text)) ?? text
+    const { constraints, indexes } = t.intro
+    const moved = now !== key || t.columns.some((c) => own(c.name) !== c.name)
+    if (moved) {
+      for (const { name } of indexes ?? []) {
+        const sql = rawIndexes.get(name)
+        if (sql !== undefined) rawIndexes.set(name, STALE + sql)
+      }
+    }
+    tables.set(now, {
+      ...t,
+      name: now,
+      definitions: new Map([...t.definitions].map(([c, text]) => [own(c), text])),
+      triggers: moved ? t.triggers.map((o) => ({ ...o, sql: STALE + o.sql })) : t.triggers,
+      columns: t.columns.map((c) => ({
+        ...c,
+        name: own(c.name),
+        ...(c.generated === undefined
+          ? {}
+          : { generated: { ...c.generated, expression: expression(c.generated.expression) } }),
+      })),
+      intro: {
+        ...t.intro,
+        name: now,
+        columns: t.intro.columns.map((c) => ({
+          ...c,
+          name: own(c.name),
+          ...(c.references === undefined
+            ? {}
+            : {
+                references: {
+                  ...c.references,
+                  table: names.table(c.references.table),
+                  column: names.column(c.references.table, c.references.column),
+                },
+              }),
+        })),
+        ...(constraints === undefined
+          ? {}
+          : {
+              constraints: {
+                ...(constraints.primaryKey === undefined
+                  ? {}
+                  : {
+                      primaryKey: {
+                        ...constraints.primaryKey,
+                        columns: constraints.primaryKey.columns.map(own),
+                      },
+                    }),
+                ...(constraints.uniques === undefined
+                  ? {}
+                  : {
+                      uniques: constraints.uniques.map((u) => ({
+                        ...u,
+                        columns: u.columns.map(own),
+                      })),
+                    }),
+                ...(constraints.checks === undefined
+                  ? {}
+                  : {
+                      checks: constraints.checks.map((c) => ({
+                        ...c,
+                        expression: expression(c.expression),
+                      })),
+                    }),
+                ...(constraints.foreignKeys === undefined
+                  ? {}
+                  : {
+                      foreignKeys: constraints.foreignKeys.map((f) => ({
+                        ...f,
+                        columns: f.columns.map(own),
+                        references: {
+                          table: names.table(f.references.table),
+                          columns: f.references.columns.map((r) =>
+                            names.column(f.references.table, r),
+                          ),
+                        },
+                      })),
+                    }),
+              },
+            }),
+        ...(indexes === undefined
+          ? {}
+          : {
+              indexes: indexes.map((i) => ({
+                ...i,
+                columns: i.columns.map((c) =>
+                  typeof c === "string"
+                    ? own(c)
+                    : { ...c, ...(c.column === undefined ? {} : { column: own(c.column) }) },
+                ),
+              })),
+            }),
+      },
+    })
+  }
+  const indexSql = new Map(
+    [...live.indexSql].map(([name, sql]) => [
+      name,
+      sql === old.indexSql.get(name) ? (next.indexSql.get(name) ?? sql) : sql,
+    ]),
+  )
+  return { tables, indexSql, rawIndexes }
+}
+
 function optionsOf(intro: IntrospectedTable): Pick<NormalizedTable, "strict" | "withoutRowid"> {
   return {
     ...(intro.strict ? { strict: true } : {}),
@@ -400,6 +560,7 @@ export async function readLiveSqlite(
   db: MigrationDb,
   desired: SchemaLike,
   excluded: (name: string) => boolean,
+  renames?: DiffOptions["renames"],
 ): Promise<LiveSchema> {
   const driver = db.driverOrNull()
   if (!driver) throw new MigrationRequiresDriverError("readLiveSchema")
@@ -415,30 +576,32 @@ export async function readLiveSqlite(
         result = { before: {}, removals: [], warnings: [] }
         throw new RolledBack()
       }
-      for (const node of diffSchemas({}, scratchTables(desiredTables))) {
-        const step = compileDDL(db, node)
-        await tx.execute(step.sql, step.params)
+      const renaming = renamingOf(
+        renames,
+        shapeOfLive(all.tables, excluded),
+        shapeOfTables(desiredTables),
+      )
+      const run = async (nodes: readonly DDLNode[]): Promise<void> => {
+        for (const node of nodes) {
+          const step = compileDDL(db, node)
+          await tx.execute(step.sql, step.params)
+        }
       }
-      const both = await readState(tx)
-      const live: SqliteState = {
-        tables: new Map(),
-        indexSql: new Map(),
-        rawIndexes: both.rawIndexes,
+      const isScratch = (name: string): boolean => name.startsWith(PREFIX)
+      await run(diffSchemas({}, scratchTables(desiredTables)))
+      const scratch = sideOf(await readState(tx), isScratch, strip)
+      let live = sideOf(
+        all,
+        (name) => !isScratch(name),
+        (text) => text,
+      )
+      for (const name of live.tables.keys()) if (excluded(name)) live.tables.delete(name)
+      if (!renaming.empty) {
+        await run(undoRenames(renaming, (key) => tableRef(PREFIX + key)))
+        const old = sideOf(await readState(tx), isScratch, strip)
+        live = underNewNames(live, renaming.forward, old, scratch, strip)
       }
-      const scratch: SqliteState = {
-        tables: new Map(),
-        indexSql: new Map(),
-        rawIndexes: new Map(),
-      }
-      for (const [name, t] of both.tables) {
-        if (name.startsWith(PREFIX)) scratch.tables.set(strip(name), t)
-        else if (!excluded(name)) live.tables.set(name, t)
-      }
-      for (const [name, sql] of both.indexSql) {
-        if (name.startsWith(PREFIX)) scratch.indexSql.set(strip(name), strip(sql))
-        else live.indexSql.set(name, sql)
-      }
-      result = compose(desiredTables, live, scratch, strip, excluded)
+      result = compose(desiredTables, live, scratch, strip, excluded, renaming)
       throw new RolledBack()
     })
   } catch (err) {
@@ -496,6 +659,7 @@ function compose(
   scratch: SqliteState,
   strip: (s: string) => string,
   excluded: (name: string) => boolean,
+  renaming: Renaming,
 ): LiveSchema {
   const out: Outcome = { removals: [], warnings: [] }
   const tables: Record<string, NormalizedTable> = {}
@@ -538,13 +702,22 @@ function compose(
         continue
       }
       const wanted = columnConstraintName(name, cname, "check")
-      listed.add(wanted)
-      const own = l.intro.constraints?.checks?.find((c) => c.name === wanted)
+      // SQLite renames a column in the text of its CHECK, not the CHECK itself.
+      const named = [
+        wanted,
+        columnConstraintName(
+          renaming.backward.table(name),
+          renaming.backward.column(name, cname),
+          "check",
+        ),
+      ]
+      const own = l.intro.constraints?.checks?.find((c) => named.includes(c.name ?? ""))
+      for (const n of named) listed.add(n)
       const expected = s?.intro.constraints?.checks?.find(
         (c) => c.name !== undefined && strip(c.name) === wanted,
       )
       if (
-        own !== undefined &&
+        own?.name === wanted &&
         expected !== undefined &&
         expressionSignature(own.expression) === expressionSignature(strip(expected.expression))
       ) {
@@ -553,7 +726,7 @@ function compose(
       }
       const { oneOf: _oneOf, ...rest } = merged._def
       columns[cname] = new ColumnBuilder(rest.dataType, rest)
-      if (own !== undefined) liveChecks.push({ name: wanted, expression: own.expression })
+      if (own !== undefined) liveChecks.push({ name: own.name!, expression: own.expression })
     }
     for (const lc of l.columns) {
       if (Object.hasOwn(user.columns, lc.name)) continue
@@ -599,5 +772,9 @@ function compose(
     const undeclared = uncompared.filter((f) => !declared.some((d) => sameTarget(d, f)))
     noteSqliteTable(tables[name], factsOf(l, live, undeclared))
   }
-  return { before: tables, removals: out.removals, warnings: out.warnings }
+  return {
+    before: restoreNames(tables, renaming),
+    removals: out.removals,
+    warnings: out.warnings,
+  }
 }

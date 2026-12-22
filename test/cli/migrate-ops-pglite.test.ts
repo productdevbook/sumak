@@ -1,7 +1,9 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { CliConfig, SchemaSource } from "../../src/cli/config.ts"
+import { doctor } from "../../src/cli/commands/doctor.ts"
+import type { CliEnvironment } from "../../src/cli/config.ts"
+import { openContext } from "../../src/cli/context.ts"
 import { CliError } from "../../src/cli/errors.ts"
 import { introspectPg } from "../../src/introspect/pg.ts"
 import { integer, text } from "../../src/schema/column.ts"
@@ -10,7 +12,9 @@ import { namedEnum } from "../../src/schema/named-enum.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
-import { migrationsHarness, rejection } from "./migrations-harness.ts"
+import { recordingIo } from "./cli-config.ts"
+import type { AnySchema } from "./cli-config.ts"
+import { migrationsHarness, posts, rejection } from "./migrations-harness.ts"
 
 const h = migrationsHarness(vi)
 let pg: PGlite
@@ -18,8 +22,23 @@ beforeEach(async () => {
   pg = await sharedPglite()
 })
 
+it("doctor on PostgreSQL gives the lock back and creates nothing", async () => {
+  for (let i = 0; i < 2; i++) {
+    const io = recordingIo()
+    expect(await doctor(await openContext(live(posts()), io), {})).toBe(0)
+    expect(io.err).toBe("")
+    expect(io.out).toMatch(/^dialect: pg \(version 15, assumed\)\nserver: \d+\.\d+/)
+    expect(io.out).toContain(
+      `namespace: public\nmigration lock: free\nplan: 1 statement\nmigration files: none\n`,
+    )
+    expect(await tables()).toEqual([])
+    const locks = await pg.query("SELECT 1 FROM pg_locks WHERE locktype = 'advisory'")
+    expect(locks.rows).toEqual([])
+  }
+})
+
 const [A, B, C] = ["20261218143000", "20261218143001", "20261218143002"]
-const live = (schema: SchemaSource, extra: Partial<CliConfig> = {}) =>
+const live = (schema: AnySchema, extra: CliEnvironment = {}) =>
   h.config("pg", schema, () => pgliteDriver(pg), extra)
 const tables = async (): Promise<string[]> =>
   (
@@ -197,7 +216,7 @@ describe("sumak migrate verify on PostgreSQL", () => {
 })
 
 describe("sumak migrate verify --shadow on PostgreSQL", () => {
-  const shadow = (schema: SchemaSource) =>
+  const shadow = (schema: AnySchema) =>
     h.run(
       h.config("pg", schema, undefined, { migrate: { shadow: () => pgliteDriver(pg) } }),
       "verify",

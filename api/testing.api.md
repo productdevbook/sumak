@@ -92,6 +92,32 @@ export interface DriverContractTarget {
 }
 ````
 
+## TestTransaction
+
+- stability: experimental
+- declared in: dist/testing/test-db.d.mts
+
+````ts
+/**
+ * What {@link testTransaction} resolves.
+ *
+ * ```ts
+ * import type { TestTransaction } from "sumak/testing"
+ *
+ * let t: TestTransaction<typeof schema, "pg"> | undefined
+ * export const afterEach = () => t?.[Symbol.asyncDispose]()
+ * ```
+ *
+ * @experimental
+ */
+export interface TestTransaction<S extends AnySchema, D extends SQLDialect = SQLDialect> {
+  /** The instance the test, and the code it tests, run their statements on. */
+  readonly db: Transaction<S, D>;
+  /** Rolls everything back. */
+  [Symbol.asyncDispose](): Promise<void>;
+}
+````
+
 ## driverContract
 
 - stability: experimental
@@ -127,5 +153,61 @@ export interface DriverContractTarget {
  * @experimental
  */
 export declare function driverContract(target: DriverContractTarget): readonly DriverContractCase[];
+````
+
+## testDb
+
+- stability: experimental
+- declared in: dist/testing/test-db.d.mts
+
+````ts
+/**
+ * A `sumak()` instance on a database of its own, with everything `schema` declares created in it.
+ * You open the database, a `PGlite` or a `better-sqlite3` one, and it has to be empty; sumak
+ * imports neither. `db.close()` closes it, and `db.use()` adds the plugins of your application.
+ *
+ * ```ts
+ * import { PGlite } from "@electric-sql/pglite"
+ * import { testDb } from "sumak/testing"
+ *
+ * await using app = await testDb(schema, new PGlite())
+ * await app.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).exec()
+ * ```
+ *
+ * @experimental
+ */
+export declare function testDb<S extends AnySchema>(schema: S, client: PgliteDatabase): Promise<Sumak<S, "pg">>;
+
+export declare function testDb<S extends AnySchema>(schema: S, client: BetterSqlite3Database): Promise<Sumak<S, "sqlite">>;
+````
+
+## testTransaction
+
+- stability: experimental
+- declared in: dist/testing/test-db.d.mts
+
+````ts
+/**
+ * One transaction around a test, rolled back when the test is over, whatever its outcome: the
+ * tests share a database and none sees the rows of another.
+ *
+ * ```ts
+ * import { testTransaction } from "sumak/testing"
+ *
+ * await using t = await testTransaction(db)
+ * await t.db.transaction(async (trx) => {
+ *   await trx.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).exec()
+ * })
+ * await t.db.selectFrom("users").select("name").many() // the user is there until the block ends
+ * ```
+ *
+ * Hand `t.db` to the code under test. Its `t.db.transaction()` is a savepoint, so it commits and
+ * rolls back as it does in production; but nothing is ever committed, so `afterCommit()` callbacks
+ * do not run. On PGlite and SQLite, which are one connection, a call on `db` itself waits until the
+ * test is over. A driver without interactive transactions is refused.
+ *
+ * @experimental
+ */
+export declare function testTransaction<S extends AnySchema, D extends SQLDialect>(db: Sumak<S, D>): Promise<TestTransaction<S, D>>;
 ````
 

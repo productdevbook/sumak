@@ -1,64 +1,74 @@
 import type { Driver } from "../driver/types.ts"
 import type { MigrationOptions } from "../migrate/runner.ts"
-import type { Schema } from "../schema/define-schema.ts"
 import type { Sumak } from "../sumak.ts"
 
-export type SchemaSource = Schema<any> | Sumak<any, any>
-
 /**
- * User-facing config file shape. A project places a `sumak.config.ts`
- * at the repository root (or passes `--config <path>`) exporting
- * `defineConfig({...})`. The CLI loads it with dynamic `import()` and
- * uses it to wire up migrate / introspect.
+ * The default export of `sumak.config.ts`: the app's own `sumak()` instance and what the commands
+ * need besides it. The CLI finds the one `sumak.config.ts`, `.mts`, `.js` or `.mjs` of the working
+ * directory; `--config <path>` or the environment variable `SUMAK_CONFIG` names another.
  *
  * ```ts
  * // sumak.config.ts
  * import { Pool } from "pg"
- * import { defineSchema, serial, text } from "sumak"
+ * import { defineSchema, serial, sumak, text } from "sumak"
  * import { defineConfig } from "sumak/cli"
  * import { pgDriver } from "sumak/drivers/pg"
+ * import { pgDialect } from "sumak/pg"
  *
  * const schema = defineSchema({
  *   tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
  * })
- *
- * export default defineConfig({
- *   dialect: "pg",
- *   driver: () => pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
- *   schema: () => schema,
- *   // optional:
- *   migrations: "./db/migrations",
- *   outFile: "./src/schema.generated.ts",
+ * const db = sumak({
+ *   dialect: pgDialect({ version: 17 }),
+ *   driver: pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
+ *   schema,
  * })
+ *
+ * export default defineConfig({ db, migrations: "./db/migrations" })
  * ```
  */
-export interface CliConfig {
-  readonly dialect: "pg" | "mysql" | "sqlite" | "mssql"
+export interface CliConfig extends CliEnvironment {
   /**
-   * Factory that produces a sumak `Driver`. Called once at CLI
-   * invocation. Kept as a factory (not a pre-built driver) so config
-   * files stay side-effect free when imported for schema lookup.
-   */
-  readonly driver: () => Driver | Promise<Driver>
-  /**
-   * Factory that returns the current schema: a `defineSchema()` value (tables plus enums,
-   * views, functions, triggers, rls and policies), or a `sumak()` instance built from one. An
-   * instance also says the server version and the MariaDB flavor through its dialect; a bare
-   * schema gets the defaults of `dialect`.
-   * Declared as a factory so importing the config doesn't pull in heavy schema modules when
-   * not needed.
+   * What `--env <name>` changes. Each key an environment has replaces the one of the config whole,
+   * and only its `db` is called.
    *
-   * The migration manages the object kinds this schema declares: a `defineSchema` without
-   * `views` never touches the database's views.
+   * ```ts
+   * import { Pool } from "pg"
+   * import { sumak } from "sumak"
+   * import { defineConfig } from "sumak/cli"
+   * import { pgDriver } from "sumak/drivers/pg"
+   * import { pgDialect } from "sumak/pg"
+   *
+   * const connect = (connectionString: string | undefined) =>
+   *   sumak({ dialect: pgDialect(), schema, driver: pgDriver(new Pool({ connectionString })) })
+   *
+   * export default defineConfig({
+   *   db: () => connect(process.env.DATABASE_URL),
+   *   environments: {
+   *     staging: { db: () => connect(process.env.STAGING_DATABASE_URL) },
+   *   },
+   * })
+   * ```
    */
-  readonly schema: () => SchemaSource | Promise<SchemaSource>
+  readonly environments?: Readonly<Record<string, CliEnvironment>>
+}
+
+/** The keys of the config that `environments` can replace. */
+export interface CliEnvironment {
+  /**
+   * The app's `sumak()` instance, or a function that returns one. Its dialect, schema and driver
+   * are used; its plugins, hooks and `onQuery` never see a statement of the CLI. The driver is
+   * closed when the command ends.
+   *
+   * The migration manages the object kinds the schema declares: a `defineSchema` without `views`
+   * never touches the database's views.
+   */
+  readonly db?: Sumak<any, any> | (() => Sumak<any, any> | Promise<Sumak<any, any>>)
   /**
    * The directory of the migration files, their snapshots and `sumak.sum`, from the working
    * directory. Default: `./migrations`.
    */
   readonly migrations?: string
-  /** Output path for `sumak introspect`; stdout when omitted. */
-  readonly outFile?: string
   /**
    * Database / schema namespace override. For PG + MSSQL this is the
    * schema name (defaults to `public` / `dbo`); for MySQL the database
@@ -81,9 +91,7 @@ export interface CliConfig {
    * import { pgDriver } from "sumak/drivers/pg"
    *
    * export default defineConfig({
-   *   dialect: "pg",
-   *   driver: () => pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
-   *   schema: () => schema,
+   *   db,
    *   migrate: {
    *     driver: () => pgDriver(new Pool({ connectionString: process.env.DIRECT_DATABASE_URL })),
    *     lockTimeoutMs: 60_000,
@@ -94,7 +102,7 @@ export interface CliConfig {
    */
   readonly migrate?: {
     /**
-     * A direct connection for the migration, used instead of `driver`. The migration lock of the
+     * A direct connection for the migration, used instead of the driver of `db`. The migration lock of the
      * CLI and `SET` belong to a session, which a transaction pooler (PgBouncer with
      * `pool_mode = transaction`) does not keep between statements.
      */
@@ -110,9 +118,7 @@ export interface CliConfig {
      * import { pgDriver } from "sumak/drivers/pg"
      *
      * export default defineConfig({
-     *   dialect: "pg",
-     *   driver: () => pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
-     *   schema: () => schema,
+     *   db,
      *   migrate: {
      *     shadow: () => pgDriver(new Pool({ connectionString: process.env.SHADOW_DATABASE_URL })),
      *   },
@@ -151,9 +157,39 @@ export interface CliConfig {
      * with `-- sumak:transaction none`. See `concurrentIndexes` of `diffSchemas`.
      */
     readonly concurrentIndexes?: boolean
+    /**
+     * Columns and tables that have a new name in the schema, in database names. `migrate generate`,
+     * `push` and `plan` read it, together with the flags `--rename` and `--rename-table`. An entry
+     * can stay after the rename is applied. See `renames` of `diffSchemas`.
+     *
+     * ```ts
+     * import { sql } from "sumak"
+     * import { defineConfig } from "sumak/cli"
+     *
+     * export default defineConfig({
+     *   db,
+     *   migrate: {
+     *     renames: { columns: { "users.fullname": "name" }, tables: { posts: "articles" } },
+     *     typeMigrations: { "users.age": { using: sql`age::int` } },
+     *     backfill: { "users.nickname": sql`''` },
+     *   },
+     * })
+     * ```
+     */
+    readonly renames?: MigrationOptions["renames"]
+    /** How a column of another type gets its values. See `typeMigrations` of `diffSchemas`. */
+    readonly typeMigrations?: MigrationOptions["typeMigrations"]
+    /** The value the rows get in a new NOT NULL column. See `backfill` of `diffSchemas`. */
+    readonly backfill?: MigrationOptions["backfill"]
   }
   /** What `introspect` reads and how it writes it, as in `introspect()` and `generateSchemaCode()`. */
   readonly introspect?: {
+    /** The file `introspect` writes, from the working directory; stdout when omitted. The flag is `--out`. */
+    readonly outFile?: string
+    /** How column keys are written. The flag is `--casing`. Default: `"auto"`. */
+    readonly casing?: "auto" | "snake_case" | "none"
+    /** PostgreSQL: also read these roles and their grants. The flag is `--roles`. */
+    readonly roles?: readonly string[]
     /** The tables and views to read. Default: all of them. */
     readonly include?: readonly string[]
     /** The tables and views to leave out, applied after `include`. */
@@ -165,10 +201,7 @@ export interface CliConfig {
   }
 }
 
-/**
- * Identity helper — the only reason it exists is so user code gets
- * editor autocompletion without having to remember the type name.
- */
+/** Gives the config its type, for the editor and for `tsc`. */
 export function defineConfig(config: CliConfig): CliConfig {
   return config
 }

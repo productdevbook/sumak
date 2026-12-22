@@ -4,8 +4,7 @@ import { join } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { migrateCommand } from "../../src/cli/commands/migrate.ts"
-import type { CliConfig } from "../../src/cli/config.ts"
+import type { CliEnvironment } from "../../src/cli/config.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { Driver } from "../../src/driver/types.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
@@ -15,6 +14,7 @@ import { applyMigration, MigrationStepError } from "../../src/migrate/runner.ts"
 import { integer } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { cliConfig, runMigrate } from "../cli/cli-config.ts"
 
 type Database = BetterSqlite3Database & { close(): void }
 
@@ -109,17 +109,14 @@ describe("the migration lock on a SQLite file", () => {
 })
 
 describe("the `migrate` settings of the CLI", () => {
-  const unused = (): Driver => {
-    throw new Error("the pooled driver was opened")
-  }
-  const config = (migrate: CliConfig["migrate"]): CliConfig => ({
-    dialect: "sqlite",
-    driver: unused,
-    schema: () => defineSchema({ tables: table }),
-    migrate: { driver: watched, ...migrate },
-  })
-  const run = (cfg: CliConfig, flags: Record<string, boolean> = {}, command = "push") =>
-    migrateCommand(cfg, { flags, positional: [command] })
+  const config = (migrate: CliEnvironment["migrate"]): CliEnvironment =>
+    cliConfig({
+      dialect: "sqlite",
+      schema: () => defineSchema({ tables: table }),
+      migrate: { driver: watched, ...migrate },
+    })
+  const run = (cfg: CliEnvironment, flags: Record<string, boolean> = {}, command = "push") =>
+    runMigrate(cfg, command, flags)
 
   beforeEach(() => {
     vi.spyOn(process.stderr, "write").mockImplementation(() => true)
@@ -131,9 +128,9 @@ describe("the `migrate` settings of the CLI", () => {
     expect(tables()).toEqual([])
     await run(config({}))
     expect(tables()).toEqual([{ name: "lks" }])
-    await expect(run({ ...config({}), migrate: undefined })).rejects.toThrow(
-      "the pooled driver was opened",
-    )
+    await expect(run({ db: config({}).db! })).rejects.toMatchObject({
+      cause: { message: "a database was opened" },
+    })
   })
 
   it("lockTimeoutMs and ddlLockTimeoutMs reach the run", async () => {

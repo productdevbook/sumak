@@ -1,26 +1,26 @@
 import { fileMigrator } from "../../migrate/migrator.ts"
 import type { MigratorOptions } from "../../migrate/migrator.ts"
 import type { MigrationOptions } from "../../migrate/runner.ts"
-import type { CliConfig } from "../config.ts"
-import { migrationDriver, resolveSchema } from "../schema-source.ts"
+import type { Flags } from "../args.ts"
+import type { Context } from "../context.ts"
 
-export type Flags = Readonly<Record<string, string | boolean>>
-
-export const searchPathOf = (config: CliConfig): string | undefined =>
-  config.dialect === "pg" ? config.namespace : undefined
+export const searchPathOf = ({
+  config,
+  dialect,
+}: Pick<Context, "config" | "dialect">): string | undefined =>
+  dialect === "pg" ? config.namespace : undefined
 
 export async function migrator(
-  config: CliConfig,
+  ctx: Context,
   options: MigratorOptions,
 ): Promise<ReturnType<typeof fileMigrator>> {
-  const { db } = await resolveSchema(config, await migrationDriver(config))
-  return fileMigrator(db, { ...options, searchPath: searchPathOf(config) })
+  return fileMigrator(await ctx.connect(), { ...options, searchPath: searchPathOf(ctx) })
 }
 
 /** The flag wins over the config: `--no-lock` takes none, `--lock` turns `lock: false` back on. */
 export function lockOptions(
-  config: CliConfig,
-  flag?: string | boolean,
+  { config }: Pick<Context, "config">,
+  flag?: Flags[string],
 ): Pick<MigrationOptions, "lock" | "lockTimeoutMs"> {
   if (flag === false) return { lock: false }
   const { lock = "advisory", lockTimeoutMs } = config.migrate ?? {}
