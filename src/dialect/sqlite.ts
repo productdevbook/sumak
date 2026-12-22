@@ -1,6 +1,7 @@
 import { SQLITE_ERRORS } from "../driver/error-readers.ts"
 import { sqliteColumnType } from "../printer/ddl-types.ts"
 import { SqlitePrinter } from "../printer/sqlite.ts"
+import { SQLITE_CAPABILITIES } from "./capabilities.ts"
 import { makeDialect, rejectOptions } from "./make.ts"
 import { SQLITE_REFUSED } from "./refused.ts"
 import type { Dialect } from "./types.ts"
@@ -40,6 +41,7 @@ export function sqliteDialect(options?: SqliteOptions): Dialect<"sqlite"> {
     refused: SQLITE_REFUSED,
     errors: SQLITE_ERRORS,
     columnType: sqliteColumnType,
+    capabilities: () => SQLITE_CAPABILITIES,
     printer: (dialect) => new SqlitePrinter(dialect),
   })
 }

@@ -3,6 +3,7 @@ import { InvalidConfigError } from "../errors.ts"
 import { mysqlColumnType } from "../printer/ddl-types.ts"
 import { MysqlPrinter } from "../printer/mysql.ts"
 import { echo } from "../utils/quote.ts"
+import { mariadbCapabilities, MYSQL_CAPABILITIES } from "./capabilities.ts"
 import { makeDialect, rejectOptions } from "./make.ts"
 import { MARIADB_REFUSED, MYSQL_REFUSED } from "./refused.ts"
 import type { Branded, Dialect } from "./types.ts"
@@ -62,6 +63,7 @@ export function mysqlDialect<const O extends MysqlOptions = {}>(options?: O): Di
     refused: flavor === "mariadb" ? MARIADB_REFUSED : MYSQL_REFUSED,
     errors: MYSQL_ERRORS,
     columnType: mysqlColumnType,
+    capabilities: flavor === "mariadb" ? mariadbCapabilities : () => MYSQL_CAPABILITIES,
     printer: (dialect) => new MysqlPrinter(dialect),
   })
 }

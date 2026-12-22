@@ -1,4 +1,4 @@
-import type { Engine, DialectVersion } from "./version.ts"
+import type { DialectVersion } from "./version.ts"
 import { versionAtLeast } from "./version.ts"
 
 export interface Capabilities {
@@ -22,52 +22,57 @@ export interface Capabilities {
   readonly transactionalDdl: boolean
 }
 
-function freeze(c: Capabilities): Capabilities {
-  Object.freeze(c.returning)
-  return Object.freeze(c)
-}
+const ALL = /* @__PURE__ */ Object.freeze({ insert: true, update: true, delete: true })
+const NONE = /* @__PURE__ */ Object.freeze({ insert: false, update: false, delete: false })
 
-const ALL = { insert: true, update: true, delete: true } as const
-const NONE = { insert: false, update: false, delete: false } as const
-
-const pg = freeze({
+// One constant per engine, so that a bundler keeps the one of the dialect it finds.
+export const PG_CAPABILITIES: Capabilities = /* @__PURE__ */ Object.freeze({
   maxParameters: 65535,
   maxIdentifierLength: 63,
   identifierLengthUnit: "bytes",
   maxAliasLength: 63,
   maxRowsPerValues: null,
   nativeBoolean: true,
-  returning: { ...ALL },
+  returning: ALL,
   upsert: "on-conflict",
   transactionalDdl: true,
 })
-const mysql = freeze({
+
+export const MYSQL_CAPABILITIES: Capabilities = /* @__PURE__ */ Object.freeze({
   maxParameters: 65535,
   maxIdentifierLength: 64,
   identifierLengthUnit: "characters",
   maxAliasLength: 255,
   maxRowsPerValues: null,
   nativeBoolean: false,
-  returning: { ...NONE },
+  returning: NONE,
   upsert: "on-duplicate",
   transactionalDdl: false,
 })
-const mariadb = (update: boolean): Capabilities =>
-  freeze({ ...mysql, returning: { insert: true, update, delete: true } })
-const mariadbBefore13 = mariadb(false)
-const mariadb13 = mariadb(true)
-const sqlite = freeze({
+
+export const mariadbCapabilities = (version: DialectVersion): Capabilities =>
+  Object.freeze({
+    ...MYSQL_CAPABILITIES,
+    returning: Object.freeze({
+      insert: true,
+      update: versionAtLeast(version, "13.0"),
+      delete: true,
+    }),
+  })
+
+export const SQLITE_CAPABILITIES: Capabilities = /* @__PURE__ */ Object.freeze({
   maxParameters: 32766,
   maxIdentifierLength: null,
   identifierLengthUnit: null,
   maxAliasLength: null,
   maxRowsPerValues: null,
   nativeBoolean: false,
-  returning: { ...ALL },
+  returning: ALL,
   upsert: "on-conflict",
   transactionalDdl: true,
 })
-const mssql = freeze({
+
+export const MSSQL_CAPABILITIES: Capabilities = /* @__PURE__ */ Object.freeze({
   // The server takes 2100, and sp_executesql, which the driver calls, uses two of them.
   maxParameters: 2098,
   maxIdentifierLength: 128,
@@ -75,22 +80,7 @@ const mssql = freeze({
   maxAliasLength: 128,
   maxRowsPerValues: 1000,
   nativeBoolean: false,
-  returning: { ...ALL },
+  returning: ALL,
   upsert: "merge",
   transactionalDdl: true,
 })
-
-export function capabilitiesFor(engine: Engine, version: DialectVersion): Capabilities {
-  switch (engine) {
-    case "pg":
-      return pg
-    case "mysql":
-      return mysql
-    case "mariadb":
-      return versionAtLeast(version, "13.0") ? mariadb13 : mariadbBefore13
-    case "sqlite":
-      return sqlite
-    case "mssql":
-      return mssql
-  }
-}
