@@ -4,7 +4,7 @@ import { validateDataType } from "../utils/security.ts"
 
 export interface ReadType {
   readonly dataType: string
-  readonly typeArgs?: readonly number[]
+  readonly typeArgs?: readonly (number | string)[]
   readonly customType?: string
 }
 

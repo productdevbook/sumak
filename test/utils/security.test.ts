@@ -13,6 +13,7 @@ import {
   escapeStringLiteral,
   quoteStringLiteral,
   validateDataType,
+  validateOperator,
 } from "../../src/utils/security.ts"
 
 const schema = defineSchema({ tables: { users: { id: serial().primaryKey(), age: integer() } } })
@@ -59,6 +60,19 @@ describe("quoteStringLiteral", () => {
     expect(quoteStringLiteral("x", "mysql")).toBe("'x'")
     expect(quoteStringLiteral("x", "sqlite")).toBe("'x'")
   })
+})
+
+describe("validateOperator", () => {
+  it.each(["=", "&&", "-|-", "%>>", "<->>>", "*", "-", "/"])("takes %s", (operator) => {
+    expect(() => validateOperator(operator)).not.toThrow()
+  })
+
+  it.each(["", "--", "+--", "/*", "*/*", "<->>>>", "= 1", "OR", ";", "='"])(
+    "refuses %j",
+    (operator) => {
+      expect(() => validateOperator(operator)).toThrow(SecurityError)
+    },
+  )
 })
 
 describe("string literals in a query", () => {

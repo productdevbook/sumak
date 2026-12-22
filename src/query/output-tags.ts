@@ -440,6 +440,13 @@ export class OutputTags {
   #callTag(call: FunctionCallNode, frame: Frame, key: string): OutputTag | undefined {
     if (this.#mariadb && isTextAggregateName(call.name)) return computed(key, undefined, "text")
     const [first] = call.args
+    if (call.rules !== undefined) {
+      const { result } = call.rules
+      if (typeof result === "object") return computed(key, result)
+      const tag = first && this.#tagOf(first, frame, key)
+      if (result === "argument") return tag
+      return computed(key, tag?.codec && result(tag.codec))
+    }
     switch (functionResult(call)) {
       case "count":
         return computed(key, countCodec)
@@ -555,10 +562,10 @@ export class OutputTags {
   }
 
   #arrayTag(element: OutputTag | undefined, key: string): OutputTag {
-    const codec = arrayCodec(element?.codec, 1) as Codec
-    if (element?.def === undefined) return computed(key, codec)
-    const dataType = `${element.def.dialectTypes?.[this.#dialect] ?? element.def.dataType}[]`
-    return { ...computed(key, codec), def: { dataType, codec } }
+    if (element?.def === undefined) return computed(key, arrayCodec(element?.codec, 1) as Codec)
+    const type = element.def.dialectTypes?.[this.#dialect] ?? element.def.dataType
+    const codec = arrayCodec(element.codec, 1, type) as Codec
+    return { ...computed(key, codec), def: { dataType: `${type}[]`, codec } }
   }
 
   #columnOf(table: string | undefined, column: string, frame: Frame): OutputTag | undefined {

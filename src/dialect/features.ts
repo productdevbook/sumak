@@ -570,6 +570,24 @@ export const FEATURES = {
     since: { pg: "15" },
     hint: "Use the database's own vector functions through `sql`.",
   },
+  RANGE_OPERATORS: {
+    label: "range operators",
+    dialects: ["pg"],
+    since: { pg: "15" },
+    hint: "Keep the two ends in columns of their own and compare them.",
+  },
+  SPATIAL_FUNCTIONS: {
+    label: "PostGIS spatial functions",
+    dialects: ["pg"],
+    since: { pg: "15" },
+    hint: "Use the database's own spatial functions through `sql`.",
+  },
+  TRIGRAM_SEARCH: {
+    label: "pg_trgm trigram search",
+    dialects: ["pg"],
+    since: { pg: "15" },
+    hint: "Use `like()` or the full-text search of the database.",
+  },
   JSONB: { label: "JSONB", dialects: ["pg"], since: { pg: "15" }, hint: "Use a `json` column." },
   /**
    * `expr IS [NOT] JSON` — SQL:2016 predicate. PG 16+ has it natively; MySQL

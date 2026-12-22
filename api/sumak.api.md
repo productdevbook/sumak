@@ -3316,6 +3316,30 @@ export declare const FEATURES: {
     };
     readonly hint: "Use the database's own vector functions through `sql`.";
   };
+  readonly RANGE_OPERATORS: {
+    readonly label: "range operators";
+    readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Keep the two ends in columns of their own and compare them.";
+  };
+  readonly SPATIAL_FUNCTIONS: {
+    readonly label: "PostGIS spatial functions";
+    readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use the database's own spatial functions through `sql`.";
+  };
+  readonly TRIGRAM_SEARCH: {
+    readonly label: "pg_trgm trigram search";
+    readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Use `like()` or the full-text search of the database.";
+  };
   readonly JSONB: {
     readonly label: "JSONB";
     readonly dialects: readonly ["pg"];

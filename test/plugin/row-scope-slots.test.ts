@@ -5,6 +5,7 @@ import { param } from "../../src/ast/expression.ts"
 import { createSelectNode } from "../../src/ast/nodes.ts"
 import type {
   ASTNode,
+  CallRules,
   ColumnRefNode,
   DeleteNode,
   ExpressionNode,
@@ -520,6 +521,8 @@ describe("softDelete filters a listed table in every slot", () => {
   }
 })
 
+const OPERATOR: CallRules = { feature: "TRIGRAM_SEARCH", operator: "%", result: "argument" }
+
 const leaf = "leaf"
 type ExprCase = (s: SubqueryNode) => ExpressionNode
 const fnCall = (extra: object, args: ExpressionNode[] = []): ExpressionNode => ({
@@ -548,6 +551,8 @@ const exprCases: Record<ExpressionNode["type"], ExprCase[] | typeof leaf> = {
     (s) => fnCall({ helper: "concatWs" }, [lit(1), s, c("id")]),
     (s) => fnCall({ helper: "dateDiffMonth" }, [s, c("id")]),
     (s) => fnCall({ helper: "l2Distance" }, [c("id"), s]),
+    (s) => fnCall({ rules: OPERATOR }, [c("id"), s]),
+    (s) => fnCall({ rules: OPERATOR }, [s, c("id")]),
     (s) =>
       fnCall({ helper: "textRank" }, [{ type: "full_text_search", columns: [c("id")], query: s }]),
     (s) =>

@@ -262,7 +262,7 @@ export class ColumnBuilder<
       dataType: `${dataType}${suffix}`,
       arrayDims: dims,
       ...(this._def.isNotNull ? { elementNotNull: true } : {}),
-      codec: arrayCodec(codec, dims),
+      codec: arrayCodec(codec, dims, dialectTypes?.pg ?? dataType),
       ...(dialectTypes === undefined
         ? {}
         : {

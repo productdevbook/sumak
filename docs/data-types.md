@@ -8,51 +8,60 @@ The type in `CREATE TABLE`, as the oldest supported version of each database get
 
 <!-- type-table:start -->
 
-| Factory                    | PostgreSQL              | MySQL                               | MariaDB                             | SQLite                | SQL Server                         |
-| -------------------------- | ----------------------- | ----------------------------------- | ----------------------------------- | --------------------- | ---------------------------------- |
-| `integer()`                | `integer`               | `integer`                           | `integer`                           | `integer`             | `integer`                          |
-| `smallint()`               | `smallint`              | `smallint`                          | `smallint`                          | `smallint`            | `smallint`                         |
-| `bigint()`                 | `bigint`                | `bigint`                            | `bigint`                            | `bigint`              | `bigint`                           |
-| `serial().primaryKey()`    | `serial PRIMARY KEY`    | `int PRIMARY KEY AUTO_INCREMENT`    | `int PRIMARY KEY AUTO_INCREMENT`    | `integer PRIMARY KEY` | `int PRIMARY KEY IDENTITY(1,1)`    |
-| `bigserial().primaryKey()` | `bigserial PRIMARY KEY` | `bigint PRIMARY KEY AUTO_INCREMENT` | `bigint PRIMARY KEY AUTO_INCREMENT` | `integer PRIMARY KEY` | `bigint PRIMARY KEY IDENTITY(1,1)` |
-| `numeric(10, 2)`           | `numeric(10,2)`         | `numeric(10,2)`                     | `numeric(10,2)`                     | `numeric(10,2)`       | `numeric(10,2)`                    |
-| `real()`                   | `real`                  | `real`                              | `real`                              | `real`                | `real`                             |
-| `doublePrecision()`        | `double precision`      | `double precision`                  | `double precision`                  | `double precision`    | `float`                            |
-| `boolean()`                | `boolean`               | `boolean`                           | `boolean`                           | `boolean`             | `bit`                              |
-| `text()`                   | `text`                  | `text`                              | `text`                              | `text`                | `nvarchar(max)`                    |
-| `varchar(40)`              | `varchar(40)`           | `varchar(40)`                       | `varchar(40)`                       | `varchar(40)`         | `nvarchar(40)`                     |
-| `char(2)`                  | `char(2)`               | `char(2)`                           | `char(2)`                           | `char(2)`             | `nchar(2)`                         |
-| `uuid()`                   | `uuid`                  | `char(36)`                          | `char(36)`                          | `text`                | `uniqueidentifier`                 |
-| `timestamp()`              | `timestamp`             | `datetime(6)`                       | `datetime(6)`                       | `timestamp`           | `datetime2`                        |
-| `timestamptz()`            | `timestamptz`           | `datetime(6)`                       | `datetime(6)`                       | `timestamptz`         | `datetimeoffset`                   |
-| `date()`                   | `date`                  | `date`                              | `date`                              | `date`                | `date`                             |
-| `time()`                   | `time`                  | `time`                              | `time`                              | `time`                | `time`                             |
-| `interval()`               | `interval`              | no                                  | no                                  | no                    | no                                 |
-| `json()`                   | `json`                  | `json`                              | `json`                              | `text`                | `nvarchar(max)`                    |
-| `jsonb()`                  | `jsonb`                 | `json`                              | `json`                              | `text`                | `nvarchar(max)`                    |
-| `bytea()`                  | `bytea`                 | `longblob`                          | `longblob`                          | `blob`                | `varbinary(max)`                   |
-| `text().array()`           | `text[]`                | no                                  | no                                  | no                    | no                                 |
-| `inet()`                   | `inet`                  | no                                  | no                                  | no                    | no                                 |
-| `cidr()`                   | `cidr`                  | no                                  | no                                  | no                    | no                                 |
-| `macaddr()`                | `macaddr`               | no                                  | no                                  | no                    | no                                 |
-| `tsvector()`               | `tsvector`              | no                                  | no                                  | no                    | no                                 |
-| `citext()`                 | `citext`                | no                                  | no                                  | no                    | no                                 |
-| `geometry()`               | `geometry`              | no                                  | no                                  | no                    | no                                 |
-| `int4range()`              | `int4range`             | no                                  | no                                  | no                    | no                                 |
-| `int8range()`              | `int8range`             | no                                  | no                                  | no                    | no                                 |
-| `numrange()`               | `numrange`              | no                                  | no                                  | no                    | no                                 |
-| `tsrange()`                | `tsrange`               | no                                  | no                                  | no                    | no                                 |
-| `tstzrange()`              | `tstzrange`             | no                                  | no                                  | no                    | no                                 |
-| `daterange()`              | `daterange`             | no                                  | no                                  | no                    | no                                 |
-| `vector(3)`                | `vector(3)`             | no                                  | no                                  | no                    | no                                 |
-| `tinyint()`                | no                      | `tinyint`                           | `tinyint`                           | no                    | no                                 |
-| `mediumint()`              | no                      | `mediumint`                         | `mediumint`                         | no                    | no                                 |
-| `year()`                   | no                      | `year`                              | `year`                              | no                    | no                                 |
-| `decimal(10, 2)`           | `decimal(10,2)`         | `decimal(10,2)`                     | `decimal(10,2)`                     | `decimal(10,2)`       | `decimal(10,2)`                    |
-| `blob()`                   | no                      | no                                  | no                                  | `blob`                | no                                 |
-| `nvarchar(40)`             | no                      | no                                  | no                                  | no                    | `nvarchar(40)`                     |
-| `datetime2(3)`             | no                      | no                                  | no                                  | no                    | `datetime2(3)`                     |
-| `money()`                  | no                      | no                                  | no                                  | no                    | `money`                            |
+| Factory                     | PostgreSQL               | MySQL                               | MariaDB                             | SQLite                | SQL Server                         |
+| --------------------------- | ------------------------ | ----------------------------------- | ----------------------------------- | --------------------- | ---------------------------------- |
+| `integer()`                 | `integer`                | `integer`                           | `integer`                           | `integer`             | `integer`                          |
+| `smallint()`                | `smallint`               | `smallint`                          | `smallint`                          | `smallint`            | `smallint`                         |
+| `bigint()`                  | `bigint`                 | `bigint`                            | `bigint`                            | `bigint`              | `bigint`                           |
+| `serial().primaryKey()`     | `serial PRIMARY KEY`     | `int PRIMARY KEY AUTO_INCREMENT`    | `int PRIMARY KEY AUTO_INCREMENT`    | `integer PRIMARY KEY` | `int PRIMARY KEY IDENTITY(1,1)`    |
+| `bigserial().primaryKey()`  | `bigserial PRIMARY KEY`  | `bigint PRIMARY KEY AUTO_INCREMENT` | `bigint PRIMARY KEY AUTO_INCREMENT` | `integer PRIMARY KEY` | `bigint PRIMARY KEY IDENTITY(1,1)` |
+| `numeric(10, 2)`            | `numeric(10,2)`          | `numeric(10,2)`                     | `numeric(10,2)`                     | `numeric(10,2)`       | `numeric(10,2)`                    |
+| `real()`                    | `real`                   | `real`                              | `real`                              | `real`                | `real`                             |
+| `doublePrecision()`         | `double precision`       | `double precision`                  | `double precision`                  | `double precision`    | `float`                            |
+| `boolean()`                 | `boolean`                | `boolean`                           | `boolean`                           | `boolean`             | `bit`                              |
+| `text()`                    | `text`                   | `text`                              | `text`                              | `text`                | `nvarchar(max)`                    |
+| `varchar(40)`               | `varchar(40)`            | `varchar(40)`                       | `varchar(40)`                       | `varchar(40)`         | `nvarchar(40)`                     |
+| `char(2)`                   | `char(2)`                | `char(2)`                           | `char(2)`                           | `char(2)`             | `nchar(2)`                         |
+| `uuid()`                    | `uuid`                   | `char(36)`                          | `char(36)`                          | `text`                | `uniqueidentifier`                 |
+| `timestamp()`               | `timestamp`              | `datetime(6)`                       | `datetime(6)`                       | `timestamp`           | `datetime2`                        |
+| `timestamptz()`             | `timestamptz`            | `datetime(6)`                       | `datetime(6)`                       | `timestamptz`         | `datetimeoffset`                   |
+| `date()`                    | `date`                   | `date`                              | `date`                              | `date`                | `date`                             |
+| `time()`                    | `time`                   | `time`                              | `time`                              | `time`                | `time`                             |
+| `interval()`                | `interval`               | no                                  | no                                  | no                    | no                                 |
+| `json()`                    | `json`                   | `json`                              | `json`                              | `text`                | `nvarchar(max)`                    |
+| `jsonb()`                   | `jsonb`                  | `json`                              | `json`                              | `text`                | `nvarchar(max)`                    |
+| `bytea()`                   | `bytea`                  | `longblob`                          | `longblob`                          | `blob`                | `varbinary(max)`                   |
+| `text().array()`            | `text[]`                 | no                                  | no                                  | no                    | no                                 |
+| `inet()`                    | `inet`                   | no                                  | no                                  | no                    | no                                 |
+| `cidr()`                    | `cidr`                   | no                                  | no                                  | no                    | no                                 |
+| `macaddr()`                 | `macaddr`                | no                                  | no                                  | no                    | no                                 |
+| `tsvector()`                | `tsvector`               | no                                  | no                                  | no                    | no                                 |
+| `citext()`                  | `citext`                 | no                                  | no                                  | no                    | no                                 |
+| `geometry()`                | `geometry`               | no                                  | no                                  | no                    | no                                 |
+| `geometry("Polygon", 3857)` | `geometry(Polygon,3857)` | no                                  | no                                  | no                    | no                                 |
+| `geography()`               | `geography`              | no                                  | no                                  | no                    | no                                 |
+| `geography("Point", 4326)`  | `geography(Point,4326)`  | no                                  | no                                  | no                    | no                                 |
+| `int4range()`               | `int4range`              | no                                  | no                                  | no                    | no                                 |
+| `int8range()`               | `int8range`              | no                                  | no                                  | no                    | no                                 |
+| `numrange()`                | `numrange`               | no                                  | no                                  | no                    | no                                 |
+| `tsrange()`                 | `tsrange`                | no                                  | no                                  | no                    | no                                 |
+| `tstzrange()`               | `tstzrange`              | no                                  | no                                  | no                    | no                                 |
+| `daterange()`               | `daterange`              | no                                  | no                                  | no                    | no                                 |
+| `int4multirange()`          | `int4multirange`         | no                                  | no                                  | no                    | no                                 |
+| `int8multirange()`          | `int8multirange`         | no                                  | no                                  | no                    | no                                 |
+| `nummultirange()`           | `nummultirange`          | no                                  | no                                  | no                    | no                                 |
+| `tsmultirange()`            | `tsmultirange`           | no                                  | no                                  | no                    | no                                 |
+| `tstzmultirange()`          | `tstzmultirange`         | no                                  | no                                  | no                    | no                                 |
+| `datemultirange()`          | `datemultirange`         | no                                  | no                                  | no                    | no                                 |
+| `vector(3)`                 | `vector(3)`              | no                                  | no                                  | no                    | no                                 |
+| `tinyint()`                 | no                       | `tinyint`                           | `tinyint`                           | no                    | no                                 |
+| `mediumint()`               | no                       | `mediumint`                         | `mediumint`                         | no                    | no                                 |
+| `year()`                    | no                       | `year`                              | `year`                              | no                    | no                                 |
+| `decimal(10, 2)`            | `decimal(10,2)`          | `decimal(10,2)`                     | `decimal(10,2)`                     | `decimal(10,2)`       | `decimal(10,2)`                    |
+| `blob()`                    | no                       | no                                  | no                                  | `blob`                | no                                 |
+| `nvarchar(40)`              | no                       | no                                  | no                                  | no                    | `nvarchar(40)`                     |
+| `datetime2(3)`              | no                       | no                                  | no                                  | no                    | `datetime2(3)`                     |
+| `money()`                   | no                       | no                                  | no                                  | no                    | `money`                            |
 
 <!-- type-table:end -->
 

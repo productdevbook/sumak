@@ -498,14 +498,21 @@ function resolveTypes(
 const PG_FACTORIES: ReadonlySet<string> = new Set([
   "cidr",
   "citext",
+  "datemultirange",
   "daterange",
+  "geography",
   "geometry",
   "inet",
+  "int4multirange",
   "int4range",
+  "int8multirange",
   "int8range",
   "macaddr",
+  "nummultirange",
   "numrange",
+  "tsmultirange",
   "tsrange",
+  "tstzmultirange",
   "tstzrange",
   "tsvector",
   "vector",
@@ -982,7 +989,7 @@ function renderColumn(
   const jsonType = usage.jsonTypes.get(`${table}.${c.name}`)
   const factory = enumConst === undefined && custom === undefined ? dataType : undefined
   const isPrimaryKey = c.isPrimaryKey && !inCompositePk
-  const args = c.typeArgs === undefined ? "" : c.typeArgs.join(", ")
+  const args = (c.typeArgs ?? []).map((arg) => str(arg)).join(", ")
   const options = c.unsigned ? "{ unsigned: true }" : ""
   const parts: string[] = [
     enumConst !== undefined

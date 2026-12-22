@@ -1,12 +1,14 @@
 import type {
   ASTNode,
   BinaryOpNode,
+  CallRules,
   CTENode,
   ColumnRefNode,
   DeleteNode,
   ExpressionNode,
   FunctionCallNode,
   InsertNode,
+  KnownArgument,
   MergeNode,
   ParamNode,
   SelectNode,
@@ -66,6 +68,7 @@ function isOfOneColumn(expr: ExpressionNode | undefined): expr is ExpressionNode
     case "function_call": {
       const [first, ...rest] = expr.args
       if (!isOfOneColumn(first)) return false
+      if (expr.rules !== undefined) return expr.rules.result === "argument"
       const name = expr.name.toUpperCase()
       if (name === "MIN" || name === "MAX" || name === "SUM") return true
       return (name === "COALESCE" || name === "NULLIF") && rest.every(isValue)
@@ -177,9 +180,29 @@ class Annotate extends ASTWalker {
   /** The column an expression takes its values from, when it is not a plain one of a table. */
   #tagOf(expr: ExpressionNode): OutputTag | undefined {
     if (!isOfOneColumn(expr)) return undefined
-    this.#outputTags ??= new OutputTags(this.#tables, this.#dialect ?? "pg")
-    const tag = this.#outputTags.of(expr, this.#frame(this.#outputTags))
+    const tag = this.#outputTag(expr)
     return tag?.def === undefined ? undefined : tag
+  }
+
+  #outputTag(expr: ExpressionNode): OutputTag | undefined {
+    this.#outputTags ??= new OutputTags(this.#tables, this.#dialect ?? "pg")
+    return this.#outputTags.of(expr, this.#frame(this.#outputTags))
+  }
+
+  /** The values of a call that brings its own rules, typed by them. */
+  #byRules(call: FunctionCallNode, bind: NonNullable<CallRules["bind"]>): FunctionCallNode {
+    const open = (arg: ExpressionNode): arg is ParamNode =>
+      arg.type === "param" && arg.castType === undefined
+    if (!call.args.some(open)) return call
+    let like: KnownArgument | undefined
+    for (const arg of call.args) {
+      const tag = arg.type === "param" ? undefined : this.#outputTag(arg)
+      if (tag === undefined || (tag.def === undefined && tag.codec === undefined)) continue
+      like = { dataType: tag.def?.dialectTypes?.pg ?? tag.def?.dataType, codec: tag.codec }
+      break
+    }
+    const args = call.args.map((arg) => (open(arg) ? bind(arg, like) : arg))
+    return Object.freeze({ ...call, args })
   }
 
   override visitSelect(node: SelectNode): SelectNode {
@@ -480,6 +503,10 @@ class Annotate extends ASTWalker {
    * the first argument need its type too, for what the result is compared with.
    */
   #calls(call: FunctionCallNode): FunctionCallNode {
+    if (call.rules !== undefined) {
+      const { bind } = call.rules
+      return this.#pg && bind !== undefined ? this.#byRules(call, bind) : call
+    }
     const name = call.name.toUpperCase()
     const [first] = call.args
     if (first === undefined || !LIKE_THE_FIRST.has(name)) return call

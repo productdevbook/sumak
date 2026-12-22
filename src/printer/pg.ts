@@ -20,9 +20,8 @@ import { mapPreserve } from "../ast/walker.ts"
 import { unsupportedFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
 import { InvalidExpressionError } from "../errors.ts"
-import { encodeParam } from "../schema/codec.ts"
+import { arrayParam, encodeParam } from "../schema/codec.ts"
 import { arrayElementOf } from "../utils/array-element.ts"
-import { Bound } from "../utils/bind.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import { isInt32 } from "../utils/integer.ts"
 import { validateDataType } from "../utils/security.ts"
@@ -253,7 +252,7 @@ export class PgPrinter extends BasePrinter {
     const list = this.printParam({
       type: "param",
       index: 0,
-      value: new Bound("array", values),
+      value: arrayParam(node.arrayType, values),
       castType: `${node.arrayType}[]`,
       visible: params.every((p) => p.visible === true),
     })
