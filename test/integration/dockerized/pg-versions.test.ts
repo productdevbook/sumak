@@ -216,6 +216,12 @@ const PROBES: Record<string, Probe> = {
       "SELECT v <-> v, v <=> v, v <#> v, v <+> v FROM (SELECT '[1,2]'::vector AS v) t",
     ],
   },
+  TRIGRAM_SEARCH: {
+    statements: [
+      "CREATE EXTENSION pg_trgm",
+      "SELECT 'a' % 'a', 'a' %> 'a', 'a' %>> 'a', 'a' <-> 'a', 'a' <->> 'a', 'a' <->>> 'a', similarity('a', 'a'), word_similarity('a', 'a'), strict_word_similarity('a', 'a')",
+    ],
+  },
   PAD_FNS: select("lpad('a', 3, 'x'), rpad('a', 3, 'x')"),
   REPEAT_FN: select("repeat('a', 3)"),
   RANDOM_FN: select("random()"),

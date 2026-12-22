@@ -6,6 +6,7 @@ import type {
   ASTNode,
   BetweenNode,
   BinaryOpNode,
+  CallRules,
   CaseNode,
   CastNode,
   CollateNode,
@@ -85,6 +86,7 @@ import {
   quoteStringLiteral,
   validateDataType,
   validateFunctionName,
+  validateOperator,
 } from "../utils/security.ts"
 import { castTypeFor, isJsonType } from "./cast-types.ts"
 import { debugLiteral } from "./debug-literal.ts"
@@ -957,6 +959,7 @@ export class BasePrinter implements Printer {
       const helperSql = this.printHelper(node, node.helper)
       if (helperSql !== undefined) return this.withAlias(node, helperSql)
     }
+    if (node.rules !== undefined) return this.#printByRules(node, node.rules)
     const dialectSql = this.printDialectFunction(node, upper)
     if (dialectSql !== undefined) return dialectSql
     // SQL:92 niladic functions are spelled as keywords (no parentheses).
@@ -1017,6 +1020,25 @@ export class BasePrinter implements Printer {
       return this.withAlias(node, `${ovResult})`)
     }
     return this.printCallBody(node)
+  }
+
+  #printByRules(node: FunctionCallNode, rules: CallRules): string {
+    assertFeature(this.info, rules.feature)
+    let sql: string
+    if (rules.operator === undefined) sql = this.printCallBody({ ...node, alias: undefined })
+    else {
+      validateOperator(rules.operator)
+      const [left, right] = node.args
+      if (left === undefined || right === undefined || node.args.length !== 2) {
+        throw new InvalidExpressionError(`${node.name} takes exactly two arguments`)
+      }
+      sql = `(${this.printTight(left)} ${rules.operator} ${this.printTight(right)})`
+    }
+    if (rules.castTo !== undefined) {
+      validateDataType(rules.castTo)
+      sql = `CAST(${sql} AS ${rules.castTo})`
+    }
+    return this.withAlias(node, sql)
   }
 
   /**

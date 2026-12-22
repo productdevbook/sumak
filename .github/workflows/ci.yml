@@ -286,6 +286,7 @@ jobs:
           test/integration/dockerized/pg-versions.test.ts
           test/integration/dockerized/pg-types-roundtrip.test.ts
           test/integration/dockerized/pg-expressions.test.ts
+          test/integration/dockerized/pg-trigram.test.ts
           test/integration/dockerized/safe-plans-pg.test.ts
 
   live-mariadb:

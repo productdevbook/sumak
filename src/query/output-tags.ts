@@ -440,6 +440,13 @@ export class OutputTags {
   #callTag(call: FunctionCallNode, frame: Frame, key: string): OutputTag | undefined {
     if (this.#mariadb && isTextAggregateName(call.name)) return computed(key, undefined, "text")
     const [first] = call.args
+    if (call.rules !== undefined) {
+      const { result } = call.rules
+      if (typeof result === "object") return computed(key, result)
+      const tag = first && this.#tagOf(first, frame, key)
+      if (result === "argument") return tag
+      return computed(key, tag?.codec && result(tag.codec))
+    }
     switch (functionResult(call)) {
       case "count":
         return computed(key, countCodec)

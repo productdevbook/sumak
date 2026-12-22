@@ -131,21 +131,21 @@ export function validateDataType(dataType: string): void {
  * operators (`+ - * / < > = ~ ! @ # % ^ & | ? ` ASCII set), plus the
  * keyword operators that are commutative and useful in an EXCLUDE
  * constraint (`AND`, `OR` are deliberately omitted; they aren't
- * comparison operators). One-to-four-character runs are accepted;
+ * comparison operators). One-to-five-character runs are accepted;
  * longer chains are almost always either typos or smuggled-in
- * statement breaks.
+ * statement breaks. `--` and `/*` open a comment and are refused.
  *
  * Common operators this admits: `=`, `<`, `>`, `<=`, `>=`, `<>`, `!=`,
  * `&&` (range overlap), `<<`, `>>`, `&<`, `&>`, `<<=`, `>>=`, `?`,
  * `@>`, `<@`, `~`, `~*`, `!~`, `!~*`, `||`, `<->`, `->`, `->>`, `#>`,
- * `#>>`.
+ * `#>>`, `<->>>`.
  */
-const SAFE_OPERATOR_RE = /^[+\-*/<>=~!@#%^&|?`]{1,4}$/
+const SAFE_OPERATOR_RE = /^(?!.*(?:--|\/\*))[+\-*/<>=~!@#%^&|?`]{1,5}$/
 
 export function validateOperator(operator: string): void {
   if (!SAFE_OPERATOR_RE.test(operator)) {
     throw new UnsafeInputError(
-      `Unsafe SQL operator: ${quote(operator)}. Operators must be 1-4 punctuation characters.`,
+      `Unsafe SQL operator: ${quote(operator)}. Operators must be 1-5 punctuation characters that open no comment.`,
     )
   }
 }
