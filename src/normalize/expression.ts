@@ -1,12 +1,36 @@
 import { injectedBy, markInjected } from "../ast/injected.ts"
-import type { BinaryOpNode, ExpressionNode } from "../ast/nodes.ts"
-import { mapPreserve } from "../ast/walker.ts"
-import { assertNever } from "../errors.ts"
+import type { BinaryOpNode, ExpressionNode, SelectNode } from "../ast/nodes.ts"
+import { ASTWalker } from "../ast/walker.ts"
 import type { CNF, NormalizeOptions } from "./types.ts"
 import { DEFAULT_NORMALIZE_OPTIONS } from "./types.ts"
 
 /** Normalizes one expression; the same object comes back when there is nothing to do. */
 export type Step = (expr: ExpressionNode) => ExpressionNode
+
+/** Takes a step on the children of an expression. A query in it is normalized as a statement. */
+class Children extends ASTWalker {
+  readonly #step: Step
+
+  constructor(step: Step) {
+    super()
+    this.#step = step
+  }
+
+  of(expr: ExpressionNode): ExpressionNode {
+    if (expr.type !== "function_call") return super.visitExpression(expr)
+    const args = this.visitExpressions(expr.args)
+    const filter = expr.filter ? this.#step(expr.filter) : undefined
+    return args === expr.args && filter === expr.filter ? expr : { ...expr, args, filter }
+  }
+
+  override visitExpression(expr: ExpressionNode): ExpressionNode {
+    return this.#step(expr)
+  }
+
+  override visitSelect(node: SelectNode): SelectNode {
+    return node
+  }
+}
 
 /**
  * The normalization `options` ask for, as one walk from the leaves up: children are in normal form
@@ -27,7 +51,7 @@ export function stepOf(options: NormalizeOptions = {}): Step {
       case "binary_op":
         break
       default:
-        return recurse(expr, step)
+        return children.of(expr)
     }
     const { op } = expr
     if (flatten && (op === "AND" || op === "OR")) return logicalChain(expr, op, simplify, step)
@@ -43,6 +67,7 @@ export function stepOf(options: NormalizeOptions = {}): Step {
     }
     return left === expr.left && right === expr.right ? expr : { ...expr, left, right }
   }
+  const children = new Children(step)
   return step
 }
 
@@ -227,156 +252,4 @@ function isInt32(value: unknown): value is number {
 
 function isTrue(expr: ExpressionNode): boolean {
   return expr.type === "literal" && expr.value === true
-}
-
-/**
- * Recursively apply a transform to child expressions of any expression node.
- */
-function recurse(
-  expr: ExpressionNode,
-  transform: (e: ExpressionNode) => ExpressionNode,
-): ExpressionNode {
-  // Every case returns `expr` itself when no child was rewritten: callers compare with `===`.
-  switch (expr.type) {
-    case "binary_op": {
-      const left = transform(expr.left)
-      const right = transform(expr.right)
-      return left === expr.left && right === expr.right ? expr : { ...expr, left, right }
-    }
-    case "unary_op": {
-      const operand = transform(expr.operand)
-      return operand === expr.operand ? expr : { ...expr, operand }
-    }
-    case "is_null": {
-      const inner = transform(expr.expr)
-      return inner === expr.expr ? expr : { ...expr, expr: inner }
-    }
-    case "is_json": {
-      const inner = transform(expr.expr)
-      return inner === expr.expr ? expr : { ...expr, expr: inner }
-    }
-    case "between": {
-      const e = transform(expr.expr)
-      const low = transform(expr.low)
-      const high = transform(expr.high)
-      return e === expr.expr && low === expr.low && high === expr.high
-        ? expr
-        : { ...expr, expr: e, low, high }
-    }
-    case "in":
-      if (Array.isArray(expr.values)) {
-        const values = expr.values
-        // A list of parameters, the shape `in([1, 2, 3])` builds, holds nothing to rewrite.
-        let allParams = true
-        for (let i = 0; i < values.length; i++) {
-          if (values[i]!.type !== "param") {
-            allParams = false
-            break
-          }
-        }
-        const transformedExpr = transform(expr.expr)
-        if (allParams) {
-          return transformedExpr === expr.expr ? expr : { ...expr, expr: transformedExpr }
-        }
-        const newValues = mapPreserve(values, transform)
-        return transformedExpr === expr.expr && newValues === values
-          ? expr
-          : { ...expr, expr: transformedExpr, values: newValues }
-      }
-      // Subquery operand. Walking into a SelectNode here would require
-      // recursing through normalizeQuery, which the per-pass
-      // simplifiers don't do — keep them out and let the higher-level
-      // normalizeSelect handle the subquery's body.
-      {
-        const inner = transform(expr.expr)
-        return inner === expr.expr ? expr : { ...expr, expr: inner }
-      }
-    case "cast":
-    case "collate": {
-      const inner = transform(expr.expr)
-      return inner === expr.expr ? expr : { ...expr, expr: inner }
-    }
-    case "function_call": {
-      const args = mapPreserve(expr.args, transform)
-      const filter = expr.filter ? transform(expr.filter) : undefined
-      return args === expr.args && filter === expr.filter ? expr : { ...expr, args, filter }
-    }
-    case "case": {
-      const operand = expr.operand ? transform(expr.operand) : undefined
-      const whens = mapPreserve(expr.whens, (w) => {
-        const condition = transform(w.condition)
-        const result = transform(w.result)
-        return condition === w.condition && result === w.result ? w : { condition, result }
-      })
-      const else_ = expr.else_ ? transform(expr.else_) : undefined
-      return operand === expr.operand && whens === expr.whens && else_ === expr.else_
-        ? expr
-        : { ...expr, operand, whens, else_ }
-    }
-    case "aliased_expr": {
-      const inner = transform(expr.expr)
-      return inner === expr.expr ? expr : { ...expr, expr: inner }
-    }
-    case "json_access": {
-      const inner = transform(expr.expr)
-      return inner === expr.expr ? expr : { ...expr, expr: inner }
-    }
-    case "tuple": {
-      const elements = mapPreserve(expr.elements, transform)
-      return elements === expr.elements ? expr : { ...expr, elements }
-    }
-    case "array_expr": {
-      const elements = mapPreserve(expr.elements, transform)
-      return elements === expr.elements ? expr : { ...expr, elements }
-    }
-    case "full_text_search": {
-      const columns = mapPreserve(expr.columns, transform)
-      const query = transform(expr.query)
-      return columns === expr.columns && query === expr.query ? expr : { ...expr, columns, query }
-    }
-    case "window_function": {
-      const fn = transform(expr.fn) as typeof expr.fn
-      const partitionBy = mapPreserve(expr.partitionBy, transform)
-      const orderBy = mapPreserve(expr.orderBy, (o) => {
-        const e = transform(o.expr)
-        return e === o.expr ? o : { ...o, expr: e }
-      })
-      return fn === expr.fn && partitionBy === expr.partitionBy && orderBy === expr.orderBy
-        ? expr
-        : { ...expr, fn, partitionBy, orderBy }
-    }
-    case "quantified": {
-      // Operand is one of subquery | array_expr | param | raw — walk
-      // it so the inner columns / params go through the same
-      // simplification passes every other expression sees.
-      const operand = transform(expr.operand) as typeof expr.operand
-      return operand === expr.operand ? expr : { ...expr, operand }
-    }
-    case "grouping": {
-      const sets = mapPreserve(expr.sets, (s) => mapPreserve(s, transform))
-      return sets === expr.sets ? expr : { ...expr, sets }
-    }
-    case "date_interval": {
-      // Only `expr` carries a child ExpressionNode; `amount` / `unit`
-      // are scalars and don't participate in normalization.
-      const inner = transform(expr.expr)
-      return inner === expr.expr ? expr : { ...expr, expr: inner }
-    }
-    case "raw": {
-      if (expr.exprs === undefined) return expr
-      const exprs = mapPreserve(expr.exprs, transform)
-      return exprs === expr.exprs ? expr : { ...expr, exprs }
-    }
-    // Terminal / opaque nodes — no child expressions to walk.
-    case "column_ref":
-    case "literal":
-    case "param":
-    case "subquery":
-    case "exists":
-    case "star":
-    case "json_from":
-      return expr
-    default:
-      return assertNever(expr, "normalize.recurse")
-  }
 }

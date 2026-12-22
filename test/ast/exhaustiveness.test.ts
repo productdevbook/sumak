@@ -47,9 +47,7 @@ describe("AST exhaustiveness", () => {
       expect(() => mgr.transformNode(sel)).toThrow(UnreachableNodeError)
     })
 
-    it("normalize.recurse throws on unknown ExpressionNode kind", () => {
-      // foldConstants applies recurse under the hood when descending into
-      // a recognized parent (e.g. binary_op with a bogus child).
+    it("normalizeExpression throws on unknown ExpressionNode kind", () => {
       const literal: LiteralNode = { type: "literal", value: 1 }
       const parent: ExpressionNode = {
         type: "binary_op",

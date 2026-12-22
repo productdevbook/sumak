@@ -10,6 +10,63 @@ import {
   flattenLogical,
 } from "../../src/normalize/expression.ts"
 
+describe("the children of an expression", () => {
+  const sum: ExpressionNode = { type: "binary_op", op: "+", left: lit(1), right: lit(2) }
+  const query = { ...createSelectNode(), from: tableRef("t"), where: and(sum, lit(true)) }
+  const three = lit(3)
+
+  it.each<[string, ExpressionNode, ExpressionNode]>([
+    [
+      "the arguments and the filter of a call",
+      { type: "function_call", name: "f", args: [sum], filter: sum },
+      { type: "function_call", name: "f", args: [three], filter: three },
+    ],
+    [
+      "a tuple in a raw expression",
+      { type: "raw", sql: "?", params: [], exprs: [{ type: "tuple", elements: [sum] }] },
+      { type: "raw", sql: "?", params: [], exprs: [{ type: "tuple", elements: [three] }] },
+    ],
+    [
+      "the branches of a CASE",
+      { type: "case", whens: [{ condition: sum, result: col("a") }], else_: sum },
+      { type: "case", whens: [{ condition: three, result: col("a") }], else_: three },
+    ],
+    [
+      "the operand of IN (SELECT ...), not its query",
+      { type: "in", expr: sum, values: query, negated: false },
+      { type: "in", expr: three, values: query, negated: false },
+    ],
+  ])("are normalized: %s", (_name, expr, expected) => {
+    expect(normalizeExpression(expr)).toEqual(expected)
+  })
+
+  it.each<[string, ExpressionNode]>([
+    [
+      "the ORDER BY of a call",
+      {
+        type: "function_call",
+        name: "array_agg",
+        args: [col("a")],
+        orderBy: [{ expr: sum, direction: "ASC" }],
+      },
+    ],
+    [
+      "WITHIN GROUP of a call",
+      {
+        type: "function_call",
+        name: "mode",
+        args: [],
+        withinGroup: [{ expr: sum, direction: "ASC" }],
+      },
+    ],
+    ["the query of EXISTS", { type: "exists", query, negated: false }],
+    ["a scalar subquery", { type: "subquery", query }],
+    ["a list of parameters", { type: "in", expr: col("a"), values: [param(0, 1)], negated: false }],
+  ])("are left alone, and the same object comes back: %s", (_name, expr) => {
+    expect(normalizeExpression(expr)).toBe(expr)
+  })
+})
+
 describe("normalizeExpression", () => {
   describe("flatten AND/OR", () => {
     it("flattens nested AND", () => {
