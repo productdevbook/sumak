@@ -1,6 +1,4 @@
-import { capabilitiesFor } from "../dialect/capabilities.ts"
 import { unsupportedForm } from "../dialect/features.ts"
-import { MINIMUM_VERSIONS } from "../dialect/version.ts"
 import { IdentifierTooLongError, UnsafeInputError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
 import { quote as quoteInput } from "./quote.ts"
@@ -12,18 +10,13 @@ interface NameLimit {
   readonly bytes: boolean
 }
 
-const NAME_LIMITS: Readonly<Record<SQLDialect, NameLimit | null>> = (() => {
-  const of = (dialect: SQLDialect): NameLimit | null => {
-    const c = capabilitiesFor(dialect, MINIMUM_VERSIONS[dialect])
-    if (c.maxIdentifierLength === null || c.identifierLengthUnit === null) return null
-    return {
-      name: c.maxIdentifierLength,
-      alias: c.maxAliasLength ?? c.maxIdentifierLength,
-      bytes: c.identifierLengthUnit === "bytes",
-    }
-  }
-  return { pg: of("pg"), mysql: of("mysql"), sqlite: of("sqlite"), mssql: of("mssql") }
-})()
+/** The capabilities of each dialect, for code that knows a dialect by name only. @internal */
+export const NAME_LIMITS: Readonly<Record<SQLDialect, NameLimit | null>> = {
+  pg: { name: 63, alias: 63, bytes: true },
+  mysql: { name: 64, alias: 255, bytes: false },
+  sqlite: null,
+  mssql: { name: 128, alias: 128, bytes: false },
+}
 
 function assertLength(name: string, dialect: SQLDialect, alias: boolean): void {
   const limit = NAME_LIMITS[dialect]

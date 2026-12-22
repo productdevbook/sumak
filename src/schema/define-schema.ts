@@ -385,39 +385,36 @@ function enumsOf(input: SchemaInput<any>["enums"]): Record<string, readonly stri
   return enums
 }
 
+function assertTarget(
+  tables: Readonly<Record<string, NormalizedTable>>,
+  where: string,
+  table: string,
+  columns: readonly string[],
+): void {
+  const target = tables[table]
+  if (!target) {
+    throw new InvalidSchemaError(
+      `defineSchema: ${where} references table "${table}", which is not in tables`,
+    )
+  }
+  if (target.catalog !== undefined) {
+    throw new InvalidSchemaError(
+      `defineSchema: ${where} references table "${table}", which is in another database (catalog "${target.catalog}"); a foreign key cannot cross databases`,
+    )
+  }
+  for (const column of columns) {
+    if (!(column in target.columns)) {
+      throw new InvalidSchemaError(
+        `defineSchema: ${where} references column "${table}.${column}", which does not exist`,
+      )
+    }
+  }
+}
+
 function checkTables(
   tables: Readonly<Record<string, NormalizedTable>>,
   enums: Readonly<Record<string, readonly string[]>>,
 ): void {
-  const missing = (where: string, table: string, columns: readonly string[]): void => {
-    const target = tables[table]
-    if (!target) {
-      throw new InvalidSchemaError(
-        `defineSchema: ${where} references table "${table}", which is not in tables`,
-      )
-    }
-    if (target.catalog !== undefined) {
-      throw new InvalidSchemaError(
-        `defineSchema: ${where} references table "${table}", which is in another database (catalog "${target.catalog}"); a foreign key cannot cross databases`,
-      )
-    }
-    for (const column of columns) {
-      if (!(column in target.columns)) {
-        throw new InvalidSchemaError(
-          `defineSchema: ${where} references column "${table}.${column}", which does not exist`,
-        )
-      }
-    }
-  }
-  const own = (where: string, table: string, columns: readonly string[]): void => {
-    for (const column of columns) {
-      if (!(column in tables[table]!.columns)) {
-        throw new InvalidSchemaError(
-          `defineSchema: ${where} names column "${column}", which is not in "${table}"`,
-        )
-      }
-    }
-  }
   for (const [tableName, table] of Object.entries(tables)) {
     for (const [colName, col] of Object.entries(
       table.columns as Record<string, ColumnBuilder<any, any, any>>,
@@ -430,34 +427,51 @@ function checkTables(
       }
       assertWriteDefaults(col._def, `defineSchema: column "${tableName}.${colName}"`)
       const ref = col._def.references
-      if (ref) missing(`column "${tableName}.${colName}"`, ref.table, [ref.column])
+      if (ref) assertTarget(tables, `column "${tableName}.${colName}"`, ref.table, [ref.column])
     }
-    const constraints = table.constraints
-    const keyColumns = (def: unknown): readonly string[] =>
-      Array.isArray(def) ? def : ((def as { columns: readonly string[] }).columns ?? [])
-    if (constraints?.primaryKey) {
-      own(`the primary key of "${tableName}"`, tableName, keyColumns(constraints.primaryKey))
+    if (table.constraints !== undefined || table.indexes !== undefined) {
+      checkTableKeys(tableName, table, tables)
     }
-    for (const unique of constraints?.uniques ?? []) {
-      own(`a unique constraint of "${tableName}"`, tableName, keyColumns(unique))
+  }
+}
+
+function checkTableKeys(
+  tableName: string,
+  { columns: known, constraints, indexes }: NormalizedTable,
+  tables: Readonly<Record<string, NormalizedTable>>,
+): void {
+  const own = (where: string, columns: readonly string[]): void => {
+    for (const column of columns) {
+      if (!(column in known)) {
+        throw new InvalidSchemaError(
+          `defineSchema: ${where} names column "${column}", which is not in "${tableName}"`,
+        )
+      }
     }
-    for (const fk of constraints?.foreignKeys ?? []) {
-      const where = `the foreign key ${fk.name ? `"${fk.name}" ` : ""}of "${tableName}"`
-      own(where, tableName, fk.columns)
-      missing(where, fk.references.table, fk.references.columns)
-    }
-    for (const index of table.indexes ?? []) {
-      const where = `index "${index.name}" of "${tableName}"`
-      checkIndexEntries(where, index)
-      own(
-        where,
-        tableName,
-        index.columns.flatMap((c) =>
-          typeof c === "string" ? [c] : c.column === undefined ? [] : [c.column],
-        ),
-      )
-      if (index.include !== undefined) own(`the INCLUDE of ${where}`, tableName, index.include)
-    }
+  }
+  const keyColumns = (def: unknown): readonly string[] =>
+    Array.isArray(def) ? def : ((def as { columns: readonly string[] }).columns ?? [])
+  if (constraints?.primaryKey) {
+    own(`the primary key of "${tableName}"`, keyColumns(constraints.primaryKey))
+  }
+  for (const unique of constraints?.uniques ?? []) {
+    own(`a unique constraint of "${tableName}"`, keyColumns(unique))
+  }
+  for (const fk of constraints?.foreignKeys ?? []) {
+    const where = `the foreign key ${fk.name ? `"${fk.name}" ` : ""}of "${tableName}"`
+    own(where, fk.columns)
+    assertTarget(tables, where, fk.references.table, fk.references.columns)
+  }
+  for (const index of indexes ?? []) {
+    const where = `index "${index.name}" of "${tableName}"`
+    checkIndexEntries(where, index)
+    own(
+      where,
+      index.columns.flatMap((c) =>
+        typeof c === "string" ? [c] : c.column === undefined ? [] : [c.column],
+      ),
+    )
+    if (index.include !== undefined) own(`the INCLUDE of ${where}`, index.include)
   }
 }
 
@@ -500,6 +514,11 @@ function withView(state: State, name: string, node: CreateViewNode, typed: boole
     ...state,
     objects: { ...state.objects, views: { ...state.objects.views, [name]: node } },
   }
+}
+
+/** Whether a table key or a partition needs a look: a plain name in the default namespace does not. */
+function isNamespaced([key, { partitions }]: [string, NormalizedTable]): boolean {
+  return key === "" || key.includes(".") || partitions !== undefined
 }
 
 function checkNamespaces(
@@ -808,6 +827,36 @@ class SchemaImpl {
   }
 }
 
+/** The objects given to `defineSchema()` as nodes. */
+function withObjects(
+  tables: State,
+  input: Pick<SchemaInput, "views" | "functions" | "triggers" | "rls" | "policies">,
+): State {
+  let state = tables
+  for (const [name, node] of Object.entries(input.views ?? {})) {
+    if (node.type !== "create_view" || (!node.asSelect && !node.asRaw)) {
+      throw new InvalidSchemaError(
+        `defineSchema: view "${name}" must be a create_view node with a SELECT — use ddl(db).createView("${name}").asSelect(select).build()`,
+      )
+    }
+    if (node.name !== name) {
+      throw new InvalidSchemaError(
+        `defineSchema: view key "${name}" does not match its node name "${node.name}"`,
+      )
+    }
+    state = withView(state, name, Object.freeze({ ...node }), false)
+  }
+  for (const entry of input.functions ?? []) {
+    state = withFunction(state, "node" in entry ? entry.node : entry)
+  }
+  for (const node of input.triggers ?? []) state = withTrigger(state, node, false)
+  for (const [table, mode] of Object.entries(input.rls ?? {})) {
+    state = withRls(state, table, mode, "tables")
+  }
+  for (const node of input.policies ?? []) state = withPolicy(state, node)
+  return state
+}
+
 /**
  * The one typed description of a database. Tables and enums go in the object; views, functions,
  * triggers, row level security and policies are chained on, each typed by what came before it.
@@ -848,18 +897,25 @@ export function defineSchema<
       Object.fromEntries(
         Object.entries(tables).map(([name, entry]) => [
           name,
-          withEnumValues(normalizeTableEntry(entry), enums),
+          input.enums
+            ? withEnumValues(normalizeTableEntry(entry), enums)
+            : normalizeTableEntry(entry),
         ]),
       ),
     ),
   )
-  for (const [name, table] of Object.entries(normalized)) checkSqliteOptions(name, table)
-  checkNamespaces(schemas, normalized, sequences)
+  const lowered = Object.entries(normalized)
+  for (const [name, table] of lowered) {
+    if (table.withoutRowid || table.strict) checkSqliteOptions(name, table)
+  }
+  if (input.schemas || input.sequences || lowered.some(isNamespaced)) {
+    checkNamespaces(schemas, normalized, sequences)
+  }
   checkCatalogs(normalized)
   checkTables(normalized, enums)
   const roles = Object.freeze({ ...input.roles })
   const grants = Object.freeze([...(input.grants ?? [])])
-  checkRoles(roles, grants, normalized)
+  if (input.roles || input.grants) checkRoles(roles, grants, normalized)
 
   let state: State = {
     casing,
@@ -884,27 +940,9 @@ export function defineSchema<
         ? Object.freeze({})
         : checkedRelations(input.relations(relationHelpers), normalized),
   }
-  for (const [name, node] of Object.entries(input.views ?? {})) {
-    if (node.type !== "create_view" || (!node.asSelect && !node.asRaw)) {
-      throw new InvalidSchemaError(
-        `defineSchema: view "${name}" must be a create_view node with a SELECT — use ddl(db).createView("${name}").asSelect(select).build()`,
-      )
-    }
-    if (node.name !== name) {
-      throw new InvalidSchemaError(
-        `defineSchema: view key "${name}" does not match its node name "${node.name}"`,
-      )
-    }
-    state = withView(state, name, Object.freeze({ ...node }), false)
+  if (input.views || input.functions || input.triggers || input.rls || input.policies) {
+    state = withObjects(state, input)
   }
-  for (const entry of input.functions ?? []) {
-    state = withFunction(state, "node" in entry ? entry.node : entry)
-  }
-  for (const node of input.triggers ?? []) state = withTrigger(state, node, false)
-  for (const [table, mode] of Object.entries(input.rls ?? {})) {
-    state = withRls(state, table, mode, "tables")
-  }
-  for (const node of input.policies ?? []) state = withPolicy(state, node)
   return new SchemaImpl(state) as unknown as Schema<T, {}, {}, R, Rel, {}>
 }
 

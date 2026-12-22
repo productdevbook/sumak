@@ -1,6 +1,7 @@
 import { PG_ERRORS } from "../driver/error-readers.ts"
 import { pgColumnType } from "../printer/ddl-types.ts"
 import { PgPrinter } from "../printer/pg.ts"
+import { PG_CAPABILITIES } from "./capabilities.ts"
 import { makeDialect, rejectOptions } from "./make.ts"
 import { PG_REFUSED } from "./refused.ts"
 import type { Branded, Dialect } from "./types.ts"
@@ -50,6 +51,7 @@ export function pgDialect<const O extends PgOptions = {}>(options?: O): Dialect<
     refused: PG_REFUSED,
     errors: PG_ERRORS,
     columnType: pgColumnType,
+    capabilities: () => PG_CAPABILITIES,
     printer: (dialect) => new PgPrinter(dialect),
   })
 }

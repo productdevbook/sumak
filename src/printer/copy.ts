@@ -13,7 +13,7 @@ export function printCopy(node: InsertNode): string {
   return `COPY ${table.join(".")} (${columns.join(", ")}) FROM STDIN`
 }
 
-const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"))
+let hexOfByte: readonly string[] | undefined
 
 /** The text PostgreSQL reads `value` from; `undefined` is NULL. */
 function textOf(value: unknown): string | undefined {
@@ -22,8 +22,9 @@ function textOf(value: unknown): string | undefined {
   if (typeof value === "boolean") return value ? "t" : "f"
   if (value instanceof Date) return value.toISOString()
   if (value instanceof Uint8Array) {
+    hexOfByte ??= Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"))
     let hex = "\\x"
-    for (const byte of value) hex += HEX[byte]
+    for (const byte of value) hex += hexOfByte[byte]
     return hex
   }
   if (Array.isArray(value)) return `{${value.map(elementOf).join(",")}}`

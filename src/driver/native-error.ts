@@ -14,31 +14,12 @@ export interface NativeError {
   readonly columns: readonly string[] | undefined
 }
 
-const NETWORK: ReadonlySet<string | number | undefined> = new Set([
-  "ECONNRESET",
-  "ECONNREFUSED",
-  "ETIMEDOUT",
-  "EPIPE",
-  "ENOTFOUND",
-  // postgres.js
-  "CONNECTION_CLOSED",
-  "CONNECTION_DESTROYED",
-  "CONNECTION_ENDED",
-  "CONNECT_TIMEOUT",
-  // Bun.SQL
-  ...["POSTGRES", "MYSQL"].flatMap((name) =>
-    [
-      "CONNECTION_CLOSED",
-      "CONNECTION_FAILED",
-      "CONNECTION_REFUSED",
-      "CONNECTION_TIMEOUT",
-      "IDLE_TIMEOUT",
-      "LIFETIME_TIMEOUT",
-    ].map((what) => `ERR_${name}_${what}`),
-  ),
-])
+/** The codes of Node.js, of postgres.js and of Bun.SQL. */
+const NETWORK =
+  /^(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|ENOTFOUND|CONNECTION_(?:CLOSED|DESTROYED|ENDED)|CONNECT_TIMEOUT|ERR_(?:POSTGRES|MYSQL)_(?:CONNECTION_(?:CLOSED|FAILED|REFUSED|TIMEOUT)|(?:IDLE|LIFETIME)_TIMEOUT))$/
 
-export const isNetworkCode = (code: unknown): code is string => NETWORK.has(code as string)
+export const isNetworkCode = (code: unknown): code is string =>
+  typeof code === "string" && NETWORK.test(code)
 
 const READERS: Partial<Record<SQLDialect, ErrorReader>> = {}
 
@@ -61,7 +42,7 @@ export function readNativeError(driver: Driver, error: unknown): NativeError {
     // Reading an error must not replace it.
   }
   const nativeCode = given.nativeCode ?? reader?.codeOf(fields, message)
-  const kind = NETWORK.has(nativeCode)
+  const kind = isNetworkCode(nativeCode)
     ? "connection"
     : (reader?.kindOf(nativeCode, message) ?? "unknown")
   const names = reader?.namesOf(kind, fields, message)

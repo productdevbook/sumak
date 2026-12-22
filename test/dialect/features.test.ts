@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import * as defs from "../../src/dialect/feature-defs.ts"
-import { FEATURE_NAMES } from "../../src/dialect/feature-names.ts"
+import { featureNames } from "../../src/dialect/feature-names.ts"
 import {
   assertFeature,
   dialectsForFeature,
@@ -226,8 +226,8 @@ describe("dialect feature matrix", () => {
       expect(FEATURES).toEqual({ ...defs })
     })
 
-    it("FEATURE_NAMES holds the names of FEATURES", () => {
-      expect(FEATURE_NAMES).toEqual(Object.keys(FEATURES))
+    it("featureNames() holds the names of FEATURES", () => {
+      expect([...featureNames()]).toEqual(Object.keys(FEATURES))
     })
 
     it.each([
