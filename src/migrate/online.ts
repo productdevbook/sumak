@@ -7,7 +7,8 @@ import type {
 import { splitTableKey } from "../schema/table-key.ts"
 import type { IndexDef, NormalizedTable } from "../schema/table.ts"
 import { notNullCheckName, tableConstraintName } from "../utils/constraint-name.ts"
-import { derivedConstraints, dropIndexNode, materializeConstraints, tableRefOf } from "./diff.ts"
+import { derivedConstraints, materializeConstraints } from "./constraints.ts"
+import { dropIndexNode, tableRefOf } from "./diff.ts"
 import type { TableDiff } from "./diff.ts"
 
 /** What the schema cannot say about a live PostgreSQL table and a plan has to know. */

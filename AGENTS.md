@@ -73,12 +73,12 @@ src/introspect/
   filter.ts generate.ts index.ts keys.ts mssql.ts mysql.ts own-type.ts parens.ts pg-namespaces.ts
   pg-objects.ts pg-roles.ts pg-sequences.ts pg.ts sqlite-sql.ts sqlite.ts types.ts
 src/migrate/
-  data-checks.ts db.ts diff.ts file-errors.ts file-rebuild.ts files.ts history-table.ts history.ts
-  lift-keys.ts lint.ts live-differences.ts live-mssql.ts live-mysql.ts live-pg.ts live-shared.ts
-  live-sql.ts live-sqlite.ts live-tables.ts live.ts lock.ts lower.ts migrator.ts online.ts
-  plan-changes.ts rebuild-sqlite.ts renames.ts run-rebuild.ts runner.ts schema-namespaces.ts
-  schema-objects.ts schema-policies.ts schema-roles.ts schema-routines.ts snapshot-file.ts
-  snapshot.ts split-sql.ts sqlite-text.ts
+  constraints.ts data-checks.ts db.ts diff.ts file-errors.ts file-rebuild.ts files.ts
+  history-table.ts history.ts lift-keys.ts lint.ts live-differences.ts live-mssql.ts live-mysql.ts
+  live-pg.ts live-shared.ts live-sql.ts live-sqlite.ts live-tables.ts live.ts lock.ts lower.ts
+  migrator.ts online.ts plan-changes.ts rebuild-sqlite.ts renames.ts run-rebuild.ts runner.ts
+  schema-namespaces.ts schema-objects.ts schema-policies.ts schema-roles.ts schema-routines.ts
+  snapshot-file.ts snapshot.ts split-sql.ts sqlite-text.ts
 src/normalize/
   expression.ts index.ts query.ts types.ts
 src/ns/
