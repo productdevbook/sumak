@@ -102,7 +102,6 @@ describe("the release", () => {
     expect(scripts.release).toMatch(/bumpp .*--commit .*--execute 'bun run changelog'$/)
   })
 
-  it("only the publish job can ask for an identity, in the npm environment", () => {
   it("only the publish and the Pages job can ask for an identity, each in its environment", () => {
     const holders = all.flatMap(([, workflow]) =>
       Object.entries(workflow.jobs)
