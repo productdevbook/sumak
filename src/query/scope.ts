@@ -4,6 +4,7 @@ import { UnknownAliasError, UnknownColumnError } from "../errors.ts"
 import type { Problem } from "../problem.ts"
 import { column } from "./expression.ts"
 import type { Expression } from "./expression.ts"
+import { sharedRows } from "./known-columns.ts"
 import type { ScopeSource } from "./known-columns.ts"
 
 /** The tables a query can see: alias -> the row that alias contributes. */
@@ -131,19 +132,34 @@ export class SharedScope {
 /** Names that `await`, `JSON.stringify()` and log tools read from any object. */
 const PROBED: ReadonlySet<string> = new Set(["then", "toJSON", "$$typeof"])
 
+/** An alias is written in the code; a program that makes them up gets rows of its own. */
+const MOST_ALIASES = 100
+
+/** The row of a table of the schema is made once for each alias, so its columns are too. */
 function columnsOf(source: ScopeSource): object {
+  const shared = sharedRows(source.columns)
+  if (shared === undefined) return rowOf(source)
+  let row = shared.get(source.alias)
+  if (row === undefined) {
+    row = rowOf(source)
+    if (shared.size < MOST_ALIASES) shared.set(source.alias, row)
+  }
+  return row
+}
+
+function rowOf(source: ScopeSource): object {
+  const { alias, columns: known } = source
   const cache = new Map<string, Expression<unknown>>()
   return new Proxy(Object.create(null) as object, {
     get(_target, name) {
       if (typeof name === "symbol") return undefined
       let expr = cache.get(name)
       if (expr === undefined) {
-        const known = source.columns
         if (known !== undefined && !known.has(name)) {
           if (PROBED.has(name)) return undefined
-          throw new UnknownColumnError({ table: source.alias, column: name, known: known.names() })
+          throw new UnknownColumnError({ table: alias, column: name, known: known.names() })
         }
-        expr = column(name, source.alias)
+        expr = Object.freeze(column(name, alias))
         cache.set(name, expr)
       }
       return expr
