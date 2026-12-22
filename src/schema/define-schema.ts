@@ -23,6 +23,7 @@ import { buildNameMap, keepNameMap, nameMapOf } from "./name-map.ts"
 import type { Casing } from "./name-map.ts"
 import type { NamedEnum } from "./named-enum.ts"
 import { functionKey, policyKey, triggerKey } from "./object-keys.ts"
+import { partitionKey } from "./partitions.ts"
 import { checkedRelations, keepRelations, relationHelpers, relationsOf } from "./relations.ts"
 import type { CheckRelations, RelationHelpers, RelationsConfig } from "./relations.ts"
 import { isGrantDef, isRoleDef } from "./role.ts"
@@ -538,6 +539,9 @@ function checkNamespaces(
   }
   for (const [key, table] of Object.entries(tables)) {
     qualified("table", key, table.catalog !== undefined)
+    for (const name of Object.keys(table.partitions ?? {})) {
+      qualified("partition", partitionKey(key, name), table.catalog !== undefined)
+    }
   }
   for (const [key, def] of Object.entries(sequences)) {
     qualified("sequence", key)

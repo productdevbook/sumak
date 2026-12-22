@@ -232,6 +232,14 @@ describe("a definition PostgreSQL would refuse", () => {
     expect(() => sqlOf(options)).toThrow(message)
   })
 
+  it.each([
+    ["other.old", /partition "other.old" is in namespace "other", which is not listed in schemas/],
+    ["a.b.c", /more than one dot/],
+    ["", /empty part/],
+  ])("a partition called %o", (name, message) => {
+    expect(() => make({ ...range, partitions: { [name]: "default" } })).toThrow(message)
+  })
+
   it("a primary key or a unique on another column", () => {
     const ddlOf = (id: typeof columns.id) => () =>
       generateDDL(

@@ -1,8 +1,9 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { beforeEach, describe, expect, it } from "vitest"
 
+import { countDropped } from "../../src/cli/commands/plan-summary.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { InvalidMigrationPlanError } from "../../src/errors.ts"
+import { InvalidConfigError, InvalidMigrationPlanError } from "../../src/errors.ts"
 import { generateSchemaCode } from "../../src/introspect/generate.ts"
 import { introspectPg } from "../../src/introspect/pg.ts"
 import { readLiveSchema } from "../../src/migrate/live.ts"
@@ -112,6 +113,29 @@ describe("partitions on PostgreSQL", () => {
     const { live, steps } = await plan(make())
     expect(steps).toEqual([])
     expect(live.removals).toEqual([])
+  })
+
+  it("counts the rows of a partition it would drop", async () => {
+    const db = await push(make({ events_2025: P2025, events_2026: P2026 }))
+    await db
+      .insertInto("events")
+      .values({ id: 1, createdAt: new Date("2025-02-01T00:00:00Z") })
+      .exec()
+    const { made } = await plan(make({ events_2026: P2026 }), { allowDestructive: true })
+    expect(await countDropped(db, made.nodes, undefined)).toEqual([
+      expect.objectContaining({ object: "events_2025", rows: 1 }),
+    ])
+  })
+
+  it("leaves an excluded partition alone, and refuses to declare one", async () => {
+    await push(make({ events_2025: P2025, events_2026: P2026 }))
+    const kept = make({ events_2026: P2026 })
+    const live = await readLiveSchema(connect(kept), kept, { exclude: ["events_2025"] })
+    expect(live.removals).toEqual([])
+    expect(planMigration(connect(kept), live.before, kept).steps).toEqual([])
+    await expect(readLiveSchema(connect(kept), kept, { exclude: ["events_2026"] })).rejects.toThrow(
+      InvalidConfigError,
+    )
   })
 
   it("refuses another key, and warns when the schema has none", async () => {

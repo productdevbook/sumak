@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { generateSchemaCode } from "../../src/introspect/generate.ts"
 import { parsePartitionBound } from "../../src/introspect/pg-partitions.ts"
 
 describe("parsePartitionBound", () => {
@@ -20,4 +21,26 @@ describe("parsePartitionBound", () => {
   ])("%s", (text, expected) => {
     expect(parsePartitionBound(text)).toEqual(expected)
   })
+})
+
+it("generated code lists the namespace of a partition", () => {
+  const id = {
+    name: "id",
+    dataType: "integer",
+    nullable: false,
+    isPrimaryKey: true,
+    isUnique: false,
+  }
+  const code = generateSchemaCode({
+    dialect: "pg",
+    tables: [
+      {
+        name: "events",
+        columns: [id],
+        partitionBy: { range: ["id"] },
+        partitions: { "archive.events_old": { to: 10 }, events_rest: "default" },
+      },
+    ],
+  })
+  expect(code).toContain('schemas: ["archive"]')
 })

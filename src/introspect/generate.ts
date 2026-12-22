@@ -3,7 +3,7 @@ import { INTEGER_KEY } from "../schema/fts5.ts"
 import { camel, roundTrips, snake as snakeOf } from "../schema/name-map.ts"
 import { resolveRole, TABLE_PRIVILEGES } from "../schema/role.ts"
 import { resolveSequence } from "../schema/sequence.ts"
-import { joinTableKey } from "../schema/table-key.ts"
+import { joinTableKey, splitTableKey } from "../schema/table-key.ts"
 import type { Fts5Options } from "../schema/table.ts"
 import type {
   IntrospectedColumn,
@@ -154,7 +154,14 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
   const includeImport = opts.includeImport ?? true
   const names = naming(schema, opts.casing ?? "auto")
   const jsonTypes = resolveTypes(schema, opts.types ?? {})
-  const namespaces = schema.schemas ?? []
+  const namespaces = [
+    ...new Set([
+      ...(schema.schemas ?? []),
+      ...schema.tables.flatMap((t) =>
+        Object.keys(t.partitions ?? {}).flatMap((name) => splitTableKey(name).schema ?? []),
+      ),
+    ]),
+  ]
   const sequences = schema.sequences ?? []
   const roles = schema.roles ?? []
   const grants = schema.grants ?? []
