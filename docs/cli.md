@@ -189,6 +189,7 @@ sumak migrate push
 
 - table and column comments are set only when created;
 - an existing view on MySQL and MariaDB, and an existing materialized view on PostgreSQL, is not compared: `--recreate-views` drops and creates each of them again;
+- a collation, a deferrable key or an `ON UPDATE CURRENT_TIMESTAMP` that the schema does not mention, which [stays as it is](./schema.md#collation);
 - a foreign key to an excluded table;
 - on SQLite, a live column type that SQLite reads differently from the schema's, and on MySQL a `timestamp` column where the schema wants `datetime(6)`.
 

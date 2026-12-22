@@ -355,6 +355,15 @@ Two type errors have another text, which matters only to a test that compares it
 
 `.cascade()` and `.restartIdentity()` stay as they are. `tsc` finds every call.
 
+### Migrations keep what the schema does not mention
+
+A plan against a live database, such as that of `migrate push`, leaves these alone and prints a warning where the schema does not say them. If you change nothing, a plan has fewer steps than before.
+
+- **Deferrable keys.** A foreign key or a unique key that is `DEFERRABLE` stays so, where PostgreSQL got a drop and an add and SQLite refused the rebuild; [`.deferrable(false)`](./docs/schema.md#keys-checked-at-commit) changes it back.
+- **Collations.** A column keeps its `COLLATE`, where a type change reset it and SQLite refused the rebuild; [`.collate()`](./docs/schema.md#collation) with the name of the default changes it back.
+- **`ON UPDATE CURRENT_TIMESTAMP`.** A MySQL column keeps the clause, where the plan had a `MODIFY COLUMN` that took it off; [`.onUpdateNow(false)`](./docs/schema.md#a-timestamp-the-database-updates) still does.
+- **Introspection.** `sumak introspect` now writes these properties and the materialized views of PostgreSQL with [their indexes](./docs/schema-as-code.md#indexes-on-a-materialized-view), so its output changes and `introspect --check` exits 2 until you write the file again.
+
 ### New in 1.0
 
 - [`CREATE`, `ALTER` and `DROP SEQUENCE` on MariaDB](./docs/ddl.md#sequences).

@@ -138,17 +138,17 @@ for (const f of lintPlan(plan, { dialect: db.dialect })) {
 
 A finding has `code`, `severity`, `step` (the position in `plan.steps`), `table`, `column`, `message` and `safe`.
 
-| `code`                 | What the step does                                                | Database   |
-| ---------------------- | ----------------------------------------------------------------- | ---------- |
-| `set-not-null`         | makes a column NOT NULL and reads every row under a lock          | all        |
-| `narrow-type`          | changes a column to a type that holds less                        | all        |
-| `table-rewrite`        | writes every row again                                            | all        |
-| `index-not-concurrent` | builds an index while writes wait                                 | PostgreSQL |
-| `fk-not-valid`         | adds a foreign key and checks every row under a lock              | PostgreSQL |
-| `check-not-valid`      | adds a CHECK and checks every row under a lock                    | PostgreSQL |
-| `add-unique`           | adds a unique key, which fails on duplicates                      | all        |
-| `rename-candidate`     | drops one column and adds another: a rename would keep the values | all        |
-| `drop-index`           | drops an index queries may use; its `severity` is `"info"`        | all        |
+| `code`                 | What the step does                                                      | Database   |
+| ---------------------- | ----------------------------------------------------------------------- | ---------- |
+| `set-not-null`         | makes a column NOT NULL and reads every row under a lock                | all        |
+| `narrow-type`          | changes a column to a type that holds less                              | all        |
+| `table-rewrite`        | writes every row again, or the indexes of a column with a new collation | all        |
+| `index-not-concurrent` | builds an index while writes wait                                       | PostgreSQL |
+| `fk-not-valid`         | adds a foreign key and checks every row under a lock                    | PostgreSQL |
+| `check-not-valid`      | adds a CHECK and checks every row under a lock                          | PostgreSQL |
+| `add-unique`           | adds a unique key, which fails on duplicates                            | all        |
+| `rename-candidate`     | drops one column and adds another: a rename would keep the values       | all        |
+| `drop-index`           | drops an index queries may use; its `severity` is `"info"`              | all        |
 
 ## Constraints without a long lock: `safe`
 

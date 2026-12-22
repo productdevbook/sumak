@@ -31,6 +31,7 @@ Per-dialect entry points: `introspectPg`, `introspectMysql`, `introspectSqlite`,
 - Identity columns: PostgreSQL `GENERATED ALWAYS` or `BY DEFAULT AS IDENTITY` is written as `generatedAlwaysAsIdentity()` or `generatedByDefaultAsIdentity()`. A SQL Server `IDENTITY` with a seed or increment other than 1, or on `smallint`, is `generatedAlwaysAsIdentity({ startWith, incrementBy })`; `IDENTITY(1,1)` on `int` and `bigint` stays `serial()`.
 - PostgreSQL arrays as `.array(n)`, and the factories of `sumak/pg` imported from there. A type that no factory prints exactly (PostgreSQL `money` or `time(3)`, MySQL `datetime(3)` or `timestamp`, SQL Server `varchar(n)`) is written as a `customType` declared at the top of the file.
 - Column types of MySQL, SQLite and SQL Server: `tinyint`, `mediumint`, `decimal(p, s)`, `nvarchar(n)`, `datetime2`, `money` and `blob` are written with their own factories. MySQL `datetime(6)` is `timestamp()`.
+- Collations other than the default as `.collate()`, deferrable foreign keys (PostgreSQL, SQLite) and unique keys (PostgreSQL) with their `deferrable`, and MySQL `ON UPDATE CURRENT_TIMESTAMP` as `.onUpdateNow()`.
 - A MySQL `ENUM`, and on PostgreSQL and SQLite a CHECK named `<table>_<column>_check` that holds a text column to a list of values, is `text().oneOf([...])`.
 
 ## Choosing what is read
