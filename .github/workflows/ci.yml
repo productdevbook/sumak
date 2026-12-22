@@ -503,9 +503,11 @@ jobs:
           - clients: oldest
             node: "22.13.0"
             bun: "1.3.0"
+            bun-sql: "1.5.0"
           - clients: newest
             node: "24"
             bun: latest
+            bun-sql: latest
     services:
       mysql:
         image: mysql:8.4
@@ -568,9 +570,14 @@ jobs:
           test/drivers/conformance/better-sqlite3.test.ts
           test/drivers/conformance/mssql.test.ts
           test/drivers/conformance/mysql2.test.ts
+          test/drivers/conformance/neon-http.test.ts
           test/drivers/conformance/node-sqlite.test.ts
           test/drivers/conformance/pg.test.ts
           test/drivers/conformance/pglite.test.ts
+          test/drivers/conformance/postgres-js.test.ts
+          test/drivers/neon-http.test.ts
+          test/integration/dockerized/neon-http.test.ts
+          test/integration/dockerized/postgres-js.test.ts
           test/drivers/node-sqlite.test.ts
           test/drivers/pglite.test.ts
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -581,8 +588,19 @@ jobs:
         if: ${{ !cancelled() }}
         run: >-
           bun test --timeout 60000
+          ./test/drivers/conformance/bun-sql.test.ts
           ./test/drivers/conformance/bun-sqlite.test.ts
           ./test/drivers/bun-sqlite.test.ts
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: ${{ !cancelled() }}
+        with:
+          bun-version: ${{ matrix.bun-sql }}
+      - name: 🧪 Bun.SQL on Bun ${{ matrix.bun-sql }}
+        if: ${{ !cancelled() }}
+        run: >-
+          bun test --timeout 60000
+          ./test/drivers/conformance/bun-sql.test.ts
+          ./test/drivers/bun-sql.test.ts
 
   pack:
     runs-on: ubuntu-latest

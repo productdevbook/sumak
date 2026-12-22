@@ -5,9 +5,15 @@ import { describe, expect, it } from "vitest"
 
 import type { Driver } from "../../src/driver/types.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
+import { bunSqlDriver } from "../../src/drivers/bun-sql.ts"
+import { bunSqliteDriver } from "../../src/drivers/bun-sqlite.ts"
 import { mssqlDriver } from "../../src/drivers/mssql.ts"
 import { mysql2Driver } from "../../src/drivers/mysql2.ts"
+import { neonHttpDriver } from "../../src/drivers/neon-http.ts"
+import { nodeSqliteDriver } from "../../src/drivers/node-sqlite.ts"
 import { pgDriver } from "../../src/drivers/pg.ts"
+import { pgliteDriver } from "../../src/drivers/pglite.ts"
+import { postgresJsDriver } from "../../src/drivers/postgres-js.ts"
 
 const PAGE = "docs/runtime-guarantees.md"
 
@@ -33,6 +39,21 @@ const made: [name: string, how: string, driver: Driver][] = [
   ],
   ["mssqlDriver", "a pool", mssqlDriver({ request() {}, transaction() {} } as never)],
   ["betterSqlite3Driver", "a database", betterSqlite3Driver({ prepare() {}, exec() {} } as never)],
+  ["nodeSqliteDriver", "a database", nodeSqliteDriver({ prepare() {}, exec() {} } as never)],
+  ["bunSqliteDriver", "a database", bunSqliteDriver({ prepare() {}, exec() {} } as never)],
+  ["pgliteDriver", "a client", pgliteDriver(client as never)],
+  ["postgresJsDriver", "a client", postgresJsDriver({} as never)],
+  ["neonHttpDriver", "a client", neonHttpDriver({} as never)],
+  [
+    "bunSqlDriver",
+    "a client of PostgreSQL",
+    bunSqlDriver({ options: { adapter: "postgres" } } as never),
+  ],
+  [
+    "bunSqlDriver",
+    "a client of MySQL or MariaDB",
+    bunSqlDriver({ options: { adapter: "mysql" } } as never),
+  ],
 ]
 
 interface Table {
@@ -66,7 +87,7 @@ const shipped = Object.keys(
   .filter((entry) => entry.startsWith("./drivers/"))
   .flatMap((entry) => {
     const source = readFileSync(`src/${entry.slice(2)}.ts`, "utf8")
-    return [...source.matchAll(/^export function (\w+Driver)\(/gm)].map((match) => match[1]!)
+    return [...source.matchAll(/^export function (\w+Driver)[(<]/gm)].map((match) => match[1]!)
   })
   .sort()
 

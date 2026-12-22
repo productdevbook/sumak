@@ -116,6 +116,24 @@ declare module "better-sqlite3" {
     close(): this
   }
 }
+declare module "bun" {
+  interface Queryable {
+    unsafe(query: string, values?: any[]): any
+  }
+  interface ReservedSQL extends Queryable {
+    begin(work: (trx: Queryable) => Promise<any>): Promise<any>
+    begin(modes: string, work: (trx: Queryable) => Promise<any>): Promise<any>
+    release(): Promise<void>
+    close(): Promise<void>
+  }
+  export class SQL {
+    constructor(url: string)
+    options: { adapter?: string }
+    unsafe(query: string, values?: any[]): any
+    reserve(options?: { signal?: AbortSignal }): Promise<ReservedSQL>
+    close(): Promise<void>
+  }
+}
 declare module "bun:sqlite" {
   export class Database {
     constructor(filename?: string)
@@ -136,6 +154,23 @@ declare module "@electric-sql/pglite" {
     transaction<T>(fn: (tx: Pick<PGlite, "query">) => Promise<T>): Promise<T>
     close(): Promise<void>
   }
+}
+declare module "@neondatabase/serverless" {
+  export function neon(url: string): {
+    query(text: string, params?: any[], options?: object): Promise<any>
+    transaction(queries: any[], options?: object): Promise<any>
+  }
+}
+declare module "postgres" {
+  interface Queryable {
+    unsafe(query: string, parameters?: any[], options?: object): any
+    typed(value: string | null, oid: number): unknown
+  }
+  interface Sql extends Queryable {
+    reserve(): Promise<Queryable & { release(): void }>
+    end(): Promise<void>
+  }
+  export default function postgres(url: string): Sql
 }
 declare module "@opentelemetry/api" {
   export const context: { active(): unknown }
