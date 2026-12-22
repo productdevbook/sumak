@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { placeholder } from "../../src/builder/compiled.ts"
+import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { StatementInfo, describeStatement, statementInfoOf } from "../../src/driver/statement.ts"
 import type { QueryEvent } from "../../src/driver/types.ts"
@@ -41,6 +42,28 @@ describe("describeStatement", () => {
     const query = { sql: "SELECT 1", params: [] }
     expect(describeStatement(query, undefined)).toBe(query)
     expect(statementInfoOf(query)).toBeUndefined()
+  })
+})
+
+describe("what a compiled query returns", () => {
+  it("is a new plain object at every call, with its own parameters and its info", () => {
+    const db = sumak({
+      dialect: mssqlDialect(),
+      schema: defineSchema({ tables: { users: { id: serial().primaryKey(), name: text() } } }),
+    })
+    const byName = db
+      .selectFrom("users")
+      .select("id")
+      .where(({ users }) => users.name.eq(placeholder("name")))
+      .toCompiled<{ name: string }>()
+    const ann = byName({ name: "Ann" })
+    const bob = byName({ name: "Bob" })
+    expect(bob).not.toBe(ann)
+    expect([ann.params, bob.params]).toEqual([["Ann"], ["Bob"]])
+    expect(Reflect.ownKeys(ann)).toEqual(["sql", "params", "paramTypes"])
+    expect(Object.getPrototypeOf(ann)).toBe(Object.prototype)
+    expect(statementInfoOf(ann)?.facts).toMatchObject({ operation: "SELECT", table: "users" })
+    expect(statementInfoOf(bob)?.facts).toMatchObject({ operation: "SELECT", table: "users" })
   })
 })
 

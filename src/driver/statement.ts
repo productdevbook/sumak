@@ -258,6 +258,11 @@ class Described extends Itself {
   }
 }
 
+/** `describeStatement` for a query the caller has just made, which nothing else has touched. */
+export function describeNew(query: CompiledQuery, info: StatementInfo): CompiledQuery {
+  return new Described(query, info) as CompiledQuery
+}
+
 /** Attaches `info` where neither a spread nor an equality check sees it. */
 export function describeStatement(
   query: CompiledQuery,
