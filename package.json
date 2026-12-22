@@ -1,6 +1,6 @@
 {
   "name": "sumak",
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0-rc.3",
   "description": "Type-safe SQL query builder with powerful SQL printers. Zero dependencies, tree-shakeable. Pure TypeScript.",
   "keywords": [
     "database",

@@ -2,6 +2,26 @@
 
 Written by `scripts/changelog.ts` from the commits of each release. The code to change for a breaking change is in [MIGRATION.md](MIGRATION.md).
 
+## 1.0.0-rc.3 (2026-12-22)
+
+### Breaking
+
+- triggers on every database and FTS5 tables on SQLite ([#336](https://github.com/productdevbook/sumak/pull/336)). Migrate: [Searches on SQLite](MIGRATION.md#searches-on-sqlite)
+- deferrable keys, collations, ON UPDATE CURRENT_TIMESTAMP and indexes on materialized views ([#333](https://github.com/productdevbook/sumak/pull/333)). Migrate: [Migrations keep what the schema does not mention](MIGRATION.md#migrations-keep-what-the-schema-does-not-mention)
+- one copy of each helper, tests beside their subject, and no truncateTable() ([#327](https://github.com/productdevbook/sumak/pull/327)). Migrate: [truncateTable() is truncate()](MIGRATION.md#truncatetable-is-truncate)
+
+### Features
+
+- computed fields, partitioned tables and a driver for the RDS Data API ([#339](https://github.com/productdevbook/sumak/pull/339))
+- PostGIS, typed ranges and pg_trgm ([#332](https://github.com/productdevbook/sumak/pull/332))
+- read replicas and db.listen() ([#331](https://github.com/productdevbook/sumak/pull/331))
+- filter and count by a relation ([#330](https://github.com/productdevbook/sumak/pull/330))
+- write rows keep the declaration of their column, and the checks use TypeScript 7.1 ([#326](https://github.com/productdevbook/sumak/pull/326))
+
+### Fixes
+
+- no page tells a reader to run the codemod before it is on npm ([#329](https://github.com/productdevbook/sumak/pull/329))
+
 ## 1.0.0-rc.2 (2026-12-22)
 
 ### Breaking
