@@ -339,7 +339,8 @@ bun run types:budget   # instantiations on 10 / 50 / 100 tables, fails above +15
 bun run size           # gzipped size per dialect, fails above +5 % (after bun run build); --update rewrites it
 bun run smoke <cell> <tgz>   # install a packed tarball in an empty project and use it
 bun run agents:tree    # rewrite the file tree in this file from git ls-files src; agents:check fails when it is stale
-bun run release        # test && build && bumpp (tag push triggers npm publish in CI)
+bun run changelog      # write the CHANGELOG.md section of the version in package.json from the commits since the last tag; --check only checks them
+bun run release        # changelog --check && test && build && bumpp, which runs changelog before the release commit (tag push triggers npm publish in CI)
 ```
 
 ## Code Conventions
@@ -365,7 +366,8 @@ bun run release        # test && build && bumpp (tag push triggers npm publish i
 
 - **Framework:** vitest, in four projects (see `vitest.config.ts`): `unit` (shared module graph), `isolated` (files that touch globals, `process`, `vi` or node I/O, plus `bench/`), `pglite` (files that boot PGlite, max 4 workers) and `pglite-isolated` (PGlite files that also touch globals; runs last)
 - **Where checks run:** in the PR's CI workflow, not on the dev server. Agents run only `bun run lint`
-- **CI:** `ci.yml` is also the release gate: `release.yml` calls it on the tagged commit and publishes the tarball its `pack` job made. `pack` runs publint, attw and `test/package/` on that tarball; `workerd` also runs the driver contract inside a worker with a D1 binding; `smoke` and `workerd` install it on Node 22.12 / 24 / 26, Bun, Deno, workerd and TypeScript 5.9 / 7; `examples` type-checks and runs every directory of `examples/` from it next to PostgreSQL; `links` runs lychee over README, MIGRATION and the examples; `zizmor` audits the workflows. Actions are pinned by commit SHA
+- **CI:** `ci.yml` is also the release gate: `release.yml` calls it on the tagged commit and publishes the tarball its `pack` job made. `pack` runs publint, attw and `test/package/` on that tarball; `workerd` also runs the driver contract inside a worker with a D1 binding; `smoke` and `workerd` install it on Node 22.12 / 24 / 26, Bun, Deno, workerd and TypeScript 5.9 / 7; `examples` type-checks and runs every directory of `examples/` from it next to PostgreSQL; `links` runs lychee over README, MIGRATION, STABILITY and the examples; `zizmor` audits the workflows. Actions are pinned by commit SHA
+- **Pull requests:** `pull-request.yml` checks the title and description, which the squash commit takes: a `!` needs a description and a trailer `Migration: #<anchor>` naming a heading of MIGRATION.md (`scripts/changelog.ts`). A change under `bench/__snapshots__/` needs the label `sql-output`. `release.yml` runs the changelog check again before it publishes and makes the GitHub release notes from `CHANGELOG.md`. `STABILITY.md` is the promise for 1.0
 - **CI servers:** `live-servers` runs MySQL 8.4 / 9.7, SQL Server 2019 / 2022 / 2025 and PostgreSQL 16 with pgvector; `live-postgres` runs PostgreSQL 15 to 19; `live-mariadb` runs MariaDB 10.11, 11.4, 11.8 and 12.3; `live-sqlite` runs SQLite 3.45.0 (built into better-sqlite3) and the bundled one. Each cell names its version in `LIVE_<ENGINE>_VERSION`; a suite takes its dialect from `test/helpers/live-server.ts`, so it is built for the server it runs on
 - **Drivers:** every `./drivers/*` export has `test/drivers/conformance/<name>.test.ts`, which runs `driverContract()` of `sumak/testing`; `test/package/exports.test.ts` fails without it, or when CI does not run it. A driver of the Bun runtime has its tests in `test/**/bun-*.test.ts`: they import `bun:test`, vitest skips them, `test/types/bun` type-checks them and the last steps of the `drivers` job run them (`bun-sql` on Bun 1.5.0 in the oldest cell). The `drivers` job has two cells: the oldest client of each range in `peerDependencies` on Node 22.13.0 and Bun 1.3.0, and the newest on Node 24 and the latest Bun; a new driver adds its files to those steps, not a job. A new driver is an adapter in `src/drivers/`, its conformance test, the export and the optional peer in `package.json`, and a row in `scripts/driver-table.ts`
 - **Project agents:** `.claude/agents/` holds `core-engineer` (src, test, bench) and `docs-engineer` (README, AGENTS.md, examples)
@@ -379,4 +381,4 @@ bun run release        # test && build && bumpp (tag push triggers npm publish i
 - **No code without tests** — PR must include tests for all new/changed code
 - Run all: `bun run test`
 - Run single: `bunx vitest run test/<path>.test.ts`
-- **Current:** 764 test files (`find test -name "*.test.ts"`); test count not re-measured, CI reports it
+- **Current:** 766 test files (`find test -name "*.test.ts"`); test count not re-measured, CI reports it

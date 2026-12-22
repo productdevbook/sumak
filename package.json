@@ -34,7 +34,8 @@
   "files": [
     "dist",
     "bin",
-    "src"
+    "src",
+    "CHANGELOG.md"
   ],
   "type": "module",
   "sideEffects": [
@@ -158,6 +159,7 @@
     "agents:tree": "node scripts/agents-tree.ts",
     "api:check": "node scripts/api-report.ts --check",
     "build": "tsdown",
+    "changelog": "node scripts/changelog.ts",
     "dev": "vitest",
     "lint": "oxlint . && oxfmt --check .",
     "lint:fix": "oxlint . --fix && oxfmt .",
@@ -169,7 +171,7 @@
     "test:jsdoc": "node scripts/jsdoc-check.ts",
     "test": "bun run lint && bun run typecheck && vitest run",
     "typecheck": "tsc --noEmit && tsc -p test/types/clients && tsc -p test/types/bun",
-    "release": "bun run test && bun run build && bumpp --commit --tag --push --all",
+    "release": "bun run changelog --check && bun run test && bun run build && bumpp --commit --tag --push --all --execute 'bun run changelog'",
     "prepack": "bun run build"
   },
   "devDependencies": {

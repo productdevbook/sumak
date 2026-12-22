@@ -28,9 +28,10 @@ describe("the packed package", () => {
     expect(pkg.manifest.bin).toEqual({ sumak: "bin/sumak.mjs" })
   })
 
-  it("holds dist, bin, src and the package files, nothing else", () => {
+  it("holds dist, bin, src, the changelog and the package files, nothing else", () => {
     const roots = new Set([...pkg.files].map((file) => file.split("/")[0]!))
     expect([...roots].toSorted()).toEqual([
+      "CHANGELOG.md",
       "LICENSE",
       "README.md",
       "bin",
