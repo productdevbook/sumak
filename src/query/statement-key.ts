@@ -31,14 +31,20 @@ import { LateValue } from "../plugin/late-bound.ts"
 import type { Codec } from "../schema/codec.ts"
 import { Bound } from "../utils/bind.ts"
 
-/** The structure of a statement as text, and the parameters whose values the text leaves out. */
+/**
+ * The structure of a statement as a list of plain values, and the parameters whose values the list
+ * leaves out.
+ */
 export interface StatementKey {
-  readonly text: string
+  readonly tokens: readonly unknown[]
+  /** Equal for equal tokens. */
+  readonly hash: number
   readonly params: readonly ParamNode[]
 }
 
 /** A longer key costs more to look up than the caches it would save. */
-const LONGEST = 8192
+const MOST_TOKENS = 2048
+const MOST_TEXT = 8192
 
 /** Every field of a node is read or refused below; one that is added does not type-check here. */
 type Reads<N, K extends keyof N> = [Exclude<keyof N, K>] extends [never]
@@ -183,69 +189,193 @@ export type Covered = All<
 
 const INT64 = 2n ** 63n
 
+const TEXT = 1
+const INT32 = 2
+const WHOLE = 3
+const FRACTION = 4
+const BOOLEAN = 5
+const BIGINT = 6
+const NULL = 7
+const DATE = 8
+const BYTES = 9
+const OBJECT = 10
+const WIDE_BIGINT = 11
+/** An integer that is not safe. */
+const UNSAFE = 12
+
 /**
- * What the text of a statement and the decoding of its rows may depend on in a bound value;
- * `undefined` for a value they may depend on in more ways.
+ * What the text of a statement and the decoding of its rows may depend on in a bound value; 0 for a
+ * value they may depend on in more ways.
  */
-function kindOf(value: unknown): string | undefined {
+export function kindOf(value: unknown): number {
   switch (typeof value) {
     case "string":
-      return "?s"
+      return TEXT
     case "number":
-      if (!Number.isFinite(value)) return undefined
-      if (!Number.isInteger(value)) return "?f"
-      if (!Number.isSafeInteger(value)) return "?F"
-      return value >= -2147483648 && value <= 2147483647 ? "?i" : "?I"
+      if (!Number.isInteger(value)) return Number.isFinite(value) ? FRACTION : 0
+      if (!Number.isSafeInteger(value)) return UNSAFE
+      return value >= -2147483648 && value <= 2147483647 ? INT32 : WHOLE
     case "boolean":
-      return "?b"
+      return BOOLEAN
     case "bigint":
-      return value >= -INT64 && value < INT64 ? "?n" : "?N"
+      return value >= -INT64 && value < INT64 ? BIGINT : WIDE_BIGINT
     case "object":
-      if (value === null) return "?0"
-      if (value instanceof Date) return "?d"
-      if (value instanceof Uint8Array) return "?u"
-      if (value instanceof Bound || value instanceof LateValue || isPlaceholder(value)) {
-        return undefined
-      }
-      return "?o"
+      if (value === null) return NULL
+      if (value instanceof Date) return DATE
+      if (value instanceof Uint8Array) return BYTES
+      return value instanceof Bound || value instanceof LateValue || isPlaceholder(value)
+        ? 0
+        : OBJECT
     default:
-      return undefined
+      return 0
   }
 }
 
-const codecs = new WeakMap<Codec, number>()
-let numbered = 0
+/** What a part of the key begins with. 0 stands for a part that is not there. */
+const SELECT = 1
+const INSERT = 2
+const UPDATE = 3
+const DELETE = 4
+const TABLE = 5
+const SUBQUERY = 6
+const COLUMN = 7
+const LITERAL = 8
+const STAR = 9
+const ALIASED = 10
+const CALL = 11
+const IN = 12
+const IS_NULL = 13
+const BETWEEN = 14
+const UNARY = 15
+const EXISTS = 16
+const CASE = 17
+const CAST = 18
+const DEFAULT = 19
+const BINARY = 20
+/** A parameter is its kind over one of these; over the second its codec, column and cast follow. */
+const PARAM = 40
+const TYPED_PARAM = 60
 
-/** Two codecs may have one name, so each is written as a number of its own. */
-function codecId(codec: Codec): number {
-  let id = codecs.get(codec)
-  if (id === undefined) {
-    id = ++numbered
-    codecs.set(codec, id)
-  }
-  return id
+/** Whether two parameters after each other differ in their value only. */
+function alike(a: ParamNode, b: ParamNode, kind: number): boolean {
+  return (
+    a.codec === b.codec &&
+    a.column === b.column &&
+    a.castType === b.castType &&
+    kindOf(b.value) === kind &&
+    b.paramType === undefined &&
+    b.affinity === undefined &&
+    b.visible === undefined &&
+    b.repeat === undefined
+  )
 }
 
-/** Text of any content, with its length in front so that it cannot run into what follows. */
-function named(text: string | undefined): string {
-  return text === undefined ? "-" : `${text.length}:${text}`
+/** What a row of an INSERT holds for a column it leaves out. */
+function isDefault(node: ExpressionNode): boolean {
+  return (
+    node.type === "raw" &&
+    node.sql === "DEFAULT" &&
+    node.params.length === 0 &&
+    node.exprs === undefined &&
+    node.repeat === undefined
+  )
 }
 
 /**
- * Writes a node so that two nodes with the same text differ in the values of their parameters
- * only: each part starts with a mark of its own, and lists and names with their length.
+ * Writes a node so that two nodes with the same tokens differ in the values of their parameters
+ * only: which part comes next follows from the tokens before it, so no part can pass for another.
+ * The tokens are written into one array that every key uses again.
  */
-class Writer {
-  readonly params: ParamNode[] = []
+export class KeyWriter {
+  readonly #tokens: unknown[] = []
+  #length = 0
+  #hash = 0
+  #text = 0
+  #params: ParamNode[] = []
   /** The statement has a part this class does not write. */
-  refused = false
+  #refused = false
 
-  #refuse(): string {
-    this.refused = true
-    return ""
+  /**
+   * Writes the key of a statement whose columns lose the qualifier `alias` before it is printed;
+   * `false` for one with a part that is not covered.
+   */
+  write(node: ASTNode, alias?: string): boolean {
+    this.#length = 0
+    this.#hash = 0
+    this.#text = 0
+    this.#params = []
+    this.#refused = false
+    this.#name(alias)
+    this.#statement(node)
+    const written = !this.#full()
+    if (this.#tokens.length > MOST_TOKENS) this.#tokens.length = MOST_TOKENS
+    return written
   }
 
-  statement(node: ASTNode): string {
+  get hash(): number {
+    return this.#hash & 0x3fffffff
+  }
+
+  /** Whether the key written last has these tokens. */
+  is(tokens: readonly unknown[]): boolean {
+    const length = this.#length
+    if (tokens.length !== length) return false
+    const own = this.#tokens
+    for (let i = 0; i < length; i++) if (own[i] !== tokens[i]) return false
+    return true
+  }
+
+  /** The parameters of the key written last, which the writer lets go of. */
+  take(): readonly ParamNode[] {
+    const params = this.#params
+    this.#params = []
+    return params
+  }
+
+  tokens(): readonly unknown[] {
+    return this.#tokens.slice(0, this.#length)
+  }
+
+  #refuse(): void {
+    this.#refused = true
+  }
+
+  /** Whether there is no use in writing on. */
+  #full(): boolean {
+    if (this.#length > MOST_TOKENS || this.#text > MOST_TEXT) this.#refused = true
+    return this.#refused
+  }
+
+  #push(token: unknown, hash: number): void {
+    this.#tokens[this.#length++] = token
+    this.#hash = (Math.imul(this.#hash, 31) + hash) | 0
+  }
+
+  #int(value: number): void {
+    this.#push(value, value)
+  }
+
+  #name(name: string | undefined): void {
+    if (typeof name !== "string") {
+      if (name !== undefined) this.#refused = true
+      this.#push(undefined, 7)
+      return
+    }
+    const { length } = name
+    let hash = length
+    for (let i = length - 1, step = 1 + (length >> 4); i >= 0; i -= step) {
+      hash = (Math.imul(hash, 31) + name.charCodeAt(i)) | 0
+    }
+    this.#text += length
+    this.#push(name, hash)
+  }
+
+  #names(list: readonly string[]): void {
+    this.#int(list.length)
+    for (const name of list) this.#name(name)
+  }
+
+  #statement(node: ASTNode): void {
     switch (node.type) {
       case "select":
         return this.#select(node)
@@ -260,7 +390,7 @@ class Writer {
     }
   }
 
-  #select(node: SelectNode): string {
+  #select(node: SelectNode): void {
     if (
       node.distinctOn !== undefined ||
       node.withTies === true ||
@@ -276,10 +406,32 @@ class Writer {
     ) {
       return this.#refuse()
     }
-    return `S${node.distinct ? 1 : 0}${named(node.label)}${this.#list(node.columns)}${this.#source(node.from)}${this.#joins(node.joins)}${this.#optional(node.where)}${this.#list(node.groupBy)}${this.#optional(node.having)}${this.#orders(node.orderBy)}${this.#optional(node.limit)}${this.#optional(node.offset)}`
+    const { from, joins, where, groupBy, having, orderBy, limit, offset, label } = node
+    let has = node.distinct ? 1 : 0
+    if (from !== undefined) has |= 2
+    if (joins.length > 0) has |= 4
+    if (where !== undefined) has |= 8
+    if (groupBy.length > 0) has |= 16
+    if (having !== undefined) has |= 32
+    if (orderBy.length > 0) has |= 64
+    if (limit !== undefined) has |= 128
+    if (offset !== undefined) has |= 256
+    if (label !== undefined) has |= 512
+    this.#int(SELECT)
+    this.#int(has)
+    this.#list(node.columns)
+    if (from !== undefined) this.#source(from)
+    if (joins.length > 0) this.#joins(joins)
+    if (where !== undefined) this.#expression(where)
+    if (groupBy.length > 0) this.#list(groupBy)
+    if (having !== undefined) this.#expression(having)
+    if (orderBy.length > 0) this.#orders(orderBy)
+    if (limit !== undefined) this.#expression(limit)
+    if (offset !== undefined) this.#expression(offset)
+    if (label !== undefined) this.#name(label)
   }
 
-  #insert(node: InsertNode): string {
+  #insert(node: InsertNode): void {
     if (
       node.onConflict !== undefined ||
       node.onDuplicateKeyUpdate !== undefined ||
@@ -291,28 +443,58 @@ class Writer {
     ) {
       return this.#refuse()
     }
-    return `I${named(node.insertMode)}${node.defaultValues ? 1 : 0}${named(node.label)}${this.#table(node.table)}${names(node.columns)}${this.#rows(node.values)}${this.#list(node.returning)}`
+    this.#int(INSERT)
+    this.#int(node.defaultValues ? 1 : 0)
+    this.#name(node.insertMode)
+    this.#name(node.label)
+    this.#table(node.table)
+    this.#names(node.columns)
+    this.#rows(node.values)
+    this.#list(node.returning)
   }
 
   /** Rows of the same kinds are written once, with their number. */
-  #rows(rows: readonly ExpressionNode[][]): string {
-    let out = `${rows.length}r`
-    let last: string | undefined
+  #rows(rows: readonly ExpressionNode[][]): void {
+    this.#int(rows.length)
+    let last: readonly ExpressionNode[] | undefined
     let count = 0
     for (const row of rows) {
-      const text = this.#list(row)
-      if (text === last) count++
-      else {
-        if (last !== undefined) out += `${count}x${last}`
-        if (this.refused || out.length > LONGEST) return this.#refuse()
-        last = text
-        count = 1
+      if (last !== undefined) {
+        if (this.#repeats(last, row)) {
+          count++
+          continue
+        }
+        this.#int(count)
+        if (this.#full()) return
       }
+      this.#list(row)
+      last = row
+      count = 1
     }
-    return last === undefined ? out : `${out}${count}x${last}`
+    if (last !== undefined) this.#int(count)
   }
 
-  #update(node: UpdateNode): string {
+  /** Whether `row` has the tokens of the row before it; its parameters are taken then. */
+  #repeats(last: readonly ExpressionNode[], row: readonly ExpressionNode[]): boolean {
+    if (row.length !== last.length) return false
+    const params = this.#params
+    const taken = params.length
+    for (let i = 0; i < row.length; i++) {
+      const cell = row[i]!
+      const above = last[i]!
+      if (cell.type === "param" && above.type === "param") {
+        if (alike(above, cell, kindOf(above.value))) {
+          params.push(cell)
+          continue
+        }
+      } else if (cell === above && isDefault(cell)) continue
+      params.length = taken
+      return false
+    }
+    return true
+  }
+
+  #update(node: UpdateNode): void {
     if (
       node.ctes.length > 0 ||
       node.flags !== undefined ||
@@ -321,93 +503,154 @@ class Writer {
     ) {
       return this.#refuse()
     }
-    let set = `${node.set.length}(`
-    for (const { column, value } of node.set) set += named(column) + this.#expression(value)
-    return `U${node.allRows ? 1 : 0}${named(node.label)}${this.#table(node.table)}${set}${this.#source(node.from)}${this.#joins(node.joins)}${this.#optional(node.where)}${this.#orders(node.orderBy)}${this.#optional(node.limit)}${names(node.primaryKey)}${this.#list(node.returning)}`
+    this.#int(UPDATE)
+    this.#int(node.allRows ? 1 : 0)
+    this.#name(node.label)
+    this.#table(node.table)
+    this.#int(node.set.length)
+    for (const { column, value } of node.set) {
+      this.#name(column)
+      this.#expression(value)
+      if (this.#full()) return
+    }
+    this.#optionalSource(node.from)
+    this.#joins(node.joins)
+    this.#optional(node.where)
+    this.#limited(node)
+    this.#list(node.returning)
   }
 
-  #delete(node: DeleteNode): string {
+  #delete(node: DeleteNode): void {
     if (node.ctes.length > 0 || node.flags !== undefined || !isAuthored(node.where)) {
       return this.#refuse()
     }
-    return `D${node.allRows ? 1 : 0}${named(node.label)}${this.#table(node.table)}${this.#source(node.using)}${this.#joins(node.joins)}${this.#optional(node.where)}${this.#orders(node.orderBy)}${this.#optional(node.limit)}${names(node.primaryKey)}${this.#list(node.returning)}`
+    this.#int(DELETE)
+    this.#int(node.allRows ? 1 : 0)
+    this.#name(node.label)
+    this.#table(node.table)
+    this.#optionalSource(node.using)
+    this.#joins(node.joins)
+    this.#optional(node.where)
+    this.#limited(node)
+    this.#list(node.returning)
   }
 
-  #table(ref: TableRefNode): string {
+  #limited({ orderBy, limit, primaryKey }: UpdateNode | DeleteNode): void {
+    this.#int((orderBy === undefined ? 0 : 1) | (primaryKey === undefined ? 0 : 2))
+    if (orderBy !== undefined) this.#orders(orderBy)
+    if (primaryKey !== undefined) this.#names(primaryKey)
+    this.#optional(limit)
+  }
+
+  #table(ref: TableRefNode): void {
     if (ref.temporal !== undefined || ref.sample !== undefined || ref.hints !== undefined) {
       return this.#refuse()
     }
-    return `t${named(ref.name)}${named(ref.alias)}${named(ref.schema)}${named(ref.catalog)}`
+    this.#int(TABLE)
+    this.#name(ref.name)
+    this.#name(ref.alias)
+    this.#name(ref.schema)
+    this.#name(ref.catalog)
   }
 
-  #source(source: SelectNode["from"]): string {
-    if (source === undefined) return "-"
-    if (source.type === "table_ref") return this.#table(source)
-    return source.type === "subquery" ? this.#subquery(source) : this.#refuse()
+  #source(source: NonNullable<SelectNode["from"]>): void {
+    if (source.type === "table_ref") this.#table(source)
+    else if (source.type === "subquery") this.#subquery(source)
+    else this.#refuse()
   }
 
-  #subquery(node: SubqueryNode): string {
-    return `q${named(node.alias)}${names(node.columnAliases)}${this.#select(node.query)}`
+  #optionalSource(source: SelectNode["from"]): void {
+    if (source === undefined) this.#int(0)
+    else this.#source(source)
   }
 
-  #joins(joins: readonly JoinNode[]): string {
-    let out = `${joins.length}(`
+  #subquery(node: SubqueryNode): void {
+    this.#int(SUBQUERY)
+    this.#name(node.alias)
+    if (node.columnAliases === undefined) this.#int(-1)
+    else this.#names(node.columnAliases)
+    this.#select(node.query)
+  }
+
+  #joins(joins: readonly JoinNode[]): void {
+    this.#int(joins.length)
     for (const { joinType, lateral, table, on } of joins) {
-      out += `${named(joinType)}${lateral ? 1 : 0}${this.#source(table)}${this.#optional(on)}`
+      this.#name(joinType)
+      this.#int(lateral ? 1 : 0)
+      this.#source(table)
+      this.#optional(on)
+      if (this.#full()) return
     }
-    return out
   }
 
-  #orders(terms: readonly OrderByNode[] | undefined): string {
-    if (terms === undefined) return "-"
-    let out = `${terms.length}(`
+  #orders(terms: readonly OrderByNode[]): void {
+    this.#int(terms.length)
     for (const { expr, direction, nulls } of terms) {
-      out += `${named(direction)}${named(nulls)}${this.#expression(expr)}`
+      this.#name(direction)
+      this.#name(nulls)
+      this.#expression(expr)
+      if (this.#full()) return
     }
-    return out
   }
 
-  #optional(expr: ExpressionNode | undefined): string {
-    return expr === undefined ? "-" : this.#expression(expr)
+  #optional(expr: ExpressionNode | undefined): void {
+    if (expr === undefined) this.#int(0)
+    else this.#expression(expr)
   }
 
-  /** Parameters of one kind in a row are written once, with their number. */
-  #list(items: readonly ExpressionNode[]): string {
-    let out = `${items.length}(`
-    let last: string | undefined
-    let count = 0
-    for (const item of items) {
-      const text = this.#expression(item)
-      if (text === last && item.type === "param") {
-        count++
-        continue
+  /** After a parameter stands how many like it follow each other. */
+  #list(items: readonly ExpressionNode[]): void {
+    const { length } = items
+    this.#int(length)
+    for (let i = 0; i < length;) {
+      const item = items[i]!
+      if (item.type !== "param") {
+        this.#expression(item)
+        i++
+      } else {
+        const kind = this.#param(item)
+        const first = i++
+        for (; i < length; i++) {
+          const next = items[i]!
+          if (next.type !== "param" || !alike(item, next, kind)) break
+          this.#params.push(next)
+        }
+        this.#int(i - first)
       }
-      if (last !== undefined) out += `${count}x${last}`
-      if (this.refused || out.length > LONGEST) return this.#refuse()
-      last = text
-      count = 1
+      if (this.#full()) return
     }
-    return last === undefined ? out : `${out}${count}x${last}`
   }
 
-  #param(node: ParamNode): string {
-    const kind = kindOf(node.value)
+  #param(node: ParamNode): number {
+    const { value, codec, column, castType } = node
+    const kind = kindOf(value)
     if (
-      kind === undefined ||
+      kind === 0 ||
       node.paramType !== undefined ||
       node.affinity !== undefined ||
       node.visible !== undefined ||
       node.repeat !== undefined
     ) {
-      return this.#refuse()
+      this.#refuse()
     }
-    this.params.push(node)
-    const { codec, column, castType } = node
-    if (codec === undefined && column === undefined && castType === undefined) return kind
-    return `${kind}&${codec === undefined ? 0 : codecId(codec)};${named(column)}${named(castType)}`
+    this.#params.push(node)
+    if (codec === undefined && column === undefined && castType === undefined) {
+      this.#int(PARAM + kind)
+      return kind
+    }
+    this.#int(TYPED_PARAM + kind)
+    this.#codec(codec)
+    this.#name(column)
+    this.#name(castType)
+    return kind
   }
 
-  #call(node: FunctionCallNode): string {
+  /** The codec itself: two of them may have one name. */
+  #codec(codec: Codec | undefined): void {
+    this.#push(codec, codec === undefined ? 7 : 11)
+  }
+
+  #call(node: FunctionCallNode): void {
     if (
       node.filter !== undefined ||
       node.orderBy !== undefined ||
@@ -423,99 +666,127 @@ class Writer {
     ) {
       return this.#refuse()
     }
-    return `f${node.distinct ? 1 : 0}${named(node.name)}${named(node.alias)}${this.#list(node.args)}`
+    this.#int(CALL)
+    this.#int(node.distinct ? 1 : 0)
+    this.#name(node.name)
+    this.#name(node.alias)
+    this.#list(node.args)
   }
 
-  #in(node: InNode): string {
+  #in(node: InNode): void {
     if (node.arrayType !== undefined) return this.#refuse()
-    const values = Array.isArray(node.values) ? this.#list(node.values) : this.#select(node.values)
-    return `i${node.negated ? 1 : 0}${this.#expression(node.expr)}${values}`
+    const list = Array.isArray(node.values)
+    this.#int(IN)
+    this.#int((node.negated ? 1 : 0) | (list ? 2 : 0))
+    this.#expression(node.expr)
+    if (list) this.#list(node.values as ExpressionNode[])
+    else this.#select(node.values as SelectNode)
   }
 
-  #case(node: CaseNode): string {
-    let out = `w${this.#optional(node.operand)}${node.whens.length}(`
+  #case(node: CaseNode): void {
+    this.#int(CASE)
+    this.#optional(node.operand)
+    this.#int(node.whens.length)
     for (const { condition, result } of node.whens) {
-      out += this.#expression(condition) + this.#expression(result)
+      this.#expression(condition)
+      this.#expression(result)
+      if (this.#full()) return
     }
-    return out + this.#optional(node.else_)
+    this.#optional(node.else_)
   }
 
-  #expression(node: ExpressionNode): string {
+  #literal(value: LiteralNode["value"]): void {
+    if (typeof value === "string") {
+      this.#int(LITERAL)
+      this.#name(value)
+    } else if (typeof value === "number") {
+      if (Number.isNaN(value)) return this.#refuse()
+      // -0 === 0, and the two print apart.
+      this.#int(Object.is(value, -0) ? -LITERAL : LITERAL)
+      this.#int(value)
+    } else if (typeof value === "boolean") {
+      this.#int(LITERAL)
+      this.#push(value, value ? 5 : 3)
+    } else if (value === null) {
+      this.#int(LITERAL)
+      this.#push(null, 2)
+    } else this.#refuse()
+  }
+
+  #expression(node: ExpressionNode): void {
     let expr: ExpressionNode = node
-    let out = ""
     // The left side of a chain of conditions is one level deeper for each of them.
     while (expr.type === "binary_op") {
-      out += `b${named(expr.op)}${named(expr.escape)}${this.#expression(expr.right)}`
-      if (this.refused || out.length > LONGEST) return this.#refuse()
+      this.#int(BINARY)
+      this.#name(expr.op)
+      this.#name(expr.escape)
+      this.#expression(expr.right)
+      if (this.#full()) return
       expr = expr.left
     }
-    return out + this.#operand(expr)
+    this.#operand(expr)
   }
 
-  #operand(node: Exclude<ExpressionNode, BinaryOpNode>): string {
+  #operand(node: Exclude<ExpressionNode, BinaryOpNode>): void {
     switch (node.type) {
       case "param":
-        return this.#param(node)
+        this.#param(node)
+        return
       case "column_ref":
         if (node.element !== undefined) return this.#refuse()
-        return `c${named(node.table)}${named(node.column)}${named(node.alias)}`
+        this.#int(COLUMN)
+        this.#name(node.table)
+        this.#name(node.column)
+        this.#name(node.alias)
+        return
       case "literal":
-        return literal(node.value) ?? this.#refuse()
+        return this.#literal(node.value)
       case "star":
-        return `s${named(node.table)}`
+        this.#int(STAR)
+        this.#name(node.table)
+        return
       case "aliased_expr":
-        return `a${named(node.alias)}${this.#expression(node.expr)}`
+        this.#int(ALIASED)
+        this.#name(node.alias)
+        return this.#expression(node.expr)
       case "function_call":
         return this.#call(node)
       case "in":
         return this.#in(node)
       case "is_null":
-        return `n${node.negated ? 1 : 0}${this.#expression(node.expr)}`
+        this.#int(IS_NULL)
+        this.#int(node.negated ? 1 : 0)
+        return this.#expression(node.expr)
       case "between":
-        return `e${node.negated ? 1 : 0}${node.symmetric ? 1 : 0}${this.#expression(node.expr)}${this.#expression(node.low)}${this.#expression(node.high)}`
+        this.#int(BETWEEN)
+        this.#int((node.negated ? 1 : 0) | (node.symmetric ? 2 : 0))
+        this.#expression(node.expr)
+        this.#expression(node.low)
+        return this.#expression(node.high)
       case "unary_op":
-        return `u${named(node.op)}${named(node.position)}${this.#expression(node.operand)}`
+        this.#int(UNARY)
+        this.#name(node.op)
+        this.#name(node.position)
+        return this.#expression(node.operand)
       case "exists":
-        return `x${node.negated ? 1 : 0}${this.#select(node.query)}`
+        this.#int(EXISTS)
+        this.#int(node.negated ? 1 : 0)
+        return this.#select(node.query)
       case "subquery":
         return this.#subquery(node)
       case "case":
         return this.#case(node)
       case "cast":
         if (node.exact !== undefined) return this.#refuse()
-        return `k${named(node.dataType)}${this.#expression(node.expr)}`
+        this.#int(CAST)
+        this.#name(node.dataType)
+        return this.#expression(node.expr)
       case "raw":
-        // What a row of an INSERT holds for a column it leaves out; other SQL text is not written.
-        return node.sql === "DEFAULT" &&
-          node.params.length === 0 &&
-          node.exprs === undefined &&
-          node.repeat === undefined
-          ? "d"
-          : this.#refuse()
+        if (!isDefault(node)) return this.#refuse()
+        return this.#int(DEFAULT)
       default:
         return this.#refuse()
     }
-  }
-}
-
-function names(list: readonly string[] | undefined): string {
-  if (list === undefined) return "-"
-  let out = `${list.length}(`
-  for (const name of list) out += named(name)
-  return out
-}
-
-/** `undefined` for a value a hand-built node holds against its type. */
-function literal(value: LiteralNode["value"]): string | undefined {
-  switch (typeof value) {
-    case "string":
-      return `l${named(value)}`
-    case "number":
-      return `l#${Object.is(value, -0) ? "-0" : value};`
-    case "boolean":
-      return value ? "lt" : "lf"
-    default:
-      return value === null ? "l0" : undefined
   }
 }
 
@@ -533,12 +804,11 @@ function isAuthored(where: ExpressionNode | undefined): boolean {
 }
 
 /**
- * The key of a statement: two statements with the same key print the same text on one instance,
+ * The key of a statement: two statements with the same tokens print the same text on one instance,
  * and their rows decode alike. `undefined` for a statement with a part that is not covered.
  */
-export function statementKey(node: ASTNode): StatementKey | undefined {
-  const writer = new Writer()
-  const text = writer.statement(node)
-  if (writer.refused || text.length > LONGEST) return undefined
-  return { text, params: writer.params }
+export function statementKey(node: ASTNode, alias?: string): StatementKey | undefined {
+  const writer = new KeyWriter()
+  if (!writer.write(node, alias)) return undefined
+  return { tokens: writer.tokens(), hash: writer.hash, params: writer.take() }
 }

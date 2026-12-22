@@ -941,12 +941,10 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   resultPlan(node: ASTNode): ResultPlan | undefined {
     let plan = this.#plans.get(node)
     if (plan === undefined) {
-      const { schema, dialect, statements } = this.#core
-      plan = statements.planOf(node, () =>
-        buildResultPlan(node, schema.normalized, dialect.name, {
-          mariadb: dialect.engine === "mariadb",
-        }),
-      )
+      const { schema, dialect } = this.#core
+      plan = buildResultPlan(node, schema.normalized, dialect.name, {
+        mariadb: dialect.engine === "mariadb",
+      })
       this.#plans.set(node, plan)
     }
     const { columns, aggregates, json } = plan
@@ -987,10 +985,16 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     this.#core.manager.assertStreamable()
   }
 
+  /** @internal Whether a plugin or a hook may read or change the rows. */
+  readsResults(): boolean {
+    const { plugins, hooks } = this.#core
+    return plugins.length > 0 || hooks.hasHook("result:transform")
+  }
+
   /** Rows through the plugins' and hooks' `transformResult`. */
   transformResult(rows: Row[], ctx?: ResultContext): Row[] {
-    const { context, plugins, hooks } = this.#core
-    if (plugins.length === 0 && !hooks.hasHook("result:transform")) return rows
+    if (!this.readsResults()) return rows
+    const { context } = this.#core
     if (ctx?.node !== undefined) deepFreeze(ctx.node)
     const given = context === undefined ? ctx : { ...ctx, context }
     let result = this.#core.manager.transformResult(rows, given)

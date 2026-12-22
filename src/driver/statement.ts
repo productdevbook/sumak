@@ -11,6 +11,7 @@ import type { TclNode } from "../ast/tcl-nodes.ts"
 import { CteWalker } from "../ast/walker.ts"
 import { InvalidArgumentError } from "../errors.ts"
 import type { CompiledQuery } from "../types.ts"
+import type { ResultPlan } from "./result-plan.ts"
 import type { QueryOperation } from "./types.ts"
 
 const LABEL = /^[A-Za-z0-9 _.:/-]{1,128}$/
@@ -193,6 +194,8 @@ export class StatementInfo {
   readonly #visible: ReadonlySet<number> | undefined
   readonly #operation: QueryOperation | undefined
   #facts: StatementFacts | undefined
+  /** What statements of one text share; `plan` is `null` when their rows pass through. */
+  kept: { plan?: ResultPlan | null } | undefined
 
   constructor(node: ASTNode | TclNode, visible?: ReadonlySet<number>, operation?: QueryOperation) {
     this.#node = node
@@ -232,6 +235,7 @@ export class StatementInfo {
     const stub = { type, label: this.label } as unknown as ASTNode
     const info = new StatementInfo(stub, this.#visible, this.#operation)
     info.#facts = this.facts
+    info.kept = {}
     return info
   }
 }

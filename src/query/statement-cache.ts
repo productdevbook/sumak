@@ -1,17 +1,17 @@
 import type { ASTNode, ExpressionNode, ParamNode } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
-import type { ResultPlan } from "../driver/result-plan.ts"
 import { describeNew, statementInfoOf } from "../driver/statement.ts"
 import type { StatementInfo } from "../driver/statement.ts"
 import type { Printer } from "../printer/types.ts"
 import { RowCountCodec } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { CompiledQuery } from "../types.ts"
-import { statementKey } from "./statement-key.ts"
-import type { StatementKey } from "./statement-key.ts"
+import { KeyWriter } from "./statement-key.ts"
 
 const MOST_TEMPLATES = 500
 const MOST_SEEN = 1000
+/** Statements of one hash that are kept; more of them have codecs made for each call. */
+const MOST_ALIKE = 4
 const LONGEST_SQL = 16_384
 
 /** Where a bound parameter comes from: a parameter of the statement, or a value its key holds. */
@@ -28,13 +28,20 @@ interface Template {
   readonly slots: readonly Slot[]
   readonly paramTypes: CompiledQuery["paramTypes"]
   readonly info: StatementInfo
-  plan?: ResultPlan
+}
+
+interface Entry {
+  readonly tokens: readonly unknown[]
+  /** `null` for a statement whose text cannot be used again. */
+  readonly template: Template | null
 }
 
 /** What a compile reports next to its result: the parameter behind each bound value. */
 export interface BoundParams {
   nodes?: readonly ParamNode[]
 }
+
+type Compile = (node: ASTNode, bound?: BoundParams) => CompiledQuery
 
 /** Gives every parameter an object and a position of its own. */
 class Numbered extends ASTWalker {
@@ -55,22 +62,12 @@ function placesOf(params: readonly ParamNode[]): ReadonlyMap<number, number> | u
   return places
 }
 
-function templateOf(
-  query: CompiledQuery,
+function slotsOf(
   bound: readonly ParamNode[] | undefined,
   params: readonly ParamNode[],
-): Template | undefined {
-  const info = statementInfoOf(query)
+): readonly Slot[] | undefined {
   const places = placesOf(params)
-  if (
-    info === undefined ||
-    places === undefined ||
-    bound === undefined ||
-    bound.length !== query.params.length ||
-    query.sql.length > LONGEST_SQL
-  ) {
-    return undefined
-  }
+  if (places === undefined || bound === undefined) return undefined
   const slots: Slot[] = []
   for (const { index, value, codec, column } of bound) {
     if (index === 0) {
@@ -84,8 +81,18 @@ function templateOf(
     if (at === undefined || !Object.is(params[at]!.value, value)) return undefined
     slots.push({ at, value: undefined, codec, column })
   }
-  return { sql: query.sql, slots, paramTypes: query.paramTypes?.slice(), info: info.withoutNode() }
+  return slots
 }
+
+/** Whether a driver gets the same from two bound values. */
+function sameBound(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime()
+  if (!(a instanceof Uint8Array) || !(b instanceof Uint8Array)) return false
+  return a.length === b.length && a.every((byte, i) => byte === b[i])
+}
+
+const key = /* @__PURE__ */ new KeyWriter()
 
 /**
  * The texts of the statements an instance has compiled more than once, by their structure. A
@@ -94,59 +101,80 @@ function templateOf(
  */
 export class StatementCache {
   readonly #newPrinter: () => Printer
-  readonly #seen = new Set<string>()
-  /** `null` for a statement whose text cannot be used again. */
-  readonly #templates = new Map<string, Template | null>()
+  /** The hashes of statements met once. */
+  readonly #seen = new Set<number>()
+  readonly #entries = new Map<number, Entry[]>()
+  #size = 0
   #coerce: Printer["coerceParam"] | undefined
-  readonly #filled = new WeakMap<ASTNode, Template>()
 
   constructor(newPrinter: () => Printer) {
     this.#newPrinter = newPrinter
   }
 
   /** What `compile(node)` returns, for statements that no hook, rule or plugin sees. */
-  compile(
-    node: ASTNode,
-    compile: (node: ASTNode, bound?: BoundParams) => CompiledQuery,
-  ): CompiledQuery {
-    const key = statementKey(node)
-    if (key === undefined) return compile(node)
-    const template = this.#templates.get(key.text)
-    if (template === null) return compile(node)
-    if (template !== undefined) {
-      this.#filled.set(node, template)
-      return this.#fill(template, key.params)
+  compile(node: ASTNode, compile: Compile): CompiledQuery {
+    if (!key.write(node)) return compile(node)
+    const { hash } = key
+    const params = key.take()
+    const alike = this.#entries.get(hash)
+    if (alike !== undefined) {
+      for (const { tokens, template } of alike) {
+        if (key.is(tokens)) return template === null ? compile(node) : this.#fill(template, params)
+      }
+      if (alike.length >= MOST_ALIKE) return compile(node)
     }
-    if (this.#seen.has(key.text)) return this.#learn(key, node, compile)
-    if (this.#seen.size >= MOST_SEEN) this.#seen.clear()
-    this.#seen.add(key.text)
-    return compile(node)
-  }
-
-  /** The result plan of `node`, made once for all statements that share its text. */
-  planOf(node: ASTNode, build: () => ResultPlan): ResultPlan {
-    const template = this.#filled.get(node)
-    return template === undefined ? build() : (template.plan ??= build())
-  }
-
-  #learn(
-    key: StatementKey,
-    node: ASTNode,
-    compile: (node: ASTNode, bound?: BoundParams) => CompiledQuery,
-  ): CompiledQuery {
-    const numbered = new Numbered().visitNode(node)
-    const again = statementKey(numbered)
-    const bound: BoundParams = {}
-    const query = compile(numbered, bound)
-    const template =
-      again?.text === key.text ? templateOf(query, bound.nodes, again.params) : undefined
-    this.#seen.delete(key.text)
-    if (this.#templates.size >= MOST_TEMPLATES) {
-      const [oldest] = this.#templates.keys()
-      this.#templates.delete(oldest!)
+    if (!this.#seen.has(hash)) {
+      if (this.#seen.size >= MOST_SEEN) this.#seen.clear()
+      this.#seen.add(hash)
+      return compile(node)
     }
-    this.#templates.set(key.text, template ?? null)
+    this.#seen.delete(hash)
+    const tokens = key.tokens()
+    const query = compile(node)
+    this.#keep(hash, { tokens, template: this.#learn(tokens, node, params, query, compile) })
     return query
+  }
+
+  #keep(hash: number, entry: Entry): void {
+    if (this.#size >= MOST_TEMPLATES) {
+      const [oldest] = this.#entries
+      this.#entries.delete(oldest![0])
+      this.#size -= oldest![1].length
+    }
+    const alike = this.#entries.get(hash)
+    if (alike === undefined) this.#entries.set(hash, [entry])
+    else alike.push(entry)
+    this.#size++
+  }
+
+  /**
+   * The template of a statement that compiled to `query`, from a copy whose parameters can be told
+   * apart; `null` unless filling it gives `query` again.
+   */
+  #learn(
+    tokens: readonly unknown[],
+    node: ASTNode,
+    params: readonly ParamNode[],
+    query: CompiledQuery,
+    compile: Compile,
+  ): Template | null {
+    const info = statementInfoOf(query)
+    if (info === undefined || query.sql.length > LONGEST_SQL) return null
+    const numbered = new Numbered().visitNode(node)
+    if (!key.write(numbered) || !key.is(tokens)) return null
+    const places = key.take()
+    const bound: BoundParams = {}
+    const { sql } = compile(numbered, bound)
+    const slots = slotsOf(bound.nodes, places)
+    if (sql !== query.sql || slots?.length !== query.params.length) return null
+    const template: Template = {
+      sql,
+      slots,
+      paramTypes: query.paramTypes?.slice(),
+      info: info.withoutNode(),
+    }
+    const filled = this.#fill(template, params)
+    return filled.params.every((value, i) => sameBound(value, query.params[i])) ? template : null
   }
 
   #fill(template: Template, given: readonly ParamNode[]): CompiledQuery {

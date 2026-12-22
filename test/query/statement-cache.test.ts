@@ -13,6 +13,7 @@ import { withReplicas } from "../../src/replicas.ts"
 import {
   bigint,
   boolean,
+  customType,
   integer,
   jsonb,
   numeric,
@@ -25,6 +26,7 @@ import type { SumakConfig } from "../../src/sumak.ts"
 import { sumak } from "../../src/sumak.ts"
 import type { CompiledQuery } from "../../src/types.ts"
 import { mockDriver } from "../helpers/driver.ts"
+import { keyText } from "../helpers/statement-key.ts"
 import { dialects } from "./fixture.ts"
 
 const schema = defineSchema({
@@ -407,7 +409,7 @@ describe("statementKey", () => {
   it("differs for each statement that looks like another", () => {
     const db = make("pg")
     const keys = Object.values(lookalikes)
-      .map((query) => statementKey((query(db, 0) as Loose).build())?.text)
+      .map((query) => keyText(statementKey((query(db, 0) as Loose).build())))
       .filter((key) => key !== undefined)
     expect(new Set(keys).size).toBe(keys.length)
     expect(keys.length).toBeGreaterThan(25)
@@ -422,14 +424,15 @@ describe("statementKey", () => {
         .where(({ users }: Loose) => users.email.eq("private@example.com"))
         .build(),
     )
-    expect(key?.text).not.toContain("private")
+    expect(keyText(key)).toContain('"email"')
+    expect(keyText(key)).not.toContain("private")
     expect(key?.params.map((p) => p.value)).toEqual(["private@example.com"])
   })
 
   it("is the same for lists of one length and rows of one shape", () => {
     const db = make("pg")
     const text = (rows: unknown[]): string | undefined =>
-      statementKey(db.insertInto("posts").values(rows).build())?.text
+      keyText(statementKey(db.insertInto("posts").values(rows).build()))
     expect(text([{ userId: 1, title: "a" }])).toBe(text([{ userId: 2, title: "b" }]))
     expect(text([{ userId: 1, title: "a" }])).not.toBe(
       text([
@@ -717,6 +720,48 @@ describe("what still happens for a statement whose text is kept", () => {
       expect(totals(small, 1n).params).toEqual(["1"])
       expect(totals(db, 1n, 2n).params).toEqual(["1", "2"])
     }
+  })
+
+  it("keeps no text whose parameters come out another way each time", () => {
+    let calls = 0
+    const counted = customType<{ data: string }>({
+      dataType: "text",
+      codec: {
+        name: "counted",
+        encode: (value) => `${String(value)}#${calls++}`,
+        decode: (value) => String(value),
+      },
+    })
+    const db = sumak({
+      dialect: dialects.pg,
+      schema: defineSchema({ tables: { logs: { line: counted().notNull() } } }),
+    })
+    for (let i = 0; i < 5; i++) {
+      const before = calls
+      const { params } = db.insertInto("logs").values({ line: "a" }).toSQL()
+      expect(params).toEqual([`a#${before}`])
+    }
+  })
+
+  it("holds when the codec is another one in each call", () => {
+    const db = make("pg")
+    const bound = (mark: string): CompiledQuery => {
+      const codec = {
+        name: "mine",
+        encode: (value: unknown) => `${mark}${String(value)}`,
+        decode: (value: unknown) => value,
+      }
+      const node = db.selectFrom("users").select("id").build()
+      const value = { type: "param", index: 0, value: "x", codec }
+      const where = {
+        type: "binary_op",
+        op: "=",
+        left: { type: "column_ref", column: "name" },
+        right: value,
+      }
+      return db.internals().ctx.compile({ ...node, where })
+    }
+    for (let i = 0; i < 20; i++) expect(bound(`${i}:`).params).toEqual([`${i}:x`])
   })
 
   it("holds when more statements are compiled than are kept", () => {

@@ -32,7 +32,7 @@ import type {
   UpdateNode,
 } from "../../src/ast/nodes.ts"
 import { createSelectNode, tableRef } from "../../src/ast/nodes.ts"
-import { statementKey } from "../../src/query/statement-key.ts"
+import { KeyWriter, statementKey } from "../../src/query/statement-key.ts"
 import type { Codec } from "../../src/schema/codec.ts"
 import { bigintCodec } from "../../src/schema/codec.ts"
 import { Bound } from "../../src/utils/bind.ts"
@@ -43,6 +43,7 @@ import {
   createUpdateNode,
   selectNode,
 } from "../helpers/nodes.ts"
+import { keyText } from "../helpers/statement-key.ts"
 
 /** Other values for every field a node can have: a field added to a node does not type-check here. */
 type Others<N> = {
@@ -394,12 +395,12 @@ describe("the key of a statement", () => {
 
   it.each(samples)("%s: every field changes the key or keeps the statement out", (kind, given) => {
     const { node, place, others } = given
-    const keys = [statementKey(place(node))?.text]
+    const keys = [keyText(statementKey(place(node)))]
     expect(keys[0]).toBeDefined()
     for (const [field, values] of Object.entries(others)) {
       if (!UNREAD.has(`${kind}.${field}`)) expect(values.length, field).toBeGreaterThan(0)
       for (const value of values) {
-        const key = statementKey(place({ ...node, [field]: value }))?.text
+        const key = keyText(statementKey(place({ ...node, [field]: value })))
         if (key === undefined) continue
         expect(keys, field).not.toContain(key)
         keys.push(key)
@@ -442,7 +443,68 @@ describe("the key of a statement", () => {
       from: tableRef(table, alias),
     })
     const names = ["a", "1:a", "a1:a", "-", "a-", "", "1:", 't1:a"', "0("]
-    const keys = names.flatMap((a) => names.map((b) => statementKey(from(a, b))!.text))
+    const keys = names.flatMap((a) => names.map((b) => keyText(statementKey(from(a, b)))))
     expect(new Set(keys).size).toBe(names.length ** 2)
+  })
+
+  it("does not let the end of a list pass for what follows it", () => {
+    const columns = (...list: ExpressionNode[]): ASTNode => ({
+      ...selectNode("users"),
+      columns: list,
+    })
+    const lists = [
+      [id],
+      [id, id],
+      [one],
+      [one, one],
+      [one, one, one],
+      [one, id, one],
+      [one, one, id],
+      [id, one, one],
+      [one, text],
+      [text, one],
+      [lit(1), one],
+      [one, lit(1)],
+    ]
+    const keys = lists.map((list) => keyText(statementKey(columns(...list))))
+    expect(new Set(keys).size).toBe(lists.length)
+  })
+
+  it("has the qualifier that is taken off, which changes the text", () => {
+    const node = where(eq(col("id", "users"), one))
+    const keys = [undefined, "users", "u"].map((alias) => keyText(statementKey(node, alias)))
+    expect(new Set(keys).size).toBe(3)
+  })
+
+  it("has one hash for equal tokens, and says whether tokens are its own", () => {
+    const writer = new KeyWriter()
+    const node = (value: unknown, column = "id") => where(eq(col(column), param(0, value)))
+    expect(writer.write(node(1))).toBe(true)
+    const { hash } = writer
+    const tokens = writer.tokens()
+    expect(writer.write(node(2))).toBe(true)
+    expect(writer.hash).toBe(hash)
+    expect(writer.is(tokens)).toBe(true)
+    for (const other of [node("2"), node(1.5), node(1, "name"), node(1, "di")]) {
+      expect(writer.write(other)).toBe(true)
+      expect(writer.is(tokens)).toBe(false)
+    }
+    expect(writer.write(selectNode("users", "id"))).toBe(true)
+    expect(writer.is(tokens)).toBe(false)
+  })
+
+  it("gives up on a statement that is too long to look up", () => {
+    const conditions = (count: number): ExpressionNode => {
+      let expr: ExpressionNode = eq(id, one)
+      for (let i = 1; i < count; i++) {
+        expr = { type: "binary_op", op: "AND", left: expr, right: eq(name, text) }
+      }
+      return expr
+    }
+    expect(statementKey(where(conditions(50)))).toBeDefined()
+    expect(statementKey(where(conditions(5000)))).toBeUndefined()
+    expect(statementKey(selectNode("users", "x".repeat(9000)))).toBeUndefined()
+    const values = Array.from({ length: 5000 }, (_, i) => param(0, i))
+    expect(statementKey(where({ type: "in", expr: id, values, negated: false }))).toBeDefined()
   })
 })
