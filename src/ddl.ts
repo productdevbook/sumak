@@ -49,7 +49,7 @@ export type {
 } from "./ast/ddl-nodes.ts"
 
 export { CreateViewBuilder, RefreshMaterializedViewBuilder } from "./builder/ddl/create-view.ts"
-export { DropViewBuilder, TruncateTableBuilder } from "./builder/ddl/drop.ts"
+export { DropViewBuilder } from "./builder/ddl/drop.ts"
 export {
   CreateSequenceBuilder,
   createSequence,

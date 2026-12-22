@@ -37,41 +37,41 @@ describe("DDL dialect guards", () => {
   describe("TRUNCATE TABLE", () => {
     it("SQLite rejects TRUNCATE entirely (no TRUNCATE in SQLite)", () => {
       const db = sumak({ dialect: sqliteDialect(), schema: defineSchema({ tables: {} }) })
-      expect(() => compileDDL(db, ddl(db).truncateTable("t").build())).toThrow(
+      expect(() => compileDDL(db, ddl(db).truncate("t").build())).toThrow(
         UnsupportedDialectFeatureError,
       )
     })
 
     it("PG accepts TRUNCATE ... RESTART IDENTITY CASCADE", () => {
       const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
-      const r = compileDDL(db, ddl(db).truncateTable("t").restartIdentity().cascade().build())
+      const r = compileDDL(db, ddl(db).truncate("t").restartIdentity().cascade().build())
       expect(r.sql).toContain("RESTART IDENTITY")
       expect(r.sql).toContain("CASCADE")
     })
 
     it("MSSQL rejects RESTART IDENTITY (different mechanism — DBCC CHECKIDENT)", () => {
       const db = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
-      expect(() => compileDDL(db, ddl(db).truncateTable("t").restartIdentity().build())).toThrow(
+      expect(() => compileDDL(db, ddl(db).truncate("t").restartIdentity().build())).toThrow(
         UnsupportedDialectFeatureError,
       )
     })
 
     it("MSSQL rejects CASCADE on TRUNCATE", () => {
       const db = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
-      expect(() => compileDDL(db, ddl(db).truncateTable("t").cascade().build())).toThrow(
+      expect(() => compileDDL(db, ddl(db).truncate("t").cascade().build())).toThrow(
         UnsupportedDialectFeatureError,
       )
     })
 
     it("MSSQL accepts bare TRUNCATE TABLE", () => {
       const db = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
-      const r = compileDDL(db, ddl(db).truncateTable("t").build())
+      const r = compileDDL(db, ddl(db).truncate("t").build())
       expect(r.sql).toContain("TRUNCATE TABLE")
     })
 
     it("MySQL rejects RESTART IDENTITY / CASCADE (use ALTER TABLE AUTO_INCREMENT)", () => {
       const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: {} }) })
-      expect(() => compileDDL(db, ddl(db).truncateTable("t").restartIdentity().build())).toThrow(
+      expect(() => compileDDL(db, ddl(db).truncate("t").restartIdentity().build())).toThrow(
         UnsupportedDialectFeatureError,
       )
     })
