@@ -101,7 +101,38 @@ describe("the mapper process", () => {
     ["a syntax error", { schema: "./src/typo.ts" }, "schema", "typo.ts"],
     ["a module that ends the process", { schema: "./src/quits.ts" }, "schema", "quits.ts"],
     ["another dialect", { ...SCHEMA, dialect: "oracle" }, "dialect", "dialect must be one of pg"],
-    ["an unknown option", { ...SCHEMA, cache: true }, "cache", "unknown option cache"],
+    ["an unknown option", { ...SCHEMA, casing: true }, "casing", "unknown option casing"],
+    ["a server without its variable", { ...SCHEMA, dialect: "mssql" }, "url", "mssql needs url"],
+    [
+      "an address for the variable",
+      { ...SCHEMA, dialect: "mysql", url: "mysql://root@db/x" },
+      "url",
+      "the name of the environment variable",
+    ],
+    [
+      "a server that is not asked",
+      { ...SCHEMA, url: "DATABASE_URL" },
+      "url",
+      "pg is described without a server",
+    ],
+    [
+      "a cache nobody writes",
+      { ...SCHEMA, dialect: "sqlite", cache: "a.json" },
+      "cache",
+      "for the dialects mysql and mssql",
+    ],
+    [
+      "a flavor of another dialect",
+      { ...SCHEMA, flavor: "mariadb" },
+      "flavor",
+      "for the dialect mysql",
+    ],
+    [
+      "a SQL schema of another dialect",
+      { schema: "./src/schema.sql", dialect: "sqlite" },
+      "schema",
+      "is for PostgreSQL",
+    ],
   ])(
     "reports %s on the option and lives on",
     async (_, options, option, message) => {

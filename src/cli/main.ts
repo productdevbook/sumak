@@ -3,6 +3,7 @@ import { doctor } from "./commands/doctor.ts"
 import { initCommand } from "./commands/init.ts"
 import { introspectCommand } from "./commands/introspect.ts"
 import { migrateCommand } from "./commands/migrate.ts"
+import { sqlCommand } from "./commands/sql.ts"
 import { openContext } from "./context.ts"
 import type { Context } from "./context.ts"
 import { failureText } from "./errors.ts"
@@ -43,6 +44,7 @@ export async function runCli(argv: readonly string[], io: CliIo = processIo()): 
       return 1
     }
     if (command === "init") return await initCommand(io, out, flags)
+    if (command === "sql") return await sqlCommand(io, out, positional[0]!, flags)
     const config = await loadConfig(io, {
       path: valueOf(flags, "config"),
       env: valueOf(flags, "env"),

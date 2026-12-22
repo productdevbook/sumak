@@ -6,6 +6,8 @@ const manifest = JSON.parse(
 )
 const entries = Object.keys(manifest.exports)
 for (const key of entries) {
+  // A preload: it exports nothing, and changes how every later module loads.
+  if (key === "./sql/register") continue
   const specifier = key === "." ? "sumak" : `sumak/${key.slice(2)}`
   const entry = await import(specifier)
   assert.ok(Object.keys(entry).length > 0, `${specifier} exports nothing`)

@@ -16,6 +16,9 @@ Commands:
   migrate push          change the live database to the schema, without files
   migrate plan          print what migrate push would run
   introspect            read the live database, emit a sumak schema file
+  sql check             check every SQL file of a tsconfig
+  sql types             write a .d.sql.ts beside each SQL file, for TypeScript 5.9 to 7.0
+  sql build             write the module of each SQL file into outDir
   doctor                print the state of the config, the database and the migration files
   help                  print this help
 
@@ -74,6 +77,10 @@ introspect:
   --check               write nothing; exit 2 when the file differs or is missing
   --casing <mode>       auto, snake_case or none: how column keys are written (default auto)
   --roles <a,b>         PostgreSQL: also read these roles and their grants
+sql check, types, build:
+  --tsconfig <path>     the config with the contentMappers entry; default tsconfig.json
+sql types:
+  --check               write nothing; exit 2 when a file is missing, stale or left over
 doctor:
   --offline             open no database
 
@@ -81,7 +88,7 @@ Exit codes:
   0 done
   1 an error, or a warning with --fail-on warning
   2 a check found a difference: migrate plan --check, introspect --check,
-    migrate check, migrate verify --shadow
+    migrate check, migrate verify --shadow, sql types --check
 
 Examples:
   sumak init --dialect pg --driver pg
@@ -90,5 +97,6 @@ Examples:
   sumak migrate up --env production
   sumak migrate push --allow-destructive
   sumak introspect --out src/schema.generated.ts
+  sumak sql types --check
   sumak doctor
 `

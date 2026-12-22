@@ -20,18 +20,10 @@ import { outputsOf, sourceOfOutput, textOf } from "./columns.ts"
 import type { Relation, Relations } from "./columns.ts"
 import { parseNodeTree, queryOf } from "./node-tree.ts"
 import { NullProof } from "./nullability.ts"
+import { loadPglite, unitOffset } from "./pglite.ts"
+import type { Pglite } from "./pglite.ts"
 import { CAST, reportedType } from "./types.ts"
 import type { PgType } from "./types.ts"
-
-/** What this module uses of `@electric-sql/pglite`. */
-interface Pglite {
-  exec(sql: string): Promise<unknown>
-  query<T>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>
-  close(): Promise<void>
-}
-
-/** The layout of the analysed query tree belongs to a major version; the tests run these. */
-const TESTED_MAJORS: readonly number[] = [19]
 
 const STATEMENT = "sumak_statement"
 const PREPARE = `PREPARE ${STATEMENT} AS `
@@ -100,16 +92,6 @@ interface Analysis {
 
 function split(list: string | null): string[] {
   return list === null || list === "" ? [] : list.split(",")
-}
-
-/** PostgreSQL counts characters, JavaScript UTF-16 units. */
-function unitOffset(text: string, characters: number): number {
-  let units = 0
-  for (const char of text) {
-    if (characters-- <= 0) break
-    units += char.length
-  }
-  return units
 }
 
 function errorField(error: unknown, field: "code" | "position"): string | undefined {
@@ -379,28 +361,8 @@ class PgEngine implements SqlEngine {
 }
 
 async function openPg({ schema, load }: EngineOptions): Promise<SqlEngine> {
-  let PGlite: new () => Pglite
+  const { pg, version } = await loadPglite(load)
   try {
-    ;({ PGlite } = (await load("@electric-sql/pglite")) as { PGlite: new () => Pglite })
-  } catch (error) {
-    throw new EngineSetupError(
-      "dialect",
-      `SQL files for PostgreSQL are checked with @electric-sql/pglite: add it to devDependencies (${messageOf(error)})`,
-    )
-  }
-  const pg = new PGlite()
-  try {
-    const { rows } = await pg.query<{ number: string }>(
-      "SELECT current_setting('server_version_num') AS number",
-    )
-    const { number } = rows[0]!
-    const major = Math.floor(Number(number) / 10_000)
-    if (!TESTED_MAJORS.includes(major)) {
-      throw new EngineSetupError(
-        "dialect",
-        `this version of sumak reads the queries of PostgreSQL ${TESTED_MAJORS.join(", ")}, and the installed @electric-sql/pglite is PostgreSQL ${major}`,
-      )
-    }
     for (const statement of schema.ddl) {
       try {
         await pg.exec(statement)
@@ -411,7 +373,9 @@ async function openPg({ schema, load }: EngineOptions): Promise<SqlEngine> {
         )
       }
     }
-    return new PgEngine(pg, `PostgreSQL ${number}`, schema)
+    // A schema.sql that is a dump empties the search_path of its session.
+    await pg.exec("RESET ALL")
+    return new PgEngine(pg, `PostgreSQL ${version}`, schema)
   } catch (error) {
     await pg.close()
     throw error

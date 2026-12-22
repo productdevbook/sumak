@@ -4,7 +4,8 @@ import type { Span } from "./problem.ts"
 import type { Token } from "./tokenize.ts"
 
 /** One item of the statement's own select list or RETURNING list. */
-interface OutputItem {
+export interface OutputItem {
+  readonly tokens: readonly Token[]
   readonly star: boolean
   /** The token after `AS`. */
   readonly alias: Token | undefined
@@ -25,7 +26,7 @@ export interface ColumnPlace {
   readonly alias: boolean
 }
 
-const MAIN = new Set(["SELECT", "VALUES", "INSERT", "UPDATE", "DELETE", "MERGE"])
+const MAIN = new Set(["SELECT", "VALUES", "INSERT", "REPLACE", "UPDATE", "DELETE", "MERGE"])
 const AFTER_LIST = new Set([
   "FROM",
   "INTO",
@@ -46,14 +47,15 @@ const AFTER_LIST = new Set([
 const OPEN = new Set(["(", "["])
 const CLOSE = new Set([")", "]"])
 
-interface Leveled {
+export interface Leveled {
   readonly token: Token
   readonly depth: number
   /** The keyword this could be, in upper case. */
   readonly word: string
 }
 
-function levels(tokens: readonly Token[]): Leveled[] {
+/** The tokens with how many brackets each is in. */
+export function levels(tokens: readonly Token[]): Leveled[] {
   let depth = 0
   return tokens.map((token) => {
     const punct = token.kind === "punct"
@@ -66,6 +68,21 @@ function levels(tokens: readonly Token[]): Leveled[] {
     if (punct && OPEN.has(token.value)) depth++
     return leveled
   })
+}
+
+/** The place of the verb of the statement itself, after its WITH clause; -1 when there is none. */
+export function mainVerbAt(entries: readonly Leveled[]): number {
+  const atTop = entries.findIndex((entry) => entry.depth === 0 && MAIN.has(entry.word))
+  if (atTop !== -1) return atTop
+  // `WITH a AS (SELECT 1) (SELECT 2)`: the brackets of the statement follow those of the last name.
+  const own =
+    entries[0]?.word === "WITH"
+      ? entries.findIndex(
+          ({ token, depth }, i) =>
+            depth === 0 && token.value === "(" && entries[i - 1]?.token.value === ")",
+        )
+      : 0
+  return entries.findIndex((entry, i) => i >= own && MAIN.has(entry.word))
 }
 
 function split(list: readonly Leveled[], depth: number): Leveled[][] {
@@ -112,10 +129,18 @@ function selectList(after: readonly Leveled[], depth: number): Leveled[] {
   return until(list, depth, endsList(list))
 }
 
-function returningList(after: readonly Leveled[], depth: number): Leveled[] {
-  const at = after.findLastIndex((entry) => entry.depth === depth && entry.word === "RETURNING")
+/** The words that can follow the list of an `OUTPUT` clause. */
+const AFTER_OUTPUT = new Set(["INTO", "VALUES", "DEFAULT", "SELECT", "FROM", "WHERE", "OPTION"])
+
+function returningList(
+  after: readonly Leveled[],
+  depth: number,
+  clause: "RETURNING" | "OUTPUT",
+): Leveled[] {
+  const at = after.findLastIndex((entry) => entry.depth === depth && entry.word === clause)
   if (at === -1) return []
   const list = after.slice(at + 1)
+  if (clause === "OUTPUT") return until(list, depth, (i) => AFTER_OUTPUT.has(list[i]!.word))
   return until(
     list[0]?.word === "WITH" ? afterParens(list.slice(1), depth) : list,
     depth,
@@ -127,6 +152,7 @@ function itemOf(group: readonly Leveled[]): OutputItem {
   const last = group.at(-1)!.token
   const named = last.kind === "word" || last.kind === "quoted"
   return {
+    tokens: group.map((entry) => entry.token),
     star: last.kind === "punct" && last.value === "*",
     alias: named && group.at(-2)?.word === "AS" ? last : undefined,
     last,
@@ -148,17 +174,19 @@ function keysOf(after: readonly Leveled[], depth: number, clause: "ORDER" | "GRO
   })
 }
 
-/** The parts of a statement that name its result columns. */
-export function outlineOf(file: ParsedFile): Outline {
+/** The parts of a statement that name its result columns; `returning` is the clause of a write. */
+export function outlineOf(
+  file: ParsedFile,
+  returning: "RETURNING" | "OUTPUT" = "RETURNING",
+): Outline {
   const leveled = levels(file.tokens)
-  const atTop = leveled.findIndex((entry) => entry.depth === 0 && MAIN.has(entry.word))
-  const main = atTop === -1 ? leveled.findIndex((entry) => MAIN.has(entry.word)) : atTop
+  const main = mainVerbAt(leveled)
   const { depth, word } = leveled[main]!
   const after = leveled.slice(main + 1)
   if (word === "VALUES") return { items: [], orderBy: [], groupBy: [] }
   if (word !== "SELECT") {
     return {
-      items: split(returningList(after, depth), depth).map(itemOf),
+      items: split(returningList(after, depth, returning), depth).map(itemOf),
       orderBy: [],
       groupBy: [],
     }
@@ -168,6 +196,20 @@ export function outlineOf(file: ParsedFile): Outline {
     orderBy: keysOf(after, depth, "ORDER"),
     groupBy: keysOf(after, depth, "GROUP"),
   }
+}
+
+/** The item column `at` of `count` columns is written as, if no `*` hides which one that is. */
+export function itemOfColumn(
+  { items }: Outline,
+  at: number,
+  count: number,
+): OutputItem | undefined {
+  const first = items.findIndex((item) => item.star)
+  if (first === -1) return items.length === count ? items[at] : undefined
+  if (at < first) return items[at]
+  const fromEnd = count - at
+  const tail = items.length - items.findLastIndex((item) => item.star) - 1
+  return fromEnd <= tail ? items[items.length - fromEnd] : undefined
 }
 
 /** The name an identifier token stands for, without a `!` or `?` mark. */

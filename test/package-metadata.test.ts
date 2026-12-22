@@ -15,8 +15,8 @@ const pkg = JSON.parse(readFileSync("package.json", "utf8")) as {
 }
 
 describe("package.json", () => {
-  it("declares the library free of import side effects", () => {
-    expect(pkg.sideEffects).toBe(false)
+  it("declares the library free of import side effects, but for the preload", () => {
+    expect(pkg.sideEffects).toEqual([pkg.exports["./sql/register"]!.default])
   })
 
   it("has no runtime dependencies", () => {
@@ -33,8 +33,11 @@ describe("package.json", () => {
   })
 
   it("asks for a database to describe SQL files with, and only as an option", () => {
-    expect(Object.keys(pkg.peerDependencies)).toEqual(["@electric-sql/pglite"])
-    expect(pkg.peerDependenciesMeta).toEqual({ "@electric-sql/pglite": { optional: true } })
+    const peers = Object.keys(pkg.peerDependencies)
+    expect(peers).toContain("@electric-sql/pglite")
+    expect(pkg.peerDependenciesMeta).toEqual(
+      Object.fromEntries(peers.map((name) => [name, { optional: true }])),
+    )
   })
 
   it("declares the oldest Node version of its release line", () => {
@@ -65,6 +68,8 @@ describe("package.json", () => {
       "./introspect",
       "./validate",
       "./sql",
+      "./sql/plugin",
+      "./sql/register",
     ]) {
       expect(Object.keys(pkg.exports), key).toContain(key)
     }

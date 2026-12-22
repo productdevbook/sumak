@@ -85,6 +85,19 @@ function naming(schema: IntrospectedSchema, option: "auto" | "snake_case" | "non
   return { snake, keys }
 }
 
+/** The database name behind each column key `generateSchemaCode` writes, by table key. */
+export function generatedColumns(
+  input: IntrospectedSchema,
+): Record<string, Record<string, string>> {
+  const { keys } = naming(qualifyTables(liftOneOf(input)), "auto")
+  return Object.fromEntries(
+    [...keys].map(([table, own]) => [
+      table,
+      Object.fromEntries([...own].map(([column, key]) => [key, column])),
+    ]),
+  )
+}
+
 function keyOf(names: Naming, table: string, column: string): string {
   return names.keys.get(table)?.get(column) ?? column
 }

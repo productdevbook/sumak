@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process"
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 
 const here = import.meta.dirname
 const [cell, tarball] = process.argv.slice(2)
@@ -44,6 +45,47 @@ const write = (name, text) => writeFileSync(join(project, name), text)
 const copy = (name) => cpSync(join(here, name), join(project, name))
 const npmInstall = (...packages) => run("npm", ["install", "--no-audit", "--no-fund", ...packages])
 
+const manifest = JSON.parse(readFileSync(join(here, "../../package.json"), "utf8"))
+const PGLITE = `@electric-sql/pglite@${manifest.devDependencies["@electric-sql/pglite"]}`
+
+/** Puts the example with a .sql import into the project. */
+const copySqlExample = () => cpSync(join(here, "sql"), project, { recursive: true })
+
+function versionOf(command, flag = "--version") {
+  const { stdout } = spawnSync(command, [flag], { encoding: "utf8" })
+  return /(\d+)\.(\d+)/.exec(stdout).slice(1).map(Number)
+}
+const atLeast = ([major, minor], [wantedMajor, wantedMinor]) =>
+  major > wantedMajor || (major === wantedMajor && minor >= wantedMinor)
+
+/** The JSON a Worker answers one request with. */
+async function askWorker(contents) {
+  const { Miniflare } = await import("miniflare")
+  const miniflare = new Miniflare({
+    workers: [
+      {
+        config: {
+          name: "smoke",
+          compatibilityDate: "2026-07-01",
+          manifest: {
+            mainModule: "worker.mjs",
+            modules: { "worker.mjs": { type: "esm", contents } },
+          },
+        },
+      },
+    ],
+  })
+  try {
+    const response = await miniflare.dispatchFetch("http://localhost/?id=7")
+    assert.equal(response.status, 200)
+    const answer = await response.json()
+    console.log("workerd answered", answer)
+    return answer
+  } finally {
+    await miniflare.dispose()
+  }
+}
+
 const cells = {
   node() {
     npmInstall(packed)
@@ -53,6 +95,10 @@ const cells = {
     run("node", ["smoke.cjs"])
     run("npx", ["--no-install", "sumak", "--help"])
     configs()
+    if (!atLeast(versionOf("node"), [22, 15])) return
+    npmInstall(PGLITE)
+    copySqlExample()
+    run("node", ["--import", "sumak/sql/register", "main.mjs"])
   },
   bun() {
     run("bun", ["add", packed])
@@ -61,11 +107,59 @@ const cells = {
     run("bun", ["smoke.mjs"])
     run("bun", ["smoke.cjs"])
     run("bun", ["node_modules/sumak/bin/sumak.mjs", "--help"])
+    run("bun", ["add", PGLITE])
+    copySqlExample()
+    run("bun", ["--preload", "sumak/sql/register", "main.mjs"])
+    run("bun", ["bun-build.mjs"])
+    run("bun", ["bundle/main.js"])
   },
   deno() {
     npmInstall(packed)
     copy("smoke.mjs")
     run("deno", ["run", "--node-modules-dir=manual", "--allow-read", "smoke.mjs"])
+    // Deno 2.0 has no module.registerHooks.
+    if (!atLeast(versionOf("deno"), [2, 1])) return
+    npmInstall(PGLITE)
+    copySqlExample()
+    run("deno", [
+      "run",
+      "--node-modules-dir=manual",
+      "--allow-all",
+      "--preload",
+      "./preload.mjs",
+      "main.mjs",
+    ])
+  },
+  "cli-configs"() {
+    npmInstall(packed)
+    configs()
+  },
+  "cli-npm"() {
+    npmInstall(packed)
+    cli("npx", "--no-install", "sumak")
+    initialized("node-sqlite", "npx", "--no-install", "sumak")
+    missingClient("npx", "--no-install", "sumak")
+  },
+  "cli-pnpm"() {
+    const pnpm = ["npx", "--yes", "pnpm@10"]
+    run(pnpm[0], [...pnpm.slice(1), "add", packed])
+    cli(...pnpm, "exec", "sumak")
+  },
+  "cli-yarn"() {
+    const yarn = ["npx", "--yes", "--package=@yarnpkg/cli-dist@4", "yarn"]
+    write(".yarnrc.yml", "nodeLinker: node-modules\nenableTelemetry: false\n")
+    write("yarn.lock", "")
+    run(yarn[0], [...yarn.slice(1), "add", `sumak@file:${packed}`])
+    cli(...yarn, "run", "sumak")
+  },
+  "cli-bun"() {
+    run("bun", ["add", packed])
+    cli("bun", BIN)
+    initialized("bun-sqlite", "bun", BIN)
+  },
+  "cli-deno"() {
+    npmInstall(packed)
+    cli("deno", "run", "--allow-all", "--node-modules-dir=manual", BIN)
   },
   "cli-configs"() {
     npmInstall(packed)
@@ -99,43 +193,50 @@ const cells = {
     cli("deno", "run", "--allow-all", "--node-modules-dir=manual", BIN)
   },
   async workerd() {
-    const [{ build }, { Miniflare }] = await Promise.all([import("esbuild"), import("miniflare")])
-    npmInstall(packed)
-    copy("worker.mjs")
-    const bundle = await build({
-      entryPoints: [join(project, "worker.mjs")],
-      bundle: true,
-      format: "esm",
-      platform: "neutral",
-      write: false,
-    })
-    const contents = bundle.outputFiles[0].text
-    const miniflare = new Miniflare({
-      workers: [
-        {
-          config: {
-            name: "smoke",
-            compatibilityDate: "2026-07-01",
-            manifest: {
-              mainModule: "worker.mjs",
-              modules: { "worker.mjs": { type: "esm", contents } },
-            },
-          },
-        },
-      ],
-    })
-    try {
-      const response = await miniflare.dispatchFetch("http://localhost/?id=7")
-      assert.equal(response.status, 200)
-      const answer = await response.json()
-      assert.deepEqual(answer, {
-        sql: 'SELECT "id", "name" FROM "users" WHERE ("id" = ?)',
-        params: [7],
+    const [{ build }, vite] = await Promise.all([import("esbuild"), import("vite")])
+    const bundle = async (entry) => {
+      const { outputFiles } = await build({
+        entryPoints: [join(project, entry)],
+        bundle: true,
+        format: "esm",
+        platform: "neutral",
+        write: false,
       })
-      console.log("workerd answered", answer)
-    } finally {
-      await miniflare.dispose()
+      return outputFiles[0].text
     }
+    npmInstall(packed, PGLITE)
+    copy("worker.mjs")
+    assert.deepEqual(await askWorker(await bundle("worker.mjs")), {
+      sql: 'SELECT "id", "name" FROM "users" WHERE ("id" = ?)',
+      params: [7],
+    })
+
+    copySqlExample()
+    const { expected } = await import(pathToFileURL(join(project, "expected.mjs")).href)
+    const { viteSqlFiles } = await import(
+      pathToFileURL(join(project, "node_modules/sumak/dist/sql/plugin.mjs")).href
+    )
+    const [{ output }] = [
+      await vite.build({
+        root: project,
+        configFile: false,
+        build: {
+          write: false,
+          target: "esnext",
+          lib: { entry: "worker.mjs", formats: ["es"], fileName: "worker" },
+        },
+        plugins: [viteSqlFiles({ tsconfig: join(project, "tsconfig.json") })],
+      }),
+    ].flat()
+    assert.deepEqual(await askWorker(output[0].code), expected)
+
+    run("npx", ["--no-install", "sumak", "sql", "build"])
+    for (const name of ["schema.mjs", "worker.mjs"]) {
+      cpSync(join(project, name), join(project, "dist", name))
+    }
+    const caller = readFileSync(join(project, "answer.mjs"), "utf8")
+    writeFileSync(join(project, "dist/answer.mjs"), caller.replace("users.sql", "users.sql.js"))
+    assert.deepEqual(await askWorker(await bundle("dist/worker.mjs")), expected)
   },
 }
 
@@ -271,6 +372,42 @@ function typescript(version) {
     console.log(`moduleResolution ${moduleResolution}`)
     run("npx", ["--no-install", "tsc", "-p", "."])
   }
+  sqlTypes()
+}
+
+/** Types the SQL example by the .d.sql.ts files `sumak sql types` writes. */
+function sqlTypes() {
+  npmInstall(PGLITE)
+  copySqlExample()
+  // The declaration imports the schema, so here it is a module with types.
+  cpSync(join(project, "schema.mjs"), join(project, "schema.ts"))
+  const config = readFileSync(join(project, "tsconfig.json"), "utf8")
+  writeFileSync(join(project, "tsconfig.sql.json"), config.replace("schema.mjs", "schema.ts"))
+  run("npx", ["--no-install", "sumak", "sql", "types", "--tsconfig", "tsconfig.sql.json"])
+  run("npx", [
+    "--no-install",
+    "sumak",
+    "sql",
+    "types",
+    "--check",
+    "--tsconfig",
+    "tsconfig.sql.json",
+  ])
+  const compilerOptions = {
+    target: "es2022",
+    lib: ["esnext", "dom"],
+    module: "esnext",
+    moduleResolution: "bundler",
+    allowArbitraryExtensions: true,
+    strict: true,
+    noEmit: true,
+    types: [],
+  }
+  writeFileSync(
+    join(project, "tsconfig.json"),
+    JSON.stringify({ compilerOptions, files: ["types.ts"] }),
+  )
+  run("npx", ["--no-install", "tsc", "-p", "."])
 }
 
 writeFileSync(

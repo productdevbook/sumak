@@ -2,7 +2,7 @@ import { SqlFileProblem } from "./problem.ts"
 import type { Span } from "./problem.ts"
 import { SQL_TYPE_NAMES } from "./source.ts"
 import type { SqlTypeName } from "./source.ts"
-import { tokenize } from "./tokenize.ts"
+import { isAs, tokenize } from "./tokenize.ts"
 import type { LexRules, Token } from "./tokenize.ts"
 
 /** The type a header line writes, before the schema is asked what it is. */
@@ -116,9 +116,6 @@ function readTag(comment: Token, header: Header): void {
     typeSpan,
   })
 }
-
-const isAs = (token: Token | undefined): boolean =>
-  token?.kind === "word" && token.value.toUpperCase() === "AS"
 
 function readMarkers(tokens: readonly Token[]): Map<string, Marker> {
   const markers = new Map<string, Marker>()

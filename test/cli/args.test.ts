@@ -135,6 +135,20 @@ describe("parseArgs", () => {
     refuses(["migrate", "--no-lock"], "migrate needs a subcommand")
   })
 
+  it("reads the subcommands of sql, each with its own flags", () => {
+    expect(parseArgs(["sql", "types", "--check", "--tsconfig", "tsconfig.app.json"])).toEqual({
+      command: "sql",
+      positional: ["types"],
+      flags: { check: true, tsconfig: "tsconfig.app.json" },
+    })
+    refuses(["sql"], "sql needs a subcommand. Expected check, types, build.")
+    refuses(["sql", "push"], "Unknown sql subcommand: push")
+    refuses(
+      ["sql", "build", "--check"],
+      "--check is not a flag of sql build; it is one of sql types",
+    )
+  })
+
   it("returns command: undefined for empty argv", () => {
     expect(parseArgs([])).toEqual({ positional: [], flags: {} })
   })

@@ -57,7 +57,7 @@ src/cli/
   load-config.ts main.ts migration-files.ts node-globals.d.ts output.ts package-json.ts secrets.ts
 src/cli/commands/
   baseline.ts check.ts consent.ts doctor.ts generate.ts init.ts introspect.ts live.ts migrate.ts
-  plan-summary.ts renames.ts run-options.ts squash.ts verify.ts
+  plan-summary.ts renames.ts run-options.ts sql.ts squash.ts verify.ts
 src/dialect/
   capabilities.ts features.ts make.ts mssql.ts mysql.ts pg.ts sqlite.ts types.ts version.ts
 src/driver/
@@ -110,11 +110,19 @@ src/schema/
   schema-types.ts sequence.ts standard-schema.ts table-checks.ts table-key.ts table.ts typed-ddl.ts
   types.ts
 src/sql/
-  describe.ts dialects.ts emit-types.ts engine.ts file.ts framing.ts load-schema.ts mapper.ts
-  node-globals.d.ts outline.ts parse.ts problem.ts project.ts schema-info.ts schema-worker.ts
-  server.ts source.ts tokenize.ts
+  cache.ts certain.ts compiler.ts describe.ts dialects.ts emit-types.ts engine.ts file.ts framing.ts
+  js-module.ts load-schema.ts locate.ts mapper.ts node-globals.d.ts open-project.ts outline.ts
+  parse.ts plugin.ts preload.ts problem.ts project.ts register.ts schema-info.ts
+  schema-module-worker.ts schema-module.ts schema-worker.ts server.ts source.ts sql-schema.ts
+  tokenize.ts tsconfig.ts
+src/sql/mssql/
+  connect.ts index.ts one-statement.ts types.ts
+src/sql/mysql/
+  index.ts types.ts
 src/sql/pg/
-  columns.ts index.ts node-tree.ts nullability.ts types.ts
+  columns.ts index.ts node-tree.ts nullability.ts pglite.ts types.ts
+src/sql/sqlite/
+  index.ts
 src/testing/
   assert.ts cases.ts counting.ts database.ts test-db.ts
 src/utils/
@@ -371,4 +379,4 @@ bun run release        # test && build && bumpp (tag push triggers npm publish i
 - **No code without tests** — PR must include tests for all new/changed code
 - Run all: `bun run test`
 - Run single: `bunx vitest run test/<path>.test.ts`
-- **Current:** 734 test files (`find test -name "*.test.ts"`); test count not re-measured, CI reports it
+- **Current:** 763 test files (`find test -name "*.test.ts"`); test count not re-measured, CI reports it

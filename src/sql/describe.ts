@@ -92,7 +92,8 @@ async function settle(
   const agrees =
     reported.type === undefined ||
     own.type === undefined ||
-    (own.array === reported.array && fits(own.type, reported.type))
+    (own.array === reported.array &&
+      (fits(own.type, reported.type) || reported.also?.includes(own.type) === true))
   if (!agrees) {
     throw new SqlFileProblem(
       `${declaration.name} is declared ${own.type}${own.array ? "[]" : ""}, but the database reports ${reported.name}`,
@@ -111,6 +112,20 @@ function byDefault(reported: ReportedType): DescribedType | undefined {
   }
 }
 
+/** What a message calls a type; an engine that reports none has no name for it either. */
+const typeNote = ({ name }: ReportedType): string =>
+  name === ""
+    ? "has no type the database reports"
+    : `has the type ${name}, which sumak does not know`
+
+function refuseArrays(lines: ReadonlyMap<string, Declaration>): void {
+  for (const { type, typeSpan } of lines.values()) {
+    if (!("path" in type) && type.array) {
+      throw new SqlFileProblem("only PostgreSQL has arrays", typeSpan)
+    }
+  }
+}
+
 /** Parses a SQL file, has the database describe it and settles every type. */
 export async function describeSqlFile(
   text: string,
@@ -119,6 +134,10 @@ export async function describeSqlFile(
   schema: SchemaInfo,
 ): Promise<DescribedFile> {
   const file = parseSqlFile(text, dialect.lex)
+  if (dialect.name !== "pg") {
+    refuseArrays(file.declaredParams)
+    refuseArrays(file.declaredColumns)
+  }
   const declare = (lines: ReadonlyMap<string, Declaration>): Map<string, DeclaredType> =>
     new Map([...lines].map(([name, line]) => [name, declaredType(line, schema)]))
   const declaredParams = declare(file.declaredParams)
@@ -135,14 +154,14 @@ export async function describeSqlFile(
         : await settle({ engine, declared: declaredParams }, line, reported)
     if (type === undefined) {
       throw new SqlFileProblem(
-        `:${param.name} has the type ${reported.name}, which sumak does not know; declare it: -- @param ${param.name} type`,
+        `:${param.name} ${typeNote(reported)}; declare it: -- @param ${param.name} type`,
         param.occurrences[0]!,
       )
     }
     params.push({ ...param, ...type, nullable: line?.nullable === true })
   }
 
-  const outline = outlineOf(file)
+  const outline = outlineOf(file, dialect.returning)
   const places = placeColumns(
     outline,
     report.columns.map((column) => column.name ?? ""),
@@ -177,7 +196,7 @@ export async function describeSqlFile(
     else type = byDefault(column.type)
     if (type === undefined) {
       throw new SqlFileProblem(
-        `the result column ${name} has the type ${column.type.name}, which sumak does not know; declare it: -- @column ${name} type`,
+        `the result column ${name} ${typeNote(column.type)}; declare it: -- @column ${name} type`,
         place.span,
       )
     }
