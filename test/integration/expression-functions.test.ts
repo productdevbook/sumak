@@ -2,6 +2,8 @@ import type { PGlite } from "@electric-sql/pglite"
 import { beforeAll, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { val } from "../../src/query/expression.ts"
+import type { Expression } from "../../src/query/expression.ts"
 import {
   anyOf,
   array,
@@ -68,7 +70,9 @@ beforeAll(async () => {
 it("concat() takes plain values of any type", async () => {
   const rows = await connect()
     .selectFrom("docs")
-    .select(({ docs }) => ({ text: concat("#", docs.id, " ", docs.body, 5) }))
+    .select(({ docs }) => ({
+      text: concat("#", docs.id as Expression<any>, " ", docs.body, val<any>(5)),
+    }))
     .where(({ docs }) => docs.id.eq(4))
     .many()
   expect(rows).toEqual([{ text: "#4 no animal5" }])

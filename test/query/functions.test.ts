@@ -798,7 +798,8 @@ describe("SQL functions per dialect", () => {
 
     it("concat tells PostgreSQL the type of each value, which it cannot find", () => {
       expectSql(
-        (q) => q.selectFrom("events").select(() => ({ x: f.concat("a", val(5), val(true)) })),
+        (q) =>
+          q.selectFrom("events").select(() => ({ x: f.concat("a", val<any>(5), val<any>(true)) })),
         {
           pg: [
             'SELECT CONCAT($1::text, $2::int4, $3::boolean) AS "x" FROM "events"',

@@ -48,6 +48,23 @@ const heavy = (file: string): boolean =>
   file.startsWith("src/introspect/") ||
   file.startsWith("src/sql/")
 
+/** The source file of every entry in package.json. */
+const entries: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(
+    (
+      JSON.parse(readFileSync("package.json", "utf8")) as {
+        exports: Record<string, { default: string }>
+      }
+    ).exports,
+  ).map(([entry, { default: file }]) => [
+    entry,
+    file.replace("./dist/", "src/").replace(/\.mjs$/, ".ts"),
+  ]),
+)
+
+/** Entries a build or a command line loads, never the application itself. */
+const TOOLS: ReadonlySet<string> = new Set(["./cli", "./sql/plugin", "./sql/register"])
+
 describe("what importing sumak bundles", () => {
   it("sees the entry files and follows imports", () => {
     expect(reachable("src/index.ts")).toContain("src/sumak.ts")
@@ -69,16 +86,12 @@ describe("what importing sumak bundles", () => {
   })
 
   // A bundler told to write one file refuses an application with an import() in it.
-  it.each([
-    "src/index.ts",
-    "src/pg.ts",
-    "src/mysql.ts",
-    "src/sqlite.ts",
-    "src/mssql.ts",
-    "src/schema.ts",
-  ])("%s reaches no module with an import()", (entry) => {
-    expect(reachable(entry).filter(importsLater)).toEqual([])
-  })
+  it.each(Object.keys(entries).filter((entry) => !TOOLS.has(entry)))(
+    "%s reaches no module with an import()",
+    (entry) => {
+      expect(reachable(entries[entry]!).filter(importsLater)).toEqual([])
+    },
+  )
 
   it("tells an import() from the type of one", () => {
     expect(importsLater("src/cli/load-config.ts")).toBe(true)

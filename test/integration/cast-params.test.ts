@@ -11,7 +11,7 @@ import { sharedPglite } from "./shared-pglite.ts"
 
 const mood = namedEnum("mood", ["sad", "ok"])
 const schema = defineSchema({
-  enums: { mood },
+  enums: [mood],
   tables: {
     items: {
       id: uuid().primaryKey(),

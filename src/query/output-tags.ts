@@ -46,7 +46,7 @@ import type { Scope as ScopeOf } from "./scope-resolve.ts"
 export interface OutputTag {
   readonly codec: Codec | undefined
   /** The type of its values, when it comes from a schema column. */
-  readonly def: Pick<ColumnDef, "dataType" | "dialectTypes" | "codec"> | undefined
+  readonly def: Pick<ColumnDef, "dataType" | "dialectTypes" | "codec" | "arrayDims"> | undefined
   readonly table: string | undefined
   readonly column: string
   readonly nested: NestedOutput | undefined

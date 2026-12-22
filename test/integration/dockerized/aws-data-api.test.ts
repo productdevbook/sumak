@@ -12,7 +12,7 @@ import { enabled, enginesOf } from "./engines.ts"
 const DATABASE = "sumak_live_data_api"
 const status = namedEnum("data_api_status", ["open", "done"])
 const schema = defineSchema({
-  enums: { status },
+  enums: [status],
   tables: {
     data_api_rows: {
       id: uuid().primaryKey(),

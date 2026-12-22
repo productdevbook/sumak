@@ -3547,51 +3547,6 @@ export interface NotifyNode {
 }
 ````
 
-## PartitionBoundNode
-
-- stability: stable
-- declared in: dist/ast/ddl-nodes.d.mts
-
-````ts
-export type PartitionBoundNode = {
-  type: "default";
-} | {
-  type: "range";
-  from: PartitionBoundValue[];
-  to: PartitionBoundValue[];
-} | {
-  type: "list";
-  values: PartitionBoundValue[];
-} | {
-  type: "hash";
-  modulus: number;
-  remainder: number;
-};
-````
-
-## PartitionBoundValue
-
-- stability: stable
-- declared in: dist/ast/ddl-nodes.d.mts
-
-````ts
-export type PartitionBoundValue = string | number | boolean | null | {
-  readonly value: "MINVALUE" | "MAXVALUE";
-};
-````
-
-## PartitionKeyNode
-
-- stability: stable
-- declared in: dist/ast/ddl-nodes.d.mts
-
-````ts
-export interface PartitionKeyNode {
-  strategy: "range" | "list" | "hash";
-  columns: string[];
-}
-````
-
 ## RefreshMaterializedViewBuilder
 
 - stability: experimental
