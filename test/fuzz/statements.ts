@@ -7,6 +7,7 @@ import type {
   ExpressionNode,
   InsertNode,
   JoinNode,
+  MergeNode,
   OrderByNode,
   ParamNode,
   SelectNode,
@@ -26,7 +27,12 @@ import {
   timestamptz,
 } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
-import { createDeleteNode, createInsertNode, createUpdateNode } from "../helpers/nodes.ts"
+import {
+  createDeleteNode,
+  createInsertNode,
+  createMergeNode,
+  createUpdateNode,
+} from "../helpers/nodes.ts"
 
 const flagged = (mark: string) =>
   customType<{ data: string }>({
@@ -220,7 +226,31 @@ const { expr, select } = fc.letrec<Tied>((tie) => {
         negated: fc.boolean(),
       }),
       fc.record({ type: fc.constant("subquery" as const), query: tie("select") }),
-      // Parts the key does not write: a statement that has one must be compiled as before.
+      fc.record({
+        type: fc.constant("window_function" as const),
+        fn: fc.oneof(
+          fc.constant({ type: "function_call" as const, name: "RANK", args: [] }),
+          fc.record({
+            type: fc.constant("function_call" as const),
+            name: fc.constantFrom("SUM", "LAG"),
+            args: fc.array(columnRef, { minLength: 1, maxLength: 1 }),
+          }),
+        ),
+        partitionBy: fc.array(columnRef, { maxLength: 1 }),
+        orderBy: fc.array(order, { maxLength: 1 }),
+      }),
+      fc.record({
+        type: fc.constant("date_interval" as const),
+        expr: columnRef,
+        amount: fc.constantFrom(1, -1, 2),
+        unit: fc.constantFrom("day" as const, "month" as const),
+      }),
+      // A part the key does not write: a statement that has one must be compiled as before.
+      fc.record({
+        type: fc.constant("raw" as const),
+        sql: fc.constantFrom("1 = 1", "TRUE"),
+        params: fc.constant([]),
+      }),
       fc.record({
         type: fc.constant("json_access" as const),
         expr: columnRef,
@@ -303,11 +333,46 @@ const grouped: fc.Arbitrary<SelectNode> = fc
   })
 
 const table = fc.constantFrom(tableRef("users"), tableRef("posts"))
+
+/** WITH queries, set operations and locks stand around whole statements only, which keeps them small. */
+const compound: fc.Arbitrary<SelectNode> = fc
+  .record({
+    node: select,
+    ctes: fc.array(
+      fc.record({
+        name: fc.constantFrom("c", "posts"),
+        query: select,
+        recursive: fc.constant(false),
+        materialized: rarely(fc.boolean()),
+      }),
+      { maxLength: 1 },
+    ),
+    operands: fc.array(
+      fc.record({
+        op: fc.constantFrom("UNION" as const, "UNION ALL" as const, "EXCEPT" as const),
+        query: select,
+      }),
+      { maxLength: 2 },
+    ),
+    lock: rarely(fc.constantFrom({ mode: "UPDATE" as const }, { mode: "SHARE" as const })),
+  })
+  .map(({ node, ctes, operands, lock }) => {
+    let setOp: SelectNode["setOp"]
+    for (const operand of operands) {
+      setOp = setOp === undefined ? operand : { ...operand, left: setOp }
+    }
+    const whole: SelectNode = { ...node, ctes }
+    if (setOp !== undefined) whole.setOp = setOp
+    if (lock !== undefined) whole.lock = lock
+    return whole
+  })
 const returning = fc.oneof(
   { weight: 3, arbitrary: fc.constant<ExpressionNode[]>([]) },
   { weight: 1, arbitrary: fc.array(columnRef, { minLength: 1, maxLength: 2 }) },
 )
 const flag = fc.option(fc.constant(true), { nil: undefined, freq: 2 })
+
+const assignment = fc.record({ column: fc.constantFrom(...COLUMNS), value: expr })
 
 const insert: fc.Arbitrary<InsertNode> = fc
   .uniqueArray(fc.constantFrom(...COLUMNS), { minLength: 1, maxLength: 3 })
@@ -327,17 +392,28 @@ const insert: fc.Arbitrary<InsertNode> = fc
         { minLength: 1, maxLength: 4 },
       ),
       returning,
+      onConflict: rarely(
+        fc.record({
+          columns: fc.constant(["id"]),
+          action: fc.oneof(
+            fc.constant("nothing" as const),
+            fc.record({ set: fc.array(assignment, { minLength: 1, maxLength: 2 }) }),
+          ),
+          where: rarely(expr),
+        }),
+      ),
     }),
   )
-  .map((parts) => ({ ...createInsertNode(parts.table), ...parts }))
+  .map(({ onConflict, ...parts }) => ({
+    ...createInsertNode(parts.table),
+    ...parts,
+    ...(onConflict === undefined ? {} : { onConflict }),
+  }))
 
 const update: fc.Arbitrary<UpdateNode> = fc
   .record({
     table,
-    set: fc.array(fc.record({ column: fc.constantFrom(...COLUMNS), value: expr }), {
-      minLength: 1,
-      maxLength: 2,
-    }),
+    set: fc.array(assignment, { minLength: 1, maxLength: 2 }),
     where: fc.option(expr, { nil: undefined }),
     allRows: flag,
     returning,
@@ -348,9 +424,27 @@ const remove: fc.Arbitrary<DeleteNode> = fc
   .record({ table, where: fc.option(expr, { nil: undefined }), allRows: flag, returning })
   .map((parts) => ({ ...createDeleteNode(parts.table), ...parts }))
 
+const merge: fc.Arbitrary<MergeNode> = fc
+  .record({
+    on: expr,
+    condition: rarely(expr),
+    set: fc.array(assignment, { minLength: 1, maxLength: 2 }),
+    column: fc.constantFrom(...COLUMNS),
+    value: param,
+  })
+  .map(({ on, condition, set, column, value }) => ({
+    ...createMergeNode(tableRef("users"), tableRef("posts", "p"), "p", on),
+    whens: [
+      { type: "matched", action: "update", set, ...(condition === undefined ? {} : { condition }) },
+      { type: "not_matched", columns: [column], values: [value] },
+    ],
+  }))
+
 export const statement: fc.Arbitrary<ASTNode> = fc.oneof(
-  { weight: 5, arbitrary: select },
+  { weight: 4, arbitrary: select },
   { weight: 1, arbitrary: grouped },
+  { weight: 3, arbitrary: compound },
+  { weight: 1, arbitrary: merge },
   { weight: 2, arbitrary: insert },
   { weight: 1, arbitrary: update },
   { weight: 1, arbitrary: remove },

@@ -2,29 +2,47 @@ import { injectedBy } from "../ast/injected.ts"
 import type {
   ASTNode,
   AliasedExprNode,
+  ArrayExprNode,
   BetweenNode,
   BinaryOpNode,
+  CTENode,
   CaseNode,
   CastNode,
+  CollateNode,
   ColumnRefNode,
+  DateIntervalNode,
   DeleteNode,
   ExistsNode,
   ExpressionNode,
+  FrameSpec,
   FunctionCallNode,
+  GroupingExprNode,
   InNode,
   InsertNode,
+  IsJsonNode,
   IsNullNode,
   JoinNode,
+  JsonAccessNode,
   LiteralNode,
+  MergeNode,
+  MergeWhenMatched,
+  MergeWhenNotMatched,
+  MergeWhenNotMatchedBySource,
+  NamedWindow,
+  OnConflictNode,
   OrderByNode,
   ParamNode,
   RawNode,
   SelectNode,
+  SetOperation,
   StarNode,
   SubqueryNode,
   TableRefNode,
+  TemporalClause,
+  TupleNode,
   UnaryOpNode,
   UpdateNode,
+  WindowFunctionNode,
 } from "../ast/nodes.ts"
 import { isPlaceholder } from "../builder/compiled.ts"
 import { LateValue } from "../plugin/late-bound.ts"
@@ -132,6 +150,43 @@ export type Covered = All<
       | "allRows"
       | "label"
     >,
+    Reads<
+      MergeNode,
+      | "type"
+      | "target"
+      | "source"
+      | "sourceAlias"
+      | "on"
+      | "whens"
+      | "returning"
+      | "ctes"
+      | "flags"
+      | "label"
+    >,
+    Reads<MergeWhenMatched, "type" | "condition" | "action" | "set">,
+    Reads<MergeWhenNotMatched, "type" | "condition" | "columns" | "values">,
+    Reads<MergeWhenNotMatchedBySource, "type" | "condition" | "action" | "set">,
+    Reads<
+      CTENode,
+      "name" | "query" | "recursive" | "materialized" | "columns" | "search" | "cycle"
+    >,
+    Reads<SetOperation, "op" | "query" | "left">,
+    Reads<OnConflictNode, "columns" | "constraint" | "targetWhere" | "action" | "where" | "keys">,
+    Reads<NamedWindow, "name" | "partitionBy" | "orderBy" | "frame" | "baseName">,
+    Reads<
+      WindowFunctionNode,
+      "type" | "fn" | "partitionBy" | "orderBy" | "frame" | "alias" | "windowName"
+    >,
+    Reads<Extract<TemporalClause, { kind: "as_of" }>, "kind" | "timestamp">,
+    Reads<Exclude<TemporalClause, { kind: "as_of" | "all" }>, "kind" | "start" | "end">,
+    Reads<Extract<TemporalClause, { kind: "all" }>, "kind">,
+    Reads<IsJsonNode, "type" | "expr" | "kind" | "negated">,
+    Reads<CollateNode, "type" | "expr" | "collation">,
+    Reads<JsonAccessNode, "type" | "expr" | "path" | "operator" | "alias">,
+    Reads<ArrayExprNode, "type" | "elements">,
+    Reads<TupleNode, "type" | "elements">,
+    Reads<GroupingExprNode, "type" | "kind" | "sets">,
+    Reads<DateIntervalNode, "type" | "expr" | "amount" | "unit" | "alias">,
     Reads<
       TableRefNode,
       "type" | "name" | "alias" | "schema" | "catalog" | "temporal" | "sample" | "hints"
@@ -252,6 +307,19 @@ const CASE = 17
 const CAST = 18
 const DEFAULT = 19
 const BINARY = 20
+const TABLE_WITH = 21
+const MERGE = 22
+const WINDOW = 23
+const COLLATE = 24
+const IS_JSON = 25
+const JSON_ACCESS = 26
+const ARRAY = 27
+const TUPLE = 28
+const GROUPING = 29
+const INTERVAL = 30
+/** Data that is no node: a lock, a hint, a frame. */
+const LIST = 31
+const RECORD = 32
 /** A parameter is its kind over one of these; over the second its codec, column and cast follow. */
 const PARAM = 40
 const TYPED_PARAM = 60
@@ -385,27 +453,15 @@ export class KeyWriter {
         return this.#update(node)
       case "delete":
         return this.#delete(node)
+      case "merge":
+        return this.#merge(node)
       default:
         return this.#refuse()
     }
   }
 
   #select(node: SelectNode): void {
-    if (
-      node.distinctOn !== undefined ||
-      node.withTies === true ||
-      node.ctes.length > 0 ||
-      node.setOp !== undefined ||
-      node.lock !== undefined ||
-      node.windows !== undefined ||
-      node.flags !== undefined ||
-      node.softDeleteMode !== undefined ||
-      node.crossTenantReason !== undefined ||
-      node.options !== undefined ||
-      node.guard !== undefined
-    ) {
-      return this.#refuse()
-    }
+    if (node.distinctOn !== undefined || node.guard !== undefined) return this.#refuse()
     const { from, joins, where, groupBy, having, orderBy, limit, offset, label } = node
     let has = node.distinct ? 1 : 0
     if (from !== undefined) has |= 2
@@ -417,6 +473,15 @@ export class KeyWriter {
     if (limit !== undefined) has |= 128
     if (offset !== undefined) has |= 256
     if (label !== undefined) has |= 512
+    if (node.withTies) has |= 1024
+    if (node.ctes.length > 0) has |= 2048
+    if (node.setOp !== undefined) has |= 4096
+    if (node.lock !== undefined) has |= 8192
+    if (node.windows !== undefined) has |= 16_384
+    if (node.flags !== undefined) has |= 32_768
+    if (node.softDeleteMode !== undefined) has |= 65_536
+    if (node.crossTenantReason !== undefined) has |= 131_072
+    if (node.options !== undefined) has |= 262_144
     this.#int(SELECT)
     this.#int(has)
     this.#list(node.columns)
@@ -429,28 +494,163 @@ export class KeyWriter {
     if (limit !== undefined) this.#expression(limit)
     if (offset !== undefined) this.#expression(offset)
     if (label !== undefined) this.#name(label)
+    if (has >= 2048) this.#selectExtras(node)
+  }
+
+  #selectExtras(node: SelectNode): void {
+    const { ctes, setOp, lock, windows, flags, softDeleteMode, crossTenantReason, options } = node
+    if (ctes.length > 0) this.#ctes(ctes)
+    if (setOp !== undefined) this.#setOperations(node, setOp)
+    if (lock !== undefined) this.#data(lock)
+    if (windows !== undefined) this.#windows(windows)
+    if (flags !== undefined) this.#int(flags)
+    if (softDeleteMode !== undefined) this.#name(softDeleteMode)
+    if (crossTenantReason !== undefined) this.#name(crossTenantReason)
+    if (options !== undefined) this.#data(options)
+  }
+
+  #ctes(ctes: readonly CTENode[]): void {
+    this.#int(ctes.length)
+    for (const { name, query, recursive, materialized, columns, search, cycle } of ctes) {
+      this.#name(name)
+      this.#int((recursive ? 1 : 0) | (materialized === undefined ? 0 : materialized ? 2 : 4))
+      if (columns === undefined) this.#int(-1)
+      else this.#names(columns)
+      this.#data(search)
+      this.#data(cycle)
+      this.#select(query)
+      if (this.#full()) return
+    }
+  }
+
+  #setOperations(node: SelectNode, last: SetOperation): void {
+    // The printer compares the values of WITH queries that operands define under one name.
+    if (node.ctes.length > 0) return this.#refuse()
+    for (let step: SetOperation | undefined = last; step !== undefined; step = step.left) {
+      if (step.query.ctes.length > 0) return this.#refuse()
+      this.#name(step.op)
+      this.#int(step.left === undefined ? 0 : 1)
+      this.#select(step.query)
+      if (this.#full()) return
+    }
+  }
+
+  #windows(windows: readonly NamedWindow[]): void {
+    this.#int(windows.length)
+    for (const window of windows) {
+      this.#name(window.name)
+      this.#name(window.baseName)
+      this.#windowOf(window)
+      if (this.#full()) return
+    }
+  }
+
+  #windowOf(window: {
+    readonly partitionBy: readonly ExpressionNode[]
+    readonly orderBy: readonly OrderByNode[]
+    readonly frame?: FrameSpec | undefined
+  }): void {
+    this.#list(window.partitionBy)
+    this.#orders(window.orderBy)
+    this.#data(window.frame)
+  }
+
+  /** Plain data as it is; anything that is not keeps the statement out. */
+  #data(value: unknown): void {
+    if (value === undefined) return this.#int(0)
+    if (typeof value !== "object" || value === null) {
+      return this.#literal(value as LiteralNode["value"])
+    }
+    if (Array.isArray(value)) {
+      this.#int(LIST)
+      this.#int(value.length)
+      for (const item of value) {
+        this.#data(item)
+        if (this.#full()) return
+      }
+      return
+    }
+    const prototype: unknown = Object.getPrototypeOf(value)
+    if (prototype !== Object.prototype && prototype !== null) return this.#refuse()
+    const keys = Object.keys(value)
+    this.#int(RECORD)
+    this.#int(keys.length)
+    for (const name of keys) {
+      this.#name(name)
+      this.#data((value as Readonly<Record<string, unknown>>)[name])
+      if (this.#full()) return
+    }
   }
 
   #insert(node: InsertNode): void {
-    if (
-      node.onConflict !== undefined ||
-      node.onDuplicateKeyUpdate !== undefined ||
-      node.ctes.length > 0 ||
-      node.source !== undefined ||
-      node.unnest !== undefined ||
-      node.overriding !== undefined ||
-      node.flags !== undefined
-    ) {
-      return this.#refuse()
-    }
+    if (node.unnest !== undefined) return this.#refuse()
+    const { onConflict, onDuplicateKeyUpdate, ctes, source, overriding, flags } = node
+    let has = node.defaultValues ? 1 : 0
+    if (onConflict !== undefined) has |= 2
+    if (onDuplicateKeyUpdate !== undefined) has |= 4
+    if (ctes.length > 0) has |= 8
+    if (source !== undefined) has |= 16
+    if (overriding !== undefined) has |= 32
+    if (flags !== undefined) has |= 64
     this.#int(INSERT)
-    this.#int(node.defaultValues ? 1 : 0)
+    this.#int(has)
     this.#name(node.insertMode)
     this.#name(node.label)
     this.#table(node.table)
     this.#names(node.columns)
     this.#rows(node.values)
     this.#list(node.returning)
+    if (onConflict !== undefined) this.#conflict(onConflict)
+    if (onDuplicateKeyUpdate !== undefined) this.#assignments(onDuplicateKeyUpdate)
+    if (ctes.length > 0) this.#ctes(ctes)
+    if (source !== undefined) this.#select(source)
+    if (overriding !== undefined) this.#name(overriding)
+    if (flags !== undefined) this.#int(flags)
+  }
+
+  #conflict({ columns, constraint, targetWhere, action, where, keys }: OnConflictNode): void {
+    this.#names(columns)
+    this.#name(constraint)
+    this.#optional(targetWhere)
+    if (action === "nothing") this.#int(-1)
+    else this.#assignments(action.set)
+    this.#optional(where)
+    this.#data(keys)
+  }
+
+  #assignments(set: readonly { column: string; value: ExpressionNode }[]): void {
+    this.#int(set.length)
+    for (const { column, value } of set) {
+      this.#name(column)
+      this.#expression(value)
+      if (this.#full()) return
+    }
+  }
+
+  #merge(node: MergeNode): void {
+    this.#int(MERGE)
+    this.#name(node.label)
+    this.#int(node.flags ?? -1)
+    this.#table(node.target)
+    this.#source(node.source)
+    this.#name(node.sourceAlias)
+    this.#expression(node.on)
+    this.#int(node.whens.length)
+    for (const when of node.whens) {
+      this.#name(when.type)
+      this.#optional(when.condition)
+      if (when.type === "not_matched") {
+        this.#names(when.columns)
+        this.#list(when.values)
+      } else {
+        this.#name(when.action)
+        if (when.set === undefined) this.#int(-1)
+        else this.#assignments(when.set)
+      }
+      if (this.#full()) return
+    }
+    this.#list(node.returning)
+    this.#ctes(node.ctes)
   }
 
   /** Rows of the same kinds are written once, with their number. */
@@ -495,24 +695,15 @@ export class KeyWriter {
   }
 
   #update(node: UpdateNode): void {
-    if (
-      node.ctes.length > 0 ||
-      node.flags !== undefined ||
-      node.softDeleteMode !== undefined ||
-      !isAuthored(node.where)
-    ) {
-      return this.#refuse()
-    }
+    if (!isAuthored(node.where)) return this.#refuse()
     this.#int(UPDATE)
     this.#int(node.allRows ? 1 : 0)
     this.#name(node.label)
     this.#table(node.table)
-    this.#int(node.set.length)
-    for (const { column, value } of node.set) {
-      this.#name(column)
-      this.#expression(value)
-      if (this.#full()) return
-    }
+    this.#int(node.flags ?? -1)
+    this.#name(node.softDeleteMode)
+    this.#ctes(node.ctes)
+    this.#assignments(node.set)
     this.#optionalSource(node.from)
     this.#joins(node.joins)
     this.#optional(node.where)
@@ -521,13 +712,13 @@ export class KeyWriter {
   }
 
   #delete(node: DeleteNode): void {
-    if (node.ctes.length > 0 || node.flags !== undefined || !isAuthored(node.where)) {
-      return this.#refuse()
-    }
+    if (!isAuthored(node.where)) return this.#refuse()
     this.#int(DELETE)
     this.#int(node.allRows ? 1 : 0)
     this.#name(node.label)
     this.#table(node.table)
+    this.#int(node.flags ?? -1)
+    this.#ctes(node.ctes)
     this.#optionalSource(node.using)
     this.#joins(node.joins)
     this.#optional(node.where)
@@ -543,14 +734,31 @@ export class KeyWriter {
   }
 
   #table(ref: TableRefNode): void {
-    if (ref.temporal !== undefined || ref.sample !== undefined || ref.hints !== undefined) {
-      return this.#refuse()
-    }
-    this.#int(TABLE)
+    const { temporal, sample, hints } = ref
+    const plain = temporal === undefined && sample === undefined && hints === undefined
+    this.#int(plain ? TABLE : TABLE_WITH)
     this.#name(ref.name)
     this.#name(ref.alias)
     this.#name(ref.schema)
     this.#name(ref.catalog)
+    if (plain) return
+    if (temporal === undefined) this.#int(0)
+    else this.#temporal(temporal)
+    this.#data(sample)
+    this.#data(hints)
+  }
+
+  #temporal(clause: TemporalClause): void {
+    this.#name(clause.kind)
+    switch (clause.kind) {
+      case "all":
+        return
+      case "as_of":
+        return this.#expression(clause.timestamp)
+      default:
+        this.#expression(clause.start)
+        this.#expression(clause.end)
+    }
   }
 
   #source(source: NonNullable<SelectNode["from"]>): void {
@@ -651,26 +859,30 @@ export class KeyWriter {
   }
 
   #call(node: FunctionCallNode): void {
-    if (
-      node.filter !== undefined ||
-      node.orderBy !== undefined ||
-      node.withinGroup !== undefined ||
-      node.returningType !== undefined ||
-      node.extractField !== undefined ||
-      node.isPositionCall === true ||
-      node.isOverlayCall === true ||
-      node.helper !== undefined ||
-      node.byName === true ||
-      node.ignoreNulls === true ||
-      node.rules !== undefined
-    ) {
-      return this.#refuse()
-    }
+    if (node.rules !== undefined) return this.#refuse()
+    const { filter, orderBy, withinGroup } = node
+    let has = node.distinct ? 1 : 0
+    if (filter !== undefined) has |= 2
+    if (orderBy !== undefined) has |= 4
+    if (withinGroup !== undefined) has |= 8
+    if (node.returningType !== undefined) has |= 16
+    if (node.extractField !== undefined) has |= 32
+    if (node.isPositionCall) has |= 64
+    if (node.isOverlayCall) has |= 128
+    if (node.helper !== undefined) has |= 256
+    if (node.byName) has |= 512
+    if (node.ignoreNulls) has |= 1024
     this.#int(CALL)
-    this.#int(node.distinct ? 1 : 0)
+    this.#int(has)
     this.#name(node.name)
     this.#name(node.alias)
     this.#list(node.args)
+    if (filter !== undefined) this.#expression(filter)
+    if (orderBy !== undefined) this.#orders(orderBy)
+    if (withinGroup !== undefined) this.#orders(withinGroup)
+    if (node.returningType !== undefined) this.#name(node.returningType)
+    if (node.extractField !== undefined) this.#name(node.extractField)
+    if (node.helper !== undefined) this.#name(node.helper)
   }
 
   #in(node: InNode): void {
@@ -733,11 +945,11 @@ export class KeyWriter {
         this.#param(node)
         return
       case "column_ref":
-        if (node.element !== undefined) return this.#refuse()
         this.#int(COLUMN)
         this.#name(node.table)
         this.#name(node.column)
         this.#name(node.alias)
+        this.#name(node.element)
         return
       case "literal":
         return this.#literal(node.value)
@@ -777,13 +989,52 @@ export class KeyWriter {
       case "case":
         return this.#case(node)
       case "cast":
-        if (node.exact !== undefined) return this.#refuse()
         this.#int(CAST)
         this.#name(node.dataType)
+        this.#name(node.exact)
         return this.#expression(node.expr)
       case "raw":
         if (!isDefault(node)) return this.#refuse()
         return this.#int(DEFAULT)
+      case "window_function":
+        this.#int(WINDOW)
+        this.#name(node.alias)
+        this.#name(node.windowName)
+        this.#call(node.fn)
+        return this.#windowOf(node)
+      case "collate":
+        this.#int(COLLATE)
+        this.#name(node.collation)
+        return this.#expression(node.expr)
+      case "is_json":
+        this.#int(IS_JSON)
+        this.#int(node.negated ? 1 : 0)
+        this.#name(node.kind)
+        return this.#expression(node.expr)
+      case "json_access":
+        this.#int(JSON_ACCESS)
+        this.#name(node.operator)
+        this.#name(node.path)
+        this.#name(node.alias)
+        return this.#expression(node.expr)
+      case "array_expr":
+        this.#int(ARRAY)
+        return this.#list(node.elements)
+      case "tuple":
+        this.#int(TUPLE)
+        return this.#list(node.elements)
+      case "grouping":
+        this.#int(GROUPING)
+        this.#name(node.kind)
+        this.#int(node.sets.length)
+        for (const set of node.sets) this.#list(set)
+        return
+      case "date_interval":
+        this.#int(INTERVAL)
+        this.#literal(node.amount)
+        this.#name(node.unit)
+        this.#name(node.alias)
+        return this.#expression(node.expr)
       default:
         return this.#refuse()
     }

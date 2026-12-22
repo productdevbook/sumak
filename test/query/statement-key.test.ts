@@ -5,31 +5,47 @@ import type { GraphTableNode } from "../../src/ast/graph-nodes.ts"
 import { markInjected } from "../../src/ast/injected.ts"
 import type {
   AliasedExprNode,
+  ArrayExprNode,
   ASTNode,
   BetweenNode,
   BinaryOpNode,
+  CTENode,
   CaseNode,
   CastNode,
+  CollateNode,
   ColumnRefNode,
+  DateIntervalNode,
   DeleteNode,
   ExistsNode,
   ExpressionNode,
   FunctionCallNode,
+  GroupingExprNode,
   InNode,
   InsertNode,
+  IsJsonNode,
   IsNullNode,
   JoinNode,
+  JsonAccessNode,
   LiteralNode,
+  MergeNode,
+  MergeWhenMatched,
+  MergeWhenNotMatched,
+  MergeWhenNotMatchedBySource,
+  NamedWindow,
+  OnConflictNode,
   OrderByNode,
   ParamNode,
   RawNode,
   SelectNode,
+  SetOperation,
   SourceNode,
   StarNode,
   SubqueryNode,
   TableRefNode,
+  TupleNode,
   UnaryOpNode,
   UpdateNode,
+  WindowFunctionNode,
 } from "../../src/ast/nodes.ts"
 import { createSelectNode, tableRef } from "../../src/ast/nodes.ts"
 import { KeyWriter, statementKey } from "../../src/query/statement-key.ts"
@@ -74,6 +90,15 @@ const text = param(0, "a")
 const other = selectNode("posts", "id")
 const cte = { name: "c", query: other, recursive: false }
 const by: OrderByNode = { expr: id, direction: "ASC" }
+const frame = { kind: "ROWS" as const, start: { type: "preceding" as const, value: 1 } }
+const otherFrames = [
+  frame,
+  { ...frame, kind: "RANGE" as const },
+  { ...frame, start: { type: "preceding" as const, value: 2 } },
+  { ...frame, start: { type: "following" as const, value: 1 } },
+  { ...frame, end: { type: "current_row" as const } },
+  { ...frame, exclude: "ties" as const },
+]
 const codecNamed = (): Codec => ({
   name: "mine",
   encode: (value) => value as string,
@@ -134,14 +159,14 @@ const expressions = {
       name: ["MIN"],
       args: [[], [id, id], [one]],
       distinct: [true],
-      filter: [eq(id, one)],
-      orderBy: [[by]],
-      withinGroup: [[by]],
-      returningType: ["int"],
-      extractField: ["YEAR"],
+      filter: [eq(id, one), eq(id, text)],
+      orderBy: [[by], [by, by]],
+      withinGroup: [[by], [by, by]],
+      returningType: ["int", "YEAR"],
+      extractField: ["YEAR", "int"],
       isPositionCall: [true],
       isOverlayCall: [true],
-      helper: ["round"],
+      helper: ["round", "trunc"],
       byName: [true],
       ignoreNulls: [true],
       rules: [{ feature: "PG_ARRAY_FNS", result: "argument", operator: "&&" }],
@@ -204,6 +229,56 @@ const expressions = {
     (node) => ({ ...selectNode("users"), columns: [node] }),
     { expr: [name], alias: ["b", "1:a"] },
   ),
+  is_json: sample<IsJsonNode>({ type: "is_json", expr: id, negated: false }, where, {
+    expr: [name],
+    kind: ["value", "array"],
+    negated: [true],
+  }),
+  collate: sample<CollateNode>({ type: "collate", expr: id, collation: "C" }, where, {
+    expr: [name],
+    collation: ["B"],
+  }),
+  json_access: sample<JsonAccessNode>(
+    { type: "json_access", expr: id, path: "a", operator: "->" },
+    where,
+    { expr: [name], path: ["b"], operator: ["->>", "#>"], alias: ["a", "x"] },
+  ),
+  array_expr: sample<ArrayExprNode>({ type: "array_expr", elements: [one] }, where, {
+    elements: [[], [one, one], [text]],
+  }),
+  tuple: sample<TupleNode>({ type: "tuple", elements: [id, name] }, where, {
+    elements: [[id], [name, id], [one, one]],
+  }),
+  grouping: sample<GroupingExprNode>(
+    { type: "grouping", kind: "cube", sets: [[id]] },
+    (group) => ({ ...selectNode("users", "id"), groupBy: [group] }),
+    { kind: ["rollup", "grouping_sets"], sets: [[], [[]], [[id, name]], [[id], [name]]] },
+  ),
+  date_interval: sample<DateIntervalNode>(
+    { type: "date_interval", expr: id, amount: 1, unit: "day" },
+    where,
+    { expr: [name], amount: [2, -1, 0, -0], unit: ["hour"], alias: ["d"] },
+  ),
+  window_function: sample<WindowFunctionNode>(
+    {
+      type: "window_function",
+      fn: { type: "function_call", name: "RANK", args: [] },
+      partitionBy: [],
+      orderBy: [],
+    },
+    where,
+    {
+      fn: [
+        { type: "function_call", name: "NTILE", args: [one] },
+        { type: "function_call", name: "RANK", args: [], ignoreNulls: true },
+      ],
+      partitionBy: [[id], [id, name]],
+      orderBy: [[by], [by, by]],
+      frame: otherFrames,
+      alias: ["w", "a"],
+      windowName: ["w", "a"],
+    },
+  ),
 }
 
 const refused: {
@@ -212,21 +287,8 @@ const refused: {
     { type: T }
   >
 } = {
-  is_json: { type: "is_json", expr: id, negated: false },
-  collate: { type: "collate", expr: id, collation: "C" },
-  json_access: { type: "json_access", expr: id, path: "a", operator: "->" },
-  array_expr: { type: "array_expr", elements: [one] },
-  window_function: {
-    type: "window_function",
-    fn: { type: "function_call", name: "RANK", args: [] },
-    partitionBy: [],
-    orderBy: [],
-  },
   full_text_search: { type: "full_text_search", columns: [id], query: text },
-  tuple: { type: "tuple", elements: [id, name] },
   quantified: { type: "quantified", quantifier: "ANY", operand: one },
-  grouping: { type: "grouping", kind: "cube", sets: [[id]] },
-  date_interval: { type: "date_interval", expr: id, amount: 1, unit: "day" },
   json_from: { type: "json_from", kind: "array", query: other },
 }
 
@@ -245,14 +307,17 @@ const statements = {
     withTies: [true],
     offset: [lit(1), lit(2), one],
     ctes: [[cte]],
-    setOp: [{ op: "UNION", query: other }],
+    setOp: [
+      { op: "UNION", query: other },
+      { op: "UNION", query: { ...other, ctes: [cte] } },
+    ],
     lock: [{ mode: "UPDATE" }, { mode: "SHARE", skipLocked: true }],
-    windows: [[{ name: "w", partitionBy: [], orderBy: [] }]],
-    flags: [1],
+    windows: [[], [{ name: "w", partitionBy: [], orderBy: [] }]],
+    flags: [0, 1],
     softDeleteMode: ["include", "only"],
-    crossTenantReason: ["report"],
+    crossTenantReason: ["report", "a"],
     label: ["a", "b"],
-    options: [{ mssql: ["RECOMPILE"] }],
+    options: [{ mssql: ["RECOMPILE"] }, { mssql: [{ maxdop: 1 }] }, { mssql: [{ maxdop: 2 }] }],
     guard: [() => {}],
   }),
   insert: sample<InsertNode>(
@@ -271,7 +336,7 @@ const statements = {
       defaultValues: [true],
       unnest: [{}],
       overriding: ["SYSTEM", "USER"],
-      flags: [1],
+      flags: [0, 1],
       label: ["a"],
     },
   ),
@@ -300,7 +365,7 @@ const statements = {
       orderBy: [[], [by]],
       limit: [lit(1), one],
       primaryKey: [[], ["id"]],
-      flags: [1],
+      flags: [0, 1],
       softDeleteMode: ["include"],
       allRows: [true],
       label: ["a"],
@@ -319,8 +384,31 @@ const statements = {
       orderBy: [[], [by]],
       limit: [lit(1), one],
       primaryKey: [[], ["id"]],
-      flags: [1],
+      flags: [0, 1],
       allRows: [true],
+      label: ["a"],
+    },
+  ),
+  merge: sample<MergeNode>(
+    createMergeNode(tableRef("users"), tableRef("posts"), "posts", eq(id, one)),
+    itself,
+    {
+      target: [tableRef("posts"), tableRef("users", "u")],
+      source: [tableRef("tags"), subquery(other, "posts")],
+      sourceAlias: ["p"],
+      on: [eq(name, one), eq(id, text)],
+      whens: [
+        [{ type: "matched", action: "delete" }],
+        [{ type: "not_matched_by_source", action: "delete" }],
+        [{ type: "not_matched", columns: ["id"], values: [one] }],
+        [
+          { type: "matched", action: "delete" },
+          { type: "matched", action: "delete" },
+        ],
+      ],
+      returning: [[id]],
+      ctes: [[cte]],
+      flags: [0, 1],
       label: ["a"],
     },
   ),
@@ -331,8 +419,12 @@ const refusedStatements: {
     T in Exclude<ASTNode["type"], ExpressionNode["type"] | keyof typeof statements>
   ]: Extract<ASTNode, { type: T }>
 } = {
-  merge: createMergeNode(tableRef("users"), tableRef("posts"), "posts", eq(id, one)),
   explain: { type: "explain", statement: other },
+}
+
+function merging(when: MergeNode["whens"][number]): ASTNode {
+  const node = createMergeNode(tableRef("users"), tableRef("posts"), "posts", eq(id, one))
+  return { ...node, whens: [when] }
 }
 
 const parts = {
@@ -344,9 +436,21 @@ const parts = {
       alias: ["u", "users"],
       schema: ["app", "u"],
       catalog: ["main", "u"],
-      temporal: [{ kind: "all" }],
-      sample: [{ method: "system", percent: 10 }],
-      hints: [{ mssql: { table: ["NOLOCK"] } }],
+      temporal: [
+        { kind: "all" },
+        { kind: "as_of", timestamp: one },
+        { kind: "as_of", timestamp: text },
+        { kind: "from_to", start: one, end: one },
+        { kind: "between", start: one, end: one },
+        { kind: "between", start: one, end: text },
+        { kind: "contained_in", start: text, end: one },
+      ],
+      sample: [
+        { method: "system", percent: 10 },
+        { method: "system", percent: 10, seed: 1 },
+        { method: "bernoulli", percent: 10 },
+      ],
+      hints: [{ mssql: { table: ["NOLOCK"] } }, { mssql: { index: ["NOLOCK"] } }],
     },
   ),
   join: sample<JoinNode>(
@@ -364,6 +468,76 @@ const parts = {
     direction: ["DESC"],
     nulls: ["FIRST", "LAST"],
   }),
+  cte: sample<CTENode>(cte, (given) => ({ ...selectNode("users", "id"), ctes: [given] }), {
+    name: ["d"],
+    query: [selectNode("posts", "title"), where(one)],
+    recursive: [true],
+    materialized: [true, false],
+    columns: [[], ["id"], ["c"]],
+    search: [
+      { by: ["id"], order: "depth", set: "s" },
+      { by: ["id"], order: "breadth", set: "s" },
+    ],
+    cycle: [{ columns: ["id"], set: "s", using: "p" }],
+  }),
+  setOperation: sample<SetOperation>(
+    { op: "UNION", query: other },
+    (setOp) => ({ ...selectNode("users", "id"), setOp }),
+    {
+      op: ["UNION ALL", "EXCEPT"],
+      query: [selectNode("posts", "title"), { ...other, setOp: { op: "UNION", query: other } }],
+      left: [
+        { op: "UNION", query: other },
+        { op: "INTERSECT", query: other },
+      ],
+    },
+  ),
+  window: sample<NamedWindow>(
+    { name: "w", partitionBy: [], orderBy: [] },
+    (window) => ({ ...selectNode("users", "id"), windows: [window] }),
+    {
+      name: ["v"],
+      partitionBy: [[id]],
+      orderBy: [[by]],
+      frame: otherFrames,
+      baseName: ["w", "v"],
+    },
+  ),
+  conflict: sample<OnConflictNode>(
+    { columns: ["id"], action: "nothing" },
+    (onConflict) => ({ ...createInsertNode(tableRef("users")), onConflict }),
+    {
+      columns: [[], ["name"], ["id", "name"]],
+      constraint: ["id", "users_pkey"],
+      targetWhere: [eq(id, one), eq(id, text)],
+      action: [{ set: [] }, { set: [{ column: "id", value: one }] }],
+      where: [eq(id, one), eq(id, text)],
+      keys: [[], [{ columns: ["id"], identity: [] }], [{ columns: [], identity: ["id"] }]],
+    },
+  ),
+  matched: sample<MergeWhenMatched>({ type: "matched", action: "update" }, merging, {
+    condition: [eq(id, one), eq(id, text)],
+    action: ["delete"],
+    set: [[], [{ column: "id", value: one }], [{ column: "id", value: text }]],
+  }),
+  matchedBySource: sample<MergeWhenNotMatchedBySource>(
+    { type: "not_matched_by_source", action: "update" },
+    merging,
+    {
+      condition: [eq(id, one)],
+      action: ["delete"],
+      set: [[], [{ column: "id", value: one }]],
+    },
+  ),
+  notMatched: sample<MergeWhenNotMatched>(
+    { type: "not_matched", columns: ["id"], values: [one] },
+    merging,
+    {
+      condition: [eq(id, one)],
+      columns: [["name"], ["id", "name"]],
+      values: [[text], [one, one]],
+    },
+  ),
 }
 
 type RefusedSource = GraphTableNode | Exclude<SourceNode, TableRefNode | SubqueryNode>
@@ -434,6 +608,27 @@ describe("the key of a statement", () => {
   it("does not have a literal of a type that literals do not have", () => {
     const value = 1n as unknown as LiteralNode["value"]
     expect(statementKey(where({ type: "literal", value }))).toBeUndefined()
+  })
+
+  it("does not have data that is more than plain values", () => {
+    const from = (percent: unknown): ASTNode => ({
+      ...selectNode("users", "id"),
+      from: { ...tableRef("users"), sample: { method: "system", percent: percent as number } },
+    })
+    expect(statementKey(from(10))).toBeDefined()
+    for (const value of [Number.NaN, 1n, () => 1, new Date(0), new Map(), Symbol("a")]) {
+      expect(statementKey(from(value))).toBeUndefined()
+    }
+  })
+
+  it("is left out when operands of a set operation have WITH queries, whose values count", () => {
+    const setOp: SetOperation = { op: "UNION", query: other }
+    const node: SelectNode = { ...selectNode("users", "id"), setOp }
+    expect(statementKey(node)).toBeDefined()
+    expect(statementKey({ ...node, ctes: [cte] })).toBeUndefined()
+    const last = { ...setOp, query: { ...other, ctes: [cte] } }
+    expect(statementKey({ ...node, setOp: last })).toBeUndefined()
+    expect(statementKey({ ...node, setOp: { ...setOp, left: last } })).toBeUndefined()
   })
 
   it("does not let a part of a name pass for the next part", () => {

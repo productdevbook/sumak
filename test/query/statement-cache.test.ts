@@ -6,7 +6,17 @@ import { ParameterLimitError } from "../../src/errors.ts"
 import { multiTenant } from "../../src/plugin/factories.ts"
 import type { SumakPlugin } from "../../src/plugin/types.ts"
 import { and, exists, or, val } from "../../src/query/expression.ts"
-import { concat, count, greatest, jsonBuildObject, upper } from "../../src/query/functions.ts"
+import {
+  concat,
+  count,
+  greatest,
+  jsonBuildObject,
+  percentileCont,
+  rowNumber,
+  sum,
+  upper,
+} from "../../src/query/functions.ts"
+import { values } from "../../src/query/sources.ts"
 import { sql } from "../../src/query/sql.ts"
 import { statementKey } from "../../src/query/statement-key.ts"
 import { withReplicas } from "../../src/replicas.ts"
@@ -211,6 +221,79 @@ const queries: Record<string, Make> = {
       .select("id")
       .where(({ users }: Loose) => users.id.eq(n))
       .union(db.selectFrom("posts").select("id")),
+  "a set operation of three": (db, n) =>
+    db
+      .selectFrom("users")
+      .select("id", "age")
+      .where(({ users }: Loose) => users.age.gt(n))
+      .unionAll(
+        db.selectFrom("posts").select(({ posts }: Loose) => ({ id: posts.id, age: val(n) })),
+      )
+      .except(
+        db
+          .selectFrom("users")
+          .select("id", "age")
+          .where(({ users }: Loose) => users.name.eq(`n${n}`)),
+      )
+      .orderBy("id")
+      .limit(3),
+  "a WITH query": (db, n) =>
+    db
+      .with(
+        "recent",
+        db
+          .selectFrom("posts")
+          .select("id", "userId")
+          .where(({ posts }: Loose) => posts.id.gt(n)),
+      )
+      .selectFrom("recent")
+      .select("id")
+      .where(({ recent }: Loose) => recent.userId.eq(n + 1)),
+  "a lock": (db, n) => (byId(db, n) as Loose).lock({ mode: "update", skipLocked: true }),
+  "windows, named and not": (db, n) =>
+    db
+      .selectFrom("posts")
+      .where(({ posts }: Loose) => posts.id.gt(n))
+      .window("w", ({ posts }: Loose) => ({
+        partitionBy: [posts.userId],
+        orderBy: [posts.id.desc()],
+      }))
+      .select(({ posts }: Loose) => ({
+        id: posts.id,
+        place: rowNumber().over("w"),
+        total: sum(posts.id).over({ partitionBy: [posts.title] }),
+      })),
+  "a percentile": (db, n) =>
+    db
+      .selectFrom("users")
+      .where(({ users }: Loose) => users.age.gt(n))
+      .select(({ users }: Loose) => ({ p: percentileCont(0.5).withinGroup(users.age.asc()) })),
+  "an upsert": (db, n) =>
+    db
+      .insertInto("users")
+      .values({ id: n, name: `n${n}`, email: `e${n}` })
+      .onConflict(["id"])
+      .doUpdate({ name: `m${n}`, seenAt: day(n) }),
+  "a merge": (db, n) =>
+    db
+      .mergeInto("users")
+      .using("posts", "p", ({ users, p }: Loose) => p.userId.eq(users.id))
+      .whenMatched(({ p }: Loose) => p.id.gt(n))
+      .update({ name: `n${n}`, seenAt: day(n) })
+      .whenNotMatched()
+      .insert(({ p }: Loose) => ({ name: p.title, age: n, total: BigInt(n) })),
+  "an update of a WITH query": (db, n) =>
+    db
+      .update("users")
+      .with(
+        "late",
+        db
+          .selectFrom("posts")
+          .select("userId")
+          .where(({ posts }: Loose) => posts.id.lt(n)),
+      )
+      .set({ age: n })
+      .where(({ users }: Loose) => users.id.in(db.selectFrom("posts").select("userId").limit(5))),
   "an insert": (db, n) =>
     db.insertInto("users").values({
       name: `n${n}`,
@@ -250,16 +333,24 @@ describe.each(names)("statements compiled again on %s", (name) => {
     }
   })
 
-  it("does not print a statement a third time", () => {
+  it.each([
+    "values of each kind",
+    "a set operation of three",
+    "a WITH query",
+    "windows, named and not",
+    "an upsert",
+    "a merge",
+    "a lock",
+  ])("%s is not printed a third time", (title) => {
     const { db, printers } = counting(name)
-    const run = (n: number): CompiledQuery => queries["values of each kind"]!(db, n).toSQL()
+    const run = (n: number): Outcome => outcome(() => queries[title]!(db, n).toSQL())
     run(1)
     run(2)
     run(3)
     const before = printers()
     const last = run(4)
-    expect(printers()).toBe(before)
-    expect(last.params[0]).toBe("n4")
+    if (last.query !== undefined) expect(printers()).toBe(before)
+    expect(last).toEqual(outcome(() => queries[title]!(make(name), 4).toSQL()))
   })
 })
 
@@ -383,6 +474,22 @@ const lookalikes: Record<string, Make> = {
       [`count of ${title}`, (db) => db.selectFrom("pairs").select({ v: count(a), w: count(b) })],
     ]),
   ),
+  "a union": (db) => {
+    const pairs = db.selectFrom("pairs").select("a")
+    return pairs.union(pairs)
+  },
+  "a union of all": (db) => {
+    const pairs = db.selectFrom("pairs").select("a")
+    return pairs.unionAll(pairs)
+  },
+  "a union of a union": (db) => {
+    const pairs = db.selectFrom("pairs").select("a")
+    return pairs.union(pairs.union(pairs))
+  },
+  "a union with a union": (db) => {
+    const pairs = db.selectFrom("pairs").select("a")
+    return pairs.union(pairs).union(pairs)
+  },
   "label x": (db) => db.selectFrom("pairs").select("a").label("x"),
   "label y": (db) => db.selectFrom("pairs").select("a").label("y"),
 }
@@ -480,9 +587,9 @@ describe("statementKey", () => {
     const users = db.selectFrom("users").select("id")
     for (const query of [
       users.where(() => sql`true`),
-      users.union(db.selectFrom("posts").select("id")),
-      users.lock({ mode: "update" }),
-      db.with("u", users).selectFrom("u").select("id"),
+      users.distinctOn("name").orderBy("name"),
+      users.innerJoin(values("v", [{ n: 1 }]), ({ users: u, v }: Loose) => v.n.eq(u.id)),
+      users.union(db.with("p", users).selectFrom("p").select("id")),
     ]) {
       expect(statementKey(query.build())).toBeUndefined()
     }
