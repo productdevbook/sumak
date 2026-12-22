@@ -84,6 +84,8 @@ export type {
 
 // ─── Expressions (the SQL functions are exported per dialect: "sumak/pg" and the others) ──
 export { jsonArrayFrom, jsonObjectFrom } from "./query/json-from.ts"
+export { relations } from "./query/relation-filters.ts"
+export type { RelationFilter, RelationFilters } from "./query/relation-filters.ts"
 export { and, column, exists, expr, not, notExists, or, scalar, val } from "./query/expression.ts"
 export type {
   Aliased,
