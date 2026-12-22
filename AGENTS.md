@@ -93,7 +93,8 @@ src/plugin/
   all-rows.ts audit-timestamp.ts bind.ts casl.ts data-masking.ts debug-logger.ts defaults.ts
   factories.ts hooks.ts late-bound.ts multi-tenant.ts normalize-strings.ts optimistic-lock.ts
   plugin-manager.ts query-limit.ts result-context.ts row-scope.ts soft-delete-tag.ts soft-delete.ts
-  subject-type.ts table-key.ts types.ts validate-targets.ts validators.ts with-schema.ts
+  structural.ts subject-type.ts table-key.ts types.ts validate-targets.ts validators.ts
+  with-schema.ts
 src/printer/
   aggregate-filter.ts base.ts cast-types.ts copy.ts ddl-fts5.ts ddl-functions.ts ddl-maintenance.ts
   ddl-partitions.ts ddl-policies.ts ddl-roles.ts ddl-sequences.ts ddl-triggers.ts ddl-types.ts
@@ -103,10 +104,10 @@ src/printer/
   row-values.ts search.ts set-operation.ts sqlite.ts tcl.ts types.ts
 src/query/
   batch-item.ts catalog-refs.ts context.ts copy-into.ts count-query.ts cte.ts delete.ts
-  derived-table.ts expression.ts freeze.ts function-results.ts functions-mssql.ts functions-mysql.ts
-  functions-pg.ts functions-portable.ts functions-sqlite.ts functions.ts gate.ts insert-many.ts
-  insert.ts json-from.ts json-queries.ts json-shape.ts known-columns.ts map-names.ts merge.ts
-  output-tags.ts page.ts param-codecs.ts ranges.ts raw.ts relation-filters.ts row-count.ts
+  derived-table.ts draft.ts expression.ts freeze.ts function-results.ts functions-mssql.ts
+  functions-mysql.ts functions-pg.ts functions-portable.ts functions-sqlite.ts functions.ts gate.ts
+  insert-many.ts insert.ts json-from.ts json-queries.ts json-shape.ts known-columns.ts map-names.ts
+  merge.ts output-tags.ts page.ts param-codecs.ts ranges.ts raw.ts relation-filters.ts row-count.ts
   row-types.ts rule-call.ts schema-root.ts scope-resolve.ts scope.ts select.ts soft-delete.ts
   sources.ts spatial.ts sql.ts statement-cache.ts statement-key.ts table-functions.ts trigram.ts
   unnest.ts update.ts where-eq.ts with-relations.ts write-root.ts write.ts
