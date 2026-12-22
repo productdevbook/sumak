@@ -440,7 +440,7 @@ export class ColumnBuilder<
    * ```ts
    * import { sql, timestamp } from "sumak"
    *
-   * timestamp().notNull().defaultTo(sql\`CURRENT_TIMESTAMP\`).onUpdateNow()
+   * timestamp().notNull().defaultTo(sql`CURRENT_TIMESTAMP`).onUpdateNow()
    * // mysql: datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
    * ```
    */
@@ -683,7 +683,7 @@ export class ColumnBuilder<
    * ```
    */
   collate(
-    this: ColumnBuilder<string | null, any, any, any, any, any>,
+    this: ColumnBuilder<string | null, any, any, any, R>,
     collation: string | Readonly<Partial<Record<SQLDialect, string>>>,
   ): ColumnBuilder<S, I, U, D, R, A> {
     const def = this._def

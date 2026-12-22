@@ -124,8 +124,8 @@ import { pgDialect } from "sumak/pg"
 
 const stats = defineSchema({
   tables: { posts: { id: integer().primaryKey(), userId: integer().notNull() } },
-}).views(({ db, materialized }) => ({
-  authors: materialized(db.selectFrom("posts").distinct().select("userId"), {
+}).views((view) => ({
+  authors: view.materialized(view.db.selectFrom("posts").distinct().select("userId"), {
     indexes: [{ name: "authors_user", columns: ["userId"], unique: true }],
   }),
 }))
