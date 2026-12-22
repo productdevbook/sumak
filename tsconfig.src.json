@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // What the lowest Node of package.json has. ESNext also types methods it lacks.
+    "lib": ["es2025", "esnext.disposable", "dom"]
+  },
+  "include": ["src"]
+}

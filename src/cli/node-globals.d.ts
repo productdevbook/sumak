@@ -26,7 +26,12 @@ declare module "node:path" {
 
 declare module "node:fs/promises" {
   export function access(path: string): Promise<void>
-  export function writeFile(path: string, data: string, encoding?: string): Promise<void>
+  export function lstat(path: string): Promise<unknown>
+  export function writeFile(
+    path: string,
+    data: string,
+    options?: string | { readonly encoding?: string; readonly flag?: string },
+  ): Promise<void>
   export function readFile(path: string | URL, encoding: string): Promise<string>
   export function readdir(path: string): Promise<string[]>
   export function mkdir(path: string, options?: { recursive?: boolean }): Promise<unknown>
