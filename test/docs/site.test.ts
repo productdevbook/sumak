@@ -138,10 +138,14 @@ describe("the site's Markdown", () => {
     }
     const comment = { type: "html_block", content: "<!-- docs:use a -->\n", children: null }
     const inline = { type: "inline", content: "", children: [link] }
-    const state = { tokens: [comment, inline] }
+    const playground = { type: "html_block", content: "<!-- playground -->\n", children: null }
+    const state = { tokens: [comment, inline, playground] }
     for (const rule of rules) rule(state)
     expect(disabled).toEqual(["emoji"])
-    expect(state.tokens).toEqual([inline])
+    expect(state.tokens).toEqual([
+      inline,
+      { type: "html_block", content: "<Playground />\n", children: null },
+    ])
     expect(attributes.get("href")).toBe(
       "https://github.com/productdevbook/sumak/blob/main/examples",
     )
@@ -205,7 +209,20 @@ describe("the site", () => {
     const read = (path: string) =>
       JSON.parse(readFileSync(path, "utf8")) as Record<string, Record<string, string> | undefined>
     const own = Object.keys(read("docs/package.json").devDependencies!)
-    expect(own).toEqual(["vitepress"])
+    expect(own).toEqual([
+      "@codemirror/autocomplete",
+      "@codemirror/lang-javascript",
+      "@codemirror/language",
+      "@codemirror/lint",
+      "@codemirror/state",
+      "@codemirror/view",
+      "@lezer/highlight",
+      "@playwright/test",
+      "codemirror",
+      "typescript-in-browser",
+      "vite",
+      "vitepress",
+    ])
     const { dependencies, devDependencies, peerDependencies } = read("package.json")
     const all = { ...dependencies, ...devDependencies, ...peerDependencies }
     expect(own.filter((name) => name in all)).toEqual([])

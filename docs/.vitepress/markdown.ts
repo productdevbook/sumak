@@ -36,9 +36,14 @@ export function isComment(html: string): boolean {
   return /^<!--(?:(?!-->)[\s\S])*-->\s*$/.test(html)
 }
 
+const PLAYGROUND = /^<!-- playground -->\s*$/
+
 export function setup(md: Markdown): void {
   md.core.ruler.disable("emoji")
   md.core.ruler.push("sumak", (state) => {
+    for (const token of state.tokens)
+      if (token.type === "html_block" && PLAYGROUND.test(token.content))
+        token.content = "<Playground />\n"
     state.tokens = state.tokens.filter(
       (token) => token.type !== "html_block" || !isComment(token.content),
     )
