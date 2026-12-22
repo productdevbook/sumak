@@ -19,7 +19,7 @@ import {
   columnDefinitionFromBuilder,
   createIndexFromDef,
   createTableFromSchema,
-  keepCollations,
+  keepLiveProperties,
 } from "./diff.ts"
 import type { TableDiff } from "./diff.ts"
 import { canonicalJson } from "./schema-objects.ts"
@@ -305,7 +305,7 @@ function withCollations(
   after: NormalizedTable,
   diff: TableDiff,
 ): NormalizedTable {
-  const table = keepCollations(before, after, diff.renamedTo, "sqlite")
+  const table = keepLiveProperties(before, after, diff.renamedTo, "sqlite")
   return {
     ...table,
     columns: Object.fromEntries(

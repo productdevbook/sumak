@@ -16,6 +16,8 @@ export interface LiveColumn {
   collation?: string
   /** The collation the column would have without a COLLATE of its own. */
   defaultCollation?: string
+  /** MySQL `ON UPDATE CURRENT_TIMESTAMP`. */
+  onUpdateNow?: boolean
 }
 
 export interface Outcome {
@@ -83,6 +85,25 @@ function withLiveCollation(
   return { ...def, keptCollation: kept }
 }
 
+/** Like {@link withLiveCollation}, for `ON UPDATE CURRENT_TIMESTAMP`. */
+function withLiveOnUpdate(
+  def: ColumnDef,
+  live: LiveColumn,
+  scratch: LiveColumn,
+  report: { readonly table: string; readonly out: Outcome },
+): ColumnDef {
+  const has = live.onUpdateNow === true
+  if (def.onUpdateNow !== undefined)
+    return def.onUpdateNow === has ? def : { ...def, onUpdateNow: has }
+  if (!has) return def
+  if (!scratch.onUpdateNow) {
+    report.out.warnings.push(
+      `${report.table}.${live.name} has ON UPDATE CURRENT_TIMESTAMP, which the schema does not say; it stays so. Declare .onUpdateNow() to keep it in the schema, or .onUpdateNow(false) to take it off`,
+    )
+  }
+  return { ...def, keptOnUpdateNow: true }
+}
+
 export function liveBuilder(c: LiveColumn, dialect: SQLDialect): ColumnBuilder<unknown> {
   const keptCollation = ownCollation(c, dialect)
   return new ColumnBuilder(c.type, {
@@ -90,6 +111,7 @@ export function liveBuilder(c: LiveColumn, dialect: SQLDialect): ColumnBuilder<u
     ...(c.default === undefined ? {} : { hasDefault: true, defaultExpression: raw(c.default) }),
     ...(c.identity === undefined ? {} : { identity: { kind: c.identity, options: {} } }),
     ...(keptCollation === undefined ? {} : { keptCollation }),
+    ...(c.onUpdateNow ? { keptOnUpdateNow: true } : {}),
   })
 }
 
@@ -105,6 +127,7 @@ export function mergedColumn(
   report: { readonly table: string; readonly out: Outcome },
 ): ColumnBuilder<any, any, any> {
   let def: ColumnDef = withLiveCollation(user._def, live, scratch, dialect, report)
+  if (dialect === "mysql") def = withLiveOnUpdate(def, live, scratch, report)
   if (live.type !== scratch.type) {
     if (dialect === "mysql") {
       const { oneOf: _oneOf, enumName: _enumName, ...rest } = def

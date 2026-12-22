@@ -31,6 +31,8 @@ export interface IntrospectedColumn {
   readonly oneOf?: readonly string[]
   /** The collation of a text column, when it is not the default one. */
   readonly collation?: string
+  /** MySQL and MariaDB: the column has `ON UPDATE CURRENT_TIMESTAMP`. */
+  readonly onUpdateNow?: boolean
   readonly isPrimaryKey: boolean
   readonly isUnique: boolean
   /** PostgreSQL: the unique constraint is `NULLS NOT DISTINCT`. */

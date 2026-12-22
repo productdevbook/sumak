@@ -51,6 +51,7 @@ interface SnapshotColumn {
   readonly dialectType?: string
   /** The collation the column has on the dialect of the snapshot. */
   readonly collation?: string
+  readonly onUpdateNow?: true
   readonly notNull?: true
   readonly default?: string
   readonly primaryKey?: true
@@ -583,6 +584,7 @@ function serializeColumn(
     type: def.dataType,
     dialectType: def.dialectTypes?.[dialect.name],
     collation: collationOn(def.collation, dialect.name),
+    onUpdateNow: def.onUpdateNow || undefined,
     notNull: def.isNotNull || undefined,
     default: written === undefined ? undefined : print(written),
     primaryKey: def.isPrimaryKey || undefined,
@@ -798,6 +800,7 @@ function reviveColumn(
       ? {}
       : { dialectTypes: { pg: own, mysql: own, sqlite: own, mssql: own } }),
     ...(c.collation === undefined ? {} : { collation: c.collation }),
+    ...(c.onUpdateNow ? { onUpdateNow: true } : {}),
     isNotNull: c.notNull === true,
     hasDefault: c.default !== undefined || /serial$/i.test(c.type),
     ...(c.default === undefined ? {} : { defaultExpression: expression(c.default) }),

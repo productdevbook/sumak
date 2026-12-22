@@ -78,6 +78,11 @@ export class ColumnDefBuilder {
     return this.clone({ collation })
   }
 
+  /** `ON UPDATE CURRENT_TIMESTAMP`, on MySQL and MariaDB. */
+  onUpdateNow(): ColumnDefBuilder {
+    return this.clone({ onUpdateNow: true })
+  }
+
   primaryKey(): ColumnDefBuilder {
     return this.clone({ primaryKey: true })
   }

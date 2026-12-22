@@ -31,6 +31,8 @@ export interface ColumnDefinitionNode {
   /** The `namedEnum` the column was declared with; PostgreSQL prints its type name, the others the values. */
   enumName?: string
   defaultTo?: ExpressionNode
+  /** `ON UPDATE CURRENT_TIMESTAMP`, with the precision of the type; MySQL and MariaDB only. */
+  onUpdateNow?: boolean
   primaryKey?: boolean
   unique?: boolean
   /**
@@ -278,6 +280,8 @@ export type AlterColumnSet =
   | { type: "drop_not_null" }
   | { type: "set_default"; value: ExpressionNode }
   | { type: "drop_default" }
+  /** `ON UPDATE CURRENT_TIMESTAMP` on or off. MySQL only, folded into `MODIFY COLUMN` from `definition`. */
+  | { type: "set_on_update_now"; on: boolean }
   /**
    * Re-states the column so a changed comment is stored. MySQL only: the comment lives in the
    * column definition, so the printer folds this into one `MODIFY COLUMN` from `definition`.

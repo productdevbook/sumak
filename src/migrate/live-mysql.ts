@@ -90,6 +90,8 @@ function defaultOf(line: string): string | undefined {
   return undefined
 }
 
+const ON_UPDATE_NOW = /\bon update current_timestamp(?:\(\d*\))?/i
+
 const COLUMN_LINE = /^`((?:[^`]|``)*)` /
 
 function liveColumn(
@@ -99,6 +101,7 @@ function liveColumn(
 ): LiveColumn {
   const extra = text(r.Extra)
     .replace(/DEFAULT_GENERATED/gi, "")
+    .replace(ON_UPDATE_NOW, "")
     .replace(/^NULL$/, "")
     .trim()
   const dflt = defaults.get(text(r.Field))
@@ -108,6 +111,7 @@ function liveColumn(
     notNull: text(r.Null).toUpperCase() === "NO",
     ...(dflt === undefined ? {} : { default: dflt }),
     ...(text(r.Collation) === "" ? {} : { collation: text(r.Collation) }),
+    ...(ON_UPDATE_NOW.test(text(r.Extra)) ? { onUpdateNow: true } : {}),
     ...(tableCollation === "" ? {} : { defaultCollation: tableCollation }),
   }
 }

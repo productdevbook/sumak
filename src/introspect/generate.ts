@@ -1022,6 +1022,7 @@ function renderColumn(
   } else if (def.kind === "unknown") {
     todo = `DEFAULT ${def.raw.replace(/\s+/g, " ")}`
   }
+  if (c.onUpdateNow) parts.push(".onUpdateNow()")
   if (names.snake && snakeOf(keyOf(names, table, c.name)) !== c.name) {
     parts.push(`.name(${str(c.name)})`)
   }

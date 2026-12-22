@@ -122,6 +122,7 @@ const MYSQL_EXPRESSION_DEFAULT = /^(?:\w*text|\w*blob|json)$/i
  * `CURRENT_TIMESTAMP`. MODIFY takes them all.
  */
 function isMysqlModify(set: AlterColumnSet, definition: ColumnDefinitionNode | undefined): boolean {
+  if (definition?.onUpdateNow) return true
   if (set.type === "set_default" || set.type === "drop_default") {
     if (definition === undefined) return false
     if (set.type === "set_default" && set.value.type !== "literal") return true
@@ -137,7 +138,8 @@ function isMysqlModify(set: AlterColumnSet, definition: ColumnDefinitionNode | u
     set.type === "set_not_null" ||
     set.type === "drop_not_null" ||
     set.type === "set_data_type" ||
-    set.type === "set_comment"
+    set.type === "set_comment" ||
+    set.type === "set_on_update_now"
   )
 }
 
@@ -781,6 +783,7 @@ export class DDLPrinter {
       }
     }
     if (col.defaultTo) parts.push("DEFAULT", this.printDefault(col.defaultTo, dataType))
+    if (col.onUpdateNow) parts.push(this.onUpdateNow(col.name, dataType))
     const checkName =
       col.checkName ?? (named ? columnConstraintName(ctx.table, col.name, "check") : undefined)
     if (col.check && named && this.isMariadb()) {
@@ -848,6 +851,19 @@ export class DDLPrinter {
       parts.push("COMMENT", quoteStringLiteral(col.comment, this.dialect))
     }
     return parts.join(" ")
+  }
+
+  private onUpdateNow(column: string, dataType: string): string {
+    const form = `onUpdateNow() on "${column}"`
+    if (this.dialect !== "mysql") throw unsupportedFeature(this.info, "ON_UPDATE_NOW", form)
+    const type = /^(?:timestamp|datetime)(\(\d\))?$/i.exec(dataType)
+    if (type === null) {
+      throw unsupportedForm(
+        this.info,
+        `${form} (its type is ${dataType}, not timestamp or datetime)`,
+      )
+    }
+    return `ON UPDATE CURRENT_TIMESTAMP${type[1] ?? ""}`
   }
 
   private collate(column: string, collation: ColumnCollation | undefined): string[] {
@@ -1220,7 +1236,7 @@ export class DDLPrinter {
       throw unsupportedForm(
         this.info,
         `ALTER COLUMN ${sets[0]!.type} (MySQL needs MODIFY COLUMN with the full column definition; set \`definition\` on the alter_column action)`,
-        sets[0]!.type === "set_comment" ? [] : ["pg"],
+        sets[0]!.type === "set_comment" || sets[0]!.type === "set_on_update_now" ? [] : ["pg"],
       )
     }
     const {
@@ -1245,6 +1261,9 @@ export class DDLPrinter {
           break
         case "drop_default":
           delete target.defaultTo
+          break
+        case "set_on_update_now":
+          target.onUpdateNow = set.on
           break
         case "set_data_type":
           target.dataType = set.dataType
@@ -1336,12 +1355,16 @@ export class DDLPrinter {
         case "drop_not_null":
         case "set_data_type":
         case "set_comment":
+        case "set_on_update_now":
           throw unsupportedForm(
             this.info,
             `ALTER COLUMN ${set.type} (MySQL needs MODIFY COLUMN with the full column definition, which this action does not carry)`,
-            set.type === "set_comment" ? [] : ["pg"],
+            set.type === "set_comment" || set.type === "set_on_update_now" ? [] : ["pg"],
           )
       }
+    }
+    if (set.type === "set_on_update_now") {
+      throw unsupportedFeature(this.info, "ON_UPDATE_NOW", `onUpdateNow() on "${column}"`)
     }
 
     if (this.dialect === "mssql") {

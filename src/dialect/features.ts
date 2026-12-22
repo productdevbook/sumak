@@ -1057,6 +1057,13 @@ export const FEATURES = {
     since: { pg: "15" },
     hint: "Move the values through one that no row has.",
   },
+  /** `ON UPDATE CURRENT_TIMESTAMP` on a column. */
+  ON_UPDATE_NOW: {
+    label: "ON UPDATE CURRENT_TIMESTAMP",
+    dialects: ["mysql"],
+    since: { mysql: "8.4", mariadb: "10.11" },
+    hint: "Use $onUpdate() on the column, or a trigger.",
+  },
   CASCADE_DROP: {
     label: "DROP ... CASCADE",
     dialects: ["pg"],

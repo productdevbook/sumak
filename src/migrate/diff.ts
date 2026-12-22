@@ -812,8 +812,8 @@ export function tableRefOf(key: string): TableRefNode {
   return tableRef(name, undefined, schema)
 }
 
-/** The desired table, whose columns keep the collation a live column has and the schema does not say. */
-export function keepCollations(
+/** The desired table, whose columns keep what a live column has and the schema does not say. */
+export function keepLiveProperties(
   before: NormalizedTable,
   after: NormalizedTable,
   renamedTo: ReadonlyMap<string, string>,
@@ -822,18 +822,32 @@ export function keepCollations(
   const kept = Object.entries(after.columns).flatMap(([name, builder]) => {
     const def = builder._def
     const was = before.columns[renamedTo.get(name) ?? name]?._def
-    const keptCollation = was?.keptCollation
-    if (keptCollation === undefined || def.collation !== undefined) return []
-    const holdsText =
-      dialect === "sqlite" ||
-      sameType(was!, def, dialect) ||
-      /^(?:enum|set)\b|char|text/i.test(printedType(def, dialect))
-    if (!holdsText) return []
-    return [[name, new ColumnBuilder(def.dataType, { ...def, keptCollation })] as const]
+    if (was === undefined) return []
+    const own: { keptCollation?: string; keptOnUpdateNow?: true } = {}
+    if (
+      was.keptCollation !== undefined &&
+      def.collation === undefined &&
+      (dialect === "sqlite" ||
+        sameType(was, def, dialect) ||
+        /^(?:enum|set)\b|char|text/i.test(printedType(def, dialect)))
+    ) {
+      own.keptCollation = was.keptCollation
+    }
+    if (
+      was.keptOnUpdateNow &&
+      def.onUpdateNow === undefined &&
+      /^(?:timestamp|datetime)\b/i.test(printedType(def, dialect))
+    ) {
+      own.keptOnUpdateNow = true
+    }
+    if (Object.keys(own).length === 0) return []
+    return [[name, new ColumnBuilder(def.dataType, { ...def, ...own })] as const]
   })
   if (kept.length === 0) return after
   return { ...after, columns: { ...after.columns, ...Object.fromEntries(kept) } }
 }
+
+const updatesNow = (def: ColumnDef): boolean => def.onUpdateNow ?? def.keptOnUpdateNow ?? false
 
 /** Whether a column gets another collation. One without a name for the dialect is refused in print. */
 function collationChanges(
@@ -885,7 +899,7 @@ function diffTable(
     renamedTo.set(target, fromCol)
   }
 
-  const after = keepCollations(before, desired, renamedTo, dialect ?? "pg")
+  const after = keepLiveProperties(before, desired, renamedTo, dialect ?? "pg")
   const beforeCols = new Set(Object.keys(before.columns))
   const afterCols = new Set(Object.keys(after.columns))
 
@@ -1559,6 +1573,14 @@ function alterActionsForColumn(
       definition,
     })
   }
+  if (updatesNow(before) !== updatesNow(after)) {
+    actions.push({
+      kind: "alter_column",
+      column: name,
+      set: { type: "set_on_update_now", on: updatesNow(after) },
+      definition,
+    })
+  }
   if (fromSerial) return actions
   if (before.hasDefault && !after.hasDefault) {
     actions.push({ kind: "alter_column", column: name, set: { type: "drop_default" }, definition })
@@ -1758,6 +1780,7 @@ function columnDefinitionFromDef(name: string, def: ColumnDef): ColumnDefinition
   if (def.dialectTypes !== undefined) node.dialectTypes = { ...def.dialectTypes }
   const collation = def.collation ?? def.keptCollation
   if (collation !== undefined) node.collation = collation
+  if (updatesNow(def)) node.onUpdateNow = true
   if (def.oneOf !== undefined) node.oneOf = [...def.oneOf]
   if (def.enumName !== undefined) node.enumName = def.enumName
   if (def.isNotNull) node.notNull = true

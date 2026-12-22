@@ -281,9 +281,6 @@ export async function introspectMysql(
         `column "${key}" is ${row.column_type} AUTO_INCREMENT and is written as ${/^bigint/i.test(row.column_type) ? "bigserial() (a signed bigint)" : "serial() (a signed int)"}`,
       )
     }
-    if (/\bon update\b/i.test(extra)) {
-      warnings.push(`column "${key}": ON UPDATE CURRENT_TIMESTAMP is left out`)
-    }
     const generated = row.generation_expression
     const listed = indexesByTable
       .get(row.table_name)
@@ -300,6 +297,7 @@ export async function introspectMysql(
       row.collation_name !== defaultCollations.get(row.table_name)
         ? { collation: row.collation_name }
         : {}),
+      ...(/\bon update\b/i.test(extra) ? { onUpdateNow: true } : {}),
       nullable: row.is_nullable === "YES",
       isPrimaryKey: row.column_key === "PRI",
       isUnique:

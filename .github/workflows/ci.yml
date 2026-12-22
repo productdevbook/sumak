@@ -233,6 +233,7 @@ jobs:
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/collation-live.test.ts
+          test/integration/dockerized/on-update-now-live.test.ts
       - name: 🧪 Pages on MySQL and SQL Server
         env:
           LIVE_PAGE_MYSQL_PORT: "3307"
@@ -422,6 +423,7 @@ jobs:
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/collation-live.test.ts
+          test/integration/dockerized/on-update-now-live.test.ts
       - name: 🧪 Pages on MariaDB ${{ matrix.mariadb }}
         env:
           LIVE_PAGE_MYSQL_PORT: "3308"

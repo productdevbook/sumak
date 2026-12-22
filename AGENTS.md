@@ -126,9 +126,10 @@ src/sql/sqlite/
 src/testing/
   assert.ts cases.ts counting.ts database.ts test-db.ts
 src/utils/
-  array-element.ts bind.ts constraint-name.ts deferrable.ts edit-distance.ts globs.ts identifier.ts
-  integer.ts json-aggregate.ts json-element.ts json-path.ts json-text.ts like.ts limits.ts
-  nested-statement.ts param.ts quote.ts raw-sentinel.ts security.ts suggest.ts table-ref.ts utf8.ts
+  array-element.ts bind.ts collation.ts constraint-name.ts deferrable.ts edit-distance.ts globs.ts
+  identifier.ts integer.ts json-aggregate.ts json-element.ts json-path.ts json-text.ts like.ts
+  limits.ts nested-statement.ts param.ts quote.ts raw-sentinel.ts security.ts suggest.ts
+  table-ref.ts utf8.ts
 ```
 
 <!-- tree:end -->
