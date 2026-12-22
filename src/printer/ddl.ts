@@ -172,7 +172,7 @@ export class DDLPrinter {
     this.selectPrinter = selectPrinter
   }
 
-  private isMariadb(): boolean {
+  isMariadb(): boolean {
     return typeof this.info !== "string" && this.info.engine === "mariadb"
   }
 

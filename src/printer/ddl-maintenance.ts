@@ -26,6 +26,8 @@ import type { DDLPrinter } from "./ddl.ts"
  * meaningful (`TRUNCATE FALSE` skips PG's default trailing-page
  * truncate), so the printer emits the explicit value when the slot
  * is set.
+ *
+ * @internal
  */
 export function printVacuum(printer: DDLPrinter, node: VacuumNode): string {
   assertFeature(printer.info, "VACUUM_STMT")
@@ -53,6 +55,8 @@ export function printVacuum(printer: DDLPrinter, node: VacuumNode): string {
  *
  * PG-only under this exact grammar; the printer refuses on MySQL /
  * SQLite / MSSQL.
+ *
+ * @internal
  */
 export function printAnalyze(printer: DDLPrinter, node: AnalyzeNode): string {
   assertFeature(printer.info, "ANALYZE_STMT")
@@ -81,6 +85,8 @@ export function printAnalyze(printer: DDLPrinter, node: AnalyzeNode): string {
  * an attacker-crafted AST passes anything else through. `name` is
  * quoted via `quoteIdentifier` so reserved words, mixed case, and
  * Unicode all survive verbatim.
+ *
+ * @internal
  */
 export function printReindex(printer: DDLPrinter, node: ReindexNode): string {
   assertFeature(printer.info, "REINDEX_STMT")
@@ -128,6 +134,8 @@ export function printReindex(printer: DDLPrinter, node: ReindexNode): string {
  * The emitted shape always uses the `LOCK TABLE` long form rather
  * than the `LOCK` short form — both are valid PG, but `LOCK TABLE`
  * reads cleaner in audit trails and matches what `pg_dump` emits.
+ *
+ * @internal
  */
 export function printLockTable(printer: DDLPrinter, node: LockTableNode): string {
   assertFeature(printer.info, "LOCK_TABLE_STMT")
@@ -183,6 +191,8 @@ export function printLockTable(printer: DDLPrinter, node: LockTableNode): string
  * NULL, HEADER, QUOTE, ESCAPE, ENCODING` — so two builds with the
  * same inputs serialise identically (handy for test snapshots and
  * audit-trail diffs).
+ *
+ * @internal
  */
 export function printCopy(printer: DDLPrinter, node: CopyNode): string {
   if (printer.dialect !== "pg") {
@@ -364,6 +374,8 @@ function formatCopyOptions(printer: DDLPrinter, node: CopyNode): string[] {
  * `validateFunctionName` first (rejecting anything that isn't a plain
  * SQL identifier) and is then quoted via `quoteIdentifier` so mixed
  * case and reserved keywords survive.
+ *
+ * @internal
  */
 export function printListen(printer: DDLPrinter, node: ListenNode): string {
   assertFeature(printer.info, "PUBSUB")
@@ -378,6 +390,8 @@ export function printListen(printer: DDLPrinter, node: ListenNode): string {
  * session in one statement; everything else is treated as a named
  * channel, gated by `validateFunctionName`, and quoted via
  * `quoteIdentifier`.
+ *
+ * @internal
  */
 export function printUnlisten(printer: DDLPrinter, node: UnlistenNode): string {
   assertFeature(printer.info, "PUBSUB")
@@ -392,6 +406,8 @@ export function printUnlisten(printer: DDLPrinter, node: UnlistenNode): string {
  * Channel name flows through `validateFunctionName` then
  * `quoteIdentifier`; the optional payload is escaped through
  * `quoteStringLiteral`, like every other string-literal slot in the printer.
+ *
+ * @internal
  */
 export function printNotify(printer: DDLPrinter, node: NotifyNode): string {
   assertFeature(printer.info, "PUBSUB")

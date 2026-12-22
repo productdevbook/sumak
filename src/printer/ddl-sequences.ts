@@ -25,6 +25,8 @@ import type { DDLPrinter } from "./ddl.ts"
  * numeric slots are formatted via `String(n)` after a finite-integer
  * check (a non-integer would be a Number cast to int by the engine
  * and silently round, which is worse than a clear error).
+ *
+ * @internal
  */
 export function printCreateSequence(printer: DDLPrinter, node: CreateSequenceNode): string {
   assertFeature(printer.info, "SEQUENCES")
@@ -54,6 +56,8 @@ export function printCreateSequence(printer: DDLPrinter, node: CreateSequenceNod
  * MSSQL and MariaDB reject it (sequences aren't part of the
  * referential graph the way tables are), so the printer refuses if
  * set on those dialects.
+ *
+ * @internal
  */
 export function printDropSequence(printer: DDLPrinter, node: DropSequenceNode): string {
   assertFeature(printer.info, "SEQUENCES")
@@ -92,6 +96,8 @@ export function printDropSequence(printer: DDLPrinter, node: DropSequenceNode): 
  * SEQUENCE <name>` with no clauses is a parse error. Refuse early so
  * the caller sees a clear builder-side error rather than a cryptic
  * database error.
+ *
+ * @internal
  */
 export function printAlterSequence(printer: DDLPrinter, node: AlterSequenceNode): string {
   assertFeature(printer.info, "SEQUENCES")

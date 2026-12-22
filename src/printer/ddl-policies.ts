@@ -25,6 +25,8 @@ import type { DDLPrinter } from "./ddl.ts"
  * other tokens through. Roles list passes through `quoteIdentifier`
  * except for the three reserved tokens `PUBLIC` / `CURRENT_USER` /
  * `SESSION_USER`, which PG accepts as bare keywords.
+ *
+ * @internal
  */
 export function printCreatePolicy(printer: DDLPrinter, node: CreatePolicyNode): string {
   assertFeature(printer.info, "ROW_LEVEL_SECURITY")
@@ -86,6 +88,8 @@ export function printCreatePolicy(printer: DDLPrinter, node: CreatePolicyNode): 
 /**
  * Emit `DROP POLICY [IF EXISTS] <name> ON <table> [CASCADE]`. PG
  * only.
+ *
+ * @internal
  */
 export function printDropPolicy(printer: DDLPrinter, node: DropPolicyNode): string {
   assertFeature(printer.info, "ROW_LEVEL_SECURITY")
@@ -115,6 +119,8 @@ export function printDropPolicy(printer: DDLPrinter, node: DropPolicyNode): stri
  * time so a hand-rolled AST can't slip past the builder. PG also
  * requires at least one alterable clause; the printer surfaces a
  * clearer error than PG's "syntax error" when none is set.
+ *
+ * @internal
  */
 export function printAlterPolicy(printer: DDLPrinter, node: AlterPolicyNode): string {
   assertFeature(printer.info, "ROW_LEVEL_SECURITY")

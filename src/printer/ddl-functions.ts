@@ -35,6 +35,8 @@ function dollarQuote(text: string): string {
  * column refs get identifier-quoted, literal `val(...)` lowers
  * inline, nested typed-function calls round-trip as quoted bare
  * function calls.
+ *
+ * @internal
  */
 export function printCreateFunction(printer: DDLPrinter, node: CreateFunctionNode): string {
   assertFeature(printer.info, "CREATE_FUNCTION")
@@ -90,6 +92,7 @@ export function printCreateFunction(printer: DDLPrinter, node: CreateFunctionNod
   return parts.join(" ")
 }
 
+/** @internal */
 export function functionBody(printer: DDLPrinter, node: CreateFunctionNode): string {
   if (node.body.type === "raw_function_body") return node.body.text
   if (isStatementBlock(node.body)) {
@@ -276,6 +279,7 @@ function renderFunctionArg(printer: DDLPrinter, fnName: string, arg: FunctionArg
   return parts.join(" ")
 }
 
+/** @internal */
 export function printDropFunction(printer: DDLPrinter, node: DropFunctionNode): string {
   assertFeature(printer.info, "CREATE_FUNCTION")
   validateFunctionName(node.name)
@@ -296,6 +300,8 @@ export function printDropFunction(printer: DDLPrinter, node: DropFunctionNode): 
  * <event>[ OR <event> ...][ OF "col"[, ...]] ON "table"
  * [DEFERRABLE [INITIALLY DEFERRED]] FOR EACH ROW|STATEMENT
  * [WHEN (expr)] EXECUTE FUNCTION "fn"(args)`.
+ *
+ * @internal
  */
 export function printCreateTrigger(printer: DDLPrinter, node: CreateTriggerNode): string {
   assertFeature(printer.info, "CREATE_TRIGGER")
@@ -394,6 +400,7 @@ export function printCreateTrigger(printer: DDLPrinter, node: CreateTriggerNode)
   return parts.join(" ")
 }
 
+/** @internal */
 export function printDropTrigger(printer: DDLPrinter, node: DropTriggerNode): string {
   assertFeature(printer.info, "CREATE_TRIGGER")
   validateFunctionName(node.name)
