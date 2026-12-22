@@ -4290,7 +4290,7 @@ The `errors` option of `sumak()`:
 
 ## Migrations
 
-sumak ships a structural schema-diff engine: give it two schemas and it returns the DDL steps to go from one to the other. The migration functions are in `sumak/migrate`.
+sumak ships a structural schema-diff engine: give it two schemas and it returns the DDL steps to go from one to the other. The migration functions are in `sumak/migrate`. The [`sumak` command](#cli) works on top of them: it writes the steps to [migration files](#migration-files) and applies those, or changes a database directly.
 
 <!-- docs:prelude migration -->
 
@@ -4327,7 +4327,7 @@ console.log("destructive:", plan.hasDestructiveSteps)
 
 - **Transaction.** The `transaction` option defaults to what the dialect supports. PostgreSQL, SQLite and SQL Server run the steps in one transaction and roll back on any failure; on PostgreSQL a new enum value is committed first, on its own. MySQL commits each DDL statement itself, so it is never wrapped in BEGIN, and `transaction: true` there throws before anything runs.
 - **Lock.** Two migrations of one database never run at the same time. A run waits 30 seconds for the lock (`lockTimeoutMs`), then throws `MigrationLockTimeoutError`, and nothing was applied. See [Locks](#locks).
-- **Steps.** `plan.modes[i]` says how a step is committed: `"shared"` with its neighbours, `"own"` in a transaction before the rest (a new PostgreSQL enum value), or `"none"`.
+- **Steps.** `plan.modes[i]` says how a step is committed: `"shared"` with its neighbours, `"own"` in a transaction of its own (a new PostgreSQL enum value, `VALIDATE CONSTRAINT`), or `"none"` (`CONCURRENTLY`, and every step on MySQL).
 - **A failed step** throws `MigrationStepError` with `index`, `total`, `sql`, `applied` (the statements that stay applied) and `transactional`; the driver error is its `cause`.
 
 ```ts norun
@@ -4398,6 +4398,111 @@ diffSchemas(before, renamed, {
 })
 ```
 
+### Rows that forbid a step
+
+Before the first statement, `applyMigration()` and `runPlan()` count the rows a step would fail on: a NULL under a new NOT NULL, and duplicates under a new unique key. If there are any, they throw `MigrationWouldFailError` (`reason`, `table`, `columns`, `count`) and change nothing:
+
+```text
+cannot make users.email NOT NULL: 2 rows have a NULL in it. Nothing was changed; fill them first.
+cannot add a unique key on users.email: 1 value occurs in more than one row. Nothing was changed; remove the duplicates first.
+```
+
+A unique index on an expression is not counted when the same plan changes the columns of its table.
+
+### Steps that block or lose data: `lintPlan()`
+
+`lintPlan()` lists the steps of a plan that make other sessions wait, can fail on the rows that exist, or can lose data. It reads the plan, not the database, and a table the plan creates has no findings.
+
+```ts
+import { lintPlan, planMigration } from "sumak/migrate"
+
+const plan = planMigration(db, before, after)
+for (const f of lintPlan(plan, { dialect: db.dialect })) {
+  console.warn(`${f.code}: ${f.message}. Safer: ${f.safe}`)
+}
+```
+
+A finding has `code`, `severity`, `step` (the position in `plan.steps`), `table`, `column`, `message` and `safe`.
+
+| `code`                 | What the step does                                                | Database   |
+| ---------------------- | ----------------------------------------------------------------- | ---------- |
+| `set-not-null`         | makes a column NOT NULL and reads every row under a lock          | all        |
+| `narrow-type`          | changes a column to a type that holds less                        | all        |
+| `table-rewrite`        | writes every row again                                            | all        |
+| `index-not-concurrent` | builds an index while writes wait                                 | PostgreSQL |
+| `fk-not-valid`         | adds a foreign key and checks every row under a lock              | PostgreSQL |
+| `check-not-valid`      | adds a CHECK and checks every row under a lock                    | PostgreSQL |
+| `add-unique`           | adds a unique key, which fails on duplicates                      | all        |
+| `rename-candidate`     | drops one column and adds another: a rename would keep the values | all        |
+| `drop-index`           | drops an index queries may use; its `severity` is `"info"`        | all        |
+
+### Constraints without a long lock: `safe`
+
+On PostgreSQL `safe: true` adds foreign keys and checks as `NOT VALID` and validates them in a transaction of their own, so writes go on while the rows are read.
+
+```ts
+import { defineSchema, integer, varchar } from "sumak"
+import { planMigration } from "sumak/migrate"
+
+const was = defineSchema({ tables: { users: { id: integer().primaryKey(), email: varchar(255) } } })
+const now = defineSchema({
+  tables: { users: { id: integer().primaryKey(), email: varchar(255).notNull() } },
+})
+
+planMigration(db, was, now, { safe: true })
+```
+
+```sql
+ALTER TABLE "users" ADD CONSTRAINT "users_email_not_null" CHECK (("email" IS NOT NULL)) NOT VALID
+ALTER TABLE "users" VALIDATE CONSTRAINT "users_email_not_null"
+ALTER TABLE "users" ALTER COLUMN "email" SET NOT NULL
+ALTER TABLE "users" DROP CONSTRAINT "users_email_not_null"
+```
+
+If a run stops in between, the next one finishes it. A foreign key of a partitioned table is added plainly, and other databases ignore the option.
+
+### Concurrent indexes
+
+On PostgreSQL an index with `concurrently: true` is built and dropped while writes go on. `concurrentIndexes: true` in the plan options does it for every index.
+
+```ts
+import { defineSchema, defineTable, integer, varchar } from "sumak"
+import { planMigration } from "sumak/migrate"
+
+const columns = { id: integer().primaryKey(), email: varchar(255) }
+const was = defineSchema({ tables: { users: defineTable("users", columns) } })
+const now = defineSchema({
+  tables: {
+    users: defineTable("users", columns, {
+      indexes: [{ name: "users_email_idx", columns: ["email"], concurrently: true }],
+    }),
+  },
+})
+
+planMigration(db, was, now)
+```
+
+```sql
+CREATE INDEX CONCURRENTLY "users_email_idx" ON "users" ("email")
+```
+
+- The step runs outside a transaction, so the steps before it stay applied when it fails.
+- The index of a table the plan creates, of a partitioned table and of any other database is built plainly.
+- A build that fails leaves an INVALID index behind. A plan from [`readLiveSchema()`](#reading-the-live-schema-from-code) drops it and builds it again.
+
+### Comparing with a stored schema
+
+`serializeSchema()` turns a schema into JSON, and `diffSchemas()`, `planMigration()` and `applyMigration()` take that JSON as the "before" side.
+
+```ts
+import { diffSchemas, serializeSchema } from "sumak/migrate"
+import { pgDialect } from "sumak/pg"
+
+const stored = JSON.stringify(serializeSchema(before, pgDialect()))
+
+diffSchemas(JSON.parse(stored), after, { dialect: pgDialect() })
+```
+
 ### SQLite table rebuilds
 
 SQLite's `ALTER TABLE` cannot change a type, a default, a key, STRICT and more. `planMigration` then builds the table anew, once for all of its changes:
@@ -4423,6 +4528,7 @@ ALTER TABLE "__sumak_new_items" RENAME TO "items"
 
 - NOT NULL and CHECK changes rebuild too, unless the dialect is `sqliteDialect({ version: "3.53" })` or later. `typeMigrations` and `backfill` give the expression a column is copied with.
 - Plan from [`readLiveSchema()`](#reading-the-live-schema-from-code): it carries triggers and AUTOINCREMENT over. A run that would lose a column, an index, a trigger, AUTOINCREMENT or a DEFERRABLE, ON CONFLICT or COLLATE clause stops and rolls back.
+- A run that would lose a foreign key neither schema has throws `InvalidMigrationPlanError` with the name of the key and rolls back. Plan from `readLiveSchema()`, or declare the key in both schemas. In a migration file a [header](#headers-of-a-file) lets the key go.
 - `foreign_keys` is off during the run, so the rows of cascading children stay, and `PRAGMA foreign_key_check` has to come back empty before the commit. The run therefore needs its own transaction: it cannot be inside `db.transaction()` while foreign keys are on, nor use `transaction: false`.
 - It is destructive only when a column is dropped or a type narrows.
 
@@ -4743,7 +4849,7 @@ Not recovered: materialized views and view options, languages other than `sql` a
 
 ## CLI
 
-A zero-dependency `sumak` command migrates a live database, generates migration SQL and introspects. Put a `sumak.config.ts` at the repo root:
+The `sumak` command writes migration files, applies them, and reads a database into a schema. It has no dependencies. Put a `sumak.config.ts` at the root of the project:
 
 <!-- docs:file src/schema.ts
 import { defineSchema, serial } from "sumak"
@@ -4766,17 +4872,186 @@ export default defineConfig({
 })
 ```
 
-`schema()` returns a `defineSchema()` value, or a `sumak()` instance built from one. A plain `{ tables }` object is no longer accepted: wrap it in `defineSchema`. `namespace` picks the PostgreSQL schema (default `public`); `namespaces` lists more PostgreSQL schemas to read (`migrate` and `generate` default to the `schemas` of the schema definition); `outFile` is where `generate` and `introspect` write by default. Given a `defineSchema()` value, the CLI builds the dialect from `dialect` with its defaults: the oldest supported version, and the MySQL flavor for `"mysql"`. To target MariaDB or a newer version, return a `sumak()` instance: the CLI uses its dialect, and throws when it is for another database than `dialect` names.
+`schema()` returns a `defineSchema()` value, or a `sumak()` instance built from one. For a `defineSchema()` value the CLI builds the dialect from `dialect` with its defaults: the oldest supported version, and the MySQL flavor for `"mysql"`. To target MariaDB or a newer version, return a `sumak()` instance; the CLI uses its dialect, and throws when it is for another database than `dialect` names.
 
 ```bash
-sumak migrate plan           # print the DDL that would run; changes nothing
-sumak migrate up             # apply it
-sumak generate --out ./migrations/001_init.sql   # write the same DDL to a file
-sumak introspect             # read the database, print a TypeScript schema
-sumak introspect --out src/schema.generated.ts   # add --force to overwrite the file
+sumak migrate generate --name add_posts   # write a migration file; opens no database
+sumak migrate up                          # apply the files the database does not have
+sumak migrate status                      # list the files and their state
+sumak introspect                          # read the database, print a TypeScript schema
 ```
 
-`migrate` and `generate` read the live database and diff it against `schema()`, so `migrate plan` right after `migrate up` prints `-- no changes`. `migrate up` reads it inside the migration lock. This works on all four dialects. On MySQL the driver needs `transaction()`, because the read has to stay on one connection.
+| `sumak migrate …` | What it does                                                      | Database          |
+| ----------------- | ----------------------------------------------------------------- | ----------------- |
+| `generate`        | writes the difference between the last file and the schema        | none              |
+| `up`              | applies the pending files                                         | changes it        |
+| `status`          | lists the files as applied, pending, failed, modified or missing  | reads it          |
+| `check`           | compares the files with the schema; `--against live` the database | none, or reads it |
+| `verify`          | runs the pending files and rolls them back                        | changes nothing   |
+| `hash`            | writes `sumak.sum` again after you edited or added a file         | none              |
+| `baseline`        | records a first file for a database that has its tables already   | writes a record   |
+| `squash`          | puts one file in the place of the older ones                      | none              |
+| `push`            | changes the database to the schema, without files                 | changes it        |
+| `plan`            | prints what `push` would run                                      | reads it          |
+
+`sumak migrate` without a subcommand is an error.
+
+### Migration files
+
+`generate` compares the schema with the snapshot of the newest file, and writes the difference:
+
+```bash
+sumak migrate generate --name add_posts
+```
+
+```text
+migrations/20261218143000_add_posts.sql
+migrations/meta/20261218143000.snapshot.json
+migrations/sumak.sum
+```
+
+```sql
+-- sumak:statement
+CREATE TABLE "posts" ("id" integer PRIMARY KEY NOT NULL, "title" text NOT NULL);
+```
+
+Commit all three. The 14 digits are the time in UTC and the id of the migration. The snapshot is the schema after the file, and `sumak.sum` has a checksum of each file.
+
+- A file with a statement that drops or narrows needs `--allow-destructive`; without it nothing is written.
+- Findings of [`lintPlan()`](#steps-that-block-or-lose-data-lintplan) are printed on stderr. With `--fail-on warning` a warning stops the command before it writes.
+- Steps that commit on their own get a file of their own, such as `CREATE INDEX CONCURRENTLY`.
+- When two branches each add a file, `generate` and `check` say so: `migrations A and B both follow C; delete one and generate it again`.
+
+### Applying the files
+
+`sumak migrate up` checks the files against `sumak.sum`, takes the [migration lock](#locks) and applies what is pending, in the order of the ids:
+
+```text
+✓ 20261218143000_add_posts.sql
+1 applied
+```
+
+- A file and its record commit together, so a file that fails leaves nothing. On MySQL, and in a file with `-- sumak:transaction none`, each statement is recorded after it ran. Fix the failed statement, run `sumak migrate hash`, and `up` goes on from there.
+- A file that was edited after it was applied is refused. So is one older than the last applied file, unless you pass `--allow-unordered`.
+- `up` does not ask about destructive statements: that was decided when the file was written.
+
+`sumak migrate status` prints one line per file, and exits 1 when one is failed, modified or missing:
+
+```text
+applied 20261218143000_add_posts.sql
+pending 20261218143001_add_body.sql
+```
+
+The history is the table `sumak_migrations` in the same database:
+
+| Column               | Value                                                        |
+| -------------------- | ------------------------------------------------------------ |
+| `id`, `name`         | the 14 digits and the file name                              |
+| `checksum`           | of the file that was applied                                 |
+| `statements_applied` | how many of its statements ran                               |
+| `applied_at`         | when it was finished; NULL while a statement is still to run |
+| `duration_ms`        | how long it took                                             |
+
+A plan, a comparison and `sumak introspect` leave this table out.
+
+### Headers of a file
+
+You can edit a generated file or write one yourself, named `<14 digits>_<name>.sql`. Run `sumak migrate hash` afterwards; until then `up` stops with `checksum mismatch`.
+
+| Line                                                                  | Meaning                                                                         |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `-- sumak:statement`                                                  | A statement begins. Without these lines the file is split at each `;`.          |
+| `-- sumak:statement destructive`                                      | The same, for a statement that drops or narrows.                                |
+| `-- sumak:transaction none`                                           | Runs outside a transaction. On SQLite `up` then needs `--no-lock`.              |
+| `-- sumak:rebuild`                                                    | Rebuilds a SQLite table, with the rules of [a rebuild](#sqlite-table-rebuilds). |
+| `-- sumak:drops foreign key "posts" ("author_id") REFERENCES "users"` | The rebuild may lose this foreign key.                                          |
+| `-- sumak:baseline`, `-- sumak:replaces <ids>`                        | Written by `baseline` and `squash`.                                             |
+
+- Use `-- sumak:statement` before a trigger or a routine, because its body holds semicolons.
+- `generate` writes `sumak:drops` when the schema removes the key. If a rebuild would lose a key that only the database has, `up` and `verify` fail and print the line to add.
+- An unknown `-- sumak:` line is an error.
+
+### Checking files in CI
+
+`sumak migrate check` needs no database. It exits 2 and prints the steps when somebody changed the schema and forgot `generate`:
+
+```sql
+-- alter_table
+ALTER TABLE "posts" ADD COLUMN "body" text;
+```
+
+`sumak migrate check --against live` compares the database with the newest snapshot, and finds what was changed by hand. It exits 1 while a file is still to be applied, and 2 on a difference:
+
+```text
+index ix_x exists only in live
+column posts.mood is missing in live
+```
+
+`sumak migrate verify` runs the pending files on the database in one transaction and rolls it back. It also counts the [rows that forbid a step](#rows-that-forbid-a-step):
+
+```text
+error: 20261218143001_title_required.sql: cannot make posts.title NOT NULL: 1 row has a NULL in it. Nothing was changed; fill it first.
+```
+
+- It stops at the first file with `-- sumak:transaction none` and names the files it did not run.
+- MySQL and MariaDB commit every DDL statement, so there use `sumak migrate verify --shadow`. It applies all files to the empty database of `migrate.shadow` and compares the result with the schema; exit code 2 is a difference. A database that has a table is refused, and sumak drops nothing there afterwards.
+
+### A database that has its tables already
+
+`sumak migrate baseline` starts the history of an existing database. The database must match the schema: otherwise the command prints the plan and writes nothing. It writes a first file and records it without running it:
+
+```text
+migrations/20261218143000_baseline.sql
+```
+
+Run `baseline` once more against each other environment that has the tables. In an empty one run `up`, which creates them from the same file.
+
+### Squashing old files
+
+`squash` writes one baseline in the place of every file up to an id, and deletes those files. It opens no database.
+
+```bash
+sumak migrate squash --through 20261218143001
+```
+
+```sql
+-- sumak:baseline
+-- sumak:replaces 20261218143000 20261218143001
+-- sumak:statement
+CREATE TABLE "posts" ("id" integer PRIMARY KEY NOT NULL, "title" text NOT NULL, "body" text);
+```
+
+- A database that has all the replaced files gets a new history from the next `up`, and nothing runs. One that has only some of them is refused: apply the old files there first.
+- A baseline holds what the schema says. A file you wrote or edited by hand stops the command; `--drop-manual` leaves its own statements out.
+
+### Without files: `push` and `plan`
+
+`push` reads the live database, compares it with the schema and applies the difference at once. It suits a prototype or a test database. `plan` prints the same steps and changes nothing:
+
+```bash
+sumak migrate plan
+sumak migrate push
+```
+
+- `plan` marks a step with `-- destructive`, or with `[blocking]` when other sessions wait for it. Warnings and findings go to stderr. It exits 1 when the rows of the database [forbid a step](#rows-that-forbid-a-step), and with `--fail-on warning` also on a warning.
+- `plan --json` prints one document: `{ steps: [{ sql, kind, destructive }], removals, warnings, findings }`.
+- `push` writes no history, and warns when the database has one.
+- Both work on all four databases. On MySQL the driver needs `transaction()`, because the read has to stay on one connection.
+
+**What `push` and `plan` manage.** Tables and columns always. Enums, views, functions, triggers, `rls` and `policies` only when `schema()` declares that kind: a kind that is absent leaves the live objects of that kind untouched, an empty one (`.views(() => ({}))`) drops them all. A schema with only `tables` never touches views.
+
+**`--allow-destructive`.** A live object the schema does not contain (table, column, view, function, trigger, policy, enum, RLS setting) is dropped by the diff. Without the flag `push` changes nothing, lists what would be dropped and exits 1. `plan` always prints the full plan and warns on stderr.
+
+**Warnings.** Printed to stderr as `warning: …`. They name what cannot be compared with the live database:
+
+- table and column comments are set only when created;
+- an existing view on MySQL and MariaDB, and an existing materialized view on PostgreSQL, is not compared: `--recreate-views` drops and creates each of them again;
+- a foreign key to an excluded table;
+- on SQLite, a live column type that SQLite reads differently from the schema's, and on MySQL a `timestamp` column where the schema wants `datetime(6)`.
+
+Views, policies, checks and defaults are compared as the database prints them. On PostgreSQL the schema is created in a scratch schema inside a transaction that is always rolled back; SQLite and SQL Server do the same with prefixed scratch tables, and MySQL uses temporary tables.
+
+### Options and flags
 
 <!-- docs:setup
 import { Pool } from "pg"
@@ -4789,45 +5064,90 @@ export default defineConfig({
   dialect: "pg",
   driver: () => pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
   schema: () => catalog,
+  migrations: "./db/migrations",
   migrate: {
     driver: () => pgDriver(new Pool({ connectionString: process.env.DIRECT_DATABASE_URL })),
+    shadow: () => pgDriver(new Pool({ connectionString: process.env.SHADOW_DATABASE_URL })),
     lockTimeoutMs: 60_000,
     ddlLockTimeoutMs: 5_000,
+    safe: true,
+    concurrentIndexes: true,
     exclude: ["other_svc_*"], // live tables and views to leave alone
   },
   introspect: { exclude: ["other_svc_*"] },
 })
 ```
 
-| Key          | Options                                                                                                                                                            |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `migrate`    | `driver` (used instead of `driver` by `migrate` and `generate`), `lock`, `lockTimeoutMs`, `ddlLockTimeoutMs`, `enumRebuild`, `exclude`, `schemas`, `recreateViews` |
-| `introspect` | `include`, `exclude`, `schemas`, `types` (see [Choosing what is read](#choosing-what-is-read))                                                                     |
+| Key                         | What it sets                                                                                         |
+| --------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `migrations`                | the directory of the files, default `./migrations`                                                   |
+| `outFile`                   | where `introspect` writes; without it, stdout                                                        |
+| `namespace`                 | the PostgreSQL schema to migrate and read, default `public`; `sumak_migrations` is in it             |
+| `namespaces`                | more PostgreSQL schemas to read; `push` and `plan` default to the `schemas` of the schema definition |
+| `migrate.driver`            | the connection of `migrate`, instead of `driver`                                                     |
+| `migrate.shadow`            | the empty database of `verify --shadow`                                                              |
+| `migrate.lock`              | `"advisory"` (default), `false` or a lock of your own                                                |
+| `migrate.lockTimeoutMs`     | how long to wait for the lock, default 30000                                                         |
+| `migrate.ddlLockTimeoutMs`  | how long one statement waits for a table lock                                                        |
+| `migrate.safe`              | [constraints without a long lock](#constraints-without-a-long-lock-safe)                             |
+| `migrate.concurrentIndexes` | [concurrent indexes](#concurrent-indexes)                                                            |
+| `migrate.enumRebuild`       | rebuild a PostgreSQL enum that loses or reorders values; also needs `--allow-destructive`            |
+| `migrate.exclude`           | live tables and views to leave alone                                                                 |
+| `migrate.schemas`           | patterns for more PostgreSQL schemas to read                                                         |
+| `migrate.recreateViews`     | the default of `--recreate-views`                                                                    |
+| `introspect`                | `include`, `exclude`, `schemas`, `types` (see [Choosing what is read](#choosing-what-is-read))       |
 
-`sumak migrate up` holds its lock for the session, so behind a transaction pooler (PgBouncer with `pool_mode = transaction`) it needs a direct connection in `migrate.driver`.
+Behind a transaction pooler (PgBouncer with `pool_mode = transaction`) `push`, and `up` with a `-- sumak:transaction none` file, need a direct connection in `migrate.driver`: their lock belongs to a session.
 
-**What is managed.** Tables and columns always. Enums, views, functions, triggers, `rls` and `policies` only when `schema()` declares that kind: a kind that is absent leaves the live objects of that kind untouched, an empty one (`.views(() => ({}))`) drops them all. A schema with only `tables` never touches views.
+| Command            | Flags                                                                                  |
+| ------------------ | -------------------------------------------------------------------------------------- |
+| `migrate generate` | `--name <name>` (a-z, 0-9 and _), `--allow-destructive`, `--fail-on warning`           |
+| `migrate up`       | `--allow-unordered`, `--no-lock`                                                       |
+| `migrate check`    | `--against live`                                                                       |
+| `migrate verify`   | `--shadow`                                                                             |
+| `migrate squash`   | `--through <id>`, `--drop-manual`                                                      |
+| `migrate push`     | `--allow-destructive`, `--recreate-views`, `--no-transaction`, `--no-lock`             |
+| `migrate plan`     | `--allow-destructive`, `--recreate-views`, `--json`, `--fail-on warning`               |
+| `introspect`       | `--out <path>`, `--force`, `--print`, `--casing auto\|snake_case\|none`, `--roles a,b` |
 
-**`--allow-destructive`.** A live object the schema does not contain (table, column, view, function, trigger, policy, enum, RLS setting) is dropped by the diff. Without the flag `up` and `generate` change nothing, list what would be dropped, and exit with an error. `plan` always prints the full plan and warns on stderr.
-
-**Warnings.** Printed to stderr as `warning: …`. They name what cannot be compared with the live database:
-
-- table and column comments are set only when created;
-- an existing view on MySQL and MariaDB, and an existing materialized view on PostgreSQL, is not compared: `--recreate-views` drops and creates each of them again;
-- a foreign key to an excluded table;
-- on SQLite, a live column type that SQLite reads differently from the schema's, and on MySQL a `timestamp` column where the schema wants `datetime(6)`.
-
-Views, policies, checks and defaults are compared as the database prints them. On PostgreSQL the schema is created in a scratch schema inside a transaction that is always rolled back; SQLite and SQL Server do the same with prefixed scratch tables, and MySQL uses temporary tables.
-
-**Flags.** Each command declares its flags. `migrate` takes `--allow-destructive`, `--recreate-views`, `--no-transaction` and `--no-lock` (skip the migration lock, whatever `migrate.lock` says); `generate` takes `--out <path>`, `--allow-destructive` and `--recreate-views`; `introspect` takes `--out <path>`, `--force`, `--print`, `--casing auto|snake_case|none` and, on PostgreSQL, `--roles a,b`; every command takes `--config <path>`. A boolean flag never takes the next token, so `sumak migrate --allow-destructive plan` runs `plan`. A value flag (`--out`, `--config`) needs one. An unknown flag, or a flag of another command, exits 1 with a suggestion:
+Every command takes `--config <path>`. `status`, `hash` and `baseline` have no other flag. An unknown flag, or a flag of another command, exits 1:
 
 ```text
 unknown flag --allow-destrucive (did you mean --allow-destructive?)
 ```
 
-On SQLite `--no-transaction` also needs `--no-lock`, because its only lock is the transaction. MySQL is never wrapped in a transaction. `migrate plan` marks each destructive statement with a `-- destructive` line. The argv parser is a few dozen lines of TypeScript: no `commander` / `yargs` / `tsx` runtime deps.
+On SQLite `--no-transaction` also needs `--no-lock`, because its only lock is the transaction. MySQL is never wrapped in a transaction.
 
-`sumak introspect` writes a `defineSchema` module on PostgreSQL when the database has enums, views, functions, triggers, RLS or policies (see [Introspection](#introspection)).
+| Exit code | Meaning                                                                                                 |
+| --------- | ------------------------------------------------------------------------------------------------------- |
+| 0         | done                                                                                                    |
+| 1         | an error, a warning with `--fail-on warning`, or a file that `status` finds failed, modified or missing |
+| 2         | `check` or `verify --shadow` found a difference                                                         |
+
+`sumak introspect --out src/schema.generated.ts` writes a file, and needs `--force` to overwrite one. It writes a `defineSchema` module on PostgreSQL when the database has enums, views, functions, triggers, RLS or policies (see [Introspection](#introspection)).
+
+### Applying the files from a program
+
+`createMigrator()` does what `sumak migrate up` does, with the same lock and history table. `readMigrationFiles()` reads the directory:
+
+```ts norun
+import { readMigrationFiles } from "sumak/cli"
+import { createMigrator } from "sumak/migrate"
+
+const migrator = createMigrator(live, { files: await readMigrationFiles("./migrations") })
+const applied = await migrator.up()
+// [{ id: "20261218143000", status: "applied" }]
+```
+
+`createMigrator()` uses no file system, so where there is none you can pass the files as text: `{ name: "20261218143000_add_tags.sql", sql: "CREATE TABLE tags (id integer PRIMARY KEY)" }`.
+
+| Method     | What it returns                                                                                   |
+| ---------- | ------------------------------------------------------------------------------------------------- |
+| `up()`     | the files this run applied; `[]` when there was nothing to do                                     |
+| `status()` | every file with `"applied"`, `"pending"`, `"failed"`, `"modified"` or `"missing"`; writes nothing |
+| `check()`  | the same, with the files checked against `sumak.sum`; a file that differs has an `error`          |
+
+The options are `files`, `allowUnordered`, `searchPath`, and `lock`, `lockTimeoutMs` and `ddlLockTimeoutMs` as in [Locks](#locks).
 
 ### Reading the live schema from code
 

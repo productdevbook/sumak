@@ -1,7 +1,22 @@
 # Migrating sumak
 
-Five guides, newest first: [0.6 to 0.7](#06-to-07), [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.3 to 0.4](#03-to-04) and [0.2 to 0.3](#02-to-03). Code marked **Before** is the old version. Code marked **After** compiles against the new one.
+Six guides, newest first: [0.7 to 0.8](#07-to-08), [0.6 to 0.7](#06-to-07), [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.3 to 0.4](#03-to-04) and [0.2 to 0.3](#02-to-03). Code marked **Before** is the old version. Code marked **After** compiles against the new one.
 
+- [0.7 to 0.8](#07-to-08)
+  - [The migrate commands](#the-migrate-commands)
+  - [Exit codes and output of the CLI](#exit-codes-and-output-of-the-cli)
+  - [Database errors](#database-errors)
+  - [Streams](#streams)
+  - [Driver capabilities](#driver-capabilities)
+  - [Transactions after a deadlock](#transactions-after-a-deadlock)
+  - [Signals and time limits](#signals-and-time-limits)
+  - [Statement names](#statement-names)
+  - [Foreign keys in better-sqlite3](#foreign-keys-in-better-sqlite3)
+  - [Named column checks](#named-column-checks)
+  - [Rows a migration would fail on](#rows-a-migration-would-fail-on)
+  - [Values read at every call](#values-read-at-every-call)
+  - [Smaller changes in 0.8](#smaller-changes-in-08)
+  - [New in 0.8](#new-in-08)
 - [0.6 to 0.7](#06-to-07)
   - [Limits are parameters](#limits-are-parameters)
   - [queryLimit limits the statement only](#querylimit-limits-the-statement-only)
@@ -50,6 +65,369 @@ Five guides, newest first: [0.6 to 0.7](#06-to-07), [0.5 to 0.6](#05-to-06), [0.
   - [DDL and migrations](#ddl-and-migrations)
   - [Plugins](#plugins-1)
   - [Types](#types)
+
+## 0.7 to 0.8
+
+0.8 adds migration files, gives database errors one class, cancels statements on the server, and streams rows on every database. The breaking changes are in the migration commands, in the errors you catch, in `.stream()` on PostgreSQL, and in drivers you wrote yourself. Change the commands of your deploy first, then run `tsc` and your tests. The subsections go from what most programs meet to what few do.
+
+### The migrate commands
+
+**`sumak migrate up` applies migration files. What it did before is `sumak migrate push`.** `sumak generate` is gone, and `sumak migrate` needs a subcommand.
+
+| 0.7                                 | 0.8                                                                       |
+| ----------------------------------- | ------------------------------------------------------------------------- |
+| `sumak migrate`, `sumak migrate up` | `sumak migrate push`, with the same flags                                 |
+| `sumak generate --out 001_init.sql` | `sumak migrate generate --name init`, or `sumak migrate plan` to print it |
+| `sumak migrate plan`                | `sumak migrate plan`                                                      |
+
+**Before**
+
+```bash
+sumak migrate up --allow-destructive
+```
+
+**After**, as before, without files:
+
+```bash
+sumak migrate push --allow-destructive
+```
+
+**After**, with files. Run the first command once for a database that has its tables already, then commit the directory `migrations`:
+
+```bash
+sumak migrate baseline
+sumak migrate generate --name add_posts
+sumak migrate up
+```
+
+- `baseline` needs a database that matches the schema. Run `sumak migrate plan` first, and `push` what it prints.
+- `outFile` in the config is for `introspect` only. `migrations` is the directory of the files.
+- `up` takes `--allow-unordered` and `--no-lock`. `--allow-destructive` belongs to `generate` and `push`, and an old deploy script that passes it to `up` exits 1.
+
+[CLI](./README.md#cli) describes every command.
+
+### Exit codes and output of the CLI
+
+**Exit code 2 is new: `migrate check` or `migrate verify --shadow` found a difference.** 1 is an error, as before.
+
+- `migrate plan` exits 1 when the rows of the database do not allow the plan. It exited 0.
+- `migrate plan` writes `-- alter_table [blocking]` for a step that makes other sessions wait, and prints findings on stderr. A script that reads the output should use `--json`.
+- An INVALID index on PostgreSQL, which a failed `CREATE INDEX CONCURRENTLY` leaves behind, is dropped and built again.
+
+### Database errors
+
+**An error of the database is a `DbError`.** It was the error of the client. That error is now the `cause`, and its code is `nativeCode`.
+
+**Before**
+
+```ts old
+try {
+  await db.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).exec()
+} catch (error) {
+  if (error.code !== "23505") throw error
+}
+```
+
+**After**
+
+<!-- docs:prelude release
+import { Pool } from "pg"
+import { defineSchema, integer, serial, sumak, text } from "sumak"
+import { pgDriver } from "sumak/drivers/pg"
+import { pgDialect } from "sumak/pg"
+
+const schema = defineSchema({
+  tables: {
+    users: {
+      id: serial().primaryKey(),
+      name: text().notNull(),
+      email: text().unique(),
+      age: integer(),
+    },
+  },
+})
+const pool = new Pool()
+const db = sumak({ dialect: pgDialect(), schema, driver: pgDriver(pool) })
+-->
+
+```ts norun
+import { DbError } from "sumak"
+
+try {
+  await db.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).exec()
+} catch (error) {
+  if (!(error instanceof DbError) || error.kind !== "unique") throw error
+}
+```
+
+- `kind` is the same on every database: `unique`, `foreignKey`, `notNull`, `check`, `serialization`, `deadlock`, `timeout`, `cancelled`, `connection` or `unknown`.
+- `error.code` is now a sumak code such as `SUMAK_DB_UNIQUE`. A comparison with `"23505"` or `"ER_DUP_ENTRY"` is never true: use `kind`, or `nativeCode`.
+- The error in an `onQuery` event, the `cause` of a `MigrationStepError` and `rollbackError` are `DbError`s too.
+- `sumak({ errors: { wrapDriverErrors: false } })` rejects with the client's own error, as 0.7 did.
+
+### Streams
+
+**`.stream()` no longer reads the whole result first. On PostgreSQL it needs the `cursor` option,** with the package `pg-cursor`. Without it the call throws `UnsupportedDriverFeatureError`.
+
+**Before**
+
+```ts old
+const db = sumak({ dialect: pgDialect(), schema, driver: pgDriver(pool) })
+```
+
+**After**
+
+<!-- docs:file node_modules/pg-cursor/index.d.ts
+declare const Cursor: new (text: string, values?: any[], config?: any) => any
+export default Cursor
+-->
+
+```ts norun
+import Cursor from "pg-cursor"
+import { sumak } from "sumak"
+import { pgDriver } from "sumak/drivers/pg"
+import { pgDialect } from "sumak/pg"
+
+const db = sumak({ dialect: pgDialect(), schema, driver: pgDriver(pool, { cursor: Cursor }) })
+```
+
+- mysql2 streams from a pool or a connection of `mysql2/promise`. mssql and better-sqlite3 need nothing.
+- While a stream is open in `db.transaction()` or `db.connection()`, another statement on that connection throws `InvalidQueryError`. Finish the loop first.
+
+### Driver capabilities
+
+**A driver you wrote yourself has to declare `capabilities`.** Without them `sumak()` throws `InvalidConfigError`. The four drivers of sumak have them.
+
+**Before**
+
+```ts old
+const driver: Driver = {
+  connection: "single",
+  query: async (sql, params) => client.rows(sql, params),
+  execute: async (sql, params) => ({ affected: await client.run(sql, params) }),
+}
+```
+
+**After**
+
+<!-- docs:setup
+declare const client: {
+  rows(sql: string, params: readonly unknown[]): Promise<Record<string, unknown>[]>
+  run(sql: string, params: readonly unknown[]): Promise<number>
+}
+-->
+
+```ts norun
+import type { Driver } from "sumak"
+
+const driver: Driver = {
+  connection: "single",
+  capabilities: {
+    dialect: "pg",
+    transactions: "interactive",
+    savepoints: true,
+    isolation: ["READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"],
+    stream: false,
+    cancel: "none",
+    namedStatements: false,
+    settings: false,
+    copy: false,
+  },
+  query: async (sql, params) => client.rows(sql, params),
+  execute: async (sql, params) => ({ affected: await client.run(sql, params) }),
+}
+```
+
+| Capability        | Values                                                                                                                 |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `dialect`         | the database; a driver for another one than `dialect` of `sumak()` is refused                                          |
+| `transactions`    | `"interactive"`, `"batch"` (the driver has `batch()`) or `"none"`                                                      |
+| `savepoints`      | whether a transaction can have a nested one                                                                            |
+| `isolation`       | the isolation levels it can set                                                                                        |
+| `stream`          | `false`, or with a `stream()` method `"interleaved"` or `"exclusive"` (no other statement on the connection meanwhile) |
+| `cancel`          | `"server"` stops the statement, `"local"` stops waiting for it, `"none"` does neither                                  |
+| `namedStatements` | whether it keeps prepared statements by name                                                                           |
+| `settings`        | whether it applies the `settings` of a transaction                                                                     |
+| `copy`            | whether it has `copy()`                                                                                                |
+| `maxParameters`   | optional: the most values one statement may bind                                                                       |
+
+- What a driver does not declare throws `UnsupportedDriverFeatureError` before anything is sent. A buffered `.stream()` is no longer a fallback.
+- A driver that may use several connections, has no `transaction()` and declares `"interactive"` is refused by `sumak()`. In 0.7 `db.transaction()` threw `TransactionNotSupportedError`.
+- `stream()` gets `options.batchSize`. `close()`, if there is one, is called by `db.close()`; 0.7 never called it.
+
+### Transactions after a deadlock
+
+**A deadlock or a serialization failure ends the transaction, also when the callback catches it.** The same goes for a lock wait timeout on MySQL (1205). No further statement is sent, ROLLBACK is, and `db.transaction()` rejects with that error. In 0.7 the callback could go on, and on MySQL the rest was committed without the part before the error.
+
+**Before**
+
+```ts old
+await db.transaction(async (trx) => {
+  try {
+    await trx.update("users").set({ age: 1 }).allRows().exec()
+  } catch {
+    await trx.update("users").set({ age: 1 }).allRows().exec()
+  }
+})
+```
+
+**After**
+
+```ts norun
+await db.transaction(
+  async (trx) => {
+    await trx.update("users").set({ age: 1 }).allRows().exec()
+  },
+  { retry: { attempts: 3 } },
+)
+```
+
+`retry` runs the whole callback again in a new transaction after a deadlock or a serialization failure, so it must be safe to run twice. A lock wait timeout is not retried.
+
+### Signals and time limits
+
+**A signal stops the statement on the server where the driver can.** In 0.7 sumak only stopped waiting.
+
+- A `pg.Pool` sends `pg_cancel_backend` over a short-lived connection outside the pool, and the cancelled connection is destroyed. Behind PgBouncer that connection cannot reach the right server process, so turn it off:
+
+**Before**
+
+```ts old
+pgDriver(pool)
+```
+
+**After**
+
+```ts norun
+import { pgDriver } from "sumak/drivers/pg"
+
+pgDriver(pool, { cancel: "local" })
+```
+
+- mysql2 does it with the option `cancelConnection`, a `pg.Client` with `cancelClient`. mssql always does. better-sqlite3 cannot stop a statement.
+- There is no time limit unless you set one: `timeoutMs` on a run, or `sumak({ defaults: { timeoutMs: 5000 } })` for every statement. Past it the call rejects with `QueryTimeoutError`. The default does not apply to a transaction as a whole or to a migration, and `sumak()` refuses it with better-sqlite3.
+
+[Runtime guarantees](./docs/runtime-guarantees.md) says for each driver what happens to the statement and the connection.
+
+### Statement names
+
+**The names of prepared statements changed.** A name is still `sumak_` and 12 hex digits, from another hash of the SQL text. Code that looks for old names in `pg_prepared_statements` must change. pg keeps at most 256 per connection now.
+
+Behind a pooler that does not follow prepared statements, turn them off:
+
+**Before**
+
+```ts old
+pgDriver(pool)
+```
+
+**After**
+
+```ts norun
+import { pgDriver } from "sumak/drivers/pg"
+
+pgDriver(pool, { namedStatements: false })
+```
+
+### Foreign keys in better-sqlite3
+
+**`betterSqlite3Driver` turns foreign keys on.** better-sqlite3 has them on by default, so this matters only where you turned them off.
+
+**Before**
+
+```ts old
+db.exec("PRAGMA foreign_keys = OFF")
+betterSqlite3Driver(db)
+```
+
+**After**
+
+```ts norun
+import Database from "better-sqlite3"
+import { betterSqlite3Driver } from "sumak/drivers/better-sqlite3"
+
+betterSqlite3Driver(new Database("app.db"), { foreignKeys: false })
+```
+
+### Named column checks
+
+**A column check gets the name you give it.** 0.7 ignored the name when it created the column, and the database called the check `<table>_<column>_check`. A database made before 0.8 still has that name, so the next plan against it drops the check and adds it again:
+
+```ts
+import { defineSchema, integer } from "sumak"
+
+defineSchema({
+  tables: { users: { age: integer().check("age >= 0", { name: "ck_age" }) } },
+})
+```
+
+```sql
+ALTER TABLE "users" DROP CONSTRAINT "users_age_check"
+ALTER TABLE "users" ADD CONSTRAINT "ck_age" CHECK (age >= 0)
+```
+
+Dropping a constraint counts as destructive: `sumak migrate push` needs `--allow-destructive`, and a plan in code needs `allowDestructive: true`. To avoid it, rename the constraint once, or take `{ name }` out of the schema. On PostgreSQL:
+
+```sql
+ALTER TABLE "users" RENAME CONSTRAINT "users_age_check" TO "ck_age";
+```
+
+Do either before `sumak migrate baseline`, which needs a database that matches the schema.
+
+### Rows a migration would fail on
+
+**A NULL under a new NOT NULL and duplicates under a new unique key throw `MigrationWouldFailError` before the first statement.** In 0.7 the statement ran and threw `MigrationStepError`.
+
+**Before**
+
+```ts old
+try {
+  await applyMigration(db, before, after)
+} catch (error) {
+  if (error instanceof MigrationStepError) console.error(error.sql)
+}
+```
+
+**After**
+
+<!-- docs:setup
+import { defineSchema, text } from "sumak"
+
+const before = defineSchema({ tables: { users: { email: text() } } })
+const after = defineSchema({ tables: { users: { email: text().notNull() } } })
+-->
+
+```ts norun
+import { applyMigration, MigrationStepError, MigrationWouldFailError } from "sumak/migrate"
+
+try {
+  await applyMigration(db, before, after)
+} catch (error) {
+  if (error instanceof MigrationWouldFailError) console.error(error.table, error.columns)
+  if (error instanceof MigrationStepError) console.error(error.sql)
+}
+```
+
+### Values read at every call
+
+**A query compiled with `toCompiled()` calls the `userId` function of `audit()` and the functions of `defaults()` each time it runs.** 0.7 called them once, when the query was compiled, and sent that value for ever. Such a query is compiled again at every call.
+
+### Smaller changes in 0.8
+
+- `multiTenant({ tenantId })` has the type `{} | null | undefined | ((context) => unknown)`, not `unknown`. A function without a parameter works as before.
+- An `onQuery` listener can get an `error` event with `txPhase` `"after-commit"` or `"after-rollback"`, without a start event. Only code that uses `afterCommit()` or `afterRollback()` sees it.
+- `query()` of the better-sqlite3 driver resolves to `[]` for a statement that returns no rows. It threw.
+- A SQLite table rebuild that would lose a foreign key the plan does not know throws `InvalidMigrationPlanError` and rolls back.
+
+### New in 0.8
+
+- Migration files, `createMigrator()`, `lintPlan()`, and plans that do not block on PostgreSQL. See [Migrations](./README.md#migrations) and [CLI](./README.md#cli).
+- `db.batch()`, `db.insertMany()` and `db.copyInto()` for many statements or rows.
+- `db.startTransaction()`, and `retry`, `settings`, `afterCommit()` and `afterRollback()` for transactions.
+- `db.withContext()` gives plugins and hooks a value of the request.
+- `db.close()` and `await using` close the pool. The `init` option of a driver runs once on each connection.
+
+<!-- docs:use none -->
 
 ## 0.6 to 0.7
 
@@ -1566,7 +1944,7 @@ What an existing MySQL database must do:
 
 1. Run `sumak migrate plan` and read it. A `serial` column whose type differs gets a column type change, and each reference without a key gets an `ADD CONSTRAINT ... FOREIGN KEY`.
 2. A type change that a foreign key blocks throws, naming the key. Existing rows must satisfy the keys the plan adds; fix orphaned rows first, or add the references later.
-3. Apply with `sumak migrate up`.
+3. Apply with `sumak migrate push`.
 
 #### SQL Server: constraint names
 
