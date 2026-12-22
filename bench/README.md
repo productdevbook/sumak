@@ -45,7 +45,7 @@ node bench/measure.ts --rounds 0 --profile # only the profiles
 
 ### Where the time goes
 
-`--profile` runs seven scenarios of the head once more, each warmed up and in its own process, under `node --cpu-prof`. The report then lists for each the 25 functions with the most time of their own and the 25 with the most time together with what they call, with file and line in `src/` and the share of the time. The warm-up is not in it, the garbage collector is. CI does this in every run. `--profile-ms` (2000) is how long each is recorded.
+`--profile` runs nine scenarios of the head once more, each warmed up and in its own process, under `node --cpu-prof`. The report then lists for each the 25 functions with the most time of their own and the 25 with the most time together with what they call, with file and line in `src/` and the share of the time. The warm-up is not in it, the garbage collector is. CI does this in every run. `--profile-ms` (2000) is how long each is recorded.
 
 It also takes the cold start of the bundled PostgreSQL app apart: reading and compiling the file, evaluating the library, making the schema and the instance, and the first query. The times come from 15 new processes of each library without a profiler; the functions come from 8 profiled starts of sumak, `cold-pg-bundled-*.cpuprofile`, whose bundle keeps its names.
 
@@ -53,7 +53,7 @@ It also takes the cold start of the bundled PostgreSQL app apart: reading and co
 
 **Building and printing a statement**: 48 scenarios, in the [table below](#the-48-statements). Every call builds the query again, and the structure of a statement is the same in every call. sumak keeps the text of a structure it has compiled twice, unless the key does not cover it: from the third call on it writes the key of the statement, finds the text and converts the values. kysely and drizzle print in every call. This is what a server does that sends the same statements with other values all day.
 
-**A statement no library has seen** (`fresh-*`): four of these shapes with another output name in every call, so that no text can be used again. For sumak it is the whole compile, plus the key that finds nothing. This is what the first two calls of each statement cost, and every call of a program whose statements differ in structure, such as a report builder with free column names. Statements with a part the key does not cover (a CTE, a set operation, a window, a SQL template) cost this much every time too, and so do all statements of an instance with a plugin that rewrites them or a compile hook.
+**A statement no library has seen** (`fresh-*`): four of these shapes with another output name in every call, so that no text can be used again. For sumak it is the whole compile, plus the key that finds nothing. This is what the first two calls of each statement cost, and every call of a program whose statements differ in structure, such as a report builder with free column names. Statements with a part the key does not cover (a SQL template that binds a value of its own, `distinctOn()`, `db.values()`) cost this much every time too, and so do all statements of an instance with a compile hook or a plugin whose rewriting depends on more than the statement (`caslAuthz`, or one of your own).
 
 **A statement compiled once** (`prepared-*`): `.toCompiled()` of sumak, a compiled query of kysely, `.prepare()` of drizzle. A call only puts its values in.
 

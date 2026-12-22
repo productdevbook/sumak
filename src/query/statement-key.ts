@@ -305,7 +305,7 @@ const UNARY = 15
 const EXISTS = 16
 const CASE = 17
 const CAST = 18
-const DEFAULT = 19
+const RAW = 19
 const BINARY = 20
 const TABLE_WITH = 21
 const MERGE = 22
@@ -338,16 +338,7 @@ function alike(a: ParamNode, b: ParamNode, kind: number): boolean {
   )
 }
 
-/** What a row of an INSERT holds for a column it leaves out. */
-function isDefault(node: ExpressionNode): boolean {
-  return (
-    node.type === "raw" &&
-    node.sql === "DEFAULT" &&
-    node.params.length === 0 &&
-    node.exprs === undefined &&
-    node.repeat === undefined
-  )
-}
+const NONE: readonly ExpressionNode[] = []
 
 /**
  * Writes a node so that two nodes with the same tokens differ in the values of their parameters
@@ -688,7 +679,7 @@ export class KeyWriter {
           params.push(cell)
           continue
         }
-      } else if (cell === above && isDefault(cell)) continue
+      } else if (cell === above && cell.type === "raw" && cell.exprs === undefined) continue
       params.length = taken
       return false
     }
@@ -995,8 +986,11 @@ export class KeyWriter {
         this.#name(node.exact)
         return this.#expression(node.expr)
       case "raw":
-        if (!isDefault(node)) return this.#refuse()
-        return this.#int(DEFAULT)
+        // Its own values are no parameters of the statement; those of its expressions are.
+        if (node.params.length > 0 || node.repeat !== undefined) return this.#refuse()
+        this.#int(RAW)
+        this.#name(node.sql)
+        return this.#list(node.exprs ?? NONE)
       case "window_function":
         this.#int(WINDOW)
         this.#name(node.alias)

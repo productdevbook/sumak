@@ -21,7 +21,7 @@ import {
 import type { StandardSchemaOutput, StandardSchemaV1 } from "../schema/standard-schema.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
-import { parseTableRef } from "../utils/table-ref.ts"
+import { tableRefOf } from "../utils/table-ref.ts"
 import { BATCH, batchEntry } from "./batch-item.ts"
 import type { BatchEntry, WriteOutcome } from "./batch-item.ts"
 import { Draft } from "./draft.ts"
@@ -183,9 +183,8 @@ export class MergeTarget<DB, T extends keyof DB & string, Dia extends SQLDialect
     } else {
       const given = typeof second === "string" ? second : undefined
       on = given === undefined ? second : third
-      const ref = parseTableRef(first as string)
-      source = Object.freeze(ref)
-      sourceAlias = given ?? ref.name
+      source = tableRefOf(first as string)
+      sourceAlias = given ?? source.name
     }
     const targetAlias = this.#table.name
     if (sourceAlias === targetAlias) {
@@ -1014,5 +1013,5 @@ export function mergeInto<DB, T extends keyof DB & string, Dia extends SQLDialec
   ctx: WriteContext,
   table: T,
 ): MergeTarget<DB, T, Dia> {
-  return new MergeTarget<DB, T, Dia>(ctx, Object.freeze(parseTableRef(table)), [])
+  return new MergeTarget<DB, T, Dia>(ctx, tableRefOf(table), [])
 }

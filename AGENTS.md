@@ -110,7 +110,7 @@ src/query/
   merge.ts output-tags.ts page.ts param-codecs.ts ranges.ts raw.ts relation-filters.ts row-count.ts
   row-types.ts rule-call.ts schema-root.ts scope-resolve.ts scope.ts select.ts soft-delete.ts
   sources.ts spatial.ts sql.ts statement-cache.ts statement-key.ts table-functions.ts trigram.ts
-  unnest.ts update.ts where-eq.ts with-relations.ts write-root.ts write.ts
+  unnest.ts unqualify.ts update.ts where-eq.ts with-relations.ts write-root.ts write.ts
 src/schema/
   array-type.ts catalog.ts codec.ts column.ts computed-map.ts computed.ts define-schema.ts
   dialect-types.ts fts5-sync.ts fts5.ts index.ts name-map.ts named-enum.ts object-keys.ts

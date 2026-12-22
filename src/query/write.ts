@@ -1,19 +1,13 @@
 import { param as rawParam } from "../ast/expression.ts"
 import type {
   ConflictKey,
-  DeleteNode,
   ExplainNode,
   ExpressionNode,
-  InsertNode,
   JoinNode,
-  MergeNode,
   OrderByNode,
-  SelectNode,
   SourceNode,
   TableRefNode,
-  UpdateNode,
 } from "../ast/nodes.ts"
-import { ASTWalker } from "../ast/walker.ts"
 import type { PlaceholderMarker } from "../builder/compiled.ts"
 import type { CompiledQueryFn } from "../builder/compiled.ts"
 import { ExplainBuilder } from "../builder/explain.ts"
@@ -46,7 +40,7 @@ import type { StandardSchemaV1 } from "../schema/standard-schema.ts"
 import type { IndexDef, TableConstraints } from "../schema/table.ts"
 import type { ColumnType, InsertType, SelectType, UpdateType } from "../schema/types.ts"
 import type { CompiledQuery } from "../types.ts"
-import { parseTableRef } from "../utils/table-ref.ts"
+import { tableRefOf } from "../utils/table-ref.ts"
 import type { QueryContext } from "./context.ts"
 import { compileDraft, rowQuery } from "./draft.ts"
 import type { Draft } from "./draft.ts"
@@ -255,7 +249,7 @@ export function sourceOf(
     node = table.node
     name = table.alias
   } else if (typeof table === "string") {
-    const ref = Object.freeze(parseTableRef(table, alias))
+    const ref = tableRefOf(table, alias)
     node = ref
     name = ref.alias ?? ref.name
   } else {
@@ -575,45 +569,6 @@ export function starNode(table?: string): ExpressionNode {
   return Object.freeze({ type: "star", table })
 }
 
-/** Strips the qualifier `alias` from the columns of one statement; SELECTs inside it keep theirs. */
-class StripAlias extends ASTWalker {
-  #alias: string
-  #stars: boolean
-
-  constructor(alias: string, stars: boolean) {
-    super()
-    this.#alias = alias
-    this.#stars = stars
-  }
-
-  override visitSelect(node: SelectNode): SelectNode {
-    return node
-  }
-
-  override visitExpression(expr: ExpressionNode): ExpressionNode {
-    if (expr.type === "column_ref" && expr.table === this.#alias) {
-      return Object.freeze({ ...expr, table: undefined })
-    }
-    if (this.#stars && expr.type === "star" && expr.table === this.#alias) {
-      return Object.freeze({ type: "star" as const, table: undefined })
-    }
-    // The text around an embedded column can open a SELECT, where the bare name is another table's.
-    if (expr.type === "raw") return expr
-    return super.visitExpression(expr)
-  }
-}
-
-export function stripAlias(node: ExpressionNode, alias: string): ExpressionNode {
-  return new StripAlias(alias, false).visitExpression(node)
-}
-
-export function unqualifyStatement<N extends InsertNode | UpdateNode | DeleteNode | MergeNode>(
-  node: N,
-  alias: string,
-): N {
-  return new StripAlias(alias, true).visitNode(node) as N
-}
-
 export function joinOf(
   type: "INNER" | "LEFT",
   args: unknown[],
@@ -624,7 +579,7 @@ export function joinOf(
   const [table, second, third] = args
   const given = typeof second === "string" ? second : undefined
   const on = given === undefined ? second : third
-  const ref = parseTableRef(table as string, given)
+  const ref = tableRefOf(table as string, given)
   const alias = ref.alias ?? ref.name
   if (aliases.includes(alias)) {
     throw new ConflictingClausesError(
@@ -633,7 +588,7 @@ export function joinOf(
   }
   const onNode = predicateOf(on, `.${type.toLowerCase()}Join`, tablesFor(ref), unwrap)
   return {
-    join: Object.freeze({ type: "join", joinType: type, table: Object.freeze(ref), on: onNode }),
+    join: Object.freeze({ type: "join", joinType: type, table: ref, on: onNode }),
     alias,
   }
 }

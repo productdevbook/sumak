@@ -12,7 +12,7 @@ import type { ExecuteResult } from "../driver/types.ts"
 import type { StandardSchemaOutput, StandardSchemaV1 } from "../schema/standard-schema.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
-import { parseTableRef } from "../utils/table-ref.ts"
+import { tableRefOf } from "../utils/table-ref.ts"
 import { BATCH, batchEntry } from "./batch-item.ts"
 import type { BatchEntry, WriteOutcome } from "./batch-item.ts"
 import { Draft } from "./draft.ts"
@@ -24,6 +24,7 @@ import type { Narrowed, Narrowing, NotNullRow } from "./row-types.ts"
 import type { Merge, Tables, TypeOfColumn, UniqueName } from "./scope.ts"
 import { tableProxies } from "./scope.ts"
 import type { TableAlias } from "./select.ts"
+import { unqualify } from "./unqualify.ts"
 import type {
   AliasedFields,
   Base,
@@ -43,7 +44,6 @@ import {
   onUpdateAssignments,
   predicateOf,
   starNode,
-  unqualifyStatement,
   writeTarget,
 } from "./write.ts"
 
@@ -109,7 +109,7 @@ export class SoftDeleteBuilder<
   }
 
   #sources(): ScopeSource[] {
-    return writeSources(parseTableRef(this.#state.table), [], this.#ctx.schema, [])
+    return writeSources(tableRefOf(this.#state.table), [], this.#ctx.schema, [])
   }
 
   #tables(): () => unknown {
@@ -272,7 +272,7 @@ export class SoftDeleteBuilder<
     if (st.allRows) built.allRows = true
     if (st.label !== undefined) built.label = st.label
     if (this.#kind === "restore") built.softDeleteMode = "include"
-    const node = unqualifyStatement(built, name)
+    const node = unqualify(built, name)
     if (!hasThunks(target, "onUpdateFn")) this.#built = node
     return node
   }
