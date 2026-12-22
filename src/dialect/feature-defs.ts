@@ -1189,6 +1189,14 @@ export const ON_UPDATE_NOW = {
   hint: "Use $onUpdate() on the column, or a trigger.",
 } as const satisfies FeatureDef
 
+/** `PARTITION BY`, `PARTITION OF`, and `ATTACH` / `DETACH PARTITION`. */
+export const PARTITIONED_TABLES = {
+  label: "partitioned table",
+  dialects: ["pg"],
+  since: { pg: "15" },
+  hint: "Partition the table with the tool of your database; queries stay the same.",
+} as const satisfies FeatureDef
+
 export const CASCADE_DROP = {
   label: "DROP ... CASCADE",
   dialects: ["pg"],

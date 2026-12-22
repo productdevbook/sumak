@@ -937,6 +937,43 @@ export interface CompiledQueryFn<P extends Record<string, unknown>, Row = unknow
 }
 ````
 
+## Computed
+
+- stability: stable
+- declared in: dist/schema/types.d.mts
+
+````ts
+/**
+ * A field of `withComputed()` in a row a query reads: an expression of type `T` and not a column, so
+ * `selectAll()` leaves it out and no write takes it.
+ */
+export interface Computed<T> {
+  readonly [COMPUTED]: T;
+}
+````
+
+## ComputedInput
+
+- stability: stable
+- declared in: dist/schema/computed.d.mts
+
+````ts
+/** What `withComputed()` takes: per table, a callback that returns the fields as expressions. */
+export type ComputedInput<T extends TablesConfig, C> = { readonly [K in keyof T & string]?: (tables: Tables<{ [A in TableAlias<K>]: SelectRow<DbOf<T> & C, K>; }>) => Readonly<Record<string, ExpressionLike<unknown>>>; };
+````
+
+## ComputedOf
+
+- stability: stable
+- declared in: dist/schema/computed.d.mts
+
+````ts
+/** The fields of a `withComputed()` call by table, each marked as computed. */
+export type ComputedOf<Def> = { readonly [K in keyof Def]: Def[K] extends ((...args: any) => infer R) ? { readonly [N in keyof R]: Computed<R[N] extends {
+  readonly __type: infer V;
+} ? V : never>; } : never; };
+````
+
 ## ConflictingClausesError
 
 - stability: stable
@@ -2073,6 +2110,12 @@ export interface DriverCapabilities {
    * holds one with `ResultDecodeError`. Default `"int64"`: every 64-bit integer is exact.
    */
   readonly integers?: "int64" | "safe";
+  /**
+   * PostgreSQL only. `true`: the client gives every parameter a type of its own, so the server
+   * cannot take it from the column it meets, and sumak casts it to the type of that column:
+   * `"id" = $1::uuid`. Default `false`.
+   */
+  readonly castParams?: boolean;
 }
 ````
 
@@ -3745,6 +3788,14 @@ export declare const FEATURES: {
     };
     readonly hint: "Use $onUpdate() on the column, or a trigger.";
   };
+  readonly PARTITIONED_TABLES: {
+    readonly label: "partitioned table";
+    readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Partition the table with the tool of your database; queries stay the same.";
+  };
   readonly CASCADE_DROP: {
     readonly label: "DROP ... CASCADE";
     readonly dialects: readonly ["pg"];
@@ -4284,6 +4335,18 @@ export declare class GraphTable<Row extends GraphRow> {
   /** Declares the column types the pattern produces. */
   typed<R extends { [K in keyof Row]: unknown; }>(): GraphTable<R>;
   as<A extends string>(alias: A): GraphSource<A, Row>;
+}
+````
+
+## HashPartition
+
+- stability: stable
+- declared in: dist/schema/table.d.mts
+
+````ts
+export interface HashPartition {
+  readonly modulus: number;
+  readonly remainder: number;
 }
 ````
 
@@ -5255,6 +5318,18 @@ export declare class InvalidSchemaError extends SumakError {
 export type IsolationLevel = NonNullable<TransactionOptions["isolation"]>;
 ````
 
+## ListPartition
+
+- stability: stable
+- declared in: dist/schema/table.d.mts
+
+````ts
+/** The values of the partition; `null` is the rows without one. */
+export interface ListPartition {
+  readonly in: readonly PartitionValue[];
+}
+````
+
 ## LogEvent
 
 - stability: stable
@@ -6189,6 +6264,47 @@ export declare class ParameterLimitError extends SumakError {
 }
 ````
 
+## PartitionBy
+
+- stability: stable
+- declared in: dist/schema/table.d.mts
+
+````ts
+/** The strategy and the columns a table is partitioned by. */
+export type PartitionBy = {
+  readonly range: readonly string[];
+} | {
+  readonly list: readonly string[];
+} | {
+  readonly hash: readonly string[];
+};
+````
+
+## PartitionDef
+
+- stability: stable
+- declared in: dist/schema/table.d.mts
+
+````ts
+/** Which rows a partition holds; `"default"` takes those no other one does, not with `hash`. */
+export type PartitionDef = RangePartition | ListPartition | HashPartition | "default";
+````
+
+## PartitionValue
+
+- stability: stable
+- declared in: dist/schema/table.d.mts
+
+````ts
+/**
+ * One value of a partition bound. In `from` and `to`, `null` is the open end of that side;
+ * `{ value }` writes `MINVALUE` or `MAXVALUE` where the other one stands by default.
+ */
+export type PartitionValue = string | number | bigint | boolean | Date | null | {
+  readonly value: "MINVALUE" | "MAXVALUE";
+};
+````
+
 ## PlaceholderMarker
 
 - stability: stable
@@ -6636,6 +6752,19 @@ export declare class QueryTimeoutError extends SumakError {
 }
 ````
 
+## RangePartition
+
+- stability: stable
+- declared in: dist/schema/table.d.mts
+
+````ts
+/** `from` is in the partition, `to` is not. A side that is left out is open. */
+export interface RangePartition {
+  readonly from?: PartitionValue | readonly PartitionValue[];
+  readonly to?: PartitionValue | readonly PartitionValue[];
+}
+````
+
 ## RawOccurrence
 
 - stability: stable
@@ -6796,8 +6925,8 @@ export declare class ReadReplica<S extends AnySchema, D extends SQLDialect = SQL
 - declared in: dist/schema/schema-types.d.mts
 
 ````ts
-/** Everything a SELECT may read: tables and views. This is the `D` of `QueryRoot<D>`. */
-export type ReadableDb<S extends AnySchema> = S["__db"] & S["__views"];
+/** Everything a SELECT may read: tables with their computed fields, and views. This is the `D` of `QueryRoot<D>`. */
+export type ReadableDb<S extends AnySchema> = S["__db"] & S["__views"] & S["__computed"];
 ````
 
 ## RecursiveOptions
@@ -6882,7 +7011,7 @@ export interface RelationFilter<Row, Target, N extends string> {
  * type TablesWithRelations<S extends Schema> = keyof RelationFilters<S>
  * ```
  */
-export type RelationFilters<S extends AnySchema> = { readonly [T in keyof S["__relations"] & string]: { readonly [N in keyof S["__relations"][T] & string]: S["__relations"][T][N] extends Relation<any, infer To, any> ? RelationFilter<SelectRow<S["__db"], T & keyof S["__db"]>, SelectRow<S["__db"], To & keyof S["__db"]>, N> : never; }; };
+export type RelationFilters<S extends AnySchema> = { readonly [T in keyof S["__relations"] & string]: { readonly [N in keyof S["__relations"][T] & string]: S["__relations"][T][N] extends Relation<any, infer To, any> ? RelationFilter<SelectRow<S["__db"], T & keyof S["__db"]>, SelectRow<S["__db"] & S["__computed"], To & keyof S["__db"]>, N> : never; }; };
 ````
 
 ## ReplicatedSumak
@@ -7242,7 +7371,7 @@ export interface SafeError {
 - declared in: dist/schema/define-schema.d.mts
 
 ````ts
-export interface Schema<T extends TablesConfig = any, V = any, F = any, R = any, Rel = any> {
+export interface Schema<T extends TablesConfig = any, V = any, F = any, R = any, Rel = any, C = any> {
   readonly __brand: "sumak.schema";
   readonly tables: T;
   /** The tables lowered to the form migrate, introspect and `sumak()` read. Computed once, by `defineSchema`. */
@@ -7253,20 +7382,22 @@ export interface Schema<T extends TablesConfig = any, V = any, F = any, R = any,
   readonly __views: V;
   readonly __fns: F;
   readonly __relations: Rel;
+  /** The fields of `withComputed()` by table. */
+  readonly __computed: C;
   /**
    * Views, written as queries on the tables and the views before them. A view's row type is the
    * row of its query. Views are read-only: they are not accepted by insert, update or delete.
    */
-  views<NV extends Record<string, ViewEntry>>(define: (context: ViewContext<Readable<T, V>, F>) => NV): Schema<T, V & ViewRows<NV>, F, R, Rel>;
+  views<NV extends Record<string, ViewEntry>>(define: (context: ViewContext<Readable<T, V, C>, F>) => NV): Schema<T, V & ViewRows<NV>, F, R, Rel, C>;
   /** Functions, keyed by the name they are called by: `db.fn.<key>(args)`. */
-  functions<NF extends Record<string, TypedFunction<any, any>>>(define: (context: FunctionContext<Readable<T, V>, F>) => NF): Schema<T, V, F & NF, R, Rel>;
+  functions<NF extends Record<string, TypedFunction<any, any>>>(define: (context: FunctionContext<Readable<T, V, C>, F>) => NF): Schema<T, V, F & NF, R, Rel, C>;
   /**
    * Triggers on the tables: on PostgreSQL with `.executeFunction(key)`, on MySQL, MariaDB, SQLite
    * and SQL Server with the statements of `.body({ … })`. One trigger can have both.
    */
-  triggers(define: (context: TriggerContext<DbOf<T>, keyof F & string>) => readonly CreateTriggerNode[]): Schema<T, V, F, R, Rel>;
-  rls(modes: Partial<Record<keyof T & string, RlsMode>>): Schema<T, V, F, R, Rel>;
-  policies(define: (context: PolicyContext<DbOf<T>, R>) => readonly CreatePolicyNode[]): Schema<T, V, F, R, Rel>;
+  triggers(define: (context: TriggerContext<DbOf<T>, keyof F & string>) => readonly CreateTriggerNode[]): Schema<T, V, F, R, Rel, C>;
+  rls(modes: Partial<Record<keyof T & string, RlsMode>>): Schema<T, V, F, R, Rel, C>;
+  policies(define: (context: PolicyContext<DbOf<T>, R>) => readonly CreatePolicyNode[]): Schema<T, V, F, R, Rel, C>;
 }
 ````
 
@@ -7327,7 +7458,8 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect,
   select<A extends Aliased<unknown, string>[]>(...items: A): SelectBuilder<S, Merge<O, AliasedFields<A>>, D, Dia, F>;
   select<K extends ColumnName<S>>(...names: (K & Unambiguous<S, NoColumns, K>)[]): SelectBuilder<S, Merge<O, { [P in K]: TypeOfColumn<S, P>; }>, D, Dia, F>;
   /**
-   * Selects every column of the query, or of one table in it when a table name is given.
+   * Selects every column of the query, or of one table in it when a table name is given. The fields
+   * of `withComputed()` are not columns: name them in `select()`.
    *
    * @example
    * ```ts
@@ -7336,7 +7468,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect,
    * ```
    */
   selectAll(this: NoDuplicateColumns<S, SelectBuilder<S, O, D, Dia, F>>): SelectBuilder<S, Merge<O, AllColumns<S>>, D, Dia, F>;
-  selectAll<A extends keyof S & string>(table: A): SelectBuilder<S, Merge<O, S[A]>, D, Dia, F>;
+  selectAll<A extends keyof S & string>(table: A): SelectBuilder<S, Merge<O, AllColumns<Pick<S, A>>>, D, Dia, F>;
   /**
    * Selects every column of the FROM table except the named ones, as an explicit list in schema
    * order. The list is fixed by the schema, so a column the database gained is not selected. Call it
@@ -7348,7 +7480,7 @@ export declare class SelectBuilder<S, O, D, Dia extends SQLDialect = SQLDialect,
    * // SELECT "id", "userId", "title" FROM "posts"
    * ```
    */
-  selectAllExcept<K extends ColumnName<S>>(this: BeforeJoins<S>, ...names: K[]): SelectBuilder<S, Merge<O, Omit<AllColumns<S>, K>>, D, Dia, F>;
+  selectAllExcept<K extends keyof AllColumns<S> & string>(this: BeforeJoins<S>, ...names: K[]): SelectBuilder<S, Merge<O, Omit<AllColumns<S>, K>>, D, Dia, F>;
   /**
    * Reads soft-deleted rows too. With the `softDelete` plugin a read adds `deletedAt IS
    * NULL` unless this is called.
@@ -9422,6 +9554,8 @@ export interface TableDefinition<TName extends string = string, TColumns extends
   readonly withoutRowid?: boolean;
   /** Set by `fts5()`: a SQLite FTS5 table. */
   readonly fts5?: Fts5Options;
+  readonly partitionBy?: PartitionBy;
+  readonly partitions?: Readonly<Record<string, PartitionDef>>;
 }
 ````
 
@@ -9461,7 +9595,7 @@ export type TableNames<S extends AnySchema> = keyof S["__db"] & string;
 ````ts
 /**
  * Options accepted as the third argument of {@link defineTable}. Kept
- * open so follow-ups (triggers, partitioning, …) can land additively.
+ * open so follow-ups (triggers, …) can land additively.
  */
 export interface TableOptions {
   readonly constraints?: TableConstraints;
@@ -9490,6 +9624,36 @@ export interface TableOptions {
   readonly strict?: boolean;
   /** SQLite only: `WITHOUT ROWID`, which needs a primary key and no `serial()`. Other dialects ignore it. */
   readonly withoutRowid?: boolean;
+  /**
+   * PostgreSQL: the key of a partitioned table. Queries see one table. The primary key and every
+   * unique key have to hold the whole partition key, and the key of a table that exists cannot
+   * change. The other dialects refuse it when the table is printed.
+   *
+   * ```ts
+   * import { defineTable, integer, timestamptz } from "sumak"
+   *
+   * const events = defineTable(
+   *   "events",
+   *   { id: integer().notNull(), createdAt: timestamptz().notNull() },
+   *   {
+   *     constraints: { primaryKey: ["id", "createdAt"] },
+   *     partitionBy: { range: ["createdAt"] },
+   *     partitions: {
+   *       events_2026: { from: "2026-01-01T00:00:00Z", to: "2027-01-01T00:00:00Z" },
+   *       events_rest: "default",
+   *     },
+   *   },
+   * )
+   * ```
+   */
+  readonly partitionBy?: PartitionBy;
+  /**
+   * The partitions by name, as the database has it; `"archive.events_2025"` is one in another
+   * namespace. A migration creates one that is new, drops one that is gone with
+   * `allowDestructive`, and detaches and attaches one with other bounds. Left out, partitions are
+   * made elsewhere and no migration touches them; `{}` means the table has none.
+   */
+  readonly partitions?: Readonly<Record<string, PartitionDef>>;
 }
 ````
 
@@ -10931,7 +11095,7 @@ export declare const defaults: typeof defaults$1;
  * A single object literal cannot say the same: a view that reads an earlier view needs that view's
  * row type before it is written, and one literal gives every property the same moment.
  */
-export declare function defineSchema<T extends TablesConfig, R extends Readonly<Record<string, RoleDef>> | undefined = undefined, Rel extends RelationsConfig = {}>(input: SchemaInput<T, R, Rel>): Schema<T, {}, {}, R, Rel>;
+export declare function defineSchema<T extends TablesConfig, R extends Readonly<Record<string, RoleDef>> | undefined = undefined, Rel extends RelationsConfig = {}>(input: SchemaInput<T, R, Rel>): Schema<T, {}, {}, R, Rel, {}>;
 ````
 
 ## defineTable
@@ -11809,6 +11973,46 @@ export declare const validators: typeof validators$1;
 
 ````ts
 export declare function varchar(length?: number): NullableColumn<string>;
+````
+
+## withComputed
+
+- stability: stable
+- declared in: dist/schema/computed.d.mts
+
+````ts
+/**
+ * Adds computed fields to the tables of a schema: a name for an expression over the columns of one
+ * table. A SELECT reads one like a column, in `select()`, `where()`, `orderBy()` and every
+ * callback, and the statement holds its expression. The database knows nothing of them: a migration
+ * does not see them, `selectAll()` leaves them out, and no write takes one. For a value the database
+ * stores, use `.generatedAlwaysAs()` on a column.
+ *
+ * A second call can use the fields of the first. Call it before `.views()` when a view reads one.
+ *
+ * ```ts
+ * import { defineSchema, serial, sql, sumak, text, withComputed } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * const schema = withComputed(
+ *   defineSchema({
+ *     tables: {
+ *       users: { id: serial().primaryKey(), first: text().notNull(), last: text().notNull() },
+ *     },
+ *   }),
+ *   { users: ({ users }) => ({ fullName: sql<string>`${users.first} || ' ' || ${users.last}` }) },
+ * )
+ *
+ * const db = sumak({ dialect: pgDialect(), schema })
+ * db.selectFrom("users").select("id", "fullName").orderBy("fullName").toSQL()
+ * // SELECT "id", ("users"."first" || ' ' || "users"."last") AS "fullName" FROM "users"
+ * //   ORDER BY "fullName" ASC
+ * db.selectFrom("users").select("id").where(({ users }) => users.fullName.eq("Ada Lovelace")).toSQL()
+ * // SELECT "id" FROM "users" WHERE (("users"."first" || ' ' || "users"."last") = $1)
+ * // params: ["Ada Lovelace"]
+ * ```
+ */
+export declare function withComputed<T extends TablesConfig, V, F, R, Rel, C, Def extends ComputedInput<T, C>>(schema: Schema<T, V, F, R, Rel, C>, computed: Def): Schema<T, V, F, R, Rel, C & ComputedOf<Def>>;
 ````
 
 ## withReplicas

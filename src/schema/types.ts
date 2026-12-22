@@ -29,6 +29,19 @@ export type InsertType<C> = C extends { readonly __insert: infer I } ? I : C
 /** Extract the UPDATE type from a column. */
 export type UpdateType<C> = C extends { readonly __update: infer U } ? U : C
 
+declare const COMPUTED: unique symbol
+
+/**
+ * A field of `withComputed()` in a row a query reads: an expression of type `T` and not a column, so
+ * `selectAll()` leaves it out and no write takes it.
+ */
+export interface Computed<T> {
+  readonly [COMPUTED]: T
+}
+
+/** The value type of a field: `T` for a computed `T`, any other type as it is. */
+export type Plain<T> = T extends Computed<infer V> ? V : T
+
 /** Make all properties nullable. */
 export type Nullable<T> = { [K in keyof T]: T[K] | null }
 

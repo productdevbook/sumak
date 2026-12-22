@@ -23,6 +23,7 @@ const live = sumak({ dialect: pgDialect(), schema, driver: pgDriver(pool) })
 | `sumak/drivers/pg`             | `pgDriver`            | PostgreSQL                 | `pg` `^8.11.0`, `pg-cursor` `^2.10.0`, `pg-copy-streams` `>=6 <8` |
 | `sumak/drivers/postgres-js`    | `postgresJsDriver`    | PostgreSQL                 | `postgres` `^4.1.1`                                               |
 | `sumak/drivers/neon-http`      | `neonHttpDriver`      | Neon (PostgreSQL)          | `@neondatabase/serverless` `^1.0.0`                               |
+| `sumak/drivers/aws-data-api`   | `dataApiDriver`       | Aurora PostgreSQL          | `@aws-sdk/client-rds-data` `^3.188.0`                             |
 | `sumak/drivers/pglite`         | `pgliteDriver`        | PGlite                     | `@electric-sql/pglite` `>=0.3.0 <0.7`                             |
 | `sumak/drivers/mysql2`         | `mysql2Driver`        | MySQL, MariaDB             | `mysql2` `^3.16.0`                                                |
 | `sumak/drivers/better-sqlite3` | `betterSqlite3Driver` | SQLite                     | `better-sqlite3` `>=12 <14`                                       |
@@ -48,20 +49,21 @@ const driver = mssqlDriver(await sql.connect(process.env.DATABASE_URL!), { types
 
 ## Drivers
 
-| Factory               | `db.transaction()`   | `.stream()`   | A signal or `timeoutMs` stops the statement                                     | `settings` | `db.copyInto()` sends                               |
-| --------------------- | -------------------- | ------------- | ------------------------------------------------------------------------------- | ---------- | --------------------------------------------------- |
-| `pgDriver`            | yes                  | with `cursor` | yes with a pool; a client needs `cancelClient`                                  | yes        | `COPY` with `copyFrom`, else `INSERT`               |
-| `postgresJsDriver`    | yes                  | yes           | yes                                                                             | yes        | `COPY`                                              |
-| `neonHttpDriver`      | no, use `db.batch()` | no            | the call rejects, the statement can run on                                      | no         | `INSERT`                                            |
-| `pgliteDriver`        | yes                  | no            | no, a statement refuses `timeoutMs`                                             | yes        | `INSERT`                                            |
-| `mysql2Driver`        | yes                  | yes           | with `cancelConnection`                                                         | yes        | `INSERT`                                            |
-| `betterSqlite3Driver` | yes                  | yes           | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
-| `nodeSqliteDriver`    | yes                  | yes           | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
-| `bunSqlDriver`        | yes                  | no            | yes on PostgreSQL; on MySQL and MariaDB the call rejects, the statement runs on | yes        | `COPY` on PostgreSQL, `INSERT` on MySQL and MariaDB |
-| `bunSqliteDriver`     | yes                  | yes           | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
-| `d1Driver`            | no, use `db.batch()` | no            | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
-| `libsqlDriver`        | yes                  | no            | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
-| `mssqlDriver`         | yes                  | yes           | yes                                                                             | yes        | `INSERT`                                            |
+| Factory               | `db.transaction()`      | `.stream()`   | A signal or `timeoutMs` stops the statement                                     | `settings` | `db.copyInto()` sends                               |
+| --------------------- | ----------------------- | ------------- | ------------------------------------------------------------------------------- | ---------- | --------------------------------------------------- |
+| `pgDriver`            | yes                     | with `cursor` | yes with a pool; a client needs `cancelClient`                                  | yes        | `COPY` with `copyFrom`, else `INSERT`               |
+| `postgresJsDriver`    | yes                     | yes           | yes                                                                             | yes        | `COPY`                                              |
+| `neonHttpDriver`      | no, use `db.batch()`    | no            | the call rejects, the statement can run on                                      | no         | `INSERT`                                            |
+| `dataApiDriver`       | yes, without savepoints | no            | the call rejects, the statement can run on                                      | yes        | `INSERT`                                            |
+| `pgliteDriver`        | yes                     | no            | no, a statement refuses `timeoutMs`                                             | yes        | `INSERT`                                            |
+| `mysql2Driver`        | yes                     | yes           | with `cancelConnection`                                                         | yes        | `INSERT`                                            |
+| `betterSqlite3Driver` | yes                     | yes           | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
+| `nodeSqliteDriver`    | yes                     | yes           | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
+| `bunSqlDriver`        | yes                     | no            | yes on PostgreSQL; on MySQL and MariaDB the call rejects, the statement runs on | yes        | `COPY` on PostgreSQL, `INSERT` on MySQL and MariaDB |
+| `bunSqliteDriver`     | yes                     | yes           | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
+| `d1Driver`            | no, use `db.batch()`    | no            | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
+| `libsqlDriver`        | yes                     | no            | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
+| `mssqlDriver`         | yes                     | yes           | yes                                                                             | yes        | `INSERT`                                            |
 
 The drivers for PostgreSQL, MySQL and MariaDB take the four standard isolation levels, `mssqlDriver` also `SNAPSHOT`, and those for SQLite none.
 

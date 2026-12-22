@@ -84,6 +84,7 @@ import {
   printUnlisten,
   printNotify,
 } from "./ddl-maintenance.ts"
+import { printPartitionAction, printPartitioning } from "./ddl-partitions.ts"
 import { printCreatePolicy, printDropPolicy, printAlterPolicy } from "./ddl-policies.ts"
 import { printRoleNode } from "./ddl-roles.ts"
 import { printCreateSequence, printDropSequence, printAlterSequence } from "./ddl-sequences.ts"
@@ -570,6 +571,11 @@ export class DDLPrinter {
       return parts.join(" ")
     }
 
+    if (node.partitionOf !== undefined) {
+      parts.push(printPartitioning(node, this.info))
+      return parts.join(" ")
+    }
+
     const defs: string[] = []
     const sqliteOptions = this.dialect === "sqlite"
     const ctx: ColumnContext = {
@@ -587,6 +593,7 @@ export class DDLPrinter {
       defs.push(this.printConstraint(constraint))
     }
     parts.push(`(${defs.join(", ")})`)
+    if (node.partitionBy !== undefined) parts.push(printPartitioning(node, this.info))
     if (sqliteOptions) {
       const options = [
         ...(node.strict ? ["STRICT"] : []),
@@ -1177,6 +1184,10 @@ export class DDLPrinter {
           }
           verbatim.add(clauses.length)
           clauses.push(this.printMssqlDropPrimaryKey(node.table))
+          break
+        case "attach_partition":
+        case "detach_partition":
+          clauses.push(printPartitionAction(action, this.info))
           break
         case "set_rls": {
           // PG only — no other dialect has equivalent grammar for

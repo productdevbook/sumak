@@ -56,6 +56,7 @@ import type {
   TemporalClause,
 } from "../ast/nodes.ts"
 import { assertConstantTarget } from "../ast/parameterless.ts"
+import { sameValue } from "../ast/same-expression.ts"
 import { isPlaceholder } from "../builder/compiled.ts"
 import { supportsDef, unsupportedDef, unsupportedForm } from "../dialect/features.ts"
 import type { FeatureKey } from "../dialect/features.ts"
@@ -111,12 +112,22 @@ import {
 } from "./set-operation.ts"
 import type { Printer, PrintOptions } from "./types.ts"
 
+interface Repeated {
+  /** Which value of a `raw` node. */
+  readonly place: number
+  readonly codec: Codec | undefined
+  readonly value: unknown
+  readonly index: number
+}
+
 /** @internal */
 export class BasePrinter implements Printer {
   protected params: unknown[] = []
   protected paramTypes: (ParamType | undefined)[] = []
   visibleParams: Set<number> | undefined
   bound: ParamNode[] | undefined
+  /** The parameters bound for the values that stand in more than one place, by their mark. */
+  #repeats: Map<object, Repeated[]> | undefined
   protected dialect: SQLDialect
   protected info: DialectLike
   /**
@@ -162,6 +173,7 @@ export class BasePrinter implements Printer {
     this.params = []
     this.paramTypes = []
     this.visibleParams = undefined
+    this.#repeats = undefined
     if (this.bound !== undefined) this.bound = []
     this.inline = options?.inline === true
     this.#pretty = options?.pretty === true
@@ -1124,7 +1136,9 @@ export class BasePrinter implements Printer {
   }
 
   protected printParam(node: ParamNode): string {
-    const slot = this.bindSlot(node.value, node.codec, node.column, node.paramType)
+    const count = this.params.length
+    const slot = this.bindSlot(node.value, node.codec, node.column, node.paramType, node.repeat)
+    if (node.repeat !== undefined && this.params.length === count) return slot
     if (node.visible && !this.inline) this.markVisible()
     this.bound?.push(node)
     return slot
@@ -1136,9 +1150,20 @@ export class BasePrinter implements Printer {
     codec?: Codec,
     column?: string,
     paramType?: ParamType,
+    repeat?: object,
+    place = 0,
   ): string {
     if (this.inline) {
       return debugLiteral({ value, codec, column, dialect: this.dialect })
+    }
+    if (repeat !== undefined && (this.dialect === "pg" || this.dialect === "mssql")) {
+      const known = this.#repeats?.get(repeat) ?? []
+      const same = known.find((r) => {
+        return r.place === place && r.codec === codec && sameValue(r.value, value)
+      })
+      if (same !== undefined) return formatParam(same.index, this.dialect)
+      known.push({ place, codec, value, index: this.params.length })
+      ;(this.#repeats ??= new Map()).set(repeat, known)
     }
     this.params.push(this.bindValue(value, codec, column))
     if (paramType !== undefined) this.paramTypes[this.params.length - 1] = paramType
@@ -1170,7 +1195,7 @@ export class BasePrinter implements Printer {
       for (const value of node.params) this.params.push(this.bindValue(value))
     }
     return resolveRawSentinels(node.sql, this.dialect, {
-      param: (i) => this.bindSlot(node.params[i]),
+      param: (i) => this.bindSlot(node.params[i], undefined, undefined, undefined, node.repeat, i),
       expr: (i) => this.printEmbedded(node.exprs![i]!),
       literal: (value) => this.printLiteral({ type: "literal", value }),
     })

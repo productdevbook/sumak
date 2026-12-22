@@ -4,6 +4,7 @@ import type { DialectLike } from "../../dialect/types.ts"
 import { createSearchTable, isSearchTable } from "../../migrate/diff-fts5.ts"
 import { createIndexFromDef, createTableFromSchema } from "../../migrate/diff.ts"
 import { lowerSchema } from "../../migrate/lower.ts"
+import { partitionTables } from "../../migrate/partitions.ts"
 import {
   assertNamespacesSupported,
   createSequenceNode,
@@ -15,6 +16,7 @@ import { DDLPrinter } from "../../printer/ddl.ts"
 import { withoutCatalogTables } from "../../schema/catalog.ts"
 import type { AnySchema } from "../../schema/define-schema.ts"
 import { syncTriggers } from "../../schema/fts5-sync.ts"
+import { assertPartitionNames } from "../../schema/partitions.ts"
 import type { CompiledQuery, SQLDialect } from "../../types.ts"
 import { asNestedStatement } from "../../utils/nested-statement.ts"
 import { SchemaBuilder } from "./schema-builder.ts"
@@ -63,6 +65,7 @@ export function generateDDL(
   const ifNotExists = options?.ifNotExists === true
   const lowered = lowerSchema(db.definition)
   const tables = withoutCatalogTables(lowered.normalized)
+  assertPartitionNames(tables)
   const schemas = db.definition.objects.schemas ?? []
   assertNamespacesSupported(db.dialectName(), {
     schemas,
@@ -97,7 +100,9 @@ export function generateDDL(
       continue
     }
     const node = createTableFromSchema(tableName, table)
-    results.push(printer.print(ifNotExists ? { ...node, ifNotExists: true } : node))
+    for (const created of [node, ...partitionTables(tableName, table)]) {
+      results.push(printer.print(ifNotExists ? { ...created, ifNotExists: true } : created))
+    }
     for (const idx of table.indexes ?? []) {
       const indexNode = createIndexFromDef(tableName, idx)
       results.push(printer.print(ifNotExists ? { ...indexNode, ifNotExists: true } : indexNode))

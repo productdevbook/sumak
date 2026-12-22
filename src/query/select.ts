@@ -1,4 +1,5 @@
 import type { GraphTableNode } from "../ast/graph-nodes.ts"
+import { shareGroupValues } from "../ast/group-values.ts"
 import { checkQueryOptions, checkTableHints, checkTableSample } from "../ast/hints.ts"
 import type { QueryOptions, TableHints } from "../ast/hints.ts"
 import type {
@@ -20,7 +21,7 @@ import type {
   ValuesClauseNode,
 } from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
-import { outputName } from "../ast/output-name.ts"
+import { outputName, withoutAlias } from "../ast/output-name.ts"
 import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { CompiledQueryFn, PlaceholderMarker } from "../builder/compiled.ts"
 import { ExplainBuilder } from "../builder/explain.ts"
@@ -87,7 +88,7 @@ import {
 import { deepFreeze } from "./freeze.ts"
 import type { Gate, Needs } from "./gate.ts"
 import type { ScopeRef, ScopeSource, VisibleCte } from "./known-columns.ts"
-import { assertColumnNames, scopeSources } from "./known-columns.ts"
+import { assertColumnNames, scopeSources, tableColumns } from "./known-columns.ts"
 import {
   beyond,
   cursorOf,
@@ -109,12 +110,13 @@ import type {
   Merge,
   NullRow,
   NullScope,
+  StoredScope,
   Tables,
   TypeOfColumn,
   ColumnName,
   Unambiguous,
 } from "./scope.ts"
-import { SharedScope, tableProxies, unqualify } from "./scope.ts"
+import { computedNames, computedNode, SharedScope, tableProxies, unqualify } from "./scope.ts"
 import type { Equalities } from "./where-eq.ts"
 import { equalities } from "./where-eq.ts"
 import { relationFields } from "./with-relations.ts"
@@ -195,9 +197,9 @@ type SetOpMatch<O, R> = [O] extends [R]
 
 type NoDuplicateColumns<S, Self> = [keyof S] extends [never]
   ? Problem<"selectAll() needs a table: this query has no FROM">
-  : [AmbiguousName<S>] extends [never]
+  : [AmbiguousName<StoredScope<S>>] extends [never]
     ? Self
-    : Problem<`selectAll() would return the column "${AmbiguousName<S> & string}" more than once: use selectAll("<table>") or name the columns`>
+    : Problem<`selectAll() would return the column "${AmbiguousName<StoredScope<S>> & string}" more than once: use selectAll("<table>") or name the columns`>
 
 type BeforeJoins<S> =
   IsUnion<keyof S> extends true
@@ -447,14 +449,29 @@ export class SelectBuilder<
     return () => (extra === undefined ? this.#shared().tables : tableProxies(this.#read(extra)))
   }
 
+  /** GROUP BY of SQL Server knows no output alias, so one stands there as its expression. */
+  #grouped(names: ExpressionNode[]): ExpressionNode[] {
+    if (this.#ctx.dialect.name !== "mssql") return names
+    const sources = this.#sources()
+    const outputs = toArray(this.#state.columns)
+    return names.map((node) => {
+      if (node.type !== "column_ref" || node.table !== undefined) return node
+      if (sources.some((s) => s.columns === undefined || s.columns.has(node.column))) return node
+      const output = outputs.find((column) => outputName(column) === node.column)
+      return output === undefined ? node : Object.freeze(withoutAlias(output))
+    })
+  }
+
   /** The nodes of names a clause takes, which may also be the aliases of the select list. */
   #named(names: unknown[]): ExpressionNode[] {
-    assertColumnNames(
-      names,
-      this.#sources(),
-      () => new Set(toArray(this.#state.columns).flatMap((c) => outputName(c) ?? [])),
+    const sources = this.#sources()
+    const outputs = new Set(toArray(this.#state.columns).flatMap((c) => outputName(c) ?? []))
+    assertColumnNames(names, sources, () => new Set([...outputs, ...computedNames(sources)]))
+    return (names as string[]).map(
+      (name) =>
+        (outputs.has(name) ? undefined : computedNode(name, sources)) ??
+        Object.freeze(nameNode(name)),
     )
-    return names.map((n) => Object.freeze(nameNode(n as string)))
   }
 
   /**
@@ -492,8 +509,12 @@ export class SelectBuilder<
       const fields = first(this.#tables()())
       this.#addFields(fields, added)
     } else if (typeof first === "string") {
-      assertColumnNames(args, this.#sources())
-      for (const name of args) added.push(Object.freeze(nameNode(name as string)))
+      const sources = this.#sources()
+      assertColumnNames(args, sources, () => computedNames(sources))
+      for (const name of args as string[]) {
+        const field = computedNode(name, sources)
+        added.push(field === undefined ? Object.freeze(nameNode(name)) : withAlias(field, name))
+      }
     } else if (first instanceof Aliased) {
       for (const item of args as Aliased<unknown, string>[]) {
         added.push(withAlias(item.node, item.alias))
@@ -527,7 +548,8 @@ export class SelectBuilder<
   }
 
   /**
-   * Selects every column of the query, or of one table in it when a table name is given.
+   * Selects every column of the query, or of one table in it when a table name is given. The fields
+   * of `withComputed()` are not columns: name them in `select()`.
    *
    * @example
    * ```ts
@@ -538,7 +560,9 @@ export class SelectBuilder<
   selectAll(
     this: NoDuplicateColumns<S, SelectBuilder<S, O, D, Dia, F>>,
   ): SelectBuilder<S, Merge<O, AllColumns<S>>, D, Dia, F>
-  selectAll<A extends keyof S & string>(table: A): SelectBuilder<S, Merge<O, S[A]>, D, Dia, F>
+  selectAll<A extends keyof S & string>(
+    table: A,
+  ): SelectBuilder<S, Merge<O, AllColumns<Pick<S, A>>>, D, Dia, F>
   selectAll(this: unknown, table?: string): unknown {
     const self = this as SelectBuilder<S, O, D, Dia, F>
     if (self.#state.from === undefined) {
@@ -559,7 +583,7 @@ export class SelectBuilder<
    * // SELECT "id", "userId", "title" FROM "posts"
    * ```
    */
-  selectAllExcept<K extends ColumnName<S>>(
+  selectAllExcept<K extends keyof AllColumns<S> & string>(
     this: BeforeJoins<S>,
     ...names: K[]
   ): SelectBuilder<S, Merge<O, Omit<AllColumns<S>, K>>, D, Dia, F>
@@ -826,7 +850,7 @@ export class SelectBuilder<
     const nodes =
       typeof args[0] === "function"
         ? expressionsOf((args[0] as (t: unknown) => unknown)(this.#tables()()), "groupBy")
-        : this.#named(args)
+        : this.#grouped(this.#named(args))
     let groupBy = this.#state.groupBy
     for (const node of nodes) groupBy = push(groupBy, node)
     return this.#next({ groupBy })
@@ -1077,10 +1101,7 @@ export class SelectBuilder<
           relationTables.push(table)
           return new QueryRoot<any, Dia>(this.#ctx).selectFrom(table, alias as string) as any
         },
-        columnsOf: (table) => {
-          const { columns: known } = schema.normalized[table]!
-          return { has: (name) => Object.hasOwn(known, name), names: () => Object.keys(known) }
-        },
+        columnsOf: (table) => tableColumns(schema, table),
       },
     )
     const taken = new Set(toArray(columns).map(outputName))
@@ -1854,7 +1875,9 @@ export class SelectBuilder<
     let compound: SelectNode = node
     for (const next of toArray(st.setOps)) compound = attachSetOp(compound, next)
     if (compound.setOp) node.setOp = compound.setOp
-    const finished = st.sourceCount === 1 ? unqualify(node, toArray(st.aliases)[0]!) : node
+    const finished = shareGroupValues(
+      st.sourceCount === 1 ? unqualify(node, toArray(st.aliases)[0]!) : node,
+    )
     this.#built = finished
     return finished
   }

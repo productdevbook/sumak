@@ -2,6 +2,8 @@ import type { CreateViewNode } from "../ast/ddl-nodes.ts"
 import type { CTENode, JoinNode, SelectNode } from "../ast/nodes.ts"
 import { outputName } from "../ast/output-name.ts"
 import { UnknownColumnError } from "../errors.ts"
+import { computedOf } from "../schema/computed-map.ts"
+import type { ComputedFields } from "../schema/computed-map.ts"
 import type { AnySchema } from "../schema/define-schema.ts"
 import { addedColumns } from "./map-names.ts"
 import { findTable } from "./scope-resolve.ts"
@@ -10,6 +12,8 @@ import { findTable } from "./scope-resolve.ts"
 export interface KnownColumns {
   has(name: string): boolean
   names(): Iterable<string>
+  /** The fields of `withComputed()`, which `has` and `names` leave out. */
+  readonly computed?: readonly ComputedFields[] | undefined
 }
 
 /** One alias of a statement; `columns` is `undefined` when the names of the source are not known. */
@@ -46,7 +50,7 @@ class TableColumns implements KnownColumns {
 
 const known = new WeakMap<object, TableColumns>()
 
-function tableColumns(columns: Readonly<Record<string, unknown>>): TableColumns {
+function sharedColumns(columns: Readonly<Record<string, unknown>>): TableColumns {
   let found = known.get(columns)
   if (found === undefined) {
     found = new TableColumns(columns)
@@ -91,6 +95,19 @@ function viewColumns(view: CreateViewNode, schema: AnySchema): KnownColumns | un
   return view.asSelect === undefined ? undefined : outputColumns(view.asSelect, schema, [])
 }
 
+/** The columns of a table of the schema. */
+export function tableColumns(schema: AnySchema, key: string): KnownColumns {
+  const { columns } = schema.normalized[key]!
+  const computed = computedOf(schema)?.get(key)
+  if (computed === undefined) return sharedColumns(columns)
+  // Not shared: the callback of a computed field may read a value that differs per statement.
+  return {
+    has: (name) => Object.hasOwn(columns, name),
+    names: () => Object.keys(columns),
+    computed,
+  }
+}
+
 function columnsOfRef(
   ref: ScopeRef,
   schema: AnySchema | undefined,
@@ -109,8 +126,8 @@ function columnsOfRef(
     if (index >= 0) return cteColumns(ctes, index, schema)
   }
   if (schema === undefined) return undefined
-  const table = findTable(schema.normalized, ref)?.table
-  if (table !== undefined) return tableColumns(table.columns)
+  const table = findTable(schema.normalized, ref)
+  if (table !== undefined) return tableColumns(schema, table.key)
   const view = findTable(schema.objects.views, ref)?.table
   return view === undefined ? undefined : viewColumns(view, schema)
 }

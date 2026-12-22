@@ -16,3 +16,9 @@ export function outputName(expr: ExpressionNode): string | undefined {
       return undefined
   }
 }
+
+/** The expression of an output, without its name. */
+export function withoutAlias(expr: ExpressionNode): ExpressionNode {
+  if (expr.type === "aliased_expr") return expr.expr
+  return "alias" in expr && expr.alias !== undefined ? { ...expr, alias: undefined } : expr
+}

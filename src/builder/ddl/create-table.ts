@@ -7,6 +7,8 @@ import type {
   TableConstraintNode,
 } from "../../ast/ddl-nodes.ts"
 import type { ExpressionNode, SelectNode, TableRefNode } from "../../ast/nodes.ts"
+import { partitionBoundNode, partitionKeyNode } from "../../schema/partitions.ts"
+import type { PartitionBy, PartitionDef } from "../../schema/table.ts"
 
 // ── ForeignKeyBuilder ──
 
@@ -278,6 +280,21 @@ export class CreateTableBuilder {
     }
     return this.cloneWith({
       constraints: [...this.node.constraints, constraint],
+    })
+  }
+
+  /** `PARTITION BY RANGE (…)`, `LIST` or `HASH`; PostgreSQL only. */
+  partitionBy(by: PartitionBy): CreateTableBuilder {
+    return this.cloneWith({ partitionBy: partitionKeyNode(by) })
+  }
+
+  /** Makes the table a partition of `table`, whose columns it takes; PostgreSQL only. */
+  partitionOf(table: string, partition: PartitionDef, schema?: string): CreateTableBuilder {
+    return this.cloneWith({
+      partitionOf: {
+        table: { type: "table_ref", name: table, schema },
+        bound: partitionBoundNode(partition),
+      },
     })
   }
 
