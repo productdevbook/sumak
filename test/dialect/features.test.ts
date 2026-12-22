@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import * as defs from "../../src/dialect/feature-defs.ts"
 import {
   assertFeature,
   dialectsForFeature,
@@ -9,6 +10,13 @@ import {
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import {
+  MARIADB_REFUSED,
+  MSSQL_REFUSED,
+  MYSQL_REFUSED,
+  PG_REFUSED,
+  SQLITE_REFUSED,
+} from "../../src/dialect/refused.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import type { SQLDialect } from "../../src/types.ts"
@@ -188,6 +196,47 @@ describe("dialect feature matrix", () => {
       const pg17 = pgDialect({ version: 17 })
       for (const name of Object.keys(FEATURES) as (keyof typeof FEATURES)[]) {
         expect(pg17.supports(name)).toBe(supportsFeature(pg17, name))
+      }
+    })
+  })
+
+  describe("the refused features of each engine", () => {
+    it.each([
+      ["pg", PG_REFUSED],
+      ["mysql", MYSQL_REFUSED],
+      ["mariadb", MARIADB_REFUSED],
+      ["sqlite", SQLITE_REFUSED],
+      ["mssql", MSSQL_REFUSED],
+    ] as const)("%s: what its oldest supported release lacks", (engine, refused) => {
+      const oldest = {
+        name: engine === "mariadb" ? "mysql" : engine,
+        engine,
+        version: MINIMUM_VERSIONS[engine],
+      } as const
+      const lacking = (Object.keys(FEATURES) as (keyof typeof FEATURES)[]).filter(
+        (name) => !supportsFeature(oldest, name),
+      )
+      expect(Object.keys(refused).sort()).toEqual([...lacking].sort())
+      for (const name of lacking) expect(refused[name]).toBe(FEATURES[name])
+    })
+
+    it("FEATURES names every definition by its own name", () => {
+      expect(FEATURES).toEqual({ ...defs })
+    })
+
+    it("Dialect.supports follows the version for every engine", () => {
+      for (const dialect of [
+        mysqlDialect(),
+        mysqlDialect({ flavor: "mariadb" }),
+        mysqlDialect({ flavor: "mariadb", version: "13.1" }),
+        sqliteDialect(),
+        sqliteDialect({ version: "3.53" }),
+        mssqlDialect(),
+        mssqlDialect({ version: 2022 }),
+      ]) {
+        for (const name of Object.keys(FEATURES) as (keyof typeof FEATURES)[]) {
+          expect(dialect.supports(name), name).toBe(supportsFeature(dialect, name))
+        }
       }
     })
   })

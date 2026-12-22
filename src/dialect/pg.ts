@@ -1,5 +1,6 @@
 import { PgPrinter } from "../printer/pg.ts"
 import { makeDialect, rejectOptions } from "./make.ts"
+import { PG_REFUSED } from "./refused.ts"
 import type { Branded, Dialect } from "./types.ts"
 
 export interface PgOptions {
@@ -43,5 +44,11 @@ export type PgOf<O extends PgOptions> = O extends {
  */
 export function pgDialect<const O extends PgOptions = {}>(options?: O): Dialect<PgOf<O>> {
   rejectOptions("pg", options, ["version"])
-  return makeDialect<PgOf<O>>("pg", undefined, options?.version, (d) => new PgPrinter(d))
+  return makeDialect<PgOf<O>>(
+    "pg",
+    undefined,
+    options?.version,
+    PG_REFUSED,
+    (d) => new PgPrinter(d),
+  )
 }

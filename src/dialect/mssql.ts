@@ -1,5 +1,6 @@
 import { MssqlPrinter } from "../printer/mssql.ts"
 import { makeDialect, rejectOptions } from "./make.ts"
+import { MSSQL_REFUSED } from "./refused.ts"
 import type { Dialect } from "./types.ts"
 
 export interface MssqlOptions {
@@ -35,5 +36,11 @@ export interface MssqlOptions {
  */
 export function mssqlDialect(options?: MssqlOptions): Dialect<"mssql"> {
   rejectOptions("mssql", options, ["version"])
-  return makeDialect<"mssql">("mssql", undefined, options?.version, (d) => new MssqlPrinter(d))
+  return makeDialect<"mssql">(
+    "mssql",
+    undefined,
+    options?.version,
+    MSSQL_REFUSED,
+    (d) => new MssqlPrinter(d),
+  )
 }

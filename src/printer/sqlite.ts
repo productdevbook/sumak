@@ -24,7 +24,8 @@ import type {
   UpdateNode,
   ValuesClauseNode,
 } from "../ast/nodes.ts"
-import { assertFeature, unsupportedFeature, unsupportedForm } from "../dialect/features.ts"
+import { unsupportedForm } from "../dialect/features.ts"
+import { SQLITE_REFUSED } from "../dialect/refused.ts"
 import type { Dialect } from "../dialect/types.ts"
 import { InvalidExpressionError } from "../errors.ts"
 import { quoteAlias, quoteIdentifier } from "../utils/identifier.ts"
@@ -50,7 +51,7 @@ const OBJECT_PAIRS = 50
 /** @internal */
 export class SqlitePrinter extends BasePrinter {
   constructor(dialect?: Dialect) {
-    super("sqlite", dialect)
+    super("sqlite", dialect, SQLITE_REFUSED)
   }
 
   protected override groupSetOperand(sql: string): string {
@@ -83,7 +84,7 @@ export class SqlitePrinter extends BasePrinter {
       return this.printSelect(rankedSelect(node, "sqlite"))
     }
     if (node.lock) {
-      assertFeature(this.info, "FOR_UPDATE")
+      this.requires("FOR_UPDATE")
     }
     if (node.offset && !node.limit) {
       return super.printSelect({ ...node, limit: { type: "raw", sql: "-1", params: [] } })
@@ -156,7 +157,7 @@ export class SqlitePrinter extends BasePrinter {
       return super.printJoin({ ...node, lateral: false })
     }
     if (node.lateral) {
-      assertFeature(this.info, "LATERAL_JOIN")
+      this.requires("LATERAL_JOIN")
     }
     return super.printJoin(node)
   }
@@ -190,7 +191,7 @@ export class SqlitePrinter extends BasePrinter {
       // columns either — `INTEGER PRIMARY KEY` rowid columns accept
       // user-supplied values directly, so the clause is unnecessary
       // and would not parse.
-      assertFeature(this.info, "INSERT_OVERRIDING")
+      this.requires("INSERT_OVERRIDING")
     }
     const source = node.source
     if (
@@ -252,18 +253,12 @@ export class SqlitePrinter extends BasePrinter {
 
   /** SQLite has no `ARRAY[...]` literal syntax. */
   protected override printArrayExpr(_node: ArrayExprNode): string {
-    throw unsupportedFeature(this.info, "ARRAY_LITERALS")
+    throw this.lacks("ARRAY_LITERALS")
   }
 
   /** SQLite has no ANY/ALL quantified comparison. */
   protected override printQuantified(_node: QuantifiedExprNode): string {
-    assertFeature(this.info, "QUANTIFIED_SUBQUERY")
-    return "" // unreachable — assertFeature throws
-  }
-
-  /** SQLite does not implement ANSI `MERGE`; use INSERT ... ON CONFLICT DO UPDATE. */
-  protected override printMerge(_node: import("../ast/nodes.ts").MergeNode): string {
-    throw unsupportedFeature(this.info, "MERGE_STATEMENT")
+    throw this.lacks("QUANTIFIED_SUBQUERY")
   }
 
   /**
@@ -274,8 +269,7 @@ export class SqlitePrinter extends BasePrinter {
    */
   protected override printJsonAccess(node: import("../ast/nodes.ts").JsonAccessNode): string {
     if (node.operator === "#>" || node.operator === "#>>") {
-      throw unsupportedFeature(
-        this.info,
+      throw this.lacks(
         "JSON_PATH_ARROW",
         `${node.operator} JSON path operator`,
         "Use json_extract(expr, '$.a.b'), or chain `->` one key at a time.",
@@ -294,12 +288,7 @@ export class SqlitePrinter extends BasePrinter {
    */
   protected override printExplain(node: import("../ast/nodes.ts").ExplainNode): string {
     if (node.analyze) {
-      throw unsupportedFeature(
-        this.info,
-        "EXPLAIN_ANALYZE",
-        undefined,
-        "Use EXPLAIN QUERY PLAN through raw SQL.",
-      )
+      throw this.lacks("EXPLAIN_ANALYZE", undefined, "Use EXPLAIN QUERY PLAN through raw SQL.")
     }
     if (node.format) {
       const { format } = node
@@ -310,8 +299,7 @@ export class SqlitePrinter extends BasePrinter {
           format === "TEXT" ? ["pg"] : ["mysql", "mariadb"],
         )
       }
-      throw unsupportedFeature(
-        this.info,
+      throw this.lacks(
         `EXPLAIN_${format}` as const,
         undefined,
         "SQLite has only EXPLAIN and EXPLAIN QUERY PLAN; leave the format out.",
@@ -416,7 +404,7 @@ export class SqlitePrinter extends BasePrinter {
   }
 
   protected override printIsJson(node: IsJsonNode): string {
-    if (node.kind !== undefined && node.kind !== "value") assertFeature(this.info, "IS_JSON_KIND")
+    if (node.kind !== undefined && node.kind !== "value") this.requires("IS_JSON_KIND")
     const valid = `json_valid(${this.printExpression(node.expr)})`
     return node.negated ? `(NOT ${valid})` : valid
   }
@@ -435,7 +423,7 @@ export class SqlitePrinter extends BasePrinter {
       return `(${this.printExpression(node.left)} IS NOT ${this.printExpression(node.right)})`
     }
     if (node.op === "ILIKE" || node.op === "NOT ILIKE") {
-      assertFeature(this.info, "ILIKE")
+      this.requires("ILIKE")
     }
     return super.printBinaryOp(node)
   }
@@ -524,7 +512,7 @@ export class SqlitePrinter extends BasePrinter {
   }
 
   protected override printFullTextSearch(node: FullTextSearchNode): string {
-    if (node.mode === "web") assertFeature(this.info, "FTS_WEB_QUERY")
+    if (node.mode === "web") this.requires("FTS_WEB_QUERY")
     const given = this.printExpression(node.query)
     // Each word becomes an FTS5 string, "like" "this", in which nothing is an operator.
     const query =

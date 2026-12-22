@@ -38,4 +38,34 @@ for (const [dialect, sql] of expected) {
   assert.deepEqual(query.params, [7])
 }
 
+const sent = []
+const copying = sumak({
+  dialect: sqliteDialect(),
+  schema,
+  driver: {
+    connection: "single",
+    capabilities: {
+      dialect: "sqlite",
+      transactions: "interactive",
+      savepoints: true,
+      isolation: [],
+      stream: false,
+      cancel: "local",
+      namedStatements: false,
+      settings: false,
+      copy: false,
+    },
+    query: async () => [],
+    execute: async (sql) => {
+      sent.push(sql)
+      return { affected: 1 }
+    },
+  },
+})
+assert.deepEqual(await copying.copyInto("users", [{ id: 1, name: "Ada" }]), {
+  rows: 1,
+  method: "insert",
+})
+assert.deepEqual(sent, ['INSERT INTO "users" ("id", "name") VALUES (?, ?)'])
+
 console.log(`sumak ${manifest.version}: ${entries.length} entries, ${expected.length} dialects`)

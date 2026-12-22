@@ -53,13 +53,13 @@ import type {
   FullTextSearchNode,
   GroupingExprNode,
   MergeNode,
-  MergeWhenMatched,
-  MergeWhenNotMatched,
-  MergeWhenNotMatchedBySource,
+  TemporalClause,
 } from "../ast/nodes.ts"
 import { assertConstantTarget } from "../ast/parameterless.ts"
 import { isPlaceholder } from "../builder/compiled.ts"
-import { assertFeature, unsupportedFeature, unsupportedForm } from "../dialect/features.ts"
+import { supportsDef, unsupportedDef, unsupportedForm } from "../dialect/features.ts"
+import type { FeatureKey } from "../dialect/features.ts"
+import type { RefusedFeatures } from "../dialect/refused.ts"
 import type { DialectLike } from "../dialect/types.ts"
 import type { Engine } from "../dialect/version.ts"
 import {
@@ -71,11 +71,10 @@ import {
 } from "../errors.ts"
 import type { UnsupportedDialectFeatureError } from "../errors.ts"
 import { LateValue } from "../plugin/late-bound.ts"
-import { arrayParam, encodeParam } from "../schema/codec.ts"
+import { encodeParam } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { CompiledQuery, ParamType, SetOperator, SQLDialect } from "../types.ts"
 import { bindParam } from "../utils/bind.ts"
-import type { Bound } from "../utils/bind.ts"
 import { quoteAlias, quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { jsonElementSql } from "../utils/json-element.ts"
 import { assertValuesRows } from "../utils/limits.ts"
@@ -89,7 +88,6 @@ import {
   validateFunctionName,
   validateOperator,
 } from "../utils/security.ts"
-import { castTypeFor, isJsonType } from "./cast-types.ts"
 import { debugLiteral } from "./debug-literal.ts"
 import {
   FUNCTION_FEATURES,
@@ -128,14 +126,32 @@ export class BasePrinter implements Printer {
    * OVER clause, but accept the same function inside one.
    */
   protected insideOver = false
+  readonly #refused: RefusedFeatures
   /** Values are written into the text as literals instead of being bound. */
   protected inline = false
   protected depth = 0
   #pretty = false
 
-  constructor(dialect: SQLDialect, info?: DialectLike) {
+  constructor(dialect: SQLDialect, info?: DialectLike, refused: RefusedFeatures = {}) {
     this.dialect = dialect
     this.info = info ?? dialect
+    this.#refused = refused
+  }
+
+  protected supports(feature: FeatureKey): boolean {
+    const def = this.#refused[feature]
+    return def === undefined || supportsDef(this.info, def)
+  }
+
+  protected requires(feature: FeatureKey): void {
+    if (!this.supports(feature)) throw this.lacks(feature)
+  }
+
+  /** The error of `requires()`; `form` and `hint` replace the texts of the feature. */
+  protected lacks(feature: FeatureKey, form?: string, hint?: string): Error {
+    const def = this.#refused[feature]
+    if (def === undefined) return new InternalError(`${this.engine} does not refuse ${feature}`)
+    return unsupportedDef(this.info, def, form, hint)
   }
 
   protected get engine(): Engine {
@@ -280,7 +296,7 @@ export class BasePrinter implements Printer {
     assertTies(node)
     const parts: string[] = []
     if (node.withTies) {
-      assertFeature(this.info, "FETCH_WITH_TIES")
+      this.requires("FETCH_WITH_TIES")
       if (node.offset)
         parts.push(this.line(`OFFSET ${this.printRowCount(node.offset, "offset")} ROWS`))
       const fetch = node.offset ? "FETCH NEXT" : "FETCH FIRST"
@@ -399,8 +415,8 @@ export class BasePrinter implements Printer {
   }
 
   protected assertSetOperator(op: SetOperator): void {
-    if (op === "INTERSECT ALL") assertFeature(this.info, "INTERSECT_ALL")
-    if (op === "EXCEPT ALL") assertFeature(this.info, "EXCEPT_ALL")
+    if (op === "INTERSECT ALL") this.requires("INTERSECT_ALL")
+    if (op === "EXCEPT ALL") this.requires("EXCEPT_ALL")
   }
 
   protected groupSetOperand(sql: string): string {
@@ -423,58 +439,15 @@ export class BasePrinter implements Printer {
     return this.printList(items)
   }
 
-  /**
-   * The rows as one array per column, so the text does not depend on how many there are. The
-   * columns that hold one expression follow the arrays in the select list.
-   */
-  protected printUnnest(node: InsertNode): { columns: string[]; select: string } {
-    const types = node.unnest?.types
-    if (types === undefined) {
-      throw new InvalidNodeError("An unnest insert needs the column types of a schema.")
-    }
-    const arrays: string[] = []
-    const columns: string[] = []
-    const constants: { column: string; sql: string }[] = []
-    node.columns.forEach((column, i) => {
-      const type = types[i]
-      if (type === undefined) {
-        constants.push({ column, sql: this.printExpression(node.values[0]![i]!) })
-        return
-      }
-      validateDataType(type)
-      const cells = node.values.map((row) => row[i] as ParamNode)
-      const position = this.params.length + 1
-      const read = (): Bound | string =>
-        arrayParam(
-          type,
-          cells.map(({ value, codec, column: label }) =>
-            this.coerceParam(
-              value instanceof LateValue ? value.read() : value,
-              position,
-              codec,
-              label,
-            ),
-          ),
-        )
-      const late = cells.some((cell) => cell.value instanceof LateValue)
-      const slot = this.bindSlot(late ? new LateValue(read) : read())
-      if (!this.inline && cells.every((cell) => cell.visible)) {
-        this.markVisible()
-      }
-      arrays.push(`${slot}::${type}[]`)
-      columns.push(column)
-    })
-    const list = ["*", ...constants.map((c) => c.sql)].join(", ")
-    return {
-      columns: [...columns, ...constants.map((c) => c.column)],
-      select: `SELECT ${list} FROM unnest(${arrays.join(", ")})`,
-    }
+  /** The column list and the SELECT of an insert that sends one array per column. */
+  protected printUnnest(_node: InsertNode): { columns: string[]; select: string } {
+    throw this.lacks("PG_ARRAY_FNS")
   }
 
   protected printInsert(node: InsertNode): string {
-    if (node.unnest !== undefined) assertFeature(this.info, "PG_ARRAY_FNS")
+    if (node.unnest !== undefined) this.requires("PG_ARRAY_FNS")
     if (node.onDuplicateKeyUpdate && node.onDuplicateKeyUpdate.length > 0) {
-      assertFeature(this.info, "ON_DUPLICATE_KEY_UPDATE")
+      this.requires("ON_DUPLICATE_KEY_UPDATE")
     }
     const parts: string[] = []
 
@@ -808,8 +781,7 @@ export class BasePrinter implements Printer {
    * legal only inside `GROUPING SETS` as a "grand total".
    */
   protected printGrouping(node: GroupingExprNode): string {
-    assertFeature(
-      this.dialect,
+    this.requires(
       node.kind === "grouping_sets"
         ? "GROUPING_SETS"
         : node.kind === "cube"
@@ -900,7 +872,7 @@ export class BasePrinter implements Printer {
 
   protected printBinaryOp(node: BinaryOpNode): string {
     if (node.op === "@>" || node.op === "<@" || node.op === "&&") {
-      assertFeature(this.info, "ARRAY_CONTAINS_OPS")
+      this.requires("ARRAY_CONTAINS_OPS")
     }
     // For same-op AND/OR chains, walk the left spine iteratively
     // instead of recursing through `printExpression` for each
@@ -971,17 +943,17 @@ export class BasePrinter implements Printer {
       )
     }
     const gate = FUNCTION_FEATURES[upper]
-    if (gate !== undefined) assertFeature(this.info, gate)
-    if (upper === "GENERATE_SERIES") assertFeature(this.info, "GENERATE_SERIES_FN")
+    if (gate !== undefined) this.requires(gate)
+    if (upper === "GENERATE_SERIES") this.requires("GENERATE_SERIES_FN")
     if ((upper === "LTRIM" || upper === "RTRIM") && node.args.length > 1) {
-      assertFeature(this.info, "TRIM_CHARS_ARG")
+      this.requires("TRIM_CHARS_ARG")
     }
     if (node.withinGroup && node.withinGroup.length > 0) {
-      assertFeature(this.info, "ORDERED_SET_AGGREGATES")
+      this.requires("ORDERED_SET_AGGREGATES")
     }
     if (node.helper !== undefined) {
       const needs = HELPER_FEATURES[node.helper]
-      if (needs !== undefined) assertFeature(this.info, needs)
+      if (needs !== undefined) this.requires(needs)
       const helperSql = this.printHelper(node, node.helper)
       if (helperSql !== undefined) return this.withAlias(node, helperSql)
     }
@@ -999,7 +971,7 @@ export class BasePrinter implements Printer {
     // SQL. The field name went through an allowlist in the builder, so
     // it's safe to emit verbatim.
     if (node.extractField !== undefined) {
-      assertFeature(this.info, "EXTRACT_FN")
+      this.requires("EXTRACT_FN")
       const exprArg = node.args[0]
       if (!exprArg) {
         throw new InvalidExpressionError("EXTRACT requires exactly one expression argument")
@@ -1029,7 +1001,7 @@ export class BasePrinter implements Printer {
     // [FOR <count>])` — uses `PLACING` / `FROM` / `FOR` keywords inside
     // the call instead of commas. Only PG has it (`OVERLAY_FN`).
     if (node.isOverlayCall) {
-      assertFeature(this.info, "OVERLAY_FN")
+      this.requires("OVERLAY_FN")
       const targetArg = node.args[0]
       const replacementArg = node.args[1]
       const fromArg = node.args[2]
@@ -1049,7 +1021,7 @@ export class BasePrinter implements Printer {
   }
 
   #printByRules(node: FunctionCallNode, rules: CallRules): string {
-    assertFeature(this.info, rules.feature)
+    this.requires(rules.feature)
     let sql: string
     if (rules.operator === undefined) sql = this.printCallBody({ ...node, alias: undefined })
     else {
@@ -1118,7 +1090,7 @@ export class BasePrinter implements Printer {
     // RETURNING int)`). Only `JSON_VALUE` and `JSON_QUERY` populate
     // this slot; other functions ignore it.
     if (node.returningType !== undefined) {
-      assertFeature(this.info, "JSON_RETURNING_CLAUSE")
+      this.requires("JSON_RETURNING_CLAUSE")
       validateDataType(node.returningType)
       inner += ` RETURNING ${node.returningType}`
     }
@@ -1140,7 +1112,7 @@ export class BasePrinter implements Printer {
       result += ` FILTER (WHERE ${this.printPredicate(node.filter)})`
     }
     if (node.ignoreNulls) {
-      assertFeature(this.info, "WINDOW_NULL_TREATMENT")
+      this.requires("WINDOW_NULL_TREATMENT")
       result += " IGNORE NULLS"
     }
     return this.withAlias(node, result)
@@ -1226,8 +1198,7 @@ export class BasePrinter implements Printer {
       // all reject the keyword at parse. The operand-reorder rewrite
       // depends on GREATEST/LEAST (itself not portable), so refuse
       // rather than silently change semantics.
-      throw unsupportedFeature(
-        this.info,
+      throw this.lacks(
         "BETWEEN_SYMMETRIC",
         undefined,
         "Write `x BETWEEN LEAST(a, b) AND GREATEST(a, b)`, or both orders of the bounds with OR.",
@@ -1290,8 +1261,8 @@ export class BasePrinter implements Printer {
    * dialects free to interpret it (and to keep snapshots compact).
    */
   protected printIsJson(node: IsJsonNode): string {
-    assertFeature(this.info, "IS_JSON_PREDICATE")
-    if (node.kind !== undefined && node.kind !== "value") assertFeature(this.info, "IS_JSON_KIND")
+    this.requires("IS_JSON_PREDICATE")
+    if (node.kind !== undefined && node.kind !== "value") this.requires("IS_JSON_KIND")
     const neg = node.negated ? " NOT" : ""
     const kind =
       node.kind === undefined
@@ -1335,8 +1306,13 @@ export class BasePrinter implements Printer {
     if (node.exact === "text") return `CAST(${this.printExpression(node.expr)} AS text)`
     if (node.exact === "value") return this.printExpression(node.expr)
     validateDataType(node.dataType)
-    if (isJsonType(node.dataType)) assertFeature(this.info, "CAST_AS_JSON")
-    return `CAST(${this.printExpression(node.expr)} AS ${castTypeFor(this.dialect, node.dataType)})`
+    const type = this.castType(node.dataType)
+    return `CAST(${this.printExpression(node.expr)} AS ${type})`
+  }
+
+  /** The name `CAST(… AS type)` takes for a type written the PostgreSQL way. */
+  protected castType(dataType: string): string {
+    return dataType
   }
 
   /** COLLATE binds tighter than any operator, so an operand that ends in one is parenthesised. */
@@ -1356,14 +1332,13 @@ export class BasePrinter implements Printer {
   protected printTableRef(ref: TableRefNode): string {
     let result = quoteTableRef(ref.name, this.dialect, ref.schema, ref.catalog)
     if (ref.temporal) {
-      assertFeature(this.info, "TEMPORAL_FOR_SYSTEM_TIME")
       result += ` ${this.printTemporalClause(ref.temporal)}`
     }
     if (ref.alias) {
       result += ` AS ${quoteAlias(ref.alias, this.dialect)}`
     }
     if (ref.sample) {
-      assertFeature(this.info, "TABLESAMPLE")
+      this.requires("TABLESAMPLE")
       result += ` ${this.printTableSample(checkTableSample(ref.sample))}`
     }
     const hints = ref.hints ? this.printTableHints(checkTableHints(ref.hints)) : ""
@@ -1389,7 +1364,7 @@ export class BasePrinter implements Printer {
       case "values_clause":
         return this.printValuesClause(source)
       case "table_function":
-        assertFeature(this.info, TABLE_FUNCTION_FEATURES[source.fn])
+        this.requires(TABLE_FUNCTION_FEATURES[source.fn])
         return this.printTableFunction(source)
       case "table_ref":
         return this.printTableRef(source)
@@ -1397,7 +1372,7 @@ export class BasePrinter implements Printer {
   }
 
   protected printTableFunction(source: TableFunctionNode): string {
-    throw unsupportedFeature(this.info, TABLE_FUNCTION_FEATURES[source.fn])
+    throw this.lacks(TABLE_FUNCTION_FEATURES[source.fn])
   }
 
   /** `AS "alias"("column", …)` */
@@ -1460,19 +1435,8 @@ export class BasePrinter implements Printer {
     return result
   }
 
-  protected printTemporalClause(clause: import("../ast/nodes.ts").TemporalClause): string {
-    switch (clause.kind) {
-      case "as_of":
-        return `FOR SYSTEM_TIME AS OF ${this.printExpression(clause.timestamp)}`
-      case "from_to":
-        return `FOR SYSTEM_TIME FROM ${this.printExpression(clause.start)} TO ${this.printExpression(clause.end)}`
-      case "between":
-        return `FOR SYSTEM_TIME BETWEEN ${this.printExpression(clause.start)} AND ${this.printExpression(clause.end)}`
-      case "contained_in":
-        return `FOR SYSTEM_TIME CONTAINED IN (${this.printExpression(clause.start)}, ${this.printExpression(clause.end)})`
-      case "all":
-        return "FOR SYSTEM_TIME ALL"
-    }
+  protected printTemporalClause(_clause: TemporalClause): string {
+    throw this.lacks("TEMPORAL_FOR_SYSTEM_TIME")
   }
 
   protected printReturning(returning: readonly ExpressionNode[]): string {
@@ -1539,11 +1503,11 @@ export class BasePrinter implements Printer {
     if (cte.columns !== undefined && cte.columns.length > 0) sql += ` (${names(cte.columns)})`
     sql += " AS "
     if (cte.materialized !== undefined) {
-      assertFeature(this.info, "CTE_MATERIALIZED")
+      this.requires("CTE_MATERIALIZED")
       sql += cte.materialized ? "MATERIALIZED " : "NOT MATERIALIZED "
     }
     if (cte.search !== undefined || cte.cycle !== undefined) {
-      assertFeature(this.info, "RECURSIVE_SEARCH_CYCLE")
+      this.requires("RECURSIVE_SEARCH_CYCLE")
     }
     sql += this.nested(cte.query)
     if (cte.search !== undefined) {
@@ -1706,92 +1670,8 @@ export class BasePrinter implements Printer {
     }
   }
 
-  protected printMerge(node: MergeNode): string {
-    const parts: string[] = []
-
-    if (node.ctes.length > 0) {
-      parts.push(this.printCTEs(node.ctes))
-    }
-
-    parts.push(this.line("MERGE INTO"), this.printTableRef(node.target))
-    parts.push(this.line("USING"))
-
-    if (node.source.type === "subquery") {
-      // MERGE carries its own `sourceAlias`; emitting the subquery's
-      // inner alias too produces invalid `... AS "s" AS "s"`. Print
-      // the subquery body without its alias, then append the
-      // canonical `AS <sourceAlias>`.
-      parts.push(this.printSubquery({ ...node.source, alias: undefined }))
-    } else {
-      parts.push(this.printTableRef(node.source))
-    }
-
-    parts.push("AS", quoteAlias(node.sourceAlias, this.dialect))
-    parts.push(this.line("ON"), this.printPredicate(node.on))
-
-    for (const when of node.whens) {
-      if (when.type === "matched") {
-        parts.push(this.line(this.printMergeWhenMatched(when)))
-      } else if (when.type === "not_matched") {
-        parts.push(this.line(this.printMergeWhenNotMatched(when)))
-      } else if (when.type === "not_matched_by_source") {
-        parts.push(this.line(this.printMergeWhenNotMatchedBySource(when)))
-      } else {
-        assertNever(when, "printMerge")
-      }
-    }
-
-    if (node.returning.length > 0) {
-      assertFeature(this.info, "MERGE_RETURNING")
-      parts.push(this.line("RETURNING"), this.printReturning(node.returning))
-    }
-
-    return this.joinClauses(parts)
-  }
-
-  protected printMergeWhenMatched(when: MergeWhenMatched): string {
-    const parts: string[] = ["WHEN MATCHED"]
-    if (when.condition) {
-      parts.push("AND", this.printPredicate(when.condition))
-    }
-    if (when.action === "delete") {
-      parts.push("THEN DELETE")
-    } else {
-      parts.push("THEN UPDATE SET")
-      const sets = (when.set ?? []).map(
-        (s) => `${quoteIdentifier(s.column, this.dialect)} = ${this.printExpression(s.value)}`,
-      )
-      parts.push(sets.join(", "))
-    }
-    return parts.join(" ")
-  }
-
-  protected printMergeWhenNotMatched(when: MergeWhenNotMatched): string {
-    const parts: string[] = ["WHEN NOT MATCHED"]
-    if (when.condition) {
-      parts.push("AND", this.printPredicate(when.condition))
-    }
-    parts.push("THEN INSERT")
-    parts.push(`(${when.columns.map((c) => quoteIdentifier(c, this.dialect)).join(", ")})`)
-    parts.push(`VALUES (${when.values.map((v) => this.printExpression(v)).join(", ")})`)
-    return parts.join(" ")
-  }
-
-  protected printMergeWhenNotMatchedBySource(when: MergeWhenNotMatchedBySource): string {
-    const parts: string[] = ["WHEN NOT MATCHED BY SOURCE"]
-    if (when.condition) {
-      parts.push("AND", this.printPredicate(when.condition))
-    }
-    if (when.action === "delete") {
-      parts.push("THEN DELETE")
-    } else {
-      parts.push("THEN UPDATE SET")
-      const sets = (when.set ?? []).map(
-        (s) => `${quoteIdentifier(s.column, this.dialect)} = ${this.printExpression(s.value)}`,
-      )
-      parts.push(sets.join(", "))
-    }
-    return parts.join(" ")
+  protected printMerge(_node: MergeNode): string {
+    throw this.lacks("MERGE_STATEMENT")
   }
 
   protected printAliasedExpr(node: AliasedExprNode): string {
@@ -1828,7 +1708,7 @@ export class BasePrinter implements Printer {
   }
 
   protected printTsQuery(node: FullTextSearchNode): string {
-    if (node.mode === "web") assertFeature(this.info, "FTS_WEB_QUERY")
+    if (node.mode === "web") this.requires("FTS_WEB_QUERY")
     const parse = node.mode === "web" ? "websearch_to_tsquery" : "to_tsquery"
     return `${parse}(${this.printTsConfig(node)}${this.printExpression(node.query)})`
   }
