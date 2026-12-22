@@ -153,7 +153,11 @@ const table = (head: readonly string[], rows: readonly (readonly string[])[]): s
 const GROUPS: Record<Row["group"], { title: string; text: string }> = {
   compile: {
     title: "Building and printing a statement",
-    text: "Every call builds the query with the library's builder and prints it.",
+    text: "Every call builds the query with the library's builder. The structure of the statement is the same every time, and sumak keeps the text of most structures once it has seen them twice, so it prints those only in the first two calls; kysely and drizzle print it in every call.",
+  },
+  fresh: {
+    title: "Building and printing a statement for the first time",
+    text: "Every call builds a statement with another output name than any before it, so no library can have kept its text. It is what the first call of each statement costs, and every call of a program that makes up the structure of its statements.",
   },
   prepared: {
     title: "A statement compiled once",
@@ -326,6 +330,7 @@ export function markdown(report: Report): string {
             .join("\n"),
         ]),
     ...group("compile"),
+    ...group("fresh"),
     ...group("prepared"),
     ...group("run"),
     ...group("first"),

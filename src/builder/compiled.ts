@@ -1,7 +1,7 @@
 import type { ASTNode } from "../ast/nodes.ts"
 import type { OneOptions, RunOptions } from "../driver/execute.ts"
 import { MissingDriverError } from "../driver/execute.ts"
-import { describeStatement, statementInfoOf, statementNameOf } from "../driver/statement.ts"
+import { describeNew, statementInfoOf, statementNameOf } from "../driver/statement.ts"
 import { LateValue } from "../plugin/late-bound.ts"
 import type { Binding, CompileFn } from "../plugin/late-bound.ts"
 import type { Printer } from "../printer/types.ts"
@@ -134,15 +134,13 @@ export function compileQuery<P extends Record<string, unknown>, Row = unknown>(
     const fill = bind<P>(compiled.sql, slots, baseParams, coerce)
     const { paramTypes } = compiled
     const info = statementInfoOf(compiled)
-    if (paramTypes === undefined && info === undefined) return { sql: compiled.sql, fill }
+    const typed =
+      paramTypes === undefined
+        ? fill
+        : (params: P): CompiledQuery => ({ ...fill(params), paramTypes })
     return {
       sql: compiled.sql,
-      fill: (params) => {
-        const { sql, params: filled } = fill(params)
-        const query =
-          paramTypes === undefined ? { sql, params: filled } : { sql, params: filled, paramTypes }
-        return describeStatement(query, info)
-      },
+      fill: info === undefined ? typed : (params) => describeNew(typed(params), info),
     }
   }
 

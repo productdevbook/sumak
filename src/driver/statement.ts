@@ -220,9 +220,19 @@ export class StatementInfo {
 
   /** The same statement with parameters that no longer match its AST. */
   withoutVisibleParams(): StatementInfo {
-    return this.#visible === undefined
-      ? this
-      : new StatementInfo(this.#node, new Set(), this.#operation)
+    if (this.#visible === undefined) return this
+    const info = new StatementInfo(this.#node, new Set(), this.#operation)
+    info.#facts = this.#facts
+    return info
+  }
+
+  /** The same facts without the AST, which holds the values of one call. */
+  withoutNode(): StatementInfo {
+    const { type } = this.#node
+    const stub = { type, label: this.label } as unknown as ASTNode
+    const info = new StatementInfo(stub, this.#visible, this.#operation)
+    info.#facts = this.facts
+    return info
   }
 }
 
@@ -256,6 +266,11 @@ class Described extends Itself {
   static get(target: object): StatementInfo | undefined {
     return #info in target ? target.#info : undefined
   }
+}
+
+/** `describeStatement` for a query the caller has just made, which nothing else has touched. */
+export function describeNew(query: CompiledQuery, info: StatementInfo): CompiledQuery {
+  return new Described(query, info) as CompiledQuery
 }
 
 /** Attaches `info` where neither a spread nor an equality check sees it. */

@@ -63,6 +63,63 @@ describe("the scope a callback gets", () => {
     expect(remove.toSQL().sql).toContain('USING "posts"')
   })
 
+  it("has the same columns in every statement, and nothing can change them", () => {
+    const seen: Loose[] = []
+    const note = (tables: Loose): Loose => {
+      seen.push(tables.users.id)
+      return tables.users.id.gt(0)
+    }
+    db.selectFrom("users").select("id").where(note).toSQL()
+    db.deleteFrom("users").where(note).toSQL()
+    expect(seen[1]).toBe(seen[0])
+    expect(Object.isFrozen(seen[0])).toBe(true)
+    expect(Object.isFrozen(seen[0].node)).toBe(true)
+  })
+
+  it("keeps the columns of two aliases of one table apart", () => {
+    const pairs = db
+      .selectFrom("users", "a")
+      .innerJoin("users", "b", ({ a, b }) => a.id.lt(b.id))
+      .select(({ a, b }) => ({ first: a.name, second: b.name }))
+    expect(pairs.toSQL().sql).toBe(
+      'SELECT "a"."name" AS "first", "b"."name" AS "second" FROM "users" AS "a" INNER JOIN "users" AS "b" ON ("a"."id" < "b"."id")',
+    )
+  })
+
+  it("keeps the columns of two schemas with the same table apart", () => {
+    const other = sumak({
+      dialect: dialects.pg,
+      schema: defineSchema({ tables: { users: { email: text() } } }),
+    })
+    db.selectFrom("users").select(({ users }) => ({ name: users.name }))
+    expect(() =>
+      other.selectFrom("users").select(({ users }: Loose) => ({ n: users.name })),
+    ).toThrow(UnknownColumnError)
+    expect(() => db.selectFrom("users").select(({ users }: Loose) => ({ e: users.email }))).toThrow(
+      UnknownColumnError,
+    )
+  })
+
+  it("gives a CTE that has the name of a table its own columns", () => {
+    db.selectFrom("users").select(({ users }) => ({ name: users.name }))
+    const narrowed = db
+      .with("users", db.selectFrom("users").select("id"))
+      .selectFrom("users") as Loose
+    expect(() => narrowed.select(({ users }: Loose) => ({ name: users.name }))).toThrow(
+      UnknownColumnError,
+    )
+  })
+
+  it("holds for more aliases than are kept", () => {
+    for (let i = 0; i < 150; i++) {
+      const alias = `u${i}`
+      const query = db.selectFrom("users", alias) as Loose
+      expect(query.select((t: Loose) => ({ id: t[alias].id })).toSQL().sql).toBe(
+        `SELECT "id" AS "id" FROM "users" AS "${alias}"`,
+      )
+    }
+  })
+
   it("has the columns of a CTE added after a condition", () => {
     const query = db.selectFrom("users").where(({ users }) => users.id.gt(0))
     const narrowed = query.with("users", db.selectFrom("users").select("id")) as Loose

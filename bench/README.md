@@ -49,7 +49,9 @@ node bench/measure.ts --rounds 0 --profile # only the profiles
 
 ## What it measures
 
-**Building and printing a statement**: 48 scenarios, in the [table below](#the-48-statements). Every call builds the query again.
+**Building and printing a statement**: 48 scenarios, in the [table below](#the-48-statements). Every call builds the query again, and the structure of a statement is the same in every call. sumak keeps the text of a structure it has compiled twice, unless the key does not cover it: from the third call on it writes the key of the statement, finds the text and converts the values. kysely and drizzle print in every call. This is what a server does that sends the same statements with other values all day.
+
+**A statement no library has seen** (`fresh-*`): four of these shapes with another output name in every call, so that no text can be used again. For sumak it is the whole compile, plus the key that finds nothing. This is what the first two calls of each statement cost, and every call of a program whose statements differ in structure, such as a report builder with free column names. Statements with a part the key does not cover (a CTE, a set operation, a window, a SQL template) cost this much every time too, and so do all statements of an instance with a plugin that rewrites them or a compile hook.
 
 **A statement compiled once** (`prepared-*`): `.toCompiled()` of sumak, a compiled query of kysely, `.prepare()` of drizzle. A call only puts its values in.
 

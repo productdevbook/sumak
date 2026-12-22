@@ -1,0 +1,336 @@
+import fc from "fast-check"
+
+import type {
+  ASTNode,
+  DeleteNode,
+  ExpressionNode,
+  InsertNode,
+  JoinNode,
+  OrderByNode,
+  ParamNode,
+  SelectNode,
+  UpdateNode,
+} from "../../src/ast/nodes.ts"
+import { createSelectNode, tableRef } from "../../src/ast/nodes.ts"
+import { ASTWalker } from "../../src/ast/walker.ts"
+import {
+  bigint,
+  boolean,
+  customType,
+  integer,
+  jsonb,
+  numeric,
+  serial,
+  text,
+  timestamptz,
+} from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { createDeleteNode, createInsertNode, createUpdateNode } from "../helpers/nodes.ts"
+
+const flagged = (mark: string) =>
+  customType<{ data: string }>({
+    dataType: "text",
+    codec: {
+      name: "flagged",
+      encode: (value) => `${mark}${String(value)}`,
+      decode: (value) => String(value).slice(mark.length),
+    },
+  })
+
+/** `tag` has the same name in both tables, and a codec of the same name that writes another text. */
+export const schema = defineSchema({
+  casing: "snake_case",
+  tables: {
+    users: {
+      id: serial().primaryKey(),
+      name: text().notNull(),
+      email: text().sensitive(),
+      isActive: boolean(),
+      balance: numeric(12, 2),
+      total: bigint(),
+      seenAt: timestamptz(),
+      settings: jsonb(),
+      tag: flagged("u:")(),
+    },
+    posts: {
+      id: serial().primaryKey(),
+      userId: integer().notNull(),
+      total: numeric(8),
+      tag: flagged("p:")(),
+    },
+  },
+})
+
+const COLUMNS = [
+  "id",
+  "name",
+  "email",
+  "isActive",
+  "balance",
+  "total",
+  "seenAt",
+  "settings",
+  "tag",
+  "userId",
+]
+
+const value: fc.Arbitrary<unknown> = fc.oneof(
+  { weight: 12, arbitrary: fc.integer({ min: -3, max: 3 }) },
+  { weight: 9, arbitrary: fc.constantFrom("", "a", "1", "2024-01-01", "x' OR 1=1 --") },
+  { weight: 3, arbitrary: fc.constantFrom(2147483647, 2147483648, 1.5, -0) },
+  { weight: 3, arbitrary: fc.constantFrom<unknown>(true, false, null, 1n, 10_000_000_000n) },
+  { weight: 3, arbitrary: fc.constantFrom<unknown>(new Date(0), new Uint8Array([1])) },
+  {
+    weight: 1,
+    arbitrary: fc.constantFrom<unknown>(Number.NaN, new Date(Number.NaN), { a: 1 }, [1, 2]),
+  },
+)
+
+const rarely = <T>(arbitrary: fc.Arbitrary<T>): fc.Arbitrary<T | undefined> =>
+  fc.oneof({ weight: 5, arbitrary: fc.constant(undefined) }, { weight: 1, arbitrary })
+
+const param: fc.Arbitrary<ParamNode> = value.map((v) => ({ type: "param", index: 0, value: v }))
+
+const literal: fc.Arbitrary<ExpressionNode> = fc
+  .constantFrom(0, 1, 2, -1, 1.5, "a", "", "it's", true, false, null)
+  .map((v) => ({ type: "literal", value: v }))
+
+const columnRef: fc.Arbitrary<ExpressionNode> = fc
+  .record({
+    table: fc.option(fc.constantFrom("users", "posts", "u"), { nil: undefined }),
+    column: fc.constantFrom(...COLUMNS),
+  })
+  .map((ref) => ({ type: "column_ref", ...ref }))
+
+const defaultCell: ExpressionNode = { type: "raw", sql: "DEFAULT", params: [] }
+
+interface Tied {
+  expr: ExpressionNode
+  select: SelectNode
+}
+
+const { expr, select } = fc.letrec<Tied>((tie) => {
+  const some = tie("expr")
+  const list = fc.array(some, { maxLength: 3 })
+  const order: fc.Arbitrary<OrderByNode> = fc.record({
+    expr: columnRef,
+    direction: fc.constantFrom("ASC" as const, "DESC" as const),
+    nulls: fc.option(fc.constantFrom("FIRST" as const, "LAST" as const), { nil: undefined }),
+  })
+  const from = fc.oneof(
+    { weight: 4, arbitrary: fc.constantFrom(tableRef("users"), tableRef("posts")) },
+    { weight: 1, arbitrary: fc.constantFrom(tableRef("users", "u"), tableRef("posts", "users")) },
+    {
+      weight: 1,
+      arbitrary: tie("select").map((query) => ({ type: "subquery" as const, query, alias: "u" })),
+    },
+  )
+  const join: fc.Arbitrary<JoinNode> = fc.record({
+    type: fc.constant("join" as const),
+    joinType: fc.constantFrom("INNER" as const, "LEFT" as const),
+    table: fc.constantFrom(tableRef("posts"), tableRef("users", "u")),
+    on: some,
+  })
+  const count = fc.oneof(
+    { weight: 12, arbitrary: fc.constant(undefined) },
+    {
+      weight: 7,
+      arbitrary: fc
+        .integer({ min: 0, max: 3 })
+        .map((n): ExpressionNode => ({ type: "literal", value: n })),
+    },
+    { weight: 1, arbitrary: param },
+  )
+  return {
+    expr: fc.oneof(
+      { maxDepth: 3, depthSize: "small" },
+      columnRef,
+      param,
+      literal,
+      fc.record({
+        type: fc.constant("binary_op" as const),
+        op: fc.constantFrom("=", "<>", "<", "AND", "OR", "LIKE", "+"),
+        left: some,
+        right: some,
+      }),
+      // What a condition mostly is: a column next to a value, which gets the codec of the column.
+      fc.record({
+        type: fc.constant("binary_op" as const),
+        op: fc.constantFrom("=", ">="),
+        left: columnRef,
+        right: param,
+      }),
+      fc.record({
+        type: fc.constant("in" as const),
+        expr: columnRef,
+        values: fc.oneof(fc.array(param, { maxLength: 4 }), tie("select")),
+        negated: fc.boolean(),
+      }),
+      fc.record({
+        type: fc.constant("between" as const),
+        expr: columnRef,
+        low: param,
+        high: param,
+        negated: fc.boolean(),
+      }),
+      fc.record({ type: fc.constant("is_null" as const), expr: some, negated: fc.boolean() }),
+      fc.record({
+        type: fc.constant("unary_op" as const),
+        op: fc.constant("NOT"),
+        operand: some,
+        position: fc.constant("prefix" as const),
+      }),
+      fc.record({
+        type: fc.constant("case" as const),
+        whens: fc.array(fc.record({ condition: some, result: some }), {
+          minLength: 1,
+          maxLength: 2,
+        }),
+        else_: fc.option(some, { nil: undefined }),
+      }),
+      fc.record({
+        type: fc.constant("cast" as const),
+        expr: some,
+        dataType: fc.constantFrom("integer", "text"),
+      }),
+      fc.record({
+        type: fc.constant("function_call" as const),
+        name: fc.constantFrom("COALESCE", "NULLIF", "MAX", "SUM", "LOWER"),
+        args: fc.array(some, { minLength: 1, maxLength: 3 }),
+        distinct: rarely(fc.constant(true)),
+      }),
+      fc.record({
+        type: fc.constant("exists" as const),
+        query: tie("select"),
+        negated: fc.boolean(),
+      }),
+      fc.record({ type: fc.constant("subquery" as const), query: tie("select") }),
+      // Parts the key does not write: a statement that has one must be compiled as before.
+      fc.record({
+        type: fc.constant("json_access" as const),
+        expr: columnRef,
+        path: fc.constantFrom("a", "b"),
+        operator: fc.constantFrom("->" as const, "->>" as const),
+      }),
+      fc.record({
+        type: fc.constant("collate" as const),
+        expr: columnRef,
+        collation: fc.constantFrom("C", "B"),
+      }),
+    ) as fc.Arbitrary<ExpressionNode>,
+    select: fc
+      .record({
+        distinct: fc.boolean(),
+        columns: fc.oneof(
+          fc.constant([{ type: "star" } as ExpressionNode]),
+          fc.array(
+            fc
+              .record({ expr: some, alias: fc.constantFrom("a", "b", "1:a", 'q"') })
+              .map((item): ExpressionNode => ({ type: "aliased_expr", ...item })),
+            { minLength: 1, maxLength: 2 },
+          ),
+        ),
+        from,
+        joins: fc.array(join, { maxLength: 1 }),
+        where: fc.option(some, { nil: undefined, freq: 4 }),
+        groupBy: fc.oneof(
+          { weight: 5, arbitrary: fc.constant([]) },
+          { weight: 1, arbitrary: list },
+        ),
+        having: rarely(some),
+        orderBy: fc.array(order, { maxLength: 2 }),
+        limit: count,
+        offset: count,
+        label: rarely(fc.constantFrom("x", "y")),
+      })
+      .map((parts): SelectNode => ({ ...createSelectNode(), ...parts })),
+  }
+})
+
+const table = fc.constantFrom(tableRef("users"), tableRef("posts"))
+const returning = fc.oneof(
+  { weight: 3, arbitrary: fc.constant<ExpressionNode[]>([]) },
+  { weight: 1, arbitrary: fc.array(columnRef, { minLength: 1, maxLength: 2 }) },
+)
+const flag = fc.option(fc.constant(true), { nil: undefined, freq: 2 })
+
+const insert: fc.Arbitrary<InsertNode> = fc
+  .uniqueArray(fc.constantFrom(...COLUMNS), { minLength: 1, maxLength: 3 })
+  .chain((columns) =>
+    fc.record({
+      table,
+      columns: fc.constant(columns),
+      values: fc.array(
+        fc.array(
+          fc.oneof(
+            { weight: 6, arbitrary: param },
+            { weight: 1, arbitrary: fc.constant(defaultCell) },
+            { weight: 1, arbitrary: literal },
+          ),
+          { minLength: columns.length, maxLength: columns.length },
+        ),
+        { minLength: 1, maxLength: 4 },
+      ),
+      returning,
+    }),
+  )
+  .map((parts) => ({ ...createInsertNode(parts.table), ...parts }))
+
+const update: fc.Arbitrary<UpdateNode> = fc
+  .record({
+    table,
+    set: fc.array(fc.record({ column: fc.constantFrom(...COLUMNS), value: expr }), {
+      minLength: 1,
+      maxLength: 2,
+    }),
+    where: fc.option(expr, { nil: undefined }),
+    allRows: flag,
+    returning,
+  })
+  .map((parts) => ({ ...createUpdateNode(parts.table), ...parts }))
+
+const remove: fc.Arbitrary<DeleteNode> = fc
+  .record({ table, where: fc.option(expr, { nil: undefined }), allRows: flag, returning })
+  .map((parts) => ({ ...createDeleteNode(parts.table), ...parts }))
+
+export const statement: fc.Arbitrary<ASTNode> = fc.oneof(
+  { weight: 5, arbitrary: select },
+  { weight: 2, arbitrary: insert },
+  { weight: 1, arbitrary: update },
+  { weight: 1, arbitrary: remove },
+)
+
+function next(value: unknown, n: number): unknown {
+  switch (typeof value) {
+    case "number":
+      return n === 4 ? Number.NaN : value + n
+    case "string":
+      return `${value}${n}`
+    case "bigint":
+      return value + BigInt(n)
+    case "boolean":
+      return n % 2 === 0 ? value : !value
+    default:
+      if (value instanceof Date) return new Date(n === 4 ? Number.NaN : value.getTime() + n)
+      return value
+  }
+}
+
+class OtherValues extends ASTWalker {
+  readonly #n: number
+
+  constructor(n: number) {
+    super()
+    this.#n = n
+  }
+
+  override visitExpression(node: ExpressionNode): ExpressionNode {
+    if (node.type !== "param") return super.visitExpression(node)
+    return { ...node, value: next(node.value, this.#n) }
+  }
+}
+
+/** The statement as call number `n` of a program sends it: the same structure, other values. */
+export function withOtherValues(node: ASTNode, n: number): ASTNode {
+  return n === 0 ? node : new OtherValues(n).visitNode(node)
+}

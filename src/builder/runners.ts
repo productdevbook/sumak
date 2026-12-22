@@ -1,5 +1,5 @@
 import type { ASTNode } from "../ast/nodes.ts"
-import type { RunOptions, SumakExecutor } from "../driver/execute.ts"
+import type { RowTransformer, RunOptions, SumakExecutor } from "../driver/execute.ts"
 import {
   bounded,
   resultTransformer,
@@ -38,6 +38,8 @@ export function runnersFor<P extends Record<string, unknown>, Row>(
   statementName: string | undefined,
 ) => CompiledRunners<P, Row> {
   const ctx = deriveResultContext(ast)
+  let made: RowTransformer | undefined
+  const transform = (): RowTransformer => (made ??= resultTransformer(executor, ctx))
   const limited = new Map<number, CompiledQueryFn<P, Row> | null>()
   const limitedBy = (n: number): CompiledQueryFn<P, Row> | null => {
     let fn = limited.get(n)
@@ -74,7 +76,7 @@ export function runnersFor<P extends Record<string, unknown>, Row>(
         const rows = await runQuery(
           executor.driver(),
           bind(params),
-          resultTransformer(executor, ctx),
+          transform(),
           withName(options),
           executor.runContext?.(),
         )
@@ -85,7 +87,7 @@ export function runnersFor<P extends Record<string, unknown>, Row>(
         const row = await runOne(
           executor.driver(),
           by.bind(params),
-          resultTransformer(executor, ctx),
+          transform(),
           { ...options, statementName: by.statementName },
           executor.runContext?.(),
         )
@@ -96,7 +98,7 @@ export function runnersFor<P extends Record<string, unknown>, Row>(
         const row = await runFirst(
           executor.driver(),
           by.bind(params),
-          resultTransformer(executor, ctx),
+          transform(),
           { ...options, statementName: by.statementName },
           executor.runContext?.(),
         )
