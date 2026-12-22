@@ -27,6 +27,7 @@ import {
   timestamptz,
 } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
+import { exprSentinel, paramSentinel } from "../../src/utils/raw-sentinel.ts"
 import {
   createDeleteNode,
   createInsertNode,
@@ -245,11 +246,22 @@ const { expr, select } = fc.letrec<Tied>((tie) => {
         amount: fc.constantFrom(1, -1, 2),
         unit: fc.constantFrom("day" as const, "month" as const),
       }),
+      fc.record({
+        type: fc.constant("raw" as const),
+        sql: fc.constantFrom("1 = 1", "TRUE", "DEFAULT"),
+        params: fc.constant([]),
+      }),
+      fc.record({
+        type: fc.constant("raw" as const),
+        sql: fc.constantFrom(`(${exprSentinel(0)}) IS TRUE`, `NOT ${exprSentinel(0)}`),
+        params: fc.constant([]),
+        exprs: fc.tuple(some),
+      }),
       // A part the key does not write: a statement that has one must be compiled as before.
       fc.record({
         type: fc.constant("raw" as const),
-        sql: fc.constantFrom("1 = 1", "TRUE"),
-        params: fc.constant([]),
+        sql: fc.constant(`${paramSentinel(0)} = 1`),
+        params: fc.tuple(fc.integer({ min: 0, max: 2 })),
       }),
       fc.record({
         type: fc.constant("json_access" as const),
