@@ -154,6 +154,7 @@ const PROBLEMS: Record<string, { code: string; message: string | null }> = {
     code: "TS2741",
     message: "UPDATE ... JOIN on pg needs .from(table) first",
   },
+  "insert without a required column": { code: "TS2322", message: "required in type '{ name: " },
   "insert select with an extra column": {
     code: "TS2345",
     message: 'the query selects "age", which is not in the column list',

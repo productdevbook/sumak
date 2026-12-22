@@ -3,16 +3,16 @@
   "typescript": "7.1.2",
   "fixtures": {
     "10": {
-      "instantiations": 90336,
-      "checkTimeSeconds": 0.041
+      "instantiations": 101943,
+      "checkTimeSeconds": 0.04
     },
     "50": {
-      "instantiations": 99438,
-      "checkTimeSeconds": 0.034
+      "instantiations": 132579,
+      "checkTimeSeconds": 0.053
     },
     "100": {
-      "instantiations": 107498,
-      "checkTimeSeconds": 0.052
+      "instantiations": 167390,
+      "checkTimeSeconds": 0.069
     }
   }
 }

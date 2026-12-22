@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
 
-import { API } from "typescript/sync"
+import { SyntaxKind } from "typescript/ast"
+import { API, SymbolFlags } from "typescript/sync"
 import type { Checker, Symbol as TsSymbol } from "typescript/sync"
 
 import {
@@ -17,10 +18,6 @@ interface Entry {
   readonly name: string
   readonly types: string
 }
-
-const SYMBOL_ALIAS = 2097152
-const VARIABLE_STATEMENT = 244
-const VARIABLE_DECLARATION = 261
 
 const root = resolve(".")
 const reportDir = join(root, "api")
@@ -48,15 +45,16 @@ function source(file: string): string {
 }
 
 function describe(checker: Checker, program: ReturnType<API["createProgram"]>, exported: TsSymbol) {
-  const target = exported.flags & SYMBOL_ALIAS ? checker.getAliasedSymbol(exported) : exported
+  const target = exported.flags & SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported
   const tags = new Set(checker.getJsDocTagsOfSymbol(target).map((tag) => tag.name))
   const declarations = target.declarations
     .map((handle) => ({ file: handle.path as string, node: handle.resolve(program.getProject()) }))
     .filter((d) => d.node !== undefined)
     .map((d) => {
       let node = d.node!
-      if (node.kind === VARIABLE_DECLARATION) {
-        while (node.parent !== undefined && node.kind !== VARIABLE_STATEMENT) node = node.parent
+      if (node.kind === SyntaxKind.VariableDeclaration) {
+        while (node.parent !== undefined && node.kind !== SyntaxKind.VariableStatement)
+          node = node.parent
       }
       return {
         file: d.file,

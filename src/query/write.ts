@@ -115,14 +115,20 @@ type WritableKeys<Tbl> = {
   [K in keyof Tbl]: [UpdateType<Tbl[K]>] extends [never] ? never : K
 }[keyof Tbl]
 
-export type InsertColumns<Tbl> = (RequiredKeys<Tbl> | OptionalKeys<Tbl>) & string
+export type InsertColumns<Tbl> = {
+  [K in keyof Tbl]: [InsertType<Tbl[K]>] extends [never] ? never : K
+}[keyof Tbl] &
+  string
+
+// The bound `keyof Tbl` keeps the declaration and the JSDoc of the column on the key. `& {}` keeps
+// the alias out of errors: a missing column is "required in type '{ name: ... }'".
+type RequiredValues<Tbl, K extends keyof Tbl> = { [C in K]: Val<InsertType<Tbl[C]>> } & {}
+type OptionalValues<Tbl, K extends keyof Tbl> = { [C in K]?: Val<Defined<InsertType<Tbl[C]>>> } & {}
+type Assignments<Tbl, K extends keyof Tbl> = { [C in K]?: Val<Defined<UpdateType<Tbl[C]>>> }
 
 /** A row for INSERT: required columns must be there, generated columns cannot be. */
-export type InsertRow<Tbl> = {
-  [K in RequiredKeys<Tbl>]: Val<InsertType<Tbl[K]>>
-} & {
-  [K in OptionalKeys<Tbl>]?: Val<Defined<InsertType<Tbl[K]>>>
-}
+export type InsertRow<Tbl> = RequiredValues<Tbl, RequiredKeys<Tbl>> &
+  OptionalValues<Tbl, OptionalKeys<Tbl>>
 
 /**
  * The tables of `DB` as an insert with `OVERRIDING SYSTEM VALUE` sees them: a
@@ -139,9 +145,7 @@ export type WithSystemOverride<DB, T extends keyof DB> = {
 }
 
 /** The assignments of an UPDATE: any writable column. */
-export type UpdateRow<Tbl> = {
-  [K in WritableKeys<Tbl>]?: Val<Defined<UpdateType<Tbl[K]>>>
-}
+export type UpdateRow<Tbl> = Assignments<Tbl, WritableKeys<Tbl>>
 
 /** The row type of a query that feeds `INSERT ... SELECT`: the same columns the list names, each of a fitting type. */
 export type FitsInsert<Tbl, K extends string, R> = [Exclude<keyof R & string, K>] extends [never]

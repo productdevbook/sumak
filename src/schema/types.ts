@@ -127,6 +127,6 @@ type IsRequired<C> = [InsertType<C>] extends [never]
 
 type IsOptional<C> = [InsertType<C>] extends [never]
   ? false
-  : IsRequired<C> extends true
-    ? false
-    : true
+  : undefined extends InsertType<C>
+    ? true
+    : false

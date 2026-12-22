@@ -31,11 +31,26 @@ describe("overBudget", () => {
 
 describe("the type-check fixtures", () => {
   it.each(TABLE_COUNTS)("%i tables, with 50 queries that name only those tables", (tables) => {
-    expect(schemaSource(tables).match(/table\d+: \{/g)).toHaveLength(tables)
+    const schema = schemaSource(tables)
+    expect(schema.match(/table\d+: \{$/gm)).toHaveLength(tables)
+    expect(schema.match(/table\d+: \{ parent: r\.one\(/g)).toHaveLength(tables)
     const queries = queriesSource(tables)
     expect(queries.match(/export const q\d+/g)).toHaveLength(QUERY_COUNT)
     const named = [...queries.matchAll(/\btable(\d+)\b/g)].map((match) => Number(match[1]))
     expect(Math.max(...named)).toBeLessThan(tables)
+  })
+
+  it.each([
+    "leftJoin(",
+    ".insertInto(",
+    ".update(",
+    ".groupBy(",
+    "parent: {",
+    '.with("recent"',
+    ".cursor(",
+    ".mergeInto(",
+  ])("%s is in more than one query", (text) => {
+    expect(queriesSource(10).split(text).length).toBeGreaterThan(2)
   })
 
   it("the baseline has both numbers for each", () => {

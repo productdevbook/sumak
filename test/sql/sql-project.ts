@@ -331,6 +331,13 @@ export class LanguageServer {
     )
   }
 
+  /** What an editor shows over the first letter of `needle`. */
+  async hover(file: string, needle: string): Promise<string> {
+    const result = await this.rpc.request("textDocument/hover", this.at(file, needle))
+    const contents = result?.contents ?? ""
+    return typeof contents === "string" ? contents : contents.value
+  }
+
   async references(file: string, needle: string, skip = 0): Promise<string[]> {
     const result = await this.rpc.request("textDocument/references", {
       ...this.at(file, needle, skip),

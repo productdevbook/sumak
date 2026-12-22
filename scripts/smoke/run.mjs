@@ -43,8 +43,8 @@ function sumak([command, ...first], args, env = {}) {
 const BIN = "node_modules/sumak/bin/sumak.mjs"
 const write = (name, text) => writeFileSync(join(project, name), text)
 const copy = (name) => cpSync(join(here, name), join(project, name))
-const installed = () =>
-  JSON.parse(readFileSync(join(project, "node_modules/sumak/package.json"), "utf8"))
+const installed = (name = "sumak") =>
+  JSON.parse(readFileSync(join(project, "node_modules", name, "package.json"), "utf8"))
 const npmInstall = (...packages) => run("npm", ["install", "--no-audit", "--no-fund", ...packages])
 
 const manifest = JSON.parse(readFileSync(join(here, "../../package.json"), "utf8"))
@@ -346,6 +346,21 @@ function typescript(version) {
     run("npx", ["--no-install", "tsc", "-p", "."])
   }
   sqlTypes()
+  if (atLeast(installed("typescript").version.split(".").map(Number), [7, 1])) sqlMapper()
+}
+
+function writeSqlConfig(options, more = {}) {
+  const compilerOptions = {
+    target: "es2022",
+    lib: ["esnext", "dom"],
+    module: "esnext",
+    moduleResolution: "bundler",
+    strict: true,
+    noEmit: true,
+    types: [],
+    ...options,
+  }
+  write("tsconfig.json", JSON.stringify({ compilerOptions, ...more, files: ["types.ts"] }))
 }
 
 /** Types the SQL example by the .d.sql.ts files `sumak sql types` writes. */
@@ -366,21 +381,24 @@ function sqlTypes() {
     "--tsconfig",
     "tsconfig.sql.json",
   ])
-  const compilerOptions = {
-    target: "es2022",
-    lib: ["esnext", "dom"],
-    module: "esnext",
-    moduleResolution: "bundler",
-    allowArbitraryExtensions: true,
-    strict: true,
-    noEmit: true,
-    types: [],
-  }
-  writeFileSync(
-    join(project, "tsconfig.json"),
-    JSON.stringify({ compilerOptions, files: ["types.ts"] }),
-  )
+  writeSqlConfig({ allowArbitraryExtensions: true })
   run("npx", ["--no-install", "tsc", "-p", "."])
+}
+
+/** Types the same example by the content mapper of the installed package. */
+function sqlMapper() {
+  // Without them the types can only come from the mapper, and the mapper has to ask the database.
+  rmSync(join(project, "active-users.d.sql.ts"))
+  rmSync(join(project, "sumak.sql-cache.json"), { force: true })
+  writeSqlConfig(
+    {},
+    {
+      contentMappers: [
+        { package: "sumak", extensions: [".sql"], options: { schema: "./schema.ts" } },
+      ],
+    },
+  )
+  run("npx", ["--no-install", "tsc", "-p", ".", "--runExternalCode"])
 }
 
 writeFileSync(

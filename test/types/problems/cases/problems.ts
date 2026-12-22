@@ -45,6 +45,10 @@ void pg.insertInto("users").values({ name: "a" }).onConflict().doUpdate({ name: 
 // @ts-expect-error
 void pg.update("users").innerJoin("posts", ({ users, posts }) => users.id.eq(posts.userId))
 
+// problem: insert without a required column
+// @ts-expect-error
+void pg.insertMany("users", [{ age: 1 }])
+
 // problem: insert select with an extra column
 // @ts-expect-error
 void pg.insertInto("users").fromSelect(["name"], pg.selectFrom("users").select("name", "age"))

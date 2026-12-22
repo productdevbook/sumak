@@ -16,6 +16,11 @@ const table = (i: number) => `table${i}: {
       parentId: integer().references("table${Math.max(0, i - 1)}", "id"),
     },`
 
+const relation = (i: number) => {
+  const parent = `table${Math.max(0, i - 1)}`
+  return `table${i}: { parent: r.one("${parent}", { from: "parentId", to: "id" }), siblings: r.many("table${i}", { from: "parentId", to: "parentId" }) },`
+}
+
 export function schemaSource(tables: number): string {
   return `import {
   boolean,
@@ -34,6 +39,9 @@ export const schema = defineSchema({
   tables: {
     ${Array.from({ length: tables }, (_, i) => table(i)).join("\n    ")}
   },
+  relations: (r) => ({
+    ${Array.from({ length: tables }, (_, i) => relation(i)).join("\n    ")}
+  }),
 })
 
 export const db = sumak({ dialect: pgDialect(), schema })
@@ -69,6 +77,33 @@ const SHAPES: ((n: number, t: string, u: string) => string)[] = [
   .select("active")
   .select({ total: count() })
   .groupBy("active")
+  .toSQL()`,
+  (n, t) => `export const q${n} = db
+  .selectFrom("${t}")
+  .select("id", "name")
+  .with({
+    parent: { select: ["name"] },
+    siblings: { select: ["id", "amount"], orderBy: (s) => s.siblings.id.desc(), limit: 3 },
+  })
+  .many()`,
+  (n, t, u) => `export const q${n} = db
+  .with("recent", db.selectFrom("${u}").select("id", "amount"))
+  .selectFrom("${t}")
+  .innerJoin("recent", ({ ${t}, recent }) => ${t}.parentId.eq(recent.id))
+  .select(({ ${t}, recent }) => ({ name: ${t}.name, amount: recent.amount }))
+  .toSQL()`,
+  (n, t) => `export const q${n} = db
+  .selectFrom("${t}")
+  .select("id", "createdAt")
+  .cursor(({ ${t} }) => [${t}.createdAt.desc(), ${t}.id], { limit: ${n + 1} })
+  .page()`,
+  (n, t, u) => `export const q${n} = db
+  .mergeInto("${t}")
+  .using("${u}", ({ ${t}, ${u} }) => ${t}.id.eq(${u}.id))
+  .whenMatched()
+  .update({ note: "n${n}" })
+  .whenNotMatched()
+  .insert(({ ${u} }) => ({ name: ${u}.name, amount: ${u}.amount, createdAt: ${u}.createdAt }))
   .toSQL()`,
 ]
 
