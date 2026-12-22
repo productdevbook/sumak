@@ -679,7 +679,7 @@ export class KeyWriter {
           params.push(cell)
           continue
         }
-      } else if (cell === above && isDefault(cell)) continue
+      } else if (cell === above && cell.type === "raw" && cell.exprs === undefined) continue
       params.length = taken
       return false
     }

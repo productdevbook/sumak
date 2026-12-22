@@ -7,11 +7,15 @@ import { multiTenant } from "../../src/plugin/factories.ts"
 import type { SumakPlugin } from "../../src/plugin/types.ts"
 import { and, exists, or, val } from "../../src/query/expression.ts"
 import {
+  caseOn,
+  case_,
   concat,
   count,
   greatest,
   jsonBuildObject,
   percentileCont,
+  position,
+  power,
   rowNumber,
   sum,
   upper,
@@ -99,6 +103,8 @@ function outcome(compile: () => CompiledQuery): Outcome {
       label: info?.label,
     }
   } catch (error) {
+    // Both sides of a comparison would have it.
+    if (error instanceof ReferenceError) throw error
     return { error: String(error) }
   }
 }
@@ -201,6 +207,17 @@ const queries: Record<string, Make> = {
           .where(({ posts }: Loose) => and(posts.userId.eq(users.id), posts.title.eq(`t${n}`)))
         return sql`NOT ${exists(titled)}`
       }),
+  "CASE, POSITION and POWER": (db, n) =>
+    db.selectFrom("users").select(({ users }: Loose) => ({
+      group: case_()
+        .when(users.age.gte(n), n % 2 === 0 ? n : 1.5)
+        .else_(sql`0`)
+        .end(),
+      word: caseOn(users.age).when(n, `n${n}`).end(),
+      at: position(sql<string>`'@'`, users.name),
+      found: position(`n${n}`, users.name),
+      size: power(sql<number>`2`, n === 3 ? 2 ** 40 : n),
+    })),
   "a grouped expression used again": (db, n) =>
     db
       .selectFrom("users")
@@ -362,6 +379,7 @@ describe.each(names)("statements compiled again on %s", (name) => {
     "a lock",
     "a SQL template around conditions with values",
     "a SQL template with a query in it",
+    "an insert with a column left out",
   ])("%s is not printed a third time", (title) => {
     const { db, printers } = counting(name)
     const run = (n: number): Outcome => outcome(() => queries[title]!(db, n).toSQL())
@@ -372,6 +390,19 @@ describe.each(names)("statements compiled again on %s", (name) => {
     const last = run(4)
     if (last.query !== undefined) expect(printers()).toBe(before)
     expect(last).toEqual(outcome(() => queries[title]!(make(name), 4).toSQL()))
+  })
+})
+
+describe("the rows of an insert that leave out the same column", () => {
+  it("are DEFAULT there in every call", () => {
+    const db = make("pg")
+    for (const n of [1, 2, 3]) {
+      const rows = [{ name: "a", age: n }, { name: "b" }, { name: `c${n}` }]
+      expect(db.insertInto("users").values(rows).toSQL()).toEqual({
+        sql: 'INSERT INTO "users" ("name", "age") VALUES ($1, $2), ($3, DEFAULT), ($4, DEFAULT)',
+        params: ["a", n, "b", `c${n}`],
+      })
+    }
   })
 })
 

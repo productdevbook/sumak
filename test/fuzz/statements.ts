@@ -194,6 +194,7 @@ const { expr, select } = fc.letrec<Tied>((tie) => {
       }),
       fc.record({
         type: fc.constant("case" as const),
+        operand: rarely(some),
         whens: fc.array(fc.record({ condition: some, result: some }), {
           minLength: 1,
           maxLength: 2,
@@ -217,9 +218,16 @@ const { expr, select } = fc.letrec<Tied>((tie) => {
           "MAX",
           "SUM",
           "LOWER",
+          "POWER",
         ),
         args: fc.array(some, { minLength: 1, maxLength: 3 }),
         distinct: rarely(fc.constant(true)),
+      }),
+      fc.record({
+        type: fc.constant("function_call" as const),
+        name: fc.constant("POSITION"),
+        args: fc.tuple(some, some),
+        isPositionCall: fc.constant(true),
       }),
       fc.record({
         type: fc.constant("exists" as const),

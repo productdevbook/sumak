@@ -94,6 +94,8 @@ function outcome(
       bigint: plan?.bigint,
     }
   } catch (error) {
+    // Both sides of a comparison would have it.
+    if (error instanceof ReferenceError) throw error
     const { name, message, code } = error as Error & { code?: unknown }
     return { name, message, code }
   }
