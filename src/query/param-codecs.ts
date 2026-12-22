@@ -20,7 +20,7 @@ import { ASTWalker, mapPreserve } from "../ast/walker.ts"
 import { isPlaceholder } from "../builder/compiled.ts"
 import { LateValue } from "../plugin/late-bound.ts"
 import { arrayElementType } from "../schema/array-type.ts"
-import { jsonCodec } from "../schema/codec.ts"
+import { exactTotalCodec, jsonCodec, totalCodec } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { ColumnBuilder, ColumnDef } from "../schema/column.ts"
 import { paramTypeOf } from "../schema/param-type.ts"
@@ -473,8 +473,9 @@ class Annotate extends ASTWalker {
     if ("type" in against) {
       if (against.type === "collate") return this.#castFor(against.expr)
       if (against.type !== "column_ref" || !this.#found(against)) {
-        const def = this.#tagOf(against)?.def
-        const type = def && castTypeOf(def)
+        const tag = isOfOneColumn(against) ? this.#outputTag(against) : undefined
+        if (tag?.codec === totalCodec || tag?.codec === exactTotalCodec) return "numeric"
+        const type = tag?.def && castTypeOf(tag.def)
         // A sum is wider than its column, and is compared with any number.
         return type !== undefined && NUMBER.test(type) ? "numeric" : type
       }
