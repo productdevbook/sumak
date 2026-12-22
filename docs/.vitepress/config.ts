@@ -1,6 +1,7 @@
 import { defineConfig } from "vitepress"
 
 import { setup, slugify } from "./markdown.ts"
+import { playground } from "./playground/plugin.ts"
 import { sidebar } from "./sidebar.ts"
 
 export default defineConfig({
@@ -13,6 +14,11 @@ export default defineConfig({
     attrs: { disable: true },
     config: setup,
   },
+  vite: { plugins: [playground()] },
+  transformPageData: ({ relativePath, frontmatter }) =>
+    relativePath === "playground.md"
+      ? { frontmatter: { ...frontmatter, aside: false } }
+      : undefined,
   themeConfig: {
     // No socialLinks: the theme can load their icons from another host.
     nav: [

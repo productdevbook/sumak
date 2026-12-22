@@ -17,6 +17,7 @@ export const sidebar: SidebarGroup[] = [
       { text: "Getting started", link: "/getting-started" },
       { text: "Schema", link: "/schema" },
       { text: "Dialects", link: "/dialects" },
+      { text: "Playground", link: "/playground" },
     ],
   },
   {

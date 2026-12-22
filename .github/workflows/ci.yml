@@ -886,6 +886,10 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
+      - name: 📦 Install dependencies
+        run: bun install --frozen-lockfile
+      - name: 🚀 Build sumak for the playground
+        run: bun run build
       - name: 📦 Install VitePress
         working-directory: docs
         run: bun install --frozen-lockfile
@@ -894,6 +898,12 @@ jobs:
         run: bun run build
       - name: 🔒 Every page is there and nothing comes from another host
         run: node scripts/docs-site.ts docs/.vitepress/dist
+      - name: 🌐 Install a browser
+        working-directory: docs
+        run: bunx playwright install --with-deps chromium
+      - name: 🧪 The playground in a browser
+        working-directory: docs
+        run: bun run test
       - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
           # npmjs.com and bundlephobia.com answer a script with 403 or 429, also for a page that exists.

@@ -49,6 +49,11 @@ jobs:
         if: steps.pages.outputs.source == 'workflow'
         with:
           bun-version-file: package.json
+      - name: 🚀 Build sumak for the playground
+        if: steps.pages.outputs.source == 'workflow'
+        run: |
+          bun install --frozen-lockfile
+          bun run build
       - name: 🚀 Build the site
         if: steps.pages.outputs.source == 'workflow'
         working-directory: docs
