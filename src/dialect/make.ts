@@ -1,4 +1,7 @@
+import type { ErrorReader } from "../driver/error-readers.ts"
+import { readErrorsWith } from "../driver/native-error.ts"
 import { InvalidArgumentError, InvalidConfigError } from "../errors.ts"
+import type { ColumnTypeOf } from "../printer/ddl-types.ts"
 import type { Printer } from "../printer/types.ts"
 import type { SQLDialect } from "../types.ts"
 import { echo, quote } from "../utils/quote.ts"
@@ -28,13 +31,21 @@ export function rejectOptions(
   }
 }
 
+/** What only one database needs: each dialect factory names its own, so no other is bundled. */
+interface DialectParts {
+  readonly refused: RefusedFeatures
+  readonly errors: ErrorReader
+  readonly columnType: ColumnTypeOf
+  printer(dialect: Dialect): Printer
+}
+
 export function makeDialect<D extends SQLDialect>(
   name: SQLDialect,
   flavor: "mysql" | "mariadb" | undefined,
   given: unknown,
-  refused: RefusedFeatures,
-  printer: (dialect: Dialect) => Printer,
+  { refused, errors, columnType, printer }: DialectParts,
 ): Dialect<D> {
+  readErrorsWith(name, errors)
   const engine = engineOf(name, flavor)
   const versionGiven = given !== undefined
   const version = versionGiven ? parseVersion(engine, given) : MINIMUM_VERSIONS[engine]
@@ -57,6 +68,7 @@ export function makeDialect<D extends SQLDialect>(
       return def === undefined || supportsDef(dialect, def)
     },
     createPrinter: () => printer(dialect),
+    columnType,
   })
   return dialect as Dialect<D>
 }

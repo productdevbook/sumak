@@ -62,9 +62,10 @@ src/dialect/
   capabilities.ts feature-defs.ts feature-names.ts features.ts make.ts mssql.ts mysql.ts pg.ts
   refused.ts sqlite.ts types.ts version.ts
 src/driver/
-  batch.ts callbacks.ts capabilities.ts close.ts controlled.ts execute.ts insert-id.ts lease.ts
-  limit.ts listen.ts listeners.ts log.ts native-error.ts redact.ts result-plan.ts result-sources.ts
-  retry.ts row-validation.ts scope.ts settings.ts statement.ts transaction.ts types.ts wrap-error.ts
+  batch.ts callbacks.ts capabilities.ts close.ts controlled.ts error-readers.ts execute.ts
+  insert-id.ts lease.ts limit.ts listen.ts listeners.ts log.ts native-error.ts redact.ts
+  result-plan.ts result-sources.ts retry.ts row-validation.ts scope.ts settings.ts statement.ts
+  transaction.ts types.ts wrap-error.ts
 src/drivers/
   better-sqlite3.ts buffer.ts bun-sql.ts bun-sqlite.ts d1.ts init.ts lend.ts libsql.ts listen.ts
   mssql-stream.ts mssql.ts mysql2-stream.ts mysql2.ts neon-http.ts node-sqlite.ts pg-copy.ts

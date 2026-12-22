@@ -1,3 +1,4 @@
+import { InvalidConfigError } from "../errors.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { SQLDialect } from "../types.ts"
 import type { DeleteBuilder } from "./delete.ts"
@@ -8,8 +9,7 @@ import { insertInto } from "./insert.ts"
 import type { MergeTarget } from "./merge.ts"
 import { mergeInto } from "./merge.ts"
 import type { TableAlias } from "./select.ts"
-import type { SoftDeleteBuilder } from "./soft-delete.ts"
-import { softDeleteOf } from "./soft-delete.ts"
+import type { SoftDeleteBuilder, SoftDeleteKind } from "./soft-delete.ts"
 import type { UpdateBuilder } from "./update.ts"
 import { update } from "./update.ts"
 import type { WriteContext } from "./write.ts"
@@ -50,11 +50,24 @@ export class WriteRoot<DB, Dia extends SQLDialect> {
   }
 
   softDelete<T extends keyof DB & string>(table: T): SoftDeleteBuilder<DB, T, Dia> {
-    return softDeleteOf<DB, T, Dia>(this.#ctx, table, "delete")
+    return this.#softDeleteOf(table, "delete")
   }
 
   restore<T extends keyof DB & string>(table: T): SoftDeleteBuilder<DB, T, Dia> {
-    return softDeleteOf<DB, T, Dia>(this.#ctx, table, "restore")
+    return this.#softDeleteOf(table, "restore")
+  }
+
+  #softDeleteOf<T extends keyof DB & string>(
+    table: T,
+    kind: SoftDeleteKind,
+  ): SoftDeleteBuilder<DB, T, Dia> {
+    const cfg = this.#ctx.softDelete?.(table)
+    if (cfg === undefined) {
+      throw new InvalidConfigError(
+        `softDelete()/restore() requires the softDelete plugin to be registered.\n  Add it in sumak({ plugins: [softDelete({ tables: ["${table}"] })] }).`,
+      )
+    }
+    return cfg.start<DB, T, Dia>(this.#ctx, cfg, table, kind)
   }
 }
 
