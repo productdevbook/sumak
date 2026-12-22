@@ -362,7 +362,13 @@ export function diffSchemas(
   const removedTables = new Set(ignoreRemovals ? [] : removed)
   const routineDiff = diffRoutines(before, after, { ignoreRemovals, removedTables })
   if (!ignoreRemovals) assertNoDanglingCalls(before, after)
-  const viewDiff = diffViews(before.views, after.views, ignoreRemovals, routineDiff.droppedNames)
+  const viewDiff = diffViews(
+    before.views,
+    after.views,
+    ignoreRemovals,
+    routineDiff.droppedNames,
+    (view) => diffIndexes(viewKey(view), [], view.indexes).added.map(onView),
+  )
   const grantDiff = diffGrants(before.grants, after.grants, removedTables)
   const policyDiff = diffPolicies(before, after, {
     ignoreRemovals,
@@ -477,6 +483,31 @@ export function diffSchemas(
     for (const n of tableDiff.additive) additive.push(n)
   }
 
+  const viewIndexes: DDLNode[] = []
+  for (const [key, view] of Object.entries(after.views)) {
+    const was = before.views[key]
+    if (!was?.materialized || !view.materialized || viewDiff.rebuilt.has(key)) continue
+    const { dropped, added } = diffIndexes(viewKey(view), was.indexes, view.indexes)
+    if (dropped.length + added.length === 0) continue
+    const { diff } = onlineTable({
+      name: viewKey(view),
+      before: { columns: {}, ...(was.indexes ? { indexes: was.indexes } : {}) },
+      after: { columns: {}, ...(view.indexes ? { indexes: view.indexes } : {}) },
+      diff: {
+        dropKeys: dropped,
+        dropColumns: [],
+        additive: added.map(onView),
+        trailing: [],
+        renamedTo: new Map(),
+        removed: [],
+      },
+      safe: false,
+      concurrentIndexes: opts.concurrentIndexes === true,
+    })
+    dropKeys.push(...diff.dropKeys)
+    viewIndexes.push(...diff.additive)
+  }
+
   // Apply the destructive-gate. `allowDestructive` defaults to false;
   // we still emit the DDL (so the caller can inspect a plan) but
   // throw unless the caller is explicit. The "ignore" mode just drops
@@ -494,6 +525,7 @@ export function diffSchemas(
   additive.push(
     ...routineDiff.createFunctions,
     ...viewDiff.create,
+    ...viewIndexes,
     ...routineDiff.createTriggers,
     ...policyDiff.createRls,
     ...policyDiff.createPolicies,
@@ -1137,6 +1169,10 @@ function commentNodesForTable(
 }
 
 // ── Index diff / materialization ──────────────────────────────────────
+
+const viewKey = (view: CreateViewNode): string => joinTableKey(view.schema, view.name)
+
+const onView = (node: CreateIndexNode): CreateIndexNode => ({ ...node, onView: true })
 
 function diffIndexes(
   table: string,

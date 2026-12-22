@@ -198,6 +198,33 @@ const liveIndexDef = (i: LiveIndex): IndexDef =>
     ...(i.predicate === undefined ? {} : { where: i.predicate }),
   })
 
+/** The live indexes: the schema's own definition where both reads are equal, else what is live. */
+export function mergeIndexes(
+  user: readonly IndexDef[],
+  live: readonly LiveIndex[],
+  scratch: readonly LiveIndex[],
+  out: Outcome,
+): IndexDef[] {
+  const indexes: IndexDef[] = []
+  for (const idx of user) {
+    const li = live.find((i) => i.name === idx.name)
+    if (!li) continue
+    const si = scratch.find((i) => i.name === idx.name)
+    if (li.invalid) {
+      indexes.push(markInvalidIndex(liveIndexDef(li)))
+      out.warnings.push(`index "${li.name}" is INVALID`)
+      continue
+    }
+    indexes.push(si && si.tail === li.tail && si.unique === li.unique ? idx : liveIndexDef(li))
+  }
+  for (const li of live) {
+    if (user.some((i) => i.name === li.name)) continue
+    indexes.push(liveIndexDef(li))
+    out.removals.push(`index ${li.name}`)
+  }
+  return indexes
+}
+
 export function mergeTable(
   name: string,
   user: NormalizedTable,
@@ -313,23 +340,7 @@ export function mergeTable(
     }
   }
 
-  const indexes: IndexDef[] = []
-  for (const idx of user.indexes ?? []) {
-    const li = live.indexes.find((i) => i.name === idx.name)
-    if (!li) continue
-    const si = scratch?.indexes.find((i) => i.name === idx.name)
-    if (li.invalid) {
-      indexes.push(markInvalidIndex(liveIndexDef(li)))
-      out.warnings.push(`index "${li.name}" is INVALID`)
-      continue
-    }
-    indexes.push(si && si.tail === li.tail && si.unique === li.unique ? idx : liveIndexDef(li))
-  }
-  for (const li of live.indexes) {
-    if ((user.indexes ?? []).some((i) => i.name === li.name)) continue
-    indexes.push(liveIndexDef(li))
-    out.removals.push(`index ${li.name}`)
-  }
+  const indexes = mergeIndexes(user.indexes ?? [], live.indexes, scratch?.indexes ?? [], out)
 
   const table: NormalizedTable = {
     columns,

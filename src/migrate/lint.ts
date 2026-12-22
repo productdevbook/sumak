@@ -137,11 +137,22 @@ function indexFindings(key: string, index: CreateIndexNode, dialect: SQLDialect)
   if (dialect === "pg" && !index.concurrently) {
     out.push({
       code: "index-not-concurrent",
-      message: `writes to ${key} wait until the index ${index.name} is built`,
+      message: `${index.onView ? "a refresh of" : "writes to"} ${key} ${index.onView ? "waits" : "wait"} until the index ${index.name} is built`,
       safe: "concurrentIndexes: true, or concurrently: true on the index; a partitioned table needs the index on each partition first",
     })
   }
-  if (index.unique) out.push(uniqueFinding(key, `the unique index ${index.name}`, dialect))
+  if (index.unique) {
+    const finding = uniqueFinding(key, `the unique index ${index.name}`, dialect)
+    out.push(
+      index.onView
+        ? {
+            ...finding,
+            message: `the unique index ${index.name} on ${key} fails if the rows have duplicates, and so does a later refresh`,
+            safe: "make the query of the view return each key once",
+          }
+        : finding,
+    )
+  }
   return out
 }
 

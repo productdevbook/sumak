@@ -307,7 +307,7 @@ async function introspectNamespace(
      JOIN pg_namespace n ON n.oid = t.relnamespace
      JOIN pg_am am ON am.oid = i.relam
      LEFT JOIN pg_constraint con ON con.conindid = i.oid AND con.contype IN ('p', 'u', 'x')
-     WHERE n.nspname = $1 AND con.oid IS NULL AND t.relkind IN ('r', 'p')
+     WHERE n.nspname = $1 AND con.oid IS NULL AND t.relkind IN ('r', 'p', 'm')
        AND ${notExtensionOwned("pg_class", "t.oid")}
      ORDER BY t.relname, i.relname`,
     [schema],
@@ -330,7 +330,14 @@ async function introspectNamespace(
     indexesByTable.get(r.table_name)!.push(idx)
   }
 
-  const objects = await introspectPgObjects(driver, schema, defaultNamespace)
+  const read = await introspectPgObjects(driver, schema, defaultNamespace, { materialized: true })
+  const objects = {
+    ...read,
+    views: read.views.map((v) => {
+      const indexes = v.materialized ? indexesByTable.get(v.name) : undefined
+      return indexes === undefined ? v : { ...v, indexes }
+    }),
+  }
   const enumNames = new Set(objects.enums.map((e) => e.name))
 
   const byTable = new Map<string, IntrospectedColumn[]>()

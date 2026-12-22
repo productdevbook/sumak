@@ -24,16 +24,18 @@ const schemaField = (schema: string, home: string | undefined): { schema?: strin
 /**
  * Objects of the home namespace carry no schema; the others carry theirs, and a trigger names its
  * function's schema unless it is the home. Left out, the home is public for the schema field and
- * the introspected namespace for the rest.
+ * the introspected namespace for the rest. `materialized` reads the materialized views too, as
+ * views.
  */
 export async function introspectPgObjects(
   driver: Driver,
   schema: string,
   home?: string,
+  options: { readonly materialized?: boolean } = {},
 ): Promise<Required<Objects>> {
   const [enums, views, functions, triggers, rls, policies] = await Promise.all([
     readEnums(driver, schema, home ?? schema),
-    readViews(driver, schema, home),
+    readViews(driver, schema, home, options.materialized ? "'v', 'm'" : "'v'"),
     readFunctions(driver, schema, home),
     readTriggers(driver, schema, home),
     readRls(driver, schema, home ?? schema),
@@ -66,15 +68,16 @@ async function readViews(
   driver: Driver,
   schema: string,
   home: string | undefined,
+  kinds: string,
 ): Promise<IntrospectedView[]> {
   const rows = (await driver.query(
-    `SELECT c.relname AS name, pg_get_viewdef(c.oid, true) AS def
+    `SELECT c.relname AS name, pg_get_viewdef(c.oid, true) AS def, c.relkind = 'm' AS materialized
        FROM pg_class c
        JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = $1 AND c.relkind = 'v' AND ${notExtensionOwned("pg_class", "c.oid")}
+      WHERE n.nspname = $1 AND c.relkind IN (${kinds}) AND ${notExtensionOwned("pg_class", "c.oid")}
       ORDER BY c.relname`,
     [schema],
-  )) as { name: string; def: string }[]
+  )) as { name: string; def: string; materialized: boolean }[]
   const deps = (await driver.query(
     `SELECT DISTINCT v.relname AS view, d.relname AS dep
        FROM pg_rewrite r
@@ -83,7 +86,7 @@ async function readViews(
        JOIN pg_depend dp ON dp.classid = 'pg_rewrite'::regclass AND dp.objid = r.oid
                         AND dp.refclassid = 'pg_class'::regclass
        JOIN pg_class d ON d.oid = dp.refobjid
-      WHERE n.nspname = $1 AND v.relkind = 'v' AND d.relkind = 'v' AND d.oid <> v.oid`,
+      WHERE n.nspname = $1 AND v.relkind IN (${kinds}) AND d.relkind IN (${kinds}) AND d.oid <> v.oid`,
     [schema],
   )) as { view: string; dep: string }[]
   const needs = new Map<string, Set<string>>()
@@ -96,6 +99,7 @@ async function readViews(
     name,
     ...schemaField(schema, home),
     definition: byName.get(name)!.def.trim().replace(/;$/, ""),
+    ...(byName.get(name)!.materialized ? { materialized: true } : {}),
   }))
 }
 

@@ -133,7 +133,8 @@ function keyOf(names: Naming, table: string, column: string): string {
  *    Views, function bodies, trigger WHEN and policy USING / WITH CHECK are the SQL
  *    text the catalog reports, emitted as `fromSql(sql\`…\`)`, `sql\`…\`` or
  *    `.rawBody(…)` — plpgsql is never turned back into the typed builder, and a view
- *    read from the catalog has untyped rows. A trigger on a table the schema does
+ *    read from the catalog has untyped rows. A materialized view is `materialized(fromSql(…))`
+ *    with its indexes. A trigger on a table the schema does
  *    not have is left out with a TODO.
  *
  * Not supported:
@@ -242,11 +243,15 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
   const allViews = schema.views ?? []
   const views = allViews.filter((v) => v.schema === undefined)
   if (views.length > 0) {
-    chain.push(`${indent}  .views(({ fromSql }) => ({`)
+    const helpers = views.some((v) => v.materialized) ? "fromSql, materialized" : "fromSql"
+    chain.push(`${indent}  .views(({ ${helpers} }) => ({`)
     for (const v of views) {
-      chain.push(
-        `${indent}    ${identifier(v.name)}: fromSql(${sqlTemplate(v.definition, usage)}),`,
-      )
+      const query = `fromSql(${sqlTemplate(v.definition, usage)})`
+      const indexes = renderIndexes(v, `${indent}      `, names, usage)
+      const key = `${indent}    ${identifier(v.name)}`
+      if (!v.materialized) chain.push(`${key}: ${query},`)
+      else if (indexes.length === 0) chain.push(`${key}: materialized(${query}),`)
+      else chain.push(`${key}: materialized(${query}, {`, ...indexes, `${indent}    }),`)
     }
     chain.push(`${indent}  }))`)
   }
@@ -913,7 +918,7 @@ const deferralCode = (d: IntrospectedDeferral): string =>
   d.initiallyDeferred ? "{ initiallyDeferred: true }" : "true"
 
 function renderIndexes(
-  t: IntrospectedTable,
+  t: Pick<IntrospectedTable, "name" | "indexes">,
   indent: string,
   names: Naming,
   usage: Usage,

@@ -99,19 +99,22 @@ interface SnapshotTable {
     }[]
     readonly where?: string
   }[]
-  readonly indexes?: readonly (Omit<IndexDef, "columns" | "where"> & {
-    readonly columns: readonly SnapshotIndexColumn[]
-    readonly where?: string
-  })[]
+  readonly indexes?: readonly SnapshotIndex[]
   readonly comment?: string
   readonly strict?: true
   readonly withoutRowid?: true
 }
 
+type SnapshotIndex = Omit<IndexDef, "columns" | "where"> & {
+  readonly columns: readonly SnapshotIndexColumn[]
+  readonly where?: string
+}
+
 type SnapshotView = Omit<
   Partial<CreateViewNode>,
-  "type" | "asSelect" | "asRaw" | "materialized"
+  "type" | "asSelect" | "asRaw" | "materialized" | "indexes"
 > & {
+  readonly indexes?: readonly SnapshotIndex[]
   readonly sql: string
   readonly materialized: boolean
   /** The tables and views the query reads. */
@@ -211,7 +214,7 @@ export function serializeSchema(schema: AnySchema | SchemaDef, dialect: Dialect)
     sequences: unbranded(parts.sequences),
     views: Object.fromEntries(
       Object.entries(parts.views).map(([key, node]) => {
-        const { type: _type, asSelect, asRaw, materialized, name, ...rest } = node
+        const { type: _type, asSelect, asRaw, materialized, name, indexes, ...rest } = node
         return [
           key,
           {
@@ -219,6 +222,7 @@ export function serializeSchema(schema: AnySchema | SchemaDef, dialect: Dialect)
             ...(name === key ? {} : { name }),
             sql: print(node, `view "${key}"`),
             materialized: materialized === true,
+            indexes: indexes?.map((i) => serializeIndex(i, print, `view "${key}"`)),
             dependsOn: reads(asSelect ?? asRaw, key),
             ...calls(asSelect ?? asRaw),
           },
@@ -373,8 +377,18 @@ function shareParts(parts: Parts, shared: SharedNodes): Parts {
     tables: markNormalized(tables) as SchemaDef,
     views: Object.fromEntries(
       Object.entries(parts.views).map(([key, node]) => {
-        const { asSelect: _select, asRaw: _raw, ...rest } = node
-        return [key, { ...rest, ...shared.view(node) }]
+        const { asSelect: _select, asRaw: _raw, indexes, ...rest } = node
+        const map: MapExpression = (part, where) => shared.expression(part, where)
+        return [
+          key,
+          {
+            ...rest,
+            ...shared.view(node),
+            ...(indexes === undefined
+              ? {}
+              : { indexes: indexes.map((i) => shareIndex(i, map, `view "${key}"`)) }),
+          },
+        ]
       }),
     ),
     functions: parts.functions.map((node) => ({
@@ -472,19 +486,21 @@ function shareTable(key: string, table: NormalizedTable, map: MapExpression): No
         }),
     ...(indexes === undefined
       ? {}
-      : {
-          indexes: indexes.map((index) => ({
-            ...index,
-            columns: index.columns.map((c) =>
-              typeof c === "string" || c.expression === undefined
-                ? c
-                : { ...c, expression: asExpression(map(expressionNode(c.expression), where)) },
-            ),
-            ...(index.where === undefined
-              ? {}
-              : { where: asExpression(map(conditionNode(index.where), where)) }),
-          })),
-        }),
+      : { indexes: indexes.map((index) => shareIndex(index, map, where)) }),
+  }
+}
+
+function shareIndex(index: IndexDef, map: MapExpression, where: string): IndexDef {
+  return {
+    ...index,
+    columns: index.columns.map((c) =>
+      typeof c === "string" || c.expression === undefined
+        ? c
+        : { ...c, expression: asExpression(map(expressionNode(c.expression), where)) },
+    ),
+    ...(index.where === undefined
+      ? {}
+      : { where: asExpression(map(conditionNode(index.where), where)) }),
   }
 }
 
@@ -524,22 +540,28 @@ function serializeTable(key: string, table: NormalizedTable, dialect: Dialect, p
         }
       }),
     ),
-    indexes: filled(
-      indexes?.map(({ columns, where: condition, ...rest }) => ({
-        ...rest,
-        columns: columns.map((c) => {
-          if (typeof c === "string") return c
-          const { expression, ...options } = c
-          return expression === undefined
-            ? options
-            : { ...options, sql: print(expressionNode(expression), where) }
-        }),
-        where: condition === undefined ? undefined : print(conditionNode(condition), where),
-      })),
-    ),
+    indexes: filled(indexes?.map((index) => serializeIndex(index, print, where))),
     comment: table.comment,
     strict: table.strict || undefined,
     withoutRowid: table.withoutRowid || undefined,
+  }
+}
+
+function serializeIndex(
+  { columns, where: condition, ...rest }: IndexDef,
+  print: Print,
+  where: string,
+) {
+  return {
+    ...rest,
+    columns: columns.map((c) => {
+      if (typeof c === "string") return c
+      const { expression, ...options } = c
+      return expression === undefined
+        ? options
+        : { ...options, sql: print(expressionNode(expression), where) }
+    }),
+    where: condition === undefined ? undefined : print(conditionNode(condition), where),
   }
 }
 
@@ -657,7 +679,7 @@ export function reviveSnapshot(snapshot: SchemaSnapshot, shared?: SharedNodes): 
     enums: snapshot.enums,
     views: Object.fromEntries(
       Object.entries(snapshot.views).map(([key, view]) => {
-        const { sql, materialized, dependsOn, calls, ...rest } = view
+        const { sql, materialized, dependsOn, calls, indexes, ...rest } = view
         return [
           key,
           {
@@ -665,6 +687,9 @@ export function reviveSnapshot(snapshot: SchemaSnapshot, shared?: SharedNodes): 
             ...rest,
             type: "create_view",
             ...(materialized ? { materialized } : {}),
+            ...(indexes === undefined
+              ? {}
+              : { indexes: indexes.map((index) => reviveIndex(index, expression)) }),
             ...(shared?.find("view", sql) ?? {
               asRaw: noteReferences(rawNode(sql), { tables: dependsOn, calls }),
             }),
@@ -735,20 +760,26 @@ function reviveTable(
     ...(Object.keys(constraints).length === 0 ? {} : { constraints }),
     ...(indexes === undefined
       ? {}
-      : {
-          indexes: indexes.map(({ columns, where, ...rest }) => ({
-            ...rest,
-            columns: columns.map((c): IndexColumn => {
-              if (typeof c === "string") return c
-              const { sql, ...options } = c
-              return sql === undefined ? options : { ...options, expression: condition(sql) }
-            }),
-            ...(where === undefined ? {} : { where: condition(where) }),
-          })),
-        }),
+      : { indexes: indexes.map((index) => reviveIndex(index, expression)) }),
     ...(table.comment === undefined ? {} : { comment: table.comment }),
     ...(table.strict ? { strict: true } : {}),
     ...(table.withoutRowid ? { withoutRowid: true } : {}),
+  }
+}
+
+function reviveIndex(
+  { columns, where, ...rest }: SnapshotIndex,
+  expression: (sql: string) => ExpressionNode,
+): IndexDef {
+  const condition = (sql: string): never => asExpression(expression(sql))
+  return {
+    ...rest,
+    columns: columns.map((c): IndexColumn => {
+      if (typeof c === "string") return c
+      const { sql, ...options } = c
+      return sql === undefined ? options : { ...options, expression: condition(sql) }
+    }),
+    ...(where === undefined ? {} : { where: condition(where) }),
   }
 }
 

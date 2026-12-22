@@ -1,4 +1,5 @@
 import type { IdentityDef } from "../schema/column.ts"
+import type { IndexDef } from "../schema/table.ts"
 import type { SQLDialect } from "../types.ts"
 import type { ASTNode, ExpressionNode, RawNode, SelectNode, TableRefNode } from "./nodes.ts"
 import type { RoleDDLNode } from "./role-nodes.ts"
@@ -351,6 +352,8 @@ export interface CreateIndexNode {
   schema?: string
   /** PostgreSQL `CONCURRENTLY`: writes go on during the build, which cannot run in a transaction. Other dialects ignore it. */
   concurrently?: boolean
+  /** `table` is a materialized view: its rows change with a REFRESH, and it can have none to read. */
+  onView?: boolean
   columns: IndexColumnNode[]
   include?: string[]
   unique?: boolean
@@ -436,6 +439,11 @@ export interface CreateViewNode {
    * non-PG dialects.
    */
   withData?: boolean
+  /**
+   * The indexes of a materialized view, for the migration, which prints each as a statement of its
+   * own. An empty list says that it has none; without a list a migration leaves those it has.
+   */
+  indexes?: readonly IndexDef[]
 }
 
 // ── DROP VIEW ──

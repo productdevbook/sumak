@@ -146,6 +146,9 @@ export interface IntrospectedView {
   readonly schema?: string
   /** The SELECT as `pg_get_viewdef` prints it, without the trailing semicolon. */
   readonly definition: string
+  readonly materialized?: boolean
+  /** Of a materialized view. */
+  readonly indexes?: readonly IntrospectedIndex[]
 }
 
 export interface IntrospectedFunctionArg {
