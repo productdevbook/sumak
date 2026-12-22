@@ -267,6 +267,27 @@ describe("a transaction of dataApiDriver", () => {
     expect(names(calls)).toEqual(["begin", "execute", "rollback"])
   })
 
+  it("waits for a statement that was given up on before it sends the next", async () => {
+    const held: ((result: DataApiResult) => void)[] = []
+    const { db, calls } = open(() => new Promise((resolve) => held.push(resolve)))
+    const run = db.transaction(async (trx) => {
+      const read = trx.selectFrom("users").select("id")
+      await expect(read.many({ timeoutMs: 5 })).rejects.toBeInstanceOf(QueryTimeoutError)
+      await expect(read.many({ timeoutMs: 5 })).rejects.toBeInstanceOf(QueryTimeoutError)
+      await read.limit(1).many()
+    })
+    const ended = expect(run).rejects.toBeInstanceOf(QueryTimeoutError)
+    await tick(60)
+    expect(names(calls)).toEqual(["begin", "execute"])
+    held[0]!({})
+    await tick()
+    expect(names(calls)).toEqual(["begin", "execute", "execute"])
+    expect(calls[2]![1]).toContain("LIMIT")
+    held[1]!({})
+    await ended
+    expect(names(calls)).toEqual(["begin", "execute", "execute", "rollback"])
+  })
+
   it("ends one that began after its signal fired", async () => {
     const held: { begin?: (started: { transactionId: string }) => void } = {}
     const { db, calls } = open(undefined, {

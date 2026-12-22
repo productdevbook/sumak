@@ -121,6 +121,11 @@ describe("a driver that declares castParams", () => {
       () => from().where(({ items }) => items.name.like("a%")),
       '("name" LIKE $1)',
     ],
+    [
+      "arithmetic, for a number given as text",
+      () => from().where(({ items }) => items.price.add("1.5").gt(items.price)),
+      '(("price" + $1::numeric) > "price")',
+    ],
   ])("casts beside %s", (_name, query, where) => {
     expect(query().toSQL().sql).toBe(`SELECT "id" FROM "items" WHERE ${where}`)
   })

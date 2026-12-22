@@ -248,12 +248,19 @@ export function dataApiDriver(client: DataApiClient, options: DataApiOptions): D
       }
       let failed = false
       let last: Promise<unknown> = Promise.resolve()
-      // The request is not aborted: the service refuses the ROLLBACK while the statement runs.
-      const conn = bind((sql, params) => {
-        const sent = send(sql, params, { transactionId: transaction.transactionId })
-        last = sent.catch(() => {
-          failed = true
+      // The service refuses a request while a statement of the transaction runs, so each waits for the
+      // one before it, and a request that was sent is not aborted.
+      const conn = bind((sql, params, own) => {
+        const sent = last.then(async (): Promise<DataApiResult> => {
+          if (own?.aborted) return {}
+          try {
+            return await send(sql, params, { transactionId: transaction.transactionId })
+          } catch (error) {
+            failed = true
+            throw error
+          }
         })
+        last = sent.catch(ignore)
         return sent
       })
       const rollback = async (): Promise<unknown> => {

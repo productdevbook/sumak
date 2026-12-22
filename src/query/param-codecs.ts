@@ -50,6 +50,7 @@ const MATCHES: ReadonlySet<string> = new Set([
 ])
 
 const ARRAY_OPERATORS: ReadonlySet<string> = new Set(["@>", "<@", "&&"])
+const ARITHMETIC: ReadonlySet<string> = new Set(["+", "-", "*", "/", "%"])
 const NUMBER = /^(?:int[248]|float[48]|real|double precision|numeric|decimal)$/i
 
 /** Statements that have sources of their own. */
@@ -588,6 +589,9 @@ class Annotate extends ASTWalker {
       if (node.op.startsWith("IS")) right = this.#cast(right, node.left)
     } else if (this.#casts && ARRAY_OPERATORS.has(node.op)) {
       if (this.#castFor(node.left)?.endsWith("[]")) right = this.#cast(right, node.left)
+    } else if (this.#casts && ARITHMETIC.has(node.op)) {
+      const text = right.type === "param" && typeof right.value === "string"
+      if (text && NUMBER.test(this.#castFor(node.left) ?? "")) right = this.#cast(right, node.left)
     }
     return right === node.right ? node : Object.freeze({ ...node, right })
   }
