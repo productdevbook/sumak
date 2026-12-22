@@ -5,7 +5,7 @@ import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { StatementInfo, describeStatement, statementInfoOf } from "../../src/driver/statement.ts"
 import type { QueryEvent } from "../../src/driver/types.ts"
-import { serial, text } from "../../src/schema/column.ts"
+import { serial, text, varchar } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { mockDriver } from "../helpers/driver.ts"
@@ -49,7 +49,7 @@ describe("what a compiled query returns", () => {
   it("is a new plain object at every call, with its own parameters and its info", () => {
     const db = sumak({
       dialect: mssqlDialect(),
-      schema: defineSchema({ tables: { users: { id: serial().primaryKey(), name: text() } } }),
+      schema: defineSchema({ tables: { users: { id: serial().primaryKey(), name: varchar(40) } } }),
     })
     const byName = db
       .selectFrom("users")

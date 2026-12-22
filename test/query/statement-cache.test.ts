@@ -324,7 +324,7 @@ const lookalikes: Record<string, Make> = {
   "output of a date": (db) =>
     db.selectFrom("pairs").select(({ pairs }: Loose) => ({ a: pairs.a, v: val(day(1)) })),
   "output of a bigint": (db) =>
-    db.selectFrom("pairs").select(({ pairs }: Loose) => ({ a: pairs.a, v: val(1n) })),
+    db.selectFrom("pairs").select(({ pairs }: Loose) => ({ a: pairs.a, v: val(1n as Loose) })),
   "label x": (db) => db.selectFrom("pairs").select("a").label("x"),
   "label y": (db) => db.selectFrom("pairs").select("a").label("y"),
 }
