@@ -101,6 +101,28 @@ describe("a deferrable foreign key on SQLite", () => {
     ])
   })
 
+  it("is taken off by a plan between two schemas", async () => {
+    const before = nodes(parent().deferrable({ initiallyDeferred: true }))
+    await push(before)
+    const after = nodes(parent())
+    await applyMigration(connect(after), before, after, { allowDestructive: true })
+    expect(await plan(after)).toEqual(clean)
+    raw.exec("BEGIN")
+    expect(() => raw.exec("INSERT INTO nodes VALUES (1, 2)")).toThrow(/FOREIGN KEY/)
+    raw.exec("ROLLBACK")
+  })
+
+  it("is not lost by a plan that does not know it", async () => {
+    raw.exec(
+      "CREATE TABLE nodes (id integer PRIMARY KEY NOT NULL, parent integer REFERENCES nodes (id) DEFERRABLE)",
+    )
+    const before = nodes(parent())
+    const after = nodes(parent().unique())
+    await expect(
+      applyMigration(connect(after), before, after, { allowDestructive: true }),
+    ).rejects.toThrow('the foreign key ("parent") of "nodes" would lose DEFERRABLE')
+  })
+
   it("is read by introspection, on the column and at table level", async () => {
     await push({
       nodes: defineTable(

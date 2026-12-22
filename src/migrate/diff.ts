@@ -827,6 +827,7 @@ export function keepLiveProperties(
     if (
       was.keptCollation !== undefined &&
       def.collation === undefined &&
+      printedType(def, dialect).toLowerCase() !== "json" &&
       (dialect === "sqlite" ||
         sameType(was, def, dialect) ||
         /^(?:enum|set)\b|char|text/i.test(printedType(def, dialect)))

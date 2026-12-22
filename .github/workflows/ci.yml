@@ -494,10 +494,12 @@ jobs:
           bunx vitest run
           test/integration/app-defaults-sqlite.test.ts
           test/integration/codec-roundtrip.test.ts
+          test/integration/collation-sqlite.test.ts
           test/integration/computed-values-sqlite.test.ts
           test/integration/copy-into.test.ts
           test/integration/data-checks-sqlite.test.ts
           test/integration/debug-sql-sqlite.test.ts
+          test/integration/deferrable-sqlite.test.ts
           test/integration/from-sources-sqlite.test.ts
           test/integration/function-live.test.ts
           test/integration/insert-id-sqlite.test.ts

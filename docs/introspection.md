@@ -70,4 +70,6 @@ const code = generateSchemaCode(found, {
 
 `introspectPg` also returns `enums`, `views`, `functions`, `triggers`, `rls` and `policies` (objects owned by an extension are skipped, views come in dependency order). When any exist, `generateSchemaCode` emits a `defineSchema({ … })` module with the chained `.functions()`, `.views()`, `.triggers()`, `.rls()` and `.policies()` calls, and enum columns become `<enum>.column()`. Tables-only output stays a plain schema. View queries, function bodies, trigger `WHEN` and policy `USING` / `WITH CHECK` are the SQL text the catalog reports, written with `fromSql`, `.rawBody()` and `sql` templates; plpgsql is not turned back into the typed builder.
 
-Not recovered: materialized views and view options, languages other than `sql` and `plpgsql`, procedures, aggregates, `RETURNS TABLE`, function `SET` / cost / leakproof, trigger enabled state, constraint triggers, enums outside the schema, roles you did not ask for. A policy on a table without RLS is emitted as a TODO comment.
+Materialized views come with their indexes, as `materialized(fromSql(…), { indexes })`.
+
+Not recovered: view options, languages other than `sql` and `plpgsql`, procedures, aggregates, `RETURNS TABLE`, function `SET` / cost / leakproof, trigger enabled state, constraint triggers, enums outside the schema, roles you did not ask for. A policy on a table without RLS is emitted as a TODO comment.

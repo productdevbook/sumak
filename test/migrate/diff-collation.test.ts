@@ -18,7 +18,7 @@ import { lintPlan } from "../../src/migrate/lint.ts"
 import { planMigration } from "../../src/migrate/runner.ts"
 import type { MigrationOptions } from "../../src/migrate/runner.ts"
 import { serializeSchema, stableJson } from "../../src/migrate/snapshot.ts"
-import { integer, text, uuid, varchar } from "../../src/schema/column.ts"
+import { ColumnBuilder, integer, json, text, uuid, varchar } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
@@ -149,6 +149,17 @@ describe("a change of the collation", () => {
     const required = { t: { a: varchar(20).collate(each).notNull() } }
     expect(steps("mssql", collated, required)).toEqual([
       "ALTER TABLE [t] ALTER COLUMN [a] nvarchar(20) COLLATE Latin1_General_BIN2 NOT NULL",
+    ])
+  })
+
+  it("is not written on a json column, whose type has one on MariaDB", () => {
+    const live = new ColumnBuilder("json", { keptCollation: "utf8mb4_bin" })
+    expect(steps("mysql", { t: { a: live } }, { t: { a: json().notNull() } })).toEqual([
+      "ALTER TABLE `t` MODIFY COLUMN `a` json NOT NULL",
+    ])
+    const plainText = new ColumnBuilder("varchar(20)", { keptCollation: "utf8mb4_bin" })
+    expect(steps("mysql", { t: { a: plainText } }, { t: { a: varchar(20).notNull() } })).toEqual([
+      "ALTER TABLE `t` MODIFY COLUMN `a` varchar(20) COLLATE utf8mb4_bin NOT NULL",
     ])
   })
 

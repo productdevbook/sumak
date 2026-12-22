@@ -111,6 +111,26 @@ describe("a change of ON UPDATE CURRENT_TIMESTAMP", () => {
     ])
   })
 
+  it("stays through a new default, and goes with one", () => {
+    const at = timestamp()
+      .notNull()
+      .defaultTo(sql`'2001-01-01'`)
+    expect(steps(touched, { t: { at: at.onUpdateNow() } })).toEqual([
+      "ALTER TABLE `t` MODIFY COLUMN `at` datetime(6) NOT NULL DEFAULT '2001-01-01' ON UPDATE CURRENT_TIMESTAMP(6)",
+    ])
+    expect(steps(touched, { t: { at } })).toEqual([
+      "ALTER TABLE `t` MODIFY COLUMN `at` datetime(6) NOT NULL DEFAULT '2001-01-01'",
+    ])
+  })
+
+  it("takes the precision of a new type, and so does the default", () => {
+    const millis = customType<{ data: Date }>({ dataType: { mysql: "datetime(3)" } })
+    const at = millis().notNull().defaultTo(now).onUpdateNow()
+    expect(steps(touched, { t: { at } })).toEqual([
+      "ALTER TABLE `t` MODIFY COLUMN `at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)",
+    ])
+  })
+
   it("has no lint finding of its own", () => {
     expect(lintPlan(plan(plain, touched), { dialect: mysqlDialect() })).toEqual([])
   })

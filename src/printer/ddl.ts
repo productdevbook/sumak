@@ -1303,7 +1303,8 @@ export class DDLPrinter {
   private printDefault(value: ExpressionNode, dataType: string): string {
     const printed = this.printExpr(value)
     if (this.dialect !== "mysql") return printed
-    if (dataType === "datetime(6)" && MYSQL_NOW.test(printed)) return "CURRENT_TIMESTAMP(6)"
+    const precision = /^(?:datetime|timestamp)(\([1-6]\))$/i.exec(dataType)?.[1]
+    if (precision !== undefined && MYSQL_NOW.test(printed)) return `CURRENT_TIMESTAMP${precision}`
     return MYSQL_EXPRESSION_DEFAULT.test(dataType) ? `(${printed})` : printed
   }
 

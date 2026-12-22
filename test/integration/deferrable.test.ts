@@ -76,6 +76,14 @@ describe("a deferrable foreign key on PostgreSQL", () => {
     })
   })
 
+  it("is named in a warning when another action replaces the key", async () => {
+    await pg.exec(LIVE("ON DELETE CASCADE DEFERRABLE"))
+    const lost =
+      'constraint "df_nodes_parent_fkey" on "df_nodes" is DEFERRABLE, and the one that replaces it is not, because the schema does not say so'
+    expect((await plan(nodes(parent()), true)).warnings).toContain(lost)
+    expect((await plan(nodes(parent().deferrable()), true)).warnings).not.toContain(lost)
+  })
+
   it("is altered in place in both directions", async () => {
     await pg.exec(LIVE(""))
     const deferred = nodes(parent().deferrable({ initiallyDeferred: true }))

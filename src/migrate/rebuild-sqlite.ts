@@ -81,6 +81,7 @@ export function rebuildSqliteTable(input: RebuildInput): TableDiff {
       ),
       live?.deferrable ?? [],
       diff,
+      before,
     ),
     diff,
   )
@@ -319,16 +320,30 @@ function withCollations(
   }
 }
 
-/** A key the schema gives no deferral keeps the one it has in the database. */
+/**
+ * A key the schema gives no deferral keeps the one it has in the database. One the schema took back
+ * is written as NOT DEFERRABLE, so that the rebuild does not take it for a lost one.
+ */
 function withDeferral(
   table: NormalizedTable,
   keys: readonly DeferrableKey[],
   diff: TableDiff,
+  before: NormalizedTable,
 ): NormalizedTable {
   const newNames = new Map([...diff.renamedTo].map(([to, from]) => [from, to]))
-  const deferred = keys
-    .filter((k) => k.deferrable)
-    .map((k) => ({ ...k, columns: k.columns.map((c) => newNames.get(c) ?? c) }))
+  const takenBack: DeferrableKey[] = [
+    ...Object.entries(before.columns).map(([column, b]) => ({
+      columns: [column],
+      deferrable: b._def.references?.deferrable,
+    })),
+    ...(before.constraints?.foreignKeys ?? []),
+  ].flatMap(({ columns, deferrable }): DeferrableKey[] =>
+    deferrable ? [{ columns, deferrable: false }] : [],
+  )
+  const deferred = [...keys.filter((k) => k.deferrable), ...takenBack].map((k) => ({
+    ...k,
+    columns: k.columns.map((c) => newNames.get(c) ?? c),
+  }))
   if (deferred.length === 0) return table
   const liveOf = (columns: readonly string[]) =>
     deferred.find((k) => sameNames(k.columns, columns))?.deferrable

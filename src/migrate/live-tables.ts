@@ -328,14 +328,13 @@ export function mergeTable(
         (l.kind === "p" || l.kind === "c" || same(sc.columns, l.columns))
       )
     })
-    if (at !== -1) {
-      const [next] = pending.splice(at, 1)
-      if (l.deferrable !== undefined && !("deferrable" in next!.def)) {
-        out.warnings.push(
-          `${constraintOn(name, l)} is ${deferrableClause(l.deferrable)}, and the one that replaces it is not, because the schema does not say so`,
-        )
-      }
-    } else if (!(l.kind === "c" && listedChecks.has(l.name))) {
+    const next = at === -1 ? columnKey(user, columnLevel, l) : pending.splice(at, 1)[0]!.def
+    if (l.deferrable !== undefined && next !== undefined && !("deferrable" in next)) {
+      out.warnings.push(
+        `${constraintOn(name, l)} is ${deferrableClause(l.deferrable)}, and the one that replaces it is not, because the schema does not say so`,
+      )
+    }
+    if (at === -1 && !(l.kind === "c" && listedChecks.has(l.name))) {
       out.removals.push(`constraint ${l.name} on ${name}`)
     }
   }
@@ -359,6 +358,21 @@ export function mergeTable(
     })
   }
   return table
+}
+
+/** What the schema declares on the column itself in place of a live key with another definition. */
+function columnKey(
+  user: NormalizedTable,
+  columnLevel: readonly LiveConstraint[],
+  live: LiveConstraint,
+): object | undefined {
+  if (!columnLevel.some((c) => c.kind === live.kind && same(c.columns, live.columns))) {
+    return undefined
+  }
+  const def = user.columns[live.columns[0]!]?._def
+  if (live.kind === "f") return def?.references
+  if (live.kind !== "u" || def?.isUnique !== true) return undefined
+  return def.uniqueDeferrable === undefined ? {} : { deferrable: def.uniqueDeferrable }
 }
 
 /** The column a CHECK proves NOT NULL, when it is the one a `safe` plan adds and drops again. */

@@ -160,6 +160,12 @@ describe("a foreign key that changes its deferral", () => {
     )
   })
 
+  it("is written as NOT DEFERRABLE by the rebuild on SQLite when the schema takes it back", () => {
+    expect(steps(sqlite, nodes(parent().deferrable()), nodes(parent()), true)[0]).toBe(
+      'CREATE TABLE "__sumak_new_nodes" ("id" integer PRIMARY KEY NOT NULL, "parent" integer REFERENCES "nodes"("id") NOT DEFERRABLE)',
+    )
+  })
+
   it("takes the spellings of one state for equal", () => {
     expect(diffSchemas(nodes(parent()), nodes(parent().deferrable(false)))).toEqual([])
     expect(

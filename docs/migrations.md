@@ -241,7 +241,7 @@ ALTER TABLE "__sumak_new_items" RENAME TO "items"
 ```
 
 - NOT NULL and CHECK changes rebuild too, unless the dialect is `sqliteDialect({ version: "3.53" })` or later. `typeMigrations` and `backfill` give the expression a column is copied with.
-- Plan from [`readLiveSchema()`](./cli.md#reading-the-live-schema-from-code): it carries triggers and AUTOINCREMENT over. A run that would lose a column, an index, a trigger, AUTOINCREMENT or a DEFERRABLE, ON CONFLICT or COLLATE clause stops and rolls back.
+- Plan from [`readLiveSchema()`](./cli.md#reading-the-live-schema-from-code): it carries triggers, AUTOINCREMENT, collations and the deferral of foreign keys over. A run that would lose a column, an index, a trigger, AUTOINCREMENT or a DEFERRABLE, ON CONFLICT or COLLATE clause stops and rolls back.
 - A run that would lose a foreign key neither schema has throws `InvalidMigrationPlanError` with the name of the key and rolls back. Plan from `readLiveSchema()`, or declare the key in both schemas. In a migration file a [header](./migration-files.md#headers-of-a-file) lets the key go.
 - `foreign_keys` is off during the run, so the rows of cascading children stay, and `PRAGMA foreign_key_check` has to come back empty before the commit. The run therefore needs its own transaction: it cannot be inside `db.transaction()` while foreign keys are on, nor use `transaction: false`.
 - It is destructive only when a column is dropped or a type narrows.
