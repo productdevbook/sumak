@@ -117,9 +117,12 @@ export function statementRefs(node: ASTNode): readonly Ref[] {
   }
 }
 
+const NO_NAMES: ReadonlyMap<string, undefined> = new Map()
+
 export function cteNames(node: {
   readonly ctes: readonly CTENode[]
 }): ReadonlyMap<string, undefined> {
+  if (node.ctes.length === 0) return NO_NAMES
   return new Map(node.ctes.map((c) => [c.name, undefined]))
 }
 

@@ -17,6 +17,16 @@ import { sumak } from "../../src/sumak.ts"
 import { createMergeNode } from "../helpers/nodes.ts"
 
 describe("PluginManager", () => {
+  it("says whether any plugin rewrites statements", () => {
+    const keep = (node: ASTNode): ASTNode => node
+    expect(new PluginManager([]).rewrites()).toBe(false)
+    expect(new PluginManager([{ name: "r", transformResult: (rows) => rows }]).rewrites()).toBe(
+      false,
+    )
+    expect(new PluginManager([{ name: "n", transformNode: keep }]).rewrites()).toBe(true)
+    expect(new PluginManager([{ name: "t", transformTree: keep }]).rewrites()).toBe(true)
+  })
+
   it("applies transformNode plugins in order", () => {
     const log: string[] = []
     const p1: SumakPlugin = {

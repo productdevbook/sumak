@@ -1110,13 +1110,15 @@ function resolveSoftDelete(core: Core, table: string) {
 function lower(core: Core, node: ASTNode, binding?: Binding): ASTNode {
   let ast = runBeforeHooks(core, node)
   if (core.optimize) ast = optimize(ast, core.optimize)
-  const scoped = ast
-  ast = withBinding(
-    binding,
-    () => core.manager.transformNode(scoped),
-    core.context,
-    core.errors?.params === true,
-  )
+  if (core.manager.rewrites()) {
+    const scoped = ast
+    ast = withBinding(
+      binding,
+      () => core.manager.transformNode(scoped),
+      core.context,
+      core.errors?.params === true,
+    )
+  }
   if (core.normalize !== false) ast = normalizeQuery(ast, core.normalize)
 
   assertFiltersRows(ast, core.dialect.name)
@@ -1164,6 +1166,7 @@ function compileWith(
   if (query.params.length > core.maxParameters) {
     assertParameterCount(query.params.length, core.maxParameters, ast, core.dialect.name)
   }
+  if (!core.hooks.hasHook("query:after")) return query
   const after = core.hooks.callHook("query:after", {
     node: ast,
     table: extractTableName(ast, core.schema),
@@ -1182,6 +1185,7 @@ function contextOf(core: Core): { readonly context?: unknown } {
 }
 
 function runBeforeHooks(core: Core, node: ASTNode): ASTNode {
+  if (!core.hooks.hasCompileHooks()) return node
   let ast = node
   const given = contextOf(core)
   const table = extractTableName(ast, core.schema)
