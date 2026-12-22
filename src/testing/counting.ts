@@ -10,7 +10,7 @@ export interface CountedDriver {
 export function countCalls(root: Driver): CountedDriver {
   let calls = 0
   const wrap = (driver: Driver): Driver => {
-    const { stream, transaction, pin, batch, copy, errorInfo, close } = driver
+    const { stream, transaction, pin, batch, copy, listen, errorInfo, close } = driver
     const out: Driver = {
       capabilities: driver.capabilities,
       ...(driver.name === undefined ? {} : { name: driver.name }),
@@ -52,6 +52,12 @@ export function countCalls(root: Driver): CountedDriver {
       out.copy = (sql, chunks, options) => {
         calls++
         return copy.call(driver, sql, chunks, options)
+      }
+    }
+    if (listen) {
+      out.listen = (channel, options) => {
+        calls++
+        return listen.call(driver, channel, options)
       }
     }
     if (errorInfo) out.errorInfo = (error) => errorInfo.call(driver, error)

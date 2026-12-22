@@ -170,6 +170,7 @@ export function createOtelListener(options: InstrumentOptions): OnQueryListener 
       "db.system.name": system,
     }
     if (event.label !== undefined) attributes["db.sumak.label"] = event.label
+    if (event.target !== undefined) attributes["db.sumak.target"] = event.target
     if (event.kind === "transaction") {
       const name = options.spanName?.(event) ?? `transaction ${system}`
       return tracer.startSpan(name, { kind: OtelSpanKind.INTERNAL, attributes })

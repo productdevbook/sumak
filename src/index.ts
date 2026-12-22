@@ -5,6 +5,8 @@
 // ─── Core ──────────────────────────────────────────────────────────────────
 export { sumak, Sumak } from "./sumak.ts"
 export type { ControlledTransaction, SumakConfig, Transaction } from "./sumak.ts"
+export { withReplicas } from "./replicas.ts"
+export type { ReadReplica, ReplicatedSumak } from "./replicas.ts"
 export type { Capabilities, Dialect, DialectVersion, Engine } from "./dialect/types.ts"
 export type { CompiledQuery, ParamType, SQLDialect } from "./types.ts"
 export { assertFeature, dialectsForFeature, FEATURES, supportsFeature } from "./dialect/features.ts"
@@ -256,6 +258,7 @@ export type {
   DriverCallOptions,
   DriverCapabilities,
   DriverErrorInfo,
+  DriverListenOptions,
   DriverPinOptions,
   DriverTransactionOptions,
   ExecuteResult,
@@ -268,11 +271,13 @@ export type {
   QueryEventKind,
   QueryOperation,
   QueryStartEvent,
+  QueryTarget,
   Row,
   RunOptions,
   StreamOptions,
 } from "./driver/types.ts"
 export { AbortError, isAbortError, withSignal } from "./driver/types.ts"
+export type { ChannelListener, ChannelMessage } from "./driver/listen.ts"
 export type { OneOptions } from "./driver/execute.ts"
 export type { CopyResult } from "./query/copy-into.ts"
 export type { InsertManyOptions } from "./query/insert-many.ts"

@@ -2,6 +2,7 @@ import type { ASTNode, ExpressionNode } from "./ast/nodes.ts"
 import type { TclNode } from "./ast/tcl-nodes.ts"
 import type { CompiledQueryFn } from "./builder/compiled.ts"
 import { compiledFor } from "./builder/runners.ts"
+import { assertFeature } from "./dialect/features.ts"
 import type { Dialect } from "./dialect/types.ts"
 import { runDriverBatch, runSequence } from "./driver/batch.ts"
 import type { StatementCall } from "./driver/batch.ts"
@@ -17,6 +18,7 @@ import type { TransactionControl } from "./driver/controlled.ts"
 import { MissingDriverError, runExecute, runQuery } from "./driver/execute.ts"
 import type { RunContext, SumakExecutor } from "./driver/execute.ts"
 import { assertTimeout, isTimeout, startLimit } from "./driver/limit.ts"
+import { ChannelListener } from "./driver/listen.ts"
 import { ListenerGuard } from "./driver/listeners.ts"
 import { logListener } from "./driver/log.ts"
 import type { LogOption } from "./driver/log.ts"
@@ -41,6 +43,7 @@ import type {
   ExecuteResult,
   OnQueryErrorHandler,
   OnQueryListener,
+  QueryTarget,
   Row,
   RunOptions,
   TransactionOptions,
@@ -239,7 +242,8 @@ function assertListenerOptions(config: {
   }
 }
 
-interface Core {
+/** @internal What an instance is made of. */
+export interface Core {
   /** The dialect as it was given; `dialect` may bind integers in the driver's form. */
   readonly given: Dialect<SQLDialect>
   readonly dialect: Dialect<SQLDialect>
@@ -263,6 +267,10 @@ interface Core {
   readonly columnKeys: RunContext["columnKeys"]
   /** What `withContext()` was given. */
   readonly context?: unknown
+  /** The server its statements go to, once `withReplicas()` made them more than one. */
+  readonly target?: QueryTarget
+  /** Throws for a statement this instance must not send, as hooks and plugins left it. */
+  readonly assertAllowed?: (node: ASTNode) => void
   combinedOnQuery?: OnQueryListener
 }
 
@@ -703,6 +711,52 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   }
 
   /**
+   * Listens to a channel of PostgreSQL. Resolves once the server has the `LISTEN`: everything
+   * committed from then on is read, and nothing from before. Needs a driver whose
+   * `capabilities.listen` is true, and holds a connection of it until the listener is closed.
+   * `signal` ends it with `AbortError`, `db.close()` with `ConnectionClosedError`, and a lost
+   * connection with a `DbError` of kind `"connection"`; it is not opened again by itself.
+   * At most `maxWaiting` messages wait to be read, 10,000 unless you say otherwise. One more ends
+   * the listener: the loop reads those that waited, then throws `ConnectionClosedError`.
+   *
+   * ```ts
+   * const stop = new AbortController()
+   * for await (const { payload } of await db.listen("posts_changed", { signal: stop.signal })) {
+   *   console.log(payload)
+   * }
+   * // LISTEN "posts_changed"
+   * ```
+   *
+   * A message is sent with `pg_notify`, and in a transaction at its COMMIT:
+   *
+   * ```ts
+   * await db.raw`SELECT pg_notify(${"posts_changed"}, ${"42"})`.many()
+   * // SELECT pg_notify($1, $2)
+   * // params: ["posts_changed", "42"]
+   * ```
+   */
+  listen(
+    this: Needs<D, "PUBSUB", "LISTEN">,
+    channel: string,
+    options?: { readonly signal?: AbortSignal; readonly maxWaiting?: number },
+  ): Promise<ChannelListener>
+  async listen(
+    this: unknown,
+    channel: string,
+    options: { readonly signal?: AbortSignal; readonly maxWaiting?: number } = {},
+  ): Promise<ChannelListener> {
+    const db = this as Sumak<S, D>
+    assertFeature(db.#core.given, "PUBSUB")
+    if (db.#scope) {
+      db.#scope.check()
+      throw new InvalidArgumentError(
+        "listen() needs a connection of its own; call it on the instance sumak() returned.",
+      )
+    }
+    return ChannelListener.open(db.#open(), channel, options, db.runContext())
+  }
+
+  /**
    * Closes the driver, and with it the pool or connection it was given, once. From then on every
    * instance built on that driver rejects with `ConnectionClosedError`. sumak does not wait for
    * calls in flight; the client does what its own `end()` or `close()` does. On the instance of a
@@ -842,6 +896,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     return {
       emit: this.onQuery(),
       engine: core.dialect.engine,
+      target: core.target,
       sqlComments: core.sqlComments,
       hidesParams: core.hidesParams,
       txId: scope?.tx?.id,
@@ -851,6 +906,21 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
       errors: core.errors,
       columnKeys: core.columnKeys,
       context: core.context,
+    }
+  }
+
+  /** @internal What `withReplicas()` builds its instances from. */
+  internals(): {
+    readonly core: Core
+    readonly driver: Driver | undefined
+    readonly ctx: QueryContext
+    readonly scoped: boolean
+  } {
+    return {
+      core: this.#core,
+      driver: this.#driver,
+      ctx: this.#ctx,
+      scoped: this.#scope !== undefined,
     }
   }
 
@@ -1154,6 +1224,7 @@ function compileWith(
   }
 
   const ast = lower(core, node as ASTNode, binding)
+  core.assertAllowed?.(ast)
   const printer = core.dialect.createPrinter()
   const printed = printer.print(ast, options)
   // Its text holds the values: a hook that logs statements must not see it.

@@ -13,6 +13,10 @@ export interface PostgresJsClient extends PostgresJsQueryable {
   reserve(): Promise<PostgresJsReserved>;
   /** Closes the pool once its queries are done; `db.close()` calls it. */
   end(): Promise<void>;
+  /** Listens on a connection of its own, which it opens again when it is lost. */
+  listen?(channel: string, onnotify: (payload: string) => void, onlisten?: () => void, onerror?: (error: Error) => void): PromiseLike<{
+    unlisten(): Promise<void>;
+  }>;
 }
 ````
 
@@ -140,6 +144,7 @@ export interface PostgresJsResult {
  *
  * A signal or a time limit cancels the statement on the server. `.stream()` reads through a
  * cursor, `batchSize` rows at a time, and `db.copyInto()` sends its rows with `COPY`. The
+ * listeners of `db.listen()` share one connection of the client's, next to its pool. The
  * client's own `transform` option must leave the column names alone.
  *
  * ```ts

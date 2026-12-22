@@ -197,6 +197,39 @@ describe("pgliteDriver on PGlite", () => {
     expect(inside).toEqual(row)
   })
 
+  it("listens to a channel by its exact name, to what is committed only", async () => {
+    const db = open(pg)
+    const channel = 'Pl "x"'
+    const notify = (on: Pick<typeof db, "executeCompiled">, name: string, payload: string) =>
+      on.executeCompiled({ sql: "SELECT pg_notify($1, $2)", params: [name, payload] })
+    const listener = await db.listen(channel)
+    await notify(db, channel.toLowerCase(), "another channel")
+    await expect(
+      db.transaction(async (trx) => {
+        await notify(trx, channel, "rolled back")
+        throw new Error("no")
+      }),
+    ).rejects.toThrow("no")
+    await db.transaction(async (trx) => {
+      await notify(trx, channel, "one")
+      await notify(trx, channel, "two")
+    })
+    const seen: string[] = []
+    for await (const { payload } of listener) if (seen.push(payload) === 2) break
+    expect(seen).toEqual(["one", "two"])
+    const channels = { sql: "SELECT pg_listening_channels()", params: [] }
+    await expect.poll(() => db.executeCompiled(channels)).toEqual([])
+  })
+
+  it("a loop left inside a transaction does not wait for it", async () => {
+    const db = open(pg)
+    const listener = await db.listen("inside")
+    await db.transaction(async () => {
+      await listener.close()
+    })
+    expect(await db.executeCompiled({ sql: "SELECT 1 AS one", params: [] })).toEqual([{ one: 1 }])
+  })
+
   it("a call outside the transaction waits for it", async () => {
     const db = open(pg)
     const order: string[] = []

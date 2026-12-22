@@ -16,6 +16,7 @@ const cases = driverContract({
     namedStatements: true,
     settings: true,
     copy: true,
+    listen: true,
   },
   connections: 2,
   async make() {

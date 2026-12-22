@@ -331,6 +331,66 @@ export interface CaslAuthzConfig<DB = Record<string, unknown>> {
 }
 ````
 
+## ChannelListener
+
+- stability: stable
+- declared in: dist/driver/listen.d.mts
+
+````ts
+/**
+ * What `db.listen()` resolves: the messages of one channel, in the order they were committed. Read
+ * it once, with `for await`. Messages that arrive between two reads wait in memory, up to the
+ * `maxWaiting` of `db.listen()`; one more ends the listener with `ConnectionClosedError`, after
+ * those that waited.
+ *
+ * It holds a connection until the loop is left, `close()` is called or `await using` ends. When the
+ * connection is lost, the messages that had arrived are read first and the loop then throws a
+ * `DbError` of kind `"connection"`: what was sent meanwhile is gone, so read the tables again before
+ * you listen again.
+ *
+ * ```ts
+ * import type { ChannelListener } from "sumak"
+ *
+ * async function firstOf(listener: ChannelListener): Promise<string | undefined> {
+ *   for await (const { payload } of listener) return payload
+ *   return undefined
+ * }
+ * ```
+ */
+export declare class ChannelListener {
+  #private;
+  readonly channel: string;
+  /** The messages from here on. Leaving the loop closes the listener. */
+  [Symbol.asyncIterator](): AsyncGenerator<ChannelMessage, void, undefined>;
+  /** Stops listening and frees the connection. A loop that waits for a message ends. */
+  close(): Promise<void>;
+  /** `await using listener = await db.listen(...)` calls `close()` at the end of the block. */
+  [Symbol.asyncDispose](): Promise<void>;
+}
+````
+
+## ChannelMessage
+
+- stability: stable
+- declared in: dist/driver/listen.d.mts
+
+````ts
+/**
+ * One `NOTIFY` as {@link ChannelListener} hands it over.
+ *
+ * ```ts
+ * import type { ChannelMessage } from "sumak"
+ *
+ * const idOf = ({ payload }: ChannelMessage): number => Number(payload)
+ * ```
+ */
+export interface ChannelMessage {
+  readonly channel: string;
+  /** The payload; `""` for a `NOTIFY` without one. */
+  readonly payload: string;
+}
+````
+
 ## CheckDef
 
 - stability: experimental
@@ -1761,6 +1821,13 @@ export interface Driver {
    * rows. Needed by `capabilities.copy`.
    */
   copy?(sql: string, chunks: AsyncIterable<string>, options?: DriverCallOptions): Promise<number>;
+  /**
+   * Optional: sends `LISTEN` for `channel`, which the driver quotes, on a connection that stays
+   * open, and resolves once the server has it. The function it resolves with ends the subscription
+   * and frees the connection; sumak calls it once, also after `onLost`. Used by `db.listen()` and
+   * declared by `capabilities.listen`.
+   */
+  listen?(channel: string, options: DriverListenOptions): Promise<() => Promise<void>>;
   /** Optional: reads the client's error, when its fields are not where sumak looks for them. */
   errorInfo?(error: unknown): DriverErrorInfo;
   /**
@@ -1878,6 +1945,8 @@ export interface DriverCapabilities {
   readonly settings: boolean;
   /** Whether {@link Driver.copy} is there. */
   readonly copy: boolean;
+  /** Whether {@link Driver.listen} is there. Default: false */
+  readonly listen?: boolean;
   /** The most parameters one statement may bind, when the client allows fewer than the database. */
   readonly maxParameters?: number;
   /**
@@ -1916,6 +1985,46 @@ export interface DriverErrorInfo {
   readonly column?: string | undefined;
   /** The position, from 0, of the statement of a {@link Driver.batch} that failed. */
   readonly batchIndex?: number | undefined;
+}
+````
+
+## DriverListenOptions
+
+- stability: stable
+- declared in: dist/driver/types.d.mts
+
+````ts
+/**
+ * What sumak passes to {@link Driver.listen}.
+ *
+ * ```ts
+ * import type { Driver } from "sumak"
+ *
+ * declare const client: {
+ *   onNotification(channel: string, take: (payload: string) => void): void
+ *   onClose(take: (error: Error) => void): void
+ *   query(sql: string): Promise<unknown>
+ *   end(): Promise<void>
+ * }
+ *
+ * const listen: Driver["listen"] = async (channel, { onMessage, onLost }) => {
+ *   client.onNotification(channel, onMessage)
+ *   client.onClose(onLost)
+ *   await client.query(`LISTEN "${channel.replaceAll('"', '""')}"`)
+ *   return () => client.end()
+ * }
+ * ```
+ */
+export interface DriverListenOptions {
+  /** Fires when the caller gave up before the server had the `LISTEN`. */
+  readonly signal?: AbortSignal;
+  /** Takes the payload of each notification of the channel, in the order they arrive. */
+  readonly onMessage: (payload: string) => void;
+  /**
+   * Takes the client's error when the connection was lost. A client that reconnects by itself calls
+   * it too, because the messages sent meanwhile are gone.
+   */
+  readonly onLost: (error: unknown) => void;
 }
 ````
 
@@ -6728,6 +6837,28 @@ export interface QueryStartEvent extends QueryEventBase {
 }
 ````
 
+## QueryTarget
+
+- stability: stable
+- declared in: dist/driver/types.d.mts
+
+````ts
+/**
+ * The server a statement of `withReplicas()` goes to: the primary, or a replica by its place in
+ * the list.
+ *
+ * ```ts
+ * import type { QueryEvent, QueryTarget } from "sumak"
+ *
+ * const reads = new Map<QueryTarget, number>()
+ * const onQuery = ({ phase, target }: QueryEvent) => {
+ *   if (phase === "end" && target) reads.set(target, (reads.get(target) ?? 0) + 1)
+ * }
+ * ```
+ */
+export type QueryTarget = "primary" | `replica:${number}`;
+````
+
 ## QueryTimeoutError
 
 - stability: stable
@@ -6886,6 +7017,37 @@ export declare class RawStatement<R> {
 }
 ````
 
+## ReadReplica
+
+- stability: stable
+- declared in: dist/replicas.d.mts
+
+````ts
+/**
+ * One read replica: the reading half of the typed database. It has no method that writes, opens a
+ * transaction or takes raw SQL, and at run time those names throw `InvalidQueryError`, as a SELECT
+ * with a row lock does. Plugins, hooks and listeners are those of the instance it came from.
+ *
+ * ```ts
+ * import type { ReadReplica } from "sumak"
+ *
+ * const activeUsers = (from: ReadReplica<typeof schema, "pg">) =>
+ *   from.selectFrom("users").select("id").where(({ users }) => users.active.eq(true)).many()
+ * ```
+ */
+export declare class ReadReplica<S extends AnySchema, D extends SQLDialect = SQLDialect> extends SchemaRoot<ReadableDb<S>, S["__fns"], D, ReadableDb<S> & SchemaRelations<S["__relations"]>> {
+  #private;
+  /** Which replica this is, as the `target` of its events names it. */
+  readonly target: QueryTarget;
+  /** `(VALUES ...) AS alias(col, ...)` as a source for `selectFrom()` and the joins. */
+  values: typeof values;
+  /** `FROM GRAPH_TABLE(...)` (SQL:2023) or `cypher(...)` (Apache AGE) as a source. */
+  graphTable(graph: string): GraphTable<Readonly<Record<string, unknown>>>;
+  /** Bind a compiled SELECT to this replica; any other statement throws. */
+  prepared<P extends Record<string, unknown>, R>(query: CompiledQueryFn<P, R>): CompiledQueryFn<P, R>;
+}
+````
+
 ## ReadableDb
 
 - stability: stable
@@ -6935,50 +7097,42 @@ export declare class Relation<K extends "one" | "many" = "one" | "many", T exten
 }
 ````
 
-## RelationFilter
+## ReplicatedSumak
 
 - stability: stable
-- declared in: dist/query/relation-filters.d.mts
+- declared in: dist/replicas.d.mts
 
 ````ts
 /**
- * The conditions on one relation, made by {@link relations}. `parent` is the columns of the table
- * the relation starts from, as the callback of the query gets them. `where` narrows the related
- * rows; it gets them under the name of the relation.
+ * What `withReplicas()` returns: the database on the primary, plus `replica`.
  *
  * ```ts
- * import type { RelationFilter } from "sumak"
+ * import type { ReplicatedSumak } from "sumak"
  *
- * type Row = { id: number }
- * const without = (posts: RelationFilter<Row, Row, "posts">) => posts.notExists
+ * async function rename(db: ReplicatedSumak<typeof schema, "pg">, id: number, name: string) {
+ *   const before = await db.replica.selectFrom("users").select("name").one()
+ *   await db.update("users").set({ name }).where(({ users }) => users.id.eq(id)).exec()
+ *   return before.name
+ * }
  * ```
  */
-export interface RelationFilter<Row, Target, N extends string> {
-  /** Whether at least one related row matches: `EXISTS (SELECT 1 FROM ...)`. */
-  exists(parent: { readonly [K in keyof Row & string]: ExpressionLike<Row[K] | null>; }, where?: (tables: Tables<{ readonly [K in N]: Target; }>) => ExpressionLike<boolean | null>): Expression<boolean>;
-  /** Whether no related row matches, also when there is no related row at all. */
-  notExists(parent: { readonly [K in keyof Row & string]: ExpressionLike<Row[K] | null>; }, where?: (tables: Tables<{ readonly [K in N]: Target; }>) => ExpressionLike<boolean | null>): Expression<boolean>;
-  /** The number of related rows that match, 0 when none does. */
-  count(parent: { readonly [K in keyof Row & string]: ExpressionLike<Row[K] | null>; }, where?: (tables: Tables<{ readonly [K in N]: Target; }>) => ExpressionLike<boolean | null>): Expression<number>;
+export declare class ReplicatedSumak<S extends AnySchema, D extends SQLDialect = SQLDialect> extends Sumak<S, D> {
+  #private;
+  /**
+   * The next replica in turn, to read from. Every read of the property takes the next one, so keep
+   * it in a constant for queries that belong together. A replica may be behind: read what you have
+   * just written from `db`.
+   */
+  get replica(): ReadReplica<S, D>;
+  use(...plugins: SumakPlugin[]): ReplicatedSumak<S, D>;
+  withSchema(schema: string): ReplicatedSumak<S, D>;
+  withContext(context: unknown): ReplicatedSumak<S, D>;
+  /**
+   * Closes the primary and every replica, each once. When one of them fails to close, the others
+   * are closed all the same and the first error comes back, the primary's before a replica's.
+   */
+  close(): Promise<void>;
 }
-````
-
-## RelationFilters
-
-- stability: stable
-- declared in: dist/query/relation-filters.d.mts
-
-````ts
-/**
- * What {@link relations} returns: for each table of the schema, its relations by name.
- *
- * ```ts
- * import type { RelationFilters, Schema } from "sumak"
- *
- * type TablesWithRelations<S extends Schema> = keyof RelationFilters<S>
- * ```
- */
-export type RelationFilters<S extends AnySchema> = { readonly [T in keyof S["__relations"] & string]: { readonly [N in keyof S["__relations"][T] & string]: S["__relations"][T][N] extends Relation<any, infer To, any> ? RelationFilter<SelectRow<S["__db"], T & keyof S["__db"]>, SelectRow<S["__db"], To & keyof S["__db"]>, N> : never; }; };
 ````
 
 ## ResultContext
@@ -9055,6 +9209,35 @@ export declare class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialec
   connection<T>(fn: (conn: Sumak<S, D>) => Promise<T>, options?: {
     readonly signal?: AbortSignal;
   }): Promise<T>;
+  /**
+   * Listens to a channel of PostgreSQL. Resolves once the server has the `LISTEN`: everything
+   * committed from then on is read, and nothing from before. Needs a driver whose
+   * `capabilities.listen` is true, and holds a connection of it until the listener is closed.
+   * `signal` ends it with `AbortError`, `db.close()` with `ConnectionClosedError`, and a lost
+   * connection with a `DbError` of kind `"connection"`; it is not opened again by itself.
+   * At most `maxWaiting` messages wait to be read, 10,000 unless you say otherwise. One more ends
+   * the listener: the loop reads those that waited, then throws `ConnectionClosedError`.
+   *
+   * ```ts
+   * const stop = new AbortController()
+   * for await (const { payload } of await db.listen("posts_changed", { signal: stop.signal })) {
+   *   console.log(payload)
+   * }
+   * // LISTEN "posts_changed"
+   * ```
+   *
+   * A message is sent with `pg_notify`, and in a transaction at its COMMIT:
+   *
+   * ```ts
+   * await db.raw`SELECT pg_notify(${"posts_changed"}, ${"42"})`.many()
+   * // SELECT pg_notify($1, $2)
+   * // params: ["posts_changed", "42"]
+   * ```
+   */
+  listen(this: Needs<D, "PUBSUB", "LISTEN">, channel: string, options?: {
+    readonly signal?: AbortSignal;
+    readonly maxWaiting?: number;
+  }): Promise<ChannelListener>;
   /**
    * Closes the driver, and with it the pool or connection it was given, once. From then on every
    * instance built on that driver rejects with `ConnectionClosedError`. sumak does not wait for
@@ -11821,6 +12004,40 @@ export declare const validators: typeof validators$1;
 
 ````ts
 export declare function varchar(length?: number): NullableColumn<string>;
+````
+
+## withReplicas
+
+- stability: stable
+- declared in: dist/replicas.d.mts
+
+````ts
+/**
+ * Adds read replicas to `db`. The result works as `db` does, on the primary, and has `replica`
+ * to read from the replicas in turn. Nothing is sent to a replica by itself: transactions,
+ * `connection()` and every query on the instance stay on the primary.
+ *
+ * Where there is no replica, such as on a developer's machine, pass the primary's own driver.
+ *
+ * ```ts
+ * import { sumak, withReplicas } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ * import { pgDriver } from "sumak/drivers/pg"
+ * import { Pool } from "pg"
+ *
+ * const pool = (host: string) => pgDriver(new Pool({ connectionString: `postgres://${host}/app` }))
+ *
+ * const db = withReplicas(sumak({ dialect: pgDialect(), schema, driver: pool("primary") }), [
+ *   pool("replica-1"),
+ *   pool("replica-2"),
+ * ])
+ *
+ * await db.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).exec()
+ * await db.replica.selectFrom("users").select("id").many()
+ * await db.close()
+ * ```
+ */
+export declare function withReplicas<S extends AnySchema, D extends SQLDialect>(db: Sumak<S, D>, replicas: readonly Driver[]): ReplicatedSumak<S, D>;
 ````
 
 ## withSchema
