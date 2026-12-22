@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest"
 
+import type { SelectNode, FunctionCallNode } from "../../src/ast/nodes.ts"
+import { createSelectNode, tableRef } from "../../src/ast/nodes.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
-import { val } from "../../src/query/expression.ts"
+import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { MysqlPrinter } from "../../src/printer/mysql.ts"
+import { PgPrinter } from "../../src/printer/pg.ts"
+import { val, column } from "../../src/query/expression.ts"
 import {
   count,
   denseRank,
@@ -203,5 +208,70 @@ describe("COUNT(DISTINCT)", () => {
       .select({ unique_count: count(val("test"), { distinct: true }) })
       .toSQL()
     expect(q.sql).toContain("COUNT(DISTINCT")
+  })
+})
+
+describe("MySQL GROUPS window frame rejection", () => {
+  it("mysql throws UnsupportedDialectFeatureError on GROUPS frame", () => {
+    const printer = new MysqlPrinter()
+    const expr = rowNumber().over({
+      orderBy: [column("id")],
+      frame: { kind: "GROUPS", start: { type: "unbounded_preceding" } },
+    })
+    const node: SelectNode = {
+      ...createSelectNode(),
+      from: tableRef("t"),
+      columns: [expr.node],
+    }
+    expect(() => printer.print(node)).toThrow(UnsupportedDialectFeatureError)
+  })
+
+  it("pg allows GROUPS frame (PG 11+ supports it)", () => {
+    const db = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({ tables: { t: { id: serial().primaryKey() } } }),
+    })
+    const r = db
+      .selectFrom("t")
+      .select({
+        rn: rowNumber().over({
+          orderBy: [column("id")],
+          frame: { kind: "GROUPS", start: { type: "unbounded_preceding" } },
+        }),
+      })
+      .toSQL()
+    expect(r.sql).toContain("GROUPS UNBOUNDED PRECEDING")
+  })
+})
+
+describe("Window-only functions throw when emitted without OVER", () => {
+  const db = sumak({
+    dialect: pgDialect(),
+    schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
+  })
+
+  it("bare `rowNumber()` in SELECT throws at print time", () => {
+    expect(() => db.selectFrom("users").select({ rn: rowNumber() }).toSQL()).toThrow(
+      /window function/,
+    )
+  })
+
+  it("`rowNumber().over({ orderBy })` is allowed", () => {
+    const r = db
+      .selectFrom("users")
+      .select({ rn: rowNumber().over({ orderBy: [column("id")] }) })
+      .toSQL()
+    expect(r.sql).toContain("ROW_NUMBER() OVER")
+  })
+
+  it("raw AST with window-only name also throws at print time", () => {
+    const printer = new PgPrinter()
+    const fn: FunctionCallNode = { type: "function_call", name: "LAG", args: [] }
+    const node: SelectNode = {
+      ...createSelectNode(),
+      from: tableRef("t"),
+      columns: [fn],
+    }
+    expect(() => printer.print(node)).toThrow(/window function/)
   })
 })

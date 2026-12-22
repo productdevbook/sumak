@@ -50,7 +50,7 @@ describe("OptimisticLockPlugin", () => {
     const q = db.insertInto("users").values({ name: "Alice" }).toSQL()
     // The UPDATE-only `version = version + 1` must never appear on INSERT.
     expect(q.sql).not.toContain("+ 1")
-    // Since audit #19 the plugin seeds the version column so the row
+    // The plugin seeds the version column so the row
     // isn't NULL (which would lock it out of every subsequent UPDATE's
     // `WHERE version = :current` check). The column name should now
     // appear in the INSERT.
@@ -139,5 +139,93 @@ describe("OptimisticLockPlugin", () => {
       'UPDATE "users" SET "name" = "v"."name", "version" = ("users"."version" + 1) FROM (VALUES ($1, $2, $3)) AS "v" ("id", "name", "version") WHERE (("users"."id" = "v"."id") AND ("users"."version" = $4))',
     )
     expect(q.params).toEqual([1, "Bob", 9, 3])
+  })
+})
+
+describe("OptimisticLockPlugin idempotency", () => {
+  it("double-registering the plugin does not duplicate the version SET", () => {
+    let version = 5
+    const db = sumak({
+      dialect: pgDialect(),
+      plugins: [
+        new OptimisticLockPlugin({ tables: ["users"], currentVersion: () => version }),
+        new OptimisticLockPlugin({ tables: ["users"], currentVersion: () => version }),
+      ],
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            name: text().notNull(),
+            version: integer().defaultTo(0),
+          },
+        },
+      }),
+    })
+    const q = db
+      .update("users")
+      .set({ name: "Bob" })
+      .where(({ users }) => users.id.eq(1))
+      .toSQL()
+    // The `"version" = ("version" + 1)` SET entry must appear exactly
+    // once — doubling it is the bug a double-registered plugin would
+    // produce without the idempotency flag.
+    const setMatches = q.sql.match(/"version" = \("version" \+ 1\)/g) ?? []
+    expect(setMatches.length).toBe(1)
+  })
+})
+
+describe("OptimisticLockPlugin seeds version on INSERT", () => {
+  it("appends version column with initial value", () => {
+    const db = sumak({
+      dialect: pgDialect(),
+      plugins: [new OptimisticLockPlugin({ tables: ["orders"], column: "version" })],
+      schema: defineSchema({
+        tables: {
+          orders: { id: serial().primaryKey(), total: integer(), version: integer() },
+        },
+      }),
+    })
+    const r = db
+      .insertInto("orders")
+      .values({ id: 1, total: 10 } as any)
+      .toSQL()
+    expect(r.sql).toContain('"version"')
+    // Default initialVersion is 1 and is emitted as a literal (not a param).
+    expect(r.sql).toContain(", 1)")
+  })
+
+  it("does not double-apply when caller already provides version", () => {
+    const db = sumak({
+      dialect: pgDialect(),
+      plugins: [new OptimisticLockPlugin({ tables: ["orders"], column: "version" })],
+      schema: defineSchema({
+        tables: {
+          orders: { id: serial().primaryKey(), version: integer() },
+        },
+      }),
+    })
+    const r = db
+      .insertInto("orders")
+      .values({ id: 1, version: 7 } as any)
+      .toSQL()
+    // Caller-provided version wins — no duplicate column.
+    expect((r.sql.match(/"version"/g) ?? []).length).toBe(1)
+  })
+
+  it("respects custom initialVersion", () => {
+    const db = sumak({
+      dialect: pgDialect(),
+      plugins: [
+        new OptimisticLockPlugin({ tables: ["orders"], column: "version", initialVersion: 42 }),
+      ],
+      schema: defineSchema({
+        tables: { orders: { id: serial().primaryKey(), version: integer() } },
+      }),
+    })
+    const r = db
+      .insertInto("orders")
+      .values({ id: 1 } as any)
+      .toSQL()
+    expect(r.sql).toContain("42")
   })
 })

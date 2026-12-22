@@ -2,8 +2,13 @@ import { describe, expect, it } from "vitest"
 
 import { col, eq, param } from "../../src/ast/expression.ts"
 import type { ASTNode } from "../../src/ast/nodes.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
+import { withSchema } from "../../src/plugin/factories.ts"
 import { WithSchemaPlugin } from "../../src/plugin/with-schema.ts"
 import { PgPrinter } from "../../src/printer/pg.ts"
+import { serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { deleteNode, insertNode, selectNode, updateNode } from "../helpers/nodes.ts"
 
 const pg = new PgPrinter()
@@ -64,5 +69,47 @@ describe("WithSchemaPlugin", () => {
     const sql = compile(node)
     expect(sql).toContain('"custom"."users"')
     expect(sql).not.toContain('"public"')
+  })
+})
+
+describe("WithSchemaPlugin — MERGE support", () => {
+  const db = sumak({
+    dialect: pgDialect(),
+    plugins: [withSchema("tenant_1")],
+    schema: defineSchema({
+      tables: {
+        users: { id: serial().primaryKey(), name: text().notNull() },
+        staging: { id: serial().primaryKey(), name: text().notNull() },
+      },
+    }),
+  })
+
+  it("qualifies both target and source tables in a MERGE", () => {
+    const q = db
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenMatched()
+      .update({ name: "x" })
+      .toSQL()
+    expect(q.sql).toContain('"tenant_1"."users"')
+    expect(q.sql).toContain('"tenant_1"."staging"')
+  })
+
+  it("derives a sane alias when the caller omits `alias`", () => {
+    // Without an alias the scoped mergeInto used to pass the
+    // fully-qualified name (`"tenant_1.staging"`) through to
+    // `Sumak.mergeInto`'s default alias fallback, which then emitted
+    // a single broken identifier `"tenant_1.staging"` in the ON clause.
+    // Now we derive the alias from the last segment of the source.
+    const q = db
+      .mergeInto("users")
+      .using("staging", ({ users, staging }) => users.id.eq(staging.id))
+      .whenMatched()
+      .update({ name: "x" })
+      .toSQL()
+    expect(q.sql).toContain('"tenant_1"."staging"')
+    // The alias is `staging` (the last segment), not `tenant_1.staging`.
+    expect(q.sql).toContain('"staging"."id"')
+    expect(q.sql).not.toContain('"tenant_1.staging"')
   })
 })

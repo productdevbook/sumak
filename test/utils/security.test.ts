@@ -9,7 +9,11 @@ import { sql } from "../../src/query/sql.ts"
 import { integer, serial } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
-import { escapeStringLiteral, quoteStringLiteral } from "../../src/utils/security.ts"
+import {
+  escapeStringLiteral,
+  quoteStringLiteral,
+  validateDataType,
+} from "../../src/utils/security.ts"
 
 const schema = defineSchema({ tables: { users: { id: serial().primaryKey(), age: integer() } } })
 const dialects = {
@@ -76,5 +80,30 @@ describe("string literals in a query", () => {
       expect(() => literal(dialect, "a\0b")).toThrow(SecurityError)
       expect(() => literal(dialect, "a\0b")).toThrow(new RegExp(`${dialect} cannot`))
     }
+  })
+})
+
+describe("validateDataType — accepts compound precision+suffix types", () => {
+  it("accepts TIMESTAMP(6) WITH TIME ZONE", () => {
+    expect(() => validateDataType("TIMESTAMP(6) WITH TIME ZONE")).not.toThrow()
+  })
+
+  it("accepts TIME(3) WITH TIME ZONE", () => {
+    expect(() => validateDataType("TIME(3) WITH TIME ZONE")).not.toThrow()
+  })
+
+  it("still accepts bare and array forms", () => {
+    expect(() => validateDataType("INTEGER")).not.toThrow()
+    expect(() => validateDataType("VARCHAR(255)")).not.toThrow()
+    expect(() => validateDataType("NUMERIC(10, 2)")).not.toThrow()
+    expect(() => validateDataType("TEXT[]")).not.toThrow()
+    expect(() => validateDataType("TIMESTAMP WITH TIME ZONE")).not.toThrow()
+    expect(() => validateDataType("DOUBLE PRECISION")).not.toThrow()
+  })
+
+  it("still blocks injection attempts", () => {
+    expect(() => validateDataType("INTEGER); DROP TABLE t--")).toThrow(SecurityError)
+    expect(() => validateDataType('TEXT"; --')).toThrow(SecurityError)
+    expect(() => validateDataType("INT/* comment */")).toThrow(SecurityError)
   })
 })

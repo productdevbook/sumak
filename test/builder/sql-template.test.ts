@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest"
 
-import type { ExpressionNode, RawNode } from "../../src/ast/nodes.ts"
+import type { ExpressionNode, RawNode, SelectNode } from "../../src/ast/nodes.ts"
+import { createSelectNode, tableRef } from "../../src/ast/nodes.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import { MssqlPrinter } from "../../src/printer/mssql.ts"
+import { MysqlPrinter } from "../../src/printer/mysql.ts"
+import { SqlitePrinter } from "../../src/printer/sqlite.ts"
 import { val } from "../../src/query/expression.ts"
+import { case_ } from "../../src/query/functions.ts"
 import { sql } from "../../src/query/sql.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -185,5 +190,140 @@ describe("sql template pieces print per dialect", () => {
     const out = render(dialect, () => sql`${"a"} ${sql`x = ${"b"} AND y = ${1}`} ${"c"}`)
     expect(out.sql).toBe(expected)
     expect(out.params).toEqual(["a", "b", 1, "c"])
+  })
+})
+
+describe("sql`` template — __PARAM_N__ substitution", () => {
+  const db = sumak({
+    dialect: pgDialect(),
+    schema: defineSchema({
+      tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+    }),
+  })
+
+  it("single interpolation becomes a dialect placeholder, not a literal sentinel", () => {
+    const q = db
+      .selectFrom("users")
+      .where(() => sql<boolean>`id = ${42}`)
+      .select("id")
+      .toSQL()
+    expect(q.sql).toContain("id = $1")
+    expect(q.sql).not.toContain("__PARAM")
+    expect(q.params).toEqual([42])
+  })
+
+  it("multiple interpolations combine with surrounding params at the correct offsets", () => {
+    const q = db
+      .selectFrom("users")
+      .where(({ users }) => users.name.eq("Alice"))
+      .where(() => sql<boolean>`id > ${5} AND id < ${100}`)
+      .select("id")
+      .toSQL()
+    // "Alice" is $1, then sql`` params slot in at $2 / $3
+    expect(q.sql).toContain("id > $2 AND id < $3")
+    expect(q.params).toEqual(["Alice", 5, 100])
+  })
+
+  it("MySQL uses `?` placeholders for interpolations", () => {
+    const printer = new MysqlPrinter()
+    const node: SelectNode = {
+      ...createSelectNode(),
+      from: tableRef("users"),
+      columns: [{ type: "star" }],
+      where: (sql<boolean>`id = ${7}` as any).node as ExpressionNode,
+    }
+    const r = printer.print(node)
+    expect(r.sql).toContain("id = ?")
+    expect(r.params).toEqual([7])
+  })
+
+  it("MSSQL uses `@pN` placeholders for interpolations", () => {
+    const printer = new MssqlPrinter()
+    const node: SelectNode = {
+      ...createSelectNode(),
+      from: tableRef("users"),
+      columns: [{ type: "star" }],
+      where: (sql<boolean>`id = ${7}` as any).node as ExpressionNode,
+    }
+    const r = printer.print(node)
+    expect(r.sql).toContain("id = @p0")
+    expect(r.params).toEqual([7])
+  })
+
+  it("SQLite uses `?` placeholders for interpolations", () => {
+    const printer = new SqlitePrinter()
+    const node: SelectNode = {
+      ...createSelectNode(),
+      from: tableRef("users"),
+      columns: [{ type: "star" }],
+      where: (sql<boolean>`id = ${7}` as any).node as ExpressionNode,
+    }
+    const r = printer.print(node)
+    expect(r.sql).toContain("id = ?")
+    expect(r.params).toEqual([7])
+  })
+})
+
+describe("sql`` template — complex expressions", () => {
+  it("prints the expression instead of emitting `(?)`", () => {
+    const complexExpr = case_()
+      .when(sql<boolean>`true`, 1)
+      .else_(0)
+      .end()
+    const r = new SqlitePrinter().print(sql`SELECT ${complexExpr} FROM t`.node)
+    expect(r.sql).toBe("SELECT CASE WHEN true THEN ? ELSE ? END FROM t")
+    expect(r.params).toEqual([1, 0])
+  })
+})
+
+describe("sql`` template sentinel collision", () => {
+  const db = sumak({
+    dialect: pgDialect(),
+    schema: defineSchema({
+      tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+    }),
+  })
+
+  it("user text containing the old __PARAM_0__ substring is NOT substituted", () => {
+    // The new null-byte sentinel (\x00SUMAK_PARAM_N\x00) is unreachable
+    // via normal string input, so user-supplied tokens can't be mistaken
+    // for our placeholder.
+    const q = db
+      .selectFrom("users")
+      .where(() => sql<boolean>`comment = ${"see __PARAM_0__"}`)
+      .select("id")
+      .toSQL()
+    // The user's string is a param value; the literal `__PARAM_0__`
+    // inside it stays inside the param, not embedded into the SQL.
+    expect(q.params).toContain("see __PARAM_0__")
+    // And the SQL string itself has no stray __PARAM token — just $1.
+    expect(q.sql).toContain("= $1")
+    expect(q.sql).not.toContain("__PARAM")
+  })
+})
+
+describe("nested sql`` template sentinel renumbering", () => {
+  it("inner sentinels do not collide with outer", () => {
+    const inner = sql`inner=${"INNER_VAL"}`
+    const outer = sql`SELECT ${"OUTER_VAL"}, (${inner}) FROM t`
+    const node = (outer as any).node as { sql: string; params: unknown[] }
+    expect(node.params).toEqual(["OUTER_VAL", "INNER_VAL"])
+    // Each sentinel index should appear exactly once.
+    expect(node.sql).toContain("SUMAK_PARAM_0")
+    expect(node.sql).toContain("SUMAK_PARAM_1")
+    // sanity: two distinct sentinels, not two _0
+    expect(node.sql.match(/SUMAK_PARAM_0/g)).toHaveLength(1)
+    expect(node.sql.match(/SUMAK_PARAM_1/g)).toHaveLength(1)
+  })
+
+  it("doubly nested templates keep params in order", () => {
+    const a = sql`a=${"A"}`
+    const b = sql`b=${"B"},${a}`
+    const c = sql`${"C"},${b}`
+    const node = (c as any).node as { params: unknown[]; sql: string }
+    expect(node.params).toEqual(["C", "B", "A"])
+    expect(node.sql.match(/SUMAK_PARAM_0/g)).toHaveLength(1)
+    expect(node.sql.match(/SUMAK_PARAM_1/g)).toHaveLength(1)
+    expect(node.sql.match(/SUMAK_PARAM_2/g)).toHaveLength(1)
   })
 })

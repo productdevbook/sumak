@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest"
 
 import { param } from "../../src/ast/expression.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
 import type { Dialect } from "../../src/dialect/types.ts"
 import { AllRowsError } from "../../src/errors.ts"
 import { multiTenant, optimisticLock, softDelete } from "../../src/plugin/factories.ts"
 import type { SumakPlugin } from "../../src/plugin/types.ts"
 import { and, not, or } from "../../src/query/expression.ts"
 import { sql } from "../../src/query/sql.ts"
+import { serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import type { SQLDialect } from "../../src/types.ts"
 import { createDeleteNode } from "../helpers/nodes.ts"
@@ -162,4 +165,30 @@ it("a plugin that rewrites the author's predicate does not hide it", () => {
     .where(({ users }) => users.id.eq(1))
     .toSQL()
   expect(q.sql).toBe('DELETE FROM "users" WHERE ("id" >= $1)')
+})
+
+describe("DELETE without WHERE requires explicit .allRows()", () => {
+  const db = sumak({
+    dialect: pgDialect(),
+    schema: defineSchema({
+      tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+    }),
+  })
+
+  it("throws a helpful error when .where() is omitted", () => {
+    expect(() => db.deleteFrom("users").toSQL()).toThrow(/has no WHERE after compilation/)
+  })
+
+  it(".allRows() opts in and emits the full-table DELETE", () => {
+    const q = db.deleteFrom("users").allRows().toSQL()
+    expect(q.sql).toBe('DELETE FROM "users"')
+  })
+
+  it(".where(...).toSQL() still works without .allRows()", () => {
+    const q = db
+      .deleteFrom("users")
+      .where(({ users }) => users.id.eq(1))
+      .toSQL()
+    expect(q.sql).toContain("WHERE")
+  })
 })

@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest"
 
-import { and, col, eq, lit, or } from "../../src/ast/expression.ts"
+import { and, col, eq, lit, or, param } from "../../src/ast/expression.ts"
 import type { BinaryOpNode, ExpressionNode, LiteralNode } from "../../src/ast/nodes.ts"
-import { fromCNF, normalizeExpression, toCNF } from "../../src/normalize/expression.ts"
+import { createSelectNode, tableRef } from "../../src/ast/nodes.ts"
+import {
+  fromCNF,
+  normalizeExpression,
+  toCNF,
+  flattenLogical,
+} from "../../src/normalize/expression.ts"
 
 describe("normalizeExpression", () => {
   describe("flatten AND/OR", () => {
@@ -209,3 +215,115 @@ function flattenAndResult(expr: ExpressionNode): ExpressionNode[] {
   }
   return [expr]
 }
+
+describe("normalize — EXISTS predicates over different subqueries", () => {
+  it("two different EXISTS predicates are not collapsed", async () => {
+    const { normalizeExpression } = await import("../../src/normalize/expression.ts")
+    const left: ExpressionNode = {
+      type: "exists",
+      negated: false,
+      query: {
+        ...createSelectNode(),
+        from: tableRef("a"),
+        columns: [{ type: "star" }],
+      },
+    }
+    const right: ExpressionNode = {
+      type: "exists",
+      negated: false,
+      query: {
+        ...createSelectNode(),
+        from: tableRef("b"),
+        columns: [{ type: "star" }],
+      },
+    }
+    const and: ExpressionNode = { type: "binary_op", op: "AND", left, right }
+    const after = normalizeExpression(and)
+    expect(after.type).toBe("binary_op")
+  })
+})
+
+describe("flattenAnd / flattenOr iterative — no stack overflow on 10k-deep chains", () => {
+  it("left-skewed AND chain of 10000 nodes flattens without overflow", () => {
+    // Build `leaf AND leaf AND ... AND leaf` left-associatively.
+    const leaf: ExpressionNode = eq(col("x"), param(0, 1))
+    let expr: ExpressionNode = leaf
+    for (let i = 0; i < 10000; i++) {
+      expr = { type: "binary_op", op: "AND", left: expr, right: leaf }
+    }
+    // Should not throw RangeError.
+    const flat = flattenLogical(expr)
+    expect(flat.type).toBe("binary_op")
+  })
+})
+
+describe("flattenAnd / flattenOr preserve order", () => {
+  it("deep OR chain also flattens without overflow", () => {
+    const leaf: ExpressionNode = eq(col("x"), param(0, 1))
+    let expr: ExpressionNode = leaf
+    for (let i = 0; i < 10000; i++) {
+      expr = { type: "binary_op", op: "OR", left: expr, right: leaf }
+    }
+    // No throw is the assertion.
+    flattenLogical(expr)
+  })
+})
+
+describe("constant folding preserves SQL integer division semantics", () => {
+  it("5 / 2 is NOT folded (integer division in SQL = 2, JS = 2.5)", () => {
+    const expr = {
+      type: "binary_op" as const,
+      op: "/",
+      left: { type: "literal" as const, value: 5 },
+      right: { type: "literal" as const, value: 2 },
+    }
+    const folded = normalizeExpression(expr)
+    // Binary op must remain intact, not collapse to literal 2.5.
+    expect(folded.type).toBe("binary_op")
+  })
+
+  it("5 % 2 is NOT folded when both operands are integers", () => {
+    const expr = {
+      type: "binary_op" as const,
+      op: "%",
+      left: { type: "literal" as const, value: 5 },
+      right: { type: "literal" as const, value: 2 },
+    }
+    const folded = normalizeExpression(expr)
+    expect(folded.type).toBe("binary_op")
+  })
+
+  it("5.5 / 2 is NOT folded (floating point rounds per dialect and type)", () => {
+    const expr = {
+      type: "binary_op" as const,
+      op: "/",
+      left: { type: "literal" as const, value: 5.5 },
+      right: { type: "literal" as const, value: 2 },
+    }
+    const folded = normalizeExpression(expr)
+    expect(folded.type).toBe("binary_op")
+  })
+
+  it("5 + 2 (addition) still folds — semantics are identical in JS and SQL", () => {
+    const expr = {
+      type: "binary_op" as const,
+      op: "+",
+      left: { type: "literal" as const, value: 5 },
+      right: { type: "literal" as const, value: 2 },
+    }
+    const folded = normalizeExpression(expr)
+    expect(folded).toEqual({ type: "literal", value: 7 })
+  })
+})
+
+describe("Constant folding does not fold || (dialect-divergent semantics)", () => {
+  it("'a' || 'b' stays as a binary_op", () => {
+    const folded = normalizeExpression({
+      type: "binary_op",
+      op: "||",
+      left: { type: "literal", value: "a" },
+      right: { type: "literal", value: "b" },
+    })
+    expect(folded.type).toBe("binary_op")
+  })
+})

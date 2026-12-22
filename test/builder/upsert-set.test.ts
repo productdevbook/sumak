@@ -65,3 +65,31 @@ describe("onConflict().doUpdate (plain object)", () => {
     ).toThrow(/at least one column/i)
   })
 })
+
+describe('excluded() helper produces `EXCLUDED."col"`, not `"EXCLUDED.col"`', () => {
+  const db = sumak({
+    dialect: pgDialect(),
+    schema: defineSchema({
+      tables: {
+        users: {
+          id: serial().primaryKey(),
+          email: text().notNull(),
+          name: text().notNull(),
+        },
+      },
+    }),
+  })
+
+  it("references the pseudo-table correctly in ON CONFLICT DO UPDATE", () => {
+    const q = db
+      .insertInto("users")
+      .values({ email: "a@b.com", name: "Alice" })
+      .onConflict(["email"])
+      .doUpdate(({ excluded }) => ({ name: excluded.name }))
+      .toSQL()
+    // Correct form: "excluded"."name" (two quoted identifiers).
+    // Bug form:     "excluded.name"    (one identifier with a literal dot).
+    expect(q.sql).toContain('"excluded"."name"')
+    expect(q.sql).not.toContain('"excluded.name"')
+  })
+})

@@ -13,7 +13,7 @@ Read this before you choose sumak. Every item links to the test or the benchmark
 ## What a database lacks is not imitated everywhere
 
 - MySQL has no `RETURNING`, and sumak sends no second query for it. `.exec()` returns `insertId` there. [RETURNING / OUTPUT does not compile on MySQL](../test/query/write-gates.test.ts), [mysql2 reports the OK packet's insertId](../test/query/insert-id.test.ts)
-- `mergeInto()` works on PostgreSQL and SQL Server only. [MERGE is rejected on MySQL and SQLite](../test/audit17-regressions.test.ts)
+- `mergeInto()` works on PostgreSQL and SQL Server only. [MERGE is rejected on MySQL and SQLite](../test/query/merge.test.ts)
 - D1 and Neon over HTTP have no interactive transactions; `db.batch()` is what is atomic there. [a transaction, and names db.batch() instead](../test/drivers/neon-http.test.ts), [what d1Driver refuses at the call](../test/drivers/d1.test.ts)
 - Some clients cannot stop a statement that runs, so a time limit on one is refused. [timeoutMs is refused on a statement](../test/drivers/libsql.test.ts)
 

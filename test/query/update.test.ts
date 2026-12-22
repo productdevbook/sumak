@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest"
 
+import { mysqlDialect } from "../../src/dialect/mysql.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
+import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { expr, and, exists, column } from "../../src/query/expression.ts"
 import { sql } from "../../src/query/sql.ts"
+import { serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { expectWrite, roots } from "./write-fixture.ts"
 
 describe("UPDATE SQL on every dialect", () => {
@@ -638,5 +644,42 @@ describe("UPDATE builder", () => {
         // @ts-expect-error posts is not in this statement
         .where(({ posts }) => posts.id.eq(1)),
     ).toThrow('"posts" is not a table in scope here')
+  })
+})
+
+describe("MySQL UPDATE RETURNING throws", () => {
+  it("throws UnsupportedDialectFeatureError", () => {
+    const db = sumak({
+      dialect: mysqlDialect(),
+      schema: defineSchema({
+        tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      }),
+    })
+    expect(() =>
+      // @ts-expect-error RETURNING is not available on mysql
+      db
+        .update("users")
+        .set({ name: "Bob" })
+        .where(({ users }) => users.id.eq(1))
+        .returning("id")
+        .toSQL(),
+    ).toThrow(UnsupportedDialectFeatureError)
+  })
+
+  it("PG UPDATE RETURNING still works", () => {
+    const db = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({
+        tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      }),
+    })
+    const r = db
+      .update("users")
+      .set({ name: "Bob" })
+      .where(({ users }) => users.id.eq(1))
+      .returning("id")
+      .toSQL()
+    expect(r.sql).toBe('UPDATE "users" SET "name" = $1 WHERE ("id" = $2) RETURNING "id"')
+    expect(r.params).toEqual(["Bob", 1])
   })
 })

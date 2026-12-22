@@ -293,3 +293,24 @@ describe("a JSON column under the validators plugin", () => {
     expect(seen).toEqual([{ a: 1 }])
   })
 })
+
+describe("BigInt params coerced to string for driver safety", () => {
+  const db = sumak({
+    dialect: pgDialect(),
+    schema: defineSchema({
+      tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+    }),
+  })
+
+  it("BigInt value becomes a decimal string in params", () => {
+    const big = 9007199254740993n // Number.MAX_SAFE_INTEGER + 2
+    const q = db
+      .selectFrom("users")
+      .where(({ users }) => users.id.eq(big as any))
+      .select("id")
+      .toSQL()
+    expect(q.params).toEqual(["9007199254740993"])
+    // No bare BigInt in the array — that's what PG drivers reject.
+    expect(q.params.every((p) => typeof p !== "bigint")).toBe(true)
+  })
+})

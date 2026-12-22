@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest"
 
+import type { SelectNode } from "../../src/ast/nodes.ts"
+import { createSelectNode, tableRef } from "../../src/ast/nodes.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { SqlitePrinter } from "../../src/printer/sqlite.ts"
 import { val } from "../../src/query/expression.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -83,5 +88,48 @@ describe("Lateral JOIN", () => {
       .toSQL()
     expect(q.sql).toContain("INNER JOIN")
     expect(q.sql).not.toContain("LATERAL")
+  })
+})
+
+describe("LATERAL JOIN rejection on SQLite", () => {
+  it("throws UnsupportedDialectFeatureError instead of emitting invalid SQL", () => {
+    const printer = new SqlitePrinter()
+    const sub: SelectNode = {
+      ...createSelectNode(),
+      from: tableRef("orders"),
+      columns: [{ type: "star" }],
+    }
+    const node: SelectNode = {
+      ...createSelectNode(),
+      from: tableRef("users"),
+      columns: [{ type: "star" }],
+      joins: [
+        {
+          type: "join",
+          joinType: "CROSS",
+          table: { type: "subquery", query: sub, alias: "s" },
+          lateral: true,
+        },
+      ],
+    }
+    expect(() => printer.print(node)).toThrow(UnsupportedDialectFeatureError)
+  })
+
+  it("non-lateral joins still work on SQLite", () => {
+    const sqliteDb = sumak({
+      dialect: sqliteDialect(),
+      schema: defineSchema({
+        tables: {
+          users: { id: serial().primaryKey() },
+          orders: { id: serial().primaryKey(), user_id: serial() },
+        },
+      }),
+    })
+    const r = sqliteDb
+      .selectFrom("users")
+      .innerJoin("orders", ({ users, orders }) => users.id.eq(orders.user_id))
+      .select(({ users }) => ({ id: users.id }))
+      .toSQL()
+    expect(r.sql).toContain("INNER JOIN")
   })
 })

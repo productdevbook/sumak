@@ -8,10 +8,12 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { SumakError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { MssqlPrinter } from "../../src/printer/mssql.ts"
+import { PgPrinter } from "../../src/printer/pg.ts"
 import { SqlitePrinter } from "../../src/printer/sqlite.ts"
-import { serial } from "../../src/schema/column.ts"
+import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { selectNode } from "../helpers/nodes.ts"
 import { expectSql, roots } from "../query/fixture.ts"
 
 const users = (q: (typeof roots)["pg"]) => q.selectFrom("users").select("id")
@@ -293,5 +295,174 @@ describe("INTERSECT ALL and EXCEPT ALL", () => {
     expect(() =>
       pg.selectFrom("a").select("id").intersectAll(pg.selectFrom("a").select("id")),
     ).not.toThrow()
+  })
+})
+
+describe("SELECT … UNION: ORDER BY / LIMIT / OFFSET emitted after the set-op", () => {
+  const db = sumak({
+    dialect: pgDialect(),
+    schema: defineSchema({
+      tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+    }),
+  })
+
+  it("UNION with outer ORDER BY places ORDER BY after the second SELECT", () => {
+    const q1 = db.selectFrom("users").select("id")
+    const q2 = db.selectFrom("users").select("id")
+    const r = q1.orderBy("id").union(q2).toSQL()
+    const orderIdx = r.sql.indexOf("ORDER BY")
+    const unionIdx = r.sql.indexOf("UNION")
+    expect(unionIdx).toBeGreaterThan(-1)
+    expect(orderIdx).toBeGreaterThan(-1)
+    expect(orderIdx).toBeGreaterThan(unionIdx) // ORDER BY AFTER UNION
+  })
+
+  it("UNION without outer ORDER BY — no trailing ORDER BY emitted", () => {
+    const q1 = db.selectFrom("users").select("id")
+    const q2 = db.selectFrom("users").select("id")
+    const r = q1.union(q2).toSQL()
+    expect(r.sql).not.toContain("ORDER BY")
+  })
+
+  it("three-way UNION chain emits two UNIONs, no orphan ORDER BY", () => {
+    const q1 = db.selectFrom("users").select("id")
+    const q2 = db.selectFrom("users").select("id")
+    const q3 = db.selectFrom("users").select("id")
+    const r = q1.union(q2).union(q3).toSQL()
+    const unions = (r.sql.match(/UNION/g) ?? []).length
+    expect(unions).toBe(2)
+  })
+
+  it("UNION + outer LIMIT emits LIMIT after the second SELECT", () => {
+    const q1 = db.selectFrom("users").select("id")
+    const q2 = db.selectFrom("users").select("id")
+    const r = q1.limit(10).union(q2).toSQL()
+    const limitIdx = r.sql.indexOf("LIMIT")
+    const unionIdx = r.sql.indexOf("UNION")
+    expect(limitIdx).toBeGreaterThan(unionIdx)
+  })
+})
+
+describe("MSSQL setOp ordering: UNION precedes ORDER BY + OFFSET/FETCH", () => {
+  it("SELECT ... UNION ... ORDER BY ... OFFSET/FETCH emits in valid order", () => {
+    const db = sumak({
+      dialect: mssqlDialect(),
+      schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
+    })
+    const q1 = db.selectFrom("users").select("id")
+    const q2 = db.selectFrom("users").select("id")
+    const r = q1.orderBy("id").offset(0).limit(10).union(q2).toSQL()
+    const unionIdx = r.sql.indexOf("UNION")
+    const orderIdx = r.sql.indexOf("ORDER BY")
+    const offsetIdx = r.sql.indexOf("OFFSET")
+    const fetchIdx = r.sql.indexOf("FETCH NEXT")
+    expect(unionIdx).toBeGreaterThan(-1)
+    // Order: UNION → ORDER BY → OFFSET → FETCH NEXT
+    expect(unionIdx).toBeLessThan(orderIdx)
+    expect(orderIdx).toBeLessThan(offsetIdx)
+    expect(offsetIdx).toBeLessThan(fetchIdx)
+  })
+})
+
+describe("3-way union chain still works after the MSSQL setOp reorder", () => {
+  it("q1.union(q2).union(q3) emits two UNIONs on MSSQL", () => {
+    const db = sumak({
+      dialect: mssqlDialect(),
+      schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
+    })
+    const q1 = db.selectFrom("users").select("id")
+    const q2 = db.selectFrom("users").select("id")
+    const q3 = db.selectFrom("users").select("id")
+    const r = q1.union(q2).union(q3).toSQL()
+    const unions = (r.sql.match(/UNION/g) ?? []).length
+    expect(unions).toBe(2)
+  })
+
+  it("MSSQL limit + UNION — emits FETCH NEXT (not TOP), TOP would bind only to left arm", () => {
+    const db = sumak({
+      dialect: mssqlDialect(),
+      schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
+    })
+    const q1 = db.selectFrom("users").select("id")
+    const q2 = db.selectFrom("users").select("id")
+    // limit-only (no offset) + UNION — must NOT emit `TOP N`.
+    const r = q1.orderBy("id").limit(10).union(q2).toSQL()
+    expect(r.sql).not.toContain("TOP ")
+    expect(r.sql).toContain("FETCH NEXT")
+    expect(r.sql).toContain("OFFSET")
+  })
+
+  it("MSSQL limit without UNION still uses TOP", () => {
+    const db = sumak({
+      dialect: mssqlDialect(),
+      schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
+    })
+    const r = db.selectFrom("users").select("id").limit(10).toSQL()
+    expect(r.sql).toContain("TOP ")
+  })
+})
+
+describe("UNION inner SELECT with pagination is parenthesized", () => {
+  it("inner SELECT with orderBy + limit gets parens", () => {
+    const inner = {
+      ...selectNode("posts"),
+      orderBy: [{ expr: { type: "column_ref" as const, column: "id" }, direction: "ASC" as const }],
+      limit: { type: "literal" as const, value: 5 },
+    }
+    const q = {
+      ...selectNode("posts"),
+      setOp: { op: "UNION" as const, query: inner },
+      orderBy: [
+        { expr: { type: "column_ref" as const, column: "id" }, direction: "DESC" as const },
+      ],
+      limit: { type: "literal" as const, value: 10 },
+    }
+    const r = new PgPrinter().print(q)
+    // Inner must be wrapped in parens; outer ORDER BY / LIMIT at end.
+    expect(r.sql).toMatch(
+      /UNION \(SELECT .* ORDER BY "id" ASC LIMIT \$1\) ORDER BY "id" DESC LIMIT \$2/,
+    )
+    expect(r.params).toEqual([5, 10])
+  })
+
+  it("inner SELECT without pagination stays unwrapped", () => {
+    const q = {
+      ...selectNode("posts"),
+      setOp: { op: "UNION" as const, query: selectNode("posts") },
+      orderBy: [
+        { expr: { type: "column_ref" as const, column: "id" }, direction: "DESC" as const },
+      ],
+    }
+    const r = new PgPrinter().print(q)
+    expect(r.sql).toContain("UNION SELECT")
+    expect(r.sql).not.toContain("UNION (")
+  })
+
+  it("MSSQL also wraps inner UNION arm with pagination in parens", async () => {
+    const { MssqlPrinter } = await import("../../src/printer/mssql.ts")
+    const inner = {
+      ...selectNode("posts"),
+      orderBy: [{ expr: { type: "column_ref" as const, column: "id" }, direction: "ASC" as const }],
+      limit: { type: "literal" as const, value: 5 },
+    }
+    const q = {
+      ...selectNode("posts"),
+      setOp: { op: "UNION" as const, query: inner },
+      orderBy: [
+        { expr: { type: "column_ref" as const, column: "id" }, direction: "DESC" as const },
+      ],
+    }
+    const r = new MssqlPrinter().print(q)
+    expect(r.sql).toMatch(/UNION \(SELECT .* ORDER BY \[id\] ASC.*\) ORDER BY \[id\] DESC/)
+  })
+
+  it("MSSQL refuses an ordered UNION arm without TOP or OFFSET", async () => {
+    const { MssqlPrinter } = await import("../../src/printer/mssql.ts")
+    const inner = {
+      ...selectNode("posts"),
+      orderBy: [{ expr: { type: "column_ref" as const, column: "id" }, direction: "ASC" as const }],
+    }
+    const q = { ...selectNode("posts"), setOp: { op: "UNION" as const, query: inner } }
+    expect(() => new MssqlPrinter().print(q)).toThrow(/ORDER BY in a set-operation operand/)
   })
 })

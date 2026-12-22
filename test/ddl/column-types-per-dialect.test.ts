@@ -5,9 +5,10 @@ import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
-import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { UnsupportedDialectFeatureError, SecurityError } from "../../src/errors.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { planMigration } from "../../src/migrate/runner.ts"
+import { DDLPrinter } from "../../src/printer/ddl.ts"
 import {
   bigint,
   bigserial,
@@ -31,10 +32,12 @@ import {
   timestamptz,
   uuid,
   varchar,
+  enumType,
 } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import { sumak } from "../../src/sumak.ts"
+import type { SQLDialect } from "../../src/types.ts"
 import { validateDataType } from "../../src/utils/security.ts"
 
 const dialects = {
@@ -308,5 +311,110 @@ describe("validateDataType and (max)", () => {
     expect(() => validateDataType("VARBINARY(MAX)")).not.toThrow()
     expect(() => validateDataType("nvarchar(max; DROP TABLE t)")).toThrow()
     expect(() => validateDataType("nvarchar(maximum)")).toThrow()
+  })
+})
+
+describe("enumType escapes single quotes in values", () => {
+  const ddl = (dialect: SQLDialect, ...values: [string, ...string[]]): string => {
+    const schema = defineSchema({ tables: { t: { s: enumType(...values) } } })
+    const db = sumak({
+      dialect: { mysql: () => mysqlDialect(), pg: () => pgDialect() }[dialect as "pg"](),
+      schema,
+    })
+    return planMigration(db, {}, schema).steps[0]!.sql
+  }
+
+  it("embedded single quote is doubled", () => {
+    expect(ddl("mysql", "a", "b'c")).toBe("CREATE TABLE `t` (`s` enum('a','b''c'))")
+    expect(ddl("pg", "a", "b'c")).toContain("IN ('a', 'b''c')")
+  })
+
+  it("quote-breakout payload stays inside the string literal", () => {
+    const payload = "x'); DROP TABLE users; --"
+    expect(ddl("mysql", "ok", payload)).toBe(
+      "CREATE TABLE `t` (`s` enum('ok','x''); DROP TABLE users; --'))",
+    )
+    expect(ddl("pg", "ok", payload)).toContain("'x''); DROP TABLE users; --'")
+  })
+})
+
+describe("DDL validateDataType on column definition + ALTER set_data_type", () => {
+  it("CREATE TABLE with injection payload in column type throws SecurityError", () => {
+    const node = {
+      type: "create_table" as const,
+      table: { type: "table_ref" as const, name: "users" },
+      columns: [
+        {
+          type: "column_definition" as const,
+          name: "email",
+          dataType: "VARCHAR(255); DROP TABLE audits --",
+        },
+      ],
+      constraints: [],
+    }
+    expect(() => new DDLPrinter("pg").print(node)).toThrow(SecurityError)
+  })
+
+  it("ALTER TABLE SET DATA TYPE with injection payload throws", () => {
+    const node = {
+      type: "alter_table" as const,
+      table: { type: "table_ref" as const, name: "users" },
+      actions: [
+        {
+          kind: "alter_column" as const,
+          column: "email",
+          set: {
+            type: "set_data_type" as const,
+            dataType: "VARCHAR(255); DROP TABLE audits --",
+          },
+        },
+      ],
+    }
+    expect(() => new DDLPrinter("pg").print(node)).toThrow(SecurityError)
+  })
+
+  it("uppercase ENUM('a','b') is also accepted (case-insensitive)", () => {
+    const node = {
+      type: "create_table" as const,
+      table: { type: "table_ref" as const, name: "t" },
+      columns: [
+        {
+          type: "column_definition" as const,
+          name: "status",
+          dataType: "ENUM('active','inactive')",
+        },
+      ],
+      constraints: [],
+    }
+    expect(() => new DDLPrinter("pg").print(node)).not.toThrow()
+  })
+
+  it("legitimate enumType dataType is accepted (enum('a','b'))", () => {
+    const node = {
+      type: "create_table" as const,
+      table: { type: "table_ref" as const, name: "t" },
+      columns: [
+        {
+          type: "column_definition" as const,
+          name: "status",
+          dataType: "enum('a','b')",
+        },
+      ],
+      constraints: [],
+    }
+    const r = new DDLPrinter("pg").print(node)
+    expect(r.sql).toContain("enum('a','b')")
+  })
+
+  it("common types (INTEGER, VARCHAR(255), TIMESTAMP WITH TIME ZONE, INTEGER[]) stay accepted", () => {
+    for (const t of ["INTEGER", "VARCHAR(255)", "TEXT", "TIMESTAMP WITH TIME ZONE", "INTEGER[]"]) {
+      const node = {
+        type: "create_table" as const,
+        table: { type: "table_ref" as const, name: "t" },
+        columns: [{ type: "column_definition" as const, name: "c", dataType: t }],
+        constraints: [],
+      }
+      expect(() => new DDLPrinter("pg").print(node)).not.toThrow()
+    }
   })
 })

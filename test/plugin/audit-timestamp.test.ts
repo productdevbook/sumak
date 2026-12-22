@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 
+import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { AuditTimestampPlugin } from "../../src/plugin/audit-timestamp.ts"
 import { serial, text, timestamptz } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -194,5 +196,54 @@ describe("AuditTimestampPlugin", () => {
       // updated_at appears exactly once in the SET list (the caller's value).
       expect((q.sql.match(/"updated_at"/g) ?? []).length).toBe(1)
     })
+  })
+})
+
+describe("AuditTimestampPlugin emits CURRENT_TIMESTAMP (portable)", () => {
+  it("MSSQL INSERT uses CURRENT_TIMESTAMP, not NOW()", () => {
+    const db = sumak({
+      dialect: mssqlDialect(),
+      plugins: [new AuditTimestampPlugin({ tables: ["users"] })],
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            name: text(),
+            created_at: timestamptz(),
+            updated_at: timestamptz(),
+          },
+        },
+      }),
+    })
+    const r = db
+      .insertInto("users")
+      .values({ name: "Ada" } as any)
+      .toSQL()
+    expect(r.sql).toContain("CURRENT_TIMESTAMP")
+    expect(r.sql).not.toContain("NOW()")
+  })
+
+  it("SQLite UPDATE uses CURRENT_TIMESTAMP", () => {
+    const db = sumak({
+      dialect: sqliteDialect(),
+      plugins: [new AuditTimestampPlugin({ tables: ["users"] })],
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            name: text(),
+            created_at: timestamptz(),
+            updated_at: timestamptz(),
+          },
+        },
+      }),
+    })
+    const r = db
+      .update("users")
+      .set({ name: "Bob" })
+      .where(({ users }) => users.id.eq(1))
+      .toSQL()
+    expect(r.sql).toContain("CURRENT_TIMESTAMP")
+    expect(r.sql).not.toContain("NOW()")
   })
 })

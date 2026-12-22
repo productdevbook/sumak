@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest"
 
 import type { ExpressionNode } from "../../src/ast/nodes.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
 import { val, expr, column } from "../../src/query/expression.ts"
 import type { RowSource } from "../../src/query/expression.ts"
 import { dateAdd, textSearch } from "../../src/query/functions.ts"
 import { sql } from "../../src/query/sql.ts"
+import { serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { expectWrite, roots, selects } from "./write-fixture.ts"
 
 /** The query with each alias on the node itself, as a hand-built AST may have it. */
@@ -1012,5 +1016,62 @@ describe("INSERT builder", () => {
         .fromSelect(["name", "age", "email"], star)
         .toSQL(),
     ).toThrow("named columns")
+  })
+})
+
+describe("valuesMany empty input", () => {
+  it("throws with a helpful message on empty rows array", () => {
+    const db = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({
+        tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      }),
+    })
+    expect(() => db.insertInto("users").values([])).toThrow(/at least one row/)
+  })
+
+  it("throws on .values({}) with an empty object", () => {
+    const db = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({
+        tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      }),
+    })
+    expect(() =>
+      db
+        .insertInto("users")
+        .values({} as any)
+        .build(),
+    ).toThrow(/at least one column/)
+  })
+})
+
+describe("InsertBuilder.defaultValues() refuses conflicting state", () => {
+  const db = sumak({
+    dialect: pgDialect(),
+    schema: defineSchema({ tables: { users: { id: serial().primaryKey(), name: text() } } }),
+  })
+
+  it("defaultValues() emits DEFAULT VALUES with no columns and no rows", () => {
+    const node = db.insertInto("users").defaultValues().build()
+    expect(node.columns).toEqual([])
+    expect(node.values).toEqual([])
+    expect(node.defaultValues).toBe(true)
+    const r = db.compile(node)
+    expect(r.sql).toContain("DEFAULT VALUES")
+    expect(r.sql).not.toContain('"name"')
+  })
+
+  it(".values(...).defaultValues() throws instead of mixing the two sources", () => {
+    expect(() => db.insertInto("users").values({ name: "a" }).defaultValues()).toThrow(
+      /cannot be combined with \.values\(\)/,
+    )
+  })
+
+  it(".fromSelect(q).defaultValues() throws instead of mixing the two sources", () => {
+    const source = db.selectFrom("users").select("id", "name")
+    expect(() => db.insertInto("users").fromSelect(["id", "name"], source).defaultValues()).toThrow(
+      /cannot be combined with \.fromSelect\(\)/,
+    )
   })
 })

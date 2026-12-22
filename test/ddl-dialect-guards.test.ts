@@ -6,6 +6,7 @@ import { mysqlDialect } from "../src/dialect/mysql.ts"
 import { pgDialect } from "../src/dialect/pg.ts"
 import { sqliteDialect } from "../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../src/errors.ts"
+import { DDLPrinter } from "../src/printer/ddl.ts"
 import { integer, serial, text } from "../src/schema/column.ts"
 import { defineSchema } from "../src/schema/define-schema.ts"
 import { sumak } from "../src/sumak.ts"
@@ -122,5 +123,111 @@ describe("DDL dialect guards", () => {
       const r = compileDDL(db, node)
       expect(r.sql).toContain("WHERE")
     })
+  })
+})
+
+describe("DROP VIEW / DROP INDEX CASCADE guards", () => {
+  it("PG accepts DROP VIEW ... CASCADE", () => {
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
+    const r = compileDDL(db, ddl(db).dropView("v").cascade().build())
+    expect(r.sql).toContain("CASCADE")
+  })
+
+  it("MySQL rejects DROP VIEW ... CASCADE", () => {
+    const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: {} }) })
+    expect(() => compileDDL(db, ddl(db).dropView("v").cascade().build())).toThrow(
+      UnsupportedDialectFeatureError,
+    )
+  })
+
+  it("MSSQL rejects DROP VIEW ... CASCADE", () => {
+    const db = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
+    expect(() => compileDDL(db, ddl(db).dropView("v").cascade().build())).toThrow(
+      UnsupportedDialectFeatureError,
+    )
+  })
+
+  it("MySQL rejects DROP INDEX ... CASCADE", () => {
+    const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: {} }) })
+    expect(() => compileDDL(db, ddl(db).dropIndex("idx").on("t").cascade().build())).toThrow(
+      UnsupportedDialectFeatureError,
+    )
+  })
+})
+
+describe("CREATE VIEW dialect guards", () => {
+  it("PG accepts OR REPLACE + asSelect", async () => {
+    const db = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({
+        tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      }),
+    })
+    const sel = db.selectFrom("users").select("id").build()
+    const r = compileDDL(db, ddl(db).createView("v").orReplace().asSelect(sel).build())
+    expect(r.sql).toContain("CREATE OR REPLACE VIEW")
+  })
+
+  it("MSSQL rejects OR REPLACE (has no equivalent — use ALTER VIEW)", () => {
+    const db = sumak({
+      dialect: mssqlDialect(),
+      schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
+    })
+    const sel = db.selectFrom("users").select("id").build()
+    expect(() => compileDDL(db, ddl(db).createView("v").orReplace().asSelect(sel).build())).toThrow(
+      UnsupportedDialectFeatureError,
+    )
+  })
+
+  it("SQLite rejects OR REPLACE (suggests DROP+CREATE)", () => {
+    const db = sumak({
+      dialect: sqliteDialect(),
+      schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
+    })
+    const sel = db.selectFrom("users").select("id").build()
+    expect(() => compileDDL(db, ddl(db).createView("v").orReplace().asSelect(sel).build())).toThrow(
+      UnsupportedDialectFeatureError,
+    )
+  })
+
+  it("OR REPLACE + IF NOT EXISTS together throws (mutually exclusive)", () => {
+    const db = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
+    })
+    const sel = db.selectFrom("users").select("id").build()
+    expect(() =>
+      compileDDL(db, ddl(db).createView("v").orReplace().ifNotExists().asSelect(sel).build()),
+    ).toThrow(/mutually exclusive/)
+  })
+})
+
+describe("MSSQL rejects CREATE … IF NOT EXISTS", () => {
+  const node = {
+    type: "create_table" as const,
+    table: { type: "table_ref" as const, name: "users" },
+    columns: [{ type: "column_definition" as const, name: "id", dataType: "INT" }],
+    constraints: [],
+    ifNotExists: true,
+  }
+
+  it("CREATE TABLE IF NOT EXISTS throws on MSSQL", () => {
+    expect(() => new DDLPrinter("mssql").print(node)).toThrow(UnsupportedDialectFeatureError)
+  })
+
+  it("CREATE TABLE IF NOT EXISTS works on PG", () => {
+    const r = new DDLPrinter("pg").print(node)
+    expect(r.sql).toContain("IF NOT EXISTS")
+  })
+
+  it("CREATE INDEX IF NOT EXISTS throws on MSSQL", () => {
+    const idx = {
+      type: "create_index" as const,
+      name: "idx_users_id",
+      table: "users",
+      columns: [{ column: "id" }],
+      ifNotExists: true,
+    }
+    expect(() => new DDLPrinter("mssql").print(idx)).toThrow(UnsupportedDialectFeatureError)
   })
 })

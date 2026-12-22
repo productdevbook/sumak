@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest"
 
+import type { FunctionCallNode, SelectNode } from "../../src/ast/nodes.ts"
+import { createSelectNode } from "../../src/ast/nodes.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import {
   cos,
   degrees,
@@ -18,6 +21,8 @@ import {
   sqrt,
   tan,
 } from "../../src/pg.ts"
+import { PgPrinter } from "../../src/printer/pg.ts"
+import { SqlitePrinter } from "../../src/printer/sqlite.ts"
 import { column, val } from "../../src/query/expression.ts"
 import { numeric, real, serial } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -308,5 +313,58 @@ describe("math builders compose with other expressions", () => {
     expect(q.sql).toMatch(/EXP\(/)
     expect(q.sql).toMatch(/LN\(/)
     expect(q.sql).toMatch(/LOG\(/)
+  })
+})
+
+const selectOf = (expr: SelectNode["columns"][0]): SelectNode => ({
+  ...createSelectNode(),
+  columns: [expr],
+  from: { type: "table_ref", name: "t" },
+})
+
+describe("GREATEST / LEAST rewrites on SQLite", () => {
+  const greatest: FunctionCallNode = {
+    type: "function_call",
+    name: "GREATEST",
+    args: [
+      { type: "column_ref", column: "a" },
+      { type: "column_ref", column: "b" },
+    ],
+  }
+  const least: FunctionCallNode = {
+    type: "function_call",
+    name: "LEAST",
+    args: [
+      { type: "column_ref", column: "a" },
+      { type: "column_ref", column: "b" },
+    ],
+  }
+
+  it("SQLite GREATEST → MAX(a, b)", () => {
+    const r = new SqlitePrinter().print(selectOf(greatest))
+    expect(r.sql).toContain("MAX(")
+    expect(r.sql).not.toContain("GREATEST")
+  })
+
+  it("SQLite LEAST → MIN(a, b)", () => {
+    const r = new SqlitePrinter().print(selectOf(least))
+    expect(r.sql).toContain("MIN(")
+    expect(r.sql).not.toContain("LEAST")
+  })
+
+  it("PG GREATEST stays GREATEST (native)", () => {
+    const r = new PgPrinter().print(selectOf(greatest))
+    expect(r.sql).toContain("GREATEST(")
+  })
+
+  it("SQLite GREATEST with 1 arg throws (would collapse to aggregate)", () => {
+    const oneArg: FunctionCallNode = {
+      type: "function_call",
+      name: "GREATEST",
+      args: [{ type: "column_ref", column: "a" }],
+    }
+    expect(() => new SqlitePrinter().print(selectOf(oneArg))).toThrow(
+      UnsupportedDialectFeatureError,
+    )
   })
 })

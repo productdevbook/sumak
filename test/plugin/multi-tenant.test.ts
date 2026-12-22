@@ -254,3 +254,67 @@ describe("MultiTenantPlugin", () => {
     }
   })
 })
+
+describe("MultiTenant MERGE idempotency flag", () => {
+  it("registering the plugin twice does not duplicate the tenant guard", () => {
+    const plugin = new MultiTenantPlugin({ tables: ["users"], tenantId: 42 })
+    const db = sumak({
+      dialect: pgDialect(),
+      plugins: [plugin, new MultiTenantPlugin({ tables: ["users"], tenantId: 42 })],
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            name: text().notNull(),
+            tenant_id: integer().defaultTo(0),
+          },
+          staging: { id: serial().primaryKey(), name: text().notNull() },
+        },
+      }),
+    })
+    const q = db
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenMatched()
+      .update({ name: "x" })
+      .toSQL()
+    // tenant_id appears only in the ON target guard (one occurrence).
+    const matches = q.sql.match(/"tenant_id"/g) ?? []
+    expect(matches.length).toBe(1)
+  })
+})
+
+describe("MultiTenantPlugin traverses CTEs and subqueries", () => {
+  const plugin = new MultiTenantPlugin({ tables: ["users"], tenantId: 42 })
+  const db = sumak({
+    dialect: pgDialect(),
+    plugins: [plugin],
+    schema: defineSchema({
+      tables: {
+        users: { id: serial().primaryKey(), name: text(), tenant_id: integer() },
+        posts: { id: serial().primaryKey(), user_id: integer(), tenant_id: integer() },
+      },
+    }),
+  })
+
+  it("filters tenant_id inside a CTE over a target table", () => {
+    const cte = db.selectFrom("users").select("id", "name")
+    const r = db.selectFrom("posts").with("active_users", cte).select("id").toSQL()
+    // CTE body must filter tenant_id; without this the outer query
+    // was shielded but the CTE leaked every tenant's rows.
+    expect(r.sql).toMatch(
+      /WITH "active_users" AS \(SELECT "id", "name" FROM "users" WHERE \("tenant_id" = \$1\)\)/,
+    )
+    expect(r.params).toContain(42)
+  })
+
+  it("filter is applied exactly once — not re-injected on re-walk", () => {
+    const cte = db.selectFrom("users").select("id")
+    const r = db.selectFrom("posts").with("u", cte).select("id").toSQL()
+    // Exactly one `tenant_id = $N` predicate inside the CTE. Without
+    // the MultiTenantApplied idempotency flag the walker re-applied
+    // the plugin on recursion and emitted `tenant_id=$1 AND tenant_id=$2`.
+    const matches = r.sql.match(/"tenant_id" = \$\d+/g) ?? []
+    expect(matches).toHaveLength(1)
+  })
+})

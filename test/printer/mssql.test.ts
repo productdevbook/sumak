@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import { col, eq, lit, param, star } from "../../src/ast/expression.ts"
 import type { DeleteNode, InsertNode, SelectNode, UpdateNode } from "../../src/ast/nodes.ts"
 import { createSelectNode } from "../../src/ast/nodes.ts"
+import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { MssqlPrinter } from "../../src/printer/mssql.ts"
 import { createDeleteNode, createInsertNode, createUpdateNode } from "../helpers/nodes.ts"
 
@@ -398,5 +399,119 @@ describe("MssqlPrinter", () => {
     expect(printer().print(node).sql).toBe(
       "SELECT CASE WHEN (1=1) THEN 1 ELSE 0 END, CASE [active] WHEN 1 THEN @p0 END FROM [users] INNER JOIN [posts] ON (1=1) WHERE ((NOT (1=0)) AND ([active] = 1)) HAVING (1=0)",
     )
+  })
+})
+
+describe("MSSQL OUTPUT clause handles qualified star", () => {
+  const printer = new MssqlPrinter()
+
+  it("INSERT … OUTPUT INSERTED.* for bare star", () => {
+    const node: InsertNode = {
+      ...createInsertNode({ type: "table_ref", name: "users" }),
+      columns: ["name"],
+      values: [[param(0, "Alice")]],
+      returning: [star()],
+    }
+    const r = printer.print(node)
+    expect(r.sql).toContain("OUTPUT INSERTED.*")
+    expect(r.sql).not.toContain('INSERTED."')
+  })
+
+  it("INSERT … OUTPUT INSERTED.[users].* for table-qualified star", () => {
+    const node: InsertNode = {
+      ...createInsertNode({ type: "table_ref", name: "users" }),
+      columns: ["name"],
+      values: [[param(0, "Alice")]],
+      returning: [{ type: "star", table: "users" }],
+    }
+    const r = printer.print(node)
+    // MSSQL pseudo-tables (INSERTED/DELETED) cannot be
+    // qualified by a base table name — three-part `INSERTED.<tbl>.*`
+    // is a SQL Server parse error. Drop the caller's qualifier.
+    expect(r.sql).toContain("OUTPUT INSERTED.*")
+    expect(r.sql).not.toContain("INSERTED.[users].*")
+  })
+
+  it("DELETE … OUTPUT DELETED.* for table-qualified star", () => {
+    const node: DeleteNode = {
+      ...createDeleteNode({ type: "table_ref", name: "users" }),
+      returning: [{ type: "star", table: "users" }],
+      where: eq(col("id"), param(0, 1)),
+    }
+    const r = printer.print(node)
+    expect(r.sql).toContain("OUTPUT DELETED.*")
+    expect(r.sql).not.toContain("DELETED.[users].*")
+  })
+
+  it("INSERT OUTPUT with non-star column nodes still prefixes correctly", () => {
+    const node: InsertNode = {
+      ...createInsertNode({ type: "table_ref", name: "users" }),
+      columns: ["name"],
+      values: [[param(0, "Alice")]],
+      returning: [col("id"), col("name")],
+    }
+    const r = printer.print(node)
+    expect(r.sql).toContain("INSERTED.[id]")
+    expect(r.sql).toContain("INSERTED.[name]")
+  })
+})
+
+describe("MSSQL UPDATE/DELETE with LIMIT/ORDER BY", () => {
+  it("UPDATE with limit goes through a CTE with TOP", () => {
+    const upd: UpdateNode = {
+      ...createUpdateNode({ type: "table_ref", name: "t" }),
+      set: [{ column: "c", value: { type: "literal", value: 1 } }],
+      limit: { type: "literal", value: 10 },
+    }
+    expect(new MssqlPrinter().print(upd).sql).toBe(
+      "WITH [sumak_rows] AS (SELECT TOP (@p0) * FROM [t]) UPDATE [sumak_rows] SET [c] = 1",
+    )
+  })
+
+  it("DELETE with orderBy and no limit throws UnsupportedDialectFeatureError", () => {
+    const del: DeleteNode = {
+      ...createDeleteNode({ type: "table_ref", name: "t" }),
+      orderBy: [
+        {
+          expr: { type: "column_ref", column: "id" },
+          direction: "ASC",
+        },
+      ],
+    }
+    expect(() => new MssqlPrinter().print(del)).toThrow(UnsupportedDialectFeatureError)
+  })
+
+  it("UPDATE without limit/orderBy still works", () => {
+    const upd: UpdateNode = {
+      ...createUpdateNode({ type: "table_ref", name: "t" }),
+      set: [{ column: "c", value: { type: "literal", value: 1 } }],
+    }
+    const r = new MssqlPrinter().print(upd)
+    expect(r.sql).toBe("UPDATE [t] SET [c] = 1")
+  })
+})
+
+describe("MSSQL OUTPUT drops table qualifier on star (pseudo-tables only)", () => {
+  it("INSERT ... RETURNING star('orders') → OUTPUT INSERTED.*", () => {
+    const node: InsertNode = {
+      ...createInsertNode({ type: "table_ref", name: "orders" }),
+      columns: ["name"],
+      values: [[{ type: "literal", value: "x" }]],
+      returning: [{ type: "star", table: "orders" }],
+    }
+    const r = new MssqlPrinter().print(node)
+    expect(r.sql).toContain("OUTPUT INSERTED.*")
+    expect(r.sql).not.toContain("INSERTED.[orders].*")
+  })
+
+  it("bare RETURNING * → OUTPUT INSERTED.*", () => {
+    const node: InsertNode = {
+      ...createInsertNode({ type: "table_ref", name: "orders" }),
+      columns: ["name"],
+      values: [[{ type: "literal", value: "x" }]],
+      returning: [{ type: "star" }],
+    }
+    const r = new MssqlPrinter().print(node)
+    expect(r.sql).toContain("OUTPUT INSERTED.*")
   })
 })
