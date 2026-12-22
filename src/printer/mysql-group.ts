@@ -13,6 +13,31 @@ const AGGREGATES: ReadonlySet<string> = new Set([
   "JSON_OBJECTAGG",
 ])
 
+class FindAggregate extends ASTWalker {
+  found = false
+
+  override visitSelect(node: SelectNode): SelectNode {
+    return node
+  }
+
+  override visitExpression(expr: ExpressionNode): ExpressionNode {
+    if (
+      expr.type === "window_function" ||
+      (expr.type === "function_call" && AGGREGATES.has(expr.name.toUpperCase()))
+    ) {
+      this.found = true
+    }
+    return this.found ? expr : super.visitExpression(expr)
+  }
+}
+
+/** Such an output is not what a GROUP BY of its name means: the name is that of a column. */
+function isAggregated(expr: ExpressionNode): boolean {
+  const aggregate = new FindAggregate()
+  aggregate.visitExpression(expr)
+  return aggregate.found
+}
+
 /** Puts `MAX()` around the copies of the keys, unless they stand in an aggregate already. */
 class AggregateCopies extends ASTWalker {
   readonly #keys: readonly ExpressionNode[]
@@ -68,7 +93,7 @@ class AggregateCopies extends ASTWalker {
  */
 export function withoutGroupCopies(node: SelectNode, engine: Engine): SelectNode {
   if (node.groupBy.length === 0 && !node.distinct) return node
-  const grouped = groupedExpressions(node)
+  const grouped = groupedExpressions(node).filter((key) => !isAggregated(key))
   const shared = grouped.filter(sharesValue)
   const distinct = node.distinct ? node.columns.map(withoutAlias).filter(sharesValue) : []
   const rollup = node.groupBy.some((item) => item.type === "grouping")
