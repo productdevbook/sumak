@@ -103,6 +103,7 @@ const PG: Readonly<Record<string, DbErrorKind>> = {
   "57P01": "connection",
   "57P02": "connection",
   "57P03": "connection",
+  "57P05": "connection",
 }
 
 const MYSQL: Readonly<Record<string, DbErrorKind>> = {

@@ -13,6 +13,10 @@ export interface PgliteDatabase extends PgliteQueryable {
   transaction<T>(fn: (tx: PgliteQueryable) => Promise<T>): Promise<T>;
   /** Closes the database; `db.close()` calls it. */
   close?(): unknown;
+  listen?(channel: string, callback: (payload: string) => void): Promise<unknown>;
+  unlisten?(channel: string, callback?: (payload: string) => void): Promise<void>;
+  /** Every notification, with the channel as PostgreSQL names it. */
+  onNotification?(callback: (channel: string, payload: string) => void): () => void;
 }
 ````
 

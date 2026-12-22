@@ -36,6 +36,7 @@ const codes: Record<SQLDialect, Case[]> = {
     ["connection", "57P01"],
     ["connection", "57P02"],
     ["connection", "57P03"],
+    ["connection", "57P05"],
     ["connection", "ECONNRESET"],
     ["connection", "ECONNREFUSED"],
     ["connection", "ETIMEDOUT"],

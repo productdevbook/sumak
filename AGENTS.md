@@ -40,7 +40,7 @@ The tree below is generated from `git ls-files src`: `bun run agents:tree` rewri
 ```
 src/
   ddl.ts errors.ts index.ts introspect.ts migrate.ts mssql.ts mysql.ts otel.ts pg.ts problem.ts
-  security.ts sql.ts sqlite.ts sumak.ts testing.ts types.ts validate.ts
+  replicas.ts security.ts sql.ts sqlite.ts sumak.ts testing.ts types.ts validate.ts
 src/ast/
   ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts hints.ts injected.ts mssql-action.ts
   nodes.ts output-name.ts parameterless.ts role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
@@ -62,10 +62,10 @@ src/dialect/
   capabilities.ts features.ts make.ts mssql.ts mysql.ts pg.ts sqlite.ts types.ts version.ts
 src/driver/
   batch.ts callbacks.ts capabilities.ts close.ts controlled.ts execute.ts insert-id.ts lease.ts
-  limit.ts listeners.ts log.ts native-error.ts redact.ts result-plan.ts result-sources.ts retry.ts
-  row-validation.ts scope.ts settings.ts statement.ts transaction.ts types.ts wrap-error.ts
+  limit.ts listen.ts listeners.ts log.ts native-error.ts redact.ts result-plan.ts result-sources.ts
+  retry.ts row-validation.ts scope.ts settings.ts statement.ts transaction.ts types.ts wrap-error.ts
 src/drivers/
-  better-sqlite3.ts buffer.ts bun-sql.ts bun-sqlite.ts d1.ts init.ts lend.ts libsql.ts
+  better-sqlite3.ts buffer.ts bun-sql.ts bun-sqlite.ts d1.ts init.ts lend.ts libsql.ts listen.ts
   mssql-stream.ts mssql.ts mysql2-stream.ts mysql2.ts neon-http.ts node-sqlite.ts pg-copy.ts
   pg-named.ts pg-read.ts pg-stream.ts pg-text.ts pg.ts pglite.ts postgres-js.ts ready.ts
   sqlite-values.ts sqlite.ts

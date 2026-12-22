@@ -14,6 +14,7 @@ import { abortError, withSignal } from "../driver/types.ts"
 import { InvalidConfigError, TransactionRolledBackError } from "../errors.ts"
 import { echo } from "../utils/quote.ts"
 import { onceInSession } from "./init.ts"
+import { connectionLost } from "./listen.ts"
 import { pgText } from "./pg-text.ts"
 import { ready } from "./ready.ts"
 
@@ -65,6 +66,12 @@ export interface BunSqlClient extends BunSqlQueryable {
   reserve(options?: { signal?: AbortSignal }): Promise<BunSqlReserved>
   /** Closes the pool once its queries are done; `db.close()` calls it. */
   close(): Promise<void>
+  /** PostgreSQL only: listens on a connection of its own, which it opens again when it is lost. */
+  listen?(
+    channel: string,
+    onnotify: (payload: string) => void,
+    onlisten?: () => void,
+  ): Promise<{ unlisten(): Promise<void> }>
 }
 
 /**
@@ -211,7 +218,8 @@ interface Lent {
  * that of `sql.options.adapter`. Needs Bun 1.5.0.
  *
  * On PostgreSQL a signal or a time limit cancels the statement on the server and `db.copyInto()`
- * sends its rows with `COPY`. On MySQL the call rejects and the statement runs on, and rows are
+ * sends its rows with `COPY`; the listeners of `db.listen()` share one connection next to the pool,
+ * and one learns that it was lost when Bun has a new one. On MySQL the call rejects and the statement runs on, and rows are
  * inserted. `Bun.SQL` has no cursors, so `.stream()` is refused.
  *
  * ```ts
@@ -256,6 +264,7 @@ export function bunSqlDriver<Sql extends BunSqlClient>(
       namedStatements: false,
       settings: true,
       copy: pg,
+      ...(pg && sql.listen ? { listen: true } : {}),
     },
   } satisfies Pick<Driver, "name" | "capabilities">
 
@@ -439,6 +448,20 @@ export function bunSqlDriver<Sql extends BunSqlClient>(
     },
     pin: <T>(fn: (conn: Driver) => Promise<T>, options: DriverPinOptions = {}): Promise<T> =>
       checkout(options.signal, (on, held) => fn(bind(on, held))),
+    ...(pg && sql.listen
+      ? ({
+          async listen(channel, { signal, onMessage, onLost }) {
+            await ready(signal, undefined)
+            let listening = false
+            const subscription = await sql.listen!(channel, onMessage, () => {
+              // Bun says nothing of a lost connection, and calls this again once it has a new one.
+              if (listening) onLost(connectionLost("ERR_POSTGRES_CONNECTION_CLOSED"))
+              listening = true
+            })
+            return () => subscription.unlisten()
+          },
+        } satisfies Pick<Driver, "listen">)
+      : {}),
     close: () => sql.close(),
   }
 }

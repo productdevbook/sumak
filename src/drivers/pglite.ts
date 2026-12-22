@@ -3,6 +3,7 @@ import { beginStatements } from "../driver/transaction.ts"
 import type { Driver, DriverCallOptions, Row } from "../driver/types.ts"
 import { TransactionRolledBackError } from "../errors.ts"
 import { once } from "./init.ts"
+import { channelName } from "./listen.ts"
 import { ready } from "./ready.ts"
 
 /** What sumak calls on a PGlite instance and on the transaction it hands out. */
@@ -20,6 +21,10 @@ export interface PgliteDatabase extends PgliteQueryable {
   transaction<T>(fn: (tx: PgliteQueryable) => Promise<T>): Promise<T>
   /** Closes the database; `db.close()` calls it. */
   close?(): unknown
+  listen?(channel: string, callback: (payload: string) => void): Promise<unknown>
+  unlisten?(channel: string, callback?: (payload: string) => void): Promise<void>
+  /** Every notification, with the channel as PostgreSQL names it. */
+  onNotification?(callback: (channel: string, payload: string) => void): () => void
 }
 
 /**
@@ -72,6 +77,7 @@ export function pgliteDriver<Pg extends PgliteDatabase>(
   options: PgliteDriverOptions<Pg> = {},
 ): Driver {
   const setUp = once(options.init?.bind(options), (connection: Pg) => connection)
+  const listens = pg.listen && pg.unlisten && pg.onNotification
 
   const says = {
     name: "pgliteDriver",
@@ -86,6 +92,7 @@ export function pgliteDriver<Pg extends PgliteDatabase>(
       namedStatements: false,
       settings: true,
       copy: false,
+      ...(listens ? { listen: true } : {}),
     },
   } satisfies Pick<Driver, "name" | "connection" | "capabilities">
 
@@ -149,6 +156,30 @@ export function pgliteDriver<Pg extends PgliteDatabase>(
         return value
       })
     },
+    ...(listens
+      ? ({
+          async listen(channel, { signal, onMessage }) {
+            await start(signal)
+            // PGlite reads a channel as SQL and drops the quotes in the function it returns.
+            const quoted = channelName(channel)
+            const own = (): void => {}
+            const off = pg.onNotification!((name, payload) => {
+              if (name === channel) onMessage(payload)
+            })
+            try {
+              await pg.listen!(quoted, own)
+            } catch (error) {
+              off()
+              throw error
+            }
+            return async () => {
+              off()
+              // Waits for the transaction on the only connection, which may be waiting for this.
+              pg.unlisten!(quoted, own).catch(() => {})
+            }
+          },
+        } satisfies Pick<Driver, "listen">)
+      : {}),
     ...(typeof pg.close === "function"
       ? {
           close: async () => {
