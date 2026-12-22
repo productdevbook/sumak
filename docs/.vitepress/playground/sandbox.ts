@@ -1,4 +1,5 @@
 import type { RunResult } from "./evaluate.ts"
+import { MAX_OUTPUT, shorten } from "./limits.ts"
 import type { PlaygroundState } from "./state.ts"
 
 const POLICY =
@@ -7,16 +8,23 @@ const POLICY =
 /**
  * The frame has an origin of its own, so it reaches neither the page nor its storage, and its
  * policy blocks every request. The code runs in a worker of the frame, so a loop without an end
- * does not stop the page.
+ * does not stop the page; the frame passes on the first answer only, and no more of it than the
+ * page shows.
  */
 export const FRAME = `<!doctype html>
 <meta http-equiv="Content-Security-Policy" content="${POLICY}">
 <script>
+const cut = (value) => typeof value === "string" ? value.slice(0, ${MAX_OUTPUT + 1}) : undefined
+const answer = ({ ok, sql, params, error }) =>
+  parent.postMessage({ ok: ok === true, sql: cut(sql), params: cut(params), error: cut(error) }, "*")
 addEventListener("message", ({ source, data }) => {
   if (source !== parent) return
   const worker = new Worker(URL.createObjectURL(new Blob([data.runtime], { type: "text/javascript" })))
-  worker.onmessage = (event) => parent.postMessage(event.data, "*")
-  worker.onerror = (event) => parent.postMessage({ ok: false, error: event.message || "The worker failed." }, "*")
+  worker.onmessage = (event) => {
+    worker.terminate()
+    answer(event.data ?? {})
+  }
+  worker.onerror = (event) => answer({ error: event.message || "The worker failed." })
   worker.postMessage(data.state)
 }, { once: true })
 </script>`
@@ -25,8 +33,9 @@ addEventListener("message", ({ source, data }) => {
 export function readResult(data: unknown): RunResult {
   const { ok, sql, params, error } = (data ?? {}) as Record<string, unknown>
   if (ok === true && typeof sql === "string" && typeof params === "string")
-    return { ok, sql, params }
-  return { ok: false, error: typeof error === "string" ? error : "The sandbox gave no result." }
+    return { ok, sql: shorten(sql, MAX_OUTPUT), params: shorten(params, MAX_OUTPUT) }
+  const reason = typeof error === "string" ? error : "The sandbox gave no result."
+  return { ok: false, error: shorten(reason, MAX_OUTPUT) }
 }
 
 /** Runs compiled code in a frame that is removed when it answers or after `timeoutMs`. */

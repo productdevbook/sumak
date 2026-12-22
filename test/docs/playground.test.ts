@@ -3,7 +3,10 @@ import { existsSync, readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { parse } from "yaml"
 
+import { startCalls } from "../../docs/.vitepress/playground/calls.ts"
+import type { Port } from "../../docs/.vitepress/playground/calls.ts"
 import { evaluate, printParams } from "../../docs/.vitepress/playground/evaluate.ts"
+import { MAX_OUTPUT } from "../../docs/.vitepress/playground/limits.ts"
 import { FRAME, readResult } from "../../docs/.vitepress/playground/sandbox.ts"
 import {
   decodeState,
@@ -163,6 +166,153 @@ describe("the sandbox", () => {
     expect(readResult({ ok: false, error: "x" })).toEqual({ ok: false, error: "x" })
     for (const data of [undefined, null, 1, "x", { ok: true, sql: {} }, { error: {} }])
       expect(readResult(data)).toEqual({ ok: false, error: "The sandbox gave no result." })
+  })
+
+  it("cuts an answer that is too long to draw", () => {
+    const long = "x".repeat(MAX_OUTPUT + 5)
+    const shown = `${"x".repeat(MAX_OUTPUT)}…`
+    expect(readResult({ ok: true, sql: long, params: long })).toEqual({
+      ok: true,
+      sql: shown,
+      params: shown,
+    })
+    expect(readResult({ ok: false, error: long })).toEqual({ ok: false, error: shown })
+  })
+
+  it("passes on the first answer only, cut, and stops the worker", () => {
+    interface FakeWorker {
+      onmessage?: (event: { data: unknown }) => void
+      onerror?: (event: { message: string }) => void
+    }
+    const [, script] = /<script>([\s\S]*)<\/script>/.exec(FRAME)!
+    const open = () => {
+      const sent: unknown[] = []
+      const parent = { postMessage: (data: unknown) => void sent.push(data) }
+      const workers: FakeWorker[] = []
+      let stopped = 0
+      type Receive = (event: { source: unknown; data: object }) => void
+      const receivers: Receive[] = []
+      class Worker implements FakeWorker {
+        onmessage?: FakeWorker["onmessage"]
+        onerror?: FakeWorker["onerror"]
+        constructor() {
+          workers.push(this)
+        }
+        postMessage(): void {}
+        terminate(): void {
+          stopped++
+        }
+      }
+      new Function("addEventListener", "Worker", "URL", "Blob", "parent", script!)(
+        (...args: [string, Receive]) => void receivers.push(args[1]),
+        Worker,
+        { createObjectURL: () => "blob:x" },
+        class {},
+        parent,
+      )
+      const receive = receivers[0]!
+      receive({ source: {}, data: {} })
+      expect(workers).toHaveLength(0)
+      receive({ source: parent, data: {} })
+      return { sent, worker: workers[0]!, stopped: () => stopped }
+    }
+
+    const long = "x".repeat(MAX_OUTPUT * 2)
+    const first = open()
+    first.worker.onmessage!({ data: { ok: true, sql: long, params: {}, more: [1] } })
+    expect(first.stopped()).toBe(1)
+    expect(first.sent).toEqual([
+      { ok: true, sql: "x".repeat(MAX_OUTPUT + 1), params: undefined, error: undefined },
+    ])
+    expect(Object.keys(first.sent[0]!)).toEqual(["ok", "sql", "params", "error"])
+
+    const second = open()
+    second.worker.onmessage!({ data: null })
+    expect(readResult(second.sent[0])).toEqual({ ok: false, error: "The sandbox gave no result." })
+
+    const third = open()
+    third.worker.onerror!({ message: "boom" })
+    expect(readResult(third.sent[0])).toEqual({ ok: false, error: "boom" })
+  })
+})
+
+describe("the calls of the TypeScript worker", () => {
+  const LIMIT = 40
+  const passed = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+  class FakePort implements Port {
+    readonly posted: { id: number; method: string }[] = []
+    readonly listeners: Record<string, (event: object) => void> = {}
+    stopped = false
+    postMessage(message: unknown): void {
+      this.posted.push(message as { id: number; method: string })
+    }
+    terminate(): void {
+      this.stopped = true
+    }
+    addEventListener(type: string, listener: (event: any) => void): void {
+      this.listeners[type] = listener
+    }
+    send(data: object): void {
+      this.listeners.message!({ data })
+    }
+  }
+
+  const start = () => {
+    const ports: FakePort[] = []
+    const calls = startCalls(() => {
+      const port = new FakePort()
+      ports.push(port)
+      return port
+    }, LIMIT)
+    return { ports, calls }
+  }
+
+  it("give each answer to its call", async () => {
+    const { ports, calls } = start()
+    ports[0]!.send({ ready: true })
+    const [a, b] = [calls.call("compile", []), calls.call("problems", [])]
+    ports[0]!.send({ id: 2, value: "b" })
+    ports[0]!.send({ id: 1, error: "a" })
+    await expect(a).rejects.toThrow("a")
+    await expect(b).resolves.toBe("b")
+    await passed(LIMIT * 2)
+    expect(ports.map((port) => port.stopped)).toEqual([false])
+  })
+
+  it("stop a type check without an end, and the next call has a new worker", async () => {
+    const { ports, calls } = start()
+    ports[0]!.send({ ready: true })
+    const stuck = Promise.allSettled([calls.call("problems", []), calls.call("compile", [])])
+    expect((await stuck).map((result) => result.status)).toEqual(["rejected", "rejected"])
+    expect(ports[0]!.stopped).toBe(true)
+
+    const next = calls.call("compile", [])
+    expect(ports).toHaveLength(2)
+    ports[1]!.send({ ready: true })
+    ports[1]!.send({ id: ports[1]!.posted[0]!.id, value: "compiled" })
+    await expect(next).resolves.toBe("compiled")
+    calls.stop()
+  })
+
+  it("wait for a worker that is still loading", async () => {
+    const { ports, calls } = start()
+    const slow = calls.call("problems", [])
+    await passed(LIMIT * 2)
+    expect(ports[0]!.stopped).toBe(false)
+    ports[0]!.send({ ready: true })
+    ports[0]!.send({ id: 1, value: [] })
+    await expect(slow).resolves.toEqual([])
+  })
+
+  it("fail when the worker does not load, and try again on the next call", async () => {
+    const { ports, calls } = start()
+    const failed = calls.call("problems", [])
+    ports[0]!.listeners.error!({})
+    await expect(failed).rejects.toThrow("its worker did not load")
+    void calls.call("problems", [])
+    expect(ports).toHaveLength(2)
+    calls.stop()
   })
 })
 

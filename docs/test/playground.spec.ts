@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net"
 import { expect, test } from "@playwright/test"
 import type { Locator, Page, Response } from "@playwright/test"
 
+import { MAX_OUTPUT } from "../.vitepress/playground/limits.ts"
 import {
   decodeState,
   DEFAULT_STATE,
@@ -156,6 +157,20 @@ test("a loop without an end is stopped", async ({ page }) => {
   await runButton(page).click()
   await expect(page.getByTestId("status")).toHaveText("Running.")
   await expect(page.getByTestId("error")).toHaveText("Stopped after 5 seconds.")
+  await expect(page.locator("iframe")).toHaveCount(0)
+})
+
+test("a URL cannot fill the page with problems or output", async ({ page }) => {
+  await open(page, fragment({ query: "nope;\n".repeat(5000) }))
+  await expect(page.getByTestId("problems").getByRole("listitem")).toHaveCount(50)
+
+  await page.goto("about:blank")
+  const flood =
+    'for (let i = 0; i < 20; i++) postMessage({ ok: true, sql: "x".repeat(5_000_000), params: "[]" })'
+  await open(page, fragment({ query: flood }))
+  await runButton(page).click()
+  await expect(page.getByTestId("params")).toHaveText("[]")
+  expect((await page.getByTestId("sql").textContent())!.length).toBe(MAX_OUTPUT + 1)
   await expect(page.locator("iframe")).toHaveCount(0)
 })
 

@@ -1,5 +1,6 @@
 import ts from "typescript-in-browser"
 
+import { MAX_MESSAGE, MAX_PROBLEMS, shorten } from "./limits.ts"
 import { DIALECTS } from "./state.ts"
 import type { DialectId, PlaygroundState } from "./state.ts"
 
@@ -84,16 +85,15 @@ export function createService(library: Readonly<Record<string, string>>) {
   }
 
   const problemsOf = (file: EditorFile): Problem[] =>
-    [
-      ...service.getSyntacticDiagnostics(path(file)),
-      ...service.getSemanticDiagnostics(path(file)),
-    ].map(({ start = 0, length = 0, file: source, messageText }) => ({
-      file,
-      line: (source?.getLineAndCharacterOfPosition(start).line ?? 0) + 1,
-      from: start,
-      to: start + length,
-      message: ts.flattenDiagnosticMessageText(messageText, "\n"),
-    }))
+    [...service.getSyntacticDiagnostics(path(file)), ...service.getSemanticDiagnostics(path(file))]
+      .slice(0, MAX_PROBLEMS)
+      .map(({ start = 0, length = 0, file: source, messageText }) => ({
+        file,
+        line: (source?.getLineAndCharacterOfPosition(start).line ?? 0) + 1,
+        from: start,
+        to: start + length,
+        message: shorten(ts.flattenDiagnosticMessageText(messageText, "\n"), MAX_MESSAGE),
+      }))
 
   const toCommonJs = (text: string): string =>
     ts.transpileModule(text, {
@@ -122,7 +122,8 @@ export function createService(library: Readonly<Record<string, string>>) {
         ts.displayPartsToString(part),
       )
       const { start, length } = found.textSpan
-      return { from: start, to: start + length, text: parts.filter(Boolean).join("\n\n") }
+      const text = shorten(parts.filter(Boolean).join("\n\n"), MAX_MESSAGE)
+      return { from: start, to: start + length, text }
     },
     /** The editors as CommonJS, with their types removed and nothing checked. */
     compile(state: PlaygroundState): PlaygroundState {
