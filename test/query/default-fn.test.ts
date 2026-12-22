@@ -96,6 +96,19 @@ describe("$defaultFn", () => {
     })
   })
 
+  it("rows with the same columns in another order keep their values", () => {
+    expect(
+      pg
+        .insertInto("notes")
+        .values([
+          { id: "x", noteBody: "a", nickName: "n", editCount: 1 },
+          { editCount: 2, nickName: "m", noteBody: "b", id: "y" },
+        ])
+        .toSQL().params,
+    ).toEqual(["x", "a", "n", 1, "y", "b", "m", 2])
+    expect(calls).toMatchObject({ id: 0, nick: 0 })
+  })
+
   it("never runs when the builder is made, and runs again at every call", () => {
     const query = pg.insertInto("notes").values({ noteBody: "a" })
     expect(calls.id).toBe(0)
