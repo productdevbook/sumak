@@ -40,6 +40,7 @@ import {
 } from "../errors.ts"
 import { LateValue, lateDefaultsActive, withLateDefaults } from "../plugin/late-bound.ts"
 import type { Problem } from "../problem.ts"
+import type { Codec } from "../schema/codec.ts"
 import type { ColumnBuilder } from "../schema/column.ts"
 import type { StandardSchemaV1 } from "../schema/standard-schema.ts"
 import type { IndexDef, TableConstraints } from "../schema/table.ts"
@@ -322,6 +323,63 @@ export function valueNode(value: unknown, target?: WriteTarget, column?: string)
   return Object.freeze(rawParam(0, value))
 }
 
+/** One row of an INSERT; the rows of one shape share `columns`. */
+export interface RowCells {
+  readonly columns: readonly string[]
+  readonly cells: readonly ExpressionNode[]
+}
+
+interface CellColumn {
+  readonly name: string
+  readonly codec: Codec | undefined
+  readonly label: string | undefined
+}
+
+/** Reads row objects into cells; what the schema says of a column is looked up once for all rows. */
+export function rowReader(target: WriteTarget | undefined): (row: object) => RowCells {
+  const known = new Map<string, CellColumn>()
+  const columnFor = (name: string): CellColumn => {
+    let column = known.get(name)
+    if (column === undefined) {
+      checkWritable(target, name, true)
+      const codec = target === undefined ? undefined : columnOf(target, name)?._def.codec
+      const label = codec === undefined ? undefined : `${target!.table}.${name}`
+      column = { name, codec, label }
+      known.set(name, column)
+    }
+    return column
+  }
+  let shape: readonly CellColumn[] = []
+  let columns: readonly string[] = []
+  return (row) => {
+    const cells: ExpressionNode[] = []
+    let own: CellColumn[] | undefined
+    for (const name of Object.keys(row)) {
+      const value = (row as Readonly<Record<string, unknown>>)[name]
+      if (value === undefined) continue
+      let column = own === undefined ? shape[cells.length] : undefined
+      if (column?.name !== name) {
+        own ??= shape.slice(0, cells.length)
+        column = columnFor(name)
+        own.push(column)
+      }
+      cells.push(cellNode(value, column))
+    }
+    if (own === undefined && cells.length < shape.length) own = shape.slice(0, cells.length)
+    if (own !== undefined) {
+      shape = own
+      columns = own.map((column) => column.name)
+    }
+    return { columns, cells }
+  }
+}
+
+/** Not frozen: `build()` freezes the statement before code outside sumak can hold it. */
+function cellNode(value: unknown, { codec, label }: CellColumn): ExpressionNode {
+  if (isExpressionValue(value)) return value.node
+  return codec === undefined ? rawParam(0, value) : rawParam(0, value, codec, label)
+}
+
 /**
  * Refuses a column the schema does not have, or one the database computes. An identity-always
  * column passes when `identityOk` is set, for the INSERT that checks `OVERRIDING SYSTEM VALUE`
@@ -358,12 +416,20 @@ export function checkIdentityWrites(
 
 type Thunk = "defaultFn" | "onUpdateFn"
 
+const thunksOf = new WeakMap<WriteTarget["columns"], Readonly<Record<Thunk, readonly string[]>>>()
+
 /** The columns of `target` an application function fills in. */
-export function thunkColumns(target: WriteTarget | undefined, kind: Thunk): string[] {
+export function thunkColumns(target: WriteTarget | undefined, kind: Thunk): readonly string[] {
   if (target === undefined) return []
-  return Object.entries(target.columns).flatMap(([key, builder]) =>
-    builder._def[kind] === undefined ? [] : [key],
-  )
+  const { columns } = target
+  let found = thunksOf.get(columns)
+  if (found === undefined) {
+    const having = (which: Thunk): readonly string[] =>
+      Object.keys(columns).filter((key) => columns[key]!._def[which] !== undefined)
+    found = { defaultFn: having("defaultFn"), onUpdateFn: having("onUpdateFn") }
+    thunksOf.set(columns, found)
+  }
+  return found[kind]
 }
 
 /** Whether a statement on `target` calls application functions each time it is built. */

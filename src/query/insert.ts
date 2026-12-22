@@ -52,6 +52,7 @@ import type {
   NoReturning,
   Predicate,
   Returned,
+  RowCells,
   UpdateRow,
   WithSystemOverride,
   WriteContext,
@@ -60,7 +61,6 @@ import type {
 import {
   DEFAULT_NODE,
   checkIdentityWrites,
-  checkWritable,
   conflictKeysOf,
   defaultEntries,
   hasThunks,
@@ -71,9 +71,9 @@ import {
   deepFreeze,
   fieldNodes,
   predicateOf,
+  rowReader,
   starNode,
   stripAlias,
-  valueNode,
   writeTarget,
 } from "./write.ts"
 
@@ -126,7 +126,7 @@ export interface InsertState {
   readonly rowSchema?: StandardSchemaV1 | undefined
   readonly table: TableRefNode
   readonly alias: string
-  readonly rows: readonly (readonly (readonly [string, ExpressionNode])[])[]
+  readonly rows: readonly RowCells[]
   readonly source: { readonly columns: readonly string[]; readonly query: SelectNode } | undefined
   readonly defaultValues: boolean
   readonly unnest: boolean
@@ -261,18 +261,12 @@ export class InsertBuilder<
         ".values([]) requires at least one row: an empty array would emit an INSERT with no VALUES.",
       )
     }
-    const target = writeTarget(this.#ctx, this.#state.table)
+    const read = rowReader(writeTarget(this.#ctx, this.#state.table))
     const added = list.map((row) => {
       if (typeof row !== "object" || row === null || Array.isArray(row)) {
         throw new InvalidArgumentError(".values() takes a row object or an array of them.")
       }
-      const entries: (readonly [string, ExpressionNode])[] = []
-      for (const [column, value] of Object.entries(row)) {
-        if (value === undefined) continue
-        checkWritable(target, column, true)
-        entries.push([column, valueNode(value, target, column)])
-      }
-      return entries
+      return read(row)
     })
     return this.#next({
       rows: [...this.#state.rows, ...added],
@@ -661,17 +655,16 @@ export class InsertBuilder<
       const rows =
         thunks.length === 0
           ? st.rows
-          : st.rows.map((row) => [
-              ...row,
-              ...defaultEntries(
-                target,
-                row.map(([c]) => c),
-                thunks,
-              ),
-            ])
-      const seen = new Set<string>()
-      for (const row of rows) for (const [c] of row) seen.add(c)
-      columns = [...seen]
+          : st.rows.map((row) => {
+              const added = defaultEntries(target, row.columns, thunks)
+              return {
+                columns: [...row.columns, ...added.map(([column]) => column)],
+                cells: [...row.cells, ...added.map(([, cell]) => cell)],
+              }
+            })
+      const shape = rows[0]!.columns
+      const alike = rows.every((row) => row.columns === shape)
+      columns = alike ? [...shape] : [...new Set(rows.flatMap((row) => row.columns))]
       if (columns.length === 0) {
         throw new EmptyQueryError(
           ".values({}) requires at least one column: an empty object would produce invalid SQL. " +
@@ -679,7 +672,7 @@ export class InsertBuilder<
         )
       }
       checkIdentityWrites(target, columns, st.overriding)
-      const missing = rows.some((row) => row.length !== columns.length)
+      const missing = !alike && rows.some((row) => row.columns.length !== columns.length)
       if (missing && this.#ctx.dialect.name === "sqlite") {
         throw unsupportedForm(
           "sqlite",
@@ -688,10 +681,10 @@ export class InsertBuilder<
         )
       }
       values = rows.map((row) => {
-        if (!missing && row.every(([c], i) => c === columns[i]))
-          return row.map(([, value]) => value)
-        const byColumn = new Map(row)
-        return columns.map((c) => byColumn.get(c) ?? DEFAULT_NODE)
+        if (alike || (!missing && row.columns.every((c, i) => c === columns[i]))) {
+          return row.cells as ExpressionNode[]
+        }
+        return columns.map((c) => row.cells[row.columns.indexOf(c)] ?? DEFAULT_NODE)
       })
     } else if (!st.defaultValues) {
       throw new EmptyQueryError(
