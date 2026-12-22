@@ -2,7 +2,6 @@ import type {
   ASTNode,
   BinaryOpNode,
   CallRules,
-  CTENode,
   ColumnRefNode,
   DeleteNode,
   ExpressionNode,
@@ -118,6 +117,8 @@ class Annotate extends ASTWalker {
   #inserted: string | undefined
   /** The qualifier the columns of the outermost statement lose on the way, as `unqualify` does it. */
   #alias: string | undefined
+  /** Code outside sumak may be handed the nodes: freezing them costs more than making them. */
+  readonly #frozen: boolean
   /** The column looked up last, so every value of one `IN` list shares a lookup. */
   #lastRef: object | undefined
   #lastFound: Found | undefined
@@ -133,8 +134,10 @@ class Annotate extends ASTWalker {
     mariadb: boolean,
     casts: boolean,
     alias: string | undefined,
+    frozen: boolean,
   ) {
     super()
+    this.#frozen = frozen
     this.#alias = alias
     this.#tables = tables
     this.#typed = dialect === "mssql"
@@ -148,7 +151,7 @@ class Annotate extends ASTWalker {
 
   #markedBy(def: ColumnDef | undefined, value: ExpressionNode): ExpressionNode {
     if (!this.#marks || value.type !== "param" || value.visible) return value
-    return def === undefined || def.sensitive ? value : Object.freeze({ ...value, visible: true })
+    return def === undefined || def.sensitive ? value : this.#made({ ...value, visible: true })
   }
 
   /** Marks a value written to `column` of `table`. */
@@ -163,21 +166,26 @@ class Annotate extends ASTWalker {
     return set.map((s) => ({ ...s, value: this.#written(s.value, table, s.column) }))
   }
 
-  #scopeOf(node: ASTNode): Scope {
-    return scopeOf(statementRefs(node), this.#tables, cteNames(node as { ctes: CTENode[] }))
-  }
-
-  #within<N>(scope: Scope, node: Statement, visit: () => N): N {
+  /** Opens the scope of a statement. What throws in it ends the pass, so nothing closes it then. */
+  #enter(node: Statement): Scope {
+    const scope = scopeOf(statementRefs(node), this.#tables, cteNames(node))
     this.#scopes.push(scope)
     this.#statements.push({ node })
     this.#lastRef = undefined
-    try {
-      return visit()
-    } finally {
-      this.#lastRef = undefined
-      this.#scopes.pop()
-      this.#statements.pop()
-    }
+    return scope
+  }
+
+  #leave<N>(visited: N): N {
+    this.#lastRef = undefined
+    this.#scopes.pop()
+    this.#statements.pop()
+    return visited
+  }
+
+  /** A node of this pass, frozen when code outside sumak may be handed it. */
+  #made<N>(node: N): N {
+    if (this.#frozen) Object.freeze(node)
+    return node
   }
 
   /** The frame of the innermost statement, with what its derived tables and CTEs return. */
@@ -215,7 +223,7 @@ class Annotate extends ASTWalker {
       break
     }
     const args = call.args.map((arg) => (open(arg) ? bind(arg, like) : arg))
-    return Object.freeze({ ...call, args })
+    return this.#made({ ...call, args })
   }
 
   override visitSelect(node: SelectNode): SelectNode {
@@ -224,27 +232,20 @@ class Annotate extends ASTWalker {
       this.#statements.map((s) => s.node),
       this.#engine,
     )
-    return this.#within(this.#scopeOf(node), node, () => super.visitSelect(node))
+    this.#enter(node)
+    return this.#leave(super.visitSelect(node))
   }
 
   override visitUpdate(node: UpdateNode): UpdateNode {
     const table = node.table.alias ?? node.table.name
-    return this.#within(this.#scopeOf(node), node, () => {
-      const visited = super.visitUpdate(node)
-      const stored = this.#storedSet(visited.set, node.table)
-      if (!this.#ties && !this.#marks) {
-        return stored === visited.set ? visited : Object.freeze({ ...visited, set: stored })
-      }
-      let changed = false
-      const set = stored.map((s) => {
-        const typed = this.#typedFor(s.value, table, s.column)
-        const value = this.#written(typed, visited.table, s.column)
-        if (value === s.value) return s
-        changed = true
-        return { ...s, value }
-      })
-      return changed || stored !== visited.set ? Object.freeze({ ...visited, set }) : visited
+    this.#enter(node)
+    const visited = super.visitUpdate(node)
+    const set = mapPreserve(this.#storedSet(visited.set, node.table), (s) => {
+      const typed = this.#typedFor(s.value, table, s.column)
+      const value = this.#marks ? this.#written(typed, visited.table, s.column) : typed
+      return value === s.value ? s : { ...s, value }
     })
+    return this.#leave(set === visited.set ? visited : this.#made({ ...visited, set }))
   }
 
   protected override visitTableFunction(source: TableFunctionNode): TableFunctionNode {
@@ -253,30 +254,26 @@ class Annotate extends ASTWalker {
   }
 
   override visitDelete(node: DeleteNode): DeleteNode {
-    return this.#within(this.#scopeOf(node), node, () => super.visitDelete(node))
+    this.#enter(node)
+    return this.#leave(super.visitDelete(node))
   }
 
   #unnested(node: InsertNode, scope: Scope): InsertNode {
     if (node.unnest === undefined || !this.#pg) return node
     const target = scope.sources.get(node.table.alias ?? node.table.name)
     const columns = target?.kind === "table" ? target.table?.columns : undefined
-    return Object.freeze({ ...node, unnest: { types: unnestTypes(node, columns) } })
+    return this.#made({ ...node, unnest: { types: unnestTypes(node, columns) } })
   }
 
   override visitInsert(node: InsertNode): InsertNode {
     const table = node.table.alias ?? node.table.name
-    const scope = this.#scopeOf(node)
-    return this.#within(scope, node, () => {
-      const outer = this.#inserted
-      this.#inserted = table
-      let visited: InsertNode
-      try {
-        visited = this.#upsert(this.#storedInsert(super.visitInsert(node)))
-      } finally {
-        this.#inserted = outer
-      }
+    const scope = this.#enter(node)
+    const outer = this.#inserted
+    this.#inserted = table
+    let visited = this.#upsert(this.#storedInsert(super.visitInsert(node)))
+    this.#inserted = outer
+    if (this.#ties || this.#marks) {
       const ties = this.#ties && node.unnest === undefined
-      if (!this.#ties && !this.#marks) return this.#unnested(visited, scope)
       let changed = false
       const conflict = visited.onConflict
       if (this.#ties && conflict !== undefined && conflict.action !== "nothing") {
@@ -284,7 +281,7 @@ class Annotate extends ASTWalker {
           ...s,
           value: this.#annotated(s.value, { table, column: s.column }),
         }))
-        visited = Object.freeze({ ...visited, onConflict: { ...conflict, action: { set } } })
+        visited = this.#made({ ...visited, onConflict: { ...conflict, action: { set } } })
       }
       const values = visited.values.map((row) =>
         row.map((value, i) => {
@@ -296,8 +293,9 @@ class Annotate extends ASTWalker {
           return next
         }),
       )
-      return this.#unnested(changed ? Object.freeze({ ...visited, values }) : visited, scope)
-    })
+      if (changed) visited = this.#made({ ...visited, values })
+    }
+    return this.#leave(this.#unnested(visited, scope))
   }
 
   #upsert(node: InsertNode): InsertNode {
@@ -312,37 +310,39 @@ class Annotate extends ASTWalker {
   }
 
   override visitMerge(node: MergeNode): MergeNode {
-    const scope = this.#scopeOf(node)
+    const scope = this.#enter(node)
     if (node.source.type === "table_ref") {
       const source = scope.sources.get(node.source.alias ?? node.source.name)
       if (source !== undefined) scope.sources.set(node.sourceAlias, source)
     }
-    return this.#within(scope, node, () => {
-      const visited = super.visitMerge(node)
-      if (!this.#pg && !this.#marks && !this.#ties) return visited
-      const table = node.target.alias ?? node.target.name
-      const whens = mapPreserve(visited.whens, (when) => {
-        if (when.type === "not_matched") {
-          const typed = this.#storedRow(when.values, when.columns, node.target).map((value, i) =>
-            this.#typedFor(value, table, when.columns[i]),
-          )
-          const same = typed.every((value, i) => value === when.values[i])
-          const values = same ? when.values : typed
-          if (this.#marks) {
-            const marked = values.map((v, i) => this.#written(v, visited.target, when.columns[i]!))
-            return { ...when, values: marked }
-          }
-          return values === when.values ? when : { ...when, values }
+    const visited = super.visitMerge(node)
+    const whens =
+      this.#pg || this.#marks || this.#ties ? this.#whens(visited, node.target) : visited.whens
+    return this.#leave(whens === visited.whens ? visited : this.#made({ ...visited, whens }))
+  }
+
+  #whens(visited: MergeNode, target: TableRefNode): MergeNode["whens"] {
+    const table = target.alias ?? target.name
+    return mapPreserve(visited.whens, (when) => {
+      if (when.type === "not_matched") {
+        const typed = this.#storedRow(when.values, when.columns, target).map((value, i) =>
+          this.#typedFor(value, table, when.columns[i]),
+        )
+        const same = typed.every((value, i) => value === when.values[i])
+        const values = same ? when.values : typed
+        if (this.#marks) {
+          const marked = values.map((v, i) => this.#written(v, visited.target, when.columns[i]!))
+          return { ...when, values: marked }
         }
-        if (when.set === undefined) return when
-        const set = mapPreserve(this.#storedSet(when.set, node.target), (s) => {
-          const value = this.#typedFor(s.value, table, s.column)
-          return value === s.value ? s : { ...s, value }
-        })
-        if (this.#marks) return { ...when, set: this.#assigned(set, visited.target) }
-        return set === when.set ? when : { ...when, set }
+        return values === when.values ? when : { ...when, values }
+      }
+      if (when.set === undefined) return when
+      const set = mapPreserve(this.#storedSet(when.set, target), (s) => {
+        const value = this.#typedFor(s.value, table, s.column)
+        return value === s.value ? s : { ...s, value }
       })
-      return whens === visited.whens ? visited : Object.freeze({ ...visited, whens })
+      if (this.#marks) return { ...when, set: this.#assigned(set, visited.target) }
+      return set === when.set ? when : { ...when, set }
     })
   }
 
@@ -369,7 +369,7 @@ class Annotate extends ASTWalker {
     if (def === undefined) return value
     if ((def.dialectTypes?.pg ?? def.dataType).toLowerCase() === "jsonb") return value
     const { castType: _cast, ...plain } = value
-    return Object.freeze(plain)
+    return this.#made(plain)
   }
 
   #storedSet(set: UpdateNode["set"], target: TableRefNode): UpdateNode["set"] {
@@ -401,7 +401,7 @@ class Annotate extends ASTWalker {
     const set = typeof action === "object" ? this.#storedSet(action.set, node.table) : undefined
     const sameSet = typeof action !== "object" || set === action.set
     if (values === node.values && sameSet) return node
-    return Object.freeze({
+    return this.#made({
       ...node,
       values,
       ...(sameSet ? {} : { onConflict: { ...node.onConflict!, action: { set: set! } } }),
@@ -471,7 +471,7 @@ class Annotate extends ASTWalker {
   ): ExpressionNode {
     if (!this.#casts || value.type !== "param" || value.castType !== undefined) return value
     const castType = this.#castFor(against)
-    return castType === undefined ? value : Object.freeze({ ...value, castType })
+    return castType === undefined ? value : this.#made({ ...value, castType })
   }
 
   #castFor(against: Pick<ColumnRefNode, "column" | "table"> | ExpressionNode): string | undefined {
@@ -500,7 +500,7 @@ class Annotate extends ASTWalker {
       })
       return elements.every((element, i) => element === value.elements[i])
         ? value
-        : Object.freeze({ ...value, elements })
+        : this.#made({ ...value, elements })
     }
     const operand = this.#stored(value, against)
     if (operand.type !== "param") return operand
@@ -522,11 +522,13 @@ class Annotate extends ASTWalker {
     const codec =
       !empty && operand.codec === undefined && found.codec !== jsonCodec ? found.codec : undefined
     if (codec === undefined && paramType === undefined) return operand
-    return Object.freeze({
-      ...operand,
-      ...(codec === undefined ? {} : { codec, column: found.label }),
-      ...(paramType === undefined ? {} : { paramType }),
-    })
+    const encoded: ParamNode = { ...operand }
+    if (codec !== undefined) {
+      encoded.codec = codec
+      encoded.column = found.label
+    }
+    if (paramType !== undefined) encoded.paramType = paramType
+    return this.#made(encoded)
   }
 
   /** `operand` encoded like the values of an expression, which has no column of a table itself. */
@@ -535,18 +537,20 @@ class Annotate extends ASTWalker {
     const tag = this.#tagOf(against)
     const type = this.#typed && tag !== undefined ? expressionParamType(tag) : undefined
     if (operand.value === null) {
-      return type?.kind === "varbinary" ? Object.freeze({ ...operand, paramType: type }) : operand
+      return type?.kind === "varbinary" ? this.#made({ ...operand, paramType: type }) : operand
     }
     const codec = tag?.codec === jsonCodec ? undefined : tag?.codec
     const affinity = this.#dialect === "sqlite" ? affinityOf(operand.value, codec) : undefined
     if (codec === undefined && type === undefined && affinity === undefined) return operand
     const label = tag?.table === undefined ? tag?.column : `${tag.table}.${tag.column}`
-    return Object.freeze({
-      ...operand,
-      ...(codec === undefined ? {} : { codec, ...(label ? { column: label } : {}) }),
-      ...(type === undefined || operand.paramType !== undefined ? {} : { paramType: type }),
-      ...(affinity === undefined ? {} : { affinity }),
-    })
+    const encoded: ParamNode = { ...operand }
+    if (codec !== undefined) {
+      encoded.codec = codec
+      if (label) encoded.column = label
+    }
+    if (type !== undefined) encoded.paramType ??= type
+    if (affinity !== undefined) encoded.affinity = affinity
+    return this.#made(encoded)
   }
 
   /**
@@ -571,9 +575,9 @@ class Annotate extends ASTWalker {
       const affinity = affinityOf(encoded.value, this.#tagOf(first)?.codec)
       return affinity === undefined || encoded.affinity !== undefined
         ? encoded
-        : Object.freeze({ ...encoded, affinity })
+        : this.#made({ ...encoded, affinity })
     })
-    return args.every((arg, i) => arg === call.args[i]) ? call : Object.freeze({ ...call, args })
+    return args.every((arg, i) => arg === call.args[i]) ? call : this.#made({ ...call, args })
   }
 
   #castCall(call: FunctionCallNode, first: ExpressionNode, name: string): FunctionCallNode {
@@ -583,7 +587,7 @@ class Annotate extends ASTWalker {
       if (offset) return arg
       return name === "NULLIF" ? this.#annotated(arg, first) : this.#cast(arg, first)
     })
-    return args === call.args ? call : Object.freeze({ ...call, args })
+    return args === call.args ? call : this.#made({ ...call, args })
   }
 
   /** The pattern of a LIKE and the operand of IS DISTINCT FROM: marked, not encoded. */
@@ -599,7 +603,7 @@ class Annotate extends ASTWalker {
       const text = right.type === "param" && typeof right.value === "string"
       if (text && NUMBER.test(this.#castFor(node.left) ?? "")) right = this.#cast(right, node.left)
     }
-    return right === node.right ? node : Object.freeze({ ...node, right })
+    return right === node.right ? node : this.#made({ ...node, right })
   }
 
   override visitExpression(expr: ExpressionNode): ExpressionNode {
@@ -612,7 +616,7 @@ class Annotate extends ASTWalker {
         return visited
       }
       const bare = bareOf(expr, alias, this.#statements[0]!.node.type)
-      if (bare !== expr) return Object.freeze(bare)
+      if (bare !== expr) return this.#made(bare)
     }
     const visited = super.visitExpression(expr)
     switch (visited.type) {
@@ -621,26 +625,21 @@ class Annotate extends ASTWalker {
         const right = this.#tied(visited.right, visited.left)
         const left = this.#tied(visited.left, visited.right)
         if (right === visited.right && left === visited.left) return visited
-        return Object.freeze({ ...visited, left, right })
+        return this.#made({ ...visited, left, right })
       }
       case "between": {
         const low = this.#tied(visited.low, visited.expr)
         const high = this.#tied(visited.high, visited.expr)
         if (low === visited.low && high === visited.high) return visited
-        return Object.freeze({ ...visited, low, high })
+        return this.#made({ ...visited, low, high })
       }
       case "in": {
         if (!Array.isArray(visited.values)) return visited
-        let changed = false
-        const values = (visited.values as ExpressionNode[]).map((v) => {
-          const next = this.#tied(v, visited.expr)
-          if (next !== v) changed = true
-          return next
-        })
-        const given = this.#casts ? (visited.values as ExpressionNode[]) : values
-        const arrayType = this.#arrayType(visited.expr, given)
-        if (arrayType !== undefined) return Object.freeze({ ...visited, values, arrayType })
-        return changed ? Object.freeze({ ...visited, values }) : visited
+        const given: ExpressionNode[] = visited.values
+        const values = mapPreserve(given, (v) => this.#tied(v, visited.expr))
+        const arrayType = this.#arrayType(visited.expr, this.#casts ? given : values)
+        if (arrayType !== undefined) return this.#made({ ...visited, values, arrayType })
+        return values === given ? visited : this.#made({ ...visited, values })
       }
       case "function_call":
         return this.#calls(visited)
@@ -694,7 +693,8 @@ function affinityOf(value: unknown, codec: Codec | undefined): ParamNode["affini
  * list of values gets the array type of its column on PostgreSQL. With `casts` a parameter is cast
  * to the type of its column on PostgreSQL. With `alias` the columns lose that qualifier, as
  * `unqualify` takes it off. Prepares the `json_from` queries of the statement. `functions` says
- * whether it met a table function.
+ * whether it met a table function. Without `frozen` the nodes it makes are not, for a caller that
+ * hands them to no one.
  */
 export function annotateParams<N extends ASTNode>(
   node: N,
@@ -705,8 +705,9 @@ export function annotateParams<N extends ASTNode>(
   mariadb = false,
   casts = false,
   alias?: string,
+  frozen = true,
 ): { readonly node: N; readonly functions: boolean } {
-  const pass = new Annotate(tables, dialect, marks, inList, mariadb, casts, alias)
+  const pass = new Annotate(tables, dialect, marks, inList, mariadb, casts, alias, frozen)
   const annotated = pass.visitNode(node) as N
   return {
     node: pass.json ? resolveJsonQueries(annotated, tables, dialect ?? "pg", mariadb) : annotated,

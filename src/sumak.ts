@@ -1206,9 +1206,17 @@ function seesStatements({ optimize, manager, hooks }: Core): boolean {
 
 /**
  * Everything before the printer: hooks, rules, plugins, normalisation and the schema's names. With
- * `alias` the columns lose that qualifier, which hooks, rules and plugins would still see.
+ * `alias` the columns lose that qualifier, which hooks, rules and plugins would still see. With
+ * `printed` the statement goes to the printer only: what is made for its parameters is frozen when a
+ * `query:after` hook gets to see it.
  */
-function lower(core: Core, node: ASTNode, binding?: Binding, alias?: string): ASTNode {
+function lower(
+  core: Core,
+  node: ASTNode,
+  binding?: Binding,
+  alias?: string,
+  printed = false,
+): ASTNode {
   let ast = runBeforeHooks(core, node)
   if (core.optimize) ast = optimize(ast, core.optimize)
   if (core.manager.rewrites()) {
@@ -1232,6 +1240,7 @@ function lower(core: Core, node: ASTNode, binding?: Binding, alias?: string): AS
     core.dialect.engine === "mariadb",
     core.castParams,
     alias,
+    !printed || core.hooks.hasHook("query:after"),
   )
   ast = mapNames(annotated.node, nameMapOf(core.schema), annotated.functions)
   return withCatalogs(ast, core.schema.normalized)
@@ -1289,7 +1298,7 @@ function compileWith(
     )
   }
 
-  const ast = lower(core, node as ASTNode, binding, alias)
+  const ast = lower(core, node as ASTNode, binding, alias, true)
   core.assertAllowed?.(ast)
   const printer = core.dialect.createPrinter()
   if (bound !== undefined) printer.bound = []
