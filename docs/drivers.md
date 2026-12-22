@@ -49,21 +49,23 @@ const driver = mssqlDriver(await sql.connect(process.env.DATABASE_URL!), { types
 
 ## Drivers
 
-| Factory               | `db.transaction()`      | `.stream()`   | A signal or `timeoutMs` stops the statement                                     | `settings` | `db.copyInto()` sends                               |
-| --------------------- | ----------------------- | ------------- | ------------------------------------------------------------------------------- | ---------- | --------------------------------------------------- |
-| `pgDriver`            | yes                     | with `cursor` | yes with a pool; a client needs `cancelClient`                                  | yes        | `COPY` with `copyFrom`, else `INSERT`               |
-| `postgresJsDriver`    | yes                     | yes           | yes                                                                             | yes        | `COPY`                                              |
-| `neonHttpDriver`      | no, use `db.batch()`    | no            | the call rejects, the statement can run on                                      | no         | `INSERT`                                            |
-| `dataApiDriver`       | yes, without savepoints | no            | the call rejects, the statement can run on                                      | yes        | `INSERT`                                            |
-| `pgliteDriver`        | yes                     | no            | no, a statement refuses `timeoutMs`                                             | yes        | `INSERT`                                            |
-| `mysql2Driver`        | yes                     | yes           | with `cancelConnection`                                                         | yes        | `INSERT`                                            |
-| `betterSqlite3Driver` | yes                     | yes           | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
-| `nodeSqliteDriver`    | yes                     | yes           | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
-| `bunSqlDriver`        | yes                     | no            | yes on PostgreSQL; on MySQL and MariaDB the call rejects, the statement runs on | yes        | `COPY` on PostgreSQL, `INSERT` on MySQL and MariaDB |
-| `bunSqliteDriver`     | yes                     | yes           | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
-| `d1Driver`            | no, use `db.batch()`    | no            | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
-| `libsqlDriver`        | yes                     | no            | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            |
-| `mssqlDriver`         | yes                     | yes           | yes                                                                             | yes        | `INSERT`                                            |
+| Factory               | `db.transaction()`      | `.stream()`   | A signal or `timeoutMs` stops the statement                                     | `settings` | `db.copyInto()` sends                               | `db.listen()` |
+| --------------------- | ----------------------- | ------------- | ------------------------------------------------------------------------------- | ---------- | --------------------------------------------------- | ------------- |
+| `pgDriver`            | yes                     | with `cursor` | yes with a pool; a client needs `cancelClient`                                  | yes        | `COPY` with `copyFrom`, else `INSERT`               | with a pool   |
+| `postgresJsDriver`    | yes                     | yes           | yes                                                                             | yes        | `COPY`                                              | yes           |
+| `neonHttpDriver`      | no, use `db.batch()`    | no            | the call rejects, the statement can run on                                      | no         | `INSERT`                                            | no            |
+| `dataApiDriver`       | yes, without savepoints | no            | the call rejects, the statement can run on                                      | yes        | `INSERT`                                            | no            |
+| `pgliteDriver`        | yes                     | no            | no, a statement refuses `timeoutMs`                                             | yes        | `INSERT`                                            | yes           |
+| `mysql2Driver`        | yes                     | yes           | with `cancelConnection`                                                         | yes        | `INSERT`                                            | no            |
+| `betterSqlite3Driver` | yes                     | yes           | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            | no            |
+| `nodeSqliteDriver`    | yes                     | yes           | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            | no            |
+| `bunSqlDriver`        | yes                     | no            | yes on PostgreSQL; on MySQL and MariaDB the call rejects, the statement runs on | yes        | `COPY` on PostgreSQL, `INSERT` on MySQL and MariaDB | on PostgreSQL |
+| `bunSqliteDriver`     | yes                     | yes           | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            | no            |
+| `d1Driver`            | no, use `db.batch()`    | no            | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            | no            |
+| `libsqlDriver`        | yes                     | no            | no, a statement refuses `timeoutMs`                                             | no         | `INSERT`                                            | no            |
+| `mssqlDriver`         | yes                     | yes           | yes                                                                             | yes        | `INSERT`                                            | no            |
+
+What [`db.listen()`](./running-queries.md#listening-to-a-channel) holds: `pgDriver` takes a client out of the pool for each listener and closes it at the end, so `max` has to leave room. `postgresJsDriver` and `bunSqlDriver` open one connection next to the pool for all listeners, on which `init` does not run. `bunSqlDriver` reports a lost connection only once the client has connected again.
 
 The drivers for PostgreSQL, MySQL and MariaDB take the four standard isolation levels, `mssqlDriver` also `SNAPSHOT`, and those for SQLite none.
 
@@ -71,7 +73,7 @@ What a driver cannot do throws `UnsupportedDriverFeatureError` before anything i
 
 ## Driver options
 
-The second argument of the factory. `neonHttpDriver`, `d1Driver` and `libsqlDriver` have none.
+The second argument of the factory. For `dataApiDriver` it names [the cluster](#rds-data-api). `neonHttpDriver`, `d1Driver` and `libsqlDriver` have none.
 
 | Driver                                  | Option             | Default                           | What it does                                                                                |
 | --------------------------------------- | ------------------ | --------------------------------- | ------------------------------------------------------------------------------------------- |
@@ -132,6 +134,30 @@ const [, users] = await db.batch([
 
 - Every statement is one HTTP request. `db.batch()` is one request too, and runs as a transaction.
 - `db.transaction()`, `db.connection()` and `.stream()` throw and send nothing. For those, connect to Neon with `pgDriver` or `postgresJsDriver`.
+
+## RDS Data API
+
+Aurora PostgreSQL over HTTPS, for a Lambda without a connection pool:
+
+```ts norun
+import { RDSData } from "@aws-sdk/client-rds-data"
+import { sumak } from "sumak"
+import { dataApiDriver } from "sumak/drivers/aws-data-api"
+import { pgDialect } from "sumak/pg"
+
+const driver = dataApiDriver(new RDSData({}), {
+  resourceArn: process.env.CLUSTER_ARN!,
+  secretArn: process.env.SECRET_ARN!,
+  database: "app",
+})
+const db = sumak({ dialect: pgDialect(), driver, schema })
+```
+
+- Pass an `RDSData`, not an `RDSDataClient`.
+- The service gives every parameter a type of its own, so sumak casts one that meets a column to the type of the column: `"id" = $1::int4`. In a `sql` template a text stays text: write `${id}::uuid` there.
+- `db.transaction()` works, with isolation levels and settings. A transaction inside a transaction, `db.connection()` and `.stream()` are refused.
+- The service allows 1 MiB for one result and three minutes between two statements of a transaction. It cannot return a `uuid[]`: cast it to `text[]`.
+- It keeps no session, so a migration needs `lock: false` or `--no-lock`.
 
 ## PGlite
 
@@ -290,33 +316,36 @@ const driver: Driver = {
 
 sumak refuses what `capabilities` rules out, with `UnsupportedDriverFeatureError` and before anything is sent. So a driver never has to ignore an option.
 
-| Capability        | Values                                                                                                                                         |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dialect`         | `"pg"`, `"mysql"`, `"sqlite"` or `"mssql"`; must be the dialect of `sumak()`                                                                   |
-| `transactions`    | `"interactive"`: `db.transaction()` works. `"batch"`: only `batch()` is atomic. `"none"`                                                       |
-| `savepoints`      | whether a nested `transaction()` works                                                                                                         |
-| `isolation`       | the isolation levels a transaction can ask for                                                                                                 |
-| `stream`          | `false`; `"exclusive"`: no other statement on the connection while a stream is open; `"interleaved"`: others may run                           |
-| `cancel`          | `"server"`: a signal stops the statement on the database. `"local"`: the call rejects, the statement runs on. `"none"`: `timeoutMs` is refused |
-| `namedStatements` | whether `options.statementName` keeps a prepared statement                                                                                     |
-| `settings`        | whether `transaction()` applies `options.settings`                                                                                             |
-| `copy`            | whether there is a `copy()`                                                                                                                    |
-| `maxParameters`   | optional: the most values one statement may bind, when the client allows fewer than the database                                               |
-| `integers`        | optional: `"safe"` when the client reads no integer past 2^53 exactly; a `bigint()` column that holds one then throws                          |
+| Capability        | Values                                                                                                                                                                           |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dialect`         | `"pg"`, `"mysql"`, `"sqlite"` or `"mssql"`; must be the dialect of `sumak()`                                                                                                     |
+| `transactions`    | `"interactive"`: `db.transaction()` works. `"batch"`: only `batch()` is atomic. `"none"`                                                                                         |
+| `savepoints`      | whether a nested `transaction()` works                                                                                                                                           |
+| `isolation`       | the isolation levels a transaction can ask for                                                                                                                                   |
+| `stream`          | `false`; `"exclusive"`: no other statement on the connection while a stream is open; `"interleaved"`: others may run                                                             |
+| `cancel`          | `"server"`: a signal stops the statement on the database. `"local"`: the call rejects, the statement runs on. `"none"`: `timeoutMs` is refused                                   |
+| `namedStatements` | whether `options.statementName` keeps a prepared statement                                                                                                                       |
+| `settings`        | whether `transaction()` applies `options.settings`                                                                                                                               |
+| `copy`            | whether there is a `copy()`                                                                                                                                                      |
+| `listen`          | optional: whether there is a `listen()`                                                                                                                                          |
+| `castParams`      | optional, PostgreSQL only: `true` when the client gives every parameter a type of its own. sumak then casts one that meets a column to the type of the column: `"id" = $1::uuid` |
+| `maxParameters`   | optional: the most values one statement may bind, when the client allows fewer than the database                                                                                 |
+| `integers`        | optional: `"safe"` when the client reads no integer past 2^53 exactly; a `bigint()` column that holds one then throws                                                            |
 
 `sumak()` throws `InvalidConfigError` when they are missing, are for another dialect, or promise a method the driver lacks.
 
 The other members are optional:
 
-| Member                                         | What it is for                                                                 |
-| ---------------------------------------------- | ------------------------------------------------------------------------------ |
-| `name`                                         | the driver's name in messages                                                  |
-| `transaction(fn, options)`, `pin(fn, options)` | a pool: one connection for a transaction, or without one                       |
-| `stream(sql, params, options)`                 | `.stream()`; `options.batchSize` is always set                                 |
-| `batch(statements, options)`                   | runs every statement or none, for `db.batch()` and `db.insertMany()`           |
-| `copy(sql, chunks, options)`                   | sends the text of a `COPY … FROM STDIN` and returns the number of rows         |
-| `errorInfo(error)`                             | says where the client keeps the code, constraint, table and column of an error |
-| `close()`                                      | called once by `db.close()`                                                    |
+| Member                                         | What it is for                                                                                                                    |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                                         | the driver's name in messages                                                                                                     |
+| `transaction(fn, options)`, `pin(fn, options)` | a pool: one connection for a transaction, or without one                                                                          |
+| `stream(sql, params, options)`                 | `.stream()`; `options.batchSize` is always set                                                                                    |
+| `batch(statements, options)`                   | runs every statement or none, for `db.batch()` and `db.insertMany()`                                                              |
+| `copy(sql, chunks, options)`                   | sends the text of a `COPY … FROM STDIN` and returns the number of rows                                                            |
+| `listen(channel, options)`                     | sends the `LISTEN` for `db.listen()`, calls `options.onMessage` and `options.onLost`, and resolves with the function that ends it |
+| `errorInfo(error)`                             | says where the client keeps the code, constraint, table and column of an error                                                    |
+| `close()`                                      | called once by `db.close()`                                                                                                       |
 
 Reject with the client's own error; sumak makes the `DbError`. `options.signal` also carries the time limit, so a driver needs no timer, and `withSignal(options?.signal, promise)` rejects when it fires.
 

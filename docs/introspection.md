@@ -33,6 +33,7 @@ Per-dialect entry points: `introspectPg`, `introspectMysql`, `introspectSqlite`,
 - Column types of MySQL, SQLite and SQL Server: `tinyint`, `mediumint`, `decimal(p, s)`, `nvarchar(n)`, `datetime2`, `money` and `blob` are written with their own factories. MySQL `datetime(6)` is `timestamp()`.
 - Collations other than the default as `.collate()`, deferrable foreign keys (PostgreSQL, SQLite) and unique keys (PostgreSQL) with their `deferrable`, and MySQL `ON UPDATE CURRENT_TIMESTAMP` as `.onUpdateNow()`.
 - A MySQL `ENUM`, and on PostgreSQL and SQLite a CHECK named `<table>_<column>_check` that holds a text column to a list of values, is `text().oneOf([...])`.
+- PostgreSQL partitioned tables with [`partitionBy` and `partitions`](./schema.md#partitioned-tables), and the shape and SRID of a [PostGIS](./postgis.md) column.
 
 ## Choosing what is read
 

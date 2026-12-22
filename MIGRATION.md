@@ -14,7 +14,9 @@ Eight guides, newest first: [0.9 to 1.0](#09-to-10), [0.8 to 0.9](#08-to-09), [0
   - [Names a database refuses](#names-a-database-refuses)
   - [Messages of a refused call](#messages-of-a-refused-call)
   - [truncateTable() is truncate()](#truncatetable-is-truncate)
+  - [Migrations keep what the schema does not mention](#migrations-keep-what-the-schema-does-not-mention)
   - [Searches on SQLite](#searches-on-sqlite)
+  - [Triggers and spatial columns in introspection](#triggers-and-spatial-columns-in-introspection)
   - [New in 1.0](#new-in-10)
 - [0.8 to 0.9](#08-to-09)
   - [The config takes the sumak instance](#the-config-takes-the-sumak-instance)
@@ -364,10 +366,37 @@ A plan against a live database, such as that of `migrate push`, leaves these alo
 
 `textSearch()` on SQLite looks for the words of its query, in every column it is given. Before, it looked in the first column only and read the query as FTS5 syntax, so a user's `foo-bar` was an error and `title:x` searched another column. If you change nothing, `sql*` and `a OR b` no longer mean a prefix and an alternative. Pass `{ mode: "boolean" }` where you write FTS5 syntax yourself.
 
+### Triggers and spatial columns in introspection
+
+`sumak introspect` finds more, so its output changes and `introspect --check` exits 2 until you write the file again:
+
+- The triggers of MySQL, MariaDB, SQLite and SQL Server, as [`.body()`](./docs/schema-as-code.md#other-dialects). A database that has one is then written as a finished `schema`, not as `tables`.
+- An FTS5 table of SQLite, as one `fts5()` entry. Its shadow tables are not listed any more, and no plan drops them.
+- A PostGIS column with a shape, as `geometry("Point", 4326)`, which reads GeoJSON. It was a `customType` that read text.
+- The partitions of a PostgreSQL table, as `partitionBy` and `partitions`.
+
+If you read the result of `introspect()` yourself: `typeArgs` of a column can hold a string.
+
 ### New in 1.0
 
+Queries:
+
+- [`relations(schema)`](./docs/relations.md#filter-count-and-order-by-a-relation) filters, counts and orders by related rows, and [`withComputed()`](./docs/schema.md#computed-fields) names an expression of a table.
+- [PostGIS](./docs/postgis.md) and [ranges and multiranges](./docs/ranges.md) as typed columns with their functions, and [similar text](./docs/full-text-search.md#similar-text-pg_trgm) with `pg_trgm`.
+
+Running them:
+
+- [`withReplicas()`](./docs/running-queries.md#read-replicas) reads from replicas, and [`db.listen()`](./docs/running-queries.md#listening-to-a-channel) reads a channel of PostgreSQL.
+- [`dataApiDriver`](./docs/drivers.md#rds-data-api) for the RDS Data API, and `capabilities.castParams` and `capabilities.listen` for [a driver of your own](./docs/drivers.md#writing-a-driver).
+
+Schema and migrations:
+
+- [Partitioned tables](./docs/schema.md#partitioned-tables), [`.deferrable()`](./docs/schema.md#keys-checked-at-commit), [`.collate()`](./docs/schema.md#collation), [`.onUpdateNow()`](./docs/schema.md#a-timestamp-the-database-updates) and [indexes on a materialized view](./docs/schema-as-code.md#indexes-on-a-materialized-view).
 - [`fts5()`](./docs/full-text-search.md#sqlite) of `sumak/sqlite`, and [`.body()`](./docs/schema-as-code.md#other-dialects) of a trigger for MySQL, MariaDB, SQLite and SQL Server.
 - [`CREATE`, `ALTER` and `DROP SEQUENCE` on MariaDB](./docs/ddl.md#sequences).
+
+Other:
+
 - [`t.rollback()`](./docs/testing.md#testing) of `testTransaction()`, for a test runner without `await using`.
 - `MigrationStepError.invalidIndexes` after a failed [`CREATE INDEX CONCURRENTLY`](./docs/migrations.md).
 - `SumOf<T>` and `AvgOf<T>` from the entry of each database, and `Problem` from `sumak`: [a type error with your own message](./docs/expressions.md#a-type-error-with-your-own-message).

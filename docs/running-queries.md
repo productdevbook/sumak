@@ -201,6 +201,63 @@ COPY "users" ("name", "email") FROM STDIN
 - Do not read the source from the connection you write to: both sides wait for ever.
 - PostgreSQL refuses `COPY` into a table with row level security for a role the policies apply to.
 
+## Read replicas
+
+`withReplicas()` adds the drivers of read replicas to an instance. `db` still sends everything to the primary, reads included; `db.replica` is the next replica in turn:
+
+```ts norun
+import { Pool } from "pg"
+import { sumak, withReplicas } from "sumak"
+import { pgDriver } from "sumak/drivers/pg"
+import { pgDialect } from "sumak/pg"
+
+const primary = new Pool({ connectionString: process.env.DATABASE_URL })
+const standby = new Pool({ connectionString: process.env.REPLICA_URL })
+const db = withReplicas(sumak({ dialect: pgDialect(), schema, driver: pgDriver(primary) }), [
+  pgDriver(standby),
+])
+
+const replica = db.replica
+const users = await replica.selectFrom("users").select("id", "name").many()
+await db.insertInto("users").values({ name: "Ada", email: "ada@example.com" }).exec()
+```
+
+- Each read of `db.replica` takes the next replica, so keep it in a constant for queries that belong together.
+- A replica can be behind. Read what you have just written from `db`.
+- A replica only reads. It has no writes, `raw`, `batch`, `listen`, `connection` or transactions: calling one is a type error, and throws `InvalidQueryError` in JavaScript. So does a row lock.
+- sumak does not see a function that writes, such as `nextval()`. Give the replica a database user that can only read.
+- `replica.prepared(query)` runs a [compiled](./compiled-queries.md) SELECT there.
+- Plugins, hooks, the context and `onQuery` are those of `db`; [`event.target`](./observability.md#query-events) says which server a statement went to.
+- The instance needs a driver, and the list at least one, all of the same dialect; else `InvalidConfigError`. Where there is no replica, such as in development, pass the driver of the primary again.
+- `db.close()` closes all of them.
+
+## Listening to a channel
+
+`db.listen()` reads the notifications of a PostgreSQL channel:
+
+```ts norun
+const stop = new AbortController()
+
+for await (const { payload } of await live.listen("posts_changed", { signal: stop.signal })) {
+  console.log(payload)
+}
+```
+
+`pg_notify` sends one, in a transaction at its COMMIT:
+
+```ts
+db.raw`SELECT pg_notify(${"posts_changed"}, ${"42"})`.toSQL()
+// SELECT pg_notify($1, $2)
+// params: ["posts_changed","42"]
+```
+
+- The call resolves when the server listens. Messages sent before that are not read.
+- The listener holds a connection until you leave the loop, call its `close()`, or an `await using` block ends. `signal` ends it with `AbortError`, and `db.close()` with `ConnectionClosedError`.
+- When the connection is lost, the loop gives the messages that had arrived and then throws a `DbError` of kind `"connection"`. It does not connect again: what was sent meanwhile is gone, so read the tables again and call `listen()` again.
+- At most `maxWaiting` messages wait to be read, 10,000 by default. One more ends the listener with `ConnectionClosedError`, after those that waited.
+- The channel name is quoted, so `Posts` and `posts` are two channels. PostgreSQL takes a payload below 8000 bytes: send an id, not the row.
+- On another database the call is a type error. A driver that cannot listen throws `UnsupportedDriverFeatureError`: see [the table of drivers](./drivers.md#drivers). The instance of a transaction or of `db.connection()` refuses it.
+
 ## Closing
 
 `db.close()` closes the pool or connection the driver was given. `await using` does it at the end of the block:

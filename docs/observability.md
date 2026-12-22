@@ -27,6 +27,7 @@ const db = sumak({
 | `phase`, `kind`                               | `"start"`, `"end"` or `"error"`; `"query"`, `"execute"` or `"transaction"`                                                                                                                                                              |
 | `sql`, `params`, `sensitiveParams`            | the text sent, the **raw** values, the positions of the sensitive ones                                                                                                                                                                  |
 | `engine`                                      | `"pg"`, `"mysql"`, `"mariadb"`, `"sqlite"` or `"mssql"`                                                                                                                                                                                 |
+| `target`                                      | `"primary"` or `"replica:0"`, only on an instance of [`withReplicas()`](./running-queries.md#read-replicas)                                                                                                                             |
 | `operation`, `table`, `tables`                | `SELECT`, `INSERT`, `BEGIN`, ... (`COPY` for a `db.copyInto()` that uses one); the first table; each table once. Read from the query, so raw SQL has no `operation`                                                                     |
 | `id`, `txId`, `depth`, `attempt`              | the call; the call of its BEGIN; 0 outside a transaction and one more per level; which run of the transaction, from 1 (see [Retry](./transactions.md#retry))                                                                            |
 | `txPhase`                                     | on a transaction event: `"begin"`, `"commit"` or `"rollback"`; `"after-commit"` or `"after-rollback"` on the `error` event of a [callback](./transactions.md#after-the-outcome) that threw, which has no start event and an empty `sql` |
@@ -129,4 +130,4 @@ const onQuery = createOtelListener({
 })
 ```
 
-A statement is a CLIENT span named like `SELECT users`, with the attributes of the OpenTelemetry database conventions. A transaction is an INTERNAL span; with `api` its statements are its children. `includeSql: true` adds the SQL text and `params` the parameters.
+A statement is a CLIENT span named like `SELECT users`, with the attributes of the OpenTelemetry database conventions. A transaction is an INTERNAL span; with `api` its statements are its children. `includeSql: true` adds the SQL text and `params` the parameters. With [read replicas](./running-queries.md#read-replicas) the attribute `db.sumak.target` names the server.

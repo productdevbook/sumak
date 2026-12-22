@@ -323,7 +323,7 @@ On SQLite `--no-transaction` also needs `--no-lock`, because its only lock is th
 | 1         | an error, a refusal such as a missing `--yes`, a warning with `--fail-on warning`, or a file that `status` finds failed, modified or missing |
 | 2         | `check`, `verify --shadow`, `plan --check`, `introspect --check` or `sql types --check` found a difference                                   |
 
-`sumak introspect --out src/schema.generated.ts` writes a file, and needs `--force` to overwrite one. With `--check` it writes nothing and exits 2 when the file is missing or differs from the database. It writes a `defineSchema` module on PostgreSQL when the database has enums, views, functions, triggers, RLS or policies (see [Introspection](./introspection.md#introspection)).
+`sumak introspect --out src/schema.generated.ts` writes a file, and needs `--force` to overwrite one. With `--check` it writes nothing and exits 2 when the file is missing or differs from the database. It writes a `defineSchema` module when the database has more than tables: triggers on any database, and enums, views, functions, RLS and policies on PostgreSQL (see [Introspection](./introspection.md#introspection)).
 
 ## Applying the files from a program
 
