@@ -139,7 +139,75 @@ describe("db.listen()", () => {
   })
 })
 
+describe("the iterator of a listener", () => {
+  it("return() stops listening before the first next()", async () => {
+    const { db, log, send } = setup()
+    const messages = (await db.listen("orders"))[Symbol.asyncIterator]()
+    send("1")
+    expect(await messages.return()).toEqual({ done: true, value: undefined })
+    expect(log).toEqual(["listen orders", "stop"])
+    expect(await messages.next()).toEqual({ done: true, value: undefined })
+  })
+
+  it("return() ends a next() that waits", async () => {
+    const { db, log } = setup()
+    const messages = (await db.listen("orders"))[Symbol.asyncIterator]()
+    const waiting = messages.next()
+    await tick()
+    expect(await messages.return()).toEqual({ done: true, value: undefined })
+    expect(await waiting).toEqual({ done: true, value: undefined })
+    expect(log).toEqual(["listen orders", "stop"])
+  })
+})
+
+describe("a reader that is too slow", () => {
+  it("reads what waited, then learns that the listener was closed", async () => {
+    const { db, log, send } = setup()
+    const listener = await db.listen("orders", { maxWaiting: 2 })
+    send("1", "2", "secret", "4")
+    await tick()
+    expect(log).toEqual(["listen orders", "stop"])
+    const messages = listener[Symbol.asyncIterator]()
+    expect(await messages.next()).toMatchObject({ value: { payload: "1" } })
+    expect(await messages.next()).toMatchObject({ value: { payload: "2" } })
+    const error = await rejection(messages.next())
+    expect(error).toBeInstanceOf(ConnectionClosedError)
+    expect(error).toMatchObject({
+      message: "the listener was closed: 2 messages were waiting to be read and more came",
+    })
+    expect(JSON.stringify(error, Object.getOwnPropertyNames(error))).not.toContain("secret")
+  })
+
+  it("has room for 10,000 messages, and for new ones once some are read", async () => {
+    const { db, log, send } = setup()
+    const listener = await db.listen("orders")
+    const messages = listener[Symbol.asyncIterator]()
+    send(...Array.from({ length: 10_000 }, (_, i) => String(i)))
+    await messages.next()
+    send("last")
+    expect(log).toEqual(["listen orders"])
+    send("too many")
+    await tick()
+    expect(log).toEqual(["listen orders", "stop"])
+  })
+})
+
 describe("a signal", () => {
+  it("that fires at any moment around the server's answer ends the listener", async () => {
+    for (let turns = 0; turns < 12; turns++) {
+      const { db, log } = setup()
+      const controller = new AbortController()
+      const failed = rejection(
+        db.listen("orders", { signal: controller.signal }).then((listener) => read(listener)),
+      )
+      for (let i = 0; i < turns; i++) await Promise.resolve()
+      controller.abort()
+      expect(await failed).toBeInstanceOf(AbortError)
+      await tick()
+      expect(log).toEqual(["listen orders", "stop"])
+    }
+  })
+
   it("that has fired sends nothing", async () => {
     const { db, log } = setup()
     const error = await rejection(db.listen("orders", { signal: AbortSignal.abort("why") }))
@@ -200,7 +268,16 @@ describe("a lost connection", () => {
       cause: LOST,
     })
     expect(log).toEqual(["listen orders", "stop"])
+    expect(await rejection(read(listener))).toBe(error)
     await listener.close()
+    expect(await rejection(read(listener))).toBe(error)
+  })
+
+  it("is one too when the server ended an idle session", async () => {
+    const { db, lose } = setup()
+    const listener = await db.listen("orders")
+    lose(Object.assign(new Error("terminating connection"), { code: "57P05" }))
+    expect(await rejection(read(listener))).toMatchObject({ kind: "connection" })
   })
 
   it("wakes a loop that waits", async () => {
@@ -267,6 +344,16 @@ describe("what db.listen() refuses", () => {
       expect(await rejection(db.listen(channel))).toBeInstanceOf(InvalidArgumentError)
     }
     expect(await rejection(db.listen("é".repeat(32)))).toBeInstanceOf(IdentifierTooLongError)
+    expect(log).toEqual([])
+  })
+
+  it("a maxWaiting that is no positive integer", async () => {
+    const { db, log } = setup()
+    for (const maxWaiting of [0, -1, 1.5, Number.NaN, Infinity]) {
+      expect(await rejection(db.listen("orders", { maxWaiting }))).toBeInstanceOf(
+        InvalidArgumentError,
+      )
+    }
     expect(log).toEqual([])
   })
 

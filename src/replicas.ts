@@ -91,6 +91,7 @@ class ReplicaExecutor<S extends AnySchema, D extends SQLDialect> extends Sumak<S
       {
         ...core,
         target,
+        assertAllowed: (node) => void assertReads(node, target),
         dialect: integers === "safe" ? withBigintParams(core.given) : core.given,
         maxParameters: Math.min(core.maxParameters, maxParameters),
       },

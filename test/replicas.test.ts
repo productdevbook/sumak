@@ -26,6 +26,7 @@ import { sumak } from "../src/sumak.ts"
 import { recordingDriver } from "./driver/recording-driver.ts"
 import { mockDriver } from "./helpers/driver.ts"
 import { rejection } from "./helpers/errors.ts"
+import { deleteNode } from "./helpers/nodes.ts"
 
 const schema = defineSchema({
   tables: {
@@ -217,6 +218,36 @@ describe("a replica does not write", () => {
     const error = await rejection(compiled.run({}))
     expect(String(error)).toContain("replica:0 only reads")
     expect(replica.sql).toEqual([])
+  })
+
+  it("refuses what a hook or a plugin made of a SELECT", async () => {
+    const locking: SumakPlugin = {
+      name: "locking",
+      transformNode: (node) =>
+        node.type === "select" ? { ...node, lock: { mode: "UPDATE" } } : node,
+    }
+    const writing: SumakPlugin = {
+      name: "writing",
+      transformTree: (node) =>
+        node.type === "select" ? { ...deleteNode("users"), allRows: true } : node,
+    }
+    const { db, replica } = recorded()
+    const hooked = recorded()
+    hooked.db.hook("select:before", ({ node }) => ({ ...node, lock: { mode: "UPDATE" } }))
+    const compiled = db.selectFrom("users").select("id").toCompiled<{}>()
+    for (const from of [db.use(locking).replica, hooked.db.replica]) {
+      const query = from.selectFrom("users").select("id")
+      expect(await rejection(query.many())).toMatchObject({
+        message: "replica:0 only reads; a row lock belongs in a transaction on db",
+      })
+      expect(() => query.toCompiled<{}>()).toThrow("replica:0 only reads")
+      expect(() => from.prepared(compiled)).toThrow("replica:0 only reads")
+    }
+    const written = db.use(writing).replica.selectFrom("users").select("id")
+    expect(await rejection(written.many())).toMatchObject({
+      message: "replica:0 only reads; run this DELETE on db",
+    })
+    expect([...replica.sql, ...hooked.replica.sql]).toEqual([])
   })
 
   it("refuses a row lock at every depth", async () => {

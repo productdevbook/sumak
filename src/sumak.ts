@@ -268,6 +268,8 @@ export interface Core {
   readonly context?: unknown
   /** The server its statements go to, once `withReplicas()` made them more than one. */
   readonly target?: QueryTarget
+  /** Throws for a statement this instance must not send, as hooks and plugins left it. */
+  readonly assertAllowed?: (node: ASTNode) => void
   combinedOnQuery?: OnQueryListener
 }
 
@@ -713,6 +715,8 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
    * `capabilities.listen` is true, and holds a connection of it until the listener is closed.
    * `signal` ends it with `AbortError`, `db.close()` with `ConnectionClosedError`, and a lost
    * connection with a `DbError` of kind `"connection"`; it is not opened again by itself.
+   * At most `maxWaiting` messages wait to be read, 10,000 unless you say otherwise. One more ends
+   * the listener: the loop reads those that waited, then throws `ConnectionClosedError`.
    *
    * ```ts
    * const stop = new AbortController()
@@ -733,12 +737,12 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   listen(
     this: Needs<D, "PUBSUB", "LISTEN">,
     channel: string,
-    options?: { readonly signal?: AbortSignal },
+    options?: { readonly signal?: AbortSignal; readonly maxWaiting?: number },
   ): Promise<ChannelListener>
   async listen(
     this: unknown,
     channel: string,
-    options: { readonly signal?: AbortSignal } = {},
+    options: { readonly signal?: AbortSignal; readonly maxWaiting?: number } = {},
   ): Promise<ChannelListener> {
     const db = this as Sumak<S, D>
     assertFeature(db.#core.given, "PUBSUB")
@@ -748,7 +752,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
         "listen() needs a connection of its own; call it on the instance sumak() returned.",
       )
     }
-    return ChannelListener.open(db.#open(), channel, options.signal, db.runContext())
+    return ChannelListener.open(db.#open(), channel, options, db.runContext())
   }
 
   /**
@@ -1217,6 +1221,7 @@ function compileWith(
   }
 
   const ast = lower(core, node as ASTNode, binding)
+  core.assertAllowed?.(ast)
   const printer = core.dialect.createPrinter()
   const printed = printer.print(ast, options)
   // Its text holds the values: a hook that logs statements must not see it.

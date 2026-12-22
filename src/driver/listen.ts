@@ -23,9 +23,16 @@ export interface ChannelMessage {
   readonly payload: string
 }
 
+interface ListenOptions {
+  readonly signal?: AbortSignal
+  readonly maxWaiting?: number
+}
+
+const MAX_WAITING = 10_000
+
 interface Ended {
   readonly error?: unknown
-  /** The connection was lost: what arrived before is still read. */
+  /** Messages were lost from here on: what arrived before is still read. */
   readonly lost?: true
 }
 
@@ -33,7 +40,9 @@ const ignore = (): void => {}
 
 /**
  * What `db.listen()` resolves: the messages of one channel, in the order they were committed. Read
- * it once, with `for await`. Messages that arrive between two reads wait in memory.
+ * it once, with `for await`. Messages that arrive between two reads wait in memory, up to the
+ * `maxWaiting` of `db.listen()`; one more ends the listener with `ConnectionClosedError`, after
+ * those that waited.
  *
  * It holds a connection until the loop is left, `close()` is called or `await using` ends. When the
  * connection is lost, the messages that had arrived are read first and the loop then throws a
@@ -52,9 +61,8 @@ const ignore = (): void => {}
 export class ChannelListener {
   readonly channel: string
   readonly #queue: ChannelMessage[] = []
-  readonly #messages = this.#read()
   #ended: Ended | undefined
-  #wake = ignore
+  readonly #waiting: (() => void)[] = []
   #release: (() => Promise<void>) | undefined
   #released: Promise<void> = Promise.resolve()
 
@@ -67,11 +75,16 @@ export class ChannelListener {
   static async open(
     driver: Driver,
     channel: string,
-    signal: AbortSignal | undefined,
+    { signal, maxWaiting = MAX_WAITING }: ListenOptions,
     context: RunContext,
   ): Promise<ChannelListener> {
     if (typeof channel !== "string" || channel === "") {
       throw new InvalidArgumentError(`listen() needs the name of a channel, got ${echo(channel)}.`)
+    }
+    if (!Number.isSafeInteger(maxWaiting) || maxWaiting < 1) {
+      throw new InvalidArgumentError(
+        `maxWaiting must be a positive integer, got ${echo(maxWaiting)}.`,
+      )
     }
     const sql = `LISTEN ${quoteIdentifier(channel, "pg")}`
     assertListens(driver)
@@ -83,6 +96,13 @@ export class ChannelListener {
       ...(signal === undefined ? {} : { signal }),
       onMessage: (payload) => {
         if (listener.#ended) return
+        if (listener.#queue.length >= maxWaiting) {
+          const error = new ConnectionClosedError(
+            `the listener was closed: ${maxWaiting} messages were waiting to be read and more came`,
+          )
+          void listener.#end({ error, lost: true })
+          return
+        }
         listener.#queue.push({ channel, payload })
         listener.#wake()
       },
@@ -115,6 +135,11 @@ export class ChannelListener {
       }
     }
     if (this.#ended) void this.#release()
+    else if (signal?.aborted) abort()
+  }
+
+  #wake(): void {
+    for (const resolve of this.#waiting.splice(0)) resolve()
   }
 
   #end(ended: Ended): Promise<void> {
@@ -134,9 +159,7 @@ export class ChannelListener {
         const message = this.#queue.shift()
         if (message) yield message
         else if (!this.#ended) {
-          await new Promise<void>((resolve) => {
-            this.#wake = resolve
-          })
+          await new Promise<void>((resolve) => this.#waiting.push(resolve))
         } else if ("error" in this.#ended) throw this.#ended.error
         else return
       }
@@ -147,7 +170,14 @@ export class ChannelListener {
 
   /** The messages from here on. Leaving the loop closes the listener. */
   [Symbol.asyncIterator](): AsyncGenerator<ChannelMessage, void, undefined> {
-    return this.#messages
+    const messages = this.#read()
+    const finish = messages.return.bind(messages)
+    // A generator skips its `finally` before the first next(), and waits for a pending one.
+    messages.return = async (value) => {
+      await this.close()
+      return finish(value)
+    }
+    return messages
   }
 
   /** Stops listening and frees the connection. A loop that waits for a message ends. */
