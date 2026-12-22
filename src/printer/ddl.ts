@@ -1,61 +1,40 @@
 import type {
-  AlterPolicyNode,
-  AlterSequenceNode,
   AlterColumnSet,
   AlterTableNode,
   AlterTypeAddValueNode,
   AlterTypeRenameNode,
   AlterTypeRenameValueNode,
-  AnalyzeNode,
   ColumnDefinitionNode,
   CommentNode,
-  CopyNode,
   CreateDomainNode,
   CreateExtensionNode,
   CreateFunctionNode,
   CreateIndexNode,
-  CreatePolicyNode,
   CreateSchemaNode,
-  CreateSequenceNode,
   CreateTableNode,
-  CreateTriggerNode,
   CreateTypeEnumNode,
   CreateViewNode,
   DDLNode,
   DropDomainNode,
   DropExtensionNode,
-  DropFunctionNode,
   DropIndexNode,
-  DropPolicyNode,
   DropSchemaNode,
-  DropSequenceNode,
   DropTableNode,
-  DropTriggerNode,
   DropTypeNode,
   DropViewNode,
   ExcludeConstraintNode,
   ForeignKeyConstraintNode,
-  FunctionArg,
   IndexColumnNode,
-  ListenNode,
-  LockTableNode,
-  NotifyNode,
   RefreshMaterializedViewNode,
-  ReindexNode,
   ResetIdentityNode,
   TableConstraintNode,
-  PlpgsqlStatement,
   RebuildCopyNode,
   RebuildObjectNode,
   RebuildSequenceNode,
-  StatementBlockNode,
   TruncateTableNode,
-  UnlistenNode,
-  VacuumNode,
 } from "../ast/ddl-nodes.ts"
-import { isStatementBlock } from "../ast/ddl-nodes.ts"
 import { createSelectNode } from "../ast/nodes.ts"
-import type { ASTNode, ExpressionNode, SelectNode, TableRefNode } from "../ast/nodes.ts"
+import type { ExpressionNode, SelectNode, TableRefNode } from "../ast/nodes.ts"
 import { outputName } from "../ast/output-name.ts"
 import {
   assertFeature,
@@ -65,7 +44,6 @@ import {
 } from "../dialect/features.ts"
 import type { DialectLike } from "../dialect/types.ts"
 import type { Engine } from "../dialect/version.ts"
-import { versionAtLeast } from "../dialect/version.ts"
 import { InternalError, InvalidDdlError } from "../errors.ts"
 import type { UnsupportedDialectFeatureError } from "../errors.ts"
 import type { IdentityDef } from "../schema/column.ts"
@@ -83,7 +61,26 @@ import {
   validateFunctionName,
   validateOperator,
 } from "../utils/security.ts"
+import {
+  printCreateFunction,
+  functionBody,
+  printDropFunction,
+  printCreateTrigger,
+  printDropTrigger,
+} from "./ddl-functions.ts"
+import {
+  printVacuum,
+  printAnalyze,
+  printReindex,
+  printLockTable,
+  printCopy,
+  printListen,
+  printUnlisten,
+  printNotify,
+} from "./ddl-maintenance.ts"
+import { printCreatePolicy, printDropPolicy, printAlterPolicy } from "./ddl-policies.ts"
 import { printRoleNode } from "./ddl-roles.ts"
+import { printCreateSequence, printDropSequence, printAlterSequence } from "./ddl-sequences.ts"
 import { mapColumnType, oneOfExpression } from "./ddl-types.ts"
 import type { ColumnShape } from "./ddl-types.ts"
 import { withTextCounts } from "./row-count.ts"
@@ -96,12 +93,6 @@ import { cutsRows, hasDistinctOn } from "./set-operation.ts"
  * through `generateDDL(db)` will always have it wired up.
  */
 export type SelectPrinter = (node: SelectNode) => CompiledQuery
-
-function dollarQuote(text: string): string {
-  let tag = "$$"
-  for (let i = 0; text.includes(tag); i++) tag = `$sumak${i}$`
-  return `${tag}${text}${tag}`
-}
 
 interface ColumnContext {
   table: string
@@ -170,10 +161,10 @@ const FILTER_OPERATORS: ReadonlySet<string> = new Set(["=", "<>", "!=", "<", "<=
 
 /** @internal */
 export class DDLPrinter {
-  private dialect: SQLDialect
-  private info: DialectLike
+  readonly dialect: SQLDialect
+  readonly info: DialectLike
   private params: unknown[] = []
-  private selectPrinter?: SelectPrinter
+  readonly selectPrinter?: SelectPrinter
 
   constructor(dialect: SQLDialect, selectPrinter?: SelectPrinter, info?: DialectLike) {
     this.dialect = dialect
@@ -203,7 +194,7 @@ export class DDLPrinter {
       part.type === "create_view"
         ? this.viewQuery(part)
         : part.type === "create_function"
-          ? this.functionBody(part)
+          ? functionBody(this, part)
           : this.printExpr(part)
     return { sql, params: [...this.params] }
   }
@@ -243,23 +234,23 @@ export class DDLPrinter {
       case "reset_identity":
         return this.printResetIdentity(node)
       case "create_sequence":
-        return this.printCreateSequence(node)
+        return printCreateSequence(this, node)
       case "drop_sequence":
-        return this.printDropSequence(node)
+        return printDropSequence(this, node)
       case "alter_sequence":
-        return this.printAlterSequence(node)
+        return printAlterSequence(this, node)
       case "vacuum":
-        return this.printVacuum(node)
+        return printVacuum(this, node)
       case "analyze":
-        return this.printAnalyze(node)
+        return printAnalyze(this, node)
       case "reindex":
-        return this.printReindex(node)
+        return printReindex(this, node)
       case "create_policy":
-        return this.printCreatePolicy(node)
+        return printCreatePolicy(this, node)
       case "drop_policy":
-        return this.printDropPolicy(node)
+        return printDropPolicy(this, node)
       case "alter_policy":
-        return this.printAlterPolicy(node)
+        return printAlterPolicy(this, node)
       case "create_extension":
         return this.printCreateExtension(node)
       case "drop_extension":
@@ -279,23 +270,23 @@ export class DDLPrinter {
       case "alter_type_rename_value":
         return this.printAlterTypeRenameValue(node)
       case "lock_table":
-        return this.printLockTable(node)
+        return printLockTable(this, node)
       case "copy":
-        return this.printCopy(node)
+        return printCopy(this, node)
       case "listen":
-        return this.printListen(node)
+        return printListen(this, node)
       case "unlisten":
-        return this.printUnlisten(node)
+        return printUnlisten(this, node)
       case "notify":
-        return this.printNotify(node)
+        return printNotify(this, node)
       case "create_function":
-        return this.printCreateFunction(node)
+        return printCreateFunction(this, node)
       case "drop_function":
-        return this.printDropFunction(node)
+        return printDropFunction(this, node)
       case "create_trigger":
-        return this.printCreateTrigger(node)
+        return printCreateTrigger(this, node)
       case "drop_trigger":
-        return this.printDropTrigger(node)
+        return printDropTrigger(this, node)
       case "create_role":
       case "alter_role":
       case "drop_role":
@@ -1759,7 +1750,7 @@ export class DDLPrinter {
    * DDL output. Throws if no callback was wired up — the bare string stub was
    * a silent data-corruption bug.
    */
-  private renderSelect(node: SelectNode): string {
+  renderSelect(node: SelectNode): string {
     if (!this.selectPrinter) {
       throw new InternalError(
         "DDLPrinter has no SELECT printer for CREATE TABLE ... AS SELECT / CREATE VIEW AS",
@@ -1952,1235 +1943,11 @@ export class DDLPrinter {
     return `EXEC ${proc} ${args.join(", ")}`
   }
 
-  /**
-   * Emit `CREATE SEQUENCE [IF NOT EXISTS] <name>
-   *   [AS <type>] [INCREMENT BY n] [MINVALUE n | NO MINVALUE]
-   *   [MAXVALUE n | NO MAXVALUE] [START WITH n] [CACHE n]
-   *   [CYCLE | NO CYCLE] [OWNED BY t.c | NONE]`.
-   *
-   * The engines diverge on:
-   *  - `IF NOT EXISTS` — PG and MariaDB; MSSQL has no first-class form.
-   *  - `AS <type>` — PG and MSSQL; MariaDB from 11.5.
-   *  - `NO CYCLE` — one word on MariaDB.
-   *  - `OWNED BY` — PG only.
-   *  - Negative `start` / bounds — all accept (PG requires they sit in
-   *    the data-type range; we don't gate that ahead of time).
-   *
-   * Identifier handling: the data type and identifier slots are
-   * validated through `validateDataType` / `quoteIdentifier`. The
-   * numeric slots are formatted via `String(n)` after a finite-integer
-   * check (a non-integer would be a Number cast to int by the engine
-   * and silently round, which is worse than a clear error).
-   */
-  private printCreateSequence(node: CreateSequenceNode): string {
-    assertFeature(this.info, "SEQUENCES")
-    if (node.ifNotExists && this.dialect === "mssql") {
-      throw unsupportedForm(
-        this.info,
-        "CREATE SEQUENCE IF NOT EXISTS — wrap in IF NOT EXISTS(SELECT * FROM sys.sequences WHERE name = '…') BEGIN … END",
-        ["pg", "mariadb"],
-      )
-    }
-    if (node.dataType !== undefined && !this.hasSequenceType()) {
-      throw unsupportedForm(this.info, "CREATE SEQUENCE … AS <type> before MariaDB 11.5", [
-        "pg",
-        "mssql",
-      ])
-    }
-    this.guardSequenceOwner("CREATE", node.ownedBy)
-
-    const parts: string[] = ["CREATE SEQUENCE"]
-    if (node.ifNotExists) parts.push("IF NOT EXISTS")
-    parts.push(this.qualifiedName(node.name, node.schema), ...this.sequenceOptions(node))
-    return parts.join(" ")
-  }
-
-  /**
-   * `DROP SEQUENCE [IF EXISTS] <name> [CASCADE]`. PG accepts CASCADE;
-   * MSSQL and MariaDB reject it (sequences aren't part of the
-   * referential graph the way tables are), so the printer refuses if
-   * set on those dialects.
-   */
-  private printDropSequence(node: DropSequenceNode): string {
-    assertFeature(this.info, "SEQUENCES")
-    const parts: string[] = ["DROP SEQUENCE"]
-    if (node.ifExists) parts.push("IF EXISTS")
-    parts.push(this.qualifiedName(node.name, node.schema))
-    if (node.cascade) {
-      if (this.dialect !== "pg") {
-        throw unsupportedFeature(this.info, "CASCADE_DROP", "DROP SEQUENCE ... CASCADE")
-      }
-      parts.push("CASCADE")
-    }
-    return parts.join(" ")
-  }
-
-  /**
-   * Emit `ALTER SEQUENCE [IF EXISTS] <name>
-   *   [AS <type>] [INCREMENT BY n] [MINVALUE n | NO MINVALUE]
-   *   [MAXVALUE n | NO MAXVALUE] [START WITH n] [RESTART [WITH n]]
-   *   [CACHE n | NO CACHE] [CYCLE | NO CYCLE] [OWNED BY t.c | NONE]`.
-   *
-   * Dialect divergence handled here:
-   *
-   *  - `IF EXISTS` — PG and MariaDB. MSSQL has no first-class form on
-   *    `ALTER SEQUENCE`; refuse with the same wrapper hint we use for
-   *    `CREATE SEQUENCE`.
-   *  - `AS <type>` — PG only on this statement.
-   *  - `START WITH <n>` — PG and MariaDB. MSSQL has no `START WITH`
-   *    clause on `ALTER SEQUENCE` (use the CREATE-time setting, or
-   *    `RESTART WITH` for value changes).
-   *  - `OWNED BY` — PG only.
-   *  - `NO CACHE` — MSSQL and MariaDB. PG has no `NO CACHE` keyword on
-   *    ALTER; pass `CACHE 1` (the implicit minimum) instead.
-   *
-   * If no option is set, the statement is meaningless — `ALTER
-   * SEQUENCE <name>` with no clauses is a parse error. Refuse early so
-   * the caller sees a clear builder-side error rather than a cryptic
-   * database error.
-   */
-  private printAlterSequence(node: AlterSequenceNode): string {
-    assertFeature(this.info, "SEQUENCES")
-
-    if (this.dialect === "mssql") {
-      if (node.ifExists) {
-        throw unsupportedForm(
-          this.info,
-          "ALTER SEQUENCE IF EXISTS — wrap in IF EXISTS(SELECT * FROM sys.sequences WHERE name = '…') BEGIN … END",
-          ["pg", "mariadb"],
-        )
-      }
-      if (node.start !== undefined) {
-        throw unsupportedForm(
-          this.info,
-          "ALTER SEQUENCE … START WITH (use .restartWith(n) to reset the current value, or set START WITH at CREATE time)",
-          ["pg", "mariadb"],
-        )
-      }
-    }
-    if (node.dataType !== undefined && this.dialect !== "pg") {
-      throw unsupportedForm(
-        this.info,
-        "ALTER SEQUENCE … AS <type> (drop and recreate the sequence)",
-        ["pg"],
-      )
-    }
-    this.guardSequenceOwner("ALTER", node.ownedBy)
-    if (node.cache === null && this.dialect === "pg") {
-      throw unsupportedForm(this.info, "ALTER SEQUENCE … NO CACHE (use .cache(1) instead)", [
-        "mssql",
-        "mariadb",
-      ])
-    }
-
-    // Reject the all-defaults form early — every engine rejects an
-    // empty option list at parse, and a clearer error helps the caller
-    // notice a no-op builder chain.
-    if (!this.hasAnyAlterSequenceOption(node)) {
-      throw new InvalidDdlError(
-        "ALTER SEQUENCE requires at least one option — set increment / restart / cache / cycle / etc. before compiling.",
-      )
-    }
-
-    const parts: string[] = ["ALTER SEQUENCE"]
-    if (node.ifExists) parts.push("IF EXISTS")
-    parts.push(this.qualifiedName(node.name, node.schema), ...this.sequenceOptions(node))
-    return parts.join(" ")
-  }
-
-  private hasSequenceType(): boolean {
-    return (
-      typeof this.info === "string" ||
-      this.info.engine !== "mariadb" ||
-      versionAtLeast(this.info.version, "11.5")
-    )
-  }
-
-  private guardSequenceOwner(
-    verb: "CREATE" | "ALTER",
-    ownedBy: CreateSequenceNode["ownedBy"],
-  ): void {
-    if (ownedBy === undefined || this.dialect === "pg") return
-    throw unsupportedForm(
-      this.info,
-      `${verb} SEQUENCE … OWNED BY (the sequence is not dropped with its column)`,
-      ["pg"],
-    )
-  }
-
-  /** The option list of CREATE and ALTER SEQUENCE, in the order every engine accepts. */
-  private sequenceOptions(node: CreateSequenceNode | AlterSequenceNode): string[] {
-    const parts: string[] = []
-
-    if (node.dataType !== undefined) {
-      // Re-use the existing validator — `AS bigint` follows the same
-      // grammar as a column data type. Refusing anything outside the
-      // SAFE_DATA_TYPE_RE here blocks attacker-built ASTs from smuggling
-      // extra DDL through the unquoted-type slot.
-      validateDataType(node.dataType)
-      parts.push("AS", node.dataType)
-    }
-
-    if (node.increment !== undefined) {
-      this.assertFiniteInteger("increment", node.increment)
-      parts.push("INCREMENT BY", String(node.increment))
-    }
-
-    if (node.minValue === null) {
-      parts.push("NO MINVALUE")
-    } else if (node.minValue !== undefined) {
-      this.assertFiniteInteger("minValue", node.minValue)
-      parts.push("MINVALUE", String(node.minValue))
-    }
-
-    if (node.maxValue === null) {
-      parts.push("NO MAXVALUE")
-    } else if (node.maxValue !== undefined) {
-      this.assertFiniteInteger("maxValue", node.maxValue)
-      parts.push("MAXVALUE", String(node.maxValue))
-    }
-
-    if (node.start !== undefined) {
-      this.assertFiniteInteger("start", node.start)
-      parts.push("START WITH", String(node.start))
-    }
-
-    if (node.type === "alter_sequence" && node.restart !== undefined) {
-      if (node.restart === true) {
-        parts.push("RESTART")
-      } else {
-        this.assertFiniteInteger("restart", node.restart.value)
-        parts.push("RESTART WITH", String(node.restart.value))
-      }
-    }
-
-    if (node.cache === null) {
-      parts.push(this.isMariadb() ? "NOCACHE" : "NO CACHE")
-    } else if (node.cache !== undefined) {
-      this.assertFiniteInteger("cache", node.cache)
-      parts.push("CACHE", String(node.cache))
-    }
-
-    if (node.cycle === true) parts.push("CYCLE")
-    else if (node.cycle === false) parts.push(this.isMariadb() ? "NOCYCLE" : "NO CYCLE")
-
-    if (node.ownedBy !== undefined) {
-      if (node.ownedBy === "NONE") {
-        parts.push("OWNED BY NONE")
-      } else {
-        parts.push(
-          "OWNED BY",
-          `${quoteTableRef(node.ownedBy.table, this.dialect, node.ownedBy.schema)}.${quoteIdentifier(node.ownedBy.column, this.dialect)}`,
-        )
-      }
-    }
-
-    return parts
-  }
-
-  /**
-   * Does the {@link AlterSequenceNode} carry at least one effective
-   * option? Used to refuse the bare `ALTER SEQUENCE <name>` form,
-   * which every engine rejects at parse.
-   */
-  private hasAnyAlterSequenceOption(node: AlterSequenceNode): boolean {
-    return (
-      node.dataType !== undefined ||
-      node.increment !== undefined ||
-      node.minValue !== undefined ||
-      node.maxValue !== undefined ||
-      node.start !== undefined ||
-      node.restart !== undefined ||
-      node.cache !== undefined ||
-      node.cycle !== undefined ||
-      node.ownedBy !== undefined
-    )
-  }
-
-  /** Shared schema-qualified name helper for sequence DDL. */
-  private qualifiedName(name: string, schema?: string): string {
+  /** Shared schema-qualified name helper. */
+  qualifiedName(name: string, schema?: string): string {
     return schema
       ? `${quoteIdentifier(schema, this.dialect)}.${quoteIdentifier(name, this.dialect)}`
       : quoteIdentifier(name, this.dialect)
-  }
-
-  /**
-   * Reject non-finite / non-integer numeric values in sequence DDL.
-   * The numbers go into the SQL text verbatim (no parameter binding —
-   * DDL doesn't bind), so silently rounding a `1.5` to `1` would
-   * mask a builder-side bug; failing fast points the caller at the
-   * offending call site.
-   */
-  private assertFiniteInteger(field: string, value: number): void {
-    if (!Number.isFinite(value) || !Number.isInteger(value)) {
-      throw new InvalidDdlError(
-        `SEQUENCE: ${field} must be a finite integer, got ${String(value)}.`,
-      )
-    }
-  }
-
-  /**
-   * Emit `VACUUM [ ( option, option, ... ) ] [ table [, table ...] ]`.
-   *
-   * PG-only; the printer refuses on MySQL / SQLite / MSSQL via the
-   * `VACUUM_STMT` feature gate.
-   *
-   * Option ordering follows the PG documentation tour for stable
-   * serialisation. Each option emits its keyword unconditionally when
-   * set true; `truncate` is the only flag where the false form is
-   * meaningful (`TRUNCATE FALSE` skips PG's default trailing-page
-   * truncate), so the printer emits the explicit value when the slot
-   * is set.
-   */
-  private printVacuum(node: VacuumNode): string {
-    assertFeature(this.info, "VACUUM_STMT")
-    const options: string[] = []
-    if (node.full) options.push("FULL")
-    if (node.freeze) options.push("FREEZE")
-    if (node.verbose) options.push("VERBOSE")
-    if (node.analyze) options.push("ANALYZE")
-    if (node.skipLocked) options.push("SKIP_LOCKED")
-    // `truncate` field controls both directions. PG's default is
-    // `TRUNCATE TRUE`; we only emit when the slot is set.
-    if (node.truncate !== undefined) {
-      options.push(node.truncate ? "TRUNCATE" : "TRUNCATE FALSE")
-    }
-    const parts: string[] = ["VACUUM"]
-    if (options.length > 0) parts.push(`(${options.join(", ")})`)
-    if (node.tables && node.tables.length > 0) {
-      parts.push(node.tables.map((t) => quoteIdentifier(t, this.dialect)).join(", "))
-    }
-    return parts.join(" ")
-  }
-
-  /**
-   * Emit `ANALYZE [ ( option, option, ... ) ] [ table [, table ...] ]`.
-   *
-   * PG-only under this exact grammar; the printer refuses on MySQL /
-   * SQLite / MSSQL.
-   */
-  private printAnalyze(node: AnalyzeNode): string {
-    assertFeature(this.info, "ANALYZE_STMT")
-    const options: string[] = []
-    if (node.verbose) options.push("VERBOSE")
-    if (node.skipLocked) options.push("SKIP_LOCKED")
-    const parts: string[] = ["ANALYZE"]
-    if (options.length > 0) parts.push(`(${options.join(", ")})`)
-    if (node.tables && node.tables.length > 0) {
-      parts.push(node.tables.map((t) => quoteIdentifier(t, this.dialect)).join(", "))
-    }
-    return parts.join(" ")
-  }
-
-  /**
-   * Emit `REINDEX [ ( VERBOSE ) ] { INDEX | TABLE | SCHEMA | DATABASE
-   * | SYSTEM } [CONCURRENTLY] <name>`.
-   *
-   * PG-only. The grammar puts the option list (just `VERBOSE` in the
-   * supported first cut) *before* the target keyword and the
-   * `CONCURRENTLY` flag goes *after* the target keyword but *before*
-   * the name.
-   *
-   * `target` is type-restricted to the five PG keywords; the printer
-   * still routes through a final switch to surface a clearer error if
-   * an attacker-crafted AST passes anything else through. `name` is
-   * quoted via `quoteIdentifier` so reserved words, mixed case, and
-   * Unicode all survive verbatim.
-   */
-  private printReindex(node: ReindexNode): string {
-    assertFeature(this.info, "REINDEX_STMT")
-    // Defensive — the AST type narrows this, but a hand-built node
-    // could smuggle in anything via `as unknown`. Surface a clear
-    // error rather than emit a string PG will silently misinterpret.
-    switch (node.target) {
-      case "INDEX":
-      case "TABLE":
-      case "SCHEMA":
-      case "DATABASE":
-      case "SYSTEM":
-        break
-      default:
-        throw new InvalidDdlError(
-          `REINDEX: target must be one of INDEX / TABLE / SCHEMA / DATABASE / SYSTEM — got "${String(
-            (node as { target: string }).target,
-          )}".`,
-        )
-    }
-    const parts: string[] = ["REINDEX"]
-    if (node.verbose) parts.push("(VERBOSE)")
-    parts.push(node.target)
-    if (node.concurrently) parts.push("CONCURRENTLY")
-    parts.push(quoteIdentifier(node.name, this.dialect))
-    return parts.join(" ")
-  }
-
-  /**
-   * Emit `LOCK TABLE [ONLY] <name> [, ...] [IN <mode> MODE] [NOWAIT]`.
-   *
-   * PG-only — refuses on MySQL / SQLite / MSSQL via the
-   * `LOCK_TABLE_STMT` feature gate (MySQL's `LOCK TABLES` is a
-   * different statement entirely; MSSQL uses table hints; SQLite has
-   * no equivalent).
-   *
-   * Defensive guards beyond the type system:
-   *
-   *  - `tables` must be non-empty. The builder constructor seeds at
-   *    least one name, but a hand-rolled AST could land here.
-   *  - `mode` is type-restricted to the eight PG keywords; the switch
-   *    surface guards against `as unknown` smuggling other tokens
-   *    into the unquoted SQL slot.
-   *
-   * The emitted shape always uses the `LOCK TABLE` long form rather
-   * than the `LOCK` short form — both are valid PG, but `LOCK TABLE`
-   * reads cleaner in audit trails and matches what `pg_dump` emits.
-   */
-  private printLockTable(node: LockTableNode): string {
-    assertFeature(this.info, "LOCK_TABLE_STMT")
-    if (node.tables.length === 0) {
-      throw new InvalidDdlError("LOCK TABLE requires at least one table name.")
-    }
-    if (node.mode !== undefined) {
-      switch (node.mode) {
-        case "ACCESS SHARE":
-        case "ROW SHARE":
-        case "ROW EXCLUSIVE":
-        case "SHARE UPDATE EXCLUSIVE":
-        case "SHARE":
-        case "SHARE ROW EXCLUSIVE":
-        case "EXCLUSIVE":
-        case "ACCESS EXCLUSIVE":
-          break
-        default:
-          throw new InvalidDdlError(
-            `LOCK TABLE: mode must be one of ACCESS SHARE / ROW SHARE / ROW EXCLUSIVE / SHARE UPDATE EXCLUSIVE / SHARE / SHARE ROW EXCLUSIVE / EXCLUSIVE / ACCESS EXCLUSIVE — got "${String(
-              (node as { mode: string }).mode,
-            )}".`,
-          )
-      }
-    }
-    const parts: string[] = ["LOCK TABLE"]
-    if (node.only) parts.push("ONLY")
-    parts.push(node.tables.map((t) => quoteIdentifier(t, this.dialect)).join(", "))
-    if (node.mode !== undefined) {
-      parts.push("IN", node.mode, "MODE")
-    }
-    if (node.noWait) parts.push("NOWAIT")
-    return parts.join(" ")
-  }
-
-  /**
-   * Emit `COPY table [(cols)] FROM STDIN [WITH (...)]` or
-   * `COPY { table [(cols)] | (query) } TO STDOUT [WITH (...)]`. PG only —
-   * the printer refuses on every non-PG dialect via `COPY_STMT` and
-   * surfaces a dialect-native pointer (`LOAD DATA INFILE`, `BULK
-   * INSERT`, `.import` / `.export`).
-   *
-   * Validation:
-   *
-   *  - `direction === "from"` requires a table and `source === "STDIN"`.
-   *    The query form is rejected (PG itself doesn't allow it).
-   *  - `direction === "to"` accepts exactly one of `table` / `query`
-   *    (mutually exclusive) and requires `source === "STDOUT"`.
-   *  - Option strings flow through `quoteStringLiteral` to keep the
-   *    `'…'` literal slot tight against injection.
-   *
-   * Options are emitted in a stable order — `FORMAT, FREEZE, DELIMITER,
-   * NULL, HEADER, QUOTE, ESCAPE, ENCODING` — so two builds with the
-   * same inputs serialise identically (handy for test snapshots and
-   * audit-trail diffs).
-   */
-  private printCopy(node: CopyNode): string {
-    if (this.dialect !== "pg") {
-      // Dialect-specific hint at the equivalent surface. The feature
-      // gate would phrase this as "COPY is not supported in mysql"
-      // which is technically accurate but unhelpful — the engine has
-      // an answer to the same question, just under a different name.
-      const hint =
-        this.dialect === "mysql"
-          ? "use LOAD DATA [LOCAL] INFILE for bulk import / SELECT … INTO OUTFILE for bulk export"
-          : this.dialect === "sqlite"
-            ? "use the sqlite3 CLI's .import / .export commands (not SQL)"
-            : "use BULK INSERT for bulk import / bcp for bulk export"
-      throw unsupportedFeature(this.info, "COPY_STMT", `COPY (${hint})`)
-    }
-
-    if (node.direction !== "from" && node.direction !== "to") {
-      throw new InvalidDdlError(
-        `COPY: direction must be "from" or "to" — got "${String(
-          (node as { direction: string }).direction,
-        )}".`,
-      )
-    }
-
-    // Direction-specific source/destination guards. STDIN/STDOUT are
-    // the only legal values; anything else (a hand-rolled AST with a
-    // file path or PROGRAM token) bails up front.
-    if (node.direction === "from") {
-      if (node.source !== "STDIN") {
-        throw new InvalidDdlError(
-          `COPY FROM: source must be "STDIN" (file paths and PROGRAM are deferred) — got "${String(
-            (node as { source: string }).source,
-          )}".`,
-        )
-      }
-      if (node.query) {
-        throw new InvalidDdlError("COPY FROM does not accept a query — pass a table instead.")
-      }
-      if (!node.table) {
-        throw new InvalidDdlError(
-          "COPY FROM requires a table — call copyFrom(table) at the call site.",
-        )
-      }
-    } else {
-      if (node.source !== "STDOUT") {
-        throw new InvalidDdlError(
-          `COPY TO: source must be "STDOUT" (file paths and PROGRAM are deferred) — got "${String(
-            (node as { source: string }).source,
-          )}".`,
-        )
-      }
-      if (node.table && node.query) {
-        throw new InvalidDdlError("COPY TO: table and query are mutually exclusive — set only one.")
-      }
-      if (!node.table && !node.query) {
-        throw new InvalidDdlError(
-          "COPY TO requires either a table or a query — call copyTo(table) or .query(select) at the call site.",
-        )
-      }
-      if (node.query && node.table?.columns && node.table.columns.length > 0) {
-        // Defensive — `.query()` clears the table side, but a
-        // hand-built AST could still set both. PG would reject the
-        // statement; surface a clearer message here.
-        throw new InvalidDdlError(
-          "COPY TO: column list is only valid with the table form, not the query form.",
-        )
-      }
-    }
-
-    const parts: string[] = ["COPY"]
-
-    if (node.direction === "from" || (node.direction === "to" && node.table)) {
-      const t = node.table!
-      const namePart = quoteIdentifier(t.name, this.dialect)
-      if (t.columns && t.columns.length > 0) {
-        const cols = t.columns.map((c) => quoteIdentifier(c, this.dialect)).join(", ")
-        parts.push(`${namePart} (${cols})`)
-      } else {
-        parts.push(namePart)
-      }
-    } else {
-      // Query form (only valid for COPY TO). Routes through the
-      // configured SELECT printer so plugins/hooks/normalize/optimize
-      // all apply to the inner query — same model as CREATE VIEW AS
-      // SELECT.
-      parts.push(`(${this.renderSelect(node.query!)})`)
-    }
-
-    parts.push(node.direction === "from" ? "FROM" : "TO")
-    parts.push(node.source)
-
-    if (node.options) {
-      const optsSql = this.formatCopyOptions(node)
-      if (optsSql.length > 0) {
-        parts.push(`WITH (${optsSql.join(", ")})`)
-      }
-    }
-
-    return parts.join(" ")
-  }
-
-  /**
-   * Render the `WITH ( option [, ...] )` payload for a {@link CopyNode}.
-   * Returns the option fragments only (no parens, no `WITH`) so the
-   * caller can decide whether to emit the wrapper. Direction-aware:
-   * `FREEZE` is `COPY FROM`-only, `HEADER MATCH` is `COPY FROM`-only.
-   */
-  private formatCopyOptions(node: CopyNode): string[] {
-    const o = node.options!
-    const out: string[] = []
-
-    if (o.format !== undefined) {
-      switch (o.format) {
-        case "TEXT":
-        case "CSV":
-        case "BINARY":
-          // PG accepts the format token bare without quoting; lowercase
-          // matches the form PG itself prints in `\copy --help` output
-          // and what every COPY example in the docs uses.
-          out.push(`FORMAT ${o.format.toLowerCase()}`)
-          break
-        default:
-          throw new InvalidDdlError(
-            `COPY: format must be one of TEXT / CSV / BINARY — got "${String(
-              (o as { format: string }).format,
-            )}".`,
-          )
-      }
-    }
-
-    if (o.freeze) {
-      if (node.direction !== "from") {
-        throw new InvalidDdlError("COPY: FREEZE is only valid on COPY FROM.")
-      }
-      out.push("FREEZE")
-    }
-
-    if (o.delimiter !== undefined) {
-      out.push(`DELIMITER ${quoteStringLiteral(o.delimiter, this.dialect)}`)
-    }
-
-    if (o.nullString !== undefined) {
-      out.push(`NULL ${quoteStringLiteral(o.nullString, this.dialect)}`)
-    }
-
-    if (o.header !== undefined) {
-      if (o.header === "MATCH") {
-        if (node.direction !== "from") {
-          throw new InvalidDdlError("COPY: HEADER MATCH is only valid on COPY FROM.")
-        }
-        out.push("HEADER MATCH")
-      } else if (typeof o.header === "boolean") {
-        out.push(`HEADER ${o.header ? "true" : "false"}`)
-      } else {
-        throw new InvalidDdlError(
-          `COPY: header must be a boolean or "MATCH" — got "${String(o.header)}".`,
-        )
-      }
-    }
-
-    if (o.quote !== undefined) {
-      out.push(`QUOTE ${quoteStringLiteral(o.quote, this.dialect)}`)
-    }
-
-    if (o.escape !== undefined) {
-      out.push(`ESCAPE ${quoteStringLiteral(o.escape, this.dialect)}`)
-    }
-
-    if (o.encoding !== undefined) {
-      out.push(`ENCODING ${quoteStringLiteral(o.encoding, this.dialect)}`)
-    }
-
-    return out
-  }
-
-  /**
-   * Emit `LISTEN <channel>`. PG only; refuses on every other dialect
-   * via the `PUBSUB` feature gate. Channel name flows through
-   * `validateFunctionName` first (rejecting anything that isn't a plain
-   * SQL identifier) and is then quoted via `quoteIdentifier` so mixed
-   * case and reserved keywords survive.
-   */
-  private printListen(node: ListenNode): string {
-    assertFeature(this.info, "PUBSUB")
-    validateFunctionName(node.channel)
-    return `LISTEN ${quoteIdentifier(node.channel, this.dialect)}`
-  }
-
-  /**
-   * Emit `UNLISTEN <channel>` or `UNLISTEN *`. PG only.
-   *
-   * The wildcard form (`"*"`) drops every current subscription on the
-   * session in one statement; everything else is treated as a named
-   * channel, gated by `validateFunctionName`, and quoted via
-   * `quoteIdentifier`.
-   */
-  private printUnlisten(node: UnlistenNode): string {
-    assertFeature(this.info, "PUBSUB")
-    if (node.channel === "*") return "UNLISTEN *"
-    validateFunctionName(node.channel)
-    return `UNLISTEN ${quoteIdentifier(node.channel, this.dialect)}`
-  }
-
-  /**
-   * Emit `NOTIFY <channel> [, '<payload>']`. PG only.
-   *
-   * Channel name flows through `validateFunctionName` then
-   * `quoteIdentifier`; the optional payload is escaped through
-   * `quoteStringLiteral`, like every other string-literal slot in the printer.
-   */
-  private printNotify(node: NotifyNode): string {
-    assertFeature(this.info, "PUBSUB")
-    validateFunctionName(node.channel)
-    const head = `NOTIFY ${quoteIdentifier(node.channel, this.dialect)}`
-    if (node.payload === undefined) return head
-    return `${head}, ${quoteStringLiteral(node.payload, this.dialect)}`
-  }
-
-  /**
-   * Emit `CREATE POLICY <name> ON <table>
-   *   [AS PERMISSIVE | RESTRICTIVE]
-   *   [FOR { ALL | SELECT | INSERT | UPDATE | DELETE }]
-   *   [TO role [, ...]]
-   *   [USING (<expr>)]
-   *   [WITH CHECK (<expr>)]`.
-   *
-   * PG only — refuses on every non-PG dialect via the
-   * `ROW_LEVEL_SECURITY` feature gate.
-   *
-   * Mutually-exclusive flags:
-   *
-   *  - `permissive` + `restrictive` — set only one; PG accepts at most
-   *    one `AS …` token. We refuse early when both are true.
-   *
-   * `forCommand` is type-restricted to the five PG keywords; the
-   * `default` arm guards against hand-crafted ASTs that try to smuggle
-   * other tokens through. Roles list passes through `quoteIdentifier`
-   * except for the three reserved tokens `PUBLIC` / `CURRENT_USER` /
-   * `SESSION_USER`, which PG accepts as bare keywords.
-   */
-  private printCreatePolicy(node: CreatePolicyNode): string {
-    assertFeature(this.info, "ROW_LEVEL_SECURITY")
-    if (node.permissive && node.restrictive) {
-      throw new InvalidDdlError(
-        "CREATE POLICY: permissive and restrictive are mutually exclusive — set only one.",
-      )
-    }
-    if (!node.table) {
-      throw new InvalidDdlError(
-        `CREATE POLICY "${node.name}" requires a target table — call .on(table) before compiling.`,
-      )
-    }
-
-    const parts: string[] = [
-      "CREATE POLICY",
-      quoteIdentifier(node.name, this.dialect),
-      "ON",
-      this.qualifiedName(node.table, node.schema),
-    ]
-
-    if (node.restrictive) parts.push("AS RESTRICTIVE")
-    else if (node.permissive) parts.push("AS PERMISSIVE")
-
-    if (node.forCommand !== undefined) {
-      switch (node.forCommand) {
-        case "ALL":
-        case "SELECT":
-        case "INSERT":
-        case "UPDATE":
-        case "DELETE":
-          parts.push("FOR", node.forCommand)
-          break
-        default:
-          throw new InvalidDdlError(
-            `CREATE POLICY: forCommand must be one of ALL / SELECT / INSERT / UPDATE / DELETE — got "${String(
-              (node as { forCommand: string }).forCommand,
-            )}".`,
-          )
-      }
-    }
-
-    if (node.roles && node.roles.length > 0) {
-      const rendered = node.roles.map((r) => this.renderPolicyRole(r))
-      parts.push("TO", rendered.join(", "))
-    }
-
-    if (node.using !== undefined) {
-      parts.push("USING", `(${this.printExpr(node.using)})`)
-    }
-
-    if (node.withCheck !== undefined) {
-      parts.push("WITH CHECK", `(${this.printExpr(node.withCheck)})`)
-    }
-
-    return parts.join(" ")
-  }
-
-  /**
-   * Emit `DROP POLICY [IF EXISTS] <name> ON <table> [CASCADE]`. PG
-   * only.
-   */
-  private printDropPolicy(node: DropPolicyNode): string {
-    assertFeature(this.info, "ROW_LEVEL_SECURITY")
-    if (!node.table) {
-      throw new InvalidDdlError(
-        `DROP POLICY "${node.name}" requires a target table — call .on(table) before compiling.`,
-      )
-    }
-
-    const parts: string[] = ["DROP POLICY"]
-    if (node.ifExists) parts.push("IF EXISTS")
-    parts.push(quoteIdentifier(node.name, this.dialect))
-    parts.push("ON", this.qualifiedName(node.table, node.schema))
-    if (node.cascade) parts.push("CASCADE")
-    return parts.join(" ")
-  }
-
-  /**
-   * Emit `ALTER POLICY <name> ON <table>` in either of its two forms:
-   *
-   *  - Rename: `ALTER POLICY <name> ON <table> RENAME TO <new>`.
-   *  - Modify: `ALTER POLICY <name> ON <table>
-   *    [TO role[, ...]] [USING (<expr>)] [WITH CHECK (<expr>)]`.
-   *
-   * The two forms are mutually exclusive — PG itself refuses any
-   * modify-clause alongside `RENAME TO`. The printer refuses at print
-   * time so a hand-rolled AST can't slip past the builder. PG also
-   * requires at least one alterable clause; the printer surfaces a
-   * clearer error than PG's "syntax error" when none is set.
-   */
-  private printAlterPolicy(node: AlterPolicyNode): string {
-    assertFeature(this.info, "ROW_LEVEL_SECURITY")
-    if (!node.table) {
-      throw new InvalidDdlError(
-        `ALTER POLICY "${node.name}" requires a target table — call .on(table) before compiling.`,
-      )
-    }
-    const hasRename = node.renameTo !== undefined
-    const hasRoles = node.roles !== undefined
-    const hasUsing = node.using !== undefined
-    const hasWithCheck = node.withCheck !== undefined
-    const hasModify = hasRoles || hasUsing || hasWithCheck
-    if (hasRename && hasModify) {
-      throw new InvalidDdlError(
-        `ALTER POLICY "${node.name}": RENAME TO and the modify-form clauses ` +
-          `(TO / USING / WITH CHECK) are mutually exclusive — set only one form per statement.`,
-      )
-    }
-    if (!hasRename && !hasModify) {
-      throw new InvalidDdlError(
-        `ALTER POLICY "${node.name}" requires at least one clause — ` +
-          `set .renameTo(...), .to(...), .using(...), or .withCheck(...).`,
-      )
-    }
-
-    const parts: string[] = [
-      "ALTER POLICY",
-      quoteIdentifier(node.name, this.dialect),
-      "ON",
-      this.qualifiedName(node.table, node.schema),
-    ]
-
-    if (hasRename) {
-      parts.push("RENAME TO", quoteIdentifier(node.renameTo!, this.dialect))
-      return parts.join(" ")
-    }
-
-    if (hasRoles) {
-      // Empty array is a builder-side mistake — PG would emit `TO`
-      // without role names and reject the statement.
-      if (node.roles!.length === 0) {
-        throw new InvalidDdlError(
-          `ALTER POLICY "${node.name}": .to(...) requires at least one role name — ` +
-            `pass undefined (skip the call) to leave roles unchanged.`,
-        )
-      }
-      const rendered = node.roles!.map((r) => this.renderPolicyRole(r))
-      parts.push("TO", rendered.join(", "))
-    }
-
-    if (hasUsing) {
-      parts.push("USING", `(${this.printExpr(node.using!)})`)
-    }
-
-    if (hasWithCheck) {
-      parts.push("WITH CHECK", `(${this.printExpr(node.withCheck!)})`)
-    }
-
-    return parts.join(" ")
-  }
-
-  /**
-   * Render a single entry in a CREATE POLICY `TO` list. The three
-   * reserved keywords `PUBLIC` / `CURRENT_USER` / `SESSION_USER` pass
-   * through verbatim (uppercased for stable output); anything else is
-   * treated as a role identifier and quoted accordingly.
-   */
-  private renderPolicyRole(role: string): string {
-    const upper = role.toUpperCase()
-    if (upper === "PUBLIC" || upper === "CURRENT_USER" || upper === "SESSION_USER") {
-      return upper
-    }
-    return quoteIdentifier(role, this.dialect)
-  }
-
-  /**
-   * Emit `CREATE [OR REPLACE] FUNCTION "name"(args) RETURNS type
-   * LANGUAGE sql|plpgsql [IMMUTABLE|STABLE] [STRICT] [PARALLEL …]
-   * [SECURITY …] AS $$ ... $$`. PostgreSQL only (Phase 1, ADR 005).
-   *
-   * Body emission:
-   *  - `language === "sql"` → `AS $$ SELECT <expr> $$`
-   *  - `language === "plpgsql"` → `AS $$ BEGIN RETURN <expr>; END $$`
-   *
-   * The body's expression flows through this printer's `printExpr` —
-   * column refs get identifier-quoted, literal `val(...)` lowers
-   * inline, nested typed-function calls round-trip as quoted bare
-   * function calls.
-   */
-  private printCreateFunction(node: CreateFunctionNode): string {
-    assertFeature(this.info, "CREATE_FUNCTION")
-    validateFunctionName(node.name)
-    validateDataType(node.returns)
-    if (node.immutable && node.stable) {
-      throw new InvalidDdlError(
-        `CREATE FUNCTION "${node.name}": IMMUTABLE and STABLE are mutually exclusive — set only one volatility.`,
-      )
-    }
-
-    const head: string[] = ["CREATE"]
-    if (node.orReplace) head.push("OR REPLACE")
-    head.push("FUNCTION")
-    head.push(this.qualifiedName(node.name, node.schema))
-
-    const argList = node.args.map((a) => this.renderFunctionArg(node.name, a)).join(", ")
-    const parts: string[] = [`${head.join(" ")}(${argList})`]
-
-    parts.push("RETURNS", node.returns)
-
-    if (node.language !== "sql" && node.language !== "plpgsql") {
-      throw new InvalidDdlError(
-        `CREATE FUNCTION "${node.name}": language must be "sql" or "plpgsql", got ${JSON.stringify(node.language)}.`,
-      )
-    }
-    parts.push("LANGUAGE", node.language)
-
-    if (node.immutable) parts.push("IMMUTABLE")
-    else if (node.stable) parts.push("STABLE")
-
-    if (node.strict) parts.push("STRICT")
-
-    if (node.parallel !== undefined) {
-      if (
-        node.parallel !== "safe" &&
-        node.parallel !== "restricted" &&
-        node.parallel !== "unsafe"
-      ) {
-        throw new InvalidDdlError(
-          `CREATE FUNCTION "${node.name}": parallel must be "safe" / "restricted" / "unsafe".`,
-        )
-      }
-      parts.push("PARALLEL", node.parallel)
-    }
-
-    if (node.security !== undefined) {
-      if (node.security !== "definer" && node.security !== "invoker") {
-        throw new InvalidDdlError(
-          `CREATE FUNCTION "${node.name}": security must be "definer" or "invoker".`,
-        )
-      }
-      parts.push("SECURITY", node.security === "definer" ? "DEFINER" : "INVOKER")
-    }
-
-    parts.push(`AS ${dollarQuote(this.functionBody(node))}`)
-    return parts.join(" ")
-  }
-
-  private functionBody(node: CreateFunctionNode): string {
-    if (node.body.type === "raw_function_body") return node.body.text
-    if (isStatementBlock(node.body)) {
-      if (node.language !== "plpgsql") {
-        throw new InvalidDdlError(
-          `CREATE FUNCTION "${node.name}": a statement body needs LANGUAGE plpgsql — ` +
-            "call .languagePlpgsql(), or give an expression body for LANGUAGE sql.",
-        )
-      }
-      return ` ${this.printBlock(node.body)} `
-    }
-    const body = this.printExpr(node.body)
-    return node.language === "sql" ? ` SELECT ${body} ` : ` BEGIN RETURN ${body}; END `
-  }
-
-  /** `[<<label>>] [DECLARE …] BEGIN … END` — the plpgsql body. */
-  private printBlock(block: StatementBlockNode): string {
-    const parts: string[] = []
-    if (block.label !== undefined) {
-      validateFunctionName(block.label)
-      parts.push(`<<${block.label}>>`)
-    }
-    if (block.declarations !== undefined && block.declarations.length > 0) {
-      parts.push("DECLARE")
-      for (const d of block.declarations) {
-        validateFunctionName(d.name)
-        validateDataType(d.dataType)
-        const decl: string[] = [quoteIdentifier(d.name, this.dialect)]
-        if (d.constant) decl.push("CONSTANT")
-        decl.push(d.dataType)
-        if (d.notNull) decl.push("NOT NULL")
-        if (d.initial !== undefined) decl.push(":=", this.printExpr(d.initial))
-        parts.push(`${decl.join(" ")};`)
-      }
-    }
-    parts.push("BEGIN")
-    parts.push(this.printStatements(block.statements))
-    parts.push("END")
-    return parts.join(" ")
-  }
-
-  private printStatements(statements: PlpgsqlStatement[]): string {
-    return statements.map((s) => this.printStatement(s)).join(" ")
-  }
-
-  /**
-   * Every statement ends in its own semicolon. plpgsql needs one after `END IF`
-   * and `END LOOP` too, which is the detail that makes a hand-built string body
-   * fail to compile.
-   */
-  private printStatement(statement: PlpgsqlStatement): string {
-    switch (statement.type) {
-      case "plpgsql_return":
-        return statement.value === undefined
-          ? "RETURN;"
-          : `RETURN ${this.printExpr(statement.value)};`
-      case "plpgsql_return_next":
-        return `RETURN NEXT ${this.printExpr(statement.value)};`
-      case "plpgsql_return_query":
-        return `RETURN QUERY ${this.printEmbedded(statement.query)};`
-      case "plpgsql_assign":
-        validateFunctionName(statement.target)
-        return `${quoteIdentifier(statement.target, this.dialect)} := ${this.printExpr(statement.value)};`
-      case "plpgsql_if": {
-        const parts: string[] = []
-        statement.branches.forEach((branch, i) => {
-          parts.push(i === 0 ? "IF" : "ELSIF")
-          parts.push(this.printExpr(branch.condition), "THEN")
-          parts.push(this.printStatements(branch.body))
-        })
-        if (statement.otherwise !== undefined) {
-          parts.push("ELSE", this.printStatements(statement.otherwise))
-        }
-        parts.push("END IF;")
-        return parts.join(" ")
-      }
-      case "plpgsql_while":
-        return `${this.label(statement.label)}WHILE ${this.printExpr(statement.condition)} LOOP ${this.printStatements(statement.body)} END LOOP;`
-      case "plpgsql_for_range": {
-        const bounds = [this.printExpr(statement.from), "..", this.printExpr(statement.to)].join(
-          " ",
-        )
-        const by = statement.by === undefined ? "" : ` BY ${this.printExpr(statement.by)}`
-        validateFunctionName(statement.variable)
-        return `${this.label(statement.label)}FOR ${quoteIdentifier(statement.variable, this.dialect)} IN ${statement.reverse ? "REVERSE " : ""}${bounds}${by} LOOP ${this.printStatements(statement.body)} END LOOP;`
-      }
-      case "plpgsql_for_query":
-        validateFunctionName(statement.variable)
-        return `${this.label(statement.label)}FOR ${quoteIdentifier(statement.variable, this.dialect)} IN ${this.printEmbedded(statement.query)} LOOP ${this.printStatements(statement.body)} END LOOP;`
-      case "plpgsql_loop":
-        return `${this.label(statement.label)}LOOP ${this.printStatements(statement.body)} END LOOP;`
-      case "plpgsql_exit":
-        return `EXIT${this.labelRef(statement.label)}${this.when(statement.when)};`
-      case "plpgsql_continue":
-        return `CONTINUE${this.labelRef(statement.label)}${this.when(statement.when)};`
-      case "plpgsql_raise": {
-        const level = statement.level.toUpperCase()
-        const parts = [`RAISE ${level} ${quoteStringLiteral(statement.message, this.dialect)}`]
-        if (statement.using !== undefined && statement.using.length > 0) {
-          const using = statement.using
-            .map((u) => `${u.option} = ${this.printExpr(u.value)}`)
-            .join(", ")
-          parts.push(`USING ${using}`)
-        }
-        return `${parts.join(" ")};`
-      }
-      case "plpgsql_perform":
-        return `PERFORM ${this.printEmbedded(statement.query)};`
-      case "plpgsql_statement":
-        return `${this.printEmbedded(statement.query)};`
-      case "plpgsql_block":
-        return `${this.printBlock(statement.block)};`
-      case "plpgsql_null":
-        return "NULL;"
-    }
-  }
-
-  /**
-   * Render a statement embedded in a plpgsql body.
-   *
-   * A parameter is refused rather than emitted: inside `$$ … $$` a `$1` names
-   * the function's own argument, so a placeholder from the query builder would
-   * silently bind to the wrong thing. Reference the argument or a declared
-   * variable by name instead.
-   */
-  private printEmbedded(node: ASTNode): string {
-    if (!this.selectPrinter) {
-      throw new InternalError(
-        "DDLPrinter has no SELECT printer for a statement inside a function body",
-      )
-    }
-    const rendered = withTextCounts(() => this.selectPrinter!(node as SelectNode))
-    if (rendered.params.length > 0) {
-      throw new InvalidDdlError(
-        "A statement inside a plpgsql body cannot carry parameters — inside $$ … $$ a " +
-          "placeholder names the function's own argument. Reference the argument or a " +
-          "declared variable by name.",
-      )
-    }
-    return rendered.sql
-  }
-
-  private label(name: string | undefined): string {
-    if (name === undefined) return ""
-    validateFunctionName(name)
-    return `<<${name}>> `
-  }
-
-  private labelRef(name: string | undefined): string {
-    if (name === undefined) return ""
-    validateFunctionName(name)
-    return ` ${quoteIdentifier(name, this.dialect)}`
-  }
-
-  private when(condition: ExpressionNode | undefined): string {
-    return condition === undefined ? "" : ` WHEN ${this.printExpr(condition)}`
-  }
-
-  /** Render one entry in the `CREATE FUNCTION` parameter list. */
-  private renderFunctionArg(fnName: string, arg: FunctionArg): string {
-    if (!arg.name) {
-      throw new InvalidDdlError(
-        `CREATE FUNCTION "${fnName}": every argument needs a name (got an empty string).`,
-      )
-    }
-    validateFunctionName(arg.name)
-    validateDataType(arg.type)
-    const parts: string[] = []
-    if (arg.mode !== undefined && arg.mode !== "IN") {
-      if (arg.mode !== "OUT" && arg.mode !== "INOUT" && arg.mode !== "VARIADIC") {
-        throw new InvalidDdlError(
-          `CREATE FUNCTION "${fnName}": argument mode must be IN / OUT / INOUT / VARIADIC, got ${JSON.stringify(arg.mode)}.`,
-        )
-      }
-      parts.push(arg.mode)
-    }
-    parts.push(quoteIdentifier(arg.name, this.dialect))
-    parts.push(arg.type)
-    if (arg.defaultValue !== undefined) {
-      parts.push("DEFAULT", this.printExpr(arg.defaultValue))
-    }
-    return parts.join(" ")
-  }
-
-  private printDropFunction(node: DropFunctionNode): string {
-    assertFeature(this.info, "CREATE_FUNCTION")
-    validateFunctionName(node.name)
-    const parts: string[] = ["DROP FUNCTION"]
-    if (node.ifExists) parts.push("IF EXISTS")
-    let nameSql = this.qualifiedName(node.name, node.schema)
-    if (node.argTypes !== undefined) {
-      for (const t of node.argTypes) validateDataType(t)
-      nameSql += `(${node.argTypes.join(", ")})`
-    }
-    parts.push(nameSql)
-    if (node.cascade) parts.push("CASCADE")
-    return parts.join(" ")
-  }
-
-  /**
-   * Emit `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER "name" <timing>
-   * <event>[ OR <event> ...][ OF "col"[, ...]] ON "table"
-   * [DEFERRABLE [INITIALLY DEFERRED]] FOR EACH ROW|STATEMENT
-   * [WHEN (expr)] EXECUTE FUNCTION "fn"(args)`.
-   */
-  private printCreateTrigger(node: CreateTriggerNode): string {
-    assertFeature(this.info, "CREATE_TRIGGER")
-    validateFunctionName(node.name)
-    if (!node.table) {
-      throw new InvalidDdlError(
-        `CREATE TRIGGER "${node.name}": .on(table) is required before compiling.`,
-      )
-    }
-    if (!node.functionName) {
-      throw new InvalidDdlError(
-        `CREATE TRIGGER "${node.name}": .executeFunction(name) is required before compiling.`,
-      )
-    }
-    validateFunctionName(node.functionName)
-    if (node.functionSchema !== undefined) {
-      validateFunctionName(node.functionSchema)
-    }
-    if (!node.events || node.events.length === 0) {
-      throw new InvalidDdlError(
-        `CREATE TRIGGER "${node.name}": at least one event (INSERT / UPDATE / DELETE / TRUNCATE) is required.`,
-      )
-    }
-    if (node.timing !== "BEFORE" && node.timing !== "AFTER" && node.timing !== "INSTEAD OF") {
-      throw new InvalidDdlError(
-        `CREATE TRIGGER "${node.name}": timing must be BEFORE / AFTER / INSTEAD OF, got ${JSON.stringify(node.timing)}.`,
-      )
-    }
-    if (node.forEach !== "ROW" && node.forEach !== "STATEMENT") {
-      throw new InvalidDdlError(
-        `CREATE TRIGGER "${node.name}": forEach must be ROW or STATEMENT, got ${JSON.stringify(node.forEach)}.`,
-      )
-    }
-    if (node.updateOf && node.updateOf.length > 0 && !node.events.includes("UPDATE")) {
-      throw new InvalidDdlError(
-        `CREATE TRIGGER "${node.name}": UPDATE OF column list is only valid with the UPDATE event.`,
-      )
-    }
-    for (const e of node.events) {
-      if (e !== "INSERT" && e !== "UPDATE" && e !== "DELETE" && e !== "TRUNCATE") {
-        throw new InvalidDdlError(
-          `CREATE TRIGGER "${node.name}": event must be INSERT / UPDATE / DELETE / TRUNCATE, got ${JSON.stringify(e)}.`,
-        )
-      }
-    }
-    if (node.constraint?.deferrable) {
-      // PG: `CONSTRAINT TRIGGER` must be AFTER + FOR EACH ROW.
-      if (node.timing !== "AFTER") {
-        throw new InvalidDdlError(
-          `CREATE CONSTRAINT TRIGGER "${node.name}": timing must be AFTER (constraint triggers fire at commit / row time).`,
-        )
-      }
-      if (node.forEach !== "ROW") {
-        throw new InvalidDdlError(
-          `CREATE CONSTRAINT TRIGGER "${node.name}": granularity must be FOR EACH ROW.`,
-        )
-      }
-    }
-
-    const parts: string[] = ["CREATE"]
-    if (node.orReplace) parts.push("OR REPLACE")
-    if (node.constraint?.deferrable) parts.push("CONSTRAINT")
-    parts.push("TRIGGER", quoteIdentifier(node.name, this.dialect))
-
-    parts.push(node.timing)
-    // events joined by `OR`. For UPDATE-with-columns we attach the
-    // `OF col1, col2` suffix to the UPDATE token only.
-    const eventTokens = node.events.map((e) => {
-      if (e === "UPDATE" && node.updateOf && node.updateOf.length > 0) {
-        const cols = node.updateOf.map((c) => quoteIdentifier(c, this.dialect)).join(", ")
-        return `UPDATE OF ${cols}`
-      }
-      return e
-    })
-    parts.push(eventTokens.join(" OR "))
-
-    parts.push("ON", this.qualifiedName(node.table, node.schema))
-
-    if (node.constraint?.deferrable) {
-      parts.push("DEFERRABLE")
-      if (node.constraint.initiallyDeferred) parts.push("INITIALLY DEFERRED")
-    }
-
-    parts.push("FOR EACH", node.forEach)
-
-    if (node.when !== undefined) {
-      parts.push("WHEN", `(${this.printExpr(node.when)})`)
-    }
-
-    const fnRef = this.qualifiedName(node.functionName, node.functionSchema)
-    const callArgs = node.functionArgs
-      ? node.functionArgs.map((a) => this.printExpr(a)).join(", ")
-      : ""
-    parts.push("EXECUTE FUNCTION", `${fnRef}(${callArgs})`)
-
-    return parts.join(" ")
-  }
-
-  private printDropTrigger(node: DropTriggerNode): string {
-    assertFeature(this.info, "CREATE_TRIGGER")
-    validateFunctionName(node.name)
-    if (!node.table) {
-      throw new InvalidDdlError(
-        `DROP TRIGGER "${node.name}": .on(table) is required before compiling.`,
-      )
-    }
-    const parts: string[] = ["DROP TRIGGER"]
-    if (node.ifExists) parts.push("IF EXISTS")
-    parts.push(quoteIdentifier(node.name, this.dialect))
-    parts.push("ON", this.qualifiedName(node.table, node.schema))
-    if (node.cascade) parts.push("CASCADE")
-    return parts.join(" ")
   }
 
   /** Raw SQL may hold an OR, which binds weaker than the AND or NOT around it. */
@@ -3189,7 +1956,7 @@ export class DDLPrinter {
     return node.type === "raw" && (op === "AND" || op === "NOT") ? `(${printed})` : printed
   }
 
-  private printExpr(node: import("../ast/nodes.ts").ExpressionNode): string {
+  printExpr(node: import("../ast/nodes.ts").ExpressionNode): string {
     // DDL expression contexts: CHECK, DEFAULT, GENERATED ALWAYS AS,
     // partial-index WHERE. None of these go through param binding —
     // whatever this returns is spliced into emitted DDL verbatim.
