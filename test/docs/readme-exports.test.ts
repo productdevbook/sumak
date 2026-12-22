@@ -170,7 +170,9 @@ function declaredIn(block: Block): Set<string> {
   for (const m of code.matchAll(/\(([^()]*)\)\s*=>|\b(\w+)\s*=>/g)) {
     for (const p of (m[1] ?? m[2] ?? "").split(",")) declared.add(p.split(/[:=]/)[0]!.trim())
   }
-  for (const imp of importsOf(block)) for (const n of imp.names) declared.add(n)
+  for (const m of code.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s*from/g)) {
+    for (const p of m[1]!.split(",")) declared.add(/(\w+)\s*$/.exec(p)?.[1] ?? "")
+  }
   for (const m of code.matchAll(/import\s+(\w+)\s+from/g)) declared.add(m[1]!)
   return declared
 }
