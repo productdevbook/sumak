@@ -39,6 +39,7 @@ const ci = load("ci.yml")
 const release = load("release.yml")
 const pullRequest = load("pull-request.yml")
 const pages = load("pages.yml")
+const bench = load("bench.yml")
 const all = [...sources.keys()].map((name) => [name, load(name)] as const)
 const steps = (job: Job) => job.steps ?? []
 const commands = (job: Job) => steps(job).map((step) => step.run ?? "")
@@ -335,6 +336,48 @@ describe("CI", () => {
     expect(
       steps(ci.jobs.zizmor!).some((s) => s.uses?.startsWith("zizmorcore/zizmor-action@")),
     ).toBe(true)
+  })
+})
+
+describe("the benchmark", () => {
+  const job = bench.jobs.bench!
+  const script = commands(job).join("\n")
+
+  it("runs by hand and on a pull request with the label bench", () => {
+    expect(Object.keys(bench.on).toSorted()).toEqual(["pull_request", "workflow_dispatch"])
+    const { types } = bench.on.pull_request as { types: string[] }
+    expect(types).toEqual(["labeled", "synchronize"])
+    expect(job.if).toContain("github.event_name == 'workflow_dispatch'")
+    expect(job.if).toContain("github.event.label.name == 'bench'")
+    expect(job.if).toContain("contains(github.event.pull_request.labels.*.name, 'bench')")
+  })
+
+  it("builds the base and the head and measures both in one job", () => {
+    expect(Object.keys(bench.jobs)).toEqual(["bench"])
+    expect(script.match(/bun run build/g)).toHaveLength(2)
+    expect(script).toContain('git worktree add --detach "$RUNNER_TEMP/base"')
+    expect(script).toContain('node bench/measure.ts --base "$RUNNER_TEMP/base"')
+    expect(script).toContain('--summary "$GITHUB_STEP_SUMMARY"')
+  })
+
+  it("profiles the head in every run", () => {
+    expect(script).toMatch(/node bench\/measure\.ts .*--profile$/m)
+  })
+
+  it("keeps the results, the report and the profiles, also of a run in which a scenario threw", () => {
+    const upload = steps(job).at(-1)!
+    expect(upload.uses).toMatch(/^actions\/upload-artifact@/)
+    expect(upload.if).toBe("${{ !cancelled() }}")
+    expect(script).toContain(`--out ${upload.with!.path as string}`)
+  })
+
+  it("puts no expression into a script", () => {
+    expect(script).not.toContain("${{")
+  })
+
+  it("no other workflow waits for it or measures", () => {
+    for (const [name, source] of sources)
+      if (name !== "bench.yml") expect(source, name).not.toMatch(/bench\.yml|bench\/measure/)
   })
 })
 

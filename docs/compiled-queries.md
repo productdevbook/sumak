@@ -9,15 +9,6 @@ you say so.** A query's shape is fixed where you type it; only the values change
 per request. Compile it once, at module load, and a request does nothing but
 fill in the parameters.
 
-Measured on a Linux x86-64 laptop, Node 24, for the same query:
-
-| path                                 | per call |
-| ------------------------------------ | -------: |
-| `.toSQL()` — rebuilds and recompiles | ~3,200ns |
-| `.toCompiled()` — no parameters      |   ~6.7ns |
-| `.toCompiled()` — one parameter      |   ~5.8ns |
-| `.toCompiled()` — two parameters     |  ~12.1ns |
-
 Everything the pipeline does — hooks, rewrite rules, plugin transforms,
 normalization, printing — happens once, when the query is compiled. Nothing is
 left for the request but building the parameter array.
@@ -28,19 +19,17 @@ query serves every tenant. A function `ability` of `caslAuthz` decides the SQL
 itself, so a query compiled on that instance compiles again at every call. So
 does a write into which `audit({ userId })` or `defaults()` puts a value.
 
-It also buys something the numbers above do not show, and this is the larger
-half. A compiled query's SQL text is fixed, so it is sent to PostgreSQL as a
-**named prepared statement** — parsed and planned once per connection, then
-reused. Against pglite the same query costs 243µs prepared and 303µs not, and
-that 60µs is twenty times what compiling ever cost. Nothing is required to opt
-in: `.toCompiled()` carries a `statementName`, `sumak_` and 12 hex digits of a
-hash of its SQL, and `pgDriver` uses it. It keeps at most 256 names on a
+It also saves work on the server. A compiled query's SQL text is fixed, so it
+is sent to PostgreSQL as a **named prepared statement** — parsed and planned
+once per connection, then reused. Nothing is required to opt in:
+`.toCompiled()` carries a `statementName`, `sumak_` and 12 hex digits of a hash
+of its SQL, and `pgDriver` uses it. It keeps at most 256 names on a
 connection; `namedStatements` in the [driver options](./drivers.md#driver-options) changes
 that or turns it off. Drivers that cannot keep prepared statements ignore the name.
 
-Measured end to end, a single query against a local engine shows no difference
-— ~330µs either way — because the compile it removes is ~1% of that. The split
-pays on a cold start, under CPU pressure, and through the plan reuse above.
+What each path costs is in the latest run of [the benchmark workflow](https://github.com/productdevbook/sumak/actions/workflows/bench.yml):
+`select-where-eq` builds and prints on every call, `prepared-select-where-eq`
+only fills in the parameters. [How to read it](../bench/README.md).
 
 Reach for `.toSQL()` when the query's shape genuinely varies per request, and
 for `.toCompiled()` everywhere else.

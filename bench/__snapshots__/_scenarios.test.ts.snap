@@ -6,7 +6,7 @@ exports[`bench scenarios produce equivalent SQL > cte-single > snapshot of gener
     "params": [
       0,
     ],
-    "sql": "with "active" as (select "id", "name", "email", "createdAt" from "users" where "users"."id" > $1) select "id", "name", "email", "createdAt" from "users"",
+    "sql": "with "active" as (select "id", "name" from "users" where "users"."id" > $1) select "id", "name", "email", "createdAt" from "users"",
   },
   "kysely": {
     "params": [
@@ -1412,9 +1412,9 @@ exports[`bench scenarios produce equivalent SQL > merge-not-matched-by-source-be
       1,
       "new",
       "new@x.io",
-      1970-01-01T00:00:00.000Z,
+      "1970-01-01T00:00:00.000Z",
     ],
-    "sql": "MERGE INTO "users" USING "comments" AS "c" ON "users"."id" = "comments"."authorId" WHEN MATCHED THEN UPDATE SET "users"."name" = $1 WHEN NOT MATCHED THEN INSERT ("users"."id", "users"."name", "users"."email", "users"."createdAt") VALUES ($2, $3, $4, $5) WHEN NOT MATCHED BY SOURCE THEN DELETE",
+    "sql": "MERGE INTO "users" USING "comments" AS "c" ON "users"."id" = "c"."authorId" WHEN MATCHED THEN UPDATE SET "name" = $1 WHEN NOT MATCHED THEN INSERT ("id", "name", "email", "createdAt") VALUES ($2, $3, $4, $5) WHEN NOT MATCHED BY SOURCE THEN DELETE",
   },
   "kysely": {
     "params": [
@@ -1424,7 +1424,7 @@ exports[`bench scenarios produce equivalent SQL > merge-not-matched-by-source-be
       "new@x.io",
       1970-01-01T00:00:00.000Z,
     ],
-    "sql": "MERGE INTO "users" USING "comments" AS "c" ON "users"."id" = "c"."authorId" WHEN MATCHED THEN UPDATE SET "name" = $1 WHEN NOT MATCHED THEN INSERT ("id", "name", "email", "createdAt") VALUES ($2, $3, $4, $5) WHEN NOT MATCHED BY SOURCE THEN DELETE",
+    "sql": "merge into "users" using "comments" as "c" on "users"."id" = "c"."authorId" when matched then update set "name" = $1 when not matched then insert ("id", "name", "email", "createdAt") values ($2, $3, $4, $5) when not matched by source then delete",
   },
   "sumak": {
     "params": [
@@ -1443,7 +1443,7 @@ exports[`bench scenarios produce equivalent SQL > scalar-subquery-in-select > sn
 {
   "drizzle": {
     "params": [],
-    "sql": "select "id", "name", ((select count(*) from "posts")) from "users"",
+    "sql": "select "id", "name", (select count(*) from "posts") from "users"",
   },
   "kysely": {
     "params": [],
@@ -1510,18 +1510,12 @@ exports[`bench scenarios produce equivalent SQL > select-array-length > snapshot
 exports[`bench scenarios produce equivalent SQL > select-case-when > snapshot of generated SQL 1`] = `
 {
   "drizzle": {
-    "params": [
-      0,
-    ],
-    "sql": "select "id", CASE WHEN "posts"."published" > $1 THEN 'published' ELSE 'draft' END from "posts"",
+    "params": [],
+    "sql": "select "id", CASE WHEN "published" > 0 THEN 'published' ELSE 'draft' END from "posts"",
   },
   "kysely": {
-    "params": [
-      0,
-      "published",
-      "draft",
-    ],
-    "sql": "select "id", case when "published" > $1 then $2 else $3 end as "status" from "posts"",
+    "params": [],
+    "sql": "select "id", case when "published" > 0 then 'published' else 'draft' end as "status" from "posts"",
   },
   "sumak": {
     "params": [],
@@ -1537,10 +1531,8 @@ exports[`bench scenarios produce equivalent SQL > select-coalesce > snapshot of 
     "sql": "select "id", COALESCE("name", 'unknown') from "users"",
   },
   "kysely": {
-    "params": [
-      "unknown",
-    ],
-    "sql": "select "id", coalesce("name", $1) as "displayName" from "users"",
+    "params": [],
+    "sql": "select "id", coalesce("name", 'unknown') as "displayName" from "users"",
   },
   "sumak": {
     "params": [],
@@ -1623,7 +1615,7 @@ exports[`bench scenarios produce equivalent SQL > select-exists-subquery > snaps
     "params": [
       0,
     ],
-    "sql": "select "id", "name", "email", "createdAt" from "users" where EXISTS ((select "id", "authorId", "title", "body", "published" from "posts" where "posts"."authorId" > $1))",
+    "sql": "select "id", "name", "email", "createdAt" from "users" where exists (select "id", "authorId", "title", "body", "published" from "posts" where "posts"."authorId" > $1)",
   },
   "kysely": {
     "params": [
@@ -1758,7 +1750,7 @@ exports[`bench scenarios produce equivalent SQL > select-named-window > snapshot
 {
   "drizzle": {
     "params": [],
-    "sql": "select "id", "authorId", row_number() over w, rank() over w from "posts"",
+    "sql": "select "id", "authorId", row_number() over (partition by "authorId" order by "id"), rank() over (partition by "authorId" order by "id") from "posts"",
   },
   "kysely": {
     "params": [],
@@ -1857,16 +1849,12 @@ exports[`bench scenarios produce equivalent SQL > select-position > snapshot of 
 exports[`bench scenarios produce equivalent SQL > select-power > snapshot of generated SQL 1`] = `
 {
   "drizzle": {
-    "params": [
-      2,
-    ],
-    "sql": "select POWER("published", $1) from "posts"",
+    "params": [],
+    "sql": "select POWER("published", 2) from "posts"",
   },
   "kysely": {
-    "params": [
-      2,
-    ],
-    "sql": "select POWER("published", $1) as "sq" from "posts"",
+    "params": [],
+    "sql": "select POWER("published", 2) as "sq" from "posts"",
   },
   "sumak": {
     "params": [],

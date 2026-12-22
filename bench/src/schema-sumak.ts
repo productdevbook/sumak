@@ -1,4 +1,4 @@
-import { integer, serial, text, timestamp } from "../../src/schema/index.ts"
+import { integer, serial, text, timestamp } from "../../src/index.ts"
 
 /**
  * Shared benchmark schema mirrored across sumak / drizzle / kysely.

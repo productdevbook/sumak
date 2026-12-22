@@ -5,6 +5,7 @@ import {
   countDistinct,
   desc,
   eq,
+  exists as dExists,
   gt,
   inArray,
   max,
@@ -12,6 +13,7 @@ import {
   or as drizzleOr,
   sql as drizzleSql,
 } from "drizzle-orm"
+import { alias } from "drizzle-orm/pg-core"
 import { drizzle } from "drizzle-orm/pg-proxy"
 import {
   DummyDriver,
@@ -22,14 +24,16 @@ import {
   sql as kSql,
 } from "kysely"
 
-import { pgDialect } from "../../src/dialect/pg.ts"
 import {
   and as sand,
   column,
+  defineSchema,
   exists as sexists,
   or as sor,
   scalar as sscalar,
-} from "../../src/query/expression.ts"
+  sql,
+  sumak,
+} from "../../src/index.ts"
 import {
   anyValue as sanyValue,
   arrayLength as sarrayLength,
@@ -42,16 +46,14 @@ import {
   jsonValue as sjsonValue,
   max as smax,
   percentileCont as spercentileCont,
+  pgDialect,
   position as sposition,
   power as spower,
   rank as srank,
   regexpReplace as sregexpReplace,
   rowNumber as srowNumber,
   stddev as sstddev,
-} from "../../src/query/functions-pg.ts"
-import { sql } from "../../src/query/sql.ts"
-import { defineSchema } from "../../src/schema/index.ts"
-import { sumak } from "../../src/sumak.ts"
+} from "../../src/pg.ts"
 import { comments as dComments, posts as dPosts, users as dUsers } from "./schema-drizzle.ts"
 import type { BenchDatabase } from "./schema-kysely.ts"
 import { tables } from "./schema-sumak.ts"
@@ -62,7 +64,7 @@ import { tables } from "./schema-sumak.ts"
  * we leave `driver` off. The same instance is reused across benchmark
  * iterations; each `.toSQL()` call builds a fresh AST.
  */
-const s = sumak({ dialect: pgDialect({ version: 17 }), schema: defineSchema({ tables }) })
+export const s = sumak({ dialect: pgDialect({ version: 17 }), schema: defineSchema({ tables }) })
 
 /**
  * Drizzle's compile path requires a drizzle instance. We use the
@@ -71,13 +73,15 @@ const s = sumak({ dialect: pgDialect({ version: 17 }), schema: defineSchema({ ta
  */
 // drizzle 1.0 dropped the `schema` option from DrizzlePgConfig. The bench
 // passes table objects to every query directly, so it never needed it.
-const d = drizzle(async () => ({ rows: [] }))
+export const d = drizzle(async () => ({ rows: [] }))
+
+const dCommentsAsC = alias(dComments, "c")
 
 /**
  * Kysely with the DummyDriver — compile-only, rejects actual execute.
  * `.compile()` is what we measure.
  */
-const k = new Kysely<BenchDatabase>({
+export const k = new Kysely<BenchDatabase>({
   dialect: {
     createAdapter: () => new PostgresAdapter(),
     createDriver: () => new DummyDriver(),
@@ -522,7 +526,9 @@ export const scenarios: Scenario[] = [
       return s.with("active", active).selectFrom("users").selectAll().toSQL()
     },
     drizzle: () => {
-      const active = d.$with("active").as(d.select().from(dUsers).where(gt(dUsers.id, 0)))
+      const active = d
+        .$with("active")
+        .as(d.select({ id: dUsers.id, name: dUsers.name }).from(dUsers).where(gt(dUsers.id, 0)))
       return drizzleToResult(d.with(active).select().from(dUsers).toSQL())
     },
     kysely: () =>
@@ -710,7 +716,7 @@ export const scenarios: Scenario[] = [
       kyselyToResult(
         k
           .selectFrom("users")
-          .select((eb) => ["id", eb.fn.coalesce("name", eb.val("unknown")).as("displayName")])
+          .select((eb) => ["id", eb.fn.coalesce("name", kSql.lit("unknown")).as("displayName")])
           .compile(),
       ),
   },
@@ -763,7 +769,7 @@ export const scenarios: Scenario[] = [
       const inner = d.select({ c: count() }).from(dPosts)
       return drizzleToResult(
         d
-          .select({ id: dUsers.id, name: dUsers.name, totalPosts: drizzleSql<number>`(${inner})` })
+          .select({ id: dUsers.id, name: dUsers.name, totalPosts: drizzleSql<number>`${inner}` })
           .from(dUsers)
           .toSQL(),
       )
@@ -799,13 +805,7 @@ export const scenarios: Scenario[] = [
     },
     drizzle: () => {
       const inner = d.select().from(dPosts).where(gt(dPosts.authorId, 0))
-      return drizzleToResult(
-        d
-          .select()
-          .from(dUsers)
-          .where(drizzleSql`EXISTS (${inner})`)
-          .toSQL(),
-      )
+      return drizzleToResult(d.select().from(dUsers).where(dExists(inner)).toSQL())
     },
     kysely: () =>
       kyselyToResult(
@@ -840,7 +840,7 @@ export const scenarios: Scenario[] = [
         d
           .select({
             id: dPosts.id,
-            status: drizzleSql<string>`CASE WHEN ${gt(dPosts.published, 0)} THEN 'published' ELSE 'draft' END`,
+            status: drizzleSql<string>`CASE WHEN ${dPosts.published} > 0 THEN 'published' ELSE 'draft' END`,
           })
           .from(dPosts)
           .toSQL(),
@@ -853,9 +853,9 @@ export const scenarios: Scenario[] = [
             "id",
             eb
               .case()
-              .when("published", ">", 0)
-              .then(eb.val("published"))
-              .else(eb.val("draft"))
+              .when("published", ">", eb.lit(0))
+              .then(kSql.lit("published"))
+              .else(kSql.lit("draft"))
               .end()
               .as("status"),
           ])
@@ -993,9 +993,8 @@ export const scenarios: Scenario[] = [
   // Each scenario exercises a printer path that didn't exist in the
   // bench suite before, so we can track compile-cost regressions as
   // the new feature surface evolves. Where competitors have no first-
-  // class API (`PERCENTILE_CONT`, named WINDOW, `JSON_VALUE`, `IS
-  // JSON`, `ANY_VALUE`, three-branch MERGE), they fall back to raw
-  // sql templates — we're measuring compile cost, not API surface
+  // class API (`PERCENTILE_CONT`, `JSON_VALUE`, `IS JSON`,
+  // `ANY_VALUE`), they fall back to raw sql templates — we're measuring compile cost, not API surface
   // ergonomics.
   // ──────────────────────────────────────────────────────────────────
 
@@ -1078,12 +1077,8 @@ export const scenarios: Scenario[] = [
     // SELECT … OVER w … OVER w FROM posts
     //   WINDOW w AS (PARTITION BY authorId ORDER BY id)
     // SQL:2003 named WINDOW lets two OVER references share a single
-    // spec. Sumak has `.window(name, build)` + `over(fn, name)`. Kysely
-    // and drizzle have no named-WINDOW surface — both fall back to a
-    // raw SELECT-string composition. The compile cost difference is
-    // the point: sumak's AST has a node for the window and a single
-    // emit pass; the raw forms drop their entire payload as a string
-    // literal and skip the AST work entirely.
+    // spec. Sumak has `.window(name, build)` + `over(fn, name)`. drizzle has
+    // no WINDOW clause, so it writes the specification twice.
     sumak: () =>
       s
         .selectFrom("posts")
@@ -1100,8 +1095,8 @@ export const scenarios: Scenario[] = [
           .select({
             id: dPosts.id,
             authorId: dPosts.authorId,
-            rn: drizzleSql<number>`row_number() over w`,
-            rk: drizzleSql<number>`rank() over w`,
+            rn: drizzleSql<number>`row_number() over (partition by ${dPosts.authorId} order by ${dPosts.id})`,
+            rk: drizzleSql<number>`rank() over (partition by ${dPosts.authorId} order by ${dPosts.id})`,
           })
           .from(dPosts)
           .toSQL(),
@@ -1214,19 +1209,9 @@ export const scenarios: Scenario[] = [
     // MERGE INTO users USING comments AS c ON … WHEN MATCHED … WHEN
     // NOT MATCHED … WHEN NOT MATCHED BY SOURCE …
     //
-    // SQL:2023 three-branch MERGE — PG 17+ and MSSQL only. Sumak has a
-    // typed merge builder with `.whenMatchedThenUpdate()` /
-    // `.whenNotMatchedThenInsert()` / `.whenNotMatchedBySourceThenDelete()`.
-    // Drizzle has no MERGE support at all; kysely does have native
-    // merge methods (#143) but we use raw template literals on both
-    // for a fair compile-cost comparison: this scenario measures
-    // sumak's typed AST construction vs the competitors' "just emit
-    // the string" baseline.
-    //
-    // The bench cost is dominated by the three WHEN-branch AST nodes
-    // — MERGE compile is the heaviest scenario in the suite by a wide
-    // margin, expected to land around 30–50k hz vs the 100k+ baseline
-    // for simpler scenarios.
+    // SQL:2023 three-branch MERGE — PG 17+ and MSSQL only. sumak and kysely
+    // have a typed merge builder. drizzle has none, so its statement is a raw
+    // template.
     sumak: () =>
       s
         .mergeInto("users")
@@ -1239,17 +1224,9 @@ export const scenarios: Scenario[] = [
         .delete()
         .toSQL(),
     drizzle: () => {
-      // Drizzle has no MERGE — we emit the SQL via the package's
-      // own dialect.sqlToQuery() so the params are parameterised the
-      // same way drizzle would normally do it. The dialect handle is
-      // internal but stable; we type-cast through `any` since the
-      // bench is a measurement harness, not a typed consumer.
-      const updated = "updated"
-      const newName = "new"
-      const newEmail = "new@x.io"
-      const newId = 1
-      const newDate = new Date(0)
-      const raw = drizzleSql`MERGE INTO ${dUsers} USING ${dComments} AS "c" ON ${dUsers.id} = ${dComments.authorId} WHEN MATCHED THEN UPDATE SET ${dUsers.name} = ${updated} WHEN NOT MATCHED THEN INSERT (${dUsers.id}, ${dUsers.name}, ${dUsers.email}, ${dUsers.createdAt}) VALUES (${newId}, ${newName}, ${newEmail}, ${newDate}) WHEN NOT MATCHED BY SOURCE THEN DELETE`
+      const name = drizzleSql.identifier("name")
+      const createdAt = drizzleSql.param(new Date(0), dUsers.createdAt)
+      const raw = drizzleSql`MERGE INTO ${dUsers} USING ${dComments} AS "c" ON ${dUsers.id} = ${dCommentsAsC.authorId} WHEN MATCHED THEN UPDATE SET ${name} = ${"updated"} WHEN NOT MATCHED THEN INSERT (${drizzleSql.identifier("id")}, ${name}, ${drizzleSql.identifier("email")}, ${drizzleSql.identifier("createdAt")}) VALUES (${1}, ${"new"}, ${"new@x.io"}, ${createdAt}) WHEN NOT MATCHED BY SOURCE THEN DELETE`
       return drizzleToResult(
         (
           d as unknown as {
@@ -1260,9 +1237,16 @@ export const scenarios: Scenario[] = [
     },
     kysely: () =>
       kyselyToResult(
-        kSql<unknown>`MERGE INTO ${kSql.ref("users")} USING ${kSql.ref("comments")} AS ${kSql.ref("c")} ON ${kSql.ref("users.id")} = ${kSql.ref("c.authorId")} WHEN MATCHED THEN UPDATE SET ${kSql.ref("name")} = ${"updated"} WHEN NOT MATCHED THEN INSERT (${kSql.ref("id")}, ${kSql.ref("name")}, ${kSql.ref("email")}, ${kSql.ref("createdAt")}) VALUES (${1}, ${"new"}, ${"new@x.io"}, ${new Date(0)}) WHEN NOT MATCHED BY SOURCE THEN DELETE`.compile(
-          k,
-        ),
+        k
+          .mergeInto("users")
+          .using("comments as c", "users.id", "c.authorId")
+          .whenMatched()
+          .thenUpdateSet({ name: "updated" })
+          .whenNotMatched()
+          .thenInsertValues({ id: 1, name: "new", email: "new@x.io", createdAt: new Date(0) })
+          .whenNotMatchedBySource()
+          .thenDelete()
+          .compile(),
       ),
   },
 
@@ -1451,7 +1435,7 @@ export const scenarios: Scenario[] = [
   },
   {
     name: "select-power",
-    // SELECT POWER("published", $1) FROM posts — exponentiation. PG /
+    // SELECT POWER("published", 2) FROM posts — exponentiation. PG /
     // MySQL / SQLite / MSSQL all accept the POWER spelling. sumak builds
     // a plain function-call AST; competitors raw-template (drizzle has
     // no typed math helpers; kysely's `fn` doesn't include POWER as a
@@ -1464,7 +1448,7 @@ export const scenarios: Scenario[] = [
     drizzle: () =>
       drizzleToResult(
         d
-          .select({ sq: drizzleSql<number>`POWER(${dPosts.published}, ${2})` })
+          .select({ sq: drizzleSql<number>`POWER(${dPosts.published}, 2)` })
           .from(dPosts)
           .toSQL(),
       ),
@@ -1472,7 +1456,7 @@ export const scenarios: Scenario[] = [
       kyselyToResult(
         k
           .selectFrom("posts")
-          .select(kSql<number>`POWER(${kSql.ref("published")}, ${2})`.as("sq"))
+          .select(kSql<number>`POWER(${kSql.ref("published")}, 2)`.as("sq"))
           .compile(),
       ),
   },
