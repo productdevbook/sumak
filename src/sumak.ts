@@ -242,7 +242,7 @@ function assertListenerOptions(config: {
   }
 }
 
-/** What an instance is made of. */
+/** @internal What an instance is made of. */
 export interface Core {
   /** The dialect as it was given; `dialect` may bind integers in the driver's form. */
   readonly given: Dialect<SQLDialect>
