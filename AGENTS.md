@@ -195,7 +195,7 @@ The public API is the new core in `src/query`. Internals (AST factories, printer
 - Many statements or rows: `db.batch([...])` runs selects and writes as one (all or nothing), `db.insertMany(table, rows, { chunkSize })` splits an INSERT at the parameter limit, `db.copyInto(table, rows)` uses COPY on PostgreSQL with the `copyFrom` option of `pgDriver` and chunked INSERTs elsewhere.
 - `withReplicas(db, [driver])` (`src/replicas.ts`) adds `db.replica`, the next read replica, whose type has no writes; events carry `target`. `db.listen(channel)` (`src/driver/listen.ts`) reads a PostgreSQL channel on a connection of its own, with a driver that has `capabilities.listen`. `capabilities.castParams` is for a client that types every parameter (`dataApiDriver`).
 - `sumak/pg` has PostGIS (`src/query/spatial.ts`), range (`ranges.ts`) and `pg_trgm` (`trigram.ts`) functions; `geometry(shape, srid)` reads GeoJSON and `tstzrange({ mode: "object" })` an object.
-- The text of a statement compiled twice is kept by its structure (`src/query/statement-cache.ts`, `statement-key.ts`): a field added to an AST node must be read or refused in the key. Compile hooks, rewriting plugins and rules turn it off.
+- The text of a statement compiled twice is kept by its structure (`src/query/statement-cache.ts`, `statement-key.ts`): a field added to an AST node must be read or refused in the key. Compile hooks, `optimize` rules, `inList: "array"` and a rewriting plugin that is not declared structural turn it off; `multiTenant`, `softDelete`, `withSchema`, `queryLimit` and `audit` without `userId` declare it with `markStructural()`.
 - `db.withContext(value)` returns an instance that carries a value: `tenantId`, `ability`, `userId` and the `defaults` functions get it, hooks have `ctx.context`, events `event.context`. `db.close()` (and `await using`) closes the driver's pool or connection; later calls reject with `ConnectionClosedError`.
 - Reading a column a table does not have throws `UnknownColumnError` when the query is built, with the closest name (`src/query/known-columns.ts`, `src/utils/suggest.ts`). A source whose columns are not known (raw SQL) is not checked.
 - `contains()`, `startsWith()` and `endsWith()` match user text literally; `like()` leaves the wildcards active. `whereEq({ column: value })` is an AND of equalities, `null` is `IS NULL` (`src/query/where-eq.ts`).
@@ -378,7 +378,7 @@ bun run release        # changelog --check && test && build && bumpp, which runs
 - **No code without tests** — every function must have corresponding test coverage
 - **AST-first design** — all queries are first built as AST nodes, then printed to SQL
 - **Immutable builders** — each builder method returns a new instance
-- **Frozen AST nodes** — `.build()` and every node a hook, plugin or rule receives is deeply frozen; a statement that is only printed is not
+- **Frozen AST nodes** — `.build()` and every node a hook, a rule or a plugin that is not declared structural receives is deeply frozen; a statement that is only printed is not
 - **Dialect-agnostic core** — printers handle dialect differences, not builders
 - **Parameters by default** — never inline user values into SQL strings
 - **Type nesting ≤ 5 levels** — keep IDE responsive (tsgo and tsc both have 100-depth limit)

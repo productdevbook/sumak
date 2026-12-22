@@ -811,7 +811,8 @@ const CASES: Readonly<Record<string, Definition>> = {
       await send("to nobody")
 
       if (driver.connection !== "single") {
-        const lost = await db.listen(CHANNEL)
+        // A client that shares one connection may still hand over what was sent to the channel above.
+        const lost = await db.listen(`${CHANNEL}_lost`)
         await db.executeCompiledNoRows(plain(TERMINATE))
         await assertKind("connection", () => heard(lost, 1))
         const next = await db.listen(CHANNEL)

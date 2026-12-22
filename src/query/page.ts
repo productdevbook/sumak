@@ -10,7 +10,6 @@ import {
   InvalidQueryError,
 } from "../errors.ts"
 import { schemaTableKeys, tableKey } from "../plugin/table-key.ts"
-import { mapColumnType } from "../printer/ddl-types.ts"
 import { STANDARD_FUNCTIONS } from "../printer/function-tables.ts"
 import { collectSetOperationCtes, withoutCtes } from "../printer/set-operation.ts"
 import type { Codec, Wire } from "../schema/codec.ts"
@@ -338,7 +337,7 @@ export function pageKeys(
       return fail(`"${own}" can be NULL, and a key must not; use a .notNull() column`)
     }
     const { dataType, dialectTypes, oneOf, enumName } = def
-    const { type: native } = mapColumnType(dialect, dataType, dialectTypes, {
+    const { type: native } = ctx.dialect.columnType(dataType, dialectTypes, {
       ...(oneOf === undefined ? {} : { oneOf }),
       ...(enumName === undefined ? {} : { enumName }),
     })

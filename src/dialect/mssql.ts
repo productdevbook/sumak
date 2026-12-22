@@ -1,6 +1,7 @@
 import { MSSQL_ERRORS } from "../driver/error-readers.ts"
 import { mssqlColumnType } from "../printer/ddl-types.ts"
 import { MssqlPrinter } from "../printer/mssql.ts"
+import { MSSQL_CAPABILITIES } from "./capabilities.ts"
 import { makeDialect, rejectOptions } from "./make.ts"
 import { MSSQL_REFUSED } from "./refused.ts"
 import type { Dialect } from "./types.ts"
@@ -42,6 +43,7 @@ export function mssqlDialect(options?: MssqlOptions): Dialect<"mssql"> {
     refused: MSSQL_REFUSED,
     errors: MSSQL_ERRORS,
     columnType: mssqlColumnType,
+    capabilities: () => MSSQL_CAPABILITIES,
     printer: (dialect) => new MssqlPrinter(dialect),
   })
 }

@@ -1,15 +1,14 @@
 import type { ASTNode } from "../ast/nodes.ts"
-import { capabilitiesFor } from "../dialect/capabilities.ts"
-import { MINIMUM_VERSIONS } from "../dialect/version.ts"
 import { ParameterLimitError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
 import { quoteIdentifier } from "./identifier.ts"
 
-const MAX_ROWS: Readonly<Record<SQLDialect, number | null>> = {
-  pg: capabilitiesFor("pg", MINIMUM_VERSIONS.pg).maxRowsPerValues,
-  mysql: capabilitiesFor("mysql", MINIMUM_VERSIONS.mysql).maxRowsPerValues,
-  sqlite: capabilitiesFor("sqlite", MINIMUM_VERSIONS.sqlite).maxRowsPerValues,
-  mssql: capabilitiesFor("mssql", MINIMUM_VERSIONS.mssql).maxRowsPerValues,
+/** `maxRowsPerValues` of each dialect, for code that knows a dialect by name only. @internal */
+export const MAX_ROWS: Readonly<Record<SQLDialect, number | null>> = {
+  pg: null,
+  mysql: null,
+  sqlite: null,
+  mssql: 1000,
 }
 
 const SPLIT = "Split the rows into several inserts"
