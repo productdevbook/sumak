@@ -849,6 +849,54 @@ describe("SQL functions per dialect", () => {
       }
     })
 
+    it("values alone beside a column get number types that lose no digit of it on PostgreSQL", () => {
+      const where = (condition: Expression<boolean>) =>
+        roots.pg
+          .selectFrom("events")
+          .select("id")
+          .where(() => condition)
+          .toSQL().sql
+      const score = column<number>("score")
+      const table: [Expression<boolean>, string][] = [
+        [score.gt(f.greatest(1, 1.5)), '"score" > GREATEST($1::numeric, $2::numeric)'],
+        [score.eq(f.greatest(1, 3e9)), '"score" = GREATEST($1::int8, $2::int8)'],
+        [score.eq(f.greatest(1, 1e300)), '"score" = GREATEST($1::numeric, $2::numeric)'],
+        [score.eq(f.greatest(1, 2)), '"score" = GREATEST($1::int4, $2::int4)'],
+        [score.eq(f.anyOf(f.array([1.5, 2]))), '"score" = ANY (ARRAY[$1::numeric, $2::numeric])'],
+        [
+          score.between(f.least(1, 1.5), f.greatest(2, 2.5)),
+          '"score" BETWEEN LEAST($1::numeric, $2::numeric) AND GREATEST($3::numeric, $4::numeric)',
+        ],
+        [score.gt(f.greatest(score, 1.5)), '"score" > GREATEST("score", $1)'],
+      ]
+      for (const [condition, text] of table) {
+        expect(where(condition)).toBe(`SELECT "id" FROM "events" WHERE (${text})`)
+      }
+    })
+
+    it("a bigint beside a fraction is not rounded on PostgreSQL", () => {
+      const x = f.greatest(2n ** 60n + 1n, 1.5)
+      expect(roots.pg.selectFrom("events").select({ x }).toSQL().sql).toBe(
+        'SELECT GREATEST($1::numeric, $2::numeric) AS "x" FROM "events"',
+      )
+    })
+
+    it("values alone under a cast are read by the cast on PostgreSQL", () => {
+      const sent = (x: Expression<unknown>) => roots.pg.selectFrom("events").select({ x }).toSQL()
+      const at = new Date("2026-01-02T03:04:05Z")
+      const table: [Expression<unknown>, string][] = [
+        [f.coalesce(1.5, null).cast("numeric"), "CAST(COALESCE($1, $2) AS numeric)"],
+        [f.coalesce(at, null).cast("timestamp"), "CAST(COALESCE($1, $2) AS timestamp)"],
+        [f.array([at]).cast("timestamp[]"), "CAST(ARRAY[$1] AS timestamp[])"],
+        [f.greatest(1.5, 2).cast("numeric"), "CAST(GREATEST($1::numeric, $2::numeric) AS numeric)"],
+        [f.greatest(at, at).cast("timestamp"), "CAST(GREATEST($1, $2) AS timestamp)"],
+        [f.round(f.coalesce(1.25, 2), 1), "ROUND(COALESCE($1, $2)::numeric, 1)::float8"],
+      ]
+      for (const [x, text] of table) {
+        expect(sent(x).sql).toBe(`SELECT ${text} AS "x" FROM "events"`)
+      }
+    })
+
     it("substring", () => {
       expectSql(
         (q) => q.selectFrom("events").select(({ events: e }) => ({ x: f.substring(e.name, 2, 3) })),

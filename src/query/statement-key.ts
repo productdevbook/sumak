@@ -194,6 +194,7 @@ function kindOf(value: unknown): string | undefined {
     case "number":
       if (!Number.isFinite(value)) return undefined
       if (!Number.isInteger(value)) return "?f"
+      if (!Number.isSafeInteger(value)) return "?F"
       return value >= -2147483648 && value <= 2147483647 ? "?i" : "?I"
     case "boolean":
       return "?b"

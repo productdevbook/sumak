@@ -1,7 +1,10 @@
 import { createSelectNode } from "../ast/nodes.ts"
 import type {
   ArrayExprNode,
+  BetweenNode,
+  BinaryOpNode,
   CaseNode,
+  CastNode,
   CTENode,
   DeleteNode,
   ExpressionNode,
@@ -30,7 +33,13 @@ import { isInt32 } from "../utils/integer.ts"
 import { validateDataType } from "../utils/security.ts"
 import { LIMITED_ROWS, conjunction, isLimited, limitedKey, movedJoins } from "./dml-sources.ts"
 import { MergingPrinter } from "./merging.ts"
-import { VALUE_ARGS, typedTogether } from "./pg-value-types.ts"
+import {
+  VALUE_ARGS,
+  exactValues,
+  staysUntyped,
+  typedTogether,
+  valuesUnderCast,
+} from "./pg-value-types.ts"
 import { searchOf } from "./search.ts"
 import { setOperations } from "./set-operation.ts"
 
@@ -120,8 +129,12 @@ function exactAll(values: ExpressionNode[]): ExpressionNode[] {
   return values.some((value) => exact(value) !== value) ? values.map(exact) : values
 }
 
+const storedValue = (node: ExpressionNode): ExpressionNode => exactValues(exact(node))
+
+const storedRow = (values: ExpressionNode[]): ExpressionNode[] => mapPreserve(values, storedValue)
+
 function exactSet<S extends { column: string; value: ExpressionNode }>(set: S[]): S[] {
-  return set.map((s) => ({ ...s, value: exact(s.value) }))
+  return set.map((s) => ({ ...s, value: storedValue(s.value) }))
 }
 
 /** GROUP BY, ORDER BY and DISTINCT ON have to repeat an output as it is printed. */
@@ -141,6 +154,18 @@ function exactOperation(op: SetOperation): SetOperation {
   const query = exactSelect(op.query)
   return op.left ? { ...op, query, left: exactOperation(op.left) } : { ...op, query }
 }
+
+const COMPARISONS: ReadonlySet<string> = new Set([
+  "=",
+  "!=",
+  "<>",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "IS DISTINCT FROM",
+  "IS NOT DISTINCT FROM",
+])
 
 const NO_NODES: ReadonlySet<ExpressionNode> = new Set()
 
@@ -246,6 +271,28 @@ export class PgPrinter extends MergingPrinter {
     return this.printParam({ ...result, castType })
   }
 
+  protected override printBinaryOp(node: BinaryOpNode): string {
+    if (!COMPARISONS.has(node.op)) return super.printBinaryOp(node)
+    const left = exactValues(node.left)
+    const right = exactValues(node.right)
+    const same = left === node.left && right === node.right
+    return super.printBinaryOp(same ? node : { ...node, left, right })
+  }
+
+  protected override printBetween(node: BetweenNode): string {
+    return super.printBetween({
+      ...node,
+      expr: exactValues(node.expr),
+      low: exactValues(node.low),
+      high: exactValues(node.high),
+    })
+  }
+
+  protected override printCast(node: CastNode): string {
+    if (node.exact !== undefined) return super.printCast(node)
+    return super.printCast({ ...node, expr: valuesUnderCast(node.expr) })
+  }
+
   protected override printIn(node: InNode): string {
     if (node.arrayType === undefined || !Array.isArray(node.values)) return super.printIn(node)
     const expr = this.printExpression(node.expr)
@@ -265,6 +312,7 @@ export class PgPrinter extends MergingPrinter {
   }
 
   protected override printArrayExpr(node: ArrayExprNode): string {
+    if (staysUntyped(node)) return super.printArrayExpr(node)
     return super.printArrayExpr({ ...node, elements: typedTogether(node.elements) })
   }
 
@@ -276,7 +324,8 @@ export class PgPrinter extends MergingPrinter {
       const args = exactAll(node.args)
       if (args !== node.args) return this.printCallBody({ ...node, args })
     }
-    const args = VALUE_ARGS.get(upper)?.(node.args) ?? node.args
+    const typed = staysUntyped(node) ? undefined : VALUE_ARGS.get(upper)
+    const args = typed?.(node.args) ?? node.args
     if (args !== node.args) return this.printCallBody({ ...node, args })
     return super.printDialectFunction(node, upper)
   }
@@ -331,7 +380,7 @@ export class PgPrinter extends MergingPrinter {
 
   protected override printMerge(node: MergeNode): string {
     const whens = node.whens.map((when) => {
-      if (when.type === "not_matched") return { ...when, values: exactAll(when.values) }
+      if (when.type === "not_matched") return { ...when, values: storedRow(when.values) }
       return when.set ? { ...when, set: exactSet(when.set) } : when
     })
     return super.printMerge({ ...node, whens })
@@ -342,7 +391,8 @@ export class PgPrinter extends MergingPrinter {
     helper: FunctionHelper,
   ): string | undefined {
     const args = node.args
-    const cast = (arg: ExpressionNode, type: string): string => `${this.printTight(arg)}::${type}`
+    const cast = (arg: ExpressionNode, type: string): string =>
+      `${this.printTight(valuesUnderCast(arg))}::${type}`
     const bound = (arg: ExpressionNode, type: string): string =>
       arg.type === "param" && arg.castType === undefined ? cast(arg, type) : this.printTight(arg)
     const operator = (op: string, type?: string): string =>
@@ -413,7 +463,7 @@ export class PgPrinter extends MergingPrinter {
     }
     const source = node.source && exactSelect(node.source)
     this.#source = source
-    const values = mapPreserve(node.values, exactAll)
+    const values = mapPreserve(node.values, storedRow)
     const conflict = node.onConflict
     const onConflict =
       conflict && conflict.action !== "nothing"
