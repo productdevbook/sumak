@@ -87,7 +87,7 @@ describe("queries on an FTS5 table", () => {
 
   it("list the rowid for *, which SQLite leaves out of it", () => {
     const query = db.selectFrom("notes").selectAll()
-    expect(query.toSQL().sql).toBe('SELECT "rowid", "label" FROM "notes"')
+    expect(query.toSQL().sql).toBe('SELECT "notes"."rowid", "notes"."label" FROM "notes"')
   })
 
   it("write to it without a rowid", () => {

@@ -27,7 +27,7 @@ const schema = defineSchema({
 const dbOf = (...plugins: SumakPlugin[]) => sumak({ dialect: sqliteDialect(), schema, plugins })
 
 const tenant = (strict = false) => multiTenant({ tables: ["posts"], tenantId: () => 7, strict })
-const OWN = 'SELECT "posts"."post_id" FROM "posts" WHERE ("posts"."tenant_id" = ?)'
+const OWN = 'SELECT "posts"."post_id" AS "id" FROM "posts" WHERE ("posts"."tenant_id" = ?)'
 
 describe("multiTenant over an FTS5 table", () => {
   it("filters a search by the rows of the indexed table", () => {
@@ -107,7 +107,7 @@ it("softDelete hides the text of deleted rows, and shows it on request", () => {
   const db = dbOf(softDelete({ tables: ["posts"] }))
   const query = db.selectFrom("search").select("body")
   const rows = (condition: string): string =>
-    `SELECT "body" FROM "search" WHERE ("rowid" IN (SELECT "posts"."post_id" FROM "posts" WHERE ("posts"."deleted_at" ${condition})))`
+    `SELECT "body" FROM "search" WHERE ("rowid" IN (SELECT "posts"."post_id" AS "id" FROM "posts" WHERE ("posts"."deleted_at" ${condition})))`
   expect(query.toSQL().sql).toBe(rows("IS NULL"))
   expect(query.onlyDeleted().toSQL().sql).toBe(rows("IS NOT NULL"))
   expect(query.includeDeleted().toSQL().sql).toBe('SELECT "body" FROM "search"')
