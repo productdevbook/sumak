@@ -14,9 +14,10 @@ declare const process: {
     readonly isTTY?: boolean
     on(event: string, listener: (chunk: Uint8Array) => void): unknown
   }
-  readonly stdout: { write(chunk: string): boolean }
+  readonly stdout: { write(chunk: string, callback?: () => void): boolean }
   readonly stderr: { write(chunk: string): boolean; readonly isTTY?: boolean }
   readonly hrtime: { bigint(): bigint }
+  exitCode?: number
   exit(code?: number): never
 }
 

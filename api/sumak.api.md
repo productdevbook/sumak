@@ -7268,6 +7268,52 @@ export declare class Relation<K extends "one" | "many" = "one" | "many", T exten
 }
 ````
 
+## RelationFilter
+
+- stability: stable
+- declared in: dist/query/relation-filters.d.mts
+
+````ts
+/**
+ * The conditions on one relation, made by {@link relations}. `parent` is the columns of the table
+ * the relation starts from, as the callback of the query gets them. `where` narrows the related
+ * rows; it gets them under the name of the relation.
+ *
+ * ```ts
+ * import type { RelationFilter } from "sumak"
+ *
+ * type Row = { id: number }
+ * const without = (posts: RelationFilter<Row, Row, "posts">) => posts.notExists
+ * ```
+ */
+export interface RelationFilter<Row, Target, N extends string> {
+  /** Whether at least one related row matches: `EXISTS (SELECT 1 FROM ...)`. */
+  exists(parent: { readonly [K in keyof Row & string]: ExpressionLike<Row[K] | null>; }, where?: (tables: Tables<{ readonly [K in N]: Target; }>) => ExpressionLike<boolean | null>): Expression<boolean>;
+  /** Whether no related row matches, also when there is no related row at all. */
+  notExists(parent: { readonly [K in keyof Row & string]: ExpressionLike<Row[K] | null>; }, where?: (tables: Tables<{ readonly [K in N]: Target; }>) => ExpressionLike<boolean | null>): Expression<boolean>;
+  /** The number of related rows that match, 0 when none does. */
+  count(parent: { readonly [K in keyof Row & string]: ExpressionLike<Row[K] | null>; }, where?: (tables: Tables<{ readonly [K in N]: Target; }>) => ExpressionLike<boolean | null>): Expression<number>;
+}
+````
+
+## RelationFilters
+
+- stability: stable
+- declared in: dist/query/relation-filters.d.mts
+
+````ts
+/**
+ * What {@link relations} returns: for each table of the schema, its relations by name.
+ *
+ * ```ts
+ * import type { RelationFilters, Schema } from "sumak"
+ *
+ * type TablesWithRelations<S extends Schema> = keyof RelationFilters<S>
+ * ```
+ */
+export type RelationFilters<S extends AnySchema> = { readonly [T in keyof S["__relations"] & string]: { readonly [N in keyof S["__relations"][T] & string]: S["__relations"][T][N] extends Relation<any, infer To, any> ? RelationFilter<SelectRow<S["__db"], T & keyof S["__db"]>, SelectRow<S["__db"], To & keyof S["__db"]>, N> : never; }; };
+````
+
 ## ReplicatedSumak
 
 - stability: stable
