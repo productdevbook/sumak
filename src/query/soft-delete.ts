@@ -239,6 +239,11 @@ export class SoftDeleteBuilder<
    * ```
    */
   build(): UpdateNode {
+    return deepFreeze(this.#node())
+  }
+
+  /** The statement before it is frozen, for what no code outside sumak sees. */
+  #node(): UpdateNode {
     if (this.#built) return this.#built
     const st = this.#state
     const race = markInjected(racePredicate(this.#cfg, this.#kind), "soft-delete")
@@ -268,9 +273,8 @@ export class SoftDeleteBuilder<
     if (st.label !== undefined) built.label = st.label
     if (this.#kind === "restore") built.softDeleteMode = "include"
     const node = unqualifyStatement(built, name)
-    const frozen = deepFreeze(node)
-    if (!hasThunks(target, "onUpdateFn")) this.#built = frozen
-    return frozen
+    if (!hasThunks(target, "onUpdateFn")) this.#built = node
+    return node
   }
 
   /**
@@ -516,11 +520,11 @@ export class SoftDeleteBuilder<
   }
 
   [BATCH](): BatchEntry<WriteOutcome<O, ExecuteResult>> {
-    return batchEntry(this.#ctx, this.build(), { rowSchema: this.#state.rowSchema })
+    return batchEntry(this.#ctx, this.#node(), { rowSchema: this.#state.rowSchema })
   }
 
   #runner(): Runner<O> {
-    return new Runner<O>(this.#ctx, () => this.build(), this.#state.rowSchema)
+    return new Runner<O>(this.#ctx, () => this.#node(), this.#state.rowSchema)
   }
 }
 

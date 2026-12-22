@@ -1821,6 +1821,11 @@ export class SelectBuilder<
    * ```
    */
   build(): SelectNode {
+    return deepFreeze(this.#node())
+  }
+
+  /** The statement before it is frozen, for what no code outside sumak sees. */
+  #node(): SelectNode {
     if (this.#built) return this.#built
     const st = this.#state
     const node: SelectNode = {
@@ -1850,8 +1855,8 @@ export class SelectBuilder<
     for (const next of toArray(st.setOps)) compound = attachSetOp(compound, next)
     if (compound.setOp) node.setOp = compound.setOp
     const finished = st.sourceCount === 1 ? unqualify(node, toArray(st.aliases)[0]!) : node
-    this.#built = deepFreeze(finished)
-    return this.#built
+    this.#built = finished
+    return finished
   }
 
   /**
@@ -1872,7 +1877,7 @@ export class SelectBuilder<
    * ```
    */
   toSQL(options?: { pretty?: boolean }): CompiledQuery {
-    return this.#ctx.compile(this.build(), undefined, { pretty: options?.pretty === true })
+    return this.#ctx.compile(this.#node(), undefined, { pretty: options?.pretty === true })
   }
 
   /**
@@ -1886,7 +1891,7 @@ export class SelectBuilder<
    * ```
    */
   toDebugSQL(): string {
-    return this.#ctx.compile(this.build(), undefined, { inline: true }).sql
+    return this.#ctx.compile(this.#node(), undefined, { inline: true }).sql
   }
 
   /**
@@ -1976,7 +1981,7 @@ export class SelectBuilder<
 
   async #fetch(options?: RunOptions): Promise<Row[]> {
     const exec = this.#executor()
-    const ast = this.build()
+    const ast = this.#node()
     const rows = await runQuery(
       exec.driver(),
       this.#ctx.compile(ast),
@@ -2039,7 +2044,7 @@ export class SelectBuilder<
 
   #boundedBy(n: 1 | 2): ASTNode {
     const limited = (this.#limited ??= {})
-    return (limited[n] ??= bounded(this.build(), n))
+    return (limited[n] ??= bounded(this.#node(), n))
   }
 
   async #checked(row: Row | null): Promise<O | null> {
@@ -2101,11 +2106,11 @@ export class SelectBuilder<
 
   [BATCH](): BatchEntry<O[]> {
     const { reversed, rowSchema } = this.#state
-    return batchEntry(this.#ctx, this.build(), { reversed, rowSchema })
+    return batchEntry(this.#ctx, this.#node(), { reversed, rowSchema })
   }
 
   async *#rows(exec: SumakExecutor, options?: StreamOptions): AsyncIterable<O> {
-    const ast = this.build()
+    const ast = this.#node()
     if (this.#state.reversed) {
       assertStreams(exec.driver())
       for (const [i, row] of (await this.#fetch(options)).entries())

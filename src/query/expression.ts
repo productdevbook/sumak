@@ -99,6 +99,7 @@ function rowNode(value: unknown): ExpressionNode {
     )
   }
   const elements = value.map((v) => (isBrandedExpression(v) ? v.node : autoParam(v)))
+  Object.freeze(elements)
   return Object.freeze({ type: "tuple", elements })
 }
 
@@ -320,6 +321,7 @@ export class Expression<T> implements ExpressionLike<T> {
       if (v === null) hasNull = true
       else params.push(this.node.type === "tuple" ? rowNode(v) : autoParam(v))
     }
+    Object.freeze(params)
     const inNode: ExpressionNode = frozen({ type: "in", expr: this.node, values: params, negated })
     if (!hasNull) return boolean(inNode)
     const nullCheck: ExpressionNode = frozen({ type: "is_null", expr: this.node, negated })

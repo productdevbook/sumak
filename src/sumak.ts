@@ -76,6 +76,7 @@ import type { QueryContext } from "./query/context.ts"
 import { copyInto } from "./query/copy-into.ts"
 import type { CopyResult } from "./query/copy-into.ts"
 import type { DeleteBuilder } from "./query/delete.ts"
+import { deepFreeze } from "./query/freeze.ts"
 import type { Needs } from "./query/gate.ts"
 import { insertMany } from "./query/insert-many.ts"
 import type { InsertManyBuilder, InsertManyOptions } from "./query/insert-many.ts"
@@ -411,7 +412,8 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
   constructor(core: Core, driver?: Driver, scope?: Scope) {
     const ctx: { -readonly [K in keyof QueryContext]: QueryContext[K] } = {
       dialect: core.dialect,
-      compile: (node, binding, options) => compileWith(core, node, binding, options),
+      compile: (node, binding, options) =>
+        compileWith(core, seesStatements(core) ? deepFreeze(node) : node, binding, options),
       lower: (node) => lower(core, node),
       maxParameters: core.maxParameters,
       schema: core.schema,
@@ -951,7 +953,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     this.#core.manager.transformNested(rows, nested, sources, (plan, outputSources) => {
       let ctx = this.#contexts.get(plan)
       if (ctx === undefined) {
-        ctx = deriveResultContext(plan.query, schemaTableKeys(this.#core.schema))
+        ctx = deriveResultContext(deepFreeze(plan.query), schemaTableKeys(this.#core.schema))
         if (outputSources !== undefined) ctx = { ...ctx, outputSources }
         const { context } = this.#core
         if (context !== undefined) ctx = { ...ctx, context }
@@ -978,7 +980,9 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
 
   /** Rows through the plugins' and hooks' `transformResult`. */
   transformResult(rows: Row[], ctx?: ResultContext): Row[] {
-    const { context } = this.#core
+    const { context, plugins, hooks } = this.#core
+    if (plugins.length === 0 && !hooks.hasHook("result:transform")) return rows
+    if (ctx?.node !== undefined) deepFreeze(ctx.node)
     const given = context === undefined ? ctx : { ...ctx, context }
     let result = this.#core.manager.transformResult(rows, given)
     const hooked = this.#core.hooks.callHook("result:transform", result, given)
@@ -1174,6 +1178,11 @@ function resolveSoftDelete(core: Core, table: string) {
     )
   }
   return { column: cfg.column, flag: cfg.flag }
+}
+
+/** Whether a hook, a rule or a plugin may be handed the nodes of a statement. */
+function seesStatements(core: Core): boolean {
+  return core.optimize !== undefined || core.manager.rewrites() || core.hooks.hasCompileHooks()
 }
 
 /** Everything before the printer: hooks, rules, plugins, normalisation and the schema's names. */
