@@ -5,6 +5,7 @@ import type { Dialect } from "../../src/dialect/types.ts"
 import type { Driver } from "../../src/driver/types.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
 import { readLiveSchema } from "../../src/migrate/live.ts"
+import type { Expression } from "../../src/query/expression.ts"
 import {
   trigramDistance,
   trigramSimilar,
@@ -62,11 +63,15 @@ export function trigramCases(open: () => { dialect: Dialect<"pg">; driver: Drive
   })
 
   describe("pg_trgm", () => {
-    it.each([
+    const predicates: [
+      string,
+      (text: Expression<string | null>, word: string) => Expression<any>,
+    ][] = [
       ["%", trigramSimilar],
       ["%>", trigramWordSimilar],
       ["%>>", trigramStrictWordSimilar],
-    ] as const)("%s finds the similar rows", async (_operator, similar) => {
+    ]
+    it.each(predicates)("%s finds the similar rows", async (_operator, similar) => {
       const rows = await db()
         .selectFrom("trg_phrases")
         .select("id")

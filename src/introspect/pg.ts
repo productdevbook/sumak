@@ -609,6 +609,12 @@ const PG_FACTORIES: Readonly<Record<string, string>> = {
   tsrange: "tsrange",
   tstzrange: "tstzrange",
   daterange: "daterange",
+  int4multirange: "int4multirange",
+  int8multirange: "int8multirange",
+  nummultirange: "nummultirange",
+  tsmultirange: "tsmultirange",
+  tstzmultirange: "tstzmultirange",
+  datemultirange: "datemultirange",
 }
 
 const PG_SIZED: Readonly<Record<string, string>> = {

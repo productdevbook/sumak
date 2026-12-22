@@ -8,7 +8,7 @@ const work = join(root, ".jsdoc-check")
 const preludeModule = `import { boolean, defineSchema, integer, jsonb, multiTenant, serial, softDelete, sumak, text, timestamp } from "sumak"
 import { mssqlDialect } from "sumak/mssql"
 import { mysqlDialect } from "sumak/mysql"
-import { pgDialect, vector } from "sumak/pg"
+import { pgDialect, tstzrange, vector } from "sumak/pg"
 import { sqliteDialect } from "sumak/sqlite"
 
 export const schema = defineSchema({
@@ -36,6 +36,10 @@ export const schema = defineSchema({
       body: text().notNull(),
       meta: jsonb().notNull(),
       embedding: vector(3),
+    },
+    bookings: {
+      id: serial().primaryKey(),
+      during: tstzrange({ mode: "object" }).notNull(),
     },
   },
 })

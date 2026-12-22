@@ -216,6 +216,9 @@ const PROBES: Record<string, Probe> = {
       "SELECT v <-> v, v <=> v, v <#> v, v <+> v FROM (SELECT '[1,2]'::vector AS v) t",
     ],
   },
+  RANGE_OPERATORS: one(
+    "SELECT r && m, r @> 1, r <@ m, r << m, r >> m, r &< m, r &> m, r -|- m, r + r, r * r, r - r, lower(m), upper(m), isempty(m) FROM (SELECT '[1,5)'::int4range AS r, '{[1,3)}'::int4multirange AS m) t",
+  ),
   TRIGRAM_SEARCH: {
     statements: [
       "CREATE EXTENSION pg_trgm",

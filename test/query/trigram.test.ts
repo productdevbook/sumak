@@ -28,7 +28,9 @@ import { expectSql, roots } from "./functions-fixture.ts"
 const name = column<string>("name")
 const label = column<string | null>("label")
 
-const functions = {
+type TextFn = (text: Expression<string>, other: string) => Expression<any>
+
+const functions: Record<string, readonly [TextFn, string]> = {
   trigramSimilar: [trigramSimilar, '("name" % $1::text)'],
   trigramWordSimilar: [trigramWordSimilar, '("name" %> $1::text)'],
   trigramStrictWordSimilar: [trigramStrictWordSimilar, '("name" %>> $1::text)'],
@@ -41,7 +43,7 @@ const functions = {
   trigramDistance: [trigramDistance, '("name" <-> $1::text)'],
   trigramWordDistance: [trigramWordDistance, '("name" <->> $1::text)'],
   trigramStrictWordDistance: [trigramStrictWordDistance, '("name" <->>> $1::text)'],
-} as const
+}
 
 describe("the pg_trgm functions", () => {
   it.each(Object.entries(functions))("%s prints one operator or call", (_name, [fn, sql]) => {

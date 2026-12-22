@@ -28,6 +28,20 @@ export const used = [${use}]`,
 
 const FEATURES = [
   {
+    name: "ranges",
+    imports: "rangeOverlaps",
+    use: "rangeOverlaps",
+    present: ["range_overlaps"],
+    absent: ["range_adjacent"],
+  },
+  {
+    name: "a range column",
+    imports: "tstzrange",
+    use: "tstzrange",
+    present: ["RangeReader"],
+    absent: ["range_overlaps"],
+  },
+  {
     name: "pg_trgm",
     imports: "trigramSimilar",
     use: "trigramSimilar",

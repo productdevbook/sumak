@@ -26,11 +26,13 @@ export interface Codec<TApp = unknown> {
 
 const ALL: readonly SQLDialect[] = ["pg", "mysql", "sqlite", "mssql"]
 
-function refuse(reason: string): InvalidParameterError {
+/** @internal */
+export function refuse(reason: string): InvalidParameterError {
   return new InvalidParameterError({ position: 0, message: reason })
 }
 
-function fail(codec: string, reason: string): ResultDecodeError {
+/** @internal */
+export function fail(codec: string, reason: string): ResultDecodeError {
   return new ResultDecodeError({ codec, reason })
 }
 

@@ -2,6 +2,8 @@ import { InvalidSchemaError } from "../errors.ts"
 import { vectorCodec } from "./codec.ts"
 import { ColumnBuilder } from "./column.ts"
 import type { NullableColumn } from "./column.ts"
+import { multirangeColumn, rangeColumn } from "./range.ts"
+import type { MultirangeFactory, RangeFactory, RangeMode } from "./range.ts"
 
 /** An IPv4 or IPv6 address with an optional netmask, read as the text PostgreSQL prints. */
 export function inet(): NullableColumn<string> {
@@ -27,30 +29,175 @@ export function citext(): NullableColumn<string> {
   return new ColumnBuilder("citext")
 }
 
-/** A range as its text form, such as `[1,5)`. */
-export function int4range(): NullableColumn<string> {
-  return new ColumnBuilder("int4range")
-}
+/**
+ * A range of integers of 32 bits. A value is the text PostgreSQL prints, such as `[1,5)`; with
+ * `{ mode: "object" }` it is a `Range`: `{ from, to, bounds }` or `{ empty: true }`.
+ *
+ * @example
+ * ```ts
+ * import { int4range } from "sumak/pg"
+ *
+ * const seats = int4range({ mode: "object" }).notNull()
+ * ```
+ */
+export const int4range: RangeFactory<number> = (options?: RangeMode) => rangeColumn("int4", options)
 
-export function int8range(): NullableColumn<string> {
-  return new ColumnBuilder("int8range")
-}
+/**
+ * A range of integers of 64 bits, read as `bigint`. A value is the text PostgreSQL prints, such as
+ * `[1,5)`; with `{ mode: "object" }` it is a `Range`: `{ from, to, bounds }` or `{ empty: true }`.
+ *
+ * @example
+ * ```ts
+ * import { int8range } from "sumak/pg"
+ *
+ * const ids = int8range({ mode: "object" }).notNull()
+ * ```
+ */
+export const int8range: RangeFactory<bigint, bigint | number> = (options?: RangeMode) =>
+  rangeColumn("int8", options)
 
-export function numrange(): NullableColumn<string> {
-  return new ColumnBuilder("numrange")
-}
+/**
+ * A range of decimals, read as strings. A value is the text PostgreSQL prints, such as `[1.5,2.5)`;
+ * with `{ mode: "object" }` it is a `Range`: `{ from, to, bounds }` or `{ empty: true }`.
+ *
+ * @example
+ * ```ts
+ * import { numrange } from "sumak/pg"
+ *
+ * const price = numrange({ mode: "object" }).notNull()
+ * ```
+ */
+export const numrange: RangeFactory<string, string | number> = (options?: RangeMode) =>
+  rangeColumn("num", options)
 
-export function tsrange(): NullableColumn<string> {
-  return new ColumnBuilder("tsrange")
-}
+/**
+ * A range of timestamps without a time zone. A value is the text PostgreSQL prints, such as
+ * `["2024-01-01 00:00:00",)`; with `{ mode: "object" }` it is a `Range`: `{ from, to, bounds }` or
+ * `{ empty: true }`.
+ *
+ * @example
+ * ```ts
+ * import { tsrange } from "sumak/pg"
+ *
+ * const shift = tsrange({ mode: "object" }).notNull()
+ * ```
+ */
+export const tsrange: RangeFactory<Date, Date | string> = (options?: RangeMode) =>
+  rangeColumn("ts", options)
 
-export function tstzrange(): NullableColumn<string> {
-  return new ColumnBuilder("tstzrange")
-}
+/**
+ * A range of moments in time. A value is the text PostgreSQL prints, such as
+ * `["2024-01-01 00:00:00+00",)`; with `{ mode: "object" }` it is a `Range`: `{ from, to, bounds }`
+ * or `{ empty: true }`.
+ *
+ * @example
+ * ```ts
+ * import { tstzrange } from "sumak/pg"
+ *
+ * const during = tstzrange({ mode: "object" }).notNull()
+ * ```
+ */
+export const tstzrange: RangeFactory<Date, Date | string> = (options?: RangeMode) =>
+  rangeColumn("tstz", options)
 
-export function daterange(): NullableColumn<string> {
-  return new ColumnBuilder("daterange")
-}
+/**
+ * A range of days as `YYYY-MM-DD`. A value is the text PostgreSQL prints, such as
+ * `[2024-01-01,2024-02-01)`; with `{ mode: "object" }` it is a `Range`: `{ from, to, bounds }` or
+ * `{ empty: true }`.
+ *
+ * @example
+ * ```ts
+ * import { daterange } from "sumak/pg"
+ *
+ * const stay = daterange({ mode: "object" }).notNull()
+ * ```
+ */
+export const daterange: RangeFactory<string, string | Date> = (options?: RangeMode) =>
+  rangeColumn("date", options)
+
+/**
+ * A list of ranges of integers of 32 bits that do not touch, as text or, with
+ * `{ mode: "object" }`, as an array of `{ from, to, bounds }`; the empty multirange is `[]`.
+ *
+ * @example
+ * ```ts
+ * import { int4multirange } from "sumak/pg"
+ *
+ * const seats = int4multirange({ mode: "object" }).notNull()
+ * ```
+ */
+export const int4multirange: MultirangeFactory<number> = (options?: RangeMode) =>
+  multirangeColumn("int4", options)
+
+/**
+ * A list of ranges of integers of 64 bits that do not touch, as text or, with
+ * `{ mode: "object" }`, as an array of `{ from, to, bounds }`; the empty multirange is `[]`.
+ *
+ * @example
+ * ```ts
+ * import { int8multirange } from "sumak/pg"
+ *
+ * const ids = int8multirange({ mode: "object" }).notNull()
+ * ```
+ */
+export const int8multirange: MultirangeFactory<bigint, bigint | number> = (options?: RangeMode) =>
+  multirangeColumn("int8", options)
+
+/**
+ * A list of ranges of decimals that do not touch, as text or, with
+ * `{ mode: "object" }`, as an array of `{ from, to, bounds }`; the empty multirange is `[]`.
+ *
+ * @example
+ * ```ts
+ * import { nummultirange } from "sumak/pg"
+ *
+ * const price = nummultirange({ mode: "object" }).notNull()
+ * ```
+ */
+export const nummultirange: MultirangeFactory<string, string | number> = (options?: RangeMode) =>
+  multirangeColumn("num", options)
+
+/**
+ * A list of ranges of timestamps without a time zone that do not touch, as text or, with
+ * `{ mode: "object" }`, as an array of `{ from, to, bounds }`; the empty multirange is `[]`.
+ *
+ * @example
+ * ```ts
+ * import { tsmultirange } from "sumak/pg"
+ *
+ * const shift = tsmultirange({ mode: "object" }).notNull()
+ * ```
+ */
+export const tsmultirange: MultirangeFactory<Date, Date | string> = (options?: RangeMode) =>
+  multirangeColumn("ts", options)
+
+/**
+ * A list of ranges of moments in time that do not touch, as text or, with
+ * `{ mode: "object" }`, as an array of `{ from, to, bounds }`; the empty multirange is `[]`.
+ *
+ * @example
+ * ```ts
+ * import { tstzmultirange } from "sumak/pg"
+ *
+ * const during = tstzmultirange({ mode: "object" }).notNull()
+ * ```
+ */
+export const tstzmultirange: MultirangeFactory<Date, Date | string> = (options?: RangeMode) =>
+  multirangeColumn("tstz", options)
+
+/**
+ * A list of ranges of days as `YYYY-MM-DD` that do not touch, as text or, with
+ * `{ mode: "object" }`, as an array of `{ from, to, bounds }`; the empty multirange is `[]`.
+ *
+ * @example
+ * ```ts
+ * import { datemultirange } from "sumak/pg"
+ *
+ * const stay = datemultirange({ mode: "object" }).notNull()
+ * ```
+ */
+export const datemultirange: MultirangeFactory<string, string | Date> = (options?: RangeMode) =>
+  multirangeColumn("date", options)
 
 /** A PostGIS geometry as the hex text PostgreSQL prints; the database needs `CREATE EXTENSION postgis`. */
 export function geometry(): NullableColumn<string> {

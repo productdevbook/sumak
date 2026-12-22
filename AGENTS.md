@@ -101,13 +101,13 @@ src/query/
   derived-table.ts expression.ts freeze.ts function-results.ts functions-mssql.ts functions-mysql.ts
   functions-pg.ts functions-portable.ts functions-sqlite.ts functions.ts gate.ts insert-many.ts
   insert.ts json-from.ts json-queries.ts json-shape.ts known-columns.ts map-names.ts merge.ts
-  output-tags.ts page.ts param-codecs.ts raw.ts row-count.ts row-types.ts rule-call.ts
+  output-tags.ts page.ts param-codecs.ts ranges.ts raw.ts row-count.ts row-types.ts rule-call.ts
   schema-root.ts scope-resolve.ts scope.ts select.ts soft-delete.ts sources.ts sql.ts
   table-functions.ts trigram.ts unnest.ts update.ts where-eq.ts with-relations.ts write-root.ts
   write.ts
 src/schema/
   array-type.ts catalog.ts codec.ts column.ts define-schema.ts dialect-types.ts index.ts name-map.ts
-  named-enum.ts object-keys.ts param-type.ts pg-types.ts relations.ts role.ts row-check.ts
+  named-enum.ts object-keys.ts param-type.ts pg-types.ts range.ts relations.ts role.ts row-check.ts
   schema-types.ts sequence.ts standard-schema.ts table-checks.ts table-key.ts table.ts typed-ddl.ts
   types.ts
 src/sql/
