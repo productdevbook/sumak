@@ -4,7 +4,7 @@ dist
 .jsdoc-check
 .size-check
 .bench
-bench-results.json
+bench-results
 .types-bench
 *.tsbuildinfo
 .DS_Store

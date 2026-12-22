@@ -35,7 +35,7 @@ The [dialect matrix](./dialect-matrix.md) has every feature for every database.
 
 ## It is not always the fastest
 
-- Building a statement and printing it takes time in every query builder. In the last [results](../bench/README.md) kept in the repository Kysely builds some statements faster, `select-where-and` and `delete-where` among them. Run [the benchmark](../bench/compile.bench.ts) on your machine before you decide by speed.
+- Building a statement and printing it takes time in every query builder, and other libraries can need less of it than sumak. The current comparison with Kysely and Drizzle is in the latest run of [the benchmark workflow](https://github.com/productdevbook/sumak/actions/workflows/bench.yml). [How it is measured, and how to run it](../bench/README.md)
 - A query built for each request pays that cost each time. [`.toCompiled()`](./compiled-queries.md) pays it once. [the benchmark of the two paths](../bench/prepared.bench.ts)
 
 ## When something else fits better

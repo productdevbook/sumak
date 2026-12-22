@@ -352,7 +352,11 @@ describe("the benchmark", () => {
     expect(script).toContain('--summary "$GITHUB_STEP_SUMMARY"')
   })
 
-  it("keeps the results as JSON, also of a run in which a scenario threw", () => {
+  it("profiles the head in every run", () => {
+    expect(script).toMatch(/node bench\/measure\.ts .*--profile$/m)
+  })
+
+  it("keeps the results, the report and the profiles, also of a run in which a scenario threw", () => {
     const upload = steps(job).at(-1)!
     expect(upload.uses).toMatch(/^actions\/upload-artifact@/)
     expect(upload.if).toBe("${{ !cancelled() }}")

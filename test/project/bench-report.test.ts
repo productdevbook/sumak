@@ -26,10 +26,13 @@ const report = (over: Partial<Report> = {}): Report => ({
   node: "v24.0.0",
   cpu: "a cpu",
   rounds: 15,
-  coldRounds: 15,
+  startRounds: 12,
+  warmMs: [250, 1000],
   versions: { base: "aaaaaaa", head: "bbbbbbb", kysely: "0.29.9", drizzle: "1.0.0" },
   rows: [],
+  unsettled: [],
   sizes: [],
+  profiles: [],
   failures: [],
   ...over,
 })
@@ -201,6 +204,66 @@ describe("markdown", () => {
     )
     expect(cells(text, "cold-pg").slice(2, 5)).toEqual(["4.50 ±0 %", "12.3 ±0 %", "30.0 ±0 %"])
     expect(text).toContain("| `pg` | — | 12.3 (45.6) | — | — |")
+  })
+
+  it("says how the rounds and the warm-up were made", () => {
+    const text = markdown(report())
+    expect(text).toContain("15 rounds, 12 of first calls and cold starts")
+    expect(text).toContain("warmed up for 250 ms or more")
+    expect(text).not.toContain("Still getting faster")
+  })
+
+  it("names what was still getting faster in at least half of the rounds", () => {
+    const text = markdown(
+      report({
+        rounds: 5,
+        unsettled: [
+          { contender: "head", name: "select-all", rounds: 5 },
+          { contender: "head", name: "run-1", rounds: 3 },
+          { contender: "kysely", name: "select-all", rounds: 2 },
+          { contender: "drizzle", name: "run-100", rounds: 4 },
+        ],
+      }),
+    )
+    expect(text).toContain("- Still getting faster after 1000 ms of warm-up")
+    expect(text).toContain("sumak `select-all`, `run-1`; drizzle `run-100`.")
+  })
+
+  it("has the first calls in a table of their own", () => {
+    const text = markdown(
+      report({
+        rows: [
+          row({ head: around(200), kysely: around(100) }, { name: "first-100-a", group: "first" }),
+        ],
+      }),
+    )
+    expect(text).toContain("### The first 100 calls")
+    expect(cells(text, "first-100-a").at(-1)).toBe("kysely")
+  })
+
+  it("prints the functions of a profile: the name, the line and the two shares", () => {
+    const compile = { name: "compile", at: "src/sumak.ts:7", self: 0.125, total: 0.9 }
+    const gc = { name: "(garbage collector)", at: "", self: 0.25, total: 0.25 }
+    const text = markdown(
+      report({
+        profiles: [
+          {
+            name: "run-1",
+            calls: 12_345,
+            samples: 9000,
+            bySelf: [gc, compile],
+            byTotal: [compile],
+          },
+        ],
+      }),
+    )
+    expect(text).toContain("### Where sumak (head) spends its time")
+    expect(text).toContain(
+      "<details><summary><code>run-1</code>: 12,345 calls, 9,000 samples</summary>\n\n| most self time |",
+    )
+    expect(text).toContain("| `(garbage collector)` | — | 25.0 % | 25.0 % |")
+    expect(text).toContain("| `compile` | `src/sumak.ts:7` | 12.5 % | 90.0 % |\n\n</details>")
+    expect(markdown(report())).not.toContain("spends its time")
   })
 
   it("lists what threw, on one line that cannot leave its code span", () => {

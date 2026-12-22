@@ -21,22 +21,32 @@ import { appSource, CLIENTS, DIALECTS } from "./src/apps.ts"
 import type { Dialect } from "./src/apps.ts"
 import type { Library } from "./src/cases.ts"
 import type { ColdOutput } from "./src/cold.ts"
+import type { FirstOptions, FirstOutput } from "./src/first.ts"
+import { locator, summarize } from "./src/profile.ts"
+import type { CpuProfile } from "./src/profile.ts"
+import type { ProfiledOptions, ProfiledOutput } from "./src/profiled.ts"
 import { CONTENDERS, failed, markdown } from "./src/report.ts"
-import type { Contender, Failure, Report, Row, SizeRow } from "./src/report.ts"
+import type { CaseProfile, Contender, Failure, Report, Row, SizeRow } from "./src/report.ts"
+import { MOST_WINDOWS, LEAST_WINDOWS } from "./src/timing.ts"
 import type { WorkerOptions, WorkerOutput } from "./src/worker.ts"
 
 const { values: options } = parseArgs({
   options: {
     /** A checkout of sumak that is built; without it there is no base column. */
     base: { type: "string" },
+    /** At most this many; with 0 only the profiles are made. */
     rounds: { type: "string", default: "15" },
-    /** Milliseconds each case runs before it is timed. */
-    warm: { type: "string", default: "20" },
+    /** Milliseconds each case runs before it is timed, and up to four times that while it still gets faster. */
+    warm: { type: "string", default: "250" },
     /** Milliseconds of one of the five measurements of a case in a round. */
     slice: { type: "string", default: "8" },
-    /** No round starts after this many minutes, but at least one is made. */
-    minutes: { type: "string", default: "9" },
-    /** The file for the results as JSON. */
+    /** No round starts that would end after this many minutes, but one is always made. */
+    minutes: { type: "string", default: "10" },
+    /** Also says in which functions the head spends its time. */
+    profile: { type: "boolean", default: false },
+    /** Milliseconds each profile takes after the warm-up. */
+    "profile-ms": { type: "string", default: "2000" },
+    /** The directory for results.json, report.md and the .cpuprofile files. */
     out: { type: "string" },
     /** The file the Markdown report is appended to; without it the report is printed. */
     summary: { type: "string" },
@@ -47,10 +57,24 @@ const root = resolve(import.meta.dirname, "..")
 const work = join(root, ".bench")
 const headRoot = root
 const baseRoot = options.base === undefined ? undefined : realpathSync(options.base)
+const out = options.out === undefined ? undefined : resolve(options.out)
 const rounds = Number(options.rounds)
 const minutes = Number(options.minutes)
 const started = performance.now()
-const late = (share: number): boolean => performance.now() - started > minutes * 60_000 * share
+
+/** Makes rounds until there are enough or the next would end after its share of the time. */
+function repeat(share: number, round: (made: number) => void): number {
+  let longest = 0
+  let made = 0
+  while (made < rounds) {
+    const began = performance.now()
+    if (made > 0 && began - started + longest > minutes * 60_000 * share) break
+    round(made)
+    longest = Math.max(longest, performance.now() - began)
+    made++
+  }
+  return made
+}
 
 for (const path of [headRoot, baseRoot]) {
   if (path !== undefined && !existsSync(join(path, "dist", "index.mjs")))
@@ -66,7 +90,28 @@ const LIBRARY: Record<Contender, Library> = {
 const sumakOf = (contender: Contender): string =>
   contender === "base" && baseRoot !== undefined ? baseRoot : headRoot
 
-const BEFORE_COLD_STARTS = 2 / 3
+const BEFORE_NEW_PROCESSES = 4 / 5
+const FIRST_CALLS = 100
+const FIRST = [
+  "select-where-eq",
+  "join-2-tables",
+  "insert-values",
+  "prepared-select-where-eq",
+  "run-1",
+]
+const PROFILED = [
+  "select-all",
+  "select-where-eq",
+  "select-where-in-large",
+  "join-2-tables",
+  "insert-many-100",
+  "prepared-select-where-eq",
+  "run-1",
+]
+/** Microseconds between two samples of a profile. */
+const SAMPLING_INTERVAL = 200
+const hook = pathToFileURL(join(root, "bench", "src", "use-dist.ts")).href
+const script = (name: string): string => join(root, "bench", "src", name)
 let contenders = CONTENDERS.filter((name) => name !== "base" || baseRoot !== undefined)
 const failures: Failure[] = []
 
@@ -82,7 +127,7 @@ function node(args: readonly string[], sumak: string): string {
     cwd: root,
     encoding: "utf8",
     env: { ...process.env, BENCH_SUMAK: sumak },
-    timeout: 120_000,
+    timeout: 240_000,
   })
   if (error) throw error
   if (status !== 0) {
@@ -112,13 +157,18 @@ const complete = (
 ): Partial<Record<Contender, number[]>> =>
   Object.fromEntries(Object.entries(of).filter(([, times]) => times?.length === made))
 
-function measureCases(): { cases: WorkerOutput["cases"]; samples: Samples; made: number } {
+interface Measured {
+  readonly cases: WorkerOutput["cases"]
+  readonly samples: Samples
+  readonly unsettled: Samples
+  readonly made: number
+}
+
+function measureCases(): Measured {
   const samples: Samples = new Map()
+  const unsettled: Samples = new Map()
   let cases: WorkerOutput["cases"] = []
-  const hook = pathToFileURL(join(root, "bench", "src", "use-dist.ts")).href
-  const worker = join(root, "bench", "src", "worker.ts")
-  let made = 0
-  while (made < rounds && (made === 0 || !late(BEFORE_COLD_STARTS))) {
+  const made = repeat(BEFORE_NEW_PROCESSES, (made) => {
     for (const contender of turn(made)) {
       const asked: WorkerOptions = {
         library: LIBRARY[contender],
@@ -130,7 +180,7 @@ function measureCases(): { cases: WorkerOutput["cases"]; samples: Samples; made:
       try {
         output = JSON.parse(
           node(
-            ["--expose-gc", "--import", hook, worker, JSON.stringify(asked)],
+            ["--expose-gc", "--import", hook, script("worker.ts"), JSON.stringify(asked)],
             sumakOf(contender),
           ),
         ) as WorkerOutput
@@ -142,11 +192,11 @@ function measureCases(): { cases: WorkerOutput["cases"]; samples: Samples; made:
       cases = output.cases
       for (const [name, message] of Object.entries(output.failures)) fail(contender, name, message)
       for (const [name, time] of Object.entries(output.times)) add(samples, name, contender, time)
+      for (const name of output.unsettled) add(unsettled, name, contender, made)
     }
-    made++
-    console.error(`round ${made} of ${rounds}`)
-  }
-  return { cases, samples, made }
+    console.error(`round ${made + 1} of at most ${rounds}`)
+  })
+  return { cases, samples, unsettled, made }
 }
 
 interface App {
@@ -191,11 +241,31 @@ async function buildApps(): Promise<{ apps: App[]; sizes: SizeRow[] }> {
   return { apps, sizes }
 }
 
-function measureColdStarts(apps: readonly App[]): { samples: Samples; made: number } {
-  const samples: Samples = new Map()
-  const script = join(root, "bench", "src", "cold.ts")
-  let made = 0
-  while (made < rounds && (made === 0 || !late(1))) {
+interface Starts {
+  readonly first: Samples
+  readonly cold: Samples
+  readonly made: number
+}
+
+/** What a new process meets: the first calls of a case, and the import and first query of an app. */
+function measureStarts(apps: readonly App[]): Starts {
+  const first: Samples = new Map()
+  const cold: Samples = new Map()
+  const made = repeat(1, (made) => {
+    for (const name of FIRST) {
+      const row = `first-${FIRST_CALLS}-${name}`
+      for (const contender of turn(made)) {
+        const asked: FirstOptions = { library: LIBRARY[contender], name, calls: FIRST_CALLS }
+        try {
+          const { time } = JSON.parse(
+            node(["--import", hook, script("first.ts"), JSON.stringify(asked)], sumakOf(contender)),
+          ) as FirstOutput
+          add(first, row, contender, time)
+        } catch (error) {
+          fail(contender, row, (error as Error).message)
+        }
+      }
+    }
     for (const dialect of DIALECTS) {
       for (const form of ["source", "bundle"] as const) {
         const name = form === "source" ? `cold-${dialect}` : `cold-${dialect}-bundled`
@@ -204,21 +274,54 @@ function measureColdStarts(apps: readonly App[]): { samples: Samples; made: numb
           if (app === undefined) continue
           try {
             const { ms, query } = JSON.parse(
-              node([script, dialect, pathToFileURL(app[form]).href], sumakOf(contender)),
+              node([script("cold.ts"), dialect, pathToFileURL(app[form]).href], sumakOf(contender)),
             ) as ColdOutput
             if (!/users/.test(query.sql) || query.params[0] !== 1)
               throw new Error(`the app printed ${JSON.stringify(query)}`)
-            add(samples, name, contender, ms)
+            add(cold, name, contender, ms)
           } catch (error) {
             fail(contender, name, (error as Error).message)
           }
         }
       }
     }
-    made++
-    console.error(`cold start round ${made} of ${rounds}`)
+    console.error(`round ${made + 1} of at most ${rounds} with new processes`)
+  })
+  return { first, cold, made }
+}
+
+function profileCases(dir: string): CaseProfile[] {
+  const profiles: CaseProfile[] = []
+  const locate = locator(realpathSync(headRoot))
+  for (const name of PROFILED) {
+    const file = `${name}.cpuprofile`
+    const ms = Number(options["profile-ms"])
+    const asked: ProfiledOptions = { name, warmMs: Number(options.warm), ms }
+    try {
+      const { calls } = JSON.parse(
+        node(
+          [
+            "--expose-gc",
+            "--cpu-prof",
+            `--cpu-prof-dir=${dir}`,
+            `--cpu-prof-name=${file}`,
+            `--cpu-prof-interval=${SAMPLING_INTERVAL}`,
+            "--import",
+            hook,
+            script("profiled.ts"),
+            JSON.stringify(asked),
+          ],
+          headRoot,
+        ),
+      ) as ProfiledOutput
+      const profile = JSON.parse(readFileSync(join(dir, file), "utf8")) as CpuProfile
+      profiles.push({ name, calls, ...summarize(profile, locate) })
+    } catch (error) {
+      fail("head", `profile of ${name}`, (error as Error).message)
+    }
+    console.error(`profile of ${name}`)
   }
-  return { samples, made }
+  return profiles
 }
 
 const commit = (dir: string): string =>
@@ -233,23 +336,34 @@ const installed = (name: string): string =>
 
 rmSync(work, { recursive: true, force: true })
 mkdirSync(work)
+if (out !== undefined) mkdirSync(out, { recursive: true })
 let report: Report
 try {
   const measured = measureCases()
-  const { apps, sizes } = await buildApps()
-  const cold = measureColdStarts(apps)
+  const { apps, sizes } = rounds > 0 ? await buildApps() : { apps: [], sizes: [] }
+  const starts = measureStarts(apps)
   const rows: Row[] = []
   for (const { name, group, note } of measured.cases) {
     const samples = complete(measured.samples.get(name) ?? {}, measured.made)
     rows.push({ name, group, unit: "ns", samples, ...(note === undefined ? {} : { note }) })
   }
-  for (const [name, samples] of cold.samples)
-    rows.push({ name, group: "cold", unit: "ms", samples: complete(samples, cold.made) })
+  for (const [name, samples] of starts.first)
+    rows.push({ name, group: "first", unit: "ns", samples: complete(samples, starts.made) })
+  for (const [name, samples] of starts.cold)
+    rows.push({ name, group: "cold", unit: "ms", samples: complete(samples, starts.made) })
+  const unsettled = [...measured.unsettled].flatMap(([name, of]) =>
+    Object.entries(of).map(([contender, seen]) => ({
+      contender: contender as Contender,
+      name,
+      rounds: seen?.length ?? 0,
+    })),
+  )
   report = {
     node: process.version,
     cpu: cpus()[0]?.model.trim() ?? "unknown",
     rounds: measured.made,
-    coldRounds: cold.made,
+    startRounds: starts.made,
+    warmMs: [Number(options.warm), (Number(options.warm) / LEAST_WINDOWS) * MOST_WINDOWS],
     versions: {
       ...(baseRoot === undefined ? {} : { base: commit(baseRoot) }),
       head: commit(headRoot),
@@ -257,14 +371,20 @@ try {
       drizzle: installed("drizzle-orm"),
     },
     rows,
+    unsettled,
     sizes,
+    profiles: options.profile ? profileCases(out ?? work) : [],
     failures,
   }
 } finally {
   rmSync(work, { recursive: true, force: true })
 }
 
-if (options.out !== undefined) writeFileSync(options.out, JSON.stringify(report, null, 2) + "\n")
-if (options.summary === undefined) console.log(markdown(report))
-else appendFileSync(options.summary, markdown(report))
+const text = markdown(report)
+if (out !== undefined) {
+  writeFileSync(join(out, "results.json"), JSON.stringify(report, null, 2) + "\n")
+  writeFileSync(join(out, "report.md"), text)
+}
+if (options.summary === undefined) console.log(text)
+else appendFileSync(options.summary, text)
 if (failed(report)) process.exitCode = 1

@@ -1,5 +1,6 @@
 import type { Dialect } from "./apps.ts"
 import type { Group } from "./cases.ts"
+import type { ProfiledFunction, ProfileSummary } from "./profile.ts"
 
 /** `base` and `head` are sumak of the two commits. */
 export type Contender = "base" | "head" | "kysely" | "drizzle"
@@ -8,7 +9,7 @@ export const CONTENDERS: readonly Contender[] = ["base", "head", "kysely", "driz
 
 export interface Row {
   readonly name: string
-  readonly group: Group | "cold"
+  readonly group: Group | "first" | "cold"
   readonly unit: "ns" | "ms"
   readonly note?: string
   /** One time per round, in the order of the rounds. */
@@ -27,14 +28,31 @@ export interface Failure {
   readonly message: string
 }
 
+/** A scenario that still got faster when its warm-up ended, and in how many rounds. */
+export interface Unsettled {
+  readonly contender: Contender
+  readonly name: string
+  readonly rounds: number
+}
+
+export interface CaseProfile extends ProfileSummary {
+  readonly name: string
+  readonly calls: number
+}
+
 export interface Report {
   readonly node: string
   readonly cpu: string
   readonly rounds: number
-  readonly coldRounds: number
+  /** Rounds of the first calls and the cold starts. */
+  readonly startRounds: number
+  /** The shortest and the longest warm-up of a scenario. */
+  readonly warmMs: readonly [number, number]
   readonly versions: Partial<Record<Contender, string>>
   readonly rows: readonly Row[]
+  readonly unsettled: readonly Unsettled[]
   readonly sizes: readonly SizeRow[]
+  readonly profiles: readonly CaseProfile[]
   readonly failures: readonly Failure[]
 }
 
@@ -145,6 +163,10 @@ const GROUPS: Record<Row["group"], { title: string; text: string }> = {
     title: "A whole call that returns rows",
     text: "From the call to the decoded rows, through each library's own node-postgres adapter and a pool that answers with 1, 100 or 1,000 rows. All three return the same values. kysely decodes nothing, so its `bigint` comes from a type parser of the pool. drizzle has `jit: true` in the prepared ones, where it generates its row function once.",
   },
+  first: {
+    title: "The first 100 calls",
+    text: "The mean of the first 100 calls in a new process, before V8 has optimised the code: what a server or a function meets after a start. The import and the set-up of the instance are not in it.",
+  },
   cold: {
     title: "Cold start",
     text: "The import of a minimal app and its first query in a new process, after Node.js and the database client are loaded. `bundled` is the same app as one minified file.",
@@ -205,6 +227,48 @@ function sizeSection(sizes: readonly SizeRow[]): string[] {
   ]
 }
 
+const percent = (share: number): string => `${(share * 100).toFixed(1)} %`
+
+function functionTable(by: "self" | "total", functions: readonly ProfiledFunction[]): string {
+  return table(
+    [`most ${by} time`, "where", "self", "total"],
+    functions.map(({ name, at, self, total }) => [
+      `\`${name.replaceAll("|", "\\|")}\``,
+      at === "" ? "—" : `\`${at}\``,
+      percent(self),
+      percent(total),
+    ]),
+  )
+}
+
+function profileSection(profiles: readonly CaseProfile[]): string[] {
+  if (profiles.length === 0) return []
+  return [
+    "### Where sumak (head) spends its time",
+    "Each scenario after its warm-up, under `node --cpu-prof`: the 25 functions with the most time of their own, and the 25 with the most time together with what they call. The files `*.cpuprofile` in the artifact open in the developer tools of Chrome.",
+    ...profiles.flatMap(({ name, calls, samples, bySelf, byTotal }) => [
+      `<details><summary><code>${name}</code>: ${calls.toLocaleString("en-US")} calls, ${samples.toLocaleString("en-US")} samples</summary>`,
+      functionTable("self", bySelf),
+      functionTable("total", byTotal),
+      "</details>",
+    ]),
+  ]
+}
+
+/** What got faster to the end of the warm-up in at least half of the rounds. */
+function unsettledLine({ rounds, unsettled, warmMs }: Report): string[] {
+  const often = unsettled.filter((case_) => case_.rounds * 2 >= rounds)
+  if (often.length === 0) return []
+  const by = CONTENDERS.flatMap((contender) => {
+    const names = often.filter((case_) => case_.contender === contender)
+    if (names.length === 0) return []
+    return [`${LIBRARY[contender]} ${names.map(({ name }) => `\`${name}\``).join(", ")}`]
+  })
+  return [
+    `- Still getting faster after ${warmMs[1]} ms of warm-up, so a long-lived process may run it faster than this table says: ${by.join("; ")}.`,
+  ]
+}
+
 function headline(rows: readonly Row[]): string[] {
   const lines: string[] = []
   const comparable = rows.filter(({ samples }) => samples.head && samples.base)
@@ -235,7 +299,7 @@ function headline(rows: readonly Row[]): string[] {
 }
 
 export function markdown(report: Report): string {
-  const { versions, rows, sizes, failures } = report
+  const { versions, rows, sizes, profiles, failures } = report
   const group = (name: Row["group"]) =>
     groupSection(
       name,
@@ -243,11 +307,12 @@ export function markdown(report: Report): string {
     )
   const parts = [
     "## Benchmark",
-    `sumak ${versions.head ?? "—"} against ${versions.base ?? "no base"}, kysely ${versions.kysely}, drizzle-orm ${versions.drizzle}. Node.js ${report.node} on ${report.cpu}; ${report.rounds} rounds, ${report.coldRounds} of cold starts, a new process for each library in each.`,
+    `sumak ${versions.head ?? "—"} against ${versions.base ?? "no base"}, kysely ${versions.kysely}, drizzle-orm ${versions.drizzle}. Node.js ${report.node} on ${report.cpu}; ${report.rounds} rounds, ${report.startRounds} of first calls and cold starts, a new process for each library in each. A scenario is warmed up for ${report.warmMs[0]} ms or more, until its time per call stops falling.`,
     [
       ...headline(rows),
+      ...unsettledLine(report),
       `- A time is the median of the rounds; ± is half the distance between the quartiles. A ratio below 1 means that sumak of the head is faster.`,
-      `- ≈ marks a difference within noise: below ${NOISE_FLOOR * 100} %, or the 95 % interval of the ratio over the rounds includes 1.`,
+      `- ≈ marks a difference within noise: below ${NOISE_FLOOR * 100} %, or the 95 % interval of the ratio over the rounds includes 1 (below six rounds: the range of all).`,
     ].join("\n"),
     ...(failures.length === 0
       ? []
@@ -263,8 +328,10 @@ export function markdown(report: Report): string {
     ...group("compile"),
     ...group("prepared"),
     ...group("run"),
+    ...group("first"),
     ...group("cold"),
     ...sizeSection(sizes),
+    ...profileSection(profiles),
   ]
   return parts.join("\n\n") + "\n"
 }

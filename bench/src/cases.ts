@@ -80,3 +80,9 @@ export const cases: readonly Case[] = [
     make: { sumak, kysely, drizzle },
   })),
 ]
+
+export function caseOf(name: string): Case {
+  const found = cases.find((case_) => case_.name === name)
+  if (found === undefined) throw new Error(`there is no scenario ${name}`)
+  return found
+}
