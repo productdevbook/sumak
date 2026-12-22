@@ -19,6 +19,7 @@ import {
   SQLITE_REFUSED,
 } from "../../src/dialect/refused.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import { MINIMUM_VERSIONS } from "../../src/dialect/version.ts"
 import { InvalidArgumentError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import type { SQLDialect } from "../../src/types.ts"
 

@@ -223,7 +223,7 @@ const { expr, select } = fc.letrec<Tied>((tie) => {
       .record({
         distinct: fc.boolean(),
         columns: fc.oneof(
-          fc.constant([{ type: "star" } as ExpressionNode]),
+          fc.constant<ExpressionNode[]>([{ type: "star" }]),
           fc.array(
             fc
               .record({ expr: some, alias: fc.constantFrom("a", "b", "1:a", 'q"') })
