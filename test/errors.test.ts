@@ -159,14 +159,14 @@ describe("the classes", () => {
   })
 })
 
-describe("README error table", () => {
+describe("the error table of docs/errors.md", () => {
   it("is the output of scripts/error-table.ts", () => {
-    const readme = readFileSync(join(root, "README.md"), "utf8")
-    const start = readme.indexOf("<!-- error-table:start -->")
-    const end = readme.indexOf("<!-- error-table:end -->")
+    const page = readFileSync(join(root, "docs/errors.md"), "utf8")
+    const start = page.indexOf("<!-- error-table:start -->")
+    const end = page.indexOf("<!-- error-table:end -->")
     expect(start).toBeGreaterThan(-1)
     expect(end).toBeGreaterThan(start)
-    const body = readme.slice(start + "<!-- error-table:start -->".length, end).trim()
+    const body = page.slice(start + "<!-- error-table:start -->".length, end).trim()
     expect(body).toBe(errorTable())
   })
 })

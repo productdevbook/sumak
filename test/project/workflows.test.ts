@@ -9,11 +9,13 @@ interface Step {
   readonly uses?: string
   readonly run?: string
   readonly env?: Record<string, string>
+  readonly if?: string
   readonly with?: Record<string, unknown>
 }
 
 interface Job {
   readonly uses?: string
+  readonly if?: string
   readonly needs?: string | string[]
   readonly environment?: string
   readonly permissions?: Record<string, string>
@@ -36,6 +38,7 @@ const load = (name: string) => parse(sources.get(name)!) as Workflow
 const ci = load("ci.yml")
 const release = load("release.yml")
 const pullRequest = load("pull-request.yml")
+const pages = load("pages.yml")
 const all = [...sources.keys()].map((name) => [name, load(name)] as const)
 const steps = (job: Job) => job.steps ?? []
 const commands = (job: Job) => steps(job).map((step) => step.run ?? "")
@@ -100,12 +103,14 @@ describe("the release", () => {
   })
 
   it("only the publish job can ask for an identity, in the npm environment", () => {
+  it("only the publish and the Pages job can ask for an identity, each in its environment", () => {
     const holders = all.flatMap(([, workflow]) =>
       Object.entries(workflow.jobs)
         .filter(([, job]) => job.permissions?.["id-token"] !== undefined)
         .map(([job]) => job),
     )
-    expect(holders).toEqual(["publish"])
+    expect(holders.toSorted()).toEqual(["deploy", "publish"])
+    expect(pages.jobs.deploy!.environment).toBe("github-pages")
     expect(release.jobs.publish!.permissions).toEqual({ "id-token": "write" })
     expect(release.jobs.publish!.environment).toBe("npm")
   })
@@ -126,6 +131,31 @@ describe("the release", () => {
     const uses = steps(release.jobs.publish!).map((step) => step.uses?.split("@")[0])
     expect(uses).not.toContain("actions/checkout")
     expect(uses).toContain("actions/download-artifact")
+  })
+})
+
+describe("the Pages workflow", () => {
+  const { build, deploy } = pages.jobs as { build: Job; deploy: Job }
+
+  it("runs on main only", () => {
+    expect(Object.keys(pages.on).toSorted()).toEqual(["push", "workflow_dispatch"])
+    expect(pages.on.push).toEqual({ branches: ["main"] })
+    expect(build.if).toBe("github.ref == 'refs/heads/main'")
+  })
+
+  it("does nothing, and does not fail, while Pages is off or has another source", () => {
+    const [look, ...rest] = steps(build)
+    expect(look!.run).toContain('gh api "repos/$GITHUB_REPOSITORY/pages"')
+    expect(look!.run).toContain("HTTP 404")
+    for (const step of rest) expect(step.if).toBe("steps.pages.outputs.source == 'workflow'")
+    expect(deploy.if).toBe("needs.build.outputs.source == 'workflow'")
+    expect(deploy.needs).toBe("build")
+  })
+
+  it("deploys with no other permission and runs no script there", () => {
+    expect(deploy.permissions).toEqual({ pages: "write", "id-token": "write" })
+    expect(steps(deploy).map((step) => step.uses?.split("@")[0])).toEqual(["actions/deploy-pages"])
+    expect(build.permissions).toEqual({ contents: "read", pages: "read" })
   })
 })
 
@@ -162,6 +192,7 @@ describe("CI", () => {
       "typescript@5.9",
       "typescript@7.0",
       "typescript@7",
+      "quickstart",
     ])
   })
 
@@ -214,6 +245,7 @@ describe("CI", () => {
     const script = commands(ci.jobs.build!)
     expect(script).toContain("bun run test:docs")
     expect(script.indexOf("bun run test:docs")).toBeGreaterThan(script.indexOf("bun run build"))
+    expect(script).toContain("bun run docs:check")
   })
 
   it("gates the type and size budgets and audits the workflows", () => {
@@ -256,11 +288,16 @@ describe("the pull request checks", () => {
 describe("dependabot.yml", () => {
   it("updates bun packages and actions every week", () => {
     const { updates } = parse(readFileSync(".github/dependabot.yml", "utf8")) as {
-      updates: { "package-ecosystem": string; schedule: { interval: string } }[]
+      updates: {
+        "package-ecosystem": string
+        directories?: string[]
+        schedule: { interval: string }
+      }[]
     }
     expect(updates.map((u) => [u["package-ecosystem"], u.schedule.interval])).toEqual([
       ["bun", "weekly"],
       ["github-actions", "weekly"],
     ])
+    expect(updates[0]!.directories).toEqual(["/", "/docs"])
   })
 })

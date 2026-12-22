@@ -61,9 +61,25 @@ describe("CI", () => {
     expect(existsSync("scripts/examples/run.mjs")).toBe(true)
   })
 
-  it("checks the links of README, MIGRATION and every example", () => {
-    const step = jobs.links!.steps.find((s) => s.uses?.startsWith("lycheeverse/lychee-action@"))!
-    for (const input of ["README.md", "MIGRATION.md", "examples/**/*.md", "--include-fragments"])
-      expect(step.with!.args).toContain(input)
+  it("checks the links of every Markdown page and of the built site", () => {
+    const [markdown, site, ...more] = jobs.docs!.steps.filter((s) =>
+      s.uses?.startsWith("lycheeverse/lychee-action@"),
+    )
+    expect(more).toEqual([])
+    for (const input of ["'*.md'", "'docs/*.md'", "'examples/**/*.md'", "--include-fragments"])
+      expect(markdown!.with!.args).toContain(input)
+    for (const input of ["'site/**/*.html'", "--root-dir", "--include-fragments"])
+      expect(site!.with!.args).toContain(input)
+  })
+
+  it("builds the site from its own lockfile before it checks it", () => {
+    const steps = jobs.docs!.steps
+    const at = ["bun install --frozen-lockfile", "bun run build", "node scripts/docs-site.ts"].map(
+      (command) => steps.findIndex((s) => s.run?.startsWith(command)),
+    )
+    expect(at[0]).toBeGreaterThan(-1)
+    expect(at).toEqual(at.toSorted((a, b) => a - b))
+    const links = steps.findIndex((s) => s.uses?.startsWith("lycheeverse/lychee-action@"))
+    expect(links).toBeGreaterThan(at[2]!)
   })
 })

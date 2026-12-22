@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs"
-
 import { describe, expect, it } from "vitest"
 
 import {
@@ -10,20 +8,109 @@ import {
   instrument,
   isSql,
   preludeImports,
+  quickstartOf,
   readPage,
+  readPages,
   staticProblems,
   statementsOf,
 } from "../../scripts/docs-snippets.ts"
+import { documentation } from "./pages.ts"
 
 const fence = (info: string, ...code: string[]): string => ["```" + info, ...code, "```"].join("\n")
 const snippet = (...code: string[]) => readPage("PAGE.md", fence("ts", ...code)).snippets[0]!
 
 describe("the pages", () => {
-  it.each(["README.md", "MIGRATION.md"])("%s has no structural problem", (name) => {
-    const page = readPage(name, readFileSync(name, "utf8"))
+  const pages = readPages(documentation())
+
+  it.each([...pages])("%s has no structural problem", (_, page) => {
     expect([...page.problems, ...page.snippets.flatMap(staticProblems)]).toEqual([])
-    expect(page.snippets.length).toBeGreaterThan(30)
-    expect(page.snippets.filter(hasExpectations).length).toBeGreaterThan(5)
+  })
+
+  it("still hold every snippet the README had", () => {
+    const site = [...pages].filter(([name]) => name !== "MIGRATION.md").map(([, page]) => page)
+    const snippets = site.flatMap((page) => page.snippets)
+    expect(snippets.length).toBeGreaterThanOrEqual(201)
+    expect(snippets.filter((s) => s.kind === "ts").length).toBeGreaterThanOrEqual(145)
+    expect(snippets.filter(hasExpectations).length).toBeGreaterThan(50)
+    expect(pages.get("MIGRATION.md")!.snippets.length).toBeGreaterThan(30)
+  })
+})
+
+describe("the quick start of README", () => {
+  const readme = documentation().get("README.md")!
+  const { code, output } = quickstartOf(readme)
+
+  it("is one block of at most 25 lines, without hidden set-up, that ends its section", () => {
+    const { snippets } = readPage("README.md", readme)
+    const [block, ...others] = snippets.filter((s) => s.kind === "ts quickstart")
+    expect(others).toEqual([])
+    expect(block).toMatchObject({ setup: undefined, prelude: undefined, files: [] })
+    expect(code.trimEnd().split("\n").length).toBeLessThanOrEqual(25)
+    const section = /^## Quick Start\n([\s\S]*?)\n## /m.exec(readme)![1]!
+    expect(section.trimEnd().endsWith("\n```")).toBe(true)
+    expect(section).toContain(code)
+  })
+
+  it("defines a schema, creates its table, inserts and selects", () => {
+    const steps = ["defineSchema(", "applyMigration(", ".insertInto(", ".selectFrom("]
+    const at = steps.map((step) => code.indexOf(step))
+    expect(at).toEqual(at.toSorted((a, b) => a - b))
+    expect(at[0]).toBeGreaterThan(-1)
+    expect(code).toContain('from "sumak/migrate"')
+  })
+
+  it("says what it prints", () => {
+    expect(output).toBe("[ { id: 1, name: 'Ada' } ]\n")
+  })
+
+  it("is refused when README has none or two", () => {
+    expect(() => quickstartOf("# sumak")).toThrow("README has 0")
+    const block = fence("ts quickstart", "a()")
+    expect(() => quickstartOf([block, block].join("\n"))).toThrow("README has 2")
+  })
+})
+
+describe("readPages", () => {
+  const shared = [
+    "docs/start.md",
+    [
+      "<!-- docs:prelude shop",
+      "const schema = 1",
+      "-->",
+      "<!-- docs:prelude live",
+      "const db = schema",
+    ]
+      .concat("-->", fence("ts", "db"))
+      .join("\n"),
+  ] as const
+  const other = (name: string) =>
+    [`docs/${name}.md`, [`<!-- docs:use ${name} -->`, fence("ts", "db")].join("\n")] as const
+
+  it("gives a page the preludes of another one, in any order", () => {
+    const user = [
+      "docs/user.md",
+      ["<!-- docs:use start#live -->", "<!-- docs:prelude own", "const more = db", "-->"]
+        .concat(fence("ts", "more + schema"))
+        .join("\n"),
+    ] as const
+    const page = readPages(new Map([user, shared])).get("docs/user.md")!
+    expect(page.problems).toEqual([])
+    expect(page.preludes.get("own")).toMatchObject({ page: "docs/user.md", parent: "start#live" })
+    expect(page.preludes.get("start#live")).toMatchObject({
+      page: "docs/start.md",
+      name: "live",
+      parent: "start#shop",
+    })
+    expect(preludeImports("more + schema", "own", page.preludes, (name) => name)).toBe(
+      'import { more } from "own";import { schema } from "start#shop"',
+    )
+  })
+
+  it("names a prelude no page has", () => {
+    const pages = readPages(new Map([shared, other("start#gone")]))
+    expect(pages.get("docs/start#gone.md")!.problems).toEqual([
+      'docs/start#gone.md:1: there is no prelude "start#gone" above this line',
+    ])
   })
 })
 

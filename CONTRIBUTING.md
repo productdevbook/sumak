@@ -19,7 +19,8 @@ bun run test           # lint, typecheck and every vitest file
 bun run build          # dist/, with source and declaration maps
 bun run api            # after a build: rewrites api/*.api.md; commit the result
 bun run test:jsdoc     # after a build: type-checks the samples in JSDoc
-bun run test:docs      # after a build: type-checks the snippets of README and MIGRATION and compares their SQL
+bun run test:docs      # after a build: type-checks the snippets of README, MIGRATION and docs/ and compares their SQL
+bun run docs:reference # after bun run api: rewrites the generated pages and tables of docs/; commit the result
 bun run types:budget   # after a build: instantiations against bench/types/baseline.json
 bun run size           # after a build: bundle size against bench/size.json
 ```
@@ -39,14 +40,27 @@ bun run smoke node sumak-*.tgz
 
 - `ts` is type-checked. When a comment below a statement is SQL, the block runs too, and the SQL and `// params: [...]` must be what sumak prints. A statement that ends in `.toSQL()` needs such a comment.
 - `ts norun` is type-checked only, `ts old` is skipped.
+- `ts quickstart` is the one block of README that CI also runs in an empty project; its last comment is what it must print.
 
 A comment that starts with a database, as in `// MySQL: SELECT ...`, is compared with the same statement on that database; below a schema it is compared with the DDL.
 
 What a reader does not need to see goes in an HTML comment above the fence. The code starts on the next line and ends at a line `-->`:
 
 - `<!-- docs:setup` is put in front of the next fence only.
-- `<!-- docs:prelude name` gives its values to every fence below it, on top of the preludes before it. `<!-- docs:prelude name -->` with no code makes the next fence the prelude, and `<!-- docs:use name -->` goes back to an earlier one.
+- `<!-- docs:prelude name` gives its values to every fence below it, on top of the preludes before it. `<!-- docs:prelude name -->` with no code makes the next fence the prelude, and `<!-- docs:use name -->` goes back to an earlier one. `<!-- docs:use getting-started#instances -->` takes one of another page.
 - `<!-- docs:file path` writes a file the next fence imports.
+
+## The documentation site
+
+The pages are in `docs/`; `docs/.vitepress/sidebar.ts` lists them, and a page that is not there fails a test. Links between pages are relative and name the `.md` file, so they work on GitHub too. The site has its own dependencies:
+
+```bash
+cd docs
+bun install
+bun run dev
+```
+
+The site loads nothing from another host: no web font, no tracker, no icon service.
 
 ## Rules
 
