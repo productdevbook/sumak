@@ -68,7 +68,7 @@ An instance keeps the SQL text of a statement it compiles again. The first two t
 These compile in full at every call:
 
 - Every statement of an instance with a compile hook, `optimize` rules, `inList: "array"`, or another plugin that rewrites statements: `caslAuthz`, `optimisticLock`, `audit` with `userId`, or one of your own.
-- A statement with a part that the key does not cover: a `sql` template, `sql.json()` or `sql.array()`, `distinctOn()`, `values()` or a table function as a source, a graph table, an `unnest` insert, full-text search, `ANY` or `ALL`, a [PostGIS](./postgis.md), [range](./ranges.md) or trigram function, a [relation filter](./relations.md#filter-count-and-order-by-a-relation), and a set operation with a WITH query in it.
+- A statement with a part that the key does not cover: a `sql` template that binds a value, `sql.json()` or `sql.array()`, `distinctOn()`, `values()` or a table function as a source, a graph table, an `unnest` insert, full-text search, `ANY` or `ALL`, a [PostGIS](./postgis.md), [range](./ranges.md) or trigram function, a [relation filter](./relations.md#filter-count-and-order-by-a-relation), and a set operation with a WITH query in it.
 - A statement that writes the tenant column itself.
 
 The walk over the AST for the key stays. [`.toCompiled()`](./compiled-queries.md) saves that too.
