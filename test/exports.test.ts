@@ -35,6 +35,7 @@ const ENTRIES = [
   "./drivers/libsql",
   "./drivers/mssql",
   "./drivers/neon-http",
+  "./drivers/aws-data-api",
   "./drivers/pglite",
   "./drivers/postgres-js",
 ]

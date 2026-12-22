@@ -258,6 +258,12 @@ export interface DriverCapabilities {
    * holds one with `ResultDecodeError`. Default `"int64"`: every 64-bit integer is exact.
    */
   readonly integers?: "int64" | "safe"
+  /**
+   * PostgreSQL only. `true`: the client gives every parameter a type of its own, so the server
+   * cannot take it from the column it meets, and sumak casts it to the type of that column:
+   * `"id" = $1::uuid`. Default `false`.
+   */
+  readonly castParams?: boolean
 }
 
 /**

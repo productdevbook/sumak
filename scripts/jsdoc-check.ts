@@ -178,6 +178,16 @@ declare module "@neondatabase/serverless" {
     transaction(queries: any[], options?: object): Promise<any>
   }
 }
+declare module "@aws-sdk/client-rds-data" {
+  export class RDSData {
+    constructor(config: { region?: string })
+    executeStatement(input: object, options?: object): Promise<any>
+    beginTransaction(input: object, options?: object): Promise<any>
+    commitTransaction(input: object, options?: object): Promise<any>
+    rollbackTransaction(input: object, options?: object): Promise<any>
+    destroy(): void
+  }
+}
 declare module "postgres" {
   interface Queryable {
     unsafe(query: string, parameters?: any[], options?: object): any

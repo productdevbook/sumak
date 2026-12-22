@@ -78,12 +78,12 @@ In a Deno project with `node_modules`, set `"nodeModulesDir": "manual"` in `deno
 sumak init --dialect sqlite --driver better-sqlite3
 ```
 
-| `--dialect` | `--driver`                                                    |
-| ----------- | ------------------------------------------------------------- |
-| `pg`        | `pg`, `postgres`, `neon-http`, `pglite`, `bun-sql`            |
-| `mysql`     | `mysql2`, `bun-sql`                                           |
-| `sqlite`    | `better-sqlite3`, `node-sqlite`, `bun-sqlite`, `libsql`, `d1` |
-| `mssql`     | `mssql`                                                       |
+| `--dialect` | `--driver`                                                         |
+| ----------- | ------------------------------------------------------------------ |
+| `pg`        | `pg`, `postgres`, `neon-http`, `aws-data-api`, `pglite`, `bun-sql` |
+| `mysql`     | `mysql2`, `bun-sql`                                                |
+| `sqlite`    | `better-sqlite3`, `node-sqlite`, `bun-sqlite`, `libsql`, `d1`      |
+| `mssql`     | `mssql`                                                            |
 
 - On a terminal `init` asks for a flag you leave out; without one it is an error.
 - It installs nothing: it prints the install commands, with the versions sumak supports.

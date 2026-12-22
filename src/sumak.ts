@@ -260,6 +260,7 @@ export interface Core {
   readonly optimize: OptimizeOptions | undefined
   readonly maxParameters: number
   readonly inList: InList
+  readonly castParams: boolean
   readonly onQuery: OnQueryListener | undefined
   readonly pluginOnQuery: OnQueryListener[]
   readonly log: OnQueryListener | undefined
@@ -349,6 +350,7 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
       config.driver?.capabilities.maxParameters ?? Infinity,
     ),
     inList: config.inList ?? "values",
+    castParams: config.driver?.capabilities.castParams === true,
     onQuery: config.onQuery,
     pluginOnQuery: [],
     log: logListener(config.log),
@@ -1214,6 +1216,7 @@ function lower(core: Core, node: ASTNode, binding?: Binding): ASTNode {
     core.hidesParams,
     core.inList,
     core.dialect.engine === "mariadb",
+    core.castParams,
   )
   ast = mapNames(annotated.node, nameMapOf(core.schema), annotated.functions)
   return withCatalogs(ast, core.schema.normalized)

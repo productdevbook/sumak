@@ -34,6 +34,7 @@ describe("package.json", () => {
 
   it("asks for PGlite and the clients of its drivers, and only as an option", () => {
     const peers = [
+      "@aws-sdk/client-rds-data",
       "@electric-sql/pglite",
       "@libsql/client",
       "@neondatabase/serverless",

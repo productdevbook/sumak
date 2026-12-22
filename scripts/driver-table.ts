@@ -31,6 +31,12 @@ export const DRIVERS: readonly DriverRow[] = [
     packages: ["@neondatabase/serverless"],
   },
   {
+    entry: "aws-data-api",
+    factory: "dataApiDriver",
+    database: "Aurora PostgreSQL",
+    packages: ["@aws-sdk/client-rds-data"],
+  },
+  {
     entry: "pglite",
     factory: "pgliteDriver",
     database: "PGlite",
