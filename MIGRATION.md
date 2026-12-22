@@ -90,12 +90,7 @@ Eight guides, newest first: [0.9 to 1.0](#09-to-10), [0.8 to 0.9](#08-to-09), [0
 
 ## From 0.3 with the codemod
 
-`sumak-codemod` rewrites a project from 0.3 to 1.0:
-
-```sh
-npx sumak-codemod 1.0 --dry-run   # writes nothing
-npx sumak-codemod 1.0             # the working directory, or the paths after 1.0
-```
+The codemod rewrites a project from 0.3 to 1.0. It comes with 1.0 and is not on npm yet; this page will give its command. Until then, install no package that offers it, and use the table and the guides below.
 
 Commit first, and give it the whole project at once: a schema and the queries that use it change together. Then install the new sumak, make the changes it lists, and run your formatter, `tsc` and your tests. A second run changes nothing. The exit code is 1 when an argument or a file could not be read, and 0 otherwise, also when it lists changes.
 
@@ -130,7 +125,7 @@ It does not read `.vue`, `.svelte` and `.astro` files, and names those that impo
 | `FROM node:22`            | `FROM node:24`   |
 | `nodejs22.x` (AWS Lambda) | `nodejs24.x`     |
 
-Raise Node where the program runs and in CI first, then update sumak. Node 24 reads a `sumak.config.ts` by itself: remove `NODE_OPTIONS=--experimental-strip-types` if you set it for the CLI. A program that stays on Node 22 stays on sumak 0.9. `sumak-codemod` also runs on Node 22.12, so you can rewrite a project before you raise its Node.
+Raise Node where the program runs and in CI first, then update sumak. Node 24 reads a `sumak.config.ts` by itself: remove `NODE_OPTIONS=--experimental-strip-types` if you set it for the CLI. A program that stays on Node 22 stays on sumak 0.9. The codemod also runs on Node 22.12, so you can rewrite a project before you raise its Node.
 
 ### Computed values have their type
 
