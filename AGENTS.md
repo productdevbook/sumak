@@ -101,9 +101,9 @@ src/query/
   derived-table.ts expression.ts freeze.ts function-results.ts functions-mssql.ts functions-mysql.ts
   functions-pg.ts functions-portable.ts functions-sqlite.ts functions.ts gate.ts insert-many.ts
   insert.ts json-from.ts json-queries.ts json-shape.ts known-columns.ts map-names.ts merge.ts
-  output-tags.ts page.ts param-codecs.ts raw.ts row-count.ts row-types.ts schema-root.ts
-  scope-resolve.ts scope.ts select.ts soft-delete.ts sources.ts sql.ts table-functions.ts unnest.ts
-  update.ts where-eq.ts with-relations.ts write-root.ts write.ts
+  output-tags.ts page.ts param-codecs.ts raw.ts relation-filters.ts row-count.ts row-types.ts
+  schema-root.ts scope-resolve.ts scope.ts select.ts soft-delete.ts sources.ts sql.ts
+  table-functions.ts unnest.ts update.ts where-eq.ts with-relations.ts write-root.ts write.ts
 src/schema/
   array-type.ts catalog.ts codec.ts column.ts define-schema.ts dialect-types.ts index.ts name-map.ts
   named-enum.ts object-keys.ts param-type.ts pg-types.ts relations.ts role.ts row-check.ts
@@ -175,7 +175,7 @@ The public API is the new core in `src/query`. Internals (AST factories, printer
 - A column has a TypeScript key and a database name: `defineSchema({ casing: "snake_case" })` or `.name("…")`; the `camelCase` plugin is gone. The AST, plugins, hooks and rows use keys; `mapNames` (`src/query/map-names.ts`) writes database names right before the printer, and DDL, diff and migrations work on a lowered schema of database names. Raw SQL text is never mapped.
 - UPDATE and DELETE (and `softDelete()` / `restore()`) need `.where()` or `.allRows()`. The check runs after the plugins: a WHERE that filters nothing counts as none, and predicates a plugin added do not count.
 - A parameter is null, a boolean, a finite number, a bigint, a string, a valid `Date` or a `Uint8Array`. JSON is `sql.json()` or a json column, PostgreSQL arrays are `sql.array()`; anything else throws. `limit()`, `offset()` and frame offsets take non-negative safe integers; a limit and an offset are bound parameters (or a `placeholder()`), except in the text of a view or a function body. `inList: "array"` binds an IN list as one PostgreSQL array.
-- Reading: `relations: ({ one, many }) => ...` in `defineSchema()` and `.with({ posts: true })` read related rows in one statement; `jsonArrayFrom()` and `jsonObjectFrom()` do it for any query. `db.select(() => ...)` has no FROM. `distinctOn()` and `limit(n, { withTies: true })` work on every dialect. `selectAllExcept()`, `db.count()` / `.count()`, `.paginate()`, `.cursor().page()`, `.validateWith()` (any Standard Schema), and `$notNull` / `$narrowType` / `$castTo` (types only).
+- Reading: `relations: ({ one, many }) => ...` in `defineSchema()` and `.with({ posts: true })` read related rows in one statement; `jsonArrayFrom()` and `jsonObjectFrom()` do it for any query. `relations(schema).users.posts.exists(users, where?)`, `.notExists()` and `.count()` filter, count and order by related rows (`src/query/relation-filters.ts`, a standalone function so that a bundle without it does not carry it). `db.select(() => ...)` has no FROM. `distinctOn()` and `limit(n, { withTies: true })` work on every dialect. `selectAllExcept()`, `db.count()` / `.count()`, `.paginate()`, `.cursor().page()`, `.validateWith()` (any Standard Schema), and `$notNull` / `$narrowType` / `$castTo` (types only).
 - Filtering: `contains` / `startsWith` / `endsWith` escape the text, `whereEq({ ... })` is on select, update and delete, `tuple(a, b).in([[1, 2]])` compares rows. Expressions have `.collate()` and `.ignoreNulls()`.
 - Sources: table functions named with `.as()` (`generateSeries`, `unnest`, `jsonElements`, `jsonEntries`, `stringSplit`), CTE options (`materialized`, `columns`, `search`, `cycle`), `hints` and `.option()`, `db.tableSample()`.
 - Writes: `onConflict()` (also without columns), `update().from()`, `deleteFrom().using()` and `orderBy()` with `limit()` work on every dialect; `values(rows, { strategy: "unnest" })` is PostgreSQL only.

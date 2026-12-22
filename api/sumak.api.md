@@ -6935,6 +6935,52 @@ export declare class Relation<K extends "one" | "many" = "one" | "many", T exten
 }
 ````
 
+## RelationFilter
+
+- stability: stable
+- declared in: dist/query/relation-filters.d.mts
+
+````ts
+/**
+ * The conditions on one relation, made by {@link relations}. `parent` is the columns of the table
+ * the relation starts from, as the callback of the query gets them. `where` narrows the related
+ * rows; it gets them under the name of the relation.
+ *
+ * ```ts
+ * import type { RelationFilter } from "sumak"
+ *
+ * type Row = { id: number }
+ * const without = (posts: RelationFilter<Row, Row, "posts">) => posts.notExists
+ * ```
+ */
+export interface RelationFilter<Row, Target, N extends string> {
+  /** Whether at least one related row matches: `EXISTS (SELECT 1 FROM ...)`. */
+  exists(parent: { readonly [K in keyof Row & string]: ExpressionLike<Row[K] | null>; }, where?: (tables: Tables<{ readonly [K in N]: Target; }>) => ExpressionLike<boolean | null>): Expression<boolean>;
+  /** Whether no related row matches, also when there is no related row at all. */
+  notExists(parent: { readonly [K in keyof Row & string]: ExpressionLike<Row[K] | null>; }, where?: (tables: Tables<{ readonly [K in N]: Target; }>) => ExpressionLike<boolean | null>): Expression<boolean>;
+  /** The number of related rows that match, 0 when none does. */
+  count(parent: { readonly [K in keyof Row & string]: ExpressionLike<Row[K] | null>; }, where?: (tables: Tables<{ readonly [K in N]: Target; }>) => ExpressionLike<boolean | null>): Expression<number>;
+}
+````
+
+## RelationFilters
+
+- stability: stable
+- declared in: dist/query/relation-filters.d.mts
+
+````ts
+/**
+ * What {@link relations} returns: for each table of the schema, its relations by name.
+ *
+ * ```ts
+ * import type { RelationFilters, Schema } from "sumak"
+ *
+ * type TablesWithRelations<S extends Schema> = keyof RelationFilters<S>
+ * ```
+ */
+export type RelationFilters<S extends AnySchema> = { readonly [T in keyof S["__relations"] & string]: { readonly [N in keyof S["__relations"][T] & string]: S["__relations"][T][N] extends Relation<any, infer To, any> ? RelationFilter<SelectRow<S["__db"], T & keyof S["__db"]>, SelectRow<S["__db"], To & keyof S["__db"]>, N> : never; }; };
+````
+
 ## ResultContext
 
 - stability: stable
@@ -11292,6 +11338,67 @@ export declare function queryLimit(config?: QueryLimitConfig): SumakPlugin;
 
 ````ts
 export declare function real(): NullableColumn<number>;
+````
+
+## relations
+
+- stability: stable
+- declared in: dist/query/relation-filters.d.mts
+
+````ts
+/**
+ * Filters, counts and orders by the rows a relation leads to. The relations are the ones
+ * `defineSchema()` declares, by table and name; each has `exists`, `notExists` and `count`, which
+ * are expressions: use them in `where()`, `select()`, `orderBy()`, `having()`, and in the `where()`
+ * of an update or a delete.
+ *
+ * The first argument is the columns of the table the relation starts from, so an alias or a joined
+ * table works as well. The callback gets the related rows under the name of the relation, and can
+ * go on to their relations. In the SQL that name ends in a number, `"posts_1"`, so it is never the
+ * name of a table. `multiTenant`, `caslAuthz` and `softDelete` filter the related rows like every
+ * other table. A CTE with the name of a related table, and a source of your own with the alias of
+ * the relation, throw `InvalidQueryError` when the statement is compiled. MySQL cannot read the
+ * table an UPDATE or a DELETE changes, so a relation to that table is refused there.
+ *
+ * `const { users: ofUser } = relations(schema)` makes the calls shorter: `ofUser.posts.exists(users)`.
+ *
+ * ```ts
+ * import { defineSchema, integer, relations, serial, sumak } from "sumak"
+ * import { pgDialect } from "sumak/pg"
+ *
+ * const schema = defineSchema({
+ *   tables: {
+ *     users: { id: serial().primaryKey() },
+ *     posts: {
+ *       id: serial().primaryKey(),
+ *       userId: integer().notNull(),
+ *       views: integer().notNull(),
+ *     },
+ *   },
+ *   relations: ({ many }) => ({
+ *     users: { posts: many("posts", { from: "id", to: "userId" }) },
+ *   }),
+ * })
+ * const db = sumak({ dialect: pgDialect(), schema })
+ * const related = relations(schema)
+ *
+ * db.selectFrom("users")
+ *   .select("id")
+ *   .where(({ users }) => related.users.posts.exists(users, ({ posts }) => posts.views.gt(100)))
+ *   .toSQL()
+ * // SELECT "id" FROM "users" WHERE (EXISTS (SELECT 1 FROM "posts" AS "posts_1"
+ * //   WHERE (("posts_1"."userId" = "users"."id") AND ("posts_1"."views" > $1))))
+ * // params: [100]
+ *
+ * db.selectFrom("users")
+ *   .select("id")
+ *   .orderBy(({ users }) => related.users.posts.count(users).desc())
+ *   .toSQL()
+ * // SELECT "id" FROM "users" ORDER BY (SELECT COUNT(*) FROM "posts" AS "posts_1"
+ * //   WHERE ("posts_1"."userId" = "users"."id")) DESC
+ * ```
+ */
+export declare function relations<S extends AnySchema>(schema: S): RelationFilters<S>;
 ````
 
 ## role

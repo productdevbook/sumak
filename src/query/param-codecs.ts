@@ -99,6 +99,7 @@ class Annotate extends ASTWalker {
   readonly #arrays: boolean
   readonly #pg: boolean
   readonly #dialect: SQLDialect | undefined
+  readonly #engine: string | undefined
   readonly #scopes: Scope[] = []
   /** The statement of each scope, and its frame once a value needed it. */
   readonly #statements: { readonly node: Statement; frame?: Frame }[] = []
@@ -117,6 +118,7 @@ class Annotate extends ASTWalker {
     dialect: SQLDialect | undefined,
     marks: boolean,
     inList: InList,
+    mariadb: boolean,
   ) {
     super()
     this.#tables = tables
@@ -124,6 +126,7 @@ class Annotate extends ASTWalker {
     this.#marks = marks
     this.#pg = dialect === "pg"
     this.#dialect = dialect
+    this.#engine = mariadb ? "mariadb" : dialect
     this.#arrays = dialect === "pg" && inList === "array"
   }
 
@@ -180,6 +183,11 @@ class Annotate extends ASTWalker {
   }
 
   override visitSelect(node: SelectNode): SelectNode {
+    node.guard?.(
+      node,
+      this.#statements.map((s) => s.node),
+      this.#engine,
+    )
     return this.#within(this.#scopeOf(node), node, () => super.visitSelect(node))
   }
 
@@ -584,7 +592,7 @@ export function annotateParams<N extends ASTNode>(
   inList: InList = "values",
   mariadb = false,
 ): { readonly node: N; readonly functions: boolean } {
-  const pass = new Annotate(tables, dialect, marks, inList)
+  const pass = new Annotate(tables, dialect, marks, inList, mariadb)
   const annotated = pass.visitNode(node) as N
   return {
     node: pass.json ? resolveJsonQueries(annotated, tables, dialect ?? "pg", mariadb) : annotated,

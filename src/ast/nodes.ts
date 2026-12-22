@@ -759,6 +759,13 @@ export interface SelectNode {
   label?: string
   /** Hints for the whole statement. */
   options?: QueryOptions
+  /**
+   * Set by `relations()`: checks this subquery against the statements around it, outermost first,
+   * once every CTE and alias is known. It travels on the node so that no other query carries it.
+   *
+   * @internal
+   */
+  guard?: (self: SelectNode, around: readonly ASTNode[], engine: string | undefined) => void
 }
 
 export type InsertMode =
