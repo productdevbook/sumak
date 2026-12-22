@@ -1,7 +1,13 @@
 #!/usr/bin/env node
-// Shebang wrapper — forwards to the real CLI, which lives at dist/cli/main.mjs
-// after the build. Kept thin so CLI logic stays testable from source.
 import { runCli } from "../dist/cli/index.mjs"
 
-const code = await runCli(process.argv.slice(2))
-process.exit(code)
+// A pipe is written after this returns, so the process must end by itself: process.exit() cuts it.
+process.exitCode = await runCli(process.argv.slice(2))
+
+const end = () => {
+  if (process.stdout.writableLength > 0) return wait()
+  process.stderr.write("warning: a connection is still open\n")
+  process.exit()
+}
+const wait = () => setTimeout(end, 5000).unref()
+wait()

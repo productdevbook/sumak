@@ -4,7 +4,8 @@ import { resolve } from "node:path"
 import { baselineName, replacedIds } from "../../migrate/files.ts"
 import { planMigration } from "../../migrate/runner.ts"
 import { schemaOfSnapshot } from "../../migrate/snapshot.ts"
-import type { CliConfig } from "../config.ts"
+import type { Flags } from "../args.ts"
+import type { Context } from "../context.ts"
 import { CliError } from "../errors.ts"
 import {
   checkedFiles,
@@ -13,15 +14,14 @@ import {
   readMigrationFiles,
   removeSnapshot,
 } from "../migration-files.ts"
-import { resolveSchema } from "../schema-source.ts"
 import { baselineText, writeMigration } from "./generate.ts"
-import type { Flags } from "./run-options.ts"
 
 /**
  * `sumak migrate squash --through <id>`: put one baseline, written from the snapshot of `id`, in
  * the place of the files up to it. It opens no database; `up` then brings each history along.
  */
-export async function squash(config: CliConfig, flags: Flags): Promise<number> {
+export async function squash(ctx: Context, flags: Flags): Promise<number> {
+  const { dialect, offline: db, out } = ctx
   const { through } = flags
   if (typeof through !== "string" || !/^\d{14}$/.test(through)) {
     throw new CliError(
@@ -29,9 +29,7 @@ export async function squash(config: CliConfig, flags: Flags): Promise<number> {
       "migrate squash needs --through <id>, the 14 digits a migration file begins with",
     )
   }
-  const dir = migrationsDir(config)
-  const { db } = await resolveSchema(config)
-  const dialect = db.dialect.name
+  const dir = migrationsDir(ctx)
   const files = await checkedFiles(await readMigrationFiles(dir), dialect)
   const { snapshots } = await checkedSnapshots(dir, dialect, files)
   const last = snapshots.find((s) => s.id === through)
@@ -44,7 +42,7 @@ export async function squash(config: CliConfig, flags: Flags): Promise<number> {
   }
   const replaced = files.filter((f) => f.id <= through)
   if (replaced.length < 2) {
-    process.stdout.write("no changes\n")
+    out.data("no changes\n")
     return 0
   }
 
@@ -61,7 +59,7 @@ export async function squash(config: CliConfig, flags: Flags): Promise<number> {
   // A database may never have seen the baseline that is replaced here, so its ids are kept.
   const ids = [...new Set(replaced.flatMap((f) => [...replacedIds(f), f.id]))].sort()
   const plan = planMigration(db, {}, schemaOfSnapshot(last.schema))
-  await writeMigration(dir, {
+  await writeMigration(out, dir, {
     dialect,
     id: through,
     parent: null,
@@ -71,6 +69,6 @@ export async function squash(config: CliConfig, flags: Flags): Promise<number> {
   })
   for (const file of replaced) if (file.name !== name) await rm(resolve(dir, file.name))
   for (const { id } of snapshots) if (id < through) await removeSnapshot(dir, id)
-  process.stderr.write(`✓ ${name} replaces ${replaced.length} files\n`)
+  out.note(`${name} replaces ${replaced.length} files`)
   return 0
 }

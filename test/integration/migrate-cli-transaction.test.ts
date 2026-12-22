@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { migrateCommand } from "../../src/cli/commands/migrate.ts"
-import type { CliConfig } from "../../src/cli/config.ts"
 import type { BetterSqlite3Database } from "../../src/drivers/better-sqlite3.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
 import { integer } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
+import { cliConfig, runMigrate } from "../cli/cli-config.ts"
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const Database = (await import("better-sqlite3" as any)).default as new (
@@ -39,14 +38,13 @@ afterEach(() => {
   db.close()
 })
 
-const config: CliConfig = {
+const config = cliConfig({
   dialect: "sqlite",
   driver: () => betterSqlite3Driver(db),
   schema: () => defineSchema({ tables: { t: { id: integer().primaryKey() } } }),
-}
+})
 
-const up = (flags: Record<string, string | boolean>) =>
-  migrateCommand(config, { flags, positional: ["push"] })
+const up = (flags: Record<string, string | boolean>) => runMigrate(config, "push", flags)
 
 const tables = () => db.prepare("SELECT name FROM sqlite_master WHERE name = 't'").all([])
 

@@ -5,6 +5,7 @@ import type {
   CreateViewNode,
   FunctionArg,
 } from "../ast/ddl-nodes.ts"
+import { tableRef } from "../ast/nodes.ts"
 import { compileDDL } from "../builder/ddl/db.ts"
 import { runInTransaction } from "../driver/transaction.ts"
 import type { Driver } from "../driver/types.ts"
@@ -27,12 +28,13 @@ import { sameRole } from "../schema/role.ts"
 import type { GrantDef, RoleDef } from "../schema/role.ts"
 import { sameSequence } from "../schema/sequence.ts"
 import type { SequenceDef, SequenceType } from "../schema/sequence.ts"
+import { splitTableKey } from "../schema/table-key.ts"
 import type { NormalizedTable } from "../schema/table.ts"
 import { compileGlobs } from "../utils/globs.ts"
-import { quoteIdentifier } from "../utils/identifier.ts"
+import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import type { MigrationDb } from "./db.ts"
 import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
-import type { SchemaLike } from "./diff.ts"
+import type { DiffOptions, SchemaLike } from "./diff.ts"
 import { HISTORY_TABLE } from "./history-table.ts"
 import { raw, same } from "./live-shared.ts"
 import type { Outcome } from "./live-shared.ts"
@@ -41,10 +43,20 @@ import {
   ignoreExcludedReferences,
   mergeTable,
   nameConstraints,
+  noteRenamed,
   removedTable,
 } from "./live-tables.ts"
 import type { Entry, LiveConstraint, LiveTable } from "./live-tables.ts"
 import type { LiveSchema } from "./live.ts"
+import {
+  renameObjects,
+  renamingOf,
+  restoreNames,
+  shapeOfLive,
+  shapeOfTables,
+  undoRenames,
+} from "./renames.ts"
+import type { Names, Renaming } from "./renames.ts"
 import { MigrationRequiresDriverError } from "./runner.ts"
 import { enumsInUse, viewIndexes } from "./schema-objects.ts"
 import { createRoleNode } from "./schema-roles.ts"
@@ -77,6 +89,7 @@ export interface PgLiveOptions {
   readonly schemas?: readonly string[]
   readonly excluded: (key: string) => boolean
   readonly recreateViews: boolean
+  readonly renames: DiffOptions["renames"]
 }
 
 type Qualify = (namespace: string, name: string) => string
@@ -272,6 +285,196 @@ async function readState(
       rls: { ...objects.rls },
       policies: [...objects.policies],
     },
+  }
+}
+
+type Texts = Map<string, string>
+
+function pair(into: Texts, was: string | undefined, now: string | undefined): void {
+  if (was !== undefined && now !== undefined && was !== now) into.set(was, now)
+}
+
+/** What PostgreSQL stores for one table, by the text it has under the other names. */
+function tableTexts(old: LiveTable | undefined, next: LiveTable | undefined): Texts {
+  const texts: Texts = new Map()
+  if (old === undefined || next === undefined) return texts
+  for (const [i, c] of old.columns.entries()) {
+    pair(texts, c.type, next.columns[i]?.type)
+    pair(texts, c.default, next.columns[i]?.default)
+  }
+  for (const c of old.constraints) {
+    pair(texts, c.def, next.constraints.find((n) => n.name === c.name)?.def)
+  }
+  for (const i of old.indexes) {
+    const index = next.indexes.find((n) => n.name === i.name)
+    pair(texts, i.tail, index?.tail)
+    pair(texts, i.predicate, index?.predicate)
+  }
+  return texts
+}
+
+function functionTexts(old: PgState, next: PgState): Texts {
+  const texts: Texts = new Map()
+  for (const [i, f] of old.objects.functions.entries()) {
+    const now = next.objects.functions[i]
+    if (now === undefined || now.name !== f.name || now.args.length !== f.args.length) continue
+    pair(texts, f.returns, now.returns)
+    for (const [k, a] of f.args.entries()) {
+      pair(texts, a.type, now.args[k]!.type)
+      pair(texts, a.default, now.args[k]!.default)
+    }
+  }
+  return texts
+}
+
+/**
+ * The live objects as they are after the renames, without making them: a table and a column get
+ * their new names here, and a stored text is that of `next` where the same definition of the scratch
+ * schema has it in `old`, under the names of the database. A text the scratch schema lacks belongs to
+ * something that differs, and stays.
+ */
+function underNewNames(live: PgState, names: Names, old: PgState, next: PgState): PgState {
+  const tables = new Map<string, LiveTable>()
+  for (const [key, t] of live.tables) {
+    const now = names.table(key)
+    const texts = tableTexts(old.tables.get(key), next.tables.get(now))
+    const text = (was: string): string => texts.get(was) ?? was
+    const own = (column: string): string => names.column(key, column)
+    tables.set(now, {
+      ...t,
+      name: splitTableKey(now).name,
+      columns: t.columns.map((c) => ({
+        ...c,
+        name: own(c.name),
+        type: text(c.type),
+        ...(c.default === undefined ? {} : { default: text(c.default) }),
+      })),
+      constraints: t.constraints.map((c) => ({
+        ...c,
+        def: text(c.def),
+        columns: c.columns.map(own),
+        ...(c.refTable === undefined
+          ? {}
+          : {
+              refTable: names.table(c.refTable),
+              refColumns: c.refColumns.map((r) => names.column(c.refTable!, r)),
+            }),
+      })),
+      indexes: t.indexes.map((i) => ({
+        ...i,
+        tail: text(i.tail),
+        ...(i.predicate === undefined ? {} : { predicate: text(i.predicate) }),
+        columns: i.columns.map(own),
+      })),
+    })
+  }
+
+  type Owned = { readonly name: string; readonly table: string; readonly schema?: string }
+  const keyOf = (o: Owned): string => nsKey(o.schema, o.table)
+  const tableOf = (o: Owned): string => splitTableKey(names.table(keyOf(o))).name
+  /** The texts of the trigger or policy of the scratch schema that `o` is after the renames. */
+  const ownTexts = <O extends Owned>(
+    o: O,
+    [was, now]: readonly [readonly O[], readonly O[]],
+    of: (o: O) => readonly (string | undefined)[],
+  ): Texts => {
+    const texts: Texts = new Map()
+    const find = (list: readonly O[], table: string): O | undefined =>
+      list.find((s) => s.name === o.name && s.table === table && sameNs(s.schema, o.schema))
+    const before = find(was, o.table)
+    const after = find(now, tableOf(o))
+    if (before === undefined || after === undefined) return texts
+    const values = of(after)
+    for (const [i, value] of of(before).entries()) pair(texts, value, values[i])
+    return texts
+  }
+  const calls = functionTexts(old, next)
+  const call = (was: string): string => calls.get(was) ?? was
+  const { objects } = live
+  return {
+    tables,
+    matviews: live.matviews,
+    objects: {
+      enums: objects.enums,
+      views: objects.views.map((v) => {
+        const same = (o: IntrospectedView): boolean =>
+          o.name === v.name && sameNs(o.schema, v.schema)
+        const now = next.objects.views.find(same)
+        return now !== undefined && old.objects.views.find(same)?.definition === v.definition
+          ? { ...v, definition: now.definition }
+          : v
+      }),
+      functions: objects.functions.map((f) => ({
+        ...f,
+        returns: call(f.returns),
+        args: f.args.map((a) => ({
+          ...a,
+          type: call(a.type),
+          ...(a.default === undefined ? {} : { default: call(a.default) }),
+        })),
+      })),
+      triggers: objects.triggers.map((t) => {
+        const texts = ownTexts(t, [old.objects.triggers, next.objects.triggers], (o) => [o.when])
+        return {
+          ...t,
+          table: tableOf(t),
+          ...(t.updateOf === undefined
+            ? {}
+            : { updateOf: t.updateOf.map((c) => names.column(keyOf(t), c)) }),
+          ...(t.when === undefined ? {} : { when: texts.get(t.when) ?? t.when }),
+        }
+      }),
+      rls: Object.fromEntries(
+        Object.entries(objects.rls).map(([key, mode]) => [names.table(key), mode]),
+      ),
+      policies: objects.policies.map((p) => {
+        const texts = ownTexts(p, [old.objects.policies, next.objects.policies], (o) => [
+          o.using,
+          o.withCheck,
+        ])
+        return {
+          ...p,
+          table: tableOf(p),
+          ...(p.using === undefined ? {} : { using: texts.get(p.using) ?? p.using }),
+          ...(p.withCheck === undefined
+            ? {}
+            : { withCheck: texts.get(p.withCheck) ?? p.withCheck }),
+        }
+      }),
+    },
+  }
+}
+
+/** Gives the scratch tables the names the live ones have. */
+async function undoInScratch(
+  tx: Driver,
+  db: MigrationDb,
+  renaming: Renaming,
+  scratchName: string,
+): Promise<void> {
+  const place = (key: string) => {
+    const { schema = scratchName, name } = splitTableKey(key)
+    return tableRef(name, undefined, schema)
+  }
+  let aside = 0
+  for (const node of undoRenames(renaming, place)) {
+    const [action] = node.actions
+    if (action?.kind === "rename_table") {
+      const { schema } = node.table
+      const taken = await tx.query(
+        `SELECT 1 AS taken FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = $1 AND c.relname = $2`,
+        [schema, action.to],
+      )
+      // A view can have the name its table had. ALTER TABLE renames every kind of relation.
+      if (taken.length > 0) {
+        await tx.execute(
+          `ALTER TABLE ${quoteTableRef(action.to, "pg", schema)} RENAME TO ${q(`__sumak_aside_${aside++}`)}`,
+          [],
+        )
+      }
+    }
+    await tx.execute(compileDDL(db, node).sql, [])
   }
 }
 
@@ -727,6 +930,7 @@ function compose(
   grants: readonly GrantDef[],
   excluded: (key: string) => boolean,
   recreateViews: boolean,
+  renaming: Renaming,
 ): LiveSchema {
   const out: Outcome = { removals: [], warnings: [] }
   const desiredTables = normalizeSchema(spec.tables)
@@ -765,8 +969,9 @@ function compose(
       "table and column comments are applied when a table is created and are not compared with the live database",
     )
   }
+  const merged = mergeObjects(spec, managed, live, scratch, removed, out, recreateViews)
   const objects = {
-    ...mergeObjects(spec, managed, live, scratch, removed, out, recreateViews),
+    ...(renaming.empty ? merged : renameObjects({ ...merged, grants: [] }, renaming.backward)),
     schemas: schemas.filter((name) => {
       if (spec.schemas.includes(name)) return true
       if (!managed.has("schemas")) return false
@@ -778,7 +983,11 @@ function compose(
     grants,
   }
   return {
-    before: { __brand: "sumak.schema", tables, objects } as unknown as SchemaLike,
+    before: {
+      __brand: "sumak.schema",
+      tables: restoreNames(tables, renaming),
+      objects,
+    } as unknown as SchemaLike,
     removals: out.removals,
     warnings: out.warnings,
   }
@@ -811,7 +1020,7 @@ export async function readLivePg(
   desired: SchemaLike,
   options: PgLiveOptions,
 ): Promise<LiveSchema> {
-  const { namespace, excluded, recreateViews } = options
+  const { namespace, excluded, recreateViews, renames } = options
   const driver = db.driverOrNull()
   if (!driver) throw new MigrationRequiresDriverError("readLiveSchema")
   const spec = splitSchema(desired)
@@ -851,9 +1060,18 @@ export async function readLivePg(
       await tx.execute(`SET LOCAL search_path TO ${q(namespace)}`, [])
       const present = await existingNamespaces(tx, extra)
       const liveKey: Qualify = (ns, name) => (ns === namespace ? name : `${ns}.${name}`)
-      const all = await readState(tx, namespace, liveKey, namespace)
-      for (const ns of present) absorb(all, await readState(tx, ns, liveKey, namespace))
-      const live = withoutExcluded(all, excluded, spec)
+      const readAll = async (): Promise<PgState> => {
+        const state = await readState(tx, namespace, liveKey, namespace)
+        for (const ns of present) absorb(state, await readState(tx, ns, liveKey, namespace))
+        return state
+      }
+      const all = await readAll()
+      const renaming = renamingOf(
+        renames,
+        shapeOfLive(all.tables, excluded),
+        shapeOfTables(desiredTables),
+      )
+      const found = withoutExcluded(all, excluded, spec)
       const holdsExcluded = (ns: string): boolean =>
         [...all.tables.keys(), ...all.objects.views.map((v) => nsKey(v.schema, v.name))]
           .concat(all.matviews.map((v) => nsKey(v.schema, v.name)))
@@ -869,7 +1087,7 @@ export async function readLivePg(
           )
         : []
       if (
-        isEmpty(live, managed) &&
+        isEmpty(found, managed) &&
         present.length === 0 &&
         liveSequences.length === 0 &&
         liveRoles.size === 0
@@ -894,9 +1112,19 @@ export async function readLivePg(
         await tx.execute(step.sql, step.params)
       }
       const scratchKey: Qualify = (ns, name) => (ns === scratchName ? name : `${ns}.${name}`)
-      const scratch = await readState(tx, scratchName, scratchKey, scratchName)
-      for (const ns of extra.filter((n) => spec.schemas.includes(n)))
-        absorb(scratch, await readState(tx, ns, scratchKey, scratchName))
+      const readScratch = async (): Promise<PgState> => {
+        const state = await readState(tx, scratchName, scratchKey, scratchName)
+        for (const ns of extra.filter((n) => spec.schemas.includes(n)))
+          absorb(state, await readState(tx, ns, scratchKey, scratchName))
+        return state
+      }
+      const scratch = await readScratch()
+      let live = found
+      if (!renaming.empty) {
+        await undoInScratch(tx, db, renaming, scratchName)
+        live = underNewNames(found, renaming.forward, await readScratch(), scratch)
+        noteRenamed(live.tables, renaming)
+      }
       result = compose(
         spec,
         managed,
@@ -909,6 +1137,7 @@ export async function readLivePg(
         liveGrants,
         excluded,
         recreateViews,
+        renaming,
       )
       throw new RolledBack()
     })

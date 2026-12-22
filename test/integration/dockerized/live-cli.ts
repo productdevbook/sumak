@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createView } from "../../../src/builder/ddl/create-view.ts"
-import { migrateCommand } from "../../../src/cli/commands/migrate.ts"
-import type { CliConfig } from "../../../src/cli/config.ts"
+import type { Flags } from "../../../src/cli/args.ts"
+import type { CliEnvironment } from "../../../src/cli/config.ts"
 import { CliError } from "../../../src/cli/errors.ts"
 import type { Driver } from "../../../src/driver/types.ts"
 import { sql } from "../../../src/query/sql.ts"
@@ -10,6 +10,8 @@ import { ColumnBuilder, integer, varchar } from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
 import { defineTable } from "../../../src/schema/table.ts"
 import { sumak } from "../../../src/sumak.ts"
+import { cliConfig, runMigrate } from "../../cli/cli-config.ts"
+import type { CliConfigOptions } from "../../cli/cli-config.ts"
 import { liveMssqlDialect, liveMysqlDialect } from "../../helpers/live-server.ts"
 
 export interface Connection {
@@ -40,12 +42,13 @@ export interface Variant {
   nameNullable?: boolean
   extraColumn?: boolean
   uniqueQty?: boolean
+  renamed?: boolean
 }
 
 const tablesFor = (v: Variant, dialect: "mysql" | "mssql") => ({
   lcs_users: {
     id: integer().primaryKey(),
-    email: varchar(100).notNull().unique(),
+    [(v.renamed ? "mail" : "email") as "email"]: varchar(100).notNull().unique(),
     name: v.nameNullable ? varchar(v.nameLength ?? 100) : varchar(v.nameLength ?? 100).notNull(),
     created: new ColumnBuilder(dialect === "mysql" ? "timestamp" : "datetime2")
       .notNull()
@@ -55,7 +58,7 @@ const tablesFor = (v: Variant, dialect: "mysql" | "mssql") => ({
       .defaultTo(v.scoreDefault ?? 0),
     ...(v.extraColumn ? { nickname: varchar(50) } : {}),
   },
-  lcs_audit: {
+  [(v.renamed ? "lcs_log" : "lcs_audit") as "lcs_audit"]: {
     id: integer().primaryKey(),
     item: varchar(100).notNull(),
     user_id: integer().references("lcs_users", "id"),
@@ -66,12 +69,16 @@ const tablesFor = (v: Variant, dialect: "mysql" | "mssql") => ({
       order_no: integer().notNull(),
       line_no: integer().notNull(),
       qty: integer().notNull(),
-      user_id: integer().notNull(),
+      [(v.renamed ? "buyer_id" : "user_id") as "user_id"]: integer().notNull(),
     },
     {
       constraints: {
         primaryKey: ["order_no", "line_no"],
-        uniques: [v.uniqueQty ? ["order_no", "qty"] : ["order_no", "user_id", "qty"]],
+        uniques: [
+          v.uniqueQty
+            ? ["order_no", "qty"]
+            : ["order_no", v.renamed ? "buyer_id" : "user_id", "qty"],
+        ],
         checks: [
           { name: "lcs_qty_ck", expression: `qty > ${v.checkMin ?? 0}` },
           { expression: "line_no > 0" },
@@ -79,7 +86,7 @@ const tablesFor = (v: Variant, dialect: "mysql" | "mssql") => ({
         foreignKeys: [
           {
             name: "lcs_orders_user_fk",
-            columns: ["user_id"],
+            columns: [v.renamed ? "buyer_id" : "user_id"],
             references: { table: "lcs_users", columns: ["id"] },
             onDelete: v.fkOnDelete ?? "CASCADE",
           },
@@ -111,9 +118,10 @@ export function buildSchema(dialect: "mysql" | "mssql", v: Variant = {}) {
 const stepTypes = (plan: string): string[] =>
   plan
     .split("\n")
-    .filter((l) => l.startsWith("-- ") && l !== "-- destructive")
-    .map((l) => l.slice(3).replace(" [blocking]", ""))
+    .filter((l) => l.startsWith("-- "))
+    .map((l) => l.slice(3).replace(/ \[.*$/, ""))
 
+const summaryLine = /^\d+ statements?: .*\n$/
 const findingLine = /^(?:warning|info): ([a-z-]+): .*\n/gm
 
 export function describeLiveCli(target: LiveTarget): void {
@@ -173,22 +181,23 @@ export function describeLiveCli(target: LiveTarget): void {
     })
     const recording = (inner: Driver): Driver => wrap(inner)
 
-    const config = (v: Variant = {}, extra: Partial<CliConfig> = {}): CliConfig => ({
-      dialect,
-      driver: () => recording(conn.driver),
-      schema: () => buildSchema(dialect, v),
-      ...extra,
-    })
+    const config = (v: Variant = {}, extra: Partial<CliConfigOptions> = {}): CliEnvironment =>
+      cliConfig({
+        dialect,
+        driver: () => recording(conn.driver),
+        schema: () => buildSchema(dialect, v),
+        ...extra,
+      })
 
     const migrate = async (
-      cfg: CliConfig,
+      cfg: CliEnvironment,
       sub: "push" | "plan",
-      flags: Record<string, string | boolean> = {},
+      flags: Flags = {},
     ): Promise<string> => {
       stdout = ""
       stderr = ""
-      const defaults: Record<string, boolean> = sub === "push" ? { lock: false } : {}
-      await migrateCommand(cfg, { flags: { ...defaults, ...flags }, positional: [sub] })
+      const defaults: Record<string, boolean> = sub === "push" ? { lock: false, yes: true } : {}
+      await runMigrate(cfg, sub, { ...defaults, ...flags })
       return stdout
     }
 
@@ -264,7 +273,7 @@ export function describeLiveCli(target: LiveTarget): void {
         expect(stepTypes(plan)).toEqual(steps)
         expect([...quiet(stderr).matchAll(findingLine)].map((m) => m[1])).toEqual(codes)
         if (replacesUnnamed) expect(quiet(stderr)).toContain("--allow-destructive")
-        else expect(quiet(stderr).replace(findingLine, "")).toBe("")
+        else expect(quiet(stderr).replace(findingLine, "")).toMatch(summaryLine)
 
         await migrate(next, "push", replacesUnnamed ? { "allow-destructive": true } : {})
         expect(await migrate(next, "plan")).toBe("-- no changes\n")
@@ -287,10 +296,40 @@ export function describeLiveCli(target: LiveTarget): void {
         const recreate = await migrate(config({ viewMin: 9 }), "plan", { "recreate-views": true })
         expect(stepTypes(recreate)).toEqual(["drop_view", "create_view"])
         expect(recreate).toContain("qty > 9")
-        expect(stderr).toBe("")
+        expect(stderr).toBe("2 statements: 1 drop_view, 1 create_view\n")
         await migrate(config({ viewMin: 9 }, { migrate: { recreateViews: true } }), "push")
         expect(await conn.views()).toContain("lcs_big_orders")
       }
+    })
+
+    it("renames a table and columns that keys use, and keeps the rows", async () => {
+      await migrate(config(), "push")
+      await conn.exec("INSERT INTO lcs_users (id, email, name, score) VALUES (1, 'a@x.io', 'a', 0)")
+      await conn.exec("INSERT INTO lcs_audit (id, item, user_id) VALUES (1, 'ok', 1)")
+      const next = config({ renamed: true })
+      const refused = await migrate(next, "plan").catch((e: unknown) => e)
+      expect((refused as Error).message).toContain(
+        "possible rename lcs_orders.user_id -> lcs_orders.buyer_id; pass --rename",
+      )
+
+      const flags = {
+        "rename-table": ["lcs_audit=lcs_log"],
+        rename: ["lcs_users.email=mail", "lcs_orders.user_id=buyer_id"],
+      }
+      const plan = await migrate(next, "plan", flags)
+      expect(stepTypes(plan)).toEqual(["alter_table", "alter_table", "alter_table"])
+      expect(plan.match(/sp_rename|\bRENAME\b/g)).toHaveLength(3)
+      expect(quiet(stderr)).toBe("3 statements: 3 alter_table\n")
+      expect(await conn.tables()).toContain("lcs_audit")
+      expect(await target.scratchLeft(conn)).toBe(false)
+
+      await migrate(next, "push", flags)
+      for (const applied of [flags, {}]) {
+        expect(await migrate(next, "plan", applied)).toBe("-- no changes\n")
+      }
+      const { driver } = conn
+      expect(await driver.query("SELECT mail FROM lcs_users", [])).toEqual([{ mail: "a@x.io" }])
+      expect(await driver.query("SELECT user_id FROM lcs_log", [])).toEqual([{ user_id: 1 }])
     })
 
     it("leaves live views alone when the schema declares only tables", async () => {
@@ -366,6 +405,23 @@ export function describeLiveCli(target: LiveTarget): void {
         expect(await conn.tables()).not.toContain("hand_table")
         expect(await conn.views()).not.toContain("hand_view")
         expect(await migrate(cfg, "plan")).toBe("-- no changes\n")
+      })
+
+      it("counts the rows of a dropped table and column, and applies nothing without --yes", async () => {
+        await migrate(config(), "push")
+        await conn.exec("CREATE TABLE hand_table (id int)")
+        await conn.exec("INSERT INTO hand_table (id) VALUES (1), (2)")
+        await conn.exec("ALTER TABLE lcs_users ADD legacy int NULL")
+        await conn.exec(
+          "INSERT INTO lcs_users (id, email, name, score, legacy) VALUES (1, 'a', 'a', 0, 7), (2, 'b', 'b', 0, NULL), (3, 'c', 'c', 0, NULL)",
+        )
+        await migrate(config(), "plan")
+        expect(stderr).toContain("drop table hand_table: 2 rows\n")
+        expect(stderr).toContain("drop column lcs_users.legacy: 3 rows, 1 not null\n")
+
+        const refused = migrate(config(), "push", { "allow-destructive": true, yes: false })
+        await expect(refused).rejects.toThrow("pass --yes to apply them without a terminal")
+        expect(await conn.tables()).toContain("hand_table")
       })
 
       it("treats a changed constraint as a replacement, not a removal", async () => {

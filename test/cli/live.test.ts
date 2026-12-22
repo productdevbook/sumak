@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import {
   printWarnings,
@@ -6,14 +6,16 @@ import {
   removalList,
   requireDestructive,
 } from "../../src/cli/commands/live.ts"
-import type { CliConfig } from "../../src/cli/config.ts"
+import type { CliEnvironment } from "../../src/cli/config.ts"
+import { openContext } from "../../src/cli/context.ts"
 import { CliError } from "../../src/cli/errors.ts"
-import { resolveSchema } from "../../src/cli/schema-source.ts"
+import { createOutput } from "../../src/cli/output.ts"
 import type { Driver } from "../../src/driver/types.ts"
 import type { LiveSchema } from "../../src/migrate/live.ts"
 import { serial } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { mockDriver } from "../helpers/driver.ts"
+import { cliConfig, recordingIo } from "./cli-config.ts"
 
 const live = (removals: string[], warnings: string[] = []): LiveSchema => ({
   before: {},
@@ -45,19 +47,11 @@ describe("removalList", () => {
 })
 
 describe("printWarnings", () => {
-  let written: string
-  beforeEach(() => {
-    written = ""
-    vi.spyOn(process.stderr, "write").mockImplementation(((chunk: string) => {
-      written += chunk
-      return true
-    }) as typeof process.stderr.write)
-  })
-  afterEach(() => vi.restoreAllMocks())
-
   it("writes each warning to stderr", () => {
-    printWarnings(live([], ["one", "two"]))
-    expect(written).toBe("warning: one\nwarning: two\n")
+    const io = recordingIo()
+    printWarnings(createOutput(io), live([], ["one", "two"]))
+    expect(io.err).toBe("warning: one\nwarning: two\n")
+    expect(io.out).toBe("")
   })
 })
 
@@ -65,7 +59,7 @@ describe("readLive", () => {
   const read = async (
     dialect: "mysql" | "mssql",
     tables: string[],
-    migrate?: CliConfig["migrate"],
+    migrate?: CliEnvironment["migrate"],
   ) => {
     const driver: Driver = mockDriver(dialect, {
       connection: "single",
@@ -77,14 +71,14 @@ describe("readLive", () => {
         return { affected: 0 }
       },
     })
-    const config: CliConfig = {
+    const config = cliConfig({
       dialect,
       driver: () => driver,
       schema: () => defineSchema({ tables: { t: { id: serial().primaryKey() } } }),
       ...(migrate === undefined ? {} : { migrate }),
-    }
-    const { db, desired } = await resolveSchema(config, driver)
-    return readLive(config, db, desired, {})
+    })
+    const ctx = await openContext(config, recordingIo())
+    return readLive(ctx, await ctx.connect(), ctx.desired, {})
   }
 
   it.each(["mysql", "mssql"] as const)("treats an empty %s database as before", async (dialect) => {

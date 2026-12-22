@@ -4,8 +4,10 @@ import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import type { Driver, Row } from "../../src/driver/types.ts"
 import { readLiveSchema } from "../../src/migrate/live.ts"
+import { planMigration } from "../../src/migrate/runner.ts"
 import { ColumnBuilder } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
+import { defineTable } from "../../src/schema/table.ts"
 import { sumak } from "../../src/sumak.ts"
 import { mockDriver } from "../helpers/driver.ts"
 
@@ -193,5 +195,88 @@ describe("readLiveSchema on SQL Server", () => {
     const { run, log } = read({ liveTables: ["t"], failOn: /^CREATE TABLE/ })
     await expect(run()).rejects.toThrow("boom")
     expect(log.at(-1)).toBe("ROLLBACK")
+  })
+})
+
+describe("renames on SQL Server", () => {
+  it("are made in what was read, also in checks, and never on the table", async () => {
+    const log: string[] = []
+    let created = false
+    const sides = (): [string, string][] => [
+      ["users", "fullname"],
+      ...(created ? ([["__sumak_t_people", "name"]] as [string, string][]) : []),
+    ]
+    const checkOf = (tbl: string, col: string) => ({
+      tbl,
+      name: `${tbl.startsWith("__sumak_t_") ? "__sumak_t_" : ""}short`,
+      def: `(len([${col}])<(9) AND [${col}]<>'[fullname]')`,
+    })
+    const handle = async (text: string): Promise<Row[]> => {
+      log.push(text)
+      if (text.startsWith("CREATE TABLE")) created = true
+      if (/FROM sys\.check_constraints/.test(text)) return sides().map((s) => checkOf(...s))
+      if (/FROM sys\.indexes/.test(text)) {
+        return sides().map(([tbl, col]) => ({
+          tbl,
+          name: "ix_long",
+          is_unique: false,
+          type_desc: "NONCLUSTERED",
+          pred: null,
+          col,
+          descending: false,
+        }))
+      }
+      if (/sys\.types ty/.test(text)) {
+        return sides().map(([tbl, name]) => ({
+          tbl,
+          name,
+          type_name: "nvarchar",
+          max_length: 100,
+          precision: 0,
+          scale: 0,
+          is_nullable: false,
+          is_identity: false,
+          dflt: null,
+        }))
+      }
+      return []
+    }
+    const driver: Driver = mockDriver("mssql", {
+      query: (text) => handle(text),
+      execute: async (text) => {
+        await handle(text)
+        return { affected: 0 }
+      },
+      transaction: (fn) => fn(driver),
+    })
+    const desired = {
+      people: defineTable(
+        "people",
+        { name: new ColumnBuilder("nvarchar(50)", { isNotNull: true }) },
+        {
+          constraints: {
+            checks: [{ name: "short", expression: "len(name) < 9 AND name <> '[fullname]'" }],
+          },
+          indexes: [{ name: "ix_long", columns: ["name"] }],
+        } as never,
+      ),
+    }
+    const renames = { tables: { users: "people" }, columns: { "people.fullname": "name" } }
+    const db = sumak({
+      dialect: mssqlDialect(),
+      driver,
+      schema: defineSchema({ tables: desired } as never),
+    })
+    const live = await readLiveSchema(db, desired as never, { renames })
+    expect(live.removals).toEqual([])
+    const { steps } = planMigration(db, live.before, desired as never, { renames })
+    expect(steps.map((s) => s.sql)).toEqual([
+      "EXEC sp_rename N'users', N'people'",
+      "ALTER TABLE [people] DROP CONSTRAINT [short]",
+      "EXEC sp_rename N'people.fullname', N'name', N'COLUMN'",
+      "ALTER TABLE [people] ADD CONSTRAINT [short] CHECK (len(name) < 9 AND name <> '[fullname]')",
+    ])
+    expect(created).toBe(true)
+    expect(log.filter((text) => /sp_rename|\bALTER\b/.test(text))).toEqual([])
   })
 })

@@ -5,7 +5,9 @@ import { defineConfig } from "vitest/config"
 
 const testFiles = ["test", "bench"]
   .flatMap((dir) =>
-    readdirSync(dir, { recursive: true, encoding: "utf8" }).map((f) => `${dir}/${f}`),
+    readdirSync(dir, { recursive: true, encoding: "utf8" }).map(
+      (f) => `${dir}/${f.replaceAll("\\", "/")}`,
+    ),
   )
   .filter((f) => f.endsWith(".test.ts"))
   .sort()

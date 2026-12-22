@@ -22,7 +22,7 @@ export const keyOf = (ref: TableRefNode): string => joinTableKey(ref.schema, ref
 
 /**
  * The changes of a plan to the tables that exist. Left out are the tables it creates or drops, and
- * the keys MySQL and SQL Server only take off and put back around a type change. A SQLite rebuild
+ * the keys and computed columns MySQL and SQL Server only take off and put back. A SQLite rebuild
  * counts as the changes it stands for.
  */
 export function planChanges(nodes: readonly DDLNode[], dialect: SQLDialect): PlanChange[] {
@@ -77,6 +77,7 @@ export function planChanges(nodes: readonly DDLNode[], dialect: SQLDialect): Pla
 }
 
 function isLift(table: string, action: AlterTableAction, lifted: Set<string>): boolean {
+  if ("recreated" in action && action.recreated === true) return true
   if (action.kind === "drop_primary_key") {
     lifted.add(`${table} primary key`)
     return true

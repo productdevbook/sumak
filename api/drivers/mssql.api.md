@@ -69,6 +69,10 @@ export interface MssqlRequest {
   input(name: string, value: unknown): MssqlRequest;
   /** The form that names the parameter's SQL Server type: `input("p0", sql.VarChar(40), value)`. */
   input(name: string, type: unknown, value: unknown): MssqlRequest;
+  /** What `input()` was given, by name. */
+  readonly parameters?: Record<string, {
+    value: unknown;
+  }>;
   /**
    * `mssql`'s real `.query<T>(sql)` takes a generic to annotate the
    * row type; sumak doesn't need it and declares the erased form so a

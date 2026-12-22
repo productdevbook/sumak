@@ -3,7 +3,7 @@ import { joinTableKey } from "../schema/table-key.ts"
 import { compileGlobs } from "../utils/globs.ts"
 import type { GlobList } from "../utils/globs.ts"
 import type { MigrationDb } from "./db.ts"
-import type { SchemaLike } from "./diff.ts"
+import type { DiffOptions, SchemaLike } from "./diff.ts"
 import { normalizeSchema, splitSchema } from "./diff.ts"
 import { readLiveMssql } from "./live-mssql.ts"
 import { readLiveMysql } from "./live-mysql.ts"
@@ -96,6 +96,27 @@ export interface LiveSchemaOptions {
    * each of them gets a warning and is left as it is.
    */
   readonly recreateViews?: boolean
+  /**
+   * The renames the plan is made with. What they rename is compared under its new name, with its
+   * keys and indexes, and is no removal; `before` has the names of the database. Pass the same ones
+   * to `planMigration`. An entry that does not fit the database is left for the plan to refuse.
+   *
+   * No table of yours is renamed or locked for it: the names are changed in what was read. An
+   * expression that reads a renamed column in another way than the schema does counts as different.
+   *
+   * ```ts
+   * import { planMigration, readLiveSchema } from "sumak/migrate"
+   * import type { MigrationDb } from "sumak/migrate"
+   * import { defineSchema, serial, text } from "sumak"
+   *
+   * declare const db: MigrationDb
+   * const schema = defineSchema({ tables: { users: { id: serial().primaryKey(), name: text() } } })
+   * const renames = { columns: { "users.fullname": "name" } }
+   * const live = await readLiveSchema(db, schema, { renames })
+   * const plan = planMigration(db, live.before, schema, { renames })
+   * ```
+   */
+  readonly renames?: DiffOptions["renames"]
 }
 
 export interface LiveSchema {
@@ -141,6 +162,7 @@ export async function readLiveSchema(
   assertNotExcluded(desired, excludedBy)
   const excluded = (key: string): boolean => excludedBy(key) !== undefined
   const recreateViews = options.recreateViews === true
+  const { renames } = options
   switch (dialect) {
     case "pg":
       return readLivePg(db, desired, {
@@ -149,16 +171,17 @@ export async function readLiveSchema(
         ...(options.schemas === undefined ? {} : { schemas: options.schemas }),
         excluded,
         recreateViews,
+        renames,
       })
     case "sqlite":
       assertNoNamespaces("sqlite", desired)
-      return readLiveSqlite(db, desired, excluded)
+      return readLiveSqlite(db, desired, excluded, renames)
     case "mysql":
       assertNoNamespaces("mysql", desired)
-      return readLiveMysql(db, desired, options.namespace, excluded, recreateViews)
+      return readLiveMysql(db, desired, options.namespace, excluded, recreateViews, renames)
     case "mssql":
       assertSingleNamespace(desired)
-      return readLiveMssql(db, desired, options.namespace ?? "dbo", excluded)
+      return readLiveMssql(db, desired, options.namespace ?? "dbo", excluded, renames)
     default:
       throw new UnsupportedDialectFeatureError(db.dialectName(), "readLiveSchema")
   }

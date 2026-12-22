@@ -5,9 +5,10 @@ import type { Driver } from "../driver/types.ts"
 import { isSchema, managedKinds } from "../schema/define-schema.ts"
 import type { SchemaKind } from "../schema/define-schema.ts"
 import type { NormalizedTable } from "../schema/table.ts"
+import { quoteIdentifier } from "../utils/identifier.ts"
 import type { MigrationDb } from "./db.ts"
 import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
-import type { SchemaLike } from "./diff.ts"
+import type { DiffOptions, SchemaLike } from "./diff.ts"
 import { HISTORY_TABLE } from "./history-table.ts"
 import type { LiveColumn, Outcome } from "./live-shared.ts"
 import {
@@ -19,9 +20,11 @@ import {
   viewNode,
   withoutCheckNames,
 } from "./live-sql.ts"
-import { nameConstraints } from "./live-tables.ts"
+import { nameConstraints, noteRenamed } from "./live-tables.ts"
 import type { Entry, LiveConstraint, LiveIndex, LiveTable } from "./live-tables.ts"
 import type { LiveSchema } from "./live.ts"
+import { renamingOf, restoreNames, SAME_NAMES, shapeOfLive, shapeOfTables } from "./renames.ts"
+import type { Names } from "./renames.ts"
 import { MigrationRequiresDriverError } from "./runner.ts"
 
 const PREFIX = "__sumak_t_"
@@ -80,7 +83,22 @@ async function inOrder(
   return out
 }
 
-async function readState(driver: Driver, schema: string): Promise<MssqlState> {
+/** SQL Server stores an expression with every column in brackets; a part of a longer name is none. */
+const STORED_TOKEN = /'(?:[^']|'')*'|\[(?:[^\]]|\]\])*\]/g
+
+const inBrackets = (sql: string, rename: (column: string) => string): string =>
+  sql.replace(STORED_TOKEN, (token, at: number) => {
+    if (!token.startsWith("[")) return token
+    if (sql[at - 1] === "." || /^\s*[.(]/.test(sql.slice(at + token.length))) return token
+    return quoteIdentifier(rename(token.slice(1, -1).replaceAll("]]", "]")), "mssql")
+  })
+
+/** The tables and views of a schema, each table and column under the name `renamed` gives it. */
+async function readState(
+  driver: Driver,
+  schema: string,
+  renamed: Names = SAME_NAMES,
+): Promise<MssqlState> {
   const own = `s.name = @p0 AND t.is_ms_shipped = 0 AND t.name <> '${HISTORY_TABLE}'`
   const [columnRows, keyRows, checkRows, fkRows, indexRows, viewRows] = await inOrder(driver, [
     [
@@ -161,7 +179,8 @@ async function readState(driver: Driver, schema: string): Promise<MssqlState> {
   ])
 
   const tables = new Map<string, LiveTable>()
-  const get = (name: string): LiveTable => {
+  const get = (read: unknown): LiveTable => {
+    const name = renamed.table(text(read))
     let t = tables.get(name)
     if (!t) {
       t = { name, columns: [], constraints: [], indexes: [] }
@@ -171,12 +190,12 @@ async function readState(driver: Driver, schema: string): Promise<MssqlState> {
   }
   for (const r of columnRows as Record<string, unknown>[]) {
     const column: LiveColumn = {
-      name: text(r.name),
+      name: renamed.column(text(r.tbl), text(r.name)),
       type: typeText(r as Parameters<typeof typeText>[0]),
       notNull: !r.is_nullable,
       ...(r.dflt === null || r.dflt === undefined ? {} : { default: text(r.dflt) }),
     }
-    get(text(r.tbl)).columns.push(column)
+    get(r.tbl).columns.push(column)
   }
   const grouped = new Map<string, LiveConstraint>()
   for (const r of keyRows as Record<string, unknown>[]) {
@@ -191,16 +210,16 @@ async function readState(driver: Driver, schema: string): Promise<MssqlState> {
         refColumns: [],
       }
       grouped.set(key, c)
-      get(text(r.tbl)).constraints.push(c)
+      get(r.tbl).constraints.push(c)
     }
-    c.columns.push(text(r.col))
+    c.columns.push(renamed.column(text(r.tbl), text(r.col)))
     c.def = `${c.kind === "p" ? "PRIMARY KEY" : "UNIQUE"} (${c.columns.join(",")})`
   }
   for (const r of checkRows as Record<string, unknown>[]) {
-    get(text(r.tbl)).constraints.push({
+    get(r.tbl).constraints.push({
       name: text(r.name),
       kind: "c",
-      def: `CHECK ${text(r.def)}`,
+      def: `CHECK ${inBrackets(text(r.def), (c) => renamed.column(text(r.tbl), c))}`,
       columns: [],
       refColumns: [],
     })
@@ -215,15 +234,15 @@ async function readState(driver: Driver, schema: string): Promise<MssqlState> {
         kind: "f",
         def: "",
         columns: [],
-        refTable: text(r.ref_table),
+        refTable: renamed.table(text(r.ref_table)),
         refColumns: [],
       }
       grouped.set(key, c)
       fkRules.set(c, [text(r.on_delete), text(r.on_update)])
-      get(text(r.tbl)).constraints.push(c)
+      get(r.tbl).constraints.push(c)
     }
-    c.columns.push(text(r.col))
-    c.refColumns.push(text(r.ref_col))
+    c.columns.push(renamed.column(text(r.tbl), text(r.col)))
+    c.refColumns.push(renamed.column(text(r.ref_table), text(r.ref_col)))
     const [onDelete, onUpdate] = fkRules.get(c)!
     c.def = foreignKeyDef(c.columns, c.refTable!, c.refColumns, onDelete, onUpdate)
   }
@@ -238,15 +257,18 @@ async function readState(driver: Driver, schema: string): Promise<MssqlState> {
         unique: Boolean(r.is_unique),
         method: method === "nonclustered" ? "btree" : method,
         tail: "",
-        ...(r.pred === null || r.pred === undefined ? {} : { predicate: text(r.pred) }),
+        ...(r.pred === null || r.pred === undefined
+          ? {}
+          : { predicate: inBrackets(text(r.pred), (c) => renamed.column(text(r.tbl), c)) }),
         columns: [],
         parts: [],
       }
       indexes.set(key, i)
-      get(text(r.tbl)).indexes.push(i)
+      get(r.tbl).indexes.push(i)
     }
-    i.columns.push(text(r.col))
-    i.parts.push([text(r.col), r.descending ? "desc" : "asc"])
+    const column = renamed.column(text(r.tbl), text(r.col))
+    i.columns.push(column)
+    i.parts.push([column, r.descending ? "desc" : "asc"])
     i.tail = JSON.stringify([i.method, i.parts, i.predicate ?? ""])
   }
   return {
@@ -282,6 +304,7 @@ export async function readLiveMssql(
   desired: SchemaLike,
   schema: string,
   excluded: (name: string) => boolean,
+  renames?: DiffOptions["renames"],
 ): Promise<LiveSchema> {
   const driver = db.driverOrNull()
   if (!driver) throw new MigrationRequiresDriverError("readLiveSchema")
@@ -317,11 +340,16 @@ export async function readLiveMssql(
         result = { before: {}, removals: [], warnings: [] }
         throw new RolledBack()
       }
+      const renaming = renamingOf(
+        renames,
+        shapeOfLive(live.tables, excluded),
+        shapeOfTables(desiredTables),
+      )
       for (const node of diffSchemas({}, scratchTables)) {
         const step = compileDDL(db, node)
         await tx.execute(step.sql, step.params)
       }
-      const both = await readState(tx, schema)
+      const both = await readState(tx, schema, renaming.forward)
       const liveTables = new Map<string, LiveTable>()
       const scratch = new Map<string, LiveTable>()
       for (const [name, t] of both.tables) {
@@ -330,6 +358,7 @@ export async function readLiveMssql(
         else if (!excluded(name)) liveTables.set(name, t)
       }
 
+      noteRenamed(liveTables, renaming)
       const out: Outcome = { removals: [], warnings: [] }
       const tables = composeTables(
         desiredTables,
@@ -360,7 +389,7 @@ export async function readLiveMssql(
         }
       }
       result = {
-        before: brandedSchema(tables, views),
+        before: brandedSchema(restoreNames(tables, renaming), views),
         removals: out.removals,
         warnings: out.warnings,
       }

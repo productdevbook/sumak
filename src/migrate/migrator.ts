@@ -120,6 +120,13 @@ export interface Rehearsal {
   readonly failure?: { readonly file: string; readonly error: unknown }
 }
 
+export interface PendingStatement {
+  /** The name of its file. */
+  readonly file: string
+  readonly sql: string
+  readonly destructive: boolean
+}
+
 export type FileCheck = (tx: MigrationDb, file: ParsedFile) => Promise<void>
 
 /** Ends the transaction of a rehearsal that found nothing wrong. */
@@ -138,6 +145,8 @@ export function fileMigrator(
    * and before the first one that is not rehearsed; what it throws is the failure of that file.
    */
   rehearse(check?: FileCheck): Promise<Rehearsal>
+  /** The statements `up` would run, in order; throws when `up` must refuse. */
+  pending(): Promise<PendingStatement[]>
   /** Record `file` as the first one applied, without running it; false when it is recorded. */
   record(file: ParsedFile): Promise<boolean>
 } {
@@ -180,6 +189,17 @@ export function fileMigrator(
         todo.filter((s) => s.converges !== true).map((s) => s.file),
         options,
         check,
+      )
+    },
+    pending: async () => {
+      const todo = await unapplied()
+      const rows = await readRows(db, options)
+      return todo.flatMap(({ file, converges }) =>
+        converges
+          ? []
+          : file.statements
+              .slice(rows.get(file.id)?.statementsApplied ?? 0)
+              .map(({ sql, destructive }) => ({ file: file.name, sql, destructive })),
       )
     },
     record: async (file) => {

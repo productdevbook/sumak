@@ -1739,7 +1739,9 @@ export interface Driver {
   transaction?<T>(fn: (tx: Driver) => Promise<T>, options: DriverTransactionOptions): Promise<T>;
   /**
    * Optional: acquire one connection, call `fn` with a driver bound to it, and release it when
-   * `fn` settles; used by `db.connection()`. Sends no statement of its own.
+   * `fn` settles; used by `db.connection()`. Sends no statement of its own. A transaction on the
+   * connection goes through the bound driver's own {@link Driver.transaction} when it has one;
+   * otherwise sumak sends BEGIN and COMMIT.
    */
   pin?<T>(fn: (conn: Driver) => Promise<T>, options: DriverPinOptions): Promise<T>;
   /**
@@ -1810,6 +1812,11 @@ export interface DriverCallOptions extends RunOptions {
     readonly bigint?: boolean;
     /** Output columns to return as the JSON text the server sent; other JSON columns stay parsed. */
     readonly jsonText?: readonly string[];
+    /**
+     * Output columns the schema declares as JSON (MariaDB only, which sends them as text): a client
+     * that does not see that they are JSON leaves the text for the driver to parse.
+     */
+    readonly json?: readonly string[];
   };
 }
 ````
@@ -1861,7 +1868,8 @@ export interface DriverCapabilities {
   /**
    * What a signal does to a statement that was sent. `"server"`: the driver stops it on the
    * database. `"local"`: the call rejects and the statement may still run and commit. `"none"`:
-   * the call cannot reject while the statement runs, so `timeoutMs` on a statement is refused.
+   * the driver cannot stop it, and the call may settle only once it has ended, so `timeoutMs` on a
+   * statement is refused.
    */
   readonly cancel: "server" | "local" | "none";
   /** Whether `statementName` keeps a prepared statement on the server. */
@@ -1872,6 +1880,12 @@ export interface DriverCapabilities {
   readonly copy: boolean;
   /** The most parameters one statement may bind, when the client allows fewer than the database. */
   readonly maxParameters?: number;
+  /**
+   * `"safe"`: the client carries an integer as a JavaScript number, so the driver rejects a
+   * parameter past 2^53 with `InvalidParameterError`, and a result with a `bigint()` column that
+   * holds one with `ResultDecodeError`. Default `"int64"`: every 64-bit integer is exact.
+   */
+  readonly integers?: "int64" | "safe";
 }
 ````
 
@@ -6286,6 +6300,8 @@ export type ParamType = {
   readonly kind: "decimal";
   readonly precision: number;
   readonly scale: number;
+} | {
+  readonly kind: "varbinary";
 };
 ````
 

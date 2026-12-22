@@ -9,6 +9,7 @@ import type { DialectLike } from "../dialect/types.ts"
 import type { SQLDialect } from "../types.ts"
 import { keyOf, planChanges } from "./plan-changes.ts"
 import type { PlanChange } from "./plan-changes.ts"
+import { pairRenames } from "./renames.ts"
 import type { MigrationPlan } from "./runner.ts"
 
 export type FindingCode =
@@ -341,11 +342,8 @@ function renameFindings(changes: readonly PlanChange[]): Finding[] {
   }
   const out: Finding[] = []
   for (const [table, drops] of byTable) {
-    const claims = (candidate: string): number =>
-      drops.filter((d) => d.candidates.includes(candidate)).length
-    const isPair = (d: (typeof drops)[number]): boolean =>
-      d.candidates.length === 1 && claims(d.candidates[0]!) === 1
-    for (const { step, column, candidates } of drops.filter(isPair)) {
+    const { pairs, rest, added } = pairRenames(drops)
+    for (const { step, column, candidates } of pairs) {
       const to = candidates[0]!
       out.push({
         code: "rename-candidate",
@@ -357,9 +355,7 @@ function renameFindings(changes: readonly PlanChange[]): Finding[] {
         safe: `renames: { columns: { "${table}.${column}": "${to}" } } keeps them`,
       })
     }
-    const rest = drops.filter((d) => !isPair(d))
     if (rest.length === 0) continue
-    const added = [...new Set(rest.flatMap((d) => d.candidates))]
     out.push({
       code: "rename-candidate",
       severity: "warning",

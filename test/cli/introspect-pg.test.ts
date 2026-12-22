@@ -1,45 +1,32 @@
 import type { PGlite } from "@electric-sql/pglite"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 
 import { introspectCommand } from "../../src/cli/commands/introspect.ts"
-import type { CliConfig } from "../../src/cli/config.ts"
+import type { CliEnvironment } from "../../src/cli/config.ts"
+import { openContext } from "../../src/cli/context.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
+import { cliConfig, recordingIo } from "./cli-config.ts"
 
 let pg: PGlite
-let stdout: string
 let stderr: string
 
 beforeEach(async () => {
   pg = await sharedPglite()
-  vi.spyOn(process.stdout, "write").mockImplementation(((chunk: string) => {
-    stdout += chunk
-    return true
-  }) as typeof process.stdout.write)
-  vi.spyOn(process.stderr, "write").mockImplementation(((chunk: string) => {
-    stderr += chunk
-    return true
-  }) as typeof process.stderr.write)
 })
 
-afterEach(() => {
-  vi.restoreAllMocks()
-})
-
-const introspect = async (options: CliConfig["introspect"] = {}): Promise<string> => {
-  stdout = ""
-  stderr = ""
-  await introspectCommand(
-    {
-      dialect: "pg",
-      driver: () => pgliteDriver(pg),
-      schema: () => defineSchema({ tables: {} }),
-      introspect: options,
-    },
-    { flags: { print: true }, positional: [] },
-  )
-  return stdout
+const introspect = async (options: CliEnvironment["introspect"] = {}): Promise<string> => {
+  const io = recordingIo()
+  const config = cliConfig({
+    dialect: "pg",
+    driver: () => pgliteDriver(pg),
+    schema: () => defineSchema({ tables: {} }),
+    introspect: options,
+  })
+  await introspectCommand(await openContext(config, io), { print: true })
+  stderr = io.err
+  return io.out
 }
 
 describe("sumak introspect on PostgreSQL", () => {

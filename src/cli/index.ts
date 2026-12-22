@@ -1,5 +1,6 @@
 export { CliError } from "./errors.ts"
 export { defineConfig } from "./config.ts"
-export type { CliConfig } from "./config.ts"
+export type { CliConfig, CliEnvironment } from "./config.ts"
+export type { CliIo } from "./io.ts"
 export { runCli } from "./main.ts"
 export { readMigrationFiles } from "./migration-files.ts"

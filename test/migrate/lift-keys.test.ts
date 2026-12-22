@@ -5,6 +5,7 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { InvalidMigrationPlanError } from "../../src/errors.ts"
 import { planMigration } from "../../src/migrate/runner.ts"
+import { sql } from "../../src/query/sql.ts"
 import { bigint, integer, text, varchar } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
@@ -191,5 +192,96 @@ describe("a type change on SQL Server", () => {
     const lookups = all.filter((s) => s.startsWith("DECLARE"))
     expect(lookups[0]).toContain("sys.key_constraints")
     expect(lookups[1]).toContain("sys.default_constraints")
+  })
+})
+
+describe("a column rename on SQL Server", () => {
+  const renames = { columns: { "t.old": "fresh" } }
+  // As readLiveSchema() gives both sides: raw SQL already has the new name.
+  const make = (code: string): Tables => ({
+    t: defineTable(
+      "t",
+      {
+        id: integer().primaryKey(),
+        [code]: varchar(20).notNull().unique().oneOf(["a", "b"]),
+        size: integer().generatedAlwaysAs(sql.unsafe("len(fresh)")),
+      },
+      {
+        constraints: {
+          checks: [
+            { name: "t_len", expression: "len(fresh) < 9" },
+            { name: "t_id", expression: "id > 0" },
+          ],
+        },
+        indexes: [
+          { name: "t_plain", columns: [code] },
+          { name: "t_some", columns: ["id"], where: sql.unsafe("fresh <> 'a'") },
+          { name: "t_size", columns: ["size"] },
+        ],
+      } as never,
+    ),
+  })
+  const plan = (before: Tables, after: Tables, opts: object) =>
+    planMigration(
+      sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: after }) }),
+      before,
+      after,
+      opts,
+    )
+
+  it("takes off what reads the column, renames, and puts it back in reverse", () => {
+    const { steps: found, hasDestructiveSteps } = plan(make("old"), make("fresh"), { renames })
+    expect(found.map((s) => s.sql)).toEqual([
+      "ALTER TABLE [t] DROP CONSTRAINT [t_len]",
+      "ALTER TABLE [t] DROP CONSTRAINT [t_old_check]",
+      "DROP INDEX IF EXISTS [t_some] ON [t]",
+      "DROP INDEX IF EXISTS [t_size] ON [t]",
+      "ALTER TABLE [t] DROP COLUMN [size]",
+      "EXEC sp_rename N't.old', N'fresh', N'COLUMN'",
+      expect.stringMatching(/^ALTER TABLE \[t\] ADD \[size\] AS \(+len\(fresh\)\)+$/),
+      "CREATE INDEX [t_size] ON [t] ([size])",
+      expect.stringMatching(/^CREATE INDEX \[t_some\] ON \[t\] \(\[id\]\) WHERE .*fresh <> 'a'/),
+      "ALTER TABLE [t] ADD CONSTRAINT [t_fresh_check] CHECK (([fresh] IN (N'a', N'b')))",
+      "ALTER TABLE [t] ADD CONSTRAINT [t_len] CHECK (len(fresh) < 9)",
+    ])
+    expect(hasDestructiveSteps).toBe(false)
+  })
+
+  it("adds a renamed computed column again instead of renaming it", () => {
+    const computed = (name: string): Tables => ({
+      t: { id: integer(), [name]: integer().generatedAlwaysAs(sql.unsafe("id * 2")) },
+    })
+    const all = steps(mssqlDialect(), computed("old"), computed("fresh"), { renames })
+    expect(all).toEqual([
+      "ALTER TABLE [t] DROP COLUMN [old]",
+      expect.stringMatching(/^ALTER TABLE \[t\] ADD \[fresh\] AS \(+id \* 2\)+$/),
+    ])
+  })
+
+  it("lifts a check once when the type of its column changes too", () => {
+    const typed = (name: string, type: Column): Tables => ({
+      t: defineTable("t", { [name]: type().notNull() } as never, {
+        constraints: { checks: [{ name: "t_min", expression: "fresh > 0" }] },
+      }),
+    })
+    expect(
+      steps(mssqlDialect(), typed("old", integer), typed("fresh", bigint), { renames }),
+    ).toEqual([
+      "ALTER TABLE [t] DROP CONSTRAINT [t_min]",
+      "EXEC sp_rename N't.old', N'fresh', N'COLUMN'",
+      "ALTER TABLE [t] ALTER COLUMN [fresh] bigint NOT NULL",
+      "ALTER TABLE [t] ADD CONSTRAINT [t_min] CHECK (fresh > 0)",
+    ])
+  })
+
+  it("asks for the name of a check that has none", () => {
+    const unnamed = (name: string): Tables => ({
+      t: defineTable("t", { [name]: integer() } as never, {
+        constraints: { checks: [{ expression: "fresh > 0" }] },
+      }),
+    })
+    expect(() => steps(mssqlDialect(), unnamed("old"), unnamed("fresh"), { renames })).toThrow(
+      /cannot rename a column on mssql: the check constraint on "t"/,
+    )
   })
 })

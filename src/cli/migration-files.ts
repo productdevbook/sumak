@@ -8,12 +8,12 @@ import { newestSnapshot, parseSnapshotFile } from "../migrate/snapshot-file.ts"
 import type { SnapshotFile } from "../migrate/snapshot-file.ts"
 import { stableJson } from "../migrate/snapshot.ts"
 import type { SQLDialect } from "../types.ts"
-import type { CliConfig } from "./config.ts"
+import type { Context } from "./context.ts"
 
 const SNAPSHOT = ".snapshot.json"
 
-export const migrationsDir = (config: CliConfig): string =>
-  resolve(process.cwd(), config.migrations ?? "./migrations")
+export const migrationsDir = ({ config, io }: Pick<Context, "config" | "io">): string =>
+  resolve(io.cwd, config.migrations ?? "./migrations")
 
 const metaDir = (dir: string): string => resolve(dir, "meta")
 

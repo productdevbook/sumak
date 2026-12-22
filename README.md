@@ -4879,19 +4879,24 @@ export const catalog = defineSchema({ tables: { members: { id: serial().primaryK
 ```ts
 // sumak.config.ts
 import { Pool } from "pg"
+import { sumak } from "sumak"
 import { defineConfig } from "sumak/cli"
 import { pgDriver } from "sumak/drivers/pg"
+import { pgDialect } from "sumak/pg"
 
 import { catalog } from "./src/schema.ts" // defineSchema({ ... })
 
 export default defineConfig({
-  dialect: "pg",
-  driver: () => pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
-  schema: () => catalog,
+  db: () =>
+    sumak({
+      dialect: pgDialect(),
+      driver: pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
+      schema: catalog,
+    }),
 })
 ```
 
-`schema()` returns a `defineSchema()` value, or a `sumak()` instance built from one. For a `defineSchema()` value the CLI builds the dialect from `dialect` with its defaults: the oldest supported version, and the MySQL flavor for `"mysql"`. To target MariaDB or a newer version, return a `sumak()` instance; the CLI uses its dialect, and throws when it is for another database than `dialect` names.
+`db` is the `sumak()` instance of the app, or a function (also async) that returns one. The CLI takes its dialect, schema and driver, and closes the driver when the command ends; plugins, hooks and `onQuery` see no statement of the CLI. `namespace` picks the PostgreSQL schema (default `public`); `namespaces` lists more PostgreSQL schemas to read (`migrate` defaults to the `schemas` of the schema definition).
 
 ```bash
 sumak migrate generate --name add_posts   # write a migration file; opens no database
@@ -5074,15 +5079,20 @@ Views, policies, checks and defaults are compared as the database prints them. O
 
 <!-- docs:setup
 import { Pool } from "pg"
+import { sumak } from "sumak"
 import { defineConfig } from "sumak/cli"
 import { pgDriver } from "sumak/drivers/pg"
+import { pgDialect } from "sumak/pg"
 -->
 
 ```ts norun
 export default defineConfig({
-  dialect: "pg",
-  driver: () => pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
-  schema: () => catalog,
+  db: () =>
+    sumak({
+      dialect: pgDialect(),
+      driver: pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
+      schema: catalog,
+    }),
   migrations: "./db/migrations",
   migrate: {
     driver: () => pgDriver(new Pool({ connectionString: process.env.DIRECT_DATABASE_URL })),

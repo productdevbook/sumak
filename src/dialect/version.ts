@@ -97,6 +97,18 @@ export function parseVersion(engine: Engine, given: unknown): DialectVersion {
   return parsed
 }
 
+/**
+ * The version a server reports about itself, or undefined when it is none sumak knows. MariaDB can
+ * put `5.5.5-` in front of its own.
+ */
+export function serverVersion(engine: Engine, reported: string): DialectVersion | undefined {
+  const match = /^(\d+)(?:\.(\d+))?/.exec(reported.replace(/^5\.5\.5-(?=\d)/, ""))
+  if (!match) return undefined
+  if (engine !== "mssql") return version(reported, Number(match[1]), Number(match[2] ?? 0))
+  const year = MSSQL_PRODUCT_YEARS[Number(match[1])]
+  return year === undefined ? undefined : version(reported, year, 0)
+}
+
 /** True when `v` is `since` or later; `since` is written like a table entry: "17", "3.53.0", "2022". */
 export function versionAtLeast(v: DialectVersion, since: string): boolean {
   const [major = "0", minor = "0"] = since.split(".")

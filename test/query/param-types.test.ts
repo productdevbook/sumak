@@ -107,6 +107,28 @@ describe("paramTypes on SQL Server", () => {
     expect(update.paramTypes).toEqual(varbinary)
   })
 
+  it("types the values of every branch of a MERGE, a NULL for a varbinary column included", () => {
+    const q = db
+      .mergeInto("items")
+      .using("items", "s", ({ items, s }) => items.id.eq(s.id))
+      .whenMatched()
+      .update({ raw: null, name: "ada" })
+      .whenNotMatchedBySource()
+      .update({ raw: null })
+      .whenNotMatched()
+      .insert({ name: null, raw: null, count: 7n })
+      .toSQL()
+    expect(q.params).toEqual([null, "ada", null, null, null, "7"])
+    expect(q.paramTypes).toEqual([
+      { kind: "varbinary" },
+      { kind: "varchar", length: 40 },
+      { kind: "varbinary" },
+      undefined,
+      { kind: "varbinary" },
+      { kind: "bigint" },
+    ])
+  })
+
   it("types an assignment next to a source with the same column", () => {
     const q = db
       .update("items")

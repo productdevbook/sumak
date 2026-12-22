@@ -40,7 +40,7 @@ The tree below is generated from `git ls-files src`: `bun run agents:tree` rewri
 ```
 src/
   ddl.ts errors.ts index.ts introspect.ts migrate.ts mssql.ts mysql.ts otel.ts pg.ts security.ts
-  sqlite.ts sumak.ts testing.ts types.ts validate.ts
+  sql.ts sqlite.ts sumak.ts testing.ts types.ts validate.ts
 src/ast/
   ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts hints.ts injected.ts mssql-action.ts
   nodes.ts parameterless.ts role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
@@ -53,11 +53,11 @@ src/builder/ddl/
 src/casl/
   ucast-to-ast.ts where.ts
 src/cli/
-  args.ts config.ts dialect.ts errors.ts index.ts load-config.ts main.ts migration-files.ts
-  node-globals.d.ts schema-source.ts
+  args.ts clients.ts config.ts context.ts errors.ts help.ts index.ts init-files.ts io.ts
+  load-config.ts main.ts migration-files.ts node-globals.d.ts output.ts package-json.ts secrets.ts
 src/cli/commands/
-  baseline.ts check.ts generate.ts introspect.ts live.ts migrate.ts run-options.ts squash.ts
-  verify.ts
+  baseline.ts check.ts consent.ts doctor.ts generate.ts init.ts introspect.ts live.ts migrate.ts
+  plan-summary.ts renames.ts run-options.ts squash.ts verify.ts
 src/dialect/
   capabilities.ts features.ts make.ts mssql.ts mysql.ts pg.ts sqlite.ts types.ts version.ts
 src/driver/
@@ -65,9 +65,10 @@ src/driver/
   limit.ts listeners.ts log.ts native-error.ts redact.ts result-plan.ts result-sources.ts retry.ts
   row-validation.ts scope.ts settings.ts statement.ts transaction.ts types.ts wrap-error.ts
 src/drivers/
-  better-sqlite3.ts bun-sql.ts bun-sqlite.ts d1.ts init.ts lend.ts libsql.ts mssql-stream.ts
-  mssql.ts mysql2-stream.ts mysql2.ts neon-http.ts node-sqlite.ts pg-copy.ts pg-named.ts pg-read.ts
-  pg-stream.ts pg-text.ts pg.ts pglite.ts postgres-js.ts ready.ts sqlite-values.ts sqlite.ts
+  better-sqlite3.ts buffer.ts bun-sql.ts bun-sqlite.ts d1.ts init.ts lend.ts libsql.ts
+  mssql-stream.ts mssql.ts mysql2-stream.ts mysql2.ts neon-http.ts node-sqlite.ts pg-copy.ts
+  pg-named.ts pg-read.ts pg-stream.ts pg-text.ts pg.ts pglite.ts postgres-js.ts ready.ts
+  sqlite-values.ts sqlite.ts
 src/introspect/
   filter.ts generate.ts index.ts keys.ts mssql.ts mysql.ts own-type.ts pg-namespaces.ts
   pg-objects.ts pg-roles.ts pg.ts sqlite-sql.ts sqlite.ts types.ts
@@ -75,9 +76,9 @@ src/migrate/
   data-checks.ts db.ts diff.ts file-errors.ts file-rebuild.ts files.ts history-table.ts history.ts
   lift-keys.ts lint.ts live-differences.ts live-mssql.ts live-mysql.ts live-pg.ts live-shared.ts
   live-sql.ts live-sqlite.ts live-tables.ts live.ts lock.ts lower.ts migrator.ts online.ts
-  plan-changes.ts rebuild-sqlite.ts run-rebuild.ts runner.ts schema-namespaces.ts schema-objects.ts
-  schema-policies.ts schema-roles.ts schema-routines.ts snapshot-file.ts snapshot.ts split-sql.ts
-  sqlite-text.ts
+  plan-changes.ts rebuild-sqlite.ts renames.ts run-rebuild.ts runner.ts schema-namespaces.ts
+  schema-objects.ts schema-policies.ts schema-roles.ts schema-routines.ts snapshot-file.ts
+  snapshot.ts split-sql.ts sqlite-text.ts
 src/normalize/
   expression.ts index.ts query.ts types.ts
 src/ns/
@@ -108,6 +109,12 @@ src/schema/
   named-enum.ts object-keys.ts param-type.ts pg-types.ts relations.ts role.ts row-check.ts
   schema-types.ts sequence.ts standard-schema.ts table-checks.ts table-key.ts table.ts typed-ddl.ts
   types.ts
+src/sql/
+  describe.ts dialects.ts emit-types.ts engine.ts file.ts framing.ts load-schema.ts mapper.ts
+  node-globals.d.ts outline.ts parse.ts problem.ts project.ts schema-info.ts schema-worker.ts
+  server.ts source.ts tokenize.ts
+src/sql/pg/
+  columns.ts index.ts node-tree.ts nullability.ts types.ts
 src/testing/
   assert.ts cases.ts counting.ts database.ts test-db.ts
 src/utils/
@@ -135,8 +142,8 @@ What the directories hold:
 - `src/casl/`: `ucast-to-ast.ts` and `caslToSumakWhere`.
 - `src/driver/`: the Driver interface, `execute.ts`, `transaction.ts` (BEGIN, savepoint, pin), `scope.ts` (one transaction, savepoint or pinned connection; a FIFO lock for single-connection drivers), `capabilities.ts` (checks a driver at `sumak()` and refuses what it cannot do), `limit.ts` (the clock of `timeoutMs`), `native-error.ts` (kind, code and names of a client's error, per dialect), `wrap-error.ts` (`DbError`, timeouts and the caller's stack), `statement.ts` (what an event says about its statement), `redact.ts` (how parameters and errors print), `lease.ts` (one connection: its statements in flight, their cancels, and whether a pooled one is destroyed).
 - `src/drivers/`: the pg, mysql2, better-sqlite3, node-sqlite, bun-sql, bun-sqlite, d1, libsql, mssql, neon-http, pglite and postgres-js adapters (`sumak/drivers/*`), each typed structurally and importing no client; `sqlite.ts` is the part the synchronous SQLite ones share, `sqlite-values.ts` what every SQLite one does with parameters, integers and row counts.
-- `src/testing/`: the cases of `driverContract()`: `cases.ts` (each case, and what replaces it when the capabilities rule it out), `database.ts` (the `sumak_conf_*` tables), `counting.ts` (proves that a refused call sent nothing), `assert.ts`; and `test-db.ts` (`testDb()`: an instance with its schema created, `testTransaction()`: a transaction rolled back after a test). It imports no test runner and no client.
-- `src/migrate/`: diff, runner, schema objects, routines, policies, live readers per dialect.
+- `src/testing/`: the cases of `driverContract()`: `cases.ts` (each case, and what replaces it when the capabilities rule it out), `database.ts` (the `sumak_conf_*` tables), `counting.ts` (proves that a refused call sent nothing), `assert.ts`; and `test-db.ts` (`testDb()`: an instance with its schema created, `testTransaction()`: a transaction rolled back after a test). It imports no test runner and no client. What each does on an abort, a timeout, a failed ROLLBACK and a broken-off stream is in `docs/runtime-guarantees.md`.
+- `src/migrate/`: diff, runner, schema objects, routines, policies, live readers per dialect; `migrator.ts` (`createMigrator`: applies migration files), `files.ts` and `split-sql.ts` (file names, checksums, headers and statements), `history.ts` (the table `sumak_migrations`), `snapshot.ts` (`serializeSchema`), `lint.ts` (`lintPlan`), `online.ts` (`safe` and `CONCURRENTLY`), `data-checks.ts` (rows a step would fail on).
 - `src/introspect/`: catalog readers per dialect, `generateSchemaCode`.
 - `src/cli/`: `sumak migrate <subcommand>`, `sumak introspect` and `defineConfig` (`sumak/cli`).
 - `src/normalize/`, `src/optimize/`: exact NbE normalization; opt-in rewrite rules (`createRule`).
@@ -176,6 +183,8 @@ The public API is the new core in `src/query`. Internals (AST factories, printer
 ### Sub-paths
 
 `sumak`, `sumak/pg`, `sumak/mysql`, `sumak/sqlite`, `sumak/mssql` (dialect, its functions and the column types only that database has: `vector`, `inet`, `tinyint`, `blob`, `nvarchar`, ...), `sumak/ddl`, `sumak/migrate`, `sumak/introspect`, `sumak/validate` (`insertSchema`, `updateSchema`, `selectSchema` as Standard Schemas), `sumak/otel`, `sumak/testing` (`driverContract()`, `testDb()`, `testTransaction()`, experimental), `sumak/cli`, `sumak/drivers/pg`, `sumak/drivers/mysql2`, `sumak/drivers/better-sqlite3`, `sumak/drivers/node-sqlite`, `sumak/drivers/bun-sql`, `sumak/drivers/bun-sqlite`, `sumak/drivers/d1`, `sumak/drivers/libsql`, `sumak/drivers/mssql`, `sumak/drivers/neon-http`, `sumak/drivers/pglite`, `sumak/drivers/postgres-js`.
+
+`sumak/migrate` exports `diffSchemas`, `planMigration`, `applyMigration`, `runPlan`, `readLiveSchema`, `createMigrator`, `serializeSchema`, `splitMigrationSql`, `lintPlan` and the migration errors; `sumak/cli` exports `defineConfig`, `readMigrationFiles`, `runCli` and `CliError`.
 
 DDL is not on the `Sumak` class: `ddl(db)`, `generateDDL(db, options?)` and `compileDDL(db, node)` come from `sumak/ddl`, and `db.compile(node)` takes query and TCL nodes only.
 

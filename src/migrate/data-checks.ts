@@ -183,7 +183,7 @@ function convertsValues(
 }
 
 /** The names the database still has for what the plan renames. */
-function namesBefore(nodes: readonly DDLNode[]): {
+export function namesBefore(nodes: readonly DDLNode[]): {
   table: (key: string) => string
   column: (table: string, column: string) => string
 } {

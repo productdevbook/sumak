@@ -98,6 +98,45 @@ export async function releaseLock(conn: MigrationDb): Promise<void> {
   if (sql !== undefined) await conn.executeCompiledNoRows({ sql, params: [] }, NO_LIMIT)
 }
 
+/** Whether nobody holds the migration lock now. What is taken to find out is given back at once. */
+export function isLockFree(db: MigrationDb): Promise<boolean> {
+  return db.connection(async (conn) => {
+    switch (conn.dialectName()) {
+      case "pg": {
+        const locked = await readValue(
+          conn,
+          `SELECT pg_try_advisory_lock(hashtext('${LOCK_KEY}')) AS locked`,
+        )
+        if (locked === true) await releaseLock(conn)
+        return locked === true
+      }
+      case "mysql":
+        return Number(await readValue(conn, `SELECT IS_FREE_LOCK('${LOCK_KEY}') AS free`)) === 1
+      case "mssql": {
+        const sql = `SELECT APPLOCK_TEST('public', '${LOCK_KEY}', 'Exclusive', 'Session') AS free`
+        return Number(await readValue(conn, sql)) === 1
+      }
+      case "sqlite":
+        return isSqliteFree(conn)
+    }
+  })
+}
+
+async function isSqliteFree(conn: MigrationDb): Promise<boolean> {
+  const before = await readLockWait(conn)
+  await setLockWait(conn, "0")
+  try {
+    await conn.executeCompiledNoRows({ sql: "BEGIN IMMEDIATE", params: [] }, NO_LIMIT)
+    await conn.executeCompiledNoRows({ sql: "ROLLBACK", params: [] }, NO_LIMIT)
+    return true
+  } catch (error) {
+    if (!isSqliteBusy(error)) throw error
+    return false
+  } finally {
+    await setLockWait(conn, before).catch(() => {})
+  }
+}
+
 // A session that waits inside pg_advisory_lock holds a snapshot, and a CREATE INDEX CONCURRENTLY of
 // the session that has the lock waits for that snapshot: a deadlock. Asking again does not.
 async function takePgLock(conn: MigrationDb, owner: LockOwner, timeoutMs: number): Promise<void> {

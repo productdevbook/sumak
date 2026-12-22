@@ -8,6 +8,7 @@ import { errorText } from "../../src/cli/errors.ts"
 import { runCli } from "../../src/cli/main.ts"
 import { DbError } from "../../src/errors.ts"
 import { MigrationStepError } from "../../src/migrate/runner.ts"
+import { ROOT } from "./cli-config.ts"
 
 const step = (cause: unknown): MigrationStepError =>
   new MigrationStepError({
@@ -80,18 +81,22 @@ describe("a failed step of a command", () => {
   })
 
   it.each(["up", "verify"])("migrate %s prints it and exits 1", async (command) => {
-    const src = `${process.cwd()}/src`
+    const src = `${ROOT}/src`
     const config = join(dir, "sumak.config.mjs")
     writeFileSync(
       config,
       `import { createRequire } from "node:module"
 import { betterSqlite3Driver } from "${src}/drivers/better-sqlite3.ts"
+import { sqliteDialect } from "${src}/dialect/sqlite.ts"
 import { defineSchema } from "${src}/schema/define-schema.ts"
-const Database = createRequire("${process.cwd()}/package.json")("better-sqlite3")
+import { sumak } from "${src}/sumak.ts"
+const Database = createRequire("${ROOT}/package.json")("better-sqlite3")
 export default {
-  dialect: "sqlite",
-  driver: () => betterSqlite3Driver(new Database(":memory:")),
-  schema: () => defineSchema({ tables: {} }),
+  db: () => sumak({
+    dialect: sqliteDialect(),
+    driver: betterSqlite3Driver(new Database(":memory:")),
+    schema: defineSchema({ tables: {} }),
+  }),
   migrations: ${JSON.stringify(dir)},
 }`,
     )
