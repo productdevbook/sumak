@@ -141,6 +141,34 @@ describe("normalizeQuery", () => {
     })
   })
 
+  describe("a statement in normal form", () => {
+    const where = eq(col("id"), lit(1))
+    const users = tableRef("users")
+    it.each([
+      { ...createUpdateNode(users), set: [{ column: "name", value: lit("Bob") }], where },
+      { ...createDeleteNode(users), where },
+      {
+        type: "merge" as const,
+        target: users,
+        source: tableRef("posts"),
+        sourceAlias: "p",
+        on: where,
+        whens: [
+          {
+            type: "matched" as const,
+            action: "update" as const,
+            set: [{ column: "name", value: lit("Bob") }],
+          },
+          { type: "not_matched" as const, columns: ["name"], values: [lit("Bob")] },
+        ],
+        returning: [],
+        ctes: [],
+      },
+    ])("$type is returned as it is", (node) => {
+      expect(normalizeQuery(node)).toBe(node)
+    })
+  })
+
   describe("passthrough", () => {
     it("returns non-query nodes unchanged", () => {
       const node = {

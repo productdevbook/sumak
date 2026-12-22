@@ -164,7 +164,7 @@ export class RawStatement<R> {
 
   async exec(options?: RunOptions): Promise<ExecuteResult> {
     const exec = this.#executor()
-    return runExecute(exec.driver(), this.toSQL(), options, exec.runContext?.())
+    return await runExecute(exec.driver(), this.toSQL(), options, exec.runContext?.())
   }
 
   #executor(): SumakExecutor {

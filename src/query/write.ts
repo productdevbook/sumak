@@ -360,7 +360,8 @@ export function checkIdentityWrites(
 
 type Thunk = "defaultFn" | "onUpdateFn"
 
-function thunkColumns(target: WriteTarget | undefined, kind: Thunk): string[] {
+/** The columns of `target` an application function fills in. */
+export function thunkColumns(target: WriteTarget | undefined, kind: Thunk): string[] {
   if (target === undefined) return []
   return Object.entries(target.columns).flatMap(([key, builder]) =>
     builder._def[kind] === undefined ? [] : [key],
@@ -395,8 +396,9 @@ function thunkNode(target: WriteTarget, column: string, kind: Thunk): Expression
 export function defaultEntries(
   target: WriteTarget | undefined,
   present: readonly string[],
+  thunks: readonly string[] = thunkColumns(target, "defaultFn"),
 ): (readonly [string, ExpressionNode])[] {
-  return thunkColumns(target, "defaultFn")
+  return thunks
     .filter((column) => !present.includes(column))
     .map((column) => [column, thunkNode(target!, column, "defaultFn")] as const)
 }
@@ -611,7 +613,7 @@ export class Runner<O> {
 
   async exec(options?: RunOptions): Promise<ExecuteResult> {
     const exec = this.#executor()
-    return runExecute(exec.driver(), this.toSQL(), options, exec.runContext?.())
+    return await runExecute(exec.driver(), this.toSQL(), options, exec.runContext?.())
   }
 
   async many(options?: RunOptions): Promise<O[]> {

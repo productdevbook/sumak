@@ -78,6 +78,8 @@ function isOfOneColumn(expr: ExpressionNode | undefined): expr is ExpressionNode
 /** The functions whose further arguments are compared with, or stand in for, the first one. */
 const LIKE_THE_FIRST: ReadonlySet<string> = new Set(["COALESCE", "NULLIF", "LAG", "LEAD"])
 
+type Found = { readonly def: ColumnDef; readonly label: string }
+
 type Assignment = { column: string; value: ExpressionNode }
 
 /** True when a column of the schema is `.sensitive()`. */
@@ -103,6 +105,9 @@ class Annotate extends ASTWalker {
   #outputTags: OutputTags | undefined
   /** The target of the INSERT being visited: `excluded` has its columns. */
   #inserted: string | undefined
+  /** The column looked up last, so every value of one `IN` list shares a lookup. */
+  #lastRef: object | undefined
+  #lastFound: Found | undefined
   functions = false
   /** The statement has a `json_from`, which `resolveJsonQueries` has to prepare. */
   json = false
@@ -146,9 +151,11 @@ class Annotate extends ASTWalker {
   #within<N>(scope: Scope, node: Statement, visit: () => N): N {
     this.#scopes.push(scope)
     this.#statements.push({ node })
+    this.#lastRef = undefined
     try {
       return visit()
     } finally {
+      this.#lastRef = undefined
       this.#scopes.pop()
       this.#statements.pop()
     }
@@ -351,9 +358,14 @@ class Annotate extends ASTWalker {
     })
   }
 
-  #found(
-    ref: Pick<ColumnRefNode, "column" | "table">,
-  ): { def: ColumnDef; label: string } | undefined {
+  #found(ref: Pick<ColumnRefNode, "column" | "table">): Found | undefined {
+    if (this.#lastRef === ref) return this.#lastFound
+    this.#lastFound = this.#lookUp(ref)
+    this.#lastRef = ref
+    return this.#lastFound
+  }
+
+  #lookUp(ref: Pick<ColumnRefNode, "column" | "table">): Found | undefined {
     const table = ref.table === "excluded" ? (this.#inserted ?? ref.table) : ref.table
     const found = resolveColumn(this.#scopes, table, ref.column, (s, c) =>
       s.kind === "table" ? Object.hasOwn(s.table.columns, c) : false,

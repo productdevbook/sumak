@@ -295,7 +295,7 @@ class Query<R> implements SqlFileQuery<R> {
 
   async exec(options?: RunOptions): Promise<ExecuteResult> {
     const db = this.#db
-    return runExecute(db.driver(), this.toSQL(), options, db.runContext())
+    return await runExecute(db.driver(), this.toSQL(), options, db.runContext())
   }
 }
 

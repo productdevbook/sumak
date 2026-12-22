@@ -214,8 +214,8 @@ export class InsertManyBuilder<
    * ```
    */
   many(this: Returned<O>): Promise<O[]>
-  many(this: unknown): unknown {
-    return (this as InsertManyBuilder<DB, T, Dia, O>).#run(true).then((results) => results.flat(1))
+  async many(this: unknown): Promise<unknown> {
+    return (await (this as InsertManyBuilder<DB, T, Dia, O>).#run(true)).flat(1)
   }
 
   #with(insert: unknown): unknown {
@@ -236,8 +236,8 @@ export class InsertManyBuilder<
     const { chunkSize, ...options } = this.#options
     const calls = insertChunks(this.#ctx, node, chunkSize)
     return calls.length === 1
-      ? runSequence(driver, calls, options, exec.runContext?.())
-      : exec.runAll!(calls, options)
+      ? await runSequence(driver, calls, options, exec.runContext?.())
+      : await exec.runAll!(calls, options)
   }
 }
 

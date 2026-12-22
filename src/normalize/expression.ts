@@ -1,40 +1,63 @@
 import { injectedBy, markInjected } from "../ast/injected.ts"
-import type { BinaryOpNode, ExpressionNode, LiteralNode } from "../ast/nodes.ts"
+import type { BinaryOpNode, ExpressionNode } from "../ast/nodes.ts"
 import { mapPreserve } from "../ast/walker.ts"
 import { assertNever } from "../errors.ts"
 import type { CNF, NormalizeOptions } from "./types.ts"
 import { DEFAULT_NORMALIZE_OPTIONS } from "./types.ts"
 
+/** Normalizes one expression; the same object comes back when there is nothing to do. */
+export type Step = (expr: ExpressionNode) => ExpressionNode
+
 /**
- * Normalize an expression node. Only exact passes, so a normalised predicate selects the same
+ * The normalization `options` ask for, as one walk from the leaves up: children are in normal form
+ * before their parent is looked at, so no second sweep is needed.
+ */
+export function stepOf(options: NormalizeOptions = {}): Step {
+  const {
+    flattenLogical: flatten,
+    simplifyTautologies: simplify,
+    foldConstants: fold,
+  } = { ...DEFAULT_NORMALIZE_OPTIONS, ...options }
+  const step: Step = (expr) => {
+    switch (expr.type) {
+      case "column_ref":
+      case "literal":
+      case "param":
+        return expr
+      case "binary_op":
+        break
+      default:
+        return recurse(expr, step)
+    }
+    const { op } = expr
+    if (flatten && (op === "AND" || op === "OR")) return logicalChain(expr, op, simplify, step)
+    const left = step(expr.left)
+    const right = step(expr.right)
+    if (fold && left.type === "literal" && right.type === "literal") {
+      const value = foldInt32(op, left.value, right.value)
+      if (value !== undefined) return { type: "literal", value }
+    }
+    if (simplify && op === "AND") {
+      if (isTrue(left)) return right
+      if (isTrue(right)) return left
+    }
+    return left === expr.left && right === expr.right ? expr : { ...expr, left, right }
+  }
+  return step
+}
+
+export const DEFAULT_STEP: Step = stepOf()
+const TRUE: ExpressionNode = Object.freeze({ type: "literal", value: true })
+
+/**
+ * Normalize an expression node. Only exact rewrites, so a normalised predicate selects the same
  * rows on every dialect and keeps every parameter:
  * - Flatten nested AND/OR
  * - Drop constant TRUE conjuncts: `x AND true → x`
  * - Fold integer arithmetic within int32: `1 + 2 → 3`
  */
-// Run the simplify/fold/flatten sweep until it stops
-// rewriting. Capped iteration count over `while (changed)` so a
-// future rewrite-rule bug that loops between two shapes can't take
-// user-facing compile down with it. Identity is checked via `===`;
-// each sub-pass + `recurse` now preserves identity on no-op cases,
-// so the typical query exits after one body iteration. Empirically
-// (`test/fuzz/properties.test.ts`) every shape the generator
-// produces settles in ≤ 2 sweeps.
-const NORMALIZE_FIXPOINT_PASSES = 6
-
 export function normalizeExpression(expr: ExpressionNode, opts?: NormalizeOptions): ExpressionNode {
-  const o = { ...DEFAULT_NORMALIZE_OPTIONS, ...opts }
-  let result = expr
-
-  for (let i = 0; i < NORMALIZE_FIXPOINT_PASSES; i++) {
-    const previous = result
-    if (o.foldConstants) result = foldConstants(result)
-    if (o.simplifyTautologies) result = simplifyTautologies(result)
-    if (o.flattenLogical) result = flattenLogical(result)
-    if (result === previous) break
-  }
-
-  return result
+  return (opts === undefined ? DEFAULT_STEP : stepOf(opts))(expr)
 }
 
 // ── Evaluate: Expression → CNF ──
@@ -108,104 +131,65 @@ function flattenByOp(expr: ExpressionNode, op: "AND" | "OR"): ExpressionNode[] {
   return out
 }
 
-/**
- * True when `node` is a left-leaning chain of `op` binary_ops — every
- * AND/OR sits in `.left` and the `.right` is a non-`op` leaf. Both
- * `and()` / `or()` builders and chained `.where(...).where(...)`
- * produce this canonical shape, so the check below short-circuits the
- * common no-op path.
- */
-function isLeftLeaningChain(node: ExpressionNode, op: "AND" | "OR"): boolean {
-  let cur = node
-  while (cur.type === "binary_op" && (cur as BinaryOpNode).op === op) {
-    const bo = cur as BinaryOpNode
-    if (bo.right.type === "binary_op" && (bo.right as BinaryOpNode).op === op) {
-      return false
-    }
-    cur = bo.left
+/** The operands of `chain` in order when every link sits on the left, as `where()` and `and()` build it. */
+function leftOperands(chain: ExpressionNode, op: "AND" | "OR"): ExpressionNode[] | undefined {
+  const out: ExpressionNode[] = []
+  let node = chain
+  while (isLink(node, op)) {
+    if (isLink(node.right, op)) return undefined
+    out.push(node.right)
+    node = node.left
   }
-  return true
+  out.push(node)
+  return out.reverse()
+}
+
+function isLink(node: ExpressionNode, op: string): node is BinaryOpNode {
+  return node.type === "binary_op" && node.op === op
 }
 
 /**
- * Flatten nested AND/OR into a flat structure.
- * `(a AND (b AND c))` → `(a AND b AND c)` (left-associative chain)
- *
- * Identity preservation: when the input is already a left-leaning
- * chain of `op` and no inner recursion rewrites a part, we return the
- * original node verbatim. Downstream normalize passes use the
- * `result === expr` shortcut to skip work; without identity
- * preservation here, every pass would reallocate the full AND tree
- * even when nothing changed.
+ * Flatten nested AND/OR into a left-associative chain: `(a AND (b AND c))` → `(a AND b AND c)`.
+ * Returns `expr` itself when it is one and no operand changed.
  */
-export function flattenLogical(expr: ExpressionNode): ExpressionNode {
-  if (expr.type !== "binary_op") return recurse(expr, flattenLogical)
-
-  const e = expr as BinaryOpNode
-  if (e.op === "AND" || e.op === "OR") {
-    const op = e.op
-    const parts = op === "AND" ? flattenAnd(e) : flattenOr(e)
-    let anyChanged = false
-    for (let i = 0; i < parts.length; i++) {
-      const np = flattenLogical(parts[i]!)
-      if (np !== parts[i]) {
-        anyChanged = true
-        parts[i] = np
-      }
-    }
-    if (!anyChanged && isLeftLeaningChain(e, op)) {
-      return e
-    }
-    const flat = parts.reduce((acc: ExpressionNode, p) => ({
-      type: "binary_op",
-      op,
-      left: acc,
-      right: p,
-    }))
-    const plugin = injectedBy(e)
-    return plugin === undefined ? flat : markInjected(flat, plugin)
+function logicalChain(
+  expr: BinaryOpNode,
+  op: "AND" | "OR",
+  simplify: boolean,
+  step: Step,
+): ExpressionNode {
+  const left = leftOperands(expr, op)
+  const operands = left ?? flattenByOp(expr, op)
+  const kept: ExpressionNode[] = []
+  let changed = left === undefined
+  for (const operand of operands) {
+    const next = step(operand)
+    if (next !== operand) changed = true
+    if (simplify && op === "AND" && isTrue(next)) changed = true
+    else if (next !== operand && isLink(next, op)) {
+      for (const inner of flattenByOp(next, op)) kept.push(inner)
+    } else kept.push(next)
   }
-
-  return recurse(expr, flattenLogical)
+  if (!changed) return expr
+  if (kept.length === 0) return TRUE
+  if (kept.length === 1) return kept[0]!
+  const flat = kept.reduce((acc: ExpressionNode, operand) => ({
+    type: "binary_op",
+    op,
+    left: acc,
+    right: operand,
+  }))
+  const plugin = injectedBy(expr)
+  return plugin === undefined ? flat : markInjected(flat, plugin)
 }
 
-// ── Simplify tautologies ──
-
-function simplifyTautologies(expr: ExpressionNode): ExpressionNode {
-  if (expr.type !== "binary_op") return recurse(expr, simplifyTautologies)
-
-  const e = expr as BinaryOpNode
-  const left = simplifyTautologies(e.left)
-  const right = simplifyTautologies(e.right)
-
-  if (e.op === "AND") {
-    if (isTrue(left)) return right
-    if (isTrue(right)) return left
-    return left === e.left && right === e.right ? e : { ...e, left, right }
-  }
-
-  return left === e.left && right === e.right ? e : { ...e, left, right }
-}
+/** `(a AND (b AND c))` → `(a AND b AND c)`, and nothing else. */
+export const flattenLogical: Step = stepOf({ simplifyTautologies: false, foldConstants: false })
 
 // ── Constant folding ──
 
 const INT32_MIN = -2147483648
 const INT32_MAX = 2147483647
-
-function foldConstants(expr: ExpressionNode): ExpressionNode {
-  if (expr.type !== "binary_op") return recurse(expr, foldConstants)
-
-  const e = expr as BinaryOpNode
-  const left = foldConstants(e.left)
-  const right = foldConstants(e.right)
-
-  if (left.type === "literal" && right.type === "literal") {
-    const folded = foldInt32(e.op, (left as LiteralNode).value, (right as LiteralNode).value)
-    if (folded !== undefined) return { type: "literal", value: folded }
-  }
-
-  return left === e.left && right === e.right ? e : { ...e, left, right }
-}
 
 // Only integer arithmetic every dialect computes exactly: floats round per dialect and type,
 // `/` and `%` differ between integer and decimal division, and a result outside int32 would
@@ -242,7 +226,7 @@ function isInt32(value: unknown): value is number {
 // ── Helpers ──
 
 function isTrue(expr: ExpressionNode): boolean {
-  return expr.type === "literal" && (expr as LiteralNode).value === true
+  return expr.type === "literal" && expr.value === true
 }
 
 /**
@@ -252,11 +236,7 @@ function recurse(
   expr: ExpressionNode,
   transform: (e: ExpressionNode) => ExpressionNode,
 ): ExpressionNode {
-  // Identity preservation: every case returns `expr` verbatim when no
-  // child was rewritten. The fixpoint loop in `normalizeExpression`
-  // (and any caller that compares results with `===`) relies on this
-  // — without it, every sweep reallocates the entire subtree even
-  // when nothing changed.
+  // Every case returns `expr` itself when no child was rewritten: callers compare with `===`.
   switch (expr.type) {
     case "binary_op": {
       const left = transform(expr.left)
@@ -286,13 +266,7 @@ function recurse(
     case "in":
       if (Array.isArray(expr.values)) {
         const values = expr.values
-        // Fast path: when every value is a leaf ParamNode (the shape
-        // produced by `col.in([1,2,3,…])`), none of the normalize
-        // passes can rewrite it — params have no children for
-        // simplifyNegation / foldConstants / etc. to recurse into.
-        // Skipping the `.map(transform)` for the 100-value case avoids
-        // ~500 wasted transform calls per query (5 normalize passes ×
-        // N values), the dominant cost for large IN-lists.
+        // A list of parameters, the shape `in([1, 2, 3])` builds, holds nothing to rewrite.
         let allParams = true
         for (let i = 0; i < values.length; i++) {
           if (values[i]!.type !== "param") {

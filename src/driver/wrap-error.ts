@@ -13,7 +13,11 @@ export interface ErrorOptions {
   readonly params?: boolean
   /** `false` rejects with the client's own error instead of a `DbError`. Default: true */
   readonly wrapDriverErrors?: boolean
-  /** Adds the caller's stack to a `DbError`; costs about 3 µs per call. Default: true */
+  /**
+   * Adds the caller's stack to a `DbError`. The stack of a statement is taken when it fails, so one
+   * that succeeds costs nothing. The frame of a function that returns the promise without `await` is
+   * missing, and on Bun the frames above it too: write `return await`. Default: true
+   */
   readonly callSite?: boolean
 }
 

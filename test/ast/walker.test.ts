@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest"
 
 import { col, eq, exists, lit } from "../../src/ast/expression.ts"
 import type {
+  BinaryOpNode,
   ColumnRefNode,
   ExpressionNode,
   SelectNode,
   TableRefNode,
 } from "../../src/ast/nodes.ts"
 import { createSelectNode, tableRef } from "../../src/ast/nodes.ts"
-import { ASTWalker } from "../../src/ast/walker.ts"
+import { ASTWalker, mapPreserve } from "../../src/ast/walker.ts"
 import { createDeleteNode, createInsertNode, createUpdateNode } from "../helpers/nodes.ts"
 
 class IdentityWalker extends ASTWalker {}
@@ -29,6 +30,21 @@ class TableRenamingWalker extends ASTWalker {
     return base
   }
 }
+
+describe("mapPreserve", () => {
+  it("returns the same array when nothing changes, and a copy when one item does", () => {
+    const items = [1, 2, 3]
+    expect(mapPreserve(items, (n) => n)).toBe(items)
+    const seen: number[] = []
+    const next = mapPreserve(items, (n) => {
+      seen.push(n)
+      return n === 2 ? 20 : n
+    })
+    expect(next).toEqual([1, 20, 3])
+    expect(items).toEqual([1, 2, 3])
+    expect(seen).toEqual([1, 2, 3])
+  })
+})
 
 describe("ASTWalker", () => {
   describe("identity preservation", () => {
@@ -58,6 +74,47 @@ describe("ASTWalker", () => {
       }
       const out = w.visitSelect(outer)
       expect(out).toBe(outer)
+    })
+  })
+
+  describe("a chain of conditions", () => {
+    const chainOf = (length: number): ExpressionNode => {
+      let chain = eq(col("c0"), lit(0))
+      for (let i = 1; i < length; i++) {
+        const right = eq(col(`c${i}`), lit(i))
+        chain = { type: "binary_op", op: i % 3 === 0 ? "OR" : "AND", left: chain, right }
+      }
+      return chain
+    }
+
+    it("is walked in order, whatever its length, and kept when nothing changes", () => {
+      const seen: string[] = []
+      class Columns extends ASTWalker {
+        override visitExpression(expr: ExpressionNode): ExpressionNode {
+          if (expr.type === "column_ref") seen.push(expr.column)
+          return super.visitExpression(expr)
+        }
+      }
+      const chain = chainOf(20_000)
+      expect(new Columns().visitExpression(chain)).toBe(chain)
+      expect(seen).toEqual(Array.from({ length: 20_000 }, (_, i) => `c${i}`))
+    })
+
+    it("is rebuilt only above the condition that changed, with every field of its links", () => {
+      class Rename extends ASTWalker {
+        override visitExpression(expr: ExpressionNode): ExpressionNode {
+          if (expr.type === "column_ref" && expr.column === "c2") return { ...expr, column: "x" }
+          return super.visitExpression(expr)
+        }
+      }
+      const chain = { ...chainOf(4), injectedBy: "plugin" } as BinaryOpNode & { injectedBy: string }
+      const out = new Rename().visitExpression(chain) as typeof chain
+      expect(out).not.toBe(chain)
+      expect(out).toMatchObject({ op: "OR", injectedBy: "plugin" })
+      expect(out.right).toBe(chain.right)
+      const [middle, was] = [out.left, chain.left] as [BinaryOpNode, BinaryOpNode]
+      expect(middle.left).toBe(was.left)
+      expect(middle.right).toEqual(eq(col("x"), lit(2)))
     })
   })
 

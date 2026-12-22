@@ -157,3 +157,5 @@ The `errors` option of `sumak()`:
 | `params`           | `false` | `true` adds the bound values as `DbError.params` and the refused one as `ValidationError.value` |
 | `wrapDriverErrors` | `true`  | `false` rejects with the client's error instead of a `DbError`                                  |
 | `callSite`         | `true`  | Adds the stack of the code that ran the statement; `false` leaves it out                        |
+
+The stack is taken when the statement fails, so a statement that succeeds costs nothing for it. It names the functions that `await` the query. A function that only returns the promise (`return db.selectFrom("users").select("id").many()`) has no frame of its own, and on Bun the stack ends there: write `return await` where you want that line in the stack.
