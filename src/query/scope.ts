@@ -65,7 +65,10 @@ export type Unambiguous<S, O, K extends string> =
         : unknown
 
 /** Column names that more than one table in scope has. */
-export type AmbiguousName<S> = Exclude<ColumnNames<S>, UniqueName<S>>
+export type AmbiguousName<S> =
+  IsUnion<keyof S> extends false
+    ? never
+    : { [K in ColumnNames<S>]: IsUnion<OwnerOf<S, K>> extends true ? K : never }[ColumnNames<S>]
 
 export type TypeOfColumn<S, K extends string> = {
   [A in keyof S]: K extends keyof S[A] ? S[A][K] : never
