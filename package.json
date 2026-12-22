@@ -178,7 +178,7 @@
     "@electric-sql/pglite": "^0.6.3",
     "@libsql/client": "^0.18.0",
     "@neondatabase/serverless": "^1.2.2",
-    "@opentelemetry/api": "~1.9.0",
+    "@opentelemetry/api": "~1.10.0",
     "@opentelemetry/sdk-trace-base": "^2.12.2",
     "@types/better-sqlite3": "^9.6.0",
     "@types/mssql": "^12.3.2",
