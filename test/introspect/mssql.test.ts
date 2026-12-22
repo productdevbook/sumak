@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { Driver } from "../../src/driver/types.ts"
+import { generateSchemaCode } from "../../src/introspect/generate.ts"
 import { introspectMssql } from "../../src/introspect/mssql.ts"
 import { mockDriver } from "../helpers/driver.ts"
 
@@ -176,6 +177,8 @@ describe("introspectMssql — constraints + indexes", () => {
     expect(idx?.name).toBe("ix_posts_title_active")
     expect(idx?.unique).toBe(true)
     expect(idx?.where).toBe("[deletedAt] IS NULL")
+    expect(idx?.undeclarable).toBeUndefined()
+    expect(generateSchemaCode(schema)).toContain('where: "[deletedAt] IS NULL",')
   })
 
   it("groups a composite FK under constraints.foreignKeys", async () => {

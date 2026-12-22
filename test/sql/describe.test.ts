@@ -188,7 +188,7 @@ describe("the place of an error", () => {
 })
 
 describe("the describing database", () => {
-  const schemaOf = { tables: {}, ddl: [] }
+  const options = { schema: { tables: {}, ddl: [] }, flavor: "mysql", id: "0" } as const
 
   it("must be a PostgreSQL whose query trees sumak knows", async () => {
     let closed = 0
@@ -200,7 +200,7 @@ describe("the describing database", () => {
       }
     }
     await expect(
-      pgSqlFiles.open({ schema: schemaOf, load: async () => ({ PGlite: Older }) }),
+      pgSqlFiles.open({ ...options, load: async () => ({ PGlite: Older }) }),
     ).rejects.toMatchObject({
       option: "dialect",
       message:
@@ -215,7 +215,7 @@ describe("the describing database", () => {
 
   it("must be installed", async () => {
     const load = () => Promise.reject(new Error("not found"))
-    await expect(pgSqlFiles.open({ schema: schemaOf, load })).rejects.toMatchObject({
+    await expect(pgSqlFiles.open({ ...options, load })).rejects.toMatchObject({
       option: "dialect",
       message: expect.stringContaining("add it to devDependencies (not found)"),
     })

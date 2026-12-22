@@ -1,7 +1,17 @@
 # Migrating sumak
 
-Six guides, newest first: [0.7 to 0.8](#07-to-08), [0.6 to 0.7](#06-to-07), [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.3 to 0.4](#03-to-04) and [0.2 to 0.3](#02-to-03). Code marked **Before** is the old version. Code marked **After** compiles against the new one.
+Seven guides, newest first: [0.8 to 0.9](#08-to-09), [0.7 to 0.8](#07-to-08), [0.6 to 0.7](#06-to-07), [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.3 to 0.4](#03-to-04) and [0.2 to 0.3](#02-to-03). Code marked **Before** is the old version. Code marked **After** compiles against the new one.
 
+- [0.8 to 0.9](#08-to-09)
+  - [The config takes the sumak instance](#the-config-takes-the-sumak-instance)
+  - [Statements that lose data need --yes](#statements-that-lose-data-need---yes)
+  - [Renames stop the command](#renames-stop-the-command)
+  - [Output and exit codes of the CLI](#output-and-exit-codes-of-the-cli)
+  - [Database clients](#database-clients)
+  - [Affected rows on SQLite](#affected-rows-on-sqlite)
+  - [Bytes on MySQL and SQL Server](#bytes-on-mysql-and-sql-server)
+  - [Drivers of your own](#drivers-of-your-own)
+  - [New in the CLI](#new-in-the-cli)
 - [0.7 to 0.8](#07-to-08)
   - [The migrate commands](#the-migrate-commands)
   - [Exit codes and output of the CLI](#exit-codes-and-output-of-the-cli)
@@ -65,6 +75,155 @@ Six guides, newest first: [0.7 to 0.8](#07-to-08), [0.6 to 0.7](#06-to-07), [0.5
   - [DDL and migrations](#ddl-and-migrations)
   - [Plugins](#plugins-1)
   - [Types](#types)
+
+## 0.8 to 0.9
+
+The breaking changes of the CLI are in its config, in deploy scripts that apply statements which lose data, and in scripts that read its output. Change the config first: until then every command that reads it stops. Migration files, snapshots, `sumak.sum` and the history table stay as they are.
+
+Without the CLI, check the version of your database client; the other changes to drivers meet few programs.
+
+### The config takes the sumak instance
+
+**`defineConfig` takes `db`, the `sumak()` instance of the app or a function that returns one.** `dialect`, `driver` and `schema` are gone, because the instance has them, and `outFile` is `introspect.outFile`.
+
+**Before**
+
+```ts old
+import { Pool } from "pg"
+import { defineConfig } from "sumak/cli"
+import { pgDriver } from "sumak/drivers/pg"
+
+export default defineConfig({
+  dialect: "pg",
+  driver: () => pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
+  schema: async () => (await import("./src/schema.ts")).schema,
+  outFile: "./src/schema.generated.ts",
+})
+```
+
+**After**
+
+<!-- docs:file src/schema.ts
+import { defineSchema, serial } from "sumak"
+
+export const schema = defineSchema({ tables: { users: { id: serial().primaryKey() } } })
+-->
+
+```ts norun
+import { Pool } from "pg"
+import { sumak } from "sumak"
+import { defineConfig } from "sumak/cli"
+import { pgDriver } from "sumak/drivers/pg"
+import { pgDialect } from "sumak/pg"
+
+import { schema } from "./src/schema.ts"
+
+export default defineConfig({
+  db: () =>
+    sumak({
+      dialect: pgDialect(),
+      driver: pgDriver(new Pool({ connectionString: process.env.DATABASE_URL })),
+      schema,
+    }),
+  introspect: { outFile: "./src/schema.generated.ts" },
+})
+```
+
+- With an old key every command stops: `the config takes the app's sumak instance since 0.9: defineConfig({ db })`.
+- An app that exports its instance can pass it: `defineConfig({ db })`. The CLI closes its driver when the command ends. Plugins, hooks and `onQuery` see no statement of the CLI.
+- `migrate.driver` and `migrate.shadow` are still functions that return a driver.
+- The config is the default export. A named export `config` is not read any more.
+- Without `--config`, two files such as `sumak.config.ts` and `sumak.config.mjs` in one directory are an error.
+
+### Statements that lose data need --yes
+
+**`migrate up` and `migrate push` ask before they run a statement that loses data, and refuse without a terminal.** Add `--yes` to the commands of a deploy that may drop something. `push` needs `--allow-destructive` as well, as before.
+
+**Before**
+
+```bash
+sumak migrate up
+sumak migrate push --allow-destructive
+```
+
+**After**
+
+```bash
+sumak migrate up --yes
+sumak migrate push --allow-destructive --yes
+```
+
+Without the flag a CI job that has such a statement to run applies nothing and exits 1. A run with no such statement works as it did.
+
+### Renames stop the command
+
+**`migrate generate`, `push` and `plan` stop when a table loses a column and gains one of the same type.** They planned a drop and an add. `generate` and `push` ask on a terminal; elsewhere, and in `plan`, the command exits 1 and prints the flags to choose from:
+
+```bash
+sumak migrate generate --name name_users --rename users.fullname=name
+sumak migrate generate --name name_users --no-rename users.fullname --allow-destructive
+```
+
+`migrate.renames` in the config does the same for every environment. See [Renames](./README.md#renames).
+
+### Output and exit codes of the CLI
+
+- Progress lines have no `✓` in front: `up` prints the names of the files on stderr and `1 applied` on stdout.
+- `migrate plan` prints `-- alter_table [destructive]` for a step that loses data, where a line `-- destructive` stood above it. A summary and the rows of each dropped table and column are on stderr.
+- A step of `migrate plan --json` that drops a table or a column has a new key `drops`. The other keys are the same.
+- Exit code 2 also comes from the new flags `plan --check` and `introspect --check`. No command that exited 0 or 1 exits 2 without them.
+- An unexpected error is one `error:` line too; the stack is printed with `--verbose`. The password of a connection string is masked.
+
+### Database clients
+
+**sumak names the versions of the database clients it supports.** They are optional peer dependencies: sumak still installs none. A package manager warns about, or refuses, a client outside its range.
+
+| Client            | Range      |
+| ----------------- | ---------- |
+| `pg`              | `^8.11.0`  |
+| `pg-cursor`       | `^2.10.0`  |
+| `pg-copy-streams` | `>=6 <8`   |
+| `mysql2`          | `^3.16.0`  |
+| `better-sqlite3`  | `>=12 <14` |
+| `mssql`           | `>=11 <13` |
+
+Update an older client:
+
+```bash
+npm install "mysql2@^3.16.0"
+```
+
+### Affected rows on SQLite
+
+**`betterSqlite3Driver` reports 0 affected rows for a statement that writes none.** SQLite keeps the count of the last write, and 0.8 returned that:
+
+```ts old
+await db.executeCompiledNoRows({ sql: "UPDATE users SET name = 'x'", params: [] }) // { affected: 3 }
+await db.executeCompiledNoRows({ sql: "CREATE TABLE t (n INTEGER)", params: [] })
+// 0.8: { affected: 3 }
+// 0.9: { affected: 0 }
+```
+
+### Bytes on MySQL and SQL Server
+
+- `mysql2Driver` gives the client a `Uint8Array` parameter as a `Buffer`. This matters only when you wrap the client and read its values.
+- On SQL Server a null for a `varbinary` column has the type `varbinary` in `CompiledQuery.paramTypes`. A `switch` over `ParamType` needs a case for it.
+
+### Drivers of your own
+
+**`db.connection()` uses the `transaction()` of the driver that `pin()` hands out, when it has one.** Before, sumak sent BEGIN and COMMIT itself. A driver whose `pin()` hands out one without `transaction()` needs no change.
+
+`capabilities.integers` is new and optional, see [Writing a driver](./README.md#writing-a-driver). [`driverContract()`](./README.md#checking-a-driver) of `sumak/testing` checks your driver.
+
+### New in the CLI
+
+- `sumak init` writes a config and a first schema for one of the databases and clients.
+- `sumak doctor` checks the config, the database and the migration files.
+- `--env <name>` takes the keys of `environments.<name>` in the config, and the variable `SUMAK_CONFIG` names the config file.
+- `migrate.renames`, `migrate.typeMigrations` and `migrate.backfill` give the CLI what `diffSchemas()` takes. `introspect.casing` and `introspect.roles` are the defaults of the two flags.
+- `migrate plan --check` is for a job that must find no difference between the schema and the live database, `introspect --check` for a generated schema file that must be up to date.
+
+[CLI](./README.md#cli) describes every command.
 
 ## 0.7 to 0.8
 

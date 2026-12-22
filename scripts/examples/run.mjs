@@ -24,6 +24,19 @@ const json = (body) => ({
 
 /** The requests each server must answer, in order; the last one is a GET answered with 200. */
 const servers = {
+  "bun-sqlite": [
+    { path: "/todos", init: json({ title: "Write a test" }), status: 201 },
+    { path: "/todos/1/done", init: json({}), status: 200 },
+    { path: "/todos", status: 200, contains: '"done":true' },
+  ],
+  "cloudflare-d1": [
+    { path: "/notes", init: json({ author: "ada", body: "hello" }), status: 201 },
+    { path: "/notes", status: 200, contains: '"body":"hello"' },
+  ],
+  deno: [
+    { path: "/entries", init: json({ name: "ada", message: "hello" }), status: 201 },
+    { path: "/entries", status: 200, contains: '"message":"hello"' },
+  ],
   express: [{ path: "/posts?limit=100", status: 200 }],
   fastify: [
     {
@@ -32,6 +45,12 @@ const servers = {
       status: 201,
     },
     { path: "/products/widget-42", status: 200, contains: '"priceCents":2500' },
+  ],
+  hono: [
+    { path: "/products", init: json({ sku: "widget", stock: 2 }), status: 201 },
+    { path: "/orders", init: json({ sku: "widget", quantity: 1 }), status: 201 },
+    { path: "/orders", init: json({ sku: "widget", quantity: 5 }), status: 409 },
+    { path: "/products", status: 200, contains: '"stock":1' },
   ],
   nextjs: [{ path: "/", status: 200, contains: "Tasks" }],
   nitro: [
@@ -131,6 +150,9 @@ try {
   if (example in servers) {
     run("npm", "run", "migrate")
     await answers(servers[example])
+  } else if (example === "sqlite-script") {
+    run("npm", "run", "migrate")
+    run("npm", "start")
   } else if (example === "aws-lambda") {
     cpSync(join(import.meta.dirname, "invoke-lambda.mjs"), join(project, "invoke-lambda.mjs"))
     run("node", "invoke-lambda.mjs")

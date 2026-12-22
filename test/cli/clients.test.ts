@@ -12,6 +12,7 @@ import type { Driver } from "../../src/driver/types.ts"
 import { d1Driver } from "../../src/drivers/d1.ts"
 import type { D1Statement } from "../../src/drivers/d1.ts"
 import { neonHttpDriver } from "../../src/drivers/neon-http.ts"
+import { InternalError } from "../../src/errors.ts"
 import { ConnectionNotSupportedError } from "../../src/errors.ts"
 import { integer } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
@@ -35,6 +36,10 @@ const install = (name: string, version: string): void => {
 }
 
 describe("inRange", () => {
+  it("throws an InternalError for a form peerDependencies does not have", () => {
+    expect(() => inRange("1.0.0", "~1.0.0")).toThrow(InternalError)
+  })
+
   it.each<[string, string, boolean]>([
     ["4.1.1", "^4.1.1", true],
     ["4.1.0", "^4.1.1", false],

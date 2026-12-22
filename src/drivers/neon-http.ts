@@ -80,6 +80,15 @@ function hidePassword(error: unknown): never {
 }
 
 /**
+ * A query of `neon()` is sent when it is awaited. One a wrapper has already sent may reject before
+ * the batch does, and Node ends the process on a rejection nobody handles.
+ */
+function handled(query: PromiseLike<unknown>): PromiseLike<unknown> {
+  if (query instanceof Promise) query.catch(() => {})
+  return query
+}
+
+/**
  * Adapt the function `neon()` of `@neondatabase/serverless` to sumak's {@link Driver}. Every
  * statement is one HTTP request, and `db.batch()` is one request that runs as a transaction.
  *
@@ -117,8 +126,8 @@ export function neonHttpDriver(sql: NeonHttpClient): Driver {
     signal: AbortSignal | undefined,
   ): Promise<Answer> => {
     await ready(signal, undefined)
-    const sent = Promise.resolve(queryOf(text, params, signal)).catch(hidePassword)
-    return (await withSignal(signal, sent)) as Answer
+    const send = async () => queryOf(text, params, signal)
+    return (await withSignal(signal, send().catch(hidePassword))) as Answer
   }
 
   return {
@@ -145,16 +154,17 @@ export function neonHttpDriver(sql: NeonHttpClient): Driver {
       const { signal, isolation, readOnly, deferrable } = options
       await ready(signal, undefined)
       const level = isolation && LEVELS[isolation]
-      const sent = sql.transaction(
-        statements.map(({ sql: text, params }) => queryOf(text, params)),
-        {
-          ...(level === undefined ? {} : { isolationLevel: level }),
-          ...(readOnly === undefined ? {} : { readOnly }),
-          ...(deferrable === undefined ? {} : { deferrable }),
-          ...request(signal),
-        },
-      )
-      const answers = (await withSignal(signal, sent.catch(hidePassword))) as Answer[]
+      const send = async () =>
+        sql.transaction(
+          statements.map(({ sql: text, params }) => handled(queryOf(text, params))),
+          {
+            ...(level === undefined ? {} : { isolationLevel: level }),
+            ...(readOnly === undefined ? {} : { readOnly }),
+            ...(deferrable === undefined ? {} : { deferrable }),
+            ...request(signal),
+          },
+        )
+      const answers = (await withSignal(signal, send().catch(hidePassword))) as Answer[]
       return answers.map(({ rows, rowCount }, i) =>
         statements[i]!.returnsRows ? rows : { affected: rowCount ?? 0 },
       )

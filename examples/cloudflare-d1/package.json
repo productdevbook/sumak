@@ -1,0 +1,24 @@
+{
+  "name": "sumak-example-cloudflare-d1",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 3000",
+    "generate": "sumak migrate generate",
+    "migrate": "sumak migrate generate --name init && wrangler d1 migrations apply sumak-example --local",
+    "migrate:remote": "wrangler d1 migrations apply sumak-example --remote",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "sumak": "^0.9.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "wrangler": "^4.176.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

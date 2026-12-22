@@ -112,6 +112,23 @@ describe("sumak sql types", () => {
   )
 
   it(
+    "takes a file for its own when Git gave it the line ends of Windows",
+    () => {
+      const fixture = project({ "src/gone.sql": "SELECT id FROM users\n" })
+      expect(fixture.sumak("sql", "types").status).toBe(0)
+      for (const name of ["top-spenders", "gone"]) {
+        const path = `src/${name}.d.sql.ts`
+        fixture.write(path, fixture.read(path).replaceAll("\n", "\r\n"))
+      }
+      expect(fixture.sumak("sql", "types", "--check").status).toBe(0)
+      fixture.remove("src/gone.sql")
+      expect(fixture.sumak("sql", "types").status).toBe(0)
+      expect(existsSync(join(fixture.root, "src/gone.d.sql.ts"))).toBe(false)
+    },
+    TIMEOUT,
+  )
+
+  it(
     "removes what it wrote for a file that is gone, and nothing else",
     () => {
       const fixture = project({
@@ -219,7 +236,9 @@ import schema from "./schema.sql.js"
 console.log(sumak({ dialect: pgDialect(), schema }).selectFrom("orders").select("userId").toSQL().sql)
 `,
       )
-      expect(fixture.run("node", ["dist/main.mjs"]).stdout).toBe('SELECT "user_id" FROM "orders"\n')
+      expect(fixture.run("node", ["dist/main.mjs"]).stdout).toBe(
+        'SELECT "user_id" AS "userId" FROM "orders"\n',
+      )
     },
     TIMEOUT,
   )

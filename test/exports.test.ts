@@ -22,6 +22,8 @@ const ENTRIES = [
   "./validate",
   "./testing",
   "./sql",
+  "./sql/plugin",
+  "./sql/register",
   "./cli",
   "./drivers/pg",
   "./drivers/mysql2",

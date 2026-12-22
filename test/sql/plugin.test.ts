@@ -30,11 +30,25 @@ afterAll(() => {
   broken.remove()
 })
 
-type Bundle = (project: SqlProjectFixture, out: string) => Promise<unknown>
+/** Writes the bundle to `out` and names the modules in it and the ones it still imports. */
+type Bundle = (project: SqlProjectFixture, out: string) => Promise<string[]>
+
+interface Chunk {
+  readonly code: string
+  readonly moduleIds: readonly string[]
+  readonly imports: readonly string[]
+  readonly dynamicImports: readonly string[]
+}
+
+const modulesOf = ({ moduleIds, imports, dynamicImports }: Chunk): string[] => [
+  ...moduleIds,
+  ...imports,
+  ...dynamicImports,
+]
 
 const BUNDLERS: Record<string, Bundle> = {
-  esbuild: ({ root }, out) =>
-    esbuild({
+  async esbuild({ root }, out) {
+    const { metafile } = await esbuild({
       absWorkingDir: root,
       entryPoints: [join(root, "src/main.mjs")],
       outfile: out,
@@ -43,8 +57,14 @@ const BUNDLERS: Record<string, Bundle> = {
       platform: "neutral",
       mainFields: ["module"],
       logLevel: "silent",
+      metafile: true,
       plugins: [plugins.esbuildSqlFiles({ tsconfig: join(root, "tsconfig.json") })],
-    }),
+    })
+    return Object.values(metafile.outputs).flatMap(({ inputs, imports }) => [
+      ...Object.keys(inputs),
+      ...imports.map(({ path }) => path),
+    ])
+  },
   async rolldown({ root }, out) {
     const bundle = await rolldown({
       cwd: root,
@@ -52,8 +72,9 @@ const BUNDLERS: Record<string, Bundle> = {
       logLevel: "silent",
       plugins: [plugins.rolldownSqlFiles({ tsconfig: join(root, "tsconfig.json") })],
     })
-    await bundle.write({ file: out, format: "esm" })
+    const { output } = await bundle.write({ file: out, format: "esm" })
     await bundle.close()
+    return modulesOf(output[0])
   },
   async vite({ root }, out) {
     const built = await vite({
@@ -68,8 +89,9 @@ const BUNDLERS: Record<string, Bundle> = {
       },
       plugins: [plugins.viteSqlFiles({ tsconfig: join(root, "tsconfig.json") })],
     })
-    const [{ output }] = [built].flat() as { output: { code: string }[] }[]
+    const [{ output }] = [built].flat() as { output: Chunk[] }[]
     writeFileSync(out, output[0]!.code)
+    return modulesOf(output[0]!)
   },
 }
 
@@ -78,10 +100,12 @@ describe.each(Object.keys(BUNDLERS))("the plugin for %s", (name) => {
     "puts the compiled statement in the bundle, and nothing that describes one",
     async () => {
       const out = join(fixture.root, `${name}.mjs`)
-      await BUNDLERS[name]!(fixture, out)
-      const code = readFileSync(out, "utf8")
-      expect(code).toContain("WHERE u.active = $1")
-      expect(code).not.toMatch(/node:|pglite/)
+      const modules = (await BUNDLERS[name]!(fixture, out)).map((id) => id.replaceAll("\\", "/"))
+      expect(readFileSync(out, "utf8")).toContain("WHERE u.active = $1")
+      expect(modules.filter((id) => /(?:^|\/)dist\/sql\//.test(id))).toEqual([
+        expect.stringMatching(/dist\/sql\/file\.mjs$/),
+      ])
+      expect(modules.filter((id) => /^node:|browser-external|@electric-sql/.test(id))).toEqual([])
       const { status, stdout, stderr } = fixture.run("node", [out])
       expect(stderr).toBe("")
       expect(status).toBe(0)

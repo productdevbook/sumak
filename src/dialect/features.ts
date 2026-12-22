@@ -976,8 +976,8 @@ export const FEATURES = {
   },
   PARTIAL_INDEX: {
     label: "partial index (WHERE)",
-    dialects: ["pg", "sqlite"],
-    since: { pg: "15", sqlite: "3.45" },
+    dialects: ["pg", "sqlite", "mssql"],
+    since: { pg: "15", sqlite: "3.45", mssql: "2019" },
     hint: "Index the whole table.",
   },
   INDEX_INCLUDE: {

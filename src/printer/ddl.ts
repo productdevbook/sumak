@@ -158,6 +158,8 @@ function withoutTopLevelOrder(node: SelectNode): SelectNode {
   }
 }
 
+const FILTER_OPERATORS: ReadonlySet<string> = new Set(["=", "<>", "!=", "<", "<=", ">", ">="])
+
 /** @internal */
 export class DDLPrinter {
   private dialect: SQLDialect
@@ -1437,18 +1439,50 @@ export class DDLPrinter {
     }
 
     if (node.where) {
-      // Partial / filtered index predicate. PG and SQLite (3.8+) both
-      // accept the standard `CREATE INDEX … WHERE <expr>` form with
-      // identical grammar. MySQL has no equivalent at all. MSSQL has
-      // "filtered indexes" with a similar WHERE clause, but the subset
-      // of supported predicates is stricter (no UDFs, no subqueries,
-      // BIT-typed columns only via `IS NOT NULL`, etc.) — rather than
-      // emit something MSSQL parses but silently rejects on edge cases,
-      // we refuse and point at the dialect-specific recipe.
       assertFeature(this.info, "PARTIAL_INDEX")
-      parts.push("WHERE", this.printExpr(node.where))
+      parts.push(
+        "WHERE",
+        this.dialect === "mssql"
+          ? this.printFilter(node.name, node.where)
+          : this.printExpr(node.where),
+      )
     }
     return parts.join(" ")
+  }
+
+  /**
+   * The predicate of a SQL Server filtered index: a column against constants, joined by AND, and no
+   * parameter. Raw SQL is printed as it is.
+   */
+  private printFilter(index: string, node: ExpressionNode): string {
+    const refuse = (): never => {
+      throw new InvalidDdlError(
+        `CREATE INDEX "${index}": SQL Server filters an index by a column compared with a constant, by IN and by IS NULL, joined by AND. Write the WHERE in one of these forms.`,
+      )
+    }
+    const column = (e: ExpressionNode): string =>
+      e.type === "column_ref" ? quoteIdentifier(e.column, "mssql") : refuse()
+    const constant = (e: ExpressionNode): string => {
+      if (e.type === "raw") return this.printExpr(e)
+      const value = e.type === "literal" || e.type === "param" ? e.value : undefined
+      if (typeof value === "bigint") return String(value)
+      return typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+        ? this.printExpr({ type: "literal", value })
+        : refuse()
+    }
+    const conjunct = (e: ExpressionNode): string => {
+      if (e.type === "raw") return this.printExpr(e)
+      if (e.type === "is_null") return `${column(e.expr)} IS${e.negated ? " NOT" : ""} NULL`
+      if (e.type === "in" && !e.negated && Array.isArray(e.values) && e.values.length > 0) {
+        return `${column(e.expr)} IN (${e.values.map(constant).join(", ")})`
+      }
+      if (e.type !== "binary_op") return refuse()
+      if (e.op === "AND") return `${conjunct(e.left)} AND ${conjunct(e.right)}`
+      return FILTER_OPERATORS.has(e.op)
+        ? `${column(e.left)} ${e.op === "!=" ? "<>" : e.op} ${constant(e.right)}`
+        : refuse()
+    }
+    return conjunct(node)
   }
 
   /** Count the rows that have a NULL in `column`, which SET NOT NULL would refuse. */

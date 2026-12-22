@@ -29,6 +29,7 @@ import type { ParsedFile } from "../parse.ts"
 import { columnKeyOf } from "../schema-info.ts"
 import type { SchemaInfo } from "../schema-info.ts"
 import type { Token } from "../tokenize.ts"
+import { returnedAsSelect } from "./returning.ts"
 import { NOT_NULL_FLAG, reportedType, SAMPLE, sameType } from "./types.ts"
 import type { FieldInfo } from "./types.ts"
 
@@ -128,6 +129,7 @@ class MysqlEngine implements SqlEngine {
   readonly #connection: Connection
   readonly #database: string
   readonly #schema: SchemaInfo
+  readonly #flavor: MysqlFlavor
   readonly #name: string
   readonly #views: ReadonlySet<string>
   readonly #columns = new Map<string, FieldInfo>()
@@ -136,14 +138,15 @@ class MysqlEngine implements SqlEngine {
     readonly connection: Connection
     readonly database: string
     readonly schema: SchemaInfo
-    readonly name: string
+    readonly flavor: MysqlFlavor
     readonly version: string
     readonly views: ReadonlySet<string>
   }) {
     this.#connection = parts.connection
     this.#database = parts.database
     this.#schema = parts.schema
-    this.#name = parts.name
+    this.#flavor = parts.flavor
+    this.#name = NAMES[parts.flavor]
     this.version = parts.version
     this.#views = parts.views
   }
@@ -157,10 +160,16 @@ class MysqlEngine implements SqlEngine {
     declared: ReadonlyMap<string, DeclaredType>,
   ): Promise<EngineReport> {
     const statement = render(file)
-    const fields = await this.#ask(file, () => fieldsOf(this.#connection, statement.sql))
+    const outline = outlineOf(file)
+    let fields = await this.#ask(file, () => fieldsOf(this.#connection, statement.sql))
+    if (fields.length === 0 && this.#flavor === "mariadb") {
+      const returned = returnedAsSelect(file, outline)
+      if (returned !== undefined) {
+        fields = await this.#ask(file, () => fieldsOf(this.#connection, returned))
+      }
+    }
     requireDeclared(file, declared, this.#name)
     const { tables, opaque } = await this.#touched(file, declared)
-    const outline = outlineOf(file)
     const trusted = this.#flagHolds(file, tables)
     const columns: ReportedColumn[] = []
     for (const [i, field] of fields.entries()) {
@@ -385,7 +394,7 @@ async function openMysql({ schema, load, flavor, url, id }: EngineOptions): Prom
       connection,
       database,
       schema,
-      name,
+      flavor,
       version: `${name} ${server!.version}`,
       views: new Set(views.map((view) => view.name.toLowerCase())),
     })

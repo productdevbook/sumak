@@ -32,9 +32,20 @@ describe("package.json", () => {
     expect(() => readFileSync(resolve("src/sql/mapper.ts"), "utf8")).not.toThrow()
   })
 
-  it("asks for a database to describe SQL files with, and only as an option", () => {
-    const peers = Object.keys(pkg.peerDependencies)
-    expect(peers).toContain("@electric-sql/pglite")
+  it("asks for PGlite and the clients of its drivers, and only as an option", () => {
+    const peers = [
+      "@electric-sql/pglite",
+      "@libsql/client",
+      "@neondatabase/serverless",
+      "better-sqlite3",
+      "mssql",
+      "mysql2",
+      "pg",
+      "pg-copy-streams",
+      "pg-cursor",
+      "postgres",
+    ]
+    expect(Object.keys(pkg.peerDependencies)).toEqual(peers)
     expect(pkg.peerDependenciesMeta).toEqual(
       Object.fromEntries(peers.map((name) => [name, { optional: true }])),
     )

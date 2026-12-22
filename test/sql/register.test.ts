@@ -130,7 +130,7 @@ console.log(JSON.stringify([
           sql: "SELECT full_name FROM users WHERE id = $1",
           params: [1],
         }),
-        'SELECT "user_id" FROM "orders"',
+        'SELECT "user_id" AS "userId" FROM "orders"',
       ])
     },
     TIMEOUT,

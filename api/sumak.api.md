@@ -3643,10 +3643,11 @@ export declare const FEATURES: {
   };
   readonly PARTIAL_INDEX: {
     readonly label: "partial index (WHERE)";
-    readonly dialects: readonly ["pg", "sqlite"];
+    readonly dialects: readonly ["pg", "sqlite", "mssql"];
     readonly since: {
       readonly pg: "15";
       readonly sqlite: "3.45";
+      readonly mssql: "2019";
     };
     readonly hint: "Index the whole table.";
   };

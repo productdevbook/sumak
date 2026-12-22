@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
+import { InternalError } from "../errors.ts"
 import { INIT_DRIVERS } from "./init-files.ts"
 
 type Ranges = Readonly<Record<string, string>>
@@ -46,7 +47,7 @@ export function inRange(version: string, range: string): boolean {
   const have = versionOf(version)
   return range.split(" ").every((part) => {
     const [, sign, text] = /^(\^|>=|<)(\d+(?:\.\d+){0,2})$/.exec(part) ?? []
-    if (text === undefined) throw new RangeError(`cannot read the version range "${range}"`)
+    if (text === undefined) throw new InternalError(`cannot read the version range "${range}"`)
     const limit = versionOf(text)
     if (sign === "<") return compare(have, limit) < 0
     if (compare(have, limit) < 0) return false

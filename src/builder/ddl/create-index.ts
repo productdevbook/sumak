@@ -89,8 +89,9 @@ export class CreateIndexBuilder {
    * and `eb({...}) => ...` callbacks. The latter is unwrapped to its
    * underlying AST node.
    *
-   * Partial indexes are supported on PG and SQLite; the DDL printer
-   * throws `UnsupportedDialectFeatureError` on MySQL and MSSQL.
+   * Partial indexes are supported on PG, SQLite and SQL Server, which
+   * takes fewer forms of predicate; the DDL printer throws
+   * `UnsupportedDialectFeatureError` on MySQL.
    */
   where(expr: ExpressionNode | Expression<boolean>): CreateIndexBuilder {
     // Expression<boolean> is shaped `{ node: ExpressionNode, ... }`;
