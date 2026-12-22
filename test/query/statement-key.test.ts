@@ -688,6 +688,40 @@ describe("the key of a statement", () => {
     expect(writer.is(tokens)).toBe(false)
   })
 
+  it("does not let a value that is shared pass for the plain one before it", () => {
+    const shared: ExpressionNode = { ...param(0, 1), repeat: {} }
+    const list = (values: ExpressionNode[]) =>
+      where({ type: "in", expr: id, values, negated: false })
+    expect(statementKey(list([one, one]))).toBeDefined()
+    expect(statementKey(list([one, shared]))).toBeUndefined()
+    const rows = (values: ExpressionNode[][]): ASTNode => ({
+      ...createInsertNode(tableRef("users")),
+      columns: ["id"],
+      values,
+    })
+    expect(statementKey(rows([[one], [one]]))).toBeDefined()
+    expect(statementKey(rows([[one], [shared]]))).toBeUndefined()
+  })
+
+  it("tells a bigint of 64 bits from a wider one, also after each other", () => {
+    const list = (...values: bigint[]) =>
+      keyText(
+        statementKey(
+          where({ type: "in", expr: id, values: values.map((v) => param(0, v)), negated: false }),
+        ),
+      )
+    const wide = 2n ** 63n
+    expect(list(1n, 2n)).toBe(list(3n, wide - 1n))
+    expect(new Set([list(1n, 2n), list(1n, wide), list(wide, 1n), list(wide, wide)]).size).toBe(4)
+  })
+
+  it("lets go of the values of a statement it refuses", () => {
+    const writer = new KeyWriter()
+    const raw: ExpressionNode = { type: "raw", sql: "1 = 1", params: [] }
+    expect(writer.write(where(eq(raw, param(0, "private"))))).toBe(false)
+    expect(writer.take()).toEqual([])
+  })
+
   it("gives up on a statement that is too long to look up", () => {
     const conditions = (count: number): ExpressionNode => {
       let expr: ExpressionNode = eq(id, one)

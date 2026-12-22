@@ -376,6 +376,7 @@ export class KeyWriter {
     this.#name(alias)
     this.#statement(node)
     const written = !this.#full()
+    if (!written) this.#params = []
     if (this.#tokens.length > MOST_TOKENS) this.#tokens.length = MOST_TOKENS
     return written
   }

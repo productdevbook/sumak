@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks"
+
 import { describe, expect, it } from "vitest"
 
 import type { ASTNode } from "../../src/ast/nodes.ts"
@@ -353,6 +355,123 @@ describe("a kept statement of a tenant", () => {
     read(db.withContext({ tenant: 2 }))
     read(db.withContext({ tenant: 3 }))
     expect(seen).toBe(2)
+  })
+
+  it("follows an async context through calls that overlap", async () => {
+    const request = new AsyncLocalStorage<number>()
+    const { db } = make("pg", [
+      multiTenant({
+        tables: ["docs"],
+        column: "tenantId",
+        tenantId: () => request.getStore(),
+      }),
+    ])
+    const seen = await Promise.all(
+      Array.from({ length: 8 }, (_, tenant) =>
+        request.run(tenant, async () => {
+          const params: unknown[] = []
+          for (let i = 0; i < 4; i++) {
+            await Promise.resolve()
+            params.push(...read(db).params)
+          }
+          return params
+        }),
+      ),
+    )
+    expect(seen).toEqual(Array.from({ length: 8 }, (_, tenant) => Array(4).fill(tenant)))
+    expect(() => read(db)).toThrow("tenantId() returned undefined")
+  })
+
+  it("does not take a value of the statement for the tenant, however equal they are", () => {
+    const { db } = make("pg", [tenants()])
+    const query = (tenant: number, id: number): CompiledQuery =>
+      db
+        .withContext({ tenant })
+        .selectFrom("docs")
+        .select("id")
+        .where(({ docs }: Loose) => docs.id.eq(id).and(docs.tenantId.eq(id)))
+        .toSQL()
+    for (let i = 0; i < 3; i++) expect(query(5, 5).params).toEqual([5, 5, 5])
+    expect(query(6, 5).params).toEqual([5, 5, 6])
+    expect(query(5, 6).params).toEqual([6, 6, 5])
+  })
+
+  it("is one for each order of the plugins", () => {
+    const deleted = softDelete({ tables: ["docs"], column: "deletedAt" })
+    const orders = [
+      [tenants(), deleted],
+      [deleted, tenants()],
+    ].map((plugins) => make("pg", plugins).db)
+    for (let tenant = 1; tenant < 5; tenant++) {
+      const texts = orders.map((db) => read(db.withContext({ tenant })))
+      expect(texts).toEqual([
+        {
+          sql: 'SELECT "title" FROM "docs" WHERE (("tenantId" = $1) AND ("deletedAt" IS NULL))',
+          params: [tenant],
+        },
+        {
+          sql: 'SELECT "title" FROM "docs" WHERE (("deletedAt" IS NULL) AND ("tenantId" = $1))',
+          params: [tenant],
+        },
+      ])
+    }
+  })
+
+  it("is refused for a view over its table every time, unless the view is named", () => {
+    const withView = schema.views(({ db }) => ({ titles: db.selectFrom("docs").select("title") }))
+    const titles = (unscopedViews: string[]): (() => CompiledQuery) => {
+      const plugin = multiTenant({
+        tables: ["docs"],
+        column: "tenantId",
+        tenantId: 1,
+        unscopedViews,
+      })
+      const db = sumak({
+        dialect: dialects.pg,
+        schema: withView,
+        plugins: [plugin],
+      } as Loose) as Loose
+      return () => db.selectFrom("titles").select("title").toSQL()
+    }
+    const [refused, accepted] = [titles([]), titles(["titles"])]
+    for (let i = 0; i < 4; i++) {
+      expect(refused).toThrow("it is a view over a table this plugin scopes")
+      expect(accepted().sql).toBe('SELECT "title" FROM "titles"')
+    }
+  })
+
+  it("does not let a plugin's filter count for a WHERE, however often it is asked", () => {
+    const { db } = make("pg", [tenants()])
+    const scoped = db.withContext({ tenant: 1 })
+    for (let i = 0; i < 4; i++) {
+      expect(scoped.deleteFrom("docs").allRows().toSQL().params).toEqual([1])
+      expect(() => scoped.deleteFrom("docs").toSQL()).toThrow("allRows()")
+    }
+  })
+
+  it("is not mixed up with a compiled query, which reads the tenant of its call too", async () => {
+    const sent: unknown[][] = []
+    const driver = mockDriver("pg", {
+      connection: "single" as const,
+      query: async (_sql: string, params: readonly unknown[]) => {
+        sent.push([...params])
+        return []
+      },
+      execute: async () => ({ affected: 0 }),
+    })
+    let tenant = 1
+    const plugin = multiTenant({ tables: ["docs"], column: "tenantId", tenantId: () => tenant })
+    const db = sumak({ dialect: dialects.pg, schema, driver, plugins: [plugin] } as Loose) as Loose
+    for (let i = 0; i < 3; i++) read(db)
+    const compiled = db.selectFrom("docs").select("title").toCompiled()
+    for (tenant = 2; tenant < 5; tenant++) {
+      sent.length = 0
+      expect(compiled({}).params).toEqual([tenant])
+      await db.prepared(compiled).many({})
+      await db.selectFrom("docs").select("title").many()
+      await db.transaction((trx: Loose) => trx.selectFrom("docs").select("title").many())
+      expect(sent).toEqual([[tenant], [tenant], [tenant]])
+    }
   })
 
   it("does not hold the context of a call", () => {

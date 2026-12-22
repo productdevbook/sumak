@@ -13,7 +13,7 @@ import type {
   SelectNode,
   UpdateNode,
 } from "../../src/ast/nodes.ts"
-import { createSelectNode, tableRef } from "../../src/ast/nodes.ts"
+import { QueryFlags, createSelectNode, tableRef } from "../../src/ast/nodes.ts"
 import { ASTWalker } from "../../src/ast/walker.ts"
 import {
   bigint,
@@ -287,6 +287,8 @@ const { expr, select } = fc.letrec<Tied>((tie) => {
         limit: count,
         offset: count,
         label: rarely(fc.constantFrom("x", "y")),
+        softDeleteMode: rarely(fc.constantFrom("include" as const, "only" as const)),
+        flags: rarely(fc.constant(QueryFlags.CrossTenantOptOut)),
       })
       .map((parts): SelectNode => ({ ...createSelectNode(), ...parts })),
   }
