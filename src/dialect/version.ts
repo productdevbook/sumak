@@ -110,8 +110,16 @@ export function serverVersion(engine: Engine, reported: string): DialectVersion 
   return year === undefined ? undefined : version(reported, year, 0)
 }
 
+/** The versions the feature table names, read once. */
+const sinceParts = new Map<string, readonly [major: number, minor: number]>()
+
 /** True when `v` is `since` or later; `since` is written like a table entry: "17", "3.53.0", "2022". */
 export function versionAtLeast(v: DialectVersion, since: string): boolean {
-  const [major = "0", minor = "0"] = since.split(".")
-  return compare(v, Number(major), Number(minor)) >= 0
+  let parsed = sinceParts.get(since)
+  if (parsed === undefined) {
+    const [major = "0", minor = "0"] = since.split(".")
+    parsed = [Number(major), Number(minor)]
+    sinceParts.set(since, parsed)
+  }
+  return compare(v, parsed[0], parsed[1]) >= 0
 }

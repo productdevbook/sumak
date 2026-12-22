@@ -247,7 +247,8 @@ interface Core {
   readonly plugins: readonly SumakPlugin[]
   readonly manager: PluginManager
   readonly hooks: Hookable
-  readonly normalize: NormalizeOptions | false
+  /** `undefined` for the defaults. */
+  readonly normalize: NormalizeOptions | false | undefined
   readonly optimize: OptimizeOptions | undefined
   readonly maxParameters: number
   readonly inList: InList
@@ -328,7 +329,7 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
         ? false
         : typeof config.normalize === "object"
           ? config.normalize
-          : {},
+          : undefined,
     optimize: config.optimize,
     maxParameters: Math.min(
       config.maxParameters ?? config.dialect.capabilities.maxParameters,
@@ -638,7 +639,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     options: RunOptions = {},
   ): Promise<CopyResult> {
     const kind = this.#scope?.kind
-    return copyInto(this.#ctx, table, rows, options, {
+    return await copyInto(this.#ctx, table, rows, options, {
       driver: this.driver(),
       context: this.runContext(),
       nested: kind === "transaction" || kind === "savepoint",
@@ -658,7 +659,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     if (!scope && driver.batch && settings === undefined) {
       assertTransactionOptions(this.#core.dialect.name, transaction)
       assertIsolation(driver, transaction.isolation)
-      return runDriverBatch(
+      return await runDriverBatch(
         driver as Driver & Required<Pick<Driver, "batch">>,
         calls,
         options,
@@ -668,7 +669,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     const run = (own: RunOptions, all: TransactionOptions & RunOptions): Promise<unknown[]> =>
       this.transaction((trx) => runSequence(trx.driver(), calls, own, trx.runContext()), all)
     const named = label === undefined ? {} : { label }
-    if (!scope || scope.kind === "pin") return run(named, options)
+    if (!scope || scope.kind === "pin") return await run(named, options)
     // A savepoint takes no options, so its statements share the clock and the signal.
     assertTimeout(timeoutMs)
     if (timeoutMs) assertTimeouts(driver)
@@ -922,12 +923,12 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
       if (guarded) for (const row of rows) delete row[PACKET_COLUMN]
       return this.transformResult(rows)
     }
-    return runQuery(this.driver(), query, transform, options, this.runContext())
+    return await runQuery(this.driver(), query, transform, options, this.runContext())
   }
 
   /** Run a compiled statement that returns no rows. */
   async executeCompiledNoRows(query: CompiledQuery, options?: RunOptions): Promise<ExecuteResult> {
-    return runExecute(this.driver(), query, options, this.runContext())
+    return await runExecute(this.driver(), query, options, this.runContext())
   }
 }
 
@@ -1109,13 +1110,15 @@ function resolveSoftDelete(core: Core, table: string) {
 function lower(core: Core, node: ASTNode, binding?: Binding): ASTNode {
   let ast = runBeforeHooks(core, node)
   if (core.optimize) ast = optimize(ast, core.optimize)
-  const scoped = ast
-  ast = withBinding(
-    binding,
-    () => core.manager.transformNode(scoped),
-    core.context,
-    core.errors?.params === true,
-  )
+  if (core.manager.rewrites()) {
+    const scoped = ast
+    ast = withBinding(
+      binding,
+      () => core.manager.transformNode(scoped),
+      core.context,
+      core.errors?.params === true,
+    )
+  }
   if (core.normalize !== false) ast = normalizeQuery(ast, core.normalize)
 
   assertFiltersRows(ast, core.dialect.name)
@@ -1163,6 +1166,7 @@ function compileWith(
   if (query.params.length > core.maxParameters) {
     assertParameterCount(query.params.length, core.maxParameters, ast, core.dialect.name)
   }
+  if (!core.hooks.hasHook("query:after")) return query
   const after = core.hooks.callHook("query:after", {
     node: ast,
     table: extractTableName(ast, core.schema),
@@ -1181,6 +1185,7 @@ function contextOf(core: Core): { readonly context?: unknown } {
 }
 
 function runBeforeHooks(core: Core, node: ASTNode): ASTNode {
+  if (!core.hooks.hasCompileHooks()) return node
   let ast = node
   const given = contextOf(core)
   const table = extractTableName(ast, core.schema)

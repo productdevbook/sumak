@@ -1,6 +1,7 @@
 import { assertNever } from "../errors.ts"
 import type {
   ASTNode,
+  BinaryOpNode,
   CTENode,
   DeleteNode,
   ExpressionNode,
@@ -18,6 +19,8 @@ import type {
   TableRefNode,
   UpdateNode,
 } from "./nodes.ts"
+
+const isLogical = (node: BinaryOpNode): boolean => node.op === "AND" || node.op === "OR"
 
 /**
  * Base AST transformer — a single place where child traversal for every
@@ -412,6 +415,23 @@ export class ASTWalker {
     return table
   }
 
+  /** AND and OR links are visited in a loop: `visitExpression` sees their operands, not the links. */
+  #visitChain(chain: BinaryOpNode): BinaryOpNode {
+    const links: BinaryOpNode[] = []
+    let first: ExpressionNode = chain
+    while (first.type === "binary_op" && isLogical(first)) {
+      links.push(first)
+      first = first.left
+    }
+    let left = this.visitExpression(first)
+    for (let i = links.length - 1; i >= 0; i--) {
+      const link = links[i]
+      const right = this.visitExpression(link.right)
+      left = left === link.left && right === link.right ? link : { ...link, left, right }
+    }
+    return left as BinaryOpNode
+  }
+
   // ── Expression dispatcher ────────────────────────────────────────
 
   visitExpression(expr: ExpressionNode): ExpressionNode {
@@ -427,6 +447,7 @@ export class ASTWalker {
         return exprs === expr.exprs ? expr : { ...expr, exprs }
       }
       case "binary_op": {
+        if (isLogical(expr)) return this.#visitChain(expr)
         const left = this.visitExpression(expr.left)
         const right = this.visitExpression(expr.right)
         if (left === expr.left && right === expr.right) return expr
@@ -587,12 +608,12 @@ export class CteWalker<Ctes> extends ASTWalker {
  * @internal
  */
 export function mapPreserve<T>(arr: T[], fn: (t: T) => T): T[] {
-  let changed = false
-  const out: T[] = Array.from({ length: arr.length })
+  let out: T[] | undefined
   for (let i = 0; i < arr.length; i++) {
     const next = fn(arr[i])
-    if (next !== arr[i]) changed = true
+    if (next === arr[i]) continue
+    out ??= arr.slice()
     out[i] = next
   }
-  return changed ? out : arr
+  return out ?? arr
 }

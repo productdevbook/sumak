@@ -2,6 +2,7 @@ import type { GraphTableNode } from "../ast/graph-nodes.ts"
 import { checkQueryOptions, checkTableHints, checkTableSample } from "../ast/hints.ts"
 import type { QueryOptions, TableHints } from "../ast/hints.ts"
 import type {
+  ASTNode,
   CTENode,
   ExplainNode,
   ExpressionNode,
@@ -113,7 +114,7 @@ import type {
   ColumnName,
   Unambiguous,
 } from "./scope.ts"
-import { tableProxies, unqualify } from "./scope.ts"
+import { SharedScope, tableProxies, unqualify } from "./scope.ts"
 import type { Equalities } from "./where-eq.ts"
 import { equalities } from "./where-eq.ts"
 import { relationFields } from "./with-relations.ts"
@@ -396,6 +397,9 @@ export class SelectBuilder<
   readonly #ctx: QueryContext
   readonly #state: State
   #built: SelectNode | undefined
+  #scope: SharedScope | undefined
+  /** What `.first()` and `.one()` send; the plan of their rows is cached by this node. */
+  #limited: { 1?: ASTNode; 2?: ASTNode } | undefined
 
   /** @internal use `QueryRoot.selectFrom()` */
   constructor(ctx: QueryContext, state: State) {
@@ -404,21 +408,43 @@ export class SelectBuilder<
   }
 
   #next<S2 = S, O2 = O, D2 = D>(patch: Partial<State>): SelectBuilder<S2, O2, D2, Dia, F> {
-    return new SelectBuilder<S2, O2, D2, Dia, F>(this.#ctx, { ...this.#state, ...patch })
+    return this.#into({ ...this.#state, ...patch })
+  }
+
+  #into<S2 = S, O2 = O, D2 = D>(state: State): SelectBuilder<S2, O2, D2, Dia, F> {
+    const st = this.#state
+    const next = new SelectBuilder<S2, O2, D2, Dia, F>(this.#ctx, state)
+    if (
+      state.from === st.from &&
+      state.joins === st.joins &&
+      state.ctes === st.ctes &&
+      state.outerCtes === st.outerCtes
+    ) {
+      next.#scope = this.#shared()
+    }
+    return next
+  }
+
+  #shared(): SharedScope {
+    return (this.#scope ??= new SharedScope(() => this.#read()))
   }
 
   #ctes(): VisibleCte[] {
     return [...this.#state.outerCtes, ...toArray(this.#state.ctes)]
   }
 
-  #sources(extra?: ScopeRef): ScopeSource[] {
+  #sources(): readonly ScopeSource[] {
+    return this.#shared().sources
+  }
+
+  #read(extra?: ScopeRef): ScopeSource[] {
     const { from, joins } = this.#state
     const refs = [from, ...toArray(joins).map((j) => j.table), extra]
     return scopeSources(refs, this.#ctx.schema, this.#ctes())
   }
 
   #tables(extra?: ScopeRef): () => unknown {
-    return () => tableProxies(this.#sources(extra))
+    return () => (extra === undefined ? this.#shared().tables : tableProxies(this.#read(extra)))
   }
 
   /** The nodes of names a clause takes, which may also be the aliases of the select list. */
@@ -477,7 +503,7 @@ export class SelectBuilder<
     }
     let columns = this.#state.columns
     for (const node of added) columns = push(columns, node)
-    return this.#next({ columns })
+    return this.#into({ ...this.#state, columns })
   }
 
   #addFields(fields: unknown, into: ExpressionNode[]): void {
@@ -698,11 +724,10 @@ export class SelectBuilder<
   where(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia, F> {
     const node = predicateNode(predicate, ".where", this.#tables())
     const current = this.#state.where
-    return this.#next({
-      where: current
-        ? Object.freeze({ type: "binary_op", op: "AND", left: current, right: node })
-        : node,
-    })
+    const where: ExpressionNode = current
+      ? Object.freeze({ type: "binary_op", op: "AND", left: current, right: node })
+      : node
+    return this.#into({ ...this.#state, where })
   }
 
   /**
@@ -840,7 +865,7 @@ export class SelectBuilder<
         : this.#named([by]).map((n) => orderNode(new OrderTerm(n, direction, nulls)))
     let orderBy = this.#state.orderBy
     for (const term of terms) orderBy = push(orderBy, term)
-    return this.#next({ orderBy })
+    return this.#into({ ...this.#state, orderBy })
   }
 
   /**
@@ -872,7 +897,8 @@ export class SelectBuilder<
     n: number | PlaceholderMarker,
     options?: { withTies?: boolean },
   ): SelectBuilder<S, O, D, Dia, F> {
-    return this.#next({
+    return this.#into({
+      ...this.#state,
       limit: rowCountNode(n, ".limit()"),
       withTies: options?.withTies === true,
     })
@@ -890,7 +916,7 @@ export class SelectBuilder<
    * ```
    */
   offset(n: number | PlaceholderMarker): SelectBuilder<S, O, D, Dia, F> {
-    return this.#next({ offset: rowCountNode(n, ".offset()") })
+    return this.#into({ ...this.#state, offset: rowCountNode(n, ".offset()") })
   }
 
   /**
@@ -1512,7 +1538,8 @@ export class SelectBuilder<
       ...(onNode ? { on: onNode } : {}),
       ...(lateral ? { lateral: true } : {}),
     })
-    return this.#next<unknown, O, D>({
+    return this.#into<unknown, O, D>({
+      ...this.#state,
       joins: push(this.#state.joins, join),
       aliases: push(this.#state.aliases, alias),
       sourceCount: this.#state.sourceCount + 1,
@@ -1976,7 +2003,7 @@ export class SelectBuilder<
    */
   async one(options?: OneOptions): Promise<O> {
     const exec = this.#executor()
-    const ast = bounded(this.build(), 2)
+    const ast = this.#boundedBy(2)
     const row = await runOne(
       exec.driver(),
       this.#ctx.compile(ast),
@@ -1999,7 +2026,7 @@ export class SelectBuilder<
   async first(options?: RunOptions): Promise<O | null> {
     if (this.#state.reversed) return this.#checked((await this.#fetch(options)).at(0) ?? null)
     const exec = this.#executor()
-    const ast = bounded(this.build(), 1)
+    const ast = this.#boundedBy(1)
     const row = await runFirst(
       exec.driver(),
       this.#ctx.compile(ast),
@@ -2008,6 +2035,11 @@ export class SelectBuilder<
       exec.runContext?.(),
     )
     return this.#checked(row)
+  }
+
+  #boundedBy(n: 1 | 2): ASTNode {
+    const limited = (this.#limited ??= {})
+    return (limited[n] ??= bounded(this.build(), n))
   }
 
   async #checked(row: Row | null): Promise<O | null> {
@@ -2026,7 +2058,7 @@ export class SelectBuilder<
    * ```
    */
   async count(options?: RunOptions): Promise<number> {
-    return runCount(this.#ctx, countOf(this.build(), this.#sources()), options)
+    return await runCount(this.#ctx, countOf(this.build(), this.#sources()), options)
   }
 
   /**
@@ -2510,7 +2542,7 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect, Source = any> {
     where?: Predicate<{ [K in TableAlias<T>]: SelectRow<D, T> }>,
     options?: RunOptions,
   ): Promise<number> {
-    return runCount(this.#ctx, this.#countRows(table, where), options)
+    return await runCount(this.#ctx, this.#countRows(table, where), options)
   }
 
   /**

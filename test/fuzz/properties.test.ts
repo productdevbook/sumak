@@ -105,18 +105,14 @@ const DIALECTS = [
 ] as const
 
 describe("normalize idempotence (expression)", () => {
-  // `normalizeExpression` runs its sub-pass sequence to fixed point
-  // internally (see the loop in `src/normalize/expression.ts`).
-  // After PR-this, every sub-pass + `recurse` preserves `===`
-  // identity on no-op cases, so the `result === previous` exit
-  // condition actually fires and the loop terminates early for
-  // already-normalized inputs. A second call must be a no-op.
+  // One walk from the leaves up reaches the normal form, so a second call finds nothing to do and
+  // returns the same object.
   it("normalizeExpression(normalize(x)) ≡ normalizeExpression(x) for random ASTs", () => {
     fc.assert(
       fc.property(exprArb, (expr) => {
         const once = normalizeExpression(expr)
         const twice = normalizeExpression(once)
-        expect(twice).toEqual(once)
+        expect(twice).toBe(once)
       }),
       { numRuns: 300 },
     )
@@ -129,7 +125,7 @@ describe("normalize idempotence (query)", () => {
       fc.property(selectArb, (sel) => {
         const once = normalizeQuery(sel)
         const twice = normalizeQuery(once)
-        expect(twice).toEqual(once)
+        expect(twice).toBe(once)
       }),
       { numRuns: 200 },
     )

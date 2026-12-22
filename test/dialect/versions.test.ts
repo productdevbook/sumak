@@ -4,6 +4,7 @@ import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import { versionAtLeast } from "../../src/dialect/version.ts"
 import { InvalidConfigError } from "../../src/errors.ts"
 
 describe("dialect versions", () => {
@@ -100,6 +101,16 @@ describe("dialect versions", () => {
     expect(() => (sqliteDialect as (o: unknown) => unknown)({ flavour: 1 })).toThrow(
       InvalidConfigError,
     )
+  })
+
+  it("versionAtLeast() compares major and minor, the first time and the next", () => {
+    const { version } = sqliteDialect({ version: "3.46.1" })
+    for (let i = 0; i < 2; i++) {
+      expect(versionAtLeast(version, "3.46")).toBe(true)
+      expect(versionAtLeast(version, "3.9")).toBe(true)
+      expect(versionAtLeast(version, "3.53.0")).toBe(false)
+      expect(versionAtLeast(version, "4")).toBe(false)
+    }
   })
 
   it("the dialect value is frozen", () => {

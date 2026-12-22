@@ -273,7 +273,6 @@ async function send<T>(
   query: CompiledQuery,
   statement: Sent,
   context: RunContext | undefined,
-  site: CallSite | undefined,
   run: () => Promise<T>,
   endExtras: (result: T) => { rowCount?: number; affected?: number },
 ): Promise<T> {
@@ -285,6 +284,7 @@ async function send<T>(
   try {
     result = await run()
   } catch (cause) {
+    const site = callSite(context, send)
     const error = failure(cause, driver, query, statement, context, site)
     if (base) emit({ ...base, phase: "error", durationMs: now() - start, error })
     throw error
@@ -335,7 +335,6 @@ export async function runQuery(
   options?: DriverCallOptions,
   context?: RunContext,
 ): Promise<Row[]> {
-  const site = callSite(context, runQuery)
   const statement = sent(driver, query, options, context, transform.hints)
   const rows = await send(
     "query",
@@ -343,7 +342,6 @@ export async function runQuery(
     query,
     statement,
     context,
-    site,
     () => driver.query(statement.sql, query.params, statement.call),
     (r) => ({ rowCount: r.length }),
   )
@@ -358,15 +356,13 @@ export async function runCopy(
   options?: DriverCallOptions,
   context?: RunContext,
 ): Promise<number> {
-  const site = callSite(context, runCopy)
   const statement = sent(driver, query, options, context)
-  return send(
+  return await send(
     "execute",
     driver,
     query,
     statement,
     context,
-    site,
     () => driver.copy!(statement.sql, chunks, statement.call),
     (affected) => ({ affected }),
   )
@@ -403,15 +399,13 @@ export async function runExecute(
   options?: DriverCallOptions,
   context?: RunContext,
 ): Promise<ExecuteResult> {
-  const site = callSite(context, runExecute)
   const statement = sent(driver, query, options, context)
-  return send(
+  return await send(
     "execute",
     driver,
     query,
     statement,
     context,
-    site,
     () => driver.execute(statement.sql, query.params, statement.call),
     (r) => ({ affected: r.affected }),
   )

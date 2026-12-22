@@ -231,7 +231,32 @@ export function positions(count: number): readonly number[] {
   return Array.from({ length: count }, (_, i) => i)
 }
 
-const INFO: unique symbol = Symbol("sumak.statement")
+const Itself = function (target: object): object {
+  return target
+} as unknown as new (target: object) => object
+
+/**
+ * Stamps a private field on an object it did not make: no spread, equality check or key listing
+ * sees it, and it costs a fraction of a non-enumerable property.
+ */
+class Described extends Itself {
+  #info: StatementInfo
+
+  constructor(target: object, info: StatementInfo) {
+    super(target)
+    this.#info = info
+  }
+
+  static set(target: object, info: StatementInfo): object {
+    if (!(#info in target)) return new Described(target, info)
+    target.#info = info
+    return target
+  }
+
+  static get(target: object): StatementInfo | undefined {
+    return #info in target ? target.#info : undefined
+  }
+}
 
 /** Attaches `info` where neither a spread nor an equality check sees it. */
 export function describeStatement(
@@ -240,13 +265,9 @@ export function describeStatement(
 ): CompiledQuery {
   if (info === undefined) return query
   const target = Object.isExtensible(query) ? query : { ...query }
-  return Object.defineProperty(target, INFO, {
-    value: info,
-    enumerable: false,
-    configurable: true,
-  })
+  return Described.set(target, info) as CompiledQuery
 }
 
 export function statementInfoOf(query: CompiledQuery): StatementInfo | undefined {
-  return (query as { readonly [INFO]?: StatementInfo })[INFO]
+  return Described.get(query)
 }

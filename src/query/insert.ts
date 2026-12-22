@@ -62,6 +62,7 @@ import {
   conflictKeysOf,
   defaultEntries,
   hasThunks,
+  thunkColumns,
   onUpdateAssignments,
   Runner,
   assignments,
@@ -642,6 +643,7 @@ export class InsertBuilder<
     if (this.#built) return this.#built
     const st = this.#state
     const target = writeTarget(this.#ctx, st.table)
+    const thunks = st.rows.length > 0 ? thunkColumns(target, "defaultFn") : []
     let columns: string[] = []
     let values: ExpressionNode[][] = []
     let source: SelectNode | undefined
@@ -649,13 +651,17 @@ export class InsertBuilder<
       columns = [...st.source.columns]
       source = alignColumns(st.source.columns, st.source.query)
     } else if (st.rows.length > 0) {
-      const rows = st.rows.map((row) => [
-        ...row,
-        ...defaultEntries(
-          target,
-          row.map(([c]) => c),
-        ),
-      ])
+      const rows =
+        thunks.length === 0
+          ? st.rows
+          : st.rows.map((row) => [
+              ...row,
+              ...defaultEntries(
+                target,
+                row.map(([c]) => c),
+                thunks,
+              ),
+            ])
       const seen = new Set<string>()
       for (const row of rows) for (const [c] of row) seen.add(c)
       columns = [...seen]
@@ -675,6 +681,8 @@ export class InsertBuilder<
         )
       }
       values = rows.map((row) => {
+        if (!missing && row.every(([c], i) => c === columns[i]))
+          return row.map(([, value]) => value)
         const byColumn = new Map(row)
         return columns.map((c) => byColumn.get(c) ?? DEFAULT_NODE)
       })
@@ -700,7 +708,7 @@ export class InsertBuilder<
     if (st.conflict) this.#applyConflict(node, st.conflict, target)
     const built = deepFreeze(node)
     const dynamic =
-      (st.rows.length > 0 && hasThunks(target, "defaultFn")) ||
+      thunks.length > 0 ||
       (st.conflict?.action.kind === "update" && hasThunks(target, "onUpdateFn"))
     if (!dynamic) this.#built = built
     return built

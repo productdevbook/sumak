@@ -90,6 +90,11 @@ export class PluginManager extends ASTWalker {
     return result
   }
 
+  /** Whether any plugin rewrites statements. */
+  rewrites(): boolean {
+    return this.hasTransformNode
+  }
+
   private applyPluginChain(node: ASTNode): ASTNode {
     let result = node
     for (const plugin of this.plugins) {
