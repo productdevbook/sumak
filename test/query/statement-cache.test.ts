@@ -2,16 +2,20 @@ import { describe, expect, it } from "vitest"
 
 import { statementInfoOf } from "../../src/driver/statement.ts"
 import type { DriverCapabilities } from "../../src/driver/types.ts"
-import { ParameterLimitError } from "../../src/errors.ts"
+import { AllRowsError, ParameterLimitError } from "../../src/errors.ts"
 import { multiTenant } from "../../src/plugin/factories.ts"
 import type { SumakPlugin } from "../../src/plugin/types.ts"
 import { and, exists, or, val } from "../../src/query/expression.ts"
 import {
+  caseOn,
+  case_,
   concat,
   count,
   greatest,
   jsonBuildObject,
   percentileCont,
+  position,
+  power,
   rowNumber,
   sum,
   upper,
@@ -99,6 +103,8 @@ function outcome(compile: () => CompiledQuery): Outcome {
       label: info?.label,
     }
   } catch (error) {
+    // Both sides of a comparison would have it.
+    if (error instanceof ReferenceError) throw error
     return { error: String(error) }
   }
 }
@@ -182,6 +188,36 @@ const queries: Record<string, Make> = {
       .selectFrom("users")
       .select("id")
       .where(({ users }: Loose) => sql`${users.id} > ${n}`),
+  "a SQL template around conditions with values": (db, n) =>
+    db
+      .selectFrom("users")
+      .select(({ users }: Loose) => ({ id: users.id, zero: sql`0`, at: sql`strpos(name, '@')` }))
+      .where(
+        ({ users }: Loose) =>
+          sql`${users.seenAt.gte(day(n))} AND NOT (${users.name.eq(`n${n}`)} OR ${users.age} > 2)`,
+      ),
+  "a SQL template with a query in it": (db, n) =>
+    db
+      .selectFrom("users")
+      .select("id")
+      .where(({ users }: Loose) => {
+        const titled = db
+          .selectFrom("posts")
+          .select("id")
+          .where(({ posts }: Loose) => and(posts.userId.eq(users.id), posts.title.eq(`t${n}`)))
+        return sql`NOT ${exists(titled)}`
+      }),
+  "CASE, POSITION and POWER": (db, n) =>
+    db.selectFrom("users").select(({ users }: Loose) => ({
+      group: case_()
+        .when(users.age.gte(n), n % 2 === 0 ? n : 1.5)
+        .else_(sql`0`)
+        .end(),
+      word: caseOn(users.age).when(n, `n${n}`).end(),
+      at: position(sql<string>`'@'`, users.name),
+      found: position(`n${n}`, users.name),
+      size: power(sql<number>`2`, n === 3 ? 2 ** 40 : n),
+    })),
   "a grouped expression used again": (db, n) =>
     db
       .selectFrom("users")
@@ -341,6 +377,9 @@ describe.each(names)("statements compiled again on %s", (name) => {
     "an upsert",
     "a merge",
     "a lock",
+    "a SQL template around conditions with values",
+    "a SQL template with a query in it",
+    "an insert with a column left out",
   ])("%s is not printed a third time", (title) => {
     const { db, printers } = counting(name)
     const run = (n: number): Outcome => outcome(() => queries[title]!(db, n).toSQL())
@@ -351,6 +390,19 @@ describe.each(names)("statements compiled again on %s", (name) => {
     const last = run(4)
     if (last.query !== undefined) expect(printers()).toBe(before)
     expect(last).toEqual(outcome(() => queries[title]!(make(name), 4).toSQL()))
+  })
+})
+
+describe("the rows of an insert that leave out the same column", () => {
+  it("are DEFAULT there in every call", () => {
+    const db = make("pg")
+    for (const n of [1, 2, 3]) {
+      const rows = [{ name: "a", age: n }, { name: "b" }, { name: `c${n}` }]
+      expect(db.insertInto("users").values(rows).toSQL()).toEqual({
+        sql: 'INSERT INTO "users" ("name", "age") VALUES ($1, $2), ($3, DEFAULT), ($4, DEFAULT)',
+        params: ["a", n, "b", `c${n}`],
+      })
+    }
   })
 })
 
@@ -490,6 +542,22 @@ const lookalikes: Record<string, Make> = {
     const pairs = db.selectFrom("pairs").select("a")
     return pairs.union(pairs).union(pairs)
   },
+  "SQL text": (db) => db.selectFrom("pairs").select({ v: sql`a` }),
+  "SQL text with a separator": (db) => db.selectFrom("pairs").select({ v: sql`1:a` }),
+  "SQL text that is a literal": (db) => db.selectFrom("pairs").select({ v: sql`'a'` }),
+  "a literal": (db) => db.selectFrom("pairs").select({ v: sql.lit("a") }),
+  "a literal in SQL text": (db) => db.selectFrom("pairs").select({ v: sql`${sql.lit("a")}` }),
+  "a value in SQL text": (db) => db.selectFrom("pairs").select({ v: sql`${"a"}` }),
+  "another value in SQL text": (db) => db.selectFrom("pairs").select({ v: sql`${"b"}` }),
+  "a column in SQL text": (db) =>
+    db.selectFrom("pairs").select(({ pairs }: Loose) => ({ v: sql`${pairs.a}` })),
+  "another column in SQL text": (db) =>
+    db.selectFrom("pairs").select(({ pairs }: Loose) => ({ v: sql`${pairs.b}` })),
+  "a call in SQL text": (db) =>
+    db.selectFrom("pairs").select(({ pairs }: Loose) => ({ v: sql`(${upper(pairs.a)})` })),
+  "another call in SQL text": (db) =>
+    db.selectFrom("pairs").select(({ pairs }: Loose) => ({ v: sql`(${upper(pairs.b)})` })),
+  "a name in SQL text": (db) => db.selectFrom("pairs").select({ v: sql.id("a") }),
   "label x": (db) => db.selectFrom("pairs").select("a").label("x"),
   "label y": (db) => db.selectFrom("pairs").select("a").label("y"),
 }
@@ -586,7 +654,7 @@ describe("statementKey", () => {
     const db = make("pg")
     const users = db.selectFrom("users").select("id")
     for (const query of [
-      users.where(() => sql`true`),
+      users.where(() => sql`${1} = 1`),
       users.distinctOn("name").orderBy("name"),
       users.innerJoin(values("v", [{ n: 1 }]), ({ users: u, v }: Loose) => v.n.eq(u.id)),
       users.union(db.with("p", users).selectFrom("p").select("id")),
@@ -733,6 +801,17 @@ describe("what still happens for a statement whose text is kept", () => {
     for (let i = 0; i < 3; i++) {
       expect(() => db.update("users").set({ age: 1 }).toSQL()).toThrow()
       expect(() => db.deleteFrom("users").toSQL()).toThrow()
+    }
+  })
+
+  it("refuses SQL text that is true as the condition of a write, after one that is not", () => {
+    const db = make("pg")
+    const by = (at: Loose, text: string): { toSQL(): CompiledQuery } =>
+      at.deleteFrom("users").where(() => sql.unsafe(text))
+    warm(() => by(db, "age > 1"))
+    for (let i = 0; i < 3; i++) {
+      expect(() => by(db, "1 = 1").toSQL()).toThrow(AllRowsError)
+      expect(by(db, "age > 1").toSQL().sql).toBe('DELETE FROM "users" WHERE age > 1')
     }
   })
 

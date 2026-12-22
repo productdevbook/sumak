@@ -174,11 +174,11 @@ const expressions = {
     },
   ),
   raw: sample<RawNode>({ type: "raw", sql: "DEFAULT", params: [] }, where, {
-    sql: ["TRUE"],
+    sql: ["TRUE", "default", "DEFAULT ", ""],
     params: [[1]],
     // Printed by nothing; the label of the statement is on its own node.
     label: [],
-    exprs: [[id]],
+    exprs: [[id], [name], [id, id], [one], [text]],
     repeat: [{}],
   }),
   subquery: sample<SubqueryNode>({ type: "subquery", query: other }, where, {
@@ -722,9 +722,24 @@ describe("the key of a statement", () => {
 
   it("lets go of the values of a statement it refuses", () => {
     const writer = new KeyWriter()
-    const raw: ExpressionNode = { type: "raw", sql: "1 = 1", params: [] }
+    const raw: ExpressionNode = { type: "raw", sql: "1 = 1", params: ["private"] }
     expect(writer.write(where(eq(raw, param(0, "private"))))).toBe(false)
     expect(writer.take()).toEqual([])
+  })
+
+  it("leaves out a template with values of its own, or whose values are shared", () => {
+    const raw: ExpressionNode = { type: "raw", sql: "now()", params: [] }
+    const cell = (value: ExpressionNode): ASTNode => ({
+      ...createInsertNode(tableRef("users")),
+      columns: ["id"],
+      values: [[value]],
+    })
+    for (const place of [where, cell]) {
+      expect(statementKey(place(raw))).toBeDefined()
+      expect(statementKey(place({ ...raw, params: [1] }))).toBeUndefined()
+      expect(statementKey(place({ ...raw, repeat: {} }))).toBeUndefined()
+      expect(statementKey(place({ ...raw, exprs: [{ ...raw, params: [1] }] }))).toBeUndefined()
+    }
   })
 
   it("gives up on a statement that is too long to look up", () => {

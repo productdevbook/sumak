@@ -5,37 +5,32 @@ import { deriveResultContext } from "../plugin/result-context.ts"
 import { schemaTableKeys } from "../plugin/table-key.ts"
 import type { CompiledQuery } from "../types.ts"
 import type { QueryContext } from "./context.ts"
+import { unqualify } from "./unqualify.ts"
 
 /**
  * A statement as its builder has put it together, and the last step to the node that is compiled:
- * the columns lose the qualifier `alias`. A statement whose text is known does not take that step.
+ * the columns lose the qualifier `alias`. A statement whose text is known does not take that step, and
+ * one that nothing outside sumak sees takes it where its parameters get their codecs.
  */
 export class Draft<N extends ASTNode = ASTNode> {
   readonly raw: N
   readonly alias: string | undefined
-  readonly #unqualify: ((node: any, alias: string) => ASTNode) | undefined
   #node: N | undefined
 
-  constructor(raw: N, alias?: string, unqualify?: (node: any, alias: string) => ASTNode) {
+  constructor(raw: N, alias?: string) {
     this.raw = raw
-    this.alias = unqualify === undefined ? undefined : alias
-    this.#unqualify = unqualify
+    this.alias = alias
   }
 
   get node(): N {
-    return (this.#node ??= this.finished(this.raw))
-  }
-
-  /** The last step for a copy of `raw`. */
-  finished(raw: ASTNode): N {
-    const { alias } = this
-    return (alias === undefined ? raw : this.#unqualify!(raw, alias)) as N
+    const { raw, alias } = this
+    return (this.#node ??= alias === undefined ? raw : unqualify(raw, alias))
   }
 
   /** The same statement with a LIMIT of `n`, when it has none. */
   bounded(n: number): Draft<N> {
     const raw = bounded(this.raw, n) as N
-    return raw === this.raw ? this : new Draft(raw, this.alias, this.#unqualify)
+    return raw === this.raw ? this : new Draft(raw, this.alias)
   }
 }
 

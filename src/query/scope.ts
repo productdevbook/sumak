@@ -1,11 +1,10 @@
-import type { ColumnRefNode, ExpressionNode, SelectNode } from "../ast/nodes.ts"
-import { ASTWalker } from "../ast/walker.ts"
+import type { ExpressionNode } from "../ast/nodes.ts"
 import { InvalidQueryError, UnknownAliasError, UnknownColumnError } from "../errors.ts"
 import type { Problem } from "../problem.ts"
 import type { Computed, Plain } from "../schema/types.ts"
 import { column } from "./expression.ts"
 import type { Expression } from "./expression.ts"
-import { sharedRows } from "./known-columns.ts"
+import { sharedOf } from "./known-columns.ts"
 import type { ScopeSource } from "./known-columns.ts"
 
 /** The tables a query can see: alias -> the row that alias contributes. */
@@ -94,7 +93,25 @@ type UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) exten
 /** The row `selectAll()` returns: every column of every table in scope, without computed fields. */
 export type AllColumns<S> = Merge<UnionToIntersection<StoredScope<S>[keyof S]>, {}>
 
+/**
+ * The tables a callback gets. The one table of a statement that reads a table of the schema and
+ * nothing else is made once for each alias.
+ */
 export function tableProxies(sources: readonly ScopeSource[]): unknown {
+  const [source] = sources
+  const shared = sources.length === 1 ? sharedOf(source!.columns)?.tables : undefined
+  if (shared === undefined) return proxyOf(sources)
+  const { alias, columns } = source!
+  let tables = shared.get(alias)
+  if (tables === undefined) {
+    // Not `source`: it holds the queries of the statement.
+    tables = proxyOf([{ alias, columns }])
+    if (shared.size < MOST_ALIASES) shared.set(alias, tables)
+  }
+  return tables
+}
+
+function proxyOf(sources: readonly ScopeSource[]): object {
   const find = (alias: string | symbol) =>
     typeof alias === "string" ? sources.find((s) => s.alias === alias) : undefined
   return new Proxy(Object.create(null) as object, {
@@ -114,6 +131,10 @@ export function tableProxies(sources: readonly ScopeSource[]): unknown {
         ? undefined
         : { enumerable: true, configurable: true, value: columnsOf(source) }
     },
+    // Other statements may have it too: nothing a callback does to it stays.
+    defineProperty: () => true,
+    preventExtensions: () => false,
+    setPrototypeOf: () => false,
   })
 }
 
@@ -152,7 +173,7 @@ type Row = Readonly<Record<string, Expression<unknown>>>
  * is made once for each alias, so its columns are too.
  */
 export function columnsOf(source: ScopeSource): Row {
-  const shared = sharedRows(source.columns)
+  const shared = sharedOf(source.columns)?.rows
   if (shared === undefined) return rowOf(source)
   let row = shared.get(source.alias)
   if (row === undefined) {
@@ -207,39 +228,4 @@ export function computedNode(
     throw new InvalidQueryError(`"${name}" is ambiguous: select it with a callback`)
   }
   return columnsOf(owners[0]!)[name]!.node
-}
-
-/**
- * Drops the table qualifier from every column of one SELECT whose sources are a single table.
- * It stops at nested SELECTs: those were finished by their own builders, and a column in them that
- * names an outer table is a correlation that has to stay qualified.
- */
-class Unqualify extends ASTWalker {
-  #alias: string
-  #entered = false
-
-  constructor(alias: string) {
-    super()
-    this.#alias = alias
-  }
-
-  override visitSelect(node: SelectNode): SelectNode {
-    if (this.#entered) return node
-    this.#entered = true
-    return super.visitSelect(node)
-  }
-
-  override visitExpression(expr: ExpressionNode): ExpressionNode {
-    if (expr.type === "column_ref" && expr.table === this.#alias) {
-      const bare: ColumnRefNode = Object.freeze({ ...expr, table: undefined })
-      return bare
-    }
-    // The text around an embedded column can open a SELECT, where the bare name is another table's.
-    if (expr.type === "raw") return expr
-    return super.visitExpression(expr)
-  }
-}
-
-export function unqualify(node: SelectNode, alias: string): SelectNode {
-  return new Unqualify(alias).visitSelect(node)
 }
