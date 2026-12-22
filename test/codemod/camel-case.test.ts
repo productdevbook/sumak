@@ -126,6 +126,79 @@ db.mergeInto("posts").using("users", "s", ({ posts, s }) => posts.authorId.eq(s.
     expect(places).toEqual([])
   })
 
+  it("leaves a name that is bound again, and what comes after the statement has run", () => {
+    const code = `import { db } from "./db.ts"
+db.selectFrom("users").select("id").where(({ users }) => or(...people.map((users) => users.full_name))).many()
+db.selectFrom("users").select("id").where((t) => { for (const t of list) use(t.users.full_name); return ok }).many()
+db.selectFrom("users").select("id").$if(on, (q) => pick(menus.map((q) => q.select("full_name")), q)).many()
+db.selectFrom("users").select("id").one().then((user) => user.profile.full_name)
+api.update("users", { full_name: "x" })
+`
+    const { queries, places } = project(code)
+    expect(queries).toBe(code)
+    expect(places).toEqual([2, 3, 4, 5, 6].map((line) => `queries.ts:${line} #column-names`))
+  })
+
+  it("follows a callback inside the callback", () => {
+    const { queries } = project(`import { db } from "./db.ts"
+db.selectFrom("users").select("id").where(({ users }) => exists(db.selectFrom("posts").select("id").where(({ posts }) => posts.author_id.eq(users.full_name)))).many()
+db.selectFrom("users").select("id").$if(on, (q) => q.groupBy("full_name")).many()
+`)
+    expect(queries).toContain("posts.authorId.eq(users.fullName)")
+    expect(queries).toContain('q.groupBy("fullName")')
+  })
+
+  it("leaves camelCase() of the app or of another package", () => {
+    const code = `import { camelCase } from "lodash-es"
+export const label = camelCase("full name") // camelCase()
+`
+    expect(rewrite({ "a.ts": code }).files["a.ts"]).toBe(code)
+    const { files, places } = rewrite({
+      "a.ts": `import { sumak } from "sumak"
+function camelCase() { return plugin }
+sumak({ schema, plugins: [camelCase()] })
+`,
+    })
+    expect(files["a.ts"]).toContain("plugins: [camelCase()]")
+    expect(places).toEqual([])
+  })
+
+  it("leaves the raw SQL of a constraint", () => {
+    const { files } = rewrite({
+      "db.ts": db,
+      "schema.ts": `import { defineSchema, defineTable, sql, text } from "sumak"
+const t = defineTable("t", { room_id: text() }, {
+  constraints: { excludes: [{ elements: [{ expr: sql.unsafe("room_id"), operator: "=" }, { expr: "room_id", operator: "=" }] }] },
+})
+export const schema = defineSchema({ tables: { t } })
+`,
+    })
+    expect(files["schema.ts"]).toContain(
+      '[{ expr: sql.unsafe("room_id"), operator: "=" }, { expr: "roomId", operator: "=" }]',
+    )
+  })
+
+  it("takes the plugin out from between comments", () => {
+    const { files } = rewrite({
+      "a.ts": `import { audit, camelCase, softDelete, sumak, defineSchema, text } from "sumak"
+defineSchema({ tables: { t: { a: text() } } })
+sumak({ plugins: [camelCase() /* rows */, audit({ tables: [] })] })
+sumak({
+  plugins: [audit({ tables: [] }), // times
+    camelCase()] })
+`,
+    })
+    expect(files["a.ts"]).toContain("sumak({ plugins: [audit({ tables: [] })] })\n")
+    expect(files["a.ts"]).toContain("[audit({ tables: [] }), // times\n] })")
+  })
+
+  it("reports the label of an expression that is no column", () => {
+    const { messages } = project(`import { db } from "./db.ts"
+db.selectFrom("users").select(count().as("user_total")).many()
+`)
+    expect(messages).toEqual(['the row has "user_total" now; camelCase() made it "userTotal"'])
+  })
+
   it("leaves and reports what may be another thing", () => {
     const { queries, places, messages } = project(`import { db } from "./db.ts"
 export const name = (body: Body) => body.full_name
@@ -186,6 +259,14 @@ sumak({
         "schema.ts": `${ddl}export const schema = defineSchema({ tables: { t: { a_b: text() } } }).views(() => ({}))\n`,
       },
     ],
+    [
+      "has views",
+      {
+        "schema.ts": `${ddl}const base = defineSchema({ tables: { t: { a_b: text() } } })\nexport const schema = base.views(() => ({}))\n`,
+      },
+    ],
+    ["knex", { "b.ts": 'import knex from "knex"\n' }],
+    ["exported again", { "b.ts": '\nexport { camelCase } from "sumak"\n' }],
     [
       "not imported by its name",
       { "b.ts": 'import * as s from "sumak"\ns.sumak({ schema, plugins: [s.camelCase()] })\n' },

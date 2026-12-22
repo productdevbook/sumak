@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest"
 
-import { rewriteFile } from "./rewrite.ts"
+import { notesOf, rewriteFile } from "./rewrite.ts"
+
+describe("export * from sumak/schema", () => {
+  it("is export * from sumak", () => {
+    expect(rewriteFile('export * from "sumak/schema"\n')).toBe('export * from "sumak"\n')
+  })
+
+  it("is left and reported next to the export * of another module", () => {
+    const code = 'export * from "./sql.ts"\nexport * from "sumak/schema"\n'
+    expect(rewriteFile(code)).toBe(code)
+    expect(notesOf(code)).toEqual(["2 #entries-and-names"])
+  })
+})
 
 describe("sumak/schema", () => {
   it("is sumak in every form of an import", () => {

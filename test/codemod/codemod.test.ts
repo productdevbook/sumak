@@ -38,6 +38,7 @@ describe("codemod()", () => {
       ["a.tsx", 'import { text } from "sumak/schema"\nexport const A = () => <b>{text}</b>\n'],
       ["a.jsx", 'import { text } from "sumak/schema"\nexport const A = () => <b>{text}</b>\n'],
       ["a.cjs", 'const { text } = require("sumak/schema")\nmodule.exports = text\n'],
+      ["a.cts", 'import { text } from "sumak/schema"\nexport const a = text\n'],
       ["a.mts", 'import { text } from "sumak/schema"\nexport const a = <T,>(x: T) => x\n'],
       ["a.d.ts", 'import type { ColumnType } from "sumak/schema"\nexport const a: ColumnType<1>\n'],
     ]

@@ -38,7 +38,7 @@ export function parseCode(path: string, text: string): Node {
   if (language === "t") plugins.push(["typescript", { dts: /\.d\.[cm]?ts$/.test(path) }])
   if (language === "j" || jsx === "x") plugins.push("jsx")
   const file = parse(text, {
-    sourceType: flavor === "c" ? "script" : "module",
+    sourceType: flavor === "c" ? "unambiguous" : "module",
     allowReturnOutsideFunction: true,
     allowUndeclaredExports: true,
     attachComment: false,
@@ -141,6 +141,29 @@ export function boundNames(pattern: Node | null | undefined): string[] {
     default:
       return []
   }
+}
+
+/**
+ * Whether something between a node and the root of the walk binds this name again. `parents` are
+ * those {@link walk} gives for the node.
+ */
+export function isRebound(name: string, parents: readonly Node[]): boolean {
+  const declares = (statement: Node | null | undefined): boolean => {
+    if (statement?.type === "VariableDeclaration")
+      return (statement.declarations as Node[]).some((d) => boundNames(d.id as Node).includes(name))
+    return (
+      /^(?:Function|Class)Declaration$/.test(statement?.type ?? "") && statement!.id?.name === name
+    )
+  }
+  return parents.some((parent) => {
+    if (Array.isArray(parent.params))
+      return (parent.params as Node[]).some((p) => boundNames(p).includes(name))
+    if (parent.type === "BlockStatement") return (parent.body as Node[]).some(declares)
+    if (parent.type === "SwitchStatement")
+      return (parent.cases as Node[]).some((c) => (c.consequent as Node[]).some(declares))
+    if (parent.type === "CatchClause") return boundNames(parent.param as Node | null).includes(name)
+    return declares((parent.init ?? parent.left) as Node | undefined)
+  })
 }
 
 /** One call of a method chain. */

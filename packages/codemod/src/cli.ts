@@ -1,23 +1,26 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
-import { isAbsolute, join, relative, resolve, sep } from "node:path"
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 
 import { isCode } from "./ast.ts"
 import { codemod } from "./codemod.ts"
+import { isDirty, isIgnored } from "./git.ts"
 import { linkTo } from "./headings.ts"
 
 const HELP = `Rewrites a project from sumak 0.3 to 1.0.
 
 Usage:
-  sumak-codemod 1.0 [paths] [--dry-run]
+  sumak-codemod 1.0 [paths] [--dry-run] [--allow-dirty]
 
 Reads every .ts, .tsx, .mts, .cts, .js, .jsx, .mjs and .cjs file and every package.json under the
 paths (default: the working directory). Give it the whole project at once: a schema and the queries
 that use it are changed together. What it cannot change for certain it prints with the file, the line
-and the heading of MIGRATION.md.
+and the heading of MIGRATION.md. It leaves node_modules, build output and what git ignores alone, and
+rewrites nothing while the git tree has uncommitted changes.
 
 Options:
-  --dry-run   write nothing; line numbers are those of the files as they are
-  --help      print this help
+  --dry-run       write nothing; line numbers are those of the files as they are
+  --allow-dirty   rewrite files although the git tree has uncommitted changes
+  --help          print this help
 `
 
 const SKIPPED = new Set(["node_modules", "dist", "build", "coverage", "out"])
@@ -37,7 +40,7 @@ export function main(args: readonly string[], cwd: string, { out, error }: Outpu
     out(HELP)
     return 0
   }
-  const unknown = flags.find((flag) => flag !== "--dry-run")
+  const unknown = flags.find((flag) => flag !== "--dry-run" && flag !== "--allow-dirty")
   if (unknown !== undefined) return refuse(`unknown option ${unknown}`, error)
   if (version !== "1.0")
     return refuse(
@@ -48,7 +51,11 @@ export function main(args: readonly string[], cwd: string, { out, error }: Outpu
   if (missing !== undefined) return refuse(`${missing} does not exist`, error)
 
   const dryRun = flags.includes("--dry-run")
-  const found = new Set((paths.length > 0 ? paths : ["."]).flatMap((p) => filesAt(resolve(cwd, p))))
+  const roots = (paths.length > 0 ? paths : ["."]).map((path) => resolve(cwd, path))
+  const ignored = isIgnored(roots.map(directoryOf))
+  const found = new Set(
+    roots.flatMap(filesAt).filter((path) => !/[\\/]node_modules[\\/]/.test(path) && !ignored(path)),
+  )
   const sources = new Map<string, string>()
   const unread: string[] = []
   for (const path of found) {
@@ -59,6 +66,12 @@ export function main(args: readonly string[], cwd: string, { out, error }: Outpu
   }
 
   const { changed, notes, failures } = codemod(sources, { lines: dryRun ? "original" : "current" })
+  if (!dryRun && changed.size > 0 && !flags.includes("--allow-dirty"))
+    if (isDirty(roots.map(directoryOf)))
+      return refuse(
+        "the git tree has uncommitted changes: commit them first, or pass --allow-dirty",
+        error,
+      )
   for (const [name, text] of changed) {
     if (!dryRun) writeFileSync(resolve(cwd, name), text)
     out(`${dryRun ? "would rewrite" : "rewrote"} ${name}`)
@@ -77,8 +90,10 @@ export function main(args: readonly string[], cwd: string, { out, error }: Outpu
   return failures.length > 0 ? 1 : 0
 }
 
+const directoryOf = (path: string): string => (statSync(path).isFile() ? dirname(path) : path)
+
 function refuse(message: string, error: Output["error"]): number {
-  error(`error: ${message}\nusage: sumak-codemod 1.0 [paths] [--dry-run]`)
+  error(`error: ${message}\nusage: sumak-codemod 1.0 [paths] [--dry-run] [--allow-dirty]`)
   return 1
 }
 

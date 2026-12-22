@@ -7,9 +7,11 @@ npx sumak-codemod 1.0 --dry-run   # what it would do; writes nothing
 npx sumak-codemod 1.0             # the whole project; or name paths after 1.0
 ```
 
-Commit your work first, and give it the whole project at once: a schema and the queries that use it
-are changed together. It reads `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs` and `.cjs` files
-and `package.json`, and skips `node_modules`, build output and directories that start with a dot.
+Commit your work first: with uncommitted changes in the git tree it rewrites nothing, unless you pass
+`--allow-dirty`. Give it the whole project at once: a schema and the queries that use it are changed
+together. It reads `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs` and `.cjs` files and
+`package.json`, and skips `node_modules`, build output, what git ignores and directories that start
+with a dot.
 
 It rewrites:
 

@@ -60,9 +60,24 @@ function sourceIn(node: Node): Node | undefined {
   }
 }
 
+/**
+ * `export *` next to that of another module. `sumak` exports more than `sumak/schema` did, and a
+ * name that two `export *` give is exported by neither.
+ */
+export function isCrowdedStar(file: SourceFile, node: Node): boolean {
+  const isStar = (other: Node) => other.type === "ExportAllDeclaration"
+  return (
+    isStar(node) &&
+    (file.program.body as Node[]).some(
+      (other) => isStar(other) && !SUMAK.includes(other.source.value as string),
+    )
+  )
+}
+
 function mergeSchemaEntry(file: SourceFile): void {
   const edits: Edit[] = []
   walk(file.program, (node) => {
+    if (isCrowdedStar(file, node)) return
     const source = sourceIn(node)
     if (source?.type === "StringLiteral" && source.value === "sumak/schema")
       edits.push(inside(source, "sumak"))

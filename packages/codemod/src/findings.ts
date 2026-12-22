@@ -13,6 +13,7 @@ import type { Chain, Node } from "./ast.ts"
 import type { Heading } from "./headings.ts"
 import type { Finding, Project } from "./project.ts"
 import type { SourceFile } from "./source-file.ts"
+import { isCrowdedStar } from "./transforms/imports.ts"
 
 type Report = (node: Node, message: string, heading: Heading) => void
 
@@ -36,6 +37,7 @@ export function findingsIn(project: Project): Finding[] {
     const report: Report = (node, message, heading) =>
       found.push({ file, offset: node.start, message, heading })
     inImports(file, report)
+    inReExports(file, report)
     inCalls(file, report)
     inCode(file, report)
     for (const chain of chainsIn(file.program)) inStatement(file, chain, databases, report)
@@ -93,6 +95,16 @@ function inImports(file: SourceFile, report: Report): void {
         "Entries and names",
       )
   }
+}
+
+function inReExports(file: SourceFile, report: Report): void {
+  for (const node of file.program.body as Node[])
+    if (node.source?.value === "sumak/schema" && isCrowdedStar(file, node))
+      report(
+        node,
+        '"sumak/schema" is "sumak" now, which exports more names: list the ones to re-export, as a name two modules give is exported by neither',
+        "Entries and names",
+      )
 }
 
 const OLD_CONFIG = ["dialect", "driver", "schema", "outFile"]

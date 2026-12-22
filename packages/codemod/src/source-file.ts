@@ -163,6 +163,8 @@ function declaredIn(program: Node): Map<string, number> {
   return found
 }
 
+const SPACE_AND_COMMENTS = /^(?:\s|\/\*[^]*?\*\/|\/\/[^\n]*(?:\n|$))*/
+
 /**
  * The range that takes the items `from` to `to` out of a list between brackets, with the comma
  * that goes with them.
@@ -175,13 +177,20 @@ export function withoutItems(
 ): { start: number; end: number } {
   let { start } = items[from]!
   let { end } = items[to]!
-  const comma = /^\s*,/.exec(text.slice(end))
-  if (comma) end += comma[0].length
+  const gap = SPACE_AND_COMMENTS.exec(text.slice(end))![0].length
+  const comma = text[end + gap] === ","
+  if (comma) end += gap + 1
   if (to < items.length - 1) {
     end += /^\s*/.exec(text.slice(end))![0].length
     return { start, end }
   }
-  start = text.slice(0, start).trimEnd().length
+  const before = text.slice(0, start).trimEnd()
+  // What follows must not move up into a line comment.
+  const commented = before.slice(before.lastIndexOf("\n") + 1).includes("//")
+  const line = text.slice(before.length, start).indexOf("\n") + 1
+  if (commented && line > 0 && !/^[ \t]*\r?\n/.test(text.slice(end)))
+    return { start: before.length + line, end }
+  start = before.length
   if (!comma && text[start - 1] === ",") start--
   return { start, end }
 }

@@ -1,8 +1,10 @@
 import {
+  chainOf,
   chainsIn,
   isCall,
   isFunction,
   isMember,
+  isRebound,
   keyOf,
   memberName,
   objectArgument,
@@ -12,10 +14,10 @@ import {
   unwrap,
   walk,
 } from "../ast.ts"
-import type { Link, Node } from "../ast.ts"
+import type { Chain, Link, Node } from "../ast.ts"
 import { SUMAK } from "../project.ts"
 import type { Finding, Place, Project, SchemaDefinition } from "../project.ts"
-import { withoutItems } from "../source-file.ts"
+import { nameOf, withoutItems } from "../source-file.ts"
 import type { Edit, SourceFile } from "../source-file.ts"
 
 const HEADING = "Column names"
@@ -53,7 +55,10 @@ class Edits {
 export function rewriteCamelCase(project: Project): Finding[] {
   const files = [...project.files.values()]
   const importing = files.filter(
-    (file) => importOf(file) !== undefined || file.callsOf(SUMAK, "camelCase").length > 0,
+    (file) =>
+      importOf(file) !== undefined ||
+      reExportOf(file) !== undefined ||
+      file.callsOf(SUMAK, "camelCase").length > 0,
   )
   if (importing.length === 0) return []
 
@@ -62,7 +67,7 @@ export function rewriteCamelCase(project: Project): Finding[] {
   if (reason !== undefined || schema?.input === undefined) {
     return importing.flatMap((file) => {
       const calls = file.callsOf(SUMAK, "camelCase")
-      const places = calls.length > 0 ? calls : [importOf(file)!.specifier]
+      const places = calls.length > 0 ? calls : [importOf(file)?.specifier ?? reExportOf(file)!]
       return places.map((node) => ({
         file,
         offset: node.start,
@@ -88,17 +93,25 @@ export function rewriteCamelCase(project: Project): Finding[] {
 const importOf = (file: SourceFile) =>
   file.imports.find((i) => i.name === "camelCase" && SUMAK.includes(i.source))
 
+/** `export { camelCase } from "sumak"` */
+const reExportOf = (file: SourceFile): Node | undefined =>
+  (file.program.body as Node[])
+    .filter((node) => node.type === "ExportNamedDeclaration" && SUMAK.includes(node.source?.value))
+    .flatMap((node) => node.specifiers as Node[])
+    .find((s) => s.type === "ExportSpecifier" && nameOf(s.local as Node) === "camelCase")
+
 /** Why the project cannot be changed as a whole. */
 function refusal(project: Project, importing: readonly SourceFile[]): string | undefined {
   if (project.failures.length > 0) return "a file could not be read"
   const files = [...project.files.values()]
-  if (files.some((file) => file.imports.some((i) => /^kysely(?:\/|$)/.test(i.source))))
-    return "the statements of kysely look the same"
+  for (const other of ["kysely", "knex"])
+    if (files.some((file) => file.imports.some((i) => i.source.split("/")[0] === other)))
+      return `the statements of ${other} look the same`
   const [schema, second] = project.schemas()
   if (!schema || second) return "the paths do not hold exactly one defineSchema()"
   if (!schema.complete || !schema.input) return "a table or column of the schema is not written out"
   if (propertyOf(schema.input, "casing")) return "the schema has a casing already"
-  if (hasObjects(schema)) return "the schema has views, functions, triggers or policies"
+  if (hasObjects(project, schema)) return "the schema has views, functions, triggers or policies"
 
   for (const file of files) {
     // The instance of the CLI config migrates and reads no rows.
@@ -110,6 +123,7 @@ function refusal(project: Project, importing: readonly SourceFile[]): string | u
       )
         return "a sumak() instance does not list camelCase() in its plugins"
   }
+  if (importing.some((file) => reExportOf(file))) return "camelCase() is exported again"
   for (const file of importing) {
     const local = importOf(file)?.local
     if (local === undefined) return "camelCase() is not imported by its name"
@@ -132,11 +146,17 @@ function refusal(project: Project, importing: readonly SourceFile[]): string | u
   return undefined
 }
 
-function hasObjects(schema: SchemaDefinition): boolean {
+const OBJECTS = new Set(["functions", "policies", "rls", "triggers", "views"])
+
+/** Whether `.views()` or the like is called on the schema, or on a name that stands for it. */
+function hasObjects(project: Project, schema: SchemaDefinition): boolean {
   let found = false
-  walk(schema.file.program, (node) => {
-    if (isMember(node) && unwrap(node.object as Node) === schema.node) found = true
-  })
+  for (const file of project.files.values())
+    walk(file.program, (node) => {
+      if (found || !OBJECTS.has(memberName(node) ?? "")) return
+      const value = project.valueOf({ file, node: node.object as Node })
+      found = value !== undefined && chainOf(value.node).base === chainOf(schema.node).base
+    })
   return found
 }
 
@@ -220,8 +240,8 @@ function rewriteSchema(
     const { options } = table
     if (!options) continue
     walk(options.node, (node, parents) => {
-      const holder = parents.findLast((parent) => parent.type === "ObjectProperty")
-      if (holder && COLUMN_LISTS.has(keyOf(holder) ?? ""))
+      const holder = parents.findLast((parent) => parent.type !== "ArrayExpression")
+      if (holder?.type === "ObjectProperty" && COLUMN_LISTS.has(keyOf(holder) ?? ""))
         renameText(options.file, node, names, edits)
     })
   }
@@ -259,6 +279,29 @@ const TAKES_COLUMNS = new Set([
 /** The methods that take an object keyed by columns, or by the keys of the rows. */
 const TAKES_ROW = new Set(["doUpdate", "insert", "returning", "select", "set", "update", "values"])
 
+/** What runs or ends a statement: the calls after it take rows, not columns. */
+const ENDS = new Set([
+  "build",
+  "catch",
+  "exec",
+  "explain",
+  "finally",
+  "first",
+  "many",
+  "one",
+  "stream",
+  "then",
+  "toCompiled",
+  "toSQL",
+])
+
+/** The calls that build the statement, after the one that starts it. */
+function building({ links }: Chain, start?: Link): readonly Link[] {
+  const from = start === undefined ? 0 : links.indexOf(start) + 1
+  const end = links.findIndex((link, i) => i >= from && ENDS.has(link.name))
+  return links.slice(from, end === -1 ? undefined : end)
+}
+
 /** Renames the columns in the statements of a file, where they are certain to be columns. */
 class Statements {
   readonly #file: SourceFile
@@ -273,7 +316,8 @@ class Statements {
 
   rewrite(): void {
     for (const chain of chainsIn(this.#file.program)) {
-      if (statementStart(chain)) this.#links(chain.links)
+      const start = statementStart(chain)
+      if (start) this.#links(building(chain, start))
       const [first] = chain.links
       if (first?.name === "values" && first.args[0]?.type === "StringLiteral")
         this.#row(first.args[1])
@@ -299,8 +343,14 @@ class Statements {
   #builder(fn: Node): void {
     const parameter = fn.params[0] as Node | undefined
     if (parameter?.type !== "Identifier") return
-    for (const { base, links } of chainsIn(fn.body as Node))
-      if (base.type === "Identifier" && base.name === parameter.name) this.#links(links)
+    const name = parameter.name as string
+    const own = new Set<Node>()
+    walk(fn.body as Node, (node, parents) => {
+      if (node.type === "Identifier" && node.name === name && !isRebound(name, parents))
+        own.add(node)
+    })
+    for (const chain of chainsIn(fn.body as Node))
+      if (own.has(chain.base)) this.#links(building(chain))
   }
 
   /** `({ users }) => users.created_at.isNull()` or `(t) => t.users.created_at.isNull()` */
@@ -312,16 +362,20 @@ class Statements {
         if (property.type === "ObjectProperty" && property.value.type === "Identifier")
           tables.add(property.value.name as string)
     }
-    const isTable = (node: Node): boolean =>
-      node.type === "Identifier"
-        ? tables.has(node.name as string)
-        : isMember(node) &&
-          node.object.type === "Identifier" &&
-          parameter?.type === "Identifier" &&
-          node.object.name === parameter.name
-    walk(fn.body as Node, (node) => {
+    const isTable = (node: Node, parents: readonly Node[]): boolean => {
+      if (node.type === "Identifier")
+        return tables.has(node.name as string) && !isRebound(node.name as string, parents)
+      return (
+        isMember(node) &&
+        node.object.type === "Identifier" &&
+        parameter?.type === "Identifier" &&
+        node.object.name === parameter.name &&
+        !isRebound(parameter.name as string, parents)
+      )
+    }
+    walk(fn.body as Node, (node, parents) => {
       const to = this.#names.get(memberName(node) ?? "")
-      if (to !== undefined && isTable(unwrap(node.object as Node)))
+      if (to !== undefined && isTable(unwrap(node.object as Node), parents))
         renameWord(this.#file, node.property as Node, to, this.#edits)
     })
     if (givesRow) this.#row(returned(fn))
@@ -369,6 +423,15 @@ function leftovers(file: SourceFile, names: ReadonlyMap<string, string>): Findin
       if (name !== "select" && name !== "returning") continue
       for (const argument of args) {
         const value = unwrap(argument)
+        const [label] = isCall(value) ? (value.arguments as Node[]) : []
+        if (label?.type === "StringLiteral" && memberName(value.callee as Node) === "as") {
+          const key = label.value as string
+          if (camel(key) !== key && !names.has(key))
+            report(
+              { file, node: label },
+              `the row has "${key}" now; camelCase() made it "${camel(key)}"`,
+            )
+        }
         const row = isFunction(value) ? returned(value) : value
         if (row?.type !== "ObjectExpression") continue
         for (const property of row.properties as Node[]) {
