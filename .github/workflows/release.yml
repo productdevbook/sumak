@@ -12,8 +12,22 @@ jobs:
   ci:
     uses: $/.github/workflows/ci.yml
 
+  changelog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: 📝 The section of this version and the breaking commits in it
+        run: node scripts/changelog.ts --release "$GITHUB_REF_NAME"
+
   publish:
-    needs: ci
+    needs: [ci, changelog]
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -52,10 +66,20 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: 📝 Generate changelog
-        run: npx --yes changelogithub@15.0.5
+      - name: 📝 Release notes from CHANGELOG.md
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node scripts/changelog.ts --release "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          case "$GITHUB_REF_NAME" in
+            *-*) prerelease=true ;;
+            *) prerelease=false ;;
+          esac
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --prerelease="$prerelease" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
       - name: 📊 Summary
         run: |
           echo "## Release Complete 🚀" >> "$GITHUB_STEP_SUMMARY"

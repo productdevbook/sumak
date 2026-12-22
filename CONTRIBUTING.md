@@ -60,3 +60,21 @@ What a reader does not need to see goes in an HTML comment above the fence. The 
 ## Commits
 
 Commit subjects and pull request titles follow [Conventional Commits](https://www.conventionalcommits.org), in lower case: `feat:`, `fix:`, `perf:`, `docs:`, `test:`, `refactor:`, `build:`, `ci:`, `chore:`. A breaking change has a `!`, as in `feat!:`, and a section in `MIGRATION.md`.
+
+A pull request is squashed: its title and description become the commit, and the commit becomes a line of [CHANGELOG.md](./CHANGELOG.md). The description of a breaking change says what changes and ends with the trailer `Migration`, which names the anchor of that section:
+
+```text
+feat!: limits are parameters
+
+LIMIT and OFFSET are bound, so a statement has one or two more parameters.
+
+Migration: #limits-are-parameters
+```
+
+Write the trailer once for each section when there are several. A pull request with a `!` fails without a description, without the trailer, or when `MIGRATION.md` has no such heading.
+
+A pull request that changes a file under `bench/__snapshots__/` fails until it has the label `sql-output`. What a release may change is in [STABILITY.md](./STABILITY.md).
+
+## Releases
+
+`bun run release` checks the commits since the last tag, runs the tests, raises the version, writes its section of `CHANGELOG.md`, and commits, tags and pushes. By hand it is the same order: raise the version in `package.json`, run `bun run changelog`, commit both files as `chore: release vX.Y.Z`, and push the tag. A tag whose commit has no section for its version is not published.

@@ -8,6 +8,7 @@ interface Step {
   readonly name?: string
   readonly uses?: string
   readonly run?: string
+  readonly env?: Record<string, string>
   readonly with?: Record<string, unknown>
 }
 
@@ -34,6 +35,7 @@ const sources = new Map(
 const load = (name: string) => parse(sources.get(name)!) as Workflow
 const ci = load("ci.yml")
 const release = load("release.yml")
+const pullRequest = load("pull-request.yml")
 const all = [...sources.keys()].map((name) => [name, load(name)] as const)
 const steps = (job: Job) => job.steps ?? []
 const commands = (job: Job) => steps(job).map((step) => step.run ?? "")
@@ -74,8 +76,27 @@ describe("the release", () => {
   it("runs the whole CI workflow on the tagged commit before it publishes", () => {
     expect(ci.on).toHaveProperty("workflow_call")
     expect(release.jobs.ci!.uses).toBe("$/.github/workflows/ci.yml")
-    expect(release.jobs.publish!.needs).toBe("ci")
+    expect(release.jobs.publish!.needs).toEqual(["ci", "changelog"])
     expect(release.jobs.notes!.needs).toBe("publish")
+  })
+
+  it("checks the changelog before it publishes and makes the notes from it", () => {
+    const check = 'node scripts/changelog.ts --release "$GITHUB_REF_NAME"'
+    for (const job of [release.jobs.changelog!, release.jobs.notes!]) {
+      expect(commands(job).some((run) => run.includes(check))).toBe(true)
+      const checkout = steps(job).find((step) => step.uses?.startsWith("actions/checkout@"))
+      expect(checkout!.with?.["fetch-depth"]).toBe(0)
+    }
+    expect(commands(release.jobs.notes!).join("\n")).toContain("gh release create")
+  })
+
+  it("bun run release checks first and writes the section before the commit", () => {
+    const { scripts } = JSON.parse(readFileSync("package.json", "utf8")) as {
+      scripts: Record<string, string>
+    }
+    expect(scripts.changelog).toBe("node scripts/changelog.ts")
+    expect(scripts.release).toMatch(/^bun run changelog --check && /)
+    expect(scripts.release).toMatch(/bumpp .*--commit .*--execute 'bun run changelog'$/)
   })
 
   it("only the publish job can ask for an identity, in the npm environment", () => {
@@ -202,6 +223,33 @@ describe("CI", () => {
     expect(
       steps(ci.jobs.zizmor!).some((s) => s.uses?.startsWith("zizmorcore/zizmor-action@")),
     ).toBe(true)
+  })
+})
+
+describe("the pull request checks", () => {
+  it("run again when the title, the description or a label changes", () => {
+    const { types } = pullRequest.on.pull_request as { types: string[] }
+    expect(types).toEqual(["opened", "reopened", "synchronize", "edited", "labeled", "unlabeled"])
+  })
+
+  it("read the text of the pull request from the environment", () => {
+    for (const job of Object.values(pullRequest.jobs))
+      for (const run of commands(job)) expect(run).not.toContain("${{")
+    const check = steps(pullRequest.jobs.changelog!).at(-1)!
+    expect(check.run).toBe("node scripts/changelog.ts --pull-request")
+    expect(check.env).toEqual({
+      PR_TITLE: "${{ github.event.pull_request.title }}",
+      PR_BODY: "${{ github.event.pull_request.body }}",
+    })
+  })
+
+  it("compare the merge of the pull request with its base for the label", () => {
+    const [checkout, check] = steps(pullRequest.jobs["sql-output"]!)
+    expect(checkout!.with?.["fetch-depth"]).toBe(2)
+    expect(check!.run).toBe("node .github/scripts/sql-output.mjs")
+    expect(check!.env).toEqual({
+      LABELS: "${{ toJSON(github.event.pull_request.labels.*.name) }}",
+    })
   })
 })
 
