@@ -10,6 +10,7 @@ import {
   cidr,
   citext,
   daterange,
+  geography,
   geometry,
   inet,
   int4range,
@@ -38,6 +39,7 @@ describe("PostgreSQL column factories", () => {
     [tstzrange, "tstzrange"],
     [daterange, "daterange"],
     [geometry, "geometry"],
+    [geography, "geography"],
   ] as const)("%s is a nullable column of its own type", (factory, type) => {
     const col = factory()
     expect(col._def.dataType).toBe(type)
@@ -82,14 +84,21 @@ describe("where the factories are exported", () => {
   const names = [
     "cidr",
     "citext",
+    "datemultirange",
     "daterange",
+    "geography",
     "geometry",
     "inet",
+    "int4multirange",
     "int4range",
+    "int8multirange",
     "int8range",
     "macaddr",
+    "nummultirange",
     "numrange",
+    "tsmultirange",
     "tsrange",
+    "tstzmultirange",
     "tstzrange",
     "tsvector",
     "vector",

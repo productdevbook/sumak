@@ -6,6 +6,7 @@ import type {
   ASTNode,
   BetweenNode,
   BinaryOpNode,
+  CallRules,
   CaseNode,
   CastNode,
   CollateNode,
@@ -70,10 +71,11 @@ import {
 } from "../errors.ts"
 import type { UnsupportedDialectFeatureError } from "../errors.ts"
 import { LateValue } from "../plugin/late-bound.ts"
-import { encodeParam } from "../schema/codec.ts"
+import { arrayParam, encodeParam } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { CompiledQuery, ParamType, SetOperator, SQLDialect } from "../types.ts"
-import { Bound, bindParam } from "../utils/bind.ts"
+import { bindParam } from "../utils/bind.ts"
+import type { Bound } from "../utils/bind.ts"
 import { quoteAlias, quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { jsonElementSql } from "../utils/json-element.ts"
 import { assertValuesRows } from "../utils/limits.ts"
@@ -85,6 +87,7 @@ import {
   quoteStringLiteral,
   validateDataType,
   validateFunctionName,
+  validateOperator,
 } from "../utils/security.ts"
 import { castTypeFor, isJsonType } from "./cast-types.ts"
 import { debugLiteral } from "./debug-literal.ts"
@@ -439,9 +442,9 @@ export class BasePrinter implements Printer {
       validateDataType(type)
       const cells = node.values.map((row) => row[i] as ParamNode)
       const position = this.params.length + 1
-      const read = (): Bound =>
-        new Bound(
-          "array",
+      const read = (): Bound | string =>
+        arrayParam(
+          type,
           cells.map(({ value, codec, column: label }) =>
             this.coerceParam(
               value instanceof LateValue ? value.read() : value,
@@ -980,6 +983,7 @@ export class BasePrinter implements Printer {
       const helperSql = this.printHelper(node, node.helper)
       if (helperSql !== undefined) return this.withAlias(node, helperSql)
     }
+    if (node.rules !== undefined) return this.#printByRules(node, node.rules)
     const dialectSql = this.printDialectFunction(node, upper)
     if (dialectSql !== undefined) return dialectSql
     // SQL:92 niladic functions are spelled as keywords (no parentheses).
@@ -1040,6 +1044,25 @@ export class BasePrinter implements Printer {
       return this.withAlias(node, `${ovResult})`)
     }
     return this.printCallBody(node)
+  }
+
+  #printByRules(node: FunctionCallNode, rules: CallRules): string {
+    assertFeature(this.info, rules.feature)
+    let sql: string
+    if (rules.operator === undefined) sql = this.printCallBody({ ...node, alias: undefined })
+    else {
+      validateOperator(rules.operator)
+      const [left, right] = node.args
+      if (left === undefined || right === undefined || node.args.length !== 2) {
+        throw new InvalidExpressionError(`${node.name} takes exactly two arguments`)
+      }
+      sql = `(${this.printTight(left)} ${rules.operator} ${this.printTight(right)})`
+    }
+    if (rules.castTo !== undefined) {
+      validateDataType(rules.castTo)
+      sql = `CAST(${sql} AS ${rules.castTo})`
+    }
+    return this.withAlias(node, sql)
   }
 
   /**
