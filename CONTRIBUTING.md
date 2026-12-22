@@ -14,7 +14,7 @@ bun install
 
 ```bash
 bun run lint           # oxlint and oxfmt --check; bun run lint:fix writes the fixes
-bun run typecheck      # tsc --noEmit
+bun run typecheck      # tsc -b, without output: src, tests, clients and Bun
 bun run test           # lint, typecheck and every vitest file
 bun run build          # dist/, with source and declaration maps
 bun run api            # after a build: rewrites api/*.api.md; commit the result

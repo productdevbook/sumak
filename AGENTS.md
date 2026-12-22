@@ -336,7 +336,7 @@ bun run lint           # oxlint + oxfmt --check
 bun run lint:fix       # oxlint --fix + oxfmt
 bun run fmt            # oxfmt
 bun run test           # lint && typecheck && vitest run
-bun run typecheck      # tsc --noEmit
+bun run typecheck      # tsc -b, without output: src, tests, clients and Bun
 bun run api            # rewrite api/*.api.md from dist/*.d.mts (after bun run build); api:check fails on a diff
 bun run test:jsdoc     # type-check every ts fence in src JSDoc against dist/ (after bun run build)
 bun run test:docs      # type-check the snippets of README, MIGRATION and docs/ and compare their SQL (after bun run build)
