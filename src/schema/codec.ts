@@ -36,15 +36,66 @@ export function fail(codec: string, reason: string): ResultDecodeError {
   return new ResultDecodeError({ codec, reason })
 }
 
-function wallClock(iso: string): string {
-  return `${iso.slice(0, 10)} ${iso.slice(11, 23)}`
+const DAY = 86_400_000
+/** The first and the last instant whose year `toISOString()` writes with four digits. */
+const YEAR_0 = -62_167_219_200_000
+const YEAR_9999_END = 253_402_300_799_999
+
+/**
+ * The first 23 characters of `toISOString()`, with `separator` between day and time, and a `Z` after
+ * them with `zulu`. Only for a year of four digits. The calendar is counted from 1 March of year 0,
+ * so that a leap day is the last day of its year.
+ */
+function instantText(time: number, separator: number, zulu: boolean): string {
+  const days = Math.floor(time / DAY)
+  const ms = (time - days * DAY) | 0
+  const z = days + 719_468
+  const era = Math.floor(z / 146_097)
+  const doe = z - era * 146_097
+  const yoe = ((doe - ((doe / 1460) | 0) + ((doe / 36_524) | 0) - ((doe / 146_096) | 0)) / 365) | 0
+  const doy = doe - (365 * yoe + (yoe >> 2) - ((yoe / 100) | 0))
+  const mp = ((5 * doy + 2) / 153) | 0
+  const day = doy - (((153 * mp + 2) / 5) | 0) + 1
+  const month = mp < 10 ? mp + 3 : mp - 9
+  const year = yoe + era * 400 + (month < 3 ? 1 : 0)
+  const century = (year / 100) | 0
+  const short = year - century * 100
+  const hour = (ms / 3_600_000) | 0
+  const minute = ((ms / 60_000) | 0) % 60
+  const second = ((ms / 1000) | 0) % 60
+  const milli = ms % 1000
+  const y1 = 48 + ((century / 10) | 0)
+  const y2 = 48 + (century % 10)
+  const y3 = 48 + ((short / 10) | 0)
+  const y4 = 48 + (short % 10)
+  const m1 = 48 + ((month / 10) | 0)
+  const m2 = 48 + (month % 10)
+  const d1 = 48 + ((day / 10) | 0)
+  const d2 = 48 + (day % 10)
+  const h1 = 48 + ((hour / 10) | 0)
+  const h2 = 48 + (hour % 10)
+  const i1 = 48 + ((minute / 10) | 0)
+  const i2 = 48 + (minute % 10)
+  const s1 = 48 + ((second / 10) | 0)
+  const s2 = 48 + (second % 10)
+  const f1 = 48 + ((milli / 100) | 0)
+  const f2 = 48 + (((milli / 10) | 0) % 10)
+  const f3 = 48 + (milli % 10)
+  // prettier-ignore
+  return zulu
+    ? String.fromCharCode(y1, y2, y3, y4, 45, m1, m2, 45, d1, d2, separator, h1, h2, 58, i1, i2, 58, s1, s2, 46, f1, f2, f3, 90)
+    : String.fromCharCode(y1, y2, y3, y4, 45, m1, m2, 45, d1, d2, separator, h1, h2, 58, i1, i2, 58, s1, s2, 46, f1, f2, f3)
 }
 
-function timestampWire(date: Date, dialect: SQLDialect, zoned: boolean): string {
+/** The text a timestamp is bound as. @internal */
+export function timestampWire(date: Date, dialect: SQLDialect, zoned: boolean): string {
+  const spaced = dialect === "mysql"
+  const cut = spaced || (dialect === "mssql" && !zoned)
+  const time = date.getTime()
+  if (time >= YEAR_0 && time <= YEAR_9999_END) return instantText(time, spaced ? 32 : 84, !cut)
   const iso = date.toISOString()
-  if (dialect === "mysql") return wallClock(iso)
-  if (dialect === "mssql" && !zoned) return iso.slice(0, 23)
-  return iso
+  if (spaced) return `${iso.slice(0, 10)} ${iso.slice(11, 23)}`
+  return cut ? iso.slice(0, 23) : iso
 }
 
 const WITH_OFFSET =
