@@ -50,8 +50,8 @@ export type TableNames<S extends AnySchema> = keyof S["__db"] & string
 /** Names of the views: readable like a table, never written. */
 export type ViewNames<S extends AnySchema> = keyof S["__views"] & string
 
-/** Everything a SELECT may read: tables and views. This is the `D` of `QueryRoot<D>`. */
-export type ReadableDb<S extends AnySchema> = S["__db"] & S["__views"]
+/** Everything a SELECT may read: tables with their computed fields, and views. This is the `D` of `QueryRoot<D>`. */
+export type ReadableDb<S extends AnySchema> = S["__db"] & S["__views"] & S["__computed"]
 
 /** Everything a write may target: the tables, never the views. */
 export type WritableDb<S extends AnySchema> = S["__db"]

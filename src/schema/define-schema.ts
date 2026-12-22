@@ -17,6 +17,8 @@ import { quote, echo } from "../utils/quote.ts"
 import { checkCatalogs } from "./catalog.ts"
 import { assertWriteDefaults } from "./column.ts"
 import type { ColumnBuilder } from "./column.ts"
+import { computedOf, keepComputed } from "./computed-map.ts"
+import type { ComputedMap } from "./computed-map.ts"
 import { buildNameMap, keepNameMap, nameMapOf } from "./name-map.ts"
 import type { Casing } from "./name-map.ts"
 import type { NamedEnum } from "./named-enum.ts"
@@ -110,7 +112,7 @@ type ViewRows<NV> = {
   readonly [K in keyof NV]: NV[K] extends { readonly __row: infer R } ? R : never
 }
 
-type Readable<T extends TablesConfig, V> = DbOf<T> & V
+type Readable<T extends TablesConfig, V, C> = DbOf<T> & V & C
 
 export interface ViewContext<D, F> {
   /** Select from the tables and the views defined so far; a defined function is `db.fn.name(...)`. */
@@ -154,7 +156,14 @@ export interface PolicyContext<DB, R = undefined> {
   createPolicy(name: string): TypedPolicy<DB, R>
 }
 
-export interface Schema<T extends TablesConfig = any, V = any, F = any, R = any, Rel = any> {
+export interface Schema<
+  T extends TablesConfig = any,
+  V = any,
+  F = any,
+  R = any,
+  Rel = any,
+  C = any,
+> {
   readonly __brand: "sumak.schema"
   readonly tables: T
   /** The tables lowered to the form migrate, introspect and `sumak()` read. Computed once, by `defineSchema`. */
@@ -165,19 +174,21 @@ export interface Schema<T extends TablesConfig = any, V = any, F = any, R = any,
   readonly __views: V
   readonly __fns: F
   readonly __relations: Rel
+  /** The fields of `withComputed()` by table. */
+  readonly __computed: C
 
   /**
    * Views, written as queries on the tables and the views before them. A view's row type is the
    * row of its query. Views are read-only: they are not accepted by insert, update or delete.
    */
   views<NV extends Record<string, ViewEntry>>(
-    define: (context: ViewContext<Readable<T, V>, F>) => NV,
-  ): Schema<T, V & ViewRows<NV>, F, R, Rel>
+    define: (context: ViewContext<Readable<T, V, C>, F>) => NV,
+  ): Schema<T, V & ViewRows<NV>, F, R, Rel, C>
 
   /** Functions, keyed by the name they are called by: `db.fn.<key>(args)`. */
   functions<NF extends Record<string, TypedFunction<any, any>>>(
-    define: (context: FunctionContext<Readable<T, V>, F>) => NF,
-  ): Schema<T, V, F & NF, R, Rel>
+    define: (context: FunctionContext<Readable<T, V, C>, F>) => NF,
+  ): Schema<T, V, F & NF, R, Rel, C>
 
   /**
    * Triggers on the tables: on PostgreSQL with `.executeFunction(key)`, on MySQL, MariaDB, SQLite
@@ -185,16 +196,16 @@ export interface Schema<T extends TablesConfig = any, V = any, F = any, R = any,
    */
   triggers(
     define: (context: TriggerContext<DbOf<T>, keyof F & string>) => readonly CreateTriggerNode[],
-  ): Schema<T, V, F, R, Rel>
+  ): Schema<T, V, F, R, Rel, C>
 
-  rls(modes: Partial<Record<keyof T & string, RlsMode>>): Schema<T, V, F, R, Rel>
+  rls(modes: Partial<Record<keyof T & string, RlsMode>>): Schema<T, V, F, R, Rel, C>
 
   policies(
     define: (context: PolicyContext<DbOf<T>, R>) => readonly CreatePolicyNode[],
-  ): Schema<T, V, F, R, Rel>
+  ): Schema<T, V, F, R, Rel, C>
 }
 
-export type AnySchema = Schema<any, any, any, any, any>
+export type AnySchema = Schema<any, any, any, any, any, any>
 
 export type SchemaKind =
   | "schemas"
@@ -274,6 +285,7 @@ interface State {
   readonly kinds: ReadonlySet<SchemaKind>
   readonly fnKeys: Readonly<Record<string, CreateFunctionNode>>
   readonly relations: RelationsConfig
+  readonly computed?: ComputedMap | undefined
 }
 
 const detachedContext = (schema: AnySchema): QueryContext => ({
@@ -708,6 +720,7 @@ class SchemaImpl {
     keepNameMap(this, buildNameMap(state.normalized, state.casing, state.objects.views))
     keyedFunctions.set(this, Object.freeze(state.fnKeys))
     keepRelations(this, state.relations)
+    keepComputed(this, state.computed)
     Object.freeze(this)
   }
 
@@ -720,7 +733,12 @@ class SchemaImpl {
       kinds: declaredKinds.get(this)!,
       fnKeys: keyedFunctions.get(this)!,
       relations: relationsOf(this),
+      computed: computedOf(this),
     }
+  }
+
+  static extend(schema: SchemaImpl, patch: Partial<State>): SchemaImpl {
+    return new SchemaImpl({ ...schema.#state(), ...patch })
   }
 
   #root(): SchemaRoot<any, any, SQLDialect, never> {
@@ -798,7 +816,7 @@ export function defineSchema<
   T extends TablesConfig,
   R extends Readonly<Record<string, RoleDef>> | undefined = undefined,
   Rel extends RelationsConfig = {},
->(input: SchemaInput<T, R, Rel>): Schema<T, {}, {}, R, Rel> {
+>(input: SchemaInput<T, R, Rel>): Schema<T, {}, {}, R, Rel, {}> {
   for (const key of Object.keys(input)) {
     if (!INPUT_KEYS.has(key)) {
       throw new InvalidSchemaError(
@@ -883,7 +901,15 @@ export function defineSchema<
     state = withRls(state, table, mode, "tables")
   }
   for (const node of input.policies ?? []) state = withPolicy(state, node)
-  return new SchemaImpl(state) as unknown as Schema<T, {}, {}, R, Rel>
+  return new SchemaImpl(state) as unknown as Schema<T, {}, {}, R, Rel, {}>
+}
+
+/** The same schema with other computed fields. */
+export function extendSchema(schema: AnySchema, patch: { computed: ComputedMap }): AnySchema {
+  if (!(schema instanceof SchemaImpl)) {
+    throw new InvalidSchemaError("withComputed() takes a defineSchema() value")
+  }
+  return SchemaImpl.extend(schema, patch) as unknown as AnySchema
 }
 
 export function isSchema(value: unknown): value is AnySchema {
