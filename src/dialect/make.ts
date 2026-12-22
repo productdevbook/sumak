@@ -1,8 +1,9 @@
-import { InvalidConfigError } from "../errors.ts"
+import { InvalidArgumentError, InvalidConfigError } from "../errors.ts"
 import type { Printer } from "../printer/types.ts"
 import type { SQLDialect } from "../types.ts"
-import { quote } from "../utils/quote.ts"
+import { echo, quote } from "../utils/quote.ts"
 import { capabilitiesFor } from "./capabilities.ts"
+import { FEATURE_NAMES } from "./feature-names.ts"
 import { supportsDef } from "./features.ts"
 import type { RefusedFeatures } from "./refused.ts"
 import type { Dialect } from "./types.ts"
@@ -47,6 +48,11 @@ export function makeDialect<D extends SQLDialect>(
     capabilities,
     transactionalDdl: capabilities.transactionalDdl,
     supports: (feature: Parameters<Dialect["supports"]>[0]) => {
+      if (!FEATURE_NAMES.includes(feature)) {
+        throw new InvalidArgumentError(
+          `dialect.supports() takes the name of a feature in FEATURES, got ${echo(feature)}.`,
+        )
+      }
       const def = refused[feature]
       return def === undefined || supportsDef(dialect, def)
     },

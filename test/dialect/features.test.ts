@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import * as defs from "../../src/dialect/feature-defs.ts"
+import { FEATURE_NAMES } from "../../src/dialect/feature-names.ts"
 import {
   assertFeature,
   dialectsForFeature,
@@ -18,7 +19,7 @@ import {
   SQLITE_REFUSED,
 } from "../../src/dialect/refused.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
-import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { InvalidArgumentError, UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import type { SQLDialect } from "../../src/types.ts"
 
 const ALL_DIALECTS: SQLDialect[] = ["pg", "mysql", "sqlite", "mssql"]
@@ -222,6 +223,25 @@ describe("dialect feature matrix", () => {
 
     it("FEATURES names every definition by its own name", () => {
       expect(FEATURES).toEqual({ ...defs })
+    })
+
+    it("FEATURE_NAMES holds the names of FEATURES", () => {
+      expect(FEATURE_NAMES).toEqual(Object.keys(FEATURES))
+    })
+
+    it.each([
+      pgDialect(),
+      mysqlDialect(),
+      mysqlDialect({ flavor: "mariadb" }),
+      sqliteDialect(),
+      mssqlDialect(),
+    ])("Dialect.supports refuses a name that is no feature ($engine)", (dialect) => {
+      for (const name of ["typo", "returning", "", "toString", "__proto__", undefined]) {
+        expect(() => dialect.supports(name as never), String(name)).toThrow(InvalidArgumentError)
+      }
+      expect(() => dialect.supports("typo" as never)).toThrow(
+        'dialect.supports() takes the name of a feature in FEATURES, got "typo".',
+      )
     })
 
     it("Dialect.supports follows the version for every engine", () => {

@@ -6,8 +6,9 @@ import type { Engine } from "./version.ts"
  * engine that has it and one sentence that says what to do instead. They are constants so that a
  * bundler drops the ones a dialect never refuses.
  *
- * **Adding a feature.** Add a constant here, name it in `FEATURES` (`features.ts`) and in the
- * table of every engine whose oldest supported release lacks it (`refused.ts`). `since` is keyed by
+ * **Adding a feature.** Add a constant here, name it in `FEATURES` (`features.ts`) and
+ * `FEATURE_NAMES` (`feature-names.ts`), and in the table of every engine whose oldest supported
+ * release lacks it (`refused.ts`). `since` is keyed by
  * engine (`pg`, `mysql`, `mariadb`, `sqlite`, `mssql`); an engine that
  * is absent has no support. `dialects` lists the dialect names that
  * have it at some version, and `hint` ends the error message.

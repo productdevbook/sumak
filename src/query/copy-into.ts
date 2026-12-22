@@ -5,7 +5,7 @@ import { assertTimeout, startLimit } from "../driver/limit.ts"
 import { StatementInfo, assertLabel, describeStatement } from "../driver/statement.ts"
 import { abortError, withSignal } from "../driver/types.ts"
 import type { RunOptions } from "../driver/types.ts"
-import { InvalidArgumentError, InvalidQueryError } from "../errors.ts"
+import { InvalidArgumentError, InvalidConfigError, InvalidQueryError } from "../errors.ts"
 import { printCopy } from "../printer/copy-statement.ts"
 import { plainInsert } from "./batch-item.ts"
 import type { CopyCore, CopyHost } from "./copy-rows.ts"
@@ -42,6 +42,15 @@ const CORE: CopyCore = {
   withSignal,
 }
 
+function notLoaded(cause: unknown): never {
+  throw Object.assign(
+    new InvalidConfigError(
+      "db.copyInto() could not load its code, which a bundler that splits the code writes to a file of its own; deploy every file of the bundle. No row was read.",
+    ),
+    { cause },
+  )
+}
+
 export async function copyInto(
   ctx: WriteContext,
   table: string,
@@ -65,7 +74,7 @@ export async function copyInto(
   const { signal } = limit
   const insert = insertInto<Record<string, unknown>, string, "pg">(ctx, table)
   try {
-    const { writeRows } = await import("./copy-rows.ts")
+    const { writeRows } = await import("./copy-rows.ts").catch(notLoaded)
     const written = await writeRows(
       {
         ctx,

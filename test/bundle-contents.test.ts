@@ -46,6 +46,24 @@ try {
 }
 console.log(JSON.stringify({ written, sent, refused }))`
 
+const LOST = `
+const driver = mockDriver("pg", {
+  connection: "single",
+  query: async () => [],
+  execute: async () => ({ affected: 1 }),
+})
+const db = sumak({ dialect, schema, driver })
+let read = 0
+const rows = {
+  *[Symbol.iterator]() {
+    read++
+    yield { id: 1, name: "Ada" }
+  },
+}
+const error = await db.copyInto("users", rows).catch((e) => e)
+const { code, name, message, cause } = error
+console.log(JSON.stringify({ code, name, message, cause: cause.code, read }))`
+
 async function bundle(source: string, splitting = false): Promise<OutputFile[]> {
   const { outputFiles } = await build({
     stdin: { contents: source, resolveDir: resolve("."), loader: "ts", sourcefile: "app.ts" },
@@ -134,6 +152,22 @@ describe("db.copyInto(), whose code loads with the first call", () => {
     expect(files.filter(({ text }) => text.includes(SOURCE_REFUSED))).toHaveLength(1)
     expect(entry.text).not.toContain(SOURCE_REFUSED)
     expect(run(files, entry)).toBe(expected)
+  })
+
+  it("says what is wrong when its chunk was not deployed", async () => {
+    const files = await bundle(app("pg", LOST), true)
+    const entry = files.find(({ path }) => path.endsWith("stdin.mjs"))!
+    const chunk = files.find(({ text }) => text.includes(SOURCE_REFUSED))!
+    rmSync(chunk.path, { force: true })
+    const deployed = files.filter((file) => file !== chunk)
+    expect(JSON.parse(run(deployed, entry))).toEqual({
+      code: "SUMAK_CONFIG_INVALID",
+      name: "InvalidConfigError",
+      message:
+        "db.copyInto() could not load its code, which a bundler that splits the code writes to a file of its own; deploy every file of the bundle. No row was read.",
+      cause: "ERR_MODULE_NOT_FOUND",
+      read: 0,
+    })
   })
 
   it("is in the one file when it does not", async () => {

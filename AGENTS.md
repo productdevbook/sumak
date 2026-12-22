@@ -40,8 +40,7 @@ The tree below is generated from `git ls-files src`: `bun run agents:tree` rewri
 ```
 src/
   ddl.ts errors.ts index.ts introspect.ts migrate.ts mssql.ts mysql.ts otel.ts pg.ts problem.ts
-  replicas.ts security.ts sql.ts sqlite.ts sumak.ts sumak.ts sumak.ts testing.ts types.ts
-  validate.ts
+  replicas.ts security.ts sql.ts sqlite.ts sumak.ts testing.ts types.ts validate.ts
 src/ast/
   ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts hints.ts injected.ts mssql-action.ts
   nodes.ts output-name.ts parameterless.ts role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
@@ -60,8 +59,8 @@ src/cli/commands/
   baseline.ts check.ts consent.ts doctor.ts generate.ts init.ts introspect.ts live.ts migrate.ts
   plan-summary.ts renames.ts run-options.ts sql.ts squash.ts verify.ts
 src/dialect/
-  capabilities.ts feature-defs.ts features.ts features.ts features.ts make.ts mssql.ts mysql.ts
-  pg.ts refused.ts sqlite.ts types.ts version.ts
+  capabilities.ts feature-defs.ts feature-names.ts features.ts make.ts mssql.ts mysql.ts pg.ts
+  refused.ts sqlite.ts types.ts version.ts
 src/driver/
   batch.ts callbacks.ts capabilities.ts close.ts controlled.ts execute.ts insert-id.ts lease.ts
   limit.ts listen.ts listeners.ts log.ts native-error.ts redact.ts result-plan.ts result-sources.ts
@@ -92,15 +91,14 @@ src/plugin/
   all-rows.ts audit-timestamp.ts bind.ts casl.ts data-masking.ts debug-logger.ts defaults.ts
   factories.ts hooks.ts late-bound.ts multi-tenant.ts normalize-strings.ts optimistic-lock.ts
   plugin-manager.ts query-limit.ts result-context.ts row-scope.ts soft-delete-tag.ts soft-delete.ts
-  soft-delete.ts soft-delete.ts subject-type.ts table-key.ts types.ts validate-targets.ts
-  validators.ts with-schema.ts
+  subject-type.ts table-key.ts types.ts validate-targets.ts validators.ts with-schema.ts
 src/printer/
-  aggregate-filter.ts base.ts base.ts base.ts cast-types.ts copy-statement.ts copy.ts ddl-fts5.ts
-  ddl-functions.ts ddl-maintenance.ts ddl-policies.ts ddl-roles.ts ddl-sequences.ts ddl-triggers.ts
-  ddl-types.ts ddl.ts debug-literal.ts distinct-on.ts dml-sources.ts excluded.ts function-tables.ts
-  integers.ts json-from.ts like-insensitive.ts lock-hints.ts merging.ts mssql.ts mysql.ts
-  openjson.ts order-nulls.ts pg.ts pg.ts pg.ts ranked-select.ts repeatable.ts row-count.ts
-  row-values.ts search.ts set-operation.ts sqlite.ts sqlite.ts sqlite.ts tcl.ts types.ts
+  aggregate-filter.ts base.ts cast-types.ts copy-statement.ts copy.ts ddl-fts5.ts ddl-functions.ts
+  ddl-maintenance.ts ddl-policies.ts ddl-roles.ts ddl-sequences.ts ddl-triggers.ts ddl-types.ts
+  ddl.ts debug-literal.ts distinct-on.ts dml-sources.ts excluded.ts function-tables.ts integers.ts
+  json-from.ts like-insensitive.ts lock-hints.ts merging.ts mssql.ts mysql.ts openjson.ts
+  order-nulls.ts pg.ts ranked-select.ts repeatable.ts row-count.ts row-values.ts search.ts
+  set-operation.ts sqlite.ts tcl.ts types.ts
 src/query/
   batch-item.ts catalog-refs.ts context.ts copy-into.ts copy-rows.ts count-query.ts cte.ts delete.ts
   derived-table.ts expression.ts freeze.ts function-results.ts functions-mssql.ts functions-mysql.ts
