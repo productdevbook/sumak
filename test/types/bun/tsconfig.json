@@ -1,0 +1,10 @@
+{
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["bun-types"],
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": ["../../**/bun-*.test.ts"],
+  "exclude": []
+}

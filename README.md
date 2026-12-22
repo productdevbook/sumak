@@ -3615,6 +3615,20 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL })
 const live = sumak({ dialect: pgDialect(), schema, driver: pgDriver(pool) })
 ```
 
+<!-- driver-table:start -->
+
+| Entry                          | Factory               | Database       | Client                                                            |
+| ------------------------------ | --------------------- | -------------- | ----------------------------------------------------------------- |
+| `sumak/drivers/pg`             | `pgDriver`            | PostgreSQL     | `pg` `^8.11.0`, `pg-cursor` `^2.10.0`, `pg-copy-streams` `>=6 <8` |
+| `sumak/drivers/pglite`         | `pgliteDriver`        | PGlite         | `@electric-sql/pglite` `>=0.3.0 <0.7`                             |
+| `sumak/drivers/mysql2`         | `mysql2Driver`        | MySQL, MariaDB | `mysql2` `^3.16.0`                                                |
+| `sumak/drivers/better-sqlite3` | `betterSqlite3Driver` | SQLite         | `better-sqlite3` `>=12 <14`                                       |
+| `sumak/drivers/node-sqlite`    | `nodeSqliteDriver`    | SQLite         | `node:sqlite`, Node.js 22.13 or newer                             |
+| `sumak/drivers/bun-sqlite`     | `bunSqliteDriver`     | SQLite         | `bun:sqlite`, Bun 1.3 or newer                                    |
+| `sumak/drivers/mssql`          | `mssqlDriver`         | SQL Server     | `mssql` `>=11 <13`                                                |
+
+<!-- driver-table:end -->
+
 On SQL Server, pass the `mssql` module as `types` and every parameter that meets a known column is bound as that column's type (`VarChar(n)`, `DateTime2`, `BigInt`, `Decimal(p, s)`), so a `datetime2` keeps its milliseconds and an index on a `varchar` column stays usable. A value the column type would cut or round (41 characters for a `varchar(40)`) is bound untyped. The types are in `CompiledQuery.paramTypes`:
 
 ```ts

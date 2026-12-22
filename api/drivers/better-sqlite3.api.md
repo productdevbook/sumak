@@ -41,17 +41,7 @@ export interface BetterSqlite3Database {
  * })
  * ```
  */
-export interface BetterSqlite3DriverOptions {
-  /** Whether SQLite enforces foreign keys on this connection. Default: true */
-  readonly foreignKeys?: boolean;
-  /**
-   * How many prepared statements are kept, by their SQL text; the least recently used one goes
-   * first. `0` keeps none. Default: 128
-   */
-  readonly statementCache?: number;
-  /** Runs once, before the first statement. When it fails, that statement fails and the next retries. */
-  init?(db: BetterSqlite3Database): unknown;
-}
+export type BetterSqlite3DriverOptions = SqliteDriverOptions<BetterSqlite3Database>;
 ````
 
 ## BetterSqlite3Statement
@@ -63,8 +53,6 @@ export interface BetterSqlite3DriverOptions {
 export interface BetterSqlite3Statement {
   /** Whether the statement returns rows; `.all()` throws on one that does not. */
   readonly reader?: boolean;
-  /** Whether an iterator is reading the statement. */
-  readonly busy?: boolean;
   all(...params: unknown[]): Record<string, unknown>[];
   /** Reads every integer of this statement as a `bigint`. */
   safeIntegers?(on?: boolean): BetterSqlite3Statement;
@@ -82,6 +70,41 @@ export interface BetterSqlite3Statement {
    * both work.
    */
   iterate(...params: unknown[]): IterableIterator<Record<string, unknown>>;
+}
+````
+
+## SqliteDriverOptions
+
+- stability: stable
+- declared in: dist/drivers/sqlite.d.mts
+
+````ts
+/**
+ * How a driver for an SQLite database in this process sets it up. `Db` is the type of the client's
+ * database, which `init` receives.
+ *
+ * ```ts
+ * import { DatabaseSync } from "node:sqlite"
+ * import { nodeSqliteDriver } from "sumak/drivers/node-sqlite"
+ * import type { SqliteDriverOptions } from "sumak/drivers/node-sqlite"
+ *
+ * const options: SqliteDriverOptions<DatabaseSync> = {
+ *   statementCache: 500,
+ *   init: (db) => db.exec("PRAGMA journal_mode = WAL"),
+ * }
+ * const driver = nodeSqliteDriver(new DatabaseSync("app.db"), options)
+ * ```
+ */
+export interface SqliteDriverOptions<Db> {
+  /** Whether SQLite enforces foreign keys on this connection. Default: true */
+  readonly foreignKeys?: boolean;
+  /**
+   * How many prepared statements are kept, by their SQL text; the least recently used one goes
+   * first. `0` keeps none. Default: 128
+   */
+  readonly statementCache?: number;
+  /** Runs once, before the first statement. When it fails, that statement fails and the next retries. */
+  init?(db: Db): unknown;
 }
 ````
 

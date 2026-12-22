@@ -5,7 +5,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
-import { pgliteDriver } from "./pglite-driver.ts"
+import { pgliteStreams } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
 let pg: PGlite
@@ -22,7 +22,7 @@ beforeEach(async () => {
   `)
 })
 
-const open = () => sumak({ dialect: pgDialect(), driver: pgliteDriver(pg), schema })
+const open = () => sumak({ dialect: pgDialect(), driver: pgliteStreams(pg), schema })
 
 describe("cursor pages over seven rows, three at a time", () => {
   it("an after page and a before page list their rows in the same order", async () => {

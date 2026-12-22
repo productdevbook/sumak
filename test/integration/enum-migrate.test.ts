@@ -10,7 +10,7 @@ import { ColumnBuilder, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { namedEnum } from "../../src/schema/named-enum.ts"
 import { sumak } from "../../src/sumak.ts"
-import { pgliteDriver } from "./pglite-driver.ts"
+import { pgliteDriver, pgliteStatements } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
 let pg: PGlite
@@ -48,7 +48,7 @@ const recording = (inner: Driver): Driver => ({
 })
 
 const push = async (schema: ReturnType<typeof make>, opts: MigrationOptions = {}) => {
-  const db = sumak({ dialect: pgDialect(), schema, driver: recording(pgliteDriver(pg)) })
+  const db = sumak({ dialect: pgDialect(), schema, driver: recording(pgliteStatements(pg)) })
   const live = await readLiveSchema(db, schema)
   recorded = []
   await applyMigration(db, live.before, schema, opts)

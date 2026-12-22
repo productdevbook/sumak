@@ -3,9 +3,12 @@ import type { InferSelectModel } from "sumak"
 import * as cli from "sumak/cli"
 import * as ddl from "sumak/ddl"
 import * as betterSqlite3 from "sumak/drivers/better-sqlite3"
+import * as bunSqlite from "sumak/drivers/bun-sqlite"
 import * as mssqlDriver from "sumak/drivers/mssql"
 import * as mysql2 from "sumak/drivers/mysql2"
+import * as nodeSqlite from "sumak/drivers/node-sqlite"
 import * as pgDriver from "sumak/drivers/pg"
+import * as pglite from "sumak/drivers/pglite"
 import * as introspect from "sumak/introspect"
 import * as migrate from "sumak/migrate"
 import { mssqlDialect } from "sumak/mssql"
@@ -13,6 +16,7 @@ import { mysqlDialect } from "sumak/mysql"
 import * as otel from "sumak/otel"
 import { count, pgDialect } from "sumak/pg"
 import { sqliteDialect } from "sumak/sqlite"
+import * as testing from "sumak/testing"
 import * as validate from "sumak/validate"
 
 export const entries = [
@@ -21,10 +25,14 @@ export const entries = [
   betterSqlite3,
   mssqlDriver,
   mysql2,
+  bunSqlite,
+  nodeSqlite,
   pgDriver,
+  pglite,
   introspect,
   migrate,
   otel,
+  testing,
   validate,
 ]
 

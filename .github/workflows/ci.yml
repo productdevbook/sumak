@@ -120,8 +120,6 @@ jobs:
           bun-version-file: package.json
       - name: 📦 Install dependencies
         run: bun install --frozen-lockfile
-      - name: 🔌 Install the database drivers
-        run: bun add --no-save mysql2 mssql pg pg-cursor pg-copy-streams
       - name: ⏳ Wait for MySQL and SQL Server
         run: node .github/scripts/wait-for-databases.mjs
       - name: 🔖 Server versions
@@ -196,6 +194,12 @@ jobs:
           test/integration/dockerized/init.test.ts
           test/integration/dockerized/stream.test.ts
           test/integration/dockerized/pg-named.test.ts
+      - name: 🧪 Driver contract
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/drivers/conformance/mssql.test.ts
+          test/drivers/conformance/mysql2.test.ts
+          test/drivers/conformance/pg.test.ts
       - name: 🧪 Migration files on MySQL, SQL Server and PostgreSQL
         env:
           LIVE_MIGRATION_FILES: mysql:3307,mssql:1434,pg:5433
@@ -264,8 +268,6 @@ jobs:
           bun-version-file: package.json
       - name: 📦 Install dependencies
         run: bun install --frozen-lockfile
-      - name: 🔌 Install the database driver
-        run: bun add --no-save pg
       - name: ⏳ Wait for PostgreSQL
         run: node .github/scripts/wait-for-databases.mjs
       - name: 🔖 Server version
@@ -368,6 +370,12 @@ jobs:
           test/integration/dockerized/copy.test.ts
           test/integration/dockerized/init.test.ts
           test/integration/dockerized/stream.test.ts
+      - name: 🧪 Driver contract on MariaDB ${{ matrix.mariadb }}
+        env:
+          LIVE_ENGINES: mariadb
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/drivers/conformance/mysql2.test.ts
       - name: 🧪 Migration files on MariaDB ${{ matrix.mariadb }}
         env:
           LIVE_MIGRATION_FILES: mariadb:3308
@@ -478,11 +486,103 @@ jobs:
           test/integration/sqlite-strict.test.ts
           test/integration/transaction-sqlite.test.ts
           test/drivers/better-sqlite3.test.ts
+          test/drivers/conformance/better-sqlite3.test.ts
           test/drivers/better-sqlite3-codec.test.ts
           test/drivers/better-sqlite3-hints.test.ts
           test/drivers/better-sqlite3-names.test.ts
           test/drivers/better-sqlite3-setup.test.ts
           test/query/aggregate-decode.test.ts
+
+  drivers:
+    name: drivers (${{ matrix.clients }} clients)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - clients: oldest
+            node: "22.13.0"
+            bun: "1.3.0"
+          - clients: newest
+            node: "24"
+            bun: latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: sumak
+          MYSQL_DATABASE: sumak_test
+        ports:
+          - 3307:3306
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: sumak
+          MARIADB_DATABASE: sumak_test
+        ports:
+          - 3308:3306
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: SumakTest1!
+          MSSQL_PID: Developer
+        ports:
+          - 1434:1433
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: sumak
+        ports:
+          - 5433:5432
+    env:
+      INTEGRATION_DB: "1"
+      LIVE_ENGINES: pg,mysql,mariadb,mssql
+      LIVE_PG_VERSION: "16"
+      LIVE_MYSQL_VERSION: "8.4"
+      LIVE_MARIADB_VERSION: "10.11"
+      LIVE_MSSQL_VERSION: "2022"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: 📦 Install dependencies
+        run: bun install --frozen-lockfile
+      - name: 🔌 Install the ${{ matrix.clients }} clients of the peer ranges
+        env:
+          CLIENTS: ${{ matrix.clients }}
+        run: node .github/scripts/driver-clients.mjs "$CLIENTS"
+      - name: ⏳ Wait for the databases
+        env:
+          WAIT_FOR: mysql,mariadb,postgres,mssql
+        run: node .github/scripts/wait-for-databases.mjs
+      - name: 🧪 Driver contract
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/drivers/conformance/better-sqlite3.test.ts
+          test/drivers/conformance/mssql.test.ts
+          test/drivers/conformance/mysql2.test.ts
+          test/drivers/conformance/node-sqlite.test.ts
+          test/drivers/conformance/pg.test.ts
+          test/drivers/conformance/pglite.test.ts
+          test/drivers/node-sqlite.test.ts
+          test/drivers/pglite.test.ts
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: ${{ !cancelled() }}
+        with:
+          bun-version: ${{ matrix.bun }}
+      - name: 🧪 Driver contract on Bun ${{ matrix.bun }}
+        if: ${{ !cancelled() }}
+        run: >-
+          bun test --timeout 60000
+          ./test/drivers/conformance/bun-sqlite.test.ts
+          ./test/drivers/bun-sqlite.test.ts
 
   pack:
     runs-on: ubuntu-latest

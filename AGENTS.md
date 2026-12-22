@@ -40,7 +40,7 @@ The tree below is generated from `git ls-files src`: `bun run agents:tree` rewri
 ```
 src/
   ddl.ts errors.ts index.ts introspect.ts migrate.ts mssql.ts mysql.ts otel.ts pg.ts security.ts
-  sqlite.ts sumak.ts types.ts validate.ts
+  sqlite.ts sumak.ts testing.ts types.ts validate.ts
 src/ast/
   ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts hints.ts injected.ts mssql-action.ts
   nodes.ts parameterless.ts role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
@@ -65,8 +65,8 @@ src/driver/
   limit.ts listeners.ts log.ts native-error.ts redact.ts result-plan.ts result-sources.ts retry.ts
   row-validation.ts scope.ts settings.ts statement.ts transaction.ts types.ts wrap-error.ts
 src/drivers/
-  better-sqlite3.ts init.ts lend.ts mssql-stream.ts mssql.ts mysql2-stream.ts mysql2.ts pg-copy.ts
-  pg-named.ts pg-stream.ts pg.ts ready.ts
+  better-sqlite3.ts bun-sqlite.ts init.ts lend.ts mssql-stream.ts mssql.ts mysql2-stream.ts
+  mysql2.ts node-sqlite.ts pg-copy.ts pg-named.ts pg-stream.ts pg.ts pglite.ts ready.ts sqlite.ts
 src/introspect/
   filter.ts generate.ts index.ts keys.ts mssql.ts mysql.ts own-type.ts pg-namespaces.ts
   pg-objects.ts pg-roles.ts pg.ts sqlite-sql.ts sqlite.ts types.ts
@@ -107,6 +107,8 @@ src/schema/
   named-enum.ts object-keys.ts param-type.ts pg-types.ts relations.ts role.ts row-check.ts
   schema-types.ts sequence.ts standard-schema.ts table-checks.ts table-key.ts table.ts typed-ddl.ts
   types.ts
+src/testing/
+  assert.ts cases.ts counting.ts database.ts
 src/utils/
   array-element.ts bind.ts constraint-name.ts edit-distance.ts globs.ts identifier.ts integer.ts
   json-aggregate.ts json-element.ts json-path.ts json-text.ts like.ts limits.ts nested-statement.ts
@@ -120,7 +122,7 @@ What the directories hold:
 - `src/index.ts`: the main entry: `sumak()`, `defineSchema()`, columns, expression helpers, plugin factories, errors, Driver types.
 - `src/sumak.ts`: the `sumak()` factory and the `Sumak<S, D>` class (extends `SchemaRoot`); `compile()` takes query and TCL nodes.
 - `src/pg.ts`, `src/mysql.ts`, `src/sqlite.ts`, `src/mssql.ts`: sub-paths with the dialect factory, `Dialect<D>` and the SQL functions that exist on that database.
-- `src/ddl.ts`, `src/migrate.ts`, `src/introspect.ts`, `src/otel.ts`, `src/validate.ts`: the sub-paths `sumak/ddl`, `sumak/migrate`, `sumak/introspect`, `sumak/otel` and `sumak/validate`.
+- `src/ddl.ts`, `src/migrate.ts`, `src/introspect.ts`, `src/otel.ts`, `src/validate.ts`, `src/testing.ts`: the sub-paths `sumak/ddl`, `sumak/migrate`, `sumak/introspect`, `sumak/otel`, `sumak/validate` and `sumak/testing`.
 - `src/security.ts`, `src/errors.ts`, `src/types.ts`: unsafe-SQL warning hooks, the error classes, shared types.
 - `src/query/`: the query layer the public API is built on: the immutable builders (`select.ts`, `insert.ts`, `update.ts`, `delete.ts`, `merge.ts`, `soft-delete.ts`), `schema-root.ts` and `write-root.ts` (`db.selectFrom`, `insertInto`, `db.fn`, views), `map-names.ts` (keys to database names, right before the printer), `scope.ts` (the alias-to-row scope every callback receives), `expression.ts` (the one `Expression<T>` class), `functions.ts` and `functions-<dialect>.ts` (SQL functions, defined once, exported per dialect), `sql.ts` and `sources.ts` (the `sql` template, `sql.unsafe`, `values()`, `graphTable()`), `gate.ts` (a method a dialect lacks has a this-type error).
 - `src/dialect/`: the dialect factories (`pgDialect({ version })`, `mysqlDialect({ flavor, version })`, `sqliteDialect({ version })`, `mssqlDialect({ version })`), `version.ts` (the oldest supported release, the default: PostgreSQL 15, MySQL 8.4, MariaDB 10.11, SQLite 3.45, SQL Server 2019), `capabilities.ts` (the limits, read by `src/utils/limits.ts`), `features.ts` (the FEATURES matrix with `since` per engine, `Supports<D, F>`, `supportsFeature`, `assertFeature`, `dialectsForFeature`) and `types.ts` (`Dialect<D>`: `name`, `flavor`, `engine`, `version`, `versionGiven`, `capabilities`, `transactionalDdl`, `supports(feature)`). MariaDB is `mysqlDialect({ flavor: "mariadb" })`: `name` stays `"mysql"`, `engine` is `"mariadb"`.
@@ -131,8 +133,9 @@ What the directories hold:
 - `src/plugin/`: plugin factories (`softDelete`, `audit`, `multiTenant`, `caslAuthz`, ...), `PluginManager`, hooks, `validate-targets.ts`, `row-scope.ts` (the shared filter for every table position), `all-rows.ts` (the WHERE check), `late-bound.ts` (per-call tenant id and ability for compiled queries), `table-key.ts` (a plugin names a table by its schema key, `"billing.invoices"` included).
 - `src/casl/`: `ucast-to-ast.ts` and `caslToSumakWhere`.
 - `src/driver/`: the Driver interface, `execute.ts`, `transaction.ts` (BEGIN, savepoint, pin), `scope.ts` (one transaction, savepoint or pinned connection; a FIFO lock for single-connection drivers), `capabilities.ts` (checks a driver at `sumak()` and refuses what it cannot do), `limit.ts` (the clock of `timeoutMs`), `native-error.ts` (kind, code and names of a client's error, per dialect), `wrap-error.ts` (`DbError`, timeouts and the caller's stack), `statement.ts` (what an event says about its statement), `redact.ts` (how parameters and errors print), `lease.ts` (one connection: its statements in flight, their cancels, and whether a pooled one is destroyed).
-- `src/drivers/`: the pg, mysql2, better-sqlite3 and mssql adapters (`sumak/drivers/*`). What each does on an abort, a timeout, a failed ROLLBACK and a broken-off stream is in `docs/runtime-guarantees.md`.
-- `src/migrate/`: diff, runner, schema objects, routines, policies, live readers per dialect; `migrator.ts` (`createMigrator`: applies migration files), `files.ts` and `split-sql.ts` (file names, checksums, headers and statements), `history.ts` (the table `sumak_migrations`), `snapshot.ts` (`serializeSchema`), `lint.ts` (`lintPlan`), `online.ts` (`safe` and `CONCURRENTLY`), `data-checks.ts` (rows a step would fail on).
+- `src/drivers/`: the pg, mysql2, better-sqlite3 and mssql adapters (`sumak/drivers/*`).
+- `src/testing/`: the cases of `driverContract()`: `cases.ts` (each case, and what replaces it when the capabilities rule it out), `database.ts` (the `sumak_conf_*` tables), `counting.ts` (proves that a refused call sent nothing), `assert.ts`. It imports no test runner.
+- `src/migrate/`: diff, runner, schema objects, routines, policies, live readers per dialect.
 - `src/introspect/`: catalog readers per dialect, `generateSchemaCode`.
 - `src/cli/`: `sumak migrate <subcommand>`, `sumak introspect` and `defineConfig` (`sumak/cli`).
 - `src/normalize/`, `src/optimize/`: exact NbE normalization; opt-in rewrite rules (`createRule`).
@@ -171,7 +174,7 @@ The public API is the new core in `src/query`. Internals (AST factories, printer
 
 ### Sub-paths
 
-`sumak`, `sumak/pg`, `sumak/mysql`, `sumak/sqlite`, `sumak/mssql` (dialect, its functions and the column types only that database has: `vector`, `inet`, `tinyint`, `blob`, `nvarchar`, ...), `sumak/ddl`, `sumak/migrate`, `sumak/introspect`, `sumak/validate` (`insertSchema`, `updateSchema`, `selectSchema` as Standard Schemas), `sumak/otel`, `sumak/cli`, `sumak/drivers/pg`, `sumak/drivers/mysql2`, `sumak/drivers/better-sqlite3`, `sumak/drivers/mssql`.
+`sumak`, `sumak/pg`, `sumak/mysql`, `sumak/sqlite`, `sumak/mssql` (dialect, its functions and the column types only that database has: `vector`, `inet`, `tinyint`, `blob`, `nvarchar`, ...), `sumak/ddl`, `sumak/migrate`, `sumak/introspect`, `sumak/validate` (`insertSchema`, `updateSchema`, `selectSchema` as Standard Schemas), `sumak/otel`, `sumak/testing` (`driverContract()`, experimental), `sumak/cli`, `sumak/drivers/pg`, `sumak/drivers/mysql2`, `sumak/drivers/better-sqlite3`, `sumak/drivers/mssql`.
 
 `sumak/migrate` exports `diffSchemas`, `planMigration`, `applyMigration`, `runPlan`, `readLiveSchema`, `createMigrator`, `serializeSchema`, `splitMigrationSql`, `lintPlan` and the migration errors; `sumak/cli` exports `defineConfig`, `readMigrationFiles`, `runCli` and `CliError`.
 
@@ -348,6 +351,7 @@ bun run release        # test && build && bumpp (tag push triggers npm publish i
 - **Where checks run:** in the PR's CI workflow, not on the dev server. Agents run only `bun run lint`
 - **CI:** `ci.yml` is also the release gate: `release.yml` calls it on the tagged commit and publishes the tarball its `pack` job made. `pack` runs publint, attw and `test/package/` on that tarball; `smoke` and `workerd` install it on Node 22.12 / 24 / 26, Bun, Deno, workerd and TypeScript 5.9 / 7; `examples` type-checks and runs every directory of `examples/` from it next to PostgreSQL; `links` runs lychee over README, MIGRATION and the examples; `zizmor` audits the workflows. Actions are pinned by commit SHA
 - **CI servers:** `live-servers` runs MySQL 8.4 / 9.7, SQL Server 2019 / 2022 / 2025 and PostgreSQL 16 with pgvector; `live-postgres` runs PostgreSQL 15 to 19; `live-mariadb` runs MariaDB 10.11, 11.4, 11.8 and 12.3; `live-sqlite` runs SQLite 3.45.0 (built into better-sqlite3) and the bundled one. Each cell names its version in `LIVE_<ENGINE>_VERSION`; a suite takes its dialect from `test/helpers/live-server.ts`, so it is built for the server it runs on
+- **Drivers:** every `./drivers/*` export has `test/drivers/conformance/<name>.test.ts`, which runs `driverContract()` of `sumak/testing`; `test/package/exports.test.ts` fails without it, or when CI does not run it
 - **Project agents:** `.claude/agents/` holds `core-engineer` (src, test, bench) and `docs-engineer` (README, AGENTS.md, examples)
 - **Location:** `test/` directory (mirrors `src/` structure)
 - **Coverage:** `@vitest/coverage-v8`

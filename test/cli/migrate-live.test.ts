@@ -11,7 +11,7 @@ import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { namedEnum } from "../../src/schema/named-enum.ts"
 import { sumak } from "../../src/sumak.ts"
-import { pgliteDriver } from "../integration/pglite-driver.ts"
+import { pgliteStatements } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
 import { buildSchema } from "./live-fixture.ts"
 import type { Variant } from "./live-fixture.ts"
@@ -56,7 +56,7 @@ function recording(inner: Driver): Driver {
 
 const config = (schema: () => SchemaSource, extra: Partial<CliConfig> = {}): CliConfig => ({
   dialect: "pg",
-  driver: () => recording(pgliteDriver(pg)),
+  driver: () => recording(pgliteStatements(pg)),
   schema,
   ...extra,
 })
@@ -334,7 +334,7 @@ describe("sumak migrate against a live PostgreSQL database", () => {
     await pg.exec("CREATE TABLE lcl_users (id int)")
     const failing = config(() => buildSchema({ viewMin: 1 }), {
       driver: () => {
-        const inner = recording(pgliteDriver(pg))
+        const inner = recording(pgliteStatements(pg))
         return {
           ...inner,
           execute: (sql, params, options) => {
