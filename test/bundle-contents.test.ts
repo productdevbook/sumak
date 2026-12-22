@@ -62,6 +62,15 @@ describe("what an application bundles", () => {
     expect(having("FROM unnest(")).toEqual(["pg"])
   })
 
+  it("holds the column types of its own database only", async () => {
+    const pg = await bundle(app("pg", SELECT))
+    const mssql = await bundle(app("mssql", SELECT))
+    expect(mssql).toContain("SQL Server has no interval type")
+    for (const text of ["SQL Server", "MySQL", "SQLite"]) {
+      expect(pg).not.toContain(`${text} has no interval type`)
+    }
+  })
+
   it("holds the softDelete plugin only when the application uses it", async () => {
     const without = await bundle(app("pg", SELECT))
     const using = await bundle(
