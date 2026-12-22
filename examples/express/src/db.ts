@@ -8,9 +8,9 @@ import { schema } from "./schema.ts"
 
 /**
  * One pool per process; one sumak instance per pool. Express routes
- * reuse this; per-request scopes (tenant, audit userId) get layered
- * on with `.withSchema(...)` or plugin factories — a fresh Sumak()
- * per request would blow up connection usage.
+ * reuse this; per-request values (tenant, audit userId) go in with
+ * `.withContext(...)` — a fresh pool per request would blow up
+ * connection usage.
  */
 const pool = new Pool({ connectionString: process.env.DATABASE_URL })
 

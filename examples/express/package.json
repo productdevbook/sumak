@@ -13,7 +13,7 @@
     "express": "^5.2.1",
     "pg": "^8.20.0",
     "pg-cursor": "^2.19.0",
-    "sumak": "^0.7.0"
+    "sumak": "^0.8.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
