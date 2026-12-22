@@ -1,0 +1,67 @@
+diff --git a/src/abilities.ts b/src/abilities.ts
+index 1cede90b..e939fae6 100644
+--- a/src/abilities.ts
++++ b/src/abilities.ts
+@@ -1,5 +1,8 @@
+ import { AbilityBuilder, createMongoAbility } from "@casl/ability"
+ import type { MongoAbility } from "@casl/ability"
++import type { InferSelectModel } from "sumak"
++
++import type { schema } from "./schema.ts"
+ 
+ // Shape of the current-user context your auth middleware hands in.
+ // Keep it lean — anything you reference here (id, roles, tenant) must
+@@ -14,7 +17,13 @@ export interface CurrentUser {
+ // `caslAuthz({ actions: { ... } })` option if you use non-default
+ // verbs.
+ type Actions = "read" | "update" | "delete" | "create"
+-type Subjects = "Post" | "User"
++
++// CASL types the conditions of a rule from the row type tagged with the
++// subject's name; with the names alone it accepts no condition.
++type Tables = typeof schema.tables
++type Post = InferSelectModel<Tables["posts"]> & { readonly __typename: "Post" }
++type User = InferSelectModel<Tables["users"]> & { readonly __typename: "User" }
++type Subjects = "Post" | "User" | Post | User
+ export type AppAbility = MongoAbility<[Actions, Subjects]>
+ 
+ /**
+@@ -29,9 +38,10 @@ export function defineAbilityFor(user: CurrentUser): AppAbility {
+   can("read", "Post", { published: "yes" })
+   can("read", "Post", { authorId: user.id })
+ 
+-  // Archived posts are always hidden — even from the author. This
+-  // `cannot` rule compiles to `AND NOT ("status" = $n)` on top of the
+-  // positive rules above.
++  // Archived posts are always hidden — even from the author. A
++  // `cannot` rule removes rows from the `can` rules defined before it,
++  // so each of them compiles to `… AND NOT ("status" = $n)`. Define a
++  // `cannot` after the `can` rules it should limit.
+   cannot("read", "Post", { status: "archived" })
+ 
+   // Authors can edit and delete their own posts.
+diff --git a/src/app.ts b/src/app.ts
+index 9969f9f6..dfdb2f17 100644
+--- a/src/app.ts
++++ b/src/app.ts
+@@ -1,8 +1,9 @@
+ import { defineAbilityFor } from "./abilities.ts"
++import type { CurrentUser } from "./abilities.ts"
+ import { makeDb } from "./db.ts"
+ 
+ // Pretend these come from your auth middleware.
+-const currentUser = { id: 42, roles: ["author"] as const }
++const currentUser: CurrentUser = { id: 42, roles: ["author"] }
+ 
+ async function main() {
+   const ability = defineAbilityFor(currentUser)
+@@ -11,7 +12,8 @@ async function main() {
+   // 1) Plain SELECT — caslAuthz adds the CASL predicate invisibly.
+   //    Emits:
+   //      SELECT "id", "title" FROM "posts"
+-  //      WHERE (("published" = $1 OR "authorId" = $2) AND NOT ("status" = $3))
++  //      WHERE (("published" = $1 AND NOT ("status" = $2))
++  //        OR ("authorId" = $3 AND NOT ("status" = $4)))
+   const posts = await db.selectFrom("posts").select("id", "title").many()
+   console.log("visible posts:", posts.length)
+ 

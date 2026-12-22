@@ -6,6 +6,7 @@
       "name": "sumak",
       "devDependencies": {
         "@arethetypeswrong/cli": "0.18.6",
+        "@babel/parser": "^7.29.20",
         "@casl/ability": "^7.1.4",
         "@electric-sql/pglite": "^0.6.3",
         "@libsql/client": "^0.18.0",

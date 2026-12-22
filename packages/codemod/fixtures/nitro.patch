@@ -1,0 +1,117 @@
+diff --git a/nitro.config.ts b/nitro.config.ts
+index 90634bf9..f21965a3 100644
+--- a/nitro.config.ts
++++ b/nitro.config.ts
+@@ -1,11 +1,15 @@
+ // Standalone Nitro server — no Nuxt layer on top. File-system
+-// routes under `routes/` and `api/`, auto-imports under `utils/`,
+-// server-only plugins under `plugins/`. Deploys to Node, Deno,
+-// Bun, Cloudflare Workers, AWS Lambda, Vercel edge — same code.
++// routes under `routes/` and server-only plugins under `plugins/`.
++// Deploys to Node, Deno, Bun, Cloudflare Workers, AWS Lambda,
++// Vercel edge — same code.
+ 
+-export default defineNitroConfig({
++import { defineConfig } from "nitro"
++
++export default defineConfig({
++  serverDir: "./",
+   compatibilityDate: "2025-07-01",
+   runtimeConfig: {
++    // NITRO_DATABASE_URL overrides this at runtime.
+     databaseUrl: "",
+   },
+ })
+diff --git a/plugins/close-pool.ts b/plugins/close-pool.ts
+index 75f7f61d..fc78e5e6 100644
+--- a/plugins/close-pool.ts
++++ b/plugins/close-pool.ts
+@@ -6,7 +6,9 @@
+ // Re-read `globalThis.__pgPool` at close time rather than importing
+ // from `utils/db.ts` so a stale module graph can't pin the wrong
+ // reference.
+-export default defineNitroPlugin((nitro) => {
++import { definePlugin } from "nitro"
++
++export default definePlugin((nitro) => {
+   nitro.hooks.hook("close", async () => {
+     const g = globalThis as unknown as { __pgPool?: { end(): Promise<void> } }
+     if (g.__pgPool) {
+diff --git a/routes/api/events.get.ts b/routes/api/events.get.ts
+index 350f61b1..74b15628 100644
+--- a/routes/api/events.get.ts
++++ b/routes/api/events.get.ts
+@@ -1,15 +1,21 @@
+ // GET /api/events — list the most recent events, paginated by a
+-// ?before=<seq> cursor. Demonstrates streaming straight into the
+-// H3 response via Nitro's `send` helper + an async iterable.
++// ?before=<seq> cursor. The handler returns the rows; Nitro sends
++// them as JSON.
+ 
+-export default defineEventHandler(async (event) => {
+-  const before = Number(getQuery(event).before ?? Number.MAX_SAFE_INTEGER)
+-  const limit = Math.min(Number(getQuery(event).limit ?? 50), 500)
++import { defineHandler } from "nitro"
++import { getQuery } from "nitro/h3"
++
++import { db } from "../../utils/db.ts"
++
++export default defineHandler((event) => {
++  const query = getQuery(event)
++  const before = query.before === undefined ? undefined : Number(query.before)
++  const limit = Math.min(Number(query.limit ?? 50), 500)
+ 
+   return db
+     .selectFrom("events")
+     .select("id", "source", "payload", "occurredAt", "seq")
+-    .where(({ events }) => events.seq.lt(before))
++    .$if(before !== undefined, (q) => q.where(({ events }) => events.seq.lt(before!)))
+     .orderBy("seq", "DESC")
+     .limit(limit)
+     .many()
+diff --git a/routes/api/events.post.ts b/routes/api/events.post.ts
+index f848075f..916daa2b 100644
+--- a/routes/api/events.post.ts
++++ b/routes/api/events.post.ts
+@@ -4,17 +4,20 @@
+ // the same connection so two racing producers can't hand out the
+ // same sequence number.
+ 
++import { defineHandler, HTTPError } from "nitro"
+ import { max } from "sumak/pg"
+ 
++import { db } from "../../utils/db.ts"
++
+ interface EventBody {
+   source: string
+   payload: unknown
+ }
+ 
+-export default defineEventHandler(async (event) => {
+-  const body = await readBody<EventBody>(event)
++export default defineHandler(async (event) => {
++  const body = (await event.req.json()) as EventBody
+   if (!body.source) {
+-    throw createError({ statusCode: 400, statusMessage: "source is required" })
++    throw new HTTPError({ status: 400, message: "source is required" })
+   }
+ 
+   return db.transaction(async (trx) => {
+@@ -34,7 +37,7 @@ export default defineEventHandler(async (event) => {
+       })
+       .returningAll()
+       .many()
+-    setResponseStatus(event, 201)
++    event.res.status = 201
+     return created
+   })
+ })
+diff --git a/utils/db.ts b/utils/db.ts
+index d2fdb1ce..55ab5f20 100644
+--- a/utils/db.ts
++++ b/utils/db.ts
+@@ -1,3 +1,4 @@
++import { useRuntimeConfig } from "nitro/runtime-config"
+ import { Pool } from "pg"
+ import { sumak } from "sumak"
+ import { pgDriver } from "sumak/drivers/pg"
