@@ -801,13 +801,13 @@ export function textSearch(
 /** @internal */
 export function sqlFn(name: string, ...args: ExpressionNode[]): ExpressionNode {
   validateFunctionName(name)
-  return rawFn(name, args)
+  return { ...rawFn(name, args), byName: true }
 }
 
 /** @internal */
 export function unsafeSqlFn(name: string, ...args: ExpressionNode[]): ExpressionNode {
   notifyUnsafeUsage("unsafeSqlFn", name)
-  return rawFn(name, args)
+  return { ...rawFn(name, args), byName: true }
 }
 
 /** @internal */

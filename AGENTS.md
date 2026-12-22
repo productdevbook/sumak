@@ -39,8 +39,8 @@ The tree below is generated from `git ls-files src`: `bun run agents:tree` rewri
 
 ```
 src/
-  ddl.ts errors.ts index.ts introspect.ts migrate.ts mssql.ts mysql.ts otel.ts pg.ts security.ts
-  sql.ts sqlite.ts sumak.ts testing.ts types.ts validate.ts
+  ddl.ts errors.ts index.ts introspect.ts migrate.ts mssql.ts mysql.ts otel.ts pg.ts problem.ts
+  security.ts sql.ts sqlite.ts sumak.ts testing.ts types.ts validate.ts
 src/ast/
   ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts hints.ts injected.ts mssql-action.ts
   nodes.ts parameterless.ts role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
@@ -98,12 +98,12 @@ src/printer/
   tcl.ts types.ts
 src/query/
   batch-item.ts catalog-refs.ts context.ts copy-into.ts count-query.ts cte.ts delete.ts
-  derived-table.ts expression.ts freeze.ts functions-mssql.ts functions-mysql.ts functions-pg.ts
-  functions-portable.ts functions-sqlite.ts functions.ts gate.ts insert-many.ts insert.ts
-  json-from.ts json-queries.ts json-shape.ts known-columns.ts map-names.ts merge.ts output-tags.ts
-  page.ts param-codecs.ts raw.ts row-count.ts row-types.ts schema-root.ts scope-resolve.ts scope.ts
-  select.ts soft-delete.ts sources.ts sql.ts table-functions.ts unnest.ts update.ts where-eq.ts
-  with-relations.ts write-root.ts write.ts
+  derived-table.ts expression.ts freeze.ts function-results.ts functions-mssql.ts functions-mysql.ts
+  functions-pg.ts functions-portable.ts functions-sqlite.ts functions.ts gate.ts insert-many.ts
+  insert.ts json-from.ts json-queries.ts json-shape.ts known-columns.ts map-names.ts merge.ts
+  output-tags.ts page.ts param-codecs.ts raw.ts row-count.ts row-types.ts schema-root.ts
+  scope-resolve.ts scope.ts select.ts soft-delete.ts sources.ts sql.ts table-functions.ts unnest.ts
+  update.ts where-eq.ts with-relations.ts write-root.ts write.ts
 src/schema/
   array-type.ts catalog.ts codec.ts column.ts define-schema.ts dialect-types.ts index.ts name-map.ts
   named-enum.ts object-keys.ts param-type.ts pg-types.ts relations.ts role.ts row-check.ts
@@ -180,6 +180,8 @@ The public API is the new core in `src/query`. Internals (AST factories, printer
 - Sources: table functions named with `.as()` (`generateSeries`, `unnest`, `jsonElements`, `jsonEntries`, `stringSplit`), CTE options (`materialized`, `columns`, `search`, `cycle`), `hints` and `.option()`, `db.tableSample()`.
 - Writes: `onConflict()` (also without columns), `update().from()`, `deleteFrom().using()` and `orderBy()` with `limit()` work on every dialect; `values(rows, { strategy: "unnest" })` is PostgreSQL only.
 - The `sql` template embeds any expression; `sql.join`, `sql.id`, `sql.list`, `sql.json`, `sql.array(values, type)`. `undefined` throws. On PostgreSQL a bound number, boolean or `Date` in a select list gets a cast.
+- A computed value is decoded by what it returns (`src/query/function-results.ts` has one entry per function): `sum()` is a `bigint` for a `bigint()` column and a string for a `numeric()` one, `avg()` a string for a `numeric()` one, every other sum and average a number; comparisons are booleans. A number that cannot be exact throws `ResultDecodeError`. `sqlFn()`, `sql` and `.cast()` stay as the client returns them. A value compared with a computed column is encoded by the codec behind it (`param-codecs.ts`).
+- An error holds no parameter value unless `errors: { params: true }` (`DbError.params`, `ValidationError.value`).
 - `.toSQL()` is the one way to SQL; `{ pretty: true }` breaks it into lines, and `.toDebugSQL()` writes the values in, for reading only. `.many()`, `.one()`, `.first()`, `.exec()`, `.stream()` run it. `.toCompiled<P>()` and `db.prepared()` are the fast path.
 - Many statements or rows: `db.batch([...])` runs selects and writes as one (all or nothing), `db.insertMany(table, rows, { chunkSize })` splits an INSERT at the parameter limit, `db.copyInto(table, rows)` uses COPY on PostgreSQL with the `copyFrom` option of `pgDriver` and chunked INSERTs elsewhere.
 - `db.withContext(value)` returns an instance that carries a value: `tenantId`, `ability`, `userId` and the `defaults` functions get it, hooks have `ctx.context`, events `event.context`. `db.close()` (and `await using`) closes the driver's pool or connection; later calls reject with `ConnectionClosedError`.
@@ -189,7 +191,7 @@ The public API is the new core in `src/query`. Internals (AST factories, printer
 - `onConflict([...], { where })` names a partial unique index; the predicate takes no parameters (`src/ast/parameterless.ts`). `values(rows, { strategy: "unnest" })` sends one array per column on PostgreSQL (`src/query/unnest.ts`).
 - `.cursor(...).page({ after, before, secret })` and `.paginate({ page, pageSize })` read pages (`src/query/page.ts`). A cursor key is read as the text the database writes (`CastNode.exact`, printed per dialect). `.validateWith(schema)` takes any Standard Schema and runs after decoding and result plugins; `sumak/validate` makes `insertSchema` / `updateSchema` / `selectSchema` from the schema. `$narrowType`, `$notNull` and `$castTo` change types only.
 - Plugins are factory functions: `softDelete`, `audit`, `multiTenant`, `queryLimit`, `optimisticLock`, `dataMasking`, `subjectType`, `caslAuthz`, `withSchema`, `defaults`, `validators`, `normalizeStrings`, `debugLogger`. `queryLimit` limits the statement itself, never a subquery; `validators({ users: true })` checks values against their columns. A plugin option names a table by its schema key (`"billing.invoices"` for a namespaced table); one that names a table the schema does not have, or a default column (`deleted_at`, `tenant_id`, ...) a listed table lacks, throws at `sumak()` and `db.use()` (`validate-targets.ts`).
-- Other exports: `tx` (TCL nodes), `createRule`, `TransactionClosedError`, `ConnectionClosedError`, `caslToSumakWhere`, the error classes, `findRawNodes` / `hasRawNodes` / `setUnsafeWarnHandler`, the Driver types, `AbortError`, `withSignal`, `DbError`, `QueryTimeoutError`, `UnsupportedDriverFeatureError`, `TransactionCloseError`, the types `DbErrorKind`, `DriverCapabilities`, `RunOptions`, `StreamOptions`, `RetryOptions`, `TransactionSettings`, `Transaction`, `ControlledTransaction`, `InsertManyOptions` and `CopyResult`, `MissingDriverError`, `UnexpectedRowCountError`, `FEATURES` / `supportsFeature` / `assertFeature` / `dialectsForFeature`, `customType`, `sequence`, `role`, `grant`, `escapeLike`, `ParameterLimitError`, `IdentifierTooLongError`, `InvalidCursorError`, `ResultValidationError`, `InferRow`, the types `Dialect`, `DialectVersion`, `Engine` and `Capabilities`, and the `Infer*Model` types.
+- Other exports: `tx` (TCL nodes), `createRule`, `TransactionClosedError`, `ConnectionClosedError`, `caslToSumakWhere`, the error classes, `findRawNodes` / `hasRawNodes` / `setUnsafeWarnHandler`, the Driver types, `AbortError`, `withSignal`, `DbError`, `QueryTimeoutError`, `UnsupportedDriverFeatureError`, `TransactionCloseError`, the types `DbErrorKind`, `DriverCapabilities`, `RunOptions`, `StreamOptions`, `RetryOptions`, `TransactionSettings`, `Transaction`, `ControlledTransaction`, `InsertManyOptions` and `CopyResult`, `MissingDriverError`, `UnexpectedRowCountError`, `FEATURES` / `supportsFeature` / `assertFeature` / `dialectsForFeature`, `customType`, `sequence`, `role`, `grant`, `escapeLike`, `ParameterLimitError`, `IdentifierTooLongError`, `InvalidCursorError`, `ResultValidationError`, `InferRow`, `Problem` (a type error with a message), the types `Dialect`, `DialectVersion`, `Engine` and `Capabilities`, and the `Infer*Model` types.
 
 ### Sub-paths
 

@@ -30,7 +30,7 @@ describe("parseSnapshotFile", () => {
     [
       "another dialect",
       text.replace('"dialect": "pg"', '"dialect": "mysql"'),
-      "snapshot for mysql",
+      'snapshot for "mysql"',
     ],
     ["an unknown version", text.replace('"version": 1', '"version": 2'), "has version 2"],
     ["text that is not JSON", "<<<<<<< HEAD", "is not JSON"],

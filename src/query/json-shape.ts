@@ -1,5 +1,16 @@
 import type { JsonShape } from "../ast/nodes.ts"
-import { countCodec, jsonCodec, jsonResultCodec, measureCodec } from "../schema/codec.ts"
+import {
+  booleanResultCodec,
+  countCodec,
+  exactTotalCodec,
+  jsonCodec,
+  jsonResultCodec,
+  measureCodec,
+  numberCodec,
+  roundedCodec,
+  timestampCodec,
+  totalCodec,
+} from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { ColumnDef } from "../schema/column.ts"
 import type { SQLDialect } from "../types.ts"
@@ -107,11 +118,24 @@ export function columnShape(
   return shape
 }
 
+const PLAIN: ReadonlySet<Codec | undefined> = new Set([
+  undefined,
+  countCodec,
+  numberCodec,
+  roundedCodec,
+  booleanResultCodec,
+  timestampCodec,
+])
+
 /** The shape of an output that is not a column, from the codec its expression carries. */
 export function computedShape(codec: Codec | undefined): JsonShape {
   if (codec === jsonResultCodec) return "json"
-  if (codec === measureCodec) return "float"
-  return codec === undefined || codec === countCodec ? "plain" : "text"
+  if (codec === measureCodec || codec === totalCodec) return "float"
+  if (codec === exactTotalCodec) return "int64"
+  if (codec?.name.endsWith("[]")) {
+    return /^(?:bigint|numeric)/.test(codec.name) ? "textArray" : "plain"
+  }
+  return PLAIN.has(codec) ? "plain" : "text"
 }
 
 function bytesOf(hex: string): Uint8Array {

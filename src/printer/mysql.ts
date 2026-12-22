@@ -623,7 +623,12 @@ export class MysqlPrinter extends BasePrinter {
 
   /** MySQL has no `ARRAY[...]` literal syntax. Use `JSON_ARRAY()` or raw SQL. */
   protected override printArrayExpr(_node: ArrayExprNode): string {
-    throw unsupportedFeature(this.info, "ARRAY_LITERALS")
+    throw unsupportedFeature(
+      this.info,
+      "ARRAY_LITERALS",
+      undefined,
+      "Use JSON_ARRAY(…), or a child table.",
+    )
   }
 
   /**
@@ -700,7 +705,12 @@ export class MysqlPrinter extends BasePrinter {
    */
   protected override printJsonAccess(node: import("../ast/nodes.ts").JsonAccessNode): string {
     if (node.operator === "#>" || node.operator === "#>>") {
-      throw unsupportedFeature(this.info, "JSON_PATH_ARROW", `${node.operator} JSON path operator`)
+      throw unsupportedFeature(
+        this.info,
+        "JSON_PATH_ARROW",
+        `${node.operator} JSON path operator`,
+        "Use JSON_EXTRACT(expr, '$.a.b'), or chain `->` one key at a time.",
+      )
     }
     assertFeature(this.info, "JSON_ARROW")
     const pathLiteral = jsonPathLiteral(node.path, "mysql")

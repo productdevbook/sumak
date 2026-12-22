@@ -281,7 +281,7 @@ describe("a file without a transaction", () => {
 
       await pg.query("DELETE FROM mg_a")
       const again = await failure()
-      expect(String((again.cause as Error).message)).toContain("already exists")
+      expect(again.cause).toMatchObject({ nativeCode: "42P07" })
       expect(again.message).toContain(`${drop} before running again`)
 
       await pg.query(drop)

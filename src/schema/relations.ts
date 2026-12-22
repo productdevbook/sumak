@@ -1,5 +1,6 @@
 import { InvalidSchemaError } from "../errors.ts"
-import type { Problem, TableColumns, TablesConfig } from "./schema-types.ts"
+import type { Problem } from "../problem.ts"
+import type { TableColumns, TablesConfig } from "./schema-types.ts"
 import type { NormalizedTable } from "./table.ts"
 
 type ColumnKey<E> = keyof TableColumns<E> & string

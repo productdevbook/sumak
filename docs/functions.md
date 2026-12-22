@@ -4,7 +4,7 @@
 
 The examples use the schema and `db` of [Getting started](./getting-started.md#quick-start).
 
-About 145 SQL functions, each defined once. They accept an expression or a plain value (bound as a parameter) and return an `Expression` with a null-aware type: `sum` is `number | null`, `count` is `number`, `upper(x)` is null only when `x` can be.
+About 145 SQL functions, each defined once. They accept an expression or a plain value (bound as a parameter) and return an `Expression` with a null-aware type: `sum` of an `integer()` column is `number | null`, `count` is `number`, `upper(x)` is null only when `x` can be.
 
 **Functions are exported per dialect**, from `sumak/pg`, `sumak/mysql`, `sumak/sqlite` and `sumak/mssql`. A function a database lacks is not exported from its entry, so using it is an import error; where a function exists but a form of it does not, the printer throws `UnsupportedDialectFeatureError` when the query is compiled. Nothing is printed that the database cannot run.
 
@@ -22,6 +22,45 @@ db.selectFrom("posts")
 `count`, `sum`, `avg`, `min`, `max`, `anyValue`, `stringAgg`, `arrayAgg`, `jsonAgg`, `percentileCont`, `percentileDisc`, `stddev`, `variance` (and the `Samp` / `Pop` forms), `corr`, `covarPop`, `covarSamp`, `regr*`, `bitAnd`, `bitOr`, `boolAnd`, `boolOr`. `stddev` and `variance` are the **sample** forms on every database.
 
 Aggregate options are methods: `count(x, { distinct: true })`, `.filter(condition)`, `.orderBy(...)` and `.withinGroup(...)`. `.filter()` works on every database: MySQL, MariaDB and SQL Server get `COUNT(CASE WHEN … THEN 1 END)`, and throw for a JSON or bit aggregate.
+
+`sum()` and `avg()` have the type of their column where a number would lose digits:
+
+```ts
+import { bigint, defineSchema, numeric, sumak } from "sumak"
+import { avg, pgDialect, sum } from "sumak/pg"
+
+const db = sumak({
+  dialect: pgDialect(),
+  schema: defineSchema({ tables: { files: { price: numeric(10, 2), size: bigint() } } }),
+})
+
+// { paid: string | null, bytes: bigint | null, mean: number | null }
+db.selectFrom("files")
+  .select(({ files }) => ({
+    paid: sum(files.price),
+    bytes: sum(files.size),
+    mean: avg(files.size),
+  }))
+  .toSQL()
+// SELECT SUM("price") AS "paid", SUM("size") AS "bytes", AVG("size") AS "mean" FROM "files"
+```
+
+[Computed values](./data-types.md#computed-values) lists the other types. On SQL Server the average of an `integer()` or `bigint()` column is a whole number, because `AVG` keeps the type there.
+
+Over no rows, or only NULLs, `bitAnd()` is `null` on PostgreSQL. MySQL and MariaDB return 2^64 - 1, which a number cannot hold, so sumak throws `ResultDecodeError`. Count first to get `null` there too (`bitOr()` and `bitXor()` are `0`):
+
+```ts
+import { bitAnd, case_, count } from "sumak/mysql"
+
+mysqlDb
+  .selectFrom("posts")
+  .select(({ posts }) => ({
+    flags: case_().when(count(posts.views).gt(0), bitAnd(posts.views)).end(),
+  }))
+  .toSQL()
+// SELECT CASE WHEN (COUNT(`views`) > ?) THEN BIT_AND(`views`) END AS `flags` FROM `posts`
+// params: [0]
+```
 
 A `stringAgg` is not cut at the server's default length: on MySQL the statement carries a `SET_VAR(group_concat_max_len=…)` hint, on MariaDB it starts with `SET STATEMENT`.
 
@@ -58,6 +97,8 @@ db.selectFrom("posts")
   .toSQL()
 // SELECT "id" AS "id", ROW_NUMBER() OVER (PARTITION BY "userId" ORDER BY "views" DESC) AS "rn", LAG("views", 1) OVER (ORDER BY "id" ASC) AS "previous", SUM("views") OVER "w" AS "running" FROM "posts" WINDOW "w" AS (ORDER BY "id" ASC)
 ```
+
+The value has the same type on every database: `rn` is a `number`, `previous` the value of its column or `null`, `running` what `sum()` gives for that column.
 
 ## String
 

@@ -37,8 +37,29 @@ test("signUp() stores the user", async () => {
 - Give `t.db` to the code under test. A call on `app` itself waits until the test is over, because PGlite and SQLite are one connection; a test that awaits one hangs.
 - `t.db.transaction()` is a savepoint. Nothing is committed, so `afterCommit()` callbacks do not run.
 - The instance has no plugins: `app.use(...plugins)` returns one with those of your application.
-- `await using` rolls back at the end of the block. Where a hook has to do it, keep `t` and call `await t.rollback()` in `afterEach()`; a second call does nothing.
 - `testTransaction()` takes any instance whose driver has `db.transaction()`.
+
+`await using` rolls back at the end of the block. Where hooks do it, call `t.rollback()`; a second call does nothing:
+
+<!-- docs:setup
+import type { Sumak } from "sumak"
+
+declare const app: Sumak<typeof schema, "pg">
+-->
+
+```ts norun
+import test from "node:test"
+
+import { testTransaction } from "sumak/testing"
+import type { TestTransaction } from "sumak/testing"
+
+let t: TestTransaction<typeof schema, "pg">
+
+test.beforeEach(async () => {
+  t = await testTransaction(app)
+})
+test.afterEach(() => t.rollback())
+```
 
 ## Checking a driver
 

@@ -1,8 +1,8 @@
 import type { ForeignKeyAction } from "../ast/ddl-nodes.ts"
 import type { ExpressionNode } from "../ast/nodes.ts"
 import type { Expression } from "../ast/typed-expression.ts"
+import type { Problem } from "../problem.ts"
 import type { ColumnBuilder } from "./column.ts"
-import type { Problem } from "./schema-types.ts"
 import type { ColumnType } from "./types.ts"
 
 // ── Table-level constraint DSL ────────────────────────────────────────

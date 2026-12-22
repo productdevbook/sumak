@@ -1648,10 +1648,20 @@ export class DDLPrinter {
       // standard syntax. MSSQL users want `.orAlter()` (which compiles
       // to `CREATE OR ALTER VIEW`); SQLite users need DROP+CREATE.
       if (this.dialect === "mssql") {
-        throw unsupportedFeature(this.info, "OR_REPLACE_VIEW")
+        throw unsupportedFeature(
+          this.info,
+          "OR_REPLACE_VIEW",
+          undefined,
+          "Use `.orAlter()`, which prints CREATE OR ALTER VIEW.",
+        )
       }
       if (this.dialect === "sqlite") {
-        throw unsupportedFeature(this.info, "OR_REPLACE_VIEW")
+        throw unsupportedFeature(
+          this.info,
+          "OR_REPLACE_VIEW",
+          undefined,
+          "Use DROP VIEW IF EXISTS and CREATE VIEW, or CREATE VIEW IF NOT EXISTS.",
+        )
       }
     }
     if (node.orAlter && this.dialect !== "mssql") {
@@ -1669,7 +1679,12 @@ export class DDLPrinter {
     if (node.materialized && this.dialect !== "pg") {
       // PG and Oracle support materialized views; MySQL / SQLite / MSSQL
       // do not. Refuse instead of emitting a statement the driver rejects.
-      throw unsupportedFeature(this.info, "MATERIALIZED_VIEW")
+      throw unsupportedFeature(
+        this.info,
+        "MATERIALIZED_VIEW",
+        undefined,
+        "Use a regular view, or a table that you refresh.",
+      )
     }
 
     const parts: string[] = node.orAlter ? ["CREATE OR ALTER"] : ["CREATE"]
@@ -1783,7 +1798,12 @@ export class DDLPrinter {
       // internally, so the perf characteristics are usually close, but
       // we refuse rather than silently rewrite — the caller should
       // make that choice explicitly.
-      throw unsupportedFeature(this.info, "TRUNCATE_TABLE")
+      throw unsupportedFeature(
+        this.info,
+        "TRUNCATE_TABLE",
+        undefined,
+        "Use `db.deleteFrom(t).allRows()`.",
+      )
     }
     if (node.tables.length === 0) {
       throw new InvalidDdlError("TRUNCATE TABLE requires at least one table.")
@@ -1807,6 +1827,7 @@ export class DDLPrinter {
         this.info,
         "TRUNCATE_PG_OPTIONS",
         "TRUNCATE TABLE with multiple tables",
+        "Print one statement per table.",
       )
     }
 
@@ -1814,19 +1835,46 @@ export class DDLPrinter {
     // the right escape hatch.
     if (!isPg) {
       if (node.only) {
-        throw unsupportedFeature(this.info, "TRUNCATE_PG_OPTIONS", "TRUNCATE ONLY")
+        throw unsupportedFeature(
+          this.info,
+          "TRUNCATE_PG_OPTIONS",
+          "TRUNCATE ONLY",
+          "Leave it out: only PostgreSQL has table inheritance.",
+        )
       }
       if (node.restartIdentity) {
-        throw unsupportedFeature(this.info, "TRUNCATE_PG_OPTIONS", "TRUNCATE ... RESTART IDENTITY")
+        throw unsupportedFeature(
+          this.info,
+          "TRUNCATE_PG_OPTIONS",
+          "TRUNCATE ... RESTART IDENTITY",
+          this.dialect === "mssql"
+            ? "Leave it out: TRUNCATE resets the identity, and DBCC CHECKIDENT sets another value."
+            : "Leave it out: TRUNCATE resets the counter, and ALTER TABLE … AUTO_INCREMENT = n sets another value.",
+        )
       }
       if (node.continueIdentity) {
-        throw unsupportedFeature(this.info, "TRUNCATE_PG_OPTIONS", "TRUNCATE ... CONTINUE IDENTITY")
+        throw unsupportedFeature(
+          this.info,
+          "TRUNCATE_PG_OPTIONS",
+          "TRUNCATE ... CONTINUE IDENTITY",
+          "TRUNCATE always resets the counter here; `db.deleteFrom(t).allRows()` keeps it.",
+        )
       }
       if (node.cascade) {
-        throw unsupportedFeature(this.info, "TRUNCATE_PG_OPTIONS", "TRUNCATE ... CASCADE")
+        throw unsupportedFeature(
+          this.info,
+          "TRUNCATE_PG_OPTIONS",
+          "TRUNCATE ... CASCADE",
+          "Empty the dependent tables first.",
+        )
       }
       if (node.restrict) {
-        throw unsupportedFeature(this.info, "TRUNCATE_PG_OPTIONS", "TRUNCATE ... RESTRICT")
+        throw unsupportedFeature(
+          this.info,
+          "TRUNCATE_PG_OPTIONS",
+          "TRUNCATE ... RESTRICT",
+          "Leave it out: it is the default.",
+        )
       }
     }
 

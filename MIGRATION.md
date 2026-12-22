@@ -4,10 +4,15 @@ Eight guides, newest first: [0.9 to 1.0](#09-to-10), [0.8 to 0.9](#08-to-09), [0
 
 - [From 0.3 with the codemod](#from-03-with-the-codemod)
 - [0.9 to 1.0](#09-to-10)
+  - [Computed values have their type](#computed-values-have-their-type)
+  - [sum() and avg() follow their column](#sum-and-avg-follow-their-column)
+  - [Values next to a computed column](#values-next-to-a-computed-column)
   - [Values on errors](#values-on-errors)
   - [Error messages](#error-messages)
-  - [Names a database refuses](#names-a-database-refuses)
   - [The operation of db.copyInto()](#the-operation-of-dbcopyinto)
+  - [Names a database refuses](#names-a-database-refuses)
+  - [Messages of a refused call](#messages-of-a-refused-call)
+  - [New in 1.0](#new-in-10)
 - [0.8 to 0.9](#08-to-09)
   - [The config takes the sumak instance](#the-config-takes-the-sumak-instance)
   - [Statements that lose data need --yes](#statements-that-lose-data-need---yes)
@@ -111,6 +116,157 @@ It does not read `.vue`, `.svelte` and `.astro` files, and names those that impo
 
 ## 0.9 to 1.0
 
+1.0 gives a computed value the type that its row type says, and keeps values out of errors. Run your tests after the update, not only `tsc`: most of these changes make a value match a type it already had, so `tsc` does not find code that worked around the old value. The subsections go from what most programs meet to what few do.
+
+### Computed values have their type
+
+**Window functions, SQL functions, operators and `case_()` return the value that the row type says**, on every database. Before, sumak decoded columns, `count()`, `sum()`, `avg()` and a few more, and the rest came as the client returned it.
+
+| Expression                                                          | Before                                  | Now                      |
+| ------------------------------------------------------------------- | --------------------------------------- | ------------------------ |
+| `rowNumber()`, `rank()`, `denseRank()`, `count().over()`            | a string on node-postgres               | `number`                 |
+| `lag()`, `lead()`, `firstValue()`, `lastValue()`, `nthValue()`      | what the client returned                | the value of the column  |
+| `greatest()`, `least()`, `case_()`                                  | what the client returned                | the value of the columns |
+| `round()`, `abs()`, `extract()`, `x.add(1)`                         | a string on some clients                | `number`                 |
+| `x.gt(1)`, `x.isNull()`, `exists(...)`, `and(...)` in a select list | `1` or `0` on MySQL, SQLite, SQL Server | `true` or `false`        |
+| `now()`, `dateAdd()`, `dateSub()`                                   | text on SQLite                          | `Date`                   |
+| `jsonQuery()`                                                       | text where the client returns text      | the parsed value         |
+
+**Before**
+
+```ts old
+const rows = await db
+  .selectFrom("files")
+  .select(({ files }) => ({
+    position: rowNumber().over({ orderBy: [files.id] }),
+    previous: lag(files.size).over({ orderBy: [files.id] }),
+    large: files.size.gt(1000n),
+  }))
+  .many()
+// node-postgres: { position: "2", previous: "512", large: true }
+// better-sqlite3: { position: 2, previous: 512, large: 1 }
+```
+
+**After**
+
+<!-- docs:setup
+import type { Driver } from "sumak"
+
+declare const driver: Driver
+-->
+
+```ts norun
+import { bigint, defineSchema, integer, sumak } from "sumak"
+import { lag, pgDialect, rowNumber } from "sumak/pg"
+
+const schema = defineSchema({
+  tables: { files: { id: integer().primaryKey(), size: bigint().notNull() } },
+})
+const db = sumak({ dialect: pgDialect(), schema, driver })
+
+const rows = await db
+  .selectFrom("files")
+  .select(({ files }) => ({
+    position: rowNumber().over({ orderBy: [files.id] }),
+    previous: lag(files.size).over({ orderBy: [files.id] }),
+    large: files.size.gt(1000n),
+  }))
+  .many()
+// every database: { position: 2, previous: 512n, large: true }
+```
+
+If you change nothing:
+
+- A `Number(...)` around such a value still works, and you can delete it. A cast in the types, such as `row.large as unknown as number`, hides a comparison with `1` that is now false.
+- JSON that you send to others changes with the value: `true` where MySQL, SQLite and SQL Server gave `1`.
+- A whole number beyond 2^53 that the client returns as text throws `ResultDecodeError`. `bitAnd()` on MySQL and MariaDB meets this without any large value: over no rows it is 2^64 - 1. [Functions](./docs/functions.md#aggregates) shows how to get `null`.
+
+`sqlFn()`, `unsafeSqlFn()`, `sql`, `.cast()` and `db.fn` return what the client gives, as before.
+
+### sum() and avg() follow their column
+
+**`sum()` and `avg()` take a `bigint()` or `numeric()` column without a cast, and return its type**: the sum of a `bigint()` column is a `bigint`, and the sum and the average of a `numeric()` column are strings. In 0.9 such a column was a type error, and the result was a rounded number.
+
+| Column                        | `sum()` before                     | `sum()` now | `avg()` before                     | `avg()` now |
+| ----------------------------- | ---------------------------------- | ----------- | ---------------------------------- | ----------- |
+| `integer()`                   | `number`                           | `number`    | `number`                           | `number`    |
+| `bigint()`                    | a type error, a number at run time | `bigint`    | a type error, a number at run time | `number`    |
+| `numeric()`                   | a type error, a number at run time | `string`    | a type error, a number at run time | `string`    |
+| any with `{ mode: "number" }` | `number`                           | `number`    | `number`                           | `number`    |
+
+Each is `null` for a group without values. The same holds for `sum(x).over(...)`.
+
+**Before**
+
+```ts old
+db.selectFrom("files").select(({ files }) => ({
+  total: sum(files.price.cast<number>("numeric")), // number | null
+  bytes: sum(files.size.cast<number>("bigint")), // number | null
+}))
+```
+
+**After**
+
+```ts
+import { bigint, defineSchema, numeric, sumak } from "sumak"
+import { pgDialect, sum } from "sumak/pg"
+
+const db = sumak({
+  dialect: pgDialect(),
+  schema: defineSchema({ tables: { files: { price: numeric(10, 2), size: bigint() } } }),
+})
+
+// { total: string | null, bytes: bigint | null }
+db.selectFrom("files")
+  .select(({ files }) => ({ total: sum(files.price), bytes: sum(files.size) }))
+  .toSQL()
+// SELECT SUM("price") AS "total", SUM("size") AS "bytes" FROM "files"
+```
+
+If you change nothing:
+
+- A sum with such a `.cast<number>()` stays a number.
+- In JavaScript, or where `any` or an assertion hid the type error, the value changes and `tsc` does not find it. `total + 1` then joins text, and `JSON.stringify()` of a `bigint` throws a `TypeError`.
+- A sum that is a number throws `ResultDecodeError` beyond 2^53. It was rounded before.
+
+To get numbers without a cast, declare the column with `{ mode: "number" }`; the column itself is then a number too. In a `case_()` inside `sum()`, write `0n` next to a `bigint()` column, or the type is `bigint | number | null`.
+
+### Values next to a computed column
+
+A value compared with one of these is encoded by the codec of the column behind it, as it is next to the column itself:
+
+- a column of a derived table or a CTE;
+- `min()`, `max()`, `sum()`, `coalesce()` or `nullif()` of a column, also in HAVING;
+- a `scalar()` subquery with one column.
+
+If you change nothing, a `Date`, a `boolean` or a `bigint` in such a condition finds the right rows, and a value that the column refuses throws `InvalidParameterError`. The SQL changes only on SQLite, where a `bigint` is bound as text and text never equals a computed number:
+
+**Before**
+
+```sql
+SELECT "id" FROM "files" GROUP BY "id" HAVING (MAX("size") = ?)
+```
+
+**After**
+
+```ts
+import { bigint, defineSchema, integer, sumak } from "sumak"
+import { max, sqliteDialect } from "sumak/sqlite"
+
+const db = sumak({
+  dialect: sqliteDialect(),
+  schema: defineSchema({ tables: { files: { id: integer().primaryKey(), size: bigint() } } }),
+})
+
+db.selectFrom("files")
+  .select("id")
+  .groupBy("id")
+  .having(({ files }) => max(files.size).eq(5n))
+  .toSQL()
+// SELECT "id" FROM "files" GROUP BY "id" HAVING (MAX("size") = CAST(? AS INTEGER))
+// params: ["5"]
+```
+
 ### Values on errors
 
 **A `ValidationError` of `validators()` has no `value` by default**, because an error often ends in a log. `errors: { params: true }` turns it on, as it does `DbError.params`.
@@ -135,6 +291,8 @@ const db = sumak({
 })
 ```
 
+If you change nothing, `error.value` is `undefined`. Its type is still `unknown`, so `tsc` does not find the places that read it.
+
 A `ResultDecodeError` for a column with invalid JSON has no `cause` any more, because the error of the runtime quotes the text of the row. `table`, `column`, `codec` and `reason` are as before. `mysql2Driver` throws it too where it parses the JSON of a MariaDB column; that was a `DbError`.
 
 ### Error messages
@@ -150,10 +308,6 @@ Read `error.code` and the fields, not the message. These messages changed:
 1.0: TRUNCATE TABLE is not supported in sqlite 3.45. Use DELETE without a WHERE and `.allRows()`. Run on pg, mysql, mariadb or mssql.
 ```
 
-### Names a database refuses
-
-A NUL character in a table, column or alias name throws `UnsafeInputError` when the query is compiled, on every dialect. A character above U+FFFF, such as an emoji, throws on MySQL and MariaDB. Rename the alias.
-
 ### The operation of db.copyInto()
 
 An event of `db.copyInto()` has the operation `COPY` where the driver sends one; it was `INSERT`. The OpenTelemetry span is then named `COPY users`. Add it where a listener lists the writes, and to a `switch` over `QueryOperation` that must be complete:
@@ -163,6 +317,23 @@ import type { QueryOperation } from "sumak"
 
 const writes: QueryOperation[] = ["INSERT", "UPDATE", "DELETE", "MERGE", "COPY"]
 ```
+
+If you change nothing, a listener that counts writes by `INSERT` misses these.
+
+### Names a database refuses
+
+A NUL character in a table, column or alias name throws `UnsafeInputError` when the query is compiled, on every dialect. A character above U+FFFF, such as an emoji, throws on MySQL and MariaDB. Before, the server refused the statement. Rename the alias.
+
+### Messages of a refused call
+
+Two type errors have another text, which matters only to a test that compares it. Joining a table twice names it: `"users" is already in this query: pass an alias`. A `selectAll()` that is refused shows its message as a missing property, as every other refusal does.
+
+### New in 1.0
+
+- [`CREATE`, `ALTER` and `DROP SEQUENCE` on MariaDB](./docs/ddl.md#sequences).
+- [`t.rollback()`](./docs/testing.md#testing) of `testTransaction()`, for a test runner without `await using`.
+- `MigrationStepError.invalidIndexes` after a failed [`CREATE INDEX CONCURRENTLY`](./docs/migrations.md).
+- `SumOf<T>` and `AvgOf<T>` from the entry of each database, and `Problem` from `sumak`: [a type error with your own message](./docs/expressions.md#a-type-error-with-your-own-message).
 
 ## 0.8 to 0.9
 

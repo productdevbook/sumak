@@ -15,6 +15,10 @@ joined.select("id")
 // @ts-expect-error
 pg.selectFrom("users").innerJoin("users", ({ users }) => users.id.eq(1))
 
+// problem: selectAll() of two tables with one name
+// @ts-expect-error
+joined.selectAll()
+
 // problem: set operation columns
 // @ts-expect-error
 pg.selectFrom("users").select("id").union(pg.selectFrom("users").select("name"))

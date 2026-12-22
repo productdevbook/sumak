@@ -13,6 +13,7 @@ bun install
 bunx vitest bench --run bench/compile.bench.ts   # sumak vs kysely vs drizzle
 bunx vitest bench --run bench/prepared.bench.ts  # the two paths within sumak
 bunx vitest bench --run bench/run.bench.ts       # what a call adds: the caller's stack, the clock
+bunx vitest bench --run bench/decode.bench.ts    # what decoding a page of rows adds
 ```
 
 ## Smoke test

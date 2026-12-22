@@ -724,6 +724,15 @@ export declare class MigrationStepError extends SumakError {
   readonly transactional: boolean;
   /** The migration file whose statement failed; absent when a plan ran. */
   readonly file?: string;
+  /**
+   * After a failed PostgreSQL `CREATE INDEX CONCURRENTLY`: the index it left INVALID, quoted. Drop it
+   * before the migration runs again, or its name is taken.
+   *
+   * @example
+   * error.invalidIndexes // ['"users_email_idx"']
+   * // DROP INDEX CONCURRENTLY "users_email_idx"
+   */
+  readonly invalidIndexes?: readonly string[];
   constructor(args: {
     index: number;
     total: number;
@@ -733,6 +742,7 @@ export declare class MigrationStepError extends SumakError {
     dialect: string;
     cause: unknown;
     file?: string;
+    invalidIndexes?: readonly string[];
   });
 }
 ````

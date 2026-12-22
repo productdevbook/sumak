@@ -196,6 +196,7 @@ COPY "users" ("name", "email") FROM STDIN
 - Without `copyFrom`, and on every other database, `method` is `"insert"`: INSERTs of at most 1000 rows in one transaction.
 - The columns are those of the first row. A row with others throws `InvalidArgumentError`.
 - Rows hold values only. An SQL expression, also one a plugin adds (`audit()` writes `CURRENT_TIMESTAMP`), throws `InvalidQueryError`.
+- The [events](./observability.md) of a `COPY` have the operation `COPY`; those of the INSERTs have `INSERT`.
 - When the source throws, nothing is written and you get its error.
 - Do not read the source from the connection you write to: both sides wait for ever.
 - PostgreSQL refuses `COPY` into a table with row level security for a role the policies apply to.

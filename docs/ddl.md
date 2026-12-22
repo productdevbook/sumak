@@ -195,6 +195,42 @@ compileDDL(db, schemaBuilder.dropView("my_view").materialized().ifExists().build
 
 The query of a `CREATE VIEW` goes through the plugins, so a view over a `multiTenant` table does not capture every tenant's rows.
 
+## Sequences
+
+PostgreSQL, SQL Server and MariaDB have sequences; MySQL and SQLite throw.
+
+```ts
+import { sumak } from "sumak"
+import { compileDDL, ddl } from "sumak/ddl"
+import { mysqlDialect } from "sumak/mysql"
+
+const maria = sumak({ dialect: mysqlDialect({ flavor: "mariadb" }), schema })
+const schemaBuilder = ddl(maria)
+
+compileDDL(
+  maria,
+  schemaBuilder.createSequence("order_no").start(1000).increment(1).noCycle().build(),
+)
+// CREATE SEQUENCE `order_no` INCREMENT BY 1 START WITH 1000 NOCYCLE
+compileDDL(maria, schemaBuilder.alterSequence("order_no").restartWith(5000).noCache().build())
+// ALTER SEQUENCE `order_no` RESTART WITH 5000 NOCACHE
+compileDDL(maria, schemaBuilder.dropSequence("order_no").ifExists().build())
+// DROP SEQUENCE IF EXISTS `order_no`
+```
+
+Some options do not exist everywhere, and throw where they do not:
+
+| Option                                 | PostgreSQL | SQL Server | MariaDB   |
+| -------------------------------------- | ---------- | ---------- | --------- |
+| `ifNotExists()`, `ifExists()` on ALTER | yes        | no         | yes       |
+| `dataType()` on CREATE                 | yes        | yes        | from 11.5 |
+| `dataType()` on ALTER                  | yes        | no         | no        |
+| `start()` on ALTER                     | yes        | no         | yes       |
+| `noCache()` on ALTER                   | no         | yes        | yes       |
+| `ownedBy()`, `cascade()` on DROP       | yes        | no         | no        |
+
+`sequences` of `defineSchema()` and `nextval()` are PostgreSQL only. On MariaDB and SQL Server, read the next number with `NEXT VALUE FOR` in a `sql` template.
+
 ## Generate from the schema
 
 ```ts

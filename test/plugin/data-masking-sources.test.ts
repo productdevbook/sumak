@@ -319,12 +319,12 @@ describe("dataMasking by source column", () => {
     expect((error as RawResultNotScopedError).output).toBe("(unnamed)")
   })
 
-  it("leaves count() and comparisons of the column alone", async () => {
+  it("leaves count() and comparisons of the column unmasked, decoded to their type", async () => {
     const rows = await one({ n: 3, same: 1 })
       .selectFrom("users")
       .select(({ users }) => ({ n: count(users.email), same: users.email.eq("x") }))
       .many()
-    expect(rows).toEqual([{ n: 3, same: 1 }])
+    expect(rows).toEqual([{ n: 3, same: true }])
   })
 
   it("leaves expressions of other columns alone", async () => {

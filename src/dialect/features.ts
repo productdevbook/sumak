@@ -1541,12 +1541,14 @@ function joinEngines(engines: readonly string[]): string {
 
 /**
  * The error for a feature the dialect does not have: it names the version or the engines that do.
- * `form` names what the statement wrote, when the label stands for several forms.
+ * `form` names what the statement wrote, when the label stands for several forms, and `hint` what to
+ * do about it, when the hint of the entry does not fit the form or the engine.
  */
 export function unsupportedFeature(
   dialect: DialectLike,
   feature: FeatureKey,
   form: string = FEATURES[feature].label,
+  hint: string = FEATURES[feature].hint,
 ): UnsupportedDialectFeatureError {
   const { engine, version } = resolve(dialect)
   const def = FEATURES[feature]
@@ -1554,14 +1556,14 @@ export function unsupportedFeature(
   const alternatives = (Object.keys(def.since) as Engine[]).filter((e) => e !== engine)
   if (since !== undefined) {
     return new UnsupportedDialectFeatureError(engine, form, {
-      message: `${form} needs ${ENGINE_NAMES[engine]} ${since} or later; this dialect is ${version.raw}. ${def.hint}`,
+      message: `${form} needs ${ENGINE_NAMES[engine]} ${since} or later; this dialect is ${version.raw}. ${hint}`,
       alternatives,
       since,
     })
   }
   const run = alternatives.length > 0 ? ` Run on ${joinEngines(alternatives)}.` : ""
   return new UnsupportedDialectFeatureError(engine, form, {
-    message: `${form} is not supported in ${engine} ${version.raw}. ${def.hint}${run}`,
+    message: `${form} is not supported in ${engine} ${version.raw}. ${hint}${run}`,
     alternatives,
   })
 }

@@ -71,14 +71,15 @@ describe("predicate guard — silent .where() bug", () => {
     })
 
     it("truncates long string arg in the message", () => {
-      const long = "x".repeat(80)
+      const long = "x".repeat(1000)
       try {
         unwrapPredicate(long, ".where()")
         throw new Error("expected throw")
       } catch (e) {
         const msg = (e as Error).message
         expect(msg).toContain("…")
-        expect(msg.length).toBeLessThan(200)
+        expect(msg).not.toContain("x".repeat(81))
+        expect(msg.length).toBeLessThan(250)
       }
     })
   })

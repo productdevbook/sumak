@@ -1,6 +1,7 @@
 import type {
   CTENode,
   ExpressionNode,
+  FunctionCallNode,
   JsonFromNode,
   JsonShape,
   SelectNode,
@@ -10,11 +11,22 @@ import type {
 } from "../ast/nodes.ts"
 import { InvalidQueryError, ResultDecodeError } from "../errors.ts"
 import {
+  anyNumericCodec,
+  arrayCodec,
+  averageCodec,
   bigintCodec,
+  bigintNumberCodec,
+  booleanResultCodec,
   countCodec,
   elementCodecOf,
+  exactTotalCodec,
   jsonResultCodec,
   measureCodec,
+  numberCodec,
+  roundedCodec,
+  sumCodecOf,
+  timestampCodec,
+  totalCodec,
 } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { ColumnDef } from "../schema/column.ts"
@@ -22,6 +34,7 @@ import type { SQLDialect } from "../types.ts"
 import { arrayElementOf } from "../utils/array-element.ts"
 import { hasJsonAggregate, isTextAggregateName } from "../utils/json-aggregate.ts"
 import { parseJsonText } from "../utils/json-text.ts"
+import { functionResult } from "./function-results.ts"
 import { columnShape, computedShape } from "./json-shape.ts"
 import { addedColumns, outputName } from "./map-names.ts"
 import type { CodecTables } from "./param-codecs.ts"
@@ -70,22 +83,36 @@ export interface Frame {
 
 export const NO_FRAME: Frame = Object.freeze({ ctes: new Map(), scopes: Object.freeze([]) })
 
-const JSON_FUNCTIONS: ReadonlySet<string> = new Set([
-  "JSON_AGG",
-  "JSONB_AGG",
-  "JSON_ARRAYAGG",
-  "JSON_GROUP_ARRAY",
-  "JSON_BUILD_OBJECT",
-  "JSONB_BUILD_OBJECT",
-  "JSON_OBJECT",
-  "JSON_GROUP_OBJECT",
-  "TO_JSON",
-  "TO_JSONB",
+const ARITHMETIC: ReadonlySet<string> = new Set(["+", "-", "*", "/", "%"])
+
+const TRUTH: ReadonlySet<string> = new Set([
+  "=",
+  "!=",
+  "<>",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "AND",
+  "OR",
+  "LIKE",
+  "NOT LIKE",
+  "ILIKE",
+  "NOT ILIKE",
+  "IS DISTINCT FROM",
+  "IS NOT DISTINCT FROM",
+  "@>",
+  "<@",
+  "&&",
 ])
 
-const JSON_HELPERS: ReadonlySet<string> = new Set(["jsonConcat", "jsonDeletePath", "jsonSet"])
+const NUMBER_TYPE =
+  /^(?:(?:tiny|small|medium|big)?(?:int|serial)|integer|int\d|float\d?|real|double|numeric|decimal|dec|money|smallmoney)\b/i
 
-const KEEPS_ARGUMENT: ReadonlySet<string> = new Set(["MIN", "MAX", "COALESCE", "NULLIF"])
+const WHOLE_TYPE = /^(?:(?:tiny|small|medium|big)?(?:int|serial)|integer|int\d)\b/i
+
+/** The codecs whose application value is a string, so a string next to one needs no other codec. */
+const TEXT_CODECS: ReadonlySet<string> = new Set(["numeric", "date", "time", "uuid"])
 
 const STAR: readonly ExpressionNode[] = [Object.freeze({ type: "star" })]
 
@@ -116,6 +143,47 @@ export const jsonTextCodec: Codec<unknown> = {
   },
 }
 
+/** What sort of value a tag stands for: values of two sorts have no codec in common. */
+function sortOf(tag: OutputTag): string {
+  const name = tag.codec?.name
+  if (name === undefined) {
+    return tag.def !== undefined && NUMBER_TYPE.test(tag.def.dataType) ? "number" : "plain"
+  }
+  if (/^(?:bigint|numeric|number|count)(?::|$)/.test(name)) return "number"
+  return name.startsWith("timestamp") ? "timestamp" : name
+}
+
+/**
+ * The tag of a number that is one of several. `whole`: those without a codec are whole numbers. A
+ * codec that would refuse or round one of the others gives way to one that holds them all.
+ */
+function numberTag(tags: readonly OutputTag[], first: OutputTag, whole: boolean): OutputTag {
+  const codecs = new Set(tags.flatMap((tag) => tag.codec ?? []))
+  const names = new Set([...codecs].map((codec) => codec.name))
+  const strict = names.has("bigint") || names.has("bigint:number") || names.has("count")
+  if (names.has("numeric")) {
+    const types = new Set(tags.map((tag) => tag.def?.dataType))
+    const alike = codecs.size === 1 || (names.size === 1 && types.size === 1)
+    if (codecs.has(averageCodec)) {
+      return { ...computed(first.column, averageCodec), def: { dataType: "numeric" } }
+    }
+    if (alike && whole) return first
+    return {
+      ...computed(first.column, anyNumericCodec),
+      def: { dataType: "numeric", codec: anyNumericCodec },
+    }
+  }
+  if (codecs.size === 1 && (whole || !strict)) return first
+  const integers =
+    whole && [...names].every((name) => name === "count" || name.startsWith("bigint"))
+  if (names.has("bigint") || names.has("bigint:number")) {
+    if (!integers) return computed(first.column, exactTotalCodec)
+    const codec = names.has("bigint") ? bigintCodec : bigintNumberCodec
+    return tags.find((tag) => tag.codec === codec) ?? computed(first.column, codec)
+  }
+  return computed(first.column, numberCodec)
+}
+
 /** The output of a set operation, when another operand holds an aggregate that may be cut. */
 function withAggregateOf(tag: OutputTag | undefined, operand: OutputTag): OutputTag {
   return { ...(tag ?? operand), aggregate: tag?.aggregate ?? operand.aggregate }
@@ -140,6 +208,11 @@ export class OutputTags {
     this.#tables = tables
     this.#dialect = dialect
     this.#mariadb = mariadb
+  }
+
+  /** What is known of a value used in a statement whose frame is `frame`. */
+  of(expr: ExpressionNode, frame: Frame): OutputTag | undefined {
+    return this.#tagOf(expr, frame, "")
   }
 
   /** The frame a statement's own expressions are resolved in. */
@@ -303,26 +376,38 @@ export class OutputTags {
       case "aliased_expr":
       case "collate":
         return this.#tagOf(expr.expr, frame, key)
-      case "function_call": {
-        const name = expr.name.toUpperCase()
-        if (name === "COUNT") return computed(key, countCodec)
-        if (name === "SUM" || name === "AVG" || name === "GENERATE_SERIES") {
-          return computed(key, measureCodec)
-        }
-        if (
-          JSON_FUNCTIONS.has(name) ||
-          (expr.helper !== undefined && JSON_HELPERS.has(expr.helper))
-        ) {
-          return computed(key, jsonResultCodec, hasJsonAggregate(expr) ? "json" : undefined)
-        }
-        if (this.#mariadb && isTextAggregateName(name)) {
-          return computed(key, undefined, "text")
-        }
-        if (KEEPS_ARGUMENT.has(name) && expr.args[0] !== undefined) {
-          return this.#tagOf(expr.args[0], frame, key)
-        }
-        return undefined
+      case "function_call":
+        return this.#callTag(expr, frame, key)
+      case "window_function":
+        return this.#callTag(expr.fn, frame, key)
+      case "case": {
+        const results = expr.whens.map((when) => when.result)
+        return this.#sharedTag(
+          expr.else_ === undefined ? results : [...results, expr.else_],
+          frame,
+          key,
+        )
       }
+      case "array_expr":
+        return this.#arrayTag(this.#sharedTag(expr.elements, frame, key), key)
+      case "date_interval":
+        return computed(key, timestampCodec)
+      case "binary_op":
+        if (ARITHMETIC.has(expr.op)) return computed(key, numberCodec)
+        return TRUTH.has(expr.op.toUpperCase()) ? computed(key, booleanResultCodec) : undefined
+      case "unary_op":
+        if (expr.op === "-") return computed(key, numberCodec)
+        return expr.op.toUpperCase() === "NOT" ? computed(key, booleanResultCodec) : undefined
+      case "between":
+      case "in":
+      case "is_null":
+      case "is_json":
+      case "exists":
+      case "full_text_search":
+        return computed(key, booleanResultCodec)
+      case "param":
+      case "literal":
+        return this.#valueTag(expr.value, key)
       case "json_access":
         return expr.operator === "->" || expr.operator === "#>"
           ? computed(key, jsonResultCodec)
@@ -340,6 +425,139 @@ export class OutputTags {
       default:
         return undefined
     }
+  }
+
+  #valueTag(value: unknown, key: string): OutputTag | undefined {
+    if (typeof value === "boolean") return computed(key, booleanResultCodec)
+    if (typeof value === "bigint") return computed(key, bigintCodec)
+    if (value instanceof Date) return computed(key, timestampCodec)
+    const kind = arrayElementOf(value)?.kind
+    if (kind === undefined || kind === "other") return undefined
+    return computed(key, arrayCodec(kind === "bigint" ? bigintCodec : numberCodec, 1))
+  }
+
+  #callTag(call: FunctionCallNode, frame: Frame, key: string): OutputTag | undefined {
+    if (this.#mariadb && isTextAggregateName(call.name)) return computed(key, undefined, "text")
+    const [first] = call.args
+    switch (functionResult(call)) {
+      case "count":
+        return computed(key, countCodec)
+      case "number":
+        return computed(key, numberCodec)
+      case "rounded":
+        return computed(key, roundedCodec)
+      case "sum":
+        return call.byName ? computed(key, measureCodec) : this.#sumTag(first, frame, key)
+      case "average":
+        return call.byName ? computed(key, measureCodec) : this.#averageTag(first, frame, key)
+      case "boolean":
+        return computed(key, booleanResultCodec)
+      case "timestamp":
+        return computed(key, timestampCodec)
+      case "json":
+        return computed(key, jsonResultCodec, hasJsonAggregate(call) ? "json" : undefined)
+      case "argument":
+        return first === undefined ? undefined : this.#tagOf(first, frame, key)
+      case "arguments": {
+        const offset = /^(?:LAG|LEAD)$/i.test(call.name)
+        const values = offset ? call.args.filter((_, i) => i !== 1) : call.args
+        const own = first === undefined ? undefined : this.#tagOf(first, frame, key)
+        const coalesce = /^COALESCE$/i.test(call.name)
+        if (coalesce && own?.aggregate !== undefined) return own
+        const shared = this.#sharedTag(values, frame, key)
+        return shared ?? (coalesce || own?.codec === undefined ? own : undefined)
+      }
+      case "array":
+        return this.#arrayTag(first && this.#tagOf(first, frame, key), key)
+      case "arrayArgument": {
+        const array = call.args[call.name.toUpperCase() === "ARRAY_PREPEND" ? 1 : 0]
+        return array && this.#tagOf(array, frame, key)
+      }
+      case "element":
+        return first && this.#elementTag(first, frame, key)
+      default:
+        return undefined
+    }
+  }
+
+  #sumTag(value: ExpressionNode | undefined, frame: Frame, key: string): OutputTag {
+    const tag = value && this.#tagOf(value, frame, key)
+    const def = tag?.def
+    if (def !== undefined && tag?.codec !== undefined) {
+      return { ...computed(key, sumCodecOf(tag.codec)), def }
+    }
+    if (tag?.codec === bigintCodec) return computed(key, bigintCodec)
+    return computed(key, value && this.#isWhole(value, frame) ? exactTotalCodec : totalCodec)
+  }
+
+  /** The average of whole numbers is rounded by nature, so a `bigint` column has a number. */
+  #averageTag(value: ExpressionNode | undefined, frame: Frame, key: string): OutputTag {
+    const tag = value && this.#tagOf(value, frame, key)
+    const { codec, def } = tag ?? {}
+    if (def === undefined || codec === undefined) return computed(key, measureCodec)
+    if (/^bigint(?::|$)|^numeric:|^number$/.test(codec.name)) return computed(key, measureCodec)
+    return { ...computed(key, codec.name === "numeric" ? averageCodec : codec), def }
+  }
+
+  /** True when a value is a whole number for sure, so a double beyond 2^53 was one that got rounded. */
+  #isWhole(expr: ExpressionNode, frame: Frame): boolean {
+    switch (expr.type) {
+      case "column_ref": {
+        const def = this.#columnOf(expr.table, expr.column, frame)?.def
+        return def !== undefined && WHOLE_TYPE.test(def.dataType)
+      }
+      case "param":
+      case "literal":
+        return Number.isInteger(expr.value)
+      case "binary_op":
+        return (
+          /^[-+*%]$/.test(expr.op) &&
+          this.#isWhole(expr.left, frame) &&
+          this.#isWhole(expr.right, frame)
+        )
+      case "unary_op":
+        return expr.op === "-" && this.#isWhole(expr.operand, frame)
+      case "function_call":
+        return functionResult(expr) === "count"
+      default:
+        return false
+    }
+  }
+
+  /** The tag of a value that is one of `values`; `undefined` when they do not decode alike. */
+  #sharedTag(values: readonly ExpressionNode[], frame: Frame, key: string): OutputTag | undefined {
+    const tags: OutputTag[] = []
+    const sorts = new Set<string>()
+    let text = false
+    let whole = true
+    for (const value of values) {
+      const tag = this.#tagOf(value, frame, key)
+      if (tag !== undefined) {
+        tags.push(tag)
+        sorts.add(sortOf(tag))
+        if (tag.codec === undefined) whole &&= this.#isWhole(value, frame)
+      } else if (value.type !== "param" && value.type !== "literal") return undefined
+      else if (typeof value.value === "number") {
+        sorts.add("number")
+        whole &&= this.#isWhole(value, frame)
+      } else if (typeof value.value === "string") text = true
+    }
+    const coded = tags.filter((t) => t.codec !== undefined)
+    const tag = coded.find((t) => t.def !== undefined) ?? coded[0] ?? tags[0]
+    if (sorts.size > 1 || tag === undefined) return undefined
+    if (tags.length > 1 && tags.some((t) => t.nested !== undefined)) return undefined
+    if (tag.codec === undefined) return tag
+    if (text && !TEXT_CODECS.has(tag.codec.name)) return undefined
+    if (sorts.has("number")) return numberTag(coded, tag, whole)
+    // SQL Server prints a condition as 1 or 0, which is no longer a bit next to a bit column.
+    return tag.codec.name === "boolean" ? { ...tag, codec: booleanResultCodec } : tag
+  }
+
+  #arrayTag(element: OutputTag | undefined, key: string): OutputTag {
+    const codec = arrayCodec(element?.codec, 1) as Codec
+    if (element?.def === undefined) return computed(key, codec)
+    const dataType = `${element.def.dialectTypes?.[this.#dialect] ?? element.def.dataType}[]`
+    return { ...computed(key, codec), def: { dataType, codec } }
   }
 
   #columnOf(table: string | undefined, column: string, frame: Frame): OutputTag | undefined {

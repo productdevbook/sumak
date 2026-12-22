@@ -173,6 +173,7 @@ jobs:
           test/integration/dockerized/introspect-corpus-mysql.test.ts
           test/integration/dockerized/introspect-corpus-mssql.test.ts
           test/integration/dockerized/json-from.test.ts
+          test/integration/dockerized/computed-values.test.ts
       - name: 🧪 Query events, labels and redaction
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
@@ -349,6 +350,7 @@ jobs:
           test/integration/dockerized/from-sources-mysql.test.ts
           test/integration/dockerized/introspect-corpus-mysql.test.ts
           test/integration/dockerized/json-from-mariadb.test.ts
+          test/integration/dockerized/computed-values.test.ts
       - name: 🧪 Query events, labels and redaction on MariaDB ${{ matrix.mariadb }}
         env:
           LIVE_OBSERVABILITY: mariadb
@@ -480,6 +482,7 @@ jobs:
           bunx vitest run
           test/integration/app-defaults-sqlite.test.ts
           test/integration/codec-roundtrip.test.ts
+          test/integration/computed-values-sqlite.test.ts
           test/integration/copy-into.test.ts
           test/integration/data-checks-sqlite.test.ts
           test/integration/debug-sql-sqlite.test.ts

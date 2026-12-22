@@ -64,4 +64,13 @@ export {
   sqlFn,
   unsafeSqlFn,
 } from "./functions.ts"
-export type { Arg, CaseBuilder, CaseOnBuilder, ExtractField, Maybe, Of } from "./functions.ts"
+export type {
+  Arg,
+  AvgOf,
+  CaseBuilder,
+  CaseOnBuilder,
+  ExtractField,
+  Maybe,
+  Of,
+  SumOf,
+} from "./functions.ts"

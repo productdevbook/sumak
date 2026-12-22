@@ -1974,9 +1974,12 @@ export type Engine = "pg" | "mysql" | "mariadb" | "sqlite" | "mssql";
 - declared in: dist/driver/wrap-error.d.mts
 
 ````ts
-/** `sumak({ errors })`: what a failed statement's `DbError` carries. */
+/** `sumak({ errors })`: what a `DbError` and a `ValidationError` carry. */
 export interface ErrorOptions {
-  /** Puts the bound values on `DbError.params`. They can hold secrets. Default: false */
+  /**
+   * Puts the bound values on `DbError.params` and the refused one on `ValidationError.value`.
+   * They can hold secrets. Default: false
+   */
   readonly params?: boolean;
   /** `false` rejects with the client's own error instead of a `DbError`. Default: true */
   readonly wrapDriverErrors?: boolean;
@@ -2411,7 +2414,7 @@ export declare const FEATURES: {
       readonly pg: "15";
       readonly sqlite: "3.39";
     };
-    readonly hint: "Write `(a = b OR (a IS NULL AND b IS NULL))`.";
+    readonly hint: "Write `(a = b OR (a IS NULL AND b IS NULL))` for IS NOT DISTINCT FROM.";
   };
   readonly ILIKE: {
     readonly label: "ILIKE";
@@ -2563,7 +2566,7 @@ export declare const FEATURES: {
     readonly since: {
       readonly sqlite: "3.45";
     };
-    readonly hint: "Use `onConflict(...).doNothing()`.";
+    readonly hint: "Use `onConflict(...)`, then `.doNothing()` for IGNORE or `.doUpdate()` for REPLACE.";
   };
   /**
    * `OVERRIDING { SYSTEM | USER } VALUE` on INSERT — SQL:2003 clause
@@ -3600,7 +3603,7 @@ export declare const FEATURES: {
       readonly mysql: "8.4";
       readonly mariadb: "10.11";
     };
-    readonly hint: "Drop the view, then create it.";
+    readonly hint: "Use `.orAlter()` on SQL Server, or drop the view, then create it.";
   };
   readonly MATERIALIZED_VIEW: {
     readonly label: "MATERIALIZED VIEW";
@@ -3772,7 +3775,7 @@ export declare const FEATURES: {
    * `CREATE SEQUENCE` / `DROP SEQUENCE` — first-class sequence objects.
    * PG and MSSQL both ship a standard-compliant grammar (PG's superset
    * is broader: `OWNED BY`, `IF NOT EXISTS`, `CACHE` with explicit `NO
-   * CACHE`). MySQL and SQLite have no sequence object at all — they
+   * CACHE`), and so does MariaDB. MySQL and SQLite have no sequence object at all — they
    * only support inline `AUTO_INCREMENT` / `AUTOINCREMENT` on a column.
    * The DDL printer refuses on the unsupported dialects rather than
    * emit a statement the engine will reject.
@@ -3782,6 +3785,7 @@ export declare const FEATURES: {
     readonly dialects: readonly ["pg", "mssql"];
     readonly since: {
       readonly pg: "15";
+      readonly mariadb: "10.3";
       readonly mssql: "2019";
     };
     readonly hint: "Use an identity column.";
@@ -3869,7 +3873,7 @@ export declare const FEATURES: {
     readonly since: {
       readonly pg: "15";
     };
-    readonly hint: "Truncate one table at a time.";
+    readonly hint: "Truncate each table on its own, without the options.";
   };
   /**
    * `VACUUM` — reclaim row storage left over by dead tuples (and,
@@ -6408,6 +6412,30 @@ export interface Printer {
 export type Privilege = TablePrivilege | "ALL";
 ````
 
+## Problem
+
+- stability: stable
+- declared in: dist/problem.d.mts
+
+````ts
+/**
+ * A type no value fits, whose key is a message. When a call is refused, the compiler prints the
+ * message as the property that is missing. The `this` types of the builders use it, and so can a
+ * helper of your own.
+ *
+ * ```ts
+ * import type { Problem } from "sumak"
+ *
+ * type NonEmpty<T extends string> = T extends "" ? Problem<"tag() needs a name: pass one"> : T
+ *
+ * declare function tag<T extends string>(name: T & NonEmpty<T>): void
+ *
+ * tag("a")
+ * ```
+ */
+export type Problem<Message extends string> = { readonly [M in Message]: never; };
+````
+
 ## QueryEndEvent
 
 - stability: stable
@@ -6529,17 +6557,18 @@ export type QueryFlags = number;
 ````ts
 /**
  * What a statement does, read from its AST and never from its SQL text. A set operation is
- * `SELECT`, an upsert `INSERT`, and `db.softDelete()` / `db.restore()` are `UPDATE`.
+ * `SELECT`, an upsert `INSERT`, `db.softDelete()` / `db.restore()` are `UPDATE`, and
+ * `db.copyInto()` is `COPY` where it uses one, else `INSERT`.
  *
  * ```ts
  * import type { QueryEvent, QueryOperation } from "sumak"
  *
- * const writes: QueryOperation[] = ["INSERT", "UPDATE", "DELETE", "MERGE"]
+ * const writes: QueryOperation[] = ["INSERT", "UPDATE", "DELETE", "MERGE", "COPY"]
  * const isWrite = (event: QueryEvent) =>
  *   event.operation !== undefined && writes.includes(event.operation)
  * ```
  */
-export type QueryOperation = "SELECT" | "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "EXPLAIN" | "BEGIN" | "COMMIT" | "ROLLBACK" | "SAVEPOINT" | "RELEASE";
+export type QueryOperation = "SELECT" | "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "COPY" | "EXPLAIN" | "BEGIN" | "COMMIT" | "ROLLBACK" | "SAVEPOINT" | "RELEASE";
 ````
 
 ## QueryOptions
@@ -9109,8 +9138,9 @@ export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDial
    */
   defaults?: Pick<RunOptions, "timeoutMs">;
   /**
-   * What a failed statement's `DbError` carries: `params` (default false), the caller's stack
-   * (`callSite`, default true), or no `DbError` at all (`wrapDriverErrors: false`).
+   * What an error carries: the values on a `DbError` and a `ValidationError` (`params`, default
+   * false), the caller's stack on a `DbError` (`callSite`, default true), or no `DbError` at all
+   * (`wrapDriverErrors: false`).
    */
   errors?: ErrorOptions;
 }
@@ -10456,8 +10486,8 @@ export type UpdateType<C> = C extends {
  * Thrown by the {@link validators} plugin when a value supplied to an
  * INSERT or UPDATE fails one of its per-column validator predicates.
  *
- * Carries the offending `table` / `column` / `value` plus the validator's
- * own message so callers can surface a precise error to the user. The
+ * Carries the offending `table` and `column` plus the validator's own
+ * message so callers can surface a precise error to the user. The
  * `message` defaults to `"<table>.<column>: invalid value"` if the
  * validator returned `false` instead of a string.
  *
@@ -10468,11 +10498,12 @@ export declare class ValidationError extends SumakError {
   readonly code = "SUMAK_VALIDATION_FAILED";
   readonly table: string;
   readonly column: string;
-  readonly value: unknown;
+  /** The refused value, only with `sumak({ errors: { params: true } })`. */
+  readonly value?: unknown;
   constructor(args: {
     table: string;
     column: string;
-    value: unknown;
+    value?: unknown;
     message: string;
   });
 }

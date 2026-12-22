@@ -23,7 +23,7 @@ import {
   InvalidQueryError,
   InvalidArgumentError,
 } from "../errors.ts"
-import type { Problem } from "../schema/schema-types.ts"
+import type { Problem } from "../problem.ts"
 import type { StandardSchemaOutput, StandardSchemaV1 } from "../schema/standard-schema.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"

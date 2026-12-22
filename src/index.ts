@@ -104,6 +104,7 @@ export type { MergeBuilder, MergeTarget } from "./query/merge.ts"
 export type { RawStatement } from "./query/raw.ts"
 export type { CursorPage, CursorPageOptions, OffsetPage, OffsetPageOptions } from "./query/page.ts"
 export type { InferRow } from "./query/row-types.ts"
+export type { Problem } from "./problem.ts"
 export type {
   DerivedTable,
   FromOptions,

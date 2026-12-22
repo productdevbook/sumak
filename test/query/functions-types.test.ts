@@ -25,6 +25,12 @@ describe("null-aware result types", () => {
     expectTypeOf(f.count(strN, { distinct: true })).toEqualTypeOf<Expression<number>>()
     expectTypeOf(f.sum(num)).toEqualTypeOf<Expression<number | null>>()
     expectTypeOf(f.avg(numN)).toEqualTypeOf<Expression<number | null>>()
+    expectTypeOf(f.sum(5)).toEqualTypeOf<Expression<number | null>>()
+    expectTypeOf(f.sum(column<bigint>("b"))).toEqualTypeOf<Expression<bigint | null>>()
+    expectTypeOf(f.sum(column<bigint | null>("b"))).toEqualTypeOf<Expression<bigint | null>>()
+    expectTypeOf(f.sum(column<string | null>("m"))).toEqualTypeOf<Expression<string | null>>()
+    expectTypeOf(f.avg(column<bigint>("b"))).toEqualTypeOf<Expression<number | null>>()
+    expectTypeOf(f.avg(column<string>("m"))).toEqualTypeOf<Expression<string | null>>()
     expectTypeOf(f.min(num)).toEqualTypeOf<Expression<number | null>>()
     expectTypeOf(f.max(str)).toEqualTypeOf<Expression<string | null>>()
     expectTypeOf(f.stringAgg(str, ",")).toEqualTypeOf<Expression<string | null>>()
@@ -125,7 +131,11 @@ describe("arguments are checked", () => {
       // @ts-expect-error a number is not a string
       f.upper(num)
       // @ts-expect-error a string is not a number
-      f.sum(str)
+      f.sum("1.5")
+      // @ts-expect-error a boolean cannot be summed
+      f.sum(bool)
+      // @ts-expect-error a timestamp has no average here
+      f.avg(date)
       // @ts-expect-error a string is not a number
       f.round("1.5")
       // @ts-expect-error a boolean is not a string

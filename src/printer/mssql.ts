@@ -1495,7 +1495,12 @@ export class MssqlPrinter extends BasePrinter {
 
   /** MSSQL has no `ARRAY[...]` literal syntax. */
   protected override printArrayExpr(_node: ArrayExprNode): string {
-    throw unsupportedFeature(this.info, "ARRAY_LITERALS")
+    throw unsupportedFeature(
+      this.info,
+      "ARRAY_LITERALS",
+      undefined,
+      "Use OPENJSON, or a table of values.",
+    )
   }
 
   /** SQL Server takes `ANY` / `ALL` over a subquery only, not over an array or a bound parameter. */

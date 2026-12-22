@@ -1,4 +1,4 @@
-import type { Problem } from "../schema/schema-types.ts"
+import type { Problem } from "../problem.ts"
 
 /**
  * The row type of a query: anything with `.many()`, and a query named with `.as()`. Any other type,

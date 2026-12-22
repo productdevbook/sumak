@@ -5,6 +5,7 @@ import type {
   ColumnRefNode,
   DeleteNode,
   ExpressionNode,
+  FunctionCallNode,
   InsertNode,
   MergeNode,
   ParamNode,
@@ -18,10 +19,13 @@ import { isPlaceholder } from "../builder/compiled.ts"
 import { LateValue } from "../plugin/late-bound.ts"
 import { arrayElementType } from "../schema/array-type.ts"
 import { jsonCodec } from "../schema/codec.ts"
+import type { Codec } from "../schema/codec.ts"
 import type { ColumnBuilder, ColumnDef } from "../schema/column.ts"
 import { paramTypeOf } from "../schema/param-type.ts"
 import type { SQLDialect } from "../types.ts"
 import { resolveJsonQueries } from "./json-queries.ts"
+import { NO_FRAME, OutputTags } from "./output-tags.ts"
+import type { Frame, OutputTag } from "./output-tags.ts"
 import { cteNames, findTable, resolveColumn, scopeOf, statementRefs } from "./scope-resolve.ts"
 import type { Scope as ScopeOf } from "./scope-resolve.ts"
 import { unnestTypes } from "./unnest.ts"
@@ -43,6 +47,37 @@ const MATCHES: ReadonlySet<string> = new Set([
   "IS NOT DISTINCT FROM",
 ])
 
+/** Statements that have sources of their own. */
+type Statement = SelectNode | InsertNode | UpdateNode | DeleteNode | MergeNode
+
+const isValue = (expr: ExpressionNode): boolean => expr.type === "param" || expr.type === "literal"
+
+/**
+ * True when `expr` holds values of one column or none of its own: the column, a one-column
+ * subquery, or an aggregate, `coalesce()` or `nullif()` of it.
+ */
+function isOfOneColumn(expr: ExpressionNode | undefined): expr is ExpressionNode {
+  switch (expr?.type) {
+    case "column_ref":
+    case "subquery":
+      return true
+    case "collate":
+      return isOfOneColumn(expr.expr)
+    case "function_call": {
+      const [first, ...rest] = expr.args
+      if (!isOfOneColumn(first)) return false
+      const name = expr.name.toUpperCase()
+      if (name === "MIN" || name === "MAX" || name === "SUM") return true
+      return (name === "COALESCE" || name === "NULLIF") && rest.every(isValue)
+    }
+    default:
+      return false
+  }
+}
+
+/** The functions whose further arguments are compared with, or stand in for, the first one. */
+const LIKE_THE_FIRST: ReadonlySet<string> = new Set(["COALESCE", "NULLIF", "LAG", "LEAD"])
+
 type Assignment = { column: string; value: ExpressionNode }
 
 /** True when a column of the schema is `.sensitive()`. */
@@ -61,7 +96,11 @@ class Annotate extends ASTWalker {
   readonly #marks: boolean
   readonly #arrays: boolean
   readonly #pg: boolean
+  readonly #dialect: SQLDialect | undefined
   readonly #scopes: Scope[] = []
+  /** The statement of each scope, and its frame once a value needed it. */
+  readonly #statements: { readonly node: Statement; frame?: Frame }[] = []
+  #outputTags: OutputTags | undefined
   /** The target of the INSERT being visited: `excluded` has its columns. */
   #inserted: string | undefined
   functions = false
@@ -79,6 +118,7 @@ class Annotate extends ASTWalker {
     this.#typed = dialect === "mssql"
     this.#marks = marks
     this.#pg = dialect === "pg"
+    this.#dialect = dialect
     this.#arrays = dialect === "pg" && inList === "array"
   }
 
@@ -103,22 +143,42 @@ class Annotate extends ASTWalker {
     return scopeOf(statementRefs(node), this.#tables, cteNames(node as { ctes: CTENode[] }))
   }
 
-  #within<N>(scope: Scope, visit: () => N): N {
+  #within<N>(scope: Scope, node: Statement, visit: () => N): N {
     this.#scopes.push(scope)
+    this.#statements.push({ node })
     try {
       return visit()
     } finally {
       this.#scopes.pop()
+      this.#statements.pop()
     }
   }
 
+  /** The frame of the innermost statement, with what its derived tables and CTEs return. */
+  #frame(tags: OutputTags): Frame {
+    let outer = NO_FRAME
+    for (const statement of this.#statements) {
+      statement.frame ??= frameOf(statement.node, tags, outer)
+      outer = statement.frame
+    }
+    return outer
+  }
+
+  /** The column an expression takes its values from, when it is not a plain one of a table. */
+  #tagOf(expr: ExpressionNode): OutputTag | undefined {
+    if (!isOfOneColumn(expr)) return undefined
+    this.#outputTags ??= new OutputTags(this.#tables, this.#dialect ?? "pg")
+    const tag = this.#outputTags.of(expr, this.#frame(this.#outputTags))
+    return tag?.def === undefined ? undefined : tag
+  }
+
   override visitSelect(node: SelectNode): SelectNode {
-    return this.#within(this.#scopeOf(node), () => super.visitSelect(node))
+    return this.#within(this.#scopeOf(node), node, () => super.visitSelect(node))
   }
 
   override visitUpdate(node: UpdateNode): UpdateNode {
     const table = node.table.alias ?? node.table.name
-    return this.#within(this.#scopeOf(node), () => {
+    return this.#within(this.#scopeOf(node), node, () => {
       const visited = super.visitUpdate(node)
       const stored = this.#storedSet(visited.set, node.table)
       if (!this.#typed && !this.#marks) {
@@ -142,7 +202,7 @@ class Annotate extends ASTWalker {
   }
 
   override visitDelete(node: DeleteNode): DeleteNode {
-    return this.#within(this.#scopeOf(node), () => super.visitDelete(node))
+    return this.#within(this.#scopeOf(node), node, () => super.visitDelete(node))
   }
 
   #unnested(node: InsertNode, scope: Scope): InsertNode {
@@ -155,7 +215,7 @@ class Annotate extends ASTWalker {
   override visitInsert(node: InsertNode): InsertNode {
     const table = node.table.alias ?? node.table.name
     const scope = this.#scopeOf(node)
-    return this.#within(scope, () => {
+    return this.#within(scope, node, () => {
       const outer = this.#inserted
       this.#inserted = table
       let visited: InsertNode
@@ -205,7 +265,7 @@ class Annotate extends ASTWalker {
       const source = scope.sources.get(node.source.alias ?? node.source.name)
       if (source !== undefined) scope.sources.set(node.sourceAlias, source)
     }
-    return this.#within(scope, () => {
+    return this.#within(scope, node, () => {
       const visited = super.visitMerge(node)
       if (!this.#pg && !this.#marks && !this.#typed) return visited
       const table = node.target.alias ?? node.target.name
@@ -356,7 +416,9 @@ class Annotate extends ASTWalker {
     if ("type" in against && against.type === "collate") {
       return this.#annotated(operand, against.expr)
     }
-    if ("type" in against && against.type !== "column_ref") return operand
+    if ("type" in against && (against.type !== "column_ref" || !this.#found(against))) {
+      return this.#likeValuesOf(operand, against)
+    }
     const found = this.#columnOf(against as Pick<ColumnRefNode, "column" | "table">)
     if (found === undefined) return operand
     const type =
@@ -371,6 +433,48 @@ class Annotate extends ASTWalker {
       ...(codec === undefined ? {} : { codec, column: found.label }),
       ...(paramType === undefined ? {} : { paramType }),
     })
+  }
+
+  /** `operand` encoded like the values of an expression, which has no column of a table itself. */
+  #likeValuesOf(operand: ParamNode, against: ExpressionNode): ExpressionNode {
+    if (operand.codec !== undefined) return operand
+    const tag = this.#tagOf(against)
+    const type = this.#typed && tag !== undefined ? expressionParamType(tag) : undefined
+    if (operand.value === null) {
+      return type?.kind === "varbinary" ? Object.freeze({ ...operand, paramType: type }) : operand
+    }
+    const codec = tag?.codec === jsonCodec ? undefined : tag?.codec
+    const affinity = this.#dialect === "sqlite" ? affinityOf(operand.value, codec) : undefined
+    if (codec === undefined && type === undefined && affinity === undefined) return operand
+    const label = tag?.table === undefined ? tag?.column : `${tag.table}.${tag.column}`
+    return Object.freeze({
+      ...operand,
+      ...(codec === undefined ? {} : { codec, ...(label ? { column: label } : {}) }),
+      ...(type === undefined || operand.paramType !== undefined ? {} : { paramType: type }),
+      ...(affinity === undefined ? {} : { affinity }),
+    })
+  }
+
+  /**
+   * `nullif()` compares its second argument with the first. On SQLite the values that stand in for
+   * the first argument need its type too, for what the result is compared with.
+   */
+  #calls(call: FunctionCallNode): FunctionCallNode {
+    const name = call.name.toUpperCase()
+    const [first] = call.args
+    if (first === undefined || !LIKE_THE_FIRST.has(name)) return call
+    if (name !== "NULLIF" && this.#dialect !== "sqlite") return call
+    const args = call.args.map((arg, i) => {
+      if (i === 0 || arg.type !== "param" || arg.value === null) return arg
+      if (i === 1 && (name === "LAG" || name === "LEAD")) return arg
+      const encoded = name === "NULLIF" ? this.#annotated(arg, first) : arg
+      if (this.#dialect !== "sqlite" || encoded.type !== "param") return encoded
+      const affinity = affinityOf(encoded.value, this.#tagOf(first)?.codec)
+      return affinity === undefined || encoded.affinity !== undefined
+        ? encoded
+        : Object.freeze({ ...encoded, affinity })
+    })
+    return args.every((arg, i) => arg === call.args[i]) ? call : Object.freeze({ ...call, args })
   }
 
   /** The pattern of a LIKE and the operand of IS DISTINCT FROM: marked, not encoded. */
@@ -408,6 +512,8 @@ class Annotate extends ASTWalker {
         if (arrayType !== undefined) return Object.freeze({ ...visited, values, arrayType })
         return changed ? Object.freeze({ ...visited, values }) : visited
       }
+      case "function_call":
+        return this.#calls(visited)
       case "json_from":
         this.json = true
         return visited
@@ -417,12 +523,46 @@ class Annotate extends ASTWalker {
   }
 }
 
+function frameOf(node: Statement, tags: OutputTags, outer: Frame): Frame {
+  const frame = tags.frame(node, statementRefs(node), outer)
+  if (node.type === "merge") {
+    const { sources } = frame.scopes.at(-1)!
+    const { source, sourceAlias } = node
+    if (source.type === "table_ref") {
+      const known = sources.get(source.alias ?? source.name)
+      if (known !== undefined) sources.set(sourceAlias, known)
+    } else {
+      const outputs = tags.select(source.query, { ctes: frame.ctes, scopes: [] })
+      sources.set(sourceAlias, { kind: "derived", outputs })
+    }
+  }
+  return frame
+}
+
+/** The type of a parameter next to an expression, which can hold a longer text than its column. */
+function expressionParamType(tag: OutputTag): ParamNode["paramType"] {
+  if (tag.def === undefined) return undefined
+  const type = paramTypeOf(tag.def.dialectTypes?.mssql ?? tag.def.dataType)
+  // A sum read as a number is compared with any number, and a bigint parameter holds no fraction.
+  if (type?.kind === "bigint" && tag.codec?.name === "number") return undefined
+  return type?.kind === "bigint" || type?.kind === "datetime2" || type?.kind === "varbinary"
+    ? type
+    : undefined
+}
+
+/** What SQLite has to cast a value to that is bound as decimal text. */
+function affinityOf(value: unknown, codec: Codec | undefined): ParamNode["affinity"] {
+  if (typeof value === "bigint" || codec?.name.startsWith("bigint")) return "integer"
+  return codec?.name.startsWith("numeric") && typeof value !== "number" ? "numeric" : undefined
+}
+
 /**
  * Gives every parameter that is compared with, or written to, a known column the codec of that
- * column, and on SQL Server the type of it. With `marks`, a parameter tied to a column that is not
- * sensitive is marked `visible`. With `inList: "array"` a list of values gets the array type of its
- * column on PostgreSQL. Prepares the `json_from` queries of the statement. `functions` says whether
- * it met a table function.
+ * column, and on SQL Server the type of it. A column of a derived table or a CTE counts, and so
+ * does `min()`, `max()`, `sum()`, `coalesce()` or `nullif()` of one column. With `marks`, a
+ * parameter tied to a column that is not sensitive is marked `visible`. With `inList: "array"` a
+ * list of values gets the array type of its column on PostgreSQL. Prepares the `json_from` queries
+ * of the statement. `functions` says whether it met a table function.
  */
 export function annotateParams<N extends ASTNode>(
   node: N,

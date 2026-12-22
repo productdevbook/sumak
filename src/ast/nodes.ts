@@ -164,6 +164,8 @@ export interface FunctionCallNode {
    * `name(args)`. `sqlFn(name, ...)` never sets it, so a call by name prints as written.
    */
   helper?: FunctionHelper
+  /** The caller wrote the name and the type (`sqlFn`), so the result stays as the client gives it. */
+  byName?: boolean
   /** `IGNORE NULLS` between the call and its `OVER`. */
   ignoreNulls?: boolean
   alias?: string
@@ -216,6 +218,11 @@ export interface ParamNode {
   visible?: boolean
   /** PostgreSQL only: the type the placeholder is cast to (`$1::jsonb`). */
   castType?: string
+  /**
+   * SQLite only: the type the placeholder is cast to where no column gives it its affinity. Text
+   * never equals a number there.
+   */
+  affinity?: "integer" | "numeric"
 }
 
 export interface RawNode {
