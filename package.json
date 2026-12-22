@@ -85,6 +85,10 @@
       "types": "./dist/testing.d.mts",
       "default": "./dist/testing.mjs"
     },
+    "./sql": {
+      "types": "./dist/sql.d.mts",
+      "default": "./dist/sql.mjs"
+    },
     "./cli": {
       "types": "./dist/cli/index.d.mts",
       "default": "./dist/cli/index.mjs"
@@ -238,6 +242,18 @@
     },
     "postgres": {
       "optional": true
+    }
+  },
+  "typescript": {
+    "contentMapper": {
+      "dynamicConfig": true,
+      "exec": [
+        "node",
+        "dist/sql/mapper.mjs"
+      ],
+      "extensions": [
+        ".sql"
+      ]
     }
   },
   "engines": {

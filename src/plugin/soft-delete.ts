@@ -101,6 +101,7 @@ export class SoftDeletePlugin implements SumakPlugin {
   readonly #config: SoftDeletePluginConfig
   readonly #known: TableKeys | undefined
   readonly targets: PluginTargets
+  readonly rowScope: SumakPlugin["rowScope"]
 
   constructor(config: SoftDeletePluginConfig, known?: TableKeys) {
     this.#config = config
@@ -115,6 +116,7 @@ export class SoftDeletePlugin implements SumakPlugin {
     this.#flag = config.flag ?? "timestamp"
     this.#column = config.column ?? (this.#flag === "timestamp" ? "deleted_at" : "deleted")
     this.#tables = new Set(config.tables)
+    this.rowScope = { plugin: "softDelete", tables: [...config.tables] }
   }
 
   bind(schema: PluginSchema): SumakPlugin {

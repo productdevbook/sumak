@@ -20,6 +20,7 @@ import { mssqlDialect } from "sumak/mssql"
 import { mysqlDialect } from "sumak/mysql"
 import * as otel from "sumak/otel"
 import { count, pgDialect } from "sumak/pg"
+import * as sqlFiles from "sumak/sql"
 import { sqliteDialect } from "sumak/sqlite"
 import * as testing from "sumak/testing"
 import * as validate from "sumak/validate"
@@ -42,6 +43,7 @@ export const entries = [
   introspect,
   migrate,
   otel,
+  sqlFiles,
   testing,
   validate,
 ]

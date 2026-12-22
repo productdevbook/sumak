@@ -429,6 +429,7 @@ function buildCasl<DB>(
       tables: Object.keys(config.subjects as object),
       views: [...(config.unscopedViews ?? [])],
     },
+    rowScope: { plugin: "caslAuthz", tables: [...subjects.keys()] },
     forTables: (tables) => buildCasl(config, views, tables),
     forViews: (v) => buildCasl(config, v, known),
     transformNode(node: ASTNode): ASTNode {

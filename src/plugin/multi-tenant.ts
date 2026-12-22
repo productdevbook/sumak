@@ -117,6 +117,7 @@ export class MultiTenantPlugin implements SumakPlugin {
   private readonly perRequest: boolean
   private strict: boolean
   readonly targets: PluginTargets
+  readonly rowScope: SumakPlugin["rowScope"]
 
   private readonly config: MultiTenantConfig
   private readonly guard: ((node: ASTNode) => void) | undefined
@@ -133,6 +134,7 @@ export class MultiTenantPlugin implements SumakPlugin {
     this.known = known
     this.views = views
     this.tables = new Set(config.tables)
+    this.rowScope = { plugin: "multiTenant", tables: [...config.tables] }
     this.guard =
       views &&
       viewGuard({

@@ -6,6 +6,7 @@
 declare const process: {
   readonly argv: readonly string[]
   readonly cwd: () => string
+  readonly stdin: { on(event: string, listener: (chunk: Uint8Array) => void): unknown }
   readonly stdout: { write(chunk: string): boolean }
   readonly stderr: { write(chunk: string): boolean }
   readonly hrtime: { bigint(): bigint }
