@@ -155,6 +155,13 @@ declare module "@electric-sql/pglite" {
     close(): Promise<void>
   }
 }
+declare module "@libsql/client" {
+  export function createClient(config: {
+    url: string
+    authToken?: string
+    intMode?: "number" | "bigint" | "string"
+  }): import("sumak/drivers/libsql").LibsqlClient
+}
 declare module "@neondatabase/serverless" {
   export function neon(url: string): {
     query(text: string, params?: any[], options?: object): Promise<any>

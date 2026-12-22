@@ -382,9 +382,10 @@ export function resultTransformer(exec: SumakExecutor, given?: ResultContext): R
     if (plan.nested.length > 0) exec.transformNested?.(decoded, plan.nested, sources)
     return exec.transformResult(decoded, ctx)
   }
-  if (plan.bigint || plan.aggregates !== undefined) {
+  if (plan.bigint || plan.aggregates !== undefined || plan.json !== undefined) {
     transform.hints = {
       ...(plan.bigint ? { bigint: true } : {}),
+      ...(plan.json === undefined ? {} : { json: plan.json }),
       ...(plan.aggregates === undefined ? {} : { jsonText: plan.aggregates }),
     }
   }

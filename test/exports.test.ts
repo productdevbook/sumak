@@ -28,6 +28,8 @@ const ENTRIES = [
   "./drivers/bun-sql",
   "./drivers/bun-sqlite",
   "./drivers/better-sqlite3",
+  "./drivers/d1",
+  "./drivers/libsql",
   "./drivers/mssql",
   "./drivers/neon-http",
   "./drivers/pglite",

@@ -9,6 +9,7 @@ import type {
 } from "../driver/types.ts"
 import {
   DbError,
+  InvalidParameterError,
   QueryTimeoutError,
   TransactionClosedError,
   UnsupportedDialectFeatureError,
@@ -143,7 +144,8 @@ const LATE_SECONDS = 2
 /** Writes a row after {@link LATE_SECONDS}, unless the server was told to stop. */
 const LATE: Partial<Record<SQLDialect, string>> = {
   pg: `INSERT INTO sumak_conf_rows (id, name) SELECT 77, 'late' || pg_sleep(${LATE_SECONDS})::text`,
-  mysql: `INSERT INTO sumak_conf_rows (id, name) SELECT 77, CONCAT('late', SLEEP(${LATE_SECONDS}))`,
+  // MySQL still inserts the row of a select list whose SLEEP was killed; SLEEP then gives 1.
+  mysql: `INSERT INTO sumak_conf_rows (id, name) SELECT 77, 'late' FROM DUAL WHERE SLEEP(${LATE_SECONDS}) = 0`,
   mssql: `WAITFOR DELAY '00:00:0${LATE_SECONDS}'; INSERT INTO sumak_conf_rows (id, name) VALUES (77, 'late')`,
 }
 
@@ -175,6 +177,16 @@ async function assertNamed(driver: Driver): Promise<void> {
   }
   const kept = await (driver.transaction ? driver.transaction(run, {}) : run(driver))
   equal(kept.length, 1, "statements the server keeps under the name given")
+}
+
+/** Such a client would store another integer, so the driver has to refuse it. */
+async function assertRefusesUnsafe(db: Db): Promise<void> {
+  for (const big of [9007199254740993n, -9007199254740993n]) {
+    const write = () => db.insertInto("sumak_conf_values").values({ id: 4, big }).exec()
+    isA(await rejection(write, "a bigint past 2^53"), InvalidParameterError, "a bigint past 2^53")
+  }
+  const ids = await db.selectFrom("sumak_conf_values").select("id").orderBy("id").many()
+  equal(ids, [{ id: 1 }, { id: 2 }, { id: 3 }], "rows after the refused bigints")
 }
 
 const SETTING = "sumak_conf.tenant"
@@ -319,13 +331,15 @@ const CASES: Readonly<Record<string, Definition>> = {
 
   "params.roundtrip": {
     async run({ db, declared }) {
+      const safe = declared.integers === "safe"
+      const widest = safe ? 9007199254740991n : 9007199254740993n
       const given = {
         id: 1,
         note: `it's "quoted", a \\ and é 🙂`,
         flag: true,
         small: -7,
         real: 0.1,
-        big: 9007199254740993n,
+        big: widest,
         at: new Date("2024-02-29T12:34:56.123Z"),
         raw: new Uint8Array([0, 39, 92, 128, 255]),
         doc: { text: `it's "\\"`, list: [1, "two", null, false], nested: { deep: 1.5 } },
@@ -341,7 +355,7 @@ const CASES: Readonly<Record<string, Definition>> = {
         raw: null,
         doc: null,
       }
-      const no = { ...given, id: 3, flag: false, big: -9007199254740993n, note: "" }
+      const no = { ...given, id: 3, flag: false, big: -widest, note: "" }
       for (const values of [given, empty, no]) {
         await db.insertInto("sumak_conf_values").values(values).exec()
         const found = await db
@@ -363,6 +377,7 @@ const CASES: Readonly<Record<string, Definition>> = {
         .select("id")
         .where(({ sumak_conf_values: t }) => t.big.eq(given.big))
       equal(await big.many(), [{ id: 1 }], "the row found by its bigint")
+      if (safe) await assertRefusesUnsafe(db)
       if (declared.maxParameters === undefined) return
       const ids = Array.from({ length: declared.maxParameters }, (_, i) => i + 1)
       const listed = db

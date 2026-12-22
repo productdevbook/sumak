@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest"
 
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mssqlDriver } from "../../src/drivers/mssql.ts"
-import type { MssqlTypes } from "../../src/drivers/mssql.ts"
-import { bigint, numeric, serial, timestamp, varchar } from "../../src/schema/column.ts"
+import type { MssqlRequest, MssqlTypes } from "../../src/drivers/mssql.ts"
+import { bigint, bytea, numeric, serial, timestamp, varchar } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
@@ -162,6 +162,33 @@ describe("mssqlDriver typed parameters", () => {
     expect(bound.constructor.name).toBe("Buffer")
     expect([...bound]).toEqual([1, 2, 3])
   })
+
+  it.each([true, false])(
+    "binds a NULL for a varbinary column as bytes, types: %s",
+    async (typed) => {
+      const files = defineSchema({ tables: { files: { id: serial().primaryKey(), raw: bytea() } } })
+      const parameters: Record<string, { value: unknown }> = {}
+      const given: unknown[] = []
+      const request: MssqlRequest = {
+        parameters,
+        input(name: string, value: unknown) {
+          given.push(value)
+          parameters[name] = { value }
+          return request
+        },
+        query: async () => ({ recordset: [], rowsAffected: [1] }),
+      }
+      const pool = { request: () => request, transaction: () => ({}) as never }
+      const driver = mssqlDriver(pool, typed ? { types } : {})
+      await sumak({ dialect: mssqlDialect(), driver, schema: files })
+        .insertInto("files")
+        .values({ raw: null })
+        .exec()
+      // The package takes the type from what input() gets: varbinary for a Buffer.
+      expect((given[0] as Uint8Array).constructor.name).toBe("Buffer")
+      expect(parameters.p0).toEqual({ value: null })
+    },
+  )
 
   it("binds an untyped Date as DateTime2 when types are given", async () => {
     const pool = mockPool()

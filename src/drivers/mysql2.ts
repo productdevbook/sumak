@@ -13,6 +13,7 @@ import type {
 } from "../driver/types.ts"
 import { abortError, withSignal } from "../driver/types.ts"
 import { parseJsonText } from "../utils/json-text.ts"
+import { bufferOf } from "./buffer.ts"
 import { once as oncePer } from "./init.ts"
 import { lend } from "./lend.ts"
 import { readRows } from "./mysql2-stream.ts"
@@ -113,12 +114,25 @@ export interface Mysql2Connection extends Mysql2Queryable {
 
 const MYSQL_TYPE_JSON = 245
 
-function jsonColumns(fields: unknown, text: readonly string[]): string[] {
+type Hints = NonNullable<DriverCallOptions["hints"]>
+
+/** Whether some column may need its JSON parsed here. */
+const readsJson = (hints: DriverCallOptions["hints"]): hints is Hints =>
+  hints?.jsonText !== undefined || hints?.json !== undefined
+
+const valuesOf = (params: readonly unknown[]): unknown[] =>
+  params.map((value) => (value instanceof Uint8Array ? bufferOf(value) : value))
+
+/** The columns whose JSON is still text: mysql2 parses what the server marks, unless told not to. */
+function jsonColumns(fields: unknown, { jsonText, json = [] }: Hints): string[] {
   if (!Array.isArray(fields)) return []
   return (fields as { name: string; columnType?: number; extendedFormat?: string }[])
-    .filter((f) => f.extendedFormat === "json" || f.columnType === MYSQL_TYPE_JSON)
+    .filter((f) => {
+      const marked = f.extendedFormat === "json" || f.columnType === MYSQL_TYPE_JSON
+      if (jsonText === undefined) return !marked && json.includes(f.name)
+      return !jsonText.includes(f.name) && (marked || json.includes(f.name))
+    })
     .map((f) => f.name)
-    .filter((name) => !text.includes(name))
 }
 
 function parseJson(row: Row, columns: readonly string[]): Row {
@@ -219,7 +233,7 @@ export function mysql2Driver(
     opts: DriverCallOptions | undefined,
   ): Mysql2QueryOptions => ({
     sql,
-    values: [...params],
+    values: valuesOf(params),
     timezone: "Z",
     supportBigNumbers: true,
     ...(opts?.hints?.jsonText === undefined ? {} : { jsonStrings: true }),
@@ -232,13 +246,13 @@ export function mysql2Driver(
     opts: DriverCallOptions | undefined,
     on?: Lease,
   ): Promise<Row[]> => {
-    const text = opts?.hints?.jsonText
+    const hints = opts?.hints
     const [rows, fields] = await send(client, sql, opts, on, () =>
       client.query(readOptions(sql, params, opts)),
     )
     if (!Array.isArray(rows)) return []
-    if (text !== undefined) {
-      const columns = jsonColumns(fields, text)
+    if (readsJson(hints)) {
+      const columns = jsonColumns(fields, hints)
       for (const row of rows as Row[]) parseJson(row, columns)
     }
     return rows as Row[]
@@ -255,7 +269,7 @@ export function mysql2Driver(
     const signal = opts?.signal
     await setUp?.(client)
     await ready(signal, on)
-    const text = opts?.hints?.jsonText
+    const hints = opts?.hints
     const id = client.threadId
     const kill = cancelConnection !== undefined && Number.isSafeInteger(id)
     yield* readRows({
@@ -266,8 +280,8 @@ export function mysql2Driver(
       signal,
       on,
       read: (fields) => {
-        if (text === undefined) return (row) => row
-        const columns = jsonColumns(fields, text)
+        if (!readsJson(hints)) return (row) => row
+        const columns = jsonColumns(fields, hints)
         return (row) => parseJson(row, columns)
       },
       stop: kill ? (sent) => on.cancel(sent, (live) => stop(id!, live)) : undefined,
@@ -282,7 +296,7 @@ export function mysql2Driver(
     opts: DriverCallOptions | undefined,
     on?: Lease,
   ): Promise<ExecuteResult> => {
-    const [result] = await send(client, sql, opts, on, () => client.query(sql, [...params]))
+    const [result] = await send(client, sql, opts, on, () => client.query(sql, valuesOf(params)))
     if (Array.isArray(result)) return { affected: result.length }
     const affected = result.affectedRows ?? 0
     const insertId =

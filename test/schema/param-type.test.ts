@@ -12,6 +12,9 @@ describe("paramTypeOf", () => {
     ["numeric(10,2)", { kind: "decimal", precision: 10, scale: 2 }],
     ["numeric(10)", { kind: "decimal", precision: 10, scale: 0 }],
     ["decimal(15, 4)", { kind: "decimal", precision: 15, scale: 4 }],
+    ["bytea", { kind: "varbinary" }],
+    ["varbinary(max)", { kind: "varbinary" }],
+    ["binary(16)", { kind: "varbinary" }],
   ])("%s", (dataType, expected) => {
     expect(paramTypeOf(dataType)).toEqual(expected)
   })

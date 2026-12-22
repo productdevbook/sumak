@@ -113,6 +113,14 @@
       "types": "./dist/drivers/better-sqlite3.d.mts",
       "default": "./dist/drivers/better-sqlite3.mjs"
     },
+    "./drivers/d1": {
+      "types": "./dist/drivers/d1.d.mts",
+      "default": "./dist/drivers/d1.mjs"
+    },
+    "./drivers/libsql": {
+      "types": "./dist/drivers/libsql.d.mts",
+      "default": "./dist/drivers/libsql.mjs"
+    },
     "./drivers/mssql": {
       "types": "./dist/drivers/mssql.d.mts",
       "default": "./dist/drivers/mssql.mjs"
@@ -154,6 +162,7 @@
     "@arethetypeswrong/cli": "0.18.6",
     "@casl/ability": "^7.1.4",
     "@electric-sql/pglite": "^0.6.3",
+    "@libsql/client": "^0.18.0",
     "@neondatabase/serverless": "^1.2.2",
     "@opentelemetry/api": "~1.9.0",
     "@opentelemetry/sdk-trace-base": "^2.12.2",
@@ -189,6 +198,7 @@
   },
   "peerDependencies": {
     "@electric-sql/pglite": ">=0.3.0 <0.7",
+    "@libsql/client": "^0.18.0",
     "@neondatabase/serverless": "^1.0.0",
     "better-sqlite3": ">=12 <14",
     "mssql": ">=11 <13",
@@ -200,6 +210,9 @@
   },
   "peerDependenciesMeta": {
     "@electric-sql/pglite": {
+      "optional": true
+    },
+    "@libsql/client": {
       "optional": true
     },
     "@neondatabase/serverless": {

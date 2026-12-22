@@ -65,9 +65,9 @@ src/driver/
   limit.ts listeners.ts log.ts native-error.ts redact.ts result-plan.ts result-sources.ts retry.ts
   row-validation.ts scope.ts settings.ts statement.ts transaction.ts types.ts wrap-error.ts
 src/drivers/
-  better-sqlite3.ts bun-sql.ts bun-sqlite.ts init.ts lend.ts mssql-stream.ts mssql.ts
-  mysql2-stream.ts mysql2.ts neon-http.ts node-sqlite.ts pg-copy.ts pg-named.ts pg-read.ts
-  pg-stream.ts pg-text.ts pg.ts pglite.ts postgres-js.ts ready.ts sqlite.ts
+  better-sqlite3.ts bun-sql.ts bun-sqlite.ts d1.ts init.ts lend.ts libsql.ts mssql-stream.ts
+  mssql.ts mysql2-stream.ts mysql2.ts neon-http.ts node-sqlite.ts pg-copy.ts pg-named.ts pg-read.ts
+  pg-stream.ts pg-text.ts pg.ts pglite.ts postgres-js.ts ready.ts sqlite-values.ts sqlite.ts
 src/introspect/
   filter.ts generate.ts index.ts keys.ts mssql.ts mysql.ts own-type.ts pg-namespaces.ts
   pg-objects.ts pg-roles.ts pg.ts sqlite-sql.ts sqlite.ts types.ts
@@ -109,7 +109,7 @@ src/schema/
   schema-types.ts sequence.ts standard-schema.ts table-checks.ts table-key.ts table.ts typed-ddl.ts
   types.ts
 src/testing/
-  assert.ts cases.ts counting.ts database.ts
+  assert.ts cases.ts counting.ts database.ts test-db.ts
 src/utils/
   array-element.ts bind.ts constraint-name.ts edit-distance.ts globs.ts identifier.ts integer.ts
   json-aggregate.ts json-element.ts json-path.ts json-text.ts like.ts limits.ts nested-statement.ts
@@ -134,8 +134,8 @@ What the directories hold:
 - `src/plugin/`: plugin factories (`softDelete`, `audit`, `multiTenant`, `caslAuthz`, ...), `PluginManager`, hooks, `validate-targets.ts`, `row-scope.ts` (the shared filter for every table position), `all-rows.ts` (the WHERE check), `late-bound.ts` (per-call tenant id and ability for compiled queries), `table-key.ts` (a plugin names a table by its schema key, `"billing.invoices"` included).
 - `src/casl/`: `ucast-to-ast.ts` and `caslToSumakWhere`.
 - `src/driver/`: the Driver interface, `execute.ts`, `transaction.ts` (BEGIN, savepoint, pin), `scope.ts` (one transaction, savepoint or pinned connection; a FIFO lock for single-connection drivers), `capabilities.ts` (checks a driver at `sumak()` and refuses what it cannot do), `limit.ts` (the clock of `timeoutMs`), `native-error.ts` (kind, code and names of a client's error, per dialect), `wrap-error.ts` (`DbError`, timeouts and the caller's stack), `statement.ts` (what an event says about its statement), `redact.ts` (how parameters and errors print), `lease.ts` (one connection: its statements in flight, their cancels, and whether a pooled one is destroyed).
-- `src/drivers/`: the pg, mysql2, better-sqlite3, node-sqlite, bun-sql, bun-sqlite, mssql, neon-http, pglite and postgres-js adapters (`sumak/drivers/*`), each typed structurally and importing no client; `sqlite.ts` is the part the synchronous SQLite ones share.
-- `src/testing/`: the cases of `driverContract()`: `cases.ts` (each case, and what replaces it when the capabilities rule it out), `database.ts` (the `sumak_conf_*` tables), `counting.ts` (proves that a refused call sent nothing), `assert.ts`. It imports no test runner.
+- `src/drivers/`: the pg, mysql2, better-sqlite3, node-sqlite, bun-sql, bun-sqlite, d1, libsql, mssql, neon-http, pglite and postgres-js adapters (`sumak/drivers/*`), each typed structurally and importing no client; `sqlite.ts` is the part the synchronous SQLite ones share, `sqlite-values.ts` what every SQLite one does with parameters, integers and row counts.
+- `src/testing/`: the cases of `driverContract()`: `cases.ts` (each case, and what replaces it when the capabilities rule it out), `database.ts` (the `sumak_conf_*` tables), `counting.ts` (proves that a refused call sent nothing), `assert.ts`; and `test-db.ts` (`testDb()`: an instance with its schema created, `testTransaction()`: a transaction rolled back after a test). It imports no test runner and no client.
 - `src/migrate/`: diff, runner, schema objects, routines, policies, live readers per dialect.
 - `src/introspect/`: catalog readers per dialect, `generateSchemaCode`.
 - `src/cli/`: `sumak migrate <subcommand>`, `sumak introspect` and `defineConfig` (`sumak/cli`).
@@ -175,7 +175,7 @@ The public API is the new core in `src/query`. Internals (AST factories, printer
 
 ### Sub-paths
 
-`sumak`, `sumak/pg`, `sumak/mysql`, `sumak/sqlite`, `sumak/mssql` (dialect, its functions and the column types only that database has: `vector`, `inet`, `tinyint`, `blob`, `nvarchar`, ...), `sumak/ddl`, `sumak/migrate`, `sumak/introspect`, `sumak/validate` (`insertSchema`, `updateSchema`, `selectSchema` as Standard Schemas), `sumak/otel`, `sumak/testing` (`driverContract()`, experimental), `sumak/cli`, `sumak/drivers/pg`, `sumak/drivers/mysql2`, `sumak/drivers/better-sqlite3`, `sumak/drivers/node-sqlite`, `sumak/drivers/bun-sql`, `sumak/drivers/bun-sqlite`, `sumak/drivers/mssql`, `sumak/drivers/neon-http`, `sumak/drivers/pglite`, `sumak/drivers/postgres-js`.
+`sumak`, `sumak/pg`, `sumak/mysql`, `sumak/sqlite`, `sumak/mssql` (dialect, its functions and the column types only that database has: `vector`, `inet`, `tinyint`, `blob`, `nvarchar`, ...), `sumak/ddl`, `sumak/migrate`, `sumak/introspect`, `sumak/validate` (`insertSchema`, `updateSchema`, `selectSchema` as Standard Schemas), `sumak/otel`, `sumak/testing` (`driverContract()`, `testDb()`, `testTransaction()`, experimental), `sumak/cli`, `sumak/drivers/pg`, `sumak/drivers/mysql2`, `sumak/drivers/better-sqlite3`, `sumak/drivers/node-sqlite`, `sumak/drivers/bun-sql`, `sumak/drivers/bun-sqlite`, `sumak/drivers/d1`, `sumak/drivers/libsql`, `sumak/drivers/mssql`, `sumak/drivers/neon-http`, `sumak/drivers/pglite`, `sumak/drivers/postgres-js`.
 
 DDL is not on the `Sumak` class: `ddl(db)`, `generateDDL(db, options?)` and `compileDDL(db, node)` come from `sumak/ddl`, and `db.compile(node)` takes query and TCL nodes only.
 
@@ -348,7 +348,7 @@ bun run release        # test && build && bumpp (tag push triggers npm publish i
 
 - **Framework:** vitest, in four projects (see `vitest.config.ts`): `unit` (shared module graph), `isolated` (files that touch globals, `process`, `vi` or node I/O, plus `bench/`), `pglite` (files that boot PGlite, max 4 workers) and `pglite-isolated` (PGlite files that also touch globals; runs last)
 - **Where checks run:** in the PR's CI workflow, not on the dev server. Agents run only `bun run lint`
-- **CI:** `ci.yml` is also the release gate: `release.yml` calls it on the tagged commit and publishes the tarball its `pack` job made. `pack` runs publint, attw and `test/package/` on that tarball; `smoke` and `workerd` install it on Node 22.12 / 24 / 26, Bun, Deno, workerd and TypeScript 5.9 / 7; `examples` type-checks and runs every directory of `examples/` from it next to PostgreSQL; `links` runs lychee over README, MIGRATION and the examples; `zizmor` audits the workflows. Actions are pinned by commit SHA
+- **CI:** `ci.yml` is also the release gate: `release.yml` calls it on the tagged commit and publishes the tarball its `pack` job made. `pack` runs publint, attw and `test/package/` on that tarball; `workerd` also runs the driver contract inside a worker with a D1 binding; `smoke` and `workerd` install it on Node 22.12 / 24 / 26, Bun, Deno, workerd and TypeScript 5.9 / 7; `examples` type-checks and runs every directory of `examples/` from it next to PostgreSQL; `links` runs lychee over README, MIGRATION and the examples; `zizmor` audits the workflows. Actions are pinned by commit SHA
 - **CI servers:** `live-servers` runs MySQL 8.4 / 9.7, SQL Server 2019 / 2022 / 2025 and PostgreSQL 16 with pgvector; `live-postgres` runs PostgreSQL 15 to 19; `live-mariadb` runs MariaDB 10.11, 11.4, 11.8 and 12.3; `live-sqlite` runs SQLite 3.45.0 (built into better-sqlite3) and the bundled one. Each cell names its version in `LIVE_<ENGINE>_VERSION`; a suite takes its dialect from `test/helpers/live-server.ts`, so it is built for the server it runs on
 - **Drivers:** every `./drivers/*` export has `test/drivers/conformance/<name>.test.ts`, which runs `driverContract()` of `sumak/testing`; `test/package/exports.test.ts` fails without it, or when CI does not run it. A driver of the Bun runtime has its tests in `test/**/bun-*.test.ts`: they import `bun:test`, vitest skips them, `test/types/bun` type-checks them and the last steps of the `drivers` job run them (`bun-sql` on Bun 1.5.0 in the oldest cell). The `drivers` job has two cells: the oldest client of each range in `peerDependencies` on Node 22.13.0 and Bun 1.3.0, and the newest on Node 24 and the latest Bun; a new driver adds its files to those steps, not a job. A new driver is an adapter in `src/drivers/`, its conformance test, the export and the optional peer in `package.json`, and a row in `scripts/driver-table.ts`
 - **Project agents:** `.claude/agents/` holds `core-engineer` (src, test, bench) and `docs-engineer` (README, AGENTS.md, examples)
@@ -362,4 +362,4 @@ bun run release        # test && build && bumpp (tag push triggers npm publish i
 - **No code without tests** — PR must include tests for all new/changed code
 - Run all: `bun run test`
 - Run single: `bunx vitest run test/<path>.test.ts`
-- **Current:** 728 test files (`find test -name "*.test.ts"`); test count not re-measured, CI reports it
+- **Current:** 734 test files (`find test -name "*.test.ts"`); test count not re-measured, CI reports it

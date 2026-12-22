@@ -1,8 +1,9 @@
 import { insertIdOf, isInsertStatement } from "../driver/insert-id.ts"
 import type { Driver, DriverCallOptions, Row } from "../driver/types.ts"
 import { abortError } from "../driver/types.ts"
-import { InvalidConfigError, InvalidParameterError } from "../errors.ts"
+import { InvalidConfigError } from "../errors.ts"
 import { once } from "./init.ts"
+import { bindable, smallAsNumber, WRITES } from "./sqlite-values.ts"
 
 /**
  * How a driver for an SQLite database in this process sets it up. `Db` is the type of the client's
@@ -67,42 +68,9 @@ export interface SqliteClient<S extends SqliteStatement> {
   readonly countsOwn: boolean
 }
 
-const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER)
-const MIN_SAFE = -MAX_SAFE
-
 const PRAGMA = /^\s*PRAGMA\b/i
 const SELECTS_STAR = /(?:\bselect(?:\s+distinct)?|\breturning|,)\s*\*|\.\*/i
-/** The statements that set SQLite's change count; after any other it still holds the last one's. */
-const WRITES =
-  /^(?:\s|--[^\n]*\n|\/\*(?:[^*]|\*(?!\/))*\*\/)*(?:insert|update|delete|replace|with)\b/i
 const COUNTS = "SELECT changes() AS changes, total_changes() AS total"
-
-/** Bytes of length 0 that still have an address: a client binds NULL for a view without one. */
-const NO_BYTES = new Uint8Array(1).subarray(0, 0)
-
-/** What the clients would store as something else: no bytes, and a bigint past 64 bits. */
-function bindable(params: readonly unknown[]): unknown[] {
-  return params.map((value, i) => {
-    if (value instanceof Uint8Array && value.length === 0) return NO_BYTES
-    if (typeof value === "bigint" && BigInt.asIntN(64, value) !== value) {
-      throw new InvalidParameterError({
-        position: i + 1,
-        message: `parameter ${i + 1} is a bigint that does not fit in the 64 bits of an SQLite integer`,
-      })
-    }
-    return value
-  })
-}
-
-/** Read exactly, every integer is a bigint; one that a number holds becomes a number. */
-function smallAsNumber(row: Row): Row {
-  for (const key of Object.keys(row)) {
-    const value = row[key]
-    if (typeof value === "bigint" && value >= MIN_SAFE && value <= MAX_SAFE)
-      row[key] = Number(value)
-  }
-  return row
-}
 
 const same = (row: Row): Row => row
 
