@@ -41,7 +41,8 @@ const CLIENT: SqliteClient<NodeSqliteStatement> = {
   plain: (row) => ({ ...row }),
   // It counts the columns before SQLite prepares the statement anew.
   keepsStar: false,
-  countsOwn: true,
+  // A WITH ... SELECT reports the count of the write before it.
+  countsOwn: false,
 }
 
 /**
