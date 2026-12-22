@@ -1,8 +1,9 @@
 import type { CreateViewNode } from "../ast/ddl-nodes.ts"
 import type { CTENode, JoinNode, SelectNode } from "../ast/nodes.ts"
+import { outputName } from "../ast/output-name.ts"
 import { UnknownColumnError } from "../errors.ts"
 import type { AnySchema } from "../schema/define-schema.ts"
-import { addedColumns, outputName } from "./map-names.ts"
+import { addedColumns } from "./map-names.ts"
 import { findTable } from "./scope-resolve.ts"
 
 /** The column names a source is known to have. */

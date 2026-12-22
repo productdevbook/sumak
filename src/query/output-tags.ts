@@ -9,6 +9,7 @@ import type {
   TableFunctionNode,
   ValuesClauseNode,
 } from "../ast/nodes.ts"
+import { outputName } from "../ast/output-name.ts"
 import { InvalidQueryError, ResultDecodeError } from "../errors.ts"
 import {
   anyNumericCodec,
@@ -36,7 +37,7 @@ import { hasJsonAggregate, isTextAggregateName } from "../utils/json-aggregate.t
 import { parseJsonText } from "../utils/json-text.ts"
 import { functionResult } from "./function-results.ts"
 import { columnShape, computedShape } from "./json-shape.ts"
-import { addedColumns, outputName } from "./map-names.ts"
+import { addedColumns } from "./map-names.ts"
 import type { CodecTables } from "./param-codecs.ts"
 import { resolveColumn, scopeOf } from "./scope-resolve.ts"
 import type { Scope as ScopeOf } from "./scope-resolve.ts"

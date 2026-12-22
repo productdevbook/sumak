@@ -7,6 +7,7 @@ import type {
   SelectNode,
   TableRefNode,
 } from "../ast/nodes.ts"
+import { outputName } from "../ast/output-name.ts"
 import { assertConstantTarget } from "../ast/parameterless.ts"
 import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { CompiledQueryFn } from "../builder/compiled.ts"
@@ -132,21 +133,6 @@ export interface InsertState {
   readonly overriding: "SYSTEM" | "USER" | undefined
   readonly ctes: readonly CTENode[]
   readonly label?: string
-}
-
-function outputName(node: ExpressionNode): string | undefined {
-  switch (node.type) {
-    case "column_ref":
-      return node.alias ?? node.column
-    case "aliased_expr":
-      return node.alias
-    case "function_call":
-    case "json_access":
-    case "window_function":
-      return node.alias
-    default:
-      return undefined
-  }
 }
 
 function alignColumns(columns: readonly string[], query: SelectNode): SelectNode {

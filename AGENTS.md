@@ -43,7 +43,7 @@ src/
   security.ts sql.ts sqlite.ts sumak.ts testing.ts types.ts validate.ts
 src/ast/
   ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts hints.ts injected.ts mssql-action.ts
-  nodes.ts parameterless.ts role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
+  nodes.ts output-name.ts parameterless.ts role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
 src/builder/
   compiled.ts explain.ts graph-table.ts runners.ts
 src/builder/ddl/

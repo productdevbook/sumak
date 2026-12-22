@@ -13,6 +13,7 @@ import type {
   UpdateNode,
   ValuesClauseNode,
 } from "../ast/nodes.ts"
+import { outputName } from "../ast/output-name.ts"
 import { ASTWalker } from "../ast/walker.ts"
 import { InvalidQueryError } from "../errors.ts"
 import type { NameMap, TableNames } from "../schema/name-map.ts"
@@ -29,23 +30,6 @@ type Outputs = ReadonlySet<string>
 type Scope = ScopeOf<TableNames, Outputs>
 type Ctes = ReadonlyMap<string, Outputs>
 type Ref = Parameters<typeof scopeOf>[0][number]
-
-/** The name an item of a select list gives its column, when it gives one. */
-export function outputName(expr: ExpressionNode): string | undefined {
-  switch (expr.type) {
-    case "column_ref":
-      return expr.alias ?? expr.column
-    case "aliased_expr":
-    case "function_call":
-    case "window_function":
-    case "json_access":
-    case "date_interval":
-    case "full_text_search":
-      return expr.alias
-    default:
-      return undefined
-  }
-}
 
 /** The columns SEARCH and CYCLE add to a recursive CTE. */
 export function addedColumns(cte: Pick<CTENode, "search" | "cycle">): string[] {

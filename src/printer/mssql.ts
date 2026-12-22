@@ -35,6 +35,7 @@ import type {
   UpdateNode,
   WindowFunctionNode,
 } from "../ast/nodes.ts"
+import { outputName } from "../ast/output-name.ts"
 import {
   assertFeature,
   supportsFeature,
@@ -49,7 +50,6 @@ import {
   InvalidNodeError,
   InvalidQueryError,
 } from "../errors.ts"
-import { outputName } from "../query/map-names.ts"
 import type { CompiledQuery } from "../types.ts"
 import { quoteAlias, quoteIdentifier } from "../utils/identifier.ts"
 import { isInt32 } from "../utils/integer.ts"

@@ -56,6 +56,7 @@ import type {
 import { isStatementBlock } from "../ast/ddl-nodes.ts"
 import { createSelectNode } from "../ast/nodes.ts"
 import type { ASTNode, ExpressionNode, SelectNode, TableRefNode } from "../ast/nodes.ts"
+import { outputName } from "../ast/output-name.ts"
 import {
   assertFeature,
   supportsFeature,
@@ -67,7 +68,6 @@ import type { Engine } from "../dialect/version.ts"
 import { versionAtLeast } from "../dialect/version.ts"
 import { InternalError, InvalidDdlError } from "../errors.ts"
 import type { UnsupportedDialectFeatureError } from "../errors.ts"
-import { outputName } from "../query/map-names.ts"
 import type { IdentityDef } from "../schema/column.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { bindParam } from "../utils/bind.ts"

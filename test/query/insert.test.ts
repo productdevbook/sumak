@@ -1,8 +1,20 @@
 import { describe, expect, it } from "vitest"
 
+import type { ExpressionNode } from "../../src/ast/nodes.ts"
 import { val, expr, column } from "../../src/query/expression.ts"
+import type { RowSource } from "../../src/query/expression.ts"
+import { dateAdd, textSearch } from "../../src/query/functions.ts"
 import { sql } from "../../src/query/sql.ts"
 import { expectWrite, roots, selects } from "./write-fixture.ts"
+
+/** The query with each alias on the node itself, as a hand-built AST may have it. */
+function ownAliases<R>(query: RowSource<R>): RowSource<R> {
+  const node = query.build()
+  const columns = node.columns.map((c) =>
+    c.type === "aliased_expr" ? ({ ...c.expr, alias: c.alias } as ExpressionNode) : c,
+  )
+  return { build: () => ({ ...node, columns }) } as RowSource<R>
+}
 
 describe("INSERT SQL on every dialect", () => {
   it("inserts one row", () => {
@@ -406,6 +418,72 @@ describe("INSERT SQL on every dialect", () => {
         mssql: [
           "INSERT INTO [users] ([name], [age], [tenant_id]) SELECT [name], [age], @p0 AS [tenant_id] FROM [staging]",
           [7],
+        ],
+      },
+    )
+  })
+
+  it("fromSelect takes a date interval that carries its own alias", () => {
+    expectWrite(
+      (w, q) =>
+        w.insertInto("users").fromSelect(
+          ["name", "age", "tenant_id", "created_at"],
+          ownAliases(
+            q.selectFrom("posts").select(({ posts }) => ({
+              name: posts.title,
+              age: posts.views,
+              tenant_id: posts.user_id,
+              created_at: dateAdd(posts.deleted_at, 1, "day"),
+            })),
+          ),
+        ),
+      {
+        pg: [
+          'INSERT INTO "users" ("name", "age", "tenant_id", "created_at") SELECT "title" AS "name", "views" AS "age", "user_id" AS "tenant_id", ("deleted_at" + INTERVAL \'1 days\') AS "created_at" FROM "posts"',
+        ],
+        mysql: [
+          "INSERT INTO `users` (`name`, `age`, `tenant_id`, `created_at`) SELECT `title` AS `name`, `views` AS `age`, `user_id` AS `tenant_id`, DATE_ADD(`deleted_at`, INTERVAL 1 DAY) AS `created_at` FROM `posts`",
+        ],
+        sqlite: [
+          'INSERT INTO "users" ("name", "age", "tenant_id", "created_at") SELECT "title" AS "name", "views" AS "age", "user_id" AS "tenant_id", datetime("deleted_at", \'+1 days\') AS "created_at" FROM "posts"',
+        ],
+        mssql: [
+          "INSERT INTO [users] ([name], [age], [tenant_id], [created_at]) SELECT [title] AS [name], [views] AS [age], [user_id] AS [tenant_id], DATEADD(day, 1, [deleted_at]) AS [created_at] FROM [posts]",
+        ],
+      },
+    )
+  })
+
+  it("fromSelect takes a text search that carries its own alias", () => {
+    expectWrite(
+      (w, q) =>
+        w.insertInto("users").fromSelect(
+          ["name", "age", "tenant_id", "active"],
+          ownAliases(
+            q.selectFrom("posts").select(({ posts }) => ({
+              name: posts.title,
+              age: posts.views,
+              tenant_id: posts.user_id,
+              active: textSearch([posts.title], "sumak"),
+            })),
+          ),
+        ),
+      {
+        pg: [
+          'INSERT INTO "users" ("name", "age", "tenant_id", "active") SELECT "title" AS "name", "views" AS "age", "user_id" AS "tenant_id", (to_tsvector("title") @@ to_tsquery($1)) AS "active" FROM "posts"',
+          ["sumak"],
+        ],
+        mysql: [
+          "INSERT INTO `users` (`name`, `age`, `tenant_id`, `active`) SELECT `title` AS `name`, `views` AS `age`, `user_id` AS `tenant_id`, MATCH(`title`) AGAINST(?) AS `active` FROM `posts`",
+          ["sumak"],
+        ],
+        sqlite: [
+          'INSERT INTO "users" ("name", "age", "tenant_id", "active") SELECT "title" AS "name", "views" AS "age", "user_id" AS "tenant_id", ("title" MATCH ?) AS "active" FROM "posts"',
+          ["sumak"],
+        ],
+        mssql: [
+          "INSERT INTO [users] ([name], [age], [tenant_id], [active]) SELECT [title] AS [name], [views] AS [age], [user_id] AS [tenant_id], CASE WHEN CONTAINS(([title]), @p0) THEN 1 ELSE 0 END AS [active] FROM [posts]",
+          ["sumak"],
         ],
       },
     )

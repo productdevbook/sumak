@@ -1,10 +1,10 @@
 import { createSelectNode } from "../ast/nodes.ts"
 import type { ExpressionNode, OrderByNode, SelectNode } from "../ast/nodes.ts"
+import { outputName } from "../ast/output-name.ts"
 import { ASTWalker } from "../ast/walker.ts"
 import { unsupportedForm } from "../dialect/features.ts"
 import type { Engine } from "../dialect/version.ts"
 import { qualifyColumns } from "../plugin/row-scope.ts"
-import { outputName } from "../query/map-names.ts"
 import { isRepeatable } from "./repeatable.ts"
 
 const DERIVED = "sumak_d"
