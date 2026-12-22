@@ -33,6 +33,8 @@ export interface IntrospectedColumn {
   readonly isUnique: boolean
   /** PostgreSQL: the unique constraint is `NULLS NOT DISTINCT`. */
   readonly uniqueNullsNotDistinct?: boolean
+  /** PostgreSQL: the unique constraint is `DEFERRABLE`. */
+  readonly uniqueDeferrable?: IntrospectedDeferral
   readonly defaultExpression?: string
   /** The default as SQL text a DEFAULT clause accepts. The generator uses it for a default that is not a literal it knows. */
   readonly defaultSql?: string
@@ -51,7 +53,14 @@ export interface IntrospectedColumn {
     readonly column: string
     readonly onDelete?: string
     readonly onUpdate?: string
+    readonly deferrable?: IntrospectedDeferral
   }
+}
+
+/** Set on a key the database can check later than after each statement. */
+export interface IntrospectedDeferral {
+  /** The key is checked at commit unless `SET CONSTRAINTS` says otherwise. */
+  readonly initiallyDeferred: boolean
 }
 
 /**
@@ -66,6 +75,7 @@ export interface IntrospectedConstraints {
     readonly name?: string
     readonly columns: readonly string[]
     readonly nullsNotDistinct?: boolean
+    readonly deferrable?: IntrospectedDeferral
   }>
   readonly checks?: ReadonlyArray<{ readonly name?: string; readonly expression: string }>
   readonly foreignKeys?: ReadonlyArray<{
@@ -74,6 +84,7 @@ export interface IntrospectedConstraints {
     readonly references: { readonly table: string; readonly columns: readonly string[] }
     readonly onDelete?: string
     readonly onUpdate?: string
+    readonly deferrable?: IntrospectedDeferral
   }>
 }
 

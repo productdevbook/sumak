@@ -1,4 +1,4 @@
-import type { ForeignKeyAction } from "../ast/ddl-nodes.ts"
+import type { Deferrable, ForeignKeyAction } from "../ast/ddl-nodes.ts"
 import type { ExpressionNode } from "../ast/nodes.ts"
 import type { Expression } from "../ast/typed-expression.ts"
 import { InvalidSchemaError } from "../errors.ts"
@@ -101,6 +101,8 @@ export interface ColumnDef {
    * MySQL/SQLite/MSSQL.
    */
   readonly uniqueNullsNotDistinct?: boolean
+  /** Set by `.unique({ deferrable })`; PostgreSQL only. */
+  readonly uniqueDeferrable?: Deferrable
   readonly isGenerated: boolean
   /** Set by `namedEnum().column()`; `defineSchema` requires the enum to be listed. */
   readonly enumName?: string
@@ -123,6 +125,7 @@ export interface ColumnDef {
     column: string
     onDelete?: ForeignKeyAction
     onUpdate?: ForeignKeyAction
+    deferrable?: Deferrable
   }
   /**
    * Optional human-readable comment attached to the column. Set via
@@ -464,16 +467,21 @@ export class ColumnBuilder<
    * text().unique() // default: NULLs are distinct
    * text().unique({ nullsNotDistinct: true }) // at most one NULL row
    * ```
+   *
+   * `deferrable` is PostgreSQL only too: `{ deferrable: { initiallyDeferred: true } }` checks the
+   * column at commit, so two rows can swap their values. PostgreSQL refuses such a constraint as the
+   * target of `onConflict` and of a foreign key.
    */
-  unique(opts?: { nullsNotDistinct?: boolean }): ColumnBuilder<S, I, U, D, R, A> {
-    if (opts?.nullsNotDistinct) {
-      return new ColumnBuilder(this._def.dataType, {
-        ...this._def,
-        isUnique: true,
-        uniqueNullsNotDistinct: true,
-      })
-    }
-    return new ColumnBuilder(this._def.dataType, { ...this._def, isUnique: true })
+  unique(opts?: {
+    nullsNotDistinct?: boolean
+    deferrable?: Deferrable
+  }): ColumnBuilder<S, I, U, D, R, A> {
+    return new ColumnBuilder(this._def.dataType, {
+      ...this._def,
+      isUnique: true,
+      ...(opts?.nullsNotDistinct ? { uniqueNullsNotDistinct: true } : {}),
+      ...(opts?.deferrable === undefined ? {} : { uniqueDeferrable: opts.deferrable }),
+    })
   }
 
   references<const T extends string, const C extends string>(
@@ -499,6 +507,37 @@ export class ColumnBuilder<
     return new ColumnBuilder(this._def.dataType, {
       ...this._def,
       references: { ...this._def.references, onUpdate: action },
+    })
+  }
+
+  /**
+   * The foreign key of `.references()` can be checked at commit instead of after each statement:
+   * `DEFERRABLE`, and with `initiallyDeferred` `DEFERRABLE INITIALLY DEFERRED`. Two rows that point
+   * at each other can then be inserted in one transaction. PostgreSQL and SQLite; the other databases
+   * refuse it when DDL is printed. On SQLite a key without `initiallyDeferred` is still checked after
+   * each statement, unless `PRAGMA defer_foreign_keys` is on.
+   *
+   * `.deferrable(false)` says that the key is not deferrable. Without a call, a migration leaves the
+   * deferral a live key has as it is.
+   *
+   * ```ts
+   * import { integer } from "sumak"
+   *
+   * integer().references("nodes", "id").deferrable({ initiallyDeferred: true })
+   * // pg: integer REFERENCES "nodes"("id") DEFERRABLE INITIALLY DEFERRED
+   * ```
+   */
+  deferrable(
+    options: false | { readonly initiallyDeferred?: boolean } = {},
+  ): ColumnBuilder<S, I, U, D, R, A> {
+    if (!this._def.references) {
+      throw new InvalidSchemaError(
+        "deferrable(): the column has no foreign key; call it after .references(), or use .unique({ deferrable: true }) for the unique constraint",
+      )
+    }
+    return new ColumnBuilder(this._def.dataType, {
+      ...this._def,
+      references: { ...this._def.references, deferrable: options },
     })
   }
 

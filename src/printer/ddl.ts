@@ -15,6 +15,7 @@ import type {
   CreateTypeEnumNode,
   CreateViewNode,
   DDLNode,
+  Deferrable,
   DropDomainNode,
   DropExtensionNode,
   DropIndexNode,
@@ -50,6 +51,7 @@ import type { IdentityDef } from "../schema/column.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { bindParam } from "../utils/bind.ts"
 import { columnConstraintName } from "../utils/constraint-name.ts"
+import { deferrableClause } from "../utils/deferrable.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { formatParam } from "../utils/param.ts"
 import { hasParamSentinel, resolveRawSentinels } from "../utils/raw-sentinel.ts"
@@ -752,12 +754,16 @@ export class DDLPrinter {
             type: "unique_constraint",
             name: columnConstraintName(ctx.table, col.name, "unique"),
             columns: [col.name],
+            ...(col.uniqueDeferrable === undefined ? {} : { deferrable: col.uniqueDeferrable }),
           }),
         )
       } else if (named) {
         parts.push("CONSTRAINT", this.constraintName(ctx.table, col.name, "unique"), "UNIQUE")
       } else {
         parts.push("UNIQUE")
+      }
+      if (!named || this.dialect !== "mysql") {
+        parts.push(...this.deferral("DEFERRABLE_UNIQUE", col.uniqueDeferrable))
       }
     }
     if (col.defaultTo) parts.push("DEFAULT", this.printDefault(col.defaultTo, dataType))
@@ -799,6 +805,9 @@ export class DDLPrinter {
             ...(col.references.onDelete ? { onDelete: col.references.onDelete } : {}),
             ...(col.references.onUpdate ? { onUpdate: col.references.onUpdate } : {}),
           },
+          ...(col.references.deferrable === undefined
+            ? {}
+            : { deferrable: col.references.deferrable }),
         }),
       )
     } else if (col.references) {
@@ -809,6 +818,7 @@ export class DDLPrinter {
       )
       if (col.references.onDelete) parts.push("ON DELETE", col.references.onDelete)
       if (col.references.onUpdate) parts.push("ON UPDATE", col.references.onUpdate)
+      parts.push(...this.deferral("DEFERRABLE_FOREIGN_KEYS", col.references.deferrable))
     }
     if (col.generatedAs && this.dialect !== "mysql" && this.dialect !== "mssql") {
       parts.push(this.printGenerated(col.generatedAs))
@@ -900,7 +910,8 @@ export class DDLPrinter {
       case "pk_constraint":
         return `${namePrefix}PRIMARY KEY (${c.columns.map((col) => quoteIdentifier(col, this.dialect)).join(", ")})`
       case "unique_constraint": {
-        const cols = c.columns.map((col) => quoteIdentifier(col, this.dialect)).join(", ")
+        const list = c.columns.map((col) => quoteIdentifier(col, this.dialect)).join(", ")
+        const cols = [`(${list})`, ...this.deferral("DEFERRABLE_UNIQUE", c.deferrable)].join(" ")
         if (c.nullsNotDistinct) {
           // PG 15+ `UNIQUE NULLS NOT DISTINCT` — treat NULLs as equal so
           // at most one row may have NULL in any of the columns. The
@@ -908,9 +919,9 @@ export class DDLPrinter {
           if (this.dialect !== "pg") {
             throw unsupportedForm(this.info, "UNIQUE NULLS NOT DISTINCT", ["pg"])
           }
-          return `${namePrefix}UNIQUE NULLS NOT DISTINCT (${cols})`
+          return `${namePrefix}UNIQUE NULLS NOT DISTINCT ${cols}`
         }
-        return `${namePrefix}UNIQUE (${cols})`
+        return `${namePrefix}UNIQUE ${cols}`
       }
       case "check_constraint":
         return `${namePrefix}CHECK (${this.printExpr(c.expression)})${this.notValid(c)}`
@@ -919,6 +930,17 @@ export class DDLPrinter {
       case "exclude_constraint":
         return this.printExcludeConstraint(c, namePrefix)
     }
+  }
+
+  private deferral(
+    feature: "DEFERRABLE_FOREIGN_KEYS" | "DEFERRABLE_UNIQUE",
+    value: Deferrable | undefined,
+  ): string[] {
+    if (value === undefined) return []
+    const clause = deferrableClause(value)
+    if (supportsFeature(this.info, feature)) return [clause === "" ? "NOT DEFERRABLE" : clause]
+    if (clause === "") return []
+    throw unsupportedFeature(this.info, feature)
   }
 
   private notValid(c: { notValid?: boolean }): string {
@@ -964,7 +986,7 @@ export class DDLPrinter {
     let result = `${namePrefix}FOREIGN KEY (${cols}) REFERENCES ${quoteTableRef(c.references.table, this.dialect, c.references.schema)} (${refCols})`
     if (c.references.onDelete) result += ` ON DELETE ${c.references.onDelete}`
     if (c.references.onUpdate) result += ` ON UPDATE ${c.references.onUpdate}`
-    return result
+    return [result, ...this.deferral("DEFERRABLE_FOREIGN_KEYS", c.deferrable)].join(" ")
   }
 
   private printAlterTable(node: AlterTableNode): string {
@@ -1090,6 +1112,14 @@ export class DDLPrinter {
             throw unsupportedForm(this.info, "VALIDATE CONSTRAINT", ["pg"])
           }
           clauses.push(`VALIDATE CONSTRAINT ${quoteIdentifier(action.name, "pg")}`)
+          break
+        case "alter_constraint":
+          if (this.dialect !== "pg") {
+            throw unsupportedForm(this.info, "ALTER CONSTRAINT", ["pg"])
+          }
+          clauses.push(
+            `ALTER CONSTRAINT ${quoteIdentifier(action.name, "pg")} ${deferrableClause(action.deferrable) || "NOT DEFERRABLE"}`,
+          )
           break
         case "drop_primary_key":
           if (this.dialect !== "mssql") {

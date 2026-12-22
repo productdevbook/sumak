@@ -1,7 +1,9 @@
+import type { Deferrable } from "../ast/ddl-nodes.ts"
 import type { RawNode } from "../ast/nodes.ts"
 import { ColumnBuilder } from "../schema/column.ts"
 import type { ColumnDef } from "../schema/column.ts"
 import type { SQLDialect } from "../types.ts"
+import { deferrableClause } from "../utils/deferrable.ts"
 import { canonicalJson } from "./schema-objects.ts"
 
 export interface LiveColumn {
@@ -20,6 +22,29 @@ export interface Outcome {
 export const raw = (sql: string): RawNode => ({ type: "raw", sql, params: [] })
 
 export const same = (a: unknown, b: unknown): boolean => canonicalJson(a) === canonicalJson(b)
+
+/**
+ * What the `before` side says about the deferral of a key the schema has too: what the live key has,
+ * or nothing when the schema does not mention it, so that no step changes it.
+ */
+export function keptDeferral(
+  key: string,
+  live: Deferrable | undefined,
+  declared: Deferrable | undefined,
+  out: Outcome,
+  declarable = true,
+): Deferrable | undefined {
+  const clause = deferrableClause(live)
+  if (declared !== undefined)
+    return deferrableClause(declared) === clause ? declared : live || false
+  if (clause === "") return undefined
+  out.warnings.push(
+    declarable
+      ? `${key} is ${clause}, which the schema does not say; it stays so. Declare deferrable to keep it in the schema, or deferrable: false to change it`
+      : `${key} is ${clause}, which a schema cannot declare; it stays so`,
+  )
+  return undefined
+}
 
 export function liveBuilder(c: LiveColumn): ColumnBuilder<unknown> {
   return new ColumnBuilder(c.type, {

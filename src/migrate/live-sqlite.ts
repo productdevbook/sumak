@@ -1,4 +1,4 @@
-import type { DDLNode, ForeignKeyAction } from "../ast/ddl-nodes.ts"
+import type { DDLNode, Deferrable, ForeignKeyAction } from "../ast/ddl-nodes.ts"
 import { tableRef } from "../ast/nodes.ts"
 import { compileDDL } from "../builder/ddl/db.ts"
 import { runInTransaction } from "../driver/transaction.ts"
@@ -11,11 +11,11 @@ import type { ColumnDef } from "../schema/column.ts"
 import { withSqliteOptions } from "../schema/table.ts"
 import type { ForeignKeyDef, IndexDef, NormalizedTable, TableConstraints } from "../schema/table.ts"
 import { columnConstraintName } from "../utils/constraint-name.ts"
-import { markLive } from "./constraints.ts"
+import { isMarkedLive, markLive } from "./constraints.ts"
 import type { MigrationDb } from "./db.ts"
 import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
 import type { DiffOptions, SchemaLike } from "./diff.ts"
-import { liveBuilder, mergedColumn, raw, same } from "./live-shared.ts"
+import { keptDeferral, liveBuilder, mergedColumn, raw, same } from "./live-shared.ts"
 import type { LiveColumn, Outcome } from "./live-shared.ts"
 import type { LiveSchema } from "./live.ts"
 import { noteSqliteTable } from "./rebuild-sqlite.ts"
@@ -23,7 +23,8 @@ import type { SqliteTableFacts } from "./rebuild-sqlite.ts"
 import { renamingOf, restoreNames, shapeOfLive, shapeOfTables, undoRenames } from "./renames.ts"
 import type { Names, Renaming } from "./renames.ts"
 import { MigrationRequiresDriverError } from "./runner.ts"
-import { columnTexts, isAutoincrement, outline } from "./sqlite-text.ts"
+import { columnTexts, deferrableKeys, isAutoincrement, outline, sameNames } from "./sqlite-text.ts"
+import type { DeferrableKey } from "./sqlite-text.ts"
 
 const PREFIX = "__sumak_scratch_"
 
@@ -39,6 +40,7 @@ interface SqliteTable {
   intro: IntrospectedTable
   definitions: ReadonlyMap<string, string>
   autoincrement: boolean
+  deferrable: readonly DeferrableKey[]
   triggers: { name: string; sql: string }[]
 }
 
@@ -83,6 +85,7 @@ async function readState(driver: Driver): Promise<SqliteState> {
       name: t.name,
       definitions,
       autoincrement: isAutoincrement(text),
+      deferrable: deferrableKeys(text),
       triggers: stored
         .filter((o) => o.type === "trigger" && o.tbl_name.toLowerCase() === t.name.toLowerCase())
         .map(({ name, sql }) => ({ name, sql })),
@@ -298,6 +301,56 @@ function mergeKeys(
   }
 }
 
+/** The schema's own foreign keys, with the deferral the live ones have. */
+function withLiveDeferral(
+  table: string,
+  user: NormalizedTable,
+  keys: { columns: NormalizedTable["columns"]; constraints: TableConstraints | undefined },
+  live: readonly DeferrableKey[],
+  out: Outcome,
+): { columns: NormalizedTable["columns"]; constraints: TableConstraints | undefined } {
+  const declared = [
+    ...(user.constraints?.foreignKeys ?? []),
+    ...Object.entries(user.columns).map(([column, b]) => ({
+      columns: [column],
+      deferrable: b._def.references?.deferrable,
+    })),
+  ].filter((f) => f.deferrable !== undefined)
+  if (declared.length === 0 && live.every((k) => !k.deferrable)) return keys
+  const kept = (names: readonly string[]): Deferrable | undefined =>
+    keptDeferral(
+      `foreign key (${names.join(", ")}) on "${table}"`,
+      live.find((k) => sameNames(k.columns, names))?.deferrable,
+      declared.find((f) => sameNames(f.columns, names))?.deferrable,
+      out,
+    )
+  const { constraints } = keys
+  return {
+    columns: Object.fromEntries(
+      Object.entries(keys.columns).map(([column, builder]) => {
+        const ref = builder._def.references
+        if (ref === undefined) return [column, builder]
+        const deferrable = kept([column])
+        if (deferrable === ref.deferrable) return [column, builder]
+        const def = { ...builder._def, references: { ...ref, deferrable } }
+        return [column, new ColumnBuilder(def.dataType, def)]
+      }),
+    ),
+    constraints:
+      constraints?.foreignKeys === undefined
+        ? constraints
+        : {
+            ...constraints,
+            foreignKeys: constraints.foreignKeys.map((f) => {
+              const deferrable = kept(f.columns)
+              if (deferrable === f.deferrable) return f
+              const next = { ...f, deferrable }
+              return isMarkedLive(f) ? markLive(next) : next
+            }),
+          },
+  }
+}
+
 /**
  * A named check is compared alone, so that a change of one leaves the others; the rest go together.
  * Returns the names of the schema's checks the live table lacks or has with another expression.
@@ -449,6 +502,7 @@ function underNewNames(
       ...t,
       name: now,
       definitions: new Map([...t.definitions].map(([c, text]) => [own(c), text])),
+      deferrable: t.deferrable.map((k) => ({ ...k, columns: k.columns.map(own) })),
       triggers: moved ? t.triggers.map((o) => ({ ...o, sql: STALE + o.sql })) : t.triggers,
       columns: t.columns.map((c) => ({
         ...c,
@@ -649,6 +703,7 @@ const factsOf = (
   foreignKeys: readonly ForeignKeyDef[] = [],
 ): SqliteTableFacts => ({
   autoincrement: table.autoincrement,
+  deferrable: table.deferrable,
   foreignKeys,
   indexes: state.rawIndexes,
   triggers: table.triggers,
@@ -734,16 +789,22 @@ function compose(
       columns[lc.name] = liveColumnBuilder(lc)
       out.removals.push(`column ${name}.${lc.name}`)
     }
-    const keys = s
-      ? mergeKeys(
-          name,
-          user,
-          columns,
-          keysOf(l.intro, strip, listed, excluded),
-          withoutNewColumns(keysOf(s.intro, strip, listed, excluded), user, l, s),
-          out,
-        )
-      : { columns, constraints: user.constraints }
+    const keys = withLiveDeferral(
+      name,
+      user,
+      s
+        ? mergeKeys(
+            name,
+            user,
+            columns,
+            keysOf(l.intro, strip, listed, excluded),
+            withoutNewColumns(keysOf(s.intro, strip, listed, excluded), user, l, s),
+            out,
+          )
+        : { columns, constraints: user.constraints },
+      l.deferrable,
+      out,
+    )
     const indexes: IndexDef[] = []
     for (const idx of user.indexes ?? []) {
       const sql = live.indexSql.get(idx.name)

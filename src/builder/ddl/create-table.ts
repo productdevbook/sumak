@@ -1,6 +1,7 @@
 import type {
   ColumnDefinitionNode,
   CreateTableNode,
+  Deferrable,
   ForeignKeyAction,
   TableConstraintNode,
 } from "../../ast/ddl-nodes.ts"
@@ -11,18 +12,25 @@ import type { ExpressionNode, SelectNode, TableRefNode } from "../../ast/nodes.t
 export class ForeignKeyBuilder {
   private _onDelete?: ForeignKeyAction
   private _onUpdate?: ForeignKeyAction
+  private _deferrable?: Deferrable
 
-  constructor(onDelete?: ForeignKeyAction, onUpdate?: ForeignKeyAction) {
+  constructor(onDelete?: ForeignKeyAction, onUpdate?: ForeignKeyAction, deferrable?: Deferrable) {
     this._onDelete = onDelete
     this._onUpdate = onUpdate
+    this._deferrable = deferrable
   }
 
   onDelete(action: ForeignKeyAction): ForeignKeyBuilder {
-    return new ForeignKeyBuilder(action, this._onUpdate)
+    return new ForeignKeyBuilder(action, this._onUpdate, this._deferrable)
   }
 
   onUpdate(action: ForeignKeyAction): ForeignKeyBuilder {
-    return new ForeignKeyBuilder(this._onDelete, action)
+    return new ForeignKeyBuilder(this._onDelete, action, this._deferrable)
+  }
+
+  /** `DEFERRABLE`, on PostgreSQL and SQLite; `initiallyDeferred` checks the key at commit. */
+  deferrable(options: { readonly initiallyDeferred?: boolean } = {}): ForeignKeyBuilder {
+    return new ForeignKeyBuilder(this._onDelete, this._onUpdate, options)
   }
 
   /** @internal */
@@ -33,6 +41,11 @@ export class ForeignKeyBuilder {
   /** @internal */
   _getOnUpdate(): ForeignKeyAction | undefined {
     return this._onUpdate
+  }
+
+  /** @internal */
+  _getDeferrable(): Deferrable | undefined {
+    return this._deferrable
   }
 }
 
@@ -69,12 +82,14 @@ export class ColumnDefBuilder {
    * — see {@link ColumnDefinitionNode.uniqueNullsNotDistinct}. The flag
    * is only meaningful on PG; MySQL, SQLite, and MSSQL throw
    * `UnsupportedDialectFeatureError` at print time when it is set.
+   * `deferrable` is PostgreSQL only as well.
    */
-  unique(opts?: { nullsNotDistinct?: boolean }): ColumnDefBuilder {
-    if (opts?.nullsNotDistinct) {
-      return this.clone({ unique: true, uniqueNullsNotDistinct: true })
-    }
-    return this.clone({ unique: true })
+  unique(opts?: { nullsNotDistinct?: boolean; deferrable?: Deferrable }): ColumnDefBuilder {
+    return this.clone({
+      unique: true,
+      ...(opts?.nullsNotDistinct ? { uniqueNullsNotDistinct: true } : {}),
+      ...(opts?.deferrable === undefined ? {} : { uniqueDeferrable: opts.deferrable }),
+    })
   }
 
   check(expr: ExpressionNode): ColumnDefBuilder {
@@ -92,6 +107,7 @@ export class ColumnDefBuilder {
         column,
         onDelete: this.node.references?.onDelete,
         onUpdate: this.node.references?.onUpdate,
+        deferrable: this.node.references?.deferrable,
       },
     })
   }
@@ -105,6 +121,15 @@ export class ColumnDefBuilder {
   onUpdate(action: ForeignKeyAction): ColumnDefBuilder {
     return this.clone({
       references: this.node.references ? { ...this.node.references, onUpdate: action } : undefined,
+    })
+  }
+
+  /** `DEFERRABLE` on the foreign key, on PostgreSQL and SQLite; `initiallyDeferred` checks it at commit. */
+  deferrable(options: { readonly initiallyDeferred?: boolean } = {}): ColumnDefBuilder {
+    return this.clone({
+      references: this.node.references
+        ? { ...this.node.references, deferrable: options }
+        : undefined,
     })
   }
 
@@ -185,20 +210,19 @@ export class CreateTableBuilder {
    * Add a table-level UNIQUE constraint. Pass `{ nullsNotDistinct: true }`
    * in the third arg for PG 15+ `UNIQUE NULLS NOT DISTINCT`; the DDL
    * printer emits `UNIQUE NULLS NOT DISTINCT (cols…)` on PG and throws
-   * `UnsupportedDialectFeatureError` on MySQL/SQLite/MSSQL.
+   * `UnsupportedDialectFeatureError` on MySQL/SQLite/MSSQL. `deferrable` is PostgreSQL only as well.
    */
   addUniqueConstraint(
     name: string | undefined,
     columns: string[],
-    opts?: { nullsNotDistinct?: boolean },
+    opts?: { nullsNotDistinct?: boolean; deferrable?: Deferrable },
   ): CreateTableBuilder {
     const constraint: TableConstraintNode = {
       type: "unique_constraint",
       name,
       columns,
-    }
-    if (opts?.nullsNotDistinct) {
-      ;(constraint as { nullsNotDistinct?: boolean }).nullsNotDistinct = true
+      ...(opts?.nullsNotDistinct ? { nullsNotDistinct: true } : {}),
+      ...(opts?.deferrable === undefined ? {} : { deferrable: opts.deferrable }),
     }
     return this.cloneWith({
       constraints: [...this.node.constraints, constraint],
@@ -237,6 +261,9 @@ export class CreateTableBuilder {
         onDelete: fkBuilder._getOnDelete(),
         onUpdate: fkBuilder._getOnUpdate(),
       },
+      ...(fkBuilder._getDeferrable() === undefined
+        ? {}
+        : { deferrable: fkBuilder._getDeferrable() }),
     }
     return this.cloneWith({
       constraints: [...this.node.constraints, constraint],

@@ -35,6 +35,13 @@ const NAME =
 const SKIPPED = /^(?:\s|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/
 const TABLE_CONSTRAINT = /^(?:CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN)(?![\w$])/i
 
+/** The identifier a text begins with. */
+function nameOf(text: string): string | undefined {
+  const name = NAME.exec(text)
+  if (name === null) return undefined
+  return name[1]?.replaceAll('""', '"') ?? name[2]?.replaceAll("``", "`") ?? name[3] ?? name[4]
+}
+
 /** One definition of a CREATE TABLE text; `column` is unset for a table constraint. */
 export interface TablePart {
   readonly column?: string
@@ -56,11 +63,8 @@ export function tableParts(sql: string): TablePart[] {
       out.push({ text })
       continue
     }
-    const name = NAME.exec(text)
-    if (name === null) continue
-    const column =
-      name[1]?.replaceAll('""', '"') ?? name[2]?.replaceAll("``", "`") ?? name[3] ?? name[4]!
-    out.push({ column, text })
+    const column = nameOf(text)
+    if (column !== undefined) out.push({ column, text })
   }
   return out
 }
@@ -72,16 +76,55 @@ export function columnTexts(sql: string): Map<string, string> {
   )
 }
 
+/** A foreign key by its columns, and what its text says about deferral. */
+export interface DeferrableKey {
+  readonly columns: readonly string[]
+  /** `false` for `NOT DEFERRABLE`; unset when the text says nothing. */
+  readonly deferrable?: false | { readonly initiallyDeferred: boolean }
+}
+
+/** The foreign keys of a CREATE TABLE text with their deferral, which no pragma returns. */
+export function deferrableKeys(sql: string): DeferrableKey[] {
+  return tableParts(sql).flatMap(({ column, text }): DeferrableKey[] => {
+    const shape = outline(text)
+    if (!/\bREFERENCES\b/i.test(shape)) return []
+    const columns = column === undefined ? keyColumns(text, shape) : [column]
+    const clause = /(\bNOT\s+)?\bDEFERRABLE\b(?:\s+INITIALLY\s+(DEFERRED|IMMEDIATE)\b)?/i.exec(
+      shape,
+    )
+    if (clause === null) return [{ columns }]
+    if (clause[1] !== undefined) return [{ columns, deferrable: false }]
+    return [{ columns, deferrable: { initiallyDeferred: clause[2]?.toUpperCase() === "DEFERRED" } }]
+  })
+}
+
+/** The columns between the first parentheses of a table constraint. */
+function keyColumns(text: string, shape: string): string[] {
+  const open = shape.indexOf("(")
+  const list = text.slice(open + 1, shape.indexOf(")", open))
+  const names = outline(list)
+  const out: string[] = []
+  for (let start = 0; start <= list.length;) {
+    const comma = names.indexOf(",", start)
+    const end = comma === -1 ? list.length : comma
+    const name = nameOf(list.slice(start, end))
+    if (name !== undefined) out.push(name)
+    start = end + 1
+  }
+  return out
+}
+
+export const sameNames = (a: readonly string[], b: readonly string[]): boolean =>
+  a.join("\0").toLowerCase() === b.join("\0").toLowerCase()
+
 /** The clauses of a definition that a schema cannot declare and that change what SQLite does. */
 export function undeclarableClauses(definition: string): string[] {
   const shape = outline(definition)
   const collation = collationOf(definition)
-  const deferrable = /(?<!\bNOT\s+)\bDEFERRABLE\b(?:\s+INITIALLY\s+(?:DEFERRED|IMMEDIATE)\b)?/gi
   const conflict = /\bON\s+CONFLICT\s+(?!ABORT\b)\w+/gi
-  const found = [...shape.matchAll(deferrable), ...shape.matchAll(conflict)]
   return [
     ...(collation === undefined ? [] : [`COLLATE ${collation}`]),
-    ...found.map((m) => m[0].toUpperCase().replaceAll(/\s+/g, " ")),
+    ...[...shape.matchAll(conflict)].map((m) => m[0].toUpperCase().replaceAll(/\s+/g, " ")),
   ]
 }
 

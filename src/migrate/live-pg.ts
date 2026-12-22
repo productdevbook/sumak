@@ -237,12 +237,16 @@ async function readState(
     ref_ns: string | null
     ref_cols: string[]
   }[]) {
-    const def = r.def.replace(/ NOT VALID$/, "")
+    const checked = r.def.replace(/ NOT VALID$/, "")
+    const deferral = r.kind === "c" ? null : / DEFERRABLE( INITIALLY DEFERRED)?$/.exec(checked)
     tables.get(qualify(ns, r.tbl))?.constraints.push({
       name: r.name,
       kind: r.kind,
-      def,
-      ...(def === r.def ? {} : { notValid: true }),
+      def: deferral === null ? checked : checked.slice(0, deferral.index),
+      ...(checked === r.def ? {} : { notValid: true }),
+      ...(deferral === null
+        ? {}
+        : { deferrable: { initiallyDeferred: deferral[1] !== undefined } }),
       columns: [...r.cols],
       ...(r.ref_table === null ? {} : { refTable: qualify(r.ref_ns ?? ns, r.ref_table) }),
       refColumns: [...r.ref_cols],

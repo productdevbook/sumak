@@ -938,12 +938,14 @@ function diffTable(
     derivedBefore.push(...old.filter((k) => next.every((n) => n.type !== k.type)))
     derivedAfter.push(...next.filter((k) => old.every((o) => o.type !== k.type)))
   }
-  const { dropped, addedConstraints } = diffConstraints(
+  const { dropped, addedConstraints, deferrals } = diffConstraints(
     before.constraints,
     after.constraints,
     derivedBefore,
     derivedAfter,
+    dialect,
   )
+  additiveActions.push(...deferrals)
   const listedNames = new Set(
     [...derivedBefore, ...derivedAfter].filter((n) => oneOfNodes.has(n)).map((n) => n.name),
   )
@@ -1675,6 +1677,7 @@ function columnDefinitionFromDef(name: string, def: ColumnDef): ColumnDefinition
   if (def.isPrimaryKey) node.primaryKey = true
   if (def.isUnique) node.unique = true
   if (def.uniqueNullsNotDistinct) node.uniqueNullsNotDistinct = true
+  if (def.uniqueDeferrable !== undefined) node.uniqueDeferrable = def.uniqueDeferrable
   if (def.identity)
     node.identity = { kind: def.identity.kind, options: { ...def.identity.options } }
   if (def.references) {

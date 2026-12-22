@@ -18,12 +18,16 @@ import { derivedConstraints, materializeConstraints } from "./constraints.ts"
 import { columnDefinitionFromBuilder, createIndexFromDef, createTableFromSchema } from "./diff.ts"
 import type { TableDiff } from "./diff.ts"
 import { canonicalJson } from "./schema-objects.ts"
+import { sameNames } from "./sqlite-text.ts"
+import type { DeferrableKey } from "./sqlite-text.ts"
 
 export const REBUILD_PREFIX = "__sumak_new_"
 
 /** What the schema cannot say about a live SQLite table and a rebuild has to carry over. */
 export interface SqliteTableFacts {
   readonly autoincrement: boolean
+  /** What the text of the table says about the deferral of its foreign keys. */
+  readonly deferrable: readonly DeferrableKey[]
   /** The foreign keys to excluded tables that the schema does not declare. */
   readonly foreignKeys: readonly ForeignKeyDef[]
   /** The text of each index in `sqlite_schema`, by name. */
@@ -62,9 +66,13 @@ export function rebuildSqliteTable(input: RebuildInput): TableDiff {
 
   const { name, before } = input
   const live = facts.get(before.columns)
-  const after = withForeignKeys(
-    input.keepRemoved ? withRemoved(input) : input.after,
-    live?.foreignKeys ?? [],
+  const after = withDeferral(
+    withForeignKeys(
+      input.keepRemoved ? withRemoved(input) : input.after,
+      live?.foreignKeys ?? [],
+      diff,
+    ),
+    live?.deferrable ?? [],
     diff,
   )
   const old = tableRef(name)
@@ -279,6 +287,45 @@ function withForeignKeys(
       ...constraints,
       foreignKeys: [...(constraints?.foreignKeys ?? []), ...carried],
     },
+  }
+}
+
+/** A key the schema gives no deferral keeps the one it has in the database. */
+function withDeferral(
+  table: NormalizedTable,
+  keys: readonly DeferrableKey[],
+  diff: TableDiff,
+): NormalizedTable {
+  const newNames = new Map([...diff.renamedTo].map(([to, from]) => [from, to]))
+  const deferred = keys
+    .filter((k) => k.deferrable)
+    .map((k) => ({ ...k, columns: k.columns.map((c) => newNames.get(c) ?? c) }))
+  if (deferred.length === 0) return table
+  const liveOf = (columns: readonly string[]) =>
+    deferred.find((k) => sameNames(k.columns, columns))?.deferrable
+  const { constraints } = table
+  return {
+    ...table,
+    columns: Object.fromEntries(
+      Object.entries(table.columns).map(([column, builder]) => {
+        const ref = builder._def.references
+        const deferrable = ref === undefined ? undefined : (ref.deferrable ?? liveOf([column]))
+        if (ref === undefined || deferrable === ref.deferrable) return [column, builder]
+        const def = { ...builder._def, references: { ...ref, deferrable } }
+        return [column, new ColumnBuilder(def.dataType, def)]
+      }),
+    ),
+    ...(constraints?.foreignKeys === undefined
+      ? {}
+      : {
+          constraints: {
+            ...constraints,
+            foreignKeys: constraints.foreignKeys.map((f) => {
+              const deferrable = f.deferrable ?? liveOf(f.columns)
+              return deferrable === undefined ? f : { ...f, deferrable }
+            }),
+          },
+        }),
   }
 }
 

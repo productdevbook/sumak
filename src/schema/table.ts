@@ -1,4 +1,4 @@
-import type { ForeignKeyAction } from "../ast/ddl-nodes.ts"
+import type { Deferrable, ForeignKeyAction } from "../ast/ddl-nodes.ts"
 import type { ExpressionNode } from "../ast/nodes.ts"
 import type { Expression } from "../ast/typed-expression.ts"
 import type { Problem } from "../problem.ts"
@@ -23,13 +23,19 @@ export type PrimaryKeyDef = readonly string[] | { name?: string; columns: readon
  * columns are treated as equal for uniqueness (default: distinct).
  * Only PG supports the modifier; the DDL printer throws
  * `UnsupportedDialectFeatureError` on MySQL/SQLite/MSSQL when the flag
- * is on.
+ * is on. `deferrable` is PostgreSQL only as well: `true` is `DEFERRABLE`,
+ * `{ initiallyDeferred: true }` checks the constraint at commit.
  *
  * @experimental
  */
 export type UniqueDef =
   | readonly string[]
-  | { name?: string; columns: readonly string[]; nullsNotDistinct?: boolean }
+  | {
+      name?: string
+      columns: readonly string[]
+      nullsNotDistinct?: boolean
+      deferrable?: Deferrable
+    }
 
 /**
  * Table-level CHECK constraint. The expression is either a raw SQL
@@ -57,6 +63,11 @@ export interface ForeignKeyDef {
   readonly references: { readonly table: string; readonly columns: readonly string[] }
   readonly onDelete?: ForeignKeyAction
   readonly onUpdate?: ForeignKeyAction
+  /**
+   * PostgreSQL and SQLite: `true` is `DEFERRABLE`, `{ initiallyDeferred: true }` checks the key at
+   * commit, `false` never defers it. Without it, a migration leaves the deferral of a live key alone.
+   */
+  readonly deferrable?: Deferrable
 }
 
 /**
@@ -470,7 +481,7 @@ export function normalizeKeyDef(def: PrimaryKeyDef | UniqueDef): {
 
 /**
  * Normalize a {@link UniqueDef} to its full shape — same as
- * {@link normalizeKeyDef} but preserves the `nullsNotDistinct` flag.
+ * {@link normalizeKeyDef} but preserves `nullsNotDistinct` and `deferrable`.
  *
  * @internal
  */
@@ -478,14 +489,14 @@ export function normalizeUniqueDef(def: UniqueDef): {
   name?: string
   columns: string[]
   nullsNotDistinct?: boolean
+  deferrable?: Deferrable
 } {
   if (Array.isArray(def)) return { columns: [...def] }
-  const obj = def as { name?: string; columns: readonly string[]; nullsNotDistinct?: boolean }
-  const out: { name?: string; columns: string[]; nullsNotDistinct?: boolean } = {
-    columns: [...obj.columns],
-  }
+  const obj = def as Exclude<UniqueDef, readonly string[]>
+  const out: ReturnType<typeof normalizeUniqueDef> = { columns: [...obj.columns] }
   if (obj.name !== undefined) out.name = obj.name
   if (obj.nullsNotDistinct) out.nullsNotDistinct = true
+  if (obj.deferrable !== undefined) out.deferrable = obj.deferrable
   return out
 }
 

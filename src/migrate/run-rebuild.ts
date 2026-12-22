@@ -2,12 +2,19 @@ import type { CreateTableNode, DDLNode, RebuildCopyNode } from "../ast/ddl-nodes
 import type { Driver } from "../driver/types.ts"
 import { DbError, InvalidMigrationPlanError } from "../errors.ts"
 import type { CompiledQuery } from "../types.ts"
+import { deferrableClause } from "../utils/deferrable.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import type { MigrationDb } from "./db.ts"
 import { NO_LIMIT } from "./lock.ts"
 import { REBUILD_PREFIX } from "./rebuild-sqlite.ts"
 import { dropsForeignKey } from "./split-sql.ts"
-import { isAutoincrement, tableParts, undeclarableClauses } from "./sqlite-text.ts"
+import {
+  deferrableKeys,
+  isAutoincrement,
+  sameNames,
+  tableParts,
+  undeclarableClauses,
+} from "./sqlite-text.ts"
 
 interface PlannedNodes {
   readonly nodes: readonly DDLNode[]
@@ -239,6 +246,14 @@ export function assertKeepsClauses(
   before: string,
   after: string,
 ): void {
+  const keys = deferrableKeys(after)
+  for (const { columns, deferrable } of deferrableKeys(before)) {
+    const kept = keys.filter((k) => sameNames(k.columns, columns))
+    if (!deferrable || kept.length === 0 || kept.some((k) => k.deferrable !== undefined)) continue
+    throw new InvalidMigrationPlanError(
+      `${prefix}, the foreign key (${columns.map((c) => `"${c}"`).join(", ")}) of "${table}" would lose ${deferrableClause(deferrable)}. Say which it is: deferrable in the schema, true or false, or DEFERRABLE or NOT DEFERRABLE in a file.`,
+    )
+  }
   const next = tableParts(after)
   for (const { column, text } of tableParts(before)) {
     const target =

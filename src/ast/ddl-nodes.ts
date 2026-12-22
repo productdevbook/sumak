@@ -7,6 +7,12 @@ import type { RoleDDLNode } from "./role-nodes.ts"
 
 export type ForeignKeyAction = "NO ACTION" | "RESTRICT" | "CASCADE" | "SET NULL" | "SET DEFAULT"
 
+/**
+ * When a key is checked. `true` is `DEFERRABLE`, `{ initiallyDeferred: true }` is `DEFERRABLE
+ * INITIALLY DEFERRED`, and `false` is the default: after each statement, and never later.
+ */
+export type Deferrable = boolean | { readonly initiallyDeferred?: boolean }
+
 export interface ColumnDefinitionNode {
   type: "column_definition"
   name: string
@@ -30,6 +36,8 @@ export interface ColumnDefinitionNode {
    * `UnsupportedDialectFeatureError` on MySQL/SQLite/MSSQL when set.
    */
   uniqueNullsNotDistinct?: boolean
+  /** PostgreSQL `UNIQUE DEFERRABLE`. */
+  uniqueDeferrable?: Deferrable
   check?: ExpressionNode
   /** The name of the constraint {@link check} makes; the database or the printer picks one without it. */
   checkName?: string
@@ -43,6 +51,8 @@ export interface ColumnDefinitionNode {
     column: string
     onDelete?: ForeignKeyAction
     onUpdate?: ForeignKeyAction
+    /** PostgreSQL and SQLite. */
+    deferrable?: Deferrable
   }
   generatedAs?: {
     expression: ExpressionNode
@@ -82,6 +92,8 @@ export interface UniqueConstraintNode {
    * `UnsupportedDialectFeatureError` on MySQL/SQLite/MSSQL when set.
    */
   nullsNotDistinct?: boolean
+  /** PostgreSQL `UNIQUE (...) DEFERRABLE`. */
+  deferrable?: Deferrable
 }
 
 export interface CheckConstraintNode {
@@ -104,6 +116,8 @@ export interface ForeignKeyConstraintNode {
     onDelete?: ForeignKeyAction
     onUpdate?: ForeignKeyAction
   }
+  /** PostgreSQL and SQLite: when the key is checked. */
+  deferrable?: Deferrable
   /** PostgreSQL `NOT VALID`: new rows are checked, the rows that exist are not. Other dialects ignore it. */
   notValid?: boolean
 }
@@ -228,6 +242,8 @@ export type AlterTableAction =
     }
   /** PostgreSQL `VALIDATE CONSTRAINT`: checks the rows a `NOT VALID` constraint has not checked. */
   | { kind: "validate_constraint"; name: string }
+  /** PostgreSQL `ALTER CONSTRAINT`, which changes when a foreign key is checked and reads no row. */
+  | { kind: "alter_constraint"; name: string; deferrable: Deferrable }
   /** Drops the primary key whatever its name is; SQL Server only. */
   | { kind: "drop_primary_key" }
   /**

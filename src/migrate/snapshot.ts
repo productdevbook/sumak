@@ -3,6 +3,7 @@ import type {
   CreatePolicyNode,
   CreateTriggerNode,
   CreateViewNode,
+  Deferrable,
   ForeignKeyAction,
   FunctionArg,
   FunctionBodyNode,
@@ -52,6 +53,7 @@ interface SnapshotColumn {
   readonly primaryKey?: true
   readonly unique?: true
   readonly nullsNotDistinct?: true
+  readonly uniqueDeferrable?: Deferrable
   readonly identity?: {
     readonly kind: "always" | "byDefault"
     readonly options: Readonly<Record<string, string | number | boolean>>
@@ -64,6 +66,7 @@ interface SnapshotColumn {
     readonly column: string
     readonly onDelete?: ForeignKeyAction
     readonly onUpdate?: ForeignKeyAction
+    readonly deferrable?: Deferrable
   }
   readonly comment?: string
   readonly enum?: string
@@ -82,6 +85,7 @@ interface SnapshotTable {
     readonly name?: string
     readonly columns: readonly string[]
     readonly nullsNotDistinct?: boolean
+    readonly deferrable?: Deferrable
   }[]
   readonly checks?: readonly { readonly name?: string; readonly sql: string }[]
   readonly foreignKeys?: TableConstraints["foreignKeys"]
@@ -558,6 +562,7 @@ function serializeColumn(
     primaryKey: def.isPrimaryKey || undefined,
     unique: def.isUnique || undefined,
     nullsNotDistinct: def.uniqueNullsNotDistinct || undefined,
+    uniqueDeferrable: def.uniqueDeferrable,
     identity:
       def.identity === undefined
         ? undefined
@@ -763,6 +768,7 @@ function reviveColumn(
     isPrimaryKey: c.primaryKey === true,
     isUnique: c.unique === true,
     ...(c.nullsNotDistinct ? { uniqueNullsNotDistinct: true } : {}),
+    ...(c.uniqueDeferrable === undefined ? {} : { uniqueDeferrable: c.uniqueDeferrable }),
     isGenerated: c.generated !== undefined,
     ...(c.identity === undefined
       ? {}

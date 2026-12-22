@@ -1,5 +1,8 @@
 import type {
+  AlterTableAction,
+  Deferrable,
   ExcludeConstraintNode,
+  ForeignKeyConstraintNode,
   TableConstraintNode,
   UniqueConstraintNode,
 } from "../ast/ddl-nodes.ts"
@@ -24,6 +27,7 @@ import type {
 } from "../schema/table.ts"
 import type { SQLDialect } from "../types.ts"
 import { columnConstraintName } from "../utils/constraint-name.ts"
+import { deferrableClause } from "../utils/deferrable.ts"
 
 /**
  * Lower a public {@link TableConstraints} value into the array of AST
@@ -74,10 +78,11 @@ function materializePrimaryKey(def: PrimaryKeyDef): TableConstraintNode {
 }
 
 function materializeUnique(def: UniqueDef): TableConstraintNode {
-  const { name, columns, nullsNotDistinct } = normalizeUniqueDef(def)
+  const { name, columns, nullsNotDistinct, deferrable } = normalizeUniqueDef(def)
   const out: UniqueConstraintNode = { type: "unique_constraint", columns }
   if (name !== undefined) out.name = name
   if (nullsNotDistinct) out.nullsNotDistinct = true
+  if (deferrable !== undefined) out.deferrable = deferrable
   return out
 }
 
@@ -98,7 +103,12 @@ function materializeForeignKey(def: ForeignKeyDef): TableConstraintNode {
     onDelete: def.onDelete,
     onUpdate: def.onUpdate,
   }
-  const base = { type: "fk_constraint" as const, columns: [...def.columns], references }
+  const base = {
+    type: "fk_constraint" as const,
+    columns: [...def.columns],
+    references,
+    ...(def.deferrable === undefined ? {} : { deferrable: def.deferrable }),
+  }
   return def.name === undefined ? base : { ...base, name: def.name }
 }
 
@@ -140,7 +150,13 @@ export function diffConstraints(
   after: TableConstraints | undefined,
   beforeDerived: readonly TableConstraintNode[] = [],
   afterDerived: readonly TableConstraintNode[] = [],
-): { dropped: TableConstraintNode[]; addedConstraints: TableConstraintNode[] } {
+  dialect?: SQLDialect,
+): {
+  dropped: TableConstraintNode[]
+  addedConstraints: TableConstraintNode[]
+  /** The foreign keys that differ only in when they are checked, which PostgreSQL changes in place. */
+  deferrals: AlterTableAction[]
+} {
   const beforeNodes = [...materializeConstraints(before), ...beforeDerived]
   const afterNodes = [...materializeConstraints(after), ...afterDerived]
   const beforeMap = new Map(beforeNodes.map((n) => [signConstraint(n), n]))
@@ -167,7 +183,24 @@ export function diffConstraints(
     addedConstraints.splice(at, 1)
     dropped.splice(dropped.indexOf(d), 1)
   }
-  return { dropped, addedConstraints }
+  const deferrals: AlterTableAction[] = []
+  if (dialect !== undefined && dialect !== "pg") return { dropped, addedConstraints, deferrals }
+  for (const d of dropped.slice()) {
+    if (d.type !== "fk_constraint" || d.name === undefined || liveNodes.has(d)) continue
+    const body = signConstraintBody({ ...d, deferrable: false }, true)
+    const at = addedConstraints.findIndex(
+      (a) =>
+        a.type === "fk_constraint" &&
+        (a.name === undefined || a.name === d.name || derivedNodes.has(d) || derivedNodes.has(a)) &&
+        signConstraintBody({ ...a, deferrable: false }, true) === body,
+    )
+    if (at === -1) continue
+    const [next] = addedConstraints.splice(at, 1) as [ForeignKeyConstraintNode]
+    dropped.splice(dropped.indexOf(d), 1)
+    const deferrable: Deferrable = next.deferrable ?? false
+    deferrals.push({ kind: "alter_constraint", name: d.name, deferrable })
+  }
+  return { dropped, addedConstraints, deferrals }
 }
 
 export const derivedNodes = new WeakSet<object>()
@@ -213,6 +246,7 @@ export function derivedConstraints(
         name: columnConstraintName(table, column, "unique"),
         columns: [column],
         ...(def.uniqueNullsNotDistinct ? { nullsNotDistinct: true } : {}),
+        ...(def.uniqueDeferrable === undefined ? {} : { deferrable: def.uniqueDeferrable }),
       })
     }
     const listed = listedValues(def, dialect)
@@ -255,6 +289,9 @@ export function derivedConstraints(
           ...(def.references.onDelete ? { onDelete: def.references.onDelete } : {}),
           ...(def.references.onUpdate ? { onUpdate: def.references.onUpdate } : {}),
         },
+        ...(def.references.deferrable === undefined
+          ? {}
+          : { deferrable: def.references.deferrable }),
       })
     }
   }
@@ -280,14 +317,19 @@ function signConstraintBody(node: TableConstraintNode, ignoreName = false): stri
     case "pk_constraint":
       return `pk:${node.columns.join(",")}`
     case "unique_constraint":
-      return `unique:${node.columns.join(",")}${node.nullsNotDistinct ? "|nnd" : ""}`
+      return `unique:${node.columns.join(",")}${node.nullsNotDistinct ? "|nnd" : ""}${signDeferral(node)}`
     case "check_constraint":
       return `check:${JSON.stringify(node.expression)}`
     case "fk_constraint":
-      return `fk:${node.columns.join(",")}->${node.references.schema === undefined ? "" : `${node.references.schema}.`}${node.references.table}(${node.references.columns.join(",")})|${node.references.onDelete ?? "NO ACTION"}|${node.references.onUpdate ?? "NO ACTION"}`
+      return `fk:${node.columns.join(",")}->${node.references.schema === undefined ? "" : `${node.references.schema}.`}${node.references.table}(${node.references.columns.join(",")})|${node.references.onDelete ?? "NO ACTION"}|${node.references.onUpdate ?? "NO ACTION"}${signDeferral(node)}`
     case "exclude_constraint":
       return `exclude:${signExcludeBody(node)}`
   }
+}
+
+function signDeferral(node: { readonly deferrable?: Deferrable }): string {
+  const clause = deferrableClause(node.deferrable)
+  return clause === "" ? "" : `|${clause}`
 }
 
 /**

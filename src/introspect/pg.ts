@@ -10,6 +10,7 @@ import { sequenceRows } from "./pg-sequences.ts"
 import type {
   IntrospectedColumn,
   IntrospectedConstraints,
+  IntrospectedDeferral,
   IntrospectedGrant,
   IntrospectedIndex,
   IntrospectedIndexColumn,
@@ -236,6 +237,11 @@ async function introspectNamespace(
       `exclusion constraint "${x.name}" on "${target(schema, x.table)}" is left out: declare it in the table constraints`,
     )
   }
+  for (const x of keys.deferrablePrimary) {
+    warnings.push(
+      `primary key "${x.name}" on "${target(schema, x.table)}" is DEFERRABLE, which a schema cannot declare`,
+    )
+  }
 
   // CHECK constraints — names + body. `pg_get_constraintdef` emits the
   // full `CHECK (<expr>)` form; we strip the outer wrapper so the body
@@ -361,6 +367,7 @@ async function introspectNamespace(
       isPrimaryKey: table?.primaryKey?.columns.includes(row.column_name) ?? false,
       isUnique: unique !== undefined,
       ...(unique?.nullsNotDistinct ? { uniqueNullsNotDistinct: true } : {}),
+      ...(unique?.deferrable === undefined ? {} : { uniqueDeferrable: unique.deferrable }),
       defaultExpression: row.column_default ?? undefined,
       ...(row.column_default === null ? {} : { defaultSql: row.column_default }),
       ...(row.generation_expression === null
@@ -392,6 +399,7 @@ async function introspectNamespace(
             column: fk.references.columns[0]!,
             onDelete: fk.onDelete,
             onUpdate: fk.onUpdate,
+            ...(fk.deferrable === undefined ? {} : { deferrable: fk.deferrable }),
           }
         : undefined,
     }
@@ -428,13 +436,19 @@ async function introspectNamespace(
 
 interface TableKeys {
   primaryKey?: { name: string; columns: string[] }
-  uniques: { name: string; columns: string[]; nullsNotDistinct: boolean }[]
+  uniques: {
+    name: string
+    columns: string[]
+    nullsNotDistinct: boolean
+    deferrable?: IntrospectedDeferral
+  }[]
   foreignKeys: {
     name: string
     columns: string[]
     references: { table: string; columns: string[] }
     onDelete: string
     onUpdate: string
+    deferrable?: IntrospectedDeferral
   }[]
 }
 
@@ -450,7 +464,11 @@ async function readKeys(
   driver: Driver,
   schema: string,
   target: (ns: string, table: string) => string,
-): Promise<{ tables: Map<string, TableKeys>; excluded: { name: string; table: string }[] }> {
+): Promise<{
+  tables: Map<string, TableKeys>
+  excluded: { name: string; table: string }[]
+  deferrablePrimary: { name: string; table: string }[]
+}> {
   const rows = (await driver.query(
     `SELECT r.relname AS tbl, k.conname AS name, k.contype::text AS kind,
             ARRAY(SELECT a.attname::text FROM unnest(k.conkey) WITH ORDINALITY u(num, ord)
@@ -461,6 +479,7 @@ async function readKeys(
                     JOIN pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = u.num
                    ORDER BY u.ord) AS ref_cols,
             k.confdeltype::text AS on_delete, k.confupdtype::text AS on_update,
+            k.condeferrable AS deferrable, k.condeferred AS deferred,
             COALESCE(ix.indnullsnotdistinct, false) AS nulls_not_distinct
        FROM pg_constraint k
        JOIN pg_class r ON r.oid = k.conrelid
@@ -481,10 +500,13 @@ async function readKeys(
     ref_cols: string[]
     on_delete: string
     on_update: string
+    deferrable: boolean
+    deferred: boolean
     nulls_not_distinct: boolean
   }[]
   const tables = new Map<string, TableKeys>()
   const excluded: { name: string; table: string }[] = []
+  const deferrablePrimary: { name: string; table: string }[] = []
   for (const r of rows) {
     let t = tables.get(r.tbl)
     if (t === undefined) {
@@ -492,9 +514,12 @@ async function readKeys(
       tables.set(r.tbl, t)
     }
     const columns = [...r.cols]
-    if (r.kind === "p") t.primaryKey = { name: r.name, columns }
-    else if (r.kind === "u") {
-      t.uniques.push({ name: r.name, columns, nullsNotDistinct: r.nulls_not_distinct })
+    const deferral = r.deferrable ? { deferrable: { initiallyDeferred: r.deferred } } : {}
+    if (r.kind === "p") {
+      t.primaryKey = { name: r.name, columns }
+      if (r.deferrable) deferrablePrimary.push({ name: r.name, table: r.tbl })
+    } else if (r.kind === "u") {
+      t.uniques.push({ name: r.name, columns, nullsNotDistinct: r.nulls_not_distinct, ...deferral })
     } else if (r.kind === "x") excluded.push({ name: r.name, table: r.tbl })
     else {
       t.foreignKeys.push({
@@ -503,10 +528,11 @@ async function readKeys(
         references: { table: target(r.ref_ns!, r.ref_table!), columns: [...r.ref_cols] },
         onDelete: FK_ACTIONS[r.on_delete] ?? "NO ACTION",
         onUpdate: FK_ACTIONS[r.on_update] ?? "NO ACTION",
+        ...deferral,
       })
     }
   }
-  return { tables, excluded }
+  return { tables, excluded, deferrablePrimary }
 }
 
 /**

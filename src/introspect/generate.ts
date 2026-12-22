@@ -5,6 +5,7 @@ import { resolveSequence } from "../schema/sequence.ts"
 import { joinTableKey } from "../schema/table-key.ts"
 import type {
   IntrospectedColumn,
+  IntrospectedDeferral,
   IntrospectedEnum,
   IntrospectedFunction,
   IntrospectedGrant,
@@ -868,7 +869,10 @@ function renderTableOptions(
     for (const u of uniques) {
       const name = u.name ? `name: ${str(u.name)}, ` : ""
       const nulls = u.nullsNotDistinct ? ", nullsNotDistinct: true" : ""
-      lines.push(`${indent}        { ${name}columns: ${list(t.name, u.columns)}${nulls} },`)
+      const deferral = u.deferrable ? `, deferrable: ${deferralCode(u.deferrable)}` : ""
+      lines.push(
+        `${indent}        { ${name}columns: ${list(t.name, u.columns)}${nulls}${deferral} },`,
+      )
     }
     lines.push(`${indent}      ],`)
   }
@@ -891,6 +895,9 @@ function renderTableOptions(
       )
       if (isAction(f.onDelete)) lines.push(`${indent}          onDelete: ${str(f.onDelete)},`)
       if (isAction(f.onUpdate)) lines.push(`${indent}          onUpdate: ${str(f.onUpdate)},`)
+      if (f.deferrable) {
+        lines.push(`${indent}          deferrable: ${deferralCode(f.deferrable)},`)
+      }
       lines.push(`${indent}        },`)
     }
     lines.push(`${indent}      ],`)
@@ -901,6 +908,9 @@ function renderTableOptions(
 
 const isAction = (action: string | undefined): action is string =>
   action !== undefined && action !== "" && action !== "NO ACTION"
+
+const deferralCode = (d: IntrospectedDeferral): string =>
+  d.initiallyDeferred ? "{ initiallyDeferred: true }" : "true"
 
 function renderIndexes(
   t: IntrospectedTable,
@@ -984,7 +994,11 @@ function renderColumn(
   }
   if (isPrimaryKey) parts.push(".primaryKey()")
   if (c.isUnique && !isPrimaryKey && !ownsKey(owner.constraints?.uniques)) {
-    parts.push(c.uniqueNullsNotDistinct ? ".unique({ nullsNotDistinct: true })" : ".unique()")
+    const options = [
+      ...(c.uniqueNullsNotDistinct ? ["nullsNotDistinct: true"] : []),
+      ...(c.uniqueDeferrable ? [`deferrable: ${deferralCode(c.uniqueDeferrable)}`] : []),
+    ]
+    parts.push(options.length === 0 ? ".unique()" : `.unique({ ${options.join(", ")} })`)
   }
   if (needsNotNull && c.arrayDims === undefined) {
     parts.push(".notNull()")
@@ -1011,6 +1025,13 @@ function renderColumn(
     parts.push(`.references(${str(c.references.table)}, ${str(target)})`)
     if (isAction(c.references.onDelete)) parts.push(`.onDelete(${str(c.references.onDelete)})`)
     if (isAction(c.references.onUpdate)) parts.push(`.onUpdate(${str(c.references.onUpdate)})`)
+    if (c.references.deferrable) {
+      parts.push(
+        c.references.deferrable.initiallyDeferred
+          ? ".deferrable({ initiallyDeferred: true })"
+          : ".deferrable()",
+      )
+    }
   }
   const out: { code: string; factory?: string; todo?: string } = { code: parts.join("") }
   if (factory !== undefined) out.factory = factory

@@ -1,6 +1,7 @@
 import type { Driver } from "../driver/types.ts"
 import { UnsafeInputError } from "../errors.ts"
 import { HISTORY_TABLE } from "../migrate/history-table.ts"
+import { deferrableKeys, sameNames } from "../migrate/sqlite-text.ts"
 import { quote as quoteInput } from "../utils/quote.ts"
 import { isDefaultName, ownType } from "./own-type.ts"
 import type { ReadType } from "./own-type.ts"
@@ -8,6 +9,7 @@ import { generatedExpression, indexTerms, namedKeys } from "./sqlite-sql.ts"
 import type {
   IntrospectedColumn,
   IntrospectedConstraints,
+  IntrospectedDeferral,
   IntrospectedIndex,
   IntrospectedIndexColumn,
   IntrospectedSchema,
@@ -134,7 +136,13 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
       references: { table: string; columns: readonly string[] }
       onDelete?: string
       onUpdate?: string
+      deferrable?: IntrospectedDeferral
     }> = []
+    const deferrals = t.sql ? deferrableKeys(t.sql) : []
+    const deferralOf = (columns: readonly string[]): { deferrable?: IntrospectedDeferral } => {
+      const deferrable = deferrals.find((k) => sameNames(k.columns, columns))?.deferrable
+      return deferrable ? { deferrable } : {}
+    }
     for (const group of fkById.values()) {
       const sorted = group.slice().sort((a, b) => a.seq - b.seq)
       const from = sorted.map((g) => g.from)
@@ -153,6 +161,7 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
           references: { table: sorted[0]!.table, columns: to },
           onDelete: sorted[0]!.on_delete,
           onUpdate: sorted[0]!.on_update,
+          ...deferralOf(from),
         })
       }
     }
@@ -196,6 +205,7 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
               column: fk.to,
               onDelete: fk.on_delete,
               onUpdate: fk.on_update,
+              ...deferralOf([c.name]),
             }
           : undefined,
       }

@@ -1044,6 +1044,19 @@ export const FEATURES = {
     since: { pg: "15" },
     hint: "Use a unique index.",
   },
+  /** `DEFERRABLE [INITIALLY DEFERRED]` on a foreign key. */
+  DEFERRABLE_FOREIGN_KEYS: {
+    label: "DEFERRABLE foreign key",
+    dialects: ["pg", "sqlite"],
+    since: { pg: "15", sqlite: "3.45" },
+    hint: "Insert the referenced row first, or make the column nullable and set it afterwards.",
+  },
+  DEFERRABLE_UNIQUE: {
+    label: "DEFERRABLE unique constraint",
+    dialects: ["pg"],
+    since: { pg: "15" },
+    hint: "Move the values through one that no row has.",
+  },
   CASCADE_DROP: {
     label: "DROP ... CASCADE",
     dialects: ["pg"],

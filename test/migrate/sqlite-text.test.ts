@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   collationOf,
   columnTexts,
+  deferrableKeys,
   isAutoincrement,
   outline,
   tableParts,
@@ -54,12 +55,30 @@ describe("reading a CREATE TABLE text", () => {
   })
 
   it.each([
-    ["a int REFERENCES p DEFERRABLE", ["DEFERRABLE"]],
+    ["a int REFERENCES p", [{ columns: ["a"] }]],
+    [
+      "a int REFERENCES p DEFERRABLE",
+      [{ columns: ["a"], deferrable: { initiallyDeferred: false } }],
+    ],
     [
       "a int REFERENCES p /* x */ deferrable  initially\ndeferred",
-      ["DEFERRABLE INITIALLY DEFERRED"],
+      [{ columns: ["a"], deferrable: { initiallyDeferred: true } }],
     ],
-    ["a int REFERENCES p NOT  DEFERRABLE INITIALLY DEFERRED", []],
+    [
+      "a int REFERENCES p NOT  DEFERRABLE INITIALLY DEFERRED",
+      [{ columns: ["a"], deferrable: false }],
+    ],
+    [
+      'a int, "b,c" int, CONSTRAINT k FOREIGN KEY (a, "b,c") REFERENCES p (x, y) DEFERRABLE INITIALLY IMMEDIATE',
+      [{ columns: ["a", "b,c"], deferrable: { initiallyDeferred: false } }],
+    ],
+    ["a text DEFAULT 'REFERENCES p DEFERRABLE'", []],
+  ])("reads the deferral of the foreign keys of (%s)", (body, keys) => {
+    expect(deferrableKeys(`CREATE TABLE t (${body})`)).toEqual(keys)
+  })
+
+  it.each([
+    ["a int REFERENCES p DEFERRABLE", []],
     [
       "a int NOT NULL ON CONFLICT IGNORE UNIQUE on conflict replace",
       ["ON CONFLICT IGNORE", "ON CONFLICT REPLACE"],
