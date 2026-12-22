@@ -21,7 +21,7 @@ import type { Problem } from "../problem.ts"
 import type { StandardSchemaOutput, StandardSchemaV1 } from "../schema/standard-schema.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
-import { parseTableRef } from "../utils/table-ref.ts"
+import { tableRefOf } from "../utils/table-ref.ts"
 import { BATCH, batchEntry } from "./batch-item.ts"
 import type { BatchEntry, WriteOutcome } from "./batch-item.ts"
 import { Draft } from "./draft.ts"
@@ -950,9 +950,9 @@ export function update<DB, T extends keyof DB & string, Dia extends SQLDialect>(
   ctx: WriteContext,
   table: T,
 ): UpdateBuilder<DB, T, { [K in TableAlias<T>]: Row<DB, T> }, Dia> {
-  const ref = parseTableRef(table)
+  const ref = tableRefOf(table)
   return new UpdateBuilder(ctx, {
-    table: Object.freeze(ref),
+    table: ref,
     alias: ref.name,
     aliases: [ref.name],
     set: [],

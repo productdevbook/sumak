@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { UnknownAliasError, UnknownColumnError } from "../../src/errors.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
+import { withComputed } from "../../src/schema/computed.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { dialects } from "./fixture.ts"
@@ -30,7 +31,59 @@ describe("the scope a callback gets", () => {
     expect(new Set(seen.slice(0, 3)).size).toBe(1)
     expect(new Set(seen.slice(3, 5)).size).toBe(1)
     expect(new Set(seen.slice(5, 7)).size).toBe(1)
-    expect(new Set(seen).size).toBe(3)
+    expect(new Set(seen).size).toBe(1)
+  })
+
+  it("is made for one statement when that has a second source, a CTE or another alias", () => {
+    const seen: unknown[] = []
+    const note = (tables: Loose): Loose => {
+      seen.push(tables)
+      return tables.users.id.gt(0)
+    }
+    db.selectFrom("users").where(note)
+    db.selectFrom("users")
+      .innerJoin("posts", ({ users, posts }) => posts.userId.eq(users.id))
+      .where(note)
+    db.with("users", db.selectFrom("users").select("id")).selectFrom("users").where(note)
+    db.with("users", db.selectFrom("users").select("id")).selectFrom("users").where(note)
+    db.selectFrom("posts", "users").where(note)
+    expect(new Set(seen).size).toBe(5)
+  })
+
+  it("is not changed for the next statement by a callback that writes to it", () => {
+    db.selectFrom("users").where((tables: Loose) => {
+      Reflect.set(tables, "posts", {})
+      Reflect.defineProperty(tables, "extra", { value: 1, configurable: true })
+      Reflect.setPrototypeOf(tables, { other: 1 })
+      expect(Reflect.preventExtensions(tables)).toBe(false)
+      return tables.users.id.gt(0)
+    })
+    db.selectFrom("users").where((tables: Loose) => {
+      expect(Object.keys(tables)).toEqual(["users"])
+      expect("posts" in tables).toBe(false)
+      expect(Object.getPrototypeOf(tables)).toBeNull()
+      expect(() => tables.extra).toThrow(UnknownAliasError)
+      return tables.users.id.gt(0)
+    })
+  })
+
+  it("has a computed field made for each statement", () => {
+    let minimum = 1
+    const computed = sumak({
+      dialect: dialects.pg,
+      schema: withComputed(schema, {
+        users: ({ users }) => ({ adult: users.age.gt(minimum) }),
+      }),
+    })
+    const params = () =>
+      computed
+        .selectFrom("users")
+        .select("id")
+        .where(({ users }) => users.adult.eq(true))
+        .toSQL().params
+    expect(params()).toEqual([1, true])
+    minimum = 2
+    expect(params()).toEqual([2, true])
   })
 
   it("gains the table of a join, and the query before it does not", () => {

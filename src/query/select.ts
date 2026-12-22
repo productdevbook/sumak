@@ -62,7 +62,7 @@ import { joinTableKey } from "../schema/table-key.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, JoinType, SetOperator, SQLDialect } from "../types.ts"
 import { checkFrame } from "../utils/integer.ts"
-import { parseTableRef } from "../utils/table-ref.ts"
+import { tableRefOf } from "../utils/table-ref.ts"
 import { BATCH, batchEntry } from "./batch-item.ts"
 import type { BatchEntry } from "./batch-item.ts"
 import type { QueryContext } from "./context.ts"
@@ -249,6 +249,7 @@ function push<T>(chain: Chain<T> | undefined, head: T): Chain<T> {
 
 function toArray<T>(chain: Chain<T> | undefined): T[] {
   const out: T[] = []
+  if (chain === undefined) return out
   for (let c = chain; c !== undefined; c = c.tail) out.push(c.head)
   return out.reverse()
 }
@@ -1537,9 +1538,8 @@ export class SelectBuilder<
     } else {
       const given = typeof second === "string" ? second : undefined
       on = given === undefined ? second : third
-      const ref = parseTableRef(first as string, given)
-      table = Object.freeze(ref)
-      alias = ref.alias ?? ref.name
+      table = tableRefOf(first as string, given)
+      alias = table.alias ?? table.name
     }
     if (toArray(this.#state.aliases).includes(alias)) {
       throw new ConflictingClausesError(
@@ -2439,8 +2439,8 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect, Source = any> {
     let from: NonNullable<State["from"]>
     let name: string
     if (typeof table === "string") {
-      const ref = parseTableRef(table, alias)
-      from = Object.freeze(hints === undefined ? ref : { ...ref, hints: checkTableHints(hints) })
+      const ref = tableRefOf(table, alias)
+      from = hints === undefined ? ref : Object.freeze({ ...ref, hints: checkTableHints(hints) })
       name = ref.alias ?? ref.name
     } else if (table instanceof DerivedTable || table instanceof GraphSource) {
       from = table.node
@@ -2497,7 +2497,7 @@ export class QueryRoot<D, Dia extends SQLDialect = SQLDialect, Source = any> {
     alias: A,
   ): SelectBuilder<{ [K in A]: SelectRow<D, T> }, NoColumns, D, Dia, FromOf<Source, T>>
   tableSample(table: string, sample: unknown, alias?: string): unknown {
-    const ref = parseTableRef(table, alias)
+    const ref = tableRefOf(table, alias)
     const from = Object.freeze({ ...ref, sample: checkTableSample(sample) })
     return this.#start({
       from,

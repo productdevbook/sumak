@@ -40,7 +40,7 @@ import type { StandardSchemaV1 } from "../schema/standard-schema.ts"
 import type { IndexDef, TableConstraints } from "../schema/table.ts"
 import type { ColumnType, InsertType, SelectType, UpdateType } from "../schema/types.ts"
 import type { CompiledQuery } from "../types.ts"
-import { parseTableRef } from "../utils/table-ref.ts"
+import { tableRefOf } from "../utils/table-ref.ts"
 import type { QueryContext } from "./context.ts"
 import { compileDraft, rowQuery } from "./draft.ts"
 import type { Draft } from "./draft.ts"
@@ -249,7 +249,7 @@ export function sourceOf(
     node = table.node
     name = table.alias
   } else if (typeof table === "string") {
-    const ref = Object.freeze(parseTableRef(table, alias))
+    const ref = tableRefOf(table, alias)
     node = ref
     name = ref.alias ?? ref.name
   } else {
@@ -579,7 +579,7 @@ export function joinOf(
   const [table, second, third] = args
   const given = typeof second === "string" ? second : undefined
   const on = given === undefined ? second : third
-  const ref = parseTableRef(table as string, given)
+  const ref = tableRefOf(table as string, given)
   const alias = ref.alias ?? ref.name
   if (aliases.includes(alias)) {
     throw new ConflictingClausesError(
@@ -588,7 +588,7 @@ export function joinOf(
   }
   const onNode = predicateOf(on, `.${type.toLowerCase()}Join`, tablesFor(ref), unwrap)
   return {
-    join: Object.freeze({ type: "join", joinType: type, table: Object.freeze(ref), on: onNode }),
+    join: Object.freeze({ type: "join", joinType: type, table: ref, on: onNode }),
     alias,
   }
 }
