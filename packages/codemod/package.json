@@ -1,0 +1,39 @@
+{
+  "name": "sumak-codemod",
+  "version": "1.0.0",
+  "description": "Rewrites a project from sumak 0.3 to 1.0.",
+  "keywords": [
+    "codemod",
+    "migration",
+    "sumak"
+  ],
+  "homepage": "https://github.com/productdevbook/sumak/tree/main/packages/codemod",
+  "bugs": {
+    "url": "https://github.com/productdevbook/sumak/issues"
+  },
+  "license": "MIT",
+  "author": "productdevbook",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/productdevbook/sumak.git",
+    "directory": "packages/codemod"
+  },
+  "bin": {
+    "sumak-codemod": "bin/sumak-codemod.mjs"
+  },
+  "files": [
+    "bin",
+    "dist"
+  ],
+  "type": "module",
+  "scripts": {
+    "build": "tsdown",
+    "prepack": "tsdown"
+  },
+  "dependencies": {
+    "@babel/parser": "^7.29.20"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

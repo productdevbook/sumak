@@ -1,0 +1,17 @@
+{
+  "name": "shop",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "migrate": "sumak migrate up",
+    "migrate:plan": "sumak migrate plan",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "sumak": "0.3.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}
